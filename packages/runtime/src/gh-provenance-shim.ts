@@ -21,11 +21,21 @@
  * The shim script itself ({@link renderGhShimScript}) is a self-contained
  * CommonJS program with NO imports beyond node built-ins — it runs in an
  * arbitrary user shell, so it can't import this package. It deliberately does
- * NOT touch `--body`/`--body-file` args: it runs the real `gh pr create`
- * verbatim, parses the printed PR URL, and appends the footer via a follow-up
- * `gh api` PATCH. Stamping is COSMETIC — any failure in the footer step is
- * swallowed and the wrapper always exits with the real `gh`'s exit code. If no
- * real `gh` is on PATH, the shim behaves exactly like the absence would.
+ * NOT touch `--body`/`--body-file` args: it runs the real targeted command
+ * (`gh pr create`, `gh pr comment`, `gh issue comment`) verbatim, parses the
+ * URL the real `gh` prints, and appends the footer via a follow-up `gh api`
+ * PATCH. Stamping is COSMETIC — any failure in the footer step is swallowed
+ * and the wrapper always exits with the real `gh`'s exit code. If no real
+ * `gh` is on PATH, the shim behaves exactly like the absence would.
+ *
+ * `gh pr comment` / `gh issue comment` are stamped the same way: run
+ * verbatim, parse the printed `…/pull/<n>#issuecomment-<id>` (or
+ * `…/issues/<n>#issuecomment-<id>`) URL, PATCH
+ * `repos/:owner/:repo/issues/comments/:id` (the same REST endpoint backs both
+ * PR and issue comments). `--edit-last` / `--delete-last` mutate a comment
+ * this shim didn't create and can't safely disambiguate from a fresh create,
+ * so those invocations passthrough unstamped — same "when in doubt,
+ * passthrough" rule the URL-parse miss already falls back to.
  *
  * This module owns the PURE, testable pieces (script generation, PATH
  * assembly, env assembly, the opt-in resolver); the shim's own runtime logic
@@ -202,10 +212,17 @@ if (!realGh) {
   process.exit(127)
 }
 
-// Only \`gh pr create\` is targeted (v1). Everything else passes straight
-// through to the real gh, exit code and all.
+// Targeted subcommands (v2): \`gh pr create\`, \`gh pr comment\`, \`gh issue
+// comment\`. \`--edit-last\`/\`--delete-last\` mutate a comment this shim
+// didn't create — can't safely tell that apart from a fresh create, so those
+// passthrough unstamped. Everything else passes straight through to the real
+// gh, exit code and all.
 const positionals = args.filter(a => !a.startsWith("-"))
 const isPrCreate = positionals[0] === "pr" && positionals[1] === "create"
+const isPrComment = positionals[0] === "pr" && positionals[1] === "comment"
+const isIssueComment = positionals[0] === "issue" && positionals[1] === "comment"
+const editsExisting = args.includes("--edit-last") || args.includes("--delete-last")
+const isTargeted = isPrCreate || ((isPrComment || isIssueComment) && !editsExisting)
 
 function exitFrom(result) {
   if (result.error) {
@@ -215,13 +232,13 @@ function exitFrom(result) {
   return typeof result.status === "number" ? result.status : 1
 }
 
-if (!isPrCreate) {
+if (!isTargeted) {
   const passthrough = spawnSync(realGh, args, { stdio: "inherit" })
   process.exit(exitFrom(passthrough))
 }
 
-// Targeted: run the real create, capture stdout while echoing it through so
-// the user still sees gh's own output (it prints the PR URL there).
+// Targeted: run the real command, capture stdout while echoing it through so
+// the user still sees gh's own output (it prints the created URL there).
 const run = spawnSync(realGh, args, { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] })
 const stdout = run.stdout || ""
 if (stdout) process.stdout.write(stdout)
@@ -230,8 +247,13 @@ const exitCode = exitFrom(run)
 // Footer step is COSMETIC: any failure here must never change the exit code.
 try {
   if (exitCode === 0) {
-    const parsed = parsePrUrl(stdout)
-    if (parsed) stampFooter(parsed)
+    if (isPrCreate) {
+      const parsed = parsePrUrl(stdout)
+      if (parsed) stampPrFooter(parsed)
+    } else {
+      const parsed = parseCommentUrl(stdout)
+      if (parsed) stampCommentFooter(parsed)
+    }
   }
 } catch { /* swallow — stamping never fails the underlying gh */ }
 process.exit(exitCode)
@@ -250,14 +272,28 @@ function parsePrUrl(text) {
   return last
 }
 
+function parseCommentUrl(text) {
+  // \`gh pr comment\`/\`gh issue comment\` print the created comment's own
+  // URL, e.g. https://github.com/o/r/pull/42#issuecomment-123 or
+  // https://github.com/o/r/issues/7#issuecomment-123 — same LAST-match
+  // reasoning as parsePrUrl.
+  const re = /https?:\\/\\/([^\\/\\s]+)\\/([^\\/\\s]+)\\/([^\\/\\s]+)\\/(?:pull|issues)\\/\\d+#issuecomment-(\\d+)/g
+  let m
+  let last = null
+  while ((m = re.exec(text)) !== null) {
+    last = { host: m[1], owner: m[2], repo: m[3], commentId: m[4], url: m[0] }
+  }
+  return last
+}
+
 function cwdLabel(cwd, ws) {
   const leaf = path.basename(cwd)
   if (!ws || ws === leaf) return ws || leaf
   return ws + "/" + leaf
 }
 
-function buildFooter() {
-  const parts = ["🤖 **" + MARKER + "** — PR"]
+function buildFooter(kind) {
+  const parts = ["🤖 **" + MARKER + "** — " + kind]
   const sid = process.env[SESSION_ID_ENV]
   if (sid) parts.push("session \`" + sid + "\`")
   const adapter = process.env[ADAPTER_ENV]
@@ -270,21 +306,36 @@ function buildFooter() {
   return "\\n\\n---\\n<sub>" + parts.join(" · ") + "</sub>"
 }
 
-function stampFooter(parsed) {
-  // Read the current body via the real gh; append the footer once (idempotent
-  // by MARKER, so a retry never stacks a second one).
-  const view = spawnSync(realGh, ["pr", "view", parsed.url, "--json", "body", "-q", ".body"], { encoding: "utf8" })
-  if (view.status !== 0) return
-  let body = typeof view.stdout === "string" ? view.stdout : ""
+// Append the footer to \`rawBody\` once (idempotent by MARKER, so a retry
+// never stacks a second one) and PATCH it back — a follow-up \`gh api\` call
+// that never touches the original command's own args.
+function patchBody(rawBody, apiPath, host, kind) {
+  let body = typeof rawBody === "string" ? rawBody : ""
   if (body.endsWith("\\n")) body = body.slice(0, -1)
   if (body.includes(MARKER)) return
-  const newBody = body + buildFooter()
-  // Post-create PATCH via \`gh api\` — never touches the create's own args.
-  const apiPath = "repos/" + parsed.owner + "/" + parsed.repo + "/pulls/" + parsed.number
+  const newBody = body + buildFooter(kind)
   const apiArgs = ["api"]
-  if (parsed.host && parsed.host !== "github.com") apiArgs.push("--hostname", parsed.host)
+  if (host && host !== "github.com") apiArgs.push("--hostname", host)
   apiArgs.push(apiPath, "-X", "PATCH", "-f", "body=" + newBody)
   spawnSync(realGh, apiArgs, { stdio: "ignore" })
+}
+
+function stampPrFooter(parsed) {
+  // Read the current body via \`gh pr view\` (mirrors the original v1 path —
+  // kept distinct from the comment path below, which has no \`gh comment
+  // view\` equivalent and must read the body through \`gh api\` instead).
+  const view = spawnSync(realGh, ["pr", "view", parsed.url, "--json", "body", "-q", ".body"], { encoding: "utf8" })
+  if (view.status !== 0) return
+  patchBody(view.stdout, "repos/" + parsed.owner + "/" + parsed.repo + "/pulls/" + parsed.number, parsed.host, "PR")
+}
+
+function stampCommentFooter(parsed) {
+  // Same REST resource backs PR conversation comments and issue comments.
+  const apiPath = "repos/" + parsed.owner + "/" + parsed.repo + "/issues/comments/" + parsed.commentId
+  const hostArgs = parsed.host && parsed.host !== "github.com" ? ["--hostname", parsed.host] : []
+  const view = spawnSync(realGh, ["api", ...hostArgs, apiPath, "-q", ".body"], { encoding: "utf8" })
+  if (view.status !== 0) return
+  patchBody(view.stdout, apiPath, parsed.host, "comment")
 }
 `
 }

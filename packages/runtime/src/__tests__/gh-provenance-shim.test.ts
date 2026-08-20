@@ -8,8 +8,10 @@
  *   - BEHAVIOURAL: generate the real shim and drive it against a FAKE `gh`
  *     (a tiny `/bin/sh` script that logs its argv) — no real `gh` needed.
  *     Covers real-gh resolution (scan PATH minus the shim dir), the
- *     `pr create` → parse-URL → PATCH-footer path, exit-code passthrough
- *     (success + failure), non-targeted passthrough, and real-gh absence.
+ *     `pr create` → parse-URL → PATCH-footer path, the `pr comment` / `issue
+ *     comment` → parse-URL → GET-then-PATCH-footer path, exit-code
+ *     passthrough (success + failure), non-targeted passthrough (including
+ *     `--edit-last`/`--delete-last`), and real-gh absence.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -135,10 +137,15 @@ describe("generated shim — behaviour against a fake gh", () => {
   let ghLog: string
 
   const PR_URL = "https://github.com/acme/widgets/pull/42"
+  const COMMENT_URL = "https://github.com/acme/widgets/pull/42#issuecomment-555"
+  const ISSUE_COMMENT_URL = "https://github.com/acme/widgets/issues/7#issuecomment-777"
 
   /** A `/bin/sh` fake `gh`: logs each arg on its own line + an invocation
-   *  separator, prints a PR URL for `pr create`, echoes `$FAKE_GH_BODY` for
-   *  `pr view`, and no-ops `api`. Exit code for create is `$FAKE_GH_CREATE_EXIT`. */
+   *  separator, prints a PR URL for `pr create`, a comment URL for `pr
+   *  comment`/`issue comment`, echoes `$FAKE_GH_BODY` for `pr view`, echoes
+   *  `$FAKE_GH_COMMENT_BODY` for a plain (GET) `api` call, and no-ops a
+   *  PATCH `api` call. Exit codes: `$FAKE_GH_CREATE_EXIT` (pr create),
+   *  `$FAKE_GH_COMMENT_EXIT` (pr/issue comment). */
   const FAKE_GH = `#!/bin/sh
 for a in "$@"; do printf '%s\\n' "$a" >> "$FAKE_GH_LOG"; done
 printf -- '--INVOCATION--\\n' >> "$FAKE_GH_LOG"
@@ -147,8 +154,21 @@ case "$1" in
     case "$2" in
       create) printf '%s\\n' "${PR_URL}"; exit "\${FAKE_GH_CREATE_EXIT:-0}";;
       view) printf '%s\\n' "\${FAKE_GH_BODY:-}"; exit 0;;
+      comment) printf '%s\\n' "${COMMENT_URL}"; exit "\${FAKE_GH_COMMENT_EXIT:-0}";;
     esac;;
-  api) exit 0;;
+  issue)
+    case "$2" in
+      comment) printf '%s\\n' "${ISSUE_COMMENT_URL}"; exit "\${FAKE_GH_COMMENT_EXIT:-0}";;
+    esac;;
+  api)
+    is_patch=0
+    for a in "$@"; do
+      if [ "$a" = "-X" ]; then is_patch=1; fi
+    done
+    if [ "$is_patch" = "1" ]; then exit 0; fi
+    printf '%s\\n' "\${FAKE_GH_COMMENT_BODY:-}"
+    exit 0
+    ;;
 esac
 exit 0
 `
@@ -235,5 +255,93 @@ exit 0
   it("behaves as gh-absent (exit 127) when no real gh is on PATH", () => {
     const r = runShim(["pr", "create"], {}, shimDir)
     expect(r.status).toBe(127)
+  })
+
+  describe("gh pr comment", () => {
+    it("resolves the real gh, parses the comment URL, and stamps a footer via GET-then-PATCH", () => {
+      const r = runShim(["pr", "comment", "42", "--body", "b"], {
+        FAKE_GH_COMMENT_BODY: "Initial comment",
+      })
+      expect(r.status).toBe(0)
+      // gh's own stdout (the comment URL) is passed through.
+      expect(r.stdout).toContain(COMMENT_URL)
+      const l = log()
+      expect(l).toContain("api")
+      expect(l).toContain("PATCH")
+      expect(l).toContain("repos/acme/widgets/issues/comments/555")
+      expect(l).toContain(MARKER)
+      expect(l).toContain("session `sess-1`")
+      expect(l).toContain("model `opus`")
+      // Original body preserved ahead of the footer.
+      expect(l).toContain("body=Initial comment")
+    })
+
+    it("does not double-stamp when the comment body already carries the marker", () => {
+      const r = runShim(["pr", "comment", "42", "--body", "b"], {
+        FAKE_GH_COMMENT_BODY: `Comment ${MARKER} already`,
+      })
+      expect(r.status).toBe(0)
+      // The GET ran (an `api` invocation), but the PATCH is skipped.
+      expect(log()).not.toContain("PATCH")
+    })
+
+    it("passes the exit code through and skips stamping on a failed comment", () => {
+      const r = runShim(["pr", "comment", "42", "--body", "b"], { FAKE_GH_COMMENT_EXIT: "3" })
+      expect(r.status).toBe(3)
+      expect(log()).not.toContain("PATCH")
+    })
+
+    it("passes `--edit-last` straight through unstamped", () => {
+      const r = runShim(["pr", "comment", "42", "--edit-last", "--body", "b"], {
+        FAKE_GH_COMMENT_BODY: "Edited body",
+      })
+      expect(r.status).toBe(0)
+      // Non-targeted passthrough: no GET/PATCH `api` call at all.
+      expect(log()).not.toContain("api")
+    })
+
+    it("passes `--delete-last` straight through unstamped", () => {
+      const r = runShim(["pr", "comment", "42", "--delete-last"])
+      expect(r.status).toBe(0)
+      expect(log()).not.toContain("api")
+    })
+  })
+
+  describe("gh issue comment", () => {
+    it("resolves the real gh, parses the comment URL, and stamps a footer via GET-then-PATCH", () => {
+      const r = runShim(["issue", "comment", "7", "--body", "b"], {
+        FAKE_GH_COMMENT_BODY: "Initial issue comment",
+      })
+      expect(r.status).toBe(0)
+      expect(r.stdout).toContain(ISSUE_COMMENT_URL)
+      const l = log()
+      expect(l).toContain("api")
+      expect(l).toContain("PATCH")
+      expect(l).toContain("repos/acme/widgets/issues/comments/777")
+      expect(l).toContain(MARKER)
+      expect(l).toContain("body=Initial issue comment")
+    })
+
+    it("does not double-stamp when the comment body already carries the marker", () => {
+      const r = runShim(["issue", "comment", "7", "--body", "b"], {
+        FAKE_GH_COMMENT_BODY: `Comment ${MARKER} already`,
+      })
+      expect(r.status).toBe(0)
+      expect(log()).not.toContain("PATCH")
+    })
+
+    it("passes the exit code through and skips stamping on a failed comment", () => {
+      const r = runShim(["issue", "comment", "7", "--body", "b"], { FAKE_GH_COMMENT_EXIT: "2" })
+      expect(r.status).toBe(2)
+      expect(log()).not.toContain("PATCH")
+    })
+
+    it("passes `--edit-last` straight through unstamped", () => {
+      const r = runShim(["issue", "comment", "7", "--edit-last", "--body", "b"], {
+        FAKE_GH_COMMENT_BODY: "Edited body",
+      })
+      expect(r.status).toBe(0)
+      expect(log()).not.toContain("api")
+    })
   })
 })
