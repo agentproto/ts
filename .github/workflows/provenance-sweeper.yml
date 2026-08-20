@@ -1,0 +1,68 @@
+name: Provenance backfill sweeper
+
+# Self-healing safety net for the @agentproto-bot provenance footer.
+# `scripts/stamp-pr-footer.mjs` / `scripts/stamp-review-footer.mjs` stamp the
+# footer right after the bot creates a PR/review, but that stamp is
+# deliberately cosmetic (continue-on-error, never throws) — a transient
+# GitHub 5xx or a race leaves the artifact permanently unstamped, since
+# nothing retries it. This sweeper scans recently-touched bot artifacts for a
+# missing marker and backfills a footer, best-effort (see
+# scripts/backfill-provenance.mjs for what it can and can't recover).
+#
+# Triggers:
+#   - schedule: daily, so a missed stamp self-heals within a day
+#   - workflow_dispatch: on demand, with an optional wider window for a
+#     one-off catch-up sweep
+
+on:
+  schedule:
+    - cron: "17 5 * * *" # daily, off the hour to avoid the top-of-hour rush
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Sweep window in days (artifacts touched more recently than this are scanned)."
+        type: number
+        default: 14
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: write
+  actions: read
+
+jobs:
+  sweep:
+    name: Backfill missing provenance footers
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      # Needed because the script imports the built pr-provenance.mjs facade
+      # (scripts/lib/provenance-footer.mjs → packages/runtime/dist/…), the
+      # same one the live stamp scripts already depend on.
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @agentproto/runtime
+        run: pnpm --filter "@agentproto/runtime..." build
+
+      - name: Run provenance backfill sweep
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          DAYS: ${{ inputs.days || 14 }}
+        run: node scripts/backfill-provenance.mjs
