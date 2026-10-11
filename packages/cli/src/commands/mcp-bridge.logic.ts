@@ -1,19 +1,103 @@
 /**
- * Pure logic for the mcp-bridge's origin auto-stamp. The bridge is spawned by
- * its stdio host (Codex, Cursor, Claude Desktop, …) and inherits nothing that
- * identifies a conversation — but the host DOES announce itself in the MCP
- * `initialize` handshake (`clientInfo.name`). The bridge reads that name and
- * stamps it as the `origin` of any spawn it forwards, so a bridge-routed host
- * gets a source node in the sessions tree with zero cooperation.
+ * Pure logic for the mcp-bridge: the origin auto-stamp and the upstream URL
+ * builder.
+ *
+ * **Origin auto-stamp**, the bridge is spawned by its stdio host (Codex,
+ * Cursor, Claude Desktop, …) and inherits nothing that identifies a
+ * conversation, but the host DOES announce itself in the MCP `initialize`
+ * handshake (`clientInfo.name`). The bridge reads that name and stamps it as
+ * the `origin` of any spawn it forwards, so a bridge-routed host gets a source
+ * node in the sessions tree with zero cooperation.
  *
  * This is the honest ceiling: it identifies the HOST ("codex"), never a
  * specific conversation — a stateless shared endpoint has no per-conversation
  * signal (see #575). Descriptor-only; never overrides an origin the caller set
  * explicitly, and only touches session-creating tools.
+ *
+ * **Upstream URL**, the same stdio host DOES hand the bridge a per-session
+ * env var (`CLAUDE_CODE_SESSION_ID`), so for a host that was given an HTTP
+ * `url` the bridge can supply the `?callerSessionId=` that the `url` could not
+ * carry (Claude Code does not expand variables there). See
+ * `resolveUpstreamUrl`.
  */
 
 /** Tools that create a session and accept an `origin` (see agent-tools.ts). */
 export const ORIGIN_STAMP_TOOLS: ReadonlySet<string> = new Set(["agent_start"])
+
+/** Shape the daemon accepts for a `?callerSessionId=` claim (the regex
+ *  `parseCallerSessionIdQuery`/`touchExternal` enforce in
+ *  `packages/runtime/src/http-server.ts`). A value outside it is rejected
+ *  server-side, so the bridge refuses to send one. */
+export const CALLER_SESSION_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/
+
+/** Shape the daemon accepts for the `?host=` label next to it
+ *  (`parseHostQuery`). */
+export const HOST_LABEL_RE = /^[A-Za-z0-9._-]{1,64}$/
+
+/** Default `?host=` label when `AGENTPROTO_MCP_HOST` is unset, the product
+ *  the stdio bridge is normally wired into. */
+export const DEFAULT_MCP_HOST_LABEL = "claude-code"
+
+/** Read a query param off a URL-ish string without throwing on a malformed
+ *  one. Empty (`?callerSessionId=`) counts as absent. */
+export function readQueryParam(url: string, param: string): string | undefined {
+  const qIdx = url.indexOf("?")
+  if (qIdx === -1) return undefined
+  let raw: string | null = null
+  try {
+    raw = new URLSearchParams(url.slice(qIdx + 1)).get(param)
+  } catch {
+    return undefined
+  }
+  return raw && raw.length > 0 ? raw : undefined
+}
+
+/** The `callerSessionId` already claimed by an upstream URL, if any. */
+export function readCallerSessionId(url: string): string | undefined {
+  return readQueryParam(url, "callerSessionId")
+}
+
+/**
+ * Return the URL the bridge should connect to, carrying the calling
+ * session's identity when the host did not put it there.
+ *
+ * Claude Code (and every other stdio MCP host) passes the session id to its
+ * **stdio** subprocesses as `CLAUDE_CODE_SESSION_ID`, but does NOT expand it
+ * inside an HTTP MCP server's `url`, `{"url": "...?callerSessionId=${CLAUDE_CODE_SESSION_ID}"}`
+ * reaches the daemon as the literal `${CLAUDE_CODE_SESSION_ID}` and every
+ * caller-scoped tool fails `no_caller_identity`. The bridge is spawned per
+ * session, so it reads the env var itself and rides it onto the upstream URL:
+ *
+ *   - an explicit `callerSessionId` already in the URL always WINS (a
+ *     daemon-injected mount stamps its own; never override it);
+ *   - a session id outside the daemon's accepted shape is dropped rather
+ *     than sent to be rejected;
+ *   - the `?host=` label (`hostLabel`, default `claude-code`) names the
+ *     registering product, and never displaces one already present.
+ *
+ * Returns `url` unchanged on every no-op, same reference.
+ */
+export function resolveUpstreamUrl(
+  url: string,
+  callerSessionId: string | undefined,
+  hostLabel: string | undefined = DEFAULT_MCP_HOST_LABEL,
+): string {
+  if (readCallerSessionId(url)) return url
+  if (!callerSessionId || !CALLER_SESSION_ID_RE.test(callerSessionId)) return url
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return url
+  }
+  parsed.searchParams.set("callerSessionId", callerSessionId)
+  const host = readQueryParam(url, "host")
+  if (!host) {
+    const label = hostLabel && HOST_LABEL_RE.test(hostLabel) ? hostLabel : undefined
+    if (label) parsed.searchParams.set("host", label)
+  }
+  return parsed.toString()
+}
 
 /**
  * Return `params` with `arguments.origin` set to `hostName` when: a host name
