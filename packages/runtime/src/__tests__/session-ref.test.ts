@@ -7,6 +7,7 @@ import {
   type SessionRef,
 } from "../session-ref.js"
 import type { SessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions.js"
 
 type Row = { id: string; name?: string; slug?: string }
 
@@ -92,15 +93,34 @@ describe("resolveSessionRef", () => {
     })
   })
 
-  it("accepts an agreeing multi-key ref and rejects a disagreeing one", () => {
-    const registry = fakeRegistry([{ id: "sess_aaaa1111", name: "claude-main", slug: "main" }])
+  it("accepts an agreeing multi-key ref and reports a conflict for a disagreeing one", () => {
+    const registry = fakeRegistry([
+      { id: "sess_aaaa1111", name: "claude-main", slug: "main" },
+      { id: "sess_bbbb2222", name: "claude-side", slug: "side" },
+    ])
     const agreeing: SessionRef = { sessionId: "sess_aaaa1111", idOrName: "claude-main", slug: "main" }
     expect(resolveSessionRef(registry, agreeing)).toEqual({ ok: true, id: "sess_aaaa1111" })
 
-    const disagreeing: SessionRef = { sessionId: "sess_aaaa1111", slug: "other" }
+    // Two keys, both resolve, but to different sessions → conflict listing both keys.
+    const disagreeing: SessionRef = { sessionId: "sess_aaaa1111", idOrName: "claude-side" }
     expect(resolveSessionRef(registry, disagreeing)).toEqual({
       ok: false,
-      error: { code: "not_found", query: "other" },
+      error: { code: "conflict", query: "sess_aaaa1111", keys: ["sessionId", "idOrName"] },
+    })
+
+    // One resolves, the other does not → still a conflict, not a not_found.
+    const halfMissing: SessionRef = { sessionId: "sess_aaaa1111", slug: "nope" }
+    expect(resolveSessionRef(registry, halfMissing)).toEqual({
+      ok: false,
+      error: { code: "conflict", query: "sess_aaaa1111", keys: ["sessionId", "slug"] },
+    })
+  })
+
+  it("keeps single-key not_found/ambiguous unchanged", () => {
+    const registry = fakeRegistry([{ id: "sess_aaaa1111", name: "claude-main" }])
+    expect(resolveSessionRef(registry, { slug: "nope" })).toEqual({
+      ok: false,
+      error: { code: "not_found", query: "nope" },
     })
   })
 })
@@ -114,6 +134,36 @@ describe("sessionRefSchema", () => {
       idOrName: "y",
       slug: "z",
     })
+  })
+})
+
+describe("findByIdOrName (delegates to resolveSessionRef)", () => {
+  function twoSessions() {
+    const registry = createSessionsRegistry({ persist: false })
+    const spawn = () =>
+      registry.spawn({
+        kind: "command",
+        workspaceSlug: "default",
+        cwd: "/tmp",
+        argv: [process.execPath, "-e", "0"],
+      })
+    return { registry, a: spawn(), b: spawn() }
+  }
+
+  it("resolves by exact id, by name, and returns undefined for an unknown query", () => {
+    const { registry, a, b } = twoSessions()
+    a.name = "solo"
+    b.name = "other"
+    expect(registry.findByIdOrName(a.id)?.id).toBe(a.id)
+    expect(registry.findByIdOrName("solo")?.id).toBe(a.id)
+    expect(registry.findByIdOrName("nope")).toBeUndefined()
+  })
+
+  it("returns undefined for a duplicate name (ambiguous), never a first-match", () => {
+    const { registry, a, b } = twoSessions()
+    a.name = "dupe"
+    b.name = "dupe"
+    expect(registry.findByIdOrName("dupe")).toBeUndefined()
   })
 })
 
