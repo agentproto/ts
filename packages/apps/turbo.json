@@ -3,21 +3,18 @@
   "extends": ["//"],
   "tasks": {
     "generate:ui": {
-      "description": "Bundle the work-board / review-panel / store Vite apps into the gitignored src/**/panel.generated.ts modules",
+      "description": "Bundle the work-board / review-panel Vite apps into the gitignored src/**/panel.generated.ts modules",
       "dependsOn": ["^build"],
       "inputs": [
         "scripts/build-work-board-ui.mjs",
         "scripts/build-review-panel-ui.mjs",
-        "scripts/build-store-ui.mjs",
         "src/panel-bridge.ts",
         "src/work-board/ui/**",
-        "src/review-panel/ui/**",
-        "src/store/ui/**"
+        "src/review-panel/ui/**"
       ],
       "outputs": [
         "src/work-board/panel.generated.ts",
-        "src/review-panel/panel.generated.ts",
-        "src/store/panel.generated.ts"
+        "src/review-panel/panel.generated.ts"
       ]
     },
     "build": {

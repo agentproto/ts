@@ -31,7 +31,6 @@ describe("@agentproto/apps package exports", () => {
         "./content-team",
         "./mail-triage",
         "./media-viewer",
-        "./ops-panel",
         "./config",
         "./session-viewer",
       ]),

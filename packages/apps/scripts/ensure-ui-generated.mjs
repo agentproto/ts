@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Cheap existence gate for the three gitignored `panel.generated.ts` modules
- * (work-board / review-panel / store), run from the package's
+ * (work-board / review-panel), run from the package's
  * prebuild/precheck-types/pretest/pretest:watch hooks.
  *
  * Why a check instead of an unconditional `generate:ui`: since #1940 every
@@ -32,7 +32,6 @@ const pkgRoot = join(here, "..")
 const GENERATED = [
   "src/work-board/panel.generated.ts",
   "src/review-panel/panel.generated.ts",
-  "src/store/panel.generated.ts",
 ]
 
 const missing = GENERATED.filter((rel) => !existsSync(join(pkgRoot, rel)))

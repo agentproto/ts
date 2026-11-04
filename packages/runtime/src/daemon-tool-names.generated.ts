@@ -25,7 +25,6 @@ const DAEMON_TOOL_NAME_LIST = [
   "agentproto_session_chat",
   "agentproto_session_story",
   "agentproto_sessions",
-  "agentproto_store",
   "agentproto_work_board",
   "app_apply",
   "app_artifact_get",

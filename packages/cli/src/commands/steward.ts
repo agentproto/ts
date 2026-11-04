@@ -12,20 +12,20 @@
  * Bare `steward` = classify. `steward --apply` = classify + act in one go.
  * `--legacy` runs the original single-workflow steward.
  *
- * Each step is a bundled workflow of the `session-steward` app, run through
+ * Each step is a workflow of the INSTALLED `@agentproto/session-steward` app, run through
  * the daemon's `workflow_run_file` (same plumbing as `agentproto maintain`).
  * The calling session (AGENTPROTO_SESSION_ID) is passed as `callerSessionId`
  * so a run never judges its own caller.
  */
 import { parseArgs } from "node:util"
-import { createRequire } from "node:module"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import matter from "gray-matter"
 import { mcpToolCall, withDaemon } from "./workflow.js"
 import { httpGetJson, type DaemonEndpoint } from "./_daemon-helpers.js"
-import { isWorktreeRepointRefusal, waitForRunEnd, type MaintainRunShape } from "./maintain.js"
+import { waitForRunEnd, type MaintainRunShape } from "./maintain.js"
+import { resolveInstalledAppDir } from "./_installed-app.js"
 
 /** Mirrors `ACTIONS` in the app's `actions.mjs` (the workflow re-validates). */
 export const STEWARD_ACTIONS = [
@@ -322,14 +322,6 @@ const WORKFLOW_IDS: Record<StewardSub, string> = {
 	legacy: "session-steward",
 }
 
-/** The bundled session-steward app's dir, via @agentproto/apps's own package
- *  resolution (monorepo or npm install alike). */
-function resolveSessionStewardApp(): { appDir: string; workflowPath: (id: string) => string } {
-	const require = createRequire(import.meta.url)
-	const appDir = join(dirname(require.resolve("@agentproto/apps/package.json")), "session-steward")
-	return { appDir, workflowPath: (id) => join(appDir, ".agentproto", "workflows", id, "WORKFLOW.md") }
-}
-
 type StewardRun = Omit<MaintainRunShape, "output"> & { output?: Record<string, unknown> }
 
 interface RunOutcome {
@@ -400,42 +392,21 @@ export async function runSteward(args: readonly string[]): Promise<number> {
 		}
 	}
 
-	let app: ReturnType<typeof resolveSessionStewardApp>
-	try {
-		app = resolveSessionStewardApp()
-	} catch (err) {
-		process.stderr.write(
-			`agentproto steward: cannot locate the bundled session-steward app — is @agentproto/apps installed? ${
-				err instanceof Error ? err.message : String(err)
-			}\n`,
-		)
-		return 1
-	}
-
 	const daemon = await withDaemon("agentproto steward")
 	if (!daemon.ok) return daemon.code
 
 	// Agent steps resolve `agent.ref` against the installed-app registry, and
-	// the snapshots live in the app's data dir — install (upsert) first.
+	// the snapshots live in the app's data dir. Resolve the canonical installed
+	// dir from the registry; never install, re-point or fall back to a bundled
+	// copy.
+	let appDir: string
 	try {
-		await mcpToolCall(daemon.endpoint, "app_install", { dir: app.appDir })
+		appDir = await resolveInstalledAppDir(daemon.endpoint, "@agentproto/session-steward")
 	} catch (err) {
-		// Run from a linked worktree's build while the app is installed from a
-		// live checkout: the daemon refuses to re-point the global record into
-		// the worktree (it would break the app for every caller once the
-		// worktree is removed). Keep the installed copy and run anyway.
-		if (isWorktreeRepointRefusal(err)) {
-			process.stderr.write(
-				`agentproto steward: kept the installed session-steward app (not re-pointed into this worktree; ` +
-					`\`agentproto app install <dir> --repoint\` does that on purpose).\n`,
-			)
-		} else {
-			process.stderr.write(
-				`agentproto steward: failed to install the session-steward app: ${err instanceof Error ? err.message : String(err)}\n`,
-			)
-			return 1
-		}
+		process.stderr.write(`agentproto steward: ${err instanceof Error ? err.message : String(err)}\n`)
+		return 1
 	}
+	const app = { appDir, workflowPath: (id: string) => join(appDir, ".agentproto", "workflows", id, "WORKFLOW.md") }
 
 	const first = await startAndWait(daemon.endpoint, app.workflowPath(WORKFLOW_IDS[sub]), input, wait, sub)
 	if (!first.run) {
