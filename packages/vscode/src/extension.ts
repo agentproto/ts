@@ -89,7 +89,6 @@ import type { AppCatalogEntry } from "./client/types.js"
 // refuses to bundle ("No loader is configured for '.node' files"). Same
 // reason storyPanel.ts imports `/session-story/panel`.
 import { WORK_BOARD_APP_ID, WORK_BOARD_UI_TOOLS } from "@agentproto/apps/work-board/panel"
-import { STORE_APP_ID, STORE_UI_TOOLS } from "@agentproto/apps/store/panel"
 
 export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   const config = getConfig()
@@ -388,30 +387,29 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         { resourceUri, builtinTools: WORK_BOARD_UI_TOOLS },
       )
     }),
-    // agentproto.openStore — the App Store panel's launcher. Same builtin
-    // resolution as the work board above (`app_catalog`'s builtin entry,
-    // never an installed record) with the store's OWN tool allowlist.
+    // agentproto.openStore — the installed App Store's launcher. The Store
+    // is a normal installed app now (no builtin `@agentproto/store`), so
+    // open its own UI panel and let it dispatch through app_tool_call/gateway
+    // exactly like every other installed app. Never auto-install: an absent
+    // Store names the canonical catalog entry instead.
     vscode.commands.registerCommand("agentproto.openStore", async () => {
-      let entry: AppCatalogEntry | undefined
+      let installed: Awaited<ReturnType<typeof client.listApps>> | undefined
       let listed = true
       try {
-        entry = (await client.appCatalog()).find(a => a.appId === STORE_APP_ID)
+        installed = await client.listApps()
       } catch {
         listed = false
       }
-      const resourceUri = entry ? builtinViewResourceUri(entry) : undefined
-      if (!entry || !resourceUri) {
+      const store = installed?.find(a => a.appId === "@agentproto/app-store" && a.ui !== undefined)
+      if (!store) {
         void vscode.window.showInformationMessage(
           listed
-            ? "This daemon doesn't serve the App Store panel (@agentproto/store). It ships with the daemon rather than being installed, so this means the daemon is older than the panel - upgrade it."
-            : "Couldn't read the daemon's app catalog - the App Store panel (@agentproto/store) can't be opened.",
+            ? "The App Store app (@agentproto/app-store) is not installed. Install it from the catalog or run `agentproto app install <dir>`."
+            : "Couldn't read the daemon's installed apps - the App Store (@agentproto/app-store) can't be opened.",
         )
         return
       }
-      appPanels.open(
-        { appId: entry.appId, name: entry.name, description: entry.description },
-        { resourceUri, builtinTools: STORE_UI_TOOLS },
-      )
+      appPanels.open(store)
     }),
   )
 }

@@ -1,23 +1,15 @@
 /**
- * apps — are the built-in agentproto apps (ops-panel, …) installed? These
- * ship inside the CLI npm package under `node_modules/@agentproto/apps/` and
- * are registered into `~/.agentproto/apps.json` on demand.
+ * apps — surface the daemon's `app_catalog` (`featured` entries, not
+ * installed) as an opt-in proposal: offered interactively, never applied
+ * under --yes, and a silent no-op when the daemon (or its catalog) is
+ * unreachable.
  *
- * Beyond the builtins, the daemon's `app_catalog` (`featured` entries, not
- * installed) is surfaced as an opt-in proposal: offered interactively,
- * never applied under --yes, and a silent no-op when the daemon (or its
- * catalog) is unreachable.
+ * First-party apps (Ops Panel, Repo Maintenance, Session Steward) no longer
+ * ship inside the CLI npm package. They are installed from the private app
+ * source / App Store, so onboarding must not assume a bundled folder exists.
  */
 
 import type { OnboardingStep, SetupAction, StepCatalogEntry, StepCheck, StepContext } from "../types.js"
-
-const BUILTIN_APPS = [
-  {
-    appId: "@agentproto/ops-panel",
-    name: "Ops Panel",
-    description: "Daemon ops cockpit — watchdog & manager sessions, workspace-filtered session list, GC and cron housekeeping.",
-  },
-]
 
 /** Featured, not installed, and installable remotely (a catalog entry only
  *  resolves to a real install through the daemon when it carries a remote
@@ -38,27 +30,6 @@ export const appsStep: OnboardingStep = {
   required: false,
   async detect(ctx) {
     const checks: StepCheck[] = []
-    for (const app of BUILTIN_APPS) {
-      const dir = await ctx.sources.resolveBuiltinAppDir(app.appId).catch(() => null)
-      if (!dir) {
-        checks.push({
-          id: `apps.${app.appId}`,
-          title: app.name,
-          status: "skipped",
-          detail: "not bundled in this CLI build",
-        })
-        continue
-      }
-      const installed = ctx.sources.appInstalled(app.appId)
-      checks.push({
-        id: `apps.${app.appId}`,
-        title: app.name,
-        status: installed ? "ok" : "warn",
-        detail: installed ? "installed" : "not installed",
-        fix: installed ? undefined : `agentproto app install ${dir}`,
-        data: { dir, installed },
-      })
-    }
 
     // Featured catalog entries, best-effort: offline / no daemon / empty
     // catalog means no extra checks at all — same behavior as before.

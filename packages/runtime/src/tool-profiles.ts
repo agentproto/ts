@@ -276,7 +276,6 @@ export const FULL_ONLY_TOOLS: readonly string[] = [
   "agentproto_session_chat",
   "agentproto_session_story",
   "agentproto_sessions",
-  "agentproto_store",
   "agentproto_work_board",
   "approval_consume",
   "approval_get",

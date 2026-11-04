@@ -173,7 +173,7 @@ import {
   strongEtag,
   type EncodedRepresentation,
 } from "./app-ui-delivery.js"
-import { resolveBuiltinPanelUi, STORE_PANEL_APP_ID } from "./builtin-apps.js"
+import { resolveBuiltinPanelUi } from "./builtin-apps.js"
 import { resolveRequestHttpBaseUrl } from "./public-origins.js"
 import { handleA2aCardRoute, matchA2aCardRoute } from "./a2a-card-http.js"
 import {
@@ -5733,13 +5733,33 @@ export async function startHttpServer(
           return
         }
 
-        // GET /store — the App Store panel's short url, redirecting to the
-        // builtin panel's standalone `GET /apps/:appId/ui` shell at the same
+        // GET /store — the App Store's short url, redirecting to the
+        // INSTALLED @agentproto/app-store app's standalone UI at the same
         // encoded spelling appStandaloneUrl (packages/vscode) emits, with the
         // query string preserved (?install=<appId> deep-links a catalog
-        // entry's confirmation). Checked ahead of the `/apps/` block below so
-        // it can never be swallowed by an appId's greedy match.
+        // entry's confirmation). When the App Store is not installed, serve a
+        // minimal install-required page: never install, re-point or fall back
+        // to the retired builtin store. Checked ahead of the `/apps/` block
+        // below so it can never be swallowed by an appId's greedy match.
         if (path === "/store" && req.method === "GET") {
+          if (opts.appRegistry?.getApp(APP_STORE_APP_ID)?.ui === undefined) {
+            sendStoreInstallRequiredPage(res)
+            return
+          }
+          const target = normalizeStoreRedirectUrl(req.url ?? "/store")
+          res.writeHead(302, { location: target })
+          res.end()
+          return
+        }
+
+        // Retired builtin store UI path -> the same installed App Store UI
+        // (or the install-required page). Keeps old links working without a
+        // second storefront behind them.
+        if (isLegacyStoreUiPath(path) && req.method === "GET") {
+          if (opts.appRegistry?.getApp(APP_STORE_APP_ID)?.ui === undefined) {
+            sendStoreInstallRequiredPage(res)
+            return
+          }
           const target = normalizeStoreRedirectUrl(req.url ?? "/store")
           res.writeHead(302, { location: target })
           res.end()
@@ -13668,15 +13688,51 @@ async function handleAppUiPage(
  *  route; optional trailing slash for a basepath-mounted SPA's reload. */
 const APP_UI_PAGE_RE = /^\/apps\/(.+)\/ui\/?$/
 
-/** `GET /store`'s redirect target: `/apps/@agentproto/store/ui` (the @ kept
- *  literal, the `/`s kept — the standalone route's `(.+)` appId group accepts
- *  either the literal-slash or the %2F-encoded spelling, and the literal one
- *  is what a browser's location bar shows for appStandaloneUrl links),
- *  preserving this request's query string verbatim. */
+/** The installed App Store's canonical app id and standalone UI path. The
+ *  old builtin `@agentproto/store` is gone; this is the ONE storefront. */
+export const APP_STORE_APP_ID = "@agentproto/app-store"
+export const APP_STORE_UI_PATH = `/apps/${APP_STORE_APP_ID.split("/")[0]}/${APP_STORE_APP_ID.split("/")[1]}/ui`
+const LEGACY_STORE_APP_ID = "@agentproto/store"
+
+/** `GET /store`'s redirect target: the installed App Store's standalone UI
+ *  path (the @ kept literal, the `/`s kept — the standalone route's `(.+)`
+ *  appId group accepts either the literal-slash or the %2F-encoded spelling,
+ *  and the literal one is what a browser's location bar shows for
+ *  appStandaloneUrl links), preserving this request's query string verbatim. */
 export function normalizeStoreRedirectUrl(rawUrl: string): string {
   const queryIndex = rawUrl.indexOf("?")
   const query = queryIndex >= 0 ? rawUrl.slice(queryIndex) : ""
-  return `/apps/${STORE_PANEL_APP_ID.split("/")[0]}/${STORE_PANEL_APP_ID.split("/")[1]}/ui${query}`
+  return `${APP_STORE_UI_PATH}${query}`
+}
+
+/** True when the request path is the retired builtin store's UI, in either
+ *  the literal-slash or %2F-encoded appId spelling. */
+function isLegacyStoreUiPath(pathname: string): boolean {
+  const m = /^\/apps\/(.+?)\/ui\/?$/.exec(pathname)
+  if (!m) return false
+  let id = m[1]!
+  try {
+    id = decodeURIComponent(id)
+  } catch {
+    // An undecodable id is not the legacy store.
+  }
+  return id === LEGACY_STORE_APP_ID
+}
+
+/** Minimal install-required page for `/store` when the installed App Store
+ *  is absent. Never installs, re-points or resurrects the old builtin UI. */
+function sendStoreInstallRequiredPage(res: ServerResponse): void {
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App Store not installed</title>
+<style>body{margin:0;padding:32px;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#1e1e1e;color:#d4d4d4}main{max-width:640px;margin:0 auto}h1{font-size:18px;margin:0 0 12px}code{background:#3c3c3c;padding:2px 6px;border-radius:4px}a{color:#75bfff}</style>
+</head><body><main>
+<h1>App Store not installed</h1>
+<p>The App Store app (<code>${APP_STORE_APP_ID}</code>) is not installed on this daemon.</p>
+<p>Install it from the catalog or run <code>agentproto app install &lt;dir&gt;</code>. agentproto never installs automatically.</p>
+</main></body></html>`
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
+  res.end(html)
 }
 /** `GET /apps/:appId/ui/assets/:file` — `:file` is captured raw and
  *  validated by `isValidAppUiAssetName` (a bad name is a 404, never a path). */

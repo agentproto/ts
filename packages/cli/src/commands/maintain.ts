@@ -18,20 +18,21 @@
  * repo's report under a `# <repo>` header and the command exits 1 if any
  * run failed.
  *
- * Resolves the bundled WORKFLOW.md via `@agentproto/apps`'s own package
- * resolution (not a monorepo-relative path) so this works the same whether
- * `agentproto` is running from this checkout or a published npm install.
+ * Resolves the maintain WORKFLOW.md from the INSTALLED
+ * `@agentproto/repo-maintenance` app's registry record. It never installs the
+ * app, re-points a record or falls back to a bundled copy; a missing app is
+ * an accurate install-required error.
  */
 import { parseArgs } from "node:util"
-import { createRequire } from "node:module"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { mcpToolCall, withDaemon } from "./workflow.js"
 import { repoRootOf } from "./worktree.js"
 import { resolveWorktreesRoot } from "./worktree.js"
 import { discoverWorktreeOwningRepos, normalizeExtraRoots, resolveAllRepos } from "./maintain-discovery.js"
 import { loadConfig } from "@agentproto/runtime/config"
 import { httpGetJson } from "./_daemon-helpers.js"
-import { APP_INSTALL_WORKTREE_REPOINT_REFUSED, MODEL_ROLE_PRESET_NAMES } from "@agentproto/runtime"
+import { MODEL_ROLE_PRESET_NAMES } from "@agentproto/runtime"
+import { resolveInstalledAppDir } from "./_installed-app.js"
 
 const USAGE = `agentproto maintain — plan/review (and optionally apply) branch + worktree gc for a repo
 
@@ -95,23 +96,6 @@ Examples:
   agentproto maintain --max-reviews 10 --wait
   agentproto maintain --wait
 `
-
-/** Resolve the bundled repo-maintenance app's dir + its maintain WORKFLOW.md
- *  through @agentproto/apps's own package resolution — works whether this
- *  CLI runs from the monorepo or a published npm install, as long as
- *  @agentproto/apps ships alongside it. */
-function resolveRepoMaintenanceApp(): { appDir: string; workflowPath: string } {
-	const require = createRequire(import.meta.url)
-	const appsPackageJson = require.resolve("@agentproto/apps/package.json")
-	const appDir = join(dirname(appsPackageJson), "repo-maintenance")
-	return { appDir, workflowPath: join(appDir, ".agentproto", "workflows", "maintain", "WORKFLOW.md") }
-}
-
-/** The daemon refused `app_install {dir}` because it would re-point an app
- *  installed from a live dir into a linked git worktree. */
-export function isWorktreeRepointRefusal(err: unknown): boolean {
-	return err instanceof Error && err.message.includes(APP_INSTALL_WORKTREE_REPOINT_REFUSED)
-}
 
 /** `--max-reviews`: undefined when absent (the workflow default applies),
  *  null when it is not a positive integer. */
@@ -207,49 +191,21 @@ export async function runMaintain(args: readonly string[]): Promise<number> {
 		repos = [repoRoot]
 	}
 
-	let appDir: string
-	let workflowPath: string
-	try {
-		;({ appDir, workflowPath } = resolveRepoMaintenanceApp())
-	} catch (err) {
-		process.stderr.write(
-			`agentproto maintain: cannot locate the bundled repo-maintenance app — is @agentproto/apps installed? ${
-				err instanceof Error ? err.message : String(err)
-			}\n`,
-		)
-		return 1
-	}
-
 	const daemon = await withDaemon("agentproto maintain")
 	if (!daemon.ok) return daemon.code
 
 	// The `review` step's `kind:"agent"` step resolves `agent.ref` against the
-	// daemon's installed-app registry (`resolveAgentRefsForWorkflow`) — a bare
-	// `workflow_run_file` call with no owning app fails compilation ("no agent
-	// refs are configured"). `app_install` upserts, so installing on every run
-	// is cheap and keeps this shortcut self-sufficient (no separate manual
-	// `agentproto app install` step).
+	// daemon's installed-app registry (`resolveAgentRefsForWorkflow`), and the
+	// app owns that AGENT.md. Resolve its canonical installed dir from the
+	// registry; never install, re-point or fall back to a bundled copy.
+	let appDir: string
 	try {
-		await mcpToolCall(daemon.endpoint, "app_install", { dir: appDir })
+		appDir = await resolveInstalledAppDir(daemon.endpoint, "@agentproto/repo-maintenance")
 	} catch (err) {
-		// Run from a linked worktree's build while the app is installed from a
-		// live checkout: the daemon refuses to re-point the global record into
-		// the worktree (it would break the app for every caller once the
-		// worktree is removed). Keep the installed copy and run anyway.
-		if (isWorktreeRepointRefusal(err)) {
-			process.stderr.write(
-				`agentproto maintain: kept the installed repo-maintenance app (not re-pointed into this worktree; ` +
-					`\`agentproto app install <dir> --repoint\` does that on purpose).\n`,
-			)
-		} else {
-			process.stderr.write(
-				`agentproto maintain: failed to install the repo-maintenance app: ${
-					err instanceof Error ? err.message : String(err)
-				}\n`,
-			)
-			return 1
-		}
+		process.stderr.write(`agentproto maintain: ${err instanceof Error ? err.message : String(err)}\n`)
+		return 1
 	}
+	const workflowPath = join(appDir, ".agentproto", "workflows", "maintain", "WORKFLOW.md")
 
 	// One full workflow per repo, sequential. Any failed run fails the
 	// command; later repos still run (a broken repo must not silently skip
