@@ -11,8 +11,7 @@ agentproto steward --apply            # one-shot: classify + act
 agentproto steward --legacy [--apply] [--ask-sessions] [--judge <auto|jev|agent>] [--wait]
 ```
 
-The [`session-steward` app](../../../packages/apps/session-steward/README.md)
-as three steps that share one persisted snapshot. **Needs a running daemon**
+The installable `@agentproto/session-steward` app, as three steps that share one persisted snapshot. **Needs a running daemon**
 (`agentproto serve`). Only `act --apply` (or the one-shot `--apply`) mutates
 anything.
 
@@ -139,7 +138,7 @@ agentproto steward --apply                          # classify + act in one go
 
 ## Scheduling it
 
-`packages/apps/session-steward/routines/session-steward-hourly` is an AIP-41
+The session-steward app ships a `session-steward-hourly` AIP-41
 `ROUTINE.md` template — hourly `session-steward-classify` with `apply: true`
 (classify, then act on that snapshot; latest snapshot only) — shipped
 `enabled: false`, so nothing starts closing sessions on install. Its own doc

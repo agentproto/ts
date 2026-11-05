@@ -2,7 +2,7 @@
  * `agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--require-operator-below-guard] [--review-preset <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]`
  *
  * Convenience shortcut over `agentproto workflow run-file` for the built-in
- * `repo-maintenance` app's `maintain` workflow (`@agentproto/apps`'s
+ * `repo-maintenance` app's `maintain` workflow (the installed app's
  * `repo-maintenance/.agentproto/workflows/maintain/WORKFLOW.md`): plan
  * worktree_gc + branch_gc, fan a reviewer agent out over every unmerged
  * branch candidate, verify every candidate got a verdict, optionally apply

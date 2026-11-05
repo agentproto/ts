@@ -13,7 +13,8 @@ import { join } from "node:path"
 const REPO_MAINT_DIR = "/state/apps/repo-maintenance"
 const STEWARD_DIR = "/state/apps/session-steward"
 
-let apps: Array<{ appId: string; dir: string }> = []
+let apps: Array<{ appId: string; dir: string; dirMissing?: boolean }> = []
+let pages: Array<{ items: Array<{ appId: string; dir: string; dirMissing?: boolean }>; nextCursor?: string }> | null = null
 const calls: Array<{ name: string; args: Record<string, unknown> }> = []
 
 vi.mock("../commands/workflow.js", async importOriginal => {
@@ -23,7 +24,11 @@ vi.mock("../commands/workflow.js", async importOriginal => {
 		withDaemon: vi.fn(async () => ({ ok: true, endpoint: { url: "http://127.0.0.1:9" } })),
 		mcpToolCall: vi.fn(async (_endpoint: unknown, name: string, args: Record<string, unknown>) => {
 			calls.push({ name, args })
-			if (name === "app_list") return apps
+			if (name === "app_list") {
+				if (!pages) return apps
+				const cursor = typeof args.cursor === "string" ? args.cursor : ""
+				return cursor ? (pages[1] ?? pages[0]) : pages[0]
+			}
 			if (name === "workflow_run_file") return { runId: "run_1", status: "running" }
 			return {}
 		}),
@@ -40,6 +45,7 @@ let out: string[]
 
 beforeEach(async () => {
 	calls.length = 0
+	pages = null
 	apps = [
 		{ appId: "@agentproto/repo-maintenance", dir: REPO_MAINT_DIR },
 		{ appId: "@agentproto/session-steward", dir: STEWARD_DIR },
@@ -78,6 +84,30 @@ describe("maintain resolves the installed repo-maintenance app", () => {
 		expect(await runMaintain(["--repo", process.cwd()])).toBe(1)
 		expect(calls.map(c => c.name)).toEqual(["app_list"])
 		expect(err.join("")).toContain('app "@agentproto/repo-maintenance" is not installed')
+		expect(err.join("")).toContain("does not auto-install")
+	})
+
+	it("follows app_list's cursor past the first page", async () => {
+		const filler = Array.from({ length: 200 }, (_, i) => ({ appId: `@agentproto/filler-${i}`, dir: `/state/apps/filler-${i}` }))
+		pages = [
+			{ items: filler, nextCursor: "page-2" },
+			{ items: [{ appId: "@agentproto/repo-maintenance", dir: REPO_MAINT_DIR }] },
+		]
+		expect(await runMaintain(["--repo", process.cwd()])).toBe(0)
+		expect(calls.filter(c => c.name === "app_list").map(c => c.args)).toEqual([
+			{ limit: 200 },
+			{ limit: 200, cursor: "page-2" },
+		])
+		const run = calls.find(c => c.name === "workflow_run_file")!
+		expect(run.args.path).toBe(join(REPO_MAINT_DIR, ".agentproto", "workflows", "maintain", "WORKFLOW.md"))
+	})
+
+	it("reports an installed record whose directory is gone instead of running a stale path", async () => {
+		apps = [{ appId: "@agentproto/repo-maintenance", dir: REPO_MAINT_DIR, dirMissing: true }]
+		expect(await runMaintain(["--repo", process.cwd()])).toBe(1)
+		expect(calls.map(c => c.name)).toEqual(["app_list"])
+		expect(err.join("")).toContain("no longer exists")
+		expect(err.join("")).toContain(REPO_MAINT_DIR)
 		expect(err.join("")).toContain("does not auto-install")
 	})
 })

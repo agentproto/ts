@@ -13701,14 +13701,28 @@ const LEGACY_STORE_APP_ID = "@agentproto/store"
  *  appStandaloneUrl links), preserving this request's query string verbatim. */
 export function normalizeStoreRedirectUrl(rawUrl: string): string {
   const queryIndex = rawUrl.indexOf("?")
-  const query = queryIndex >= 0 ? rawUrl.slice(queryIndex) : ""
-  return `${APP_STORE_UI_PATH}${query}`
+  const query = queryIndex >= 0 ? rawUrl.slice(queryIndex + 1) : ""
+  const params = new URLSearchParams(query)
+  // The retired builtin store accepted `?install=<appId>`; the installed App
+  // Store opens a catalog entry through `app=<appId>` + `view=detail`. Keep
+  // old links working without teaching the App Store a second dialect. An
+  // explicit `app` wins when both are present.
+  const install = params.get("install")
+  if (install !== null) {
+    if (params.get("app") === null) {
+      params.set("app", install)
+      if (params.get("view") === null) params.set("view", "detail")
+    }
+    params.delete("install")
+  }
+  const encoded = params.toString()
+  return `${APP_STORE_UI_PATH}${encoded ? `?${encoded}` : ""}`
 }
 
 /** True when the request path is the retired builtin store's UI, in either
  *  the literal-slash or %2F-encoded appId spelling. */
 function isLegacyStoreUiPath(pathname: string): boolean {
-  const m = /^\/apps\/(.+?)\/ui\/?$/.exec(pathname)
+  const m = /^\/apps\/(.+?)\/ui(?:\/.*)?$/.exec(pathname)
   if (!m) return false
   let id = m[1]!
   try {
@@ -13731,7 +13745,7 @@ function sendStoreInstallRequiredPage(res: ServerResponse): void {
 <p>The App Store app (<code>${APP_STORE_APP_ID}</code>) is not installed on this daemon.</p>
 <p>Install it from the catalog or run <code>agentproto app install &lt;dir&gt;</code>. agentproto never installs automatically.</p>
 </main></body></html>`
-  res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
+  res.writeHead(404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
   res.end(html)
 }
 /** `GET /apps/:appId/ui/assets/:file` — `:file` is captured raw and
