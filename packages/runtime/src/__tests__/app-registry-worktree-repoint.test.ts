@@ -1,6 +1,6 @@
 /**
  * Incident 2026-11-01: `agentproto maintain` run from a linked worktree's
- * build called `app_install {dir: <worktree>/packages/apps/repo-maintenance}`
+ * build called `app_install {dir: <worktree>/<app-dir>}`
  * and re-pointed the GLOBAL installed-app record into the worktree; once the
  * worktree was removed the app was `dir-missing` for every caller and nothing
  * repaired it. Two halves: an implicit re-point into a linked worktree is

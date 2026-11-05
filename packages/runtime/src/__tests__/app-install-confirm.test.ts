@@ -128,7 +128,7 @@ describe("appInstallConfirmationClass / buildAppInstallPreview", () => {
 function storeRegistry(): AppRegistry {
   const appRegistry = createAppRegistry()
   appRegistry.upsertApp({
-    appId: "@agentproto/store",
+    appId: "@agentproto/app-store",
     dir: "/nonexistent",
     agents: [],
     workflows: [],
@@ -144,7 +144,7 @@ describe("panel-path install guard (dispatchAllowlistedAppTool)", () => {
     const dispatchTool = vi.fn(async () => [])
     const first = await performBuiltinPanelToolCall(
       STORE_UI_TOOLS,
-      { appId: "@agentproto/store", tool: "app_install", args: payload },
+      { appId: "@agentproto/app-store", tool: "app_install", args: payload },
       { dispatchTool },
     )
     const body = JSON.parse((first as { content: { text: string }[] }).content[0]!.text)
@@ -161,7 +161,7 @@ describe("panel-path install guard (dispatchAllowlistedAppTool)", () => {
     const foreign = buildAppInstallPreview({ url: "https://x.test/other.git", sha: "fedcba" })
     const rejected = await performBuiltinPanelToolCall(
       STORE_UI_TOOLS,
-      { appId: "@agentproto/store", tool: "app_install", args: { ...payload, confirm: foreign.confirm } },
+      { appId: "@agentproto/app-store", tool: "app_install", args: { ...payload, confirm: foreign.confirm } },
       { dispatchTool },
     )
     expect(dispatchTool).not.toHaveBeenCalled()
@@ -172,13 +172,13 @@ describe("panel-path install guard (dispatchAllowlistedAppTool)", () => {
     const dispatchTool = vi.fn(async (_tool: string, _args: Record<string, unknown>) => ({ installed: true }))
     const first = await performBuiltinPanelToolCall(
       STORE_UI_TOOLS,
-      { appId: "@agentproto/store", tool: "app_install", args: payload },
+      { appId: "@agentproto/app-store", tool: "app_install", args: payload },
       { dispatchTool },
     )
     const preview = JSON.parse((first as { content: { text: string }[] }).content[0]!.text)
     const result = await performBuiltinPanelToolCall(
       STORE_UI_TOOLS,
-      { appId: "@agentproto/store", tool: "app_install", args: { ...payload, confirm: preview.confirm } },
+      { appId: "@agentproto/app-store", tool: "app_install", args: { ...payload, confirm: preview.confirm } },
       { dispatchTool },
     )
     expect(dispatchTool).toHaveBeenCalledWith("app_install", payload)

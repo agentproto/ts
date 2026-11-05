@@ -279,8 +279,6 @@ export interface StepSources {
   resolveSkillPackDir(): Promise<string | null>
   /** Latest published skill pack version, `null` when offline/slow. */
   latestSkillPackVersion(): Promise<string | null>
-  /** A built-in app dir resolvable from the CLI package, or `null`. */
-  resolveBuiltinAppDir(appId: string): Promise<string | null>
   /** Is an app with this id installed (`~/.agentproto/apps.json`)? */
   appInstalled(appId: string): boolean
   /** The daemon's `app_catalog` rows, or `null` when the daemon is

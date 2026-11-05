@@ -26,7 +26,6 @@ packages/corpus-presets/src/research/files.ts
 # and a stale bundle reaching main once — #1302).
 packages/apps/src/work-board/panel.generated.ts
 packages/apps/src/review-panel/panel.generated.ts
-packages/apps/src/store/panel.generated.ts
 
 # Generated Claude Code hook — regenerated from the canonical parser source by prebuild hooks
 packages/runtime-profile-standard/files/.claude/hooks/user-prompt-submit.mjs
@@ -52,15 +51,10 @@ packages/catalog-sync/generated/
 # agentproto daemon runtime state (workspace-local, never commit)
 .agentproto/
 
-# Exception: the repo-maintenance, session-steward and model-catalog-watch
-# apps' checked-in bundled-app source (APP.md + agents/ + workflows/) — a
-# hand-authored bundle, not daemon runtime state. `loadAppHandle`'s contract
-# hardcodes `<dir>/.agentproto/APP.md`, so this directory name can't be
-# avoided for a real app bundle.
-!packages/apps/repo-maintenance/.agentproto/
-!packages/apps/repo-maintenance/.agentproto/**
-!packages/apps/session-steward/.agentproto/
-!packages/apps/session-steward/.agentproto/**
+# Exception: model-catalog-watch's checked-in bundled-app source (APP.md +
+# agents/ + workflows/) - a hand-authored bundle, not daemon runtime state.
+# `loadAppHandle`'s contract hardcodes `<dir>/.agentproto/APP.md`, so this
+# directory name can't be avoided for a real app bundle.
 !packages/apps/model-catalog-watch/.agentproto/
 !packages/apps/model-catalog-watch/.agentproto/**
 

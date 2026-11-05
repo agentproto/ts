@@ -91,8 +91,23 @@ describe("installed App Store routing", () => {
     expect(APP_STORE_UI_PATH).toBe("/apps/@agentproto/app-store/ui")
     expect(normalizeStoreRedirectUrl("/store")).toBe("/apps/@agentproto/app-store/ui")
     expect(normalizeStoreRedirectUrl("/store?a=1&b=2")).toBe("/apps/@agentproto/app-store/ui?a=1&b=2")
+  })
+
+  it("translates the retired ?install= deep link to the App Store's app= detail form", () => {
     expect(normalizeStoreRedirectUrl("/store?install=%40acme%2Fgreeter")).toBe(
-      "/apps/@agentproto/app-store/ui?install=%40acme%2Fgreeter",
+      "/apps/@agentproto/app-store/ui?app=%40acme%2Fgreeter&view=detail",
+    )
+    // Plain (unescaped) app ids translate the same way.
+    expect(normalizeStoreRedirectUrl("/store?install=@acme/greeter")).toBe(
+      "/apps/@agentproto/app-store/ui?app=%40acme%2Fgreeter&view=detail",
+    )
+    // A caller that already names the supported `app` wins; install is dropped.
+    expect(normalizeStoreRedirectUrl("/store?install=@old/x&app=@new/y&q=greet")).toBe(
+      "/apps/@agentproto/app-store/ui?app=%40new%2Fy&q=greet",
+    )
+    // An explicit view survives translation.
+    expect(normalizeStoreRedirectUrl("/store?install=@acme%2Fgreeter&view=installed&cat=dev")).toBe(
+      "/apps/@agentproto/app-store/ui?view=installed&cat=dev&app=%40acme%2Fgreeter",
     )
   })
 
@@ -104,9 +119,10 @@ describe("installed App Store routing", () => {
         `${srv.base}/store?install=%40acme%2Fgreeter`,
         `${srv.base}/apps/@agentproto/store/ui`,
         `${srv.base}/apps/%40agentproto%2Fstore/ui`,
+        `${srv.base}/apps/@agentproto/store/ui/some/legacy/subroute`,
       ]) {
         const res = await fetch(url, { redirect: "manual" })
-        expect(res.status).toBe(200)
+        expect(res.status).toBe(404)
         expect(res.headers.get("content-type")).toContain("text/html")
         const html = await res.text()
         expect(html).toContain("App Store not installed")
@@ -129,16 +145,20 @@ describe("installed App Store routing", () => {
 
       const res2 = await fetch(`${srv.base}/store?install=%40acme%2Fgreeter`, { redirect: "manual" })
       expect(res2.status).toBe(302)
-      expect(res2.headers.get("location")).toBe("/apps/@agentproto/app-store/ui?install=%40acme%2Fgreeter")
+      expect(res2.headers.get("location")).toBe("/apps/@agentproto/app-store/ui?app=%40acme%2Fgreeter&view=detail")
 
       for (const legacy of [
         `${srv.base}/apps/@agentproto/store/ui`,
         `${srv.base}/apps/%40agentproto%2Fstore/ui`,
+        `${srv.base}/apps/@agentproto/store/ui/some/legacy/subroute`,
       ]) {
         const old = await fetch(`${legacy}?install=%40acme%2Fgreeter`, { redirect: "manual" })
         expect(old.status).toBe(302)
-        expect(old.headers.get("location")).toBe("/apps/@agentproto/app-store/ui?install=%40acme%2Fgreeter")
+        expect(old.headers.get("location")).toBe("/apps/@agentproto/app-store/ui?app=%40acme%2Fgreeter&view=detail")
       }
+      // A non-store app path is not swallowed by the legacy matcher.
+      const other = await fetch(`${srv.base}/apps/@agentproto/other/ui`, { redirect: "manual" })
+      expect(other.status).not.toBe(302)
     } finally {
       await srv.stop()
       await rm(root, { recursive: true, force: true })

@@ -14,27 +14,39 @@ import type { DaemonEndpoint } from "./_daemon-helpers.js"
 export interface InstalledAppRow {
   appId?: unknown
   dir?: unknown
+  dirMissing?: unknown
 }
 
 /** The exact error shown when a required app is not in the daemon registry. */
 export function installRequiredMessage(appId: string): string {
   return (
-    `app "${appId}" is not installed. Install it from the App Store or run ` +
-    `\`agentproto app install <dir>\` once for its source checkout; this command ` +
-    `does not auto-install or re-point apps.`
+    `app "${appId}" is not installed. Install it from its source checkout with ` +
+    `\`agentproto app install <dir>\`, or from the App Store once its catalog ` +
+    `entry is published; this command does not auto-install or re-point apps.`
   )
 }
 
-/** Read installed app rows, tolerating a bare array or a paged envelope. */
+/** Follow `app_list`'s cursor to the end (the tool pages at 200 by default). */
 export async function listInstalledApps(endpoint: DaemonEndpoint): Promise<InstalledAppRow[]> {
-  const raw = (await mcpToolCall(endpoint, "app_list", { limit: 200 })) as unknown
-  if (Array.isArray(raw)) return raw as InstalledAppRow[]
-  if (raw && typeof raw === "object") {
-    const obj = raw as { items?: unknown; apps?: unknown }
-    if (Array.isArray(obj.items)) return obj.items as InstalledAppRow[]
-    if (Array.isArray(obj.apps)) return obj.apps as InstalledAppRow[]
+  const rows: InstalledAppRow[] = []
+  let cursor: string | undefined
+  // A malformed/looping cursor must not hang the CLI; 50 pages is far beyond
+  // any real registry.
+  for (let page = 0; page < 50; page++) {
+    const raw = (await mcpToolCall(endpoint, "app_list", {
+      limit: 200,
+      ...(cursor ? { cursor } : {}),
+    })) as unknown
+    if (Array.isArray(raw)) return raw as InstalledAppRow[]
+    if (!raw || typeof raw !== "object") return rows
+    const obj = raw as { items?: unknown; apps?: unknown; nextCursor?: unknown }
+    const items = Array.isArray(obj.items) ? obj.items : Array.isArray(obj.apps) ? obj.apps : undefined
+    if (!items) return rows
+    rows.push(...(items as InstalledAppRow[]))
+    if (typeof obj.nextCursor !== "string" || obj.nextCursor.length === 0) return rows
+    cursor = obj.nextCursor
   }
-  return []
+  return rows
 }
 
 /** The installed directory for `appId`, or an install-required error. */
@@ -46,6 +58,13 @@ export async function resolveInstalledAppDir(
   const record = apps.find(row => row.appId === appId)
   if (!record || typeof record.dir !== "string" || record.dir.length === 0) {
     throw new Error(installRequiredMessage(appId))
+  }
+  if (record.dirMissing === true) {
+    throw new Error(
+      `app "${appId}" is installed at "${record.dir}", but that directory no longer exists. ` +
+        `Reinstall it from its source checkout with \`agentproto app install <dir>\`; ` +
+        `this command does not auto-install or re-point apps.`,
+    )
   }
   return record.dir
 }

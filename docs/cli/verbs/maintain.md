@@ -4,9 +4,10 @@
 agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--review-preset <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]
 ```
 
-Convenience shortcut over `agentproto workflow run-file` for the built-in
-[`repo-maintenance` app](../../../packages/apps/repo-maintenance/README.md)'s
-`maintain` workflow. **Needs a running daemon** (`agentproto serve`) — unlike
+Convenience shortcut over `agentproto workflow run-file` for the installable
+`@agentproto/repo-maintenance` app's `maintain` workflow. It resolves the app
+from the daemon's installed registry; install it first (App Store or
+`agentproto app install <dir>`). **Needs a running daemon** (`agentproto serve`) — unlike
 [`branch gc`](./branch.md) and [`worktree gc`](./worktree.md), the workflow's
 review step spawns real agent sessions.
 
@@ -128,8 +129,7 @@ agentproto maintain --repo ~/code/my-app --wait
 
 ## Scheduling it
 
-`packages/apps/repo-maintenance/routines/` ships two AIP-41 `ROUTINE.md`
-templates targeting the same `maintain` workflow, both `enabled: false`:
+The repo-maintenance app ships two AIP-41 `ROUTINE.md` templates targeting the same `maintain` workflow, both `enabled: false`:
 `repo-maintenance-daily` (plan + review, no apply) and
 `repo-maintenance-weekly` (`applyMerged: true` + `applyReviewed: true`; drop
 `applyReviewed` to keep the weekly apply reclaim-class only). See that

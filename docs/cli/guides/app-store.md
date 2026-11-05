@@ -1,17 +1,15 @@
 # App Store
 
-The daemon ships a builtin **App Store panel** at `/store`: a point-and-click
-surface over the same verbs the MCP tools expose, so installing an app
-([distribute an app](distribute-an-app.md)) never requires a CLI session.
+The App Store is an installable first-party app, not a daemon builtin:
+`@agentproto/app-store`. `/store` redirects to its standalone UI at
+`/apps/@agentproto/app-store/ui` once it is installed. When it is absent the
+daemon serves a small install-required page (HTTP 404) and never installs,
+re-points or resurrects the retired builtin store.
 
 ```bash
-agentproto serve   # then open http://127.0.0.1:<port>/store in a browser
+agentproto app install <app-store-dir>   # or install it from the catalog
+agentproto serve                          # then open http://127.0.0.1:<port>/store
 ```
-
-`/store` redirects to the panel's standalone UI
-(`/apps/@agentproto/store/ui`). The panel is a daemon builtin, like the
-sessions panel: nothing to install, and it always shows up under
-`app_catalog` (category `builtin`).
 
 ## What the shelf shows
 
@@ -34,7 +32,7 @@ sessions panel: nothing to install, and it always shows up under
 
 ## App detail view
 
-Click a card's title or icon to open `?app=<appId>` (with a "← Back to store"
+Click a card's title or icon to open `?app=<appId>` (with a "Back to store"
 link). It shows the icon, publisher, version and update badge, license, tier,
 size, origin and catalog, requires, the pinned source, the install and data
 dirs (with a warning when one is missing), the app's agents and workflows, and
@@ -53,9 +51,11 @@ behaviour; the confirmation applies only to installs driven from an app UI.
 
 ## Deep link
 
-Open the store with `?install=<appId>` to pre-select and scroll to an entry
-and open its install confirmation, so other pages (the empty states of the
-apps tree, S7) can send a user straight to the shelf.
+The App Store opens an app's detail view with `?app=<appId>`. Older links use
+the retired builtin store's `?install=<appId>` form; the daemon's `/store`
+(and the retired `/apps/@agentproto/store/ui/...` paths) translate it:
+`install=<appId>` becomes `app=<appId>&view=detail`. An explicit `app=` wins
+when both are present.
 
 Related pages: [distribute an app](distribute-an-app.md),
 [app verb reference](../verbs/app.md).

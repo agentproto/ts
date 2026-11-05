@@ -3,8 +3,7 @@
 A built-in agentproto app on top of `scripts/catalog-sync/run-all.mjs` and
 the `catalog_diff` MCP tool (`@agentproto/runtime`, backed by `diffCatalog`
 in `@agentproto/model-intel`). Ships as a hand-authored bundled app
-(`.agentproto/APP.md` + `workflows/`) like `repo-maintenance` and
-`session-steward`.
+(`.agentproto/APP.md` + `workflows/`).
 
 ## What it does
 
