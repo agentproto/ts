@@ -84,8 +84,9 @@ agentproto cron remove <id>
 ## Routines (AIP-41): shipped, not activated
 
 `ROUTINE.md` files ([AIP-41](https://agentproto.sh/docs)) exist as a second
-scheduling surface: five ship inside `packages/` (session-steward,
-repo-maintenance, worktree-gc, and friends). None are activated in practice:
+scheduling surface: several ship with the workflow packages (worktree-gc and
+friends) and the installable apps (session-steward, repo-maintenance). None
+are activated in practice:
 every shipped and workspace routine is `enabled: false`, and there is no
 `agentproto routine` verb (triggering is the `routine_trigger` MCP tool).
 Status: Experimental. Cron is the scheduling primitive to use today.
