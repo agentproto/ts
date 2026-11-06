@@ -5733,7 +5733,7 @@ export async function startHttpServer(
           return
         }
 
-        // GET /store — the App Store's short url, redirecting to the
+        // GET /store, the App Store's short url, redirecting to the
         // INSTALLED @agentproto/app-store app's standalone UI at the same
         // encoded spelling appStandaloneUrl (packages/vscode) emits, with the
         // query string preserved (?install=<appId> deep-links a catalog
@@ -13695,7 +13695,7 @@ export const APP_STORE_UI_PATH = `/apps/${APP_STORE_APP_ID.split("/")[0]}/${APP_
 const LEGACY_STORE_APP_ID = "@agentproto/store"
 
 /** `GET /store`'s redirect target: the installed App Store's standalone UI
- *  path (the @ kept literal, the `/`s kept — the standalone route's `(.+)`
+ *  path (the @ kept literal, the `/`s kept, the standalone route's `(.+)`
  *  appId group accepts either the literal-slash or the %2F-encoded spelling,
  *  and the literal one is what a browser's location bar shows for
  *  appStandaloneUrl links), preserving this request's query string verbatim. */

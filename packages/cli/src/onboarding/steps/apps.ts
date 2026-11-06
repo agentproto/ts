@@ -1,5 +1,5 @@
 /**
- * apps — surface the daemon's `app_catalog` (`featured` entries, not
+ * apps, surface the daemon's `app_catalog` (`featured` entries, not
  * installed) as an opt-in proposal: offered interactively, never applied
  * under --yes, and a silent no-op when the daemon (or its catalog) is
  * unreachable.
