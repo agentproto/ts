@@ -7,7 +7,7 @@ agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed
 Convenience shortcut over `agentproto workflow run-file` for the installable
 `@agentproto/repo-maintenance` app's `maintain` workflow. It resolves the app
 from the daemon's installed registry; install it first (App Store or
-`agentproto app install <dir>`). **Needs a running daemon** (`agentproto serve`) — unlike
+`agentproto app install <dir>`). **Needs a running daemon** (`agentproto serve`) - unlike
 [`branch gc`](./branch.md) and [`worktree gc`](./worktree.md), the workflow's
 review step spawns real agent sessions.
 

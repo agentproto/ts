@@ -387,7 +387,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         { resourceUri, builtinTools: WORK_BOARD_UI_TOOLS },
       )
     }),
-    // agentproto.openStore — the installed App Store's launcher. The Store
+    // agentproto.openStore - the installed App Store's launcher. The Store
     // is a normal installed app now (no builtin `@agentproto/store`), so
     // open its own UI panel and let it dispatch through app_tool_call/gateway
     // exactly like every other installed app. Never auto-install: an absent
