@@ -43,7 +43,12 @@ import {
   type TunnelHealth,
   type TunnelIdentity,
 } from "./remote-providers/types.js"
-import { createLinkGuard, parseTtlMs, type LinkGuard } from "./remote-providers/link-guard.js"
+import {
+  createLinkGuard,
+  parseTtlMs,
+  type GuardLinkInfo,
+  type LinkGuard,
+} from "./remote-providers/link-guard.js"
 
 export type TunnelStatus = "starting" | "active" | "stopped" | "error"
 
@@ -795,6 +800,50 @@ export class TunnelRegistry {
     entry.desc.url = appendToken(entry.desc.publicUrl, handle.token)
     this.schedulePersist()
     return { ...entry.desc }
+  }
+
+  private guardOf(idOrName: string): LinkGuard {
+    const entry = this.findEntryByIdOrName(idOrName)
+    if (!entry) {
+      throw new Error(`no tunnel "${idOrName}", use tunnel_list to see current ids`)
+    }
+    if (!entry.guard) {
+      throw new Error(
+        `tunnel "${idOrName}" has no access guard to issue links from ` +
+          `(created with access: "public", or not currently active)`,
+      )
+    }
+    return entry.guard
+  }
+
+  /**
+   * Issue one more link for a private tunnel, with its own name and expiry,
+   * leaving the default link and every other named link untouched. The
+   * returned `url` carries the token and is the only time it is visible;
+   * nothing here is persisted (links die with the guard on a daemon restart,
+   * like the default one). The token carries no caller identity.
+   */
+  createLink(
+    idOrName: string,
+    input: { label?: string; ttl?: string } = {},
+  ): GuardLinkInfo & { url: string } {
+    const guard = this.guardOf(idOrName)
+    const entry = this.findEntryByIdOrName(idOrName)!
+    const { token, ...info } = guard.createLink({
+      ...(input.label !== undefined ? { label: input.label } : {}),
+      ...(input.ttl ? { ttlMs: parseTtlMs(input.ttl) } : {}),
+    })
+    return { ...info, url: appendToken(entry.desc.publicUrl, token) }
+  }
+
+  /** Links of a private tunnel (never their tokens). */
+  listLinks(idOrName: string): GuardLinkInfo[] {
+    return this.guardOf(idOrName).listLinks()
+  }
+
+  /** Revoke one link by id or label; every other link keeps working. */
+  revokeLink(idOrName: string, linkIdOrLabel: string): GuardLinkInfo {
+    return this.guardOf(idOrName).revokeLink(linkIdOrLabel)
   }
 
   async shutdown(): Promise<void> {

@@ -10860,6 +10860,9 @@ async function handlePresets(
  *   DELETE /tunnels/:id          → { ok, tunnelId }  (stop)
  *   DELETE /tunnels/:id?purge=true → { ok, tunnelId, deleted } (stop + delete remote state)
  *   POST   /tunnels/:id/revoke   → TunnelDescriptor (fresh signed link, tunnel stays up)
+ *   POST   /tunnels/:id/links    { label?, ttl? } → link + one-time `url` (named link)
+ *   GET    /tunnels/:id/links    → { links } (never tokens)
+ *   DELETE /tunnels/:id/links/:link → link (revoke one by id or label)
  *   POST   /tunnels/login        { slug, logout? } → device-login prompt / state (no token)
  *   GET    /tunnels/login?slug=  → login state, never starts a login
  *   PUT    /tunnels/providers/:slug  { …fields } → setup_tunnel_provider over HTTP
@@ -11001,6 +11004,38 @@ async function handleTunnels(
       })
     }
     return true
+  }
+
+  const linksMatch = path.match(/^\/tunnels\/([^/]+)\/links(?:\/([^/]+))?$/)
+  if (linksMatch) {
+    try {
+      const idOrName = decodeURIComponent(linksMatch[1] ?? "")
+      if (req.method === "GET" && !linksMatch[2]) {
+        json(200, { links: registry.listLinks(idOrName) })
+        return true
+      }
+      if (req.method === "POST" && !linksMatch[2]) {
+        const body = (await readJsonBody(req)) as Record<string, unknown> | null
+        json(
+          200,
+          registry.createLink(idOrName, {
+            ...(typeof body?.label === "string" ? { label: body.label } : {}),
+            ...(typeof body?.ttl === "string" ? { ttl: body.ttl } : {}),
+          }),
+        )
+        return true
+      }
+      if (req.method === "DELETE" && linksMatch[2]) {
+        json(200, registry.revokeLink(idOrName, decodeURIComponent(linksMatch[2])))
+        return true
+      }
+    } catch (err) {
+      json(400, {
+        error: "link_failed",
+        message: err instanceof Error ? err.message : String(err),
+      })
+      return true
+    }
   }
 
   const hostnamesMatch = path.match(/^\/tunnels\/([^/]+)\/hostnames(?:\/([^/]+))?$/)

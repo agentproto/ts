@@ -227,7 +227,7 @@ coding-CLI orchestration:
 | `session_events_poll` | Drain runtime events |
 | `adapter_list` / `harness_list` | List installed agent harnesses; same payload, `harness_list` is the canonical spelling (`adapter_list` stays for older clients and daemons) |
 | `mcp_discovered_list` | MCPs discovered from other CLIs on this machine |
-| `tunnel_create` / `tunnel_list` / `tunnel_revoke` | Manage reverse tunnels (private by default; `tunnel_revoke` invalidates the signed link) |
+| `tunnel_create` / `tunnel_list` / `tunnel_revoke` / `tunnel_link` | Manage reverse tunnels (private by default; `tunnel_revoke` invalidates every signed link, `tunnel_link` issues, lists and revokes named links one by one) |
 | `file_read` / `file_write` / `file_list` | Workspace filesystem |
 | `browser_navigate` / `browser_extract_text` / `browser_scroll` / … | Browser page tools, forwarded to the Bureau MCP |
 | `session_usage` | Per-session cost + token usage, live |

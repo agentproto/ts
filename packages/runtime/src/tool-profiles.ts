@@ -231,6 +231,7 @@ export const ADMIN_PROFILE_TOOLS: readonly string[] = [
   "tunnel_add_hostname",
   "tunnel_create",
   "tunnel_delete",
+  "tunnel_link",
   "tunnel_list",
   "tunnel_login",
   "tunnel_remove_hostname",

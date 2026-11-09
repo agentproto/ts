@@ -9,6 +9,9 @@
  * `agentproto tunnel add-hostname <id-or-name> <fqdn> [--json]`
  * `agentproto tunnel remove-hostname <id-or-name> <fqdn> [--json]`
  * `agentproto tunnel revoke <id-or-name> [--json]`
+ * `agentproto tunnel link create <id-or-name> [--label <name>] [--ttl <1h|24h|7d>] [--json]`
+ * `agentproto tunnel link list <id-or-name> [--json]`
+ * `agentproto tunnel link revoke <id-or-name> <link-id-or-label> [--json]`
  * `agentproto tunnel status <id-or-name> [--json]`
  *
  * Manage public tunnels via the daemon's /tunnels HTTP routes.
@@ -43,12 +46,19 @@ Usage:
   agentproto tunnel add-hostname    <id-or-name> <fqdn> [--json]
   agentproto tunnel remove-hostname <id-or-name> <fqdn> [--json]
   agentproto tunnel revoke <id-or-name> [--json]
+  agentproto tunnel link create <id-or-name> [--label <name>] [--ttl <1h|24h|7d>] [--json]
+  agentproto tunnel link list   <id-or-name> [--json]
+  agentproto tunnel link revoke <id-or-name> <link-id-or-label> [--json]
   agentproto tunnel status <id-or-name> [--json]
 
 Private by default: unless --public is passed, an access guard sits in
 front of the target — share the printed \`url\` (a signed link, default TTL
 24h), not the bare tunnel host. \`tunnel revoke\` invalidates it instantly
 without stopping the tunnel; \`tunnel stop\` tears everything down.
+\`tunnel link\` issues extra named links with their own expiry and revokes
+them one by one; the token is printed once, \`link list\` never shows it.
+\`tunnel link\` issues extra named links with their own expiry and revokes
+them one by one; the token is printed once, \`link list\` never shows it.
 
 Discovers the daemon the same layered way \`agentproto sessions\` does — see
 \`agentproto sessions --help\` or this package's README ("Discovery + token")
@@ -111,6 +121,7 @@ export async function runTunnel(args: readonly string[]): Promise<number> {
   if (sub === "add-hostname") return runHostname("add", args.slice(1))
   if (sub === "remove-hostname") return runHostname("remove", args.slice(1))
   if (sub === "revoke") return runRevoke(args.slice(1))
+  if (sub === "link") return runLink(args.slice(1))
   if (sub === "status") return runStatus(args.slice(1))
 
   if (!sub) {
@@ -119,7 +130,7 @@ export async function runTunnel(args: readonly string[]): Promise<number> {
   }
   process.stderr.write(
     `agentproto tunnel: unknown subcommand "${sub}"\n` +
-      `  Known: create | list | stop | purge | login | add-hostname | remove-hostname | revoke | status\n`,
+      `  Known: create | list | stop | purge | login | add-hostname | remove-hostname | revoke | link | status\n`,
   )
   return 2
 }
@@ -590,6 +601,103 @@ async function runRevoke(args: readonly string[]): Promise<number> {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     process.stderr.write(`agentproto tunnel revoke: ${msg}\n`)
+    return 1
+  }
+}
+
+// ── link ──────────────────────────────────────────────────────────────
+
+interface GuardLink {
+  id: string
+  label?: string
+  createdAt: string
+  expiresAt: string
+  revokedAt?: string
+  status: "active" | "expired" | "revoked"
+}
+
+async function runLink(args: readonly string[]): Promise<number> {
+  const action = args[0]
+  const verb = `agentproto tunnel link ${action ?? ""}`.trim()
+  if (action !== "create" && action !== "list" && action !== "revoke") {
+    process.stderr.write(
+      "agentproto tunnel link: expected create | list | revoke.\n" +
+        "  Try: agentproto tunnel link create <id-or-name> --label alice --ttl 24h\n",
+    )
+    return 2
+  }
+  const { values, positionals } = parseArgs({
+    args: [...args.slice(1)],
+    allowPositionals: true,
+    strict: true,
+    options: {
+      label: { type: "string" },
+      ttl: { type: "string" },
+      json: { type: "boolean" },
+    },
+  })
+  const [id, link] = positionals
+  if (!id || (action === "revoke" && !link)) {
+    process.stderr.write(
+      `${verb}: missing arguments.\n` +
+        `  Try: ${action === "revoke" ? `${verb} <id-or-name> <link-id-or-label>` : `${verb} <id-or-name>`}\n`,
+    )
+    return 2
+  }
+
+  const report = await discoverDaemon()
+  if (!report.found) {
+    printNoDaemonError(report, verb)
+    return 2
+  }
+  const endpoint = report.found
+  const base = `${endpoint.url}/tunnels/${encodeURIComponent(id)}/links`
+
+  try {
+    if (action === "list") {
+      const { links } = await httpGetJson<{ links: GuardLink[] }>(base)
+      if (values.json) {
+        process.stdout.write(JSON.stringify(links, null, 2) + "\n")
+      } else if (links.length === 0) {
+        process.stdout.write("No links.\n")
+      } else {
+        process.stdout.write(
+          `${"ID".padEnd(10)}  ${"LABEL".padEnd(20)}  ${"STATUS".padEnd(8)}  EXPIRES\n`,
+        )
+        for (const l of links) {
+          process.stdout.write(
+            `${l.id.padEnd(10)}  ${(l.label ?? "(default)").padEnd(20)}  ${l.status.padEnd(8)}  ${l.expiresAt}\n`,
+          )
+        }
+      }
+      return 0
+    }
+    if (action === "create") {
+      const body: Record<string, unknown> = {}
+      if (values.label) body.label = values.label
+      if (values.ttl) body.ttl = values.ttl
+      const created = await httpPostJson<GuardLink & { url: string }>(base, body, endpoint.token)
+      if (values.json) {
+        process.stdout.write(JSON.stringify(created, null, 2) + "\n")
+      } else {
+        process.stdout.write(
+          `link created  id=${created.id}${created.label ? `  label=${created.label}` : ""}\n` +
+            `  url      ${created.url}\n` +
+            `  expires  ${created.expiresAt}\n` +
+            "  The token is shown once; `link list` will not print it again.\n",
+        )
+      }
+      return 0
+    }
+    const revoked = await httpDelete<GuardLink>(`${base}/${encodeURIComponent(link!)}`, endpoint.token)
+    if (values.json) {
+      process.stdout.write(JSON.stringify(revoked, null, 2) + "\n")
+    } else {
+      process.stdout.write(`link revoked  id=${revoked.id}${revoked.label ? `  label=${revoked.label}` : ""}\n`)
+    }
+    return 0
+  } catch (err) {
+    process.stderr.write(`${verb}: ${err instanceof Error ? err.message : String(err)}\n`)
     return 1
   }
 }

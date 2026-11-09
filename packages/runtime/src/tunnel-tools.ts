@@ -12,7 +12,8 @@
  *                    tunnel, DNS) + forget the descriptor
  *   tunnel_add_hostname / tunnel_remove_hostname
  *                    hostname swap with overlap (cloudflare-managed)
- *   tunnel_revoke    instantly invalidate a private tunnel's link without stopping it
+ *   tunnel_revoke    instantly invalidate EVERY link of a private tunnel without stopping it
+ *   tunnel_link      named, expiring links per tunnel: create | list | revoke one
  *   tunnel_status    read-only descriptor for one tunnel
  *
  * Designed parallel to session-tools.ts — same error-shape, same style.
@@ -423,6 +424,53 @@ export function registerTunnelTools(
         return text(desc)
       } catch (err) {
         return errText("tunnel_revoke", err)
+      }
+    },
+  )
+
+  // ── tunnel_link ────────────────────────────────────────────────
+  server.tool(
+    "tunnel_link",
+    "Manage the named links of a private tunnel, one by one. `action` is " +
+      "`create` (mint a link with an optional `label` and `ttl`; the `url` " +
+      "carrying the token is returned ONCE, it is never shown again), `list` " +
+      "(id, label, createdAt, expiresAt, status; never the token) or `revoke` " +
+      "(cut one link by `link` = its id or label, every other link keeps " +
+      "working). A link is an opaque random token: it carries no session or " +
+      "caller identity and adds no restriction, whoever holds it gets exactly " +
+      "what the tunnel's target serves. Links live in daemon memory and die " +
+      "on a daemon restart, like the tunnel's default link. `tunnel_revoke` " +
+      "still invalidates every link at once. Errors for a `public:true` tunnel.",
+    {
+      tunnelId: z.string().min(1).describe("Tunnel id (UUID from `tunnel_create`) or the name slug."),
+      action: z.enum(["create", "list", "revoke"]).describe("What to do with the tunnel's links."),
+      label: z
+        .string()
+        .optional()
+        .describe("`create`: name for the link (1-64 chars, unique among active links)."),
+      ttl: z
+        .string()
+        .optional()
+        .describe('`create`: lifetime of this link, "1h" | "24h" | "7d" (default: the tunnel\'s ttl, clamped to [1m, 30d]).'),
+      link: z.string().optional().describe("`revoke`: id or label of the link to revoke."),
+    },
+    async input => {
+      try {
+        if (input.action === "create") {
+          return text(
+            registry.createLink(input.tunnelId, {
+              ...(input.label !== undefined ? { label: input.label } : {}),
+              ...(input.ttl ? { ttl: input.ttl } : {}),
+            }),
+          )
+        }
+        if (input.action === "list") {
+          return text({ links: registry.listLinks(input.tunnelId) })
+        }
+        if (!input.link) throw new Error("`link` (id or label) is required to revoke")
+        return text(registry.revokeLink(input.tunnelId, input.link))
+      } catch (err) {
+        return errText("tunnel_link", err)
       }
     },
   )

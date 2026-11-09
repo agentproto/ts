@@ -13,6 +13,9 @@ agentproto tunnel login  <provider> [--logout] [--no-wait] [--json]
 agentproto tunnel add-hostname    <id-or-name> <fqdn> [--json]
 agentproto tunnel remove-hostname <id-or-name> <fqdn> [--json]
 agentproto tunnel revoke <id-or-name> [--json]
+agentproto tunnel link create <id-or-name> [--label <name>] [--ttl <1h|24h|7d>] [--json]
+agentproto tunnel link list   <id-or-name> [--json]
+agentproto tunnel link revoke <id-or-name> <link-id-or-label> [--json]
 agentproto tunnel status <id-or-name> [--json]
 ```
 
@@ -27,8 +30,10 @@ The bare tunnel host (`publicUrl`) rejects every request that lacks a valid
 token or cookie — share the printed `url` instead, a signed link (random
 bearer token, default TTL 24h). The guard also adds `X-Robots-Tag: noindex`
 and blocks a dev server's own `/@fs/` paths and `*.map` source maps.
-`tunnel revoke` invalidates the current link instantly without stopping the
+`tunnel revoke` invalidates every link instantly without stopping the
 tunnel and returns a fresh one; `tunnel stop` tears everything down.
+To share one tunnel with several people, issue one named link each with
+`tunnel link create` and cut them one by one with `tunnel link revoke`.
 
 Requires a running daemon ([`serve.md`](./serve.md) or
 [`daemon.md`](./daemon.md)). Discovery follows the same layered order as
@@ -256,14 +261,47 @@ and `DELETE /tunnels/:id/hostnames/:fqdn`. See *Managed Cloudflare tunnels*.
 
 ### `revoke <id-or-name>`
 
-Invalidates every link and cookie issued so far for a private tunnel,
-without stopping it, via `POST /tunnels/:id/revoke`. Rotates the guard's
-signing secret and prints a fresh signed `url` on a new TTL window. Errors
-for a `--public` tunnel (no guard) or a tunnel that is not active.
+Invalidates every link and cookie issued so far for a private tunnel (the
+default link and every named link), without stopping it, via
+`POST /tunnels/:id/revoke`, and prints a fresh signed `url` on a new TTL
+window. Errors for a `--public` tunnel (no guard) or a tunnel that is not
+active. To cut a single link, use `link revoke`.
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--json` | `false` | Emit the updated tunnel descriptor as JSON. |
+
+### `link create|list|revoke <id-or-name> ...`
+
+Named links for a private tunnel, issued and revoked one at a time, via
+`POST /tunnels/:id/links`, `GET /tunnels/:id/links` and
+`DELETE /tunnels/:id/links/:link`. The MCP tool is `tunnel_link` with
+`action: "create" | "list" | "revoke"`.
+
+- `link create` mints a link with an optional `--label` (1-64 characters,
+  unique among the active links) and its own `--ttl` (default: the tunnel's
+  ttl, clamped to 1 minute to 30 days). It prints the `url` carrying the
+  token **once**; the token is never shown again.
+- `link list` prints id, label, status (`active`, `expired`, `revoked`) and
+  expiry for every tracked link, the tunnel's default link included (shown
+  as `(default)`). It never prints a token.
+- `link revoke <id-or-name> <link-id-or-label>` cuts one link and its
+  cookies at the next request; every other link keeps working. Revoking an
+  already revoked link is a no-op; an unknown id or label is an error.
+
+A link is an opaque random token (256 bits). It carries no session, caller
+or Telegram identity, and it adds no restriction: whoever holds it gets
+exactly what the tunnel's target serves. The daemon keeps only a hash of
+each token, in memory: links die with the tunnel's guard on a daemon
+restart, exactly like the default link, and at most 100 links are tracked
+per tunnel (revoked and expired ones are pruned first). Errors for a
+`--public` tunnel (no guard).
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--label <name>` | none | `create`: name of the link. |
+| `--ttl <dur>` | tunnel's ttl | `create`: lifetime of this link. |
+| `--json` | `false` | Emit JSON (`create` includes the one-time `url`). |
 
 ### `status <id-or-name>`
 
@@ -307,6 +345,12 @@ agentproto tunnel create --port 4000 --public
 
 # Rotate a leaked link without stopping the tunnel
 agentproto tunnel revoke vite-preview
+
+# Share with two people, then cut one of them
+agentproto tunnel link create prod-preview --label alice --ttl 24h
+agentproto tunnel link create prod-preview --label bob --ttl 7d
+agentproto tunnel link list prod-preview
+agentproto tunnel link revoke prod-preview alice
 
 # Inspect one
 agentproto tunnel status prod-preview

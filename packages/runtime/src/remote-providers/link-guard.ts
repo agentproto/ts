@@ -17,9 +17,11 @@
  *     browser history / the Referer header after that);
  *   - enforces a TTL — a request after `expiresAt` is rejected even with a
  *     once-valid token;
- *   - can be revoked instantly ({@link LinkGuard.revoke}) — it rotates the
- *     signing secret, so every token and cookie issued so far stops
- *     verifying immediately, independent of the TTL;
+ *   - can be revoked instantly ({@link LinkGuard.revoke}): every token and
+ *     cookie issued so far stops verifying immediately, independent of the
+ *     TTL; or one link at a time ({@link LinkGuard.revokeLink}): the
+ *     operator can mint several named links with their own expiry
+ *     ({@link LinkGuard.createLink}) and cut one without touching the rest;
  *   - stamps every response (including its own 403s) with
  *     `X-Robots-Tag: noindex`, and blocks a dev server's own dangerous
  *     surface (`/@fs/…`, any `*.map` source map) even for an authenticated
@@ -39,7 +41,7 @@
  * (ingress shadowing).
  */
 
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import {
   createServer,
   request,
@@ -66,17 +68,58 @@ export interface LinkGuardHandle {
   expiresAt: string
 }
 
+/** Public view of one guard link. Never carries the token: it is returned
+ *  once, by {@link LinkGuard.createLink}, and only its hash is kept. */
+export interface GuardLinkInfo {
+  /** Stable identifier, safe to display and to pass to `revokeLink`. */
+  id: string
+  /** Operator-chosen name. Unset for the tunnel's own default link. */
+  label?: string
+  createdAt: string
+  expiresAt: string
+  revokedAt?: string
+  status: "active" | "expired" | "revoked"
+}
+
+export interface CreateGuardLinkOptions {
+  /** Unique among the links that are still active. */
+  label?: string
+  /** Lifetime of this link, clamped to [1min, 30d]. Default: the guard's ttl. */
+  ttlMs?: number
+}
+
 export interface LinkGuard {
   start(): Promise<LinkGuardHandle>
   stop(): Promise<void>
   /**
-   * Rotate the signing secret and mint a fresh token on a fresh TTL window.
-   * Every previously issued link or cookie — however many copies are
-   * floating around — stops verifying on the very next request. Call this
-   * from `tunnel_revoke`, or on `tunnel_stop` before tearing the guard down.
+   * Revoke EVERY link issued so far (the default one and every named one,
+   * however many copies are floating around) and mint a fresh default
+   * token on a fresh TTL window. Previously issued links and cookies stop
+   * verifying on the very next request. Call this from `tunnel_revoke`, or
+   * on `tunnel_stop` before tearing the guard down.
    */
   revoke(): LinkGuardHandle
+  /**
+   * Mint one more link for this tunnel. The returned `token` is the only
+   * time it is ever visible; append it as `?t=<token>`. The token is
+   * opaque and random: it carries no identity, no claims and no scope, so
+   * whoever holds it gets exactly what the tunnel's target serves, nothing
+   * tied to the session that asked for it.
+   */
+  createLink(options?: CreateGuardLinkOptions): GuardLinkInfo & { token: string }
+  /** Every link still tracked (active, expired, revoked), oldest first. */
+  listLinks(): GuardLinkInfo[]
+  /**
+   * Revoke one link by id or label without touching the others. Idempotent
+   * on an already revoked link; throws when nothing matches.
+   */
+  revokeLink(idOrLabel: string): GuardLinkInfo
 }
+
+/** Bound on tracked links per guard (links are in memory only). Expired and
+ *  revoked ones are pruned first when the bound is hit. */
+export const MAX_GUARD_LINKS = 100
+const MAX_LABEL_LENGTH = 64
 
 export const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000
 const MIN_TTL_MS = 60_000
@@ -113,7 +156,6 @@ export function parseTtlMs(input?: string): number {
  *  the cookie to a parent/sibling domain. */
 export const COOKIE_NAME = "__Host-ap_tunnel"
 const TOKEN_QUERY_PARAM = "t"
-const TOKEN_MESSAGE = "agentproto-tunnel-link-v1"
 
 /** Dev-server paths that leak the filesystem or source, blocked even for an
  *  authenticated viewer: Vite's raw-filesystem passthrough, and any source
@@ -169,18 +211,69 @@ function readCookieToken(req: IncomingMessage): string | undefined {
   return undefined
 }
 
+interface LinkRecord {
+  id: string
+  label?: string
+  /** sha256 of the secret half of the token; the token itself is never kept. */
+  hash: Buffer
+  createdAtMs: number
+  expiresAtMs: number
+  revokedAtMs?: number
+}
+
+const TOKEN_SEPARATOR = "."
+
+function hashSecret(secret: string): Buffer {
+  return createHash("sha256").update(secret).digest()
+}
+
+function clampTtlMs(ms: number): number {
+  return Math.min(MAX_TTL_MS, Math.max(MIN_TTL_MS, ms))
+}
+
 export function createLinkGuard(opts: LinkGuardOptions): LinkGuard {
   const log = opts.onLog ?? ((): void => {})
   const ttlMs = opts.ttlMs ?? DEFAULT_TTL_MS
 
-  let secret = randomBytes(32)
-  let expiresAtMs = Date.now() + ttlMs
-  let token = sign()
+  const links = new Map<string, LinkRecord>()
+  const decoyHash = hashSecret(randomBytes(32).toString("base64url"))
   let server: Server | null = null
 
-  function sign(): string {
-    return createHmac("sha256", secret).update(TOKEN_MESSAGE).digest("base64url")
+  /** Insert a record and return it with its one-time token. Token = `<id>.<secret>`,
+   *  the secret being 256 random bits. */
+  function issue(label: string | undefined, lifetimeMs: number): { record: LinkRecord; token: string } {
+    const now = Date.now()
+    let id = randomBytes(6).toString("base64url")
+    while (links.has(id)) id = randomBytes(6).toString("base64url")
+    const secret = randomBytes(32).toString("base64url")
+    const record: LinkRecord = {
+      id,
+      ...(label !== undefined ? { label } : {}),
+      hash: hashSecret(secret),
+      createdAtMs: now,
+      expiresAtMs: now + lifetimeMs,
+    }
+    links.set(id, record)
+    return { record, token: `${id}${TOKEN_SEPARATOR}${secret}` }
   }
+
+  function statusOf(r: LinkRecord, now: number): GuardLinkInfo["status"] {
+    if (r.revokedAtMs !== undefined) return "revoked"
+    return now >= r.expiresAtMs ? "expired" : "active"
+  }
+
+  function infoOf(r: LinkRecord): GuardLinkInfo {
+    return {
+      id: r.id,
+      ...(r.label !== undefined ? { label: r.label } : {}),
+      createdAt: new Date(r.createdAtMs).toISOString(),
+      expiresAt: new Date(r.expiresAtMs).toISOString(),
+      ...(r.revokedAtMs !== undefined ? { revokedAt: new Date(r.revokedAtMs).toISOString() } : {}),
+      status: statusOf(r, Date.now()),
+    }
+  }
+
+  let defaultLink = issue(undefined, ttlMs)
 
   function currentPort(): number {
     const addr = server?.address()
@@ -188,16 +281,24 @@ export function createLinkGuard(opts: LinkGuardOptions): LinkGuard {
   }
 
   function handle(): LinkGuardHandle {
-    return { port: currentPort(), token, expiresAt: new Date(expiresAtMs).toISOString() }
+    return {
+      port: currentPort(),
+      token: defaultLink.token,
+      expiresAt: new Date(defaultLink.record.expiresAtMs).toISOString(),
+    }
   }
 
+  /** Always hashes and compares, even for an unknown id, so a miss costs
+   *  the same as a wrong secret. */
   function verify(candidate: string | undefined): boolean {
     if (!candidate) return false
-    if (Date.now() >= expiresAtMs) return false
-    const a = Buffer.from(candidate)
-    const b = Buffer.from(token)
-    if (a.length !== b.length) return false
-    return timingSafeEqual(a, b)
+    const sep = candidate.indexOf(TOKEN_SEPARATOR)
+    const id = sep === -1 ? "" : candidate.slice(0, sep)
+    const secret = sep === -1 ? candidate : candidate.slice(sep + 1)
+    const record = links.get(id)
+    const matches = timingSafeEqual(hashSecret(secret), record?.hash ?? decoyHash)
+    if (!record || !matches) return false
+    return statusOf(record, Date.now()) === "active"
   }
 
   function proxy(req: IncomingMessage, res: ServerResponse, pathAndSearch: string): void {
@@ -314,11 +415,55 @@ export function createLinkGuard(opts: LinkGuardOptions): LinkGuard {
     },
 
     revoke(): LinkGuardHandle {
-      secret = randomBytes(32)
-      expiresAtMs = Date.now() + ttlMs
-      token = sign()
+      const now = Date.now()
+      for (const r of links.values()) r.revokedAtMs ??= now
+      defaultLink = issue(undefined, ttlMs)
       log("[link-guard] revoked — every previously issued link/cookie is now invalid")
       return handle()
+    },
+
+    createLink(options: CreateGuardLinkOptions = {}): GuardLinkInfo & { token: string } {
+      const label = options.label?.trim()
+      if (options.label !== undefined) {
+        // eslint-disable-next-line no-control-regex
+        if (!label || label.length > MAX_LABEL_LENGTH || /[\u0000-\u001f\u007f]/.test(label)) {
+          throw new Error(`link label must be 1-${MAX_LABEL_LENGTH} printable characters`)
+        }
+        if (links.has(label)) throw new Error(`link label "${label}" collides with a link id`)
+        const now = Date.now()
+        for (const r of links.values()) {
+          if (r.label === label && statusOf(r, now) === "active") {
+            throw new Error(`a link named "${label}" is already active, revoke it first or pick another name`)
+          }
+        }
+      }
+      if (links.size >= MAX_GUARD_LINKS) {
+        const now = Date.now()
+        for (const r of [...links.values()]) {
+          if (statusOf(r, now) !== "active") links.delete(r.id)
+        }
+        if (links.size >= MAX_GUARD_LINKS) {
+          throw new Error(`too many active links (max ${MAX_GUARD_LINKS}), revoke some first`)
+        }
+      }
+      const { record, token } = issue(label, clampTtlMs(options.ttlMs ?? ttlMs))
+      log(`[link-guard] link ${record.id}${label ? ` ("${label}")` : ""} issued`)
+      return { ...infoOf(record), token }
+    },
+
+    listLinks(): GuardLinkInfo[] {
+      return [...links.values()].sort((a, b) => a.createdAtMs - b.createdAtMs).map(infoOf)
+    },
+
+    revokeLink(idOrLabel: string): GuardLinkInfo {
+      const now = Date.now()
+      const record =
+        links.get(idOrLabel) ??
+        [...links.values()].find(r => r.label === idOrLabel && statusOf(r, now) === "active")
+      if (!record) throw new Error(`no link "${idOrLabel}", list the tunnel's links to see current ids`)
+      record.revokedAtMs ??= now
+      log(`[link-guard] link ${record.id}${record.label ? ` ("${record.label}")` : ""} revoked`)
+      return infoOf(record)
     },
   }
 }

@@ -35,7 +35,10 @@ tunnel_create({
 
 // 4. Inspect / revoke the link / stop (stop is idempotent)
 tunnel_status({ "tunnelId": "uuid" })
-tunnel_revoke({ "tunnelId": "uuid" })   // invalidate the current link, get a fresh `url`; tunnel keeps running
+tunnel_revoke({ "tunnelId": "uuid" })   // invalidate EVERY link, get a fresh `url`; tunnel keeps running
+tunnel_link({ "tunnelId": "uuid", "action": "create", "label": "alice", "ttl": "24h" })  // named link; `url` returned once
+tunnel_link({ "tunnelId": "uuid", "action": "list" })                                     // id, label, expiry, status; never the token
+tunnel_link({ "tunnelId": "uuid", "action": "revoke", "link": "alice" })                  // cut one link by id or label, others keep working
 tunnel_stop({ "tunnelId": "uuid" })
 ```
 
@@ -58,7 +61,8 @@ remote_disable({})                                 // tear down + drop bearer au
 - `tunnel_list` before `tunnel_create` — creating a second tunnel for the same port is a silent no-op at best and a confusing duplicate at worst.
 - `tunnel_stop` and `tunnel_status` accept either the tunnel id or the friendly `name` set at create time.
 - A tunnel exposes the whole port, not just one route. The default access guard limits it to holders of the signed `url`; with `public: true` make sure the service behind it has its own auth before sharing the URL.
-- `tunnel_revoke` errors on a `public: true` tunnel (no guard to revoke).
+- `tunnel_revoke` and `tunnel_link` error on a `public: true` tunnel (no guard to revoke).
+- A `tunnel_link` link is an opaque token with no caller identity and no added restriction; it lives in daemon memory (gone after a restart) and only its hash is kept.
 
 ## Pointers
 
