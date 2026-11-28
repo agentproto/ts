@@ -52,7 +52,7 @@ export interface LoadedConnectors {
 export async function loadConnectors(paths: string[], cwd: string): Promise<LoadedConnectors> {
   const found = new Map<string, Connector>()
   const apiAuth = new Map<string, ApiAuth>()
-  /** The objects modules exported, before the validated copy replaced them: a registry entry may be one of them. */
+  /** Maps each connector object a module exported to its single validated copy; also tells registry entries that are one of those originals apart from other connectors. */
   const merged = new Map<unknown, Connector>()
   const add = (c: Connector, where: string) => {
     const existing = found.get(c.id)
