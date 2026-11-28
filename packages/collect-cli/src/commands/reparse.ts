@@ -1,4 +1,4 @@
-import { lstat, mkdir, realpath, rmdir } from "node:fs/promises"
+import { lstat, mkdir, realpath, rm } from "node:fs/promises"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import {
   Actor,
@@ -313,7 +313,7 @@ export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
     totals.skippedIndexLines = index.skipped
   } catch (e) {
     // Never leave an empty reservation behind when nothing was written.
-    if (!targetLock) await rmdir(target).catch(() => undefined)
+    if (!targetLock) await rm(target, { recursive: true, force: true }).catch(() => undefined)
     throw e
   } finally {
     await targetLock?.release().catch(() => undefined)

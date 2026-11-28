@@ -87,15 +87,16 @@ export async function main(argv: string[], io: Io = defaultIo()): Promise<ExitCo
     out(io, HELP)
     return 0
   }
+  const safe = guarded(io)
   try {
-    return await run(rest, guarded(io))
+    return await run(rest, safe)
   } catch (e) {
     const c = classify(e)
     if (c) {
-      err(io, `collect: ${c.message}`)
+      err(safe, `collect: ${c.message}`)
       return c.code
     }
-    err(io, `collect: ${e instanceof Error ? e.message : String(e)}`)
+    err(safe, `collect: ${e instanceof Error ? e.message : String(e)}`)
     return 1
   }
 }

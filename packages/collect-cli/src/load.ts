@@ -73,7 +73,7 @@ export async function loadConnectors(paths: string[], cwd: string): Promise<Load
         const { id, version, transports, access, capabilities, counters, pace } = v as unknown as Record<string, unknown>
         const declared = ConnectorDeclaration.safeParse({ id, version, transports, access, capabilities, counters, pace })
         if (!declared.success) throw new UsageError(`connector module ${p}: export "${name}" is not a valid connector:\n${formatIssues(declared.error)}`)
-        here.push(v)
+        here.push(Object.freeze({ ...v, ...declared.data }) as Connector)
       }
     }
     if (here.length === 0) throw new UsageError(`connector module ${p} exports no connector`)
