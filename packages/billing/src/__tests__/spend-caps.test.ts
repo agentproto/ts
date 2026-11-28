@@ -209,3 +209,16 @@ rails: []
     expect(() => loadBillingManifest(base.replace("applies: [llm]", "applies: [ghost]"), { strategies: [] })).toThrow(/unknown category 'ghost'/)
   })
 })
+
+describe("caps are priced the same under a fixed price", () => {
+  it("a fixed-price category counts its credits against a cap; with no cost known, providerCost counts 0", async () => {
+    const clock = new ManualClock(T0)
+    const usage: UsageConfig = { categories: [{ id: "img", match: { kind: "image" }, fixedPrice: 5 }] }
+    const pricer = createPricer({ manifest, usage })
+    const caps = createCaps({ manifest, caps: [{ id: "c", scope: "action", measure: "credits", above: 4, action: "refuse" }, { id: "p", scope: "action", measure: "providerCost", above: 0.1, action: "refuse" }], meter: createMemoryCapMeter(), clock })
+    const e = ev({ kind: "image", providerCost: undefined })
+    const v = await caps.check(e, pricer.price(e))
+    expect(v).toMatchObject({ ok: false, refusedBy: { capId: "c", value: 5 } })
+    expect(v.hits.map(h => h.capId)).toEqual(["c"])
+  })
+})

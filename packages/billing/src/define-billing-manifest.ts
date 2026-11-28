@@ -79,7 +79,7 @@ export function normalizeManifest(def: BillingDefinition): BillingDefinition {
       ? {
           usage: {
             ...def.usage,
-            categories: def.usage.categories.map(c => (c.cost.source === "fixed" ? { ...c, cost: { ...c.cost, currency: cur(c.cost.currency) } } : c)),
+            categories: def.usage.categories.map(c => (c.cost?.source === "fixed" ? { ...c, cost: { ...c.cost, currency: cur(c.cost.currency) } } : c)),
           },
         }
       : {}),

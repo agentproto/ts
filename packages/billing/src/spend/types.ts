@@ -41,7 +41,15 @@ export interface UsageCategory {
   id: string
   /** Every given field must equal the event's; `{}` or absent matches everything. The most specific match wins. */
   match?: { kind?: string; model?: string; channel?: string; op?: string }
-  cost: CostSpec
+  /** Where the provider cost comes from. Optional only with `fixedPrice` (then it is used for reports, never to price). */
+  cost?: CostSpec
+  /**
+   * A fixed price per action, in credits (major units of the primary asset),
+   * instead of cost x margin. A category chooses a margin OR a fixed price,
+   * never both: the kit imposes neither, and no margin floor. If a cost is
+   * known it is still reported (`costMinor`), so a report can show the real margin.
+   */
+  fixedPrice?: number
   /** A multiplier on the cost, or `at-cost` (1.0, never overridden by `defaults`). */
   margin?: number | "at-cost"
   /** A lowest real margin (price / cost) the host wants checked by `assertMarginFloors`. The kit sets no value of its own. */

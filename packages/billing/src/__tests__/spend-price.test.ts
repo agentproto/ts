@@ -171,3 +171,37 @@ describe("price: a bad cost never becomes a charge", () => {
     expect(p.price(ev({ providerCost: { amount: 1, currency: "usd" } })).minor).toBe(20_000)
   })
 })
+
+describe("a margin OR a fixed price, per category: the kit imposes neither", () => {
+  const cats: UsageConfig = {
+    categories: [
+      { id: "llm", match: { kind: "llm" }, cost: { source: "measured" }, margin: 2 },
+      { id: "image-hd", match: { kind: "image", model: "hd" }, fixedPrice: 12.5 },
+      { id: "image-std", match: { kind: "image" }, cost: { source: "measured" }, fixedPrice: 3 },
+    ],
+  }
+  const p = pricer(cats)
+  it("a fixed price per item sits beside a margin category", () => {
+    expect(p.price(ev({ kind: "llm", providerCost: { amount: 1, currency: "USD" } })).minor).toBe(20_000)
+    expect(p.price(ev({ kind: "image", model: "hd" })).minor).toBe(1_250) // 12.5 credits, 2 decimals
+  })
+  it("it needs no cost and charges the same whatever the provider cost", () => {
+    expect(p.price(ev({ kind: "image", model: "hd", providerCost: { amount: 9, currency: "USD" } })).minor).toBe(1_250)
+    expect(p.price(ev({ kind: "image", providerCost: { amount: 0.001, currency: "USD" } })).minor).toBe(300)
+    expect(p.price(ev({ kind: "image" })).minor).toBe(300) // measured cost missing: not an error, the price is fixed
+  })
+  it("a known cost still feeds the report (real margin), with no floor imposed", () => {
+    const r = p.price(ev({ kind: "image", providerCost: { amount: 1, currency: "USD" } }))
+    expect(r).toMatchObject({ minor: 300, costMinor: 10_000 })
+    expect(r.realMargin).toBeCloseTo(0.03, 6) // selling under cost is the app's choice, never refused by the kit
+  })
+  it("refuses a margin together with a fixed price, a floor with one, and a category with neither cost nor price", () => {
+    expect(usageProblems(manifest, { categories: [{ id: "a", fixedPrice: 1, margin: 2 }] }).join()).toMatch(/margin or a fixedPrice/)
+    expect(usageProblems(manifest, { categories: [{ id: "a", fixedPrice: 1, floorMinor: 1 }] }).join()).toMatch(/floorMinor does not apply/)
+    expect(usageProblems(manifest, { categories: [{ id: "a" }] }).join()).toMatch(/cost is required unless/)
+    expect(usageProblems(manifest, { categories: [{ id: "a", fixedPrice: -1 }] }).join()).toMatch(/fixedPrice must be/)
+  })
+  it("a margin floor is only checked where the app set one", () => {
+    expect(() => assertMarginFloors(p, [ev({ kind: "image", providerCost: { amount: 1, currency: "USD" } })])).not.toThrow()
+  })
+})
