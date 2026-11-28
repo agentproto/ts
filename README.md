@@ -307,6 +307,8 @@ const mastraTool = toMastraTool(greetBuiltin, { source: { context: { locale: "en
 ```
 packages/corpus/          @agentproto/corpus         AIP-10/12/18 knowledge composition (pure, no I/O)
 packages/corpus-cli/      @agentproto/corpus-cli     `corpus` binary — validate, lint, operate a corpus workspace
+packages/collect/         @agentproto/collect        collect public posts and articles with provenance (schemas, engine, stores, transports)
+packages/collect-cli/     @agentproto/collect-cli    `collect` binary — run recipes, resume, export, reparse
 packages/workflow-runtime/ @agentproto/workflow-runtime  AIP-15 typed step-walker (tool/map/branch/loop/transform)
 packages/agent-runtime/   @agentproto/agent-runtime  MultiAgentRuntime kernel with swappable ports
 ```

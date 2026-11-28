@@ -16,6 +16,8 @@ export const RawIndexEntry = z.object({
   httpStatus: z.number().int().optional(),
   transport: z.string(),
   runId: z.string().optional(),
+  /** `<connector>/<task id>` of the task that fetched it (a key of the run's task log). Absent in older stores. */
+  taskId: z.string().optional(),
   /** Set when the fetch failed (403, empty page, ...). The body, if any, is still kept. */
   failure: FailureCause.optional(),
 })
@@ -96,6 +98,8 @@ export const RunRecord = z.object({
   createdAt: z.iso.datetime({ offset: true }),
   recipeHash: z.string().length(64),
   recipe: Recipe,
+  /** Absolute paths of the connector modules the run was started with, for hosts that load connectors from files. */
+  connectorModules: z.array(z.string()).optional(),
 })
 export type RunRecord = z.infer<typeof RunRecord>
 
@@ -109,6 +113,8 @@ export interface PutRawInput {
   httpStatus?: number
   transport: string
   runId?: string
+  /** `<connector>/<task id>`: the task that fetched this body. */
+  taskId?: string
   failure?: FailureCause
 }
 
@@ -165,7 +171,7 @@ export interface CollectStore {
   /** Recompute the seen keys, with their owners, from the stored items (current version of each). */
   rebuildSeenIndex(): Promise<void>
 
-  createRun(runId: string, recipe: Recipe): Promise<RunRecord>
+  createRun(runId: string, recipe: Recipe, extra?: { connectorModules?: string[] }): Promise<RunRecord>
   getRun(runId: string): Promise<RunRecord | undefined>
   listRuns(): Promise<string[]>
   /** The run-log writers below throw when the run was not created. Append a task state; the last line for a task id is its current state. */

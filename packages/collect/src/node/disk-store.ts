@@ -380,6 +380,7 @@ class DiskStore implements CollectStore {
       httpStatus: input.httpStatus,
       transport: input.transport,
       runId: input.runId,
+      taskId: input.taskId,
       failure: input.failure,
     })
     const stored = await this.enqueue(async () => {
@@ -497,10 +498,10 @@ class DiskStore implements CollectStore {
     return this.p("runs", assertSafeName("run id", runId))
   }
 
-  async createRun(runId: string, recipe: Recipe): Promise<RunRecord> {
+  async createRun(runId: string, recipe: Recipe, extra?: { connectorModules?: string[] }): Promise<RunRecord> {
     const dir = this.runDir(runId)
     const parsed = Recipe.parse(recipe)
-    const record: RunRecord = { runId, createdAt: this.now(), recipeHash: await recipeHash(parsed), recipe: parsed }
+    const record: RunRecord = { runId, createdAt: this.now(), recipeHash: await recipeHash(parsed), recipe: parsed, ...(extra?.connectorModules ? { connectorModules: extra.connectorModules } : {}) }
     return this.enqueue(async () => {
       if (!(await createExclusive(join(dir, "recipe.json"), `${JSON.stringify(record, null, 2)}\n`))) {
         throw new Error(`run ${runId} already exists`)
@@ -669,7 +670,13 @@ class DiskStore implements CollectStore {
   /** Lock the store, then reload the seen index from disk so a handle opened before another writer wrote is correct. */
   async acquireLock() {
     const lock = await this.lockOnly()
-    await this.reloadSeen()
+    try {
+      await this.reloadSeen()
+    } catch (e) {
+      // Never keep the lock when the handle is unusable.
+      await lock.release().catch(() => undefined)
+      throw e
+    }
     return lock
   }
 }

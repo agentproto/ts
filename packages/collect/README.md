@@ -343,3 +343,23 @@ fresh. A decision kept for a candidate that a changed page no longer returns
 stays reserved against its quota or cap (accepted: the page changed between
 attempts). The report adds, per connector,
 `sampled: { candidates, kept, dropped: { [rule]: n } }`.
+
+## Per-connector API credentials, redaction, abort grace
+
+- `transports.api` may be a factory `(connector) => HttpTransport`, called once
+  per connector and run, so each keyed connector carries its own credential
+  while a connector without a key can be given a plain transport.
+- `recordSecrets(port)` wraps a `SecretsPort` and remembers every value it
+  resolves. Give the same recorder to the collector and to anything else that
+  resolves secrets (an API transport). The engine scrubs those values (raw,
+  percent-encoded, JSON-escaped; values of 4 characters or more) from events,
+  task records, plans, reports, `onEvent` payloads and the message of a
+  `CollectRunError`.
+- Raw index entries carry `taskId` (`<connector>/<task id>`), so a stored raw
+  can be parsed again with the task that fetched it. The run record keeps
+  `connectorModules` when the host passes `connectorModules` to `run`.
+- `abortGraceMs` (default 10000): after the signal aborts, tasks that never
+  settle (a connector that ignores the signal) are given up on after this
+  long. The run writes a warning event, releases the store lock and returns;
+  their tasks stay `started` (so `resume` redoes them) and their later writes
+  are refused.

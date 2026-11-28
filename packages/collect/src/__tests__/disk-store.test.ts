@@ -318,3 +318,14 @@ describe("schema versions", () => {
     expect(ran).toBeLessThanOrEqual(1)
   })
 })
+
+describe("writer lock", () => {
+  it("is released when the seen index cannot be read after acquiring it", async () => {
+    const path = await dir()
+    const store = await initStore(path)
+    await mkdir(join(path, "seen.idx"), { recursive: true }) // a directory where the index file belongs
+    await expect(store.acquireLock()).rejects.not.toBeInstanceOf(StoreLockedError)
+    // The failure repeats; it is never "locked", so the first attempt let go of the lock.
+    await expect(store.acquireLock()).rejects.not.toBeInstanceOf(StoreLockedError)
+  })
+})
