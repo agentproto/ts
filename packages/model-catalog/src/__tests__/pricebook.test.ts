@@ -129,6 +129,13 @@ describe("fail closed", () => {
     expect(book.cost(ev({ kind: "audio", model: aud.id, detail: { kind: "audio" } }))).toBeNull()
     expect(book.cost(ev({ kind: "audio", model: aud.id, detail: { kind: "audio", seconds: 0 } }))).toBeNull()
     expect(book.cost(ev({ kind: "audio", model: aud.id, units: 0 }))).toBeNull()
+    // The other, unbilled dimension does not stand in for the billed one.
+    for (const m of listModels({ kind: "audio" })) {
+      if (m.kind !== "audio") continue
+      const byChars = /char/.test(m.def.pricing.billingUnit as string)
+      const wrong = byChars ? { kind: "audio", characters: 0, seconds: 5 } : { kind: "audio", characters: 100, seconds: 0 }
+      expect(book.cost(ev({ kind: "audio", model: m.id, detail: wrong })), m.id).toBeNull()
+    }
   })
   it("zero outputs or clips are not a quote", () => {
     const img = (listModels({ kind: "image" })[0] as { id: string }).id

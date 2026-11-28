@@ -16,9 +16,14 @@
  *
  * It fails closed: an unknown model, a route with a variable price (the catalog stores it as a negative rate), an event it cannot read a quantity from,
  * or an LLM with no pricing row answers `null`, which a pricer turns into an
- * "unpriced" error. It never answers 0 for something it cannot price. A quantity
- * the catalog's own dispatcher rejects (a usage of the wrong kind for the
- * model) throws, as the dispatcher does.
+ * "unpriced" error. It never answers 0 for something it cannot price: a zero or
+ * missing quantity (for an audio model, the quantity the model BILLS on, not
+ * just any field), a `detail` of the wrong kind for the model, and a video whose
+ * `detail` leaves out a multiplier the model declares all answer `null`.
+ *
+ * Stricter than the dispatcher on purpose: the dispatcher prices a multiplier
+ * value it has no table entry for at 1.0; this book refuses it (`null`), since a
+ * provider cost quoted too low is a silent loss.
  */
 import { calculateCost, CostUsageKindMismatchError, type CostUsage } from "../cost/index.js"
 import { resolvePricing } from "../llm/index.js"
@@ -164,6 +169,8 @@ export function createModelCatalogPriceBook(opts: ModelCatalogPriceBookOptions =
         throw e
       }
       if (r.isFallback && opts.unpricedLlm !== "default-rate") return null
+      // An audio model bills one dimension (characters or seconds): a usage that fills only the other would be quoted at 0.
+      if (usage.kind === "audio" && !((r.breakdown.quantity ?? 0) > 0)) return null
       const amount = r.baseCostUsd * times
       return Number.isFinite(amount) && amount >= 0 ? { amount, currency: "USD" } : null
     },
