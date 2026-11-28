@@ -678,6 +678,35 @@ describe("engine", () => {
       expect(new Set(actors.map((a) => a.recordKey)).size).toBe(2)
     })
 
+    it("drops the actor a redone task writes again, on the disk store", async () => {
+      const d = await testDir()
+      cleanups.push(d.cleanup)
+      const disk = await initStore(d.path)
+      let crash = true
+      const store: CollectStore = Object.create(disk, {
+        appendTask: {
+          value: async (id: string, t: { status: string }) => {
+            if (crash && t.status === "done") {
+              crash = false
+              throw new Error("disk gone")
+            }
+            return disk.appendTask(id, t as never)
+          },
+          writable: true,
+          configurable: true,
+        },
+      })
+      const http = webOf("fake.example.com", ["a"])
+      const collector = createCollector({ store, transports: { http }, connectors: [fakeConnector({ tasks: ["a"] })] })
+      await expect(collector.run(recipeOf(["fake"]), { runId: "actors-disk" })).rejects.toBeInstanceOf(CollectRunError)
+      expect(await all((await openStore(d.path)).actors())).toHaveLength(1)
+      await createCollector({ store: await openStore(d.path), transports: { http }, connectors: [fakeConnector({ tasks: ["a"] })] }).resume("actors-disk")
+      const reopened = await openStore(d.path)
+      const actors = await all(reopened.actors())
+      expect(actors).toHaveLength(1)
+      expect(actors[0]!.recordKey).toBeDefined()
+    })
+
     it("validates every raw of a task before writing any of them", async () => {
       const store = memoryStore()
       const http = webOf("fake.example.com", ["a"])
