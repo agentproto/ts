@@ -204,6 +204,10 @@ export const VOICE_DEFAULTS = {
       /** The speech API's `pcm` response format is PCM16 mono 24 kHz. */
       ttsSampleRate: d(24_000, "api.openai.com audio/speech response_format=pcm, read 2026-11-21"),
     },
+    groq: {
+      /** Whisper large v3 turbo, the Groq-hosted fast Whisper (console.groq.com/docs/speech-to-text, 2026-11-28). */
+      sttFileModel: d("whisper-large-v3-turbo", "console.groq.com/docs/speech-to-text, read 2026-11-28"),
+    },
     gemini: {
       liveModel: d(
         "gemini-3.1-flash-live-preview",
