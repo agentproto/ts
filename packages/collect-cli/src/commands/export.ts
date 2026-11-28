@@ -41,13 +41,20 @@ export async function runExport(argv: string[], io: Io): Promise<ExitCode> {
     }
     throw new UsageError(`unknown view "${values.view}"`)
   }
+  if (values.json && !values.out) throw new UsageError("export --json needs --out <file>: without it, items stream to stdout as JSONL")
   const format = values.format ?? "jsonl"
   if (format !== "jsonl" && format !== "csv") throw new UsageError(`--format must be jsonl or csv, got "${format}"`)
   const store = await open(storePathOf(io, values.store))
 
   const file = values.out ? createWriteStream(resolve(io.cwd, values.out)) : undefined
   const write = async (text: string) => {
-    if (!file) return void io.stdout.write(text)
+    if (!file) {
+      if (io.stdout.write(text) === false && io.stdout.once) {
+        const stdout = io.stdout
+        await new Promise<void>((r) => stdout.once!("drain", r))
+      }
+      return
+    }
     if (!file.write(text)) await once(file, "drain")
   }
   let count = 0

@@ -193,6 +193,9 @@ describe("usage errors and store errors", () => {
     expect(flat.code).toBe(2)
     expect(flat.stderr).toContain("not available yet")
     expect((await cli(["reparse", "--store", store], { cwd: dir })).code).toBe(2)
+    expect((await cli(["export", "--json", "--store", store], { cwd: dir })).code).toBe(2)
+    writeFileSync(join(dir, "afile"), "x")
+    expect((await cli(["reparse", "--into", join(dir, "afile", "sub"), "--store", store], { cwd: dir })).code).toBe(2)
   })
 
   it("rejects an invalid recipe, naming the path and the issue", async () => {

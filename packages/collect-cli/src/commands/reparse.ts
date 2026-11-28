@@ -165,7 +165,10 @@ export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
   const sourcePath = storePathOf(io, values.store)
   const targetPath = resolve(io.cwd, values.into)
   if (sourcePath === targetPath) throw new UsageError("--into must be a different path than the source store")
-  const existing = await readdir(targetPath).catch(() => [] as string[])
+  const existing = await readdir(targetPath).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT") return [] as string[]
+    throw new UsageError(`--into ${values.into} cannot be used: ${e.message}`)
+  })
   if (existing.length > 0) throw new UsageError(`--into ${values.into} is not empty`)
 
   const { registry } = await loadConnectors(values.connector ?? [], io.cwd)

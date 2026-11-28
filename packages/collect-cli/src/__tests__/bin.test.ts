@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { initStore } from "@agentproto/collect/node"
 import { type FakeServer, FAKE, PACKAGE_ROOT, cleanStores, startServer, workdir, writeRecipe } from "./helpers"
 
 const BIN = join(PACKAGE_ROOT, "dist/cli.mjs")
@@ -54,5 +55,20 @@ describe("collect binary", () => {
     expect((await run(["connectors", "--connector", FAKE, "--json"], dir)).code).toBe(0)
     expect((await run(["bogus"], dir)).code).toBe(2)
     expect((await run(["runs", "--store", "absent"], dir)).code).toBe(3)
+  })
+
+  it("does not truncate a large export through a pipe", async () => {
+    const dir = workdir("bin-pipe")
+    const store = await initStore(join(dir, "store"))
+    const text = "x".repeat(200_000)
+    const count = 40
+    for (let i = 0; i < count; i++) {
+      await store.upsertItem({ id: `fake:big-${i}`, source: "fake", kind: "post", subjects: [], text, firstSeenAt: "2026-01-01T00:00:00.000Z" })
+    }
+    const r = await run(["export", "--store", "store"], dir)
+    expect(r.code).toBe(0)
+    const lines = r.stdout.trim().split("\n")
+    expect(lines).toHaveLength(count)
+    for (const l of lines) expect(JSON.parse(l).text).toHaveLength(200_000)
   })
 })

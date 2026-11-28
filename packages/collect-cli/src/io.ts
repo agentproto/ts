@@ -1,5 +1,5 @@
 export interface Io {
-  stdout: { write(chunk: string): unknown }
+  stdout: { write(chunk: string): unknown; once?(event: "drain", listener: () => void): unknown }
   stderr: { write(chunk: string): unknown }
   env: Record<string, string | undefined>
   cwd: string

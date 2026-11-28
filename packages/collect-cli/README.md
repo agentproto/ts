@@ -22,7 +22,7 @@ collect run --connector ./my-connector.mjs \
 collect runs --store ./store
 collect status <runId> --store ./store
 collect resume <runId> --store ./store     # done tasks are not fetched again
-collect export --store ./store > items.jsonl
+collect export --store ./store > items.jsonl   # also safe through a pipe
 collect export --store ./store --format csv --source my-source --out items.csv
 collect reparse --store ./store --into ./rebuilt --connector ./my-connector.mjs
 ```
@@ -56,7 +56,9 @@ connector it exports (a default export, named exports, or an array), made with
 `defineConnector`. A module may also export `apiAuth`
 (`{ type: "bearer" | "header" | "query", ... }`) to say how the connector's
 secret is sent; the default is a bearer token. `resume` loads again the
-modules the original run used. One run supports connectors that need a single
+modules the original run used (recorded from `--connector` and the recipe's
+`connectors:`); connectors that come from the process-wide registry need no
+module, any other needs `--connector` again on `resume`. One run supports connectors that need a single
 API secret name.
 
 ### Secrets
@@ -75,7 +77,7 @@ version: `doctor` says so, and a connector that needs it is reported unusable.
 ### Output and exit codes
 
 Results go to stdout, progress events to stderr (`--quiet` hides them).
-`--json` gives machine output on every command: one JSON document on stdout
+`--json` gives machine output on every command (`export` needs `--out` with it, since without `--out` it already writes JSONL to stdout): one JSON document on stdout
 (`export` writes JSONL), events as JSON lines on stderr.
 
 | Code | Meaning |
