@@ -44,8 +44,8 @@ import { createModelCatalogPriceBook } from "@agentproto/model-catalog/pricebook
 
 const pricer = createPricer({ manifest, usage, priceBook: createModelCatalogPriceBook() })
 pricer.price({ kind: "image", model: "nano-banana", units: 2, key, accountId })
-// An LLM or a video with resolution/duration/mode multipliers carries its usage:
-pricer.price({ kind: "llm", model, key, accountId, catalogUsage: { kind: "llm", inputTokens, outputTokens } })
+// An LLM or a video with resolution/duration/mode multipliers carries its usage in `detail` (a billing `UsageEvent` field the kit copies and never reads):
+pricer.price({ kind: "llm", model, key, accountId, detail: { kind: "llm", inputTokens, outputTokens } })
 ```
 
 `units` is the number of outputs (image), clips (video) or characters/seconds (audio; `op: "characters" | "seconds"` picks, default the model's own billing unit). It fails closed: an unknown model, an LLM with no pricing row, a route with a variable (negative) price, or an event with no quantity answers `null`, which the pricer turns into an unpriced error and never a free action.

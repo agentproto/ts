@@ -20,7 +20,7 @@
  * the catalog's own dispatcher rejects (a usage of the wrong kind for the
  * model) throws, as the dispatcher does.
  */
-import { calculateCost, type CostUsage } from "../cost/index.js"
+import { calculateCost, CostUsageKindMismatchError, type CostUsage } from "../cost/index.js"
 import { resolvePricing } from "../llm/index.js"
 import { getModel } from "../registry/index.js"
 
@@ -34,13 +34,13 @@ export interface PriceBookEvent {
   /** Image: outputs. Video: clips. Audio: characters or seconds (see `op`). Default 1. */
   units?: number
   /**
-   * The full usage the dispatcher prices, when `units` is not enough: an LLM
+   * (A usage pricer's `UsageEvent.detail`.) The full usage the dispatcher prices, when `units` is not enough: an LLM
    * needs its token counts (and a prompt-length tier is priced on the whole
    * request, so tokens cannot be split across events); a video with resolution,
    * duration or mode multipliers needs them too. Its `kind` must match the model's.
    * When present it is used as given and `units` is ignored.
    */
-  catalogUsage?: CostUsage
+  detail?: unknown
 }
 
 export interface PriceBookCost {
@@ -72,12 +72,13 @@ function usageFromUnits(event: PriceBookEvent, modelId: string): { usage: CostUs
   const model = getModel(modelId)
   if (!model) return null
   const units = finite(event.units, 1)
-  if (units === null) return null
+  // A non-positive count of outputs or clips is not a quote (an image would otherwise bill one output for zero).
+  if (units === null || ((model.kind === "image" || model.kind === "video") && units <= 0)) return null
   switch (model.kind) {
     case "image":
       return { usage: { kind: "image", numOutputs: Math.max(1, Math.ceil(units)) }, times: 1 }
     case "video": {
-      // Multipliers (resolution, duration, mode) change the price: without them in `catalogUsage` the quote would be too low.
+      // Multipliers (resolution, duration, mode) change the price: without them in `detail` the quote would be too low.
       const m = model.def.pricing.multipliers
       if (m && Object.values(m).some(v => v && Object.keys(v).length > 0)) return null
       return { usage: { kind: "video" }, times: units }
@@ -95,12 +96,34 @@ function usageFromUnits(event: PriceBookEvent, modelId: string): { usage: CostUs
   }
 }
 
+const num = (v: unknown): boolean => v === undefined || (typeof v === "number" && Number.isFinite(v) && v >= 0)
+
+/** `detail` read as a dispatcher usage, or null when it is not one (never trusted blindly: it comes through an untyped field). */
+function usageOfDetail(detail: unknown): CostUsage | null {
+  if (typeof detail !== "object" || detail === null) return null
+  const d = detail as Record<string, unknown>
+  switch (d.kind) {
+    case "llm":
+      return typeof d.inputTokens === "number" && typeof d.outputTokens === "number" && num(d.inputTokens) && num(d.outputTokens) && num(d.cacheReadInputTokens) && num(d.cacheCreationInputTokens) ? (d as unknown as CostUsage) : null
+    case "image":
+      return num(d.numOutputs) ? (d as unknown as CostUsage) : null
+    case "video":
+      return num(d.duration) ? (d as unknown as CostUsage) : null
+    case "audio":
+      return num(d.characters) && num(d.seconds) ? (d as unknown as CostUsage) : null
+    default:
+      return null
+  }
+}
+
 export function createModelCatalogPriceBook(opts: ModelCatalogPriceBookOptions = {}): ModelCatalogPriceBook {
   return {
     cost(event) {
       const modelId = event.model
       if (!modelId) return null
-      if (event.catalogUsage?.kind === "llm") {
+      const detail = event.detail === undefined ? undefined : usageOfDetail(event.detail)
+      if (event.detail !== undefined && !detail) return null
+      if (detail?.kind === "llm") {
         // An LLM is priced by its own table (a route-style id can have a row the registry does not list): no row means no price, unless the host accepts the catalog's default rate.
         if (!resolvePricing(modelId) && opts.unpricedLlm !== "default-rate") return null
       } else if (!getModel(modelId)) {
@@ -109,15 +132,22 @@ export function createModelCatalogPriceBook(opts: ModelCatalogPriceBookOptions =
 
       let usage: CostUsage
       let times = 1
-      if (event.catalogUsage) {
-        usage = event.catalogUsage
+      if (detail) {
+        usage = detail
       } else {
         const fromUnits = usageFromUnits(event, modelId)
         if (!fromUnits) return null
         usage = fromUnits.usage
         times = fromUnits.times
       }
-      const r = calculateCost(modelId, usage)
+      let r
+      try {
+        r = calculateCost(modelId, usage)
+      } catch (e) {
+        // A usage of the wrong kind for the model is not a price.
+        if (e instanceof CostUsageKindMismatchError) return null
+        throw e
+      }
       if (r.isFallback && opts.unpricedLlm !== "default-rate") return null
       const amount = r.baseCostUsd * times
       return Number.isFinite(amount) && amount >= 0 ? { amount, currency: "USD" } : null

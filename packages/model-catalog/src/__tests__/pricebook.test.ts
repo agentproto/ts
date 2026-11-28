@@ -2,6 +2,7 @@ import { loadBillingManifest } from "@agentproto/billing/manifest"
 import { createPricer, type PriceBook } from "@agentproto/billing/spend"
 import { describe, expect, it, vi } from "vitest"
 import { calculateCost } from "../cost/index.js"
+import { resolvePricing } from "../llm/index.js"
 import { createModelCatalogPriceBook } from "../pricebook/index.js"
 import { getModel, listModels } from "../registry/index.js"
 
@@ -40,7 +41,7 @@ describe("the whole catalog: the book quotes exactly what the cost dispatcher sa
       else expect(quote?.amount).toBeCloseTo(m.def.pricing.baseCost * 2, 12)
       // With an explicit usage the dispatcher's own variant maths applies, multipliers or not.
       const usage = { kind: "video", resolution: "720p", duration: 5 } as const
-      expect(book.cost(ev({ kind: "video", model: m.id, catalogUsage: usage }))?.amount).toBeCloseTo(calculateCost(m.id, usage).baseCostUsd, 12)
+      expect(book.cost(ev({ kind: "video", model: m.id, detail: usage }))?.amount).toBeCloseTo(calculateCost(m.id, usage).baseCostUsd, 12)
     }
   })
   it("every priced LLM, from its token counts; a route with a variable (negative) price is refused", () => {
@@ -51,7 +52,7 @@ describe("the whole catalog: the book quotes exactly what the cost dispatcher sa
     for (const m of models) {
       if (m.kind !== "llm" || !m.pricing) continue
       const usage = { kind: "llm", inputTokens: 1000, outputTokens: 500, cacheReadInputTokens: 200, cacheCreationInputTokens: 100 } as const
-      const quote = book.cost(ev({ kind: "llm", model: m.id, catalogUsage: usage }))
+      const quote = book.cost(ev({ kind: "llm", model: m.id, detail: usage }))
       if (m.pricing.inputPer1M < 0 || m.pricing.outputPer1M < 0) {
         // The catalog stores a router with no fixed price as a negative rate: never a price, never a credit.
         variable++
@@ -62,8 +63,11 @@ describe("the whole catalog: the book quotes exactly what the cost dispatcher sa
       expect(quote, m.id).not.toBeNull()
       expect(quote?.amount).toBeCloseTo(calculateCost(m.id, usage).baseCostUsd, 12)
       // An independent oracle for the plain case: tokens x the row's per-million prices (below any prompt-length tier).
-      const plain = book.cost(ev({ kind: "llm", model: m.id, catalogUsage: { kind: "llm", inputTokens: 1000, outputTokens: 1000 } }))
-      expect(plain?.amount).toBeCloseTo((1000 / 1e6) * (m.pricing.inputPer1M + m.pricing.outputPer1M), 12)
+      const plain = book.cost(ev({ kind: "llm", model: m.id, detail: { kind: "llm", inputTokens: 1000, outputTokens: 1000 } }))
+      // The effective row (a promo can switch rates on a date), not the raw catalog row.
+      const eff = resolvePricing(m.id)
+      expect(eff).toBeDefined()
+      expect(plain?.amount).toBeCloseTo((1000 / 1e6) * ((eff?.inputPer1M ?? 0) + (eff?.outputPer1M ?? 0)), 12)
     }
     expect(priced).toBeGreaterThan(0)
     expect(variable).toBeGreaterThan(0)
@@ -74,7 +78,7 @@ describe("fail closed", () => {
   it("no model, an unknown model, or a model the event has no quantity for: null, never 0", () => {
     expect(book.cost(ev({ model: undefined }))).toBeNull()
     expect(book.cost(ev({ model: "no-such-model-xyz" }))).toBeNull()
-    expect(book.cost(ev({ kind: "llm", model: "no-such-model-xyz", catalogUsage: { kind: "llm", inputTokens: 10, outputTokens: 10 } }))).toBeNull()
+    expect(book.cost(ev({ kind: "llm", model: "no-such-model-xyz", detail: { kind: "llm", inputTokens: 10, outputTokens: 10 } }))).toBeNull()
   })
   it("an LLM event with only `units` has no token split to price: null", () => {
     const llm = listModels({ kind: "llm" }).find(m => m.kind === "llm" && m.pricing)
@@ -83,7 +87,7 @@ describe("fail closed", () => {
   })
   it("an LLM with no pricing row is refused by default and priced at the catalog default rate only when asked", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    const unpriced = { kind: "llm", model: "no-such-model-xyz", catalogUsage: { kind: "llm", inputTokens: 1_000_000, outputTokens: 0 } } as const
+    const unpriced = { kind: "llm", model: "no-such-model-xyz", detail: { kind: "llm", inputTokens: 1_000_000, outputTokens: 0 } } as const
     expect(book.cost(ev(unpriced))).toBeNull()
     expect(createModelCatalogPriceBook({ unpricedLlm: "default-rate" }).cost(ev(unpriced))?.amount).toBeGreaterThan(0)
     warn.mockRestore()
@@ -106,9 +110,16 @@ describe("fail closed", () => {
     expect(book.cost(ev({ kind: "audio", model: voice.id, units: 1000 }))).toBeNull()
     expect(book.cost(ev({ kind: "audio", model: voice.id, op: "characters", units: 1000 }))?.amount).toBeCloseTo(calculateCost(voice.id, { kind: "audio", characters: 1000 }).baseCostUsd, 12)
   })
-  it("a usage of the wrong kind for the model throws, as the dispatcher does", () => {
+  it("a usage of the wrong kind for the model, or one that is not a usage at all, is not a price", () => {
     const img = (listModels({ kind: "image" })[0] as { id: string }).id
-    expect(() => book.cost(ev({ model: img, catalogUsage: { kind: "audio", seconds: 1 } }))).toThrow()
+    expect(book.cost(ev({ model: img, detail: { kind: "audio", seconds: 1 } }))).toBeNull()
+    expect(book.cost(ev({ model: img, detail: { kind: "image", numOutputs: -2 } }))).toBeNull()
+    expect(book.cost(ev({ model: img, detail: "not a usage" }))).toBeNull()
+    expect(book.cost(ev({ model: img, detail: { kind: "llm", inputTokens: "many", outputTokens: 1 } }))).toBeNull()
+  })
+  it("zero outputs or clips are not a quote", () => {
+    const img = (listModels({ kind: "image" })[0] as { id: string }).id
+    expect(book.cost(ev({ model: img, units: 0 }))).toBeNull()
   })
 })
 
@@ -152,11 +163,11 @@ rails: []
   it("an unknown model is an UnpricedUsageError, not a free action", () => {
     expect(() => pricer.price({ kind: "image", model: "no-such-model-xyz", key: "k", accountId: "a" })).toThrow(/no cost/)
   })
-  it("an LLM event carries its token counts in `catalogUsage` and keeps its category", () => {
+  it("an LLM event carries its token counts in `detail` and keeps its category", () => {
     const m = listModels({ kind: "llm" }).find(x => x.kind === "llm" && x.pricing && getModel(x.id))
     if (!m) throw new Error("no priced llm")
     const usage = { kind: "llm", inputTokens: 2000, outputTokens: 1000 } as const
-    const r = pricer.price({ kind: "llm", model: m.id, key: "k", accountId: "a", catalogUsage: usage } as never)
+    const r = pricer.price({ kind: "llm", model: m.id, key: "k", accountId: "a", detail: usage })
     expect(r.minor).toBe(Math.ceil(calculateCost(m.id, usage).baseCostUsd * 100 * 2 * 100 - 1e-9))
   })
 })

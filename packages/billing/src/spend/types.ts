@@ -24,6 +24,8 @@ export interface UsageEvent {
   providerCost?: ProviderCost
   /** Who supplied the credential for the call (e.g. the platform or the customer). An opaque tag: the kit copies it to the result and the shadow entry and never reads it. */
   credentialSource?: string
+  /** Structured detail about the usage that a price book may read (token counts, a resolution...). Copied through the pricer and never read by the kit. */
+  detail?: unknown
   /** Idempotency key of this action: a replay writes nothing twice. */
   key: string
   accountId: string
