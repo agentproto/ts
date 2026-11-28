@@ -148,7 +148,7 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
       }
       const reserved = drawsOf(mine, hold.holdId)
       const total = reserved.reduce((s, d) => s + d.amount, 0)
-      if (total === 0) return { status: "absent", charged: 0, released: 0, overrun: Math.max(0, actual), replayed: false }
+      if (total === 0) return { status: "absent", charged: 0, released: 0, overrun: Math.max(0, Math.floor(actual)), replayed: false }
       const now = deps.clock.nowMs()
       let toCapture = Math.min(Math.max(0, Math.floor(actual)), total)
       const out: WalletEvent[] = []

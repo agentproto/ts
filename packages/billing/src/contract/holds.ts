@@ -235,6 +235,11 @@ export function holdsContractCases(ctx: HoldsContractContext): ConformanceCase[]
         check(s.status === "absent" && s.charged === 0 && s.released === 0 && !s.replayed, `settle on an absent hold answered ${JSON.stringify(s)}`)
         const r = await engine.release(ghost)
         check(r.status === "absent" && r.charged === 0 && r.released === 0, `release on an absent hold answered ${JSON.stringify(r)}`)
+        check(s.overrun === 25, `the usage of an absent hold came back as overrun ${s.overrun}, expected 25`)
+        const frac = await engine.settle(ghost, 25.9)
+        check(frac.status === "absent" && frac.overrun === 25, `a fractional usage came back as overrun ${frac.overrun}: it is rounded down like on a real hold`)
+        const neg = await engine.settle(ghost, -3)
+        check(neg.status === "absent" && neg.overrun === 0, `a negative usage came back as overrun ${neg.overrun}`)
         check((await storage.loadEvents("a")).length === before, "a settle on an absent hold wrote to the journal")
         check((await engine.reconcile("a", "ghost")).status === "absent", "reconcile invented the absent hold")
         // A real release is not absent: it carries a release entry.
