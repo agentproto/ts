@@ -16,6 +16,13 @@
  * cost, and a host already keeps an analytics ledger. `createMemoryCapMeter` is
  * the reference implementation.
  *
+ * Replays: `account` and `platform` caps leave the checked key out of the sum, so
+ * they are replay-safe with any meter. An `action` cap is replay-safe only if the
+ * host's meter implements the optional `has(key)`: then a replay of an action that
+ * was already recorded skips EVERY action-scope cap, `alert` ones included (one
+ * action alerts once, not once per retry). A meter without `has` re-evaluates a
+ * retry from scratch, so a refusing action cap can refuse the same retry again.
+ *
  * The check is a read of the meter plus this call, so concurrent calls can each
  * pass a ceiling they jointly cross; a host that needs a hard ceiling under
  * concurrency pairs `refuse` with a hold (the hold is the atomic part).
