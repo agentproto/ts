@@ -165,8 +165,20 @@ function limitsOf(options: Record<string, unknown> | undefined): WebTaskContext 
   return out
 }
 
+/** The extraction `fetch` just made, so `parse` of the same bytes in the same run does not repeat the work. A pure memo: a miss gives the same result. */
+const recent = new WeakMap<Uint8Array, { key: string; page: ArticleExtraction }>()
+
 /** Decode (with the recorded charset, within the input cap) and extract. */
 function readPage(bytes: Uint8Array, contentType: string | undefined, url: string, context: WebTaskContext | undefined): ArticleExtraction {
+  const key = JSON.stringify([contentType ?? "", url, context ?? null])
+  const hit = recent.get(bytes)
+  if (hit?.key === key) return hit.page
+  const page = extract(bytes, contentType, url, context)
+  recent.set(bytes, { key, page })
+  return page
+}
+
+function extract(bytes: Uint8Array, contentType: string | undefined, url: string, context: WebTaskContext | undefined): ArticleExtraction {
   const cap = context?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES
   const inputTruncated = bytes.byteLength > cap
   const html = decodeHtml(inputTruncated ? bytes.subarray(0, cap) : bytes, contentType)

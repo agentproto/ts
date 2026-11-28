@@ -232,3 +232,19 @@ describe("links", () => {
     expect(present).toHaveLength(r.outboundLinks.length)
   })
 })
+
+describe("review follow-ups", () => {
+  it("a recaptcha embedded in a comment form does not make a short article a challenge", () => {
+    const html = page(`<script src="https://www.google.com/recaptcha/api.js"></script>`, `<article>${para()}</article><form id="comments"><div class="g-recaptcha" data-sitekey="k"></div></form>`)
+    expect(extractArticle(html, URL1).extraction).toBe("ok")
+  })
+  it("an article of many short lines is ok", () => {
+    const qa = Array.from({ length: 12 }, (_, i) => `<p>Q${i}: why does it work?</p><p>A${i}: because it does.</p>`).join("")
+    expect(extractArticle(page("", `<article>${qa}</article>`), URL1).extraction).toBe("ok")
+  })
+  it("matches a relative @id reference to an absolute @id definition", () => {
+    const ld = { "@graph": [{ "@type": "Person", "@id": `${URL1}#ada`, name: "Ada Example" }, { "@type": "Article", author: { "@id": "#ada" } }] }
+    const html = page(`<script type="application/ld+json">${JSON.stringify(ld)}</script>`, para())
+    expect(extractArticle(html, URL1).author).toBe("Ada Example")
+  })
+})

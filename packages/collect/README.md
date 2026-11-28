@@ -405,7 +405,7 @@ access `none`; no counters; default pace one request per second per host.
   scripts, hidden elements, share bars, related lists, newsletter and paywall
   prompts and comment threads, inside the article as well. Paragraph breaks are
   kept (`\n\n`), `pre` blocks keep their lines, list items start with `- `.
-  - **Bounds.** At most 5 MiB of HTML is read (`options.maxInputBytes`), 150 000
+  - **Bounds.** The HTTP transport caps the download (10 MiB) and the whole body is stored; at most 5 MiB of it is decoded and read (`options.maxInputBytes`), 150 000
     nodes are kept (deeper nesting is merged into its ancestor), 1 000 links,
     and rendering stops at 200 000 characters (`options.maxChars`). Hitting a
     bound sets `textTruncated` and a `note` in `ext` (`input_truncated`,

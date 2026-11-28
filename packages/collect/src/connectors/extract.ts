@@ -369,10 +369,12 @@ const isObject = (v: unknown): v is Json => !!v && typeof v === "object" && !Arr
 
 interface JsonLd {
   objects: Json[]
+  /** Objects by `@id`, ids resolved against the page so `#x` and `https://site/a#x` meet. */
   byId: Map<string, Json>
+  normId: (id: string) => string
 }
 
-function readJsonLd(root: HtmlElement): JsonLd {
+function readJsonLd(root: HtmlElement, normId: (id: string) => string): JsonLd {
   const objects: Json[] = []
   const byId = new Map<string, Json>()
   let count = 0
@@ -384,8 +386,9 @@ function readJsonLd(root: HtmlElement): JsonLd {
     objects.push(o)
     const id = o["@id"]
     if (typeof id === "string" && Object.keys(o).length > 1) {
-      const prev = byId.get(id)
-      if (!prev || Object.keys(prev).length < Object.keys(o).length) byId.set(id, o)
+      const key = normId(id)
+      const prev = byId.get(key)
+      if (!prev || Object.keys(prev).length < Object.keys(o).length) byId.set(key, o)
     }
     for (const value of Object.values(o)) visit(value, depth + 1)
   }
@@ -397,7 +400,7 @@ function readJsonLd(root: HtmlElement): JsonLd {
       // A broken block is ignored.
     }
   }
-  return { objects, byId }
+  return { objects, byId, normId }
 }
 
 const ARTICLE_TYPE = /(?:^|[:/])(?:News|Blog|Scholarly|Tech|Social|Live)?(?:Article|Posting|Report)$/
@@ -410,7 +413,7 @@ function hasArticleType(o: Json): boolean {
 function deref(ld: JsonLd, v: unknown): unknown {
   if (isObject(v)) {
     const keys = Object.keys(v)
-    if (keys.length === 1 && keys[0] === "@id" && typeof v["@id"] === "string") return ld.byId.get(v["@id"]) ?? v
+    if (keys.length === 1 && keys[0] === "@id" && typeof v["@id"] === "string") return ld.byId.get(ld.normId(v["@id"])) ?? v
   }
   return v
 }
@@ -485,6 +488,7 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
   let baseHref: string | undefined
   let body: HtmlElement | undefined
   let widget = false
+  let scriptMarker = false
   const h1s: string[] = []
   const times: Array<{ value: string; inArticle: boolean }> = []
   const authorLinks: Array<{ name?: string; href?: string }> = []
@@ -517,13 +521,14 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
         if (!el.dead) h1s.push(collapse(textOf(el)))
         break
       case "script":
-        if (CHALLENGE_SCRIPT.test(el.attrs.src ?? "")) widget = true
+        if (CHALLENGE_SCRIPT.test(el.attrs.src ?? "") && !inFurniture(el)) scriptMarker = true
         break
       case "time":
         if (el.attrs.datetime && !inFurniture(el)) times.push({ value: el.attrs.datetime, inArticle: hasAncestor(el, ["article", "main"]) })
         break
     }
-    if (CHALLENGE_WIDGET.test(idClass(el)) || "data-sitekey" in el.attrs) widget = true
+    // A captcha widget counts only outside forms, comments and other page furniture.
+    if (!el.dead && (CHALLENGE_WIDGET.test(idClass(el)) || "data-sitekey" in el.attrs)) widget = true
     if (el.tag === "a" && /(?:^|\s)author(?:\s|$)/i.test(el.attrs.rel ?? "")) authorLinks.push({ name: collapse(textOf(el)), href: el.attrs.href })
     if (el.attrs.itemprop?.toLowerCase() === "author" && el.tag !== "meta" && el.tag !== "link") {
       const named = [...walk(el)].find((c) => c.attrs.itemprop?.toLowerCase() === "name")
@@ -573,7 +578,14 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
   }
 
   // The article block of the page's structured data.
-  const ld = readJsonLd(root)
+  const normId = (id: string): string => {
+    try {
+      return new URL(id, base).href
+    } catch {
+      return id
+    }
+  }
+  const ld = readJsonLd(root, normId)
   const typed = ld.objects.filter(hasArticleType)
   const refsOf = (o: Json): unknown[] => {
     const page = deref(ld, o.mainEntityOfPage)
@@ -708,13 +720,13 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
   const visible = collapse(textOf(bodyEl))
   const challenge =
     visible.length < 2000 &&
-    ((titleTag !== undefined && CHALLENGE_TITLE.test(titleTag)) || CHALLENGE_TEXT.test(visible.slice(0, 1500)) || widget)
+    ((titleTag !== undefined && CHALLENGE_TITLE.test(titleTag)) || CHALLENGE_TEXT.test(visible.slice(0, 1500)) || widget || (scriptMarker && visible.length < 200))
 
   const wordCount = countWords(text)
-  // Editorial evidence: some paragraph with real text and few links, and a text that is not mostly links.
+  // Editorial evidence: enough text outside links, and a text that is not mostly links.
   const linkChars = blocks.reduce((n, b) => n + b.linkChars, 0)
   const textChars = blocks.reduce((n, b) => n + b.text.length, 0)
-  const editorial = blocks.some((b) => b.text.length >= 40 && b.linkChars / b.text.length < 0.3) && (textChars === 0 || linkChars / textChars <= 0.5)
+  const editorial = textChars - linkChars >= 80 && linkChars / Math.max(textChars, 1) <= 0.5
   const extraction: ExtractionStatus = challenge ? "blocked" : wordCount < MIN_WORDS || !editorial ? "empty" : "ok"
   return {
     extraction,
