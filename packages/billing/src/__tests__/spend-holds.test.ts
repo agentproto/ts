@@ -28,14 +28,14 @@ describe("holds: reserve before the call", () => {
   it("refuses when the balance does not cover the amount, and writes nothing", async () => {
     const s = await setup(300)
     const r = await s.holds.hold({ accountId: "acct", key: "call-1", amount: 400 })
-    expect(r).toEqual({ ok: false, reason: "insufficient_funds" })
+    expect(r).toEqual({ ok: false, status: "denied", reason: "insufficient_funds" })
     expect(await spendable(s)).toBe(300)
     expect((await s.storage.loadEvents("acct")).filter(e => e.kind === "reserve")).toHaveLength(0)
   })
   it("refuses an empty account and a non-positive amount", async () => {
     const s = await setup(0)
     expect((await s.holds.hold({ accountId: "acct", key: "k", amount: 10 })).ok).toBe(false)
-    expect(await s.holds.hold({ accountId: "acct", key: "k", amount: 0 })).toEqual({ ok: false, reason: "invalid_amount" })
+    expect(await s.holds.hold({ accountId: "acct", key: "k", amount: 0 })).toEqual({ ok: false, status: "denied", reason: "invalid_amount" })
   })
   it("holds what the account has when it covers minToStart", async () => {
     const s = await setup(300)
@@ -57,7 +57,7 @@ describe("holds: reserve before the call", () => {
     const s = await setup(1_000)
     await s.holds.hold({ accountId: "acct", key: "k", amount: 100 })
     const other = createHolds({ storage: s.storage, clock: s.clock }, { asset: "other" })
-    expect(await other.hold({ accountId: "acct", key: "k", amount: 100 })).toEqual({ ok: false, reason: "key_conflict" })
+    expect(await other.hold({ accountId: "acct", key: "k", amount: 100 })).toEqual({ ok: false, status: "denied", reason: "key_conflict" })
   })
   it("two concurrent holds cannot both take the same money", async () => {
     const s = await setup(500)

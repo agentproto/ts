@@ -22,6 +22,22 @@ export interface HoldsContractContext {
   asset: string
 }
 
+/** A journal whose `commit` can lose its acknowledgement: the write lands (or not), then the call throws. */
+function flaky(inner: StoragePort, mode: { failNext: "none" | "applied" | "dropped" }): StoragePort {
+  return new Proxy(inner, {
+    get(target, prop, recv) {
+      if (prop !== "commit") return Reflect.get(target, prop, recv)
+      return async (accountId: string, events: WalletEvent[]) => {
+        const m = mode.failNext
+        if (m === "none") return target.commit(accountId, events)
+        mode.failNext = "none"
+        if (m === "applied") await target.commit(accountId, events)
+        throw new Error("commit outcome unknown")
+      }
+    },
+  })
+}
+
 class HoldsContractError extends Error {}
 const check = (c: unknown, msg: string): void => {
   if (!c) throw new HoldsContractError(msg)
@@ -125,6 +141,73 @@ export function holdsContractCases(ctx: HoldsContractContext): ConformanceCase[]
         const swept = await engine.sweep("a", { olderThanMs: 1 })
         check(swept.length === 1 && swept[0] === "orphan", `swept ${JSON.stringify(swept)}`)
         check((await bal()) === 80, "sweep touched a settled hold or missed the orphan")
+      },
+    },
+    {
+      name: "HOLD-8 a hold whose outcome is unknown never authorizes work, and reconcile tells what the journal proves",
+      run: async () => {
+        const mode = { failNext: "none" as "none" | "applied" | "dropped" }
+        const { storage, bal } = await fresh(100)
+        const engine = ctx.engine(flaky(storage, mode))
+        mode.failNext = "applied"
+        const lost = await engine.hold({ accountId: "a", key: "k1", amount: 30 })
+        check(!lost.ok && lost.status === "uncertain", `a lost acknowledgement answered ${JSON.stringify(lost)}`)
+        check((await engine.reconcile("a", "k1")).status === "reserved", "reconcile did not find the reservation that landed")
+        check((await bal()) === 70, "the landed reservation is not held")
+        mode.failNext = "dropped"
+        const dropped = await engine.hold({ accountId: "a", key: "k2", amount: 30 })
+        check(!dropped.ok && dropped.status === "uncertain", `a failed write answered ${JSON.stringify(dropped)}`)
+        check((await engine.reconcile("a", "k2")).status === "absent", "reconcile invented a reservation")
+        check((await bal()) === 70, "a dropped write changed the balance")
+        check((await engine.reconcile("a", "never-seen")).status === "absent", "an unknown key was not absent")
+        const retry = await engine.hold({ accountId: "a", key: "k1", amount: 30 })
+        check(retry.ok && retry.replayed && retry.status === "reserved", "replaying the same key did not return the landed hold")
+        check((await bal()) === 70, "the replay took money twice")
+      },
+    },
+    {
+      name: "HOLD-9 an uncertain settle is neither paid nor released; replaying it has one effect",
+      run: async () => {
+        const mode = { failNext: "none" as "none" | "applied" | "dropped" }
+        const { storage, bal } = await fresh(100)
+        const engine = ctx.engine(flaky(storage, mode))
+        const h = await engine.hold({ accountId: "a", key: "k", amount: 50 })
+        check(h.ok, "hold refused")
+        if (!h.ok) return
+        mode.failNext = "applied"
+        const lost = await engine.settle(h.hold, 20)
+        check(lost.status === "uncertain" && lost.charged === 0 && lost.released === 0, `an unknown settle claimed ${JSON.stringify(lost)}`)
+        check((await engine.reconcile("a", "k")).status === "confirmed", "reconcile did not prove the capture that landed")
+        const again = await engine.settle(h.hold, 20)
+        check(again.status === "confirmed" && again.replayed && again.charged === 20, `replay answered ${JSON.stringify(again)}`)
+        check((await bal()) === 80, "the replay charged twice or not at all")
+        const h2 = await engine.hold({ accountId: "a", key: "k2", amount: 10 })
+        check(h2.ok, "hold refused")
+        if (!h2.ok) return
+        mode.failNext = "dropped"
+        const dropped = await engine.release(h2.hold)
+        check(dropped.status === "uncertain", "a failed release was reported as done")
+        check((await engine.reconcile("a", "k2")).status === "reserved", "reconcile closed a hold that is still open")
+        const done = await engine.release(h2.hold)
+        check(done.status === "released" && done.released === 10 && (await bal()) === 80, "the retried release did not give the money back once")
+      },
+    },
+    {
+      name: "HOLD-10 sweep reconciles before it releases: a settle that landed unacknowledged is never undone",
+      run: async () => {
+        const mode = { failNext: "none" as "none" | "applied" | "dropped" }
+        const { storage, bal } = await fresh(100)
+        const engine = ctx.engine(flaky(storage, mode))
+        const h = await engine.hold({ accountId: "a", key: "k", amount: 40 })
+        check(h.ok, "hold refused")
+        if (!h.ok) return
+        mode.failNext = "applied"
+        const lost = await engine.settle(h.hold, 40)
+        check(lost.status === "uncertain", "the settle was not uncertain")
+        ctx.clock.advance(3_600_000)
+        const swept = await engine.sweep("a", { olderThanMs: 1 })
+        check(swept.length === 0, `sweep released ${JSON.stringify(swept)} a hold that was already captured`)
+        check((await bal()) === 60, "sweep undid a capture that landed")
       },
     },
   ]
