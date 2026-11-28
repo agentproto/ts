@@ -74,8 +74,32 @@ set.
 
 ### Transports
 
-`http` and `api` are wired. The browser transport is not available in this
-version: `doctor` says so, and a connector that needs it is reported unusable.
+`http` and `api` are always wired. The `browser` transport is wired when a
+browser MCP endpoint is given (run, resume and doctor):
+
+| Flag | Environment | Meaning |
+|---|---|---|
+| `--browser-mcp <url>` | `COLLECT_BROWSER_MCP` | streamable-HTTP MCP endpoint of an already-connected browser |
+| `--browser-profile <name>` | `COLLECT_BROWSER_PROFILE` | `chrome-devtools` (default) or `tab-tools` |
+| `--browser-proxy-tool <name>` `--browser-alias <alias>` | `COLLECT_BROWSER_PROXY_TOOL`, `COLLECT_BROWSER_ALIAS` | reach the browser tools through one tool taking `{ alias, toolName, args }` (the two go together) |
+| `--browser-instance <name>` | `COLLECT_BROWSER_INSTANCE` | instance sent with every call (`tab-tools`) |
+| `--browser-header 'Name: value'` | `COLLECT_BROWSER_HEADER` (one per line) | extra header, repeatable, for authentication |
+| `--browser-pace <min>-<max>` | `COLLECT_BROWSER_PACE` | wait between page actions in ms (default `2000-6000`) |
+
+Header values, and any credential in the endpoint URL, are scrubbed from all
+output. The browser only reads pages, in new background tabs that are closed
+at the end of the run, even when it fails or is interrupted. A verification
+page stops the connector and is never bypassed.
+
+`collect doctor --browser-mcp <url> ...` connects, lists the tools, checks that
+the profile's tools exist (through a proxy tool, that the proxy tool exists and
+a blank tab opens), opens and closes a blank tab, then reports for each
+requested `session` connector whether its site has an open session
+(`open`, `none` or `unknown`, the last for a connector that declares no
+`sessionCheck`). `none` makes the connector unusable (exit 1), as does a
+browser that was asked for and does not work. Without a browser, a connector
+that needs one is reported unusable.
+
 `--rate-ms <n>` sets the minimum gap between two requests to one host
 (default 1000).
 

@@ -10,6 +10,7 @@ import {
 import { StoreMigrationError, StoreNotFoundError, openStore } from "@agentproto/collect/node"
 import type { CollectStore } from "@agentproto/collect"
 import { type ExitCode, type Io, UsageError, err, out, outJson, table } from "../io"
+import { type BrowserConfig, createBrowser, redactBrowser } from "../browser"
 import { type LoadedConnectors, buildTransports, envSecrets } from "../load"
 
 /** Map a thrown error to an exit code and a message; `undefined` when it is not one of ours. */
@@ -90,6 +91,7 @@ export async function execute(
     quiet: boolean
     loaded: LoadedConnectors
     rateMs?: number
+    browser?: BrowserConfig
     start: (collector: ReturnType<typeof createCollector>, onEvent: ReturnType<typeof progress>) => Promise<RunReport>
   },
 ): Promise<ExitCode> {
@@ -97,13 +99,21 @@ export async function execute(
   // One recorder for everything that resolves a secret: its values are scrubbed from all output and from the stored run log.
   const secrets = recordSecrets(envSecrets(io.env))
   io.addRedactor?.(secrets.redact)
+  if (opts.browser) redactBrowser(io, opts.browser)
+  const browser = opts.browser ? createBrowser(opts.browser, io) : undefined
   const collector = createCollector({
     store,
-    transports: buildTransports(opts.loaded, secrets, opts.rateMs),
+    transports: buildTransports(opts.loaded, secrets, opts.rateMs, browser?.transport),
     secrets,
     connectors: opts.loaded.registry,
   })
-  const report = await opts.start(collector, progress(io, opts.json, opts.quiet))
+  let report: RunReport
+  try {
+    report = await opts.start(collector, progress(io, opts.json, opts.quiet))
+  } finally {
+    // Tabs this run opened are closed even when the run failed or was interrupted.
+    await browser?.dispose()
+  }
   const interrupted = io.signal?.aborted === true
   if (opts.json) outJson(io, { ...report, interrupted })
   else {

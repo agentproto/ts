@@ -2,6 +2,7 @@ import { resolve } from "node:path"
 import { CollectTask, type Recipe, type RecipeSource } from "@agentproto/collect"
 import { type ExitCode, type Io, UsageError, out, outJson, table } from "../io"
 import { intOption, parse, positional } from "../args"
+import { BROWSER_OPTIONS, browserConfig } from "../browser"
 import { loadConnectors, loadRecipe, storePathOf, validateRecipe } from "../load"
 import { CONNECTOR_OPTION } from "./connectors"
 import { execute, open } from "./shared"
@@ -10,6 +11,7 @@ const RUN_OPTIONS = {
   ...CONNECTOR_OPTION,
   store: { type: "string" },
   "rate-ms": { type: "string" },
+  ...BROWSER_OPTIONS,
 } as const
 
 function rateOf(value: string | undefined): number | undefined {
@@ -30,6 +32,7 @@ export async function runRun(argv: string[], io: Io): Promise<ExitCode> {
   if (positionals.length > 1) positional(positionals, "recipe", 1)
   const max = intOption("max", values.max)
   const rateMs = rateOf(values["rate-ms"])
+  const browser = browserConfig(values, io.env)
   const modules: string[] = [...(values.connector ?? [])]
   let recipe: Recipe
 
@@ -89,6 +92,7 @@ export async function runRun(argv: string[], io: Io): Promise<ExitCode> {
     quiet: Boolean(values.quiet),
     loaded: loadedConnectors,
     rateMs,
+    browser,
     start: (collector, onEvent) => collector.run(recipe, { signal: io.signal, onEvent, connectorModules: moduleFiles }),
   })
 }
@@ -108,6 +112,7 @@ export async function runResume(argv: string[], io: Io): Promise<ExitCode> {
     quiet: Boolean(values.quiet),
     loaded,
     rateMs,
+    browser: browserConfig(values, io.env),
     start: (collector, onEvent) => collector.resume(runId!, { signal: io.signal, onEvent }),
   })
 }

@@ -1,0 +1,428 @@
+import { afterEach, describe, expect, it } from "vitest"
+import { TransportError, createCollector, createConnectorRegistry, defineConnector, memoryStore, readAll } from "../index"
+import {
+  type BrowserClock,
+  type BrowserTransportHandle,
+  type BrowserTransportOptions,
+  CHROME_DEVTOOLS_PROFILE,
+  TAB_TOOLS_PROFILE,
+  createBrowserTransport,
+  createMcpClient,
+  detectChallengeInBody,
+} from "../node"
+import { enc, fakeConnector, fakeHttp, recipeOf } from "./engine-helpers"
+import { type FakeMcp, type FakeMcpOptions, type FakeSite, startFakeMcp } from "./fake-mcp"
+
+const servers: FakeMcp[] = []
+afterEach(async () => {
+  while (servers.length) await servers.pop()!.close()
+})
+
+const SITE: Record<string, FakeSite> = {
+  "https://a.test/": { contentType: "text/html", text: "home of a", title: "A" },
+  "https://a.test/page": { contentType: "text/html", text: "a page", title: "overlay | A page" },
+  "https://a.test/api": { contentType: "application/json", text: '{"n":1}' },
+  "https://a.test/to-b": { redirect: "https://b.test/api" },
+  "https://a.test/blocked": { status: 403, contentType: "text/html", text: '<html><div id="cf-challenge-running"></div></html>' },
+  "https://a.test/denied": { status: 403, contentType: "application/json", text: '{"error":"no"}' },
+  "https://b.test/": { contentType: "text/html", text: "home of b" },
+  "https://b.test/api": { contentType: "application/json", text: '{"b":true}' },
+  "https://c.test/check": { contentType: "text/html", text: "Verify you are human", title: "Just a moment...", selectors: ["#challenge-form"] },
+  "https://c.test/text-only": { contentType: "text/html", text: "Checking your browser before accessing the site" },
+  "https://c.test/article": { contentType: "text/html", text: ("An article about captcha design and bots. ".repeat(100)), title: "captcha design" },
+  "https://c.test/wait": { contentType: "text/html", text: "x", selectors: ["#ready"] },
+}
+
+async function setup(mcp: FakeMcpOptions = {}, extra: Partial<BrowserTransportOptions> = {}) {
+  const server = await startFakeMcp({ site: SITE, ...mcp })
+  servers.push(server)
+  const client = createMcpClient({ endpoint: server.endpoint, timeoutMs: 2000 })
+  const profile = (mcp.profile ?? "tab-tools") === "tab-tools" ? TAB_TOOLS_PROFILE : CHROME_DEVTOOLS_PROFILE
+  const transport = createBrowserTransport({
+    client,
+    profile,
+    ...(mcp.proxy ? { proxy: mcp.proxy } : {}),
+    ...(mcp.instance ? { instance: mcp.instance } : {}),
+    pace: { minMs: 0, maxMs: 0 },
+    ...extra,
+  })
+  return { server, client, transport }
+}
+
+const fail = async (p: Promise<unknown>): Promise<TransportError> => {
+  const e = await p.then(
+    () => undefined,
+    (x: unknown) => x,
+  )
+  expect(e).toBeInstanceOf(TransportError)
+  return e as TransportError
+}
+
+/** Every tab the transport opened was closed, and no foreign tab was touched. */
+function expectClean(server: FakeMcp, t?: BrowserTransportHandle) {
+  expect(server.closed.sort()).toEqual(server.opened.sort())
+  expect(server.foreignTouched).toEqual([])
+  if (t) expect(t.openPages()).toEqual([])
+}
+
+describe("tab-tools profile", () => {
+  it("opens, evaluates and closes one background tab, wrapping the script as an IIFE", async () => {
+    const { server, transport } = await setup({ instance: "inst-1" })
+    const page = await transport.open("https://a.test/page")
+    const v = await transport.evaluate<string>(page, "return document.body.innerText")
+    expect(v).toBe("a page")
+    await transport.close(page)
+    expectClean(server, transport)
+    const evalCall = server.calls.find((c) => c.tool === "browser_evaluate" && String(c.args.expression).includes("innerText"))!
+    expect(String(evalCall.args.expression)).toMatch(/^\(async \(\) => \{[\s\S]*\}\)\(\)$/)
+    expect(evalCall.args.tabId).toBe(server.opened[0])
+    // The fixed instance is on every call.
+    expect(server.calls.every((c) => c.args.instance === "inst-1")).toBe(true)
+    expect(server.calls.find((c) => c.tool === "browser_new_tab")!.args).toMatchObject({ url: "about:blank", focus: false })
+  })
+
+  it("uses nothing but the declared tools: no click or type", async () => {
+    const { server, transport } = await setup()
+    const page = await transport.open("https://c.test/wait")
+    await transport.scroll(page, { steps: 2, pixels: 300 })
+    await transport.waitFor(page, { selector: "#ready", timeoutMs: 500 })
+    await transport.close(page)
+    expect(new Set(server.calls.map((c) => c.tool))).toEqual(new Set(["browser_new_tab", "browser_navigate", "browser_evaluate", "browser_close_tab"]))
+    expect("click" in transport || "type" in transport || "fill" in transport).toBe(false)
+  })
+
+  it("never touches a page it did not open", async () => {
+    const { server, transport } = await setup()
+    const own = await transport.open("https://a.test/")
+    await transport.close(own)
+    const foreign = { id: "user", url: "https://user-tab.test/" }
+    await expect(transport.evaluate(foreign, "return 1")).rejects.toBeInstanceOf(TransportError)
+    await transport.close(foreign)
+    expect(server.calls.some((c) => c.args.tabId === "user")).toBe(false)
+    expectClean(server)
+  })
+
+  it("does not rely on document.title: an overlay prefix changes nothing", async () => {
+    const { transport, server } = await setup()
+    const page = await transport.open("https://a.test/page")
+    expect(await transport.evaluate<string>(page, "return document.body.innerText")).toBe("a page")
+    await transport.close(page)
+    expectClean(server)
+  })
+
+  describe("errors", () => {
+    it("reports a truncated result with its reason, never silently", async () => {
+      const { server, transport } = await setup()
+      const page = await transport.open("https://a.test/")
+      server.inject.truncated!.add("browser_evaluate")
+      const e = await fail(transport.evaluate(page, "return 1"))
+      expect(e.cause).toBe("empty")
+      expect(e.message).toMatch(/truncated.*larger than 100 KB/)
+      await transport.close(page)
+      expectClean(server)
+    })
+
+    it("turns isError into a typed error", async () => {
+      const { server, transport } = await setup()
+      const page = await transport.open("https://a.test/")
+      server.inject.isError!.set("browser_evaluate", "Execution context was destroyed")
+      const e = await fail(transport.evaluate(page, "return 1"))
+      expect(e.message).toContain("Execution context was destroyed")
+      await transport.close(page)
+      expectClean(server)
+    })
+
+    it("turns a script error into a typed error", async () => {
+      const { server, transport } = await setup()
+      const page = await transport.open("https://a.test/")
+      const e = await fail(transport.evaluate(page, "throw new Error('boom')"))
+      expect(e.message).toContain("boom")
+      await transport.close(page)
+      expectClean(server)
+    })
+
+    it("turns JSON-RPC -32603 into a typed error and closes the tab it had opened", async () => {
+      const { server, transport } = await setup()
+      server.inject.rpcError!.set("browser_navigate", -32603)
+      const e = await fail(transport.open("https://a.test/"))
+      expect(e.message).toContain("-32603")
+      expect(server.opened).toHaveLength(1)
+      expectClean(server, transport)
+    })
+
+    it("times out a script", async () => {
+      const { server, transport } = await setup({}, { evaluateTimeoutMs: 80 })
+      const page = await transport.open("https://a.test/")
+      server.inject.hang!.add("browser_evaluate")
+      const e = await fail(transport.evaluate(page, "return 1"))
+      expect(e.cause).toBe("network")
+      expect(e.message).toMatch(/no reply within 80 ms/)
+      server.inject.hang!.clear()
+      await transport.close(page)
+      expectClean(server)
+    })
+
+    it("reports an unreadable result", async () => {
+      const { server, transport } = await setup()
+      const page = await transport.open("https://a.test/")
+      server.inject.rawText!.set("browser_evaluate", "not json at all")
+      expect((await fail(transport.evaluate(page, "return 1"))).cause).toBe("empty")
+      await transport.close(page)
+    })
+  })
+
+  describe("challenge detection", () => {
+    it("raises `challenge` on a bot-check page and closes the tab", async () => {
+      const { server, transport } = await setup()
+      const e = await fail(transport.open("https://c.test/check"))
+      expect(e.cause).toBe("challenge")
+      expect(e.message).toMatch(/#challenge-form/)
+      expectClean(server, transport)
+    })
+
+    it("detects a short text-only interstitial", async () => {
+      const { server, transport } = await setup()
+      expect((await fail(transport.open("https://c.test/text-only"))).cause).toBe("challenge")
+      expectClean(server, transport)
+    })
+
+    it("does not flag a long article that talks about captchas", async () => {
+      const { server, transport } = await setup()
+      const page = await transport.open("https://c.test/article")
+      await transport.close(page)
+      expectClean(server)
+    })
+
+    it("detects a challenge page in a fetched response", () => {
+      expect(detectChallengeInBody(403, "text/html", '<div class="cf-turnstile"></div>')).toBe("cf-turnstile")
+      expect(detectChallengeInBody(200, "application/json", '{"captcha":"x"}')).toBeUndefined()
+      expect(detectChallengeInBody(429, "application/json", '{"error":"rate limited"}')).toBeUndefined()
+      expect(detectChallengeInBody(200, "text/html", "<html>fine article</html>")).toBeUndefined()
+    })
+  })
+
+  describe("fetchInPage", () => {
+    it("navigates to the target origin first, then fetches same-origin", async () => {
+      const { server, transport } = await setup()
+      const page = await transport.open("https://a.test/page")
+      const res = await transport.fetchInPage(page, { url: "https://b.test/api", headers: { accept: "application/json" } })
+      expect(res.status).toBe(200)
+      expect(new TextDecoder().decode(res.body)).toBe('{"b":true}')
+      expect(res.headers["content-type"]).toBe("application/json")
+      expect(res.url).toBe("https://b.test/api")
+      const navs = server.calls.filter((c) => c.tool === "browser_navigate").map((c) => c.args.url)
+      expect(navs).toEqual(["https://a.test/page", "https://b.test/"])
+      // A second fetch on the same origin does not navigate again.
+      await transport.fetchInPage(page, { url: "https://b.test/api" })
+      expect(server.calls.filter((c) => c.tool === "browser_navigate")).toHaveLength(2)
+      await transport.close(page)
+      expectClean(server)
+    })
+
+    it("returns non-2xx responses as they are", async () => {
+      const { transport, server } = await setup()
+      const page = await transport.open("https://a.test/")
+      const res = await transport.fetchInPage(page, { url: "https://a.test/denied" })
+      expect(res.status).toBe(403)
+      await transport.close(page)
+      expectClean(server)
+    })
+
+    it("has cause `blocked` for a redirect that leaves the origin (CORS failure)", async () => {
+      const { transport, server } = await setup()
+      const page = await transport.open("https://a.test/")
+      const e = await fail(transport.fetchInPage(page, { url: "https://a.test/to-b" }))
+      expect(e.cause).toBe("blocked")
+      expect(e.message).toMatch(/cross-origin|CORS/)
+      await transport.close(page)
+      expectClean(server)
+    })
+
+    it("refuses a write method and a non-http URL", async () => {
+      const { transport, server } = await setup()
+      const page = await transport.open("https://a.test/")
+      expect((await fail(transport.fetchInPage(page, { url: "https://a.test/api", method: "POST", body: "x" }))).cause).toBe("blocked")
+      expect((await fail(transport.fetchInPage(page, { url: "file:///etc/passwd" }))).cause).toBe("blocked")
+      expect((await fail(transport.open("javascript:alert(1)"))).cause).toBe("blocked")
+      await transport.close(page)
+      expectClean(server)
+    })
+
+    it("raises `challenge` for a verification page in a response", async () => {
+      const { transport, server } = await setup()
+      const page = await transport.open("https://a.test/")
+      const e = await fail(transport.fetchInPage(page, { url: "https://a.test/blocked" }))
+      expect(e.cause).toBe("challenge")
+      await transport.close(page)
+      expectClean(server)
+    })
+  })
+
+  describe("pacing and cap", () => {
+    function clock() {
+      const c = { t: 1_000_000, sleeps: [] as number[], now: () => c.t, sleep: async (ms: number) => void (c.sleeps.push(ms), (c.t += ms)) }
+      return c satisfies BrowserClock & { sleeps: number[] }
+    }
+
+    it("waits a random time between min and max, but not before the first action", async () => {
+      const c = clock()
+      const rs = [0, 0.5, 1]
+      const { transport, server } = await setup({}, { pace: { minMs: 1000, maxMs: 3000, random: () => rs.shift() ?? 0, clock: c } })
+      const p1 = await transport.open("https://a.test/")
+      expect(c.sleeps).toEqual([])
+      const p2 = await transport.open("https://a.test/page")
+      await transport.close(p1)
+      await transport.close(p2)
+      const p3 = await transport.open("https://a.test/api")
+      await transport.close(p3)
+      expect(c.sleeps).toEqual([1000, 2000])
+      expectClean(server)
+    })
+
+    it("counts time already spent against the wait", async () => {
+      const c = clock()
+      const { transport } = await setup({}, { pace: { minMs: 1000, maxMs: 1000, random: () => 0.5, clock: c } })
+      const p1 = await transport.open("https://a.test/")
+      c.t += 600
+      const p2 = await transport.open("https://a.test/page")
+      expect(c.sleeps).toEqual([400])
+      await transport.closeAll()
+      expect(p1.id).not.toBe(p2.id)
+    })
+
+    it("stops at the page cap without opening another tab", async () => {
+      const { transport, server } = await setup({}, { maxPages: 2 })
+      const p1 = await transport.open("https://a.test/")
+      const p2 = await transport.open("https://a.test/page")
+      const e = await fail(transport.open("https://a.test/api"))
+      expect(e.cause).toBe("blocked")
+      expect(e.message).toMatch(/page cap reached \(2/)
+      expect(server.opened).toHaveLength(2)
+      await transport.close(p1)
+      await transport.close(p2)
+      expect(transport.pagesUsed()).toBe(2)
+      expectClean(server)
+    })
+  })
+
+  it("closeAll closes tabs the caller left open", async () => {
+    const { transport, server } = await setup()
+    await transport.open("https://a.test/")
+    await transport.open("https://a.test/page")
+    expect(transport.openPages()).toHaveLength(2)
+    await transport.closeAll()
+    expectClean(server, transport)
+  })
+
+  it("waitFor times out with `empty` when the selector never shows", async () => {
+    const c = { t: 0, now: () => c.t, sleep: async (ms: number) => void (c.t += ms) }
+    const { transport, server } = await setup({}, { pace: { minMs: 0, maxMs: 0, clock: c } })
+    const page = await transport.open("https://a.test/")
+    const e = await fail(transport.waitFor(page, { selector: "#never", timeoutMs: 1000 }))
+    expect(e.cause).toBe("empty")
+    await transport.close(page)
+    expectClean(server)
+  })
+})
+
+describe("chrome-devtools profile", () => {
+  it("opens a background page, selects it, unwraps the fenced result and closes it", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools", framing: "json", session: true })
+    const page = await transport.open("https://a.test/page")
+    expect(await transport.evaluate<string>(page, "return document.body.innerText")).toBe("a page")
+    const res = await transport.fetchInPage(page, { url: "https://a.test/api" })
+    expect(new TextDecoder().decode(res.body)).toBe('{"n":1}')
+    await transport.close(page)
+    expectClean(server, transport)
+    const ev = server.calls.find((c) => c.tool === "evaluate_script")!
+    expect(String(ev.args.function)).toMatch(/^async \(\) => \{/)
+    expect(server.calls.find((c) => c.tool === "new_page")!.args.background).toBe(true)
+    expect(server.calls.filter((c) => c.tool === "select_page").length).toBeGreaterThan(0)
+  })
+
+  it("raises a challenge and still closes the page", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    expect((await fail(transport.open("https://c.test/check"))).cause).toBe("challenge")
+    expectClean(server, transport)
+  })
+})
+
+describe("proxy wrapper", () => {
+  it("sends every call through one tool with alias, toolName and args", async () => {
+    const proxy = { tool: "call_remote", alias: "main" }
+    const { server, transport } = await setup({ proxy, instance: "i1" })
+    const page = await transport.open("https://a.test/page")
+    expect(await transport.evaluate<string>(page, "return document.body.innerText")).toBe("a page")
+    await transport.close(page)
+    expectClean(server)
+    expect(server.calls.length).toBeGreaterThan(3)
+    expect(server.methods.filter((m) => m === "tools/call").length).toBe(server.calls.length)
+  })
+
+  it("reports an unknown alias as an error", async () => {
+    const server = await startFakeMcp({ site: SITE, proxy: { tool: "call_remote", alias: "main" } })
+    servers.push(server)
+    const transport = createBrowserTransport({
+      client: createMcpClient({ endpoint: server.endpoint }),
+      profile: TAB_TOOLS_PROFILE,
+      proxy: { tool: "call_remote", alias: "other" },
+      pace: { minMs: 0, maxMs: 0 },
+    })
+    const e = await fail(transport.open("https://a.test/"))
+    expect(e.message).toContain("unknown alias")
+  })
+})
+
+describe("engine, end to end", () => {
+  const page = (id: string) => JSON.stringify({ posts: [{ id, url: `https://news.test/${id}`, text: `text of ${id}`, views: 7 }] })
+
+  function connectorOver() {
+    const base = fakeConnector({ id: "news", transports: ["http", "browser"], host: "news.test", tasks: ["a", "b"] })
+    return defineConnector({
+      ...base,
+      async fetch(task, transport) {
+        const url = String(task.params.url)
+        if (transport.name !== "browser") {
+          const res = await transport.http.request({ url })
+          return { raws: [{ url: res.url, ext: "json", bytes: res.body, httpStatus: res.status }] }
+        }
+        const pg = await transport.browser.open(url)
+        try {
+          const text = await transport.browser.evaluate<string>(pg, "return document.body.innerText")
+          return { raws: [{ url, ext: "json", bytes: enc(text), httpStatus: 200 }] }
+        } finally {
+          await transport.browser.close(pg)
+        }
+      },
+    })
+  }
+
+  it("falls back from http (403) to the browser transport against the MCP server", async () => {
+    const { server, transport } = await setup({ site: { "https://news.test/a": { contentType: "text/html", text: page("a") }, "https://news.test/b": { contentType: "text/html", text: page("b") } } })
+    const http = fakeHttp()
+    http.respond.set("https://news.test/a", () => ({ status: 403, headers: {}, body: enc("denied"), url: "https://news.test/a" }))
+    http.respond.set("https://news.test/b", () => ({ status: 403, headers: {}, body: enc("denied"), url: "https://news.test/b" }))
+    const store = memoryStore()
+    const registry = createConnectorRegistry([connectorOver()])
+    const real = createCollector({ store, transports: { http, browser: transport }, secrets: { get: async () => undefined }, connectors: registry })
+    const report = await real.run(recipeOf(["news"]))
+    expect(report.connectors[0]).toMatchObject({ status: "ok", newItems: 2, escalations: [{ from: "http", to: "browser", count: 2 }] })
+    expect((await readAll(store.items("news"))).records).toHaveLength(2)
+    expectClean(server, transport)
+    expect(server.opened).toHaveLength(2)
+  })
+
+  it("stops the connector on a challenge and leaves no tab open", async () => {
+    const { server, transport } = await setup({ site: { "https://news.test/a": { contentType: "text/html", text: "Verify you are human", selectors: ["#challenge-form"] } } })
+    const http = fakeHttp()
+    http.respond.set("https://news.test/a", () => ({ status: 403, headers: {}, body: enc("denied"), url: "https://news.test/a" }))
+    http.respond.set("https://news.test/b", () => ({ status: 403, headers: {}, body: enc("denied"), url: "https://news.test/b" }))
+    const store = memoryStore()
+    const registry = createConnectorRegistry([connectorOver()])
+    const report = await createCollector({ store, transports: { http, browser: transport }, secrets: { get: async () => undefined }, connectors: registry }).run(recipeOf(["news"]))
+    expect(report.connectors[0]).toMatchObject({ status: "failed", failures: { challenge: 1 } })
+    expect(report.connectors[0]!.tasks).toMatchObject({ done: 0, skipped: 1 })
+    expectClean(server, transport)
+    expect(server.opened).toHaveLength(1)
+  })
+})

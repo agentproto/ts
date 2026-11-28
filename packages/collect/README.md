@@ -261,6 +261,67 @@ responses, and in the message, url and body of errors; a query-parameter
 secret is removed from the returned `url`, and the underlying error object is
 dropped.
 
+## Browser transport over an MCP client (`@agentproto/collect/node`)
+
+`createMcpClient({ endpoint, headers?, protocolVersion?, timeoutMs?, signal? })`
+is a streamable-HTTP MCP client on Node built-ins: `initialize`,
+`notifications/initialized`, `listTools()`, `callTool(name, args, { signal, timeoutMs })`.
+It reads plain JSON and SSE replies (`event: message` / `data: {...}`), sends
+`Mcp-Session-Id` back when the server gives one and works statelessly when it
+does not, defaults to protocol `2025-06-18`, and turns failures into `McpError`
+(`kind`: `http`, `rpc`, `protocol`, `timeout`, `aborted`, `network`; JSON-RPC
+`code` kept). Header values never appear in an error message.
+
+`createBrowserTransport({ client, profile, instance?, proxy?, tools?, pace?, maxPages? })`
+returns a `BrowserTransport` (`open`, `evaluate`, `fetchInPage`, `scroll`,
+`waitFor`, `close`) plus `closeAll()`, `openPages()` and `pagesUsed()`.
+
+Tool profiles say how a browser server is driven:
+
+| Profile | Tools | Evaluate | Result |
+|---|---|---|---|
+| `CHROME_DEVTOOLS_PROFILE` (`chrome-devtools`) | `new_page`, `navigate_page`, `evaluate_script`, `close_page`, `select_page` | `function` argument | JSON in a fenced block |
+| `TAB_TOOLS_PROFILE` (`tab-tools`) | `browser_new_tab`, `browser_navigate`, `browser_evaluate { expression, tabId, instance }`, `browser_close_tab` | `expression`, so the body is wrapped as an IIFE | `content[0].text` is JSON `{ value, truncated }` |
+
+`tools` overrides any tool name. `proxy: { tool, alias }` sends every call
+through one tool taking `{ alias, toolName, args }`. `instance` is sent with
+every call of a profile that takes one.
+
+- `evaluate(page, body)`: `body` is a function body; use `return`. The value
+  must be JSON. A `truncated: true` result is an error (`empty`, with the
+  reason), never used silently. `isError: true`, a JSON-RPC error (`-32603`) and
+  a timeout are `TransportError`s.
+- `fetchInPage(page, request)`: only GET and HEAD. It navigates the tab to the
+  target origin first when needed, then runs a same-origin `fetch` in the page
+  and returns `{ status, headers, body, url }` (text bodies). A cross-origin
+  redirect or a CORS failure has cause `blocked`.
+- Tabs: one new background tab per `open`, closed by `close`. When `open` fails
+  after creating the tab it closes it before throwing. Only tabs the transport
+  opened are ever used. Call `closeAll()` in a `finally` to close any left open.
+  Page titles may carry a prefix added by the host: do not read content from
+  `document.title`.
+- Pace: before each page action, a wait drawn between `pace.minMs` and
+  `pace.maxMs` (defaults 2 s and 6 s; `random` and `clock` are injectable),
+  counted from the previous action. `maxPages` (default 100) caps tabs plus
+  origin navigations; the next one fails with `blocked`.
+- Challenges: after a navigation the page is checked for a bot-check
+  interstitial (`CHALLENGE_SCRIPT`): a challenge form or running-check
+  container, a turnstile or captcha widget or iframe, a title such as "Just a
+  moment" or "Attention required", or a short page (under 3 000 characters)
+  that asks to verify the visitor, says the browser is being checked or
+  mentions a captcha. A fetched response is checked the same way
+  (`detectChallengeInBody`). The error has cause `challenge`, which the engine
+  turns into a hard stop of the connector; nothing is bypassed. A long article
+  that talks about captchas is not a challenge.
+- Read-only: the transport has no click, type or form operation. A connector
+  must never open a compose or publish field.
+
+A connector with `access: { level: "session", site }` may declare
+`sessionCheck: { url, evaluate }`. `collect doctor` opens `url` and runs
+`evaluate` (a function body returning true when logged in, false otherwise,
+from what the page shows; never cookies or tokens) to report whether the
+browser has an open session on `site`. Without a check the state is "unknown".
+
 ## Recipe sampling
 
 `recipe.sampling` thins the candidate items a connector's `parse` returns from
