@@ -52,8 +52,11 @@ export type Pace = z.infer<typeof Pace>
 /**
  * How to tell whether the browser holds an open session on the site of a
  * `session` connector. `collect doctor` opens `url`, then runs `evaluate`, a
- * function body that returns true when logged in and false otherwise. It must
- * answer from what the page shows and never return cookies or tokens.
+ * function body, in the page. The check runs page-side and only a boolean
+ * crosses back (`!!` is applied in the page): true means logged in. It must
+ * answer from what the page shows and never return cookies or tokens. The
+ * script is the connector's own trusted code; the read-only rule binds the
+ * connector author (no submitting, posting or changing anything).
  */
 export const SessionCheck = z.object({
   url: z.string().url(),

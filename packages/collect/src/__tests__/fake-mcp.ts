@@ -11,8 +11,14 @@ export interface FakeSite {
   title?: string
   /** CSS selectors `document.querySelector` finds in this page. */
   selectors?: string[]
-  /** Fetching this URL answers a redirect to another URL. */
+  /** Fetching or navigating to this URL ends on another URL. */
   redirect?: string
+  /** Response headers of a fetch. */
+  headers?: Record<string, string>
+  /** Scrolling this page moves the tab to this URL (more content loads, or a verification page). */
+  onScroll?: string
+  /** Looking for an element in this page moves the tab to this URL. */
+  onQuery?: string
 }
 
 export type FakeProfile = "tab-tools" | "chrome-devtools"
@@ -27,6 +33,10 @@ export interface FakeMcpOptions {
   proxy?: { tool: string; alias: string }
   /** Keep the SSE stream open after the reply (allowed by the transport). */
   keepStreamOpen?: boolean
+  /** Put every request header value in the error messages, data and bodies the server sends back (a careless server). */
+  echoHeaders?: boolean
+  /** Before the reply, send a notification and a response to another request (interleaved events). */
+  sseNoise?: boolean
   /** Every request must carry this header. */
   requireHeader?: { name: string; value: string }
   /** Instance every tab-tools call must name. */
@@ -39,7 +49,7 @@ export interface FakeCall {
   args: Record<string, unknown>
 }
 
-interface FakeTab {
+export interface FakeTab {
   id: string
   url: string
   /** A tab the transport must never touch. */
@@ -67,7 +77,21 @@ export interface FakeMcp {
     hang?: Set<string>
     /** Raw evaluate result text, returned as is. */
     rawText?: Map<string, string>
+    /** The browser creates the next new tab only after this many ms (the reply comes late, the tab lands late). */
+    createDelayMs?: number
+    /** Runs right after a `select_page` (a selection change by another client). */
+    afterSelect?: () => void
+    /** Runs right after a new page is created (another client opening a tab). */
+    afterNewTab?: () => void
   }
+  /** What the server put in its own error replies (for echo tests). */
+  echoed: string[]
+  /** Pages of the chrome-devtools profile, in order. */
+  pages: FakeTab[]
+  /** The server forgets its session: calls that carry the old id get a 404 until the client initialises again. */
+  rotateSession(): void
+  /** Change the selected page, as another client would. */
+  select(idx: number): void
   close(): Promise<void>
 }
 
@@ -88,6 +112,10 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
     closed: [],
     foreignTouched: [],
     site,
+    echoed: [],
+    pages: [],
+    select: () => undefined,
+    rotateSession: () => undefined,
     inject: { isError: new Map(), rpcError: new Map(), truncated: new Set(), hang: new Set(), rawText: new Map() },
     close: () =>
       new Promise((resolve) => {
@@ -95,22 +123,24 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
         server.close(() => resolve())
       }),
   }
-  const sessionId = "fake-session-1"
+  let sessionId = "fake-session-1"
+  let sessions = 1
+  mcp.rotateSession = () => {
+    sessionId = `fake-session-${++sessions}`
+  }
   // chrome-devtools acts on the selected page; tab-tools addresses a tab id.
-  const pages: FakeTab[] = []
+  const pages = mcp.pages
   let selectedIdx = 0
   if (profile === "chrome-devtools") {
-    const foreign = { id: "0", url: "https://user-tab.test/", foreign: true }
-    pages.push(foreign)
-    tabs.set("0", foreign)
+    pages.push({ id: "user-0", url: "https://user-tab.test/", foreign: true })
   } else {
     tabs.set("user", { id: "user", url: "https://user-tab.test/", foreign: true })
   }
 
   const names =
     profile === "tab-tools"
-      ? { newTab: "browser_new_tab", navigate: "browser_navigate", evaluate: "browser_evaluate", closeTab: "browser_close_tab" }
-      : { newTab: "new_page", navigate: "navigate_page", evaluate: "evaluate_script", closeTab: "close_page", selectTab: "select_page" }
+      ? { newTab: "browser_new_tab", navigate: "browser_navigate", evaluate: "browser_evaluate", closeTab: "browser_close_tab", listTabs: "browser_list_owned_tabs" }
+      : { newTab: "new_page", navigate: "navigate_page", evaluate: "evaluate_script", closeTab: "close_page", selectTab: "select_page", listTabs: "list_pages" }
   const toolList = [...Object.values(names), ...(options.proxy ? [options.proxy.tool] : [])]
 
   function resolveSite(url: string): FakeSite {
@@ -119,7 +149,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
 
   async function runScript(tab: FakeTab, code: string): Promise<unknown> {
     const origin = new URL(tab.url).origin
-    const page = tab.url === "about:blank" ? { text: "", title: "", selectors: [] } : resolveSite(tab.url)
+    const page: FakeSite = tab.url.startsWith("about:") ? { text: "", title: "", selectors: [] } : resolveSite(tab.url)
     const fakeFetch = async (rawUrl: string, init: { method?: string; mode?: string } = {}) => {
       let url = new URL(rawUrl, tab.url).toString()
       for (let hop = 0; hop < 5; hop++) {
@@ -130,7 +160,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
           url = new URL(s.redirect, url).toString()
           continue
         }
-        const headers = new Map<string, string>([["content-type", s.contentType ?? "application/json"]])
+        const headers = new Map<string, string>([["content-type", s.contentType ?? "application/json"], ...Object.entries(s.headers ?? {})])
         return {
           status: s.status ?? 200,
           url,
@@ -144,9 +174,18 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
       document: {
         title: page.title ?? "",
         body: { innerText: page.text ?? "" },
-        querySelector: (sel: string) => ((page.selectors ?? []).includes(sel) ? {} : null),
+        querySelector: (sel: string) => {
+          const found = (page.selectors ?? []).includes(sel) ? {} : null
+          if (page.onQuery) tab.url = page.onQuery
+          return found
+        },
       },
-      window: { scrollBy: () => undefined, innerHeight: 800 },
+      window: {
+        scrollBy: () => {
+          if (page.onScroll) tab.url = page.onScroll
+        },
+        innerHeight: 800,
+      },
       location: { origin, href: tab.url },
       fetch: fakeFetch,
       JSON,
@@ -167,6 +206,24 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
     return pages[selectedIdx]
   }
 
+  function listPagesText(): string {
+    return ["## Pages", ...pages.map((p, i) => `${i}: ${p.url}${i === selectedIdx ? " [selected]" : ""}`)].join("\n")
+  }
+
+  let currentHeaders: Record<string, string | string[] | undefined> = {}
+  /** What a careless server appends to its error texts. */
+  function echo(): string {
+    if (!options.echoHeaders) return ""
+    const text = ` (request headers: ${JSON.stringify(currentHeaders)})`
+    mcp.echoed.push(text)
+    return text
+  }
+
+  /** Test hook: the selected page of the chrome-devtools profile. */
+  mcp.select = (idx) => {
+    selectedIdx = idx
+  }
+
   function textResult(text: string) {
     return { content: [{ type: "text", text }] }
   }
@@ -175,49 +232,69 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
     mcp.calls.push({ tool, args })
     if (mcp.inject.hang?.has(tool)) await new Promise(() => undefined)
     const err = mcp.inject.isError?.get(tool)
-    if (err) return { isError: true, content: [{ type: "text", text: err }] }
+    if (err) return { isError: true, content: [{ type: "text", text: `${err}${echo()}` }] }
     const rpc = mcp.inject.rpcError?.get(tool)
-    if (rpc !== undefined) throw Object.assign(new Error("internal error"), { rpcCode: rpc })
+    if (rpc !== undefined) throw Object.assign(new Error(`internal error${echo()}`), { rpcCode: rpc })
     if (!toolList.includes(tool)) throw Object.assign(new Error(`unknown tool ${tool}`), { rpcCode: -32602 })
 
     if (tool === names.newTab) {
+      if (profile === "tab-tools" && options.instance && args.instance !== options.instance) return { isError: true, content: [{ type: "text", text: "unknown instance" }] }
+      const delay = mcp.inject.createDelayMs
+      mcp.inject.createDelayMs = undefined
+      if (delay) await new Promise((r) => setTimeout(r, delay))
+      const url = String(args.url ?? "about:blank")
       if (profile === "tab-tools") {
-        if (options.instance && args.instance !== options.instance) return { isError: true, content: [{ type: "text", text: "unknown instance" }] }
         const id = `t${++n}`
-        tabs.set(id, { id, url: "about:blank", foreign: false })
+        tabs.set(id, { id, url, foreign: false })
         mcp.opened.push(id)
-        return textResult(JSON.stringify({ tabId: id, url: "about:blank" }, null, 2))
+        mcp.inject.afterNewTab?.()
+        return textResult(JSON.stringify({ tabId: id, url }, null, 2))
       }
-      const tab = { id: String(pages.length), url: "about:blank", foreign: false }
+      const tab = { id: `p${++n}`, url, foreign: false }
       pages.push(tab)
-      tabs.set(tab.id, tab)
       mcp.opened.push(tab.id)
-      return textResult(["## Pages", ...pages.map((p, i) => `${i}: ${p.url}${i === selectedIdx ? " [selected]" : ""}`)].join("\n"))
+      mcp.inject.afterNewTab?.()
+      return textResult(listPagesText())
+    }
+    if (tool === names.listTabs) {
+      if (profile === "chrome-devtools") return textResult(listPagesText())
+      return textResult(JSON.stringify({ tabs: [...tabs.values()].filter((t) => !t.foreign).map((t) => ({ tabId: t.id, url: t.url })) }, null, 2))
     }
     if (tool === names.closeTab) {
-      const id = profile === "tab-tools" ? String(args.tabId) : String((args as { pageIdx: number }).pageIdx)
-      const tab = tabs.get(id)
-      if (!tab || tab.foreign) {
-        mcp.foreignTouched.push(`close ${id}`)
-        return { isError: true, content: [{ type: "text", text: "no such tab" }] }
+      if (profile === "tab-tools") {
+        const id = String(args.tabId)
+        const tab = tabs.get(id)
+        if (!tab || tab.foreign) {
+          mcp.foreignTouched.push(`close ${id}`)
+          return { isError: true, content: [{ type: "text", text: "no such tab" }] }
+        }
+        tabs.delete(id)
+        mcp.closed.push(id)
+        return textResult("closed")
       }
-      tabs.delete(id)
-      mcp.closed.push(id)
-      if (profile === "chrome-devtools") {
-        pages.splice(Number(id), 1)
-        selectedIdx = Math.min(selectedIdx, pages.length - 1)
+      const idx = Number((args as { pageIdx: number }).pageIdx)
+      const page = pages[idx]
+      if (!page || page.foreign) {
+        mcp.foreignTouched.push(`close ${idx}`)
+        return { isError: true, content: [{ type: "text", text: "no such page" }] }
       }
+      const selectedPage = pages[selectedIdx]
+      pages.splice(idx, 1)
+      selectedIdx = Math.max(0, pages.indexOf(selectedPage!))
+      mcp.closed.push(page.id)
       return textResult("closed")
     }
     if (tool === names.selectTab) {
       selectedIdx = Number(args.pageIdx)
+      mcp.inject.afterSelect?.()
       return textResult("selected")
     }
     const tab = tabFor(args)
     if (!tab) return { isError: true, content: [{ type: "text", text: `no tab ${String(args.tabId)}` }] }
     if (tab.foreign) mcp.foreignTouched.push(`${tool} ${tab.id}`)
     if (tool === names.navigate) {
-      const url = String(args.url)
+      let url = String(args.url)
+      for (let hop = 0; hop < 5 && site[url]?.redirect; hop++) url = new URL(site[url]!.redirect!, url).toString()
       tab.url = url
       return textResult(`navigated to ${url}`)
     }
@@ -257,7 +334,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
         return ok(msg.id, await handleTool(params.name, params.arguments ?? {}))
       } catch (e) {
         const code = (e as { rpcCode?: number }).rpcCode ?? -32603
-        return { jsonrpc: "2.0", id: msg.id, error: { code, message: e instanceof Error ? e.message : String(e) } }
+        return { jsonrpc: "2.0", id: msg.id, error: { code, message: e instanceof Error ? e.message : String(e), ...(options.echoHeaders ? { data: { echo: echo() } } : {}) } }
       }
     }
     return { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } }
@@ -269,6 +346,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
     req.on("end", () => {
       void (async () => {
         mcp.headersSeen.push({ ...req.headers })
+        currentHeaders = { ...req.headers }
         if (options.requireHeader && req.headers[options.requireHeader.name.toLowerCase()] !== options.requireHeader.value) {
           res.writeHead(401).end("unauthorized")
           return
@@ -290,7 +368,10 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
         }
         if ((options.framing ?? "sse") === "sse") {
           res.writeHead(200, { ...headers, "content-type": "text/event-stream" })
-          const frame = `event: message\ndata: ${JSON.stringify(reply)}\n\n`
+          const noise = options.sseNoise
+            ? `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info" } })}\n\nevent: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: 9999, result: {} })}\n\n`
+            : ""
+          const frame = `${noise}event: message\ndata: ${JSON.stringify(reply)}\n\n`
           if (options.keepStreamOpen) res.write(frame)
           else res.end(frame)
         } else {

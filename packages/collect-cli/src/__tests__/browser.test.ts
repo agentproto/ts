@@ -1,5 +1,7 @@
 import { createServer, type Server } from "node:http"
+import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
+import { gunzipSync } from "node:zlib"
 import { afterEach, describe, expect, it } from "vitest"
 import { type FakeMcp, type FakeMcpOptions, startFakeMcp } from "../../../collect/src/__tests__/fake-mcp"
 import { cleanStores, cli, workdir } from "./helpers"
@@ -10,6 +12,8 @@ const SITE = {
   "https://in.test/": { contentType: "text/html", text: "welcome, you are signed in" },
   "https://out.test/": { contentType: "text/html", text: "please log in" },
   "https://nocheck.test/": { contentType: "text/html", text: "anything" },
+  "https://leaky.test/": { contentType: "text/html", text: "hello" },
+  "https://boom.test/": { contentType: "text/html", text: "hello" },
 }
 
 const servers: FakeMcp[] = []
@@ -43,14 +47,14 @@ describe("doctor with a browser", () => {
     expect(r.stderr).toBe("")
     expect(r.code).toBe(0)
     expect(r.stdout).toMatch(/browser: http:\/\/127\.0\.0\.1:\d+\/mcp profile tab-tools: ok/)
-    expect(r.stdout).toContain("opened and closed a blank tab")
+    expect(r.stdout).toContain("opened a blank tab, evaluated 1+1 in it and closed it")
     expect(r.stdout).toMatch(/site-in\s+session.*browser:yes\s+open \(in\.test\)\s+yes/)
     expect(r.stdout).toMatch(/site-nocheck.*unknown \(nocheck\.test\)\s+yes/)
     expect(r.stdout).toContain("site-nocheck: session unknown: the connector declares no session check")
     // blank tab + the one check page
     expect(s.opened).toHaveLength(2)
     tabsClean(s)
-    expect(new Set(s.calls.map((c) => c.tool))).toEqual(new Set(["browser_new_tab", "browser_navigate", "browser_evaluate", "browser_close_tab"]))
+    expect(new Set(s.calls.map((c) => c.tool))).toEqual(new Set(["browser_new_tab", "browser_navigate", "browser_evaluate", "browser_close_tab", "browser_list_owned_tabs"]))
   })
 
   it("exits 1 when a requested connector has no open session, and says so in json", async () => {
@@ -78,6 +82,41 @@ describe("doctor with a browser", () => {
     expect(r.code).toBe(1)
     expect(r.stdout).toContain("no browser: use --browser-mcp <url>")
     expect(r.stdout).toContain("no usable browser is configured")
+  })
+
+  it("evaluates 1+1 on the probe tab, directly and through a proxy, and checks every tool of the profile", async () => {
+    for (const proxy of [undefined, { tool: "call_remote", alias: "main" }]) {
+      const s = await mcp({ profile: "chrome-devtools", ...(proxy ? { proxy } : {}) })
+      const dir = workdir("doctor-probe")
+      const flags = proxy ? ["--browser-proxy-tool", proxy.tool, "--browser-alias", proxy.alias] : []
+      const r = await cli(["doctor", ...sessions, "--source", "site-in", "--browser-mcp", s.endpoint, "--browser-profile", "chrome-devtools", ...flags, "--json", ...PACE], { cwd: dir })
+      expect(r.code).toBe(0)
+      expect(r.json<{ browser: { evaluate: boolean } }>().browser.evaluate).toBe(true)
+      expect(s.calls.some((c) => String(c.args.function ?? "").includes("1+1"))).toBe(true)
+      expect(s.calls.some((c) => c.tool === "select_page")).toBe(true)
+      tabsClean(s)
+    }
+  })
+
+  it("reports a missing select or list tool", async () => {
+    const s = await mcp({ profile: "tab-tools" })
+    const dir = workdir("doctor-tools")
+    const r = await cli(["doctor", ...sessions, "--source", "site-in", "--browser-mcp", s.endpoint, "--browser-profile", "chrome-devtools", "--json"], { cwd: dir })
+    expect(r.code).toBe(1)
+    expect(r.json<{ browser: { missingTools: string[] } }>().browser.missingTools).toEqual(expect.arrayContaining(["select_page", "list_pages"]))
+  })
+
+  it("lets only a boolean cross back from a session check, and reports fixed words", async () => {
+    const s = await mcp({ profile: "tab-tools" })
+    const dir = workdir("doctor-bool")
+    const r = await cli(["doctor", ...sessions, "--source", "site-leaky", "--source", "site-boom", "--browser-mcp", s.endpoint, "--browser-profile", "tab-tools", "--json", ...PACE], { cwd: dir })
+    expect(r.stdout + r.stderr).not.toMatch(/tok-LEAK-123|boom-secret-123/)
+    const by = Object.fromEntries(r.json<{ connectors: Array<{ id: string; session: { state: string; note?: string } }> }>().connectors.map((c) => [c.id, c.session]))
+    expect(by["site-leaky"]).toEqual({ site: "leaky.test", state: "open" })
+    expect(by["site-boom"]).toMatchObject({ state: "error", note: "the check could not run" })
+    // The coercion happens in the page, before the value crosses the protocol.
+    expect(s.calls.some((c) => String(c.args.expression ?? "").includes("return !!__answer"))).toBe(true)
+    tabsClean(s)
   })
 
   it("exits 1 when the profile's tools are missing", async () => {
@@ -151,6 +190,60 @@ describe("browser usage errors", () => {
     expect(r.code).toBe(2)
     expect(r.stderr).toMatch(message)
     expect(r.stderr).not.toContain("no-colon-secret-value")
+  })
+})
+
+describe("run with a browser: cancellation and secrets", () => {
+  async function web(s: FakeMcp) {
+    const server = createServer((_req, res) => void res.writeHead(403, { "content-type": "text/plain" }).end("denied"))
+    http.push(server)
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r))
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/front`
+    process.env.NEWS_URL = url
+    s.site[url] = { contentType: "text/html", text: JSON.stringify({ posts: [{ id: "p1", text: "post" }] }) }
+    return url
+  }
+
+  it("a SIGINT during a navigation leaves every tab closed and the run resumable", async () => {
+    const s = await mcp({ profile: "tab-tools" })
+    await web(s)
+    const dir = workdir("run-sigint")
+    const store = join(dir, "store")
+    await cli(["init", store], { cwd: dir })
+    s.inject.hang!.add("browser_navigate")
+    const ctl = new AbortController()
+    const running = cli(["run", "--source", "news", ...sessions, "--store", store, "--rate-ms", "0", "--browser-mcp", s.endpoint, "--browser-profile", "tab-tools", ...PACE, "--json", "-q"], { cwd: dir, signal: ctl.signal })
+    while (!s.calls.some((c) => c.tool === "browser_navigate")) await new Promise((r) => setTimeout(r, 5))
+    ctl.abort()
+    const r = await running
+    expect(r.code).toBe(1)
+    expect(r.json<{ interrupted: boolean }>().interrupted).toBe(true)
+    expect(s.opened).toHaveLength(1)
+    tabsClean(s)
+  })
+
+  it("a header value echoed by the server reaches no output, event or run record", async () => {
+    const SECRET = "echo-secret-ABCDEF-987"
+    const s = await mcp({ profile: "tab-tools", echoHeaders: true })
+    await web(s)
+    s.inject.isError!.set("browser_navigate", "navigation refused")
+    const dir = workdir("run-echo")
+    const store = join(dir, "store")
+    await cli(["init", store], { cwd: dir })
+    const r = await cli(["run", "--source", "news", ...sessions, "--store", store, "--rate-ms", "0", "--browser-mcp", s.endpoint, "--browser-profile", "tab-tools", "--browser-header", `x-secret-key: ${SECRET}`, ...PACE, "--json"], { cwd: dir })
+    // The server did echo it, and the run failed on that very error.
+    expect(s.echoed.join("")).toContain(SECRET)
+    expect(r.code).toBe(1)
+    expect(r.stdout + r.stderr).not.toContain(SECRET)
+    expect(r.stdout + r.stderr).toContain("navigation refused")
+    // Nothing persisted carries it either.
+    const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(d, e.name)) : [join(d, e.name)]))
+    for (const f of files(store)) {
+      const text = readFileSync(f)
+      const gz = f.endsWith(".gz") ? gunzipSync(text).toString() : text.toString()
+      expect(gz).not.toContain(SECRET)
+    }
+    tabsClean(s)
   })
 })
 

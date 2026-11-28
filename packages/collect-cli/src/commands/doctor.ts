@@ -17,10 +17,13 @@ interface BrowserReport {
   /** Tools the profile needs that the server does not list (empty when they sit behind a proxy). */
   missingTools: string[]
   blankTab?: boolean
+  /** The read-only evaluation (`1+1`) on the probe tab gave 2. */
+  evaluate?: boolean
   error?: string
 }
 
-type SessionState = "open" | "none" | "unknown"
+/** Fixed vocabulary: a check never reports free text from the page. */
+type SessionState = "open" | "none" | "unknown" | "error"
 
 interface ConnectorReport {
   id: string
@@ -60,9 +63,16 @@ async function checkBrowser(config: BrowserConfig | undefined, io: Io, browser: 
       return report
     }
     const page = await browser.transport.open("about:blank")
-    await browser.transport.close(page)
     report.blankTab = true
-    report.ok = true
+    try {
+      // One read-only evaluation on the probe tab, through the same path (direct or proxy) the run uses.
+      const sum = await browser.transport.evaluate<number>(page, "return 1+1")
+      report.evaluate = sum === 2
+      if (!report.evaluate) report.error = "the probe evaluation did not return 2"
+    } finally {
+      await browser.transport.close(page)
+    }
+    report.ok = report.evaluate === true
   } catch (e) {
     report.error = message(e)
     if (report.blankTab === undefined && report.missingTools.length === 0 && report.error) report.blankTab = false
@@ -70,18 +80,23 @@ async function checkBrowser(config: BrowserConfig | undefined, io: Io, browser: 
   return report
 }
 
-/** Open the connector's check page, run its check, close the tab. The page is only read, and the check returns a boolean. */
+/**
+ * Open the connector's check page, run its check in the page, close the tab.
+ * The check runs page-side and only a boolean crosses back (`!!` inside the
+ * wrapper), so a check can say "logged in" or not and nothing else. The state
+ * is one of four fixed words; page text and error messages are never reported.
+ */
 async function checkSession(check: { url: string; evaluate: string }, browser: ReturnType<typeof createBrowser>): Promise<{ state: SessionState; note?: string }> {
   let page
   try {
     page = await browser.transport.open(check.url)
-    const answer = await browser.transport.evaluate<unknown>(page, check.evaluate)
+    const answer = await browser.transport.evaluate<unknown>(page, `const __answer = await (async () => {\n${check.evaluate}\n})();\nreturn !!__answer;`)
     if (answer === true) return { state: "open" }
     if (answer === false) return { state: "none" }
-    return { state: "unknown", note: "the check did not answer true or false" }
+    return { state: "unknown", note: "the check gave no answer" }
   } catch (e) {
     if (e instanceof TransportError && e.cause === "challenge") return { state: "unknown", note: "the site showed a verification page; nothing was bypassed" }
-    return { state: "unknown", note: message(e) }
+    return { state: "error", note: "the check could not run" }
   } finally {
     if (page) await browser.transport.close(page).catch(() => undefined)
   }
@@ -150,7 +165,7 @@ export async function runDoctor(argv: string[], io: Io): Promise<ExitCode> {
       if (browserReport.configured) {
         const detail = browserReport.ok ? "ok" : `FAILED (${browserReport.error})`
         out(io, `browser: ${browserReport.endpoint} profile ${browserReport.profile}${browserReport.proxy ? " (through a proxy tool)" : ""}: ${detail}`)
-        if (browserReport.ok) out(io, "browser: listed the tools, opened and closed a blank tab")
+        if (browserReport.ok) out(io, "browser: listed the tools, opened a blank tab, evaluated 1+1 in it and closed it")
       }
       if (reports.length === 0) out(io, "no connectors to check")
       else {
@@ -168,7 +183,7 @@ export async function runDoctor(argv: string[], io: Io): Promise<ExitCode> {
         out(io, table(rows))
         for (const r of reports) {
           for (const p of r.problems) out(io, `${r.id}: ${p}`)
-          if (r.session?.state === "unknown" && r.session.note) out(io, `${r.id}: session unknown: ${r.session.note}`)
+          if ((r.session?.state === "unknown" || r.session?.state === "error") && r.session.note) out(io, `${r.id}: session ${r.session.state}: ${r.session.note}`)
         }
       }
     }

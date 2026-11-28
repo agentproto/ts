@@ -17,6 +17,24 @@ function sessionConnector(id, site, withCheck) {
   })
 }
 
+function checked(id, site, evaluate) {
+  return defineConnector({
+    id,
+    version: "1",
+    transports: ["browser"],
+    access: { level: "session", site },
+    sessionCheck: { url: `https://${site}/`, evaluate },
+    plan: () => [],
+    fetch: async () => ({ raws: [] }),
+    parse: () => ({}),
+  })
+}
+
+/** A check that returns a string instead of a boolean: only a boolean may cross back. */
+export const leaky = checked("site-leaky", "leaky.test", "return 'tok-LEAK-123'")
+/** A check that throws with text from the page: the report must not repeat it. */
+export const boom = checked("site-boom", "boom.test", "throw new Error('boom-secret-123')")
+
 export const signedIn = sessionConnector("site-in", "in.test", true)
 export const signedOut = sessionConnector("site-out", "out.test", true)
 export const noCheck = sessionConnector("site-nocheck", "nocheck.test", false)

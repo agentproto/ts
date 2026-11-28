@@ -140,6 +140,8 @@ export function createBrowser(config: BrowserConfig, io: Io, defaultPace?: { min
     ...(config.proxy ? { proxy: config.proxy } : {}),
     ...(config.instance ? { instance: config.instance } : {}),
     ...(pace ? { pace } : {}),
+    // Stops paced waits when the run is cancelled; the cleanup calls do not depend on it.
+    signal: io.signal,
   })
   return {
     client,

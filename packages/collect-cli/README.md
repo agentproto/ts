@@ -93,13 +93,21 @@ at the end of the run, even when it fails or is interrupted. A verification
 page stops the connector and is never bypassed.
 
 `collect doctor --browser-mcp <url> ...` connects, lists the tools, checks that
-the profile's tools exist (through a proxy tool, that the proxy tool exists and
-a blank tab opens), opens and closes a blank tab, then reports for each
-requested `session` connector whether its site has an open session
-(`open`, `none` or `unknown`, the last for a connector that declares no
-`sessionCheck`). `none` makes the connector unusable (exit 1), as does a
-browser that was asked for and does not work. Without a browser, a connector
-that needs one is reported unusable.
+every tool the profile needs exists (`select_page` and `list_pages` included
+for `chrome-devtools`; through a proxy tool, that the proxy tool exists), opens
+a blank probe tab, evaluates `1+1` in it (a read-only evaluation, through the
+same direct or proxy path a run uses) and closes it. Then, for each requested
+`session` connector, it runs the connector's `sessionCheck` page-side and
+reports `open`, `none`, `unknown` (no check, or a verification page) or
+`error` (the check could not run). Only a boolean crosses back and no page text
+or error message is reported. `none` makes the connector unusable (exit 1), as
+does a browser that was asked for and does not work. Without a browser, a
+connector that needs one is reported unusable.
+
+On cancellation (Ctrl-C, SIGTERM) the run stops and every tab it opened is
+closed with its own short deadline, including a tab whose creation was still
+in flight. The `chrome-devtools` profile needs a browser session that no other
+client drives; use `tab-tools` for a shared browser.
 
 `--rate-ms <n>` sets the minimum gap between two requests to one host
 (default 1000).
