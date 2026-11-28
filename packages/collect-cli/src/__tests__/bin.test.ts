@@ -1,11 +1,13 @@
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync } from "node:fs"
+import { existsSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { initStore } from "@agentproto/collect/node"
-import { type FakeServer, FAKE, PACKAGE_ROOT, cleanStores, startServer, workdir, writeRecipe } from "./helpers"
+import { type FakeServer, FAKE, PACKAGE_ROOT, STORES, cleanStores, startServer, workdir, writeRecipe } from "./helpers"
 
-const BIN = join(PACKAGE_ROOT, "dist/cli.mjs")
+// Built into its own directory: the gate builds `dist/` (clean) while tests run.
+const BIN_DIR = join(STORES, `bin-${process.pid}`)
+const BIN = join(BIN_DIR, "cli.js")
 
 function run(args: string[], cwd: string, env: Record<string, string> = {}): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
@@ -22,15 +24,17 @@ function run(args: string[], cwd: string, env: Record<string, string> = {}): Pro
 describe("collect binary", () => {
   let server: FakeServer
   beforeAll(async () => {
-    // `test` does not depend on this package's own build: make the binary if it is not there.
-    if (!existsSync(BIN)) {
-      const built = spawnSync("pnpm", ["exec", "tsup"], { cwd: PACKAGE_ROOT, encoding: "utf8" })
-      if (built.status !== 0) throw new Error(`building the binary failed: ${built.stderr}`)
-    }
+    const built = spawnSync(
+      "pnpm",
+      ["exec", "tsup", "src/cli.ts", "--no-config", "--format", "esm", "--out-dir", BIN_DIR, "--target", "es2022", "--external", "@agentproto/collect", "--external", "@agentproto/collect/node", "--external", "yaml", "--external", "zod"],
+      { cwd: PACKAGE_ROOT, encoding: "utf8" },
+    )
+    if (built.status !== 0 || !existsSync(BIN)) throw new Error(`building the binary failed: ${built.stdout}${built.stderr}`)
     server = await startServer()
   })
   afterAll(async () => {
-    await server.close()
+    await server?.close()
+    rmSync(BIN_DIR, { recursive: true, force: true })
     cleanStores()
   })
 
