@@ -48,11 +48,46 @@ export interface UsageCategory {
   marginFloor?: number
   /** Smallest charge per action in minor units. Default: `defaults.floorMinor`, else 0 (no floor). */
   floorMinor?: number
+  /**
+   * The check before the call (`preflight`): `none` skips the balance check,
+   * `balance` counts holds as owned, `spendable` removes them. Absent follows
+   * `defaults.preflight`, then the manifest's `payer.affordability`.
+   */
+  preflight?: PreflightMode
+  /** Who pays this category: `inherit` (or absent) follows the manifest's `payer.strategy`; otherwise a strategy name (`self`, `hierarchy/v1`, `x-<vendor>:<name>`). */
+  payer?: string
+}
+
+export type PreflightMode = "none" | "balance" | "spendable"
+
+/**
+ * A ceiling on spend, in one unit the host picks per cap. `credits` is the
+ * credits charged (major units of the primary asset); `providerCost` is what the
+ * provider cost, in major units of the manifest's anchor currency. The kit has
+ * no default unit: `measure` is required, and a host may mix both.
+ *
+ * `action` scope compares one action; `account` and `platform` compare the
+ * recorded spend of a sliding `window` (none: since the start) plus this action.
+ * Exactly one of `max` and `above` is set; both fire when the value is strictly
+ * above the number. `alert` reports and lets the call through; `refuse` blocks it.
+ */
+export interface UsageCap {
+  id: string
+  scope: "action" | "account" | "platform"
+  measure: "credits" | "providerCost"
+  /** ISO 8601 duration (`P1D`, `PT1H`, `P1M`): the sliding window. Not for `action` scope. */
+  window?: string
+  max?: number
+  above?: number
+  action: "alert" | "refuse"
+  /** Category ids the cap covers. Absent: every category. */
+  applies?: readonly string[]
 }
 
 export interface UsageConfig {
   categories: readonly UsageCategory[]
-  defaults?: { margin?: number; floorMinor?: number }
+  defaults?: { margin?: number; floorMinor?: number; preflight?: PreflightMode }
+  caps?: readonly UsageCap[]
 }
 
 /** The host's price book: cost of one event, or null when it has no price for it. */

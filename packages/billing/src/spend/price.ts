@@ -15,6 +15,7 @@
 import type { BillingHandle } from "../define-billing-manifest.js"
 import { entryRatio } from "../rate.js"
 import { normalizeCurrency } from "../model.js"
+import { capProblems } from "./caps.js"
 import { UnpricedUsageError, type PriceBook, type PriceResult, type ProviderCost, type UsageCategory, type UsageConfig, type UsageEvent } from "./types.js"
 
 export interface PricerDeps {
@@ -54,11 +55,13 @@ export function usageProblems(manifest: Pick<BillingHandle, "anchor" | "fx">, us
     if (c.margin === "at-cost" && c.marginFloor !== undefined && c.marginFloor > 1) out.push(`category '${c.id}': at-cost cannot have a marginFloor above 1`)
     if (typeof c.margin === "number" && !(Number.isFinite(c.margin) && c.margin > 0)) out.push(`category '${c.id}': margin must be a finite number above 0`)
     if (c.floorMinor !== undefined && (!Number.isInteger(c.floorMinor) || c.floorMinor < 0)) out.push(`category '${c.id}': floorMinor must be a non-negative integer`)
+    if (c.payer !== undefined && c.payer !== "inherit" && !/^(self|hierarchy\/v1|x-[a-z][a-z0-9-]*:[a-z][a-z0-9-]*)$/.test(c.payer)) out.push(`category '${c.id}': payer '${c.payer}' is not inherit, self, hierarchy/v1 or x-<vendor>:<name>`)
     if (c.cost.source === "fixed") {
       if (!(Number.isFinite(c.cost.amount) && c.cost.amount >= 0)) out.push(`category '${c.id}': a fixed cost must be a non-negative number`)
       if (entryRatio(manifest, c.cost.currency) === null) out.push(`category '${c.id}': currency '${c.cost.currency}' is neither the anchor currency nor in fx`)
     }
   }
+  out.push(...capProblems(usage))
   return out
 }
 
