@@ -5,11 +5,10 @@
  * Raw PCM is wrapped in a WAV container first. Groq has no streaming
  * transcription endpoint, so only the file path is offered.
  */
-import type { SttFileInput, SttProvider, SttResult } from "@agentproto/voice"
+import { VOICE_DEFAULTS, type SttFileInput, type SttProvider, type SttResult } from "@agentproto/voice"
 
 export const DEFAULT_BASE_URL = "https://api.groq.com"
-/** Whisper large v3 turbo: the fast, cheap Groq-hosted Whisper. */
-export const DEFAULT_STT_MODEL = "whisper-large-v3-turbo"
+export const DEFAULT_STT_MODEL = VOICE_DEFAULTS.providers.groq.sttFileModel.value
 
 export interface GroqSttConfig {
   /** Read lazily at each call. Default: `process.env.GROQ_API_KEY`. */

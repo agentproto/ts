@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { VOICE_CATALOG } from "@agentproto/voice"
 import { sttConformanceCases } from "@agentproto/voice/testing"
 import groqDefault, { createGroqProvider, makeGroqStt, wavFromPcm16, DEFAULT_STT_MODEL } from "../index.js"
 
@@ -31,6 +32,12 @@ describe("provider declaration", () => {
     await p.stt!.transcribe({ bytes: new Uint8Array(4), mimeType: "audio/wav" })
     expect(requests[0]!.url).toBe("http://x.test/openai/v1/audio/transcriptions")
     expect(requests[0]!.form.get("model")).toBe("whisper-large-v3")
+  })
+})
+
+describe("catalog", () => {
+  it("is discoverable by the default registry", () => {
+    expect(VOICE_CATALOG.find(e => e.slug === "groq")?.packageName).toBe("@agentproto/voice-groq")
   })
 })
 
