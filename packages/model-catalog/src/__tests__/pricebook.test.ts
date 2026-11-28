@@ -39,8 +39,10 @@ describe("the whole catalog: the book quotes exactly what the cost dispatcher sa
       const quote = book.cost(ev({ kind: "video", model: m.id, units: 2 }))
       if (hasMultipliers) expect(quote).toBeNull()
       else expect(quote?.amount).toBeCloseTo(m.def.pricing.baseCost * 2, 12)
-      // With an explicit usage the dispatcher's own variant maths applies, multipliers or not.
-      const usage = { kind: "video", resolution: "720p", duration: 5 } as const
+      // With a detail that names a value of every multiplier table the model declares, the dispatcher's own variant maths applies.
+      const first = (t?: Record<string, unknown>) => (t && Object.keys(t).length > 0 ? Object.keys(t)[0] : undefined)
+      const mult = m.def.pricing.multipliers
+      const usage = { kind: "video", resolution: first(mult?.resolution), duration: Number(first(mult?.duration)) || undefined, mode: first(mult?.mode) } as const
       expect(book.cost(ev({ kind: "video", model: m.id, detail: usage }))?.amount).toBeCloseTo(calculateCost(m.id, usage).baseCostUsd, 12)
     }
   })
@@ -116,6 +118,17 @@ describe("fail closed", () => {
     expect(book.cost(ev({ model: img, detail: { kind: "image", numOutputs: -2 } }))).toBeNull()
     expect(book.cost(ev({ model: img, detail: "not a usage" }))).toBeNull()
     expect(book.cost(ev({ model: img, detail: { kind: "llm", inputTokens: "many", outputTokens: 1 } }))).toBeNull()
+  })
+  it("a video detail must name every multiplier the model declares; an audio needs a positive quantity", () => {
+    const withMult = listModels({ kind: "video" }).find(m => m.kind === "video" && Object.values(m.def.pricing.multipliers ?? {}).some(v => v && Object.keys(v).length > 0))
+    if (withMult && withMult.kind === "video") {
+      expect(book.cost(ev({ kind: "video", model: withMult.id, detail: { kind: "video" } }))).toBeNull()
+      expect(book.cost(ev({ kind: "video", model: withMult.id, detail: { kind: "video", resolution: "no-such-res", duration: 1, mode: "x" } }))).toBeNull()
+    }
+    const aud = listModels({ kind: "audio" })[0] as { id: string }
+    expect(book.cost(ev({ kind: "audio", model: aud.id, detail: { kind: "audio" } }))).toBeNull()
+    expect(book.cost(ev({ kind: "audio", model: aud.id, detail: { kind: "audio", seconds: 0 } }))).toBeNull()
+    expect(book.cost(ev({ kind: "audio", model: aud.id, units: 0 }))).toBeNull()
   })
   it("zero outputs or clips are not a quote", () => {
     const img = (listModels({ kind: "image" })[0] as { id: string }).id

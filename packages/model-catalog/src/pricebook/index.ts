@@ -72,8 +72,8 @@ function usageFromUnits(event: PriceBookEvent, modelId: string): { usage: CostUs
   const model = getModel(modelId)
   if (!model) return null
   const units = finite(event.units, 1)
-  // A non-positive count of outputs or clips is not a quote (an image would otherwise bill one output for zero).
-  if (units === null || ((model.kind === "image" || model.kind === "video") && units <= 0)) return null
+  // A non-positive quantity is not a quote (an image would otherwise bill one output for zero, an audio would be quoted at 0).
+  if (units === null || (model.kind !== "llm" && units <= 0)) return null
   switch (model.kind) {
     case "image":
       return { usage: { kind: "image", numOutputs: Math.max(1, Math.ceil(units)) }, times: 1 }
@@ -109,8 +109,11 @@ function usageOfDetail(detail: unknown): CostUsage | null {
       return num(d.numOutputs) ? (d as unknown as CostUsage) : null
     case "video":
       return num(d.duration) ? (d as unknown as CostUsage) : null
-    case "audio":
-      return num(d.characters) && num(d.seconds) ? (d as unknown as CostUsage) : null
+    case "audio": {
+      // A quantity must be there and above 0: an audio usage with none would be quoted at 0, a free action.
+      const q = (v: unknown): boolean => typeof v === "number" && Number.isFinite(v) && v > 0
+      return num(d.characters) && num(d.seconds) && (q(d.characters) || q(d.seconds)) ? (d as unknown as CostUsage) : null
+    }
     default:
       return null
   }
@@ -128,6 +131,18 @@ export function createModelCatalogPriceBook(opts: ModelCatalogPriceBookOptions =
         if (!resolvePricing(modelId) && opts.unpricedLlm !== "default-rate") return null
       } else if (!getModel(modelId)) {
         return null
+      }
+
+      // A video model with multipliers is only quoted when the detail names a value for every multiplier table it declares (a missing one would default to 1.0: too low).
+      if (detail?.kind === "video") {
+        const model = getModel(modelId)
+        const mult = model?.kind === "video" ? model.def.pricing.multipliers : undefined
+        for (const dim of ["resolution", "duration", "mode"] as const) {
+          const table = mult?.[dim]
+          if (!table || Object.keys(table).length === 0) continue
+          const v = detail[dim]
+          if (v === undefined || !(String(v) in table)) return null
+        }
       }
 
       let usage: CostUsage

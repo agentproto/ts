@@ -44,7 +44,7 @@ import { createModelCatalogPriceBook } from "@agentproto/model-catalog/pricebook
 
 const pricer = createPricer({ manifest, usage, priceBook: createModelCatalogPriceBook() })
 pricer.price({ kind: "image", model: "nano-banana", units: 2, key, accountId })
-// An LLM or a video with resolution/duration/mode multipliers carries its usage in `detail` (a billing `UsageEvent` field the kit copies and never reads):
+// An LLM or a video with resolution/duration/mode multipliers carries its usage in `detail` (a billing `UsageEvent` field the pricer forwards to the book and the kit never reads):
 pricer.price({ kind: "llm", model, key, accountId, detail: { kind: "llm", inputTokens, outputTokens } })
 ```
 
