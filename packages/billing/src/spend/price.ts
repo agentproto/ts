@@ -105,6 +105,8 @@ export function createPricer(deps: PricerDeps): Pricer {
         // A fixed price per action: no margin and no floor. The cost, when known, only feeds the report.
         const cost = costOf(c, event, units)
         const ratio = cost ? entryRatio(deps.manifest, normalizeCurrency(cost.currency)) : null
+        // A cost in a currency with no rate is a data error even here: it would otherwise read as 0 in the report.
+        if (cost && ratio === null) throw new UnpricedUsageError("unknown-currency", `currency '${cost.currency}' is neither the anchor currency nor in fx`)
         const costMinor = cost && ratio !== null && Number.isFinite(cost.amount) && cost.amount >= 0 ? cost.amount * ratio * scale : 0
         const minor = Math.ceil(c.fixedPrice * scale - EPS)
         return { minor, categoryId: c.id, margin: costMinor > 0 ? minor / costMinor : 1, costMinor, realMargin: costMinor > 0 ? minor / costMinor : undefined, atCost: false, ...(event.credentialSource !== undefined ? { credentialSource: event.credentialSource } : {}) }

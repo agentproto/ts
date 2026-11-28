@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { loadBillingManifest } from "../manifest/index.js"
-import { capProblems, createCaps, createMemoryCapMeter, createPricer, usageProblems, type CapHit, type UsageCap, type UsageConfig, type UsageEvent } from "../spend/index.js"
+import { capProblems, createCaps, windowStart, createMemoryCapMeter, createPricer, usageProblems, type CapHit, type UsageCap, type UsageConfig, type UsageEvent } from "../spend/index.js"
 import { ManualClock } from "../testing/index.js"
 import { loadBillingManifestForTest } from "./cases-kit.js"
 
@@ -20,7 +20,7 @@ function setup(caps: UsageCap[], usageExtra: Partial<UsageConfig> = {}) {
   const usage: UsageConfig = { categories, caps, ...usageExtra }
   const pricer = createPricer({ manifest, usage })
   const meter = createMemoryCapMeter()
-  const engine = createCaps({ manifest, caps, meter, clock, onAlert: h => void alerts.push(h) })
+  const engine = createCaps({ manifest, categories: categories.map(c => c.id), caps, meter, clock, onAlert: h => void alerts.push(h) })
   const run = async (e: UsageEvent) => {
     const price = pricer.price(e)
     const verdict = await engine.check(e, price)
@@ -46,7 +46,7 @@ describe("caps case 1: a per-action alert", () => {
   })
   it("a throwing alert hook never fails the spend", async () => {
     const clock = new ManualClock(T0)
-    const engine = createCaps({ manifest, caps: [cap], meter: createMemoryCapMeter(), clock, onAlert: () => { throw new Error("pager down") } })
+    const engine = createCaps({ manifest, categories: categories.map(c => c.id), caps: [cap], meter: createMemoryCapMeter(), clock, onAlert: () => { throw new Error("pager down") } })
     const price = createPricer({ manifest, usage: { categories } }).price(ev())
     const v = await engine.check(ev(), price)
     expect(v.ok).toBe(true)
@@ -167,7 +167,7 @@ describe("cap config problems", () => {
     expect(usageProblems(manifest, { categories: cats, caps: [{ id: "a", scope: "account", measure: "credits", action: "refuse" }] }).join()).toMatch(/exactly one/)
   })
   it("createCaps throws on an invalid list at start", () => {
-    expect(() => createCaps({ manifest, caps: [{ id: "a", scope: "account", measure: "credits", action: "refuse" } as UsageCap], meter: createMemoryCapMeter(), clock: new ManualClock(T0) })).toThrow(/exactly one/)
+    expect(() => createCaps({ manifest, categories: [], caps: [{ id: "a", scope: "account", measure: "credits", action: "refuse" } as UsageCap], meter: createMemoryCapMeter(), clock: new ManualClock(T0) })).toThrow(/exactly one/)
   })
 })
 
@@ -215,10 +215,31 @@ describe("caps are priced the same under a fixed price", () => {
     const clock = new ManualClock(T0)
     const usage: UsageConfig = { categories: [{ id: "img", match: { kind: "image" }, fixedPrice: 5 }] }
     const pricer = createPricer({ manifest, usage })
-    const caps = createCaps({ manifest, caps: [{ id: "c", scope: "action", measure: "credits", above: 4, action: "refuse" }, { id: "p", scope: "action", measure: "providerCost", above: 0.1, action: "refuse" }], meter: createMemoryCapMeter(), clock })
+    const caps = createCaps({ manifest, categories: ["img"], caps: [{ id: "c", scope: "action", measure: "credits", above: 4, action: "refuse" }, { id: "p", scope: "action", measure: "providerCost", above: 0.1, action: "refuse" }], meter: createMemoryCapMeter(), clock })
     const e = ev({ kind: "image", providerCost: undefined })
     const v = await caps.check(e, pricer.price(e))
     expect(v).toMatchObject({ ok: false, refusedBy: { capId: "c", value: 5 } })
     expect(v.hits.map(h => h.capId)).toEqual(["c"])
+  })
+})
+
+describe("review follow-ups", () => {
+  it("windowStart clamps month and year ends instead of overflowing into the next month", () => {
+    const at = (y: number, m: number, d: number) => Date.UTC(y, m - 1, d, 12)
+    expect(windowStart("P1M", at(2026, 3, 31))).toBe(at(2026, 2, 28)) // not 3 March
+    expect(windowStart("P1M", at(2028, 3, 31))).toBe(at(2028, 2, 29)) // leap year
+    expect(windowStart("P1M", at(2026, 1, 15))).toBe(at(2025, 12, 15)) // year boundary
+    expect(windowStart("P1Y", at(2028, 2, 29))).toBe(at(2027, 2, 28)) // leap day, not 1 March
+    expect(windowStart("P1M1D", at(2026, 3, 31))).toBe(at(2026, 2, 27))
+  })
+  it("a replayed action is not refused again by an action cap once it was recorded", async () => {
+    const s = setup([{ id: "turn", scope: "action", measure: "credits", max: 150, action: "refuse" }])
+    const e = ev({ key: "same", providerCost: { amount: 0.5, currency: "USD" } }) // 100 credits charged, allowed
+    expect((await s.run(e)).ok).toBe(true)
+    expect((await s.run(e)).ok).toBe(true) // the retry of an allowed action
+    expect((await s.run(ev({ key: "other" }))).ok).toBe(false) // a new, costlier action is still refused (200)
+  })
+  it("a cap that applies to a category outside the usage config is refused at start", () => {
+    expect(() => createCaps({ manifest, categories: ["llm"], caps: [{ id: "a", scope: "account", measure: "credits", max: 1, action: "refuse", applies: ["imgae"] }], meter: createMemoryCapMeter(), clock: new ManualClock(T0) })).toThrow(/unknown category 'imgae'/)
   })
 })

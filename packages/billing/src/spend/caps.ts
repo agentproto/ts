@@ -56,6 +56,12 @@ export interface CapQuery {
 export interface CapMeter {
   /** Idempotent by `entry.key`. */
   add(entry: CapEntry): Promise<void> | void
+  /**
+   * Whether this key was already recorded. Optional: when present, a replay of
+   * an action that was allowed and recorded is not refused again by an `action`
+   * cap (the account and platform caps already leave a replayed key out of the sum).
+   */
+  has?(key: string): Promise<boolean> | boolean
   sum(q: CapQuery): Promise<number> | number
 }
 
@@ -65,6 +71,7 @@ export function createMemoryCapMeter(): CapMeter {
     add(e) {
       if (!entries.has(e.key)) entries.set(e.key, e)
     },
+    has: key => entries.has(key),
     sum(q) {
       let t = 0
       for (const e of entries.values()) {
@@ -100,6 +107,8 @@ export type CapVerdict =
 export interface CapsDeps {
   manifest: BillingHandle
   caps: readonly UsageCap[]
+  /** The category ids of the usage config: a cap that `applies` to an id outside it is refused at start (a typo would otherwise be a cap that never fires). */
+  categories: readonly string[]
   meter: CapMeter
   clock: ClockPort
   /** Called for each `alert` cap that fired. A throwing hook never changes the verdict (it is reported in `alertErrors`). */
@@ -126,8 +135,13 @@ export function windowStart(window: string, now: number): number {
   if (!m) throw new Error(`invalid window '${window}'`)
   const [y, mo, w, d, h, mi, s] = m.slice(1).map(v => (v === undefined ? 0 : Number(v))) as [number, number, number, number, number, number, number]
   const t = new Date(now)
-  t.setUTCFullYear(t.getUTCFullYear() - y)
-  t.setUTCMonth(t.getUTCMonth() - mo)
+  // Step back whole calendar months in UTC, clamping the day to the target month's last day (31 March - 1 month is 28 or 29 February, never 3 March).
+  const total = t.getUTCFullYear() * 12 + t.getUTCMonth() - (y * 12 + mo)
+  const year = Math.floor(total / 12)
+  const month = total - year * 12
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  t.setUTCDate(1)
+  t.setUTCFullYear(year, month, Math.min(new Date(now).getUTCDate(), lastDay))
   return t.getTime() - ((w * 7 + d) * 86_400_000 + h * 3_600_000 + mi * 60_000 + s * 1_000)
 }
 
@@ -155,8 +169,7 @@ export function capProblems(usage: Pick<UsageConfig, "categories" | "caps">): st
 const EPS = 1e-9
 
 export function createCaps(deps: CapsDeps): CapsEngine {
-  // Category names are checked where the whole usage config is known (`usageProblems`); here only the cap's own shape.
-  const problems = capProblems({ categories: [], caps: deps.caps.map(c => ({ ...c, applies: undefined })) as UsageCap[] })
+  const problems = capProblems({ categories: deps.categories.map(id => ({ id })), caps: deps.caps })
   if (problems.length > 0) throw new Error(`invalid caps: ${problems.join("; ")}`)
   const decimals = deps.manifest.derived.assets.get(deps.manifest.primaryAsset)?.decimals
   if (decimals === undefined) throw new Error(`primary asset '${deps.manifest.primaryAsset}' is not declared`)
@@ -178,7 +191,9 @@ export function createCaps(deps: CapsDeps): CapsEngine {
       const now = deps.clock.nowMs()
       const own = entryOf(event, price, now)
       const hits: CapHit[] = []
+      const replay = (await deps.meter.has?.(event.key)) === true
       for (const cap of deps.caps) {
+        if (replay && cap.scope === "action") continue
         if (cap.applies && !cap.applies.includes(price.categoryId)) continue
         const mine = cap.measure === "credits" ? own.credits : own.providerCost
         let value = mine

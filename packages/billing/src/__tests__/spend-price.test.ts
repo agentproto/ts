@@ -201,6 +201,9 @@ describe("a margin OR a fixed price, per category: the kit imposes neither", () 
     expect(usageProblems(manifest, { categories: [{ id: "a" }] }).join()).toMatch(/cost is required unless/)
     expect(usageProblems(manifest, { categories: [{ id: "a", fixedPrice: -1 }] }).join()).toMatch(/fixedPrice must be/)
   })
+  it("a known cost in a currency with no rate is a data error, even beside a fixed price", () => {
+    expect(() => p.price(ev({ kind: "image", providerCost: { amount: 1, currency: "JPY" } }))).toThrow(/neither the anchor currency nor in fx/)
+  })
   it("a margin floor is only checked where the app set one", () => {
     expect(() => assertMarginFloors(p, [ev({ kind: "image", providerCost: { amount: 1, currency: "USD" } })])).not.toThrow()
   })

@@ -80,7 +80,7 @@ export function createPreflight(deps: PreflightDeps): PreflightEngine {
       const payer = await resolvePayerWith(deps.manifest, deps.directory, event.accountId, payerStrategyOf(deps.manifest, cat), deps.strategies)
       if (!payer.ok) return { ok: false, reason: "no_payer", categoryId: cat.id, minor, check, detail: payer.error }
       if (check !== "none" && !(await canPay(deps.manifest, deps.storage, payer.payerId, minor, deps.clock.nowMs(), check))) {
-        return { ok: false, reason: "cannot_pay", categoryId: cat.id, payerId: payer.payerId, minor, check }
+        return { ok: false, reason: "cannot_pay", categoryId: cat.id, payerId: payer.payerId, minor, check, detail: `payer '${payer.payerId}' cannot cover ${minor} minor units (${check})` }
       }
       return { ok: true, payerId: payer.payerId, payerPath: payer.path, categoryId: cat.id, minor, check }
     },

@@ -43,7 +43,7 @@ describe("preflight: the check before the call, per category", () => {
   it("refuses with cannot_pay when the payer is short by one minor unit", async () => {
     const s = await setup({ categories: [llm()] })
     await s.storage.commit("org", [mint("org", 9_999)])
-    expect(await s.engine.preflight(ev())).toMatchObject({ ok: false, reason: "cannot_pay", payerId: "org", minor: 10_000 })
+    expect(await s.engine.preflight(ev())).toMatchObject({ ok: false, reason: "cannot_pay", payerId: "org", minor: 10_000, detail: expect.stringContaining("'org' cannot cover 10000") })
   })
   it("looks at the PAYER's journal, not the acting account's", async () => {
     const s = await setup({ categories: [llm()] })
