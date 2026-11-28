@@ -26,7 +26,7 @@ async function speak(session: VoiceSession) {
   await vi.advanceTimersByTimeAsync(50)
 }
 
-async function setup(withPlayback: boolean) {
+async function setup(withPlayback: boolean, continuous = false) {
   const clock = createPlaybackClock()
   const infos: Array<InterruptInfo | undefined> = []
   const emit: VoiceEmit = {
@@ -46,6 +46,7 @@ async function setup(withPlayback: boolean) {
     tts: makeFakeTts({ slowAfterStreams: 1 }),
     vad: { silenceEndMs: SILENCE },
     ...(withPlayback ? { playback: clock } : {}),
+    ...(continuous ? { ttsMode: "ws-continuous" as const } : {}),
     brain: async function* ({ signal }) {
       yield FIRST
       yield SECOND
@@ -75,6 +76,17 @@ describe("interrupt info (TTS alignment)", () => {
     expect(info.heardText + info.unheardText).toBe(FIRST + SECOND)
     expect(FIRST.startsWith(info.heardText)).toBe(true)
     expect(info.unheardText).toContain("Deuxième phrase")
+    await session.close()
+  })
+
+  it("continuous TTS stream: heard + unheard is still the whole reply", async () => {
+    const { session, infos } = await setup(true, true)
+    await speak(session)
+    await session.interrupt()
+    expect(infos).toHaveLength(1)
+    const info = infos[0]!
+    expect(info.heardText + info.unheardText).toBe(FIRST + SECOND)
+    expect(info.unheardText.length).toBeGreaterThan(0)
     await session.close()
   })
 

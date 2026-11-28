@@ -12,6 +12,10 @@
  * an audio chunk belongs to, so its audio is converted to text with a speech
  * rate, deliberately slow so the estimate falls short of the truth rather
  * than claiming text the caller did not hear.
+ *
+ * The playback view must still hold the unplayed audio when the split is
+ * asked for: the host purges its queue after the interrupt is emitted, not
+ * before.
  */
 
 export interface TtsAlignmentOptions {
@@ -97,17 +101,18 @@ export class TtsAlignment {
         }
         continue
       }
-      const found = text.indexOf(seg.text, cursor)
-      const start = found >= 0 ? found : cursor
-      const len = seg.text.length
-      if (seg.complete && remaining >= seg.ms) {
-        cursor = Math.min(text.length, start + len)
+      const { start, end } = locate(text, seg.text, cursor)
+      const len = end - start
+      // A sentence that produced no audio is never counted as heard.
+      if (seg.complete && seg.ms > 0 && remaining >= seg.ms) {
+        cursor = end
         remaining -= seg.ms
         continue
       }
-      const chars = seg.complete
-        ? Math.floor((len * remaining) / seg.ms)
-        : Math.min(len, Math.floor((remaining / 1000) * this.cps))
+      const chars =
+        seg.complete && seg.ms > 0
+          ? Math.floor((len * remaining) / seg.ms)
+          : Math.min(len, Math.floor((remaining / 1000) * this.cps))
       cursor = Math.min(text.length, start + chars)
       partial = true
       break
@@ -123,6 +128,26 @@ export class TtsAlignment {
     }
     return undefined
   }
+}
+
+/**
+ * Where a spoken sentence sits in the turn text. The sentence handed to TTS
+ * can differ from the raw text (markdown stripped, trimmed), so when it is not
+ * found verbatim its characters are matched in order from the cursor.
+ */
+function locate(text: string, sentence: string, cursor: number): { start: number; end: number } {
+  const at = text.indexOf(sentence, cursor)
+  if (at >= 0) return { start: at, end: at + sentence.length }
+  let pos = cursor
+  let start = -1
+  for (const ch of sentence) {
+    if (isSpace(ch)) continue
+    const i = text.indexOf(ch, pos)
+    if (i < 0) return { start: cursor, end: Math.min(text.length, cursor + sentence.length) }
+    if (start < 0) start = i
+    pos = i + 1
+  }
+  return start < 0 ? { start: cursor, end: cursor } : { start, end: pos }
 }
 
 /** Never report half a word as heard; drop trailing spaces from the heard side. */
