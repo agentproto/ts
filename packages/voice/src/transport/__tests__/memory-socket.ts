@@ -4,7 +4,7 @@ import type { WireSocket } from "../server.js"
 /** An in-memory socket pair: the server end and the client end, delivering in a microtask. */
 export function memorySocketPair() {
   const clientListeners: Record<string, Array<(ev: { data: unknown }) => void>> = {}
-  const serverListeners: { message: Array<(d: Uint8Array, bin: boolean) => void>; close: Array<() => void> } = { message: [], close: [] }
+  const serverListeners: { message: Array<(d: Uint8Array, bin: boolean) => void>; close: Array<() => void>; error: Array<(e: Error) => void> } = { message: [], close: [], error: [] }
   const wire = { toServer: [] as Array<string | Uint8Array>, toClient: [] as Array<string | Uint8Array> }
   let open = true
   const fireClient = (type: string, data?: unknown) => clientListeners[type]?.forEach(cb => cb({ data }))
@@ -31,6 +31,7 @@ export function memorySocketPair() {
     close: () => void (!silenced && closeBoth()),
     on(event: string, cb: never) {
       if (event === "message") serverListeners.message.push(cb)
+      else if (event === "error") serverListeners.error.push(cb)
       else serverListeners.close.push(cb)
     },
   }
@@ -47,5 +48,5 @@ export function memorySocketPair() {
       ;(clientListeners[type] ??= []).push(cb)
     },
   }
-  return { server, client, wire, silence }
+  return { server, client, wire, silence, serverError: (e: Error) => serverListeners.error.forEach(cb => cb(e)) }
 }

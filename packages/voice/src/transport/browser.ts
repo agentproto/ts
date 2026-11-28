@@ -27,6 +27,7 @@ export function createBrowserCapture(opts: BrowserCaptureOptions = {}): AudioCap
   let ctx: AudioContext | undefined
   let stream: MediaStream | undefined
   let node: AudioWorkletNode | undefined
+  let mute: GainNode | undefined
   return {
     async start(onSamples) {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -42,13 +43,18 @@ export function createBrowserCapture(opts: BrowserCaptureOptions = {}): AudioCap
       const rate = ctx.sampleRate
       node = new AudioWorkletNode(ctx, "agentproto-voice-tap")
       node.port.onmessage = ev => onSamples(ev.data as Float32Array, rate)
+      // A worklet only runs while its output reaches the destination: route it through a muted gain.
+      mute = ctx.createGain()
+      mute.gain.value = 0
       ctx.createMediaStreamSource(stream).connect(node)
+      node.connect(mute).connect(ctx.destination)
     },
     stop() {
       node?.disconnect()
+      mute?.disconnect()
       stream?.getTracks().forEach(t => t.stop())
       void ctx?.close()
-      node = stream = ctx = undefined
+      node = mute = stream = ctx = undefined
     },
   }
 }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { startCascade } from "../../cascade/start-cascade.js"
 import { makeFakeStt, makeFakeTts } from "../../testing/fakes.js"
-import type { VoiceSession } from "../../types.js"
+import type { VoiceEmit, VoiceSession } from "../../types.js"
 import { createVoiceClient, type AudioCapture, type AudioPlayer } from "../client.js"
 import { attachVoiceSocket } from "../server.js"
 import { parseClientControl, parseServerMessage, type ServerMessage } from "../wire.js"
@@ -247,5 +247,58 @@ describe("server edge cases", () => {
     client.send(new Uint8Array(0))
     await new Promise(r => setTimeout(r, 5))
     expect(pushed).toEqual([4, 4])
+  })
+
+  const fakeSession = (over: Partial<VoiceSession> = {}) =>
+    ({
+      engine: "cascade",
+      capabilities: { serverVad: false, interruption: true, functionCalling: false, say: false, languages: [] },
+      pushAudio: () => undefined,
+      commit: async () => undefined,
+      interrupt: async () => undefined,
+      close: async () => undefined,
+      ...over,
+    }) as VoiceSession
+
+  it("ends the call on a socket error instead of throwing", async () => {
+    const { server, wire, serverError } = memorySocketPair()
+    const close = vi.fn(async () => undefined)
+    attachVoiceSocket(server, { open: async () => fakeSession({ close }) })
+    await new Promise(r => setTimeout(r, 5))
+    serverError(new Error("ECONNRESET"))
+    await new Promise(r => setTimeout(r, 5))
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(wire.toClient.some(m => typeof m === "string" && m.includes('"closed"'))).toBe(true)
+  })
+
+  it("makes a second end() wait for the same close and report", async () => {
+    const { server, wire } = memorySocketPair()
+    let release!: () => void
+    const gate = new Promise<void>(r => (release = r))
+    const attached = attachVoiceSocket(server, { open: async () => fakeSession(), report: async () => (await gate, { ok: true }) })
+    await new Promise(r => setTimeout(r, 5))
+    const first = attached.end()
+    let secondDone = false
+    const second = attached.end().then(() => (secondDone = true))
+    await new Promise(r => setTimeout(r, 5))
+    expect(secondDone).toBe(false)
+    release()
+    await Promise.all([first, second])
+    expect(wire.toClient.filter(m => typeof m === "string" && m.includes('"closed"'))).toHaveLength(1)
+  })
+
+  it("reports once, and does not send, audio at a rate other than the announced one", async () => {
+    const { server, wire } = memorySocketPair()
+    let emitRef: VoiceEmit | undefined
+    attachVoiceSocket(server, { open: async ({ emit }) => ((emitRef = emit), fakeSession()) })
+    await new Promise(r => setTimeout(r, 5))
+    const bad = { pcm16: new Int16Array(100).buffer as ArrayBuffer, sampleRate: 16_000, sequenceNumber: 0 }
+    emitRef!.audio(bad)
+    emitRef!.audio(bad)
+    emitRef!.audio({ ...bad, sampleRate: 24_000 })
+    const binary = wire.toClient.filter(m => typeof m !== "string")
+    const errors = wire.toClient.filter(m => typeof m === "string" && m.includes('"error"'))
+    expect(binary).toHaveLength(1)
+    expect(errors).toHaveLength(1)
   })
 })

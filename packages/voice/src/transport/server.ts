@@ -20,6 +20,8 @@ export interface WireSocket {
   readonly readyState?: number
   on(event: "message", cb: (data: Uint8Array, isBinary: boolean) => void): void
   on(event: "close", cb: () => void): void
+  /** A socket error (reset, TLS failure). Handled here so it cannot crash the host. */
+  on(event: "error", cb: (err: Error) => void): void
 }
 
 export interface VoiceSocketContext {
@@ -34,7 +36,12 @@ export interface AttachVoiceSocketOptions {
   open(ctx: VoiceSocketContext): Promise<VoiceSession>
   /** Rate of the microphone frames the client sends. Default 16 kHz. */
   inputRate?: number
-  /** Rate of the audio the session emits. Default 24 kHz. */
+  /**
+   * Rate of the audio the session emits, sent to the client in `ready`. It must
+   * equal the TTS sample rate: frames carry no rate on the wire, and a frame
+   * emitted at another rate sends an `error` message (once) instead of
+   * playing at the wrong speed silently. Default 24 kHz.
+   */
   outputRate?: number
   /** Extra fields for the `ready` message (a session id, for instance). */
   ready?: Record<string, unknown>
@@ -56,7 +63,8 @@ export function attachVoiceSocket(ws: WireSocket, opts: AttachVoiceSocketOptions
   const outputRate = opts.outputRate ?? WIRE_OUTPUT_RATE
   const playback = createPlaybackClock(opts.now)
   let session: VoiceSession | undefined
-  let finished = false
+  let ending: Promise<void> | undefined
+  let rateWarned = false
   let seq = 0
   let carry: Uint8Array | undefined
 
@@ -75,7 +83,14 @@ export function attachVoiceSocket(ws: WireSocket, opts: AttachVoiceSocketOptions
       if (!live()) return
       const bytes = new Uint8Array(frame.pcm16)
       if (bytes.byteLength === 0) return
-      playback.sent(pcm16Ms(bytes.byteLength, frame.sampleRate || outputRate))
+      if (frame.sampleRate && frame.sampleRate !== outputRate) {
+        if (!rateWarned) {
+          rateWarned = true
+          sendJson({ type: "error", message: `audio at ${frame.sampleRate} Hz, transport announced ${outputRate} Hz` })
+        }
+        return
+      }
+      playback.sent(pcm16Ms(bytes.byteLength, outputRate))
       try {
         ws.send(bytes)
       } catch {
@@ -94,9 +109,7 @@ export function attachVoiceSocket(ws: WireSocket, opts: AttachVoiceSocketOptions
     error: err => sendJson({ type: "error", message: err.message }),
   }
 
-  const end = async (): Promise<void> => {
-    if (finished) return
-    finished = true
+  const finishCall = async (): Promise<void> => {
     try {
       await session?.close()
     } catch {
@@ -111,6 +124,8 @@ export function attachVoiceSocket(ws: WireSocket, opts: AttachVoiceSocketOptions
     sendJson(report === undefined ? { type: "closed" } : { type: "closed", report })
     if (live()) ws.close(1000, "done")
   }
+  // One in-flight promise: a second caller waits for the same close and report.
+  const end = (): Promise<void> => (ending ??= finishCall())
 
   const pushPcm = (data: Uint8Array) => {
     if (!session) return
@@ -133,7 +148,7 @@ export function attachVoiceSocket(ws: WireSocket, opts: AttachVoiceSocketOptions
   }
 
   ws.on("message", (data, isBinary) => {
-    if (finished || !session) return
+    if (ending || !session) return
     if (isBinary) return pushPcm(data)
     const ctl = parseClientControl(new TextDecoder().decode(data))
     if (!ctl) return
@@ -145,11 +160,14 @@ export function attachVoiceSocket(ws: WireSocket, opts: AttachVoiceSocketOptions
   ws.on("close", () => {
     void end()
   })
+  ws.on("error", () => {
+    void end()
+  })
 
   opts
     .open({ emit, playback })
     .then(s => {
-      if (finished) return void s.close().catch(() => undefined)
+      if (ending) return void s.close().catch(() => undefined)
       session = s
       sendJson({ ...opts.ready, type: "ready", inputRate, outputRate })
     })
