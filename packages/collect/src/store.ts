@@ -14,6 +14,8 @@ export const RawIndexEntry = z.object({
   url: z.string(),
   fetchedAt: z.iso.datetime({ offset: true }),
   httpStatus: z.number().int().optional(),
+  /** `Content-Type` of the response (or what a browser snapshot is stored as), so a body is decoded the way it was served. Absent in older stores. */
+  contentType: z.string().optional(),
   transport: z.string(),
   runId: z.string().optional(),
   /** `<connector>/<task id>` of the task that fetched it (a key of the run's task log). Absent in older stores. */
@@ -111,6 +113,7 @@ export interface PutRawInput {
   url: string
   fetchedAt: string
   httpStatus?: number
+  contentType?: string
   transport: string
   runId?: string
   /** `<connector>/<task id>`: the task that fetched this body. */

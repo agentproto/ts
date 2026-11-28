@@ -13,6 +13,6 @@ export default createTsupConfig({
   format: ["esm"],
   splitting: true,
   dts: true,
-  external: ["zod", /^node:/],
+  external: ["zod", "parse5", /^node:/],
   noExternal: [],
 })

@@ -132,6 +132,8 @@ describe("web parse on fixtures", () => {
   it("teaser page keeps the visible text and flags the paywall", async () => {
     const { item } = await parseItem("paywall.html", "https://metro.example.test/corner-shop")
     expect(item.ext).toMatchObject({ extraction: "ok", paywalled: true, extractedAuthor: "Jonas Pellerin" })
+    expect(item.text).toContain("neighbourhood shop")
+    expect(item.text).not.toContain("Subscribe to keep reading")
     expect(item.publishedAt).toBe("2026-01-20")
   })
 

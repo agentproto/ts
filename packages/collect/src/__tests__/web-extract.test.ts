@@ -1,0 +1,234 @@
+import { describe, expect, it } from "vitest"
+import { charsetOf, decodeHtml, extractArticle, normalizeDate } from "../connectors"
+
+const words = "Some plain words about a subject that readers care about, written with care and enough length to count. "
+const para = (n = 2) => `<p>${words.repeat(n)}</p>`
+const page = (head: string, body: string, attrs = "") => `<!doctype html><html${attrs}><head><meta charset="utf-8">${head}</head><body>${body}</body></html>`
+const URL1 = "https://site.example.test/a/post"
+
+describe("malformed input goes through a real HTML5 parser", () => {
+  it("an unclosed comment swallows the rest, nothing throws", () => {
+    const r = extractArticle(page("", `${para()}<!-- never closed ${para()}`), URL1)
+    expect(r.extraction).toBe("ok")
+    expect(r.text).not.toContain("never closed")
+  })
+  it("a script that contains '</scr' stays a script", () => {
+    const html = page("", `<script>var s = "</scr" + "ipt>"; document.write("<p>injected paragraph</p>")</script>${para()}`)
+    const r = extractArticle(html, URL1)
+    expect(r.text).not.toContain("injected")
+    expect(r.text).toContain("Some plain words")
+  })
+  it("a self-closed non-void tag opens an element, as HTML5 specifies", () => {
+    const r = extractArticle(page("", `<div class="post"/>${para()}${para()}`), URL1)
+    expect(r.extraction).toBe("ok")
+    expect(r.text.match(/Some plain words/g)).toHaveLength(4)
+  })
+  it("CDATA in HTML is a bogus comment, not text", () => {
+    const r = extractArticle(page("", `<![CDATA[ hidden data ]]>${para()}`), URL1)
+    expect(r.text).not.toContain("hidden data")
+    expect(r.extraction).toBe("ok")
+  })
+  it("decodes rare and numeric entities", () => {
+    const r = extractArticle(page("", `<p>${words}Hearts &hearts; and &NotEqualTilde; and &#x1F600; and &ThickSpace; and &amp;amp; end, with &bogus; left alone.</p>`), URL1)
+    expect(r.text).toContain("Hearts ♥ and ≂̸ and \u{1F600}")
+    expect(r.text).toContain("&amp; end")
+    expect(r.text).toContain("&bogus;")
+  })
+})
+
+describe("the work is bounded", () => {
+  it("a 5 MB whitespace bomb finishes fast and is flagged as cut", () => {
+    const html = page("", `${para()}${" \n\t ".repeat(1_300_000)}`)
+    const t0 = Date.now()
+    const r = extractArticle(html.slice(0, 5 * 1024 * 1024), URL1, { inputTruncated: true })
+    expect(Date.now() - t0).toBeLessThan(5000)
+    expect(r.textTruncated).toBe(true)
+    expect(r.notes).toContain("input_truncated")
+    expect(r.text.length).toBeLessThan(10_000)
+  })
+  it("a 5 MB nested-div bomb finishes fast and does not overflow the stack", () => {
+    const html = page("", `${para()}${"<div>".repeat(1_000_000)}`)
+    const t0 = Date.now()
+    const r = extractArticle(html, URL1)
+    expect(Date.now() - t0).toBeLessThan(10_000)
+    expect(r.extraction).toBe("ok")
+    expect(r.notes).toContain("node_cap")
+    expect(r.textTruncated).toBe(true)
+  })
+  it("stops rendering at the output cap, not after", () => {
+    const html = page("", `<article>${para(3).repeat(3000)}</article>`)
+    const r = extractArticle(html, URL1, { maxChars: 5000 })
+    expect(r.text.length).toBeLessThanOrEqual(5000)
+    expect(r.textTruncated).toBe(true)
+    expect(r.notes).toContain("text_cap")
+  })
+  it("caps the links kept", () => {
+    const anchors = Array.from({ length: 50 }, (_, i) => `<a href="https://l${i}.example.test/">link ${i}</a>`).join(" ")
+    const r = extractArticle(page("", `${para()}<p>${words}${anchors}</p>`), URL1, { maxLinks: 10 })
+    expect(r.outboundLinks).toHaveLength(10)
+    expect(r.notes).toContain("link_cap")
+  })
+})
+
+describe("encoding", () => {
+  const cp1252 = (s: string) => Uint8Array.from(Array.from(s, (c) => (c === "é" ? 0xe9 : c.charCodeAt(0))))
+  it("uses the header charset, then a meta, ignoring commented and unrelated metas", () => {
+    const bytes = cp1252(`<html><head><!-- <meta charset="utf-16"> --><meta name="x" content="charset=utf-16"></head><body><p>café</p></body></html>`)
+    expect(charsetOf(bytes, "text/html; charset=windows-1252")).toBe("windows-1252")
+    expect(decodeHtml(bytes, "text/html; charset=windows-1252")).toContain("café")
+    // No header: the unrelated and commented metas do not count, so UTF-8 is used.
+    expect(charsetOf(bytes)).toBe("utf-8")
+    const sniffed = cp1252(`<html><head><!-- <meta charset="utf-16"> --><meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1"></head><body><p>café</p></body></html>`)
+    expect(decodeHtml(sniffed)).toContain("café")
+  })
+  it("a BOM wins over the header", () => {
+    expect(charsetOf(Uint8Array.from([0xef, 0xbb, 0xbf, 0x41]), "text/html; charset=windows-1252")).toBe("utf-8")
+  })
+})
+
+describe("challenge pages", () => {
+  it("is blocked, not an article", () => {
+    const r = extractArticle(page("<title>Just a moment...</title>", `<div class="cf-turnstile"></div><p>Checking your browser before accessing the site.</p>`), URL1)
+    expect(r.extraction).toBe("blocked")
+    expect(r.challenge).toBe(true)
+  })
+  it("a long real article that mentions a captcha is still an article", () => {
+    const r = extractArticle(page("<title>On captcha design</title>", para(40)), URL1)
+    expect(r.extraction).toBe("ok")
+  })
+})
+
+describe("canonical trust", () => {
+  const withCanonical = (href: string) => page(`<link rel="canonical" href="${href}">`, para())
+  it("accepts the same host, www ignored", () => {
+    expect(extractArticle(withCanonical("https://www.site.example.test/a/post-final"), URL1).canonicalUrl).toBe("https://www.site.example.test/a/post-final")
+  })
+  it("rejects another host, a subdomain pointing to its parent included", () => {
+    const sub = "https://blog.site.example.test/a/post"
+    expect(extractArticle(withCanonical("https://site.example.test/a/other"), sub).canonicalUrl).toBe(sub)
+    expect(extractArticle(withCanonical("https://elsewhere.example.net/x"), URL1).canonicalUrl).toBe(URL1)
+  })
+  it("accepts a listed alias only", () => {
+    const html = withCanonical("https://site.example.test/a/other")
+    const sub = "https://blog.site.example.test/a/post"
+    expect(extractArticle(html, sub, { canonicalAliases: ["site.example.test"] }).canonicalUrl).toBe("https://site.example.test/a/other")
+  })
+})
+
+describe("dates", () => {
+  it("rejects dates that do not exist", () => {
+    expect(normalizeDate("2026-02-30")).toBeUndefined()
+    expect(normalizeDate("2026-02-30T10:00:00Z")).toBeUndefined()
+    expect(normalizeDate("2026-13-01")).toBeUndefined()
+    expect(normalizeDate("2026-03-01T25:00:00Z")).toBeUndefined()
+    expect(normalizeDate("2024-02-29")).toBe("2024-02-29")
+    expect(normalizeDate("2026-02-29")).toBeUndefined()
+  })
+  it("reads a zone-less timestamp as UTC and keeps an offset", () => {
+    expect(normalizeDate("2026-03-04T09:30:00")).toBe("2026-03-04T09:30:00Z")
+    expect(normalizeDate("2026-03-04 09:30")).toBe("2026-03-04T09:30:00Z")
+    expect(normalizeDate("2026-03-04T09:30:00+0100")).toBe("2026-03-04T09:30:00+01:00")
+    expect(normalizeDate("2026-03-04T09:30:00.123Z")).toBe("2026-03-04T09:30:00Z")
+  })
+  it("never reads a text date in the host's zone", () => {
+    expect(normalizeDate("March 4, 2026")).toBeUndefined()
+    expect(normalizeDate("Wed, 04 Mar 2026 09:30:00 GMT")).toBe("2026-03-04T09:30:00Z")
+  })
+  it("an impossible candidate falls through to the next one", () => {
+    const html = page(`<meta property="article:published_time" content="2026-02-30"><meta name="date" content="2026-02-27">`, para())
+    expect(extractArticle(html, URL1).publishedAt).toBe("2026-02-27")
+  })
+})
+
+describe("structured data", () => {
+  const ld = (v: unknown, extra = "") => page(`<script type="application/ld+json">${JSON.stringify(v)}</script>${extra}`, para())
+  it("date from JSON-LD alone, no OG metadata", () => {
+    const r = extractArticle(ld({ "@type": "Article", datePublished: "2026-01-02T03:04:05+02:00" }), URL1)
+    expect(r.publishedAt).toBe("2026-01-02T03:04:05+02:00")
+  })
+  it("resolves an author given by @id inside a graph", () => {
+    const r = extractArticle(
+      ld({ "@graph": [{ "@type": "Person", "@id": "#ada", name: "Ada Example", url: "https://site.example.test/people/ada" }, { "@type": "NewsArticle", author: { "@id": "#ada" } }] }),
+      URL1,
+    )
+    expect(r.author).toBe("Ada Example")
+    expect(r.authorUrl).toBe("https://site.example.test/people/ada")
+  })
+  it("follows mainEntity from a web page to its article", () => {
+    const r = extractArticle(
+      ld({ "@graph": [{ "@type": "WebPage", "@id": "#page", mainEntity: { "@id": "#art" } }, { "@type": "BlogPosting", "@id": "#art", author: "Bo Example", datePublished: "2025-05-05" }] }),
+      URL1,
+    )
+    expect(r.author).toBe("Bo Example")
+    expect(r.publishedAt).toBe("2025-05-05")
+  })
+  it("selects the article whose url matches the page, not the first", () => {
+    const r = extractArticle(
+      ld([
+        { "@type": "Article", url: "https://site.example.test/other", author: "Wrong Person", datePublished: "2020-01-01" },
+        { "@type": "Article", "@id": `${URL1}#article`, author: "Right Person", datePublished: "2026-06-06" },
+      ]),
+      URL1,
+    )
+    expect(r.author).toBe("Right Person")
+    expect(r.publishedAt).toBe("2026-06-06")
+  })
+  it("attaches a rel=author profile only when it matches the chosen author", () => {
+    const body = `<a rel="author" href="/people/someone-else">Someone Else</a>`
+    const other = extractArticle(page("", `${body}${para()}`, ""), URL1)
+    expect(other.author).toBe("Someone Else")
+    expect(other.authorUrl).toBe("https://site.example.test/people/someone-else")
+    const mismatch = extractArticle(ld({ "@type": "Article", author: "Chosen Name" }, body), URL1)
+    expect(mismatch.author).toBe("Chosen Name")
+    expect(mismatch.authorUrl).toBeUndefined()
+  })
+  it("a byline without any author metadata", () => {
+    const r = extractArticle(page("", `<div class="byline">By <span>Dana Example</span></div>${para()}`), URL1)
+    expect(r.author).toBe("Dana Example")
+  })
+})
+
+describe("noise and editorial evidence", () => {
+  it("drops related, share, newsletter, paywall and comment blocks inside the article", () => {
+    const html = page(
+      "",
+      `<article>${para()}<div class="related-posts"><p>${words}RELATEDMARK</p></div><div class="share-bar"><p>${words}SHAREMARK</p></div><section id="newsletter"><p>${words}NEWSMARK</p></section><div class="paywall"><p>${words}PAYMARK</p></div><div id="comments"><p>${words}COMMENTMARK</p></div></article>`,
+    )
+    const r = extractArticle(html, URL1)
+    for (const m of ["RELATEDMARK", "SHAREMARK", "NEWSMARK", "PAYMARK", "COMMENTMARK"]) expect(r.text).not.toContain(m)
+    expect(r.extraction).toBe("ok")
+  })
+  it("a short but valid article (two paragraphs) is ok", () => {
+    const r = extractArticle(page("", `<article><p>The council met on Tuesday and approved the new timetable after a long debate.</p><p>The first early crossings begin in May, officials said, and results will be published.</p></article>`), URL1)
+    expect(r.extraction).toBe("ok")
+  })
+  it("a page made of links only is empty", () => {
+    const items = Array.from({ length: 40 }, (_, i) => `<p><a href="/story/${i}">Headline number ${i} of the day with some more words</a></p>`).join("")
+    expect(extractArticle(page("", `<main>${items}</main>`), URL1).extraction).toBe("empty")
+  })
+})
+
+describe("links", () => {
+  it("resolves against <base> before judging a fragment link", () => {
+    const html = page(`<base href="https://other.example.test/dir/">`, `<p>${words}<a href="#top">up</a> <a href="page#part">part</a></p>${para()}`)
+    const r = extractArticle(html, URL1)
+    expect(r.outboundLinks).toEqual(["https://other.example.test/dir", "https://other.example.test/dir/page"])
+  })
+  it("a same-page anchor is dropped", () => {
+    const r = extractArticle(page("", `<p>${words}<a href="#top">up</a> <a href="${URL1}#x">me</a></p>`), URL1)
+    expect(r.outboundLinks).toEqual([])
+  })
+  it("keeps links inside <pre>", () => {
+    const r = extractArticle(page("", `${para()}<pre>see <a href="https://code.example.test/x">this</a>\nand more</pre>`), URL1)
+    expect(r.outboundLinks).toEqual(["https://code.example.test/x"])
+  })
+  it("counts only the links of the text that was kept", () => {
+    const many = Array.from({ length: 30 }, (_, i) => `<p>${words}<a href="https://t${i}.example.test/">t${i}</a></p>`).join("")
+    const r = extractArticle(page("", `<article>${many}</article>`), URL1, { maxChars: 1500 })
+    expect(r.textTruncated).toBe(true)
+    const present = r.outboundLinks.filter((l) => r.text.includes(`t${l.match(/t(\d+)\./)![1]}`))
+    expect(r.outboundLinks.length).toBeGreaterThan(0)
+    expect(r.outboundLinks.length).toBeLessThan(30)
+    expect(present).toHaveLength(r.outboundLinks.length)
+  })
+})

@@ -56,7 +56,7 @@ async function ingestRaw(
   const parsed: ParseResult = await connector.parse({
     connector: connector.id,
     task: CollectTask.parse(task),
-    raw: { ref: entry.ref, url: entry.url, ext: entry.ext, bytes, httpStatus: entry.httpStatus, fetchedAt: entry.fetchedAt, transport: entry.transport as never },
+    raw: { ref: entry.ref, url: entry.url, ext: entry.ext, bytes, httpStatus: entry.httpStatus, contentType: entry.contentType, fetchedAt: entry.fetchedAt, transport: entry.transport as never },
   })
   const keyOf = (kind: string, i: number) => sha256Hex(JSON.stringify([entry.runId ?? "", "reparse", position, entry.hash, kind, i]))
   const items: CollectItem[] = []

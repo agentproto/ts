@@ -1051,6 +1051,7 @@ export function createCollector(options: CollectorOptions): Collector {
               url: raw.url,
               fetchedAt,
               httpStatus: raw.httpStatus,
+              contentType: raw.contentType,
               transport: name,
               runId,
               taskId: entry.key,
@@ -1087,6 +1088,7 @@ export function createCollector(options: CollectorOptions): Collector {
             url: raw.url,
             fetchedAt,
             httpStatus: raw.httpStatus,
+            contentType: raw.contentType,
             transport: name,
             runId,
             taskId: entry.key,
@@ -1102,7 +1104,7 @@ export function createCollector(options: CollectorOptions): Collector {
           const parsed = await connector.parse({
             connector: connector.id,
             task: entry.task,
-            raw: { ref, url: raw.url, ext: raw.ext, bytes: raw.bytes, httpStatus: raw.httpStatus, fetchedAt, transport: name },
+            raw: { ref, url: raw.url, ext: raw.ext, bytes: raw.bytes, httpStatus: raw.httpStatus, contentType: raw.contentType, fetchedAt, transport: name },
           })
           prepared.push(await prepare(entry, parsed, ref, hash, fetchedAt, name))
         }

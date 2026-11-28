@@ -90,6 +90,7 @@ export function memoryStore(options: { now?: () => string } = {}): CollectStore 
           url: input.url,
           fetchedAt: input.fetchedAt,
           httpStatus: input.httpStatus,
+          contentType: input.contentType,
           transport: input.transport,
           runId: input.runId,
           taskId: input.taskId,

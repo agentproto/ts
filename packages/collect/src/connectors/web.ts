@@ -11,7 +11,7 @@ import { type CollectTask, type FetchedRaw, defineConnector } from "../connector
 import { canonicalUrl, itemIdFromUrl, textFingerprint } from "../ids"
 import type { Actor, Subject } from "../schemas"
 import { TransportError } from "../transport"
-import { authorSlug, decodeHtml, extractArticle } from "./extract"
+import { DEFAULT_MAX_INPUT_BYTES, type ArticleExtraction, authorSlug, decodeHtml, extractArticle } from "./extract"
 
 export const WEB_CONNECTOR_ID = "web"
 
@@ -25,6 +25,12 @@ export interface WebTaskContext {
   query?: string
   /** Id of the item that links to this page (kept as provenance only). */
   from?: string
+  /** Hosts, besides the page's own, a `rel=canonical` may point to. */
+  canonicalAliases?: string[]
+  /** Most bytes of HTML read from the page (default 5 MiB). */
+  maxInputBytes?: number
+  /** Most characters of text kept (default 200 000). */
+  maxChars?: number
 }
 
 /** A `web` task for a URL. Its id is the canonical URL, so the same page is queued once. */
@@ -43,6 +49,8 @@ export const WebExt = z.object({
   extraction: z.enum(["ok", "empty", "not_html", "blocked"]),
   /** The page says its full text is behind a paywall. */
   paywalled: z.boolean().optional(),
+  /** Why the result is partial, comma separated: `input_truncated`, `node_cap`, `text_cap`, `link_cap`. */
+  note: z.string().optional(),
 })
 export type WebExt = z.infer<typeof WebExt>
 
@@ -78,13 +86,17 @@ export const web = defineConnector({
       if (!known) return void tasks.set(task.id, task)
       const a = known.params?.context as WebTaskContext | undefined
       const b = task.params?.context as WebTaskContext | undefined
+      const aliases = [...new Set([...(a?.canonicalAliases ?? []), ...(b?.canonicalAliases ?? [])])]
       const subjects = [...(a?.subjects ?? [])]
       for (const s of b?.subjects ?? []) if (!subjects.some((x) => x.label === s.label && x.provenance === s.provenance)) subjects.push(s)
-      if (!subjects.length) return
-      tasks.set(task.id, { ...known, params: { ...known.params, context: { ...(b ?? {}), ...(a ?? {}), subjects } } })
+      if (!subjects.length && !aliases.length) return
+      tasks.set(task.id, {
+        ...known,
+        params: { ...known.params, context: { ...(b ?? {}), ...(a ?? {}), ...(subjects.length ? { subjects } : {}), ...(aliases.length ? { canonicalAliases: aliases } : {}) } },
+      })
     }
     for (const source of sources) {
-      const base: WebTaskContext = source.instance ? { sourceInstance: source.instance } : {}
+      const base: WebTaskContext = { ...(source.instance ? { sourceInstance: source.instance } : {}), ...limitsOf(source.options) }
       const urls = source.options?.urls
       for (const u of Array.isArray(urls) ? urls : []) {
         if (typeof u !== "string" || !u.trim()) continue
@@ -101,13 +113,14 @@ export const web = defineConnector({
   async fetch(task, transport) {
     const url = String(task.params.url ?? "")
     if (!isHttpUrl(url)) throw new Error(`not an http(s) URL: ${url}`)
+    const context = task.params.context as WebTaskContext | undefined
     if (transport.name === "browser") {
       const page = await transport.browser.open(url)
       try {
         const html = await transport.browser.evaluate<string>(page, "document.documentElement.outerHTML")
-        const bytes = new TextEncoder().encode(String(html ?? ""))
-        const raw: FetchedRaw = { url: page.url ?? url, ext: "html", bytes, httpStatus: 200 }
-        failIfEmpty(raw, bytes)
+        // A snapshot is stored as UTF-8, whatever the page declared.
+        const raw: FetchedRaw = { url: page.url ?? url, ext: "html", bytes: new TextEncoder().encode(String(html ?? "")), httpStatus: 200, contentType: SNAPSHOT_TYPE }
+        assess(raw, context)
         return { raws: [raw] }
       } finally {
         await transport.browser.close(page)
@@ -118,8 +131,8 @@ export const web = defineConnector({
       headers: { accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5" },
     })
     const contentType = headerOf(res.headers, "content-type")
-    const raw: FetchedRaw = { url: res.url, ext: extOf(contentType), bytes: res.body, httpStatus: res.status }
-    if (res.status >= 200 && res.status < 300 && raw.ext === "html" && res.body.byteLength > 0) failIfEmpty(raw, res.body, contentType)
+    const raw: FetchedRaw = { url: res.url, ext: extOf(contentType), bytes: res.body, httpStatus: res.status, ...(contentType ? { contentType } : {}) }
+    if (res.status >= 200 && res.status < 300 && raw.ext === "html" && res.body.byteLength > 0) assess(raw, context)
     return { raws: [raw] }
   },
 
@@ -128,24 +141,55 @@ export const web = defineConnector({
     // Only a stored HTML page gives an item; anything else keeps its raw and nothing more.
     if (raw.ext !== "html") return {}
     if (raw.httpStatus !== undefined && (BLOCKED_STATUSES.has(raw.httpStatus) || raw.httpStatus < 200 || raw.httpStatus >= 300)) return {}
-    const page = extractArticle(decodeHtml(raw.bytes), raw.url)
+    const context = task.params?.context as WebTaskContext | undefined
+    const page = readPage(raw.bytes, raw.contentType, raw.url, context)
     if (page.extraction !== "ok") return {}
-    return buildItem(page, raw.url, task.params.context as WebTaskContext | undefined)
+    // `url` is the one that was asked for; the final one only resolves links and the canonical URL.
+    return buildItem(page, String(task.params?.url ?? raw.url), context)
   },
 })
+
+const SNAPSHOT_TYPE = "text/html; charset=utf-8"
+
+function limitsOf(options: Record<string, unknown> | undefined): WebTaskContext {
+  const out: WebTaskContext = {}
+  const aliases = options?.canonicalAliases
+  if (Array.isArray(aliases)) {
+    const hosts = aliases.filter((h): h is string => typeof h === "string" && h.trim() !== "").map((h) => h.trim().toLowerCase())
+    if (hosts.length) out.canonicalAliases = hosts
+  }
+  for (const key of ["maxInputBytes", "maxChars"] as const) {
+    const v = options?.[key]
+    if (typeof v === "number" && Number.isInteger(v) && v > 0) out[key] = v
+  }
+  return out
+}
+
+/** Decode (with the recorded charset, within the input cap) and extract. */
+function readPage(bytes: Uint8Array, contentType: string | undefined, url: string, context: WebTaskContext | undefined): ArticleExtraction {
+  const cap = context?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES
+  const inputTruncated = bytes.byteLength > cap
+  const html = decodeHtml(inputTruncated ? bytes.subarray(0, cap) : bytes, contentType)
+  return extractArticle(html, url, {
+    inputTruncated,
+    ...(context?.maxChars ? { maxChars: context.maxChars } : {}),
+    ...(context?.canonicalAliases ? { canonicalAliases: context.canonicalAliases } : {}),
+  })
+}
 
 function invalidTask(text: string): CollectTask {
   return { id: `invalid:${text}`, kind: "read", params: { url: text } }
 }
 
-/** An HTML page with no extractable article is an `empty` failure: its raw is kept and the engine tries the next transport. */
-function failIfEmpty(raw: FetchedRaw, bytes: Uint8Array, contentType?: string): void {
-  const page = extractArticle(decodeHtml(bytes, contentType), raw.url)
+/** A verification page is a `challenge`, a page with no article text is `empty`: the raw is kept and the engine moves on. */
+function assess(raw: FetchedRaw, context: WebTaskContext | undefined): void {
+  const page = readPage(raw.bytes, raw.contentType, raw.url, context)
   if (page.extraction === "ok") return
-  throw new TransportError("empty", "no article text in the page", { status: raw.httpStatus, url: raw.url, body: bytes, ext: raw.ext })
+  const cause = page.extraction === "blocked" ? "challenge" : "empty"
+  throw new TransportError(cause, cause === "challenge" ? "verification page" : "no article text in the page", { status: raw.httpStatus, url: raw.url, body: raw.bytes, ext: raw.ext })
 }
 
-type Page = ReturnType<typeof extractArticle>
+type Page = ArticleExtraction
 
 async function buildItem(page: Page, finalUrl: string, context: WebTaskContext | undefined) {
   const domain = new URL(page.canonicalUrl).hostname.replace(/^www\./, "")
@@ -157,6 +201,7 @@ async function buildItem(page: Page, finalUrl: string, context: WebTaskContext |
     ...(page.author ? { extractedAuthor: page.author } : {}),
     extraction: "ok",
     ...(page.paywalled ? { paywalled: true } : {}),
+    ...(page.notes.length ? { note: page.notes.join(",") } : {}),
   }
   const actors: Array<z.input<typeof Actor>> = authorRef
     ? [{ ref: authorRef, displayName: page.author, ...(page.authorUrl ? { profileUrl: page.authorUrl } : {}), audience: [] }]

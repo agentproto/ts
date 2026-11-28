@@ -378,6 +378,7 @@ class DiskStore implements CollectStore {
       url: input.url,
       fetchedAt: input.fetchedAt,
       httpStatus: input.httpStatus,
+      contentType: input.contentType,
       transport: input.transport,
       runId: input.runId,
       taskId: input.taskId,

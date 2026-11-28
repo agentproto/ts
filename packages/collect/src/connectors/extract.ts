@@ -1,10 +1,12 @@
 /**
  * Article extraction from an HTML page: title, main text, author, date,
  * language, canonical URL and the links of the main text. Pure and
- * deterministic: the same bytes and URL always give the same result.
+ * deterministic: the same bytes and URL always give the same result, and the
+ * work is bounded (input size, node count, link count, output size).
  */
+import { z } from "zod"
 import { canonicalUrl } from "../ids"
-import { type HtmlElement, type HtmlNode, collapse, decodeEntities, parseHtml, textOf, walk } from "./html"
+import { DEFAULT_MAX_NODES, type HtmlElement, type HtmlNode, collapse, parseHtml, rawTextOf, textOf, walk } from "./html"
 
 export type ExtractionStatus = "ok" | "empty" | "not_html" | "blocked"
 
@@ -12,6 +14,10 @@ export type ExtractionStatus = "ok" | "empty" | "not_html" | "blocked"
 export const MIN_WORDS = 15
 /** Default cap on the extracted text, in characters. */
 export const DEFAULT_MAX_CHARS = 200_000
+/** Default cap on the HTML read, in bytes. */
+export const DEFAULT_MAX_INPUT_BYTES = 5 * 1024 * 1024
+/** Default cap on the outbound links kept. */
+export const DEFAULT_MAX_LINKS = 1000
 
 export interface ArticleExtraction {
   extraction: ExtractionStatus
@@ -22,7 +28,7 @@ export interface ArticleExtraction {
   wordCount: number
   author?: string
   authorUrl?: string
-  /** Calendar day or full timestamp, ISO. */
+  /** Calendar day or full timestamp, ISO. A timestamp with no zone is read as UTC. */
   publishedAt?: string
   language?: string
   canonicalUrl: string
@@ -32,24 +38,34 @@ export interface ArticleExtraction {
   hasMedia: boolean
   /** The page says its full text is behind a paywall. */
   paywalled?: boolean
+  /** The page is a verification or challenge page (the status is then `blocked`). */
+  challenge: boolean
+  /** Why the result is cut or partial: `input_truncated`, `node_cap`, `text_cap`, `link_cap`. */
+  notes: string[]
 }
 
 export interface ExtractOptions {
   maxChars?: number
+  maxNodes?: number
+  maxLinks?: number
+  /** The caller already cut the input at its byte cap. */
+  inputTruncated?: boolean
+  /** Hosts, besides the page's own, that a `rel=canonical` may point to. */
+  canonicalAliases?: readonly string[]
 }
 
 const NOISE_TAGS = new Set([
   "script", "style", "noscript", "template", "nav", "footer", "aside", "form", "iframe", "svg", "button",
   "select", "option", "dialog", "canvas", "object", "embed", "menu", "head", "textarea", "input", "label",
 ])
-const NOISE_ROLES = new Set(["navigation", "banner", "complementary", "contentinfo", "search", "dialog", "alert"])
+const NOISE_ROLES = new Set(["navigation", "banner", "complementary", "contentinfo", "search", "dialog", "alert", "form"])
 const NOISE_WORDS = [
   "comment", "comments", "comment-list", "commentlist", "disqus", "respond", "sidebar", "side-bar", "nav", "navbar", "navigation",
   "menu", "footer", "masthead", "banner", "cookie", "cookies", "consent", "gdpr", "share", "sharing", "social", "related",
   "recommended", "advert", "advertisement", "ad", "ads", "sponsor", "sponsored", "promo", "popup", "modal", "newsletter",
-  "subscribe", "breadcrumb", "breadcrumbs", "pagination", "toolbar", "skip-link", "tag-list", "tags-list", "toc", "hidden",
-  "byline", "author", "author-name", "author-info", "author-bio", "about-author", "dateline", "entry-meta", "post-meta",
-  "article-meta", "posted-on", "print-only", "sr-only", "visually-hidden",
+  "subscribe", "subscription", "paywall", "regwall", "breadcrumb", "breadcrumbs", "pagination", "toolbar", "skip-link",
+  "tag-list", "tags-list", "toc", "hidden", "byline", "author", "author-name", "author-info", "author-bio", "about-author",
+  "dateline", "entry-meta", "post-meta", "article-meta", "posted-on", "print-only", "sr-only", "visually-hidden",
 ]
 const NOISE_RE = new RegExp(`(?:^|[\\s_-])(?:${NOISE_WORDS.map((w) => w.replace(/-/g, "[-_]?")).join("|")})(?:$|[\\s_-])`, "i")
 const POSITIVE_RE = /(?:^|[\s_-])(?:article|content|post|body|entry|story|text|main|page|prose|markdown|docs?)(?:$|[\s_-])/i
@@ -64,16 +80,20 @@ const MEDIA_TAGS = new Set(["img", "video", "picture", "audio"])
 
 const idClass = (el: HtmlElement): string => `${el.attrs.class ?? ""} ${el.attrs.id ?? ""}`
 
+function hasAncestor(el: HtmlElement, tags: string[]): boolean {
+  for (let p = el.parent; p; p = p.parent) if (tags.includes(p.tag)) return true
+  return false
+}
+
 function isNoise(el: HtmlElement): boolean {
   if (NOISE_TAGS.has(el.tag)) return true
   if ("hidden" in el.attrs || el.attrs["aria-hidden"] === "true") return true
   if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(el.attrs.style ?? "")) return true
   if (el.attrs.role && NOISE_ROLES.has(el.attrs.role.toLowerCase())) return true
-  if (el.tag === "header") {
-    for (let p = el.parent; p; p = p.parent) if (p.tag === "article" || p.tag === "main") return false
-    return true
-  }
-  if (el.tag === "body" || el.tag === "html" || el.tag === "main" || el.tag === "article" || el.tag === "#root") return false
+  if (el.tag === "header") return !hasAncestor(el, ["article", "main"])
+  if (el.tag === "body" || el.tag === "html" || el.tag === "#root") return false
+  // The page's own article or main is the content; one nested inside it is judged like any block.
+  if ((el.tag === "main" || el.tag === "article") && !hasAncestor(el, ["article", "main"])) return false
   const marks = idClass(el)
   return marks.trim() !== "" && NOISE_RE.test(marks)
 }
@@ -88,7 +108,7 @@ function measure(root: HtmlElement): Map<HtmlElement, Metrics> {
   const out = new Map<HtmlElement, Metrics>()
   const visit = (el: HtmlElement, inLink: boolean): Metrics => {
     const m: Metrics = { text: 0, link: 0 }
-    if (isNoise(el)) {
+    if (el.dead) {
       out.set(el, m)
       return m
     }
@@ -128,7 +148,12 @@ function baseScore(el: HtmlElement): number {
   return s
 }
 
-function pickMain(body: HtmlElement, metrics: Map<HtmlElement, Metrics>): { top: HtmlElement; members?: Set<HtmlElement> } {
+interface Main {
+  top: HtmlElement
+  members?: Set<HtmlElement>
+}
+
+function pickMain(body: HtmlElement, metrics: Map<HtmlElement, Metrics>): Main {
   const scores = new Map<HtmlElement, number>()
   const add = (el: HtmlElement | undefined, points: number) => {
     if (!el || el.tag === "#root" || el.tag === "html") return
@@ -136,15 +161,12 @@ function pickMain(body: HtmlElement, metrics: Map<HtmlElement, Metrics>): { top:
     scores.set(el, scores.get(el)! + points)
   }
   for (const el of walk(body)) {
-    if (isNoise(el)) continue
+    if (el.dead) continue
     const paragraph = el.tag === "p" || el.tag === "pre" || (el.tag === "blockquote" && !hasBlockChild(el)) || (el.tag === "div" && !hasBlockChild(el))
     if (!paragraph) continue
-    // Skip paragraphs that live inside noise.
-    let hidden = false
-    for (let p = el.parent; p; p = p.parent) if (isNoise(p)) hidden = true
-    if (hidden) continue
+    const m = metrics.get(el)
+    if (!m || m.text < 25) continue
     const text = collapse(textOf(el))
-    if (text.length < 25) continue
     const commas = (text.match(/[,،、，]/g) ?? []).length
     const points = 1 + commas + Math.min(Math.floor(text.length / 100), 3)
     // Every ancestor gets a share that shrinks with distance, so an article
@@ -170,7 +192,7 @@ function pickMain(body: HtmlElement, metrics: Map<HtmlElement, Metrics>): { top:
   if (!parent) return { top }
   const members = new Set<HtmlElement>([top])
   for (const sib of parent.children) {
-    if (sib.type !== "element" || sib === top || isNoise(sib)) continue
+    if (sib.type !== "element" || sib === top || sib.dead) continue
     const sm = metrics.get(sib)
     const density = sm && sm.text > 0 ? sm.link / sm.text : 1
     const sScore = (scores.get(sib) ?? 0) * (1 - density)
@@ -182,26 +204,59 @@ function pickMain(body: HtmlElement, metrics: Map<HtmlElement, Metrics>): { top:
 interface Block {
   text: string
   links: string[]
+  /** Characters of the block that sit inside a link. */
+  linkChars: number
+}
+
+interface Rendered {
+  blocks: Block[]
+  hasMedia: boolean
+  /** Rendering stopped because the output cap was reached. */
+  full: boolean
+  linkCapped: boolean
 }
 
 function renderBlocks(
-  main: { top: HtmlElement; members?: Set<HtmlElement> },
+  main: Main,
   metrics: Map<HtmlElement, Metrics>,
   titleKey: string | undefined,
   linkOf: (href: string) => string | undefined,
-): { blocks: Block[]; hasMedia: boolean } {
+  maxChars: number,
+  maxLinks: number,
+): Rendered {
   const blocks: Block[] = []
   let cur = ""
   let curLinks: string[] = []
+  let curLinkChars = 0
   let hasMedia = false
+  let total = 0
+  let full = false
+  let linkCount = 0
+  let linkCapped = false
   const flush = () => {
     const text = cur.replace(/[ \t\r\f\v ]+/g, " ").replace(/ ?\n ?/g, "\n").trim()
-    if (text) blocks.push({ text, links: curLinks })
+    if (text) {
+      blocks.push({ text, links: curLinks, linkChars: Math.min(curLinkChars, text.length) })
+      total += text.length + 2
+      if (total > maxChars) full = true
+    }
     cur = ""
     curLinks = []
+    curLinkChars = 0
+  }
+  const addLink = (href: string | undefined, into: string[]) => {
+    if (href === undefined) return
+    const link = linkOf(href)
+    if (!link) return
+    if (linkCount >= maxLinks) {
+      linkCapped = true
+      return
+    }
+    linkCount++
+    into.push(link)
   }
   const dropped = (el: HtmlElement): boolean => {
-    if (isNoise(el)) return true
+    if (el.dead) return true
     const m = metrics.get(el)
     if (!m || m.text === 0) return false
     const density = m.link / m.text
@@ -210,8 +265,11 @@ function renderBlocks(
     return false
   }
   const visit = (node: HtmlNode, inLink: boolean): void => {
+    if (full) return
     if (node.type === "text") {
-      cur += node.value.replace(/\s+/g, " ")
+      const t = node.value.replace(/\s+/g, " ")
+      cur += t
+      if (inLink) curLinkChars += t.trim().length
       return
     }
     const el = node
@@ -223,28 +281,28 @@ function renderBlocks(
     }
     if (el.tag === "pre") {
       flush()
-      const raw = textOf(el).replace(/\s+$/, "").replace(/^\n+/, "")
-      if (raw.trim()) blocks.push({ text: raw, links: [] })
+      const raw = textOf(el).trimEnd().replace(/^\n+/, "")
+      const links: string[] = []
+      for (const a of walk(el)) if (a.tag === "a") addLink(a.attrs.href, links)
+      if (raw.trim()) {
+        blocks.push({ text: raw, links, linkChars: 0 })
+        total += raw.length + 2
+        if (total > maxChars) full = true
+      }
       return
     }
     if (el.tag === "h1" && titleKey && collapse(textOf(el)).toLowerCase() === titleKey) return
     const block = BLOCK_TAGS.has(el.tag)
     if (block) flush()
     if (el.tag === "li") cur += "- "
-    if (el.tag === "a" && el.attrs.href !== undefined) {
-      const link = linkOf(el.attrs.href)
-      if (link) curLinks.push(link)
-    }
+    if (el.tag === "a") addLink(el.attrs.href, curLinks)
     for (const c of el.children) visit(c, inLink || el.tag === "a")
     if (block) flush()
   }
-  if (main.members) {
-    for (const c of main.top.children) if (c.type === "text" ? false : main.members.has(c)) visit(c, false)
-  } else {
-    for (const c of main.top.children) visit(c, false)
-  }
+  const roots = main.members ? main.top.children.filter((c) => c.type === "element" && main.members!.has(c)) : main.top.children
+  for (const c of roots) visit(c, false)
   flush()
-  return { blocks, hasMedia }
+  return { blocks, hasMedia, full, linkCapped }
 }
 
 function countWords(text: string): number {
@@ -252,31 +310,51 @@ function countWords(text: string): number {
   return (spaced.match(/[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) ?? []).length
 }
 
-const normalizeHost = (host: string): string => host.toLowerCase().replace(/^www\./, "")
+const hostKey = (host: string): string => host.toLowerCase().replace(/^www\./, "")
 
-function sameSite(a: string, b: string): boolean {
+function safeHost(url: string): string {
   try {
-    const x = normalizeHost(new URL(a).hostname)
-    const y = normalizeHost(new URL(b).hostname)
-    return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`)
+    return new URL(url).hostname
   } catch {
-    return false
+    return ""
   }
 }
 
-/** A calendar day or a full timestamp, or `undefined` when the value is not a date. */
+const dateOrTimestamp = z.union([z.iso.date(), z.iso.datetime({ offset: true })])
+
+function validDay(y: number, m: number, d: number): boolean {
+  if (y < 1000 || m < 1 || m > 12 || d < 1) return false
+  return d <= new Date(Date.UTC(y, m, 0)).getUTCDate()
+}
+
+/**
+ * A calendar day or a full timestamp, or `undefined` when the value is not a
+ * real date. A timestamp with no zone is read as UTC, never in the host's
+ * local time; a text date (not ISO) is only read when it names its zone.
+ */
 export function normalizeDate(value: string | undefined): string | undefined {
   if (!value) return undefined
   const v = value.trim()
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return Number.isNaN(Date.parse(v)) ? undefined : v
-  const iso = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(:\d{2})?(\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?$/i.exec(v)
-  if (iso) {
-    const tz = iso[5] ? (iso[5].toUpperCase() === "Z" ? "Z" : iso[5].includes(":") ? iso[5] : `${iso[5].slice(0, 3)}:${iso[5].slice(3)}`) : "Z"
-    const out = `${iso[1]}T${iso[2]}${iso[3] ?? ":00"}${tz}`
-    return Number.isNaN(Date.parse(out)) ? undefined : out
+  let out: string | undefined
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v)
+  const full = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?$/i.exec(v)
+  if (day) {
+    if (validDay(+day[1]!, +day[2]!, +day[3]!)) out = v
+  } else if (full) {
+    const [, y, mo, d, h, mi, s, tzRaw] = full
+    let tz = "Z"
+    let tzOk = true
+    if (tzRaw && tzRaw.toUpperCase() !== "Z") {
+      const t = tzRaw.replace(":", "")
+      tz = `${t.slice(0, 3)}:${t.slice(3)}`
+      tzOk = +t.slice(1, 3) <= 23 && +t.slice(3) <= 59
+    }
+    if (tzOk && validDay(+y!, +mo!, +d!) && +h! <= 23 && +mi! <= 59 && +(s ?? 0) <= 59) out = `${y}-${mo}-${d}T${h}:${mi}:${s ?? "00"}${tz}`
+  } else if (/(?:\b(?:GMT|UTC|UT)\b|[+-]\d{2}:?\d{2}\b|\dZ$)/.test(v)) {
+    const t = Date.parse(v)
+    if (!Number.isNaN(t)) out = new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z")
   }
-  const t = Date.parse(v)
-  return Number.isNaN(t) ? undefined : new Date(t).toISOString()
+  return out !== undefined && dateOrTimestamp.safeParse(out).success ? out : undefined
 }
 
 function languageOf(value: string | undefined): string | undefined {
@@ -287,25 +365,39 @@ function languageOf(value: string | undefined): string | undefined {
 const asArray = <T>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Array.isArray(v) ? v : [v])
 
 type Json = Record<string, unknown>
+const isObject = (v: unknown): v is Json => !!v && typeof v === "object" && !Array.isArray(v)
 
-function jsonLdObjects(root: HtmlElement): Json[] {
-  const found: Json[] = []
-  const push = (v: unknown, depth: number): void => {
-    if (depth > 6 || !v || typeof v !== "object") return
-    if (Array.isArray(v)) return void v.forEach((x) => push(x, depth + 1))
-    const obj = v as Json
-    found.push(obj)
-    if (obj["@graph"]) push(obj["@graph"], depth + 1)
+interface JsonLd {
+  objects: Json[]
+  byId: Map<string, Json>
+}
+
+function readJsonLd(root: HtmlElement): JsonLd {
+  const objects: Json[] = []
+  const byId = new Map<string, Json>()
+  let count = 0
+  const visit = (v: unknown, depth: number): void => {
+    if (depth > 10 || count > 5000 || !v || typeof v !== "object") return
+    if (Array.isArray(v)) return void v.forEach((x) => visit(x, depth + 1))
+    const o = v as Json
+    count++
+    objects.push(o)
+    const id = o["@id"]
+    if (typeof id === "string" && Object.keys(o).length > 1) {
+      const prev = byId.get(id)
+      if (!prev || Object.keys(prev).length < Object.keys(o).length) byId.set(id, o)
+    }
+    for (const value of Object.values(o)) visit(value, depth + 1)
   }
   for (const el of walk(root)) {
     if (el.tag !== "script" || !/ld\+json/i.test(el.attrs.type ?? "")) continue
     try {
-      push(JSON.parse(el.children.map((c) => (c.type === "text" ? c.value : "")).join("").trim()), 0)
+      visit(JSON.parse(rawTextOf(el).trim()), 0)
     } catch {
       // A broken block is ignored.
     }
   }
-  return found
+  return { objects, byId }
 }
 
 const ARTICLE_TYPE = /(?:^|[:/])(?:News|Blog|Scholarly|Tech|Social|Live)?(?:Article|Posting|Report)$/
@@ -314,19 +406,27 @@ function hasArticleType(o: Json): boolean {
   return asArray(o["@type"] as string | string[] | undefined).some((t) => typeof t === "string" && ARTICLE_TYPE.test(t))
 }
 
+/** A reference (`{ "@id": ... }` alone) becomes the object it points to, when the document defines it. */
+function deref(ld: JsonLd, v: unknown): unknown {
+  if (isObject(v)) {
+    const keys = Object.keys(v)
+    if (keys.length === 1 && keys[0] === "@id" && typeof v["@id"] === "string") return ld.byId.get(v["@id"]) ?? v
+  }
+  return v
+}
+
 function nameOf(v: unknown): string | undefined {
   if (typeof v === "string") return v
-  if (v && typeof v === "object") {
-    const o = v as Json
-    if (typeof o.name === "string") return o.name
-  }
+  if (isObject(v) && typeof v.name === "string") return v.name
   return undefined
 }
 
 function cleanName(raw: string | undefined, fromByline: boolean): string | undefined {
   if (!raw) return undefined
-  let s = collapse(decodeEntities(raw)).replace(/^(?:\p{L}+\.?\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}\s+\p{L}+\s+\d{4})\s*[·•|\u2013\u2014,-]?\s*/u, "").replace(/^(?:written\s+by|posted\s+by|published\s+by|by|par|von|por)\s*[:\s]\s*/i, "")
-  s = s.split(/\s+[|•·\u2013\u2014]\s+|\s+-\s+/)[0]!
+  let s = collapse(raw)
+    .replace(/^(?:\p{L}+\.?\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}\s+\p{L}+\s+\d{4})\s*[·•|–—,-]?\s*/u, "")
+    .replace(/^(?:written\s+by|posted\s+by|published\s+by|by|par|von|por)\s*[:\s]\s*/i, "")
+  s = s.split(/\s+[|•·–—]\s+|\s+-\s+/)[0]!
   if (fromByline) s = s.split(/,|\s+(?:on|le|am)\s+\d|\s+\d/)[0]!
   s = s.trim()
   if (/^(?:by|par|von|por)$/i.test(s) || /^\d|\bago\b/i.test(s)) return undefined
@@ -351,11 +451,32 @@ function labelText(node: HtmlNode): string {
   return ` ${node.children.map(labelText).join("")} `
 }
 
-const isByline = (el: HtmlElement): boolean => /(?:^|[\s_-])(?:byline|author|author-name|authorname|writer)(?:$|[\s_-])/i.test(idClass(el)) && !/(?:bio|box|list|avatar|image|photo)/i.test(idClass(el))
+const isByline = (el: HtmlElement): boolean =>
+  /(?:^|[\s_-])(?:byline|author|author-name|authorname|writer)(?:$|[\s_-])/i.test(idClass(el)) && !/(?:bio|box|list|avatar|image|photo)/i.test(idClass(el))
+
+function inFurniture(el: HtmlElement): boolean {
+  for (let p: HtmlElement | undefined = el; p; p = p.parent) {
+    if (p.tag === "footer" || p.tag === "nav" || p.tag === "aside") return true
+    if (p !== el && /(?:^|[\s_-])(?:comments?|sidebar|related|disqus)(?:$|[\s_-])/i.test(idClass(p))) return true
+  }
+  return false
+}
+
+const CHALLENGE_TITLE = /just a moment|attention required|are you a (?:robot|human)|verify you are (?:a )?human|checking your browser|security check|access denied/i
+const CHALLENGE_TEXT = /verify you are (?:a )?human|checking your browser|enable javascript and cookies|complete the (?:security )?check|unusual traffic|are you a robot|prove you(?:'|’)re (?:not a robot|human)/i
+const CHALLENGE_WIDGET = /(?:^|[\s_-])(?:cf-turnstile|g-recaptcha|h-captcha|hcaptcha|captcha-container|challenge-form|cf-challenge)(?:$|[\s_-])/i
+const CHALLENGE_SCRIPT = /recaptcha|hcaptcha|turnstile|challenge-platform|captcha-delivery/i
 
 export function extractArticle(html: string, pageUrl: string, options: ExtractOptions = {}): ArticleExtraction {
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS
-  const root = parseHtml(html)
+  const maxLinks = options.maxLinks ?? DEFAULT_MAX_LINKS
+  const notes: string[] = []
+  if (options.inputTruncated) notes.push("input_truncated")
+  const { root, capped } = parseHtml(html, options.maxNodes ?? DEFAULT_MAX_NODES)
+  if (capped) notes.push("node_cap")
+
+  // Mark noise once, top down, so every later pass is linear.
+  for (const el of walk(root)) el.dead = (el.parent?.dead ?? false) || isNoise(el)
 
   const meta = new Map<string, string>()
   const links: Array<{ rel: string; href: string }> = []
@@ -363,6 +484,7 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
   let titleTag: string | undefined
   let baseHref: string | undefined
   let body: HtmlElement | undefined
+  let widget = false
   const h1s: string[] = []
   const times: Array<{ value: string; inArticle: boolean }> = []
   const authorLinks: Array<{ name?: string; href?: string }> = []
@@ -392,29 +514,21 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
         titleTag ??= collapse(textOf(el))
         break
       case "h1":
-        if (!isNoise(el)) h1s.push(collapse(textOf(el)))
+        if (!el.dead) h1s.push(collapse(textOf(el)))
+        break
+      case "script":
+        if (CHALLENGE_SCRIPT.test(el.attrs.src ?? "")) widget = true
         break
       case "time":
-        if (el.attrs.datetime) {
-          let inArticle = false
-          for (let p = el.parent; p; p = p.parent) {
-            if (isNoise(p)) {
-              inArticle = false
-              break
-            }
-            if (p.tag === "article" || p.tag === "main") inArticle = true
-          }
-          let noisy = false
-          for (let p: HtmlElement | undefined = el; p; p = p.parent) if (p.tag === "footer" || p.tag === "nav" || p.tag === "aside") noisy = true
-          if (!noisy) times.push({ value: el.attrs.datetime, inArticle })
-        }
+        if (el.attrs.datetime && !inFurniture(el)) times.push({ value: el.attrs.datetime, inArticle: hasAncestor(el, ["article", "main"]) })
         break
     }
+    if (CHALLENGE_WIDGET.test(idClass(el)) || "data-sitekey" in el.attrs) widget = true
     if (el.tag === "a" && /(?:^|\s)author(?:\s|$)/i.test(el.attrs.rel ?? "")) authorLinks.push({ name: collapse(textOf(el)), href: el.attrs.href })
     if (el.attrs.itemprop?.toLowerCase() === "author" && el.tag !== "meta" && el.tag !== "link") {
       const named = [...walk(el)].find((c) => c.attrs.itemprop?.toLowerCase() === "name")
       itempropAuthors.push(collapse(labelText(named ?? el)))
-    } else if (el.tag !== "html" && el.tag !== "body" && isByline(el) && !isNoiseAncestor(el)) {
+    } else if (el.tag !== "html" && el.tag !== "body" && isByline(el) && !inFurniture(el)) {
       bylines.push(collapse(labelText(el)))
     }
   }
@@ -435,25 +549,46 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
     }
   }
 
-  const ld = jsonLdObjects(root)
-  const article = ld.find(hasArticleType)
-
-  // Canonical URL: the declared one when it stays on the same site.
+  // Canonical URL: the declared one only when it is on the page's own host
+  // (www ignored) or on a host the caller listed.
   const pageCanonical = canonicalUrl(pageUrl)
+  const aliases = new Set((options.canonicalAliases ?? []).map(hostKey))
   const declared = links.find((l) => l.rel.split(/\s+/).includes("canonical"))
   let canonical = pageCanonical
   if (declared) {
     const abs = resolve(declared.href)
-    if (abs && /^https?:/i.test(abs) && sameSite(abs, pageUrl)) canonical = canonicalUrl(abs)
+    if (abs && /^https?:/i.test(abs)) {
+      const host = hostKey(safeHost(abs))
+      if (host === hostKey(safeHost(pageUrl)) || aliases.has(host)) canonical = canonicalUrl(abs)
+    }
+  }
+  const isThisPage = (u: unknown): boolean => {
+    if (typeof u !== "string") return false
+    try {
+      const c = canonicalUrl(new URL(u, base).href)
+      return c === pageCanonical || c === canonical
+    } catch {
+      return false
+    }
   }
 
-  const site = collapse(meta.get("og:site_name") ?? "") || normalizeHost(safeHost(pageUrl))
+  // The article block of the page's structured data.
+  const ld = readJsonLd(root)
+  const typed = ld.objects.filter(hasArticleType)
+  const refsOf = (o: Json): unknown[] => {
+    const page = deref(ld, o.mainEntityOfPage)
+    return [o.url, o["@id"], typeof page === "string" ? page : isObject(page) ? [page.url, page["@id"]] : []].flat()
+  }
+  const viaMainEntity = ld.objects.flatMap((o) => ["mainEntity", "mainEntityOfPage"].map((k) => deref(ld, o[k]))).filter((v): v is Json => isObject(v) && hasArticleType(v))
+  const article = typed.find((o) => refsOf(o).some(isThisPage)) ?? viaMainEntity[0] ?? typed[0]
+
+  const site = collapse(meta.get("og:site_name") ?? "") || hostKey(safeHost(pageUrl))
 
   // Title.
   let title = collapse(meta.get("og:title") ?? "") || undefined
   if (!title && titleTag) {
     title = titleTag
-    for (const sep of [" | ", " - ", " \u2013 ", " \u2014 ", " · ", " :: "]) {
+    for (const sep of [" | ", " - ", " – ", " — ", " · ", " :: "]) {
       const at = title.lastIndexOf(sep)
       if (at > 0 && collapse(title.slice(at + sep.length)).toLowerCase() === site.toLowerCase()) {
         title = title.slice(0, at).trim()
@@ -470,21 +605,20 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
   const metrics = measure(bodyEl)
   const main = pickMain(bodyEl, metrics)
   const titleKey = title?.toLowerCase()
-  const seen = new Set<string>()
   const linkOf = (href: string): string | undefined => {
-    if (href.trim().startsWith("#")) return undefined
     const abs = resolve(href)
     if (!abs || !/^https?:/i.test(abs)) return undefined
+    // A link back to this page (an anchor included) is not an outbound link.
     const c = canonicalUrl(abs)
-    if (c === pageCanonical || c === canonical) return undefined
-    return c
+    return c === pageCanonical || c === canonical ? undefined : c
   }
-  const { blocks, hasMedia } = renderBlocks(main, metrics, titleKey, linkOf)
+  const rendered = renderBlocks(main, metrics, titleKey, linkOf, maxChars, maxLinks)
+  const { blocks, hasMedia } = rendered
 
   // Cap the text on a paragraph boundary when possible.
   let text = ""
   let kept = 0
-  let truncated = false
+  let truncated = rendered.full || capped || options.inputTruncated === true
   for (const b of blocks) {
     const next = kept === 0 ? b.text : `${text}\n\n${b.text}`
     if (next.length > maxChars) {
@@ -493,14 +627,19 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
         const cut = b.text.slice(0, maxChars)
         const space = cut.lastIndexOf(" ")
         text = (space > maxChars * 0.8 ? cut.slice(0, space) : cut).trimEnd()
+        kept = 1
       }
       break
     }
     text = next
     kept++
   }
+  if (rendered.full) notes.push("text_cap")
+  if (rendered.linkCapped) notes.push("link_cap")
+  // Only the links of the text that was kept.
+  const seen = new Set<string>()
   const outbound: string[] = []
-  for (const b of blocks.slice(0, truncated && kept === 0 ? 1 : kept)) {
+  for (const b of blocks.slice(0, kept)) {
     for (const l of b.links) {
       if (seen.has(l)) continue
       seen.add(l)
@@ -509,39 +648,22 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
   }
 
   // Author.
-  let author: string | undefined
-  let authorUrl: string | undefined
+  const chosen = asArray(article?.author as unknown).map((a) => deref(ld, a))
+  const ldAuthor = chosen.map((a) => ({ name: cleanName(nameOf(a), false), url: isObject(a) && typeof a.url === "string" ? a.url : undefined })).find((a) => a.name)
+  let author: string | undefined = ldAuthor?.name
   for (const cand of [
-    ...asArray(article?.author as unknown).map((a) => cleanName(nameOf(a), false)),
     cleanName(meta.get("author"), false),
     cleanName(meta.get("article:author"), false),
     cleanName(meta.get("parsely-author"), false),
     cleanName(meta.get("dc.creator"), false),
     cleanName(meta.get("citation_author"), false),
   ]) {
-    if (cand) {
-      author = cand
-      break
-    }
+    if (author) break
+    author = cand
   }
-  if (!author) {
-    for (const a of authorLinks) {
-      const n = cleanName(a.name, true)
-      if (n) {
-        author = n
-        break
-      }
-    }
-  }
-  if (!author) {
-    for (const t of [...itempropAuthors, ...bylines]) {
-      const n = cleanName(t, true)
-      if (n) {
-        author = n
-        break
-      }
-    }
-  }
+  const pick = (names: string[]): string | undefined => names.map((n) => cleanName(n, true)).find((n) => n !== undefined)
+  author ??= pick(authorLinks.map((a) => a.name ?? ""))
+  author ??= pick([...itempropAuthors, ...bylines])
   if (!author) {
     for (const b of blocks.slice(0, 3)) {
       const m = /^(?:by|par|von)\s+(\p{Lu}[\p{L}'’.-]*(?:\s+\p{Lu}[\p{L}'’.-]*){0,3})/u.exec(b.text)
@@ -551,9 +673,12 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
       }
     }
   }
+  // A profile link is attached only when it belongs to the chosen author.
+  let authorUrl: string | undefined
   if (author) {
-    const withHref = authorLinks.find((a) => a.href && cleanName(a.name, true) === author) ?? authorLinks.find((a) => a.href)
-    const abs = withHref?.href ? resolve(withHref.href) : undefined
+    const same = (a: string | undefined) => (a ? cleanName(a, true)?.toLowerCase() === author!.toLowerCase() : false)
+    const profile = (ldAuthor?.name === author ? ldAuthor.url : undefined) ?? authorLinks.find((a) => a.href && same(a.name))?.href
+    const abs = profile ? resolve(profile) : undefined
     if (abs && /^https?:/i.test(abs)) authorUrl = abs
   }
 
@@ -579,9 +704,20 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
   const free = article?.isAccessibleForFree
   const paywalled = free === false || (typeof free === "string" && free.toLowerCase() === "false") ? true : undefined
 
+  // Verification pages: a marker plus almost no real content.
+  const visible = collapse(textOf(bodyEl))
+  const challenge =
+    visible.length < 2000 &&
+    ((titleTag !== undefined && CHALLENGE_TITLE.test(titleTag)) || CHALLENGE_TEXT.test(visible.slice(0, 1500)) || widget)
+
   const wordCount = countWords(text)
+  // Editorial evidence: some paragraph with real text and few links, and a text that is not mostly links.
+  const linkChars = blocks.reduce((n, b) => n + b.linkChars, 0)
+  const textChars = blocks.reduce((n, b) => n + b.text.length, 0)
+  const editorial = blocks.some((b) => b.text.length >= 40 && b.linkChars / b.text.length < 0.3) && (textChars === 0 || linkChars / textChars <= 0.5)
+  const extraction: ExtractionStatus = challenge ? "blocked" : wordCount < MIN_WORDS || !editorial ? "empty" : "ok"
   return {
-    extraction: wordCount < MIN_WORDS ? "empty" : "ok",
+    extraction,
     ...(title ? { title } : {}),
     text,
     textTruncated: truncated,
@@ -595,40 +731,43 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
     outboundLinks: outbound,
     hasMedia,
     ...(paywalled ? { paywalled } : {}),
+    challenge,
+    notes,
   }
 }
 
-function isNoiseAncestor(el: HtmlElement): boolean {
-  for (let p: HtmlElement | undefined = el; p; p = p.parent) {
-    if (p.tag === "footer" || p.tag === "nav" || p.tag === "aside") return true
-    if (p !== el && /(?:^|[\s_-])(?:comments?|sidebar|related|disqus)(?:$|[\s_-])/i.test(idClass(p))) return true
+/** Charset named by a `<meta>` of the first bytes, ignoring comments and unrelated attributes. */
+function sniffCharset(bytes: Uint8Array): string | undefined {
+  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 8192)).replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+  for (const tag of head.matchAll(/<meta\b([^>]*)>/gi)) {
+    const attrs = new Map<string, string>()
+    for (const a of tag[1]!.matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+      if (!attrs.has(a[1]!.toLowerCase())) attrs.set(a[1]!.toLowerCase(), a[2] ?? a[3] ?? a[4] ?? "")
+    }
+    const direct = attrs.get("charset")
+    if (direct) return direct.trim()
+    if (attrs.get("http-equiv")?.toLowerCase() === "content-type") {
+      const m = /charset\s*=\s*["']?([\w:.-]+)/i.exec(attrs.get("content") ?? "")
+      if (m) return m[1]
+    }
   }
-  return false
+  return undefined
 }
 
-function safeHost(url: string): string {
+/** The charset a stored page is decoded with: BOM, then the response header, then a `<meta>` of the first bytes, then UTF-8. */
+export function charsetOf(bytes: Uint8Array, contentType?: string): string {
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return "utf-8"
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le"
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be"
+  const label = (contentType ? /charset\s*=\s*["']?([\w:.-]+)/i.exec(contentType)?.[1] : undefined) ?? sniffCharset(bytes) ?? "utf-8"
   try {
-    return new URL(url).hostname
+    new TextDecoder(label)
+    return label.toLowerCase()
   } catch {
-    return ""
+    return "utf-8"
   }
 }
 
-/** Decode page bytes to text: BOM, then the header charset, then a `<meta charset>` sniff, then UTF-8. */
 export function decodeHtml(bytes: Uint8Array, contentType?: string): string {
-  const labelOf = (s: string | undefined): string | undefined => (s ? /charset\s*=\s*["']?([\w:.-]+)/i.exec(s)?.[1] : undefined)
-  let label: string | undefined
-  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) label = "utf-8"
-  else if (bytes[0] === 0xff && bytes[1] === 0xfe) label = "utf-16le"
-  else if (bytes[0] === 0xfe && bytes[1] === 0xff) label = "utf-16be"
-  label ??= labelOf(contentType)
-  if (!label) {
-    const head = new TextDecoder("latin1").decode(bytes.subarray(0, 2048))
-    label = /<meta[^>]+charset\s*=\s*["']?([\w:.-]+)/i.exec(head)?.[1]
-  }
-  try {
-    return new TextDecoder(label ?? "utf-8").decode(bytes)
-  } catch {
-    return new TextDecoder("utf-8").decode(bytes)
-  }
+  return new TextDecoder(charsetOf(bytes, contentType)).decode(bytes)
 }

@@ -13,6 +13,13 @@ let base = ""
 beforeAll(async () => {
   server = createServer((req, res) => {
     const name = (req.url ?? "/").replace(/^\//, "")
+    if (name === "latin.html") {
+      // windows-1252 bytes, with the charset only in the response header.
+      const text = `<p>Un caf\u00e9 cr\u00e8me \u00e0 la fran\u00e7aise, ${"words that make the paragraph long enough to count as an article text, ".repeat(3)}</p><p>${"Another paragraph with plain words and a comma, again and again, to be sure. ".repeat(2)}</p>`
+      const page = `<!doctype html><html lang="fr"><head><title>Caf\u00e9</title></head><body><article>${text}</article></body></html>`
+      res.writeHead(200, { "content-type": "text/html; charset=windows-1252" }).end(Buffer.from(page, "latin1"))
+      return
+    }
     try {
       const body = readFileSync(join(FIXTURES, name))
       res.writeHead(200, { "content-type": TYPES[name.split(".").pop()!] ?? "application/octet-stream" }).end(body)
@@ -46,6 +53,21 @@ describe("collect run --source web", () => {
     expect(rows.map((x) => x.title).sort()).toEqual(["Configuring retries", "Harbour council approves new ferry timetable"])
     expect(rows.every((x) => x.subjects[0]?.label === "local" && x.ext.extraction === "ok")).toBe(true)
     expect(rows.find((x) => x.authorRef)?.authorRef).toMatch(/^web:127\.0\.0\.1\/marta-oyelaran$/)
+  }, 30_000)
+
+  it("reparse decodes a stored windows-1252 page the way it was served", async () => {
+    const dir = workdir("web-latin")
+    expect((await cli(["init", "store"], { cwd: dir })).code).toBe(0)
+    const r = await cli(["run", "--source", "web", "--subject", "s", "--query", `${base}/latin.html`, "--rate-ms", "0", "--store", "store", "-q"], { cwd: dir })
+    expect(r.code).toBe(0)
+    const rows = async (store: string) =>
+      (await cli(["export", "--store", store, "--source", "web"], { cwd: dir })).stdout.trim().split("\n").map((l) => JSON.parse(l) as { text: string; contentId: string })
+    const [first] = await rows("store")
+    expect(first!.text).toContain("Un caf\u00e9 cr\u00e8me \u00e0 la fran\u00e7aise")
+    expect((await cli(["reparse", "--store", "store", "--into", "rebuilt"], { cwd: dir })).code).toBe(0)
+    const [second] = await rows("rebuilt")
+    expect(second!.text).toBe(first!.text)
+    expect(second!.contentId).toBe(first!.contentId)
   }, 30_000)
 
   it("plans a task per URL on a dry run", async () => {
