@@ -72,8 +72,16 @@ export const web = defineConnector({
 
   plan(_recipe, sources) {
     const tasks = new Map<string, CollectTask>()
+    // The same page asked twice is one task; its subjects are merged so none is lost.
     const add = (task: CollectTask) => {
-      if (!tasks.has(task.id)) tasks.set(task.id, task)
+      const known = tasks.get(task.id)
+      if (!known) return void tasks.set(task.id, task)
+      const a = known.params?.context as WebTaskContext | undefined
+      const b = task.params?.context as WebTaskContext | undefined
+      const subjects = [...(a?.subjects ?? [])]
+      for (const s of b?.subjects ?? []) if (!subjects.some((x) => x.label === s.label && x.provenance === s.provenance)) subjects.push(s)
+      if (!subjects.length) return
+      tasks.set(task.id, { ...known, params: { ...known.params, context: { ...(b ?? {}), ...(a ?? {}), subjects } } })
     }
     for (const source of sources) {
       const base: WebTaskContext = source.instance ? { sourceInstance: source.instance } : {}
@@ -140,7 +148,7 @@ function failIfEmpty(raw: FetchedRaw, bytes: Uint8Array, contentType?: string): 
 type Page = ReturnType<typeof extractArticle>
 
 async function buildItem(page: Page, finalUrl: string, context: WebTaskContext | undefined) {
-  const domain = page.canonicalUrl.replace(/^https?:\/\//, "").split("/")[0]!.replace(/^www\./, "")
+  const domain = new URL(page.canonicalUrl).hostname.replace(/^www\./, "")
   const slug = page.author ? authorSlug(page.author) : ""
   const authorRef = slug ? `web:${domain}/${slug}` : undefined
   const contentId = await textFingerprint(page.text)

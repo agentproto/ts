@@ -416,8 +416,9 @@ access `none`; no counters; default pace one request per second per host.
   fingerprint, `authorRef: web:<domain>/<author-slug>` with an `Actor` record
   when an author is found, and `ext`:
   `{ site, extractedAuthor?, extraction: "ok" | "empty" | "not_html" | "blocked", paywalled? }`.
-  Only `ok` pages produce an item; the other statuses are the reason no item
-  was written. `paywalled` is set when the page's JSON-LD says the content is
+  `extractArticle` returns the four statuses; only `ok` pages produce an item,
+  so an item's `ext.extraction` is always `ok` and the other statuses are the
+  reason no item was written. `paywalled` is set when the page's JSON-LD says the content is
   not free.
 
 ```sh

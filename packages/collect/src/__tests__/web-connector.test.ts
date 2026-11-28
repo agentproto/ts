@@ -42,6 +42,12 @@ describe("web plan", () => {
     expect(tasks[2]!.params?.context).toMatchObject({ subjects: [{ label: "ferries", provenance: "query" }], query: "https://c.example.test/z" })
   })
 
+  it("merges the subjects of the same page asked twice", () => {
+    const tasks = plan([{ options: { urls: ["https://a.example.test/x"] }, queries: [{ text: "https://a.example.test/x/", subject: "one" }, { text: "https://a.example.test/x?utm_source=z", subject: "one" }] }, { queries: [{ text: "https://a.example.test/x", subject: "two" }] }])
+    expect(tasks).toHaveLength(1)
+    expect(tasks[0]!.params?.context).toMatchObject({ subjects: [{ label: "one", provenance: "query" }, { label: "two", provenance: "query" }] })
+  })
+
   it("keeps a non-URL entry as a task that fails visibly instead of dropping it", () => {
     const tasks = plan([{ options: { urls: ["not a url"] } }, { queries: [{ text: "some words", subject: "s" }] }])
     expect(tasks.map((t) => t.id)).toEqual(["invalid:not a url", "invalid:some words"])
@@ -162,6 +168,13 @@ describe("web parse on fixtures", () => {
     const body = "<p>" + "Some words about a subject that readers care about, written plainly. ".repeat(3) + "</p>"
     const html = `<html><body><article><div class="entry-meta"><span class="byline"> by </span> <span class="author vcard"><a href="/author/jo">Jo Example</a></span></div>${body}</article></body></html>`
     expect(extractArticle(html, "https://x.example.test/b").author).toBe("Jo Example")
+  })
+
+  it("reads the article type of a JSON-LD block written as a full URL", async () => {
+    const { extractArticle } = await import("../connectors")
+    const body = "<p>" + "Some words about a subject that readers care about, written plainly. ".repeat(3) + "</p>"
+    const html = `<html><head><script type="application/ld+json">{"@type":"https://schema.org/BlogPosting","author":{"name":"Ada Example"}}</script></head><body><article>${body}</article></body></html>`
+    expect(extractArticle(html, "https://x.example.test/t").author).toBe("Ada Example")
   })
 
   it("survives malformed markup", async () => {

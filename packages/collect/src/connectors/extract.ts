@@ -308,7 +308,7 @@ function jsonLdObjects(root: HtmlElement): Json[] {
   return found
 }
 
-const ARTICLE_TYPE = /(?:^|:)(?:News|Blog|Scholarly|Tech|Social|Live)?(?:Article|Posting|Report)$/
+const ARTICLE_TYPE = /(?:^|[:/])(?:News|Blog|Scholarly|Tech|Social|Live)?(?:Article|Posting|Report)$/
 
 function hasArticleType(o: Json): boolean {
   return asArray(o["@type"] as string | string[] | undefined).some((t) => typeof t === "string" && ARTICLE_TYPE.test(t))

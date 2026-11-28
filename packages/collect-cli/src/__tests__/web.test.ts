@@ -45,7 +45,7 @@ describe("collect run --source web", () => {
     const rows = exported.stdout.trim().split("\n").map((l) => JSON.parse(l) as { title: string; subjects: Array<{ label: string }>; authorRef?: string; ext: { extraction: string } })
     expect(rows.map((x) => x.title).sort()).toEqual(["Configuring retries", "Harbour council approves new ferry timetable"])
     expect(rows.every((x) => x.subjects[0]?.label === "local" && x.ext.extraction === "ok")).toBe(true)
-    expect(rows.find((x) => x.authorRef)?.authorRef).toMatch(/^web:127\.0\.0\.1:\d+\/marta-oyelaran$/)
+    expect(rows.find((x) => x.authorRef)?.authorRef).toMatch(/^web:127\.0\.0\.1\/marta-oyelaran$/)
   }, 30_000)
 
   it("plans a task per URL on a dry run", async () => {

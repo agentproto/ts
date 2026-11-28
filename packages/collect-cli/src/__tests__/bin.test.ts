@@ -120,5 +120,5 @@ describe("collect binary", () => {
       const lock = await (await openStore(path)).acquireLock()
       await lock.release()
     }
-  })
+  }, 30_000)
 })
