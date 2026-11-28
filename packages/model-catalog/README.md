@@ -22,6 +22,7 @@ npm add @agentproto/model-catalog
 | `…/schema` | zod schemas + shared types (incl. `BillingUnit`, `CostMultipliers`) |
 | `…/llm` · `…/image` · `…/video` · `…/audio` · `…/voice` | per-modality catalogs |
 | `…/cost` · `…/pricing` | cost dispatcher + pricing helpers |
+| `…/pricebook` | `createModelCatalogPriceBook()`: the provider cost (USD) of a metered event, for a usage pricer's `catalog` cost source |
 | `…/curation` · `…/picker` | surfacing + selection helpers |
 | `…/route-identity` | `parseModelRef`, `resolveLlmModelRoute`, `listRouterLlmRoutes` — vendor/product[@route] grammar and router enumeration |
 | `…/byok` · `…/access` | policy hooks (debit decision, access evaluation) |
@@ -32,6 +33,22 @@ import { LLM_PRICING_CATALOG } from "@agentproto/model-catalog/llm"
 const p = LLM_PRICING_CATALOG["claude-opus-4-8"]
 //    → { inputPer1M, outputPer1M, provider, … }
 ```
+
+### Price book for a usage pricer
+
+`createModelCatalogPriceBook()` answers `cost(event) => { amount, currency: "USD" } | null`, the shape of the `PriceBook` that `@agentproto/billing/spend` takes for categories with `cost: { source: "catalog" }`. It quotes the provider cost before any margin (`calculateCost(...).baseCostUsd`) and ignores a per-model `overrideCreditCost` (a credit price is the pricer's job). The two packages do not import each other.
+
+```ts
+import { createPricer } from "@agentproto/billing/spend"
+import { createModelCatalogPriceBook } from "@agentproto/model-catalog/pricebook"
+
+const pricer = createPricer({ manifest, usage, priceBook: createModelCatalogPriceBook() })
+pricer.price({ kind: "image", model: "nano-banana", units: 2, key, accountId })
+// An LLM or a video with resolution/duration/mode multipliers carries its usage:
+pricer.price({ kind: "llm", model, key, accountId, catalogUsage: { kind: "llm", inputTokens, outputTokens } })
+```
+
+`units` is the number of outputs (image), clips (video) or characters/seconds (audio; `op: "characters" | "seconds"` picks, default the model's own billing unit). It fails closed: an unknown model, an LLM with no pricing row, a route with a variable (negative) price, or an event with no quantity answers `null`, which the pricer turns into an unpriced error and never a free action.
 
 Rows may carry prompt-length `tiers` (`[{ aboveInputTokens, inputPer1M,
 outputPer1M, cacheReadMultiplier?, cacheWriteMultiplier? }]`) for models that

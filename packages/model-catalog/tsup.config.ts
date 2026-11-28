@@ -19,6 +19,7 @@ export default createTsupConfig({
     "curation/index": "src/curation/index.ts",
     "cost/index": "src/cost/index.ts",
     "pricing/index": "src/pricing/index.ts",
+    "pricebook/index": "src/pricebook/index.ts",
     "byok/index": "src/byok/index.ts",
     "access/index": "src/access/index.ts",
     "lists/index": "src/lists/index.ts",
