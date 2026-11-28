@@ -101,6 +101,8 @@ export interface McpClient {
 export const DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 const DEFAULT_TIMEOUT_MS = 30_000
 const MARK = "[redacted]"
+/** Words that name an authorization scheme, not a secret: they stay readable in messages. */
+const AUTH_SCHEMES = /^(bearer|basic|digest|token|negotiate|apikey|api-key)$/i
 
 /** Raw, URL-encoded and form-encoded forms of each value, plus each space-separated part of a long value. */
 function secretForms(values: string[]): string[] {
@@ -115,7 +117,7 @@ function secretForms(values: string[]): string[] {
   for (const v of values) {
     add(v)
     // `Bearer <token>`: the token alone may be echoed.
-    for (const part of v.split(/\s+/)) if (part !== v && part.length >= 4) add(part)
+    for (const part of v.split(/\s+/)) if (part !== v && part.length >= 4 && !AUTH_SCHEMES.test(part)) add(part)
   }
   return [...forms].filter(Boolean).sort((a, b) => b.length - a.length)
 }
@@ -336,7 +338,19 @@ export function createMcpClient(options: McpClientOptions): McpClient {
             if (isResponseTo(msg, id)) return msg
           }
         }
-        if (done) return undefined
+        if (done) {
+          // A CR held back as the possible start of a CRLF ends the last line when the stream ends.
+          for (const e of parser.push("\n")) {
+            if (e.event !== "message") continue
+            try {
+              const msg: unknown = JSON.parse(e.data)
+              if (isResponseTo(msg, id)) return msg
+            } catch {
+              // not JSON: ignore the event
+            }
+          }
+          return undefined
+        }
       }
     } finally {
       await reader.cancel().catch(() => undefined)

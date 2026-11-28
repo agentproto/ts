@@ -568,13 +568,27 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     }
   }
 
-  /** Our tab among the listed ones: by id when it still carries our URL or marker, else by exact URL or marker. */
+  /** Is this listed tab the one `entry` describes: it shows the URL we last saw, or still carries our marker. */
+  const isOurs = (entry: Tab, t: ListedTab) => t.url === entry.url || t.url.includes(entry.marker)
+
+  /**
+   * Our tab among the listed ones. By id when that tab is recognisably ours,
+   * else the single tab that is. Never by origin alone: a stale index can sit
+   * on another page of the same site, and acting on it would read the wrong page.
+   */
   function locate(entry: Tab, listed: ListedTab[]): ListedTab | undefined {
-    const ours = (t: ListedTab) => t.url === entry.url || t.url.includes(entry.marker)
     const byId = listed.find((t) => t.id === entry.tab)
-    if (byId && (ours(byId) || (originOf(byId.url) !== undefined && originOf(byId.url) === originOf(entry.url)))) return byId
-    const matches = listed.filter(ours)
+    if (byId && isOurs(entry, byId)) return byId
+    const matches = listed.filter((t) => isOurs(entry, t))
     return matches.length === 1 ? matches[0] : undefined
+  }
+
+  /** Indices shift when a page closes: follow every tracked tab to where the listing puts it now. */
+  function refreshIds(listed: ListedTab[]): void {
+    for (const e of tabs.values()) {
+      const found = locate(e, listed)
+      if (found) e.tab = found.id
+    }
   }
 
   /** `selected` profiles: make our page the selected one, and check that it is. A typed error otherwise. */
@@ -585,6 +599,7 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
       new TransportError("blocked", `${why}: the page this transport opened is not the selected one (another client drives this browser); nothing was run`)
     let listed = await listTabs(o)
     if (!listed) throw new TransportError("network", `browser ${tools.listTabs ?? "list"}: cannot list the pages, so the selected page cannot be checked`)
+    refreshIds(listed)
     const mine = locate(entry, listed)
     if (!mine) throw notOurs("page not found")
     entry.tab = mine.id
@@ -649,6 +664,7 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     if (selecting) {
       const listed = await listTabs(cleanup)
       if (!listed) throw new TransportError("network", `browser ${tools.listTabs ?? "list"}: cannot list the pages, so the tab cannot be closed safely`)
+      refreshIds(listed)
       const mine = locate(entry, listed)
       if (!mine) {
         // Gone, or no longer recognisable: never close another page in its place.

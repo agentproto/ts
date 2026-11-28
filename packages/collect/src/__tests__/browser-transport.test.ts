@@ -534,6 +534,25 @@ describe("chrome-devtools: the selected page must be ours", () => {
     expect(server.pages.map((p) => p.id)).toEqual(["user-2", "user-0", "user-1"])
   })
 
+  it("follows its own tabs when one of them closes and the indices shift", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    // Three pages on one site: closing the first renumbers the others onto each other's old indices.
+    const site = (n: string) => ({ contentType: "text/html", text: n })
+    server.site["https://s.test/one"] = site("one")
+    server.site["https://s.test/two"] = site("two")
+    server.site["https://s.test/three"] = site("three")
+    const one = await transport.open("https://s.test/one")
+    const two = await transport.open("https://s.test/two")
+    const three = await transport.open("https://s.test/three")
+    await transport.close(one)
+    expect(await transport.evaluate<string>(two, "return document.body.innerText")).toBe("two")
+    expect(await transport.evaluate<string>(three, "return document.body.innerText")).toBe("three")
+    await transport.close(two)
+    expect(await transport.evaluate<string>(three, "return document.body.innerText")).toBe("three")
+    await transport.close(three)
+    expectClean(server, transport)
+  })
+
   it("never closes a page it cannot recognise", async () => {
     const { server, transport } = await setup({ profile: "chrome-devtools" })
     const page = await transport.open("https://a.test/page")

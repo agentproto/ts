@@ -42,6 +42,23 @@ describe("SseParser", () => {
     }
   })
 
+  it("a stream that ends on a lone CR still delivers its last frame, through the client", async () => {
+    const reply = `event: message\rdata: ${JSON.stringify({ jsonrpc: "2.0", id: 2, result: { tools: [] } })}\r\r`
+    const stub = (async (_u: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { id?: number; method: string }
+      if (body.method === "initialize") return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: {} }), { headers: { "content-type": "application/json" } })
+      if (body.id === undefined) return new Response(null, { status: 202 })
+      return new Response(reply, { headers: { "content-type": "text/event-stream" } })
+    }) as unknown as typeof fetch
+    await expect(createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: stub }).listTools()).resolves.toEqual([])
+  })
+
+  it("keeps the scheme word readable and still scrubs the token", () => {
+    const scrub = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", headers: { authorization: "Bearer tok-abcdef-1" } }).scrub
+    expect(scrub("auth failed for Bearer tok-abcdef-1")).toBe("auth failed for [redacted]")
+    expect(scrub("the Bearer scheme with tok-abcdef-1")).toBe("the Bearer scheme with [redacted]")
+  })
+
   it("handles delimiters split across chunks, even a CRLF cut in two", () => {
     const text = 'event: message\r\ndata: {"x":1}\r\n\r\n'
     for (let cut = 1; cut < text.length; cut++) {
