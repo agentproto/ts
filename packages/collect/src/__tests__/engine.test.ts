@@ -650,7 +650,7 @@ describe("engine", () => {
       expect(actors[0]!.recordKey).toBeDefined()
     })
 
-    it("marks the done record of a started task as charged, and a pending follow-up as not", async () => {
+    it("marks the done record of a started task as charged, follow-ups included", async () => {
       const store = memoryStore()
       const http = fakeHttp()
       http.respond.set("https://fake.example.com/a", page({ posts: [], next: ["b"] }))
