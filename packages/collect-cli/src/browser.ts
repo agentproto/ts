@@ -68,6 +68,7 @@ export function browserConfig(values: BrowserValues, env: Record<string, string 
   const paceText = values["browser-pace"] ?? (env.COLLECT_BROWSER_PACE || undefined)
   const headerLines = [...envHeaders(env), ...(values["browser-header"] ?? [])]
   if (!endpoint) {
+    // Only explicit flags are an error: a variable left in the environment must not break runs that use no browser.
     const orphan = ["browser-profile", "browser-proxy-tool", "browser-alias", "browser-instance", "browser-header", "browser-pace"].find((k) => values[k as keyof BrowserValues] !== undefined)
     if (orphan) throw new UsageError(`--${orphan} needs --browser-mcp <url>`)
     return undefined

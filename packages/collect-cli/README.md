@@ -86,8 +86,9 @@ browser MCP endpoint is given (run, resume and doctor):
 | `--browser-header 'Name: value'` | `COLLECT_BROWSER_HEADER` (one per line) | extra header, repeatable, for authentication |
 | `--browser-pace <min>-<max>` | `COLLECT_BROWSER_PACE` | wait between page actions in ms (default `2000-6000`) |
 
-Header values, and any credential in the endpoint URL, are scrubbed from all
-output. The browser only reads pages, in new background tabs that are closed
+Header values, and the user, password and query values of the endpoint URL,
+are scrubbed from all output (do not put a token in the URL path: the path is
+printed by `doctor`). The browser only reads pages, in new background tabs that are closed
 at the end of the run, even when it fails or is interrupted. A verification
 page stops the connector and is never bypassed.
 

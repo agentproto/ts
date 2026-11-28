@@ -25,6 +25,8 @@ export interface FakeMcpOptions {
   session?: boolean
   /** Reach the tools through a proxy tool taking `{ alias, toolName, args }`. */
   proxy?: { tool: string; alias: string }
+  /** Keep the SSE stream open after the reply (allowed by the transport). */
+  keepStreamOpen?: boolean
   /** Every request must carry this header. */
   requireHeader?: { name: string; value: string }
   /** Instance every tab-tools call must name. */
@@ -288,7 +290,9 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
         }
         if ((options.framing ?? "sse") === "sse") {
           res.writeHead(200, { ...headers, "content-type": "text/event-stream" })
-          res.end(`event: message\ndata: ${JSON.stringify(reply)}\n\n`)
+          const frame = `event: message\ndata: ${JSON.stringify(reply)}\n\n`
+          if (options.keepStreamOpen) res.write(frame)
+          else res.end(frame)
         } else {
           res.writeHead(200, { ...headers, "content-type": "application/json" })
           res.end(JSON.stringify(reply))

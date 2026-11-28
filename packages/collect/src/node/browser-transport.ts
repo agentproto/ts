@@ -465,9 +465,10 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
   async function closeTab(id: string): Promise<void> {
     const entry = tabs.get(id)
     if (!entry) return
+    await call(tools.closeTab, profile.args.closeTab(entry.tab, instance), navTimeout)
+    // Kept until the tool succeeded, so a failed close can be retried (`closeAll`).
     tabs.delete(id)
     if (selected === entry.tab) selected = undefined
-    await call(tools.closeTab, profile.args.closeTab(entry.tab, instance), navTimeout)
   }
 
   return {

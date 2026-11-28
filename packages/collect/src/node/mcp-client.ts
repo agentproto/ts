@@ -150,6 +150,14 @@ export function createMcpClient(options: McpClientOptions): McpClient {
         if (!res.ok) throw new McpError("http", `${method}: HTTP ${res.status}`, { code: res.status })
         return undefined
       }
+      const id = (body as { id: number }).id
+      if (res.ok && res.headers.get("content-type")?.includes("text/event-stream") && res.body) {
+        // The server may keep the stream open after its reply: stop at the message that answers this request.
+        const reply = await readReply(res.body, id)
+        if (!reply) throw new McpError("protocol", `${method}: the reply carries no message for request ${id}`)
+        if (reply.error) throw rpcError(method, reply.error)
+        return reply
+      }
       const text = await res.text()
       if (!res.ok) {
         // A JSON-RPC error body is more useful than the status line.
@@ -157,7 +165,6 @@ export function createMcpClient(options: McpClientOptions): McpClient {
         if (rpc?.error) throw rpcError(method, rpc.error)
         throw new McpError("http", `${method}: HTTP ${res.status}`, { code: res.status })
       }
-      const id = (body as { id: number }).id
       const messages = tryMessages(text, res.headers.get("content-type"))
       const reply = messages.find((m) => m.id === id)
       if (!reply) throw new McpError("protocol", `${method}: the reply carries no message for request ${id}`)
@@ -165,6 +172,26 @@ export function createMcpClient(options: McpClientOptions): McpClient {
       return reply
     } catch (e) {
       return fail(e)
+    }
+  }
+
+  /** Read an SSE body until the message with `id` is complete, then drop the rest of the stream. */
+  async function readReply(stream: ReadableStream<Uint8Array>, id: number): Promise<RpcMessage | undefined> {
+    const reader = stream.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ""
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (value) buffer += decoder.decode(value, { stream: true })
+        // Only complete events (up to the last blank line) are parsed.
+        const cut = Math.max(buffer.lastIndexOf("\n\n"), buffer.lastIndexOf("\r\n\r\n"))
+        const found = parseSseMessages(done ? buffer : buffer.slice(0, cut < 0 ? 0 : cut + 2)).find((m) => m.id === id)
+        if (found) return found
+        if (done) return undefined
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined)
     }
   }
 

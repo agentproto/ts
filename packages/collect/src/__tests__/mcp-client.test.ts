@@ -57,6 +57,14 @@ describe("mcp client", () => {
     await expect(good.listTools()).resolves.toHaveLength(4)
   })
 
+  it("answers as soon as the reply arrives, even when the server keeps the stream open", async () => {
+    const s = await server({ framing: "sse", keepStreamOpen: true })
+    const client = createMcpClient({ endpoint: s.endpoint, timeoutMs: 3000 })
+    const t0 = Date.now()
+    await expect(client.listTools()).resolves.toHaveLength(4)
+    expect(Date.now() - t0).toBeLessThan(2000)
+  })
+
   it("turns a JSON-RPC error into a typed error", async () => {
     const s = await server()
     s.inject.rpcError!.set("browser_navigate", -32603)

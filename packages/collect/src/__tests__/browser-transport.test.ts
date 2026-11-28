@@ -314,6 +314,17 @@ describe("tab-tools profile", () => {
     expectClean(server, transport)
   })
 
+  it("keeps a tab whose close failed, so closeAll can retry it", async () => {
+    const { transport, server } = await setup()
+    const page = await transport.open("https://a.test/")
+    server.inject.isError!.set("browser_close_tab", "temporarily unavailable")
+    await fail(transport.close(page))
+    expect(transport.openPages()).toHaveLength(1)
+    server.inject.isError!.clear()
+    await transport.closeAll()
+    expectClean(server, transport)
+  })
+
   it("waitFor times out with `empty` when the selector never shows", async () => {
     const c = { t: 0, now: () => c.t, sleep: async (ms: number) => void (c.t += ms) }
     const { transport, server } = await setup({}, { pace: { minMs: 0, maxMs: 0, clock: c } })
