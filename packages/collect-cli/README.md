@@ -57,15 +57,20 @@ connector it exports (a default export, named exports, or an array), made with
 (`{ type: "bearer" | "header" | "query", ... }`) to say how the connector's
 secret is sent; the default is a bearer token. `resume` loads again the
 modules the original run used (recorded from `--connector` and the recipe's
-`connectors:`); connectors that come from the process-wide registry need no
-module, any other needs `--connector` again on `resume`. One run supports connectors that need a single
-API secret name.
+`connectors:`) in the run record, so `resume` needs no flags; connectors that
+come from the process-wide registry need no module. A module whose connector
+declaration is invalid is refused at load time, naming the module.
 
 ### Secrets
 
 A connector that declares `access: { level: "key", secret: "NAME" }` reads its
-secret from the environment variable `NAME`. Secret values are never printed;
-`doctor` shows only the variable name and whether it is set.
+secret from the environment variable `NAME`, and gets its own credential:
+several keyed connectors with different keys can run together, and a connector
+without a key never receives one. Every secret value resolved during a command
+is scrubbed (raw, percent-encoded and JSON-escaped forms, for values of 4
+characters or more) from stdout, stderr, `--json` output, error messages and
+the stored run files. `doctor` shows only the variable name and whether it is
+set.
 
 ### Transports
 
@@ -83,11 +88,16 @@ Results go to stdout, progress events to stderr (`--quiet` hides them).
 | Code | Meaning |
 |---|---|
 | 0 | success |
-| 1 | partial failure: a connector or task failed, was skipped, or the run was interrupted; the rest is written. `doctor`: a requested connector is unusable. `reparse`: a raw could not be rebuilt |
+| 1 | partial failure: a connector or task failed, was skipped, or the run was interrupted; the rest is written. `doctor`: a requested connector is unusable. `reparse`: a raw could not be rebuilt, or a legacy fallback or interruption happened. `export`: stored lines were skipped. A process that dies unexpectedly also exits 1 |
 | 2 | usage error: bad arguments, invalid recipe, unknown run |
-| 3 | store locked, missing or unreadable |
+| 3 | store locked, missing or unreadable (including corrupt run metadata) |
 
 ### Export
+
+`--out` creates the file exclusively (an existing file is never overwritten),
+refuses a path inside the store, and removes a half-written file if the
+stream fails. Stdout is written with back-pressure, so a slow reader gets the
+whole export. Exit 1 if unreadable stored lines were skipped.
 
 JSONL (one item per line, the stored shape) by default; `--format csv` writes
 one row per item, structured fields (`subjects`, `links`, `ext`, ...) as JSON
@@ -97,13 +107,24 @@ text in their cell. `--view flat` is not available yet (exit 2).
 
 `collect reparse --into <new store>` rebuilds items, observations, actors and
 pickups from the stored raw responses through each connector's pure `parse`,
-with no network. It never rewrites the source store: the result goes into a new
-store (`--into` must not exist yet or be empty), written at the current schema
-version, with the raw bodies and their index copied so it stands alone. Run
-history is not copied. Dedup follows the engine (native id, then canonical
-URL). Failed raws are copied but not parsed. Check the result, then swap the
-directories yourself. The source store is locked while it is read (exit 3 if a
-run holds it).
+with no network. It never rewrites the source store.
+
+- The target path must not exist. It is reserved by creating the directory
+  exclusively, resolved through symlinks, may not lie inside the source store,
+  and its writer lock is held for the whole rebuild. Two rebuilds into the
+  same path cannot both win (the loser exits 2).
+- Each raw is parsed with the task that fetched it, read from the run log
+  through the task id kept in the raw index. A raw without a task id (an older
+  store) gets a synthetic task: it is counted (`legacyTaskFallbacks`), warned
+  about, and makes the exit code 1, as do unreadable index lines.
+- The result is written at the current schema version, with the raw bodies and
+  their index copied, so it stands alone. Run history is not copied. Dedup
+  follows the engine (native id, then canonical URL). Failed raws are copied
+  but not parsed.
+- SIGINT and SIGTERM stop it between raws: locks are released, the new store is
+  incomplete, exit 1.
+- The source store is locked while it is read (exit 3 if a run holds it).
+  Check the result, then swap the directories yourself.
 
 ## License
 

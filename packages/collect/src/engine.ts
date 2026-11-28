@@ -9,6 +9,7 @@ import {
   type ParseResult,
   type RecipeSource,
 } from "./connector"
+import { type SecretRecorder, recordSecrets } from "./redact"
 import { computeCoverage } from "./coverage"
 import { createSampler, type Sampler } from "./sampling"
 import { canonicalUrl, itemIdFromUrl, sha256Hex, textFingerprint } from "./ids"
@@ -72,7 +73,22 @@ const systemClock: Clock = {
 export interface CollectorOptions {
   store: CollectStore
   transports: TransportSet
+  /**
+   * Where secrets come from. Every value resolved through it during a run is
+   * scrubbed from events, task records and reports before they are stored or
+   * handed to `onEvent`, and from the message of a `CollectRunError`. Pass a
+   * `recordSecrets(port)` recorder and give the same one to anything else that
+   * resolves secrets (an API transport) so they share one redaction set.
+   */
   secrets?: SecretsPort
+  /**
+   * After `signal` aborts, how long to wait for tasks that do not settle (a
+   * connector that ignores the abort signal) before the run gives up on them,
+   * releases the store lock and returns. Their tasks stay `started` in the run
+   * log (so `resume` redoes them) and whatever they do later is not written.
+   * Default 10000.
+   */
+  abortGraceMs?: number
   /** A list, or a registry. Defaults to the process-wide registry (`registerConnector`). */
   connectors?: Connector[] | ConnectorRegistry
   clock?: Clock
@@ -85,6 +101,8 @@ export interface RunEvent extends EventRecord {
 }
 
 export interface RunOptions {
+  /** Paths of the connector modules the host loaded for this run; kept in the run record so `resume` can load them again. */
+  connectorModules?: string[]
   /** Stop taking tasks when aborted; pending tasks stay pending and a partial report is written. */
   signal?: AbortSignal
   onEvent?: (event: RunEvent) => void
@@ -302,10 +320,39 @@ interface Prepared {
 }
 
 export function createCollector(options: CollectorOptions): Collector {
-  const { store, transports } = options
+  const { transports } = options
   const clock = options.clock ?? systemClock
   const random = options.random ?? Math.random
-  const secrets: SecretsPort = options.secrets ?? { get: async () => undefined }
+  const secrets: SecretRecorder = recordSecrets(options.secrets ?? { get: async () => undefined })
+  const abortGraceMs = options.abortGraceMs ?? 10_000
+  /** The store as the engine sees it: everything it logs passes through the redaction set. */
+  const store: CollectStore = new Proxy(options.store, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target)
+      if (typeof value !== "function") return value
+      if (prop === "appendEvent" || prop === "appendTask" || prop === "writeReport" || prop === "writePlan") {
+        return (runId: string, record: unknown) => (value as (a: string, b: unknown) => unknown).call(target, runId, secrets.redactJson(record))
+      }
+      return value.bind(target)
+    },
+  })
+  /** An error whose message holds no secret value; the original when it holds none. */
+  const scrubbed = (e: unknown): unknown => {
+    if (!(e instanceof Error)) return e
+    const message = secrets.redact(e.message)
+    if (message === e.message) return e
+    const copy = new Error(message)
+    copy.name = e.name
+    return copy
+  }
+  const apiFactories = new Map<string, HttpTransport>()
+  const apiFor = (connector: Connector): HttpTransport => {
+    const api = transports.api
+    if (typeof api !== "function") return api as HttpTransport
+    let t = apiFactories.get(connector.id)
+    if (!t) apiFactories.set(connector.id, (t = api(connector)))
+    return t
+  }
   const registry: ConnectorRegistry = Array.isArray(options.connectors)
     ? createConnectorRegistry(options.connectors)
     : (options.connectors ?? { register() {}, get: (id) => listConnectors().find((c) => c.id === id), list: listConnectors })
@@ -369,7 +416,7 @@ export function createCollector(options: CollectorOptions): Collector {
         },
       }
     }
-    const h = transports[name] as HttpTransport
+    const h = name === "api" ? apiFor(connector) : (transports[name] as HttpTransport)
     return {
       name,
       http: {
@@ -416,13 +463,15 @@ export function createCollector(options: CollectorOptions): Collector {
     const { signal, onEvent } = opts
     const lock: StoreLock = await store.acquireLock()
     const active = new Set<Promise<void>>()
+    const grace = { expired: false, closing: false }
     try {
-      return await executeLocked(runId, recipe, mode, signal, onEvent, active)
+      return await executeLocked(runId, recipe, mode, signal, onEvent, active, grace, opts.connectorModules)
     } catch (e) {
-      throw e instanceof CollectRunError ? e : new CollectRunError(runId, e)
+      if (e instanceof CollectRunError) throw e
+      throw new CollectRunError(runId, scrubbed(e))
     } finally {
-      // Settle whatever is still running, then release the lock last.
-      await Promise.allSettled([...active])
+      // Settle whatever is still running (unless the grace period gave up on it), then release the lock last.
+      if (!grace.expired) await Promise.allSettled([...active])
       await lock.release()
     }
   }
@@ -434,12 +483,16 @@ export function createCollector(options: CollectorOptions): Collector {
     signal: AbortSignal | undefined,
     onEvent: RunOptions["onEvent"],
     active: Set<Promise<void>>,
+    grace: { expired: boolean; closing: boolean },
+    connectorModules: string[] | undefined,
   ): Promise<RunReport> {
     const startedAt = (mode === "resume" ? (await store.readReport(runId))?.startedAt : undefined) ?? iso()
-    const write = serial()
+    const writeSerial = serial()
+    const write = <T>(fn: () => Promise<T>): Promise<T> =>
+      grace.expired && !grace.closing ? Promise.reject(new Error("the run was abandoned after the abort grace period")) : writeSerial(fn)
     const emit = (type: string, data?: Record<string, unknown>) =>
       write(async () => {
-        const event: EventRecord = { at: iso(), type, ...(data ? { data } : {}) }
+        const event: EventRecord = secrets.redactJson({ at: iso(), type, ...(data ? { data } : {}) })
         await store.appendEvent(runId, event)
         // A failing listener, sync or async, never breaks the run: it is logged as an `error` event.
         const report = (e: unknown) => {
@@ -461,7 +514,7 @@ export function createCollector(options: CollectorOptions): Collector {
     const record = (r: Omit<TaskRecord, "updatedAt">) =>
       write(() => store.appendTask(runId, { ...r, updatedAt: iso() }))
 
-    if (mode === "new") await store.createRun(runId, recipe)
+    if (mode === "new") await store.createRun(runId, recipe, connectorModules ? { connectorModules } : undefined)
     await emit("run.start", { mode, recipeName: recipe.name })
     // Counters are rebuilt from sampling.jsonl, so a resumed run decides like an uninterrupted one.
     const samplers = new Map<string, Sampler>()
@@ -1000,6 +1053,7 @@ export function createCollector(options: CollectorOptions): Collector {
               httpStatus: raw.httpStatus,
               transport: name,
               runId,
+              taskId: entry.key,
               failure: thrown ? f.cause : (classifyRaw(raw, name === "browser")?.cause ?? f.cause),
             })
           }
@@ -1035,6 +1089,7 @@ export function createCollector(options: CollectorOptions): Collector {
             httpStatus: raw.httpStatus,
             transport: name,
             runId,
+            taskId: entry.key,
           })
           out.push({ raw, ref: put.ref, hash: put.hash })
         }
@@ -1143,8 +1198,25 @@ export function createCollector(options: CollectorOptions): Collector {
     }
 
     pump()
-    await finished
-    await Promise.allSettled([...active])
+    if (signal) {
+      // Wait for the workers; once aborted, only for `abortGraceMs`.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const gaveUp = new Promise<"gaveUp">((resolve) => {
+        const arm = () => {
+          timer = setTimeout(() => resolve("gaveUp"), abortGraceMs)
+        }
+        if (signal.aborted) arm()
+        else signal.addEventListener("abort", arm, { once: true })
+      })
+      const first = await Promise.race([finished.then(() => "done" as const), gaveUp])
+      clearTimeout(timer)
+      if (first === "gaveUp") {
+        grace.expired = true
+        grace.closing = true // the closing writes below still go through; late task writes in that short window are valid records
+        await writeSerial(() => store.appendEvent(runId, { at: iso(), type: "warning", data: { message: `abort grace period (${abortGraceMs} ms) expired with tasks still running; they stay started and are not written` } }))
+      }
+    } else await finished
+    if (!grace.expired) await Promise.allSettled([...active])
     if (fatal !== undefined) {
       // Best effort: leave a report of what is on disk, then surface the failure.
       try {
@@ -1158,6 +1230,7 @@ export function createCollector(options: CollectorOptions): Collector {
     const report = await buildReport(runId, recipe, startedAt, states)
     await emit("run.end", { connectors: report.connectors.map((c) => ({ connector: c.connector, status: c.status })) })
     await write(() => store.writeReport(runId, report))
+    grace.closing = false
     return report
   }
 

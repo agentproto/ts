@@ -1,8 +1,8 @@
 import { resolve } from "node:path"
-import { type Connector, CollectTask, Recipe, type RecipeSource } from "@agentproto/collect"
+import { CollectTask, type Recipe, type RecipeSource } from "@agentproto/collect"
 import { type ExitCode, type Io, UsageError, out, outJson, table } from "../io"
 import { intOption, parse, positional } from "../args"
-import { loadConnectors, loadRecipe, readRunSidecar, storePathOf } from "../load"
+import { loadConnectors, loadRecipe, storePathOf, validateRecipe } from "../load"
 import { CONNECTOR_OPTION } from "./connectors"
 import { execute, open } from "./shared"
 
@@ -16,11 +16,6 @@ function rateOf(value: string | undefined): number | undefined {
   if (value === undefined) return undefined
   if (!/^\d+$/.test(value)) throw new UsageError(`--rate-ms must be a non-negative integer, got "${value}"`)
   return Number(value)
-}
-
-function connectorsOf(recipe: Recipe, registry: { get(id: string): Connector | undefined }): Connector[] {
-  const ids = [...new Set(recipe.sources.map((s) => s.connector))]
-  return ids.map((id) => registry.get(id)).filter((c): c is Connector => c !== undefined)
 }
 
 export async function runRun(argv: string[], io: Io): Promise<ExitCode> {
@@ -56,12 +51,12 @@ export async function runRun(argv: string[], io: Io): Promise<ExitCode> {
     if (!values.source?.length) throw new UsageError("give a recipe file, or --source <connector> for a trial run")
     if (values.query?.length && !values.subject) throw new UsageError("--query needs --subject")
     const queries = (values.query ?? []).map((text) => ({ text, subject: values.subject! }))
-    recipe = Recipe.parse({ name: "trial", sources: values.source.map((connector) => ({ connector, queries })) })
+    recipe = validateRecipe({ name: "trial", sources: values.source.map((connector) => ({ connector, queries })) }, "built from the command line")
   }
   if (max !== undefined) recipe = { ...recipe, caps: { ...recipe.caps, total: max } }
+  recipe = validateRecipe(recipe, "after applying the command-line options")
 
   const loadedConnectors = await loadConnectors(modules, io.cwd)
-  const connectors = connectorsOf(recipe, loadedConnectors.registry)
 
   if (values["dry-run"]) {
     const tasks: Array<{ connector: string; id: string; kind?: string; params: Record<string, unknown> }> = []
@@ -91,11 +86,9 @@ export async function runRun(argv: string[], io: Io): Promise<ExitCode> {
     storePath: storePathOf(io, values.store),
     json: Boolean(values.json),
     quiet: Boolean(values.quiet),
-    connectors,
     loaded: loadedConnectors,
-    modules: modules.map((m) => resolve(io.cwd, m)),
     rateMs,
-    start: (collector, onEvent) => collector.run(recipe, { signal: io.signal, onEvent }),
+    start: (collector, onEvent) => collector.run(recipe, { signal: io.signal, onEvent, connectorModules: [...new Set(modules.map((m) => resolve(io.cwd, m)))] }),
   })
 }
 
@@ -106,15 +99,13 @@ export async function runResume(argv: string[], io: Io): Promise<ExitCode> {
   const storePath = storePathOf(io, values.store)
   const run = await (await open(storePath)).getRun(runId!)
   if (!run) throw new UsageError(`unknown run ${runId}`)
-  const modules = [...(await readRunSidecar(storePath, runId!)), ...(values.connector ?? []).map((m) => resolve(io.cwd, m))]
-  const loaded = await loadConnectors([...new Set(modules)], io.cwd)
+  const modules = [...new Set([...(run.connectorModules ?? []), ...(values.connector ?? []).map((m) => resolve(io.cwd, m))])]
+  const loaded = await loadConnectors(modules, io.cwd)
   return execute(io, {
     storePath,
     json: Boolean(values.json),
     quiet: Boolean(values.quiet),
-    connectors: connectorsOf(run.recipe, loaded.registry),
     loaded,
-    modules: [...new Set(modules)],
     rateMs,
     start: (collector, onEvent) => collector.resume(runId!, { signal: io.signal, onEvent }),
   })

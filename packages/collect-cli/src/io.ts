@@ -5,6 +5,8 @@ export interface Io {
   cwd: string
   /** Aborted when the user interrupts: running work stops cleanly and stays resumable. */
   signal?: AbortSignal
+  /** Register a function that scrubs secrets from everything written to stdout or stderr from now on. */
+  addRedactor?(redact: (text: string) => string): void
 }
 
 /** Exit codes: 0 success, 1 partial failure, 2 usage error, 3 store locked or unreadable. */

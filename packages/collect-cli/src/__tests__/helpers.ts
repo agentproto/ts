@@ -9,6 +9,9 @@ export const PACKAGE_ROOT = resolve(here, "../..")
 export const STORES = join(PACKAGE_ROOT, ".test-stores")
 export const FAKE = join(here, "fixtures/fake-connector.mjs")
 export const KEYED = join(here, "fixtures/keyed-connector.mjs")
+export const MULTI_KEY = join(here, "fixtures/multi-key.mjs")
+export const LEAKY = join(here, "fixtures/leaky.mjs")
+export const INVALID = join(here, "fixtures/invalid-connector.mjs")
 
 let counter = 0
 const created: string[] = []
@@ -38,11 +41,24 @@ export interface Result {
   json<T = unknown>(): T
 }
 
-export async function cli(args: string[], opts: { cwd: string; env?: Record<string, string | undefined>; signal?: AbortSignal }): Promise<Result> {
+export async function cli(args: string[], opts: { cwd: string; env?: Record<string, string | undefined>; signal?: AbortSignal; stdoutWrite?: (chunk: string) => unknown; slowStdout?: { drains: number } }): Promise<Result> {
   let stdout = ""
   let stderr = ""
   const io: Io = {
-    stdout: { write: (s) => void (stdout += s) },
+    stdout: {
+      write: (s) => {
+        if (opts.stdoutWrite) return opts.stdoutWrite(s)
+        stdout += s
+        return opts.slowStdout ? false : undefined
+      },
+      // A consumer that is always behind: every write asks for one drain, which comes late.
+      once: opts.slowStdout
+        ? (_event, listener) => {
+            opts.slowStdout!.drains++
+            setTimeout(listener, 5)
+          }
+        : undefined,
+    },
     stderr: { write: (s) => void (stderr += s) },
     env: { ...opts.env },
     cwd: opts.cwd,
@@ -55,16 +71,19 @@ export async function cli(args: string[], opts: { cwd: string; env?: Record<stri
 export interface FakeServer {
   base: string
   hits: string[]
+  /** Authorization header of each request, by path. */
+  auth: Array<{ path: string; authorization?: string }>
   onRequest?: (path: string, n: number) => void
   close(): Promise<void>
 }
 
 /** Local 127.0.0.1 server: `/q/<name>` answers two posts, `/q/missing` is a 404. */
 export async function startServer(): Promise<FakeServer> {
-  const state: FakeServer = { base: "", hits: [], close: async () => {} }
+  const state: FakeServer = { base: "", hits: [], auth: [], close: async () => {} }
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1")
     state.hits.push(url.pathname)
+    state.auth.push({ path: url.pathname, authorization: req.headers.authorization })
     state.onRequest?.(url.pathname, state.hits.length)
     const name = decodeURIComponent(url.pathname.replace(/^\/q\//, ""))
     if (name === "missing") {
@@ -87,7 +106,7 @@ export async function startServer(): Promise<FakeServer> {
   return state
 }
 
-export function writeRecipe(dir: string, base: string, queries: string[], extra = ""): string {
+export function writeRecipe(dir: string, base: string, queries: string[], extra = "", connector = "fake"): string {
   const file = join(dir, "recipe.yaml")
   const qs = queries.map((q) => `      - { text: ${q}, subject: topic }`).join("\n")
   writeFileSync(
@@ -95,8 +114,9 @@ export function writeRecipe(dir: string, base: string, queries: string[], extra 
     `name: test-recipe
 connectors:
   - ${FAKE}
+  - ${MULTI_KEY}
 sources:
-  - connector: fake
+  - connector: ${connector}
     options: { base: "${base}" }
     queries:
 ${qs}

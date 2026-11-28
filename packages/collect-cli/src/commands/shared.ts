@@ -1,20 +1,24 @@
 import {
-  type Connector,
   CollectRunError,
   type RunReport,
   type TaskRecord,
   StoreLockedError,
   StoreVersionError,
   createCollector,
+  recordSecrets,
 } from "@agentproto/collect"
 import { StoreMigrationError, StoreNotFoundError, openStore } from "@agentproto/collect/node"
 import type { CollectStore } from "@agentproto/collect"
 import { type ExitCode, type Io, UsageError, err, out, outJson, table } from "../io"
-import { type LoadedConnectors, buildTransports, envSecrets, readRunSidecar, writeRunSidecar } from "../load"
+import { type LoadedConnectors, buildTransports, envSecrets } from "../load"
 
 /** Map a thrown error to an exit code and a message; `undefined` when it is not one of ours. */
 export function classify(e: unknown): { code: ExitCode; message: string } | undefined {
   const cause = e instanceof CollectRunError ? e.cause : e
+  // Stored run data that cannot be read back (bad JSON, wrong shape) is a store problem.
+  if (!(e instanceof CollectRunError) && cause instanceof Error && (cause.name === "ZodError" || cause instanceof SyntaxError)) {
+    return { code: 3, message: `store data is unreadable: ${cause.message.split("\n")[0]}` }
+  }
   if (cause instanceof UsageError) return { code: 2, message: cause.message }
   if (cause instanceof StoreLockedError) {
     const h = cause.holder
@@ -84,27 +88,22 @@ export async function execute(
     storePath: string
     json: boolean
     quiet: boolean
-    connectors: Connector[]
     loaded: LoadedConnectors
-    modules: string[]
     rateMs?: number
     start: (collector: ReturnType<typeof createCollector>, onEvent: ReturnType<typeof progress>) => Promise<RunReport>
   },
 ): Promise<ExitCode> {
   const store = await open(opts.storePath)
+  // One recorder for everything that resolves a secret: its values are scrubbed from all output and from the stored run log.
+  const secrets = recordSecrets(envSecrets(io.env))
+  io.addRedactor?.(secrets.redact)
   const collector = createCollector({
     store,
-    transports: buildTransports(opts.connectors, opts.loaded, io.env, opts.rateMs),
-    secrets: envSecrets(io.env),
+    transports: buildTransports(opts.loaded, secrets, opts.rateMs),
+    secrets,
     connectors: opts.loaded.registry,
   })
-  const emit = progress(io, opts.json, opts.quiet)
-  let sidecar: Promise<void> | undefined
-  const report = await opts.start(collector, (event) => {
-    sidecar ??= writeRunSidecar(opts.storePath, event.runId, opts.modules).catch(() => undefined)
-    emit(event)
-  })
-  await sidecar
+  const report = await opts.start(collector, progress(io, opts.json, opts.quiet))
   const interrupted = io.signal?.aborted === true
   if (opts.json) outJson(io, { ...report, interrupted })
   else {
@@ -114,4 +113,3 @@ export async function execute(
   return reportExit(report, interrupted, await countUnexpectedSkips(store, report.runId))
 }
 
-export { readRunSidecar }

@@ -130,8 +130,18 @@ export interface SecretsPort {
 }
 
 /** The transports a collector can use, by name. A missing entry means that transport is not available. */
+/** What a connector declares of its access: enough to build its own authenticated transport. */
+export interface ApiConnectorInfo {
+  readonly id: string
+  readonly access: { level: "none" } | { level: "key"; secret: string } | { level: "session"; site: string }
+}
+
+/** Builds the `api` transport of one connector, so each connector carries its own credential. Called once per connector and run. */
+export type ApiTransportFactory = (connector: ApiConnectorInfo) => HttpTransport
+
 export interface TransportSet {
-  api?: HttpTransport
+  /** One shared transport, or a factory that gives each connector its own. */
+  api?: HttpTransport | ApiTransportFactory
   http?: HttpTransport
   browser?: BrowserTransport
 }

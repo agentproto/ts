@@ -1,9 +1,9 @@
-import { readFileSync, writeFileSync, existsSync } from "node:fs"
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync, existsSync } from "node:fs"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { CollectItem } from "@agentproto/collect"
 import { openStore } from "@agentproto/collect/node"
-import { type FakeServer, FAKE, KEYED, cleanStores, cli, listing, parseCsv, startServer, workdir, writeRecipe } from "./helpers"
+import { type FakeServer, FAKE, INVALID, KEYED, LEAKY, MULTI_KEY, cleanStores, cli, listing, parseCsv, startServer, workdir, writeRecipe } from "./helpers"
 
 let server: FakeServer
 beforeAll(async () => {
@@ -387,5 +387,236 @@ describe("reparse", () => {
     const nofake = await cli(["reparse", "--into", join(dir, "o2"), "--store", store], { cwd: dir })
     expect(nofake.code).toBe(1)
     expect(nofake.stderr).toContain('connector "fake" is not registered')
+  })
+})
+
+/** Every file under a directory except the compressed raws, as text. */
+function readAllText(dir: string): string {
+  let text = ""
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name)
+      if (e.isDirectory()) walk(p)
+      else if (!p.endsWith(".gz")) text += `\n${p}\n${readFileSync(p, "utf8")}`
+    }
+  }
+  walk(dir)
+  return text
+}
+
+describe("per-connector credentials", () => {
+  it("sends each keyed connector its own key and none to a connector without one", async () => {
+    const { dir, store } = await ready("multikey")
+    const file = join(dir, "multi.yaml")
+    const src = (c: string) => `  - connector: ${c}\n    options: { base: "${server.base}" }\n    queries:\n      - { text: ${c}-q, subject: s }\n`
+    writeFileSync(file, `connectors:\n  - ${FAKE}\n  - ${MULTI_KEY}\nsources:\n${src("fake")}${src("ka")}${src("kb")}`)
+    server.auth.length = 0
+    const r = await cli(["run", file, "--store", store, "--json", ...FAST], { cwd: dir, env: { KEY_A_ENV: "token-for-a-1234", KEY_B_ENV: "token-for-b-5678" } })
+    expect(r.code).toBe(0)
+    const by = Object.fromEntries(server.auth.map((a) => [a.path, a.authorization]))
+    expect(by["/q/ka-q"]).toBe("Bearer token-for-a-1234")
+    expect(by["/q/kb-q"]).toBe("Bearer token-for-b-5678")
+    expect(by["/q/fake-q"]).toBeUndefined()
+    expect(r.stdout + r.stderr).not.toContain("token-for-")
+    const status = await cli(["doctor", file, "--json"], { cwd: dir, env: { KEY_A_ENV: "x1234567" } })
+    expect(status.code).toBe(1) // kb has no key
+  })
+})
+
+describe("secret redaction", () => {
+  it("never shows a key, in any stream, format or stored run file", async () => {
+    const { dir, store } = await ready("leaky")
+    const sentinel = "sentinel-LEAK-0123456789"
+    const file = join(dir, "leaky.yaml")
+    writeFileSync(file, `connectors:\n  - ${LEAKY}\nsources:\n  - connector: leaky\n`)
+    for (const mode of [[], ["--json"]]) {
+      const r = await cli(["run", file, "--store", store, ...mode, ...FAST], { cwd: dir, env: { LEAKY_ENV: sentinel } })
+      expect(r.code).toBe(1)
+      expect(r.stdout).not.toContain(sentinel)
+      expect(r.stderr).not.toContain(sentinel)
+      expect(r.stderr).not.toContain(encodeURIComponent(sentinel))
+      expect(r.stdout + r.stderr).toContain("[redacted]")
+    }
+    const on = readAllText(store)
+    expect(on).not.toContain(sentinel)
+    expect(on).not.toContain(encodeURIComponent(sentinel))
+    expect(on).toContain("events.jsonl")
+    expect(on).toContain("[redacted]")
+  })
+})
+
+describe("export safety", () => {
+  async function populated(name: string) {
+    const { dir, store } = await ready(name)
+    await cli(["run", writeRecipe(dir, server.base, ["alpha"]), "--store", store, ...FAST], { cwd: dir })
+    return { dir, store }
+  }
+
+  it("creates the output exclusively and keeps it out of the store", async () => {
+    const { dir, store } = await populated("export-out")
+    const out = join(dir, "o.jsonl")
+    expect((await cli(["export", "--store", store, "--out", out], { cwd: dir })).code).toBe(0)
+    const again = await cli(["export", "--store", store, "--out", out], { cwd: dir })
+    expect(again.code).toBe(2)
+    expect(again.stderr).toContain("already exists")
+    expect((await cli(["export", "--store", store, "--out", join(store, "items", "x.jsonl")], { cwd: dir })).code).toBe(2)
+    expect((await cli(["export", "--store", store, "--out", join(store, "new.jsonl")], { cwd: dir })).code).toBe(2)
+    const link = join(dir, "link")
+    symlinkSync(store, link)
+    expect((await cli(["export", "--store", store, "--out", join(link, "sneaky.jsonl")], { cwd: dir })).code).toBe(2)
+    expect((await cli(["export", "--store", store, "--out", join(dir, "nope", "o.jsonl")], { cwd: dir })).code).toBe(2)
+    expect(existsSync(join(store, "sneaky.jsonl"))).toBe(false)
+  })
+
+  it("exits 1 and leaves no partial file when the output stream fails", async () => {
+    const { dir, store } = await populated("export-fail")
+    const broken = await cli(["export", "--store", store], {
+      cwd: dir,
+      stdoutWrite: () => {
+        throw new Error("stdout is gone")
+      },
+    })
+    expect(broken.code).toBe(1)
+    expect(broken.stderr).toContain("stdout is gone")
+  })
+
+  it("waits for a slow stdout to drain before it finishes", async () => {
+    const { dir, store } = await populated("export-slow")
+    const slow = { drains: 0 }
+    const r = await cli(["export", "--store", store], { cwd: dir, slowStdout: slow })
+    expect(r.code).toBe(0)
+    expect(slow.drains).toBeGreaterThanOrEqual(2)
+    expect(r.stdout.trim().split("\n")).toHaveLength(2)
+  })
+
+  it("exits 1 when stored lines were unreadable and skipped", async () => {
+    const { dir, store } = await populated("export-skipped")
+    appendFileSync(join(store, "items", "fake.jsonl"), "{not json\n")
+    const r = await cli(["export", "--store", store], { cwd: dir })
+    expect(r.code).toBe(1)
+    expect(r.stderr).toContain("unreadable")
+    expect(r.stdout.trim().split("\n")).toHaveLength(2)
+  })
+})
+
+describe("reparse safety and fidelity", () => {
+  async function populated(name: string) {
+    const { dir, store } = await ready(name)
+    await cli(["run", writeRecipe(dir, server.base, ["alpha", "beta"]), "--store", store, ...FAST], { cwd: dir })
+    return { dir, store }
+  }
+
+  it("refuses a target inside the source, or reached through a symlink", async () => {
+    const { dir, store } = await populated("reparse-paths")
+    const nested = await cli(["reparse", "--into", join(store, "inner"), "--connector", FAKE, "--store", store], { cwd: dir })
+    expect(nested.code).toBe(2)
+    expect(existsSync(join(store, "inner"))).toBe(false)
+    const link = join(dir, "link")
+    symlinkSync(store, link)
+    expect((await cli(["reparse", "--into", join(link, "inner"), "--connector", FAKE, "--store", store], { cwd: dir })).code).toBe(2)
+    expect((await cli(["reparse", "--into", link, "--connector", FAKE, "--store", store], { cwd: dir })).code).toBe(2)
+    mkdirSync(join(dir, "elsewhere"))
+    symlinkSync(join(dir, "elsewhere"), join(dir, "dangling-to-dir"))
+    expect((await cli(["reparse", "--into", join(dir, "dangling-to-dir"), "--connector", FAKE, "--store", store], { cwd: dir })).code).toBe(2)
+    // The source store is a symlink to the real one: still a nested target.
+    expect((await cli(["reparse", "--into", join(store, "x"), "--connector", FAKE, "--store", link], { cwd: dir })).code).toBe(2)
+  })
+
+  it("lets only one of two competing rebuilds claim a target", async () => {
+    const { dir, store } = await populated("reparse-race")
+    const into = join(dir, "claimed")
+    const run = () => cli(["reparse", "--into", into, "--connector", FAKE, "--store", store, "--quiet"], { cwd: dir })
+    const codes = (await Promise.all([run(), run()])).map((r) => r.code).sort()
+    expect(codes).toEqual([0, 2])
+    // The winner's store is complete and its lock is released.
+    const s = await openStore(into)
+    const lock = await s.acquireLock()
+    await lock.release()
+  })
+
+  it("parses each raw with the task that fetched it", async () => {
+    const { dir, store } = await populated("reparse-task")
+    const into = join(dir, "same")
+    const r = await cli(["reparse", "--into", into, "--connector", FAKE, "--store", store, "--json"], { cwd: dir })
+    expect(r.code).toBe(0)
+    expect(r.json<{ legacyTaskFallbacks: number }>().legacyTaskFallbacks).toBe(0)
+    const got = await (await openStore(into)).getItem("fake:alpha-1")
+    expect(got?.subjects).toEqual([{ label: "topic", provenance: "query" }])
+  })
+
+  it("flags legacy raws (no task id) and unreadable index lines, exit 1", async () => {
+    const { dir, store } = await populated("reparse-legacy")
+    const index = join(store, "raw", "index.jsonl")
+    const stripped = readFileSync(index, "utf8").split("\n").filter(Boolean).map((l) => JSON.stringify({ ...JSON.parse(l), taskId: undefined })).join("\n")
+    writeFileSync(index, `${stripped}\n{broken\n`)
+    const r = await cli(["reparse", "--into", join(dir, "legacy"), "--connector", FAKE, "--store", store, "--json"], { cwd: dir })
+    expect(r.code).toBe(1)
+    const out = r.json<{ legacyTaskFallbacks: number; skippedIndexLines: number; items: number }>()
+    expect(out.legacyTaskFallbacks).toBe(2)
+    expect(out.skippedIndexLines).toBe(1)
+    expect(out.items).toBe(4)
+    const text = await cli(["reparse", "--into", join(dir, "legacy2"), "--connector", FAKE, "--store", store], { cwd: dir })
+    expect(text.stderr).toContain("synthetic task")
+  })
+
+  it("stops between raws when the signal fires, keeps nothing locked, exits 1", async () => {
+    const { dir, store } = await populated("reparse-abort")
+    const ac = new AbortController()
+    ac.abort()
+    const into = join(dir, "partial")
+    const r = await cli(["reparse", "--into", into, "--connector", FAKE, "--store", store, "--json"], { cwd: dir, signal: ac.signal })
+    expect(r.code).toBe(1)
+    expect(r.json<{ interrupted: boolean }>().interrupted).toBe(true)
+    const lock = await (await openStore(store)).acquireLock()
+    await lock.release()
+    const own = await (await openStore(into)).acquireLock()
+    await own.release()
+  })
+})
+
+describe("robustness", () => {
+  it("only dispatches its own command names", async () => {
+    const dir = workdir("names")
+    for (const name of ["toString", "constructor", "__proto__", "hasOwnProperty"]) expect((await cli([name], { cwd: dir })).code).toBe(2)
+  })
+
+  it("validates a recipe built from flags with the same path-aware errors", async () => {
+    const dir = workdir("flags")
+    const a = await cli(["run", "--source=", "--dry-run"], { cwd: dir })
+    expect(a.code).toBe(2)
+    expect(a.stderr).toContain("sources[0].connector")
+    const b = await cli(["run", "--source", "fake", "--query=", "--subject", "s", "--dry-run", "--connector", FAKE], { cwd: dir })
+    expect(b.code).toBe(2)
+    expect(b.stderr).toContain("queries[0].text")
+  })
+
+  it("reports corrupt persisted run data as an unreadable store (exit 3)", async () => {
+    const { dir, store } = await ready("corrupt")
+    const recipe = writeRecipe(dir, server.base, ["alpha"])
+    const { runId } = (await cli(["run", recipe, "--store", store, "--json", ...FAST], { cwd: dir })).json<{ runId: string }>()
+    writeFileSync(join(store, "runs", runId, "recipe.json"), "{ truncated")
+    for (const args of [["runs"], ["status", runId], ["resume", runId]]) {
+      const r = await cli([...args, "--store", store], { cwd: dir })
+      expect(r.code).toBe(3)
+      expect(r.stderr).toContain("unreadable")
+    }
+  })
+
+  it("keeps the connector modules in the run record, so resume needs no flags", async () => {
+    const { dir, store } = await ready("modules")
+    const recipe = writeRecipe(dir, server.base, ["alpha"])
+    const { runId } = (await cli(["run", recipe, "--store", store, "--json", ...FAST], { cwd: dir })).json<{ runId: string }>()
+    const run = await (await openStore(store)).getRun(runId)
+    expect(run?.connectorModules).toEqual([FAKE, MULTI_KEY])
+    expect(existsSync(join(store, "runs", runId, "cli.json"))).toBe(false)
+    expect((await cli(["resume", runId, "--store", store, ...FAST], { cwd: dir })).code).toBe(0)
+  })
+
+  it("names the module when a connector declaration is invalid", async () => {
+    const dir = workdir("invalid")
+    const r = await cli(["connectors", "--connector", INVALID], { cwd: dir })
+    expect(r.code).toBe(2)
+    expect(r.stderr).toContain("invalid-connector.mjs")
+    expect(r.stderr).toContain("id:")
   })
 })

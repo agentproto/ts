@@ -1,10 +1,11 @@
-import { readFile, writeFile } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import {
   type Connector,
   type ConnectorRegistry,
   type SecretsPort,
+  ConnectorDeclaration,
   type TransportSet,
   Recipe,
   createConnectorRegistry,
@@ -17,14 +18,23 @@ import { type Io, UsageError } from "./io"
 function looksLikeConnector(v: unknown): v is Connector {
   if (!v || typeof v !== "object") return false
   const c = v as Record<string, unknown>
-  return (
-    typeof c.id === "string" &&
-    typeof c.version === "string" &&
-    Array.isArray(c.transports) &&
-    typeof c.plan === "function" &&
-    typeof c.fetch === "function" &&
-    typeof c.parse === "function"
-  )
+  return typeof c.plan === "function" && typeof c.fetch === "function" && typeof c.parse === "function"
+}
+
+export function issuePath(path: ReadonlyArray<PropertyKey>): string {
+  return path.map((p, i) => (typeof p === "number" ? `[${p}]` : i === 0 ? String(p) : `.${String(p)}`)).join("") || "(root)"
+}
+
+/** One line per issue, with its path. */
+export function formatIssues(error: { issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }> }): string {
+  return error.issues.map((i) => `  ${issuePath(i.path)}: ${i.message}`).join("\n")
+}
+
+/** Validate a recipe built in code the same way a recipe file is, so every route gives the same errors. */
+export function validateRecipe(input: unknown, label: string): Recipe {
+  const parsed = Recipe.safeParse(input)
+  if (!parsed.success) throw new UsageError(`invalid recipe ${label}:\n${formatIssues(parsed.error)}`)
+  return parsed.data
 }
 
 export interface LoadedConnectors {
@@ -37,13 +47,14 @@ export interface LoadedConnectors {
  * Connectors come from the process-wide registry plus the given module
  * paths. A module exports a connector (default or named), an array of
  * connectors, and optionally `apiAuth` describing how its secret is sent.
+ * Each declaration is validated here, and an error names the module.
  */
 export async function loadConnectors(paths: string[], cwd: string): Promise<LoadedConnectors> {
   const found = new Map<string, Connector>()
   const apiAuth = new Map<string, ApiAuth>()
-  const add = (c: Connector) => {
+  const add = (c: Connector, where: string) => {
     const existing = found.get(c.id)
-    if (existing && existing !== c) throw new UsageError(`connector "${c.id}" is defined twice`)
+    if (existing && existing !== c) throw new UsageError(`${where}: connector "${c.id}" is defined twice`)
     found.set(c.id, c)
   }
   for (const p of paths) {
@@ -57,16 +68,22 @@ export async function loadConnectors(paths: string[], cwd: string): Promise<Load
     const here: Connector[] = []
     for (const [name, value] of Object.entries(mod)) {
       if (name === "apiAuth") continue
-      for (const v of Array.isArray(value) ? value : [value]) if (looksLikeConnector(v)) here.push(v)
+      for (const v of Array.isArray(value) ? value : [value]) {
+        if (!looksLikeConnector(v)) continue
+        const { id, version, transports, access, capabilities, counters, pace } = v as unknown as Record<string, unknown>
+        const declared = ConnectorDeclaration.safeParse({ id, version, transports, access, capabilities, counters, pace })
+        if (!declared.success) throw new UsageError(`connector module ${p}: export "${name}" is not a valid connector:\n${formatIssues(declared.error)}`)
+        here.push(v)
+      }
     }
     if (here.length === 0) throw new UsageError(`connector module ${p} exports no connector`)
     for (const c of here) {
-      add(c)
+      add(c, `connector module ${p}`)
       if (mod.apiAuth && typeof mod.apiAuth === "object") apiAuth.set(c.id, mod.apiAuth as ApiAuth)
     }
   }
   // After the modules: one that registers itself on import is also in the global registry.
-  for (const c of listConnectors()) add(c)
+  for (const c of listConnectors()) add(c, "registry")
   return { registry: createConnectorRegistry([...found.values()]), apiAuth }
 }
 
@@ -79,38 +96,29 @@ export function secretNameOf(c: Connector): string | undefined {
 }
 
 /**
- * The transports the CLI provides: `http`, and `api` when a selected
- * connector needs a key. The browser transport is not available yet.
- * One `api` transport carries one credential, so a single run may use
- * connectors with one secret name only.
+ * The transports the CLI provides: `http`, and `api`, which builds one
+ * transport per connector over the shared HTTP transport. A connector that
+ * declares a key gets its own secret, sent the way its module says (bearer by
+ * default); a connector without a key gets the plain HTTP transport and never a
+ * credential. The browser transport is not available yet.
  */
-export function buildTransports(
-  connectors: Connector[],
-  loaded: LoadedConnectors,
-  env: Record<string, string | undefined>,
-  rateMs?: number,
-): TransportSet {
+export function buildTransports(loaded: LoadedConnectors, secrets: SecretsPort, rateMs?: number): TransportSet {
   const http = createHttpTransport(rateMs === undefined ? {} : { minIntervalMs: rateMs })
-  const keyed = connectors.filter((c) => c.access.level === "key")
-  const names = new Set(keyed.map((c) => secretNameOf(c)))
-  if (names.size > 1) {
-    throw new UsageError(`one run supports one API secret, but the selected connectors need: ${[...names].join(", ")}; run them separately`)
+  return {
+    http,
+    api: (connector) => {
+      if (connector.access.level !== "key") return http
+      const secret = connector.access.secret
+      const auth = loaded.apiAuth.get(connector.id) ?? { type: "bearer" as const, secret }
+      return createApiTransport({ http, secrets, auth: { ...auth, secret } })
+    },
   }
-  if (keyed.length === 0) return { http }
-  const first = keyed[0]!
-  const secret = secretNameOf(first)!
-  const auth = loaded.apiAuth.get(first.id) ?? { type: "bearer" as const, secret }
-  return { http, api: createApiTransport({ http, secrets: envSecrets(env), auth: { ...auth, secret } }) }
 }
 
 export interface LoadedRecipe {
   recipe: Recipe
   /** Absolute paths of the connector modules the recipe lists. */
   connectors: string[]
-}
-
-function issuePath(path: ReadonlyArray<PropertyKey>): string {
-  return path.map((p, i) => (typeof p === "number" ? `[${p}]` : i === 0 ? String(p) : `.${String(p)}`)).join("") || "(root)"
 }
 
 /** Read and validate a recipe file. Problems are usage errors naming the path of each issue. */
@@ -133,29 +141,8 @@ export async function loadRecipe(file: string, cwd: string): Promise<LoadedRecip
   if (connectors !== undefined && (!Array.isArray(connectors) || connectors.some((c) => typeof c !== "string"))) {
     throw new UsageError(`${file}: connectors: must be a list of module paths`)
   }
-  const parsed = Recipe.safeParse(rest)
-  if (!parsed.success) {
-    const lines = parsed.error.issues.map((i) => `  ${issuePath(i.path)}: ${i.message}`)
-    throw new UsageError(`invalid recipe ${file}:\n${lines.join("\n")}`)
-  }
-  return { recipe: parsed.data, connectors: ((connectors as string[] | undefined) ?? []).map((c) => resolve(dirname(abs), c)) }
-}
-
-const SIDECAR = "cli.json"
-
-/** Remember which connector modules a run used, so `resume` can load them again. */
-export async function writeRunSidecar(storePath: string, runId: string, modules: string[]): Promise<void> {
-  if (modules.length === 0) return
-  await writeFile(resolve(storePath, "runs", runId, SIDECAR), `${JSON.stringify({ connectors: modules })}\n`)
-}
-
-export async function readRunSidecar(storePath: string, runId: string): Promise<string[]> {
-  try {
-    const v = JSON.parse(await readFile(resolve(storePath, "runs", runId, SIDECAR), "utf8")) as { connectors?: unknown }
-    return Array.isArray(v.connectors) ? v.connectors.filter((c): c is string => typeof c === "string") : []
-  } catch {
-    return []
-  }
+  const recipe = validateRecipe(rest, file)
+  return { recipe, connectors: ((connectors as string[] | undefined) ?? []).map((c) => resolve(dirname(abs), c)) }
 }
 
 export function storePathOf(io: Io, option: string | undefined): string {

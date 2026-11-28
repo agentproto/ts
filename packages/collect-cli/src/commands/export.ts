@@ -1,6 +1,7 @@
-import { createWriteStream } from "node:fs"
-import { resolve } from "node:path"
-import { once } from "node:events"
+import { open as openFile, realpath, rm } from "node:fs/promises"
+import { basename, dirname, join, resolve, sep } from "node:path"
+import { Readable, Writable } from "node:stream"
+import { pipeline } from "node:stream/promises"
 import type { CollectItem } from "@agentproto/collect"
 import { type ExitCode, type Io, UsageError, err, outJson } from "../io"
 import { parse, positional } from "../args"
@@ -25,6 +26,21 @@ export function csvRow(item: CollectItem): string {
   return CSV_COLUMNS.map((c) => cell(r[c])).join(",")
 }
 
+/** The real path an output file would have: its directory must exist; the file itself is created exclusively later. */
+async function outputPath(io: Io, out: string, storePath: string): Promise<string> {
+  const wanted = resolve(io.cwd, out)
+  let dir: string
+  try {
+    dir = await realpath(dirname(wanted))
+  } catch {
+    throw new UsageError(`--out ${out}: the directory does not exist`)
+  }
+  const real = join(dir, basename(wanted))
+  const store = await realpath(storePath)
+  if (real === store || real.startsWith(store + sep)) throw new UsageError(`--out ${out} is inside the store directory; choose a path outside it`)
+  return real
+}
+
 export async function runExport(argv: string[], io: Io): Promise<ExitCode> {
   const { values, positionals } = parse(argv, {
     store: { type: "string" },
@@ -44,35 +60,54 @@ export async function runExport(argv: string[], io: Io): Promise<ExitCode> {
   if (values.json && !values.out) throw new UsageError("export --json needs --out <file>: without it, items stream to stdout as JSONL")
   const format = values.format ?? "jsonl"
   if (format !== "jsonl" && format !== "csv") throw new UsageError(`--format must be jsonl or csv, got "${format}"`)
-  const store = await open(storePathOf(io, values.store))
+  const storePath = storePathOf(io, values.store)
+  const store = await open(storePath)
 
-  const file = values.out ? createWriteStream(resolve(io.cwd, values.out)) : undefined
-  const write = async (text: string) => {
-    if (!file) {
-      if (io.stdout.write(text) === false && io.stdout.once) {
-        const stdout = io.stdout
-        await new Promise<void>((r) => stdout.once!("drain", r))
-      }
-      return
+  // The output file is created exclusively: an existing file is never overwritten.
+  let file: Awaited<ReturnType<typeof openFile>> | undefined
+  let outPath: string | undefined
+  if (values.out) {
+    outPath = await outputPath(io, values.out, storePath)
+    try {
+      file = await openFile(outPath, "wx")
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "EEXIST") throw new UsageError(`--out ${values.out} already exists; it is never overwritten`)
+      throw e
     }
-    if (!file.write(text)) await once(file, "drain")
   }
+
   let count = 0
   const items = store.items(values.source)
-  try {
-    if (format === "csv") await write(`${CSV_COLUMNS.join(",")}\n`)
+  async function* lines(): AsyncGenerator<string> {
+    if (format === "csv") yield `${CSV_COLUMNS.join(",")}\n`
     for await (const item of items) {
-      await write(`${format === "csv" ? csvRow(item) : JSON.stringify(item)}\n`)
       count++
-    }
-  } finally {
-    if (file) {
-      file.end()
-      await once(file, "close")
+      yield `${format === "csv" ? csvRow(item) : JSON.stringify(item)}\n`
     }
   }
-  if (items.skipped > 0) err(io, `warning: ${items.skipped} unreadable line(s) skipped`)
-  if (file && values.json) outJson(io, { out: resolve(io.cwd, values.out!), format, items: count })
-  else if (file) err(io, `${count} item(s) written to ${values.out}`)
-  return 0
+  const sink: Writable = file
+    ? file.createWriteStream()
+    : new Writable({
+        write(chunk: Buffer, _enc, cb) {
+          try {
+            const ok = io.stdout.write(chunk.toString("utf8"))
+            if (ok === false && io.stdout.once) io.stdout.once("drain", () => cb())
+            else cb()
+          } catch (e) {
+            cb(e as Error)
+          }
+        },
+      })
+  try {
+    await pipeline(Readable.from(lines()), sink)
+  } catch (e) {
+    // What we created is ours to remove: a half-written export is worse than none.
+    if (outPath) await rm(outPath, { force: true })
+    throw e
+  }
+  const skipped = items.skipped
+  if (skipped > 0) err(io, `warning: ${skipped} unreadable line(s) skipped; the export is incomplete`)
+  if (outPath && values.json) outJson(io, { out: outPath, format, items: count, skipped })
+  else if (outPath) err(io, `${count} item(s) written to ${values.out}`)
+  return skipped > 0 ? 1 : 0
 }

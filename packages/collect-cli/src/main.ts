@@ -56,6 +56,17 @@ const COMMANDS: Record<string, (argv: string[], io: Io) => Promise<ExitCode>> = 
   reparse: runReparse,
 }
 
+/** An Io whose writes pass through every registered redactor (secrets resolved during the command). */
+function guarded(io: Io): Io {
+  const redactors: Array<(text: string) => string> = []
+  const scrub = (text: string) => redactors.reduce((t, r) => r(t), text)
+  const wrap = (s: Io["stdout"]): Io["stdout"] => ({
+    write: (chunk) => s.write(redactors.length ? scrub(chunk) : chunk),
+    once: s.once ? s.once.bind(s) : undefined,
+  })
+  return { ...io, stdout: wrap(io.stdout), stderr: wrap(io.stderr), addRedactor: (r) => void redactors.push(r) }
+}
+
 /** Run the CLI in-process. Returns the exit code; never calls `process.exit`. */
 export async function main(argv: string[], io: Io = defaultIo()): Promise<ExitCode> {
   const [cmd, ...rest] = argv
@@ -67,7 +78,7 @@ export async function main(argv: string[], io: Io = defaultIo()): Promise<ExitCo
     out(io, VERSION)
     return 0
   }
-  const run = COMMANDS[cmd]
+  const run = Object.hasOwn(COMMANDS, cmd) ? COMMANDS[cmd] : undefined
   if (!run) {
     err(io, `collect: unknown command "${cmd}". Try --help.`)
     return 2
@@ -77,7 +88,7 @@ export async function main(argv: string[], io: Io = defaultIo()): Promise<ExitCo
     return 0
   }
   try {
-    return await run(rest, io)
+    return await run(rest, guarded(io))
   } catch (e) {
     const c = classify(e)
     if (c) {

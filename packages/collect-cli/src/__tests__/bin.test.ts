@@ -1,19 +1,24 @@
-import { spawn, spawnSync } from "node:child_process"
-import { existsSync, rmSync } from "node:fs"
+import { spawn } from "node:child_process"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { initStore } from "@agentproto/collect/node"
-import { type FakeServer, FAKE, PACKAGE_ROOT, STORES, cleanStores, startServer, workdir, writeRecipe } from "./helpers"
+import { initStore, openStore } from "@agentproto/collect/node"
+import { type FakeServer, FAKE, PACKAGE_ROOT, cleanStores, startServer, workdir, writeRecipe } from "./helpers"
 
-// Built into its own directory: the gate builds `dist/` (clean) while tests run.
-const BIN_DIR = join(STORES, `bin-${process.pid}`)
-const BIN = join(BIN_DIR, "cli.js")
+// The binary the package ships: the `bin` entry of package.json, in the built `dist/`.
+const PKG = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")) as { bin: Record<string, string>; files: string[] }
+const BIN = join(PACKAGE_ROOT, PKG.bin.collect!)
 
-function run(args: string[], cwd: string, env: Record<string, string> = {}): Promise<{ code: number; stdout: string; stderr: string }> {
+function run(args: string[], cwd: string, env: Record<string, string> = {}, opts: { slowReader?: boolean } = {}): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [BIN, ...args], { cwd, env: { ...process.env, ...env } })
     let stdout = ""
     let stderr = ""
+    if (opts.slowReader) {
+      // A reader that is slow to start and then slow to read: the pipe fills up and the writer must wait.
+      child.stdout.pause()
+      setTimeout(() => child.stdout.resume(), 800)
+    }
     child.stdout.on("data", (c) => (stdout += c))
     child.stderr.on("data", (c) => (stderr += c))
     child.on("error", reject)
@@ -24,18 +29,19 @@ function run(args: string[], cwd: string, env: Record<string, string> = {}): Pro
 describe("collect binary", () => {
   let server: FakeServer
   beforeAll(async () => {
-    const built = spawnSync(
-      "pnpm",
-      ["exec", "tsup", "src/cli.ts", "--no-config", "--format", "esm", "--out-dir", BIN_DIR, "--target", "es2022", "--external", "@agentproto/collect", "--external", "@agentproto/collect/node", "--external", "yaml", "--external", "zod"],
-      { cwd: PACKAGE_ROOT, encoding: "utf8" },
-    )
-    if (built.status !== 0 || !existsSync(BIN)) throw new Error(`building the binary failed: ${built.stdout}${built.stderr}`)
     server = await startServer()
   })
   afterAll(async () => {
     await server?.close()
-    rmSync(BIN_DIR, { recursive: true, force: true })
     cleanStores()
+  })
+
+  it("ships the declared bin: built, executable, with a shebang, and inside `files`", () => {
+    expect(existsSync(BIN), `${BIN} is missing: run the build first`).toBe(true)
+    expect(readFileSync(BIN, "utf8").startsWith("#!/usr/bin/env node\n")).toBe(true)
+    expect(statSync(BIN).mode & 0o111).not.toBe(0)
+    expect(PKG.files).toContain("dist")
+    expect(PKG.bin.collect!.startsWith("./dist/")).toBe(true)
   })
 
   it("prints its version and help", async () => {
@@ -74,5 +80,45 @@ describe("collect binary", () => {
     const lines = r.stdout.trim().split("\n")
     expect(lines).toHaveLength(count)
     for (const l of lines) expect(JSON.parse(l).text).toHaveLength(200_000)
+  })
+  it("a large export survives a slow reader", async () => {
+    const dir = workdir("bin-slow")
+    const store = await initStore(join(dir, "store"))
+    const text = "y".repeat(200_000)
+    for (let i = 0; i < 30; i++) {
+      await store.upsertItem({ id: `fake:slow-${i}`, source: "fake", kind: "post", subjects: [], text, firstSeenAt: "2026-01-01T00:00:00.000Z" })
+    }
+    const r = await run(["export", "--store", "store"], dir, {}, { slowReader: true })
+    expect(r.code).toBe(0)
+    expect(r.stdout.trim().split("\n")).toHaveLength(30)
+  })
+
+  it.each(["SIGINT", "SIGTERM"] as const)("reparse stops cleanly on %s, exit 1, nothing left locked", async (signal) => {
+    const dir = workdir(`bin-${signal}`)
+    const queries = Array.from({ length: 40 }, (_, i) => `q${i}`)
+    const recipe = writeRecipe(dir, server.base, queries)
+    expect((await run(["init", "store"], dir)).code).toBe(0)
+    expect((await run(["run", recipe, "--store", "store", "--rate-ms", "0", "--quiet"], dir)).code).toBe(0)
+    const child = spawn(process.execPath, [BIN, "reparse", "--store", "store", "--into", "rebuilt", "--connector", FAKE], {
+      cwd: dir,
+      env: { ...process.env, FAKE_PARSE_DELAY_MS: "40" },
+    })
+    let stderr = ""
+    const started = new Promise<void>((resolve) =>
+      child.stderr.on("data", (c) => {
+        stderr += c
+        if (stderr.includes("[reparse]")) resolve()
+      }),
+    )
+    const closed = new Promise<number>((resolve) => child.on("close", (code) => resolve(code ?? -1)))
+    await started
+    child.kill(signal)
+    expect(await closed).toBe(1)
+    expect(stderr).toContain("interrupted")
+    // Both stores can be locked again: nothing was left behind.
+    for (const path of [join(dir, "store"), join(dir, "rebuilt")]) {
+      const lock = await (await openStore(path)).acquireLock()
+      await lock.release()
+    }
   })
 })
