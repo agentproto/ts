@@ -63,7 +63,7 @@ export interface BrowserToolProfile {
   addressing: "explicit" | "selected"
   /** Arguments of each tool. `instance` is the fixed browser instance, when one is set. */
   args: {
-    /** `url` is a unique marker URL (`about:blank#collect-...`) the transport can find the tab by. */
+    /** `url` is a unique marker URL (`data:text/html,collect-...`) the transport can find the tab by. */
     newTab(url: string, instance?: string): Record<string, unknown>
     navigate(tab: string, url: string, instance?: string): Record<string, unknown>
     evaluate(tab: string, code: string, instance?: string): Record<string, unknown>
@@ -492,7 +492,7 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
   const selecting = profile.addressing === "selected"
   /** Marks every tab of this transport, so a tab it could not track can still be found. */
   const token = globalThis.crypto.randomUUID().slice(0, 8)
-  const markerPrefix = `about:blank#collect-${token}-`
+  const markerPrefix = `data:text/html,collect-${token}-`
 
   /** Tabs this transport opened and has not closed: the only ones it ever touches. */
   const tabs = new Map<string, Tab>()

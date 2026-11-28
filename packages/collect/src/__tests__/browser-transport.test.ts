@@ -86,7 +86,7 @@ describe("tab-tools profile", () => {
     expect(server.calls.every((c) => c.args.instance === "inst-1")).toBe(true)
     const created = server.calls.find((c) => c.tool === "browser_new_tab")!.args
     expect(created.focus).toBe(false)
-    expect(String(created.url)).toMatch(/^about:blank#collect-[0-9a-f]{8}-1$/)
+    expect(String(created.url)).toMatch(/^data:text\/html,collect-[0-9a-f]{8}-1$/)
   })
 
   it("uses nothing but the declared tools: no click or type", async () => {

@@ -320,7 +320,7 @@ browser is shared.
   `captcha` or `challenge`) is a `challenge`, recognised before the size check
   can discard the body.
 - Tabs: every tab is created on a unique marker URL
-  (`about:blank#collect-<token>-<n>`), one per `open`, closed by `close`. When
+  (`data:text/html,collect-<token>-<n>`, a tiny document that loads at once), one per `open`, closed by `close`. When
   `open` fails after creating the tab it closes it before throwing; when the
   create itself fails or times out, the tabs are listed and any carrying one of
   this transport's markers is closed (a create that lands late is caught by

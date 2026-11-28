@@ -149,7 +149,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
 
   async function runScript(tab: FakeTab, code: string): Promise<unknown> {
     const origin = new URL(tab.url).origin
-    const page: FakeSite = tab.url.startsWith("about:") ? { text: "", title: "", selectors: [] } : resolveSite(tab.url)
+    const page: FakeSite = /^(about:|data:)/.test(tab.url) ? { text: "", title: "", selectors: [] } : resolveSite(tab.url)
     const fakeFetch = async (rawUrl: string, init: { method?: string; mode?: string } = {}) => {
       let url = new URL(rawUrl, tab.url).toString()
       for (let hop = 0; hop < 5; hop++) {
