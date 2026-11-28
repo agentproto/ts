@@ -155,6 +155,8 @@ export const Actor = z.object({
   accountCreatedAt: dateOrTimestamp.optional(),
   verified: z.boolean().optional(),
   audience: z.array(AudienceReading).default([]),
+  /** Durable identity of an engine-written record: readers keep the first record of a key and drop repeats. */
+  recordKey: z.string().optional(),
 })
 export type Actor = z.infer<typeof Actor>
 

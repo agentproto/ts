@@ -511,8 +511,14 @@ export function createCollector(options: CollectorOptions): Collector {
           report(e)
         }
       })
-    const record = (r: Omit<TaskRecord, "updatedAt">) =>
-      write(() => store.appendTask(runId, { ...r, updatedAt: iso() }))
+    // The task log keeps the last record of a task: every record of a charged task says so, whatever its state.
+    // Synchronous: the flag is read at the moment the record is built, inside the write queue.
+    const taskRecord = (r: Omit<TaskRecord, "updatedAt">): TaskRecord => ({
+      ...r,
+      ...(counted.has(r.taskId) || r.status === "started" ? { charged: true } : {}),
+      updatedAt: iso(),
+    })
+    const record = (r: Omit<TaskRecord, "updatedAt">) => write(() => store.appendTask(runId, taskRecord(r)))
 
     if (mode === "new") await store.createRun(runId, recipe, connectorModules ? { connectorModules } : undefined)
     await emit("run.start", { mode, recipeName: recipe.name })
@@ -541,7 +547,7 @@ export function createCollector(options: CollectorOptions): Collector {
 
     const known = new Set<string>()
     const entries: Entry[] = []
-    /** Tasks that already used their budget in an earlier invocation (done or failed). */
+    /** Tasks that already used their budget, in an earlier invocation or earlier in this one. */
     const counted = new Set<string>()
     const mkEntry = (state: ConnectorState, k: string, task: Task, order: number[]): Entry => ({
       key: k,
@@ -608,8 +614,8 @@ export function createCollector(options: CollectorOptions): Collector {
         known.add(k)
         const status = v.rec?.status ?? "pending"
         const state = states.get(v.connector)
-        // A task that started (even if the process died before it ended) used its budget.
-        if (status === "done" || status === "failed" || status === "started") {
+        // A task that started (even if the process died before it ended, or it was skipped later) used its budget.
+        if (status === "done" || status === "failed" || status === "started" || v.rec?.charged) {
           counted.add(k)
           if (state) state.started++
         }
@@ -813,7 +819,11 @@ export function createCollector(options: CollectorOptions): Collector {
           }),
         )
       }
-      return { ref, items, observations, actors: (parsed.actors ?? []).map((a) => Actor.parse(a)), pickups }
+      const actors: Actor[] = []
+      for (const [i, a] of (parsed.actors ?? []).entries()) {
+        actors.push(Actor.parse({ ...a, recordKey: await keyOf("actor", i) }))
+      }
+      return { ref, items, observations, actors, pickups }
     }
 
     /**
@@ -929,7 +939,8 @@ export function createCollector(options: CollectorOptions): Collector {
           counters.metricValues += Object.keys(o.metrics).length
         }
         for (const a of actors) {
-          const k = stableStringify(a)
+          const { recordKey: _key, ...bare } = a
+          const k = stableStringify(bare)
           if (writtenActors.has(k)) continue
           writtenActors.add(k)
           await store.appendActor(a)
@@ -985,6 +996,7 @@ export function createCollector(options: CollectorOptions): Collector {
           }
           state.started++
           totalStarted++
+          counted.add(entry.key)
           // One durable record per unique start: a crash after it still counts against the budget.
           await record({
             taskId: entry.key,
@@ -1162,16 +1174,15 @@ export function createCollector(options: CollectorOptions): Collector {
         // Follow-ups take their slots before the parent's slot is released.
         for (const f of followUps) {
           registerSlot(f)
-          await store.appendTask(runId, {
+          await store.appendTask(runId, taskRecord({
             taskId: f.key,
             connector: connector.id,
             status: "pending",
             order: f.order,
             payload: payloadOf(f.task),
-            updatedAt: iso(),
-          })
+          }))
         }
-        await store.appendTask(runId, {
+        await store.appendTask(runId, taskRecord({
           taskId: entry.key,
           connector: connector.id,
           status: "done",
@@ -1180,8 +1191,7 @@ export function createCollector(options: CollectorOptions): Collector {
           payload: payloadOf(entry.task),
           escalations: entry.escalations,
           counters: { ...counters, durationMs: clock.now() - entry.t0 },
-          updatedAt: iso(),
-        })
+        }))
       })
       if (outcome.v === "bail") return // stays pending
       if (outcome.v === "stopped") return skip(entry, "challenge", "challenge")

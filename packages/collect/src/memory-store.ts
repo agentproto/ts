@@ -14,6 +14,7 @@ import {
   type TaskRecord,
   TaskRecord as TaskRecordSchema,
   assertSafeName,
+  actorRedoKey,
   dropRedone,
   observationRedoKey,
   pickupRedoKey,
@@ -128,7 +129,7 @@ export function memoryStore(options: { now?: () => string } = {}): CollectStore 
       sourceOf(parsed.ref)
       actors.push(parsed)
     },
-    actors: (source) => listReader(() => bySource(actors, source, (a) => sourceOf(a.ref))),
+    actors: (source) => dropRedone(listReader(() => bySource(actors, source, (a) => sourceOf(a.ref))), actorRedoKey),
     async appendPickup(p) {
       pickups.push(Pickup.parse(p))
     },
