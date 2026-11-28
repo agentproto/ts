@@ -7,12 +7,16 @@
  *   settle      -> `capture` min(actual, reserved), `release` the rest (one commit)
  *   release     -> `release` everything that is still held
  *   sweep       -> release the holds a crash left open
+ *   reconcile   -> what the journal proves about one hold (never a guess)
  *
  * Invariants the host's rules cannot bypass (the host decides amounts, this executes):
  *   - a hold never takes more than the account can spend (no negative balance);
  *   - settle never captures more than was reserved, whatever the caller passes;
  *     the reserved amounts are read from the journal, not from the `HoldRef`;
- *   - one key, one effect: replaying hold, settle or release writes nothing twice.
+ *   - one key, one effect: replaying hold, settle or release writes nothing twice;
+ *   - a write whose outcome is unknown (the journal threw) answers `uncertain`:
+ *     never authorizes work, never counts as paid or given back. Replay with the
+ *     same key, or `reconcile`, to learn what landed.
  *
  * Every event id derives from the caller's `key`, so a replay of any step
  * writes nothing twice. Nothing here prices anything: the caller converts
@@ -60,9 +64,22 @@ export interface HoldRef {
   createdAt: number
 }
 
-export type HoldResult = { ok: true; hold: HoldRef; replayed: boolean } | { ok: false; reason: "insufficient_funds" | "invalid_amount" | "key_conflict" }
+/**
+ * `ok` stays the single gate for starting work: only `status: "reserved"` has `ok: true`.
+ * `uncertain` (the journal threw, the write may or may not have landed) is `ok: false`.
+ */
+export type HoldResult =
+  | { ok: true; status: "reserved"; hold: HoldRef; replayed: boolean }
+  | { ok: false; status: "denied"; reason: "insufficient_funds" | "invalid_amount" | "key_conflict" }
+  | { ok: false; status: "uncertain"; reason: "outcome_unknown" }
 
 export interface SettleResult {
+  /**
+   * `confirmed`: money was captured; `released`: nothing was captured, the reserve went back;
+   * `uncertain`: the journal threw and the outcome is unknown. Then `charged`, `released` and
+   * `overrun` are 0 and prove nothing: replay with the same hold, or `reconcile`.
+   */
+  status: "confirmed" | "released" | "uncertain"
   /** Captured: min(actual, reserved). */
   charged: number
   /** Given back to the account. */
@@ -70,6 +87,11 @@ export interface SettleResult {
   /** Usage above the reserve, never captured here: the caller debits it (or absorbs it) through its own path. */
   overrun: number
   replayed: boolean
+}
+
+/** What the journal proves about a hold. `absent`: no event carries this key. */
+export interface ReconcileResult {
+  status: "reserved" | "confirmed" | "released" | "absent"
 }
 
 export type CheckpointAction = "continue" | "warn" | "cutoff"
@@ -83,6 +105,8 @@ export interface HoldEngine {
   release(hold: HoldRef): Promise<SettleResult>
   /** Release every hold on the account that is still open and older than `olderThanMs`. Returns their keys. */
   sweep(accountId: string, opts: { olderThanMs: number }): Promise<string[]>
+  /** The state of one hold, read from the journal by its key. Proof only: a hold nothing wrote is `absent`, never assumed. */
+  reconcile(accountId: string, holdId: string): Promise<ReconcileResult>
 }
 
 const reserveId = (key: string, lotId: string) => `${key}:reserve:${lotId}`
@@ -118,11 +142,11 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
       if (done.length > 0) {
         const charged = done.filter(e => e.kind === "capture").reduce((s, e) => s + e.amount, 0)
         const released = done.filter(e => e.kind === "release").reduce((s, e) => s + e.amount, 0)
-        return { charged, released, overrun: Math.max(0, Math.max(0, actual) - charged), replayed: true }
+        return { status: charged > 0 ? "confirmed" : "released", charged, released, overrun: Math.max(0, Math.max(0, actual) - charged), replayed: true }
       }
       const reserved = drawsOf(mine, hold.holdId)
       const total = reserved.reduce((s, d) => s + d.amount, 0)
-      if (total === 0) return { charged: 0, released: 0, overrun: Math.max(0, actual), replayed: false }
+      if (total === 0) return { status: "released", charged: 0, released: 0, overrun: Math.max(0, actual), replayed: false }
       const now = deps.clock.nowMs()
       let toCapture = Math.min(Math.max(0, Math.floor(actual)), total)
       const out: WalletEvent[] = []
@@ -134,24 +158,29 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
         if (cap > 0) out.push({ ...base, id: captureId(hold.holdId, d.lotId), kind: "capture", amount: cap })
         if (rel > 0) out.push({ ...base, id: releaseId(hold.holdId, d.lotId), kind: "release", amount: rel })
       }
-      await deps.storage.commit(hold.accountId, out)
+      try {
+        await deps.storage.commit(hold.accountId, out)
+      } catch {
+        // The write may have landed before the error: say so instead of guessing.
+        return { status: "uncertain", charged: 0, released: 0, overrun: 0, replayed: false }
+      }
       const charged = out.filter(e => e.kind === "capture").reduce((s, e) => s + e.amount, 0)
-      return { charged, released: total - charged, overrun: Math.max(0, Math.floor(actual) - charged), replayed: false }
+      return { status: charged > 0 ? "confirmed" : "released", charged, released: total - charged, overrun: Math.max(0, Math.floor(actual) - charged), replayed: false }
     })
   }
 
   return {
     async hold({ accountId, key, amount }) {
-      if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "invalid_amount" }
+      if (!Number.isFinite(amount) || amount <= 0) return { ok: false, status: "denied", reason: "invalid_amount" }
       const want = Math.floor(amount)
       return serial(lane(accountId), async () => {
         const events = await deps.storage.loadEvents(accountId)
         const have = events.filter(e => e.kind === "reserve" && e.correlationId === key)
         if (have.length > 0) {
           // One key, one hold: a key already used for another asset is a caller bug, never a replay.
-          if (have.some(e => e.asset !== opts.asset)) return { ok: false as const, reason: "key_conflict" as const }
+          if (have.some(e => e.asset !== opts.asset)) return { ok: false as const, status: "denied" as const, reason: "key_conflict" as const }
           const draws = drawsOf(have, key)
-          return { ok: true as const, replayed: true, hold: { holdId: key, accountId, asset: opts.asset, reserved: draws.reduce((s, d) => s + d.amount, 0), draws, createdAt: have[0]!.occurredAt } }
+          return { ok: true as const, status: "reserved" as const, replayed: true, hold: { holdId: key, accountId, asset: opts.asset, reserved: draws.reduce((s, d) => s + d.amount, 0), draws, createdAt: have[0]!.occurredAt } }
         }
         const now = deps.clock.nowMs()
         const lots = fold(events, now)
@@ -159,7 +188,7 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
           .sort(lotOrder)
         const spendable = lots.reduce((s, l) => s + available(l, now), 0)
         const take = spendable >= want ? want : opts.minToStart !== undefined && spendable >= opts.minToStart && spendable > 0 ? spendable : 0
-        if (take === 0) return { ok: false as const, reason: "insufficient_funds" as const }
+        if (take === 0) return { ok: false as const, status: "denied" as const, reason: "insufficient_funds" as const }
         let need = take
         const out: WalletEvent[] = []
         for (const l of lots) {
@@ -168,9 +197,14 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
           out.push({ id: reserveId(key, l.id), accountId, kind: "reserve", asset: l.asset, partitionId: l.partitionId, restriction: l.restriction, amount: part, lotId: l.id, correlationId: key, intent, occurredAt: now })
           need -= part
         }
-        await deps.storage.commit(accountId, out)
+        try {
+          await deps.storage.commit(accountId, out)
+        } catch {
+          // The reservation may have landed: never authorize work on it; replay the key or reconcile.
+          return { ok: false as const, status: "uncertain" as const, reason: "outcome_unknown" as const }
+        }
         const draws = drawsOf(out, key)
-        return { ok: true as const, replayed: false, hold: { holdId: key, accountId, asset: opts.asset, reserved: take, draws, createdAt: now } }
+        return { ok: true as const, status: "reserved" as const, replayed: false, hold: { holdId: key, accountId, asset: opts.asset, reserved: take, draws, createdAt: now } }
       })
     },
 
@@ -184,6 +218,14 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
 
     settle: (hold, actual) => close(hold, actual),
     release: hold => close(hold, 0),
+
+    async reconcile(accountId, holdId) {
+      const mine = (await deps.storage.loadEvents(accountId)).filter(e => e.correlationId === holdId)
+      if (mine.some(e => e.kind === "capture")) return { status: "confirmed" }
+      if (mine.some(e => e.kind === "release")) return { status: "released" }
+      if (mine.some(e => e.kind === "reserve")) return { status: "reserved" }
+      return { status: "absent" }
+    },
 
     async sweep(accountId, { olderThanMs }) {
       const now = deps.clock.nowMs()
@@ -200,7 +242,9 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
         const draws = drawsOf(evs, key)
         const r = await close({ holdId: key, accountId, asset: evs[0]!.asset, reserved: draws.reduce((s, d) => s + d.amount, 0), draws, createdAt: evs[0]!.occurredAt }, 0)
         // A hold its owner settled between our read and the close is not ours to report.
-        if (!r.replayed) swept.push(key)
+        // An uncertain close (the journal keeps failing) leaves the hold open and is not reported either:
+        // call `reconcile` on the key to learn its state.
+        if (!r.replayed && r.status !== "uncertain") swept.push(key)
       }
       return swept
     },
