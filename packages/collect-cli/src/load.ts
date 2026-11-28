@@ -53,7 +53,7 @@ export async function loadConnectors(paths: string[], cwd: string): Promise<Load
   const found = new Map<string, Connector>()
   const apiAuth = new Map<string, ApiAuth>()
   /** The objects modules exported, before the validated copy replaced them: a registry entry may be one of them. */
-  const originals = new Set<unknown>()
+  const merged = new Map<unknown, Connector>()
   const add = (c: Connector, where: string) => {
     const existing = found.get(c.id)
     if (existing && existing !== c) throw new UsageError(`${where}: connector "${c.id}" is defined twice`)
@@ -75,8 +75,10 @@ export async function loadConnectors(paths: string[], cwd: string): Promise<Load
         const { id, version, transports, access, capabilities, counters, pace } = v as unknown as Record<string, unknown>
         const declared = ConnectorDeclaration.safeParse({ id, version, transports, access, capabilities, counters, pace })
         if (!declared.success) throw new UsageError(`connector module ${p}: export "${name}" is not a valid connector:\n${formatIssues(declared.error)}`)
-        originals.add(v)
-        here.push(Object.freeze({ ...v, ...declared.data }) as Connector)
+        // One validated copy per exported object, so identity still tells "the same connector" apart from "another one".
+        let copy = merged.get(v)
+        if (!copy) merged.set(v, (copy = Object.freeze({ ...v, ...declared.data }) as Connector))
+        if (!here.includes(copy)) here.push(copy)
       }
     }
     if (here.length === 0) throw new UsageError(`connector module ${p} exports no connector`)
@@ -86,7 +88,7 @@ export async function loadConnectors(paths: string[], cwd: string): Promise<Load
     }
   }
   // After the modules: one that registers itself on import is also in the global registry.
-  for (const c of listConnectors()) if (!originals.has(c)) add(c, "registry")
+  for (const c of listConnectors()) if (!merged.has(c)) add(c, "registry")
   return { registry: createConnectorRegistry([...found.values()]), apiAuth }
 }
 

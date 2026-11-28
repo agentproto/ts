@@ -30,7 +30,7 @@ export async function runRun(argv: string[], io: Io): Promise<ExitCode> {
   if (positionals.length > 1) positional(positionals, "recipe", 1)
   const max = intOption("max", values.max)
   const rateMs = rateOf(values["rate-ms"])
-  const modules = [...(values.connector ?? [])]
+  const modules: string[] = [...(values.connector ?? [])]
   let recipe: Recipe
 
   if (positionals[0]) {
@@ -56,7 +56,8 @@ export async function runRun(argv: string[], io: Io): Promise<ExitCode> {
   if (max !== undefined) recipe = { ...recipe, caps: { ...recipe.caps, total: max } }
   recipe = validateRecipe(recipe, "after applying the command-line options")
 
-  const loadedConnectors = await loadConnectors(modules, io.cwd)
+  const moduleFiles = [...new Set(modules.map((m) => resolve(io.cwd, m)))]
+  const loadedConnectors = await loadConnectors(moduleFiles, io.cwd)
 
   if (values["dry-run"]) {
     const tasks: Array<{ connector: string; id: string; kind?: string; params: Record<string, unknown> }> = []
@@ -88,7 +89,7 @@ export async function runRun(argv: string[], io: Io): Promise<ExitCode> {
     quiet: Boolean(values.quiet),
     loaded: loadedConnectors,
     rateMs,
-    start: (collector, onEvent) => collector.run(recipe, { signal: io.signal, onEvent, connectorModules: [...new Set(modules.map((m) => resolve(io.cwd, m)))] }),
+    start: (collector, onEvent) => collector.run(recipe, { signal: io.signal, onEvent, connectorModules: moduleFiles }),
   })
 }
 

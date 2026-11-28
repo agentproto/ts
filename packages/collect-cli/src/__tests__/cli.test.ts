@@ -612,6 +612,15 @@ describe("robustness", () => {
     expect((await cli(["resume", runId, "--store", store, ...FAST], { cwd: dir })).code).toBe(0)
   })
 
+  it("accepts the same module from the recipe and from --connector, or listed twice", async () => {
+    const { dir } = await ready("dupe-module")
+    const recipe = writeRecipe(dir, server.base, ["alpha"])
+    for (const extra of [["--connector", FAKE], ["--connector", FAKE, "--connector", FAKE]]) {
+      const r = await cli(["run", recipe, "--dry-run", ...extra], { cwd: dir })
+      expect(r.code).toBe(0)
+    }
+  })
+
   it("names the module when a connector declaration is invalid", async () => {
     const dir = workdir("invalid")
     const r = await cli(["connectors", "--connector", INVALID], { cwd: dir })
