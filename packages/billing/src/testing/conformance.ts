@@ -439,9 +439,14 @@ export function billingConformanceCases(ctx: BillingConformanceContext): Conform
     await applyPayment(deps, g)
     const moved = await applyPayment(deps, { ...g, offerId: "pack-20", owner: { orgId: "other" } })
     eq(moved.status, "conflict", "completing a refused fact for another owner")
+    if (moved.status === "conflict") {
+      eq(moved.recordedAccountId, "acme", "recorded account of the refused fact")
+      eq(moved.receivedAccountId, "other", "received account of the refused fact")
+    }
     eq((await storage.loadEvents("other")).length, 0, "the other account's journal after the refused fact")
     // The same owner still replays.
     eq((await applyPayment(deps, f)).status, "replayed", "the first owner's replay")
+    eq((await applyPayment(deps, { ...g, offerId: "pack-20" })).status, "applied", "the refused fact completed by its own owner")
   })
   add("BILL-PAY-TAX-EXCL", "a tax added on top of the price is accepted, an inclusive amount over the price is not (rule 1)", async () => {
     const { deps, storage, m } = world()

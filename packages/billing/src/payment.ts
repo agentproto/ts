@@ -307,6 +307,8 @@ export async function applyPayment(deps: BillingDeps, fact: PaymentFact): Promis
       return {
         status: "conflict",
         movement: m,
+        // The fiat mint is committed before `putPayment`, so `there` is found for any movement a host recorded;
+        // the zero/empty reading only stands for a storage that lost the mint, and is not a real amount.
         recorded: there ? { amountMinor: there.amount, currency: normalizeRef(there.asset) } : { amountMinor: 0, currency: "" },
         received: { amountMinor: fact.amountMinor, currency: normalizeCurrency(fact.currency) },
         recordedAccountId,
