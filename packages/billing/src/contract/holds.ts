@@ -181,6 +181,16 @@ export function holdsContractCases(ctx: HoldsContractContext): ConformanceCase[]
         const again = await engine.settle(h.hold, 20)
         check(again.status === "confirmed" && again.replayed && again.charged === 20, `replay answered ${JSON.stringify(again)}`)
         check((await bal()) === 80, "the replay charged twice or not at all")
+        const h3 = await engine.hold({ accountId: "a", key: "k3", amount: 10 })
+        check(h3.ok, "hold refused")
+        if (!h3.ok) return
+        mode.failNext = "dropped"
+        const dropSettle = await engine.settle(h3.hold, 10)
+        check(dropSettle.status === "uncertain", "a failed settle was reported as done")
+        check((await engine.reconcile("a", "k3")).status === "reserved", "reconcile closed a hold whose settle never landed")
+        const retried = await engine.settle(h3.hold, 10)
+        check(retried.status === "confirmed" && retried.charged === 10 && !retried.replayed, `the retried settle answered ${JSON.stringify(retried)}`)
+        check((await bal()) === 70, "the retried settle did not capture exactly once")
         const h2 = await engine.hold({ accountId: "a", key: "k2", amount: 10 })
         check(h2.ok, "hold refused")
         if (!h2.ok) return
@@ -189,7 +199,7 @@ export function holdsContractCases(ctx: HoldsContractContext): ConformanceCase[]
         check(dropped.status === "uncertain", "a failed release was reported as done")
         check((await engine.reconcile("a", "k2")).status === "reserved", "reconcile closed a hold that is still open")
         const done = await engine.release(h2.hold)
-        check(done.status === "released" && done.released === 10 && (await bal()) === 80, "the retried release did not give the money back once")
+        check(done.status === "released" && done.released === 10 && (await bal()) === 70, "the retried release did not give the money back once")
       },
     },
     {

@@ -80,14 +80,14 @@ describe("holds: settle at the real cost, capped to the reserve", () => {
     const s = await setup(1_000)
     const r = await s.holds.hold({ accountId: "acct", key: "c", amount: 400 })
     if (!r.ok) throw new Error("hold")
-    expect(await s.holds.settle(r.hold, 150)).toMatchObject({ charged: 150, released: 250, overrun: 0 })
+    expect(await s.holds.settle(r.hold, 150)).toMatchObject({ status: "confirmed", charged: 150, released: 250, overrun: 0 })
     expect(await spendable(s)).toBe(850)
   })
   it("never captures more than the reserve; the excess is reported", async () => {
     const s = await setup(1_000)
     const r = await s.holds.hold({ accountId: "acct", key: "c", amount: 400 })
     if (!r.ok) throw new Error("hold")
-    expect(await s.holds.settle(r.hold, 900)).toMatchObject({ charged: 400, released: 0, overrun: 500 })
+    expect(await s.holds.settle(r.hold, 900)).toMatchObject({ status: "confirmed", charged: 400, released: 0, overrun: 500 })
     expect(await spendable(s)).toBe(600)
   })
   it("settling twice charges once", async () => {
@@ -96,7 +96,7 @@ describe("holds: settle at the real cost, capped to the reserve", () => {
     if (!r.ok) throw new Error("hold")
     await s.holds.settle(r.hold, 100)
     const again = await s.holds.settle(r.hold, 100)
-    expect(again).toMatchObject({ charged: 100, replayed: true })
+    expect(again).toMatchObject({ status: "confirmed", charged: 100, replayed: true })
     expect(await spendable(s)).toBe(900)
   })
   it("settles across several lots", async () => {
@@ -104,7 +104,7 @@ describe("holds: settle at the real cost, capped to the reserve", () => {
     await s.storage.commit("acct", [s.mint("soon", 200, { expiresAt: T0 + 1_000 }), s.mint("late", 300)])
     const r = await s.holds.hold({ accountId: "acct", key: "c", amount: 350 })
     if (!r.ok) throw new Error("hold")
-    expect(await s.holds.settle(r.hold, 250)).toMatchObject({ charged: 250, released: 100 })
+    expect(await s.holds.settle(r.hold, 250)).toMatchObject({ status: "confirmed", charged: 250, released: 100 })
     expect(await spendable(s)).toBe(250)
   })
 })
@@ -114,7 +114,7 @@ describe("holds: release on failure or crash", () => {
     const s = await setup(1_000)
     const r = await s.holds.hold({ accountId: "acct", key: "c", amount: 400 })
     if (!r.ok) throw new Error("hold")
-    expect(await s.holds.release(r.hold)).toMatchObject({ charged: 0, released: 400 })
+    expect(await s.holds.release(r.hold)).toMatchObject({ status: "released", charged: 0, released: 400 })
     expect(await spendable(s)).toBe(1_000)
   })
   it("sweep frees an orphan hold after a crash, and only old ones", async () => {

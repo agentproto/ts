@@ -242,6 +242,8 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
         const draws = drawsOf(evs, key)
         const r = await close({ holdId: key, accountId, asset: evs[0]!.asset, reserved: draws.reduce((s, d) => s + d.amount, 0), draws, createdAt: evs[0]!.occurredAt }, 0)
         // A hold its owner settled between our read and the close is not ours to report.
+        // An uncertain close (the journal keeps failing) leaves the hold open and is not reported either:
+        // call `reconcile` on the key to learn its state.
         if (!r.replayed && r.status !== "uncertain") swept.push(key)
       }
       return swept
