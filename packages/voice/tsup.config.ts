@@ -10,6 +10,8 @@ export default createTsupConfig({
     defaults: "src/defaults.ts",
     text: "src/text/index.ts",
     testing: "src/testing/index.ts",
+    transport: "src/transport/index.ts",
+    client: "src/transport/client-index.ts",
   },
   format: ["esm"],
   splitting: true,
