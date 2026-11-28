@@ -11,6 +11,7 @@ import {
   createConnectorRegistry,
   listConnectors,
 } from "@agentproto/collect"
+import { shippedConnectors } from "@agentproto/collect/connectors"
 import { type ApiAuth, createApiTransport, createHttpTransport } from "@agentproto/collect/node"
 import { parse as parseYaml } from "yaml"
 import { type Io, UsageError } from "./io"
@@ -44,13 +45,14 @@ export interface LoadedConnectors {
 }
 
 /**
- * Connectors come from the process-wide registry plus the given module
- * paths. A module exports a connector (default or named), an array of
+ * Connectors come from the ones this package family ships, the process-wide
+ * registry and the given module paths. A module exports a connector (default or named), an array of
  * connectors, and optionally `apiAuth` describing how its secret is sent.
  * Each declaration is validated here, and an error names the module.
  */
 export async function loadConnectors(paths: string[], cwd: string): Promise<LoadedConnectors> {
-  const found = new Map<string, Connector>()
+  // The shipped connectors are always available; a module may not reuse their ids.
+  const found = new Map<string, Connector>(shippedConnectors.map((c) => [c.id, c]))
   const apiAuth = new Map<string, ApiAuth>()
   /** Maps each connector object a module exported to its single validated copy; also tells registry entries that are one of those originals apart from other connectors. */
   const merged = new Map<unknown, Connector>()

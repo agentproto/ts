@@ -1,0 +1,58 @@
+import { createServer, type Server } from "node:http"
+import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { cleanStores, cli, workdir } from "./helpers"
+
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "../../../collect/src/__tests__/fixtures/web")
+const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", pdf: "application/pdf" }
+
+let server: Server
+let base = ""
+beforeAll(async () => {
+  server = createServer((req, res) => {
+    const name = (req.url ?? "/").replace(/^\//, "")
+    try {
+      const body = readFileSync(join(FIXTURES, name))
+      res.writeHead(200, { "content-type": TYPES[name.split(".").pop()!] ?? "application/octet-stream" }).end(body)
+    } catch {
+      res.writeHead(404, { "content-type": "text/plain" }).end("nothing here")
+    }
+  })
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r))
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+})
+afterAll(async () => {
+  await new Promise<void>((r) => server.close(() => r()))
+  cleanStores()
+})
+
+describe("collect run --source web", () => {
+  it("reads local pages end to end and exports the items", async () => {
+    const dir = workdir("web")
+    const args = ["run", "--source", "web", "--subject", "local", "--rate-ms", "0", "--json", "--store", "store"]
+    for (const page of ["news.html", "docs.html", "report.pdf", "shell.html"]) args.push("--query", `${base}/${page}`)
+    expect((await cli(["init", "store"], { cwd: dir })).code).toBe(0)
+    const r = await cli(args, { cwd: dir })
+    const report = r.json<{ connectors: Array<{ newItems: number; tasks: { done: number; failed: number }; failures: Record<string, number> }> }>()
+    // The shell is an empty extraction (no browser transport in the CLI yet): one failed task, the PDF is kept without an item.
+    expect(report.connectors[0]).toMatchObject({ newItems: 2, tasks: { done: 3, failed: 1 }, failures: { empty: 1 } })
+    expect(r.code).toBe(1)
+
+    const exported = await cli(["export", "--store", "store", "--source", "web"], { cwd: dir })
+    expect(exported.code).toBe(0)
+    const rows = exported.stdout.trim().split("\n").map((l) => JSON.parse(l) as { title: string; subjects: Array<{ label: string }>; authorRef?: string; ext: { extraction: string } })
+    expect(rows.map((x) => x.title).sort()).toEqual(["Configuring retries", "Harbour council approves new ferry timetable"])
+    expect(rows.every((x) => x.subjects[0]?.label === "local" && x.ext.extraction === "ok")).toBe(true)
+    expect(rows.find((x) => x.authorRef)?.authorRef).toMatch(/^web:127\.0\.0\.1:\d+\/marta-oyelaran$/)
+  }, 30_000)
+
+  it("plans a task per URL on a dry run", async () => {
+    const dir = workdir("web-dry")
+    const r = await cli(["run", "--source", "web", "--subject", "s", "--query", `${base}/news.html`, "--query", `${base}/news.html/`, "--query", `${base}/docs.html`, "--dry-run", "--json"], { cwd: dir })
+    expect(r.code).toBe(0)
+    // The two spellings of the same page are one task.
+    expect(r.json<{ tasks: unknown[] }>().tasks).toHaveLength(2)
+  })
+})

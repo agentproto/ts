@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><title>Configuring retries - Widget Toolkit Docs</title><meta property="og:site_name" content="Widget Toolkit Docs"></head>
+<body>
+<nav class="sidebar"><ul><li><a href="/docs/intro">Introduction</a></li><li><a href="/docs/retries">Retries</a></li><li><a href="/docs/timeouts">Timeouts</a></li></ul></nav>
+<div class="docs-content">
+<h1>Configuring retries</h1>
+<p>The toolkit retries a failed request when the error is transient. You can change how many attempts are made and how long the client waits between them.</p>
+<h2>Options</h2>
+<p>Pass the <code>retries</code> option to the client constructor. A value of zero turns retries off, and any positive value is the maximum number of extra attempts after the first one.</p>
+<pre><code>const client = new Client({
+  retries: 3,
+  backoff: "exponential"
+})</code></pre>
+<h2>Backoff</h2>
+<p>The delay doubles after every attempt, up to the ceiling set by <code>maxDelay</code>. Jitter is added so that many clients do not retry at the same instant. Read the <a href="https://docs.example.test/docs/timeouts">timeouts guide</a> for the related settings.</p>
+<ul><li>Transient network errors are retried.</li><li>Client errors are never retried.</li></ul>
+</div>
+<footer>Docs built 2026</footer>
+</body>
+</html>

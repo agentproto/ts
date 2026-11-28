@@ -363,3 +363,64 @@ attempts). The report adds, per connector,
   long. The run writes a warning event, releases the store lock and returns;
   their tasks stay `started` (so `resume` redoes them) and their later writes
   are refused.
+
+## Shipped connectors (`@agentproto/collect/connectors`)
+
+Pure entry (no Node built-ins). `shippedConnectors` lists them; the `collect`
+binary registers them by default.
+
+### `web`: an article read by its URL
+
+Capability `read-by-url`; transports `http`, then `browser` (declared: the
+engine records that no browser transport is available until one is supplied);
+access `none`; no counters; default pace one request per second per host.
+
+- **Plan.** One task per URL, with the canonical URL as task id and kind
+  `read` (never sampled). URLs come from `sources[].options.urls` (array of
+  strings) and from queries whose text is an http(s) URL (the query's subject
+  labels the item, `source.instance` becomes `sourceInstance`). An entry that
+  is not a URL becomes a task that fails visibly (cause `other`) instead of
+  being dropped. Other connectors queue articles with
+  `webTask(url, { subjects?, sourceInstance?, query?, from? })`, which gives
+  the same task id for the same canonical URL.
+- **Fetch.** `http` with an HTML `Accept` header. A 2xx HTML page whose text
+  extraction is empty (a script-only shell, a redirect stub) throws an `empty`
+  transport error with its body, so the raw is kept and the engine falls back
+  to the next transport. A non-HTML content type (`application/pdf`, others)
+  is stored as a raw (`pdf` or `bin`) and yields no item. 401, 403, 429 and
+  challenge pages follow the transport's classification.
+- **Parse** (pure, replayable on stored raws): `extractArticle(html, url)`.
+  A small tolerant HTML tokenizer written for this package (none of the HTML
+  libraries in the monorepo is a dependency of a shipped package, and they
+  are far heavier than needed) feeds a readability-style scorer: paragraph
+  density, comma and length bonuses spread over every ancestor, class and id
+  hints, a link-density penalty, and removal of navigation, footers, asides,
+  forms, scripts, hidden elements, share bars, related lists and comment
+  threads. Paragraph breaks are kept (`\n\n`), `pre` blocks keep their
+  lines, list items start with `- `.
+  - title: `og:title`, then `<title>` (the site suffix is trimmed), then the
+    first `h1`;
+  - author: JSON-LD, `meta author`, `article:author`, `rel=author`,
+    `itemprop=author`, byline elements, then a leading `By Name` line;
+  - `publishedAt`: `article:published_time`, JSON-LD `datePublished`, other
+    date metas, then `<time datetime>`; a bare day stays a day;
+  - `language`: `html lang`, then `og:locale` (primary subtag);
+  - `canonicalUrl`: `link rel=canonical` when it stays on the same site, else
+    the cleaned final URL; the item id is `web:` plus the hash of it;
+  - `outboundLinks`: links of the kept text only, absolute, canonical,
+    de-duplicated, with same-page anchors and self links removed;
+  - `wordCount`, `textTruncated` (cap of 200 000 characters, cut on a
+    paragraph boundary), `hasMedia`;
+  - fewer than 15 words counts as an empty extraction.
+- **Item.** `kind: article`, `source: web`, `contentId` from the text
+  fingerprint, `authorRef: web:<domain>/<author-slug>` with an `Actor` record
+  when an author is found, and `ext`:
+  `{ site, extractedAuthor?, extraction: "ok" | "empty" | "not_html" | "blocked", paywalled? }`.
+  Only `ok` pages produce an item; the other statuses are the reason no item
+  was written. `paywalled` is set when the page's JSON-LD says the content is
+  not free.
+
+```sh
+collect run --source web --subject docs --query https://example.com/post
+```
+

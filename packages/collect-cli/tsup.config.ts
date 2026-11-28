@@ -12,6 +12,6 @@ export default createTsupConfig({
   format: ["esm"],
   splitting: false,
   dts: { entry: { index: "src/index.ts" } },
-  external: ["@agentproto/collect", "@agentproto/collect/node", "yaml", "zod", /^node:/],
+  external: ["@agentproto/collect", "@agentproto/collect/connectors", "@agentproto/collect/node", "yaml", "zod", /^node:/],
   noExternal: [],
 })
