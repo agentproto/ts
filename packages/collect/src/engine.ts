@@ -512,8 +512,13 @@ export function createCollector(options: CollectorOptions): Collector {
         }
       })
     // The task log keeps the last record of a task: every record of a charged task says so, whatever its state.
-    const record = (r: Omit<TaskRecord, "updatedAt">) =>
-      write(() => store.appendTask(runId, { ...r, ...(counted.has(r.taskId) || r.status === "started" ? { charged: true } : {}), updatedAt: iso() }))
+    // Synchronous: the flag is read at the moment the record is built, inside the write queue.
+    const taskRecord = (r: Omit<TaskRecord, "updatedAt">): TaskRecord => ({
+      ...r,
+      ...(counted.has(r.taskId) || r.status === "started" ? { charged: true } : {}),
+      updatedAt: iso(),
+    })
+    const record = (r: Omit<TaskRecord, "updatedAt">) => write(() => store.appendTask(runId, taskRecord(r)))
 
     if (mode === "new") await store.createRun(runId, recipe, connectorModules ? { connectorModules } : undefined)
     await emit("run.start", { mode, recipeName: recipe.name })
@@ -1169,16 +1174,15 @@ export function createCollector(options: CollectorOptions): Collector {
         // Follow-ups take their slots before the parent's slot is released.
         for (const f of followUps) {
           registerSlot(f)
-          await store.appendTask(runId, {
+          await store.appendTask(runId, taskRecord({
             taskId: f.key,
             connector: connector.id,
             status: "pending",
             order: f.order,
             payload: payloadOf(f.task),
-            updatedAt: iso(),
-          })
+          }))
         }
-        await store.appendTask(runId, {
+        await store.appendTask(runId, taskRecord({
           taskId: entry.key,
           connector: connector.id,
           status: "done",
@@ -1187,8 +1191,7 @@ export function createCollector(options: CollectorOptions): Collector {
           payload: payloadOf(entry.task),
           escalations: entry.escalations,
           counters: { ...counters, durationMs: clock.now() - entry.t0 },
-          updatedAt: iso(),
-        })
+        }))
       })
       if (outcome.v === "bail") return // stays pending
       if (outcome.v === "stopped") return skip(entry, "challenge", "challenge")

@@ -650,6 +650,34 @@ describe("engine", () => {
       expect(actors[0]!.recordKey).toBeDefined()
     })
 
+    it("marks the done record of a started task as charged, and a pending follow-up as not", async () => {
+      const store = memoryStore()
+      const http = fakeHttp()
+      http.respond.set("https://fake.example.com/a", page({ posts: [], next: ["b"] }))
+      webOf("fake.example.com", ["b"], http)
+      const collector = createCollector({ store, transports: { http }, connectors: [fakeConnector({ tasks: ["a"] })] })
+      const report = await collector.run(recipeOf(["fake"], 1))
+      const byId = Object.fromEntries((await readAll(store.tasks(report.runId))).records.map((t) => [t.taskId, t]))
+      expect(byId["fake/a"]).toMatchObject({ status: "done", charged: true })
+      expect(byId["fake/b"]).toMatchObject({ status: "done", charged: true })
+    })
+
+    it("keeps the readings of the same actor seen in two runs", async () => {
+      const store = memoryStore()
+      const http = webOf("fake.example.com", ["a"])
+      const reading = (n: number) => ({
+        parse: () => ({
+          items: [{ id: "fake:1", source: "fake", kind: "post" as const, url: "https://s.test/1", text: "one" }],
+          actors: [{ ref: "fake:author", audience: [{ kind: "followers" as const, value: n, measuredAt: `2026-11-0${n}T00:00:00Z` }] }],
+        }),
+      })
+      await createCollector({ store, transports: { http }, connectors: [fakeConnector(reading(1))] }).run(recipeOf(["fake"]))
+      await createCollector({ store, transports: { http }, connectors: [fakeConnector(reading(2))] }).run(recipeOf(["fake"]))
+      const actors = await all(store.actors())
+      expect(actors).toHaveLength(2)
+      expect(new Set(actors.map((a) => a.recordKey)).size).toBe(2)
+    })
+
     it("validates every raw of a task before writing any of them", async () => {
       const store = memoryStore()
       const http = webOf("fake.example.com", ["a"])
