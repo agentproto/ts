@@ -77,9 +77,11 @@ export async function runRun(argv: string[], io: Io): Promise<ExitCode> {
         tasks.push({ connector: id, id: task.id, ...(task.kind ? { kind: task.kind } : {}), params: task.params })
       }
     }
-    if (values.json) outJson(io, { dryRun: true, tasks })
+    if (values.json) outJson(io, { dryRun: true, tasks, sampling: recipe.sampling ?? null, lookahead: recipe.lookahead ?? null })
     else {
       out(io, `dry run: ${tasks.length} planned task${tasks.length === 1 ? "" : "s"}, nothing fetched or written`)
+      if (recipe.sampling) out(io, "sampling (bands, quotas, caps) applies to what the tasks return and is not simulated")
+      if (recipe.lookahead !== undefined) out(io, `lookahead: ${recipe.lookahead}`)
       if (tasks.length) out(io, table(tasks.map((t) => [t.connector, t.id, t.kind ?? "", JSON.stringify(t.params)])))
     }
     return 0

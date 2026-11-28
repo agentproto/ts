@@ -198,6 +198,23 @@ describe("usage errors and store errors", () => {
     expect((await cli(["reparse", "--into", join(dir, "afile", "sub"), "--store", store], { cwd: dir })).code).toBe(2)
   })
 
+  it("accepts the sampling fields (quota, keepMissingMetric, lookahead) and rejects bad ones", async () => {
+    const dir = workdir("sampling")
+    const file = join(dir, "r.yaml")
+    const base = `connectors:\n  - ${FAKE}\nsources:\n  - connector: fake\n    options: { base: "http://127.0.0.1:1" }\n    queries:\n      - { text: a, subject: s }\n`
+    writeFileSync(file, `${base}sampling:\n  keepMissingMetric: true\n  bands:\n    - { metric: views, min: 10, max: 500, quota: 5 }\nlookahead: 4\n`)
+    const ok = await cli(["run", file, "--dry-run", "--json"], { cwd: dir })
+    expect(ok.code).toBe(0)
+    expect(ok.json<{ lookahead: number; sampling: { bands: Array<{ quota: number }> } }>()).toMatchObject({ lookahead: 4, sampling: { bands: [{ quota: 5 }] } })
+    const text = await cli(["run", file, "--dry-run"], { cwd: dir })
+    expect(text.stdout).toContain("lookahead: 4")
+    writeFileSync(file, `${base}sampling:\n  bands:\n    - { metric: views, quota: -1 }\nlookahead: 0\n`)
+    const bad = await cli(["run", file, "--dry-run"], { cwd: dir })
+    expect(bad.code).toBe(2)
+    expect(bad.stderr).toContain("sampling.bands[0].quota")
+    expect(bad.stderr).toContain("lookahead")
+  })
+
   it("rejects an invalid recipe, naming the path and the issue", async () => {
     const dir = workdir("badrecipe")
     const file = join(dir, "r.yaml")
