@@ -57,6 +57,8 @@ export const TaskRecord = z.object({
       durationMs: z.number().nonnegative(),
     })
     .optional(),
+  /** The task took budget (it has a `started` record), whatever its state is now. */
+  charged: z.boolean().optional(),
   /** Transport changes the task went through (`http` to `browser`). */
   escalations: z.array(z.object({ from: z.string(), to: z.string() })).optional(),
   /** The task as the connector planned it (`id`, `kind`, `params`), so a run can be resumed from its log alone. */
@@ -245,6 +247,7 @@ export function dropRedone<T>(source: Reader<T>, tag: (r: T) => string | undefin
 /** Records without a `recordKey` (not written by the engine) are never dropped. */
 export const observationRedoKey = (o: Observation) => o.recordKey
 export const pickupRedoKey = (p: Pickup) => p.recordKey
+export const actorRedoKey = (a: Actor) => a.recordKey
 
 /** Dedup key kinds. Keys are `<kind>:<value>`. */
 export function seenKey(kind: "id" | "url" | "content", value: string): string {

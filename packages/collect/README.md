@@ -64,10 +64,10 @@ filesystem (Node built-ins only).
   requests a page makes by itself are outside the engine.
   Start order is guaranteed per lane (by global order key) and non-browser
   tasks start first; there is no global order across the two lanes, by design.
-  Each engine-written observation and pickup carries a `recordKey` (hash of run,
+  Each engine-written observation, pickup and actor carries a `recordKey` (hash of run,
   task, raw hash and position in the parse output): readers keep the first
   record of a key, so a task redone after a crash that fetches the same bytes never double-counts (a page whose bytes changed is a new raw and a new reading) while
-  distinct readings with equal values are all kept. Each task start is recorded
+  distinct readings with equal values are all kept. Limitation: two raws of the same task with identical bytes share record keys, so the second copy is dropped (identical bytes give identical readings). Each task start is recorded
   once (`started`) and charges the cap budget, so a crash after a start still
   counts. Resuming a run with no plan file plans it again from the frozen recipe.
   Also a per-connector cap, one writer, and the store lock held for the whole
@@ -77,7 +77,8 @@ filesystem (Node built-ins only).
   `resume(runId)` reloads the frozen recipe, the plan and the task log, never
   refetches a `done` task, and redoes `pending`, `failed` and `skipped` ones in
   their recorded global order. Caps are restored from the task states: a
-  retried failed task takes no new budget.
+  retried failed task takes no new budget, and a task that took budget keeps its
+  charge (`charged` on its records) even when it ends `skipped`.
   `computeCoverage(store, connectors)` gives the coverage cells;
   `withPrimaryMetric` counts only a declared primary counter. The transports are
   contracts only here (`HttpTransport`, `BrowserTransport`, `SecretsPort`,

@@ -22,6 +22,7 @@ import {
   StoreVersionError,
   TaskRecord,
   assertSafeName,
+  actorRedoKey,
   dropRedone,
   itemSeenKeys,
   observationRedoKey,
@@ -449,7 +450,7 @@ class DiskStore implements CollectStore {
     await this.append(this.p("actors", `${sourceOf(parsed.ref)}.jsonl`), parsed)
   }
   actors(source?: string) {
-    return this.multi("actors", source, Actor)
+    return dropRedone(this.multi("actors", source, Actor), actorRedoKey)
   }
   async appendPickup(p: Pickup) {
     await this.append(this.p("pickups.jsonl"), Pickup.parse(p))
