@@ -20,6 +20,11 @@ export interface HoldsContractContext {
   /** The engine under test, over that journal, drawing on `asset`. */
   engine: (storage: StoragePort) => HoldEngine
   asset: string
+  /**
+   * Optional: the same engine drawing on another asset over the same journal. When given, the
+   * `key_conflict` denial (one key, one asset) is checked; when absent, that part of HOLD-14 is skipped.
+   */
+  engineFor?: (storage: StoragePort, asset: string) => HoldEngine
 }
 
 /** A journal whose `commit` can lose its acknowledgement: the write lands (or not), then the call throws. */
@@ -218,6 +223,84 @@ export function holdsContractCases(ctx: HoldsContractContext): ConformanceCase[]
         const swept = await engine.sweep("a", { olderThanMs: 1 })
         check(swept.length === 0, `sweep released ${JSON.stringify(swept)} a hold that was already captured`)
         check((await bal()) === 60, "sweep undid a capture that landed")
+      },
+    },
+    {
+      name: "HOLD-11 a settle or release on a hold nothing wrote answers `absent` and writes nothing",
+      run: async () => {
+        const { storage, engine } = await fresh(100)
+        const ghost = { holdId: "ghost", accountId: "a", asset: ctx.asset, reserved: 40, draws: [], createdAt: T() }
+        const before = (await storage.loadEvents("a")).length
+        const s = await engine.settle(ghost, 25)
+        check(s.status === "absent" && s.charged === 0 && s.released === 0 && !s.replayed, `settle on an absent hold answered ${JSON.stringify(s)}`)
+        const r = await engine.release(ghost)
+        check(r.status === "absent" && r.charged === 0 && r.released === 0, `release on an absent hold answered ${JSON.stringify(r)}`)
+        check((await storage.loadEvents("a")).length === before, "a settle on an absent hold wrote to the journal")
+        check((await engine.reconcile("a", "ghost")).status === "absent", "reconcile invented the absent hold")
+        // A real release is not absent: it carries a release entry.
+        const h = await engine.hold({ accountId: "a", key: "real", amount: 10 })
+        check(h.ok, "hold refused")
+        if (!h.ok) return
+        check((await engine.release(h.hold)).status === "released", "a real release was not `released`")
+      },
+    },
+    {
+      name: "HOLD-12 reconcile answers `released` once a hold gave its reserve back, `confirmed` once it captured",
+      run: async () => {
+        const { engine } = await fresh(100)
+        const a = await engine.hold({ accountId: "a", key: "rel", amount: 10 })
+        const b = await engine.hold({ accountId: "a", key: "zero", amount: 10 })
+        const c = await engine.hold({ accountId: "a", key: "part", amount: 10 })
+        check(a.ok && b.ok && c.ok, "hold refused")
+        if (!a.ok || !b.ok || !c.ok) return
+        check((await engine.reconcile("a", "rel")).status === "reserved", "an open hold was not `reserved`")
+        await engine.release(a.hold)
+        check((await engine.reconcile("a", "rel")).status === "released", "a released hold was not `released`")
+        const z = await engine.settle(b.hold, 0)
+        check(z.status === "released", `a settle of 0 answered ${z.status}`)
+        check((await engine.reconcile("a", "zero")).status === "released", "a settle of 0 was not `released`")
+        await engine.settle(c.hold, 4)
+        check((await engine.reconcile("a", "part")).status === "confirmed", "a partial capture was not `confirmed`")
+      },
+    },
+    {
+      name: "HOLD-13 a sweep whose close stays uncertain leaves the hold open, reports nothing, and a later sweep releases it",
+      run: async () => {
+        const mode = { failNext: "none" as "none" | "applied" | "dropped" }
+        const { storage, bal } = await fresh(100)
+        const engine = ctx.engine(flaky(storage, mode))
+        const h = await engine.hold({ accountId: "a", key: "orphan", amount: 30 })
+        check(h.ok, "hold refused")
+        ctx.clock.advance(3_600_000)
+        mode.failNext = "dropped"
+        const swept = await engine.sweep("a", { olderThanMs: 1 })
+        check(swept.length === 0, `an uncertain close was reported as swept: ${JSON.stringify(swept)}`)
+        check((await engine.reconcile("a", "orphan")).status === "reserved", "the hold was closed although the write was dropped")
+        check((await bal()) === 70, "the balance moved although nothing was written")
+        const again = await engine.sweep("a", { olderThanMs: 1 })
+        check(again.length === 1 && again[0] === "orphan", `the next sweep answered ${JSON.stringify(again)}`)
+        check((await bal()) === 100, "the next sweep did not give the reserve back")
+      },
+    },
+    {
+      name: "HOLD-14 a denied hold names its reason and writes nothing: invalid_amount, insufficient_funds, key_conflict",
+      run: async () => {
+        const { storage, engine, bal } = await fresh(100)
+        const n = (await storage.loadEvents("a")).length
+        for (const amount of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+          const r = await engine.hold({ accountId: "a", key: `bad${amount}`, amount })
+          check(!r.ok && r.status === "denied" && r.reason === "invalid_amount", `amount ${amount} answered ${JSON.stringify(r)}`)
+        }
+        const poor = await engine.hold({ accountId: "a", key: "big", amount: 1_000 })
+        check(!poor.ok && poor.status === "denied" && poor.reason === "insufficient_funds", `an unaffordable hold answered ${JSON.stringify(poor)}`)
+        check((await storage.loadEvents("a")).length === n && (await bal()) === 100, "a denied hold wrote to the journal")
+        if (ctx.engineFor) {
+          const first = await engine.hold({ accountId: "a", key: "shared", amount: 10 })
+          check(first.ok, "hold refused")
+          const other = await ctx.engineFor(storage, `${ctx.asset}-other`).hold({ accountId: "a", key: "shared", amount: 10 })
+          check(!other.ok && other.status === "denied" && other.reason === "key_conflict", `a key reused on another asset answered ${JSON.stringify(other)}`)
+          check((await bal()) === 90, "a key conflict changed the balance")
+        }
       },
     },
   ]
