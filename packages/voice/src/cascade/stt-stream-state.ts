@@ -158,6 +158,11 @@ export class SttStreamState {
   }
 
   close(): void {
+    this.open = false
+    this.muted = false
+    this.mutedSamples = 0
+    this.pendingFinal = null
+    this.pendingWhy = null
     this.stream?.close()
   }
 }

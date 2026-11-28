@@ -96,6 +96,7 @@ export class UtteranceBuffer {
   // keeping: the silence that piles up while the assistant speaks or the caller
   // listens would otherwise be uploaded to file STT for nothing.
   trimLeadingSilence(): void {
+    if (this.chunks.length === 0) return
     while (
       this.samples - this.chunks[0]!.length >= this.o.preRollSamples &&
       this.chunks.length > 1
