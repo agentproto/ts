@@ -221,7 +221,11 @@ describe("tab-tools profile", () => {
       expect(detectChallengeInBody(200, "text/html", long)).toBeUndefined()
       expect(detectChallengeInBody(403, "text/html", long)).toBeDefined()
       expect(detectChallengeInBody(200, "text/html", '<html><body><div class="cf-turnstile"></div>Please wait</body></html>')).toBe("cf-turnstile")
-      expect(detectChallengeInBody(200, "text/html", `<html><body>${"<p>x</p>".repeat(900)}<div id="px-captcha"></div></body></html>`)).toBe("px-captcha")
+      // A strong container fires even when the visible text is well over the short-page limit.
+      const longText = "<p>A long article about many things.</p>".repeat(200)
+      const visible = longText.replace(/<[^>]*>/g, "").length
+      expect(visible).toBeGreaterThanOrEqual(3000)
+      expect(detectChallengeInBody(200, "text/html", `<html><body>${longText}<div id="px-captcha"></div></body></html>`)).toBe("px-captcha")
     })
 
     it("detects a challenge page in a fetched response", () => {
