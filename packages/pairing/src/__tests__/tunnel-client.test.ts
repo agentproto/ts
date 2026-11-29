@@ -444,19 +444,23 @@ describe("recoverPairing", () => {
     const d = await startDaemon({ autoConfirmPending: true })
     daemon = d
     const { WebSocket } = countingWebSocket()
-    const pending = await pairFromOffer(await d.offer(), { WebSocket, clientName: "phone@test" })
+    const pending = await pairFromOffer(await d.offer(), {
+      WebSocket,
+      clientName: "phone@test",
+      recoveryStore: createMemoryRecoveryStore(),
+    })
     const first = await pending.confirm()
     await vi.waitFor(() => expect(d.rendezvous.stats.parked).toBeGreaterThanOrEqual(2))
 
     // The browser forgot everything but the recovery record.
-    const recoveryStore = createMemoryRecoveryStore([pending.recovery])
+    const recoveryStore = createMemoryRecoveryStore([pending.recovery!])
     const store = createMemoryCredentialStore()
-    const recovered = await recoverPairing(pending.recovery, { recoveryStore, store, WebSocket, ...FAST })
+    const recovered = await recoverPairing(pending.recovery!, { recoveryStore, store, WebSocket, ...FAST })
     expect(recovered.fingerprint).toBe(first.fingerprint)
     expect((await store.get(recovered.id))?.pairRoot).toBeDefined()
     // The secret was renewed and the write-ahead cleared.
     const kept = await recoveryStore.get(first.fingerprint)
-    expect(kept?.secret).not.toBe(pending.recovery.secret)
+    expect(kept?.secret).not.toBe(pending.recovery!.secret)
     expect(kept?.pending).toBeUndefined()
 
     // The new credential serves requests.
@@ -474,7 +478,7 @@ describe("recoverPairing", () => {
     ])
     expect(outcome).toBe("still not connected")
     await expect(
-      recoverPairing(pending.recovery, {
+      recoverPairing(pending.recovery!, {
         recoveryStore: createMemoryRecoveryStore(),
         WebSocket,
         ...FAST,
@@ -489,14 +493,30 @@ describe("recoverPairing", () => {
     const d = await startDaemon({ autoConfirmPending: true })
     daemon = d
     const { WebSocket } = countingWebSocket()
-    const pending = await pairFromOffer(await d.offer(), { WebSocket, clientName: "phone@test" })
+    const pending = await pairFromOffer(await d.offer(), {
+      WebSocket,
+      clientName: "phone@test",
+      recoveryStore: createMemoryRecoveryStore(),
+    })
     await pending.confirm()
     await vi.waitFor(() => expect(d.rendezvous.stats.parked).toBeGreaterThanOrEqual(2))
     expect(await d.registry.revoke("phone@test")).toBe(true)
-    const recoveryStore = createMemoryRecoveryStore([pending.recovery])
-    await expect(recoverPairing(pending.recovery, { recoveryStore, WebSocket, ...FAST })).rejects.toMatchObject({
+    const recoveryStore = createMemoryRecoveryStore([pending.recovery!])
+    await expect(recoverPairing(pending.recovery!, { recoveryStore, WebSocket, ...FAST })).rejects.toMatchObject({
       code: "revoked",
     })
-    expect(await recoveryStore.get(pending.recovery.fingerprint)).toBeUndefined()
+    expect(await recoveryStore.get(pending.recovery!.fingerprint)).toBeUndefined()
   }, 30_000)
+})
+
+describe("recovery registration is opt-in", () => {
+  it("registers nothing without a recoveryStore", async () => {
+    const d = await startDaemon({ autoConfirmPending: true })
+    daemon = d
+    const { WebSocket } = countingWebSocket()
+    const pending = await pairFromOffer(await d.offer(), { WebSocket, clientName: "phone@test" })
+    expect(pending.recovery).toBeUndefined()
+    await pending.confirm()
+    await vi.waitFor(() => expect(d.rendezvous.stats.parked).toBe(2)) // cur + prev only
+  }, 20_000)
 })

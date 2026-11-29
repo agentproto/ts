@@ -81,9 +81,11 @@ export interface PairFromOfferOptions extends ChannelTimeouts {
   clientName?: string
   /** Where `confirm()` stores the credential. Omit to only get it back. */
   store?: CredentialStore
-  /** Where `confirm()` also keeps the recovery record (the secret that lets
-   *  this browser reattach without a QR after it loses the credential). The
-   *  page adds its own redundant copies from `PendingPairing.recovery`. */
+  /** Opt in to QR-less recovery: when set, a recovery secret is registered with
+   *  the daemon and `confirm()` keeps its record here. A caller that keeps the
+   *  record itself (the pair page) passes a store too and reads
+   *  `PendingPairing.recovery`. Omitted: nothing is registered, and the daemon
+   *  runs no recovery loop for this pairing. */
   recoveryStore?: RecoveryStore
   /** WebSocket constructor. Default: the global `WebSocket`. */
   WebSocket?: WebSocketConstructor
@@ -113,7 +115,7 @@ export interface PendingPairing {
   code: string
   /** The recovery record for this pairing (secret included): keep it in as
    *  many independent places as possible, right when the pairing is confirmed. */
-  recovery: RecoveryRecord
+  recovery?: RecoveryRecord
   /** Build the credential without persisting it, so a caller can wait for the
    *  daemon's confirmation before it stores anything. */
   credential(): Promise<PairCredential>
@@ -144,8 +146,8 @@ export async function pairFromOffer(
 
   // A fresh recovery secret, registered with the daemon inside the sealed hello
   // (only its route and a hash of its proof go over; the secret stays here).
-  const recoverySecret = generateRecoverySecret()
-  const recovery = await recoveryRegistration(recoverySecret)
+  const recoverySecret = opts.recoveryStore ? generateRecoverySecret() : null
+  const recovery = recoverySecret ? await recoveryRegistration(recoverySecret) : undefined
 
   let channel: Awaited<ReturnType<typeof openChannel>>
   try {
@@ -159,7 +161,7 @@ export async function pairFromOffer(
       daemonX25519Pub: offer.daemonX25519Pub,
       daemonEd25519Pub: offer.daemonEd25519Pub,
       clientName,
-      recovery,
+      ...(recovery ? { recovery } : {}),
       WebSocket: opts.WebSocket ?? defaultWebSocket(),
       ...(opts.dialTimeoutMs !== undefined ? { dialTimeoutMs: opts.dialTimeoutMs } : {}),
       ...(opts.handshakeTimeoutMs !== undefined ? { handshakeTimeoutMs: opts.handshakeTimeoutMs } : {}),
@@ -218,7 +220,7 @@ export async function pairFromOffer(
     }
   }
 
-  const recoveryRecord: RecoveryRecord = {
+  const recoveryRecord: RecoveryRecord | undefined = recoverySecret ? {
     v: 1,
     fingerprint: offer.fingerprint,
     name: daemon.name,
@@ -227,18 +229,18 @@ export async function pairFromOffer(
     daemonEd25519Pub: offer.daemonEd25519Pub,
     rendezvousUrl: offer.rendezvousUrl,
     secret: recoverySecret,
-  }
+  } : undefined
 
   return {
     daemon,
-    recovery: recoveryRecord,
+    ...(recoveryRecord ? { recovery: recoveryRecord } : {}),
     clientFingerprint: channel.clientFingerprint,
     code: clientCode(channel.clientFingerprint),
     credential: buildCredential,
     async confirm() {
       const credential = await buildCredential()
       await opts.store?.put(credential)
-      await opts.recoveryStore?.put(recoveryRecord).catch(() => {})
+      if (recoveryRecord) await opts.recoveryStore?.put(recoveryRecord).catch(() => {})
       return credential
     },
     cancel() {

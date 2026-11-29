@@ -233,7 +233,7 @@ export function startPairPage(root: HTMLElement): void {
       await putVerified(pairStore(), credential)
       // The recovery secret, in its redundant homes (cookie + IndexedDB). A
       // failure here only costs the QR-less recovery, never the pairing.
-      await recoveryStore().put(pending.recovery).catch(() => {})
+      if (pending.recovery) await recoveryStore().put(pending.recovery).catch(() => {})
       client.close()
       const reg = await registerPairingWorker(credential.id)
       // A worker already running for this daemon (a re-pair after a revoke
@@ -276,7 +276,7 @@ export function startPairPage(root: HTMLElement): void {
           p("Running the end-to-end handshake through the rendezvous."),
         ),
       )
-      const pending = await pairFromOffer(offer, { store: pairStore(), clientName: deviceName() })
+      const pending = await pairFromOffer(offer, { store: pairStore(), recoveryStore: recoveryStore(), clientName: deviceName() })
       // The handshake verified the daemon against the offer's key; checked
       // again anyway so nothing foreign can reach the store.
       if (mode.kind === "daemon" && pending.daemon.fingerprint !== mode.fingerprint) {

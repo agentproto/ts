@@ -45,6 +45,7 @@ interface CookieStoreLike {
     path?: string
     expires?: number
     sameSite?: "strict" | "lax" | "none"
+    secure?: boolean
     domain?: string | null
   }): Promise<void>
   delete(options: { name: string; path?: string }): Promise<void>
@@ -115,6 +116,8 @@ export function createCookieRecoveryStore(opts: CookieRecoveryOptions = {}): Rec
           path: pathOf(record.fingerprint),
           expires: Date.now() + MAX_AGE_S * 1000,
           sameSite: "strict",
+          // Required: a `__Secure-` cookie without the attribute is rejected.
+          secure: true,
           domain: null,
         })
         return

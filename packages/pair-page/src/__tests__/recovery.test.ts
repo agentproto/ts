@@ -39,7 +39,7 @@ describe("cookie recovery store", () => {
     const store = createCookieRecoveryStore({ cookieStore: api, document: null })
     await store.put(record)
     const c = jar.get(recoveryCookieName(FP))
-    expect(c?.opts).toMatchObject({ path: `/d/${FP}`, sameSite: "strict", domain: null })
+    expect(c?.opts).toMatchObject({ path: `/d/${FP}`, sameSite: "strict", secure: true, domain: null })
     expect(recoveryCookieName(FP).startsWith("__Secure-")).toBe(true)
     expect(await store.get(FP)).toEqual(record)
     await store.delete(FP)

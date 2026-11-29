@@ -139,7 +139,7 @@ describe("pairing recovery", () => {
     await expect(recoverWith(rv, secret, next, old.daemon, "phone")).rejects.toThrow()
   }, 15_000)
 
-  it("rejects a wrong secret and disables recovery after the failure ceiling", async () => {
+  it("counts wrong proofs, throttles past the ceiling, and never locks the owner out", async () => {
     const rv = new FakeRendezvous()
     const registry = make(rv, { recoveryMaxFailures: 2 })
     const secret = "e".repeat(43)
@@ -155,13 +155,11 @@ describe("pairing recovery", () => {
       ).rejects.toThrow()
     }
     await expect.poll(async () => (await fileRecord()).recovery.failures).toBe(2)
-    expect(lines.some(l => l.includes("recovery") && l.includes("disabled"))).toBe(true)
-    // Even the right secret is now refused: nothing parks on the route.
-    await expect(recoverWith(rv, secret, next, old.daemon, "phone")).rejects.toThrow()
-    // An authenticated reconnect re-enables it.
-    const c = await reconnect(rv, old.pairRoot, old.daemon, "phone")
-    await c.ready()
-    await c.close().catch(() => {})
+    expect(lines.some(l => l.includes("throttling"))).toBe(true)
+    // The counter stops at the ceiling and the right secret still recovers.
+    const { client } = await recoverWith(rv, secret, next, old.daemon, "phone")
+    await client.ready()
+    await client.close().catch(() => {})
     await expect.poll(async () => (await fileRecord()).recovery.failures).toBe(0)
   }, 20_000)
 

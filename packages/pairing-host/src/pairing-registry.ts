@@ -75,7 +75,7 @@
  * (its epoch loops are restarted, so the old key stops working) and the
  * client's next recovery registration replaces the verifier (the secret is
  * single-use). Comparison is constant-time, wrong proofs count toward a
- * ceiling (`recoveryMaxFailures`, reset by any authenticated session), the
+ * ceiling (`recoveryMaxFailures`, reset by any authenticated session) that only throttles further wrong proofs — the route is public to the broker, so wrong proofs must never lock the owner out, the
  * registration expires (`recoveryTtlMs`, extended by every authenticated
  * reconnect), and a revoked pairing's tombstone answers the same route with
  * `pairing_revoked`. A pairing without a registration behaves exactly as before.
@@ -403,8 +403,8 @@ export interface PairingRegistryDeps {
   /** How long a recovery registration stays valid after it was made or last
    *  extended by an authenticated reconnect. Default 30 days. */
   recoveryTtlMs?: number
-  /** Wrong recovery proofs tolerated before recovery is disabled for the
-   *  pairing (until an authenticated reconnect). Default 5. */
+  /** Wrong recovery proofs counted (and logged) before further ones are
+   *  throttled. A correct proof is never refused for it. Default 5. */
   recoveryMaxFailures?: number
 }
 
@@ -470,6 +470,7 @@ const DEFAULT_HANDSHAKE_TIMEOUT_MS = 110_000
 const DEFAULT_REVOKED_GRACE_MS = 14 * 86_400_000
 const DEFAULT_RECOVERY_TTL_MS = 30 * 86_400_000
 const DEFAULT_RECOVERY_MAX_FAILURES = 5
+const RECOVERY_THROTTLE_MS = 1_000
 
 function defaultPairingsPath(): string {
   return join(homedir(), ".agentproto", "pairings.json")
@@ -1251,7 +1252,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
   function recoveryUsable(rec: PairingRecord): boolean {
     const r = rec.recovery
     return (
-      !!r && !rec.legacy && r.failures < recoveryMaxFailures && Date.parse(r.expiresAt) > now()
+      !!r && !rec.legacy && Date.parse(r.expiresAt) > now()
     )
   }
 
@@ -1268,12 +1269,20 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
         const reg = record.recovery
         if (!reg || !recoveryUsable(record)) return false
         // Constant-time on the HASH of the proof; the proof itself is never stored.
+        // A correct proof is always honoured (until expiry): the route is public to
+        // the broker, so wrong proofs must not be able to lock the owner out.
         if (constantTimeEqual(await recoveryVerifier(presented), reg.verifier)) return true
-        reg.failures += 1
-        if (reg.failures >= recoveryMaxFailures) {
-          log(`[pairing] recovery for ${codeForFingerprint(record.fingerprint)} disabled after ${reg.failures} wrong proofs`)
+        if (reg.failures < recoveryMaxFailures) {
+          reg.failures += 1
+          if (reg.failures >= recoveryMaxFailures) {
+            log(`[pairing] recovery for ${codeForFingerprint(record.fingerprint)}: ${reg.failures} wrong proofs, throttling further ones`)
+          }
+          void persist().catch(err => log(`[pairing] recovery failure persist failed: ${errMsg(err)}`))
+        } else {
+          // Past the ceiling: slow every further guess (256-bit secret, so guessing is
+          // infeasible anyway) without burning the owner's budget or the disk.
+          await new Promise(resolve => setTimeout(resolve, RECOVERY_THROTTLE_MS))
         }
-        void persist().catch(err => log(`[pairing] recovery failure persist failed: ${errMsg(err)}`))
         return false
       },
       onPaired: async (session, _hello) => {
