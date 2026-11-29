@@ -249,10 +249,15 @@ export function startPairPage(root: HTMLElement): void {
     return
   }
 
-  const runPairing = (offer: string): void => void (async () => {
+  let started = false
+  const runPairing = (offer: string): void => {
+    if (started) return
+    started = true
+    void (async () => {
     try {
       // Ask the browser to keep this origin's data before anything is stored.
-      await requestPersistence(navigator.storage)
+      // Not awaited: some browsers prompt for it, and the offer is ticking.
+      void requestPersistence(navigator.storage)
       // No network: parse and validate what the QR says.
       const info = await inspectOffer(offer)
       if (mode.kind === "daemon" && info.fingerprint !== mode.fingerprint) {
@@ -281,6 +286,7 @@ export function startPairPage(root: HTMLElement): void {
       show(errorView(err))
     }
   })()
+  }
 
   // In a Telegram webview the pairing would not outlive the window, and the
   // offer is single-use: say so first, and only spend it here on request.

@@ -46,10 +46,10 @@ export async function putVerified(store: CredentialStore, credential: PairCreden
     back = await store.get(credential.id)
   } catch (err) {
     throw new CredentialNotKeptError(
-      `the pairing was confirmed but this browser could not read it back (${err instanceof Error ? err.message : String(err)})`,
+      `the pairing was confirmed but this browser could not read it back (${err instanceof Error ? err.message : String(err)}); remove the half-made pairing on the computer with \`agentproto pair revoke\``,
     )
   }
   if (!back || back.id !== credential.id || back.fingerprint !== credential.fingerprint) {
-    throw new CredentialNotKeptError("the pairing was confirmed but this browser did not keep it (storage is not persistent here)")
+    throw new CredentialNotKeptError("the pairing was confirmed but this browser did not keep it (storage is not persistent here); remove the half-made pairing on the computer with `agentproto pair revoke`")
   }
 }

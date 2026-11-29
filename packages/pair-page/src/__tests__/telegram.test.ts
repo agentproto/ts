@@ -9,6 +9,10 @@ describe("isTelegramWebview", () => {
     expect(isTelegramWebview({ userAgent: CHROME, hash: "#v=2&rv=abc", win: {} })).toBe(false)
   })
 
+  it("does not match an unrelated user agent", () => {
+    expect(isTelegramWebview({ userAgent: `${CHROME} Safari/537.36 Telegramish`, hash: "" })).toBe(false)
+  })
+
   it("detects the webview proxy, the WebApp SDK, the user agent and the launch fragment", () => {
     expect(isTelegramWebview({ userAgent: CHROME, hash: "", win: { TelegramWebviewProxy: {} } })).toBe(true)
     expect(isTelegramWebview({ userAgent: CHROME, hash: "", win: { Telegram: { WebApp: {} } } })).toBe(true)
