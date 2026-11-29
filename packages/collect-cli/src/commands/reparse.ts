@@ -21,7 +21,7 @@ import {
 import { initStore } from "@agentproto/collect/node"
 import { type ExitCode, type Io, UsageError, err, out, outJson } from "../io"
 import { parse, positional } from "../args"
-import { loadConnectors, storePathOf } from "../load"
+import { announce, loadConnectors, storePathOf } from "../load"
 import { CONNECTOR_OPTION } from "./connectors"
 import { open } from "./shared"
 
@@ -56,7 +56,7 @@ async function ingestRaw(
   const parsed: ParseResult = await connector.parse({
     connector: connector.id,
     task: CollectTask.parse(task),
-    raw: { ref: entry.ref, url: entry.url, ext: entry.ext, bytes, httpStatus: entry.httpStatus, fetchedAt: entry.fetchedAt, transport: entry.transport as never },
+    raw: { ref: entry.ref, url: entry.url, ext: entry.ext, bytes, httpStatus: entry.httpStatus, contentType: entry.contentType, fetchedAt: entry.fetchedAt, transport: entry.transport as never },
   })
   const keyOf = (kind: string, i: number) => sha256Hex(JSON.stringify([entry.runId ?? "", "reparse", position, entry.hash, kind, i]))
   const items: CollectItem[] = []
@@ -174,6 +174,24 @@ async function realTarget(path: string): Promise<string> {
 
 const inside = (child: string, parent: string) => child === parent || child.startsWith(parent + sep)
 
+/**
+ * Copy into the target the run records the copied raws refer to: the frozen
+ * recipe, the plan entries and the task log entries of those task ids. A
+ * reparse of the rebuilt store then finds each raw's task and is clean.
+ */
+async function copyRuns(source: CollectStore, target: CollectStore, referenced: Map<string, Set<string>>, problems: string[]): Promise<void> {
+  for (const [runId, taskIds] of referenced) {
+    const run = await source.getRun(runId)
+    if (!run) continue
+    await target.createRun(runId, run.recipe, { ...(run.connectorModules ? { connectorModules: run.connectorModules } : {}), origin: "reparse" })
+    const plan = (await source.readPlan(runId))?.filter((e) => taskIds.has(e.taskId))
+    if (plan?.length) await target.writePlan(runId, plan)
+    const log = source.tasks(runId)
+    for await (const t of log) if (taskIds.has(t.taskId)) await target.appendTask(runId, t)
+    if (log.skipped) problems.push(`run ${runId}: ${log.skipped} unreadable line(s) in its task log were not copied`)
+  }
+}
+
 /** The task a raw came from, read from the run's task log; undefined when the raw predates task ids or the log lacks it. */
 async function originalTask(source: CollectStore, cache: Map<string, Map<string, CollectTask>>, entry: RawIndexEntry): Promise<CollectTask | undefined> {
   if (!entry.runId || !entry.taskId) return undefined
@@ -199,8 +217,10 @@ async function originalTask(source: CollectStore, cache: Map<string, Map<string,
  * source (or contain it). Its writer lock is held for the whole rebuild. Each
  * raw is parsed with the task that fetched it (read from the run log); a raw
  * without a task id gets a synthetic task, which is counted and makes the exit
- * code 1. Raw bodies are copied with their index lines, so the new store is
- * complete on its own. Run history is not copied. A signal stops it between
+ * code 1. Raw bodies are copied with their index lines, and so are the recipe, plan and
+ * task log entries of the runs they refer to (they keep no report: the copy is for
+ * reparsing, not for `resume`), so the new store is complete on its own and can be reparsed again with the same tasks. The rest of the run
+ * history (events, sampling, reports) is not copied. A signal stops it between
  * raws: the target is then incomplete and the exit code is 1.
  */
 export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
@@ -210,7 +230,9 @@ export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
   const sourcePath = storePathOf(io, values.store)
   const wanted = resolve(io.cwd, values.into)
 
-  const { registry } = await loadConnectors(values.connector ?? [], io.cwd)
+  const loadedAll = await loadConnectors(values.connector ?? [], io.cwd)
+  announce(io, loadedAll)
+  const { registry } = loadedAll
   const source = await open(sourcePath)
 
   // Reserve the target: it must not exist (not even as a symlink), and its real location must be disjoint from the source.
@@ -258,6 +280,8 @@ export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
     targetLock = await out.acquireLock()
     const writtenActors = new Set<string>()
     const taskCache = new Map<string, Map<string, CollectTask>>()
+    /** Run id to the task ids of the raws copied, so the target can carry the run records they refer to. */
+    const referenced = new Map<string, Set<string>>()
     let position = 0
     const index = source.rawIndex()
     for await (const entry of index) {
@@ -273,6 +297,11 @@ export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
         position++
         continue
       }
+      if (entry.runId && entry.taskId) {
+        const ids = referenced.get(entry.runId) ?? new Set<string>()
+        ids.add(entry.taskId)
+        referenced.set(entry.runId, ids)
+      }
       await out.putRaw({
         connector: entry.connector,
         ext: entry.ext,
@@ -280,6 +309,7 @@ export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
         url: entry.url,
         fetchedAt: entry.fetchedAt,
         httpStatus: entry.httpStatus,
+        contentType: entry.contentType,
         transport: entry.transport,
         runId: entry.runId,
         taskId: entry.taskId,
@@ -311,6 +341,7 @@ export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
       position++
     }
     totals.skippedIndexLines = index.skipped
+    await copyRuns(source, out, referenced, totals.problems)
   } catch (e) {
     // Never leave an empty reservation behind when nothing was written.
     if (!targetLock) await rm(target, { recursive: true, force: true }).catch(() => undefined)

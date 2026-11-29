@@ -18,6 +18,8 @@ export interface TransportErrorOptions {
   body?: Uint8Array
   /** File extension of `body` (without the dot). */
   ext?: string
+  /** `Content-Type` of the failed response, so its body can be decoded later. */
+  contentType?: string
   /** The underlying error, when there is one. */
   origin?: unknown
 }
@@ -28,6 +30,7 @@ export class TransportError extends Error {
   readonly url?: string
   readonly body?: Uint8Array
   readonly ext?: string
+  readonly contentType?: string
   readonly origin?: unknown
   constructor(
     /** Why the transport gave no usable content. */
@@ -42,6 +45,7 @@ export class TransportError extends Error {
     this.url = options.url
     this.body = options.body
     this.ext = options.ext
+    this.contentType = options.contentType
   }
 }
 

@@ -91,6 +91,7 @@ export function memoryStore(options: { now?: () => string } = {}): CollectStore 
           url: input.url,
           fetchedAt: input.fetchedAt,
           httpStatus: input.httpStatus,
+          contentType: input.contentType,
           transport: input.transport,
           runId: input.runId,
           taskId: input.taskId,
@@ -161,7 +162,7 @@ export function memoryStore(options: { now?: () => string } = {}): CollectStore 
       const hash = await recipeHash(parsed)
       // Check and insert with no await in between, so two concurrent creates cannot both pass.
       if (runs.has(runId)) throw new Error(`run ${runId} already exists`)
-      const record: RunRecord = { runId, createdAt: now(), recipeHash: hash, recipe: parsed, ...(extra?.connectorModules ? { connectorModules: extra.connectorModules } : {}) }
+      const record: RunRecord = { runId, createdAt: now(), recipeHash: hash, recipe: parsed, ...(extra?.connectorModules ? { connectorModules: extra.connectorModules } : {}), ...(extra?.origin ? { origin: extra.origin } : {}) }
       runs.set(runId, { record, tasks: [], sampling: [], events: [] })
       return structuredClone(record)
     },

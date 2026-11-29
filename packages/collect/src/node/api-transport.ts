@@ -144,6 +144,7 @@ function redactError(e: unknown, auth: ApiAuth, secret: string): unknown {
       url: e.url === undefined ? undefined : clean(e.url, auth, secret),
       body,
       ext: e.ext,
+      contentType: e.contentType === undefined ? undefined : scrub(e.contentType, secret),
     })
   }
   const message = e instanceof Error ? scrub(e.message, secret) : "request failed"

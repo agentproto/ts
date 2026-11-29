@@ -84,6 +84,8 @@ export interface FetchedRaw {
   ext: string
   bytes: Uint8Array
   httpStatus?: number
+  /** `Content-Type` of the response, kept with the raw so a replay decodes it the same way. */
+  contentType?: string
   /** Set when the page is a verification or challenge page. */
   challenge?: boolean
 }
@@ -111,6 +113,8 @@ export interface ParseInput {
     ext: string
     bytes: Uint8Array
     httpStatus?: number
+    /** `Content-Type` the body was fetched with, when the connector recorded it. */
+    contentType?: string
     fetchedAt: string
     transport: TransportName
   }

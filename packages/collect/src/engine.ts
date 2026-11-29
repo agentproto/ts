@@ -1044,7 +1044,7 @@ export function createCollector(options: CollectorOptions): Collector {
         if (state.stopped && !failure.challenge) return skip(entry, "challenge", "challenge")
         thrown = true
         if (e instanceof TransportError && e.url) {
-          failedRaws = [{ url: e.url, ext: e.ext ?? "bin", bytes: e.body ?? new Uint8Array(), httpStatus: e.status }]
+          failedRaws = [{ url: e.url, ext: e.ext ?? "bin", bytes: e.body ?? new Uint8Array(), httpStatus: e.status, contentType: e.contentType }]
         }
       }
 
@@ -1063,6 +1063,7 @@ export function createCollector(options: CollectorOptions): Collector {
               url: raw.url,
               fetchedAt,
               httpStatus: raw.httpStatus,
+              contentType: raw.contentType,
               transport: name,
               runId,
               taskId: entry.key,
@@ -1099,6 +1100,7 @@ export function createCollector(options: CollectorOptions): Collector {
             url: raw.url,
             fetchedAt,
             httpStatus: raw.httpStatus,
+            contentType: raw.contentType,
             transport: name,
             runId,
             taskId: entry.key,
@@ -1114,7 +1116,7 @@ export function createCollector(options: CollectorOptions): Collector {
           const parsed = await connector.parse({
             connector: connector.id,
             task: entry.task,
-            raw: { ref, url: raw.url, ext: raw.ext, bytes: raw.bytes, httpStatus: raw.httpStatus, fetchedAt, transport: name },
+            raw: { ref, url: raw.url, ext: raw.ext, bytes: raw.bytes, httpStatus: raw.httpStatus, contentType: raw.contentType, fetchedAt, transport: name },
           })
           prepared.push(await prepare(entry, parsed, ref, hash, fetchedAt, name))
         }
@@ -1334,6 +1336,7 @@ export function createCollector(options: CollectorOptions): Collector {
     async resume(runId, runOptions = {}) {
       const run = await store.getRun(runId)
       if (!run) throw new Error(`unknown run ${runId}`)
+      if (run.origin === "reparse") throw new Error(`run ${runId} is a copy kept by reparse and cannot be resumed; run its recipe again instead`)
       return execute(runId, run.recipe, "resume", runOptions)
     },
   }

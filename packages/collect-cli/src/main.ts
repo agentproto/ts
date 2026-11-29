@@ -32,7 +32,8 @@ Commands:
   export                       Items as JSONL (default) or --format csv
                                [--source id] [--out file]
   reparse --into <new store>   Rebuild items, observations, actors and pickups from stored raws.
-                               No network; the source store is never modified.
+                               No network; the source store is never modified. The copy keeps the run
+                               records of its raws for reparsing again; it is not meant for resume.
 
 Options on every command:
   --json         machine output on stdout (progress stays on stderr)

@@ -18,7 +18,7 @@ export async function runRuns(argv: string[], io: Io): Promise<ExitCode> {
       runId: id,
       name: run?.recipe.name,
       createdAt: run?.createdAt,
-      state: report?.finishedAt ? "finished" : "unfinished",
+      state: run?.origin === "reparse" ? "reparsed" : report?.finishedAt ? "finished" : "unfinished",
       connectors: (report?.connectors ?? []).map((c) => ({ connector: c.connector, status: c.status })),
     })
   }
@@ -45,7 +45,7 @@ export async function runStatus(argv: string[], io: Io): Promise<ExitCode> {
     byStatus[t.status] = (byStatus[t.status] ?? 0) + 1
     if (t.status === "failed") failures[t.cause ?? "other"] = (failures[t.cause ?? "other"] ?? 0) + 1
   }
-  const state = report?.finishedAt ? "finished" : "unfinished"
+  const state = run.origin === "reparse" ? "reparsed" : report?.finishedAt ? "finished" : "unfinished"
   if (values.json) {
     outJson(io, { runId, name: run.recipe.name, createdAt: run.createdAt, state, tasks: byStatus, failures, report: report ?? null })
     return 0
@@ -57,5 +57,6 @@ export async function runStatus(argv: string[], io: Io): Promise<ExitCode> {
     out(io, table([["connector", "status", "new", "obs", "dup"], ...report.connectors.map((c) => [c.connector, c.status, String(c.newItems), String(c.observations), String(c.duplicates)])]))
   }
   if (state === "unfinished") out(io, `continue with: collect resume ${runId}`)
+  if (state === "reparsed") out(io, "this is a copy kept by reparse: it can be reparsed again but not resumed")
   return 0
 }

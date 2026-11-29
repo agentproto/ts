@@ -9,6 +9,7 @@ import {
   memoryStore,
   readAll,
   type HttpRequest,
+  type HttpTransport,
 } from "../index"
 import { createApiTransport, createHttpTransport, parseRetryAfter } from "../node"
 import { fakeBrowser, fakeClock, fakeHttp, recipeOf } from "./engine-helpers"
@@ -289,6 +290,14 @@ describe("http transport", () => {
     expect((await caught(createHttpTransport(fast).request({ url: `${base}/n` }))).cause).toBe("empty")
   })
 
+  it("keeps the content type of a failed response with its body", async () => {
+    routes.set("/ct403", (_q, res) => text(res, 403, "denied", { "content-type": "text/html; charset=windows-1252" }))
+    routes.set("/ctc", (_q, res) => text(res, 403, "<html><head><title>Just a moment...</title></head><body>x</body></html>", { "content-type": "text/html; charset=iso-8859-2" }))
+    const t = createHttpTransport(fast)
+    expect((await caught(t.request({ url: `${base}/ct403` }))).contentType).toBe("text/html; charset=windows-1252")
+    expect((await caught(t.request({ url: `${base}/ctc` }))).contentType).toBe("text/html; charset=iso-8859-2")
+  })
+
   it("recognises an interstitial on a challenge status, and does not retry it", async () => {
     routes.set("/c", (_q, res) => text(res, 403, "<html><head><title>Just a moment...</title></head><body>cf-chl-x</body></html>"))
     routes.set("/c503", (_q, res) => text(res, 503, "<p>Please verify you are human</p>"))
@@ -417,6 +426,26 @@ describe("api transport", () => {
     })
     expect(new URL(`http://h${seen[2]!.path}`).searchParams.get("key")).toBe("s3cr&t key")
     expect(res.url).toBe(`${base}/api?a=1`)
+  })
+
+  it("scrubs the content type of a failed response like the rest of it", async () => {
+    const reflecting: HttpTransport = {
+      async request() {
+        throw new TransportError("blocked", "denied", {
+          status: 403,
+          url: `${base}/api`,
+          body: new TextEncoder().encode("denied"),
+          ext: "html",
+          contentType: `text/html; charset=${encodeURIComponent("s3cr&t key")}; boundary=s3cr&t key`,
+        })
+      },
+    }
+    const t = createApiTransport({ http: reflecting, secrets, auth: { type: "bearer", secret: "KEY" } })
+    const e = (await caught(t.request({ url: `${base}/api` }))) as TransportError
+    expect(e.contentType).toBeDefined()
+    expect(e.contentType).not.toContain("s3cr")
+    expect(e.contentType).not.toContain(encodeURIComponent("s3cr&t key"))
+    expect(e.contentType).toContain("[redacted]")
   })
 
   it("a missing secret throws a typed error and sends nothing", async () => {
