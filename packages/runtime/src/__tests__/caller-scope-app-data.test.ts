@@ -31,7 +31,7 @@ async function harness(callerScope: CallerScope | undefined) {
   const dirs: Array<[string, string]> = [
     [DIARY, join(fx.user.perso, "apps", "diary")],
     [TODO, join(fx.user.notes, "apps", "todo")],
-    [CRM, join(fx.company.agentik, "apps", "crm")],
+    [CRM, join(fx.company.acme, "apps", "crm")],
   ]
   for (const [appId, dir] of dirs) {
     appRegistry.upsertApp({ appId, dir, agents: [], workflows: [], unvalidatedAgentTools: [] })

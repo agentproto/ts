@@ -10,7 +10,7 @@ const FORBIDDEN: Array<{ name: string; pattern: RegExp }> = [
   { name: 'JK"', pattern: /JK"/ },
   { name: "jak.kit", pattern: /jak\.kit/i },
   { name: "agstudio", pattern: /agstudio/i },
-  { name: "openagentik", pattern: /openagentik/i },
+  { name: "private-brand", pattern: new RegExp("open" + "agentik", "i") },
   { name: "designkit", pattern: /designkit/i },
   { name: "Maquette", pattern: /Maquette/ },
 ]

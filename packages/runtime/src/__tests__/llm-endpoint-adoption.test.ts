@@ -3,7 +3,7 @@
  * does not own.
  *
  * Observed on a real host: port 18090 is held by a launchd KeepAlive service
- * (`com.agentik.llm-endpoint`), so the daemon's own spawn dies with
+ * (`com.acme.llm-endpoint`), so the daemon's own spawn dies with
  * EADDRINUSE and records `status:"error"` — while the health probe, which runs
  * regardless of our spawn's fate, happily answers against that OTHER, perfectly
  * healthy process. The status report then claimed `running:false` AND

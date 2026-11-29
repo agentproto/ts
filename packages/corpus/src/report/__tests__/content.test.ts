@@ -21,7 +21,7 @@ const withParts = () => {
     }),
   })
   const config = reportConfigSchema.parse({
-    cover: { brand: "AGENTIK", subtitle: "A study", tag: "2026" },
+    cover: { brand: "ACME", subtitle: "A study", tag: "2026" },
     profile: "bible",
     frontFile: "chapters/_front.md",
     annexesFile: "chapters/_annexes.md",
@@ -84,7 +84,7 @@ describe("buildReportContent", () => {
       entries: [{ n: 1, id: "alpha", title: "Alpha", url: "https://a" }],
     })
     expect(content.meta).toEqual({
-      brand: "AGENTIK",
+      brand: "ACME",
       subtitle: "A study",
       tag: "2026",
       profile: "bible",

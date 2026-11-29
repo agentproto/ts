@@ -67,8 +67,8 @@ describe("renderAppUiErrorHtml", () => {
 
   it("never emits the message as raw JSON — the bug this replaces", () => {
     const html = renderAppUiErrorHtml({
-      appName: "@agentik/model-bench",
-      message: 'could not read app "@agentik/model-bench"\'s ui html at "/x/index.html": ENOENT',
+      appName: "@acme/model-bench",
+      message: 'could not read app "@acme/model-bench"\'s ui html at "/x/index.html": ENOENT',
       detailPath: "/x/index.html",
     })
     // The literal `{"error":...}` shape that used to be the page body.

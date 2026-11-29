@@ -162,7 +162,7 @@ describe("session_labels", () => {
     function appRegistryWith(tools: string[]) {
       const appRegistry = createAppRegistry()
       appRegistry.upsertApp({
-        appId: "@x/bureau",
+        appId: "@x/browser",
         dir: tmp,
         agents: [],
         workflows: [],
@@ -197,7 +197,7 @@ describe("session_labels", () => {
       const a = spawn(registry, { label: "agent-a" })
       const result = await performAppToolCall(
         appRegistryWith(["session_labels"]),
-        { appId: "@x/bureau", tool: "session_labels", args: { ids: [a.id] } },
+        { appId: "@x/browser", tool: "session_labels", args: { ids: [a.id] } },
         { dispatchTool },
       )
       expect(isError(result)).toBe(false)
@@ -208,7 +208,7 @@ describe("session_labels", () => {
       const a = spawn(registry, { label: "agent-a" })
       const result = await performAppToolCall(
         appRegistryWith(["app_list"]),
-        { appId: "@x/bureau", tool: "session_labels", args: { ids: [a.id] } },
+        { appId: "@x/browser", tool: "session_labels", args: { ids: [a.id] } },
         { dispatchTool },
       )
       expect(isError(result)).toBe(true)
@@ -221,7 +221,7 @@ describe("session_labels", () => {
       for (const ids of [[], Array.from({ length: 101 }, (_, i) => `sess_${i}`), "sess_x", undefined]) {
         const result = await performAppToolCall(
           app,
-          { appId: "@x/bureau", tool: "session_labels", args: { ids } as never },
+          { appId: "@x/browser", tool: "session_labels", args: { ids } as never },
           { dispatchTool },
         )
         // `app_tool_call` wraps the handler's own envelope, so its isError sits one level down.

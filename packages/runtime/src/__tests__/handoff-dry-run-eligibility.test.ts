@@ -58,8 +58,8 @@ function resolverBySlug(
 describe("validateHandoffSpawnEligibility (handoff --dry-run gate)", () => {
   it("the report's scenario: the source's inherited profile is refused for the target adapter+route, and the refusal SUGGESTS the eligible profile", async () => {
     authProfileState.profiles = {
-      "claude-subs-agentik": {
-        id: "claude-subs-agentik",
+      "claude-team": {
+        id: "claude-team",
         endpoint: "anthropic",
         method: "oauth-bearer",
         credentialRef: "agentproto.auth.anthropic.sub",
@@ -75,7 +75,7 @@ describe("validateHandoffSpawnEligibility (handoff --dry-run gate)", () => {
       },
     }
     const prev = makePrev({
-      accessProfile: { profileRef: "claude-subs-agentik", endpoint: "anthropic", method: "oauth-bearer" },
+      accessProfile: { profileRef: "claude-team", endpoint: "anthropic", method: "oauth-bearer" },
     })
     const refusal = await validateHandoffSpawnEligibility(
       {
@@ -89,7 +89,7 @@ describe("validateHandoffSpawnEligibility (handoff --dry-run gate)", () => {
     expect(refusal?.ok).toBe(false)
     expect(refusal?.code).toBe("access_profile_ineligible")
     const message = referralMessage(refusal!)
-    expect(message).toContain('profile "claude-subs-agentik" (anthropic/oauth-bearer) is not eligible')
+    expect(message).toContain('profile "claude-team" (anthropic/oauth-bearer) is not eligible')
     expect(message).toContain('for adapter "mistral-vibe" on route "mistral"')
     // The fix, in the same breath: which profile to pass.
     expect(message).toContain("Eligible stored profile(s) for this route: mistral-vibe-pro")
@@ -106,7 +106,7 @@ describe("validateHandoffSpawnEligibility (handoff --dry-run gate)", () => {
       },
     }
     const prev = makePrev({
-      accessProfile: { profileRef: "claude-subs-agentik", endpoint: "anthropic", method: "oauth-bearer" },
+      accessProfile: { profileRef: "claude-team", endpoint: "anthropic", method: "oauth-bearer" },
     })
     const refusal = await validateHandoffSpawnEligibility(
       {

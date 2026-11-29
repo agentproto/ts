@@ -27,7 +27,7 @@ const catalog: CatalogModelsResponse = {
               baseUrl: null,
               pricing: null,
               runnable: true,
-              eligibleProfiles: ["max-agentik", "max-fabrikapp"],
+              eligibleProfiles: ["claude-personal", "claude-team"],
               adapterModes: [],
               adapters: ["claude-code"],
               curated: true,
@@ -77,8 +77,8 @@ const routerCatalog: CatalogModelsResponse = {
 }
 
 const profiles: AuthProfileSummary[] = [
-  { id: "max-agentik", endpoint: "anthropic", method: "oauth-bearer", credentialRef: "r1", label: "Max agentik" },
-  { id: "max-fabrikapp", endpoint: "anthropic", method: "oauth-bearer", credentialRef: "r2", label: "Max fabrikapp" },
+  { id: "claude-personal", endpoint: "anthropic", method: "oauth-bearer", credentialRef: "r1", label: "Claude personal" },
+  { id: "claude-team", endpoint: "anthropic", method: "oauth-bearer", credentialRef: "r2", label: "Claude team" },
   { id: "or-key", endpoint: "openrouter", method: "api-key", credentialRef: "r3" },
 ]
 
@@ -96,11 +96,11 @@ describe("accessRowsForSession", () => {
   it("offers the route-eligible profiles first, then the rest, plus a trailing add-profile row", () => {
     const { rows } = accessRowsForSession({ descriptor: descriptor(), catalog, profiles })
     expect(rows.filter(r => r.value).map(r => r.value)).toEqual([
-      "max-agentik",
-      "max-fabrikapp",
+      "claude-personal",
+      "claude-team",
       "or-key",
     ])
-    expect(rows.find(r => r.value === "max-agentik")?.eligible).toBe(true)
+    expect(rows.find(r => r.value === "claude-personal")?.eligible).toBe(true)
     expect(rows.at(-1)?.addProfile).toBe(true)
   })
 
@@ -126,8 +126,8 @@ describe("accessRowsForSession", () => {
       profiles,
     })
     expect(rows.filter(r => r.value).map(r => r.value)).toEqual([
-      "max-agentik",
-      "max-fabrikapp",
+      "claude-personal",
+      "claude-team",
       "or-key",
     ])
     expect(rows.at(-1)?.addProfile).toBe(true)
@@ -135,11 +135,11 @@ describe("accessRowsForSession", () => {
 
   it("reports the currently-attached profile and flags it when it turns ineligible", () => {
     const attached = accessRowsForSession({
-      descriptor: descriptor({ accessProfile: { profileRef: "max-agentik", label: "Max agentik", vendor: "anthropic", method: "oauth-bearer" } }),
+      descriptor: descriptor({ accessProfile: { profileRef: "claude-personal", label: "Claude personal", vendor: "anthropic", method: "oauth-bearer" } }),
       catalog,
       profiles,
     })
-    expect(attached.currentProfileRef).toBe("max-agentik")
+    expect(attached.currentProfileRef).toBe("claude-personal")
     expect(attached.ineligibleAttached).toBeUndefined()
 
     const stale = accessRowsForSession({
@@ -182,7 +182,7 @@ describe("planAccessChange", () => {
 
   it("no-ops when the picked profile is already attached", () => {
     expect(
-      planAccessChange({ picked: { value: "max-agentik" }, currentProfileRef: "max-agentik", isLive: false }).kind,
+      planAccessChange({ picked: { value: "claude-personal" }, currentProfileRef: "claude-personal", isLive: false }).kind,
     ).toBe("noop")
   })
 
@@ -191,14 +191,14 @@ describe("planAccessChange", () => {
   })
 
   it("attaches, killing first only when the session is live", () => {
-    expect(planAccessChange({ picked: { value: "max-fabrikapp" }, isLive: true })).toEqual({
+    expect(planAccessChange({ picked: { value: "claude-team" }, isLive: true })).toEqual({
       kind: "attach",
-      profileRef: "max-fabrikapp",
+      profileRef: "claude-team",
       killFirst: true,
     })
-    expect(planAccessChange({ picked: { value: "max-fabrikapp" }, isLive: false })).toEqual({
+    expect(planAccessChange({ picked: { value: "claude-team" }, isLive: false })).toEqual({
       kind: "attach",
-      profileRef: "max-fabrikapp",
+      profileRef: "claude-team",
       killFirst: false,
     })
   })
@@ -292,10 +292,10 @@ describe("applyAccessProfile: the chosen profile becomes a restart-with-override
         },
       },
       sessionId: "sess_1",
-      profileRef: "max-fabrikapp",
+      profileRef: "claude-team",
     })
     expect(calls).toEqual([
-      { id: "sess_1", overrides: { access: { profileRef: "max-fabrikapp" } } },
+      { id: "sess_1", overrides: { access: { profileRef: "claude-team" } } },
     ])
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.restart?.id).toBe("sess_new")

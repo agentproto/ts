@@ -19,12 +19,12 @@ describe("agentproto.lock round-trip", () => {
       generated: "2026-10-17T18:00:00Z",
       apps: [
         {
-          id: "@agentik/seo-crew",
+          id: "@acme/site-crew",
           version: "0.1.0",
-          source: "file:/path/to/seo-crew",
+          source: "file:/path/to/site-crew",
           sha256: "a".repeat(64),
           attach: "@jeremy/shopbot",
-          dataDir: "agentik/shopbot/.apps/seo-crew",
+          dataDir: "acme/shopbot/.apps/site-crew",
         },
       ],
       packs: [
@@ -87,7 +87,7 @@ packs:
         generated: "2026-10-17T18:00:00Z",
         apps: [
           {
-            id: "@agentik/seo-crew",
+            id: "@acme/site-crew",
             version: "0.1.0",
             sha256: "not-a-hash",
             attach: "@jeremy/shopbot",

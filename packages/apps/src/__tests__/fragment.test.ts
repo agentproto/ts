@@ -12,9 +12,9 @@ describe("config app deep-link fragment", () => {
   })
 
   it("parses section/id", () => {
-    expect(parseConfigFragment("#wallets/claude-subs-agentik")).toEqual({
+    expect(parseConfigFragment("#wallets/claude-team")).toEqual({
       section: "wallets",
-      id: "claude-subs-agentik",
+      id: "claude-team",
     })
   })
 

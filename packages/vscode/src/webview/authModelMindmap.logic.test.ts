@@ -152,7 +152,7 @@ describe("buildAuthModel — the whole view-model from live introspection", () =
     capabilities: [claudeCodeCap, hermesCap, codexCap],
     profiles: [
       profile({ id: "claude-code-local", endpoint: "anthropic", method: "oauth-bearer", source: "claude-code-oauth", label: "My Claude Code login", keyStatus: "self-refreshing" }),
-      profile({ id: "claude-subs", endpoint: "anthropic", method: "oauth-bearer", credentialRef: "ref.sub", label: "Claude Subs Agentik", keyStatus: "stored" }),
+      profile({ id: "claude-subs", endpoint: "anthropic", method: "oauth-bearer", credentialRef: "ref.sub", label: "Claude Team", keyStatus: "stored" }),
       profile({ id: "moonshot-api", endpoint: "moonshot", method: "api-key", keyStatus: "stored" }),
       profile({ id: "openrouter-env", endpoint: "openrouter", method: "api-key", keyStatus: "stored" }),
       profile({ id: "openai-direct", endpoint: "openai", method: "api-key", keyStatus: "stored" }),

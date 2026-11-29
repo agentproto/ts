@@ -174,7 +174,7 @@ function refKey(ref: ToolRef): string {
 }
 
 function stripOwner(id: string): string {
-  // `@agentik/writer` → `writer`; bare ids untouched.
+  // `@acme/writer` → `writer`; bare ids untouched.
   const m = id.match(/^@[^/]+\/(.+)$/)
   return m ? m[1]! : id
 }

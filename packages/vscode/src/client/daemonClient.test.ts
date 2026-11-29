@@ -569,7 +569,7 @@ describe.skipIf(!canBindLoopback)("DaemonClient — URL + auth header mapping", 
       multiModel: false,
     }
     if (adapterArg === "claude-sdk") {
-      return [{ ...unionRow, eligibleProfiles: ["claude-subs", "anthropic-api-local-dev-agentik"] }]
+      return [{ ...unionRow, eligibleProfiles: ["claude-subs", "anthropic-dev"] }]
     }
     return [unionRow]
   }
@@ -1224,7 +1224,7 @@ describe.skipIf(!canBindLoopback)("DaemonClient — URL + auth header mapping", 
       return [
         ...filler,
         { vendor: "anthropic", product: "claude-opus-4-8", route: "anthropic", ref: "anthropic/claude-opus-4-8", baseUrl: null, pricing: { inPer1M: 15, outPer1M: 75 }, runnable: true, eligibleProfiles: ["claude-subs"], adapterModes: [], adapters: ["claude-code"], curated: true, multiModel: false },
-        { vendor: "anthropic", product: "claude-opus-4-8", route: "anthropic-api", ref: "anthropic/claude-opus-4-8", baseUrl: "https://api.anthropic.com", pricing: { inPer1M: 15, outPer1M: 75 }, runnable: true, eligibleProfiles: ["anthropic-api-local-dev-agentik", "claude-subs"], adapterModes: [], adapters: ["claude-code", "opencode"], curated: true, multiModel: false },
+        { vendor: "anthropic", product: "claude-opus-4-8", route: "anthropic-api", ref: "anthropic/claude-opus-4-8", baseUrl: "https://api.anthropic.com", pricing: { inPer1M: 15, outPer1M: 75 }, runnable: true, eligibleProfiles: ["anthropic-dev", "claude-subs"], adapterModes: [], adapters: ["claude-code", "opencode"], curated: true, multiModel: false },
         { vendor: "opencode", product: "grok-4.5", route: "opencode-zen", ref: "xai/grok-4.5@opencode-zen", baseUrl: "https://api.zen", pricing: null, runnable: true, eligibleProfiles: ["opencode-zen-ws00", "opencode-zen-ws02"], adapterModes: ["opencode-zen"], adapters: ["opencode"], curated: true, multiModel: false },
       ]
     }
@@ -1245,7 +1245,7 @@ describe.skipIf(!canBindLoopback)("DaemonClient — URL + auth header mapping", 
     // can now offer either (bug a).
     const opus = catalog.vendors.find(v => v.vendor === "anthropic")?.products.flatMap(p => p.routes)
     expect(opus?.find(r => r.route === "anthropic-api")?.eligibleProfiles)
-      .toEqual(["anthropic-api-local-dev-agentik", "claude-subs"])
+      .toEqual(["anthropic-dev", "claude-subs"])
     // And the zen profiles on the paged opencode row (bug a, second wallet).
     const zen = catalog.vendors.find(v => v.vendor === "opencode")?.products.flatMap(p => p.routes)
     expect(zen?.find(r => r.route === "opencode-zen")?.eligibleProfiles)
@@ -1288,12 +1288,12 @@ describe.skipIf(!canBindLoopback)("DaemonClient — URL + auth header mapping", 
       .find(r => r.route === "anthropic")
     const eligible = route?.eligibleProfiles ?? []
     expect(eligible).not.toContain("moonshot-api")
-    expect(eligible).toEqual(["claude-subs", "anthropic-api-local-dev-agentik"])
+    expect(eligible).toEqual(["claude-subs", "anthropic-dev"])
     // The attached-wallet decision the launch wizard drives: one-sole-profile
     // attach can only ever bind an ELIGIBLE wallet now (classify attach/pick),
     // and several eligible wallets still open the wallet picker.
     const choice = classifyProfileChoice(eligible, route?.runnable)
-    expect(choice).toEqual({ kind: "pick", options: ["claude-subs", "anthropic-api-local-dev-agentik"] })
+    expect(choice).toEqual({ kind: "pick", options: ["claude-subs", "anthropic-dev"] })
   })
 
   it("catalogModels() carries route/adapters/eligibleProfiles so the spawn + change-wallet pickers classify wallets (bugs a+b)", async () => {
@@ -1303,14 +1303,14 @@ describe.skipIf(!canBindLoopback)("DaemonClient — URL + auth header mapping", 
     // only "+ add profile". The FULL paged rows must renest with the ids so
     // the pickers' resolvers see every wallet.
     catalogRoutes = () => [
-      { vendor: "anthropic", product: "claude-opus-4-8", route: "anthropic", ref: "anthropic/claude-opus-4-8", baseUrl: null, pricing: null, runnable: true, eligibleProfiles: ["anthropic-api-local-dev-agentik", "claude-subs"], adapterModes: [], adapters: ["claude-code"], curated: true, multiModel: false },
+      { vendor: "anthropic", product: "claude-opus-4-8", route: "anthropic", ref: "anthropic/claude-opus-4-8", baseUrl: null, pricing: null, runnable: true, eligibleProfiles: ["anthropic-dev", "claude-subs"], adapterModes: [], adapters: ["claude-code"], curated: true, multiModel: false },
     ]
     const catalog = await client().catalogModels()
     const route = catalog.vendors[0]?.products[0]?.routes[0]
     // (a) launch flow — mapHarnessCatalogModelItems rows carry the route and
     // the built-in pick logic sees several eligible wallets (not "default").
     const choice = classifyProfileChoice(route?.eligibleProfiles, route?.runnable)
-    expect(choice).toEqual({ kind: "pick", options: ["anthropic-api-local-dev-agentik", "claude-subs"] })
+    expect(choice).toEqual({ kind: "pick", options: ["anthropic-dev", "claude-subs"] })
     // (b) change-wallet flow — resolveAccessRows over the CURRENT route (the
     // sessionConfig resolver reads the renested catalog the same way) offers
     // every eligible profile alongside "+ add profile" (value undefined).
@@ -1321,11 +1321,11 @@ describe.skipIf(!canBindLoopback)("DaemonClient — URL + auth header mapping", 
         baseUrl: null,
         runnable: true,
         curated: true,
-        eligibleProfiles: ["anthropic-api-local-dev-agentik", "claude-subs"],
+        eligibleProfiles: ["anthropic-dev", "claude-subs"],
       },
       profiles: [],
     })
-    expect(access.rows.map(row => row.value)).toEqual(["anthropic-api-local-dev-agentik", "claude-subs", undefined])
+    expect(access.rows.map(row => row.value)).toEqual(["anthropic-dev", "claude-subs", undefined])
   })
 
   it("listProviderPresets() routes through mcpCall list_provider_presets", async () => {

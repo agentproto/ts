@@ -473,7 +473,7 @@ sessions start flags:
 
 sessions terminal flags:
   --access <profile>           bill this named auth profile (e.g.
-                                 claude-subs-agentik) instead of the daemon's
+                                 claude-team) instead of the daemon's
                                  ambient login; also a preset's accessProfile.
                                  Provider TUIs (claude, codex, opencode, …) are
                                  also addressable: a message_send to the
@@ -6028,7 +6028,7 @@ async function runSwitchProfile(args: readonly string[]): Promise<number> {
   if (!from || !to) {
     process.stderr.write(
       "agentproto sessions switch-profile: both --from and --to are required.\n" +
-        "  Try: agentproto sessions switch-profile --from max-agentik --to max-fabrikapp\n",
+        "  Try: agentproto sessions switch-profile --from claude-personal --to claude-team\n",
     )
     return 2
   }

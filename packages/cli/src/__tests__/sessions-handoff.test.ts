@@ -194,7 +194,7 @@ describe("agentproto sessions checkpoint / handoff", () => {
   it("handoff --dry-run surfaces the daemon's eligibility refusal (fails early like the real run)", async () => {
     httpPostJson.mockRejectedValueOnce(
       new Error(
-        'HTTP 400: {"error":"access_profile_ineligible","message":"profile \\"claude-subs-agentik\\" ' +
+        'HTTP 400: {"error":"access_profile_ineligible","message":"profile \\"claude-team\\" ' +
           '(anthropic/oauth-bearer) is not eligible for adapter \\"mistral-vibe\\" on route \\"mistral\\" ' +
           '(billed endpoint: mistral). Eligible stored profile(s) for this route: mistral-vibe-pro."}',
       ),

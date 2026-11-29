@@ -595,7 +595,7 @@ describe("review lanes never bill OpenRouter (fail closed)", () => {
   })
 
   it("lets opencode-go and Claude-subscription lanes through", async () => {
-    const lookup = async (id: string) => ({ id, endpoint: id === "claude-subs-agentik" ? "anthropic" : "opencode-go" }) as never
+    const lookup = async (id: string) => ({ id, endpoint: id === "claude-team" ? "anthropic" : "opencode-go" }) as never
     expect(
       await reviewerOpenRouterViolation(
         "opencode-default-go",
@@ -604,7 +604,7 @@ describe("review lanes never bill OpenRouter (fail closed)", () => {
       ),
     ).toBeUndefined()
     expect(
-      await reviewerOpenRouterViolation("claude-sub", { adapter: "claude-code", access: { profileRef: "claude-subs-agentik" } }, lookup),
+      await reviewerOpenRouterViolation("claude-sub", { adapter: "claude-code", access: { profileRef: "claude-team" } }, lookup),
     ).toBeUndefined()
   })
 })
@@ -777,7 +777,7 @@ describe("createDaemonReviewerHost — an exhausted auth profile is never re-spa
    *  dies with the same "usage limit exceeded" line. */
   const GO_LIMIT = 'error:Go usage limit exceeded [wallet: profile "opencode-go-local"]'
   /** Two Go presets on the SAME wallet, plus a non-Go fallback on another. */
-  const GO_PROFILES = { go: "opencode-go-local", go2: "opencode-go-local", fb: "claude-subs-agentik" }
+  const GO_PROFILES = { go: "opencode-go-local", go2: "opencode-go-local", fb: "claude-team" }
   const lane = (
     host: ReturnType<typeof setup>["host"],
     extra: { preset?: string; fallbackPresets?: string[]; prompt?: string } = {},

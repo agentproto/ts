@@ -7,7 +7,7 @@
  * string fields:
  *
  *   zones       JSON array, one entry per zone the engine may write to:
- *               [{ "zone": "example.com", "accountId": "…", "tokenRef": "env:CF_TOKEN_AGENTIK",
+ *               [{ "zone": "example.com", "accountId": "…", "tokenRef": "env:CF_TOKEN_ACME",
  *                  "zoneId"?: "…", "maxLabels"?: 1 }, …]
  *   zoneTokens  OPTIONAL JSON object of raw tokens, `{ "<key>": "<token>" }`,
  *               referenced from a zone as `tokenRef: "stored:<key>"`. Lives

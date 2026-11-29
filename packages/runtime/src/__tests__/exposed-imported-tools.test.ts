@@ -38,7 +38,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "exposed-imported-"))
   registry = createAppRegistry()
   registry.upsertApp({
-    appId: "@t/bureau",
+    appId: "@t/browser",
     dir,
     agents: [],
     workflows: [],
@@ -106,7 +106,7 @@ describe("an imported exposed tool on the /mcp gateway", () => {
   it("keeps the result intact through performExposedToolCall too", async () => {
     const result = await performExposedToolCall(
       registry,
-      { appId: "@t/bureau", id: "imported:bureau/browser_screenshot", args: {} },
+      { appId: "@t/browser", id: "imported:bureau/browser_screenshot", args: {} },
       fakeImport(),
     )
     expect(result).toEqual(IMPORTED_RESULT)
@@ -141,7 +141,7 @@ describe("an imported exposed tool on the /mcp gateway", () => {
     await performExposedToolCall(
       registry,
       {
-        appId: "@t/bureau",
+        appId: "@t/browser",
         id: "imported:bureau/browser_screenshot",
         args: { instance: "main", path: "/tmp/out.png" },
       },
@@ -166,7 +166,7 @@ describe("an imported exposed tool on the /mcp gateway", () => {
 
 describe("an imported exposed tool at access: write", () => {
   beforeEach(() => {
-    const app = registry.getApp("@t/bureau")!
+    const app = registry.getApp("@t/browser")!
     registry.upsertApp({
       ...app,
       exposes: {
@@ -197,7 +197,7 @@ describe("an imported exposed tool at access: write", () => {
     expect(await names({ mode: "all" })).toContain("bureau_navigate")
     expect(await names({ caller: { sessionId: "s1", optIn: ["bureau_navigate"] } })).toContain("bureau_navigate")
     expect(
-      await names({ caller: { sessionId: "s1", grants: new Set([exposedToolGrantKey("@t/bureau", "bureau_navigate")]) } }),
+      await names({ caller: { sessionId: "s1", grants: new Set([exposedToolGrantKey("@t/browser", "bureau_navigate")]) } }),
     ).toContain("bureau_navigate")
     // A grant names the provider app too: the same name under another app grants nothing.
     expect(

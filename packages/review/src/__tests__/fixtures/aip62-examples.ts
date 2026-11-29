@@ -41,7 +41,7 @@ checks:
   # The always-on gate: blocks only on a high-severity finding.
   - id: correctness
     kind: agent
-    preset: cc-subs-agentik
+    preset: claude-team
     rubric: ./scripts/review/rubrics/correctness.md
     blockOn: high
     timeoutMs: 900000
@@ -141,14 +141,14 @@ uses:
   - pack: "@agentproto/review-pack-core"
     as: core
     checks: [correctness, security]
-    preset: cc-subs-agentik
+    preset: claude-team
     overrides:
       security:
         blockOn: medium
         timeoutMs: 600000
   - pack: "git+https://github.com/example/review-pack-a11y#0123456789abcdef0123456789abcdef01234567"
     as: a11y
-    preset: cc-subs-agentik
+    preset: claude-team
     allowCommands: false
 bindings:
   local:
@@ -200,7 +200,7 @@ export const EXAMPLE_ATTESTATION = `{
       ],
       "durationMs": 212480,
       "sessionId": "sess_7d2c19",
-      "preset": "cc-subs-agentik",
+      "preset": "claude-team",
       "summary": "One low-severity nit in the delta; nothing blocking.",
       "model": "claude-sonnet-5",
       "composedFrom": {
@@ -217,7 +217,7 @@ export const EXAMPLE_ATTESTATION = `{
       "findings": [],
       "durationMs": 305100,
       "sessionId": "sess_7d2c1a",
-      "preset": "cc-subs-agentik",
+      "preset": "claude-team",
       "summary": "No security findings.",
       "model": "claude-sonnet-5"
     }
@@ -225,7 +225,7 @@ export const EXAMPLE_ATTESTATION = `{
   "verdict": "pass",
   "attestor": {
     "daemon": "agentproto-daemon@builder-1",
-    "presets": ["cc-subs-agentik"],
+    "presets": ["claude-team"],
     "signature": {
       "alg": "ssh-ed25519",
       "keyFingerprint": "SHA256:Zk3a0v3s1kqQ2x9m0nX8bT0mYf2t0p5g1k7sJc4d8eA",

@@ -8,7 +8,7 @@
  * ```json
  * "accountSlots": {
  *   "claude-primary": "anthropic-sub-hodl",
- *   "claude-secondary": "claude-subs-agentik"
+ *   "claude-secondary": "claude-team"
  * }
  * ```
  *

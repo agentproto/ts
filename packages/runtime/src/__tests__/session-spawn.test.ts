@@ -248,8 +248,8 @@ describe("spawnAgentSession", () => {
     const startSession = vi.fn(async (_opts: { env?: Record<string, string> }) => fakeAgentSession())
     const { deps } = baseDeps({ resolveAgentAdapter: makeResolver(startSession) })
 
-    await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", appId: "@agentik/seo-auditor" })
-    expect(startSession.mock.calls[0]?.[0]?.env?.[APP_ID_ENV]).toBe("@agentik/seo-auditor")
+    await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", appId: "@acme/site-auditor" })
+    expect(startSession.mock.calls[0]?.[0]?.env?.[APP_ID_ENV]).toBe("@acme/site-auditor")
 
     await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp" })
     expect(startSession.mock.calls[1]?.[0]?.env?.[APP_ID_ENV]).toBeUndefined()
@@ -5412,22 +5412,22 @@ describe("spawnAgentSession — access.profileRef (named auth profile)", () => {
   })
 
   it("an auth-profile id passed as `adapter` gets the profileRef hint, not install advice", async () => {
-    authProfileState.profiles["claude-subs-agentik"] = {
-      id: "claude-subs-agentik",
+    authProfileState.profiles["claude-team"] = {
+      id: "claude-team",
       endpoint: "anthropic",
       method: "oauth-bearer",
       source: "claude-code-oauth",
     }
     const { deps } = baseDeps({ resolveAgentAdapter: async () => null })
-    const result = await spawnAgentSession(deps, { adapter: "claude-subs-agentik", cwd: "/tmp" })
+    const result = await spawnAgentSession(deps, { adapter: "claude-team", cwd: "/tmp" })
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error("expected refusal")
     expect(result.code).toBe("adapter_not_found")
     expect(result.message).toBe(
-      'agent_start: adapter "claude-subs-agentik" could not be resolved. ' +
-        "'claude-subs-agentik' is an auth profile (endpoint 'anthropic'), not an adapter; " +
+      'agent_start: adapter "claude-team" could not be resolved. ' +
+        "'claude-team' is an auth profile (endpoint 'anthropic'), not an adapter; " +
         "use adapter: 'claude-code' (or the adapter that bills that endpoint) with " +
-        "access.profileRef: 'claude-subs-agentik' (or presetId).",
+        "access.profileRef: 'claude-team' (or presetId).",
     )
     expect(result.message).not.toContain("agentproto install")
   })
@@ -5827,7 +5827,7 @@ describe("resolveAccessProfileAuth — catalog_models eligibility parity (route-
     routeSelection: "derived-from-model",
   }
   const PROFILES: AuthProfile[] = [
-    { id: "claude-subs-agentik", endpoint: "anthropic", method: "oauth-bearer", source: "claude-code-oauth" },
+    { id: "claude-team", endpoint: "anthropic", method: "oauth-bearer", source: "claude-code-oauth" },
     { id: "codex-openai", endpoint: "openai", method: "oauth-bearer", credentialRef: "agentproto.auth.openai.oauth" },
     { id: "personal-anthropic", endpoint: "anthropic", method: "api-key", credentialRef: "agentproto.auth.anthropic.key" },
     { id: "personal-openai", endpoint: "openai", method: "api-key", credentialRef: "agentproto.auth.openai.key" },
@@ -5885,7 +5885,7 @@ describe("resolveAccessProfileAuth — catalog_models eligibility parity (route-
     }
     const result = await resolveAccessProfileAuth({
       adapter: "opencode",
-      profileRef: "claude-subs-agentik",
+      profileRef: "claude-team",
       authDescriptor: OPENCODE_LIKE,
       route: { gateway: "anthropic" },
       model: "anthropic/claude-sonnet-4-5",

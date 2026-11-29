@@ -6,7 +6,7 @@ describe("lintReportConfig", () => {
     const messages = lintReportConfig({
       dataset: "corpus",
       title: "State of Orchestration",
-      cover: { brand: "AGENTIK", subtitle: "A study" },
+      cover: { brand: "ACME", subtitle: "A study" },
       chapters: [
         { id: "ch01", title: "1. One", cover: "cover the landscape", cap: 20 },
       ],

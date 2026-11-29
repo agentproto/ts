@@ -52,7 +52,7 @@ const STORE_BLOCK =
   `store:\n` +
   `  tagline: Chat with any agentproto session.\n` +
   `  categories: [chat, sessions]\n` +
-  `  publisher: Agentik\n` +
+  `  publisher: Acme\n` +
   `  publisherUrl: https://example.com\n` +
   `  homepage: https://agentproto.sh/apps/shop-app\n` +
   `  repository: https://github.com/acme/shop-app\n` +
@@ -114,7 +114,7 @@ describe("readStoreListing", () => {
     ).data, { mediaBaseUrl: "https://media.example/m/" })
     expect(listing?.fields).toEqual({
       tagline: "Chat with any agentproto session.",
-      publisher: "Agentik",
+      publisher: "Acme",
       publisherUrl: "https://example.com",
       homepage: "https://agentproto.sh/apps/shop-app",
       repository: "https://github.com/acme/shop-app",

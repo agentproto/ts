@@ -14,7 +14,7 @@
  *       todo.txt
  *       apps/todo/              an installed app inside notes
  *   <base>/company              @acme/root   (root), a different tree
- *     agentik/                  @acme/agentik (company)
+ *     acme/                  @acme/demo-app (company)
  *       plan.txt
  *       apps/crm/               an installed app inside the company tree
  *   <base>/free                 no WORKSPACE.md anywhere above
@@ -32,7 +32,7 @@ export const PERSO_ID = "@me/perso"
 export const NOTES_ID = "@me/notes"
 export const USER_ROOT_ID = "@me/root"
 export const COMPANY_ROOT_ID = "@acme/root"
-export const AGENTIK_ID = "@acme/agentik"
+export const COMPANY_ID = "@acme/demo-app"
 
 const TYPES = {
   schema: "workspace.types/v1" as const,
@@ -85,7 +85,7 @@ export class FakeSessions {
 export interface CallerFixture {
   base: string
   user: { root: string; perso: string; persoJournal: string; notes: string }
-  company: { root: string; agentik: string }
+  company: { root: string; acme: string }
   free: string
   sessions: FakeSessions
   scopes: CallerScopes
@@ -99,7 +99,7 @@ export const SESSION = {
   perso: "sess_perso",
   notes: "sess_notes",
   userRoot: "sess_user_root",
-  agentik: "sess_agentik",
+  acme: "sess_acme",
   free: "sess_free",
   ghost: "sess_ghost",
 } as const
@@ -125,9 +125,9 @@ export function buildCallerFixture(): CallerFixture {
   mkdirSync(company, { recursive: true })
   writeFileSync(join(company, "TYPES.md"), writeTypesManifest(TYPES))
   declare(company, COMPANY_ROOT_ID, "root")
-  declare(join(company, "agentik"), AGENTIK_ID, "company")
-  put(join(company, "agentik", "plan.txt"), "COMPANY-PLAN")
-  put(join(company, "agentik", "apps", "crm", "data", "crm.json"), '{"crm":"COMPANY-APP"}')
+  declare(join(company, "acme"), COMPANY_ID, "company")
+  put(join(company, "acme", "plan.txt"), "COMPANY-PLAN")
+  put(join(company, "acme", "apps", "crm", "data", "crm.json"), '{"crm":"COMPANY-APP"}')
 
   put(join(free, "free.txt"), "FREE")
 
@@ -135,14 +135,14 @@ export function buildCallerFixture(): CallerFixture {
   sessions.byId.set(SESSION.perso, { cwd: join(user, "perso", "journal"), operator: "operator:jeremy" })
   sessions.byId.set(SESSION.notes, { cwd: join(user, "notes"), operator: "operator:jeremy" })
   sessions.byId.set(SESSION.userRoot, { cwd: user, operator: "operator:jeremy" })
-  sessions.byId.set(SESSION.agentik, { cwd: join(company, "agentik") })
+  sessions.byId.set(SESSION.acme, { cwd: join(company, "acme") })
   sessions.byId.set(SESSION.free, { cwd: free })
 
   const scopes = new CallerScopes()
   return {
     base,
     user: { root: user, perso: join(user, "perso"), persoJournal: join(user, "perso", "journal"), notes: join(user, "notes") },
-    company: { root: company, agentik: join(company, "agentik") },
+    company: { root: company, acme: join(company, "acme") },
     free,
     sessions,
     scopes,

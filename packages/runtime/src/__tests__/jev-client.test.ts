@@ -1,5 +1,5 @@
 /**
- * The minimal Jev client (ported from openagentik's jev-judge adapter) and
+ * The minimal Jev client (ported from an upstream judge adapter) and
  * the session-steward's `judgeSessionWithJev` on top of it — all over an
  * injected fetch, no network.
  */

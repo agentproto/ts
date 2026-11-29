@@ -28,7 +28,7 @@ describe("parseWorkflowManifest — routines (AIP-15 × AIP-41)", () => {
       FRONTMATTER(
         [
           "routines:",
-          "  - ref: \"@agentik/routines-standard/daily-9am-utc\"",
+          "  - ref: \"@acme/routines-standard/daily-9am-utc\"",
           "  - file: \"./.routines/quarterly-rotation/ROUTINE.md\"",
           "  - inline:",
           "      schedule: { kind: cron, cron: \"0 9 * * MON\", timezone: \"Europe/Paris\" }",
@@ -38,7 +38,7 @@ describe("parseWorkflowManifest — routines (AIP-15 × AIP-41)", () => {
       ),
     )
     expect(m.frontmatter.routines).toEqual([
-      { ref: "@agentik/routines-standard/daily-9am-utc" },
+      { ref: "@acme/routines-standard/daily-9am-utc" },
       { file: "./.routines/quarterly-rotation/ROUTINE.md" },
       {
         inline: {

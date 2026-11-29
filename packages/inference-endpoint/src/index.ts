@@ -535,7 +535,7 @@ function getConfigurableProviderSpec(provider: string): ResolvedConfigurableProv
 
 /**
  * Merges an endpoint's `defaultRequestFields` UNDER the client's own request
- * — openai-kind dispatch only, mirrors openagentik/router's
+ * — openai-kind dispatch only, mirrors a reference router's
  * `defaultRequestFields` (see endpoints.ts). Arbitrary top-level fields: the
  * client wins per top-level key; for an object-valued key (e.g. vLLM's
  * `chat_template_kwargs`) present on both sides, they merge one level deep
@@ -912,7 +912,7 @@ function getApiKey(provider: string): string {
 // An upstream can be authenticated from a NAMED auth-profile
 // (`@agentproto/auth`) instead of only per-provider env vars. Map a provider
 // to a profile id via `LLM_ENDPOINT_PROFILE_<PROVIDER_UPPER>`
-// (e.g. LLM_ENDPOINT_PROFILE_ANTHROPIC=claude-subs-agentik). Absent → the
+// (e.g. LLM_ENDPOINT_PROFILE_ANTHROPIC=claude-team). Absent → the
 // existing env-key path is used, byte-identical to before.
 
 // Anthropic OAuth wire constants — re-declared locally as string literals

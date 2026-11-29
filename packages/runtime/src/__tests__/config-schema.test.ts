@@ -631,7 +631,7 @@ describe("defaults.messaging.grants key", () => {
   const valid = {
     principal: "session-label://orchestrator-brain-persistent",
     effect: "allow" as const,
-    actions: [{ action: "session:message", scope: "workspace:agentik" }],
+    actions: [{ action: "session:message", scope: "workspace:acme" }],
     ttl_seconds: 3600,
     granted_at: "2026-11-01T00:00:00Z",
     revoked: false,
@@ -651,7 +651,7 @@ describe("defaults.messaging.grants key", () => {
     expect(
       validateConfigKeyValue("defaults.messaging.grants", [
         { principal: "*", actions: [{ action: "session:prompt", scope: "target" }] },
-        { principal: "*", actions: [{ action: "session:control", scope: "workspace:agentik" }] },
+        { principal: "*", actions: [{ action: "session:control", scope: "workspace:acme" }] },
       ]),
     ).toEqual({ ok: true })
     expect(

@@ -24,10 +24,10 @@ const fixtures: Array<{ name: string; compact: string }> = [
     compact:
       "git:https%3A%2F%2Fgitlab.example%2Fteam%2Frepo.git@v1.2.3:src/lib",
   },
-  { name: "github full", compact: "github:agentik/studio@main:packages/ref" },
-  { name: "github bare", compact: "github:agentik/studio" },
-  { name: "github with ref only", compact: "github:agentik/studio@v1.0.0" },
-  { name: "github with path only", compact: "github:agentik/studio:README.md" },
+  { name: "github full", compact: "github:acme/studio@main:packages/ref" },
+  { name: "github bare", compact: "github:acme/studio" },
+  { name: "github with ref only", compact: "github:acme/studio@v1.0.0" },
+  { name: "github with path only", compact: "github:acme/studio:README.md" },
   {
     name: "ipfs",
     compact: "ipfs:bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
@@ -72,10 +72,10 @@ describe("AIP-27 round-trip conformance", () => {
 
 describe("defineRef accepts both compact and object forms", () => {
   it("compact == object value", () => {
-    const fromString = defineRef("github:agentik/studio@main:packages/ref")
+    const fromString = defineRef("github:acme/studio@main:packages/ref")
     const fromObject = defineRef({
       kind: "github",
-      owner: "agentik",
+      owner: "acme",
       repo: "studio",
       ref: "main",
       path: "packages/ref",

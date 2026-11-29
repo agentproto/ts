@@ -131,7 +131,7 @@ describe("continue fresh with legacy persisted policies", () => {
       worktreePath: tmp,
       worktreeId: "retired-sessions-never-revive",
       worktreeAutoProvisioned: true,
-      accessProfile: { profileRef: "claude-subs-agentik" },
+      accessProfile: { profileRef: "claude-team" },
       contextSize: 200_000,
       contextUsed: 156_000,
       contextContinuity: { ...CONTEXT_CONTINUITY_DEFAULTS },
@@ -152,7 +152,7 @@ describe("continue fresh with legacy persisted policies", () => {
     expect(result.continuedFrom).toBe("sess_a6b9cfd1")
     const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
     expect(input.model).toBe("claude-sonnet-5-5")
-    expect(input.access).toEqual({ profileRef: "claude-subs-agentik" })
+    expect(input.access).toEqual({ profileRef: "claude-team" })
     expect(input.prompt).toContain("Pick up at the reviewer's forceResume comment.")
     registry.shutdown()
   })

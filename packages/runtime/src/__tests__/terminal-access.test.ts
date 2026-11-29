@@ -5,7 +5,7 @@ import type { resolveAccessProfileAuth } from "../session-spawn.js"
 
 const adapter = { authDescriptor: { kind: "stub" }, defaultModel: "claude-sonnet-5-5" } as never
 
-const echo = { profileRef: "claude-subs-agentik", endpoint: "anthropic", method: "oauth-bearer" as const }
+const echo = { profileRef: "claude-team", endpoint: "anthropic", method: "oauth-bearer" as const }
 
 describe("resolveTerminalAccess", () => {
   it("turns a profile into the PTY env, scrub list and echo", async () => {
@@ -24,7 +24,7 @@ describe("resolveTerminalAccess", () => {
     })) as unknown as typeof resolveAccessProfileAuth
     const out = await resolveTerminalAccess({
       argv: ["claude", "--model", "claude-sonnet-5-5"],
-      profileRef: "claude-subs-agentik",
+      profileRef: "claude-team",
       resolveAgentAdapter: async slug => (slug === "claude-code" ? adapter : null),
       resolveProfile,
     })
@@ -35,7 +35,7 @@ describe("resolveTerminalAccess", () => {
       echo,
     })
     expect(resolveProfile).toHaveBeenCalledWith(
-      expect.objectContaining({ adapter: "claude-code", profileRef: "claude-subs-agentik" }),
+      expect.objectContaining({ adapter: "claude-code", profileRef: "claude-team" }),
     )
   })
 

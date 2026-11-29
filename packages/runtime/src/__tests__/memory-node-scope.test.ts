@@ -15,7 +15,7 @@ import { buildMemoryDigest, selectMemoryItems } from "../memory-digest.js"
 
 const NOW = new Date("2026-10-28T12:00:00.000Z")
 
-const ROOT = "@acme/agentik"
+const ROOT = "@acme/demo-app"
 const DEMO = "@acme/demo"
 const NOVA = "@acme/nova"
 const PERSO = "@jeremy/perso"

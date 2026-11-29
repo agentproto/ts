@@ -3094,7 +3094,7 @@ export function registerAppTools(
         .optional()
         .describe(
           "Named auth-profile pin threaded to every spawn's `agent_start`-equivalent " +
-            "(see `agent_start.access`) — e.g. `{ profileRef: \"claude-subs-agentik\" }` " +
+            "(see `agent_start.access`) — e.g. `{ profileRef: \"claude-team\" }` " +
             "when the adapter's default credential profile is disabled on this host.",
         ),
     },

@@ -133,12 +133,12 @@ describe("remote app catalog client", () => {
 
   it("keeps app-catalog/v1 fields and warns (but still reads) an unknown schema", async () => {
     const v1Entry = {
-      appId: "@agentik/demo",
+      appId: "@acme/demo",
       name: "Demo",
       version: "0.2.0",
       tier: "bundle",
       icon: "https://example.com/demo.svg",
-      publisher: "agentik",
+      publisher: "acme",
       license: { kind: "free" },
       minAgentprotoVersion: "0.40.0",
       requires: { browser: false, fs: false, secrets: [] },

@@ -174,7 +174,7 @@ describe("createVerbs — resolve (inline | ref | file)", () => {
 
   it("ref throws without a resolveRef in ctx", async () => {
     await expect(
-      verbs.resolve({ ref: "@agentik/runners/python-3.12" }),
+      verbs.resolve({ ref: "@acme/runners/python-3.12" }),
     ).rejects.toThrow(/no resolveRef provided/)
   })
 

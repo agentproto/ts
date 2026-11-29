@@ -22,7 +22,7 @@ same cwd/task wastes a process.
     "adapter": "claude-code",
     "model": "claude-sonnet-5",
     "cwd": "/path/to/project",
-    "prompt": "Add input validation to the signup form in apps/agentik/web/src/app/signup — reject empty email and password < 8 chars, add a unit test.",
+    "prompt": "Add input validation to the signup form in apps/acme/web/src/app/signup — reject empty email and password < 8 chars, add a unit test.",
     "label": "signup-validation",
     "mcpServers": [
       { "name": "agentproto", "transport": "http", "ref": "http://127.0.0.1:18790/mcp" }

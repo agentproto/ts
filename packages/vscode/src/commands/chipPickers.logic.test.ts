@@ -20,8 +20,8 @@ describe("chipSwitchKind", () => {
 
 describe("restartConfirmMessage", () => {
   it("promises carry-over for a restart-bound axis and names the target", () => {
-    const msg = restartConfirmMessage("wallet", "Claude Subs Agentik")!
-    expect(msg).toContain("Claude Subs Agentik")
+    const msg = restartConfirmMessage("wallet", "Claude Team")!
+    expect(msg).toContain("Claude Team")
     expect(msg).toContain("restarts the session")
     expect(msg).toContain("conversation carries over")
   })

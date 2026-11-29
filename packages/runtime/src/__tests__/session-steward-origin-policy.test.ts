@@ -151,7 +151,7 @@ describe("origin policy — classifyOrigin", () => {
     ["inbound webhook", { origin: "webhook" }, "closable"],
     ["Orchestrator root", { origin: "orchestrator" }, "closable"],
     ["Orchestrator subsystem root", { origin: "orchestrator:brain" }, "closable"],
-    ["app service owner", { origin: "app-service:@agentik/orchestrator" }, "closable"],
+    ["app service owner", { origin: "app-service:@acme/orchestrator" }, "closable"],
     ["cli stays a human at a keyboard", { origin: "cli" }, "user"],
     ["executor (parent, no origin)", EXECUTOR, "closable"],
     ["executor with an unknown origin", EXECUTOR_UNKNOWN_ORIGIN, "closable"],

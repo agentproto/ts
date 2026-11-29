@@ -18,7 +18,7 @@ await verbs.create({ id: "echo", ... }, { dir: "tools" })
 const echo = await verbs.load("tools/echo/TOOL.md")
 const all = await verbs.list("tools")
 await verbs.update("tools/echo/TOOL.md", (p) => ({ ...p, version: "1.0.1" }))
-const resolved = await verbs.resolve({ ref: "@agentik/runners/python" }, ctx)
+const resolved = await verbs.resolve({ ref: "@acme/runners/python" }, ctx)
 await verbs.delete("tools/echo/TOOL.md")
 ```
 

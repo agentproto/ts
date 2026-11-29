@@ -139,7 +139,7 @@ describe("REACH router", () => {
         title: "Submit the form for Acme",
         preview: { summary: "Submit the filled form for Backend Engineer at Acme", recipe: "legacy" },
         payload: { requestId: "req_1" },
-        appId: "@agentik/job-application-kit",
+        appId: "@acme/job-application-kit",
         expiresAt: new Date(Date.now() + (over.expiresInMs ?? 3_600_000)).toISOString(),
         ...(over.channels ? { channels: over.channels } : {}),
         ...(over.reach !== undefined ? { reach: over.reach } : {}),
@@ -185,7 +185,7 @@ describe("REACH router", () => {
       urgency: "normal",
       dedupeKey: `approval:${record.id}`,
       expiresAt: record.expiresAt,
-      source: { kind: "jobkit.submit", appId: "@agentik/job-application-kit", sessionId: "sess_emploi" },
+      source: { kind: "jobkit.submit", appId: "@acme/job-application-kit", sessionId: "sess_emploi" },
       ask: { ref: record.id, options: ["approve", "deny"] },
     })
     expect(call.body.message).not.toHaveProperty("recipe")

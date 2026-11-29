@@ -19,7 +19,7 @@
  * Examples:
  *   openai/gpt-4o                    → vendor openai, product gpt-4o, route openai (direct)
  *   openai/gpt-4o@openrouter         → same product, routed through OpenRouter
- *   openai/gpt-4o@agentik-proxy      → same product, operator-configured proxy route
+ *   openai/gpt-4o@acme-proxy      → same product, operator-configured proxy route
  *   deepseek/deepseek-chat:free@openrouter → OpenRouter, variant "free"
  *   openrouter:deepseek/deepseek-chat:free → legacy PREFIX form, same result
  *   meta-llama/Llama-3.1-8B:cerebras@huggingface → HuggingFace, inference-provider pin "cerebras"
@@ -451,7 +451,7 @@ export type ResolvedLlmModelRoute = ResolvedModelRoute<LLMPricing>
  * Operator-configurable custom route.
  *
  * No credential values live here — only the *name* of an env var (`authEnv`)
- * so adapters can resolve secrets at runtime. `agentik-proxy` is registered
+ * so adapters can resolve secrets at runtime. `acme-proxy` is registered
  * through this shape; it is never hardcoded in the catalog. No private
  * models, hosts, or prices are committed.
  */
@@ -500,7 +500,7 @@ export function clearCustomRoutes(): void {
  *                              provider IS the id's vendor segment here)
  *   opencode/claude-sonnet-4-6 → OpenCode Zen, NOT direct Anthropic
  *   meta-llama/Llama-3.1-8B:cerebras@huggingface → HuggingFace, pinned to the "cerebras" inference provider
- *   openai/gpt-4o@agentik-proxy → custom route config (if registered)
+ *   openai/gpt-4o@acme-proxy → custom route config (if registered)
  *
  * Bare legacy ids (e.g. `gpt-4o`, `claude-sonnet-4-5`) are also accepted and
  * resolved through the legacy pricing catalog, with the route inferred from
@@ -647,7 +647,7 @@ export function resolveLlmModelRoute(
     )
   }
 
-  // ── Custom route (e.g. agentik-proxy) ───────────────────────────────────
+  // ── Custom route (e.g. acme-proxy) ───────────────────────────────────
   const custom = resolveCustomRoute(modelRef.route)
   if (!custom) return undefined
 

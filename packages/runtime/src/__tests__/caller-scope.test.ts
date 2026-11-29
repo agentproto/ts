@@ -158,8 +158,8 @@ describe("nodeVisibleToCaller", () => {
 
   it("an isolated sibling's ancestor chain is visible to it, a different tree never is", () => {
     expect(visible(SESSION.notes, fx.user.root)).toBe(true)
-    expect(visible(SESSION.agentik, fx.user.notes)).toBe(false)
-    expect(visible(SESSION.notes, fx.company.agentik)).toBe(false)
+    expect(visible(SESSION.acme, fx.user.notes)).toBe(false)
+    expect(visible(SESSION.notes, fx.company.acme)).toBe(false)
   })
 })
 

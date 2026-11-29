@@ -79,18 +79,18 @@ describe("requires.apps entries", () => {
 
   it("takes tools as the provider's MCP names and round-trips them", () => {
     const out = normalizeManifestFields(
-      { requires: { apps: [{ id: "@agentik/bureau", version: "^0.3", tools: ["bureau_navigate", "bureau_list_instances"] }] } },
+      { requires: { apps: [{ id: "@acme/browser", version: "^0.3", tools: ["bureau_navigate", "bureau_list_instances"] }] } },
       declared,
       fail,
     )
     expect(out.appRequirements).toEqual([
-      { id: "@agentik/bureau", version: "^0.3", tools: ["bureau_navigate", "bureau_list_instances"] },
+      { id: "@acme/browser", version: "^0.3", tools: ["bureau_navigate", "bureau_list_instances"] },
     ])
   })
 
   it("refuses a tools entry that is not an MCP name, an exposes.tools id included, naming its index", () => {
     const tools = (list: unknown[]) => () =>
-      normalizeManifestFields({ requires: { apps: [{ id: "@agentik/bureau", tools: list }] } }, declared, fail)
+      normalizeManifestFields({ requires: { apps: [{ id: "@acme/browser", tools: list }] } }, declared, fail)
     expect(tools(["bureau_navigate", "imported:bureau/browser_navigate"])).toThrow(/requires\.apps\[0\]\.tools\[1\]/)
     expect(tools(["bureau.status"])).toThrow(/MCP name/)
     expect(tools(["Bureau_x"])).toThrow(/MCP name/)

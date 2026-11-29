@@ -148,7 +148,7 @@ describe("catalog build", () => {
     await mkdir(join(root, "nested", "deeper"), { recursive: true })
     // any file name is accepted, not only *.entry.json (the agentproto/apps
     // repo holds entries/<appId>.json)
-    await writeEntry(join(root, "entries"), "@agentik/one.json", entry({ appId: "one", version: "1.0.0" }))
+    await writeEntry(join(root, "entries"), "@acme/one.json", entry({ appId: "one", version: "1.0.0" }))
     await writeFile(join(root, "nested", "deeper", "two.json"), JSON.stringify(entry({ appId: "two", version: "1.0.0" })), "utf8")
     const out = join(root, "apps.json")
     const res = await runBuild([join(root, "entries"), join(root, "nested"), "--out", out, "--generated-at", "2026-04-04T00:00:00.000Z"])

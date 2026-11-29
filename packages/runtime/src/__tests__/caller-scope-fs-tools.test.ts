@@ -50,7 +50,7 @@ describe("file_read", () => {
 
   it("a file above the sealed wall is absent, and so is another tree", async () => {
     const h = await harness(fx.caller(SESSION.perso))
-    for (const path of ["user/root.txt", "user/notes/todo.txt", "company/agentik/plan.txt"]) {
+    for (const path of ["user/root.txt", "user/notes/todo.txt", "company/acme/plan.txt"]) {
       const res = await h.call("file_read", { path })
       expect(res.isError, path).toBe(true)
       expect(res.text).not.toMatch(/ROOT-ABOVE|NOTES-TODO|COMPANY-PLAN/)

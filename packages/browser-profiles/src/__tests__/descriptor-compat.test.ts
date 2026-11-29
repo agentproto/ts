@@ -34,7 +34,7 @@ const LEGACY_CHROME_PROFILE = json({
     profile: "Profile 1",
     account: "jeremy@example.test",
     platform: "x",
-    profileName: "Agentik",
+    profileName: "Acme",
     profileEmail: "jeremy@example.test",
   },
   inject: {
@@ -84,7 +84,7 @@ const V2_OWNED_WITH_CHROME = json({
     platform: "x",
     account: "jeremy",
     profile: "Profile 1",
-    profileName: "Agentik",
+    profileName: "Acme",
     profileEmail: "jeremy@example.test",
   },
   inject: { from: "camofox-native" },
@@ -95,7 +95,7 @@ const V2_OWNED_WITH_CHROME = json({
       kind: "chrome-cookie",
       domains: ["x.com", "twitter.com"],
       profile: "Profile 1",
-      profileName: "Agentik",
+      profileName: "Acme",
       profileEmail: "jeremy@example.test",
       account: { platform: "x", userId: "1234567890" },
     },
@@ -111,7 +111,7 @@ const V2_OWNED_WITH_CHROME = json({
 
 /** Mirrors: a `backend:"chrome"` descriptor (own logged-in browser over a driver) after `health` write-back stamped the probe fields. */
 const V2_CHROME_BACKEND_PROBED = json({
-  id: "drive-agentik-x",
+  id: "drive-acme-x",
   backend: "chrome",
   identity: { profile: "Profile 1", account: "jeremy@example.test", platform: "x" },
   savedAt: "2026-06-11T09:00:00.000Z",
@@ -179,7 +179,7 @@ describe("old-code descriptors load unchanged", () => {
         kind: "chrome-cookie",
         domains: ["x.com", "twitter.com"],
         profile: "Profile 1",
-        profileName: "Agentik",
+        profileName: "Acme",
         profileEmail: "jeremy@example.test",
         account: { platform: "x", userId: "1234567890" },
       },

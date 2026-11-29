@@ -58,8 +58,8 @@ target:
 
 describe("summarizeToolRef", () => {
   it("surfaces string refs as-is", async () => {
-    const result = await summarizeToolRef("@agentik/tools-standard/web-fetch", "/workspace")
-    expect(result.id).toBe("@agentik/tools-standard/web-fetch")
+    const result = await summarizeToolRef("@acme/tools-standard/web-fetch", "/workspace")
+    expect(result.id).toBe("@acme/tools-standard/web-fetch")
   })
 
   it("loads file refs and extracts id + description", async () => {
@@ -141,12 +141,12 @@ describe("selfInspect", () => {
       await mkdir(join(ws, ".agents", "test-agent"), { recursive: true })
       await writeFile(
         join(ws, ".agents", "test-agent", "AGENT.md"),
-        AGENT_MD('tools:\n  - "@agentik/tools-standard/web-fetch"\n'),
+        AGENT_MD('tools:\n  - "@acme/tools-standard/web-fetch"\n'),
       )
 
       const result = await selfInspect("test-agent", ws)
       expect(result.tools).toHaveLength(1)
-      expect(result.tools[0]!.id).toBe("@agentik/tools-standard/web-fetch")
+      expect(result.tools[0]!.id).toBe("@acme/tools-standard/web-fetch")
     } finally {
       rmSync(ws, { recursive: true, force: true })
     }

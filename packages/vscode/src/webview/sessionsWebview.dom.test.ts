@@ -67,7 +67,7 @@ const ROW_A = {
   id: "s1",
   open: false,
   status: "working",
-  name: "openagentik-migration-lead",
+  name: "migration-lead",
   idMono: undefined,
   message: "Fanned out 3 executors.",
   tag: "Demo App",
@@ -802,7 +802,7 @@ describe("sessions webview — mission view (focus mode)", () => {
   // whole tree renders, terminated rows included (dimmed but legible).
   const FOCUS_PAYLOAD = {
     rootId: "p1",
-    rootLabel: "openagentik-migration-lead",
+    rootLabel: "migration-lead",
     counts: "3 sessions · 1 running · 1 done",
     rows: [
       PARENT_ROW,
@@ -834,7 +834,7 @@ describe("sessions webview — mission view (focus mode)", () => {
     const panel = renderPanel()
     send(panel, modelMessage({ focus: FOCUS_PAYLOAD, groups: [] }))
     const list = el(panel, "list")
-    expect(list.querySelector(".mtitle")!.textContent).toContain("Mission · openagentik-migration-lead")
+    expect(list.querySelector(".mtitle")!.textContent).toContain("Mission · migration-lead")
     expect(list.querySelector(".mcounts")!.textContent).toBe("3 sessions · 1 running · 1 done")
     expect([...list.querySelectorAll(".ghead")]).toHaveLength(0)
     expect([...list.querySelectorAll(".row")]).toHaveLength(3)

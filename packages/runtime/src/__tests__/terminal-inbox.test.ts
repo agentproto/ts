@@ -228,9 +228,9 @@ describe("terminal sessions receive messages", () => {
       argv: ["claude"],
       cols: 80,
       rows: 24,
-      accessProfile: { profileRef: "claude-subs-agentik", endpoint: "anthropic", method: "oauth-bearer" },
+      accessProfile: { profileRef: "claude-team", endpoint: "anthropic", method: "oauth-bearer" },
     })
-    expect(desc.accessProfile?.profileRef).toBe("claude-subs-agentik")
+    expect(desc.accessProfile?.profileRef).toBe("claude-team")
   })
 })
 
