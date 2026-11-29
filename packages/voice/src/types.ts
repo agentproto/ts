@@ -186,14 +186,31 @@ export interface VoiceHooks {
   onProcessorEvent?(event: ProcessorEvent): void
 }
 
+/**
+ * What the caller heard of the assistant turn that was cut. Both halves come
+ * from the text the engine sent to speech synthesis, in order: `heardText`
+ * followed by `unheardText` is the whole reply. An estimate from the audio
+ * delivered and the host's playback queue, cut at a word boundary.
+ */
+export interface InterruptInfo {
+  /** The part of the reply already played to the caller. */
+  heardText: string
+  /** The rest: text played never, or not yet spoken, when the turn was cut. */
+  unheardText: string
+}
+
 export interface VoiceEmit {
   audio(frame: AudioFrame): void
   userTranscript(text: string, final: boolean): void
   assistantTranscript(text: string, final: boolean): void
   toolCallStart(name: string, args: unknown): void
   toolCallEnd(name: string, result: unknown): void
-  /** The assistant turn was cut by a barge-in. */
-  interrupt(): void
+  /**
+   * The assistant turn was cut by a barge-in. `info` says what the caller
+   * heard when the engine can tell (the cascade engine, with a playback
+   * view); absent otherwise.
+   */
+  interrupt(info?: InterruptInfo): void
   /** The assistant turn finished. */
   responseComplete(): void
   error(err: Error): void

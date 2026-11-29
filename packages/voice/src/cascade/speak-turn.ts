@@ -4,8 +4,8 @@
  * Covers per-sentence TTS, the continuous-stream mode with its fallback to
  * per-sentence TTS, the brain-failure apology (the text is the host's) and
  * characters-sent metering. Left out on purpose, they stay in the host
- * product: tool-wait filler phrases, the played-text snapshot from TTS
- * alignment, and the interrupted-context hand-back.
+ * product: tool-wait filler phrases and the interrupted-context hand-back.
+ * The played-text estimate lives in `tts-alignment.ts`, fed by `startCascade`.
  */
 import { VOICE_DEFAULTS } from "../defaults.js"
 import { SentencePipeliner } from "./sentence-pipeliner.js"

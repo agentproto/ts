@@ -106,6 +106,7 @@ const playback = createPlaybackClock()
 // startCascade({ ..., playback })
 // after each audio chunk written to the client:  playback.sent(chunkMs)
 // when the client flushes its queue (interrupt):  playback.reset()
+// emit.interrupt(info) then carries { heardText, unheardText } (cascade engine with a playback view)
 ```
 
 ## Browser transport
