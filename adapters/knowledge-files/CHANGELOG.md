@@ -1,5 +1,13 @@
 # @agentproto/adapter-knowledge-files
 
+## 0.5.6
+
+### Patch Changes
+
+- 4b307d0: use neutral names in comments, docs, examples and tests
+  - @agentproto/corpus@1.0.4
+  - @agentproto/knowledge-engine@0.4.5
+
 ## 0.5.5
 
 ### Patch Changes

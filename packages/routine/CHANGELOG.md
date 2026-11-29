@@ -1,5 +1,12 @@
 # @agentproto/routine
 
+## 1.0.1
+
+### Patch Changes
+
+- Updated dependencies [4b307d0]
+  - @agentproto/manifest@0.3.1
+
 ## 1.0.0
 
 ### Major Changes

@@ -1,5 +1,12 @@
 # @agentproto/driver-cli
 
+## 0.3.5
+
+### Patch Changes
+
+- @agentproto/driver@0.4.5
+- @agentproto/tool@0.8.1
+
 ## 0.3.4
 
 ### Patch Changes

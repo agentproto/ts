@@ -1,5 +1,18 @@
 # @agentproto/adapter-mastra-agent
 
+## 0.8.8
+
+### Patch Changes
+
+- Updated dependencies [02d7179]
+- Updated dependencies [3d8d109]
+- Updated dependencies [4b307d0]
+- Updated dependencies [e268e42]
+  - @agentproto/runtime@6.9.0
+  - @agentproto/agent@0.6.2
+  - @agentproto/bridge@0.3.5
+  - @agentproto/harness@4.4.1
+
 ## 0.8.7
 
 ### Patch Changes

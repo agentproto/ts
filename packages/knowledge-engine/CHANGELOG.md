@@ -1,5 +1,15 @@
 # @agentproto/knowledge-engine
 
+## 0.4.5
+
+### Patch Changes
+
+- @agentproto/driver@0.4.5
+- @agentproto/tool@0.8.1
+- @agentproto/driver-cli@0.3.5
+- @agentproto/driver-http@0.3.1
+- @agentproto/driver-mcp@0.2.5
+
 ## 0.4.4
 
 ### Patch Changes

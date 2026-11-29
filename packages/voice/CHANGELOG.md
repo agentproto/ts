@@ -1,5 +1,17 @@
 # @agentproto/voice
 
+## 0.3.0
+
+### Minor Changes
+
+- 204413d: add browser transport: `@agentproto/voice/transport` (WebSocket server bridge with PCM binary frames, JSON control and playback clock) and `@agentproto/voice/client` (browser client with Web Audio capture and playback)
+- 6e462b7: `VoiceEmit.interrupt(info?)` now carries `{ heardText, unheardText }` from the cascade engine: the text the caller had heard when a barge-in or a manual interrupt cut the turn, estimated from the audio delivered and the host's playback view (absent without a playback view). New exported type `InterruptInfo`.
+
+### Patch Changes
+
+- 87f3a20: add Groq voice provider (Whisper file transcription, OpenAI-compatible endpoint) and register it in the voice catalog with its default model
+- 2dfa454: Split the cascade call pipeline into processors (utterance buffer, streaming STT state, barge-in detector, utterance transcript) with no change of behavior; the existing pipeline and defaults-conformance suites are the proof.
+
 ## 0.2.0
 
 ### Minor Changes

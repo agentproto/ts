@@ -1,5 +1,11 @@
 # @agentproto/driver-browser
 
+## 0.4.5
+
+### Patch Changes
+
+- @agentproto/tool@0.8.1
+
 ## 0.4.4
 
 ### Patch Changes

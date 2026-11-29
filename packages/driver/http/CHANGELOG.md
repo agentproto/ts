@@ -1,5 +1,12 @@
 # @agentproto/driver-http
 
+## 0.3.1
+
+### Patch Changes
+
+- @agentproto/driver@0.4.5
+- @agentproto/tool@0.8.1
+
 ## 0.3.0
 
 ### Minor Changes

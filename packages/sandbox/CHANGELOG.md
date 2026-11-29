@@ -1,5 +1,13 @@
 # @agentproto/sandbox
 
+## 1.0.6
+
+### Patch Changes
+
+- @agentproto/secrets@2.2.4
+- @agentproto/workflow-runtime@0.21.5
+- @agentproto/worktree@0.24.1
+
 ## 1.0.5
 
 ### Patch Changes

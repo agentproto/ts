@@ -1,5 +1,15 @@
 # @agentproto/voice-elevenlabs
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [204413d]
+- Updated dependencies [87f3a20]
+- Updated dependencies [6e462b7]
+- Updated dependencies [2dfa454]
+  - @agentproto/voice@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

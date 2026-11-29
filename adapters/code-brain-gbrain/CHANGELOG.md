@@ -1,5 +1,13 @@
 # @agentproto/adapter-code-brain-gbrain
 
+## 0.2.19
+
+### Patch Changes
+
+- @agentproto/driver@0.4.5
+- @agentproto/tool@0.8.1
+- @agentproto/code-brain@0.3.15
+
 ## 0.2.18
 
 ### Patch Changes

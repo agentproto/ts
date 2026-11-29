@@ -1,5 +1,13 @@
 # @agentproto/apps
 
+## 0.28.4
+
+### Patch Changes
+
+- Updated dependencies [4b307d0]
+  - @agentproto/agent@0.6.2
+  - @agentproto/app@2.8.1
+
 ## 0.28.3
 
 ### Patch Changes

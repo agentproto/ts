@@ -1,5 +1,11 @@
 # @agentproto/auth
 
+## 2.1.1
+
+### Patch Changes
+
+- 4b307d0: use neutral names in comments, docs, examples and tests
+
 ## 2.1.0
 
 ### Minor Changes

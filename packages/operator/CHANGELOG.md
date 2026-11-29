@@ -1,5 +1,15 @@
 # @agentproto/operator
 
+## 1.1.2
+
+### Patch Changes
+
+- Updated dependencies [4b307d0]
+  - @agentproto/agent@0.6.2
+  - @agentproto/manifest@0.3.1
+  - @agentproto/role@0.3.2
+  - @agentproto/skill@0.4.1
+
 ## 1.1.1
 
 ### Patch Changes

@@ -1,5 +1,62 @@
 # @agentproto/runtime
 
+## 6.9.0
+
+### Minor Changes
+
+- 02d7179: Imported MCPs can carry a source-side `allowTools` list (exact names or `*` patterns). The proxy registry enforces it on every path to the import (`/mcp/imported/<id>`, `mcp_imported_tool_list`, `mcp_imported_call`): other tools are hidden from `tools/list` and refused on `tools/call` before the upstream is contacted. `mcp_import` accepts `allowTools`; a re-import keeps the existing list unless a new one is given; a malformed list fails closed.
+- 3d8d109: Add an `approve` action to `.agentproto/hooks.json` rules. For imported MCP tool calls, a matching rule opens an approval of kind `imported-tool:<alias>/<tool>` pinned to `{alias, toolName, args}`, waits for a human decision, and consumes it against the arguments actually forwarded before the call is sent. Refusal, expiry, timeout, engine errors, changed arguments and replays all refuse the call with nothing sent; without an approvals engine the rule refuses the call. `approve.expiresInMs` sets the request lifetime.
+
+### Patch Changes
+
+- 4b307d0: use neutral names in comments, docs, examples and tests
+- e268e42: Show manifest-declared harness deprecations in adapter listings and when starting a session or running a harness directly. The Gemini CLI deprecation names Antigravity as its replacement.
+- Updated dependencies [e2af7df]
+- Updated dependencies [0c6e25b]
+- Updated dependencies [204413d]
+- Updated dependencies [4b307d0]
+- Updated dependencies [23b2dcc]
+- Updated dependencies [87f3a20]
+- Updated dependencies [3b1890d]
+- Updated dependencies [63857a4]
+- Updated dependencies [da4ecfa]
+- Updated dependencies [42ab0c0]
+- Updated dependencies [6e462b7]
+- Updated dependencies [2dfa454]
+  - @agentproto/billing@0.3.0
+  - @agentproto/voice@0.3.0
+  - @agentproto/agent@0.6.2
+  - @agentproto/app@2.8.1
+  - @agentproto/auth@2.1.1
+  - @agentproto/inference-endpoint@1.0.9
+  - @agentproto/manifest@0.3.1
+  - @agentproto/model-catalog@0.17.0
+  - @agentproto/review@1.0.2
+  - @agentproto/workspace@2.0.2
+  - @agentproto/memory@0.1.2
+  - @agentproto/acp@0.16.2
+  - @agentproto/workspace-brain@0.7.6
+  - @agentproto/apps@0.28.4
+  - @agentproto/mcp-server@0.9.1
+  - @agentproto/operator@1.1.2
+  - @agentproto/secrets@2.2.4
+  - @agentproto/driver@0.4.5
+  - @agentproto/routine@1.0.1
+  - @agentproto/tool@0.8.1
+  - @agentproto/providers-store@0.4.10
+  - @agentproto/governance-engine@1.0.5
+  - @agentproto/harness@4.4.1
+  - @agentproto/pairing-host@0.4.4
+  - @agentproto/sandbox@1.0.6
+  - @agentproto/driver-http@0.3.1
+  - @agentproto/workflow-runtime@0.21.5
+  - @agentproto/driver-browser@0.4.5
+  - @agentproto/eval-reporters@0.2.36
+  - @agentproto/telemetry-langfuse@0.2.34
+  - @agentproto/run@0.2.7
+  - @agentproto/adapter-browser@0.9.7
+  - @agentproto/plugin-local-browser@0.3.12
+
 ## 6.8.1
 
 ### Patch Changes

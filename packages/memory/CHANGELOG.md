@@ -1,5 +1,11 @@
 # @agentproto/memory
 
+## 0.1.2
+
+### Patch Changes
+
+- 23b2dcc: regenerate the AIP-72 memory schema from the synced vendored spec (description-only refresh; no schema or type change)
+
 ## 0.1.1
 
 ### Patch Changes

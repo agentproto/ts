@@ -1,5 +1,13 @@
 # @agentproto/workflow-mastra
 
+## 0.2.20
+
+### Patch Changes
+
+- @agentproto/driver@0.4.5
+- @agentproto/tool@0.8.1
+- @agentproto/workflow-runtime@0.21.5
+
 ## 0.2.19
 
 ### Patch Changes

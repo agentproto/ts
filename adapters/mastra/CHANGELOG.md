@@ -1,5 +1,12 @@
 # @agentproto/adapter-mastra
 
+## 0.1.22
+
+### Patch Changes
+
+- @agentproto/driver@0.4.5
+- @agentproto/tool@0.8.1
+
 ## 0.1.21
 
 ### Patch Changes

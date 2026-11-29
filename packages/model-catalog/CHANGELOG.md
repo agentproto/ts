@@ -1,5 +1,15 @@
 # @agentproto/model-catalog
 
+## 0.17.0
+
+### Minor Changes
+
+- 42ab0c0: add `createModelCatalogPriceBook` (`@agentproto/model-catalog/pricebook`): the provider cost of a metered event as a price book for a usage pricer; add the opaque `detail` field to billing's `UsageEvent` so a price book can read structured usage (token counts)
+
+### Patch Changes
+
+- 4b307d0: use neutral names in comments, docs, examples and tests
+
 ## 0.16.2
 
 ### Patch Changes
