@@ -920,6 +920,19 @@ describe("the ownership lock", () => {
     void stuck
   })
 
+  it("keeps the fetch result's own keys even when a credential equals one of them", async () => {
+    const server = await startFakeMcp({ site: structuredClone(SITE) })
+    servers.push(server)
+    const client = createMcpClient({ endpoint: server.endpoint, headers: { a: "status", b: "url", c: "headers", d: "body", e: "ok" } })
+    const transport = createBrowserTransport({ client, profile: TAB_TOOLS_PROFILE, pace: { minMs: 0, maxMs: 0 } })
+    const page = await transport.open("https://a.test/")
+    const res = await transport.fetchInPage(page, { url: "https://a.test/api" })
+    expect(res.status).toBe(200)
+    expect(new TextDecoder().decode(res.body)).toBe('{"n":1}')
+    await transport.close(page)
+    expectClean(server, transport)
+  })
+
   it("looks for a verification page after the fetch evaluation, before returning", async () => {
     const { server, transport } = await setup()
     server.site["https://a.test/moves"] = { status: 200, contentType: "application/json", text: "{}", onFetch: "https://c.test/check" }

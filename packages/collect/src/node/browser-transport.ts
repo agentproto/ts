@@ -820,7 +820,7 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     return profile.script === "expression" ? `(async () => {\n${script}\n})()` : `async () => {\n${script}\n}`
   }
 
-  async function evalRaw<T>(entry: Tab, script: string, o: { signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
+  async function evalRaw<T>(entry: Tab, script: string, o: { signal?: AbortSignal; timeoutMs?: number; ownKeys?: boolean }): Promise<T> {
     const result = await call(tools.evaluate, profile.args.evaluate(entry.tab, wrap(script), instance), { timeoutMs: o.timeoutMs ?? evalTimeout, signal: o.signal })
     let value: unknown
     try {
@@ -830,7 +830,8 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
       throw e instanceof TransportError ? new TransportError(e.cause, client.scrub(e.message), { status: e.status, url: e.url }) : e
     }
     // Decoded first; then the payload's strings are scrubbed, keys included.
-    return client.scrubValue(value, true) as T
+    // Keys of an object this transport authored itself (the fetch result) are protocol, not page data: they stay; their values are scrubbed.
+    return client.scrubValue(value, !o.ownKeys) as T
   }
 
   interface Checked {
@@ -848,7 +849,7 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
    * the page has moved since we last looked, it is checked for a verification
    * page first, before anything else is asked of it.
    */
-  async function run<T>(entry: Tab, script: string, o: { signal?: AbortSignal; timeoutMs?: number; check?: boolean } = {}): Promise<T> {
+  async function run<T>(entry: Tab, script: string, o: { signal?: AbortSignal; timeoutMs?: number; check?: boolean; ownKeys?: boolean } = {}): Promise<T> {
     const moved = await ensureOurs(entry, o.signal)
     if (moved && !o.check) {
       used++
@@ -1009,7 +1010,7 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
             // The calls name the page by id: make sure the server really ran a script there (routing can be switched off).
             const here = await evalRaw<string>(entry, "return location.href", {})
             if (here !== marker) {
-              throw new TransportError("blocked", "the server did not route a call to the page it was named for (is page-id routing off?): refusing to go on; nothing was done")
+              throw new TransportError("blocked", "the server did not route a call to the page it was named for: either page-id routing is off, or this server names pages by index (then use --browser-profile chrome-devtools-index); refusing to go on, nothing was done")
             }
           }
           if (!blank) {
@@ -1053,7 +1054,7 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
       }
       const headers = Object.fromEntries(Object.entries(request.headers ?? {}).filter(([k]) => k.toLowerCase() !== "cookie"))
       const beforeFetch = entry.url
-      const r = await run<InPageFetchResult>(entry, fetchScript(request.url, method, headers, maxBodyChars), { signal: request.signal })
+      const r = await run<InPageFetchResult>(entry, fetchScript(request.url, method, headers, maxBodyChars), { signal: request.signal, ownKeys: true })
       // The page may have moved (to a verification page) while the fetch ran: look before returning anything.
       await inspect(entry, beforeFetch, { signal: request.signal })
       if (!r || !r.ok) {
