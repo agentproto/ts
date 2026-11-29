@@ -180,7 +180,7 @@ export interface AppWebManifest {
 
 /** Path prefix `<prefix>/apps/<id>` of a request path under an app, or undefined. */
 export function appBasePath(requestPath: string): string | undefined {
-  return /^(.*\/apps\/.+?)\/(?:ui\/?|manifest\.webmanifest|icons\/\d+)$/.exec(requestPath)?.[1]
+  return /^(.*\/apps\/.+?)\/(?:ui(?:\/.*)?|manifest\.webmanifest|icons\/\d+)$/.exec(requestPath)?.[1]
 }
 
 /** The web app manifest for an installed app, URLs rooted at `base`. */

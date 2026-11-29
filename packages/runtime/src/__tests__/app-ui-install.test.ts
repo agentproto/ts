@@ -40,6 +40,8 @@ describe("pure helpers", () => {
     expect(appBasePath("/apps/@acme/demo/ui/")).toBe("/apps/@acme/demo")
     expect(appBasePath("/d/abc/apps/@acme/demo/manifest.webmanifest")).toBe("/d/abc/apps/@acme/demo")
     expect(appBasePath("/apps/@acme/demo/icons/3")).toBe("/apps/@acme/demo")
+    expect(appBasePath("/apps/@acme/demo/ui/i/inst/view")).toBe("/apps/@acme/demo")
+    expect(appBasePath("/d/abc/apps/@acme/demo/ui/a/b")).toBe("/d/abc/apps/@acme/demo")
     expect(appBasePath("/other")).toBeUndefined()
   })
 

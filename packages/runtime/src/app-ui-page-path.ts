@@ -1,0 +1,66 @@
+/**
+ * Routing predicate for the app UI page, shared by the page handler and the
+ * tunnel-auth static-shell exemption (`isAppUiShellRequest`) so the two can
+ * never disagree about which paths are "the page".
+ *
+ * An installed app's page is served at `/apps/<id>/ui` (optional trailing
+ * slash) and, for an app that renders several views from one page and reads
+ * its own location, at a bounded set of sub-paths below it:
+ * `/apps/<id>/ui/<a>/<b>/...`. Sub-paths answer with the very same page, the
+ * same headers and the same access control as `/ui`.
+ *
+ * The sub-path grammar is deliberately narrow: at most `MAX_SUBPATH_SEGMENTS`
+ * segments, each `[A-Za-z0-9._-]{1,64}`, no `.`/`..`-only segment, and none of
+ * the names that own a route or a guard (`assets`, `tool-call`,
+ * `external-blob`, `manifest*`, `icon*`, `ui`). Percent-escapes are never
+ * decoded inside a sub-path, so `%2e%2e` and `%2f` simply fail the grammar.
+ */
+
+export const MAX_SUBPATH_SEGMENTS = 4
+const SEGMENT_RE = /^[A-Za-z0-9._-]{1,64}$/
+const RESERVED_SEGMENTS = new Set(["assets", "tool-call", "external-blob", "ui"])
+
+/** Legacy exact page route: `(.+)` (not `[^/]+`) because appIds are
+ *  `@scope/name`, so both the literal-slash and the %2F-encoded spelling
+ *  route; optional trailing slash for a basepath-mounted SPA's reload. */
+const PAGE_RE = /^\/apps\/(.+)\/ui\/?$/
+/** Sub-path form: the appId stops at the FIRST `/ui` segment. */
+const SUBPATH_RE = /^\/apps\/(.+?)\/ui\/(.+?)\/?$/
+
+function segmentAllowed(segment: string): boolean {
+  if (!SEGMENT_RE.test(segment)) return false
+  if (/^\.+$/.test(segment)) return false
+  const lower = segment.toLowerCase()
+  if (RESERVED_SEGMENTS.has(lower)) return false
+  if (lower.startsWith("manifest") || lower.startsWith("icon")) return false
+  return true
+}
+
+export interface AppUiPagePath {
+  /** The appId exactly as spelled in the path (not percent-decoded). */
+  readonly rawAppId: string
+  /** Validated sub-path segments below `/ui`; empty for `/ui` itself. */
+  readonly subpath: readonly string[]
+}
+
+/** Parse a request path (no query string) as the app UI page, or undefined. */
+export function parseAppUiPagePath(path: string): AppUiPagePath | undefined {
+  const exact = PAGE_RE.exec(path)
+  if (exact) {
+    // An appId that itself holds a `ui` segment is ambiguous with a sub-path
+    // (`/apps/x/ui/i/y/ui`): refuse it rather than let the greedy group win.
+    // An id whose LAST segment is `ui` (`@scope/ui`) kept routing before
+    // sub-paths existed, so it still does.
+    const idSegments = exact[1]!.split("/")
+    const ambiguous = idSegments.slice(0, -1).includes("ui")
+    return ambiguous ? undefined : { rawAppId: exact[1]!, subpath: [] }
+  }
+  const sub = SUBPATH_RE.exec(path)
+  if (!sub) return undefined
+  const rawAppId = sub[1]!
+  if (rawAppId.split("/").includes("ui")) return undefined
+  const segments = sub[2]!.split("/")
+  if (segments.length > MAX_SUBPATH_SEGMENTS) return undefined
+  if (!segments.every(segmentAllowed)) return undefined
+  return { rawAppId, subpath: segments }
+}
