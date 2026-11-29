@@ -144,7 +144,7 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
       if (done.length > 0) {
         const charged = done.filter(e => e.kind === "capture").reduce((s, e) => s + e.amount, 0)
         const released = done.filter(e => e.kind === "release").reduce((s, e) => s + e.amount, 0)
-        return { status: charged > 0 ? "confirmed" : "released", charged, released, overrun: Math.max(0, Math.max(0, actual) - charged), replayed: true }
+        return { status: charged > 0 ? "confirmed" : "released", charged, released, overrun: Math.max(0, Math.floor(actual) - charged), replayed: true }
       }
       const reserved = drawsOf(mine, hold.holdId)
       const total = reserved.reduce((s, d) => s + d.amount, 0)

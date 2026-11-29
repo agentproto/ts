@@ -247,6 +247,13 @@ export function holdsContractCases(ctx: HoldsContractContext): ConformanceCase[]
         check(h.ok, "hold refused")
         if (!h.ok) return
         check((await engine.release(h.hold)).status === "released", "a real release was not `released`")
+        // The replay of a settle rounds the usage down like the first call.
+        const h2 = await engine.hold({ accountId: "a", key: "frac", amount: 10 })
+        check(h2.ok, "hold refused")
+        if (!h2.ok) return
+        const first = await engine.settle(h2.hold, 5.5)
+        const again = await engine.settle(h2.hold, 5.5)
+        check(first.overrun === 0 && again.overrun === 0 && again.replayed, `a fractional usage left overrun ${first.overrun} then ${again.overrun}`)
       },
     },
     {
