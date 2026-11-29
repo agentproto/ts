@@ -93,6 +93,7 @@ import {
   parseSessionListFilterParams,
   sortNewestActivityFirst,
 } from "./session-list-filters.js"
+import { resolveCodexThreadClaim } from "./codex-caller-claim.js"
 import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "./sessions.js"
 import {
   createSessionScreencastReader,
@@ -2642,9 +2643,9 @@ export async function startHttpServer(
       const attested = parseClaudeSessionHeader(req)
       if (attested) return `cc:${attested}`
     }
-    if (fromQuery) return fromQuery
+    if (fromQuery) return resolveCodexThreadClaim(fromQuery, opts.sessions)
     if (!externalClaimTrusted(req)) return undefined
-    return parseCallerSessionIdHeader(req)
+    return resolveCodexThreadClaim(parseCallerSessionIdHeader(req), opts.sessions)
   }
 
   // ── Caller identity observation (ts#2165 step 5) ──────────────────
