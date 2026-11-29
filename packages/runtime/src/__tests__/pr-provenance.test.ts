@@ -98,7 +98,7 @@ describe("buildFooter — format parity with the runner lanes", () => {
       prov: {
         ...baseProv,
         source: "local",
-        cwd: "/work/acme/demo-app/projects/agentproto/ts",
+        cwd: "/Volumes/Work/acme/demo-app/projects/agentproto/ts",
         workspaceSlug: "ts",
       },
       authMode: "subscription",

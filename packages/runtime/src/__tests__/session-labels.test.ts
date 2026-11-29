@@ -213,7 +213,7 @@ describe("session_labels", () => {
       )
       expect(isError(result)).toBe(true)
       const { error } = JSON.parse(errorText(result)) as { error: string }
-      expect(error).toMatch(/not in app "@x\/bureau"'s ui.tools allowlist/)
+      expect(error).toMatch(/not in app "@x\/browser"'s ui.tools allowlist/)
     })
 
     it("the handler still refuses bad ids when the schema is bypassed", async () => {

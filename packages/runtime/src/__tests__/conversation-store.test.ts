@@ -62,8 +62,8 @@ describe("claudeCodeProjectDir with a symlinked cwd", () => {
 
 describe("claudeProjectSlug", () => {
   it("replaces slashes with dashes (the part the old encoder already got right)", () => {
-    expect(claudeProjectSlug("/work/acme/demo-app")).toBe(
-      "-work-acme-demo-app",
+    expect(claudeProjectSlug("/Volumes/Work/acme/demo-app")).toBe(
+      "-Volumes-Work-acme-demo-app",
     )
   })
 
