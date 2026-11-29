@@ -874,58 +874,65 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
       if (!blank && !originOf(url)) throw new TransportError("blocked", `cannot open ${url}: only http and https pages`)
       // The slot is reserved under the lock, before any tab is created. A blank tab counts too: the cap bounds what the browser is asked to hold.
       if (!uncounted) takeBudget()
-      // A full random token: no page can produce this URL by chance or by guessing.
-      const marker = `data:text/html,collect-${globalThis.crypto.randomUUID()}`
-      if (selecting) await baseline()
-      pending.add(marker)
-      const create = call(tools.newTab, profile.args.newTab(marker, instance), { timeoutMs: navTimeout })
-      creating.add(create)
-      void create.then(
-        () => creating.delete(create),
-        () => creating.delete(create),
-      )
-      let tab: string
       try {
-        const created = await create
-        if (selecting) {
-          const listed = await relist({ timeoutMs: navTimeout })
-          const found = listed.filter((t) => t.url === marker)
-          if (found.length !== 1) throw lostOwnership("the new page cannot be identified")
-          if (listed.length !== (expectedCount ?? -1) + 1) {
-            // Another page appeared with ours: close ours (found by its exact marker) and stop.
-            await call(tools.closeTab, profile.args.closeTab(found[0]!.id, instance), cleanup).catch(() => undefined)
-            pending.delete(marker)
-            throw lostOwnership("another page appeared while opening")
+        // A full random token: no page can produce this URL by chance or by guessing.
+        const marker = `data:text/html,collect-${globalThis.crypto.randomUUID()}`
+        if (selecting) await baseline()
+        pending.add(marker)
+        const create = call(tools.newTab, profile.args.newTab(marker, instance), { timeoutMs: navTimeout })
+        creating.add(create)
+        void create.then(
+          () => creating.delete(create),
+          () => creating.delete(create),
+        )
+        let tab: string
+        try {
+          const created = await create
+          if (selecting) {
+            const listed = await relist({ timeoutMs: navTimeout })
+            const found = listed.filter((t) => t.url === marker)
+            if (found.length !== 1) throw lostOwnership("the new page cannot be identified")
+            if (listed.length !== (expectedCount ?? -1) + 1) {
+              // Another page appeared with ours: close ours (found by its exact marker) and stop.
+              await call(tools.closeTab, profile.args.closeTab(found[0]!.id, instance), cleanup).catch(() => undefined)
+              pending.delete(marker)
+              throw lostOwnership("another page appeared while opening")
+            }
+            tab = found[0]!.id
+            expectedCount = listed.length
+          } else {
+            let id = profile.tabId(created)
+            // The browser did not name the tab: it is the one listed with our exact marker.
+            if (!id) id = (await listTabs({ timeoutMs: navTimeout }))?.find((t) => t.url === marker)?.id
+            if (!id) throw new TransportError("network", `browser ${tools.newTab}: the result carries no tab id`)
+            tab = id
           }
-          tab = found[0]!.id
-          expectedCount = listed.length
-        } else {
-          let id = profile.tabId(created)
-          // The browser did not name the tab: it is the one listed with our exact marker.
-          if (!id) id = (await listTabs({ timeoutMs: navTimeout }))?.find((t) => t.url === marker)?.id
-          if (!id) throw new TransportError("network", `browser ${tools.newTab}: the result carries no tab id`)
-          tab = id
+        } catch (e) {
+          // The tab may exist, or appear late: find it by its exact marker.
+          await sweepMarked().catch(() => undefined)
+          throw e
         }
-      } catch (e) {
-        // The tab may exist, or appear late: find it by its exact marker.
-        await sweepMarked().catch(() => undefined)
-        throw e
-      }
-      pending.delete(marker)
-      // Id of the page handed out: unique even when the browser reuses tab ids.
-      const id = `${tab}#${++seq}`
-      const entry: Tab = { tab, url: marker, marker }
-      tabs.set(id, entry)
-      const page: BrowserPage = { id, url }
-      try {
-        if (!blank) {
-          await navigate(entry, url, { reserved: true })
-          await inspect(entry, url)
+        pending.delete(marker)
+        // Id of the page handed out: unique even when the browser reuses tab ids.
+        const id = `${tab}#${++seq}`
+        const entry: Tab = { tab, url: marker, marker }
+        tabs.set(id, entry)
+        const page: BrowserPage = { id, url }
+        try {
+          if (!blank) {
+            await navigate(entry, url, { reserved: true })
+            await inspect(entry, url)
+          }
+          return page
+        } catch (e) {
+          // The caller never receives the page, so it cannot close it.
+          await closeTab(id).catch(() => undefined)
+          throw e
         }
-        return page
+    
       } catch (e) {
-        // The caller never receives the page, so it cannot close it.
-        await closeTab(id).catch(() => undefined)
+        // A page that was never handed out gives its slot back: failures do not eat the budget.
+        if (!uncounted) used = Math.max(0, used - 1)
         throw e
       }
     },

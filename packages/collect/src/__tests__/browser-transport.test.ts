@@ -885,6 +885,24 @@ describe("the ownership lock", () => {
     expectClean(server, transport)
   })
 
+  it("a failed open gives its budget slot back", async () => {
+    const { server, transport } = await setup({}, { maxPages: 2 })
+    server.inject.isError!.set("browser_new_tab", "no tab for you")
+    await fail(transport.open("https://a.test/"))
+    await fail(transport.open("https://a.test/"))
+    expect(transport.pagesUsed()).toBe(0)
+    server.inject.isError!.clear()
+    const one = await transport.open("https://a.test/")
+    const two = await transport.open("https://a.test/page")
+    expect(transport.pagesUsed()).toBe(2)
+    // At the cap, a refusal costs nothing either.
+    await fail(transport.open("https://a.test/"))
+    expect(transport.pagesUsed()).toBe(2)
+    await transport.close(one)
+    await transport.close(two)
+    expectClean(server, transport)
+  })
+
   it("cleanup takes the lock with its own deadline, and acts anyway when it is still held", async () => {
     const { server, transport } = await setup({}, { cleanupTimeoutMs: 150, navigationTimeoutMs: 3000, lateCreateGraceMs: 50 })
     const first = await transport.open("https://a.test/")

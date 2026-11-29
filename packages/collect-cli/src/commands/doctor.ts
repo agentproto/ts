@@ -78,7 +78,6 @@ async function checkBrowser(config: BrowserConfig | undefined, io: Io, browser: 
     report.error = message(e)
     if (/probe tab could not be closed/.test(report.error)) {
       report.probeClosed = false
-      report.evaluate = report.evaluate ?? true
     }
     if (report.blankTab === undefined && report.missingTools.length === 0 && report.error) report.blankTab = false
   }
