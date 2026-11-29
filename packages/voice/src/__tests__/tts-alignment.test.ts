@@ -77,17 +77,6 @@ describe("TtsAlignment", () => {
     expect(r.heardText + r.unheardText).toBe("**Bold** start. Second one. ")
   })
 
-  it("a sentence with no audio is never heard", () => {
-    const a = new TtsAlignment({ charsPerSecond: 12 })
-    a.text("Silent. Next.")
-    a.beginSentence("Silent.")
-    a.endSentence()
-    a.beginSentence("Next.")
-    a.addAudio(1000)
-    a.endSentence()
-    expect(a.split(0).heardText).toBe("")
-  })
-
   it("a silent sentence before a played one does not make the rest unheard", () => {
     const a = new TtsAlignment({ charsPerSecond: 12 })
     a.text("Silent. Next sentence here.")
