@@ -7,7 +7,6 @@
 "@agentproto/cli": patch
 "@agentproto/inference-endpoint": patch
 "@agentproto/manifest": patch
-"@agentproto/memory": patch
 "@agentproto/model-catalog": patch
 "@agentproto/ref": patch
 "@agentproto/review": patch
