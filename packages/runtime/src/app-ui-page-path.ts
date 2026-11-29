@@ -64,3 +64,21 @@ export function parseAppUiPagePath(path: string): AppUiPagePath | undefined {
   if (!segments.every(segmentAllowed)) return undefined
   return { rawAppId, subpath: segments }
 }
+
+/**
+ * Relative URL from a sub-path page to the app's own `tool-call` route
+ * (`/apps/<id>/tool-call`). It is relative, never absolute, so that any mount
+ * prefix the browser sees in front of `/apps/...` (a reverse proxy or tunnel
+ * that serves the app under `/<prefix>/apps/<id>/...`) is kept when the
+ * browser resolves it. The number of `../` hops follows from the page URL:
+ * the browser drops the last path segment (the document), so a page without a
+ * trailing slash needs one hop per sub-path segment (`/ui/a/b` is in
+ * `/ui/a/`, two hops reach `/apps/<id>/`) and a page with a trailing slash
+ * needs one more. Returns undefined for `/ui` itself and for any non-page path.
+ */
+export function appUiBridgeTarget(path: string): string | undefined {
+  const parsed = parseAppUiPagePath(path)
+  if (!parsed || parsed.subpath.length === 0) return undefined
+  const hops = parsed.subpath.length + (path.endsWith("/") ? 1 : 0)
+  return `${"../".repeat(hops)}tool-call`
+}
