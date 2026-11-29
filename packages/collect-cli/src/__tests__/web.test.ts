@@ -3,14 +3,16 @@ import { appendFileSync, readFileSync, readdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { cleanStores, cli, workdir } from "./helpers"
+import { type FakeServer, cleanStores, cli, startServer, workdir } from "./helpers"
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "../../../collect/src/__tests__/fixtures/web")
 const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", pdf: "application/pdf" }
 
 let server: Server
 let base = ""
+let fake: FakeServer
 beforeAll(async () => {
+  fake = await startServer()
   server = createServer((req, res) => {
     const name = (req.url ?? "/").replace(/^\//, "")
     if (name === "latin.html") {
@@ -31,6 +33,7 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
 })
 afterAll(async () => {
+  await fake.close()
   await new Promise<void>((r) => server.close(() => r()))
   cleanStores()
 })
@@ -91,6 +94,42 @@ describe("collect run --source web", () => {
     const r = await cli(["reparse", "--store", "store", "--into", "rebuilt"], { cwd: dir })
     expect(r.code).toBe(1)
     expect(r.stderr).toContain("unreadable line(s) in its task log were not copied")
+  }, 30_000)
+
+  it("a run copied by reparse is for reparsing only: status says so and resume is refused", async () => {
+    const dir = workdir("web-origin")
+    expect((await cli(["init", "store"], { cwd: dir })).code).toBe(0)
+    expect((await cli(["run", "--source", "web", "--subject", "s", "--query", `${base}/docs.html`, "--rate-ms", "0", "--store", "store", "-q"], { cwd: dir })).code).toBe(0)
+    expect((await cli(["reparse", "--store", "store", "--into", "rebuilt"], { cwd: dir })).code).toBe(0)
+    const runId = readdirSync(join(dir, "rebuilt", "runs"))[0]!
+    const status = await cli(["status", runId, "--store", "rebuilt"], { cwd: dir })
+    expect(status.stdout).toContain("reparsed")
+    expect(status.stdout).not.toContain("collect resume")
+    expect(status.stdout).toContain("not resumed")
+    expect(JSON.parse((await cli(["runs", "--store", "rebuilt", "--json"], { cwd: dir })).stdout)[0].state).toBe("reparsed")
+    const resume = await cli(["resume", runId, "--store", "rebuilt"], { cwd: dir })
+    expect(resume.code).toBe(2)
+    expect(resume.stderr).toContain("cannot be resumed")
+    // The original run is still resumable-looking as before.
+    expect((await cli(["status", runId, "--store", "store"], { cwd: dir })).stdout).not.toContain("reparsed")
+  }, 30_000)
+
+  it("a user module with the id of a shipped connector replaces it, with an info line", async () => {
+    const dir = workdir("web-override")
+    const custom = join(dirname(fileURLToPath(import.meta.url)), "fixtures/custom-web.mjs")
+    const listed = await cli(["connectors", "--connector", custom, "--json"], { cwd: dir })
+    expect(listed.code).toBe(0)
+    expect(listed.stderr).toContain('info: connector "web"')
+    expect(listed.stderr).toContain("replaces the shipped one")
+    const rows = listed.json<Array<{ id: string; version: string }>>()
+    expect(rows.filter((c) => c.id === "web")).toEqual([expect.objectContaining({ version: "1.0.0" })])
+    // And it is the one that runs: the fake connector reads JSON posts, the shipped one reads HTML.
+    expect((await cli(["init", "store"], { cwd: dir })).code).toBe(0)
+    // The fake connector reads its base from the process environment.
+    process.env.FAKE_BASE = fake.base
+    const run = await cli(["run", "--source", "web", "--subject", "s", "--query", "hello", "--connector", custom, "--rate-ms", "0", "--store", "store", "--json", "-q"], { cwd: dir }).finally(() => delete process.env.FAKE_BASE)
+    expect(run.code).toBe(0)
+    expect(run.json<{ connectors: Array<{ newItems: number }> }>().connectors[0]!.newItems).toBe(2)
   }, 30_000)
 
   it("plans a task per URL on a dry run", async () => {

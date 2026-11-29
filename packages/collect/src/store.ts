@@ -102,6 +102,8 @@ export const RunRecord = z.object({
   recipe: Recipe,
   /** Absolute paths of the connector modules the run was started with, for hosts that load connectors from files. */
   connectorModules: z.array(z.string()).optional(),
+  /** `reparse`: a copy of the run records of a reparsed store, for reparsing again only. It cannot be resumed. */
+  origin: z.literal("reparse").optional(),
 })
 export type RunRecord = z.infer<typeof RunRecord>
 
@@ -174,7 +176,7 @@ export interface CollectStore {
   /** Recompute the seen keys, with their owners, from the stored items (current version of each). */
   rebuildSeenIndex(): Promise<void>
 
-  createRun(runId: string, recipe: Recipe, extra?: { connectorModules?: string[] }): Promise<RunRecord>
+  createRun(runId: string, recipe: Recipe, extra?: { connectorModules?: string[]; origin?: "reparse" }): Promise<RunRecord>
   getRun(runId: string): Promise<RunRecord | undefined>
   listRuns(): Promise<string[]>
   /** The run-log writers below throw when the run was not created. Append a task state; the last line for a task id is its current state. */

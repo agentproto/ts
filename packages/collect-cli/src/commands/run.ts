@@ -2,7 +2,7 @@ import { resolve } from "node:path"
 import { CollectTask, type Recipe, type RecipeSource } from "@agentproto/collect"
 import { type ExitCode, type Io, UsageError, out, outJson, table } from "../io"
 import { intOption, parse, positional } from "../args"
-import { loadConnectors, loadRecipe, storePathOf, validateRecipe } from "../load"
+import { announce, loadConnectors, loadRecipe, storePathOf, validateRecipe } from "../load"
 import { CONNECTOR_OPTION } from "./connectors"
 import { execute, open } from "./shared"
 
@@ -58,6 +58,7 @@ export async function runRun(argv: string[], io: Io): Promise<ExitCode> {
 
   const moduleFiles = [...new Set(modules.map((m) => resolve(io.cwd, m)))]
   const loadedConnectors = await loadConnectors(moduleFiles, io.cwd)
+  announce(io, loadedConnectors)
 
   if (values["dry-run"]) {
     const tasks: Array<{ connector: string; id: string; kind?: string; params: Record<string, unknown> }> = []
@@ -100,8 +101,10 @@ export async function runResume(argv: string[], io: Io): Promise<ExitCode> {
   const storePath = storePathOf(io, values.store)
   const run = await (await open(storePath)).getRun(runId!)
   if (!run) throw new UsageError(`unknown run ${runId}`)
+  if (run.origin === "reparse") throw new UsageError(`run ${runId} is a copy kept by reparse and cannot be resumed; run its recipe again instead`)
   const modules = [...new Set([...(run.connectorModules ?? []), ...(values.connector ?? []).map((m) => resolve(io.cwd, m))])]
   const loaded = await loadConnectors(modules, io.cwd)
+  announce(io, loaded)
   return execute(io, {
     storePath,
     json: Boolean(values.json),

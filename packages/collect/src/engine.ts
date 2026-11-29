@@ -1326,6 +1326,7 @@ export function createCollector(options: CollectorOptions): Collector {
     async resume(runId, runOptions = {}) {
       const run = await store.getRun(runId)
       if (!run) throw new Error(`unknown run ${runId}`)
+      if (run.origin === "reparse") throw new Error(`run ${runId} is a copy kept by reparse and cannot be resumed; run its recipe again instead`)
       return execute(runId, run.recipe, "resume", runOptions)
     },
   }

@@ -21,7 +21,7 @@ import {
 import { initStore } from "@agentproto/collect/node"
 import { type ExitCode, type Io, UsageError, err, out, outJson } from "../io"
 import { parse, positional } from "../args"
-import { loadConnectors, storePathOf } from "../load"
+import { announce, loadConnectors, storePathOf } from "../load"
 import { CONNECTOR_OPTION } from "./connectors"
 import { open } from "./shared"
 
@@ -183,7 +183,7 @@ async function copyRuns(source: CollectStore, target: CollectStore, referenced: 
   for (const [runId, taskIds] of referenced) {
     const run = await source.getRun(runId)
     if (!run) continue
-    await target.createRun(runId, run.recipe, run.connectorModules ? { connectorModules: run.connectorModules } : undefined)
+    await target.createRun(runId, run.recipe, { ...(run.connectorModules ? { connectorModules: run.connectorModules } : {}), origin: "reparse" })
     const plan = (await source.readPlan(runId))?.filter((e) => taskIds.has(e.taskId))
     if (plan?.length) await target.writePlan(runId, plan)
     const log = source.tasks(runId)
@@ -230,7 +230,9 @@ export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
   const sourcePath = storePathOf(io, values.store)
   const wanted = resolve(io.cwd, values.into)
 
-  const { registry } = await loadConnectors(values.connector ?? [], io.cwd)
+  const loadedAll = await loadConnectors(values.connector ?? [], io.cwd)
+  announce(io, loadedAll)
+  const { registry } = loadedAll
   const source = await open(sourcePath)
 
   // Reserve the target: it must not exist (not even as a symlink), and its real location must be disjoint from the source.

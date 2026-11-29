@@ -18,6 +18,10 @@ export const DEFAULT_MAX_CHARS = 200_000
 export const DEFAULT_MAX_INPUT_BYTES = 5 * 1024 * 1024
 /** Default cap on the outbound links kept. */
 export const DEFAULT_MAX_LINKS = 1000
+/** Longest base URL or resolved link kept, in characters; a longer one is skipped. */
+export const MAX_URL_LENGTH = 2048
+/** Default cap on the total length of the retained link URLs. */
+export const DEFAULT_MAX_LINK_BYTES = 1024 * 1024
 
 export interface ArticleExtraction {
   extraction: ExtractionStatus
@@ -40,7 +44,7 @@ export interface ArticleExtraction {
   paywalled?: boolean
   /** The page is a verification or challenge page (the status is then `blocked`). */
   challenge: boolean
-  /** Why the result is cut or partial: `input_truncated`, `node_cap`, `too_complex`, `text_cap`, `link_cap`. */
+  /** Why the result is cut or partial: `input_truncated`, `node_cap`, `too_complex`, `text_cap`, `link_cap`, `link_bytes_cap`, `base_ignored`, `url_too_long`. */
   notes: string[]
 }
 
@@ -48,6 +52,8 @@ export interface ExtractOptions {
   maxChars?: number
   maxNodes?: number
   maxLinks?: number
+  /** Most characters of retained link URLs, all together (default 1 MiB). */
+  maxLinkBytes?: number
   /** Most tree operations the HTML parser may make before the page is given up as too tangled. */
   maxParseOps?: number
   /** The caller already cut the input at its byte cap. */
@@ -637,15 +643,31 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
 
   let base = pageUrl
   if (baseHref) {
-    try {
-      base = new URL(baseHref, pageUrl).href
-    } catch {
-      base = pageUrl
+    // A huge <base> would be copied into every resolved link: it is ignored past the URL cap.
+    if (baseHref.length > MAX_URL_LENGTH) notes.push("base_ignored")
+    else {
+      try {
+        const candidate = new URL(baseHref, pageUrl).href
+        if (candidate.length > MAX_URL_LENGTH) notes.push("base_ignored")
+        else base = candidate
+      } catch {
+        base = pageUrl
+      }
     }
   }
+  let tooLong = false
   const resolve = (href: string): string | undefined => {
+    if (href.length > MAX_URL_LENGTH) {
+      tooLong = true
+      return undefined
+    }
     try {
-      return new URL(href.trim(), base).href
+      const abs = new URL(href.trim(), base).href
+      if (abs.length > MAX_URL_LENGTH) {
+        tooLong = true
+        return undefined
+      }
+      return abs
     } catch {
       return undefined
     }
@@ -665,7 +687,7 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
     }
   }
   const isThisPage = (u: unknown): boolean => {
-    if (typeof u !== "string") return false
+    if (typeof u !== "string" || u.length > MAX_URL_LENGTH) return false
     try {
       const c = canonicalUrl(new URL(u, base).href)
       return c === pageCanonical || c === canonical
@@ -768,19 +790,29 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
   const seen = new Set<string>()
   const outbound: string[] = []
   let linkCapped = rendered.linkCapped
+  let linkBytes = 0
+  let bytesCapped = false
+  const maxLinkBytes = options.maxLinkBytes ?? DEFAULT_MAX_LINK_BYTES
   for (const b of blocks.slice(0, kept)) {
     for (const l of b.links) {
       if (seen.has(l)) continue
+      if (linkBytes + l.length > maxLinkBytes) {
+        bytesCapped = true
+        continue
+      }
       // The distinct-URL budget is charged here, on retained blocks only.
       if (seen.size >= maxLinks) {
         linkCapped = true
         continue
       }
       seen.add(l)
+      linkBytes += l.length
       outbound.push(l)
     }
   }
   if (linkCapped) notes.push("link_cap")
+  if (bytesCapped) notes.push("link_bytes_cap")
+  if (tooLong) notes.push("url_too_long")
 
   // Author.
   const chosen = asArray(article?.author as unknown).map((a) => deref(ld, a))

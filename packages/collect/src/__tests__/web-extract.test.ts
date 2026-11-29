@@ -446,3 +446,31 @@ describe("final review items", () => {
     expect(r.notes).not.toContain("link_cap")
   })
 })
+
+describe("url size bounds", () => {
+  it("a huge <base> is ignored and many short links stay cheap", () => {
+    const base = `https://other.example.test/${"p/".repeat(500_000)}`
+    const links = Array.from({ length: 20_000 }, (_, i) => `<a href="r${i}">l</a>`).join(" ")
+    const t0 = Date.now()
+    const r = extractArticle(page(`<base href="${base}">`, `<p>${words}${links}</p>${para()}`), URL1)
+    expect(Date.now() - t0).toBeLessThan(10_000)
+    expect(r.notes).toContain("base_ignored")
+    expect(r.outboundLinks.length).toBeLessThanOrEqual(1000)
+    expect(r.outboundLinks.every((l) => l.length < 2048)).toBe(true)
+    // With the base ignored, links resolve against the page itself.
+    expect(r.outboundLinks[0]).toBe("https://site.example.test/a/r0")
+  })
+  it("skips a link longer than the cap and says so", () => {
+    const long = `https://far.example.test/${"x".repeat(5000)}`
+    const r = extractArticle(page("", `<p>${words}<a href="${long}">long</a> <a href="https://ok.example.test/">ok</a></p>${para()}`), URL1)
+    expect(r.outboundLinks).toEqual(["https://ok.example.test"])
+    expect(r.notes).toContain("url_too_long")
+  })
+  it("bounds the total length of the retained links", () => {
+    const anchors = Array.from({ length: 100 }, (_, i) => `<a href="https://host${i}.example.test/${"y".repeat(100)}">l</a>`).join(" ")
+    const r = extractArticle(page("", `<p>${words}${anchors}</p>${para()}`), URL1, { maxLinkBytes: 2000 })
+    expect(r.outboundLinks.reduce((n, l) => n + l.length, 0)).toBeLessThanOrEqual(2000)
+    expect(r.outboundLinks.length).toBeGreaterThan(0)
+    expect(r.notes).toContain("link_bytes_cap")
+  })
+})

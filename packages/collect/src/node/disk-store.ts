@@ -499,10 +499,10 @@ class DiskStore implements CollectStore {
     return this.p("runs", assertSafeName("run id", runId))
   }
 
-  async createRun(runId: string, recipe: Recipe, extra?: { connectorModules?: string[] }): Promise<RunRecord> {
+  async createRun(runId: string, recipe: Recipe, extra?: { connectorModules?: string[]; origin?: "reparse" }): Promise<RunRecord> {
     const dir = this.runDir(runId)
     const parsed = Recipe.parse(recipe)
-    const record: RunRecord = { runId, createdAt: this.now(), recipeHash: await recipeHash(parsed), recipe: parsed, ...(extra?.connectorModules ? { connectorModules: extra.connectorModules } : {}) }
+    const record: RunRecord = { runId, createdAt: this.now(), recipeHash: await recipeHash(parsed), recipe: parsed, ...(extra?.connectorModules ? { connectorModules: extra.connectorModules } : {}), ...(extra?.origin ? { origin: extra.origin } : {}) }
     return this.enqueue(async () => {
       if (!(await createExclusive(join(dir, "recipe.json"), `${JSON.stringify(record, null, 2)}\n`))) {
         throw new Error(`run ${runId} already exists`)

@@ -163,3 +163,13 @@ describe("a page that is too tangled to parse", () => {
     expect(JSON.stringify(failed)).toContain("too_complex")
   }, 30_000)
 })
+
+describe("a copy kept by reparse", () => {
+  it("is refused by resume with a clear error", async () => {
+    const store = memoryStore()
+    await store.createRun("r1", { sources: [{ connector: "web", queries: [] }], workers: 1 }, { origin: "reparse" })
+    const collector = createCollector({ store, transports: { http: fakeHttp() }, connectors: [web], clock: fakeClock() })
+    await expect(collector.resume("r1")).rejects.toThrow(/copy kept by reparse and cannot be resumed/)
+    expect((await store.getRun("r1"))?.origin).toBe("reparse")
+  })
+})
