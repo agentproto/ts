@@ -544,6 +544,8 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
   let lastActionAt: number | undefined
   /** `selected` profiles: how many pages the browser should list, given our own opens and closes. */
   let expectedCount: number | undefined
+  /** Set by `probe()` for the one `open` it is about to make. */
+  let internalOpen = false
   /** Pacing reservations go through one queue, so concurrent actions never share a slot. */
   let paceChain: Promise<void> = Promise.resolve()
 
@@ -814,10 +816,12 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
 
   const api: BrowserTransportHandle = {
     async open(url) {
+      const uncounted = internalOpen
+      internalOpen = false
       const blank = url === "about:blank"
       if (!blank && !originOf(url)) throw new TransportError("blocked", `cannot open ${url}: only http and https pages`)
       // Refused before a tab is created. A blank tab counts too: the cap bounds what the browser is asked to hold.
-      if (used >= maxPages) throw new TransportError("blocked", `page cap reached (${maxPages} pages in this run)`)
+      if (!uncounted && used >= maxPages) throw new TransportError("blocked", `page cap reached (${maxPages} pages in this run)`)
       await pause()
       // A full random token: no page can produce this URL by chance or by guessing.
       const marker = `data:text/html,collect-${globalThis.crypto.randomUUID()}`
@@ -857,7 +861,7 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
         throw e
       }
       pending.delete(marker)
-      if (blank) used++
+      if (blank && !uncounted) used++
       // Id of the page handed out: unique even when the browser reuses tab ids.
       const id = `${tab}#${++seq}`
       const entry: Tab = { tab, url: marker, marker }
@@ -987,10 +991,9 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     canList: async () => (await listTabs(cleanup)) !== undefined,
 
     async probe() {
-      // The probe tab is the transport's own: it does not spend the run's page budget.
-      const spent = used
+      // The probe tab is the transport's own: `open` reads this flag before it first awaits, so it never counts.
+      internalOpen = true
       const page = await api.open("about:blank")
-      used = spent
       try {
         const entry = known(page)
         // A safe document that loads at once, with nothing in it.
