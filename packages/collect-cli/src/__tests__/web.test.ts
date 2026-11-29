@@ -68,14 +68,18 @@ describe("collect run --source web", () => {
     const [second] = await rows("rebuilt")
     expect(second!.text).toBe(first!.text)
     expect(second!.contentId).toBe(first!.contentId)
-    // The rebuilt store keeps the content type, so a second reparse decodes the page the same way.
-    // (A rebuilt store has no task log, so this pass is flagged partial with a synthetic task; the page still decodes the same.)
-    const again = await cli(["reparse", "--store", "rebuilt", "--into", "rebuilt2"], { cwd: dir })
-    expect(again.code).toBe(1)
-    expect(again.stderr).toContain("no recorded task")
+    // The rebuilt store keeps the content type and the run records of its raws: a second reparse is clean.
+    const again = await cli(["reparse", "--store", "rebuilt", "--into", "rebuilt2", "--json"], { cwd: dir })
+    expect(again.code).toBe(0)
+    expect(again.stderr).not.toContain("no recorded task")
+    expect(again.json<{ legacyTaskFallbacks: number; parsed: number }>()).toMatchObject({ legacyTaskFallbacks: 0, parsed: 1 })
     const [third] = await rows("rebuilt2")
     expect(third!.text).toBe(first!.text)
     expect(third!.contentId).toBe(first!.contentId)
+    // And a third time, from the second copy.
+    expect((await cli(["reparse", "--store", "rebuilt2", "--into", "rebuilt3"], { cwd: dir })).code).toBe(0)
+    const runs = await cli(["runs", "--store", "rebuilt2", "--json"], { cwd: dir })
+    expect(runs.code).toBe(0)
   }, 30_000)
 
   it("plans a task per URL on a dry run", async () => {

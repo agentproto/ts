@@ -174,6 +174,22 @@ async function realTarget(path: string): Promise<string> {
 
 const inside = (child: string, parent: string) => child === parent || child.startsWith(parent + sep)
 
+/**
+ * Copy into the target the run records the copied raws refer to: the frozen
+ * recipe, the plan entries and the task log entries of those task ids. A
+ * reparse of the rebuilt store then finds each raw's task and is clean.
+ */
+async function copyRuns(source: CollectStore, target: CollectStore, referenced: Map<string, Set<string>>): Promise<void> {
+  for (const [runId, taskIds] of referenced) {
+    const run = await source.getRun(runId)
+    if (!run) continue
+    await target.createRun(runId, run.recipe, run.connectorModules ? { connectorModules: run.connectorModules } : undefined)
+    const plan = (await source.readPlan(runId))?.filter((e) => taskIds.has(e.taskId))
+    if (plan?.length) await target.writePlan(runId, plan)
+    for await (const t of source.tasks(runId)) if (taskIds.has(t.taskId)) await target.appendTask(runId, t)
+  }
+}
+
 /** The task a raw came from, read from the run's task log; undefined when the raw predates task ids or the log lacks it. */
 async function originalTask(source: CollectStore, cache: Map<string, Map<string, CollectTask>>, entry: RawIndexEntry): Promise<CollectTask | undefined> {
   if (!entry.runId || !entry.taskId) return undefined
@@ -199,8 +215,10 @@ async function originalTask(source: CollectStore, cache: Map<string, Map<string,
  * source (or contain it). Its writer lock is held for the whole rebuild. Each
  * raw is parsed with the task that fetched it (read from the run log); a raw
  * without a task id gets a synthetic task, which is counted and makes the exit
- * code 1. Raw bodies are copied with their index lines, so the new store is
- * complete on its own. Run history is not copied. A signal stops it between
+ * code 1. Raw bodies are copied with their index lines, and so are the recipe, plan and
+ * task log entries of the runs they refer to, so the new store is complete on
+ * its own and can be reparsed again with the same tasks. The rest of the run
+ * history (events, sampling, reports) is not copied. A signal stops it between
  * raws: the target is then incomplete and the exit code is 1.
  */
 export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
@@ -258,6 +276,8 @@ export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
     targetLock = await out.acquireLock()
     const writtenActors = new Set<string>()
     const taskCache = new Map<string, Map<string, CollectTask>>()
+    /** Run id to the task ids of the raws copied, so the target can carry the run records they refer to. */
+    const referenced = new Map<string, Set<string>>()
     let position = 0
     const index = source.rawIndex()
     for await (const entry of index) {
@@ -272,6 +292,11 @@ export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
         totals.problems.push(`${entry.ref}: raw body is missing`)
         position++
         continue
+      }
+      if (entry.runId && entry.taskId) {
+        const ids = referenced.get(entry.runId) ?? new Set<string>()
+        ids.add(entry.taskId)
+        referenced.set(entry.runId, ids)
       }
       await out.putRaw({
         connector: entry.connector,
@@ -312,6 +337,7 @@ export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
       position++
     }
     totals.skippedIndexLines = index.skipped
+    await copyRuns(source, out, referenced)
   } catch (e) {
     // Never leave an empty reservation behind when nothing was written.
     if (!targetLock) await rm(target, { recursive: true, force: true }).catch(() => undefined)
