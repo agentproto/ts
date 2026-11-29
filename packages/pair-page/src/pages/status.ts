@@ -20,7 +20,10 @@ import {
   registerPairingWorker,
   serviceWorkersSupported,
 } from "../lib/worker-client"
+import { describePersistence } from "../lib/storage"
+import { isTelegramWebview } from "../lib/telegram"
 import { button, code, errorText, fingerprint, howToPair, linkButton, p, render, shell } from "../ui/dom"
+import { telegramEnv, telegramNotice } from "../ui/telegram"
 
 /** How often to ask the worker for its state. Each message also keeps a worker
  *  that would otherwise idle out alive while this page waits on it. */
@@ -51,6 +54,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
   let name: string | null = null
   let fp: string | null = null
   let reg: ServiceWorkerRegistration | null = null
+  let storageNote: string | null = null
 
   const forget = async (): Promise<void> => {
     await forgetPairing(id)
@@ -62,7 +66,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
   // a tap, so draw only when what's shown changes.
   let shown = ""
   const draw = (view: View): void => {
-    const key = JSON.stringify([view.state, view.error?.message ?? "", name, fp])
+    const key = JSON.stringify([view.state, view.error?.message ?? "", name, fp, storageNote])
     if (key === shown) return
     shown = key
     const daemon = name ?? "your daemon"
@@ -124,6 +128,8 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
           root,
           shell(
             { eyebrow: "not paired", title: "This phone isn't paired with that daemon" },
+            isTelegramWebview(telegramEnv()) ? telegramNotice(window.location.href) : null,
+            storageNote ? p(code(storageNote)) : null,
             ...howToPair(),
             button("See paired daemons", () => window.location.assign("/pair"), { variant: "secondary" }),
           ),
@@ -188,6 +194,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
     const credential = await pairStore().get(id)
     if (stopped) return
     if (!credential) {
+      storageNote = await describePersistence(navigator.storage)
       draw({ state: "not_paired" })
       return
     }

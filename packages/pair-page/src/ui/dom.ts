@@ -109,3 +109,11 @@ export function howToPair(): HTMLElement[] {
 export function errorText(message: string): HTMLElement {
   return h("p", { class: "error-text" }, message)
 }
+
+/** A link that opens in a new tab: the last resort for leaving a webview. */
+export function externalLink(label: string, href: string): HTMLElement {
+  const a = h("a", { class: "btn btn-primary", href }, label)
+  a.setAttribute("target", "_blank")
+  a.setAttribute("rel", "noopener noreferrer")
+  return a
+}
