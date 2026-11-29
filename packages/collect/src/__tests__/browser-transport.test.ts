@@ -204,6 +204,26 @@ describe("tab-tools profile", () => {
       expectClean(server)
     })
 
+    it("does not take a normal article for a challenge because it carries a captcha badge", async () => {
+      const { server, transport } = await setup()
+      const article = "A long article about many things. ".repeat(200)
+      server.site["https://c.test/badge"] = { contentType: "text/html", text: article, selectors: ['iframe[src*="recaptcha"]', ".g-recaptcha", ".cf-turnstile"] }
+      server.site["https://c.test/short-badge"] = { contentType: "text/html", text: "Please wait.", selectors: ['iframe[src*="recaptcha"]'] }
+      const page = await transport.open("https://c.test/badge")
+      await transport.close(page)
+      // The same widget on a short interstitial page is a challenge.
+      expect((await fail(transport.open("https://c.test/short-badge"))).cause).toBe("challenge")
+      expectClean(server, transport)
+    })
+
+    it("applies the same rule to a fetched page: widgets count on a refusal or a short page, not in a long 200 article", () => {
+      const long = `<html><body>${"<p>A long article about many things.</p>".repeat(200)}<iframe src="https://www.google.com/recaptcha/enterprise/anchor"></iframe><div class="g-recaptcha"></div></body></html>`
+      expect(detectChallengeInBody(200, "text/html", long)).toBeUndefined()
+      expect(detectChallengeInBody(403, "text/html", long)).toBeDefined()
+      expect(detectChallengeInBody(200, "text/html", '<html><body><div class="cf-turnstile"></div>Please wait</body></html>')).toBe("cf-turnstile")
+      expect(detectChallengeInBody(200, "text/html", `<html><body>${"<p>x</p>".repeat(900)}<div id="px-captcha"></div></body></html>`)).toBe("px-captcha")
+    })
+
     it("detects a challenge page in a fetched response", () => {
       expect(detectChallengeInBody(403, "text/html", '<div class="cf-turnstile"></div>')).toBe("cf-turnstile")
       expect(detectChallengeInBody(200, "application/json", '{"captcha":"x"}')).toBeUndefined()
@@ -842,6 +862,22 @@ describe("page actions", () => {
     expect(await transport.probe()).toBe(2)
     expect(transport.pagesUsed()).toBe(0)
     expect(server.calls.some((c) => c.tool === "browser_navigate" && String(c.args.url).startsWith("data:text/html,collect-probe"))).toBe(true)
+    expectClean(server, transport)
+  })
+})
+
+describe("a script is an expression or a function body", () => {
+  it.each(["tab-tools", "chrome-devtools", "chrome-devtools-index"] as const)("%s: both forms return their value", async (profile) => {
+    const { server, transport } = await setup({ profile })
+    const page = await transport.open("https://a.test/page")
+    // As the web connector writes it: a bare expression.
+    expect(await transport.evaluate<string>(page, "document.body.innerText")).toBe("a page")
+    expect(await transport.evaluate<number>(page, "1 + 1")).toBe(2)
+    expect(await transport.evaluate<string>(page, "await Promise.resolve('x')")).toBe("x")
+    // And a body with statements and a return.
+    expect(await transport.evaluate<number>(page, "const a = 20; return a + 1")).toBe(21)
+    expect(await transport.evaluate<string>(page, "return document.body.innerText")).toBe("a page")
+    await transport.close(page)
     expectClean(server, transport)
   })
 })

@@ -323,8 +323,10 @@ export function requiredTools(profile: BrowserToolProfile, overrides: Partial<Br
  * Function body run in the page after a navigation or a page transition.
  * Returns `{ challenge, marker?, url }`. Markers are generic signs of a bot-check
  * interstitial:
- * - elements: a challenge form or running-check container, a turnstile,
- *   captcha or bot-check iframe, a captcha widget;
+ * - elements: a challenge form or running-check container; and, on a short
+ *   page only (under 3 000 characters of text), a turnstile, captcha or
+ *   bot-check iframe or widget, since a normal article can carry a captcha
+ *   badge;
  * - a short page (under 3 000 characters of text) whose text asks to verify
  *   the visitor is human, says the browser is being checked, or denies access;
  * - a title such as "Just a moment..." or "Attention Required".
@@ -333,12 +335,12 @@ export function requiredTools(profile: BrowserToolProfile, overrides: Partial<Br
  */
 export const CHALLENGE_SCRIPT = `
 const __check = () => {
-const selectors = [
-  "#challenge-form", "#cf-challenge-running", "#challenge-running", ".cf-turnstile",
-  'iframe[src*="challenges.cloudflare.com"]', 'iframe[src*="hcaptcha.com"]', 'iframe[src*="recaptcha"]',
-  ".g-recaptcha", ".h-captcha", "#px-captcha", "#sec-if-cpt-container", "#captcha-form", 'form[action*="captcha" i]',
-];
-for (const s of selectors) {
+const body = document.body ? String(document.body.innerText || "") : "";
+// Containers only a verification page has.
+const strong = ["#challenge-form", "#cf-challenge-running", "#challenge-running", "#px-captcha", "#sec-if-cpt-container", "#captcha-form", 'form[action*="captcha" i]'];
+// Widgets a normal page can carry too (a reCAPTCHA badge, a turnstile on a sign-up form): they only count on a short page.
+const widgets = [".cf-turnstile", 'iframe[src*="challenges.cloudflare.com"]', 'iframe[src*="hcaptcha.com"]', 'iframe[src*="recaptcha"]', ".g-recaptcha", ".h-captcha"];
+for (const s of body.length < 3000 ? strong.concat(widgets) : strong) {
   let el = null;
   try { el = document.querySelector(s); } catch (e) {}
   if (el) return { challenge: true, marker: s };
@@ -347,7 +349,6 @@ const title = String(document.title || "").toLowerCase();
 for (const t of ["just a moment", "attention required", "access denied", "are you a robot", "security check", "verify you are human"]) {
   if (title.includes(t)) return { challenge: true, marker: "title: " + t };
 }
-const body = document.body ? String(document.body.innerText || "") : "";
 if (body.length < 3000) {
   const text = body.toLowerCase();
   for (const t of ["verify you are human", "verifying you are human", "checking your browser", "checking if the site connection is secure", "unusual traffic from your computer", "are you a robot", "press & hold", "please enable javascript and cookies to continue", "complete the security check", "captcha"]) {
@@ -361,15 +362,11 @@ __r.url = String(location.href);
 return __r;
 `
 
-const HTML_CHALLENGE_MARKERS = [
-  "cf-turnstile",
-  "challenges.cloudflare.com",
-  "g-recaptcha",
-  "h-captcha",
-  "px-captcha",
-  "cf-challenge-running",
-  "sec-if-cpt-container",
-]
+/** Markup only a verification page has. */
+const HTML_STRONG_MARKERS = ["px-captcha", "cf-challenge-running", "sec-if-cpt-container"]
+/** Widgets a normal page can carry (a captcha badge, a sign-up form): they count on a refusal status or on a page with little text. */
+const HTML_WIDGET_MARKERS = ["cf-turnstile", "challenges.cloudflare.com", "g-recaptcha", "h-captcha", "recaptcha/", "hcaptcha.com"]
+const REFUSAL_STATUSES = new Set([403, 429, 503])
 const TEXT_CHALLENGE_MARKERS = [
   "verify you are human",
   "verifying you are human",
@@ -387,7 +384,12 @@ export function detectChallengeInBody(status: number, contentType: string | unde
   const html = /html/i.test(contentType ?? "") || /^\s*<(!doctype|html)/i.test(body)
   if (!html && status >= 200 && status < 300) return undefined
   const lower = body.toLowerCase()
-  if (html) for (const m of HTML_CHALLENGE_MARKERS) if (lower.includes(m)) return m
+  if (html) {
+    for (const m of HTML_STRONG_MARKERS) if (lower.includes(m)) return m
+    // The text a reader would see, roughly: a long article that embeds a captcha is content.
+    const visible = lower.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+    if (REFUSAL_STATUSES.has(status) || visible.length < 3000) for (const m of HTML_WIDGET_MARKERS) if (lower.includes(m)) return m
+  }
   if (body.length < 4000) for (const m of TEXT_CHALLENGE_MARKERS) if (lower.includes(m)) return m
   return undefined
 }
@@ -816,8 +818,24 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     return mine.url
   }
 
+  /**
+   * A script is either an expression (`document.documentElement.outerHTML`) or a
+   * function body that returns (`const a = 1; return a`). It is compiled here, never
+   * run, only to tell which: it is an expression when `return (<script>)` compiles.
+   */
+  function asBody(script: string): string {
+    try {
+      const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (body: string) => unknown
+      new AsyncFunction(`return (${script}\n)`)
+      return `return (${script}\n)`
+    } catch {
+      return script
+    }
+  }
+
   function wrap(script: string): string {
-    return profile.script === "expression" ? `(async () => {\n${script}\n})()` : `async () => {\n${script}\n}`
+    const body = asBody(script)
+    return profile.script === "expression" ? `(async () => {\n${body}\n})()` : `async () => {\n${body}\n}`
   }
 
   async function evalRaw<T>(entry: Tab, script: string, o: { signal?: AbortSignal; timeoutMs?: number; ownKeys?: boolean }): Promise<T> {

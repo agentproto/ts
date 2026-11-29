@@ -373,8 +373,9 @@ only ever closes what it can prove is its own.
 
 ### Behaviour
 
-- `evaluate(page, body)`: `body` is a function body; use `return`. The value
-  must be JSON. A `truncated: true` result is an error (`empty`, with the
+- `evaluate(page, script)`: `script` is an expression (`document.title`) or a
+  function body that returns (`const a = 1; return a`); the transport compiles
+  it, without running it, to tell which. The value must be JSON. A `truncated: true` result is an error (`empty`, with the
   reason), never used silently. `isError: true`, a JSON-RPC error (`-32603`) and
   a timeout are `TransportError`s.
 - `fetchInPage(page, request)`: only GET and HEAD. It navigates the tab to the
@@ -415,8 +416,9 @@ only ever closes what it can prove is its own.
 - Challenges: after a navigation, after each evaluate, each scroll step, each
   `waitFor` poll and the evaluation of each `fetchInPage`, and before acting on a page that moved to another URL,
   the page is checked for a bot-check interstitial (`CHALLENGE_SCRIPT`): a
-  challenge form or running-check container, a turnstile or captcha widget or
-  iframe, a title such as "Just a moment" or "Attention required", or a short
+  challenge form or running-check container, on a short page (under 3 000
+  characters of text) a turnstile or captcha widget or iframe (a normal article
+  can carry a captcha badge, so a long page is never judged on it), a title such as "Just a moment" or "Attention required", or a short
   page (under 3 000 characters) that asks to verify the visitor, says the
   browser is being checked or mentions a captcha. A fetched response is checked
   the same way (`detectChallengeInBody`, `challengeInHeaders`). The error has
