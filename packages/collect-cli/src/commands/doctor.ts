@@ -3,7 +3,7 @@ import { requiredTools } from "@agentproto/collect/node"
 import { type ExitCode, type Io, out, outJson, table } from "../io"
 import { parse, positional } from "../args"
 import { BROWSER_OPTIONS, type BrowserConfig, browserConfig, createBrowser, displayEndpoint, redactBrowser } from "../browser"
-import { loadConnectors, loadRecipe, secretNameOf } from "../load"
+import { announce, loadConnectors, loadRecipe, secretNameOf } from "../load"
 import { CONNECTOR_OPTION } from "./connectors"
 
 type Availability = { available: boolean; note?: string }
@@ -136,7 +136,9 @@ export async function runDoctor(argv: string[], io: Io): Promise<ExitCode> {
     modules.push(...loaded.connectors)
     if (wanted.length === 0) wanted = [...new Set(loaded.recipe.sources.map((s) => s.connector))]
   }
-  const { registry } = await loadConnectors(modules, io.cwd)
+  const loadedAll = await loadConnectors(modules, io.cwd)
+  announce(io, loadedAll)
+  const { registry } = loadedAll
   const ids = wanted.length > 0 ? wanted : registry.list().map((c) => c.id)
 
   const browser = config ? createBrowser(config, io, { minMs: 500, maxMs: 1500 }) : undefined

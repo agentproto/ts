@@ -35,14 +35,15 @@ describe("init, connectors", () => {
     expect(b.json<{ schemaVersion: number }>().schemaVersion).toBeGreaterThan(0)
   })
 
-  it("lists an empty registry, then a loaded connector", async () => {
+  it("lists the shipped connectors, then a loaded one", async () => {
     const dir = workdir("connectors")
-    const empty = await cli(["connectors"], { cwd: dir })
-    expect(empty.code).toBe(0)
-    expect(empty.stdout).toContain("no connectors")
+    const shipped = await cli(["connectors"], { cwd: dir })
+    expect(shipped.code).toBe(0)
+    expect(shipped.stdout).toContain("web")
+    expect(shipped.stdout).toContain("read-by-url")
     const loaded = await cli(["connectors", "--connector", FAKE, "--json"], { cwd: dir })
     expect(loaded.code).toBe(0)
-    expect(loaded.json<Array<{ id: string }>>().map((c) => c.id)).toEqual(["fake"])
+    expect(loaded.json<Array<{ id: string }>>().map((c) => c.id)).toEqual(["web", "fake"])
     const text = await cli(["connectors", "--connector", FAKE, "--connector", KEYED], { cwd: dir })
     expect(text.stdout).toContain("keyed")
     expect(text.stdout).toContain("key (FAKE_TOKEN)")

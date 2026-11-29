@@ -17,6 +17,7 @@ import { createProcessorRuntime, type BrainEvent, type TextChunk } from "../proc
 import { Pcm16ChunkAligner } from "../pcm16.js"
 import type {
   AudioFrame,
+  InterruptInfo,
   SttProvider,
   TtsProvider,
   TtsStream,
@@ -37,6 +38,7 @@ import {
 } from "./speak-turn.js"
 import { openSttSession, type SttSession } from "./stt-session.js"
 import { createSttDedup, type SttDedupOptions } from "./stt-dedup.js"
+import { TtsAlignment } from "./tts-alignment.js"
 
 export interface CascadeVadOptions {
   /** Silence that ends an utterance. */
@@ -362,6 +364,16 @@ export async function startCascade(opts: VoiceStartOptions & CascadeOptions): Pr
     meter.seal()
     await deliverUsage(opts.onUsage, meter.snapshot())
   }
+  // Alignment of the latest reply turn. Kept after the turn returns: a barge-in
+  // can still land while its audio plays out.
+  let align: TtsAlignment | undefined
+  const ttsMs = (chunk: Buffer) => (chunk.length / 2 / outboundSampleRate) * 1000
+  // The interrupt is emitted before the host purges its queue, so what is
+  // still queued is the audio that was not played.
+  const interruptInfo = (): InterruptInfo | undefined => {
+    if (!opts.playback || !align) return undefined
+    return align.split(Math.max(0, align.deliveredMs() - opts.playback.queuedMs()))
+  }
   const deps: CallPipelineDeps = {
     transport: {
       isOpen: () => !closed,
@@ -378,7 +390,7 @@ export async function startCascade(opts: VoiceStartOptions & CascadeOptions): Pr
           }
           emit.audio(frame)
         } else if (msg.type === "control" && msg.event === "interrupt") {
-          emit.interrupt()
+          emit.interrupt(interruptInfo())
         }
       },
     },
@@ -417,10 +429,18 @@ export async function startCascade(opts: VoiceStartOptions & CascadeOptions): Pr
       // processed one.
       let rawText = ""
       let spokenText = ""
+      const turnAlign = new TtsAlignment({
+        charsPerSecond: VOICE_DEFAULTS.tts.continuous.slowSpeechCharsPerSecond.value,
+      })
+      align = turnAlign
       const useTextOut = runtime?.has("textOut") === true
       const spoken = await streamTurnWithSentences(
         {
-          brain: async ({ onDelta, signal: s }) => {
+          brain: async ({ onDelta: deliver, signal: s }) => {
+            const onDelta = (d: string) => {
+              turnAlign.text(d)
+              deliver(d)
+            }
             if (!useTextOut || !runtime) {
               await consumeBrain(brain, onDelta, { ...(opts.brainGuards ?? {}), ...(s ? { signal: s } : {}) })
               return
@@ -459,8 +479,35 @@ export async function startCascade(opts: VoiceStartOptions & CascadeOptions): Pr
               await tail.catch(() => undefined)
             }
           },
-          tts: sentenceTts,
-          ...(continuous ? { ttsStream: continuous } : {}),
+          tts: async input => {
+            turnAlign.beginSentence(input.text)
+            try {
+              await sentenceTts({
+                ...input,
+                onChunk: chunk => {
+                  turnAlign.addAudio(ttsMs(chunk))
+                  return input.onChunk(chunk)
+                },
+              })
+            } finally {
+              turnAlign.endSentence()
+            }
+          },
+          ...(continuous
+            ? {
+                ttsStream: {
+                  ...continuous,
+                  open: o =>
+                    continuous.open({
+                      ...o,
+                      onChunk: chunk => {
+                        turnAlign.addStreamAudio(ttsMs(chunk))
+                        return o.onChunk(chunk)
+                      },
+                    }),
+                },
+              }
+            : {}),
           onTtsChars: n => meter.addTtsCharacters(tts.slug, n, tts.model),
           ...(opts.failureText !== undefined ? { failureText: opts.failureText } : {}),
           ...(opts.logPrefix ? { logPrefix: opts.logPrefix } : {}),

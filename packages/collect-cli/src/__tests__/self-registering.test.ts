@@ -8,6 +8,6 @@ describe("a module that registers its own connector", () => {
     const file = fileURLToPath(new URL("./fixtures/self-registering.mjs", import.meta.url))
     const r = await cli(["connectors", "--connector", file, "--json"], { cwd: dir })
     expect(r.code).toBe(0)
-    expect(r.json<Array<{ id: string }>>().map((c) => c.id)).toEqual(["selfreg"])
+    expect(r.json<Array<{ id: string }>>().map((c) => c.id)).toEqual(["web", "selfreg"])
   })
 })

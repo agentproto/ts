@@ -4086,7 +4086,7 @@ export async function createGateway(
   })
   // Per-call human approval for imported tools named by a `hold` rule in
   // `.agentproto/hooks.json` (e.g. agentpush `send_message`). No rule, no change.
-  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions }))
+  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine }))
   // Bureau recipe writes gated at `approve` (CONTRACT.md W3): the imported
   // result becomes a daemon approval, and the human's decision is relayed
   // back to Bureau's W2 route. Passes every other result through untouched.

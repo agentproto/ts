@@ -106,7 +106,29 @@ const playback = createPlaybackClock()
 // startCascade({ ..., playback })
 // after each audio chunk written to the client:  playback.sent(chunkMs)
 // when the client flushes its queue (interrupt):  playback.reset()
+// emit.interrupt(info) then carries { heardText, unheardText } (cascade engine with a playback view)
 ```
+
+## Browser transport
+
+Two subpaths carry a call between a browser and a session, with no base64 in JSON:
+
+- **Wire format.** Binary frames up: PCM16 mono at 16 kHz (the microphone). Binary frames down: PCM16 mono at 24 kHz (the reply). Text frames: up `{type:"interrupt"}` | `{type:"end"}`; down `ready | user | assistant | interrupt | complete | error | closed` (`ready` carries `inputRate`/`outputRate`, `closed` carries the host's report).
+- **`@agentproto/voice/transport`** (server): `attachVoiceSocket(ws, { open, report?, ready? })`. The host opens the session in `open({ emit, playback })`, passing both to `startCascade`; the module keeps the playback clock (`createPlaybackClock`) in step with what it sends and with interrupts. Works with any socket shaped like `WireSocket` (the `ws` package fits).
+- **`@agentproto/voice/client`** (browser, no Node imports): `createVoiceClient({ socket, capture, player })`. `createBrowserCapture()` (AudioWorklet microphone, resampled to the announced input rate) and `createBrowserPlayer()` (Web Audio, 1x playback, flushed on interrupt) are the defaults; both are small interfaces, so tests and other platforms plug their own. `client.end()` waits for the server's `closed` message.
+
+```ts
+// server
+attachVoiceSocket(ws, {
+  open: ({ emit, playback }) => startCascade({ emit, playback, hooks, stt, tts, brain }),
+  report: () => usageReport(),
+})
+// browser
+const client = createVoiceClient({ socket: new WebSocket(url), capture: createBrowserCapture(), player: createBrowserPlayer() })
+await client.ready
+```
+
+The Web Audio defaults need a real browser and are not covered by the automated tests; the protocol, resampling, interrupt and playback-clock behaviour are tested end to end with fake providers over an in-memory socket.
 
 ## Brain callbacks and billing events
 

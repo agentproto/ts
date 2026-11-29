@@ -13,6 +13,7 @@ collect --help
 
 ```sh
 collect init ./store                       # create a store
+collect connectors                         # shipped connectors (web) plus any loaded with --connector
 collect connectors --connector ./my-connector.mjs
 collect doctor recipe.yaml                 # access level, secret presence (name only), transports
 collect run recipe.yaml --store ./store    # run a recipe

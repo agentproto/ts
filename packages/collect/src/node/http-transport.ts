@@ -413,7 +413,7 @@ export function createHttpTransport(options: HttpTransportOptions = {}): HttpTra
 
   function classify(res: HttpResponse): HttpResponse {
     const { status, headers, body, url } = res
-    const keep = { status, url, body, ext: extOf(headers) }
+    const keep = { status, url, body, ext: extOf(headers), contentType: headers["content-type"] }
     if (looksLikeChallenge(status, headers, body)) {
       throw new TransportError("challenge", `verification page (HTTP ${status}, ${shown(url)})`, keep)
     }
@@ -456,6 +456,7 @@ export function createHttpTransport(options: HttpTransportOptions = {}): HttpTra
                 url: err.url,
                 body: err.body,
                 ext: err.ext,
+                contentType: err.contentType,
               })
             }
             wait = hinted

@@ -18,8 +18,8 @@
  * A replay is decided on the EFFECT, not on the fiat mint: a payment listed as
  * owed because its first fact was incomplete (no offer, say) is completed once
  * by a valid fact of the same movement, same amount and same currency. A fact
- * of the same movement with another amount or currency writes nothing and is
- * returned as a `conflict`, for an alert.
+ * of the same movement with another amount or currency, or for another owner,
+ * writes nothing and is returned as a `conflict`, for an alert.
  */
 import { fold, meet, type Lot, type Restriction } from "@agentproto/wallet"
 import type { StoragePort } from "@agentproto/wallet/ports"
@@ -41,6 +41,9 @@ export type PaymentOutcome =
       recorded: { amountMinor: number; currency: string }
       /** What the new fact says. Nothing of it was written. */
       received: { amountMinor: number; currency: string }
+      /** Set when the fact names another owner than the one the movement was recorded for: both accounts. */
+      recordedAccountId?: string
+      receivedAccountId?: string
     }
 
 /** `trial`: a zero payment that opens the offer's trial period. */
@@ -297,6 +300,21 @@ export async function applyPayment(deps: BillingDeps, fact: PaymentFact): Promis
   }
   return serial(`payment:${fact.movement}`, async () => {
     const m = fact.movement
+    // One movement, one account (rule 2): the account recorded for it is the only one it can ever land on.
+    const recordedAccountId = await deps.state.paymentAccount(m)
+    if (recordedAccountId !== null && recordedAccountId !== accountId) {
+      const there = ((await deps.storage.loadEvents(recordedAccountId)) as CauseEvent[]).find(e => e.id === `${m}:fiat`)
+      return {
+        status: "conflict",
+        movement: m,
+        // The fiat mint is committed before `putPayment`, so `there` is found for any movement a host recorded;
+        // the zero/empty reading only stands for a storage that lost the mint, and is not a real amount.
+        recorded: there ? { amountMinor: there.amount, currency: normalizeRef(there.asset) } : { amountMinor: 0, currency: "" },
+        received: { amountMinor: fact.amountMinor, currency: normalizeCurrency(fact.currency) },
+        recordedAccountId,
+        receivedAccountId: accountId,
+      } as PaymentOutcome
+    }
     const journal = (await deps.storage.loadEvents(accountId)) as CauseEvent[]
     const fiat = journal.find(e => e.id === `${m}:fiat`)
     if (fiat) {

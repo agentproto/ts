@@ -64,10 +64,10 @@ filesystem (Node built-ins only).
   requests a page makes by itself are outside the engine.
   Start order is guaranteed per lane (by global order key) and non-browser
   tasks start first; there is no global order across the two lanes, by design.
-  Each engine-written observation and pickup carries a `recordKey` (hash of run,
+  Each engine-written observation, pickup and actor carries a `recordKey` (hash of run,
   task, raw hash and position in the parse output): readers keep the first
   record of a key, so a task redone after a crash that fetches the same bytes never double-counts (a page whose bytes changed is a new raw and a new reading) while
-  distinct readings with equal values are all kept. Each task start is recorded
+  distinct readings with equal values are all kept. Limitation: two raws of the same task with identical bytes share record keys, so the second copy is dropped (identical bytes give identical readings). Each task start is recorded
   once (`started`) and charges the cap budget, so a crash after a start still
   counts. Resuming a run with no plan file plans it again from the frozen recipe.
   Also a per-connector cap, one writer, and the store lock held for the whole
@@ -77,7 +77,8 @@ filesystem (Node built-ins only).
   `resume(runId)` reloads the frozen recipe, the plan and the task log, never
   refetches a `done` task, and redoes `pending`, `failed` and `skipped` ones in
   their recorded global order. Caps are restored from the task states: a
-  retried failed task takes no new budget.
+  retried failed task takes no new budget, and a task that took budget keeps its
+  charge (`charged` on its records) even when it ends `skipped`.
   `computeCoverage(store, connectors)` gives the coverage cells;
   `withPrimaryMetric` counts only a declared primary counter. The transports are
   contracts only here (`HttpTransport`, `BrowserTransport`, `SecretsPort`,
@@ -552,3 +553,89 @@ attempts). The report adds, per connector,
   long. The run writes a warning event, releases the store lock and returns;
   their tasks stay `started` (so `resume` redoes them) and their later writes
   are refused.
+
+## Shipped connectors (`@agentproto/collect/connectors`)
+
+Pure entry (no Node built-ins). `shippedConnectors` lists them; the `collect`
+binary registers them by default.
+
+### `web`: an article read by its URL
+
+Capability `read-by-url`; transports `http`, then `browser` (declared: the
+engine records that no browser transport is available until one is supplied);
+access `none`; no counters; default pace one request per second per host.
+
+- **Plan.** One task per URL, with the canonical URL as task id and kind
+  `read` (never sampled). URLs come from `sources[].options.urls` (array of
+  strings) and from queries whose text is an http(s) URL (the query's subject
+  labels the item, `source.instance` becomes `sourceInstance`). An entry that
+  is not a URL becomes a task that fails visibly (cause `other`) instead of
+  being dropped. Other connectors queue articles with
+  `webTask(url, { subjects?, sourceInstance?, query?, from?, canonicalAliases?, maxInputBytes?, maxChars? })`, which gives
+  the same task id for the same canonical URL.
+- **Fetch.** `http` with an HTML `Accept` header; the response `Content-Type`
+  is recorded with the raw (`contentType` on the raw index entry), and a
+  browser snapshot is stored as UTF-8 and marked so. A 2xx HTML page whose text
+  extraction is empty (a script-only shell, a redirect stub, a page that is
+  only links) throws an `empty` transport error with its body, so the raw is
+  kept and the engine falls back to the next transport. A verification page,
+  whether the transport flagged it or the page only looks like one (a marker
+  plus almost no content), is a `challenge`: over `http` it falls back, in the
+  browser it stops the connector, and it is never turned into an article. A
+  non-HTML content type (`application/pdf`, others) is stored as a raw (`pdf` or
+  `bin`) and yields no item. 401, 403 and 429 follow the transport's
+  classification.
+- **Parse** (pure, replayable on stored raws): `extractArticle(html, url)`. The
+  HTML is read with `parse5` (spec-compliant tokenizing and the full entity
+  table; it is a plain JavaScript dependency of this package with no Node
+  built-ins, and already used by the monorepo's test tooling), then copied into
+  a bounded tree. A readability-style scorer works on it: paragraph density,
+  comma and length bonuses spread over every ancestor, class and id hints, a
+  link-density penalty, and removal of navigation, footers, asides, forms,
+  scripts, hidden elements, share bars, related lists, newsletter and paywall
+  prompts and comment threads, inside the article as well. Paragraph breaks are
+  kept (`\n\n`), `pre` blocks keep their lines, list items start with `- `.
+  - **Bounds.** The HTTP transport caps the download (10 MiB) and the whole body is stored; at most 5 MiB of it is decoded and read (`options.maxInputBytes`), 150 000
+    nodes are kept (deeper nesting is merged into its ancestor), 1 000 links,
+    and rendering stops at 200 000 characters (`options.maxChars`). Hitting a
+    bound sets `textTruncated` and a `note` in `ext` (`input_truncated`,
+    `node_cap`, `text_cap`, `link_cap`).
+  - **Encoding.** BOM, then the recorded `Content-Type` charset, then a
+    `<meta>` of the first bytes (comments and unrelated attributes ignored),
+    then UTF-8; a replay or `reparse` decodes the same way.
+  - title: `og:title`, then `<title>` (the site suffix is trimmed), then the
+    first `h1`;
+  - author: the page's JSON-LD article (found by its `url` or `@id`, or through
+    `mainEntity`; references by `@id` are resolved), `meta author`,
+    `article:author`, `rel=author`, `itemprop=author`, byline elements, then a
+    leading `By Name` line. A profile link is attached only when it belongs to
+    the chosen author;
+  - `publishedAt`: `article:published_time`, JSON-LD `datePublished`, other
+    date metas, then `<time datetime>`. Every candidate must be a real calendar
+    date (no February 30); a timestamp with no zone is read as UTC, never in the
+    host's zone, and a text date is only read when it names its zone;
+  - `language`: `html lang`, then `og:locale` (primary subtag);
+  - `canonicalUrl`: `link rel=canonical` only when it is on exactly the page's
+    own host (`www.` ignored), or on a host listed in
+    `options.canonicalAliases`; otherwise the cleaned final URL. The item id
+    is `web:` plus the hash of it. `url` stays the URL that was asked for;
+    the final URL after redirects only resolves links and the canonical URL;
+  - `outboundLinks`: links of the kept text only (`pre` blocks included),
+    resolved against `<base>`, absolute, canonical, de-duplicated, with
+    same-page anchors and self links removed;
+  - `wordCount`, `textTruncated`, `hasMedia`;
+  - the extraction is `ok` only with editorial evidence: at least 15 words, a
+    paragraph of real text with few links, and a text that is not mostly links.
+- **Item.** `kind: article`, `source: web`, `contentId` from the text
+  fingerprint, `authorRef: web:<domain>/<author-slug>` with an `Actor` record
+  when an author is found, and `ext`:
+  `{ site, extractedAuthor?, extraction: "ok" | "empty" | "not_html" | "blocked", paywalled?, note? }`.
+  `extractArticle` returns the four statuses; only `ok` pages produce an item,
+  so an item's `ext.extraction` is always `ok` and the other statuses are the
+  reason no item was written. `paywalled` is set when the page's JSON-LD says the content is
+  not free.
+
+```sh
+collect run --source web --subject docs --query https://example.com/post
+```
+

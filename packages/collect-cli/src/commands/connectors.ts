@@ -1,13 +1,15 @@
 import { type ExitCode, type Io, out, outJson, table } from "../io"
 import { parse, positional } from "../args"
-import { loadConnectors } from "../load"
+import { announce, loadConnectors } from "../load"
 
 export const CONNECTOR_OPTION = { connector: { type: "string", multiple: true } } as const
 
 export async function runConnectors(argv: string[], io: Io): Promise<ExitCode> {
   const { values, positionals } = parse(argv, CONNECTOR_OPTION)
   positional(positionals, "none", 0)
-  const { registry } = await loadConnectors(values.connector ?? [], io.cwd)
+  const loadedAll = await loadConnectors(values.connector ?? [], io.cwd)
+  announce(io, loadedAll)
+  const { registry } = loadedAll
   const list = registry.list().map((c) => ({
     id: c.id,
     version: c.version,

@@ -4,6 +4,7 @@ import {
   CollectRunError,
   StoreLockedError,
   seenKey,
+  MissingSecretError,
   TransportError,
   createCollector,
   defineConnector,
@@ -626,6 +627,86 @@ describe("engine", () => {
       expect(http.calls).toHaveLength(3) // the redone task is fetched again
     })
 
+    it("drops the actor a redone task writes again", async () => {
+      const base = memoryStore()
+      let crash = true
+      const store: CollectStore = {
+        ...base,
+        appendTask: async (id, t) => {
+          if (crash && t.status === "done") {
+            crash = false
+            throw new Error("disk gone")
+          }
+          return base.appendTask(id, t)
+        },
+      }
+      const http = webOf("fake.example.com", ["a"])
+      const collector = createCollector({ store, transports: { http }, connectors: [fakeConnector({ tasks: ["a"] })] })
+      await expect(collector.run(recipeOf(["fake"]), { runId: "actors" })).rejects.toBeInstanceOf(CollectRunError)
+      expect(await all(store.actors())).toHaveLength(1)
+      await collector.resume("actors")
+      const actors = await all(store.actors())
+      expect(actors).toHaveLength(1)
+      expect(actors[0]!.recordKey).toBeDefined()
+    })
+
+    it("marks the done record of a started task as charged, follow-ups included", async () => {
+      const store = memoryStore()
+      const http = fakeHttp()
+      http.respond.set("https://fake.example.com/a", page({ posts: [], next: ["b"] }))
+      webOf("fake.example.com", ["b"], http)
+      const collector = createCollector({ store, transports: { http }, connectors: [fakeConnector({ tasks: ["a"] })] })
+      const report = await collector.run(recipeOf(["fake"], 1))
+      const byId = Object.fromEntries((await readAll(store.tasks(report.runId))).records.map((t) => [t.taskId, t]))
+      expect(byId["fake/a"]).toMatchObject({ status: "done", charged: true })
+      expect(byId["fake/b"]).toMatchObject({ status: "done", charged: true })
+    })
+
+    it("keeps the readings of the same actor seen in two runs", async () => {
+      const store = memoryStore()
+      const http = webOf("fake.example.com", ["a"])
+      const reading = (n: number) => ({
+        parse: () => ({
+          items: [{ id: "fake:1", source: "fake", kind: "post" as const, url: "https://s.test/1", text: "one" }],
+          actors: [{ ref: "fake:author", audience: [{ kind: "followers" as const, value: n, measuredAt: `2026-11-0${n}T00:00:00Z` }] }],
+        }),
+      })
+      await createCollector({ store, transports: { http }, connectors: [fakeConnector(reading(1))] }).run(recipeOf(["fake"]))
+      await createCollector({ store, transports: { http }, connectors: [fakeConnector(reading(2))] }).run(recipeOf(["fake"]))
+      const actors = await all(store.actors())
+      expect(actors).toHaveLength(2)
+      expect(new Set(actors.map((a) => a.recordKey)).size).toBe(2)
+    })
+
+    it("drops the actor a redone task writes again, on the disk store", async () => {
+      const d = await testDir()
+      cleanups.push(d.cleanup)
+      const disk = await initStore(d.path)
+      let crash = true
+      const store: CollectStore = Object.create(disk, {
+        appendTask: {
+          value: async (id: string, t: { status: string }) => {
+            if (crash && t.status === "done") {
+              crash = false
+              throw new Error("disk gone")
+            }
+            return disk.appendTask(id, t as never)
+          },
+          writable: true,
+          configurable: true,
+        },
+      })
+      const http = webOf("fake.example.com", ["a"])
+      const collector = createCollector({ store, transports: { http }, connectors: [fakeConnector({ tasks: ["a"] })] })
+      await expect(collector.run(recipeOf(["fake"]), { runId: "actors-disk" })).rejects.toBeInstanceOf(CollectRunError)
+      expect(await all((await openStore(d.path)).actors())).toHaveLength(1)
+      await createCollector({ store: await openStore(d.path), transports: { http }, connectors: [fakeConnector({ tasks: ["a"] })] }).resume("actors-disk")
+      const reopened = await openStore(d.path)
+      const actors = await all(reopened.actors())
+      expect(actors).toHaveLength(1)
+      expect(actors[0]!.recordKey).toBeDefined()
+    })
+
     it("validates every raw of a task before writing any of them", async () => {
       const store = memoryStore()
       const http = webOf("fake.example.com", ["a"])
@@ -1053,6 +1134,115 @@ describe("engine", () => {
       expect(report.connectors[0]).toMatchObject({ tasks: { done: 2, skipped: 1 } })
       expect(statuses.filter(([k, st]) => k === "fake/b" && st === "started")).toHaveLength(1)
       expect(statuses.filter(([k, st]) => k === "fake/a" && st === "started")).toHaveLength(1)
+    })
+
+    describe("a charged task that ends skipped keeps its charge across resumes", () => {
+      // The task log keeps every append; `tasks()` only the last record per task.
+      const log: Array<[string, string]> = []
+      const spy = (base: CollectStore, crashOn?: (t: { taskId: string; status: string }) => boolean): CollectStore => ({
+        ...base,
+        appendTask: async (id, t) => {
+          if (crashOn?.(t)) throw new Error("disk gone")
+          log.push([t.taskId, t.status])
+          return base.appendTask(id, t)
+        },
+      })
+      const startsOf = (_s: unknown, _r: string, taskId: string) => log.filter(([k, st]) => k === taskId && st === "started").length
+      const chargedOf = (_s: unknown, _r: string) => new Set(log.filter(([, st]) => st === "started").map(([k]) => k)).size
+
+      it("request-level missing secret with no transport left", async () => {
+        log.length = 0
+        const store = spy(memoryStore())
+        const http = webOf("fake.example.com", ["a", "b"])
+        let missing = true
+        const base = fakeConnector({ tasks: ["a", "b"], maxTasksPerRun: 1 })
+        const connector = defineConnector({
+          ...base,
+          fetch: async (task, transport, ctx) => {
+            if (missing && task.id === "a") throw new MissingSecretError("TOKEN")
+            return base.fetch(task, transport, ctx)
+          },
+        })
+        const collector = createCollector({ store, transports: { http }, connectors: [connector] })
+        const first = await collector.run(recipeOf(["fake"], 1))
+        expect(await taskStates(store, first.runId)).toMatchObject({ "fake/a": "skipped", "fake/b": "skipped" })
+        await collector.resume(first.runId)
+        expect(startsOf(store, first.runId, "fake/a")).toBe(1)
+        missing = false
+        const third = await collector.resume(first.runId)
+        expect(startsOf(store, first.runId, "fake/a")).toBe(1)
+        expect(chargedOf(store, first.runId)).toBe(1)
+        expect(third.connectors[0]).toMatchObject({ tasks: { done: 1, skipped: 1 } })
+        expect(http.calls).toHaveLength(1)
+      })
+
+      for (const where of ["attempt", "commit"] as const) {
+        it(`connector challenge stop after the task started (${where})`, async () => {
+          log.length = 0
+          const store = spy(memoryStore())
+          const http = webOf("fake.example.com", ["a", "b", "c"])
+          const browser = fakeBrowser()
+          for (const id of ["a", "b", "c"]) browser.respond.set(`https://fake.example.com/${id}`, { posts: [{ id, url: `https://site.test/${id}`, text: `text of ${id}`, views: 5 }] })
+          let challenge = true
+          let release!: () => void
+          const aDone = new Promise<void>((r) => (release = r))
+          const base = fakeConnector({ transports: ["http", "browser"], tasks: ["a", "b", "c"], maxTasksPerRun: 2 })
+          const connector = defineConnector({
+            ...base,
+            fetch: async (task, transport, ctx) => {
+              if (!challenge) return base.fetch(task, transport, ctx)
+              if (task.id === "b") {
+                await aDone
+                await new Promise((r) => setTimeout(r, 5)) // let the stop land
+                if (where === "attempt") throw new Error("aborted by the stop")
+                return base.fetch(task, transport, ctx)
+              }
+              const r = await base.fetch(task, transport, ctx)
+              if (task.id === "a") {
+                // Escalates from http to the browser, which stops the connector.
+                r.raws[0]!.challenge = true
+                if (transport.name === "browser") release()
+              }
+              return r
+            },
+          })
+          const collector = createCollector({ store, transports: { http, browser }, connectors: [connector] })
+          const first = await collector.run(recipeOf(["fake"], 2))
+          expect(await taskStates(store, first.runId)).toMatchObject({ "fake/a": "failed", "fake/b": "skipped" })
+          challenge = false
+          const second = await collector.resume(first.runId)
+          const third = await collector.resume(first.runId)
+          expect(startsOf(store, first.runId, "fake/b")).toBe(1)
+          expect(chargedOf(store, first.runId)).toBeLessThanOrEqual(2)
+          expect(second.connectors[0]).toMatchObject({ tasks: { done: 2, skipped: 1 } })
+          expect(third.connectors[0]).toMatchObject({ tasks: { done: 2, skipped: 1 } })
+        })
+      }
+
+      it("resume where the connector is unavailable", async () => {
+        log.length = 0
+        const base = memoryStore()
+        let crash = true
+        const store = spy(base, (t) => {
+          if (crash && t.taskId === "fake/b" && t.status === "done") {
+            crash = false
+            return true
+          }
+          return false
+        })
+        const http = webOf("fake.example.com", ["a", "b", "c"])
+        const make = () => fakeConnector({ tasks: ["a", "b", "c"], maxTasksPerRun: 2 })
+        await expect(createCollector({ store, transports: { http }, connectors: [make()] }).run(recipeOf(["fake"], 1), { runId: "gone" })).rejects.toBeInstanceOf(CollectRunError)
+        await createCollector({ store, transports: { http }, connectors: [] }).resume("gone")
+        expect(await taskStates(base, "gone")).toMatchObject({ "fake/a": "done", "fake/b": "skipped" })
+        const collector = createCollector({ store, transports: { http }, connectors: [make()] })
+        const second = await collector.resume("gone")
+        const third = await collector.resume("gone")
+        expect(startsOf(base, "gone", "fake/b")).toBe(1)
+        expect(chargedOf(base, "gone")).toBe(2)
+        expect(second.connectors[0]).toMatchObject({ tasks: { done: 2, skipped: 1 } })
+        expect(third.connectors[0]).toMatchObject({ tasks: { done: 2, skipped: 1 } })
+      })
     })
 
     it("wraps a nullish rejection, and logs a failing async or sync onEvent as an error event", async () => {

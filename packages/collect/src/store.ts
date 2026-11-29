@@ -14,6 +14,8 @@ export const RawIndexEntry = z.object({
   url: z.string(),
   fetchedAt: z.iso.datetime({ offset: true }),
   httpStatus: z.number().int().optional(),
+  /** `Content-Type` of the response (or what a browser snapshot is stored as), so a body is decoded the way it was served. Absent in older stores. */
+  contentType: z.string().optional(),
   transport: z.string(),
   runId: z.string().optional(),
   /** `<connector>/<task id>` of the task that fetched it (a key of the run's task log). Absent in older stores. */
@@ -57,6 +59,8 @@ export const TaskRecord = z.object({
       durationMs: z.number().nonnegative(),
     })
     .optional(),
+  /** The task took budget (it has a `started` record), whatever its state is now. */
+  charged: z.boolean().optional(),
   /** Transport changes the task went through (`http` to `browser`). */
   escalations: z.array(z.object({ from: z.string(), to: z.string() })).optional(),
   /** The task as the connector planned it (`id`, `kind`, `params`), so a run can be resumed from its log alone. */
@@ -100,6 +104,8 @@ export const RunRecord = z.object({
   recipe: Recipe,
   /** Absolute paths of the connector modules the run was started with, for hosts that load connectors from files. */
   connectorModules: z.array(z.string()).optional(),
+  /** `reparse`: a copy of the run records of a reparsed store, for reparsing again only. It cannot be resumed. */
+  origin: z.literal("reparse").optional(),
 })
 export type RunRecord = z.infer<typeof RunRecord>
 
@@ -111,6 +117,7 @@ export interface PutRawInput {
   url: string
   fetchedAt: string
   httpStatus?: number
+  contentType?: string
   transport: string
   runId?: string
   /** `<connector>/<task id>`: the task that fetched this body. */
@@ -171,7 +178,7 @@ export interface CollectStore {
   /** Recompute the seen keys, with their owners, from the stored items (current version of each). */
   rebuildSeenIndex(): Promise<void>
 
-  createRun(runId: string, recipe: Recipe, extra?: { connectorModules?: string[] }): Promise<RunRecord>
+  createRun(runId: string, recipe: Recipe, extra?: { connectorModules?: string[]; origin?: "reparse" }): Promise<RunRecord>
   getRun(runId: string): Promise<RunRecord | undefined>
   listRuns(): Promise<string[]>
   /** The run-log writers below throw when the run was not created. Append a task state; the last line for a task id is its current state. */
@@ -245,6 +252,7 @@ export function dropRedone<T>(source: Reader<T>, tag: (r: T) => string | undefin
 /** Records without a `recordKey` (not written by the engine) are never dropped. */
 export const observationRedoKey = (o: Observation) => o.recordKey
 export const pickupRedoKey = (p: Pickup) => p.recordKey
+export const actorRedoKey = (a: Actor) => a.recordKey
 
 /** Dedup key kinds. Keys are `<kind>:<value>`. */
 export function seenKey(kind: "id" | "url" | "content", value: string): string {

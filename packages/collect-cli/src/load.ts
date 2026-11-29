@@ -12,9 +12,10 @@ import {
   createConnectorRegistry,
   listConnectors,
 } from "@agentproto/collect"
+import { shippedConnectors } from "@agentproto/collect/connectors"
 import { type ApiAuth, createApiTransport, createHttpTransport } from "@agentproto/collect/node"
 import { parse as parseYaml } from "yaml"
-import { type Io, UsageError } from "./io"
+import { type Io, UsageError, err } from "./io"
 
 function looksLikeConnector(v: unknown): v is Connector {
   if (!v || typeof v !== "object") return false
@@ -42,21 +43,35 @@ export interface LoadedConnectors {
   registry: ConnectorRegistry
   /** Auth scheme of the `api` transport, by connector id, when a module exports `apiAuth`. */
   apiAuth: Map<string, ApiAuth>
+  /** One line for each shipped connector a loaded module replaced. */
+  overrides: string[]
+}
+
+/** Print the override lines of a load (information, on stderr). */
+export function announce(io: Io, loaded: LoadedConnectors): void {
+  for (const line of loaded.overrides) err(io, `info: ${line}`)
 }
 
 /**
- * Connectors come from the process-wide registry plus the given module
- * paths. A module exports a connector (default or named), an array of
+ * Connectors come from the ones this package family ships, the process-wide
+ * registry and the given module paths. A module exports a connector (default or named), an array of
  * connectors, and optionally `apiAuth` describing how its secret is sent.
  * Each declaration is validated here, and an error names the module.
  */
 export async function loadConnectors(paths: string[], cwd: string): Promise<LoadedConnectors> {
-  const found = new Map<string, Connector>()
+  // The shipped connectors are always available; a module that defines the same id replaces the shipped one.
+  const found = new Map<string, Connector>(shippedConnectors.map((c) => [c.id, c]))
+  const overrides: string[] = []
   const apiAuth = new Map<string, ApiAuth>()
   /** Maps each connector object a module exported to its single validated copy; also tells registry entries that are one of those originals apart from other connectors. */
   const merged = new Map<unknown, Connector>()
   const add = (c: Connector, where: string) => {
     const existing = found.get(c.id)
+    if (existing && existing !== c && shippedConnectors.includes(existing)) {
+      overrides.push(`connector "${c.id}" from ${where.replace(/^connector module /, "")} replaces the shipped one`)
+      found.set(c.id, c)
+      return
+    }
     if (existing && existing !== c) throw new UsageError(`${where}: connector "${c.id}" is defined twice`)
     found.set(c.id, c)
   }
@@ -90,7 +105,7 @@ export async function loadConnectors(paths: string[], cwd: string): Promise<Load
   }
   // After the modules: one that registers itself on import is also in the global registry.
   for (const c of listConnectors()) if (!merged.has(c)) add(c, "registry")
-  return { registry: createConnectorRegistry([...found.values()]), apiAuth }
+  return { registry: createConnectorRegistry([...found.values()]), apiAuth, overrides }
 }
 
 export function envSecrets(env: Record<string, string | undefined>): SecretsPort {

@@ -27,7 +27,7 @@ start-up    ->  assertRailEnv, assertRailCapabilities
 | `webhook.ts` | `handleRailFact` / `handleWebhook`: the dispatch of every fact, and the facts kept until their payment lands. |
 | `registry.ts` | The provider registry, mounted with `makeProviderFamily()` of `@agentproto/provider-kit`; builds a package through its `createProvider` when it exports one. |
 | `rails.ts` | Rail variable names, the start-up guard (rule 24), `test` / `live` mode. |
-| `spend/` | The spend primitives: `createPricer` (`price`), `createDebit` (`debit`), `createShadow` (`shadow`). Mechanisms only, with neutral defaults. |
+| `spend/` | The spend primitives: `createPricer` (`price`), `createDebit` (`debit`), `createShadow` (`shadow`), `createPreflight` (`preflight`), `createCaps` (`caps`). Mechanisms only, with neutral defaults. |
 | `testing/` | In-memory stores, `FakeSettlementProvider`, a reference manifest and the framework-free BILL-* cases. |
 | `contract/` | The contract cases a host or a provider package runs in its CI: spend, holds, and `settlementProviderContractCases` (SET-*). |
 
@@ -110,5 +110,14 @@ const dailyCap: DebitRule = {
 const debit = createDebit({ storage, clock }, { asset, rules: [dailyCap, perCallMax] })
 await debit.debit({ accountId, key, amount: pricer.price(event).minor, shortfall: "refuse" })
 ```
+
+### Preflight and caps
+
+Two more mechanisms read the `usage` section; neither writes to the journal.
+
+- `createPreflight(...).preflight(event)` prices the event, resolves the payer **of its category** and asks whether that payer can cover the amount. Per category: `payer` (`inherit`, or `self`, `hierarchy/v1`, `x-<vendor>:<name>`) and `preflight` (`none`, `balance` or `spendable`; absent follows `defaults.preflight`, then the manifest's `payer.affordability`). It fails closed: no price, no payer or not enough balance answers `ok: false` with a `reason`. A passing preflight reserves nothing; `hold` does.
+- `usage.caps` are ceilings, with three shapes: a per-action `alert`, a per-account ceiling over a sliding `window`, and a platform-wide ceiling. `createCaps(...).check(event, price)` answers which caps fired and whether one refuses; `record(event, price)` counts an allowed call (once per key). Each cap names its unit, with no default: `credits` (charged) or `providerCost` (what the provider billed, in the anchor currency). Replays: `account` and `platform` caps are replay-safe with any meter; `action` caps are replay-safe only when your `CapMeter` implements the optional `has(key)`, and then a replay of an already-recorded action skips all action-scope caps, `alert` ones too (it alerts once per action, not once per retry). The spend history is a port (`CapMeter`; `createMemoryCapMeter` is the reference), because the journal holds credits and not provider cost.
+
+**Margin or fixed price, per category, never imposed.** A usage category sets a `margin` (a multiplier on the cost) or a `fixedPrice` (credits per action, no cost needed), not both. The kit has no common margin, no common floor and no default ceiling: `marginFloor` is checked only where the app wrote one, and a `fixedPrice` category can sit beside margin categories (an image at 3 credits next to an LLM at cost x 2). A cost that is known still feeds the report, so the real margin of a fixed price is visible.
 
 The hooks the kit offers are only those two or more real products need: `priceBook` (a catalogue of model prices), `rules` on `debit`, `lotFilter` (which lots may pay), the `sink` and `alert` of `shadow`. Everything else is configuration.

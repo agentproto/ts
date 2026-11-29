@@ -14,6 +14,7 @@ import {
   type TaskRecord,
   TaskRecord as TaskRecordSchema,
   assertSafeName,
+  actorRedoKey,
   dropRedone,
   observationRedoKey,
   pickupRedoKey,
@@ -90,6 +91,7 @@ export function memoryStore(options: { now?: () => string } = {}): CollectStore 
           url: input.url,
           fetchedAt: input.fetchedAt,
           httpStatus: input.httpStatus,
+          contentType: input.contentType,
           transport: input.transport,
           runId: input.runId,
           taskId: input.taskId,
@@ -128,7 +130,7 @@ export function memoryStore(options: { now?: () => string } = {}): CollectStore 
       sourceOf(parsed.ref)
       actors.push(parsed)
     },
-    actors: (source) => listReader(() => bySource(actors, source, (a) => sourceOf(a.ref))),
+    actors: (source) => dropRedone(listReader(() => bySource(actors, source, (a) => sourceOf(a.ref))), actorRedoKey),
     async appendPickup(p) {
       pickups.push(Pickup.parse(p))
     },
@@ -160,7 +162,7 @@ export function memoryStore(options: { now?: () => string } = {}): CollectStore 
       const hash = await recipeHash(parsed)
       // Check and insert with no await in between, so two concurrent creates cannot both pass.
       if (runs.has(runId)) throw new Error(`run ${runId} already exists`)
-      const record: RunRecord = { runId, createdAt: now(), recipeHash: hash, recipe: parsed, ...(extra?.connectorModules ? { connectorModules: extra.connectorModules } : {}) }
+      const record: RunRecord = { runId, createdAt: now(), recipeHash: hash, recipe: parsed, ...(extra?.connectorModules ? { connectorModules: extra.connectorModules } : {}), ...(extra?.origin ? { origin: extra.origin } : {}) }
       runs.set(runId, { record, tasks: [], sampling: [], events: [] })
       return structuredClone(record)
     },

@@ -117,6 +117,11 @@
       "import": "./dist/overlay/index.mjs",
       "default": "./dist/overlay/index.mjs"
     },
+    "./pricebook": {
+      "types": "./dist/pricebook/index.d.ts",
+      "import": "./dist/pricebook/index.mjs",
+      "default": "./dist/pricebook/index.mjs"
+    },
     "./route-identity": {
       "types": "./dist/route-identity/index.d.ts",
       "import": "./dist/route-identity/index.mjs",
@@ -135,6 +140,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@agentproto/billing": "workspace:*",
     "@agentproto/provider-presets": "workspace:*",
     "@agentproto/tooling": "workspace:*",
     "@types/node": "^25.9.9",

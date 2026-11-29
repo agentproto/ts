@@ -7,11 +7,12 @@ export default createTsupConfig({
  */`,
   entry: {
     index: "src/index.ts",
+    connectors: "src/connectors/index.ts",
     node: "src/node/index.ts",
   },
   format: ["esm"],
   splitting: true,
   dts: true,
-  external: ["zod", /^node:/],
+  external: ["zod", "parse5", /^node:/],
   noExternal: [],
 })
