@@ -19,6 +19,8 @@ export interface FakeSite {
   onScroll?: string
   /** Looking for an element in this page moves the tab to this URL. */
   onQuery?: string
+  /** Fetching this URL moves the tab (the page navigates while the fetch runs). */
+  onFetch?: string
 }
 
 export type FakeProfile = "tab-tools" | "chrome-devtools"
@@ -31,6 +33,8 @@ export interface FakeMcpOptions {
   session?: boolean
   /** Reach the tools through a proxy tool taking `{ alias, toolName, args }`. */
   proxy?: { tool: string; alias: string }
+  /** The proxy hands the inner result back as JSON text in one text block. */
+  proxyAsText?: boolean
   /** The server has no tool to list tabs. */
   noList?: boolean
   /** Keep the SSE stream open after the reply (allowed by the transport). */
@@ -170,6 +174,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
           url = new URL(s.redirect, url).toString()
           continue
         }
+        if (s.onFetch) tab.url = s.onFetch
         const headers = new Map<string, string>([["content-type", s.contentType ?? "application/json"], ...Object.entries(s.headers ?? {})])
         return {
           status: s.status ?? 200,
@@ -362,7 +367,8 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
           if (params.name !== options.proxy.tool) return { jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: `unknown tool ${params.name}` } }
           const a = params.arguments as { alias?: string; toolName: string; args?: Record<string, unknown> }
           if (a.alias !== options.proxy.alias) return ok(msg.id, { isError: true, content: [{ type: "text", text: `unknown alias ${String(a.alias)}` }] })
-          return ok(msg.id, await handleTool(a.toolName, a.args ?? {}))
+          const inner = await handleTool(a.toolName, a.args ?? {})
+          return ok(msg.id, options.proxyAsText ? { content: [{ type: "text", text: JSON.stringify(inner) }] } : inner)
         }
         return ok(msg.id, await handleTool(params.name, params.arguments ?? {}))
       } catch (e) {

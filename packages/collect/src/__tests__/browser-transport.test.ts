@@ -844,3 +844,103 @@ describe("page actions", () => {
     expectClean(server, transport)
   })
 })
+
+describe("the ownership lock", () => {
+  it("overlapping actions and closes never touch a foreign page (chrome-devtools)", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const site = (n: string) => ({ contentType: "text/html", text: n })
+    for (const n of ["one", "two", "three", "four"]) server.site[`https://s.test/${n}`] = site(n)
+    const one = await transport.open("https://s.test/one")
+    const two = await transport.open("https://s.test/two")
+    const three = await transport.open("https://s.test/three")
+    const four = await transport.open("https://s.test/four")
+    // All at once: closes renumber the pages while the others are checking, selecting and running.
+    const results = await Promise.allSettled([
+      transport.close(one),
+      transport.close(three),
+      transport.evaluate<string>(two, "return document.body.innerText"),
+      transport.evaluate<string>(four, "return document.body.innerText"),
+      transport.evaluate<string>(two, "return document.body.innerText"),
+    ])
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled", "fulfilled", "fulfilled", "fulfilled"])
+    expect((results[2] as PromiseFulfilledResult<string>).value).toBe("two")
+    expect((results[3] as PromiseFulfilledResult<string>).value).toBe("four")
+    expect(server.foreignTouched).toEqual([])
+    await Promise.all([transport.close(two), transport.close(four)])
+    expectClean(server, transport)
+    expect(server.pages.map((p) => p.id)).toEqual(["user-0"])
+  })
+
+  it.each(["tab-tools", "chrome-devtools"] as const)("%s: concurrent opens at the cap reserve their slot before creating a tab", async (profile) => {
+    const { server, transport } = await setup({ profile }, { maxPages: 2 })
+    const results = await Promise.allSettled([1, 2, 3, 4, 5].map((n) => transport.open(n % 2 ? "https://a.test/" : "https://a.test/page")))
+    const ok = results.filter((r) => r.status === "fulfilled")
+    const refused = results.filter((r): r is PromiseRejectedResult => r.status === "rejected")
+    expect(ok).toHaveLength(2)
+    expect(refused).toHaveLength(3)
+    expect(refused.every((r) => r.reason instanceof TransportError && r.reason.cause === "blocked")).toBe(true)
+    // Nothing was created for a refused open.
+    expect(server.opened).toHaveLength(2)
+    await transport.closeAll()
+    expectClean(server, transport)
+  })
+
+  it("cleanup takes the lock with its own deadline, and acts anyway when it is still held", async () => {
+    const { server, transport } = await setup({}, { cleanupTimeoutMs: 150, navigationTimeoutMs: 3000, lateCreateGraceMs: 50 })
+    const first = await transport.open("https://a.test/")
+    server.inject.hang!.add("browser_new_tab")
+    const stuck = transport.open("https://a.test/page").catch((e: unknown) => e)
+    while (!server.calls.some((c) => c.tool === "browser_new_tab" && c.args.url !== first.url && server.calls.filter((x) => x.tool === "browser_new_tab").length > 1)) await new Promise((r) => setTimeout(r, 5))
+    const t0 = Date.now()
+    await transport.closeAll()
+    expect(Date.now() - t0).toBeLessThan(2500)
+    // The tab opened before is closed even though the lock was held by the stuck open.
+    expect(server.closed).toContain(server.opened[0])
+    server.inject.hang!.clear()
+    await transport.closeAll()
+    void stuck
+  })
+
+  it("looks for a verification page after the fetch evaluation, before returning", async () => {
+    const { server, transport } = await setup()
+    server.site["https://a.test/moves"] = { status: 200, contentType: "application/json", text: "{}", onFetch: "https://c.test/check" }
+    const page = await transport.open("https://a.test/")
+    const e = await fail(transport.fetchInPage(page, { url: "https://a.test/moves" }))
+    expect(e.cause).toBe("challenge")
+    await transport.close(page)
+    expectClean(server)
+  })
+})
+
+describe("decoding comes before scrubbing", () => {
+  const proxy = { tool: "call_remote", alias: "main" }
+  it.each([
+    ["direct result", undefined, false],
+    ["proxy, inner result", proxy, false],
+    ["proxy, inner result as JSON text", proxy, true],
+  ])("%s: header values equal to protocol words change no structure, and page data is still scrubbed", async (_n, p, asText) => {
+    const server = await startFakeMcp({ site: SITE, ...(p ? { proxy: p } : {}), ...(asText ? { proxyAsText: true } : {}) })
+    servers.push(server)
+    // Values that are also protocol words and schema keywords.
+    const client = createMcpClient({ endpoint: server.endpoint, headers: { a: "text", b: "type", c: "value", d: "truncated", e: "content", f: "isError", g: "properties", h: "tabId" } })
+    const transport = createBrowserTransport({ client, profile: TAB_TOOLS_PROFILE, ...(p ? { proxy: p } : {}), pace: { minMs: 0, maxMs: 0 } })
+    const page = await transport.open("https://a.test/page")
+    // "a page": the word "page" is not a credential; the page content "home of a" neither. A page that says "text" is scrubbed.
+    server.site["https://a.test/page"]!.text = "plain text and a type of value"
+    expect(await transport.evaluate<string>(page, "return document.body.innerText")).toBe("plain [redacted] and a [redacted] of [redacted]")
+    const obj = await transport.evaluate<{ text: string; n: number }>(page, "return { text: 'x', n: 7 }")
+    // Keys are the connector's structure and stay; the value that equals a credential does not.
+    expect(obj).toEqual({ text: "x", n: 7 })
+    await transport.close(page)
+    expectClean(server, transport)
+  })
+
+  it("never scrubs the keywords or property names of tool descriptors", async () => {
+    const server = await startFakeMcp({ site: SITE })
+    servers.push(server)
+    const client = createMcpClient({ endpoint: server.endpoint, headers: { a: "type", b: "properties", c: "object", d: "string" } })
+    const tools = await client.listTools()
+    expect(tools[0]!.name).toMatch(/^browser_/)
+    expect(JSON.stringify(tools[0]!.inputSchema)).toBe(JSON.stringify({ type: "object" }))
+  })
+})

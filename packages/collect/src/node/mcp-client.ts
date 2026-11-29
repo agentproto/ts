@@ -67,6 +67,13 @@ export interface McpCallOptions {
    * `signal`). Cleanup calls use it, so a cancelled run can still close its tabs.
    */
   detached?: boolean
+  /**
+   * `callTool` only. Default true: the result's remote text is scrubbed as it
+   * comes. A caller that unwraps or decodes the payload itself (a proxy wrapper,
+   * a JSON text) passes false, decodes first, and then scrubs only the payload
+   * fields with `scrubResult` or `scrubValue`.
+   */
+  scrub?: boolean
 }
 
 export interface McpClientOptions {
@@ -100,6 +107,10 @@ export interface McpClient {
   readonly protocolVersion: string
   /** The same scrubbing the client applies to remote text. */
   scrub(text: string): string
+  /** Scrub a tool result's payload fields (never `isError`, `type` or the shape). */
+  scrubResult(result: McpToolResult): McpToolResult
+  /** Scrub the string values of decoded data (keys are kept unless `keys` is true). */
+  scrubValue<T>(value: T, keys?: boolean): T
 }
 
 export const DEFAULT_PROTOCOL_VERSION = "2025-06-18"
@@ -147,8 +158,10 @@ export interface Scrubber {
   text(text: string): string
   /** Text blocks scrubbed one by one, then as their concatenation: a value split across blocks drops them all. */
   blocks(texts: string[]): string[]
-  /** Every string value and key of a JSON-like value (the structure untouched). Returns a copy. */
-  values<T>(value: T): T
+  /** Every string value (and key, when `keys`) of a JSON-like value; the structure is untouched. Returns a copy. */
+  values<T>(value: T, keys?: boolean): T
+  /** A tool descriptor: its name and the keywords and property names of its schema are protocol and stay; its human text is scrubbed. */
+  tool<T extends { name: string }>(tool: T): T
   /** Does the text carry a value, in any supported form. */
   carries(text: string): boolean
 }
@@ -174,16 +187,55 @@ export function createScrubber(values: string[]): Scrubber {
   const blocks = (texts: string[]): string[] => {
     const each = texts.map(text)
     if (sorted.length === 0 || texts.length < 2) return each
-    // A value split across blocks shows only in the concatenation of the originals.
-    return carries(texts.join("")) && !each.some((t) => t === REDACTED_NOTICE) ? each.map((_t, i) => (i === 0 ? REDACTED_NOTICE : "")) : each
+    // Redacted block by block first. What a value still shows in the scrubbed concatenation crosses a block boundary:
+    // only the blocks such a span touches are replaced.
+    const joined = each.join("")
+    const bounds: Array<[number, number]> = []
+    let offset = 0
+    for (const t of each) {
+      bounds.push([offset, offset + t.length])
+      offset += t.length
+    }
+    const touched = new Set<number>()
+    for (const r of sorted) {
+      for (let from = 0; ; ) {
+        const at = joined.indexOf(r, from)
+        if (at < 0) break
+        const end = at + r.length
+        bounds.forEach(([a, b], i) => {
+          if (b > a && a < end && b > at) touched.add(i)
+        })
+        from = end
+      }
+    }
+    // A wrapped form spread over blocks cannot be placed: the blocks that carry text all go.
+    if (touched.size === 0 && carries(joined)) bounds.forEach(([a, b], i) => b > a && touched.add(i))
+    return each.map((t, i) => (touched.has(i) ? REDACTED_NOTICE : t))
   }
-  const walk = (v: unknown): unknown => {
+  const walk = (v: unknown, keys: boolean): unknown => {
     if (typeof v === "string") return text(v)
-    if (Array.isArray(v)) return v.map(walk)
-    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [text(k), walk(x)]))
+    if (Array.isArray(v)) return v.map((x) => walk(x, keys))
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [keys ? text(k) : k, walk(x, keys)]))
     return v
   }
-  return { text, blocks, values: <T>(v: T) => walk(v) as T, carries }
+  /** Only the human text of a schema (`description`, `title` values) is remote data; keywords and property names are protocol. */
+  const schema = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(schema)
+    if (v && typeof v === "object") {
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, (k === "description" || k === "title") && typeof x === "string" ? text(x) : schema(x)]))
+    }
+    return v
+  }
+  const tool = <T extends { name: string }>(t: T): T => {
+    const o = t as Record<string, unknown>
+    const out: Record<string, unknown> = { ...o }
+    if (typeof o.title === "string") out.title = text(o.title)
+    if (typeof o.description === "string") out.description = text(o.description)
+    if (o.inputSchema !== undefined) out.inputSchema = schema(o.inputSchema)
+    if (o.outputSchema !== undefined) out.outputSchema = schema(o.outputSchema)
+    return out as T
+  }
+  return { text, blocks, values: <T>(v: T, keys = true) => walk(v, keys) as T, tool, carries }
 }
 
 /** Kept for callers that only need text scrubbing. */
@@ -403,14 +455,16 @@ export function createMcpClient(options: McpClientOptions): McpClient {
     }
   }
 
+  /** The JSON-RPC messages of a body, if it has any. Decoding is optional and defensive: a null body or a null member is simply not a message. */
   function jsonMessages(text: string, contentType: string): RpcMessage[] {
-    if (contentType.includes("text/event-stream")) return parseSseMessages(text)
+    const onlyObjects = (list: unknown[]): RpcMessage[] => list.filter((m): m is RpcMessage => !!m && typeof m === "object" && !Array.isArray(m))
+    if (contentType.includes("text/event-stream")) return onlyObjects(parseSseMessages(text))
     try {
-      const v = JSON.parse(text) as RpcMessage | RpcMessage[]
-      return Array.isArray(v) ? v : [v]
+      const v: unknown = JSON.parse(text)
+      return onlyObjects(Array.isArray(v) ? v : [v])
     } catch {
       // Some servers label an SSE body as JSON.
-      return parseSseMessages(text)
+      return onlyObjects(parseSseMessages(text))
     }
   }
 
@@ -488,25 +542,62 @@ export function createMcpClient(options: McpClientOptions): McpClient {
     ready = undefined
   }
 
-  function initialize(call: McpCallOptions = {}): Promise<void> {
-    if (!ready) {
-      ready = handshake(call).catch((e) => {
-        ready = undefined
-        throw e
-      })
+  /**
+   * A handshake or recovery that someone else started. A detached (cleanup) call
+   * waits for it only within its own deadline, and starts its own when the other
+   * one failed (it was cancelled), so a cancelled run can still clean up.
+   */
+  async function shared(call: McpCallOptions, current: () => Promise<void> | undefined, start: () => Promise<void>): Promise<void> {
+    const other = current()
+    if (!other) return start()
+    if (!call.detached) return other
+    const limit = call.timeoutMs ?? defaultTimeout
+    let waited = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        waited = true
+        reject(new McpError("timeout", `waiting for the session: no result within ${limit} ms`))
+      }, limit)
+    })
+    try {
+      await Promise.race([other, deadline])
+    } catch (e) {
+      if (waited) throw e
+      // The other one failed (cancelled): take over.
+      return shared(call, current, start)
+    } finally {
+      clearTimeout(timer)
     }
-    return ready
+  }
+
+  function initialize(call: McpCallOptions = {}): Promise<void> {
+    return shared(
+      call,
+      () => ready,
+      () => {
+        ready = handshake(call).catch((e) => {
+          ready = undefined
+          throw e
+        })
+        return ready
+      },
+    )
   }
 
   /** One re-initialisation, however many calls met the 404 at once. */
   function reinitialise(call: McpCallOptions): Promise<void> {
-    if (!reiniting) {
-      invalidate()
-      reiniting = initialize(call).finally(() => {
-        reiniting = undefined
-      })
-    }
-    return reiniting
+    return shared(
+      call,
+      () => reiniting,
+      () => {
+        invalidate()
+        reiniting = initialize(call).finally(() => {
+          reiniting = undefined
+        })
+        return reiniting
+      },
+    )
   }
 
   async function request(method: string, params: unknown, call: McpCallOptions): Promise<unknown> {
@@ -520,7 +611,7 @@ export function createMcpClient(options: McpClientOptions): McpClient {
       // HTTP 404 on a request that carried a session: the server forgot it, whatever the body says.
       // Start over once, however many calls met it; a call that used an older generation just retries.
       if (e instanceof McpError && e.status === 404 && usedSession) {
-        await (generation === usedGeneration && !reiniting ? reinitialise(call) : (reiniting ?? initialize(call)))
+        await (generation === usedGeneration || reiniting ? reinitialise(call) : initialize(call))
         const replayGeneration = generation
         try {
           return (await attempt()).reply?.result
@@ -545,13 +636,12 @@ export function createMcpClient(options: McpClientOptions): McpClient {
         cursor = result?.nextCursor
         if (!cursor) break
       }
-      // Every string of a tool except its name, which is protocol.
-      return tools.map((t) => ({ ...(scrubber.values(t) as McpTool), name: t.name }))
+      return tools.map((t) => scrubber.tool(t))
     },
     async callTool(name, args = {}, call = {}) {
       const result = await request("tools/call", { name, arguments: args }, call)
       if (!result || typeof result !== "object") throw new McpError("protocol", `tools/call ${scrub(name)}: empty result`)
-      return scrubResult(result as McpToolResult, scrubber)
+      return call.scrub === false ? (result as McpToolResult) : scrubResult(result as McpToolResult, scrubber)
     },
     async close() {
       if (!sessionId) return
@@ -575,5 +665,7 @@ export function createMcpClient(options: McpClientOptions): McpClient {
       return protocol()
     },
     scrub,
+    scrubResult: (r) => scrubResult(r, scrubber),
+    scrubValue: (v, keys = false) => scrubber.values(v, keys),
   }
 }

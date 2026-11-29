@@ -548,6 +548,47 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
   let internalOpen = false
   /** Pacing reservations go through one queue, so concurrent actions never share a slot. */
   let paceChain: Promise<void> = Promise.resolve()
+  /**
+   * The ownership lock: one per handle, separate from pacing. It serialises
+   * verify, select, act, close, create registration, sweeps and the page
+   * budget, so no two of them interleave and an index never changes between
+   * the check and the call. The engine runs one browser task at a time, so it
+   * costs nothing. Cleanup takes it with its own deadline and, if the lock is
+   * still held then, acts anyway: it can only close what it can prove is its own.
+   */
+  let lockTail: Promise<void> = Promise.resolve()
+
+  function acquire(deadlineMs?: number): Promise<() => void> {
+    let release!: () => void
+    const mine = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const before = lockTail
+    lockTail = before.then(() => mine)
+    if (deadlineMs === undefined) return before.then(() => release)
+    return new Promise((resolve) => {
+      let late = false
+      const timer = setTimeout(() => {
+        late = true
+        // Not holding it: our place in the queue is given back at once.
+        release()
+        resolve(() => undefined)
+      }, deadlineMs)
+      void before.then(() => {
+        clearTimeout(timer)
+        if (!late) resolve(release)
+      })
+    })
+  }
+
+  async function locked<T>(fn: () => Promise<T>, deadlineMs?: number): Promise<T> {
+    const release = await acquire(deadlineMs)
+    try {
+      return await fn()
+    } finally {
+      release()
+    }
+  }
 
   function pause(signal?: AbortSignal): Promise<void> {
     const turn = paceChain.then(async () => {
@@ -580,7 +621,8 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
 
   /** One tool call, through the proxy when there is one. An error result becomes a `TransportError`. */
   async function call(tool: string, args: Record<string, unknown>, o: CallOptions): Promise<McpToolResult> {
-    const opts = { timeoutMs: o.timeoutMs, signal: o.detached ? undefined : (o.signal ?? options.signal), detached: o.detached }
+    // The client leaves the result as it is: the proxy wrapper and the profile's wrappers are decoded here, and only payload fields are scrubbed.
+    const opts = { timeoutMs: o.timeoutMs, signal: o.detached ? undefined : (o.signal ?? options.signal), detached: o.detached, scrub: false }
     let result: McpToolResult
     try {
       result = proxy ? await client.callTool(proxy.tool, { alias: proxy.alias, toolName: tool, args }, opts) : await client.callTool(tool, args, opts)
@@ -589,7 +631,8 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     }
     if (proxy) result = unwrapProxy(result)
     if (result.isError) {
-      const msg = textOf(result).replace(/\s+/g, " ").trim().slice(0, 300) || "the tool reported an error"
+      // A diagnostic is remote text: scrubbed, as a whole, before it is read.
+      const msg = textOf(client.scrubResult(result)).replace(/\s+/g, " ").trim().slice(0, 300) || "the tool reported an error"
       throw new TransportError("network", `browser ${tool}: ${msg}`)
     }
     return result
@@ -694,7 +737,15 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
 
   async function evalRaw<T>(entry: Tab, script: string, o: { signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
     const result = await call(tools.evaluate, profile.args.evaluate(entry.tab, wrap(script), instance), { timeoutMs: o.timeoutMs ?? evalTimeout, signal: o.signal })
-    return profile.value(result) as T
+    let value: unknown
+    try {
+      value = profile.value(result)
+    } catch (e) {
+      // The profile's own reasons can quote the page.
+      throw e instanceof TransportError ? new TransportError(e.cause, client.scrub(e.message), { status: e.status, url: e.url }) : e
+    }
+    // Decoded first; then only the string values of the payload are scrubbed.
+    return client.scrubValue(value) as T
   }
 
   interface Checked {
@@ -704,7 +755,7 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
   }
 
   function challengeError(entry: Tab, r: Checked): TransportError {
-    return new TransportError("challenge", `verification page detected on ${entry.url} (${r.marker ?? "marker"}); not bypassed`, { url: entry.url })
+    return new TransportError("challenge", `verification page detected on ${client.scrub(entry.url)} (${r.marker ?? "marker"}); not bypassed`, { url: entry.url })
   }
 
   /**
@@ -728,8 +779,8 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     used++
   }
 
-  async function navigate(entry: Tab, url: string, o: { signal?: AbortSignal; free?: boolean } = {}): Promise<void> {
-    if (!o.free) takeBudget()
+  async function navigate(entry: Tab, url: string, o: { signal?: AbortSignal; free?: boolean; reserved?: boolean } = {}): Promise<void> {
+    if (!o.free && !o.reserved) takeBudget()
     await ensureOurs(entry, o.signal)
     await call(tools.navigate, profile.args.navigate(entry.tab, url, instance), { timeoutMs: navTimeout, signal: o.signal })
     entry.url = url
@@ -814,15 +865,15 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     if (listed.length !== expectedCount) throw lostOwnership("the set of pages changed")
   }
 
-  const api: BrowserTransportHandle = {
-    async open(url) {
+  /** The unlocked operations. Every public method takes the ownership lock around them. */
+  const inner = {
+    async open(url: string): Promise<BrowserPage> {
       const uncounted = internalOpen
       internalOpen = false
       const blank = url === "about:blank"
       if (!blank && !originOf(url)) throw new TransportError("blocked", `cannot open ${url}: only http and https pages`)
-      // Refused before a tab is created. A blank tab counts too: the cap bounds what the browser is asked to hold.
-      if (!uncounted && used >= maxPages) throw new TransportError("blocked", `page cap reached (${maxPages} pages in this run)`)
-      await pause()
+      // The slot is reserved under the lock, before any tab is created. A blank tab counts too: the cap bounds what the browser is asked to hold.
+      if (!uncounted) takeBudget()
       // A full random token: no page can produce this URL by chance or by guessing.
       const marker = `data:text/html,collect-${globalThis.crypto.randomUUID()}`
       if (selecting) await baseline()
@@ -861,7 +912,6 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
         throw e
       }
       pending.delete(marker)
-      if (blank && !uncounted) used++
       // Id of the page handed out: unique even when the browser reuses tab ids.
       const id = `${tab}#${++seq}`
       const entry: Tab = { tab, url: marker, marker }
@@ -869,7 +919,7 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
       const page: BrowserPage = { id, url }
       try {
         if (!blank) {
-          await navigate(entry, url)
+          await navigate(entry, url, { reserved: true })
           await inspect(entry, url)
         }
         return page
@@ -882,7 +932,6 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
 
     async evaluate<T>(page: BrowserPage, script: string): Promise<T> {
       const entry = known(page)
-      await pause()
       const before = entry.url
       const value = await run<T>(entry, script)
       // The page may have moved to a verification page while the script ran.
@@ -898,13 +947,15 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
       }
       const origin = originOf(request.url)
       if (!origin) throw new TransportError("blocked", `cannot fetch ${request.url}: only http and https URLs`, { url: request.url })
-      await pause(request.signal)
       if (originOf(entry.url) !== origin) {
         await navigate(entry, `${origin}/`, { signal: request.signal })
         await inspect(entry, `${origin}/`, { signal: request.signal })
       }
       const headers = Object.fromEntries(Object.entries(request.headers ?? {}).filter(([k]) => k.toLowerCase() !== "cookie"))
+      const beforeFetch = entry.url
       const r = await run<InPageFetchResult>(entry, fetchScript(request.url, method, headers, maxBodyChars), { signal: request.signal })
+      // The page may have moved (to a verification page) while the fetch ran: look before returning anything.
+      await inspect(entry, beforeFetch, { signal: request.signal })
       if (!r || !r.ok) {
         throw new TransportError("blocked", `in-page fetch of ${request.url} failed (cross-origin or CORS): ${r?.error ?? "no detail"}`, { url: request.url })
       }
@@ -921,49 +972,6 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
       const marker = detectChallengeInBody(status, r.headers?.["content-type"], body)
       if (marker) throw new TransportError("challenge", `verification page in the response of ${request.url} (${marker}); not bypassed`, { url: request.url, status })
       return { status, headers: r.headers ?? {}, body: new TextEncoder().encode(body), url: r.url ?? request.url }
-    },
-
-    async scroll(page: BrowserPage, opts: BrowserScrollOptions = {}) {
-      const entry = known(page)
-      const steps = Math.max(1, opts.steps ?? 1)
-      const pixels = opts.pixels ?? 0
-      for (let i = 0; i < steps; i++) {
-        await pause()
-        const before = entry.url
-        await run(entry, `window.scrollBy(0, ${pixels > 0 ? pixels : "window.innerHeight"}); return true;`)
-        // More content may have loaded, or the page may have moved to a verification page.
-        await inspect(entry, before)
-      }
-    },
-
-    async waitFor(page: BrowserPage, opts: BrowserWaitOptions) {
-      const entry = known(page)
-      if (!opts.selector && !opts.predicate) throw new TransportError("network", "waitFor needs a selector or a predicate")
-      const timeoutMs = opts.timeoutMs ?? 15_000
-      const check = opts.selector
-        ? `return document.querySelector(${JSON.stringify(opts.selector)}) !== null;`
-        : `return Boolean(await (async () => {\n${opts.predicate}\n})());`
-      const what = opts.selector ?? "the predicate"
-      await pause()
-      const startedAt = clock.now()
-      const left = () => timeoutMs - (clock.now() - startedAt)
-      for (;;) {
-        const before = entry.url
-        let found = false
-        try {
-          // What is left of the deadline bounds this poll.
-          found = await run<boolean>(entry, check, { timeoutMs: Math.max(1, Math.min(evalTimeout, left())) })
-        } catch (e) {
-          if (left() <= 0) throw new TransportError("empty", `timed out after ${timeoutMs} ms waiting for ${what}`)
-          throw e
-        }
-        // After every poll: the page may have moved to a verification page, which also explains a timeout.
-        await inspect(entry, before)
-        if (found) return
-        if (left() <= 0) throw new TransportError("empty", `timed out after ${timeoutMs} ms waiting for ${what}`)
-        // A minimum interval between polls, irregular like the rest.
-        await clock.sleep(Math.min(left(), Math.round(pollMin + random() * (pollMax - pollMin))), options.signal)
-      }
     },
 
     async close(page: BrowserPage) {
@@ -986,23 +994,108 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
       }
     },
 
-    openPages: () => [...tabs.entries()].map(([id, e]) => ({ id, url: e.url })),
-    pagesUsed: () => used,
-    canList: async () => (await listTabs(cleanup)) !== undefined,
-
     async probe() {
       // The probe tab is the transport's own: `open` reads this flag before it first awaits, so it never counts.
       internalOpen = true
-      const page = await api.open("about:blank")
+      const page = await inner.open("about:blank")
+      let value: number | undefined
+      let failure: unknown
       try {
         const entry = known(page)
         // A safe document that loads at once, with nothing in it.
         await navigate(entry, "data:text/html,collect-probe", { free: true })
-        return await run<number>(entry, "return 1+1")
-      } finally {
-        await api.close(page).catch(() => undefined)
+        value = await run<number>(entry, "return 1+1")
+      } catch (e) {
+        failure = e
+      }
+      // A probe tab that cannot be closed means the browser is not healthy: reported, not swallowed.
+      let closeFailure: unknown
+      try {
+        await closeTab(page.id)
+      } catch (e) {
+        closeFailure = e
+      }
+      if (failure) throw failure
+      if (closeFailure) {
+        const why = closeFailure instanceof Error ? closeFailure.message : String(closeFailure)
+        throw new TransportError("network", `the probe tab could not be closed: ${client.scrub(why)}`, { origin: closeFailure })
+      }
+      return value as number
+    },
+  }
+
+  const api: BrowserTransportHandle = {
+    // Pacing first, outside the lock: a wait never holds the ownership lock.
+    open: async (url) => {
+      await pause()
+      return locked(() => inner.open(url))
+    },
+    evaluate: async <T>(page: BrowserPage, script: string) => {
+      await pause()
+      return locked(() => inner.evaluate<T>(page, script))
+    },
+    fetchInPage: async (page, request) => {
+      await pause(request.signal)
+      return locked(() => inner.fetchInPage(page, request))
+    },
+
+    async scroll(page: BrowserPage, opts: BrowserScrollOptions = {}) {
+      const entry = known(page)
+      const steps = Math.max(1, opts.steps ?? 1)
+      const pixels = opts.pixels ?? 0
+      for (let i = 0; i < steps; i++) {
+        await pause()
+        await locked(async () => {
+          const before = entry.url
+          await run(entry, `window.scrollBy(0, ${pixels > 0 ? pixels : "window.innerHeight"}); return true;`)
+          // More content may have loaded, or the page may have moved to a verification page.
+          await inspect(entry, before)
+        })
       }
     },
+
+    async waitFor(page: BrowserPage, opts: BrowserWaitOptions) {
+      const entry = known(page)
+      if (!opts.selector && !opts.predicate) throw new TransportError("network", "waitFor needs a selector or a predicate")
+      const timeoutMs = opts.timeoutMs ?? 15_000
+      const check = opts.selector
+        ? `return document.querySelector(${JSON.stringify(opts.selector)}) !== null;`
+        : `return Boolean(await (async () => {\n${opts.predicate}\n})());`
+      const what = opts.selector ?? "the predicate"
+      await pause()
+      const startedAt = clock.now()
+      const left = () => timeoutMs - (clock.now() - startedAt)
+      for (;;) {
+        // One poll is one locked unit; the wait between polls is not.
+        const found = await locked(async () => {
+          const before = entry.url
+          let hit = false
+          try {
+            // What is left of the deadline bounds this poll.
+            hit = await run<boolean>(entry, check, { timeoutMs: Math.max(1, Math.min(evalTimeout, left())) })
+          } catch (e) {
+            if (left() <= 0) throw new TransportError("empty", `timed out after ${timeoutMs} ms waiting for ${what}`)
+            throw e
+          }
+          // After every poll: the page may have moved to a verification page, which also explains a timeout.
+          await inspect(entry, before)
+          return hit
+        })
+        if (found) return
+        if (left() <= 0) throw new TransportError("empty", `timed out after ${timeoutMs} ms waiting for ${what}`)
+        // A minimum interval between polls, irregular like the rest.
+        await clock.sleep(Math.min(left(), Math.round(pollMin + random() * (pollMax - pollMin))), options.signal)
+      }
+    },
+
+    // Cleanup takes the lock with its own deadline.
+    close: (page) => locked(() => inner.close(page), cleanupTimeout),
+    closeAll: () => locked(() => inner.closeAll(), cleanupTimeout),
+    probe: () => locked(() => inner.probe()),
+
+    openPages: () => [...tabs.entries()].map(([id, e]) => ({ id, url: e.url })),
+    pagesUsed: () => used,
+    canList: async () => (await listTabs(cleanup)) !== undefined,
   }
   return api
 }

@@ -21,6 +21,8 @@ interface BrowserReport {
   evaluate?: boolean
   /** The browser can list tabs: a tab whose creation timed out can be found and closed afterwards. */
   listing?: boolean
+  /** The probe tab was closed. False means the browser is not healthy: it keeps a tab it was asked to close. */
+  probeClosed?: boolean
   error?: string
 }
 
@@ -69,10 +71,15 @@ async function checkBrowser(config: BrowserConfig | undefined, io: Io, browser: 
     report.blankTab = true
     report.evaluate = sum === 2
     if (!report.evaluate) report.error = "the probe evaluation did not return 2"
+    report.probeClosed = true
     report.listing = await browser.transport.canList()
     report.ok = report.evaluate === true
   } catch (e) {
     report.error = message(e)
+    if (/probe tab could not be closed/.test(report.error)) {
+      report.probeClosed = false
+      report.evaluate = report.evaluate ?? true
+    }
     if (report.blankTab === undefined && report.missingTools.length === 0 && report.error) report.blankTab = false
   }
   return report
@@ -199,6 +206,7 @@ export async function runDoctor(argv: string[], io: Io): Promise<ExitCode> {
     // A browser that was asked for and does not work is a failure even when no connector needs it.
     return ok ? 0 : 1
   } finally {
-    await browser?.dispose()
+    // Best effort: a tab that will not close is already reported above.
+    await browser?.dispose().catch(() => undefined)
   }
 }

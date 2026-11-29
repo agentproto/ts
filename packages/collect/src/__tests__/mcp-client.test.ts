@@ -447,3 +447,133 @@ describe("session recovery and the initialize result", () => {
     expect(c.protocolVersion).toBe("2025-06-18")
   })
 })
+
+describe("aggregate scrubbing replaces only the blocks a remaining span touches", () => {
+  const KEY = "key-ABCDEF-123"
+  async function blocks(texts: string[]): Promise<string[]> {
+    const stub = (async (_u: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { id?: number; method: string }
+      if (body.method === "initialize") return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } }), { headers: { "content-type": "application/json" } })
+      if (body.id === undefined) return new Response(null, { status: 202 })
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { isError: true, content: texts.map((text) => ({ type: "text", text })) } }), { headers: { "content-type": "application/json" } })
+    }) as unknown as typeof fetch
+    const r = await createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: stub, headers: { "x-key": KEY } }).callTool("t")
+    return r.content!.map((b) => String(b.text))
+  }
+
+  it("a complete value in one block: only that block changes (inline)", async () => {
+    expect(await blocks(["first", `has ${KEY} inside`, "third"])).toEqual(["first", "has [redacted] inside", "third"])
+  })
+
+  it("a span across two blocks: those two are replaced, the others stay", async () => {
+    const out = await blocks(["before", "tail key-ABC", "DEF-123 head", "after"])
+    expect(out).toEqual(["before", REDACTED_NOTICE, REDACTED_NOTICE, "after"])
+  })
+
+  it("both together", async () => {
+    const out = await blocks(["a", `whole ${KEY}`, "b", "split key-AB", "CDEF-123 end", "c"])
+    expect(out).toEqual(["a", "whole [redacted]", "b", REDACTED_NOTICE, REDACTED_NOTICE, "c"])
+  })
+})
+
+describe("cleanup next to a shared handshake or recovery", () => {
+  /** A server whose initialize can be held back, and whose session can be forgotten. */
+  function stub() {
+    const state = { hold: false, inits: 0, session: "s1", live: new Set<string>() }
+    const fetchStub = (async (_u: string, init: RequestInit) => {
+      // Like the real fetch: a request whose signal is already aborted does not go out.
+      if (init.signal?.aborted) throw new DOMException("aborted", "AbortError")
+      const body = JSON.parse(String(init.body)) as { id?: number; method: string }
+      const sid = (init.headers as Record<string, string>)["mcp-session-id"]
+      if (body.method === "initialize") {
+        state.inits++
+        if (state.hold) await new Promise<void>((_r, rej) => init.signal!.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))))
+        state.session = `s${state.inits}`
+        state.live.add(state.session)
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } }), { headers: { "content-type": "application/json", "mcp-session-id": state.session } })
+      }
+      if (body.id === undefined) return new Response(null, { status: 202 })
+      if (sid && !state.live.has(sid)) return new Response("gone", { status: 404 })
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: "ok" }] } }), { headers: { "content-type": "application/json" } })
+    }) as unknown as typeof fetch
+    return { state, fetchStub }
+  }
+
+  it("a cleanup call waits for a stalled recovery only within its own deadline", async () => {
+    const { state, fetchStub } = stub()
+    const run = new AbortController()
+    const c = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: fetchStub, signal: run.signal, timeoutMs: 20_000 })
+    await c.callTool("t")
+    // The server forgets the session; the next init stalls.
+    state.live.clear()
+    state.hold = true
+    const foreground = c.callTool("t").catch((e: unknown) => e)
+    while (state.inits < 2) await new Promise((r) => setTimeout(r, 5))
+    const t0 = Date.now()
+    const cleanup = (await c.callTool("t", {}, { detached: true, timeoutMs: 150 }).catch((e: unknown) => e)) as McpError
+    expect(cleanup).toBeInstanceOf(McpError)
+    expect(cleanup.kind).toBe("timeout")
+    expect(Date.now() - t0).toBeLessThan(2000)
+    run.abort()
+    await foreground
+  })
+
+  it("a cleanup call starts the recovery itself when the foreground one was cancelled", async () => {
+    const { state, fetchStub } = stub()
+    const run = new AbortController()
+    const c = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: fetchStub, signal: run.signal, timeoutMs: 20_000 })
+    await c.callTool("t")
+    state.live.clear()
+    state.hold = true
+    const foreground = c.callTool("t").catch((e: unknown) => e)
+    while (state.inits < 2) await new Promise((r) => setTimeout(r, 5))
+    // The cleanup call is already waiting on the stalled recovery when the run is cancelled.
+    const cleanup = c.callTool("t", {}, { detached: true, timeoutMs: 3000 })
+    await new Promise((r) => setTimeout(r, 30))
+    state.hold = false
+    run.abort()
+    const result = await cleanup
+    expect(result.content![0]!.text).toBe("ok")
+    expect((await foreground) as McpError).toMatchObject({ kind: "aborted" })
+  })
+
+  it("starts a handshake of its own when none exists and the run was already cancelled", async () => {
+    const { fetchStub } = stub()
+    const run = new AbortController()
+    run.abort()
+    const c = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: fetchStub, signal: run.signal })
+    expect((await c.callTool("t").catch((e: unknown) => e)) as McpError).toMatchObject({ kind: "aborted" })
+    const r = await c.callTool("t", {}, { detached: true, timeoutMs: 1000 })
+    expect(r.content![0]!.text).toBe("ok")
+  })
+})
+
+describe("recovery keys on the status alone", () => {
+  it.each([
+    ["an empty body", ""],
+    ["a null body", "null"],
+    ["an array with a null member", "[null]"],
+    ["an array with a string", '["x"]'],
+    ["text that is not JSON", "no such session"],
+  ])("a 404 with %s still recovers", async (_n, body) => {
+    let inits = 0
+    let first = true
+    const stub = (async (_u: string, init: RequestInit) => {
+      const req = JSON.parse(String(init.body)) as { id?: number; method: string }
+      const sid = (init.headers as Record<string, string>)["mcp-session-id"]
+      if (req.method === "initialize") {
+        inits++
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { protocolVersion: "2025-06-18" } }), { headers: { "content-type": "application/json", "mcp-session-id": `s${inits}` } })
+      }
+      if (req.id === undefined) return new Response(null, { status: 202 })
+      if (sid === "s1" && first) {
+        first = false
+        return new Response(body, { status: 404, headers: { "content-type": "application/json" } })
+      }
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { tools: [] } }), { headers: { "content-type": "application/json" } })
+    }) as unknown as typeof fetch
+    const c = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: stub })
+    await expect(c.listTools()).resolves.toEqual([])
+    expect(inits).toBe(2)
+  })
+})

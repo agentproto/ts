@@ -129,6 +129,23 @@ describe("doctor with a browser", () => {
     tabsClean(s)
   })
 
+  it("reports a probe tab that cannot be closed as an unhealthy browser, and still tries to dispose", async () => {
+    const s = await mcp({ profile: "tab-tools" })
+    s.inject.isError!.set("browser_close_tab", "the tab refuses to close")
+    const dir = workdir("doctor-close")
+    const r = await cli(["doctor", ...sessions, "--source", "site-in", "--browser-mcp", s.endpoint, "--browser-profile", "tab-tools", "--json", ...PACE], { cwd: dir })
+    const j = r.json<{ ok: boolean; browser: { ok: boolean; probeClosed: boolean; error: string } }>()
+    expect(j.ok).toBe(false)
+    expect(j.browser).toMatchObject({ ok: false, probeClosed: false })
+    expect(j.browser.error).toContain("probe tab could not be closed")
+    expect(r.code).toBe(1)
+    // The disposal asked again, best effort (the browser still refuses).
+    expect(s.calls.filter((c) => c.tool === "browser_close_tab").length).toBeGreaterThan(1)
+    const text = await cli(["doctor", ...sessions, "--source", "site-in", "--browser-mcp", s.endpoint, "--browser-profile", "tab-tools", ...PACE], { cwd: dir })
+    expect(text.code).toBe(1)
+    expect(text.stdout).toContain("FAILED")
+  })
+
   it("keeps the JSON ok and the exit code in step, and reports that it cannot list tabs", async () => {
     const s = await mcp({ profile: "tab-tools", noList: true })
     const dir = workdir("doctor-nolist")
