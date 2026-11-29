@@ -33,7 +33,22 @@ export async function resolvePayer(
   accountId: string,
   strategies: Readonly<Record<string, PayerStrategy>> = {},
 ): Promise<PayerResolution> {
-  const s = manifest.payer.strategy
+  return resolvePayerWith(manifest, directory, accountId, manifest.payer.strategy, strategies)
+}
+
+/**
+ * Same walk as `resolvePayer` with a strategy named by the caller instead of the
+ * manifest's `payer.strategy` (a usage category may name its own). The hierarchy
+ * limits (`maxDepth`) still come from the manifest.
+ */
+export async function resolvePayerWith(
+  manifest: BillingHandle,
+  directory: AccountDirectory,
+  accountId: string,
+  strategy: string,
+  strategies: Readonly<Record<string, PayerStrategy>> = {},
+): Promise<PayerResolution> {
+  const s = strategy
   if (s === "self") return { ok: true, payerId: accountId, path: [accountId] }
   if (s !== "hierarchy/v1") {
     const impl = strategies[s]
@@ -72,11 +87,13 @@ export async function canPay(
   payerId: string,
   amount: number,
   now: number,
+  /** Overrides the manifest's `payer.affordability` for this call. */
+  affordability?: "balance" | "spendable",
 ): Promise<boolean> {
   const lots = fold(await storage.loadEvents(payerId), now).filter(
     l => l.asset === manifest.primaryAsset && !(l.expiresAt !== undefined && l.expiresAt <= now),
   )
-  const mode = manifest.payer.affordability ?? "balance"
+  const mode = affordability ?? manifest.payer.affordability ?? "balance"
   const held = lots.reduce((s, l) => s + l.remaining - (mode === "spendable" ? l.reserved : 0) - floorOf(l.floor), 0)
   return held >= amount
 }

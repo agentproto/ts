@@ -1,0 +1,239 @@
+/**
+ * `caps`: ceilings on spend, as data (`usage.caps`). Three cases cover what
+ * hosts actually run: a per-action alert (one turn cost more than expected), a
+ * per-account ceiling over a sliding window, and a platform-wide ceiling.
+ *
+ *   check(event, price)   -> would this call cross a cap? Writes nothing.
+ *   record(event, price)  -> count the call once it is allowed (idempotent by key).
+ *
+ * The unit is a parameter of each cap, never a default: `credits` (what was
+ * charged, major units of the primary asset) or `providerCost` (what the provider
+ * charged, major units of the anchor currency). A fleet cap usually protects the
+ * host's own spend (`providerCost`); an account cap usually protects the balance
+ * the customer sees (`credits`). That is the host's choice, made per cap.
+ *
+ * History is a port (`CapMeter`): the kit's journal holds credits, not provider
+ * cost, and a host already keeps an analytics ledger. `createMemoryCapMeter` is
+ * the reference implementation.
+ *
+ * Replays: `account` and `platform` caps leave the checked key out of the sum, so
+ * they are replay-safe with any meter. An `action` cap is replay-safe only if the
+ * host's meter implements the optional `has(key)`: then a replay of an action that
+ * was already recorded skips EVERY action-scope cap, `alert` ones included (one
+ * action alerts once, not once per retry). A meter without `has` re-evaluates a
+ * retry from scratch, so a refusing action cap can refuse the same retry again.
+ *
+ * The check is a read of the meter plus this call, so concurrent calls can each
+ * pass a ceiling they jointly cross; a host that needs a hard ceiling under
+ * concurrency pairs `refuse` with a hold (the hold is the atomic part).
+ */
+import type { ClockPort } from "@agentproto/wallet/ports"
+import type { BillingHandle } from "../define-billing-manifest.js"
+import { entryRatio } from "../rate.js"
+import { normalizeCurrency } from "../model.js"
+import type { PriceResult, UsageCap, UsageConfig, UsageEvent } from "./types.js"
+
+export type CapMeasure = UsageCap["measure"]
+
+/** One counted action. */
+export interface CapEntry {
+  /** Idempotency key of the action. */
+  key: string
+  accountId: string
+  categoryId: string
+  at: number
+  /** Credits charged, major units of the primary asset. */
+  credits: number
+  /** Provider cost, major units of the anchor currency. */
+  providerCost: number
+}
+
+export interface CapQuery {
+  measure: CapMeasure
+  /** Only this account. Absent: the whole platform. */
+  accountId?: string
+  /** Only entries at or after this time (ms). */
+  since: number
+  /** Only these categories. Absent: all. */
+  categories?: readonly string[]
+  /** Leave out the entry with this key (a replay must not count itself twice). */
+  excludeKey?: string
+}
+
+export interface CapMeter {
+  /** Idempotent by `entry.key`. */
+  add(entry: CapEntry): Promise<void> | void
+  /**
+   * Whether this key was already recorded. Optional: when present, a replay of
+   * an action that was allowed and recorded is not refused again by an `action`
+   * cap (the account and platform caps already leave a replayed key out of the sum).
+   */
+  has?(key: string): Promise<boolean> | boolean
+  sum(q: CapQuery): Promise<number> | number
+}
+
+export function createMemoryCapMeter(): CapMeter {
+  const entries = new Map<string, CapEntry>()
+  return {
+    add(e) {
+      if (!entries.has(e.key)) entries.set(e.key, e)
+    },
+    has: key => entries.has(key),
+    sum(q) {
+      let t = 0
+      for (const e of entries.values()) {
+        if (e.at < q.since) continue
+        if (q.accountId !== undefined && e.accountId !== q.accountId) continue
+        if (q.categories && !q.categories.includes(e.categoryId)) continue
+        if (q.excludeKey !== undefined && e.key === q.excludeKey) continue
+        t += q.measure === "credits" ? e.credits : e.providerCost
+      }
+      return t
+    },
+  }
+}
+
+export interface CapHit {
+  capId: string
+  scope: UsageCap["scope"]
+  measure: CapMeasure
+  action: UsageCap["action"]
+  /** The number the value was compared to (`max` or `above`). */
+  limit: number
+  /** What the cap saw: the window's recorded spend plus this action (the action alone for `action` scope). */
+  value: number
+  window?: string
+  categoryId: string
+  accountId: string
+}
+
+export type CapVerdict =
+  | { ok: true; hits: CapHit[]; alertErrors?: { capId: string; message: string }[] }
+  | { ok: false; refusedBy: CapHit; hits: CapHit[]; alertErrors?: { capId: string; message: string }[] }
+
+export interface CapsDeps {
+  manifest: BillingHandle
+  caps: readonly UsageCap[]
+  /** The category ids of the usage config: a cap that `applies` to an id outside it is refused at start (a typo would otherwise be a cap that never fires). */
+  categories: readonly string[]
+  meter: CapMeter
+  clock: ClockPort
+  /** Called for each `alert` cap that fired. A throwing hook never changes the verdict (it is reported in `alertErrors`). */
+  onAlert?: (hit: CapHit) => void | Promise<void>
+}
+
+export interface CapsEngine {
+  check(event: UsageEvent, price: PriceResult): Promise<CapVerdict>
+  /** Count an allowed action. Call it once the call is going ahead; a replay of the same key counts once. */
+  record(event: UsageEvent, price: PriceResult): Promise<void>
+}
+
+const DURATION = /^P(?=\d|T\d)(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/
+
+/** Whether `window` is an ISO 8601 duration the kit can slide over. */
+export const isCapWindow = (window: string): boolean => DURATION.test(window)
+
+/**
+ * The start of the sliding window that ends at `now`. Years and months are
+ * calendar steps back in UTC; weeks, days, hours, minutes and seconds are fixed.
+ */
+export function windowStart(window: string, now: number): number {
+  const m = DURATION.exec(window)
+  if (!m) throw new Error(`invalid window '${window}'`)
+  const [y, mo, w, d, h, mi, s] = m.slice(1).map(v => (v === undefined ? 0 : Number(v))) as [number, number, number, number, number, number, number]
+  const t = new Date(now)
+  // Step back whole calendar months in UTC, clamping the day to the target month's last day (31 March - 1 month is 28 or 29 February, never 3 March).
+  const total = t.getUTCFullYear() * 12 + t.getUTCMonth() - (y * 12 + mo)
+  const year = Math.floor(total / 12)
+  const month = total - year * 12
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  t.setUTCDate(1)
+  t.setUTCFullYear(year, month, Math.min(new Date(now).getUTCDate(), lastDay))
+  return t.getTime() - ((w * 7 + d) * 86_400_000 + h * 3_600_000 + mi * 60_000 + s * 1_000)
+}
+
+/** Problems of a cap list against the categories it can name (empty = fine). */
+export function capProblems(usage: Pick<UsageConfig, "categories" | "caps">): string[] {
+  const out: string[] = []
+  const cats = new Set(usage.categories.map(c => c.id))
+  const seen = new Set<string>()
+  for (const c of usage.caps ?? []) {
+    const w = `cap '${c.id}'`
+    if (seen.has(c.id)) out.push(`duplicate cap '${c.id}'`)
+    seen.add(c.id)
+    if ((c.max === undefined) === (c.above === undefined)) out.push(`${w}: set exactly one of max or above`)
+    for (const k of ["max", "above"] as const) {
+      const v = c[k]
+      if (v !== undefined && !(Number.isFinite(v) && v > 0)) out.push(`${w}: ${k} must be a finite number above 0`)
+    }
+    if (c.scope === "action" && c.window !== undefined) out.push(`${w}: an action cap has no window`)
+    if (c.window !== undefined && !isCapWindow(c.window)) out.push(`${w}: window '${c.window}' is not an ISO 8601 duration`)
+    for (const a of c.applies ?? []) if (!cats.has(a)) out.push(`${w}: applies names unknown category '${a}'`)
+  }
+  return out
+}
+
+const EPS = 1e-9
+
+export function createCaps(deps: CapsDeps): CapsEngine {
+  const problems = capProblems({ categories: deps.categories.map(id => ({ id })), caps: deps.caps })
+  if (problems.length > 0) throw new Error(`invalid caps: ${problems.join("; ")}`)
+  const decimals = deps.manifest.derived.assets.get(deps.manifest.primaryAsset)?.decimals
+  if (decimals === undefined) throw new Error(`primary asset '${deps.manifest.primaryAsset}' is not declared`)
+  const scale = 10 ** decimals
+  const anchorRatio = entryRatio(deps.manifest, normalizeCurrency(deps.manifest.anchor.currency))
+  if (anchorRatio === null) throw new Error("the anchor currency has no rate")
+
+  const entryOf = (event: UsageEvent, price: PriceResult, at: number): CapEntry => ({
+    key: event.key,
+    accountId: event.accountId,
+    categoryId: price.categoryId,
+    at,
+    credits: price.minor / scale,
+    providerCost: price.costMinor / (scale * anchorRatio),
+  })
+
+  return {
+    async check(event, price) {
+      const now = deps.clock.nowMs()
+      const own = entryOf(event, price, now)
+      const hits: CapHit[] = []
+      const replay = (await deps.meter.has?.(event.key)) === true
+      for (const cap of deps.caps) {
+        if (replay && cap.scope === "action") continue
+        if (cap.applies && !cap.applies.includes(price.categoryId)) continue
+        const mine = cap.measure === "credits" ? own.credits : own.providerCost
+        let value = mine
+        if (cap.scope !== "action") {
+          const past = await deps.meter.sum({
+            measure: cap.measure,
+            ...(cap.scope === "account" ? { accountId: event.accountId } : {}),
+            since: cap.window ? windowStart(cap.window, now) : 0,
+            ...(cap.applies ? { categories: cap.applies } : {}),
+            excludeKey: event.key,
+          })
+          value = past + mine
+        }
+        const limit = (cap.max ?? cap.above) as number
+        if (value > limit + EPS) {
+          hits.push({ capId: cap.id, scope: cap.scope, measure: cap.measure, action: cap.action, limit, value, ...(cap.window ? { window: cap.window } : {}), categoryId: price.categoryId, accountId: event.accountId })
+        }
+      }
+      const alertErrors: { capId: string; message: string }[] = []
+      for (const h of hits) {
+        if (h.action !== "alert") continue
+        try {
+          await deps.onAlert?.(h)
+        } catch (e) {
+          alertErrors.push({ capId: h.capId, message: e instanceof Error ? e.message : String(e) })
+        }
+      }
+      const refusedBy = hits.find(h => h.action === "refuse")
+      const extra = alertErrors.length > 0 ? { alertErrors } : {}
+      return refusedBy ? { ok: false, refusedBy, hits, ...extra } : { ok: true, hits, ...extra }
+    },
+    async record(event, price) {
+      await deps.meter.add(entryOf(event, price, deps.clock.nowMs()))
+    },
+  }
+}

@@ -15,6 +15,7 @@
 import type { BillingHandle } from "../define-billing-manifest.js"
 import { entryRatio } from "../rate.js"
 import { normalizeCurrency } from "../model.js"
+import { capProblems } from "./caps.js"
 import { UnpricedUsageError, type PriceBook, type PriceResult, type ProviderCost, type UsageCategory, type UsageConfig, type UsageEvent } from "./types.js"
 
 export interface PricerDeps {
@@ -54,11 +55,18 @@ export function usageProblems(manifest: Pick<BillingHandle, "anchor" | "fx">, us
     if (c.margin === "at-cost" && c.marginFloor !== undefined && c.marginFloor > 1) out.push(`category '${c.id}': at-cost cannot have a marginFloor above 1`)
     if (typeof c.margin === "number" && !(Number.isFinite(c.margin) && c.margin > 0)) out.push(`category '${c.id}': margin must be a finite number above 0`)
     if (c.floorMinor !== undefined && (!Number.isInteger(c.floorMinor) || c.floorMinor < 0)) out.push(`category '${c.id}': floorMinor must be a non-negative integer`)
-    if (c.cost.source === "fixed") {
+    if (c.payer !== undefined && c.payer !== "inherit" && !/^(self|hierarchy\/v1|x-[a-z][a-z0-9-]*:[a-z][a-z0-9-]*)$/.test(c.payer)) out.push(`category '${c.id}': payer '${c.payer}' is not inherit, self, hierarchy/v1 or x-<vendor>:<name>`)
+    if (c.fixedPrice !== undefined) {
+      if (!(Number.isFinite(c.fixedPrice) && c.fixedPrice >= 0)) out.push(`category '${c.id}': fixedPrice must be a non-negative number of credits`)
+      if (c.margin !== undefined) out.push(`category '${c.id}': choose a margin or a fixedPrice, not both`)
+      if (c.floorMinor !== undefined) out.push(`category '${c.id}': floorMinor does not apply to a fixedPrice`)
+    } else if (c.cost === undefined) out.push(`category '${c.id}': a cost is required unless the category has a fixedPrice`)
+    if (c.cost?.source === "fixed") {
       if (!(Number.isFinite(c.cost.amount) && c.cost.amount >= 0)) out.push(`category '${c.id}': a fixed cost must be a non-negative number`)
       if (entryRatio(manifest, c.cost.currency) === null) out.push(`category '${c.id}': currency '${c.cost.currency}' is neither the anchor currency nor in fx`)
     }
   }
+  out.push(...capProblems(usage))
   return out
 }
 
@@ -74,6 +82,7 @@ export function createPricer(deps: PricerDeps): Pricer {
   const categoryOf = (event: UsageEvent): UsageCategory | null => ordered.find(c => matches(c, event)) ?? null
 
   function costOf(c: UsageCategory, e: UsageEvent, units: number): ProviderCost | null {
+    if (!c.cost) return null
     switch (c.cost.source) {
       case "measured":
         return e.providerCost ?? null
@@ -92,11 +101,21 @@ export function createPricer(deps: PricerDeps): Pricer {
       if (!Number.isFinite(units) || units < 0) throw new UnpricedUsageError("invalid-units", `units must be a non-negative number, got ${units}`)
       const c = categoryOf(event)
       if (!c) throw new UnpricedUsageError("no-category", `no usage category matches kind '${event.kind}'`)
+      if (c.fixedPrice !== undefined) {
+        // A fixed price per action: no margin and no floor. The cost, when known, only feeds the report.
+        const cost = costOf(c, event, units)
+        const ratio = cost ? entryRatio(deps.manifest, normalizeCurrency(cost.currency)) : null
+        // A cost in a currency with no rate is a data error even here: it would otherwise read as 0 in the report.
+        if (cost && ratio === null) throw new UnpricedUsageError("unknown-currency", `currency '${cost.currency}' is neither the anchor currency nor in fx`)
+        const costMinor = cost && ratio !== null && Number.isFinite(cost.amount) && cost.amount >= 0 ? cost.amount * ratio * scale : 0
+        const minor = Math.ceil(c.fixedPrice * scale - EPS)
+        return { minor, categoryId: c.id, margin: costMinor > 0 ? minor / costMinor : 1, costMinor, realMargin: costMinor > 0 ? minor / costMinor : undefined, atCost: false, ...(event.credentialSource !== undefined ? { credentialSource: event.credentialSource } : {}) }
+      }
       const atCost = c.margin === "at-cost"
       const margin: number = c.margin === "at-cost" ? 1 : (c.margin ?? defaults.margin ?? 1)
       const floor = c.floorMinor ?? defaults.floorMinor ?? 0
       const cost = costOf(c, event, units)
-      if (!cost) throw new UnpricedUsageError("no-cost", `category '${c.id}' has no cost for this event (${c.cost.source})`)
+      if (!cost) throw new UnpricedUsageError("no-cost", `category '${c.id}' has no cost for this event (${c.cost?.source})`)
       if (!Number.isFinite(cost.amount) || cost.amount < 0) throw new UnpricedUsageError("invalid-cost", `category '${c.id}': the cost must be a non-negative number, got ${cost.amount}`)
       const ratio = entryRatio(deps.manifest, normalizeCurrency(cost.currency))
       if (ratio === null) throw new UnpricedUsageError("unknown-currency", `currency '${cost.currency}' is neither the anchor currency nor in fx`)

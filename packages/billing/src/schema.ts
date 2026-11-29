@@ -228,21 +228,38 @@ const usageCategory = z
       z.object({ source: z.literal("measured") }).strict(),
       z.object({ source: z.literal("catalog") }).strict(),
       z.object({ source: z.literal("fixed"), amount: z.number().min(0), currency }).strict(),
-    ]),
+    ]).optional(),
+    fixedPrice: z.number().min(0).optional(),
     margin: z.union([z.number().gt(0), z.literal("at-cost")]).optional(),
     marginFloor: z.number().gt(0).optional(),
     floorMinor: z.number().int().min(0).optional(),
+    preflight: z.enum(["none", "balance", "spendable"]).optional(),
+    payer: z.union([z.literal("inherit"), z.enum(["self", "hierarchy/v1"]), vendorStrategy]).optional(),
+  })
+  .strict()
+
+const usageCap = z
+  .object({
+    id,
+    scope: z.enum(["action", "account", "platform"]),
+    measure: z.enum(["credits", "providerCost"]),
+    window: duration.optional(),
+    max: z.number().gt(0).optional(),
+    above: z.number().gt(0).optional(),
+    action: z.enum(["alert", "refuse"]),
+    applies: z.array(id).min(1).optional(),
   })
   .strict()
 
 const usage = z
   .object({
     defaults: z
-      .object({ margin: z.number().gt(0), floorMinor: z.number().int().min(0) })
+      .object({ margin: z.number().gt(0), floorMinor: z.number().int().min(0), preflight: z.enum(["none", "balance", "spendable"]) })
       .partial()
       .strict()
       .optional(),
     categories: z.array(usageCategory).min(1),
+    caps: z.array(usageCap).optional(),
   })
   .strict()
 

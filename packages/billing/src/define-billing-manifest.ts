@@ -79,7 +79,7 @@ export function normalizeManifest(def: BillingDefinition): BillingDefinition {
       ? {
           usage: {
             ...def.usage,
-            categories: def.usage.categories.map(c => (c.cost.source === "fixed" ? { ...c, cost: { ...c.cost, currency: cur(c.cost.currency) } } : c)),
+            categories: def.usage.categories.map(c => (c.cost?.source === "fixed" ? { ...c, cost: { ...c.cost, currency: cur(c.cost.currency) } } : c)),
           },
         }
       : {}),
@@ -133,7 +133,10 @@ export function manifestProblems(input: BillingDefinition, opts: DefineBillingMa
   }
   for (const p of def.spendOrder ?? []) partitionOk(p, "spendOrder")
   // usage (rules 29 to 32, 35): the checks the JSON Schema cannot express (duplicate ids, at-cost with a floor above 1, a fixed cost in a currency the manifest has no rate for).
-  if (def.usage) out.push(...usageProblems(def, def.usage as unknown as UsageConfig).map(p => `usage: ${p}`))
+  if (def.usage) {
+    out.push(...usageProblems(def, def.usage as unknown as UsageConfig).map(p => `usage: ${p}`))
+    for (const c of def.usage.categories) if (c.payer?.startsWith("x-")) refused(`usage.categories.${c.id}.payer`, c.payer)
+  }
   for (const p of def.transfers?.from ?? []) partitionOk(p, "transfers.from")
 
   const features = new Map((def.features ?? []).map(f => [f.id, f.type]))
