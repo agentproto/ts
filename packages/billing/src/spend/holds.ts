@@ -76,10 +76,12 @@ export type HoldResult =
 export interface SettleResult {
   /**
    * `confirmed`: money was captured; `released`: nothing was captured, the reserve went back;
+   * `absent`: nothing was ever reserved under this key, nothing was written (not a release: `reconcile`
+   * agrees, it answers `absent` too; the usage is `overrun`, still to be debited by the caller);
    * `uncertain`: the journal threw and the outcome is unknown. Then `charged`, `released` and
    * `overrun` are 0 and prove nothing: replay with the same hold, or `reconcile`.
    */
-  status: "confirmed" | "released" | "uncertain"
+  status: "confirmed" | "released" | "absent" | "uncertain"
   /** Captured: min(actual, reserved). */
   charged: number
   /** Given back to the account. */
@@ -142,11 +144,11 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
       if (done.length > 0) {
         const charged = done.filter(e => e.kind === "capture").reduce((s, e) => s + e.amount, 0)
         const released = done.filter(e => e.kind === "release").reduce((s, e) => s + e.amount, 0)
-        return { status: charged > 0 ? "confirmed" : "released", charged, released, overrun: Math.max(0, Math.max(0, actual) - charged), replayed: true }
+        return { status: charged > 0 ? "confirmed" : "released", charged, released, overrun: Math.max(0, Math.floor(actual) - charged), replayed: true }
       }
       const reserved = drawsOf(mine, hold.holdId)
       const total = reserved.reduce((s, d) => s + d.amount, 0)
-      if (total === 0) return { status: "released", charged: 0, released: 0, overrun: Math.max(0, actual), replayed: false }
+      if (total === 0) return { status: "absent", charged: 0, released: 0, overrun: Math.max(0, Math.floor(actual)), replayed: false }
       const now = deps.clock.nowMs()
       let toCapture = Math.min(Math.max(0, Math.floor(actual)), total)
       const out: WalletEvent[] = []

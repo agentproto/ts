@@ -10,6 +10,7 @@ describe("holds contract (the kit's own engine)", () => {
     clock,
     engine: storage => createHolds({ storage, clock }, { asset: "credits" }),
     asset: "credits",
+    engineFor: (storage, asset) => createHolds({ storage, clock }, { asset }),
   })
   for (const c of cases) it(c.name, c.run)
 })
