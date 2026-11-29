@@ -151,3 +151,15 @@ describe("the connectors entry builds for the browser", () => {
     }
   })
 })
+
+describe("a page that is too tangled to parse", () => {
+  it("fails as `empty` and the reason is in the task record", async () => {
+    const tangled = `<!doctype html><html><body>${"<p><b>x".repeat(2_000_000)}</body></html>`
+    const http = fakeHttp()
+    http.respond.set("https://tangled.example.test/a", reply(tangled))
+    const { store, report } = await run(["https://tangled.example.test/a"], http)
+    expect(report.connectors[0]).toMatchObject({ status: "failed", failures: { empty: 1 } })
+    const failed = (await readAll(store.tasks(report.runId))).records.find((t) => t.status === "failed")
+    expect(JSON.stringify(failed)).toContain("too_complex")
+  }, 30_000)
+})

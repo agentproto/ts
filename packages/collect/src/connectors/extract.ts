@@ -87,8 +87,12 @@ function hasAncestor(el: HtmlElement, tags: string[]): boolean {
   return false
 }
 
+/** Forms that are page furniture: search, login, sign-up, contact and comment forms. */
+const FURNITURE_FORM = /search|log-?in|sign-?in|sign-?up|regist|contact|comment|subscri|newsletter/i
+
 function isNoise(el: HtmlElement): boolean {
   if (NOISE_TAGS.has(el.tag)) return true
+  if (el.tag === "form" && FURNITURE_FORM.test(`${idClass(el)} ${el.attrs.action ?? ""}`)) return true
   if ("hidden" in el.attrs || el.attrs["aria-hidden"] === "true") return true
   if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(el.attrs.style ?? "")) return true
   if (el.attrs.role && NOISE_ROLES.has(el.attrs.role.toLowerCase())) return true
@@ -113,6 +117,7 @@ const SKIP_RE = new RegExp(`(?:^|[\\s_-])(?:${NOISE_WORDS.filter((w) => !KEEP_FO
  */
 function skipSubtree(el: HtmlElement): boolean {
   if (SKIP_TAGS.has(el.tag)) return true
+  if (el.tag === "form" && FURNITURE_FORM.test(`${idClass(el)} ${el.attrs.action ?? ""}`)) return true
   if (el.tag === "head" || el.tag === "script" || el.tag === "html" || el.tag === "body" || el.tag === "#root") return false
   if ("hidden" in el.attrs || el.attrs["aria-hidden"] === "true") return true
   if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(el.attrs.style ?? "")) return true
@@ -369,8 +374,11 @@ function textDateIsReal(v: string): boolean {
   const monthOf = (name: string) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1
   const dmy = /\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})\b/.exec(v)
   const mdy = /\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/.exec(v)
-  const [day, month, year] = dmy ? [+dmy[1]!, monthOf(dmy[2]!), +dmy[3]!] : mdy ? [+mdy[2]!, monthOf(mdy[1]!), +mdy[3]!] : [0, 0, 0]
-  if (!validDay(year, month, day)) return false
+  const ymd = /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/.exec(v)
+  const slash = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/.exec(v)
+  // The first form found decides; a text with none of them is left to Date.parse, which rejects what it cannot read.
+  const parts = dmy ? [+dmy[1]!, monthOf(dmy[2]!), +dmy[3]!] : mdy ? [+mdy[2]!, monthOf(mdy[1]!), +mdy[3]!] : ymd ? [+ymd[3]!, +ymd[2]!, +ymd[1]!] : slash ? [+slash[2]!, +slash[1]!, +slash[3]!] : undefined
+  if (parts && !validDay(parts[2]!, parts[1]!, parts[0]!)) return false
   const time = /\b(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(v)
   return !time || (+time[1]! <= 23 && +time[2]! <= 59 && +(time[3] ?? 0) <= 59)
 }
@@ -538,7 +546,7 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
   if (tooComplex) {
     notes.push("too_complex")
     const cu = canonicalUrl(pageUrl)
-    return { extraction: "empty", text: "", textTruncated: true, wordCount: 0, canonicalUrl: cu, site: hostKey(safeHost(pageUrl)), outboundLinks: [], hasMedia: false, challenge: false, notes }
+    return { extraction: "empty", text: "", textTruncated: false, wordCount: 0, canonicalUrl: cu, site: hostKey(safeHost(pageUrl)), outboundLinks: [], hasMedia: false, challenge: false, notes }
   }
   if (capped) notes.push("node_cap")
 
@@ -854,6 +862,14 @@ function sniffCharset(bytes: Uint8Array): string | undefined {
     const lt = head.indexOf("<", i)
     if (lt === -1) return undefined
     i = lt
+    if (head.startsWith("<!-->", i)) {
+      i += 5
+      continue
+    }
+    if (head.startsWith("<!--->", i)) {
+      i += 6
+      continue
+    }
     if (head.startsWith("<!--", i)) {
       const end = head.indexOf("-->", i + 2)
       if (end === -1) return undefined

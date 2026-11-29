@@ -345,3 +345,32 @@ describe("link cap", () => {
     expect(tight.notes).toContain("link_cap")
   })
 })
+
+describe("review follow-ups (round 3)", () => {
+  it("numeric dates that name a zone still convert, and impossible ones do not", () => {
+    expect(normalizeDate("2026-03-04 09:30 GMT")).toBe("2026-03-04T09:30:00Z")
+    expect(normalizeDate("2024-01-02 03:04:05 UTC")).toBe("2024-01-02T03:04:05Z")
+    expect(normalizeDate("03/04/2026 09:30 UTC")).toBe("2026-03-04T09:30:00Z")
+    expect(normalizeDate("02/30/2026 09:30 UTC")).toBeUndefined()
+    expect(normalizeDate("2026-02-30 09:30 GMT")).toBeUndefined()
+  })
+  it("an empty comment <!--> does not hide the real charset meta", () => {
+    const bytes = Uint8Array.from(Array.from(`<!doctype html><!--><meta charset="windows-1252"><p>caf\xe9`, (c) => c.charCodeAt(0)))
+    expect(charsetOf(bytes)).toBe("windows-1252")
+  })
+  it("a search or login form is furniture, a form wrapping the whole page is not", () => {
+    const furniture = extractArticle(page("", `<article>${para()}</article><form action="/search"><p>${words}SEARCHMARK</p></form>`), URL1)
+    expect(furniture.text).not.toContain("SEARCHMARK")
+    const wrapper = extractArticle(page("", `<form id="aspnetForm"><article>${para()}</article></form>`), URL1)
+    expect(wrapper.extraction).toBe("ok")
+  })
+  it("a modal-wrapped interstitial with a title marker is blocked", () => {
+    const html = page("<title>Attention Required! | Cloudflare</title>", `<div class="modal"><p>Please complete the security check to access the site.</p></div>`)
+    expect(extractArticle(html, URL1).extraction).toBe("blocked")
+  })
+  it("a page over the parser budget is empty and names the reason, with no text claimed", () => {
+    const r = extractArticle(page("", para().repeat(500)), URL1, { maxParseOps: 200 })
+    expect(r.textTruncated).toBe(false)
+    expect(r.notes).toEqual(["too_complex"])
+  })
+})
