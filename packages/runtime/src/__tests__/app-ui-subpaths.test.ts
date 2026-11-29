@@ -29,6 +29,10 @@ describe("parseAppUiPagePath", () => {
     expect(parseAppUiPagePath("/apps/@acme%2Fmy-app/ui")).toEqual({ rawAppId: "@acme%2Fmy-app", subpath: [] })
   })
 
+  it("keeps routing an appId whose last segment is ui", () => {
+    expect(parseAppUiPagePath("/apps/@acme/ui/ui")).toEqual({ rawAppId: "@acme/ui", subpath: [] })
+  })
+
   it("accepts a bounded sub-path", () => {
     expect(parseAppUiPagePath("/apps/@acme/my-app/ui/i/inst-1/view")?.subpath).toEqual(["i", "inst-1", "view"])
     expect(parseAppUiPagePath("/apps/@acme/my-app/ui/i/a.b_c/view/")?.subpath).toEqual(["i", "a.b_c", "view"])

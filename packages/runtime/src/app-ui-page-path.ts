@@ -49,7 +49,11 @@ export function parseAppUiPagePath(path: string): AppUiPagePath | undefined {
   if (exact) {
     // An appId that itself holds a `ui` segment is ambiguous with a sub-path
     // (`/apps/x/ui/i/y/ui`): refuse it rather than let the greedy group win.
-    return exact[1]!.split("/").includes("ui") ? undefined : { rawAppId: exact[1]!, subpath: [] }
+    // An id whose LAST segment is `ui` (`@scope/ui`) kept routing before
+    // sub-paths existed, so it still does.
+    const idSegments = exact[1]!.split("/")
+    const ambiguous = idSegments.slice(0, -1).includes("ui")
+    return ambiguous ? undefined : { rawAppId: exact[1]!, subpath: [] }
   }
   const sub = SUBPATH_RE.exec(path)
   if (!sub) return undefined
