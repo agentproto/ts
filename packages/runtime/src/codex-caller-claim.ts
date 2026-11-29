@@ -9,18 +9,18 @@
 
 import type { SessionDescriptor } from "./sessions.js"
 
-const CODEX_CLAIM = /^codex:([A-Za-z0-9._-]{1,122})$/
+const CODEX_CLAIM = /^codex:([A-Za-z0-9._:-]{1,122})$/
 
 export function resolveCodexThreadClaim(
   claim: string | undefined,
-  sessions: { list(): readonly Pick<SessionDescriptor, "id" | "adapterSessionId" | "command">[] } | undefined,
+  sessions: { list(): readonly Pick<SessionDescriptor, "id" | "adapterSessionId" | "harness">[] } | undefined,
 ): string | undefined {
   if (!claim || !sessions) return claim
   const thread = CODEX_CLAIM.exec(claim)?.[1]
   if (!thread) return claim
   const matches = sessions
     .list()
-    .filter((s) => s.adapterSessionId === thread && /codex/i.test(s.command ?? ""))
+    .filter((s) => s.adapterSessionId === thread && s.harness === "codex")
   // Exactly one daemon session owns the thread; anything else stays external.
   return matches.length === 1 ? matches[0]!.id : claim
 }
