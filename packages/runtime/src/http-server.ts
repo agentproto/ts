@@ -245,7 +245,7 @@ import {
   readInstallIcon,
   servedInstallIcons,
 } from "./app-ui-install.js"
-import { parseAppUiPagePath } from "./app-ui-page-path.js"
+import { appUiBridgeTarget, parseAppUiPagePath } from "./app-ui-page-path.js"
 import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "./app-ui-placeholder.js"
 import {
   IMMUTABLE_CACHE_CONTROL,
@@ -14849,32 +14849,29 @@ async function handleAppUiPage(
       // app's icon list, so they ride in the cache key.
       const reqPath = (req.url ?? "").split("?")[0] ?? ""
       const base = appBasePath(reqPath)
+      const bridgeTarget = isSubpath ? appUiBridgeTarget(reqPath) : undefined
       const { icons, served } = base ? await servedInstallIcons(app) : { icons: [], served: [] }
       rep = await appUiRepresentations.get(
-        `page\0${uiPath}\0${baseUrl}\0${variant ?? ""}\0${base ?? ""}\0${isSubpath ? "sub" : ""}\0${JSON.stringify(app.ui.install ?? null)}\0${JSON.stringify(icons)}\0${served.join()}`,
+        `page\0${uiPath}\0${baseUrl}\0${variant ?? ""}\0${base ?? ""}\0${bridgeTarget ?? ""}\0${JSON.stringify(app.ui.install ?? null)}\0${JSON.stringify(icons)}\0${served.join()}`,
         `${st.mtimeMs}:${st.size}`,
         async () => {
           const raw = await readFile(uiPath, "utf8")
           const tags = base ? installHeadTags(raw, app, base, appleIconIndex(icons, served)) : ""
-          return appUiPageRepresentation(injectIntoHead(raw, tags), baseUrl, variant, isSubpath ? base : undefined)
+          return appUiPageRepresentation(injectIntoHead(raw, tags), baseUrl, variant, bridgeTarget)
         },
       )
     } else {
       const html = builtin!.html
+      const bridgeTarget = isSubpath ? appUiBridgeTarget((req.url ?? "").split("?")[0] ?? "") : undefined
       // `sessionIdParam` folds into the key (not just the `stamp`, which
       // already self-corrects on a mismatch) so concurrent requests for
       // different pinned sessions land in distinct LRU slots instead of
       // repeatedly evicting one shared "builtin\0live_session\0..." entry.
       rep = await appUiRepresentations.get(
-        `builtin\0${appId}\0${baseUrl}\0${variant ?? ""}\0${sessionIdParam ?? ""}\0${isSubpath ? "sub" : ""}\0${isSubpath ? (appBasePath((req.url ?? "").split("?")[0] ?? "") ?? "") : ""}`,
+        `builtin\0${appId}\0${baseUrl}\0${variant ?? ""}\0${sessionIdParam ?? ""}\0${bridgeTarget ?? ""}`,
         html,
         () =>
-          appUiPageRepresentation(
-            html,
-            baseUrl,
-            variant,
-            isSubpath ? appBasePath((req.url ?? "").split("?")[0] ?? "") : undefined,
-          ),
+          appUiPageRepresentation(html, baseUrl, variant, bridgeTarget),
       )
     }
   } catch (err) {
@@ -15039,14 +15036,16 @@ function appUiPageRepresentation(
   raw: string,
   baseUrl: string,
   variant: string | undefined,
-  subpathBase?: string,
+  bridgeTarget?: string,
 ): EncodedRepresentation {
   let html = injectStandaloneAppBridge(raw, baseUrl)
-  // A page served below `/ui/<...>` cannot reach `./tool-call` relatively
-  // (it would resolve under the sub-path), so the bridge's call is pinned to
-  // the app's own route. `/ui` itself keeps the relative form, byte for byte.
-  if (subpathBase !== undefined) {
-    const target = JSON.stringify(`${subpathBase}/tool-call`).replace(/</g, "\\u003c")
+  // A page served below `/ui/<...>` would resolve `./tool-call` under the
+  // sub-path, so the bridge's call is re-pointed at the app's own route with a
+  // RELATIVE url sized to the page depth: it keeps any mount prefix the
+  // browser sees (an absolute url would drop it). `/ui` itself keeps
+  // `./tool-call`, byte for byte.
+  if (bridgeTarget !== undefined) {
+    const target = JSON.stringify(bridgeTarget)
     html = html.replace('fetch("./tool-call"', () => `fetch(${target}`)
   }
   const body = Buffer.from(html, "utf8")

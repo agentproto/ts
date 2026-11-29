@@ -12,15 +12,39 @@ import { join } from "node:path"
 import { createServer, request } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
+import { workBoardApp } from "@agentproto/apps"
 
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createAppRegistry } from "../app-registry.js"
-import { parseAppUiPagePath } from "../app-ui-page-path.js"
+import { appUiBridgeTarget, parseAppUiPagePath } from "../app-ui-page-path.js"
 
 const APP = "@acme/my-app"
 const BEARER = "subpath-bearer-secret"
 const FORWARDED = { "x-forwarded-for": "203.0.113.7" }
+
+describe("appUiBridgeTarget", () => {
+  it("resolves to the app's tool-call route under any mount prefix", () => {
+    for (const app of ["my-app", "@scope/my-app"]) {
+      for (const sub of ["a", "a/b", "a/b/c", "a/b/c/d"]) {
+        for (const slash of ["", "/"]) {
+          const path = `/apps/${app}/ui/${sub}${slash}`
+          const target = appUiBridgeTarget(path)!
+          for (const prefix of ["", "/d/abc", "/d/abc/x"]) {
+            const hit = new URL(target, new URL(`https://host.example${prefix}${path}`))
+            expect(hit.pathname).toBe(`${prefix}/apps/${app}/tool-call`)
+          }
+        }
+      }
+    }
+  })
+
+  it("is undefined for /ui and non-page paths", () => {
+    expect(appUiBridgeTarget("/apps/my-app/ui")).toBeUndefined()
+    expect(appUiBridgeTarget("/apps/my-app/ui/")).toBeUndefined()
+    expect(appUiBridgeTarget("/apps/my-app/tool-call")).toBeUndefined()
+  })
+})
 
 describe("parseAppUiPagePath", () => {
   it("keeps /ui and /ui/ exactly as before", () => {
@@ -167,13 +191,62 @@ describe("app UI sub-paths over HTTP", () => {
         for (const h of ["content-type", "content-security-policy", "x-frame-options", "cache-control", "vary", "x-content-type-options"]) {
           expect(sub.headers[h], `${path} ${h}`).toEqual(base.headers[h])
         }
-        // The bridge reaches the app's own route, not `<subpath>/tool-call`.
+        // The bridge reaches the app's own route, not `<subpath>/tool-call`,
+        // through a relative url (never an absolute one: see the mount-prefix test).
         expect(sub.body).not.toContain('fetch("./tool-call"')
-        expect(sub.body).toContain(`fetch("/apps/${APP}/tool-call"`)
+        expect(sub.body).not.toContain(`fetch("/apps/${APP}/tool-call"`)
+        expect(sub.body).toMatch(/fetch\("(\.\.\/)+tool-call"/)
       }
       // /ui/ is unchanged too.
       expect((await raw(port, "GET", `${UI}/`)).body).toBe(base.body)
     })
+  })
+
+  it("resolves the bridge call under any mount prefix", async () => {
+    await withServer({ mode: "none" }, async port => {
+      {
+        const app = APP
+        for (const sub of ["a/b", "i/inst-1/view", "a/b/c/d", "x/y/z"]) {
+          for (const slash of ["", "/"]) {
+            const path = `/apps/${app}/ui/${sub}${slash}`
+            const body = (await raw(port, "GET", path)).body
+            const m = /fetch\("([^"]*tool-call)"/.exec(body)
+            expect(m, path).not.toBeNull()
+            for (const prefix of ["", "/d/abc", "/d/abc/x"]) {
+              const page = new URL(`https://host.example${prefix}${path}`)
+              const hit = new URL(m![1]!, page)
+              expect(hit.pathname, `${prefix}${path}`).toBe(`${prefix}/apps/${app}/tool-call`)
+            }
+          }
+        }
+      }
+    })
+  })
+
+  it("applies the same relative bridge target to a builtin panel", async () => {
+    await withServer({ mode: "none" }, async port => {
+      const id = encodeURIComponent(workBoardApp.id!)
+      const base = (await raw(port, "GET", `/apps/${id}/ui`)).body
+      expect(base).toContain('fetch("./tool-call"')
+      const sub = await raw(port, "GET", `/apps/${id}/ui/i/inst-1/view`)
+      expect(sub.status).toBe(200)
+      expect(sub.body).toContain('fetch("../../../tool-call"')
+      const hit = new URL("../../../tool-call", new URL(`https://host.example/d/abc/apps/${id}/ui/i/inst-1/view`))
+      expect(hit.pathname).toBe(`/d/abc/apps/${id}/tool-call`)
+    })
+  })
+
+  it("documents the known limits: trailing-slash rewrite and a page-provided <base href>", () => {
+    const page = "https://host.example/d/abc/apps/my-app/ui/a/b"
+    const target = appUiBridgeTarget("/apps/my-app/ui/a/b")!
+    // Served for `/ui/a/b`, resolved from the same URL: correct.
+    expect(new URL(target, page).pathname).toBe("/d/abc/apps/my-app/tool-call")
+    // A page that rewrites its address bar to add a trailing slash before the
+    // call lands one level too high (a reserved segment, so a 404).
+    expect(new URL(target, `${page}/`).pathname).toBe("/d/abc/apps/my-app/ui/tool-call")
+    // A page that sets its own `<base href=".../ui">` resolves the target
+    // against that base, so it lands above the app route.
+    expect(new URL(target, "https://host.example/d/abc/apps/my-app/ui").pathname).toBe("/d/abc/tool-call")
   })
 
   it("does not serve shapes outside the grammar", async () => {
