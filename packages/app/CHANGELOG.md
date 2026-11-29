@@ -1,5 +1,19 @@
 # @agentproto/app-kit
 
+## 2.8.1
+
+### Patch Changes
+
+- 4b307d0: use neutral names in comments, docs, examples and tests
+- Updated dependencies [4b307d0]
+  - @agentproto/agent@0.6.2
+  - @agentproto/bridge@0.3.5
+  - @agentproto/workspace@2.0.2
+  - @agentproto/driver@0.4.5
+  - @agentproto/tool@0.8.1
+  - @agentproto/driver-cli@0.3.5
+  - @agentproto/driver-http@0.3.1
+
 ## 2.8.0
 
 ### Minor Changes

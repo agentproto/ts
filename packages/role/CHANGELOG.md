@@ -1,5 +1,12 @@
 # @agentproto/role
 
+## 0.3.2
+
+### Patch Changes
+
+- Updated dependencies [4b307d0]
+  - @agentproto/manifest@0.3.1
+
 ## 0.3.1
 
 ### Patch Changes

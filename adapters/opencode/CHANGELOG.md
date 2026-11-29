@@ -1,5 +1,15 @@
 # @agentproto/adapter-opencode
 
+## 1.11.5
+
+### Patch Changes
+
+- Updated dependencies [4b307d0]
+- Updated dependencies [42ab0c0]
+  - @agentproto/auth@2.1.1
+  - @agentproto/model-catalog@0.17.0
+  - @agentproto/harness@4.4.1
+
 ## 1.11.4
 
 ### Patch Changes

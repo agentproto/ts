@@ -1,5 +1,13 @@
 # @agentproto/workflow-runtime
 
+## 0.21.5
+
+### Patch Changes
+
+- @agentproto/driver@0.4.5
+- @agentproto/tool@0.8.1
+- @agentproto/corpus@1.0.4
+
 ## 0.21.4
 
 ### Patch Changes

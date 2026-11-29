@@ -1,5 +1,26 @@
 # @agentproto/billing
 
+## 0.3.0
+
+### Minor Changes
+
+- e2af7df: **Breaking (pre-1.0 minor).** Holds: add the `uncertain` outcome and `HoldEngine.reconcile`. Breaks code that implements or wraps `HoldEngine` (the port gains a required `reconcile(accountId, holdId)` method) and for exact-shape checks on results: `HoldResult` now carries `status` (`reserved`, `denied`, `uncertain`; `ok` is unchanged and is `true` only for `reserved`), `SettleResult` carries `status` (`confirmed`, `released`, `uncertain`). When the journal write throws, `hold` and `settle`/`release` answer `uncertain` instead of throwing: it never authorizes work and never counts as paid or given back; replay with the same key or call `reconcile`, which reports `reserved`, `confirmed`, `released` or `absent` from the journal. `sweep` skips holds whose close was uncertain. `holdsContractCases` gains HOLD-8 to HOLD-10; HOLD-1 to HOLD-7 are unchanged, and hosts that wrap the engine must now implement `reconcile` to run the suite.
+- 63857a4: **Breaking (pre-1.0 minor).** `settle` and `release` on a hold that nothing wrote now answer `status: "absent"` (zero `charged` and `released`, nothing written) instead of `released`, so they agree with `reconcile`, which already answers `absent` for such a hold; `released` is kept for a real release, which carries a release entry. The type `SettleResult["status"]` gains `"absent"`.
+
+  Migration for a host: a `switch` or comparison on `SettleResult.status` must handle `"absent"`. Treat it like a hold that was never opened: nothing was reserved, nothing was captured, nothing was given back, and the usage you passed comes back as `overrun` for you to debit through your own path. Code that counted `released` as "the reserve went back" must no longer count `absent` as that. A host that implements `HoldEngine` itself returns `absent` in the same case to keep passing `holdsContractCases`.
+
+  `holdsContractCases` gains HOLD-11 (settle and release on an absent hold), HOLD-12 (`reconcile` answers `released` and `confirmed`), HOLD-13 (a sweep whose close stays uncertain) and HOLD-14 (the `denied` reasons `invalid_amount`, `insufficient_funds`, `key_conflict`). `HoldsContractContext` gains an optional `engineFor(storage, asset)`; without it the `key_conflict` part of HOLD-14 is skipped.
+
+- da4ecfa: add `preflight` (per-category payer and balance check) and `caps` (per-action, per-account and platform ceilings, in credits or provider cost) to `@agentproto/billing/spend`, and the matching `usage` fields in `BILLING.md`
+- 42ab0c0: add `createModelCatalogPriceBook` (`@agentproto/model-catalog/pricebook`): the provider cost of a metered event as a price book for a usage pricer; add the opaque `detail` field to billing's `UsageEvent` so a price book can read structured usage (token counts)
+
+### Patch Changes
+
+- 0c6e25b: Fix a double mint: a payment fact of an already recorded movement that names another owner is now a `conflict` (nothing is written), as rule 2 of AIP-74 requires. `applyPayment` looked for the movement's fiat mint only on the account of the new fact, so the same movement with another owner minted a second time on the other account. The movement's recorded account is now read first (`state.paymentAccount`). Not breaking: the `conflict` outcome keeps its shape and gains two optional fields, `recordedAccountId` and `receivedAccountId`; a host that treats `conflict` as an alert needs no change. New conformance case `BILL-PAY-OWNER`.
+
+  New conformance case `BILL-PAY-COUPON-100` pins rule 42: a payment brought to zero by a 100 % coupon is a full-price payment (a zero-amount fiat lot, a full period, its includes), not a trial, and the core does not limit how many trials one owner opens. The reference manifest gains one offer, `plan-promo-trial`, for it.
+  - @agentproto/product@1.0.6
+
 ## 0.2.0
 
 ### Minor Changes

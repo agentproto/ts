@@ -1,5 +1,14 @@
 # @agentproto/harness
 
+## 4.4.1
+
+### Patch Changes
+
+- Updated dependencies [23b2dcc]
+- Updated dependencies [3b1890d]
+  - @agentproto/memory@0.1.2
+  - @agentproto/acp@0.16.2
+
 ## 4.4.0
 
 ### Minor Changes

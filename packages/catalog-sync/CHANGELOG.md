@@ -1,5 +1,13 @@
 # @agentproto/catalog-sync
 
+## 0.10.3
+
+### Patch Changes
+
+- Updated dependencies [4b307d0]
+- Updated dependencies [42ab0c0]
+  - @agentproto/model-catalog@0.17.0
+
 ## 0.10.2
 
 ### Patch Changes

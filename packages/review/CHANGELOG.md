@@ -1,5 +1,11 @@
 # @agentproto/review
 
+## 1.0.2
+
+### Patch Changes
+
+- 4b307d0: use neutral names in comments, docs, examples and tests
+
 ## 1.0.1
 
 ### Patch Changes

@@ -1,5 +1,16 @@
 # agentproto-vscode
 
+## 0.26.11
+
+### Patch Changes
+
+- Updated dependencies [02d7179]
+- Updated dependencies [3d8d109]
+- Updated dependencies [4b307d0]
+- Updated dependencies [e268e42]
+  - @agentproto/runtime@6.9.0
+  - @agentproto/apps@0.28.4
+
 ## 0.26.10
 
 ### Patch Changes

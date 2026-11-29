@@ -1,5 +1,11 @@
 # @agentproto/pair-page
 
+## 0.0.22
+
+### Patch Changes
+
+- @agentproto/pairing@1.2.4
+
 ## 0.0.21
 
 ### Patch Changes

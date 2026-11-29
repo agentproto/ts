@@ -1,5 +1,11 @@
 # @agentproto/skill-pack-agentproto
 
+## 0.10.6
+
+### Patch Changes
+
+- 4b307d0: use neutral names in comments, docs, examples and tests
+
 ## 0.10.5
 
 ### Patch Changes

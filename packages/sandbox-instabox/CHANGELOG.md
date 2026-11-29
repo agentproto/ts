@@ -1,5 +1,11 @@
 # @agentproto/sandbox-instabox
 
+## 0.2.14
+
+### Patch Changes
+
+- @agentproto/sandbox@1.0.6
+
 ## 0.2.13
 
 ### Patch Changes

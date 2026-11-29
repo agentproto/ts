@@ -1,5 +1,14 @@
 # @agentproto/mastra
 
+## 0.3.5
+
+### Patch Changes
+
+- 4b307d0: use neutral names in comments, docs, examples and tests
+- Updated dependencies [4b307d0]
+  - @agentproto/agent@0.6.2
+  - @agentproto/corpus@1.0.4
+
 ## 0.3.4
 
 ### Patch Changes

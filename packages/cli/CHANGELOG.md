@@ -1,5 +1,32 @@
 # @agentproto/cli
 
+## 1.40.1
+
+### Patch Changes
+
+- 4b307d0: use neutral names in comments, docs, examples and tests
+- e268e42: Show manifest-declared harness deprecations in adapter listings and when starting a session or running a harness directly. The Gemini CLI deprecation names Antigravity as its replacement.
+- Updated dependencies [4b307d0]
+- Updated dependencies [3b1890d]
+- Updated dependencies [42ab0c0]
+  - @agentproto/app@2.8.1
+  - @agentproto/auth@2.1.1
+  - @agentproto/inference-endpoint@1.0.9
+  - @agentproto/model-catalog@0.17.0
+  - @agentproto/workspace@2.0.2
+  - @agentproto/acp@0.16.2
+  - @agentproto/apps@0.28.4
+  - @agentproto/secrets@2.2.4
+  - @agentproto/driver@0.4.5
+  - @agentproto/harness@4.4.1
+  - @agentproto/pairing-host@0.4.4
+  - @agentproto/worktree@0.24.1
+  - @agentproto/sandbox-box@0.2.47
+  - @agentproto/sandbox-computer@0.8.6
+  - @agentproto/sandbox-e2b@0.11.9
+  - @agentproto/sandbox-instabox@0.2.14
+  - @agentproto/adapter-browser@0.9.7
+
 ## 1.40.0
 
 ### Minor Changes

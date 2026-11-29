@@ -1,5 +1,14 @@
 # @agentproto/llm-endpoint
 
+## 1.0.9
+
+### Patch Changes
+
+- 4b307d0: use neutral names in comments, docs, examples and tests
+- Updated dependencies [4b307d0]
+  - @agentproto/auth@2.1.1
+  - @agentproto/providers-store@0.4.10
+
 ## 1.0.8
 
 ### Patch Changes

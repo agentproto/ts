@@ -1,5 +1,13 @@
 # @agentproto/corpus
 
+## 1.0.4
+
+### Patch Changes
+
+- @agentproto/operator@1.1.2
+- @agentproto/collection@0.3.1
+- @agentproto/routine@1.0.1
+
 ## 1.0.3
 
 ### Patch Changes

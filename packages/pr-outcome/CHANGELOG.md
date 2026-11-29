@@ -1,5 +1,15 @@
 # @agentproto/pr-outcome
 
+## 0.1.17
+
+### Patch Changes
+
+- Updated dependencies [02d7179]
+- Updated dependencies [3d8d109]
+- Updated dependencies [4b307d0]
+- Updated dependencies [e268e42]
+  - @agentproto/runtime@6.9.0
+
 ## 0.1.16
 
 ### Patch Changes

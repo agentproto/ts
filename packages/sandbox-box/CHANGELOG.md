@@ -1,5 +1,11 @@
 # @agentproto/sandbox-box
 
+## 0.2.47
+
+### Patch Changes
+
+- @agentproto/sandbox@1.0.6
+
 ## 0.2.46
 
 ### Patch Changes

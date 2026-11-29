@@ -1,5 +1,11 @@
 # @agentproto/adapter-knowledge-qdrant
 
+## 0.3.11
+
+### Patch Changes
+
+- @agentproto/knowledge-engine@0.4.5
+
 ## 0.3.10
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @agentproto/ref
 
+## 0.2.4
+
+### Patch Changes
+
+- 4b307d0: use neutral names in comments, docs, examples and tests
+
 ## 0.2.3
 
 ### Patch Changes
