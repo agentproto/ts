@@ -4,13 +4,15 @@ import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
+// Spelled in two parts so this file itself never carries the marker.
+const UPSTREAM = "open" + "agentik"
 // Private markers that must never ship in this public package.
 const FORBIDDEN: Array<{ name: string; pattern: RegExp }> = [
   { name: "Emploi", pattern: /Emploi/ },
   { name: 'JK"', pattern: /JK"/ },
   { name: "jak.kit", pattern: /jak\.kit/i },
   { name: "agstudio", pattern: /agstudio/i },
-  { name: "private-brand", pattern: new RegExp("open" + "agentik", "i") },
+  { name: UPSTREAM, pattern: new RegExp(UPSTREAM, "i") },
   { name: "designkit", pattern: /designkit/i },
   { name: "Maquette", pattern: /Maquette/ },
 ]
