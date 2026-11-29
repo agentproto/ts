@@ -90,9 +90,9 @@ const exposesYaml = (prefix: string, tools: string[][], uiTools: string[]): stri
 
 describe("exposedToolName", () => {
   it("drops the private prefix and joins with the explicit one", () => {
-    expect(exposedToolName("jobkit", { id: "jobkit.pipeline.kit_begin" })).toBe("jobkit_pipeline_kit_begin")
+    expect(exposedToolName("crm", { id: "crm.pipeline.kit_begin" })).toBe("crm_pipeline_kit_begin")
     expect(exposedToolName("bureau", { id: "bureau.status" })).toBe("bureau_status")
-    expect(exposedToolName("jobkit", { id: "jobkit_list" })).toBe("jobkit_list")
+    expect(exposedToolName("crm", { id: "crm_list" })).toBe("crm_list")
   })
 
   it("never lets ':' or '/' through for an imported id", () => {
@@ -102,10 +102,10 @@ describe("exposedToolName", () => {
   })
 
   it("applies the prefix to mcpName and tolerates it already carrying the prefix", () => {
-    expect(exposedToolName("jobkit", { id: "jobkit.leads.upsert", mcpName: "jobkit_leads_up" })).toBe(
-      "jobkit_leads_up",
+    expect(exposedToolName("crm", { id: "crm.leads.upsert", mcpName: "crm_leads_up" })).toBe(
+      "crm_leads_up",
     )
-    expect(exposedToolName("jobkit", { id: "jobkit.leads.upsert", mcpName: "leads_up" })).toBe("jobkit_leads_up")
+    expect(exposedToolName("crm", { id: "crm.leads.upsert", mcpName: "leads_up" })).toBe("crm_leads_up")
   })
 
   it("refuses an imported id without mcpName instead of guessing", () => {
@@ -129,7 +129,7 @@ describe("parseExposedTools", () => {
   })
 
   it("rejects a prefix with '_' or a bad shape, and requires one when tools is non-empty", () => {
-    expect(() => parseExposedTools([entry()], "job_kit", fail)).toThrow(/prefix/)
+    expect(() => parseExposedTools([entry()], "crm_app", fail)).toThrow(/prefix/)
     expect(() => parseExposedTools([entry()], "J", fail)).toThrow(/prefix/)
     expect(() => parseExposedTools([entry()], undefined, fail)).toThrow(/prefix/)
   })
@@ -152,8 +152,8 @@ describe("parseExposedTools", () => {
     expect(() => parseExposedTools([entry({ mcpName: "approval_x" })], "bureau", fail)).toThrow(/approval/)
   })
 
-  it("accepts an approval.* segment after the app namespace (jobkit.approval.status)", () => {
-    expect(() => parseExposedTools([entry({ id: "jobkit.approval.status" })], "jobkit", fail)).not.toThrow()
+  it("accepts an approval.* segment after the app namespace (crm.approval.status)", () => {
+    expect(() => parseExposedTools([entry({ id: "crm.approval.status" })], "crm", fail)).not.toThrow()
   })
 
   it("rejects an internal name collision, whatever produced it", () => {

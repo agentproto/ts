@@ -303,7 +303,7 @@ export function makeAgentFactory(
     // generic MCP proxy, both modes-on only) are even in play.
     const modesEnabled = opts.modes !== false && !envFlag(process.env.AGENTPROTO_MASTRA_NO_MODES)
     // AGENT.md `autonomy: 10` ("full autonomy", AIP-42): keep the modes-on
-    // toolsets (daemon tools, MCP proxy, so `bureau_*` and `jobkit_*` stay
+    // toolsets (daemon tools, MCP proxy, so `bureau_*` and `crm_*` stay
     // reachable) but run ONE mode with no `submit_plan` gate and no tool
     // approvals. Without it an unattended workflow step parks on the first
     // plan or permission request, with nobody to answer.

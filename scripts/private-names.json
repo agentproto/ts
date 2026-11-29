@@ -16,7 +16,8 @@
     "openagentik",
     "@agentik/bureau",
     "seo[-_](crew|auditor)",
-    "@agentik/writer"
+    "@agentik/writer",
+    "job[-_ ]?kit"
   ],
   "exceptions": []
 }

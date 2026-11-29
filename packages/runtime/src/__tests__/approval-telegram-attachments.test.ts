@@ -26,7 +26,7 @@ describe("approval attachments", () => {
   })
 
   describe("approvalAttachmentDir", () => {
-    it("finds a dossier one level under the data root, as the job kit lays it out", async () => {
+    it("finds a dossier one level under the data root, as the CRM app lays it out", async () => {
       expect(await approvalAttachmentDir({ dossier: "acme/backend" }, root)).toBe(join(root, "kits", "acme", "backend"))
     })
 

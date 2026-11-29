@@ -29,7 +29,7 @@ worktree's tracked `data/`, not the real data.
    that does not list it sees no change at all (opt-in, same rule as every
    other passed variable).
 3. The registered `dataDir` wins over an ambient `AGENTPROTO_APP_DATA_DIR` of
-   the daemon process. Any other variable (for example `JOBKIT_DATA_DIR`) keeps
+   the daemon process. Any other variable (for example `CRM_DATA_DIR`) keeps
    today's behaviour: passed from the daemon environment when listed, and an
    app that ranks it above `AGENTPROTO_APP_DATA_DIR` keeps that precedence.
 4. Nothing else is added: no secret, no path other than `dataDir`, no

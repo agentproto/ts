@@ -505,13 +505,13 @@ describe("session_restart", () => {
       cwd: process.cwd(),
       agentSession: fakeAgentSession("hermes"),
       adapterSlug: "hermes",
-      exposedToolOptIn: ["jobkit_leads_upsert"],
+      exposedToolOptIn: ["crm_leads_upsert"],
     } as never)
-    expect(registry.get(prev.id)).toMatchObject({ exposedToolOptIn: ["jobkit_leads_upsert"] })
+    expect(registry.get(prev.id)).toMatchObject({ exposedToolOptIn: ["crm_leads_upsert"] })
     registry.kill(prev.id)
     const result = await client.callTool({ name: "session_restart", arguments: { idOrName: prev.id } })
     expect(result.isError).toBeFalsy()
-    expect(registry.get(toolJson(result).id as string)).toMatchObject({ exposedToolOptIn: ["jobkit_leads_upsert"] })
+    expect(registry.get(toolJson(result).id as string)).toMatchObject({ exposedToolOptIn: ["crm_leads_upsert"] })
     await close()
     registry.shutdown()
   })

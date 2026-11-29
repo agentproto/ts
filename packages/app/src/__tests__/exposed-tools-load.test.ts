@@ -91,10 +91,10 @@ describe("exposes.tools through loadAppHandle / defineApp", () => {
   const read = (id: string) => [`id: ${id}`, "access: read", `description: "Reads ${id}."`]
 
   it("loads exposes.prefix and exposes.tools onto the handle", async () => {
-    const app = await loadWith(exposesYaml("jobkit", [read("jobkit.list")], ["jobkit.list"]), [{ id: "jobkit.list" }])
-    expect(app.exposes.prefix).toBe("jobkit")
+    const app = await loadWith(exposesYaml("crm", [read("crm.list")], ["crm.list"]), [{ id: "crm.list" }])
+    expect(app.exposes.prefix).toBe("crm")
     expect(app.exposes.tools).toEqual([
-      { id: "jobkit.list", access: "read", description: "Reads jobkit.list." },
+      { id: "crm.list", access: "read", description: "Reads crm.list." },
     ])
   })
 
@@ -127,49 +127,49 @@ describe("exposes.tools through loadAppHandle / defineApp", () => {
   it("refuses access: read on a tool tagged mutator or write", async () => {
     for (const tag of ["mutator", "write"]) {
       await expect(
-        loadWith(exposesYaml("jobkit", [read("jobkit.save")], ["jobkit.save"]), [{ id: "jobkit.save", tags: [tag] }]),
+        loadWith(exposesYaml("crm", [read("crm.save")], ["crm.save"]), [{ id: "crm.save", tags: [tag] }]),
       ).rejects.toThrow(/access: read.*(mutator|write)|(mutator|write).*access: read/)
     }
   })
 
   it("refuses access: read on a tool that declares mutates", async () => {
     await expect(
-      loadWith(exposesYaml("jobkit", [read("jobkit.save")], ["jobkit.save"]), [
-        { id: "jobkit.save", mutates: ["fs"] },
+      loadWith(exposesYaml("crm", [read("crm.save")], ["crm.save"]), [
+        { id: "crm.save", mutates: ["fs"] },
       ]),
     ).rejects.toThrow(/mutates/)
   })
 
   it("accepts access: write on a tool tagged mutator", async () => {
     const app = await loadWith(
-      exposesYaml("jobkit", [["id: jobkit.save", "access: write", 'description: "Saves."']], ["jobkit.save"]),
-      [{ id: "jobkit.save", tags: ["mutator"] }],
+      exposesYaml("crm", [["id: crm.save", "access: write", 'description: "Saves."']], ["crm.save"]),
+      [{ id: "crm.save", tags: ["mutator"] }],
     )
     expect(app.exposes.tools?.[0]?.access).toBe("write")
   })
 
   it("refuses an id that is not a bundled TOOL.md", async () => {
     await expect(
-      loadWith(exposesYaml("jobkit", [read("jobkit.ghost")], ["jobkit.ghost"]), []),
-    ).rejects.toThrow(/jobkit\.ghost.*TOOL\.md/)
+      loadWith(exposesYaml("crm", [read("crm.ghost")], ["crm.ghost"]), []),
+    ).rejects.toThrow(/crm\.ghost.*TOOL\.md/)
   })
 
   it("loads an exposed id that is not in ui.tools (the daemon dispatches exposes.tools itself)", async () => {
-    const app = await loadWith(exposesYaml("jobkit", [read("jobkit.list")], ["jobkit.other"]), [{ id: "jobkit.list" }])
-    expect(app.exposes.tools?.map(t => t.id)).toEqual(["jobkit.list"])
+    const app = await loadWith(exposesYaml("crm", [read("crm.list")], ["crm.other"]), [{ id: "crm.list" }])
+    expect(app.exposes.tools?.map(t => t.id)).toEqual(["crm.list"])
   })
 
   it("refuses an approval* id", async () => {
     await expect(
-      loadWith(exposesYaml("jobkit", [read("approval_request")], ["approval_request"]), []),
+      loadWith(exposesYaml("crm", [read("approval_request")], ["approval_request"]), []),
     ).rejects.toThrow(/approval/)
   })
 
   it("refuses two entries that compute the same MCP name", async () => {
     await expect(
       loadWith(
-        exposesYaml("jobkit", [read("jobkit.a.b"), read("jobkit.a_b")], ["jobkit.a.b", "jobkit.a_b"]),
-        [{ id: "jobkit.a.b" }, { id: "jobkit.a_b" }],
+        exposesYaml("crm", [read("crm.a.b"), read("crm.a_b")], ["crm.a.b", "crm.a_b"]),
+        [{ id: "crm.a.b" }, { id: "crm.a_b" }],
       ),
     ).rejects.toThrow(/same MCP name/)
   })

@@ -460,11 +460,11 @@ describe("continueAgentSessionFresh", () => {
       ok: true,
       descriptor: { id: "sess_new" } as SessionDescriptor,
     })
-    const prev = { ...makePrev(), exposedToolOptIn: ["jobkit_leads_upsert"] } as unknown as SessionDescriptor
+    const prev = { ...makePrev(), exposedToolOptIn: ["crm_leads_upsert"] } as unknown as SessionDescriptor
     await continueAgentSessionFresh({ registry: fakeRegistry, resolveAgentAdapter: fakeResolveAdapter }, prev, {
       baseDir: "/tmp/checkpoints",
     })
-    expect(fakeRegistry.setExposedToolOptIn).toHaveBeenCalledWith("sess_new", ["jobkit_leads_upsert"])
+    expect(fakeRegistry.setExposedToolOptIn).toHaveBeenCalledWith("sess_new", ["crm_leads_upsert"])
     const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
     expect((input as unknown as Record<string, unknown>).exposedToolOptIn).toBeUndefined()
 

@@ -257,9 +257,9 @@ describe("spawnAgentSession", () => {
 
   it("stamps meta.appAgent from an app_run `appId` only, and a child of that session does not inherit it", async () => {
     const { deps } = baseDeps()
-    const app = await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", appId: "@acme/job-kit" })
+    const app = await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", appId: "@acme/crm-app" })
     if (!app.ok) throw new Error("expected spawn")
-    expect(app.descriptor.meta?.[APP_AGENT_META_KEY]).toBe("@acme/job-kit")
+    expect(app.descriptor.meta?.[APP_AGENT_META_KEY]).toBe("@acme/crm-app")
 
     const child = await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", parentSessionId: app.descriptor.id })
     if (!child.ok) throw new Error("expected spawn")

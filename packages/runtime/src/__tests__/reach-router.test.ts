@@ -135,7 +135,7 @@ describe("REACH router", () => {
   const request = (over: { channels?: ("telegram" | "ui_card")[]; reach?: ApprovalReachOption; expiresInMs?: number } = {}): ApprovalRecord =>
     engine.request(
       {
-        kind: "jobkit.submit",
+        kind: "crm.submit",
         title: "Submit the form for Acme",
         preview: { summary: "Submit the filled form for Backend Engineer at Acme", recipe: "legacy" },
         payload: { requestId: "req_1" },
@@ -185,7 +185,7 @@ describe("REACH router", () => {
       urgency: "normal",
       dedupeKey: `approval:${record.id}`,
       expiresAt: record.expiresAt,
-      source: { kind: "jobkit.submit", appId: "@acme/job-application-kit", sessionId: "sess_emploi" },
+      source: { kind: "crm.submit", appId: "@acme/job-application-kit", sessionId: "sess_emploi" },
       ask: { ref: record.id, options: ["approve", "deny"] },
     })
     expect(call.body.message).not.toHaveProperty("recipe")

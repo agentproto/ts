@@ -2,7 +2,7 @@
  * "Does this session still hold an approval?": the one predicate behind the
  * two protections that keep a session's Bureau tabs alive.
  *
- * An approval card (`approval_request`, e.g. a job-kit submit card) is rendered
+ * An approval card (`approval_request`, e.g. a crm-app submit card) is rendered
  * in a Bureau tab that belongs to the requesting session. Tearing the session
  * down closes that tab (the exit path revokes the session's AIP-59 token, and
  * the Bureau closes what the token owned), so a human who then approves finds

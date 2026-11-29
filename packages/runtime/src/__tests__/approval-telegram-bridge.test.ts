@@ -703,7 +703,7 @@ describe("createApprovalTelegramBridge", () => {
       return String(tg.calls[0]!.body.text)
     }
 
-    it("keeps a card shaped like a job kit decision under 1800 characters", async () => {
+    it("keeps a card shaped like a CRM app decision under 1800 characters", async () => {
       const answers = `${"Answer line about the candidate and the role. ".repeat(60)}`.slice(0, 2400)
       const html = await cardFor({
         summary: "Decide: acme/backend, round 2",
@@ -914,7 +914,7 @@ describe("createApprovalTelegramBridge", () => {
       bridge.stop()
     })
 
-    it("reads the job kit shape ({ filename, mimeType }): a Files line, no upload by default", async () => {
+    it("reads the CRM app shape ({ filename, mimeType }): a Files line, no upload by default", async () => {
       const bridge = makeBridge({ attachmentDir: () => dossier })
       bridge.start()
       request(

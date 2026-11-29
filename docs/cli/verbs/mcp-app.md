@@ -88,7 +88,7 @@ gateway builds its tool list per request). Per-agent policy:
 
 - `access: read` tools are visible to every caller.
 - `write` and `approve` tools are visible only to a caller whose AGENT.md opted
-  in: `tools: [{ kind: mcp, server: agentproto, allow: [jobkit_leads_upsert] }]`
+  in: `tools: [{ kind: mcp, server: agentproto, allow: [crm_leads_upsert] }]`
   (exact names). The opt-in is stored on the session descriptor, like
   the deny grants.
 - A deny grant, `denyTools` or an allow subset always wins: the exposed tools are

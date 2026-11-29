@@ -120,7 +120,7 @@ async function realDir(path: string): Promise<string | undefined> {
  * The folder an approval's attachments are relative to, inside the data root
  * of the app that opened it: `preview.attachmentsDir` when given, else
  * `preview.dossier`, else the data root itself. A `dossier` that is not a
- * direct child of the data root is looked up one level down (the job kit keeps
+ * direct child of the data root is looked up one level down (the CRM app keeps
  * `<company>/<role>` under `kits/`), and only when exactly one folder matches.
  * Undefined when nothing matches or the folder would leave the data root.
  */
