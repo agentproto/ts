@@ -3328,6 +3328,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@agentproto/billing':
+        specifier: workspace:*
+        version: link:../billing
       '@agentproto/provider-presets':
         specifier: workspace:*
         version: link:../provider-presets
