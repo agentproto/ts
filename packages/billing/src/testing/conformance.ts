@@ -419,6 +419,35 @@ export function billingConformanceCases(ctx: BillingConformanceContext): Conform
     const other = await applyPayment(deps, { ...g, offerId: "pack-20", amountMinor: 2500 })
     eq(other.status, "conflict", "completing a refused fact with another amount")
   })
+  add("BILL-PAY-OWNER", "a fact of one movement with another owner writes nothing and is a conflict, never a second mint (rule 2)", async () => {
+    const { deps, storage, m } = world()
+    const f = pay()
+    await applyPayment(deps, f)
+    const before = (await storage.loadEvents("acme")).length
+    const other = await applyPayment(deps, { ...f, owner: { orgId: "other" } })
+    eq(other.status, "conflict", "the same movement for another owner")
+    if (other.status === "conflict") {
+      eq(other.recorded.amountMinor, 2000, "recorded amount")
+      eq(other.recordedAccountId, "acme", "recorded account")
+      eq(other.receivedAccountId, "other", "received account")
+    }
+    eq((await storage.loadEvents("other")).length, 0, "the other account's journal")
+    eq(await credits(storage, "other", m), 0, "credits minted on the other account")
+    eq((await storage.loadEvents("acme")).length, before, "the first account's journal")
+    // A refused first fact keeps its owner too: its completion for another owner is a conflict.
+    const g = pay({ offerId: "unknown-offer" })
+    await applyPayment(deps, g)
+    const moved = await applyPayment(deps, { ...g, offerId: "pack-20", owner: { orgId: "other" } })
+    eq(moved.status, "conflict", "completing a refused fact for another owner")
+    if (moved.status === "conflict") {
+      eq(moved.recordedAccountId, "acme", "recorded account of the refused fact")
+      eq(moved.receivedAccountId, "other", "received account of the refused fact")
+    }
+    eq((await storage.loadEvents("other")).length, 0, "the other account's journal after the refused fact")
+    // The same owner still replays.
+    eq((await applyPayment(deps, f)).status, "replayed", "the first owner's replay")
+    eq((await applyPayment(deps, { ...g, offerId: "pack-20" })).status, "applied", "the refused fact completed by its own owner")
+  })
   add("BILL-PAY-TAX-EXCL", "a tax added on top of the price is accepted, an inclusive amount over the price is not (rule 1)", async () => {
     const { deps, storage, m } = world()
     const ok = await applyPayment(deps, pay({ amountMinor: 2400, taxMinor: 400, taxBehavior: "exclusive" }))
@@ -456,6 +485,28 @@ export function billingConformanceCases(ctx: BillingConformanceContext): Conform
     const paid = pay({ offerId: "plan-trial", amountMinor: 500 })
     await applyPayment(deps, paid)
     eq((await state.getPeriod(paid.movement))?.startAt, T0 + 14 * DAY, "first paid period starts at the trial end")
+  })
+
+  add("BILL-PAY-COUPON-100", "a 100 percent coupon on a subscription with a trial is a full-price payment, not a trial; the core does not limit trials (rule 42)", async () => {
+    const { deps, storage, state, m } = world()
+    const f = pay({ offerId: "plan-promo-trial", amountMinor: 0, discountMinor: 500 })
+    eq((await applyPayment(deps, f)).status, "applied", "a payment brought to zero by a coupon")
+    const p = await state.getPeriod(f.movement)
+    check(p !== null && p.trial !== true, "the 100 percent coupon opened a trial")
+    check(p !== null && p.endAt - p.startAt > 27 * DAY, "the period is not a full billing interval")
+    const events = await storage.loadEvents("acme")
+    const fiat = events.find(e => e.id === `${f.movement}:fiat`)
+    check(fiat !== undefined && fiat.kind === "mint" && fiat.amount === 0, "no zero-amount fiat lot was minted")
+    eq(await credits(storage, "acme", m), 60_000, "includes of a full period")
+    check((await activeFeatures(deps, "acme")).includes("pro"), "the features are not open")
+    eq((await listOwed(storage, "acme", ctx.clock.nowMs())).length, 0, "owed after a 100 percent coupon")
+    eq((await applyPayment(deps, f)).status, "replayed", "the same coupon payment again")
+    // A zero payment with no discount on the same offer is a trial; trials are not limited by the core.
+    for (let i = 0; i < 3; i++) {
+      const t = pay({ offerId: "plan-trial", amountMinor: 0, owner: { orgId: "repeat" } })
+      eq((await applyPayment(deps, t)).status, "applied", `trial ${i + 1} of one owner`)
+    }
+    eq((await state.listPeriods({ accountId: "repeat" })).length, 3, "one period per trial movement")
   })
 
   // ── Refunds: cumulative share, reversal, call reference (rules 6, 7) ──

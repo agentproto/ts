@@ -86,6 +86,11 @@ offers:
     price: { model: subscription, amountMinor: 500, currency: EUR, interval: month }
     includes: [ { feature: credits, amountMinor: 60000, partition: "REF_CREDITS:subscription", rollover: none }, { feature: pro } ]
     subscription: { anchor: payment, grace: P7D, onUpgrade: none, trial: P14D }
+  - id: plan-promo-trial
+    price: { model: subscription, amountMinor: 500, currency: EUR, interval: month }
+    includes: [ { feature: credits, amountMinor: 60000, partition: "REF_CREDITS:subscription", rollover: none }, { feature: pro } ]
+    subscription: { anchor: payment, grace: P7D, onUpgrade: none, trial: P14D }
+    discounts: allow
   - id: bundle
     price: { model: one-time, amountMinor: 9900, currency: USD }
     includes: [ { feature: credits, amountMinor: 15000, partition: "REF_CREDITS:purchased" }, { feature: pro } ]
