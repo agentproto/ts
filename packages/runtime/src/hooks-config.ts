@@ -14,7 +14,7 @@
  * exactly as before this engine existed. A `"log"` rule only tags a match
  * for future observability (see PR 3's `tool_calls_list`) — it never
  * overrides the decision. An operator opts into enforcement explicitly by
- * writing a rule with `action:"hold"`, `"deny"`, or `"gate"` into their own
+ * writing a rule with `action:"hold"`, `"deny"`, `"gate"`, or `"approve"` into their own
  * `.agentproto/hooks.json` (workspace-local, gitignored — never shipped by
  * this repo).
  *
@@ -41,6 +41,28 @@
  * }
  * ```
  *
+ * ## THE `"approve"` ACTION
+ *
+ * `action:"approve"` asks for a pinned approval (the approvals engine) instead
+ * of a plain allow/reject prompt. It is enforced where the daemon has an
+ * approvals engine in reach: calls to imported MCP tools (`imported-call-gate.ts`).
+ * There the call is held until a human decides an approval whose payload is the
+ * exact `{alias, toolName, args}` about to be sent; the approval is consumed
+ * once, against the arguments actually forwarded, so it cannot be replayed or
+ * reused for different arguments. `approve.expiresInMs` sets how long the
+ * request can be decided (default 10 minutes). At the ACP permission seam an
+ * `approve` rule degrades to the same hold-for-human path as `hold`.
+ *
+ * ```json
+ * {
+ *   "id": "approve-transfer",
+ *   "plane": "semantic",
+ *   "match": { "tool": "imported:payments/create_transfer" },
+ *   "action": "approve",
+ *   "approve": { "expiresInMs": 300000 }
+ * }
+ * ```
+ *
  * ## Two planes, one config, an explicit tag
  *
  * Every rule declares `plane: "semantic" | "blast-radius"`. Plane 1
@@ -55,7 +77,7 @@
  * ## RISK-0 GUARD
  *
  * A rule tagged `intent:"security"` cannot compile to a `plane:"semantic"`
- * rule whose action is `"hold"`, `"deny"`, or `"gate"` — that combination is
+ * rule whose action is `"hold"`, `"deny"`, `"gate"`, or `"approve"` — that combination is
  * a false sense of safety: a Plane-1 hold/deny/gate never fires in bypass
  * posture, is invisible to in-process tools, and doesn't exist for the 3
  * opaque harnesses. Security intent must be expressed as
@@ -72,8 +94,8 @@ const HOOKS_CONFIG_REL = ".agentproto/hooks.json"
 export type HookPlane = "semantic" | "blast-radius"
 export type HookIntent = "workflow" | "security"
 /** `"log"` never changes the pre-exec decision — see module docblock. */
-export type HookAction = "log" | "allow" | "hold" | "deny" | "gate"
-export type HookDecision = "allow" | "hold" | "deny" | "gate"
+export type HookAction = "log" | "allow" | "hold" | "deny" | "gate" | "approve"
+export type HookDecision = "allow" | "hold" | "deny" | "gate" | "approve"
 
 export interface HookRuleMatch {
   /** Exact tool name ("Bash", "command_execute", …). Omitted or `"*"` matches any tool. */
@@ -99,6 +121,15 @@ export interface HookGateSpec {
   timeoutMs?: number
 }
 
+/**
+ * Options of an `action:"approve"` rule. Both fields are optional; omitted
+ * values use the defaults of the call site (10 minutes).
+ */
+export interface HookApproveSpec {
+  /** How long the approval request stays decidable, in milliseconds. */
+  expiresInMs?: number
+}
+
 export interface HookRule {
   id: string
   /** Which enforcement plane this rule needs — see module docblock. */
@@ -110,6 +141,8 @@ export interface HookRule {
   action: HookAction
   /** Required when `action === "gate"`; ignored otherwise. */
   gate?: HookGateSpec
+  /** Only valid with `action:"approve"`. */
+  approve?: HookApproveSpec
 }
 
 interface HooksConfigFile {
@@ -156,11 +189,12 @@ function validateHookRule(rule: unknown, index: number): HookRule {
     r.action !== "allow" &&
     r.action !== "hold" &&
     r.action !== "deny" &&
-    r.action !== "gate"
+    r.action !== "gate" &&
+    r.action !== "approve"
   ) {
     throw new HooksConfigError(
       `hooks.json rule "${id}" has invalid action ${JSON.stringify(r.action)} ` +
-        `(expected "log" | "allow" | "hold" | "deny" | "gate")`,
+        `(expected "log" | "allow" | "hold" | "deny" | "gate" | "approve")`,
     )
   }
   const action = r.action
@@ -169,7 +203,7 @@ function validateHookRule(rule: unknown, index: number): HookRule {
   if (
     intent === "security" &&
     plane === "semantic" &&
-    (action === "hold" || action === "deny" || action === "gate")
+    (action === "hold" || action === "deny" || action === "gate" || action === "approve")
   ) {
     throw new HooksConfigError(
       `hooks.json rule "${id}" declares intent:"security" with plane:"semantic" and action:${JSON.stringify(action)} — ` +
@@ -207,6 +241,31 @@ function validateHookRule(rule: unknown, index: number): HookRule {
     )
   }
 
+  let approve: HookApproveSpec | undefined
+  const approveRaw = r.approve
+  if (action === "approve") {
+    if (approveRaw !== undefined) {
+      if (!approveRaw || typeof approveRaw !== "object" || Array.isArray(approveRaw)) {
+        throw new HooksConfigError(`hooks.json rule "${id}" has an invalid "approve" (an object is expected)`)
+      }
+      const a = approveRaw as Record<string, unknown>
+      approve = {}
+      if (a.expiresInMs !== undefined) {
+        if (typeof a.expiresInMs !== "number" || !Number.isFinite(a.expiresInMs) || a.expiresInMs <= 0) {
+          throw new HooksConfigError(
+            `hooks.json rule "${id}" has an invalid approve.expiresInMs (a positive number of milliseconds is required)`,
+          )
+        }
+        approve.expiresInMs = a.expiresInMs
+      }
+    }
+  } else if (approveRaw !== undefined) {
+    throw new HooksConfigError(
+      `hooks.json rule "${id}" sets "approve" but action is ${JSON.stringify(action)} ` +
+        `("approve" is only valid with action:"approve")`,
+    )
+  }
+
   const matchRaw = r.match
   const match: HookRuleMatch = {}
   if (matchRaw && typeof matchRaw === "object") {
@@ -219,7 +278,7 @@ function validateHookRule(rule: unknown, index: number): HookRule {
     if (typeof m.pathGlob === "string") match.pathGlob = m.pathGlob
   }
 
-  return { id, plane, ...(intent ? { intent } : {}), match, action, ...(gate ? { gate } : {}) }
+  return { id, plane, ...(intent ? { intent } : {}), match, action, ...(gate ? { gate } : {}), ...(approve ? { approve } : {}) }
 }
 
 /** Parse + validate a raw `hooks.json` string. Throws `HooksConfigError` (or
