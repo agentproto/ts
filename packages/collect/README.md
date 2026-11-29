@@ -284,10 +284,11 @@ is a streamable-HTTP MCP client on Node built-ins: `initialize`,
   `aborted`, `network`) and keep the HTTP `status` and the JSON-RPC `code`.
 - Scrubbing. The configured header values (any length) and credentials in the
   endpoint URL are removed from remote data before it leaves the client, field
-  by field: text content, structured string values, error messages, error data
-  and causes (an abort or timeout cause is rebuilt from a scrubbed message).
-  Protocol control fields (`isError`, `type`, the shape of the result) are never
-  touched. A raw occurrence is replaced by `[redacted]`. A text that still
+  by field: every string of every content block (except its `type` and
+  `mimeType`), structured content (keys and values), tool descriptions, error
+  messages, error data and causes (an abort or timeout cause is rebuilt from a
+  scrubbed message). Protocol control fields (`isError`, `type`, the shape of
+  the result) are never touched. A raw occurrence is replaced by `[redacted]`. A text that still
   carries a value once its wrappers are removed (percent-encoding in either
   case, form `+`, JSON escapes such as `\uXXXX`, double encoding, inside JSON
   text), or whose result blocks carry it only when concatenated, cannot be cut

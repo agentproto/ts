@@ -147,7 +147,7 @@ export interface Scrubber {
   text(text: string): string
   /** Text blocks scrubbed one by one, then as their concatenation: a value split across blocks drops them all. */
   blocks(texts: string[]): string[]
-  /** String values of a JSON-like value (keys and structure untouched). Returns a copy. */
+  /** Every string value and key of a JSON-like value (the structure untouched). Returns a copy. */
   values<T>(value: T): T
   /** Does the text carry a value, in any supported form. */
   carries(text: string): boolean
@@ -180,7 +180,7 @@ export function createScrubber(values: string[]): Scrubber {
   const walk = (v: unknown): unknown => {
     if (typeof v === "string") return text(v)
     if (Array.isArray(v)) return v.map(walk)
-    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [text(k), walk(x)]))
     return v
   }
   return { text, blocks, values: <T>(v: T) => walk(v) as T, carries }
@@ -191,11 +191,23 @@ export function createRedactor(values: string[]): (text: string) => string {
   return createScrubber(values).text
 }
 
-/** Scrub the fields of a tool result that carry remote data; `isError`, `type` and the shape stay as they are. */
+/** Block fields that are protocol control, not remote data. */
+const CONTROL_FIELDS = new Set(["type", "mimeType"])
+
+/**
+ * Scrub a tool result: every string of every content block except its control
+ * fields (`type`, `mimeType`), the text blocks together (a value split across
+ * them is caught), and the whole `structuredContent` (keys too). `isError` and
+ * the shape of the result are never touched.
+ */
 function scrubResult(result: McpToolResult, scrubber: Scrubber): McpToolResult {
   const out: McpToolResult = { ...result }
   if (Array.isArray(result.content)) {
-    const blocks = result.content.map((b) => ({ ...b }))
+    const blocks = result.content.map((b) =>
+      b && typeof b === "object"
+        ? (Object.fromEntries(Object.entries(b).map(([k, v]) => [k, CONTROL_FIELDS.has(k) || (k === "text" && b.type === "text") ? v : scrubber.values(v)])) as McpContentBlock)
+        : b,
+    )
     const textIdx = blocks.map((b, i) => (b && b.type === "text" && typeof b.text === "string" ? i : -1)).filter((i) => i >= 0)
     const scrubbed = scrubber.blocks(textIdx.map((i) => blocks[i]!.text as string))
     textIdx.forEach((i, n) => {
@@ -533,7 +545,8 @@ export function createMcpClient(options: McpClientOptions): McpClient {
         cursor = result?.nextCursor
         if (!cursor) break
       }
-      return tools.map((t) => ({ ...t, ...(typeof t.description === "string" ? { description: scrub(t.description) } : {}) }))
+      // Every string of a tool except its name, which is protocol.
+      return tools.map((t) => ({ ...(scrubber.values(t) as McpTool), name: t.name }))
     },
     async callTool(name, args = {}, call = {}) {
       const result = await request("tools/call", { name, arguments: args }, call)

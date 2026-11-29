@@ -339,7 +339,8 @@ describe("scrubbing: wrapped forms, fields and causes", () => {
     expect(r.isError).toBe(true)
     expect(r.content![0]!.type).toBe("text")
     expect(r.content![0]!.text).toBe("[redacted] says [redacted] and [redacted]")
-    expect(r.content![1]).toEqual({ type: "image", data: "text", mimeType: "text" })
+    // Control fields stay; other strings of a non-text block are remote data and are scrubbed.
+    expect(r.content![1]).toEqual({ type: "image", data: "[redacted]", mimeType: "text" })
   })
 
   it("scrubs the cause of a timeout and of an abort", async () => {
@@ -358,6 +359,32 @@ describe("scrubbing: wrapped forms, fields and causes", () => {
       const chain = `${e.message} ${String((e.cause as Error | undefined)?.message)} ${String((e.cause as Error | undefined)?.stack)}`
       expect(chain).not.toContain("key-SECRET-777")
     }
+  })
+})
+
+describe("scrubbing reaches every remote string", () => {
+  const stubWith = (result: unknown): typeof fetch =>
+    (async (_u: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { id?: number; method: string }
+      if (body.method === "initialize") return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } }), { headers: { "content-type": "application/json" } })
+      if (body.id === undefined) return new Response(null, { status: 202 })
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }), { headers: { "content-type": "application/json" } })
+    }) as unknown as typeof fetch
+
+  it("scrubs resource blocks, structured content keys and values, and tool descriptions", async () => {
+    const secret = "key-ZZZ-4242"
+    const res = {
+      content: [{ type: "resource", resource: { uri: `file://x?k=${secret}`, text: `echo ${secret}` } }],
+      structuredContent: { [`k-${secret}`]: `v-${secret}`, nested: [secret] },
+    }
+    const c = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: stubWith(res), headers: { "x-key": secret } })
+    const r = await c.callTool("t")
+    expect(JSON.stringify(r)).not.toContain(secret)
+    expect(r.content![0]!.type).toBe("resource")
+    const list = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: stubWith({ tools: [{ name: "keep-name", title: `t ${secret}`, description: `d ${secret}`, inputSchema: { properties: { a: { description: secret } } } }] }), headers: { "x-key": secret } })
+    const tools = await list.listTools()
+    expect(JSON.stringify(tools)).not.toContain(secret)
+    expect(tools[0]!.name).toBe("keep-name")
   })
 })
 

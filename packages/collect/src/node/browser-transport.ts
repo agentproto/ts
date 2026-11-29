@@ -816,8 +816,8 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     async open(url) {
       const blank = url === "about:blank"
       if (!blank && !originOf(url)) throw new TransportError("blocked", `cannot open ${url}: only http and https pages`)
-      // Refused before a tab is created.
-      if (!blank && used >= maxPages) throw new TransportError("blocked", `page cap reached (${maxPages} pages in this run)`)
+      // Refused before a tab is created. A blank tab counts too: the cap bounds what the browser is asked to hold.
+      if (used >= maxPages) throw new TransportError("blocked", `page cap reached (${maxPages} pages in this run)`)
       await pause()
       // A full random token: no page can produce this URL by chance or by guessing.
       const marker = `data:text/html,collect-${globalThis.crypto.randomUUID()}`
@@ -857,6 +857,7 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
         throw e
       }
       pending.delete(marker)
+      if (blank) used++
       // Id of the page handed out: unique even when the browser reuses tab ids.
       const id = `${tab}#${++seq}`
       const entry: Tab = { tab, url: marker, marker }

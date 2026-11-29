@@ -824,6 +824,18 @@ describe("page actions", () => {
     expectClean(server, transport)
   })
 
+  it("counts a blank tab against the page cap", async () => {
+    const { server, transport } = await setup({}, { maxPages: 2 })
+    const a = await transport.open("about:blank")
+    const b = await transport.open("about:blank")
+    const e = await fail(transport.open("about:blank"))
+    expect(e.cause).toBe("blocked")
+    expect(server.opened).toHaveLength(2)
+    await transport.close(a)
+    await transport.close(b)
+    expectClean(server, transport)
+  })
+
   it("probes with a safe data URL and 1+1", async () => {
     const { server, transport } = await setup()
     expect(await transport.probe()).toBe(2)
