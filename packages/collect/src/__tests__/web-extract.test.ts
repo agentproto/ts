@@ -374,3 +374,72 @@ describe("review follow-ups (round 3)", () => {
     expect(r.notes).toEqual(["too_complex"])
   })
 })
+
+describe("final review items", () => {
+  it("furniture nested deeper than the depth limit is still left out", () => {
+    const deep = "<div>".repeat(260)
+    const html = page("", `<article>${para()}</article>${deep}<nav><p>${words}NAVMARK</p></nav><div class="comments"><p>${words}COMMENTMARK</p></div>`)
+    const r = extractArticle(html, URL1)
+    expect(r.text).not.toContain("NAVMARK")
+    expect(r.text).not.toContain("COMMENTMARK")
+    expect(r.text).toContain("Some plain words")
+  })
+
+  it("a hidden recaptcha script does not turn a short article into a challenge", () => {
+    const short = `<article><p>The council met on Tuesday and approved the new ferry timetable after a long debate, officials said.</p></article>`
+    const hidden = extractArticle(page("", `${short}<div hidden><script src="https://www.google.com/recaptcha/api.js"></script></div>`), URL1)
+    expect(hidden.extraction).toBe("ok")
+    const footer = extractArticle(page("", `${short}<footer><script src="https://www.google.com/recaptcha/api.js"></script></footer>`), URL1)
+    expect(footer.extraction).toBe("ok")
+    // A head marker with almost no content is still a challenge.
+    const real = extractArticle(page(`<script src="/cdn-cgi/challenge-platform/h/b/orchestrate.js"></script>`, `<p>Please wait.</p>`), URL1)
+    expect(real.extraction).toBe("blocked")
+  })
+
+  it("a web page node's main entity wins over another object that also names one", () => {
+    const ld = [
+      { "@type": "Article", url: URL1, mainEntity: { "@type": "Article", author: "Decoy Person" } },
+      { "@type": "ItemPage", url: URL1, mainEntity: { "@type": "NewsArticle", author: "Page Person" } },
+    ]
+    expect(extractArticle(page(`<script type="application/ld+json">${JSON.stringify(ld)}</script>`, para()), URL1).author).toBe("Page Person")
+  })
+
+  const latin = (s: string) => Uint8Array.from(Array.from(s, (c) => c.charCodeAt(0)))
+  it("skips a declaration the decoder does not know and keeps scanning", () => {
+    expect(charsetOf(latin(`<meta charset="x-bogus-charset"><meta charset="windows-1252">`))).toBe("windows-1252")
+    expect(charsetOf(latin(`<meta charset="x-bogus">`))).toBe("utf-8")
+    expect(charsetOf(latin("<p>x"), "text/html; charset=x-bogus")).toBe("utf-8")
+  })
+  it("reads a UTF-16 meta as UTF-8 and x-user-defined as windows-1252", () => {
+    expect(charsetOf(latin(`<meta charset="utf-16">`))).toBe("utf-8")
+    expect(charsetOf(latin(`<meta http-equiv="content-type" content="text/html; charset=UTF-16LE">`))).toBe("utf-8")
+    expect(charsetOf(latin(`<meta charset="x-user-defined">`))).toBe("windows-1252")
+  })
+  it("needs a real boundary after </script", () => {
+    expect(charsetOf(latin(`<script>x</scriptx><meta charset="windows-1251"></script><meta charset="windows-1252">`))).toBe("windows-1252")
+    expect(charsetOf(latin(`<script>x</script ><meta charset="windows-1251">`))).toBe("windows-1251")
+  })
+
+  it("rejects every unrecognised or impossible text date shape", () => {
+    expect(normalizeDate("2026/02/30 GMT")).toBeUndefined()
+    expect(normalizeDate("2026/03/04 09:30 GMT")).toBe("2026-03-04T09:30:00Z")
+    expect(normalizeDate("some words GMT")).toBeUndefined()
+    expect(normalizeDate("tomorrow 10:00 UTC")).toBeUndefined()
+    expect(normalizeDate("Wed, 04 Mar 2026 09:30:00 +2575")).toBeUndefined()
+  })
+
+  it("counts the linked text of a <pre> in the link density", () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `<a href="https://l${i}.example.test/">https://l${i}.example.test/a-long-listed-address</a>`).join("\n")
+    const r = extractArticle(page("", `<article><p>Links collected from the notes, kept short here for the test.</p><pre>${lines}</pre></article>`), URL1)
+    expect(r.extraction).toBe("empty")
+  })
+
+  it("charges the link budget only for the blocks that are kept", () => {
+    const first = `<p>${words}<a href="https://a.example.test/">a</a> <a href="https://b.example.test/">b</a></p>`
+    const cutOff = `<p>${"More words in a long paragraph that crosses the text cap of this test. ".repeat(10)}${Array.from({ length: 8 }, (_, i) => `<a href="https://x${i}.example.test/">x</a>`).join(" ")}</p>`
+    const r = extractArticle(page("", `<article>${first}${cutOff}</article>`), URL1, { maxChars: 300, maxLinks: 3 })
+    expect(r.textTruncated).toBe(true)
+    expect(r.outboundLinks).toEqual(["https://a.example.test", "https://b.example.test"])
+    expect(r.notes).not.toContain("link_cap")
+  })
+})

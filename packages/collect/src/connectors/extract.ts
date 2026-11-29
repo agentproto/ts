@@ -261,7 +261,10 @@ function renderBlocks(
   let hasMedia = false
   let total = 0
   let full = false
-  const distinct = new Set<string>()
+  // A memory guard only: the link budget itself is charged later, on the blocks that are kept.
+  const guard = Math.max(maxLinks * 8, 5000)
+  let seenCount = 0
+  const seenAny = new Set<string>()
   let linkCapped = false
   const flush = () => {
     const text = cur.replace(/[ \t\r\f\v ]+/g, " ").replace(/ ?\n ?/g, "\n").trim()
@@ -278,13 +281,15 @@ function renderBlocks(
     if (href === undefined) return
     const link = linkOf(href)
     if (!link) return
-    // The cap counts distinct URLs; a repeated one costs nothing.
-    if (distinct.has(link)) return
-    if (distinct.size >= maxLinks) {
-      linkCapped = true
-      return
+    if (into.includes(link)) return
+    if (!seenAny.has(link)) {
+      if (seenCount >= guard) {
+        linkCapped = true
+        return
+      }
+      seenCount++
+      seenAny.add(link)
     }
-    distinct.add(link)
     into.push(link)
   }
   const dropped = (el: HtmlElement): boolean => {
@@ -315,9 +320,10 @@ function renderBlocks(
       flush()
       // Whitespace is kept, hidden and noise elements are not read, links are kept.
       const links: string[] = []
-      const raw = preText(el, (href) => addLink(href, links)).trimEnd().replace(/^\n+/, "")
+      const linked = { chars: 0 }
+      const raw = preText(el, (href) => addLink(href, links), linked, false).trimEnd().replace(/^\n+/, "")
       if (raw.trim()) {
-        blocks.push({ text: raw, links, linkChars: 0 })
+        blocks.push({ text: raw, links, linkChars: Math.min(linked.chars, raw.length) })
         total += raw.length + 2
         if (total > maxChars) full = true
       }
@@ -337,12 +343,16 @@ function renderBlocks(
   return { blocks, hasMedia, full, linkCapped }
 }
 
-function preText(node: HtmlNode, onLink: (href: string | undefined) => void): string {
-  if (node.type === "text") return node.value
+/** Text of a `<pre>`: whitespace kept, noise left out; the visible text inside links is counted into `linked`. */
+function preText(node: HtmlNode, onLink: (href: string | undefined) => void, linked: { chars: number }, inLink: boolean): string {
+  if (node.type === "text") {
+    if (inLink) linked.chars += node.value.trim().length
+    return node.value
+  }
   if (node.dead) return ""
   if (node.tag === "br") return "\n"
   if (node.tag === "a") onLink(node.attrs.href)
-  return node.children.map((c) => preText(c, onLink)).join("")
+  return node.children.map((c) => preText(c, onLink, linked, inLink || node.tag === "a")).join("")
 }
 
 function countWords(text: string): number {
@@ -369,18 +379,23 @@ function validDay(y: number, m: number, d: number): boolean {
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
-/** The day, month and time of a text date must exist before the date is converted (no "30 Feb"). */
+/**
+ * A text date is read only in a shape that is recognised (a spelled-out month,
+ * `YYYY-M-D`, `YYYY/M/D` or `M/D/YYYY`), and its day, month, time and zone
+ * offset must exist before the date is converted (no "30 Feb", no hour 25).
+ */
 function textDateIsReal(v: string): boolean {
   const monthOf = (name: string) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1
   const dmy = /\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})\b/.exec(v)
   const mdy = /\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/.exec(v)
-  const ymd = /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/.exec(v)
+  const ymd = /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/.exec(v)
   const slash = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/.exec(v)
-  // The first form found decides; a text with none of them is left to Date.parse, which rejects what it cannot read.
   const parts = dmy ? [+dmy[1]!, monthOf(dmy[2]!), +dmy[3]!] : mdy ? [+mdy[2]!, monthOf(mdy[1]!), +mdy[3]!] : ymd ? [+ymd[3]!, +ymd[2]!, +ymd[1]!] : slash ? [+slash[2]!, +slash[1]!, +slash[3]!] : undefined
-  if (parts && !validDay(parts[2]!, parts[1]!, parts[0]!)) return false
+  if (!parts || !validDay(parts[2]!, parts[1]!, parts[0]!)) return false
   const time = /\b(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(v)
-  return !time || (+time[1]! <= 23 && +time[2]! <= 59 && +(time[3] ?? 0) <= 59)
+  if (time && !(+time[1]! <= 23 && +time[2]! <= 59 && +(time[3] ?? 0) <= 59)) return false
+  const offset = /\s[+-](\d{2}):?(\d{2})\b/.exec(v)
+  return !offset || (+offset[1]! <= 23 && +offset[2]! <= 59)
 }
 
 /**
@@ -520,6 +535,15 @@ function visibleText(node: HtmlNode): string {
   return node.children.map(visibleText).join("")
 }
 
+/** A script is eligible when no ancestor other than `head` is noise (hidden, furniture, a modal...). */
+function liveScript(el: HtmlElement): boolean {
+  for (let p = el.parent; p; p = p.parent) {
+    if (p.tag === "head" || p.tag === "html" || p.tag === "#root") continue
+    if (isNoise(p) || skipSubtree(p)) return false
+  }
+  return true
+}
+
 function inFurniture(el: HtmlElement): boolean {
   for (let p: HtmlElement | undefined = el; p; p = p.parent) {
     if (p.tag === "footer" || p.tag === "nav" || p.tag === "aside") return true
@@ -593,7 +617,8 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
         if (!el.dead) h1s.push(collapse(textOf(el)))
         break
       case "script":
-        if (CHALLENGE_SCRIPT.test(el.attrs.src ?? "") && !inFurniture(el)) scriptMarker = true
+        // Only a script of the head or of a live region counts; one inside hidden or furniture markup does not.
+        if (CHALLENGE_SCRIPT.test(el.attrs.src ?? "") && liveScript(el)) scriptMarker = true
         break
       case "time":
         if (el.attrs.datetime && !inFurniture(el)) times.push({ value: el.attrs.datetime, inArticle: hasAncestor(el, ["article", "main"]) })
@@ -668,10 +693,10 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
     return isObject(d) && hasArticleType(d) ? d : undefined
   }
   // A page object for this very URL that names its main entity decides first.
-  const explicit = ld.objects
-    .filter((o) => o.mainEntity !== undefined && [o.url, o["@id"]].some(isThisPage))
-    .flatMap((o) => asArray(o.mainEntity as unknown).map(asArticle))
-    .find((a) => a !== undefined)
+  const holders = ld.objects.filter((o) => o.mainEntity !== undefined && [o.url, o["@id"]].some(isThisPage))
+  const isPage = (o: Json) => asArray(o["@type"] as string | string[] | undefined).some((t) => typeof t === "string" && /(?:^|[:/])\w*Page$/.test(t))
+  // A web page node decides before any other object that happens to name a main entity.
+  const explicit = [...holders.filter(isPage), ...holders.filter((o) => !isPage(o))].flatMap((o) => asArray(o.mainEntity as unknown).map(asArticle)).find((a) => a !== undefined)
   const viaMainEntity = ld.objects.flatMap((o) => ["mainEntity", "mainEntityOfPage"].flatMap((k) => asArray(o[k] as unknown).map(asArticle))).filter((v): v is Json => v !== undefined)
   const article = explicit ?? typed.find((o) => refsOf(o).some(isThisPage)) ?? viaMainEntity[0] ?? typed[0]
 
@@ -739,17 +764,23 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
     kept++
   }
   if (rendered.full) notes.push("text_cap")
-  if (rendered.linkCapped) notes.push("link_cap")
   // Only the links of the text that was kept.
   const seen = new Set<string>()
   const outbound: string[] = []
+  let linkCapped = rendered.linkCapped
   for (const b of blocks.slice(0, kept)) {
     for (const l of b.links) {
       if (seen.has(l)) continue
+      // The distinct-URL budget is charged here, on retained blocks only.
+      if (seen.size >= maxLinks) {
+        linkCapped = true
+        continue
+      }
       seen.add(l)
       outbound.push(l)
     }
   }
+  if (linkCapped) notes.push("link_cap")
 
   // Author.
   const chosen = asArray(article?.author as unknown).map((a) => deref(ld, a))
@@ -850,6 +881,23 @@ function tagEnd(text: string, from: number): number {
 const PRESCAN_BYTES = 8192
 
 /**
+ * The label of an encoding the decoder knows, or undefined. A `<meta>` that
+ * says UTF-16 is read as UTF-8 and `x-user-defined` as windows-1252 (the HTML
+ * label remapping), because the page was evidently not served as UTF-16.
+ */
+function supportedLabel(label: string | undefined, fromMeta = true): string | undefined {
+  const l = label?.trim().toLowerCase()
+  if (!l) return undefined
+  if (fromMeta && l === "x-user-defined") return "windows-1252"
+  try {
+    const name = new TextDecoder(l).encoding
+    return fromMeta && (name === "utf-16le" || name === "utf-16be") ? "utf-8" : l
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Charset named by a `<meta>` among the first bytes, following the HTML
  * prescan: comments are skipped, other tags are skipped whole (their
  * attributes included), and the text of `script`, `style`, `title` and
@@ -894,18 +942,22 @@ function sniffCharset(bytes: Uint8Array): string | undefined {
       for (const a of head.slice(i + 1 + m[0].length - 1, end).matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
         if (!attrs.has(a[1]!.toLowerCase())) attrs.set(a[1]!.toLowerCase(), a[2] ?? a[3] ?? a[4] ?? "")
       }
-      const direct = attrs.get("charset")
-      if (direct) return direct.trim()
+      // A declaration naming an encoding the decoder does not know is skipped and the scan goes on.
+      const direct = supportedLabel(attrs.get("charset"))
+      if (direct) return direct
       if (attrs.get("http-equiv")?.toLowerCase() === "content-type") {
-        const found = /charset\s*=\s*["']?([\w:.-]+)/i.exec(attrs.get("content") ?? "")
-        if (found) return found[1]
+        const found = supportedLabel(/charset\s*=\s*["']?([\w:.-]+)/i.exec(attrs.get("content") ?? "")?.[1])
+        if (found) return found
       }
     }
     i = end + 1
     if (!m[1] && (name === "script" || name === "style" || name === "title" || name === "textarea")) {
-      const close = head.toLowerCase().indexOf(`</${name}`, i)
-      if (close === -1) return undefined
-      i = close
+      // The closing tag needs a real boundary after its name (`</scriptx>` closes nothing).
+      const closer = new RegExp(`</${name}[\\s/>]`, "ig")
+      closer.lastIndex = i
+      const close = closer.exec(head)
+      if (!close) return undefined
+      i = close.index
     }
   }
   return undefined
@@ -916,13 +968,8 @@ export function charsetOf(bytes: Uint8Array, contentType?: string): string {
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return "utf-8"
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le"
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be"
-  const label = (contentType ? /charset\s*=\s*["']?([\w:.-]+)/i.exec(contentType)?.[1] : undefined) ?? sniffCharset(bytes) ?? "utf-8"
-  try {
-    new TextDecoder(label)
-    return label.toLowerCase()
-  } catch {
-    return "utf-8"
-  }
+  const header = supportedLabel(contentType ? /charset\s*=\s*["']?([\w:.-]+)/i.exec(contentType)?.[1] : undefined, false)
+  return header ?? sniffCharset(bytes) ?? "utf-8"
 }
 
 export function decodeHtml(bytes: Uint8Array, contentType?: string): string {

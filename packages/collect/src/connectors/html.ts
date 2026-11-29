@@ -117,14 +117,6 @@ export function parseHtml(html: string, options: ParseHtmlOptions = {}): ParsedH
     }
     if (node.nodeName.startsWith("#")) continue
     const source = node as DefaultTreeAdapterMap["element"]
-    if (depth >= MAX_DEPTH) {
-      if (++count > maxNodes) {
-        capped = true
-        break
-      }
-      push(source.childNodes as P5Node[], parent, depth)
-      continue
-    }
     if (++count > maxNodes) {
       capped = true
       break
@@ -132,6 +124,11 @@ export function parseHtml(html: string, options: ParseHtmlOptions = {}): ParsedH
     const attrs: Record<string, string> = {}
     for (const a of source.attrs) if (!(a.name in attrs)) attrs[a.name] = a.value
     const el: HtmlElement = { type: "element", tag: source.tagName, attrs, children: [], parent }
+    if (depth >= MAX_DEPTH) {
+      // Too deep to keep as a level: furniture is still left out, anything else is merged into its ancestor.
+      if (!options.skip?.(el)) push(source.childNodes as P5Node[], parent, depth)
+      continue
+    }
     parent.children.push(el)
     if (options.skip?.(el)) continue
     push(source.childNodes as P5Node[], el, depth + 1)
