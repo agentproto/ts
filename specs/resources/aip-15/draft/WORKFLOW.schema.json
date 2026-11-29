@@ -174,7 +174,7 @@
             "ref": {
               "type": "string",
               "minLength": 1,
-              "description": "Ref to a published or local ROUTINE.md (AIP-41), e.g. \"@agentik/routines-standard/daily-9am-utc\"."
+              "description": "Ref to a published or local ROUTINE.md (AIP-41), e.g. \"@acme/routines-standard/daily-9am-utc\"."
             }
           }
         },

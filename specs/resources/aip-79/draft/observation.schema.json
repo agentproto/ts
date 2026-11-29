@@ -1,0 +1,645 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentproto.sh/docs/aip-79/observation.schema.json",
+  "title": "collect.observation/v1",
+  "description": "One append-only reading of an item's counters. A counter is never both in metrics and in missing; every rawValues key is a metrics key.",
+  "type": "object",
+  "properties": {
+    "itemId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "measuredAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+    },
+    "metrics": {
+      "default": {},
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "enum": [
+          "views",
+          "likes",
+          "reposts",
+          "replies",
+          "bookmarks",
+          "points",
+          "comments",
+          "reactions",
+          "score",
+          "rating",
+          "helpfulVotes"
+        ]
+      },
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "partMetrics": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string",
+          "enum": [
+            "views",
+            "likes",
+            "reposts",
+            "replies",
+            "bookmarks",
+            "points",
+            "comments",
+            "reactions",
+            "score",
+            "rating",
+            "helpfulVotes"
+          ]
+        },
+        "additionalProperties": {
+          "type": "number"
+        }
+      }
+    },
+    "rawValues": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "enum": [
+          "views",
+          "likes",
+          "reposts",
+          "replies",
+          "bookmarks",
+          "points",
+          "comments",
+          "reactions",
+          "score",
+          "rating",
+          "helpfulVotes"
+        ]
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "missing": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "enum": [
+          "views",
+          "likes",
+          "reposts",
+          "replies",
+          "bookmarks",
+          "points",
+          "comments",
+          "reactions",
+          "score",
+          "rating",
+          "helpfulVotes"
+        ]
+      },
+      "additionalProperties": {
+        "type": "string",
+        "enum": [
+          "not_exposed",
+          "hidden",
+          "blocked"
+        ]
+      }
+    },
+    "transport": {
+      "type": "string"
+    },
+    "runId": {
+      "type": "string"
+    },
+    "taskId": {
+      "type": "string"
+    },
+    "recordKey": {
+      "type": "string"
+    },
+    "rawRef": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "itemId",
+    "measuredAt"
+  ],
+  "allOf": [
+    {
+      "not": {
+        "required": [
+          "metrics",
+          "missing"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "views"
+            ]
+          },
+          "missing": {
+            "required": [
+              "views"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "metrics",
+          "missing"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "likes"
+            ]
+          },
+          "missing": {
+            "required": [
+              "likes"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "metrics",
+          "missing"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "reposts"
+            ]
+          },
+          "missing": {
+            "required": [
+              "reposts"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "metrics",
+          "missing"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "replies"
+            ]
+          },
+          "missing": {
+            "required": [
+              "replies"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "metrics",
+          "missing"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "bookmarks"
+            ]
+          },
+          "missing": {
+            "required": [
+              "bookmarks"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "metrics",
+          "missing"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "points"
+            ]
+          },
+          "missing": {
+            "required": [
+              "points"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "metrics",
+          "missing"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "comments"
+            ]
+          },
+          "missing": {
+            "required": [
+              "comments"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "metrics",
+          "missing"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "reactions"
+            ]
+          },
+          "missing": {
+            "required": [
+              "reactions"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "metrics",
+          "missing"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "score"
+            ]
+          },
+          "missing": {
+            "required": [
+              "score"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "metrics",
+          "missing"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "rating"
+            ]
+          },
+          "missing": {
+            "required": [
+              "rating"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "metrics",
+          "missing"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "helpfulVotes"
+            ]
+          },
+          "missing": {
+            "required": [
+              "helpfulVotes"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "rawValues"
+        ],
+        "properties": {
+          "rawValues": {
+            "required": [
+              "views"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "metrics"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "views"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "rawValues"
+        ],
+        "properties": {
+          "rawValues": {
+            "required": [
+              "likes"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "metrics"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "likes"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "rawValues"
+        ],
+        "properties": {
+          "rawValues": {
+            "required": [
+              "reposts"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "metrics"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "reposts"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "rawValues"
+        ],
+        "properties": {
+          "rawValues": {
+            "required": [
+              "replies"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "metrics"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "replies"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "rawValues"
+        ],
+        "properties": {
+          "rawValues": {
+            "required": [
+              "bookmarks"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "metrics"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "bookmarks"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "rawValues"
+        ],
+        "properties": {
+          "rawValues": {
+            "required": [
+              "points"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "metrics"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "points"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "rawValues"
+        ],
+        "properties": {
+          "rawValues": {
+            "required": [
+              "comments"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "metrics"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "comments"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "rawValues"
+        ],
+        "properties": {
+          "rawValues": {
+            "required": [
+              "reactions"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "metrics"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "reactions"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "rawValues"
+        ],
+        "properties": {
+          "rawValues": {
+            "required": [
+              "score"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "metrics"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "score"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "rawValues"
+        ],
+        "properties": {
+          "rawValues": {
+            "required": [
+              "rating"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "metrics"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "rating"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "rawValues"
+        ],
+        "properties": {
+          "rawValues": {
+            "required": [
+              "helpfulVotes"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "metrics"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "helpfulVotes"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

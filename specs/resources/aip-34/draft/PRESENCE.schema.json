@@ -56,7 +56,7 @@
           "properties": {
             "handle": { "type": "string" },
             "kind": { "enum": ["personal", "brand"] },
-            "owner": { "type": "string", "description": "Principal ref, e.g. user:jeremy. Whose account it is." }
+            "owner": { "type": "string", "description": "Principal ref, e.g. user:alice. Whose account it is." }
           }
         },
         "connection": {
@@ -178,7 +178,7 @@
       "additionalProperties": false,
       "properties": {
         "mode": { "$ref": "#/$defs/approvalMode" },
-        "approver": { "type": "string", "description": "Principal ref, e.g. user:jeremy." }
+        "approver": { "type": "string", "description": "Principal ref, e.g. user:alice." }
       }
     },
     "gates": {
