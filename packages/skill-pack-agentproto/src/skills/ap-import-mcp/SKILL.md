@@ -32,6 +32,14 @@ mcp_imported_call({ "alias": "chrome-devtools", "toolName": "take_snapshot", "ar
 
 `mcp_imported_call` returns the full upstream result including `isError` flags — the proxy forwards verbatim and does not validate. Tool names are the upstream's own, not namespaced.
 
+## Restrict the tools of an import
+
+`mcp_import` accepts an optional `allowTools` list (exact tool names or `*` patterns). Other tools are hidden from `tools/list` and `mcp_imported_tool_list`, and refused on `mcp_imported_call` and `/mcp/imported/<id>` before the upstream is contacted. A re-import keeps the existing list unless a new one is given; an empty list allows nothing.
+
+```json
+mcp_import({ "sourceMcpId": "claude-code:project:/repo:chrome-devtools", "alias": "chrome-devtools", "allowTools": ["take_snapshot", "list_*"] })
+```
+
 ## Remove
 
 ```json
