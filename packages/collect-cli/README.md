@@ -94,20 +94,26 @@ page stops the connector and is never bypassed.
 
 `collect doctor --browser-mcp <url> ...` connects, lists the tools, checks that
 every tool the profile needs exists (`select_page` and `list_pages` included
-for `chrome-devtools`; through a proxy tool, that the proxy tool exists), opens
-a blank probe tab, evaluates `1+1` in it (a read-only evaluation, through the
-same direct or proxy path a run uses) and closes it. Then, for each requested
-`session` connector, it runs the connector's `sessionCheck` page-side and
-reports `open`, `none`, `unknown` (no check, or a verification page) or
-`error` (the check could not run). Only a boolean crosses back and no page text
-or error message is reported. `none` makes the connector unusable (exit 1), as
-does a browser that was asked for and does not work. Without a browser, a
-connector that needs one is reported unusable.
+for `chrome-devtools`; through a proxy tool, that the proxy tool exists), then
+runs one probe through the same direct or proxy path a run uses: it opens a
+probe tab, navigates it to a safe `data:` URL, evaluates `1+1` in it and closes
+it. It also says whether the browser can list tabs: without that, a tab whose
+creation times out cannot be found and closed afterwards. Then, for each
+requested `session` connector, it runs the connector's `sessionCheck` page-side
+and reports `open`, `none`, `unknown` (no check, or a verification page) or
+`error` (the check could not run). Only a fixed code crosses back from the page
+(`open` only for exactly `true`) and no page text or error message is reported.
+`none` makes the connector unusable (exit 1), as does a browser that was asked
+for and does not work; the JSON `ok` and the exit code come from the same test.
+Without a browser, a connector that needs one is reported unusable.
 
 On cancellation (Ctrl-C, SIGTERM) the run stops and every tab it opened is
 closed with its own short deadline, including a tab whose creation was still
-in flight. The `chrome-devtools` profile needs a browser session that no other
-client drives; use `tab-tools` for a shared browser.
+in flight; `collect resume <runId>` then finishes the run. The `chrome-devtools`
+profile works in exclusive mode only (a browser session no other client
+drives); it fails closed, doing nothing, when it cannot re-establish ownership
+of its page. Use `tab-tools`, which names its tab on every call, for a shared
+browser.
 
 `--rate-ms <n>` sets the minimum gap between two requests to one host
 (default 1000).

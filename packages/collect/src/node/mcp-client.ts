@@ -11,9 +11,13 @@
  *   gives no session id is used statelessly. A 404 on a live session starts
  *   one serialised re-initialisation.
  * - Every call has a timeout and honours an `AbortSignal`.
- * - Every error message and data that comes from the remote side, and every
- *   tool result, is scrubbed of the configured header values (any length, raw
- *   and URL-encoded) before it leaves the client.
+ * - Remote text is scrubbed of the configured header values before it leaves
+ *   the client, field by field: text content, structured string values, error
+ *   messages, error data and causes. Protocol control fields (`isError`,
+ *   `type`, the shape of the result) are never touched. A text that carries a
+ *   value in a wrapped form (percent-encoded in either case, `\uXXXX` or
+ *   other JSON escapes, double-encoded), or split across result blocks, is
+ *   dropped whole and replaced by a fixed notice: it cannot be classified safely.
  */
 
 export type McpErrorKind = "http" | "rpc" | "protocol" | "timeout" | "aborted" | "network"
@@ -104,43 +108,103 @@ const MARK = "[redacted]"
 /** Words that name an authorization scheme, not a secret: they stay readable in messages. */
 const AUTH_SCHEMES = /^(bearer|basic|digest|token|negotiate|apikey|api-key)$/i
 
-/** Raw, URL-encoded and form-encoded forms of each value, plus each space-separated part of a long value. */
-function secretForms(values: string[]): string[] {
-  const forms = new Set<string>()
-  const add = (v: string) => {
-    if (!v) return
-    forms.add(v)
-    forms.add(encodeURIComponent(v))
-    forms.add(encodeURIComponent(v).replace(/%20/g, "+"))
-    forms.add(JSON.stringify(v).slice(1, -1))
+/** Shown in place of a remote text that carried a credential in a form that cannot be cut out safely. */
+export const REDACTED_NOTICE = "[redacted: the remote text carried a credential]"
+
+function percentDecode(text: string): string {
+  return text.replace(/(?:%[0-9a-fA-F]{2})+/g, (run) => {
+    try {
+      return decodeURIComponent(run)
+    } catch {
+      return run
+    }
+  })
+}
+
+function unescapeJson(text: string): string {
+  return text
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\x([0-9a-fA-F]{2})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\(["\\/bfnrt])/g, (_m, c: string) => ({ b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" })[c] ?? c)
+}
+
+/** The text and what it says once its wrappers are removed (escapes, percent-encoding, form `+`), up to three layers deep. */
+function decodedViews(text: string): string[] {
+  const views = [text]
+  let cur = text
+  for (let i = 0; i < 3; i++) {
+    const next = percentDecode(unescapeJson(cur))
+    if (next === cur) break
+    views.push(next)
+    cur = next
   }
+  for (const v of [...views]) if (v.includes("+")) views.push(v.replace(/\+/g, " "))
+  return views
+}
+
+export interface Scrubber {
+  /** Text with every raw occurrence replaced; whole text replaced by the notice when a wrapped form remains. */
+  text(text: string): string
+  /** Text blocks scrubbed one by one, then as their concatenation: a value split across blocks drops them all. */
+  blocks(texts: string[]): string[]
+  /** String values of a JSON-like value (keys and structure untouched). Returns a copy. */
+  values<T>(value: T): T
+  /** Does the text carry a value, in any supported form. */
+  carries(text: string): boolean
+}
+
+/** Values of any length count; empty ones do not. */
+export function createScrubber(values: string[]): Scrubber {
+  const raws = new Set<string>()
   for (const v of values) {
-    add(v)
+    if (!v) continue
+    raws.add(v)
     // `Bearer <token>`: the token alone may be echoed.
-    for (const part of v.split(/\s+/)) if (part !== v && part.length >= 4 && !AUTH_SCHEMES.test(part)) add(part)
+    for (const part of v.split(/\s+/)) if (part !== v && part.length >= 4 && !AUTH_SCHEMES.test(part)) raws.add(part)
   }
-  return [...forms].filter(Boolean).sort((a, b) => b.length - a.length)
-}
-
-/** A function that replaces every form of the given values in a text. Values of any length count; empty ones do not. */
-export function createRedactor(values: string[]): (text: string) => string {
-  const forms = secretForms(values)
-  return (text) => {
-    let out = text
-    for (const f of forms) if (out.includes(f)) out = out.split(f).join(MARK)
-    return out
+  const sorted = [...raws].sort((a, b) => b.length - a.length)
+  const carries = (text: string) => decodedViews(text).some((view) => sorted.some((r) => view.includes(r)))
+  const text = (t: string): string => {
+    if (sorted.length === 0) return t
+    let out = t
+    for (const r of sorted) if (out.includes(r)) out = out.split(r).join(MARK)
+    // A wrapped form is still in what remains: it cannot be cut out safely.
+    return carries(out) ? REDACTED_NOTICE : out
   }
-}
-
-/** The same applied to every string (and key) inside a JSON-like value. Returns a copy. */
-export function redactDeep<T>(value: T, redact: (text: string) => string): T {
+  const blocks = (texts: string[]): string[] => {
+    const each = texts.map(text)
+    if (sorted.length === 0 || texts.length < 2) return each
+    // A value split across blocks shows only in the concatenation of the originals.
+    return carries(texts.join("")) && !each.some((t) => t === REDACTED_NOTICE) ? each.map((_t, i) => (i === 0 ? REDACTED_NOTICE : "")) : each
+  }
   const walk = (v: unknown): unknown => {
-    if (typeof v === "string") return redact(v)
+    if (typeof v === "string") return text(v)
     if (Array.isArray(v)) return v.map(walk)
-    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [redact(k), walk(x)]))
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
     return v
   }
-  return walk(value) as T
+  return { text, blocks, values: <T>(v: T) => walk(v) as T, carries }
+}
+
+/** Kept for callers that only need text scrubbing. */
+export function createRedactor(values: string[]): (text: string) => string {
+  return createScrubber(values).text
+}
+
+/** Scrub the fields of a tool result that carry remote data; `isError`, `type` and the shape stay as they are. */
+function scrubResult(result: McpToolResult, scrubber: Scrubber): McpToolResult {
+  const out: McpToolResult = { ...result }
+  if (Array.isArray(result.content)) {
+    const blocks = result.content.map((b) => ({ ...b }))
+    const textIdx = blocks.map((b, i) => (b && b.type === "text" && typeof b.text === "string" ? i : -1)).filter((i) => i >= 0)
+    const scrubbed = scrubber.blocks(textIdx.map((i) => blocks[i]!.text as string))
+    textIdx.forEach((i, n) => {
+      blocks[i]!.text = scrubbed[n]!
+    })
+    out.content = blocks
+  }
+  if (result.structuredContent !== undefined) out.structuredContent = scrubber.values(result.structuredContent)
+  return out
 }
 
 interface RpcMessage {
@@ -165,25 +229,33 @@ export interface SseEvent {
 
 /**
  * Incremental Server-Sent Events parser. Feed it chunks as they arrive; it
- * returns each event once, when its frame is complete. Handles CR, LF and CRLF
- * (also split across chunks) and multi-byte characters split across chunks.
+ * returns each event once, when its frame is complete. A bare CR, a bare LF and
+ * CRLF each end a line (a CRLF cut between two chunks too), and multi-byte
+ * characters split across chunks are decoded whole.
  */
 export class SseParser {
   private readonly decoder = new TextDecoder()
-  private buffer = ""
+  private line = ""
+  private skipLf = false
   private data: string[] = []
   private event = ""
 
   push(chunk: Uint8Array | string): SseEvent[] {
-    this.buffer += typeof chunk === "string" ? chunk : this.decoder.decode(chunk, { stream: true })
+    const text = typeof chunk === "string" ? chunk : this.decoder.decode(chunk, { stream: true })
     const events: SseEvent[] = []
-    for (;;) {
-      const m = /\r\n|\r|\n/.exec(this.buffer)
-      if (!m) break
-      // A CR at the very end may be the first half of a CRLF: wait for the next chunk.
-      if (m[0] === "\r" && m.index + 1 === this.buffer.length) break
-      const line = this.buffer.slice(0, m.index)
-      this.buffer = this.buffer.slice(m.index + m[0].length)
+    for (const ch of text) {
+      // A CR ends its line at once; one LF right after it belongs to the same line end.
+      if (this.skipLf) {
+        this.skipLf = false
+        if (ch === "\n") continue
+      }
+      if (ch !== "\r" && ch !== "\n") {
+        this.line += ch
+        continue
+      }
+      this.skipLf = ch === "\r"
+      const line = this.line
+      this.line = ""
       if (line === "") {
         if (this.data.length > 0) events.push({ event: this.event || "message", data: this.data.join("\n") })
         this.data = []
@@ -225,6 +297,8 @@ export function createMcpClient(options: McpClientOptions): McpClient {
   let sessionId: string | undefined
   let ready: Promise<void> | undefined
   let reiniting: Promise<void> | undefined
+  /** Bumped each time an initialize is bound: a request knows which session it used. */
+  let generation = 0
 
   const secrets: string[] = [...Object.values(options.headers ?? {}), ...(options.redact ?? [])]
   try {
@@ -235,13 +309,20 @@ export function createMcpClient(options: McpClientOptions): McpClient {
   } catch {
     // an invalid endpoint fails at the first request
   }
-  const scrub = createRedactor(secrets)
+  const scrubber = createScrubber(secrets)
+  const scrub = scrubber.text
 
   const protocol = () => negotiated ?? requestedProtocol
 
   /** An error whose text and data can carry remote content: scrubbed. */
   function remoteError(kind: McpErrorKind, message: string, extra: { code?: number; status?: number; data?: unknown } = {}): McpError {
-    return new McpError(kind, scrub(message), { ...extra, ...(extra.data === undefined ? {} : { data: redactDeep(extra.data, scrub) }) })
+    return new McpError(kind, scrub(message), { ...extra, ...(extra.data === undefined ? {} : { data: scrubber.values(extra.data) }) })
+  }
+
+  function scrubbedCause(e: unknown): Error {
+    const copy = new Error(scrub(e instanceof Error ? e.message : String(e)))
+    copy.name = e instanceof Error ? e.name : "Error"
+    return copy
   }
 
   function rpcError(method: string, e: NonNullable<RpcMessage["error"]>, status?: number): McpError {
@@ -302,9 +383,11 @@ export function createMcpClient(options: McpClientOptions): McpClient {
       return { reply, headers: res.headers, usedSession }
     } catch (e) {
       if (e instanceof McpError) throw e
-      if (timeout.aborted) throw new McpError("timeout", `${method}: no reply within ${timeoutMs} ms`, { origin: e })
-      if (signal.aborted) throw new McpError("aborted", `${method}: aborted`, { origin: e })
-      throw new McpError("network", scrub(`${method}: ${e instanceof Error ? e.message : String(e)}`))
+      // The underlying error can carry remote text (an abort reason, a socket message): keep a scrubbed copy as the cause.
+      const origin = scrubbedCause(e)
+      if (timeout.aborted) throw new McpError("timeout", `${method}: no reply within ${timeoutMs} ms`, { origin })
+      if (signal.aborted) throw new McpError("aborted", `${method}: aborted`, { origin })
+      throw new McpError("network", scrub(`${method}: ${e instanceof Error ? e.message : String(e)}`), { origin })
     }
   }
 
@@ -368,17 +451,29 @@ export function createMcpClient(options: McpClientOptions): McpClient {
       call,
       false,
     )
+    // The result must say which protocol it speaks; nothing is bound to a reply that does not.
+    const result = init.reply?.result as { protocolVersion?: unknown } | undefined
+    if (!result || typeof result !== "object" || Array.isArray(result) || typeof result.protocolVersion !== "string" || !result.protocolVersion) {
+      throw new McpError("protocol", "initialize: the result carries no protocolVersion")
+    }
     // Bound only now that the handshake succeeded.
-    const answer = (init.reply?.result as { protocolVersion?: unknown } | undefined)?.protocolVersion
-    negotiated = typeof answer === "string" && answer ? answer : undefined
-    sessionId = init.headers.get("mcp-session-id") || undefined
+    const sid = init.headers.get("mcp-session-id") || undefined
+    negotiated = result.protocolVersion
+    sessionId = sid
+    generation++
     try {
       await send({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }, call, true)
     } catch (e) {
-      sessionId = undefined
-      negotiated = undefined
+      invalidate()
       throw e
     }
+  }
+
+  /** Forget the session: the next call starts a new one. */
+  function invalidate(): void {
+    sessionId = undefined
+    negotiated = undefined
+    ready = undefined
   }
 
   function initialize(call: McpCallOptions = {}): Promise<void> {
@@ -394,9 +489,7 @@ export function createMcpClient(options: McpClientOptions): McpClient {
   /** One re-initialisation, however many calls met the 404 at once. */
   function reinitialise(call: McpCallOptions): Promise<void> {
     if (!reiniting) {
-      sessionId = undefined
-      negotiated = undefined
-      ready = undefined
+      invalidate()
       reiniting = initialize(call).finally(() => {
         reiniting = undefined
       })
@@ -406,15 +499,24 @@ export function createMcpClient(options: McpClientOptions): McpClient {
 
   async function request(method: string, params: unknown, call: McpCallOptions): Promise<unknown> {
     await initialize(call)
-    const used = sessionId
+    const usedSession = sessionId
+    const usedGeneration = generation
     const attempt = () => send({ jsonrpc: "2.0", id: ++nextId, method, params }, call, true)
     try {
       return (await attempt()).reply?.result
     } catch (e) {
-      // 404 on a live session: the server forgot it. Start over once, however many calls met it.
-      if (e instanceof McpError && e.kind === "http" && e.status === 404 && used) {
-        await (sessionId === used && !reiniting ? reinitialise(call) : (reiniting ?? initialize(call)))
-        return (await attempt()).reply?.result
+      // HTTP 404 on a request that carried a session: the server forgot it, whatever the body says.
+      // Start over once, however many calls met it; a call that used an older generation just retries.
+      if (e instanceof McpError && e.status === 404 && usedSession) {
+        await (generation === usedGeneration && !reiniting ? reinitialise(call) : (reiniting ?? initialize(call)))
+        const replayGeneration = generation
+        try {
+          return (await attempt()).reply?.result
+        } catch (again) {
+          // A session that fails its replay is never kept.
+          if (generation === replayGeneration) invalidate()
+          throw again
+        }
       }
       throw e
     }
@@ -431,12 +533,12 @@ export function createMcpClient(options: McpClientOptions): McpClient {
         cursor = result?.nextCursor
         if (!cursor) break
       }
-      return redactDeep(tools, scrub)
+      return tools.map((t) => ({ ...t, ...(typeof t.description === "string" ? { description: scrub(t.description) } : {}) }))
     },
     async callTool(name, args = {}, call = {}) {
       const result = await request("tools/call", { name, arguments: args }, call)
       if (!result || typeof result !== "object") throw new McpError("protocol", `tools/call ${scrub(name)}: empty result`)
-      return redactDeep(result as McpToolResult, scrub)
+      return scrubResult(result as McpToolResult, scrubber)
     },
     async close() {
       if (!sessionId) return

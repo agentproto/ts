@@ -47,7 +47,7 @@ describe("doctor with a browser", () => {
     expect(r.stderr).toBe("")
     expect(r.code).toBe(0)
     expect(r.stdout).toMatch(/browser: http:\/\/127\.0\.0\.1:\d+\/mcp profile tab-tools: ok/)
-    expect(r.stdout).toContain("opened a blank tab, evaluated 1+1 in it and closed it")
+    expect(r.stdout).toContain("opened a probe tab, navigated it to a safe data: URL, evaluated 1+1 in it and closed it")
     expect(r.stdout).toMatch(/site-in\s+session.*browser:yes\s+open \(in\.test\)\s+yes/)
     expect(r.stdout).toMatch(/site-nocheck.*unknown \(nocheck\.test\)\s+yes/)
     expect(r.stdout).toContain("site-nocheck: session unknown: the connector declares no session check")
@@ -93,6 +93,8 @@ describe("doctor with a browser", () => {
       expect(r.code).toBe(0)
       expect(r.json<{ browser: { evaluate: boolean } }>().browser.evaluate).toBe(true)
       expect(s.calls.some((c) => String(c.args.function ?? "").includes("1+1"))).toBe(true)
+      // The probe tab is navigated to a safe data: URL, through the proxy too.
+      expect(s.calls.some((c) => c.tool === "navigate_page" && String(c.args.url).startsWith("data:text/html,collect-probe"))).toBe(true)
       expect(s.calls.some((c) => c.tool === "select_page")).toBe(true)
       tabsClean(s)
     }
@@ -106,17 +108,35 @@ describe("doctor with a browser", () => {
     expect(r.json<{ browser: { missingTools: string[] } }>().browser.missingTools).toEqual(expect.arrayContaining(["select_page", "list_pages"]))
   })
 
-  it("lets only a boolean cross back from a session check, and reports fixed words", async () => {
+  it("lets only a fixed code cross back from a session check, and reports fixed words", async () => {
     const s = await mcp({ profile: "tab-tools" })
     const dir = workdir("doctor-bool")
-    const r = await cli(["doctor", ...sessions, "--source", "site-leaky", "--source", "site-boom", "--browser-mcp", s.endpoint, "--browser-profile", "tab-tools", "--json", ...PACE], { cwd: dir })
+    const r = await cli(["doctor", ...sessions, "--source", "site-leaky", "--source", "site-boom", "--source", "site-in", "--browser-mcp", s.endpoint, "--browser-profile", "tab-tools", "--json", ...PACE], { cwd: dir })
     expect(r.stdout + r.stderr).not.toMatch(/tok-LEAK-123|boom-secret-123/)
-    const by = Object.fromEntries(r.json<{ connectors: Array<{ id: string; session: { state: string; note?: string } }> }>().connectors.map((c) => [c.id, c.session]))
-    expect(by["site-leaky"]).toEqual({ site: "leaky.test", state: "open" })
-    expect(by["site-boom"]).toMatchObject({ state: "error", note: "the check could not run" })
-    // The coercion happens in the page, before the value crosses the protocol.
-    expect(s.calls.some((c) => String(c.args.expression ?? "").includes("return !!__answer"))).toBe(true)
+    const j = r.json<{ ok: boolean; connectors: Array<{ id: string; usable: boolean; session: { state: string; note?: string } }> }>()
+    const by = Object.fromEntries(j.connectors.map((c) => [c.id, c]))
+    // Only `=== true` means logged in: a string is "none", and a throw is caught page-side.
+    expect(by["site-leaky"]!.session).toEqual({ site: "leaky.test", state: "none" })
+    expect(by["site-boom"]!.session).toMatchObject({ state: "error", note: "the check could not run" })
+    expect(by["site-in"]!.session).toEqual({ site: "in.test", state: "open" })
+    // The actual MCP replies of the three checks carry the fixed code and nothing else.
+    const checkReplies = s.evalReplies.filter((t) => /"value": "(open|none|error)"/.test(t))
+    expect(checkReplies.map((t) => JSON.parse(t) as unknown)).toEqual(expect.arrayContaining([{ value: "none", truncated: false }, { value: "error", truncated: false }, { value: "open", truncated: false }]))
+    expect(s.evalReplies.join("\n")).not.toMatch(/tok-LEAK-123|boom-secret-123/)
+    // `ok` and the exit code come from the same predicate.
+    expect(j.ok).toBe(false)
+    expect(r.code).toBe(1)
     tabsClean(s)
+  })
+
+  it("keeps the JSON ok and the exit code in step, and reports that it cannot list tabs", async () => {
+    const s = await mcp({ profile: "tab-tools", noList: true })
+    const dir = workdir("doctor-nolist")
+    const json = await cli(["doctor", ...sessions, "--source", "site-in", "--browser-mcp", s.endpoint, "--browser-profile", "tab-tools", "--json", ...PACE], { cwd: dir })
+    expect(json.json<{ ok: boolean; browser: { listing: boolean } }>()).toMatchObject({ ok: true, browser: { listing: false } })
+    expect(json.code).toBe(0)
+    const text = await cli(["doctor", ...sessions, "--source", "site-in", "--browser-mcp", s.endpoint, "--browser-profile", "tab-tools", ...PACE], { cwd: dir })
+    expect(text.stdout).toContain("cannot list tabs")
   })
 
   it("exits 1 when the profile's tools are missing", async () => {
@@ -204,7 +224,7 @@ describe("run with a browser: cancellation and secrets", () => {
     return url
   }
 
-  it("a SIGINT during a navigation leaves every tab closed and the run resumable", async () => {
+  it("a SIGINT during a navigation leaves every tab closed, and the interrupted run resumes to completion", async () => {
     const s = await mcp({ profile: "tab-tools" })
     await web(s)
     const dir = workdir("run-sigint")
@@ -217,8 +237,15 @@ describe("run with a browser: cancellation and secrets", () => {
     ctl.abort()
     const r = await running
     expect(r.code).toBe(1)
-    expect(r.json<{ interrupted: boolean }>().interrupted).toBe(true)
+    const interrupted = r.json<{ interrupted: boolean; runId: string }>()
+    expect(interrupted.interrupted).toBe(true)
     expect(s.opened).toHaveLength(1)
+    tabsClean(s)
+    // The browser answers again: the same run resumes and finishes its task.
+    s.inject.hang!.clear()
+    const resumed = await cli(["resume", interrupted.runId, ...sessions, "--store", store, "--rate-ms", "0", "--browser-mcp", s.endpoint, "--browser-profile", "tab-tools", ...PACE, "--json", "-q"], { cwd: dir })
+    expect(resumed.code).toBe(0)
+    expect(resumed.json<{ connectors: Array<{ status: string; newItems: number }> }>().connectors[0]).toMatchObject({ status: "ok", newItems: 1 })
     tabsClean(s)
   })
 

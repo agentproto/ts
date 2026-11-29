@@ -19,6 +19,8 @@ interface BrowserReport {
   blankTab?: boolean
   /** The read-only evaluation (`1+1`) on the probe tab gave 2. */
   evaluate?: boolean
+  /** The browser can list tabs: a tab whose creation timed out can be found and closed afterwards. */
+  listing?: boolean
   error?: string
 }
 
@@ -62,16 +64,12 @@ async function checkBrowser(config: BrowserConfig | undefined, io: Io, browser: 
       report.error = `missing tools: ${report.missingTools.join(", ")}`
       return report
     }
-    const page = await browser.transport.open("about:blank")
+    // One probe tab: created, navigated to a safe data: URL, `1+1` evaluated in it, closed. Through a proxy too.
+    const sum = await browser.transport.probe()
     report.blankTab = true
-    try {
-      // One read-only evaluation on the probe tab, through the same path (direct or proxy) the run uses.
-      const sum = await browser.transport.evaluate<number>(page, "return 1+1")
-      report.evaluate = sum === 2
-      if (!report.evaluate) report.error = "the probe evaluation did not return 2"
-    } finally {
-      await browser.transport.close(page)
-    }
+    report.evaluate = sum === 2
+    if (!report.evaluate) report.error = "the probe evaluation did not return 2"
+    report.listing = await browser.transport.canList()
     report.ok = report.evaluate === true
   } catch (e) {
     report.error = message(e)
@@ -81,18 +79,24 @@ async function checkBrowser(config: BrowserConfig | undefined, io: Io, browser: 
 }
 
 /**
- * Open the connector's check page, run its check in the page, close the tab.
- * The check runs page-side and only a boolean crosses back (`!!` inside the
- * wrapper), so a check can say "logged in" or not and nothing else. The state
- * is one of four fixed words; page text and error messages are never reported.
+ * Page-side wrapper of a session check. The connector's body runs inside the
+ * page, an exception is caught there, and only one of three fixed codes leaves
+ * the page: `open` (the body returned exactly `true`), `none` (anything else)
+ * or `error` (it threw). Nothing the page computed or said crosses back.
  */
+function sessionCheckScript(body: string): string {
+  return `try {\n  const __answer = await (async () => {\n${body}\n})();\n  return __answer === true ? "open" : "none";\n} catch (__e) {\n  return "error";\n}`
+}
+
+/** Open the connector's check page, run its check in the page, close the tab. The state is one of four fixed words. */
 async function checkSession(check: { url: string; evaluate: string }, browser: ReturnType<typeof createBrowser>): Promise<{ state: SessionState; note?: string }> {
   let page
   try {
     page = await browser.transport.open(check.url)
-    const answer = await browser.transport.evaluate<unknown>(page, `const __answer = await (async () => {\n${check.evaluate}\n})();\nreturn !!__answer;`)
-    if (answer === true) return { state: "open" }
-    if (answer === false) return { state: "none" }
+    const code = await browser.transport.evaluate<unknown>(page, sessionCheckScript(check.evaluate))
+    if (code === "open") return { state: "open" }
+    if (code === "none") return { state: "none" }
+    if (code === "error") return { state: "error", note: "the check could not run" }
     return { state: "unknown", note: "the check gave no answer" }
   } catch (e) {
     if (e instanceof TransportError && e.cause === "challenge") return { state: "unknown", note: "the site showed a verification page; nothing was bypassed" }
@@ -160,12 +164,17 @@ export async function runDoctor(argv: string[], io: Io): Promise<ExitCode> {
       reports.push({ id, registered: true, version: c.version, access: c.access, secret, secretPresent, transports, ...(session ? { session } : {}), usable, problems })
     }
 
-    if (values.json) outJson(io, { browser: browserReport, connectors: reports, ok: unusable === 0 })
+    // One predicate for the JSON `ok` and the exit code: every requested connector usable, and a browser that was asked for works.
+    const ok = unusable === 0 && !(browserReport.configured && !browserReport.ok)
+    if (values.json) outJson(io, { browser: browserReport, connectors: reports, ok })
     else {
       if (browserReport.configured) {
         const detail = browserReport.ok ? "ok" : `FAILED (${browserReport.error})`
         out(io, `browser: ${browserReport.endpoint} profile ${browserReport.profile}${browserReport.proxy ? " (through a proxy tool)" : ""}: ${detail}`)
-        if (browserReport.ok) out(io, "browser: listed the tools, opened a blank tab, evaluated 1+1 in it and closed it")
+        if (browserReport.ok) out(io, "browser: listed the tools, opened a probe tab, navigated it to a safe data: URL, evaluated 1+1 in it and closed it")
+        if (browserReport.ok && browserReport.listing === false) {
+          out(io, "browser: cannot list tabs: a tab whose creation times out cannot be found and closed afterwards")
+        }
       }
       if (reports.length === 0) out(io, "no connectors to check")
       else {
@@ -188,7 +197,7 @@ export async function runDoctor(argv: string[], io: Io): Promise<ExitCode> {
       }
     }
     // A browser that was asked for and does not work is a failure even when no connector needs it.
-    return unusable > 0 || (browserReport.configured && !browserReport.ok) ? 1 : 0
+    return ok ? 0 : 1
   } finally {
     await browser?.dispose()
   }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { McpError, SseParser, createMcpClient, parseSseMessages } from "../node"
+import { McpError, REDACTED_NOTICE, SseParser, createMcpClient, parseSseMessages } from "../node"
 import { type FakeMcp, startFakeMcp } from "./fake-mcp"
 
 const servers: FakeMcp[] = []
@@ -42,23 +42,6 @@ describe("SseParser", () => {
     }
   })
 
-  it("a stream that ends on a lone CR still delivers its last frame, through the client", async () => {
-    const reply = `event: message\rdata: ${JSON.stringify({ jsonrpc: "2.0", id: 2, result: { tools: [] } })}\r\r`
-    const stub = (async (_u: string, init: RequestInit) => {
-      const body = JSON.parse(String(init.body)) as { id?: number; method: string }
-      if (body.method === "initialize") return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: {} }), { headers: { "content-type": "application/json" } })
-      if (body.id === undefined) return new Response(null, { status: 202 })
-      return new Response(reply, { headers: { "content-type": "text/event-stream" } })
-    }) as unknown as typeof fetch
-    await expect(createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: stub }).listTools()).resolves.toEqual([])
-  })
-
-  it("keeps the scheme word readable and still scrubs the token", () => {
-    const scrub = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", headers: { authorization: "Bearer tok-abcdef-1" } }).scrub
-    expect(scrub("auth failed for Bearer tok-abcdef-1")).toBe("auth failed for [redacted]")
-    expect(scrub("the Bearer scheme with tok-abcdef-1")).toBe("the Bearer scheme with [redacted]")
-  })
-
   it("handles delimiters split across chunks, even a CRLF cut in two", () => {
     const text = 'event: message\r\ndata: {"x":1}\r\n\r\n'
     for (let cut = 1; cut < text.length; cut++) {
@@ -80,6 +63,52 @@ describe("SseParser", () => {
   it("joins multi-line data, skips comments and keeps the event type", () => {
     const events = new SseParser().push(bytes(': ping\n\nevent: other\ndata: a\ndata: b\n\n'))
     expect(events).toEqual([{ event: "other", data: "a\nb" }])
+  })
+})
+
+/** A fetch stub: a normal initialize, then replies from `stream` (a chunked body that never ends). */
+function openStreamFetch(chunks: string[]): typeof fetch {
+  return (async (_u: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body)) as { id?: number; method: string }
+    if (body.method === "initialize") {
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } }), { headers: { "content-type": "application/json" } })
+    }
+    if (body.id === undefined) return new Response(null, { status: 202 })
+    const enc = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        // Enqueued one by one; the stream is never closed.
+        for (const c of chunks) controller.enqueue(enc.encode(c.replace("%ID%", String(body.id))))
+      },
+    })
+    return new Response(stream, { headers: { "content-type": "text/event-stream" } })
+  }) as unknown as typeof fetch
+}
+
+describe("mcp client: framing on an open stream", () => {
+  const reply = (eol: string) => `event: message${eol}data: {"jsonrpc":"2.0","id":%ID%,"result":{"tools":[{"name":"é€😀"}]}}${eol}${eol}`
+
+  it.each([
+    ["bare CR", "\r"],
+    ["CRLF", "\r\n"],
+    ["LF", "\n"],
+  ])("answers on a %s reply without waiting for the stream to end", async (_n, eol) => {
+    const client = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: openStreamFetch([reply(eol)]), timeoutMs: 1500 })
+    const tools = await client.listTools()
+    expect(tools.map((t) => t.name)).toEqual(["é€😀"])
+  })
+
+  it("assembles a reply that arrives in pieces, cut inside a delimiter and inside a character", async () => {
+    const whole = reply("\r\n").replace("%ID%", "%ID%")
+    const cuts = [whole.slice(0, 20), whole.slice(20, whole.indexOf("é") + 0), whole.slice(whole.indexOf("é"), whole.length - 3), whole.slice(whole.length - 3, whole.length - 1), whole.slice(whole.length - 1)]
+    const client = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: openStreamFetch(cuts), timeoutMs: 1500 })
+    expect((await client.listTools()).map((t) => t.name)).toEqual(["é€😀"])
+  })
+
+  it("ignores a notification and a response to another request that come first", async () => {
+    const noise = `event: message\rdata: {"jsonrpc":"2.0","method":"notifications/message","params":{}}\r\revent: message\rdata: {"jsonrpc":"2.0","id":777,"result":{"tools":[{"name":"wrong"}]}}\r\r`
+    const client = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: openStreamFetch([noise, reply("\r")]), timeoutMs: 1500 })
+    expect((await client.listTools()).map((t) => t.name)).toEqual(["é€😀"])
   })
 })
 
@@ -176,7 +205,7 @@ describe("mcp client", () => {
       const r = await client.callTool("browser_navigate", {})
       expect(s.echoed.length).toBeGreaterThan(0)
       expect(leaks(JSON.stringify(r))).toBe(false)
-      expect(client.scrub(`x ${encodeURIComponent(SECRET)} y`)).toBe("x [redacted] y")
+      expect(client.scrub(`x ${encodeURIComponent(SECRET)} y`)).not.toContain("abcd-secret-1234")
     })
   })
 
@@ -252,5 +281,142 @@ describe("mcp client", () => {
     servers.pop()
     const e = await createMcpClient({ endpoint, timeoutMs: 500 }).listTools().catch((x: unknown) => x)
     expect(e).toMatchObject({ kind: "network" })
+  })
+})
+
+describe("scrubbing: wrapped forms, fields and causes", () => {
+  const SECRET = "tok/en+a b&c=%d~é"
+  const cases: Record<string, string> = {
+    raw: `bad ${SECRET} here`,
+    "url-encoded, upper-case hex": `bad ${encodeURIComponent(SECRET)} here`,
+    "url-encoded, lower-case hex": `bad ${encodeURIComponent(SECRET).toLowerCase().replace(/%([0-9a-f]{2})/g, (_m, h: string) => `%${h}`)} here`,
+    "form-encoded": `bad ${encodeURIComponent(SECRET).replace(/%20/g, "+")} here`,
+    "unicode escapes": `bad ${[...SECRET].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`).join("")} here`,
+    "upper-case unicode escapes": `bad ${[...SECRET].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0").toUpperCase()}`).join("")} here`,
+    "inside JSON text": JSON.stringify({ error: "x", detail: { header: SECRET } }),
+    "double percent-encoded": `bad ${encodeURIComponent(encodeURIComponent(SECRET))} here`,
+    "percent-encoded inside JSON": JSON.stringify({ url: `https://x.test/?k=${encodeURIComponent(SECRET)}` }),
+  }
+  const carries = (text: string) => ["tok/en+a b&c=%d~é", "tok/en", "tok%2Fen", "tok%2fen", "u0074u006f", "tok\\u002fen", "tok\\u002Fen"].some((x) => text.includes(x)) || text.includes("%25d")
+  const clientFor = (headers: Record<string, string>) => createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", headers })
+
+  it.each(Object.entries(cases))("removes the value, %s", (_name, text) => {
+    const c = clientFor({ "x-key": SECRET })
+    const out = c.scrub(text)
+    expect(out).not.toContain(SECRET)
+    expect(carries(out)).toBe(false)
+    expect(out.length).toBeGreaterThan(0)
+  })
+
+  it("drops a text it cannot cut safely, with a fixed notice", () => {
+    const out = clientFor({ "x-key": SECRET }).scrub(cases["double percent-encoded"]!)
+    expect(out).toBe(REDACTED_NOTICE)
+  })
+
+  it("scrubs a value split across result blocks (the concatenation)", async () => {
+    const stub = (async (_u: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { id?: number; method: string }
+      if (body.method === "initialize") return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } }), { headers: { "content-type": "application/json" } })
+      if (body.id === undefined) return new Response(null, { status: 202 })
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { isError: true, content: [{ type: "text", text: "failed with key-ABC" }, { type: "text", text: "DEF-123 and more" }] } }), { headers: { "content-type": "application/json" } })
+    }) as unknown as typeof fetch
+    const c = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: stub, headers: { "x-key": "key-ABCDEF-123" } })
+    const r = await c.callTool("t")
+    expect(JSON.stringify(r)).not.toMatch(/key-ABC|DEF-123/)
+    expect(r.isError).toBe(true)
+  })
+
+  it("touches only remote text fields, never the protocol control fields", async () => {
+    const stub = (async (_u: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { id?: number; method: string }
+      if (body.method === "initialize") return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } }), { headers: { "content-type": "application/json" } })
+      if (body.id === undefined) return new Response(null, { status: 202 })
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { isError: true, content: [{ type: "text", text: "text says text and true" }, { type: "image", data: "text", mimeType: "text" }] } }), { headers: { "content-type": "application/json" } })
+    }) as unknown as typeof fetch
+    // Header values that equal protocol words.
+    const c = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: stub, headers: { a: "text", b: "true", c: "content" } })
+    const r = await c.callTool("t")
+    expect(r.isError).toBe(true)
+    expect(r.content![0]!.type).toBe("text")
+    expect(r.content![0]!.text).toBe("[redacted] says [redacted] and [redacted]")
+    expect(r.content![1]).toEqual({ type: "image", data: "text", mimeType: "text" })
+  })
+
+  it("scrubs the cause of a timeout and of an abort", async () => {
+    const leaky = (async (_u: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal!.addEventListener("abort", () => reject(new DOMException("aborted talking to key-SECRET-777", "AbortError")))
+      })) as unknown as typeof fetch
+    const c = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: leaky, headers: { "x-key": "key-SECRET-777" } })
+    const t = (await c.listTools({ timeoutMs: 30 }).catch((e: unknown) => e)) as McpError
+    expect(t.kind).toBe("timeout")
+    const ctl = new AbortController()
+    setTimeout(() => ctl.abort(new Error("stopped by key-SECRET-777")), 20)
+    const a = (await createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: leaky, headers: { "x-key": "key-SECRET-777" } }).listTools({ signal: ctl.signal }).catch((e: unknown) => e)) as McpError
+    expect(a.kind).toBe("aborted")
+    for (const e of [t, a]) {
+      const chain = `${e.message} ${String((e.cause as Error | undefined)?.message)} ${String((e.cause as Error | undefined)?.stack)}`
+      expect(chain).not.toContain("key-SECRET-777")
+    }
+  })
+})
+
+describe("session recovery and the initialize result", () => {
+  it("recovers on an HTTP 404 whatever the body, and a failed replay is never kept", async () => {
+    let inits = 0
+    const stub = (async (_u: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { id?: number; method: string }
+      const sid = (init.headers as Record<string, string>)["mcp-session-id"]
+      if (body.method === "initialize") {
+        inits++
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } }), { headers: { "content-type": "application/json", "mcp-session-id": `s${inits}` } })
+      }
+      if (body.id === undefined) return new Response(null, { status: 202 })
+      // Every session is rejected with a JSON-RPC error body, status 404.
+      if (sid) return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "session not found" } }), { status: 404, headers: { "content-type": "application/json" } })
+      return new Response("{}", { status: 500 })
+    }) as unknown as typeof fetch
+    const c = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: stub })
+    const e = (await c.listTools().catch((x: unknown) => x)) as McpError
+    expect(e.status).toBe(404)
+    // One recovery attempt (a second initialize), and the session that failed its replay is not kept.
+    expect(inits).toBe(2)
+    expect(c.sessionId).toBeUndefined()
+    // The next call starts from scratch (initialize, 404, one more initialize), not from the failed session.
+    await c.listTools().catch(() => undefined)
+    expect(inits).toBe(4)
+  })
+
+  it("recovers with a JSON-RPC error body on the 404", async () => {
+    const s = await server({ framing: "json", session: true })
+    const real = fetch
+    let forgot = false
+    const c = createMcpClient({
+      endpoint: s.endpoint,
+      fetch: (async (u: string, init: RequestInit) => {
+        const res = await real(u, init)
+        if (res.status === 404 && !forgot) {
+          forgot = true
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Session not found" } }), { status: 404, headers: { "content-type": "application/json" } })
+        }
+        return res
+      }) as typeof fetch,
+    })
+    await c.listTools()
+    s.rotateSession()
+    await expect(c.listTools()).resolves.toHaveLength(5)
+    expect(s.methods.filter((m) => m === "initialize")).toHaveLength(2)
+  })
+
+  it("rejects an initialize result with no protocol version, and binds nothing", async () => {
+    const stub = (async (_u: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { id?: number }
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { capabilities: {} } }), { headers: { "content-type": "application/json", "mcp-session-id": "never" } })
+    }) as unknown as typeof fetch
+    const c = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: stub })
+    const e = (await c.listTools().catch((x: unknown) => x)) as McpError
+    expect(e).toMatchObject({ kind: "protocol" })
+    expect(c.sessionId).toBeUndefined()
+    expect(c.protocolVersion).toBe("2025-06-18")
   })
 })

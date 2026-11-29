@@ -31,6 +31,8 @@ export interface FakeMcpOptions {
   session?: boolean
   /** Reach the tools through a proxy tool taking `{ alias, toolName, args }`. */
   proxy?: { tool: string; alias: string }
+  /** The server has no tool to list tabs. */
+  noList?: boolean
   /** Keep the SSE stream open after the reply (allowed by the transport). */
   keepStreamOpen?: boolean
   /** Put every request header value in the error messages, data and bodies the server sends back (a careless server). */
@@ -47,6 +49,8 @@ export interface FakeMcpOptions {
 export interface FakeCall {
   tool: string
   args: Record<string, unknown>
+  /** When the server received it (ms). */
+  at: number
 }
 
 export interface FakeTab {
@@ -84,6 +88,10 @@ export interface FakeMcp {
     /** Runs right after a new page is created (another client opening a tab). */
     afterNewTab?: () => void
   }
+  /** Bytes of fetched bodies the page really read. */
+  fetchedBytes: number
+  /** Text of every evaluate reply, as sent. */
+  evalReplies: string[]
   /** What the server put in its own error replies (for echo tests). */
   echoed: string[]
   /** Pages of the chrome-devtools profile, in order. */
@@ -113,6 +121,8 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
     foreignTouched: [],
     site,
     echoed: [],
+    fetchedBytes: 0,
+    evalReplies: [],
     pages: [],
     select: () => undefined,
     rotateSession: () => undefined,
@@ -141,7 +151,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
     profile === "tab-tools"
       ? { newTab: "browser_new_tab", navigate: "browser_navigate", evaluate: "browser_evaluate", closeTab: "browser_close_tab", listTabs: "browser_list_owned_tabs" }
       : { newTab: "new_page", navigate: "navigate_page", evaluate: "evaluate_script", closeTab: "close_page", selectTab: "select_page", listTabs: "list_pages" }
-  const toolList = [...Object.values(names), ...(options.proxy ? [options.proxy.tool] : [])]
+  const toolList = [...Object.values(names).filter((n) => !(options.noList && n === names.listTabs)), ...(options.proxy ? [options.proxy.tool] : [])]
 
   function resolveSite(url: string): FakeSite {
     return site[url] ?? site[new URL(url).origin + "/"] ?? { status: 404, text: "not found", contentType: "text/html" }
@@ -166,6 +176,24 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
           url,
           headers: { forEach: (cb: (v: string, k: string) => void) => headers.forEach((v, k) => cb(v, k)) },
           text: async () => s.text ?? "",
+          // A streamed body in small chunks: how many bytes were really read is counted.
+          body: {
+            getReader: () => {
+              const bytes = new TextEncoder().encode(s.text ?? "")
+              let at = 0
+              return {
+                read: async () => {
+                  if (at >= bytes.length) return { done: true, value: undefined }
+                  const value = bytes.slice(at, at + 64)
+                  at += 64
+                  mcp.fetchedBytes += value.length
+                  return { done: false, value }
+                },
+                cancel: async () => undefined,
+              }
+            },
+            cancel: async () => undefined,
+          },
         }
       }
       throw new TypeError("too many redirects")
@@ -189,6 +217,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
       location: { origin, href: tab.url },
       fetch: fakeFetch,
       JSON,
+      TextDecoder,
       String,
       Boolean,
       Object,
@@ -229,7 +258,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
   }
 
   async function handleTool(tool: string, args: Record<string, unknown>) {
-    mcp.calls.push({ tool, args })
+    mcp.calls.push({ tool, args, at: Date.now() })
     if (mcp.inject.hang?.has(tool)) await new Promise(() => undefined)
     const err = mcp.inject.isError?.get(tool)
     if (err) return { isError: true, content: [{ type: "text", text: `${err}${echo()}` }] }
@@ -310,9 +339,13 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
     }
     if (profile === "tab-tools") {
       const truncated = mcp.inject.truncated?.has(tool) ?? false
-      return textResult(JSON.stringify(truncated ? { value: null, truncated: true, reason: "result larger than 100 KB" } : { value, truncated: false }, null, 2))
+      const text = JSON.stringify(truncated ? { value: null, truncated: true, reason: "result larger than 100 KB" } : { value, truncated: false }, null, 2)
+      mcp.evalReplies.push(text)
+      return textResult(text)
     }
-    return textResult(`Script ran on page and returned:\n\`\`\`json\n${JSON.stringify(value ?? null, null, 2)}\n\`\`\``)
+    const text = `Script ran on page and returned:\n\`\`\`json\n${JSON.stringify(value ?? null, null, 2)}\n\`\`\``
+    mcp.evalReplies.push(text)
+    return textResult(text)
   }
 
   async function handleRpc(msg: { id?: number; method: string; params?: Record<string, unknown> }): Promise<unknown | undefined> {

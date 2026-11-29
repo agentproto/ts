@@ -346,17 +346,40 @@ function fetchScript(url: string, method: string, headers: Record<string, string
 const url = ${JSON.stringify(url)};
 try {
   const r = await fetch(url, { method: ${JSON.stringify(method)}, headers: ${JSON.stringify(headers)}, credentials: "include", redirect: "follow", mode: "same-origin", cache: "no-store" });
-  const text = ${JSON.stringify(method)} === "HEAD" ? "" : await r.text();
   const headers = {};
   r.headers.forEach((v, k) => { headers[k] = v; });
-  const tooLarge = text.length > ${maxChars};
+  // A demanded verification is reported from the headers alone: the body is not read.
+  const flagged = /challenge/i.test(headers["cf-mitigated"] || "") || /^(captcha|challenge)$/i.test(headers["x-amzn-waf-action"] || "");
+  if (flagged || ${JSON.stringify(method)} === "HEAD") {
+    if (r.body) { try { await r.body.cancel(); } catch (e) {} }
+    return { ok: true, status: r.status, url: r.url, headers, body: "", tooLarge: false };
+  }
+  if (!r.body) {
+    const whole = await r.text();
+    const big = whole.length > ${maxChars};
+    return { ok: true, status: r.status, url: r.url, headers, body: big ? "" : whole, head: big ? whole.slice(0, 4000) : undefined, tooLarge: big };
+  }
+  // Only a bounded prefix is read: a large body is cut off, not downloaded.
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let tooLarge = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+    if (text.length > ${maxChars}) {
+      tooLarge = true;
+      try { await reader.cancel(); } catch (e) {}
+      break;
+    }
+  }
   return { ok: true, status: r.status, url: r.url, headers, body: tooLarge ? "" : text, head: tooLarge ? text.slice(0, 4000) : undefined, tooLarge };
 } catch (e) {
   return { ok: false, error: String((e && e.message) || e) };
 }
 `
 }
-
 
 /** Response headers that say a verification is being demanded. */
 export function challengeInHeaders(headers: Record<string, string> | undefined): string | undefined {
@@ -424,6 +447,12 @@ export interface BrowserTransportOptions {
   evaluateTimeoutMs?: number
   /** Own deadline of each cleanup call (close a tab, list tabs). It does not depend on `signal`. Default 5 000 ms. */
   cleanupTimeoutMs?: number
+  /**
+   * How long `closeAll` waits for a create that gave up (timed out or was
+   * cancelled) to land, before its final sweep. Only used when such a create
+   * left a tab unaccounted for. Default 3 000 ms.
+   */
+  lateCreateGraceMs?: number
   /** Largest body `fetchInPage` returns, in characters. Default 5 000 000. */
   maxBodyChars?: number
   /** The run's signal: stops paced waits and the calls of an action. Cleanup ignores it. */
@@ -441,14 +470,26 @@ export interface BrowserTransportHandle extends BrowserTransport {
   openPages(): BrowserPage[]
   /** Pages used so far against the cap. */
   pagesUsed(): number
+  /** Can this transport list tabs? Without it, a tab whose creation timed out cannot be found afterwards. */
+  canList(): Promise<boolean>
+  /**
+   * Health probe for `doctor`: open a blank tab, navigate it to a safe `data:`
+   * URL, evaluate `1+1` in it, close it. Returns the evaluated value.
+   */
+  probe(): Promise<number>
 }
 
 interface Tab {
-  /** Id the browser knows the tab by (an index for `selected` profiles; it can shift). */
+  /**
+   * The browser's own id for the tab. For `explicit` profiles it is the id the
+   * browser issued and it is the identity: every call addresses it. For
+   * `selected` profiles it is the index in the page list, which this transport
+   * keeps in step with its own opens and closes.
+   */
   tab: string
-  /** Last URL seen in the tab. */
+  /** Last URL seen in the tab (`selected` profiles compare it to the listing; `explicit` ones never match by URL). */
   url: string
-  /** Marker URL the tab was created with. */
+  /** The exact URL the tab was created with: a data URL with a full random token. */
   marker: string
 }
 
@@ -488,25 +529,35 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
   const navTimeout = options.navigationTimeoutMs ?? 60_000
   const evalTimeout = options.evaluateTimeoutMs ?? 30_000
   const cleanupTimeout = options.cleanupTimeoutMs ?? 5_000
+  const lateGrace = options.lateCreateGraceMs ?? 3_000
   const maxBodyChars = options.maxBodyChars ?? 5_000_000
   const selecting = profile.addressing === "selected"
-  /** Marks every tab of this transport, so a tab it could not track can still be found. */
-  const token = globalThis.crypto.randomUUID().slice(0, 8)
-  const markerPrefix = `data:text/html,collect-${token}-`
 
   /** Tabs this transport opened and has not closed: the only ones it ever touches. */
   const tabs = new Map<string, Tab>()
+  /** Exact marker URLs of creates whose tab id was never learned (timed out, cancelled, unreadable). */
+  const pending = new Set<string>()
+  /** Creates still waiting for their reply. */
+  const creating = new Set<Promise<unknown>>()
   let used = 0
   let seq = 0
   let lastActionAt: number | undefined
+  /** `selected` profiles: how many pages the browser should list, given our own opens and closes. */
+  let expectedCount: number | undefined
+  /** Pacing reservations go through one queue, so concurrent actions never share a slot. */
+  let paceChain: Promise<void> = Promise.resolve()
 
-  async function pause(signal?: AbortSignal): Promise<void> {
-    if (lastActionAt !== undefined) {
-      const target = minMs + random() * (maxMs - minMs)
-      const wait = Math.round(lastActionAt + target - clock.now())
-      if (wait > 0) await clock.sleep(wait, signal ?? options.signal)
-    }
-    lastActionAt = clock.now()
+  function pause(signal?: AbortSignal): Promise<void> {
+    const turn = paceChain.then(async () => {
+      if (lastActionAt !== undefined) {
+        const target = minMs + random() * (maxMs - minMs)
+        const wait = Math.round(lastActionAt + target - clock.now())
+        if (wait > 0) await clock.sleep(wait, signal ?? options.signal)
+      }
+      lastActionAt = clock.now()
+    })
+    paceChain = turn.catch(() => undefined)
+    return turn
   }
 
   function fail(e: unknown, what: string): never {
@@ -558,6 +609,8 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     return entry
   }
 
+  const cleanup: CallOptions = { timeoutMs: cleanupTimeout, detached: true }
+
   /** Tabs as the browser lists them, or undefined when the profile has no list tool or the call fails. */
   async function listTabs(o: CallOptions): Promise<ListedTab[] | undefined> {
     if (!tools.listTabs || !profile.args.listTabs || !profile.tabs) return undefined
@@ -568,162 +621,249 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     }
   }
 
-  /** Is this listed tab the one `entry` describes: it shows the URL we last saw, or still carries our marker. */
-  const isOurs = (entry: Tab, t: ListedTab) => t.url === entry.url || t.url.includes(entry.marker)
+  // ----- ownership
+  //
+  // `explicit` profiles: the id the browser issued is the identity, every call
+  // addresses it, and nothing is ever matched by URL.
+  //
+  // `selected` profiles (exclusive mode): pages have only an index. Each page
+  // is found once, by its exact marker URL. After that, ownership is continuity:
+  // right before each call the pages are listed again, and the count must be the
+  // one our own opens and closes produce and our page must still be at its index.
+  // A page-controlled URL is never used to find a page. If continuity cannot be
+  // re-established, nothing is done and the error is typed `blocked`.
 
-  /**
-   * Our tab among the listed ones. By id when that tab is recognisably ours,
-   * else the single tab that is. Never by origin alone: a stale index can sit
-   * on another page of the same site, and acting on it would read the wrong page.
-   */
-  function locate(entry: Tab, listed: ListedTab[]): ListedTab | undefined {
-    const matches = listed.filter((t) => isOurs(entry, t))
-    if (matches.length === 1) return matches[0]
-    // Several tabs look like ours. Tabs keep their order when others close, so when as many listed tabs show
-    // the URL as we track tabs on it, the n-th tracked one is the n-th listed one.
-    const twins = [...tabs.values()].filter((e) => e.url === entry.url)
-    const sameUrl = matches.filter((t) => t.url === entry.url)
-    if (twins.length > 1 && sameUrl.length === twins.length && twins.includes(entry)) return sameUrl[twins.indexOf(entry)]
-    // Otherwise the index is trusted only when no other tab of ours could be mistaken for this one.
-    const byId = matches.find((t) => t.id === entry.tab)
-    return byId && twins.length <= 1 ? byId : undefined
+  const lostOwnership = (why: string) =>
+    new TransportError("blocked", `${why}: ownership of the page cannot be re-established (the chrome-devtools profile needs a browser session that no other client drives); nothing was done`)
+
+  async function relist(o: CallOptions): Promise<ListedTab[]> {
+    const listed = await listTabs(o)
+    if (!listed) throw new TransportError("network", `browser ${tools.listTabs ?? "list"}: cannot list the pages, so ownership cannot be checked`)
+    return listed
   }
 
-  /** Indices shift when a page closes: follow every tracked tab to where the listing puts it now. */
-  function refreshIds(listed: ListedTab[]): void {
+  /** A page left the list: the pages after it move down by one. */
+  function shiftAfter(index: number): void {
     for (const e of tabs.values()) {
-      const found = locate(e, listed)
-      if (found) e.tab = found.id
+      const n = Number(e.tab)
+      if (n > index) e.tab = String(n - 1)
     }
   }
 
-  /** `selected` profiles: make our page the selected one, and check that it is. A typed error otherwise. */
-  async function ensureOurs(entry: Tab, signal?: AbortSignal): Promise<void> {
-    if (!selecting) return
+  /** Re-list and confirm our page by continuity. `moved`: its URL is not the one we last saw (a page transition, not an ownership failure). */
+  async function establish(entry: Tab, o: CallOptions): Promise<{ mine: ListedTab; moved: boolean }> {
+    let listed = await relist(o)
+    if (expectedCount !== undefined && listed.length !== expectedCount && pending.size > 0) {
+      // A create that gave up may have landed: close it by its exact marker, then look again.
+      await sweepMarked()
+      listed = await relist(o)
+    }
+    if (expectedCount === undefined || listed.length !== expectedCount) throw lostOwnership("the set of pages changed")
+    const mine = listed.find((t) => t.id === entry.tab)
+    if (!mine) throw lostOwnership("the page is gone")
+    return { mine, moved: !sameDocument(mine.url, entry.url) }
+  }
+
+  /** `selected` profiles: our page is the selected one, re-checked right now. Returns true when the page moved to another URL. */
+  async function ensureOurs(entry: Tab, signal?: AbortSignal): Promise<boolean> {
+    if (!selecting) return false
     const o = { timeoutMs: navTimeout, signal }
-    const notOurs = (why: string) =>
-      new TransportError("blocked", `${why}: the page this transport opened is not the selected one (another client drives this browser); nothing was run`)
-    let listed = await listTabs(o)
-    if (!listed) throw new TransportError("network", `browser ${tools.listTabs ?? "list"}: cannot list the pages, so the selected page cannot be checked`)
-    refreshIds(listed)
-    const mine = locate(entry, listed)
-    if (!mine) throw notOurs("page not found")
-    entry.tab = mine.id
-    if (mine.selected) return
-    if (!tools.selectTab || !profile.args.selectTab) throw notOurs("page not selected")
+    const { mine, moved } = await establish(entry, o)
+    if (moved) entry.url = mine.url
+    if (mine.selected) return moved
+    if (!tools.selectTab || !profile.args.selectTab) throw lostOwnership("the page is not selected")
     await call(tools.selectTab, profile.args.selectTab(mine.id, instance), o)
-    listed = await listTabs(o)
-    const now = listed?.find((t) => t.selected)
-    if (!now || now.id !== mine.id) throw notOurs("selection changed")
+    const after = await relist(o)
+    const now = after.find((t) => t.selected)
+    if (after.length !== expectedCount || !now || now.id !== mine.id) throw lostOwnership("the selection changed")
+    return moved
+  }
+
+  /** `selected` profiles: take the URL the listing shows for our page. */
+  async function syncUrl(entry: Tab, signal?: AbortSignal): Promise<string> {
+    const { mine } = await establish(entry, { timeoutMs: navTimeout, signal })
+    entry.url = mine.url
+    return mine.url
   }
 
   function wrap(script: string): string {
     return profile.script === "expression" ? `(async () => {\n${script}\n})()` : `async () => {\n${script}\n}`
   }
 
-  /** Run a script in our page (no pacing: the caller paces public actions). */
-  async function run<T>(entry: Tab, script: string, signal?: AbortSignal): Promise<T> {
-    await ensureOurs(entry, signal)
-    const result = await call(tools.evaluate, profile.args.evaluate(entry.tab, wrap(script), instance), { timeoutMs: evalTimeout, signal })
+  async function evalRaw<T>(entry: Tab, script: string, o: { signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
+    const result = await call(tools.evaluate, profile.args.evaluate(entry.tab, wrap(script), instance), { timeoutMs: o.timeoutMs ?? evalTimeout, signal: o.signal })
     return profile.value(result) as T
   }
 
-  async function navigate(entry: Tab, url: string, signal?: AbortSignal): Promise<void> {
-    await ensureOurs(entry, signal)
-    await call(tools.navigate, profile.args.navigate(entry.tab, url, instance), { timeoutMs: navTimeout, signal })
-    entry.url = url
-    if (selecting) {
-      // The page may have followed redirects: take the URL it ended on.
-      const sel = (await listTabs({ timeoutMs: navTimeout, signal }))?.find((t) => t.selected && t.id === entry.tab)
-      if (sel) entry.url = sel.url
-    }
+  interface Checked {
+    challenge?: boolean
+    marker?: string
+    url?: string
+  }
+
+  function challengeError(entry: Tab, r: Checked): TransportError {
+    return new TransportError("challenge", `verification page detected on ${entry.url} (${r.marker ?? "marker"}); not bypassed`, { url: entry.url })
   }
 
   /**
-   * Look at the page after a navigation or a page transition: note where it
-   * is (a URL other than the expected one is a real navigation, counted in
-   * the page budget) and raise `challenge` on a verification page.
+   * Run a script in our page (no pacing: the caller paces public actions). When
+   * the page has moved since we last looked, it is checked for a verification
+   * page first, before anything else is asked of it.
    */
-  async function inspect(entry: Tab, expected: string, signal?: AbortSignal): Promise<void> {
-    const r = await run<{ challenge?: boolean; marker?: string; url?: string } | null>(entry, CHALLENGE_SCRIPT, signal)
-    if (typeof r?.url === "string" && r.url) {
-      if (!sameDocument(r.url, expected)) used++
-      entry.url = r.url
+  async function run<T>(entry: Tab, script: string, o: { signal?: AbortSignal; timeoutMs?: number; check?: boolean } = {}): Promise<T> {
+    const moved = await ensureOurs(entry, o.signal)
+    if (moved && !o.check) {
+      used++
+      const r = await evalRaw<Checked | null>(entry, CHALLENGE_SCRIPT, o)
+      if (r?.challenge) throw challengeError(entry, r)
     }
-    if (r?.challenge) {
-      throw new TransportError("challenge", `verification page detected on ${entry.url} (${r.marker ?? "marker"}); not bypassed`, { url: entry.url })
-    }
+    return evalRaw<T>(entry, script, o)
   }
 
-  function takePage(): void {
+  /** A navigation is the unit of the page budget: the one that would exceed it is refused. */
+  function takeBudget(): void {
     if (used >= maxPages) throw new TransportError("blocked", `page cap reached (${maxPages} pages in this run)`)
     used++
   }
 
-  const cleanup: CallOptions = { timeoutMs: cleanupTimeout, detached: true }
+  async function navigate(entry: Tab, url: string, o: { signal?: AbortSignal; free?: boolean } = {}): Promise<void> {
+    if (!o.free) takeBudget()
+    await ensureOurs(entry, o.signal)
+    await call(tools.navigate, profile.args.navigate(entry.tab, url, instance), { timeoutMs: navTimeout, signal: o.signal })
+    entry.url = url
+    // The page may have followed redirects: take the URL it ended on.
+    if (selecting) await syncUrl(entry, o.signal)
+  }
 
-  /** Close one of our tabs. A `selected` profile finds it again first: it never closes a page it cannot recognise. */
+  /**
+   * Look at the page after an action: note where it is (a URL other than the
+   * expected one is a real navigation, counted in the page budget) and raise
+   * `challenge` on a verification page.
+   */
+  async function inspect(entry: Tab, expected: string, o: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<void> {
+    const r = await run<Checked | null>(entry, CHALLENGE_SCRIPT, { ...o, check: true })
+    let href = typeof r?.url === "string" && r.url ? r.url : entry.url
+    if (selecting) href = await syncUrl(entry, o.signal)
+    else entry.url = href
+    if (!sameDocument(href, expected)) used++
+    if (r?.challenge) throw challengeError(entry, r)
+  }
+
+  // ----- closing and sweeping
+
+  /** Close one of our tabs. A `selected` profile re-establishes ownership first and closes nothing it cannot prove is its own. */
   async function closeTab(id: string): Promise<void> {
     const entry = tabs.get(id)
     if (!entry) return
-    let target = entry.tab
-    if (selecting) {
-      const listed = await listTabs(cleanup)
-      if (!listed) throw new TransportError("network", `browser ${tools.listTabs ?? "list"}: cannot list the pages, so the tab cannot be closed safely`)
-      refreshIds(listed)
-      const mine = locate(entry, listed)
-      if (!mine) {
-        // Gone, or no longer recognisable: never close another page in its place.
-        tabs.delete(id)
-        return
-      }
-      target = mine.id
+    if (!selecting) {
+      await call(tools.closeTab, profile.args.closeTab(entry.tab, instance), cleanup)
+      tabs.delete(id)
+      return
     }
-    await call(tools.closeTab, profile.args.closeTab(target, instance), cleanup)
-    // Kept until the tool succeeded, so a failed close can be retried (`closeAll`).
+    let index: string
+    try {
+      index = (await establish(entry, cleanup)).mine.id
+    } catch (e) {
+      // Not provably ours any more: forget it and close nothing.
+      tabs.delete(id)
+      throw e
+    }
+    await call(tools.closeTab, profile.args.closeTab(index, instance), cleanup)
     tabs.delete(id)
+    if (expectedCount !== undefined) expectedCount--
+    shiftAfter(Number(index))
   }
 
-  /** Close the tabs that carry our marker and that we do not track (a create that timed out and landed late). */
+  /** Close the tabs whose URL is exactly the marker of a create that gave up. The exact URL carries a full random token. */
   async function sweepMarked(): Promise<void> {
+    if (pending.size === 0) return
     const listed = await listTabs(cleanup)
     if (!listed) return
-    const trackedIds = new Set([...tabs.values()].map((t) => t.tab))
-    const orphans = listed.filter((t) => t.url.startsWith(markerPrefix) && !trackedIds.has(t.id))
+    const tracked = new Set([...tabs.values()].map((t) => t.tab))
+    const orphans = listed.filter((t) => pending.has(t.url) && !tracked.has(t.id))
     // Highest index first, so closing one does not shift the next.
     orphans.sort((a, b) => Number(b.id) - Number(a.id))
     for (const t of orphans) {
-      await call(tools.closeTab, profile.args.closeTab(t.id, instance), cleanup).catch(() => undefined)
+      try {
+        await call(tools.closeTab, profile.args.closeTab(t.id, instance), cleanup)
+      } catch {
+        continue
+      }
+      pending.delete(t.url)
+      // It was never counted among our pages: only the pages after it move.
+      if (selecting) shiftAfter(Number(t.id))
     }
   }
 
-  return {
+  /** Establish how many pages the browser lists before we create one. */
+  async function baseline(): Promise<void> {
+    const o = { timeoutMs: navTimeout }
+    let listed = await relist(o)
+    if (pending.size > 0) {
+      // A create that gave up may have landed: it is closed by its exact marker, then we look again.
+      await sweepMarked()
+      listed = await relist(o)
+    }
+    // With no page of ours open, whatever is listed is the starting point.
+    if (tabs.size === 0 || expectedCount === undefined) {
+      expectedCount = listed.length
+      return
+    }
+    if (listed.length !== expectedCount) throw lostOwnership("the set of pages changed")
+  }
+
+  const api: BrowserTransportHandle = {
     async open(url) {
-      if (!originOf(url) && url !== "about:blank") throw new TransportError("blocked", `cannot open ${url}: only http and https pages`)
-      takePage()
+      const blank = url === "about:blank"
+      if (!blank && !originOf(url)) throw new TransportError("blocked", `cannot open ${url}: only http and https pages`)
+      // Refused before a tab is created.
+      if (!blank && used >= maxPages) throw new TransportError("blocked", `page cap reached (${maxPages} pages in this run)`)
       await pause()
-      const marker = `${markerPrefix}${++seq}`
-      let tab: string | undefined
+      // A full random token: no page can produce this URL by chance or by guessing.
+      const marker = `data:text/html,collect-${globalThis.crypto.randomUUID()}`
+      if (selecting) await baseline()
+      pending.add(marker)
+      const create = call(tools.newTab, profile.args.newTab(marker, instance), { timeoutMs: navTimeout })
+      creating.add(create)
+      void create.then(
+        () => creating.delete(create),
+        () => creating.delete(create),
+      )
+      let tab: string
       try {
-        const created = await call(tools.newTab, profile.args.newTab(marker, instance), { timeoutMs: navTimeout })
-        tab = profile.tabId(created)
-        if (selecting || !tab) {
-          const found = (await listTabs({ timeoutMs: navTimeout }))?.find((t) => t.url.includes(marker))
-          tab = found?.id ?? tab
+        const created = await create
+        if (selecting) {
+          const listed = await relist({ timeoutMs: navTimeout })
+          const found = listed.filter((t) => t.url === marker)
+          if (found.length !== 1) throw lostOwnership("the new page cannot be identified")
+          if (listed.length !== (expectedCount ?? -1) + 1) {
+            // Another page appeared with ours: close ours (found by its exact marker) and stop.
+            await call(tools.closeTab, profile.args.closeTab(found[0]!.id, instance), cleanup).catch(() => undefined)
+            pending.delete(marker)
+            throw lostOwnership("another page appeared while opening")
+          }
+          tab = found[0]!.id
+          expectedCount = listed.length
+        } else {
+          let id = profile.tabId(created)
+          // The browser did not name the tab: it is the one listed with our exact marker.
+          if (!id) id = (await listTabs({ timeoutMs: navTimeout }))?.find((t) => t.url === marker)?.id
+          if (!id) throw new TransportError("network", `browser ${tools.newTab}: the result carries no tab id`)
+          tab = id
         }
-        if (!tab) throw new TransportError("network", `browser ${tools.newTab}: the result carries no tab id`)
       } catch (e) {
-        // The tab may exist, or appear late: find it by its marker.
+        // The tab may exist, or appear late: find it by its exact marker.
         await sweepMarked().catch(() => undefined)
         throw e
       }
+      pending.delete(marker)
       // Id of the page handed out: unique even when the browser reuses tab ids.
-      const id = `${tab}#${seq}`
+      const id = `${tab}#${++seq}`
       const entry: Tab = { tab, url: marker, marker }
       tabs.set(id, entry)
       const page: BrowserPage = { id, url }
       try {
-        if (url !== "about:blank") {
+        if (!blank) {
           await navigate(entry, url)
           await inspect(entry, url)
         }
@@ -738,7 +878,11 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     async evaluate<T>(page: BrowserPage, script: string): Promise<T> {
       const entry = known(page)
       await pause()
-      return run<T>(entry, script)
+      const before = entry.url
+      const value = await run<T>(entry, script)
+      // The page may have moved to a verification page while the script ran.
+      await inspect(entry, before)
+      return value
     },
 
     async fetchInPage(page: BrowserPage, request: HttpRequest): Promise<HttpResponse> {
@@ -751,17 +895,16 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
       if (!origin) throw new TransportError("blocked", `cannot fetch ${request.url}: only http and https URLs`, { url: request.url })
       await pause(request.signal)
       if (originOf(entry.url) !== origin) {
-        takePage()
-        await navigate(entry, `${origin}/`, request.signal)
-        await inspect(entry, `${origin}/`, request.signal)
+        await navigate(entry, `${origin}/`, { signal: request.signal })
+        await inspect(entry, `${origin}/`, { signal: request.signal })
       }
       const headers = Object.fromEntries(Object.entries(request.headers ?? {}).filter(([k]) => k.toLowerCase() !== "cookie"))
-      const r = await run<InPageFetchResult>(entry, fetchScript(request.url, method, headers, maxBodyChars), request.signal)
+      const r = await run<InPageFetchResult>(entry, fetchScript(request.url, method, headers, maxBodyChars), { signal: request.signal })
       if (!r || !r.ok) {
         throw new TransportError("blocked", `in-page fetch of ${request.url} failed (cross-origin or CORS): ${r?.error ?? "no detail"}`, { url: request.url })
       }
       const status = r.status ?? 0
-      // Checked before the size check discards the body: a verification demand is never reported as "too large".
+      // Headers first: a verification demand is never reported as "too large", and its body was not read.
       const byHeader = challengeInHeaders(r.headers)
       if (byHeader) throw new TransportError("challenge", `verification demanded by the response of ${request.url} (${byHeader}); not bypassed`, { url: request.url, status })
       if (r.tooLarge) {
@@ -795,23 +938,27 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
       const check = opts.selector
         ? `return document.querySelector(${JSON.stringify(opts.selector)}) !== null;`
         : `return Boolean(await (async () => {\n${opts.predicate}\n})());`
-      const before = entry.url
+      const what = opts.selector ?? "the predicate"
       await pause()
       const startedAt = clock.now()
-      let timedOut = false
+      const left = () => timeoutMs - (clock.now() - startedAt)
       for (;;) {
-        if (await run<boolean>(entry, check)) break
-        const left = timeoutMs - (clock.now() - startedAt)
-        if (left <= 0) {
-          timedOut = true
-          break
+        const before = entry.url
+        let found = false
+        try {
+          // What is left of the deadline bounds this poll.
+          found = await run<boolean>(entry, check, { timeoutMs: Math.max(1, Math.min(evalTimeout, left())) })
+        } catch (e) {
+          if (left() <= 0) throw new TransportError("empty", `timed out after ${timeoutMs} ms waiting for ${what}`)
+          throw e
         }
+        // After every poll: the page may have moved to a verification page, which also explains a timeout.
+        await inspect(entry, before)
+        if (found) return
+        if (left() <= 0) throw new TransportError("empty", `timed out after ${timeoutMs} ms waiting for ${what}`)
         // A minimum interval between polls, irregular like the rest.
-        await clock.sleep(Math.min(left, Math.round(pollMin + random() * (pollMax - pollMin))), options.signal)
+        await clock.sleep(Math.min(left(), Math.round(pollMin + random() * (pollMax - pollMin))), options.signal)
       }
-      // The page may have moved to a verification page while we waited: that explains a timeout.
-      await inspect(entry, before)
-      if (timedOut) throw new TransportError("empty", `timed out after ${timeoutMs} ms waiting for ${opts.selector ?? "the predicate"}`)
     },
 
     async close(page: BrowserPage) {
@@ -824,10 +971,31 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
 
     async closeAll() {
       for (const id of [...tabs.keys()]) await closeTab(id).catch(() => undefined)
+      // Creates still waiting for a reply settle, or reach their own deadline, before the last look.
+      if (creating.size > 0) await Promise.race([Promise.allSettled([...creating]), clock.sleep(cleanupTimeout)]).catch(() => undefined)
       await sweepMarked().catch(() => undefined)
+      if (pending.size > 0 && (await listTabs(cleanup)) !== undefined) {
+        // A create that gave up may still land: wait a grace period, then one final sweep.
+        await clock.sleep(lateGrace).catch(() => undefined)
+        await sweepMarked().catch(() => undefined)
+      }
     },
 
     openPages: () => [...tabs.entries()].map(([id, e]) => ({ id, url: e.url })),
     pagesUsed: () => used,
+    canList: async () => (await listTabs(cleanup)) !== undefined,
+
+    async probe() {
+      const page = await api.open("about:blank")
+      try {
+        const entry = known(page)
+        // A safe document that loads at once, with nothing in it.
+        await navigate(entry, "data:text/html,collect-probe", { free: true })
+        return await run<number>(entry, "return 1+1")
+      } finally {
+        await api.close(page).catch(() => undefined)
+      }
+    },
   }
+  return api
 }

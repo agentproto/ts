@@ -86,7 +86,7 @@ describe("tab-tools profile", () => {
     expect(server.calls.every((c) => c.args.instance === "inst-1")).toBe(true)
     const created = server.calls.find((c) => c.tool === "browser_new_tab")!.args
     expect(created.focus).toBe(false)
-    expect(String(created.url)).toMatch(/^data:text\/html,collect-[0-9a-f]{8}-1$/)
+    expect(String(created.url)).toMatch(/^data:text\/html,collect-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
   })
 
   it("uses nothing but the declared tools: no click or type", async () => {
@@ -492,7 +492,7 @@ describe("cleanup survives cancellation", () => {
     // Another tab, tracked normally.
     const live = await transport.open("https://a.test/page")
     expect(live.id).toBeTruthy()
-    // The first tab lands late.
+    // The first tab lands late, before the final cleanup.
     await new Promise((r) => setTimeout(r, 350))
     expect(server.opened).toHaveLength(2)
     await transport.closeAll()
@@ -510,7 +510,7 @@ describe("chrome-devtools: the selected page must be ours", () => {
     server.select(0)
     const e = await fail(transport.evaluate(page, "return 1"))
     expect(e.cause).toBe("blocked")
-    expect(e.message).toMatch(/not the selected one/)
+    expect(e.message).toMatch(/selection changed/)
     expect(server.calls.filter((c) => c.tool === "evaluate_script").length).toBe(before)
     expect(server.foreignTouched).toEqual([])
     server.inject.afterSelect = undefined
@@ -518,42 +518,74 @@ describe("chrome-devtools: the selected page must be ours", () => {
     expectClean(server, transport)
   })
 
-  it("keeps working when an unrelated tab appears before or after ours", async () => {
+  it("fails closed, closing only its own page by its exact marker, when another page appears while opening", async () => {
     const { server, transport } = await setup({ profile: "chrome-devtools" })
     server.inject.afterNewTab = () => {
       server.inject.afterNewTab = undefined
       server.pages.splice(1, 0, { id: "user-1", url: "https://other.test/", foreign: true })
     }
-    const page = await transport.open("https://a.test/page")
-    expect(await transport.evaluate<string>(page, "return document.body.innerText")).toBe("a page")
-    // A tab inserted at the front shifts our index.
-    server.pages.unshift({ id: "user-2", url: "https://third.test/", foreign: true })
-    expect(await transport.evaluate<string>(page, "return document.body.innerText")).toBe("a page")
-    await transport.close(page)
-    expectClean(server, transport)
-    expect(server.pages.map((p) => p.id)).toEqual(["user-2", "user-0", "user-1"])
+    const e = await fail(transport.open("https://a.test/page"))
+    expect(e.cause).toBe("blocked")
+    expect(e.message).toMatch(/another page appeared/)
+    expect(server.foreignTouched).toEqual([])
+    expect(server.pages.map((p) => p.id)).toEqual(["user-0", "user-1"])
+    expect(server.closed).toEqual(server.opened)
   })
 
-  it("follows its own tabs when one of them closes and the indices shift", async () => {
+  it("matches the marker exactly: a page whose URL only contains it is never taken for ours", async () => {
     const { server, transport } = await setup({ profile: "chrome-devtools" })
-    // Three pages on one site: closing the first renumbers the others onto each other's old indices.
-    const site = (n: string) => ({ contentType: "text/html", text: n })
-    server.site["https://s.test/one"] = site("one")
-    server.site["https://s.test/two"] = site("two")
-    server.site["https://s.test/three"] = site("three")
-    const one = await transport.open("https://s.test/one")
-    const two = await transport.open("https://s.test/two")
-    const three = await transport.open("https://s.test/three")
-    await transport.close(one)
-    expect(await transport.evaluate<string>(two, "return document.body.innerText")).toBe("two")
-    expect(await transport.evaluate<string>(three, "return document.body.innerText")).toBe("three")
-    await transport.close(two)
-    expect(await transport.evaluate<string>(three, "return document.body.innerText")).toBe("three")
-    await transport.close(three)
+    server.inject.afterNewTab = () => {
+      server.inject.afterNewTab = undefined
+      const ours = server.pages[server.pages.length - 1]!
+      // A look-alike (the token as a substring and as a prefix) listed after ours.
+      server.pages.push({ id: "spoof-1", url: `${ours.url}-and-more`, foreign: true }, { id: "spoof-2", url: `x${ours.url}`, foreign: true })
+    }
+    const e = await fail(transport.open("https://a.test/page"))
+    expect(e.cause).toBe("blocked")
+    // Only the page with the exact marker was closed; the look-alikes were not touched.
+    expect(server.foreignTouched).toEqual([])
+    expect(server.pages.map((p) => p.id)).toEqual(["user-0", "spoof-1", "spoof-2"])
+    expect(server.closed).toEqual(server.opened)
+  })
+
+  it("fails closed, doing nothing, when a foreign page at the same URL appears next to ours", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const page = await transport.open("https://a.test/page")
+    const calls = server.calls.length
+    server.pages.push({ id: "user-same", url: "https://a.test/page", foreign: true })
+    const e = await fail(transport.evaluate(page, "return 1"))
+    expect(e.cause).toBe("blocked")
+    expect(server.calls.slice(calls).filter((c) => c.tool === "evaluate_script" || c.tool === "navigate_page" || c.tool === "close_page")).toEqual([])
+    expect((await fail(transport.close(page))).cause).toBe("blocked")
+    expect(server.foreignTouched).toEqual([])
+    expect(server.closed).toEqual([])
+  })
+
+  it("fails closed when its page disappears, and closes nothing in its place", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const page = await transport.open("https://a.test/page")
+    server.pages.splice(1, 1)
+    expect((await fail(transport.evaluate(page, "return 1"))).cause).toBe("blocked")
+    expect((await fail(transport.close(page))).cause).toBe("blocked")
+    expect(server.foreignTouched).toEqual([])
+    expect(server.closed).toEqual([])
+    expect(transport.openPages()).toEqual([])
+  })
+
+  it("looks at a page that moved to another URL for a verification page before anything else", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const page = await transport.open("https://a.test/page")
+    // The page itself navigated (same page, same place in the list).
+    server.pages.find((p) => !p.foreign)!.url = "https://c.test/check"
+    const evaluated = server.calls.filter((c) => String(c.args.function ?? "").includes("1234")).length
+    const e = await fail(transport.evaluate(page, "return 1234"))
+    expect(e.cause).toBe("challenge")
+    expect(server.calls.filter((c) => String(c.args.function ?? "").includes("1234")).length).toBe(evaluated)
+    await transport.closeAll()
     expectClean(server, transport)
   })
 
-  it("tells two of its own tabs on the same URL apart by order, after an index shifted", async () => {
+  it("keeps the indices of two tabs on the same URL in step with its own closes", async () => {
     const { server, transport } = await setup({ profile: "chrome-devtools" })
     const first = await transport.open("https://a.test/page")
     const twinA = await transport.open("https://a.test/api")
@@ -577,7 +609,7 @@ describe("chrome-devtools: the selected page must be ours", () => {
     // The page was taken over: it now shows something unrelated, at the same index.
     server.pages.find((p) => !p.foreign)!.url = "https://elsewhere.test/"
     server.pages.unshift({ id: "user-3", url: "https://unrelated.test/", foreign: true })
-    await transport.close(page).catch(() => undefined)
+    await fail(transport.close(page))
     expect(server.foreignTouched).toEqual([])
     expect(server.closed).toEqual([])
     expect(server.pages.some((p) => p.id === "user-3")).toBe(true)
@@ -597,7 +629,7 @@ describe("challenge re-checks and the page budget", () => {
   it("explains a waitFor timeout by the verification page the page moved to", async () => {
     const { server, transport } = await setup()
     const page = await transport.open("https://c.test/slow")
-    const e = await fail(transport.waitFor(page, { selector: "#never", timeoutMs: 1 }))
+    const e = await fail(transport.waitFor(page, { selector: "#never", timeoutMs: 2000 }))
     expect(e.cause).toBe("challenge")
     await transport.close(page)
     expectClean(server)
@@ -677,6 +709,125 @@ describe("redaction through the transport", () => {
     }
     server.inject.rpcError!.clear()
     await transport.closeAll()
+    expectClean(server, transport)
+  })
+})
+
+describe("late creates and the final sweep", () => {
+  it.each(["tab-tools", "chrome-devtools"] as const)("%s: closeAll called BEFORE the tab appears still finds it, after the grace period", async (profile) => {
+    const { server, transport } = await setup({ profile }, { navigationTimeoutMs: 80, lateCreateGraceMs: 600 })
+    server.inject.createDelayMs = 300
+    await fail(transport.open("https://a.test/"))
+    // The create gave up at 80 ms and the tab lands at 300 ms: dispose right now.
+    expect(server.opened).toHaveLength(0)
+    await transport.closeAll()
+    expect(server.opened).toHaveLength(1)
+    expectClean(server, transport)
+  })
+
+  it("waits for a create that is still in flight", async () => {
+    const { server, transport } = await setup({}, { lateCreateGraceMs: 50 })
+    server.inject.createDelayMs = 150
+    const opening = transport.open("https://a.test/").catch((e: unknown) => e)
+    while (!server.calls.some((c) => c.tool === "browser_new_tab")) await new Promise((r) => setTimeout(r, 5))
+    await transport.closeAll()
+    const result = await opening
+    // Whether the open won the race or not, nothing is left open.
+    expect(result).toBeDefined()
+    await transport.closeAll()
+    expectClean(server, transport)
+  })
+
+  it("says so when it cannot list tabs", async () => {
+    const { transport } = await setup({}, { tools: { listTabs: "no_such_list_tool" } })
+    expect(await transport.canList()).toBe(false)
+  })
+
+  it("a profile with a list tool can list", async () => {
+    const { transport } = await setup()
+    expect(await transport.canList()).toBe(true)
+  })
+})
+
+describe("tab-tools: the browser-issued id is the identity", () => {
+  it("addresses every call by tabId, never by URL or order, even with identical URLs and a foreign tab on the same URL", async () => {
+    const { server, transport } = await setup()
+    server.tabs.set("user-same", { id: "user-same", url: "https://a.test/page", foreign: true })
+    const one = await transport.open("https://a.test/page")
+    const two = await transport.open("https://a.test/page")
+    await transport.close(one)
+    expect(await transport.evaluate<string>(two, "return document.body.innerText")).toBe("a page")
+    await transport.close(two)
+    expectClean(server, transport)
+    const addressed = server.calls.filter((c) => c.tool !== "browser_new_tab" && c.tool !== "browser_list_owned_tabs").map((c) => String(c.args.tabId))
+    expect(addressed.every((id) => server.opened.includes(id))).toBe(true)
+  })
+})
+
+describe("page actions", () => {
+  it("looks for a verification page after an evaluate that moved the page", async () => {
+    const { server, transport } = await setup()
+    const page = await transport.open("https://c.test/loads-more")
+    const e = await fail(transport.evaluate(page, "window.scrollBy(0, 1); return 1"))
+    expect(e.cause).toBe("challenge")
+    await transport.close(page)
+    expectClean(server)
+  })
+
+  it("reads only a bounded prefix of a large body, and none of a flagged one", async () => {
+    const { server, transport } = await setup({}, { maxBodyChars: 100 })
+    server.site["https://a.test/big"] = { status: 200, contentType: "text/plain", text: "z".repeat(50_000) }
+    const page = await transport.open("https://a.test/")
+    const big = await fail(transport.fetchInPage(page, { url: "https://a.test/big" }))
+    expect(big.cause).toBe("empty")
+    expect(server.fetchedBytes).toBeLessThan(400)
+    const before = server.fetchedBytes
+    expect((await fail(transport.fetchInPage(page, { url: "https://a.test/cf" }))).cause).toBe("challenge")
+    expect(server.fetchedBytes).toBe(before)
+    await transport.close(page)
+    expectClean(server)
+  })
+
+  it("serialises pacing reservations: concurrent actions never share a slot", async () => {
+    const { server, transport } = await setup({}, { pace: { minMs: 80, maxMs: 80, random: () => 0 } })
+    const page = await transport.open("https://a.test/")
+    await Promise.all([transport.evaluate(page, "return 1001"), transport.evaluate(page, "return 1002"), transport.evaluate(page, "return 1003")])
+    const at = [1001, 1002, 1003].map((n) => server.calls.find((c) => String(c.args.expression ?? "").includes(`return ${n}`))!.at)
+    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(60)
+    expect(at[2]! - at[1]!).toBeGreaterThanOrEqual(60)
+    await transport.close(page)
+    expectClean(server)
+  })
+
+  it("refuses the navigation that would exceed the page budget, before it happens", async () => {
+    const { server, transport } = await setup({}, { maxPages: 1 })
+    const page = await transport.open("https://a.test/")
+    const navigations = server.calls.filter((c) => c.tool === "browser_navigate").length
+    const e = await fail(transport.fetchInPage(page, { url: "https://b.test/api" }))
+    expect(e.cause).toBe("blocked")
+    expect(e.message).toMatch(/page cap reached/)
+    expect(server.calls.filter((c) => c.tool === "browser_navigate")).toHaveLength(navigations)
+    await transport.close(page)
+    expectClean(server)
+  })
+
+  it("bounds each waitFor poll by what is left of its deadline", async () => {
+    const { server, transport } = await setup({}, { evaluateTimeoutMs: 30_000 })
+    const page = await transport.open("https://a.test/")
+    server.inject.hang!.add("browser_evaluate")
+    const t0 = Date.now()
+    const e = await fail(transport.waitFor(page, { selector: "#never", timeoutMs: 200 }))
+    expect(Date.now() - t0).toBeLessThan(3000)
+    expect(e.cause).toBe("empty")
+    server.inject.hang!.clear()
+    await transport.closeAll()
+    expectClean(server, transport)
+  })
+
+  it("probes with a safe data URL and 1+1", async () => {
+    const { server, transport } = await setup()
+    expect(await transport.probe()).toBe(2)
+    expect(server.calls.some((c) => c.tool === "browser_navigate" && String(c.args.url).startsWith("data:text/html,collect-probe"))).toBe(true)
     expectClean(server, transport)
   })
 })
