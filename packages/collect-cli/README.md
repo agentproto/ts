@@ -97,7 +97,7 @@ every tool the profile needs exists (`select_page` and `list_pages` included
 for `chrome-devtools`; through a proxy tool, that the proxy tool exists), then
 runs one probe through the same direct or proxy path a run uses: it opens a
 probe tab, navigates it to a safe `data:` URL, evaluates `1+1` in it and closes
-it. It also says whether the browser can list tabs: without that, a tab whose
+it; a probe tab that cannot be closed makes the browser unhealthy (exit 1), and disposal is still tried. It also says whether the browser can list tabs: without that, a tab whose
 creation times out cannot be found and closed afterwards. Then, for each
 requested `session` connector, it runs the connector's `sessionCheck` page-side
 and reports `open`, `none`, `unknown` (no check, or a verification page) or

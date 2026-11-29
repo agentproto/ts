@@ -276,10 +276,13 @@ is a streamable-HTTP MCP client on Node built-ins: `initialize`,
 - The session id (`Mcp-Session-Id`) and the negotiated protocol version are
   taken from a successful `initialize` only, whose result must carry a
   `protocolVersion`. A server that gives no session id is used statelessly.
-  Recovery is driven by HTTP status 404 on a request that carried a session
-  (whatever the body), uses the session generation the request carried, and is
-  one serialised re-initialisation however many calls met it. A session whose
-  replay fails is invalidated, never kept.
+  Recovery is driven by the HTTP status 404 alone on a request that carried a
+  session (the body is optional and read defensively: empty, `null`, an array
+  with a `null`, or not JSON all work), uses the session generation the request
+  carried, and is one serialised re-initialisation however many calls met it. A
+  session whose replay fails is invalidated, never kept. A detached call
+  (cleanup) waits for a handshake or recovery started by someone else only
+  within its own deadline, and starts its own when that one was cancelled.
 - Failures are `McpError` (`kind`: `http`, `rpc`, `protocol`, `timeout`,
   `aborted`, `network`) and keep the HTTP `status` and the JSON-RPC `code`.
 - Scrubbing. The configured header values (any length) and credentials in the
@@ -288,12 +291,19 @@ is a streamable-HTTP MCP client on Node built-ins: `initialize`,
   `mimeType`), structured content (keys and values), tool descriptions, error
   messages, error data and causes (an abort or timeout cause is rebuilt from a
   scrubbed message). Protocol control fields (`isError`, `type`, the shape of
-  the result) are never touched. A raw occurrence is replaced by `[redacted]`. A text that still
-  carries a value once its wrappers are removed (percent-encoding in either
-  case, form `+`, JSON escapes such as `\uXXXX`, double encoding, inside JSON
-  text), or whose result blocks carry it only when concatenated, cannot be cut
-  safely: it is dropped whole and replaced by `REDACTED_NOTICE`. `client.scrub(text)`
-  applies the same rule.
+  the result) are never touched. A caller that decodes wrappers itself (the
+  proxy wrapper, a JSON text) passes `scrub: false`, decodes first, and then
+  scrubs only the payload with `scrubResult` / `scrubValue`: raw JSON text that
+  carries protocol structure is never scrubbed, and tool descriptors keep their
+  name, schema keywords and property names (only `title` and `description`
+  text is scrubbed). A raw occurrence is replaced by `[redacted]`. A text that
+  still carries a value once its wrappers are removed (percent-encoding in
+  either case, form `+`, JSON escapes such as `\uXXXX`, double encoding, inside
+  JSON text) cannot be cut safely: it is dropped whole and replaced by
+  `REDACTED_NOTICE`. Result blocks are scrubbed one by one, then the scrubbed
+  concatenation is checked: a value that still shows there crosses a block
+  boundary, and only the blocks that span touches are replaced.
+  `client.scrub(text)` applies the same text rule.
 
 `createBrowserTransport({ client, profile, instance?, proxy?, tools?, pace?, maxPages?, signal? })`
 returns a `BrowserTransport` (`open`, `evaluate`, `fetchInPage`, `scroll`,
@@ -310,6 +320,16 @@ Tool profiles say how a browser server is driven:
 `tools` overrides any tool name. `proxy: { tool, alias }` sends every call
 through one tool taking `{ alias, toolName, args }`. `instance` is sent with
 every call of a profile that takes one.
+
+### The ownership lock
+
+One lock per transport handle, separate from pacing, serialises verify, select,
+act, close, create registration, sweeps and the page-budget reservation, so no
+two of them interleave and an index never changes between the check and the
+call. The engine runs one browser task at a time, so it costs nothing. Pacing
+waits happen outside it. Cleanup (`close`, `closeAll`) takes it with its own
+deadline (`cleanupTimeoutMs`) and, if it is still held then, acts anyway: it
+only ever closes what it can prove is its own.
 
 ### Ownership of tabs
 
@@ -365,12 +385,14 @@ every call of a profile that takes one.
   concurrent actions never share a slot. `waitFor` polls no faster than
   `pace.pollMinMs` (500 ms), with a random extra up to `pollMaxMs`, and what is
   left of its deadline bounds each poll.
-- Page budget: `maxPages` (default 100) is enforced at navigation boundaries:
-  the navigation that would exceed it is refused before it happens. Redirect
+- Page budget: `maxPages` (default 100) is reserved under the lock before a tab
+  is created (concurrent opens at the cap: exactly the free slots succeed) and
+  enforced at navigation boundaries: the navigation that would exceed it is
+  refused before it happens. Redirect
   hops the browser followed and page transitions (a URL other than the expected
   one after an action) are counted, so the next navigation can be refused.
-- Challenges: after a navigation, after each evaluate, each scroll step and
-  each `waitFor` poll, and before acting on a page that moved to another URL,
+- Challenges: after a navigation, after each evaluate, each scroll step, each
+  `waitFor` poll and the evaluation of each `fetchInPage`, and before acting on a page that moved to another URL,
   the page is checked for a bot-check interstitial (`CHALLENGE_SCRIPT`): a
   challenge form or running-check container, a turnstile or captcha widget or
   iframe, a title such as "Just a moment" or "Attention required", or a short
@@ -383,7 +405,8 @@ every call of a profile that takes one.
 - Read-only: the transport has no click, type or form operation, and
   `fetchInPage` refuses anything but GET and HEAD.
 - `probe()` (used by `collect doctor`): opens a probe tab, navigates it to a
-  safe `data:` URL, evaluates `1+1` in it and closes it.
+  safe `data:` URL, evaluates `1+1` in it and closes it. A probe tab that cannot
+  be closed is an error (the browser is not healthy), not something to swallow.
 
 ### Trust boundary
 
