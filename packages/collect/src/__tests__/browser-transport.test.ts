@@ -553,6 +553,24 @@ describe("chrome-devtools: the selected page must be ours", () => {
     expectClean(server, transport)
   })
 
+  it("tells two of its own tabs on the same URL apart by order, after an index shifted", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const first = await transport.open("https://a.test/page")
+    const twinA = await transport.open("https://a.test/api")
+    const twinB = await transport.open("https://a.test/api")
+    await transport.close(first)
+    const selected = () => server.calls.filter((c) => c.tool === "select_page").map((c) => c.args.pageIdx)
+    await transport.evaluate(twinA, "return 1")
+    expect(selected().at(-1)).toBe(1)
+    await transport.evaluate(twinB, "return 1")
+    expect(selected().at(-1)).toBe(2)
+    await transport.close(twinA)
+    expect(server.closed).toHaveLength(2)
+    await transport.evaluate(twinB, "return 1")
+    await transport.closeAll()
+    expectClean(server, transport)
+  })
+
   it("never closes a page it cannot recognise", async () => {
     const { server, transport } = await setup({ profile: "chrome-devtools" })
     const page = await transport.open("https://a.test/page")

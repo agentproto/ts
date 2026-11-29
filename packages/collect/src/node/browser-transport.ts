@@ -577,10 +577,16 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
    * on another page of the same site, and acting on it would read the wrong page.
    */
   function locate(entry: Tab, listed: ListedTab[]): ListedTab | undefined {
-    const byId = listed.find((t) => t.id === entry.tab)
-    if (byId && isOurs(entry, byId)) return byId
     const matches = listed.filter((t) => isOurs(entry, t))
-    return matches.length === 1 ? matches[0] : undefined
+    if (matches.length === 1) return matches[0]
+    // Several tabs look like ours. Tabs keep their order when others close, so when as many listed tabs show
+    // the URL as we track tabs on it, the n-th tracked one is the n-th listed one.
+    const twins = [...tabs.values()].filter((e) => e.url === entry.url)
+    const sameUrl = matches.filter((t) => t.url === entry.url)
+    if (twins.length > 1 && sameUrl.length === twins.length && twins.includes(entry)) return sameUrl[twins.indexOf(entry)]
+    // Otherwise the index is trusted only when no other tab of ours could be mistaken for this one.
+    const byId = matches.find((t) => t.id === entry.tab)
+    return byId && twins.length <= 1 ? byId : undefined
   }
 
   /** Indices shift when a page closes: follow every tracked tab to where the listing puts it now. */
