@@ -110,11 +110,45 @@ a path glob:
 }
 ```
 
-Shipped actions on `main` today: `log | allow | hold | deny` (`"log"` never
+Shipped actions on `main` today: `log | allow | hold | deny | approve` (`"log"` never
 changes the decision — it only tags a match for `tool_calls_list`). A
 `"gate"` action — run a shell command at the seam and auto-resolve the held
 permission from its exit code, with `git push` as the canonical first rule —
 is in flight as PR 5 (#630, open at the time of writing).
+
+#### `approve`: a pinned, single-use approval for an imported tool
+
+`action:"approve"` holds an imported-MCP tool call behind the daemon's approvals
+engine instead of the plain Allow/Reject prompt:
+
+```json
+{
+  "id": "approve-transfer",
+  "plane": "semantic",
+  "match": { "tool": "imported:payments/create_transfer" },
+  "action": "approve",
+  "approve": { "expiresInMs": 300000 }
+}
+```
+
+- The guard opens an approval of kind `imported-tool:<alias>/<tool>` whose
+  payload is `{alias, toolName, args}` (pinned by its sha256), with a readable
+  preview (values under keys such as `token`, `secret`, `password`, `api_key`
+  are masked, long strings are cut). `approve.expiresInMs` sets how long it can
+  be decided (default 10 minutes). The request is bound to the calling session,
+  or to the operator for a host call, and uses the engine's default channels.
+- The guard never decides: it waits for a human channel. On approval it
+  consumes the approval against the payload recomputed from the arguments about
+  to be sent, then forwards the call. A refusal, an expiry, a timeout, an
+  engine error, or a consume that fails (already used, different arguments,
+  other requester) refuses the call and nothing is sent. An approval cannot be
+  reused for a second call.
+- The pinned payload is stored with the approval record, so it holds the real
+  arguments; only the preview is masked.
+- Without an approvals engine an `approve` rule refuses the call. At the ACP
+  permission seam an `approve` rule is parked like a `hold`.
+- Like the other non-allow actions, `approve` with `intent:"security"` on the
+  semantic plane is refused at load.
 
 A `hold` (or `deny`/`gate`) rule also applies to imported-MCP tool calls
 through the per-call guard. Every path that reaches an imported tool now

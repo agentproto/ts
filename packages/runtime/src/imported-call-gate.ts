@@ -28,14 +28,26 @@
  * refused before anything is dispatched, hooks or not; a call that names no
  * session is a host call and is dispatched with no headers.
  *
+ * `action:"approve"`: the call is held behind a pinned approval (the approvals
+ * engine) instead of a plain allow/reject prompt. The request kind is
+ * `imported-tool:<alias>/<tool>` and its payload is `{alias, toolName, args}`.
+ * The guard never decides for the human: it waits for a decision, consumes the
+ * approval against the payload recomputed from the arguments about to be sent,
+ * and only then allows the call. A refusal, an expiry, a timeout, an engine
+ * error, or a consume that fails (already used, different arguments, wrong
+ * requester) refuses the call and nothing is sent. Without an engine, an
+ * `approve` rule refuses the call.
+ *
  * Deny grants (T3b): a caller whose descriptor carries `toolDenyGrants` (from
  * its AGENT manifest's `tools` deny items) is refused a `<alias>/<tool>` they
  * name, with a reason naming the tool and the grant, before hooks or the
  * human hold. Deny-only: no grants, no evaluation.
  */
 
+import type { ApprovalsEngine } from "./approvals/engine.js"
+import { ApprovalError, type ApprovalRequester } from "./approvals/types.js"
 import { callerHeaders, callerScopes, type CallerScopes } from "./caller-scope.js"
-import { decideRule, loadHooksConfig } from "./hooks-config.js"
+import { decideRule, loadHooksConfig, type HookRule } from "./hooks-config.js"
 import type { ProxyCallGuard } from "./mcp-proxy.js"
 import type { SessionsRegistry } from "./sessions.js"
 import type { createSubsessionMinter } from "./subsession-minter.js"
@@ -52,6 +64,88 @@ export interface ImportedCallGuardOptions {
   /** AIP-59 section 8: an import that speaks it gets a minted sub-session
    *  token instead of the spoofable caller header. Unset = today's behaviour. */
   subsessions?: ReturnType<typeof createSubsessionMinter>
+  /** Approvals engine serving `action:"approve"` rules. Unset: such a rule
+   *  refuses the call. */
+  approvals?: Pick<ApprovalsEngine, "request" | "wait" | "consume">
+}
+
+/** Default lifetime of an approval request and ceiling on waiting for it. */
+const DEFAULT_APPROVAL_TTL_MS = 10 * 60 * 1000
+/** One engine wait never blocks longer than this; the loop re-checks. */
+const WAIT_SLICE_MS = 30_000
+const PREVIEW_MAX_STRING = 500
+const PREVIEW_MAX_DEPTH = 6
+const SENSITIVE_KEY = /secret|token|passw|authorization|api[-_]?key|credential|cookie|private[-_]?key|signature|bearer/i
+
+/** JSON-safe copy of `value` for a human-facing preview: values under
+ *  sensitive-looking keys are masked, long strings cut, depth bounded. */
+function previewValue(value: unknown, depth = 0): unknown {
+  if (value === null || typeof value === "number" || typeof value === "boolean") return value
+  if (typeof value === "string") {
+    return value.length > PREVIEW_MAX_STRING ? `${value.slice(0, PREVIEW_MAX_STRING)}... (${value.length} chars)` : value
+  }
+  if (value === undefined) return null
+  if (typeof value !== "object") return String(value)
+  if (depth >= PREVIEW_MAX_DEPTH) return "[nested]"
+  if (Array.isArray(value)) return value.slice(0, 50).map(v => previewValue(v, depth + 1))
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] = SENSITIVE_KEY.test(k) ? "[redacted]" : previewValue(v, depth + 1)
+  }
+  return out
+}
+
+type ApproveOutcome = { allow: true } | { allow: false; reason: string }
+
+async function requireApproval(
+  engine: NonNullable<ImportedCallGuardOptions["approvals"]>,
+  rule: HookRule,
+  call: { alias: string; toolName: string; args: unknown },
+  requester: ApprovalRequester,
+  totalTimeoutMs: number | undefined,
+): Promise<ApproveOutcome> {
+  const { alias, toolName, args } = call
+  const label = `${toolName} on ${alias}`
+  const ttlMs = rule.approve?.expiresInMs ?? DEFAULT_APPROVAL_TTL_MS
+  const deadline = Date.now() + Math.min(ttlMs, totalTimeoutMs ?? ttlMs) + 1_000
+  try {
+    const record = engine.request(
+      {
+        kind: `imported-tool:${alias}/${toolName}`,
+        title: `Approve ${label}`,
+        preview: { alias, toolName, args: previewValue(args) },
+        payload: { alias, toolName, args },
+        expiresAt: new Date(Date.now() + ttlMs).toISOString(),
+      },
+      requester,
+    )
+    let current = record
+    while (current.status === "pending") {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) {
+        return { allow: false, reason: `${label} timed out waiting for approval; nothing was sent.` }
+      }
+      const next = await engine.wait(record.id, Math.min(remaining, WAIT_SLICE_MS))
+      if (!next) return { allow: false, reason: `${label}: the approval request disappeared; nothing was sent.` }
+      current = next
+    }
+    if (current.status === "denied") {
+      return { allow: false, reason: `${label} was rejected by the operator; nothing was sent.` }
+    }
+    if (current.status === "expired") {
+      return { allow: false, reason: `${label}: the approval expired before a decision; nothing was sent.` }
+    }
+    if (current.status !== "approved") {
+      return { allow: false, reason: `${label}: the approval is "${current.status}", not approved; nothing was sent.` }
+    }
+    // Recomputed now from the arguments about to be forwarded: a change since
+    // the request, or a reused approval, makes this throw.
+    engine.consume(record.id, requester, { alias, toolName, args })
+    return { allow: true }
+  } catch (err) {
+    const detail = err instanceof ApprovalError ? err.code : err instanceof Error ? err.message : String(err)
+    return { allow: false, reason: `${label}: approval could not be used (${detail}); nothing was sent.` }
+  }
 }
 
 export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCallGuard {
@@ -88,10 +182,24 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
     const rules = loadHooksConfig(caller?.cwd ?? opts.workspace)
     if (rules.length === 0) return proceed
 
-    const held = [toolName, `imported:${alias}/${toolName}`].some(
-      name => decideRule(rules, { tool: name }, "allow").decision !== "allow",
-    )
-    if (!held) return proceed
+    const matched = [toolName, `imported:${alias}/${toolName}`]
+      .map(name => decideRule(rules, { tool: name }, "allow"))
+      .filter(d => d.decision !== "allow")
+    if (matched.length === 0) return proceed
+
+    // A pinned approval is the stricter outcome: it wins over a plain hold.
+    const approveRule = matched.find(d => d.decision === "approve")?.rule
+    if (approveRule) {
+      if (!opts.approvals) {
+        return {
+          allow: false,
+          reason: `${toolName} on ${alias} requires an approval (rule "${approveRule.id}") but this daemon has no approvals engine; nothing was sent.`,
+        }
+      }
+      const requester: ApprovalRequester = callerSessionId ? { sessionId: callerSessionId } : { operator: true }
+      const approved = await requireApproval(opts.approvals, approveRule, { alias, toolName, args }, requester, opts.timeoutMs)
+      return approved.allow ? proceed : approved
+    }
 
     const outcome = await opts.registry.requestToolPermission({
       ...(callerSessionId ? { sessionId: callerSessionId } : {}),
