@@ -410,11 +410,11 @@ describe("relayed tools forward to Bureau with the caller identity", () => {
   }
 
   it("works without the retired sessionId and forwards to a configured alias", async () => {
-    const { client, proxy, cleanup } = await makeSetup({ proxyImport: "my-bureau" })
+    const { client, proxy, cleanup } = await makeSetup({ proxyImport: "my-browser" })
     try {
       const res = await client.callTool({ name: "browser_navigate", arguments: { url: "https://example.com" } })
       expect(res.isError).toBeFalsy()
-      expect(proxy?.callTool).toHaveBeenCalledWith("my-bureau", "browser_navigate", { url: "https://example.com" }, {
+      expect(proxy?.callTool).toHaveBeenCalledWith("my-browser", "browser_navigate", { url: "https://example.com" }, {
         callerSessionId: CALLER,
       })
       expect((res.structuredContent as { notes?: string[] }).notes).toBeUndefined()

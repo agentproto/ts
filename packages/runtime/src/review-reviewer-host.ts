@@ -186,7 +186,7 @@ export async function reviewerOpenRouterViolation(
   if (profileRef && OPENROUTER_RE.test(profileRef)) hits.push(`auth profile '${profileRef}'`)
   if (profile && OPENROUTER_RE.test(profile.endpoint)) hits.push(`auth profile '${profile.id}' (billing endpoint '${profile.endpoint}')`)
   if (hits.length === 0) return undefined
-  return `review lane refused: ${hits.join(", ")} would bill OpenRouter, which is disabled for code reviews. Use a different preset (e.g. opencode-default-go, or a Claude-subscription preset such as claude-subs-agentik).`
+  return `review lane refused: ${hits.join(", ")} would bill OpenRouter, which is disabled for code reviews. Use a different preset (e.g. opencode-default-go, or a Claude-subscription preset such as claude-team).`
 }
 
 /** Resolve a lane's `preset` to spawn fields — harness preset first, then a

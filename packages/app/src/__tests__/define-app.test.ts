@@ -34,7 +34,7 @@ describe("defineApp — multi-agent + attachment invariant", () => {
     const app = defineApp({
       agents: [
         { agent: agent("@agentik/reviewer"), body: "You review." },
-        { agent: agent("@agentik/fixer") }, // body optional
+        { agent: agent("@acme/fixer") }, // body optional
       ],
       workflows: [reviewWorkflow()],
     })

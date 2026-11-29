@@ -598,9 +598,9 @@ describe("classifyProfileChoice", () => {
   })
 
   it("asks when several profiles are eligible", () => {
-    expect(classifyProfileChoice(["anthropic-sub", "max-agentik"], true)).toEqual({
+    expect(classifyProfileChoice(["anthropic-sub", "claude-personal"], true)).toEqual({
       kind: "pick",
-      options: ["anthropic-sub", "max-agentik"],
+      options: ["anthropic-sub", "claude-personal"],
     })
   })
 

@@ -162,7 +162,7 @@ configured from a JSON file instead of a pair of env vars per server:
 }
 ```
 
-The field names deliberately mirror `openagentik/router`'s `providers[]`
+The field names deliberately mirror a reference router's `providers[]`
 schema (`kind`, `baseUrl`, `apiKeyEnv`, `defaultRequestFields`, `timeoutMs`) so
 a config is portable between the two. Each entry becomes a routable provider
 `<id>/<model>` — `bonsai/bonsai-27b`, `ollama/qwen2.5-coder` — going through

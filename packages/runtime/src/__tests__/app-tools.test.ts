@@ -3239,7 +3239,7 @@ describe("app_catalog", () => {
         loadCatalogConfig: async () => ({ catalog: { defaultSource: "http://127.0.0.1:1/unreachable.json" } }),
         fallbackCatalogEntries: [
           {
-            appId: "@agentik/fallback-app",
+            appId: "@acme/fallback-app",
             name: "Fallback",
             featured: true,
             source: { kind: "agentapp", url: "https://example.com/f.agentapp", sha256: "b".repeat(64), version: "1.0.0" },
@@ -3247,7 +3247,7 @@ describe("app_catalog", () => {
         ],
       })
       const res = (await client.callTool({ name: "app_catalog", arguments: {} })) as { content: { text: string }[] }
-      const entry = JSON.parse(res.content[0]!.text).find((e: any) => e.appId === "@agentik/fallback-app")
+      const entry = JSON.parse(res.content[0]!.text).find((e: any) => e.appId === "@acme/fallback-app")
       expect(entry).toMatchObject({ origin: "embedded", stale: true, featured: true, installed: false })
       expect(res.content).toHaveLength(2)
     })

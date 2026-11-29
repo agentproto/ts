@@ -92,8 +92,8 @@ describe("parseModelRef", () => {
   })
 
   it("parses custom proxy route", () => {
-    const ref = parseModelRef("openai/gpt-4o@agentik-proxy")
-    expect(ref.route).toBe("agentik-proxy")
+    const ref = parseModelRef("openai/gpt-4o@acme-proxy")
+    expect(ref.route).toBe("acme-proxy")
   })
 
   it("trims whitespace", () => {
@@ -545,16 +545,16 @@ describe("resolveLlmModelRoute", () => {
       label: "Operator proxy",
       flavor: "openai",
       baseUrl: "http://localhost:8080/v1",
-      authEnv: "AGENTIK_PROXY_API_KEY",
+      authEnv: "ACME_PROXY_API_KEY",
       availability: "preview",
       limits: { contextWindow: 128_000 },
       pricing: { inputPer1M: 1.0, outputPer1M: 2.0 },
     }
-    registerCustomRoute("agentik-proxy", config)
+    registerCustomRoute("acme-proxy", config)
 
-    const route = resolveLlmModelRoute(`openai/${OAI}@agentik-proxy`)
+    const route = resolveLlmModelRoute(`openai/${OAI}@acme-proxy`)
     expect(route).toBeDefined()
-    expect(route!.route).toBe("agentik-proxy")
+    expect(route!.route).toBe("acme-proxy")
     expect(route!.transport.flavor).toBe("openai")
     expect(route!.transport.baseUrl).toBe("http://localhost:8080/v1")
     expect(route!.availability).toBe("preview")
@@ -564,9 +564,9 @@ describe("resolveLlmModelRoute", () => {
   })
 
   it("custom route falls back to product pricing when no override given", () => {
-    registerCustomRoute("agentik-proxy", { flavor: "openai" })
+    registerCustomRoute("acme-proxy", { flavor: "openai" })
     const direct = resolveLlmModelRoute(`openai/${OAI}`)!
-    const route = resolveLlmModelRoute(`openai/${OAI}@agentik-proxy`)
+    const route = resolveLlmModelRoute(`openai/${OAI}@acme-proxy`)
     expect(route).toBeDefined()
     expect(route!.pricing.inputPer1M).toBe(direct.pricing.inputPer1M)
     expect(route!.pricing.outputPer1M).toBe(direct.pricing.outputPer1M)
@@ -809,8 +809,8 @@ describe("diagnoseModelRef", () => {
   })
 
   it("reports custom route availability", () => {
-    registerCustomRoute("agentik-proxy", { flavor: "openai" })
-    const diag = diagnoseModelRef(`openai/${OAI}@agentik-proxy`)
+    registerCustomRoute("acme-proxy", { flavor: "openai" })
+    const diag = diagnoseModelRef(`openai/${OAI}@acme-proxy`)
     expect(diag).toBeDefined()
     expect(diag!.customRouteAvailable).toBe(true)
   })

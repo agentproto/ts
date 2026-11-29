@@ -107,7 +107,7 @@ export interface ResolveContext {
   /** Base dir for `file:` references. Required when resolving file blocks. */
   baseDir?: string
   /**
-   * Registry resolver for `ref:` strings (e.g. `@agentik/runners/python-3.12`
+   * Registry resolver for `ref:` strings (e.g. `@acme/runners/python-3.12`
    * → handle). Optional; throws when an unresolvable ref is encountered.
    */
   resolveRef?: (ref: string) => Promise<unknown> | unknown

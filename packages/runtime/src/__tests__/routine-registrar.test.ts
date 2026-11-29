@@ -141,7 +141,7 @@ describe("routineTargetToToolCall", () => {
         agent: {
           harness: "claude-code",
           prompt: "supervise",
-          access: { profileRef: "claude-subs-agentik" },
+          access: { profileRef: "claude-team" },
           role: "supervisor",
           worktree: { slug: "nightly" },
           keepAlive: "true", // MCP-style stringified bool, coerced by the shared schema
@@ -155,7 +155,7 @@ describe("routineTargetToToolCall", () => {
       inputs: {
         harness: "claude-code",
         prompt: "supervise",
-        access: { profileRef: "claude-subs-agentik" },
+        access: { profileRef: "claude-team" },
         role: "supervisor",
         worktree: { slug: "nightly" },
         keepAlive: true,
@@ -373,14 +373,14 @@ describe("createRoutineRegistrar — unit (fakes)", () => {
       registry: createSessionsRegistry({ sessionEvents, persistPath: join(workspace, "sessions.json") }),
       workspace,
       resolveAgentAdapter: async slug => (slug === "claude-code" ? ({} as never) : null),
-      getAuthProfile: async id => (id === "claude-subs-agentik" ? { endpoint: "anthropic" } : undefined),
+      getAuthProfile: async id => (id === "claude-team" ? { endpoint: "anthropic" } : undefined),
     })
     try {
       const registrar = createRoutineRegistrar({ workspace, cronScheduler, dispatchTool: async () => ({}) })
       writeRoutine(
         workspace,
         "bad-adapter",
-        "schema: routine/v1\nid: bad-adapter\ndescription: test\nschedule:\n  kind: cron\n  cron: \"50 20 * * *\"\ntarget:\n  agent:\n    harness: claude-subs-agentik\n    prompt: hi",
+        "schema: routine/v1\nid: bad-adapter\ndescription: test\nschedule:\n  kind: cron\n  cron: \"50 20 * * *\"\ntarget:\n  agent:\n    harness: claude-team\n    prompt: hi",
       )
       writeRoutine(
         workspace,
@@ -392,7 +392,7 @@ describe("createRoutineRegistrar — unit (fakes)", () => {
       expect(result.errors).toHaveLength(1)
       expect(result.errors[0]!.file).toContain("bad-adapter")
       expect(result.errors[0]!.error).toMatch(
-        /^routine 'bad-adapter': cron job not registered: cron action adapter 'claude-subs-agentik' could not be resolved.*is an auth profile/,
+        /^routine 'bad-adapter': cron job not registered: cron action adapter 'claude-team' could not be resolved.*is an auth profile/,
       )
       expect(cronScheduler.list().map(j => j.label)).toEqual(["routine:good"])
     } finally {

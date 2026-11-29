@@ -3035,7 +3035,7 @@ describe("transcriptPanel webview — book view", () => {
       session: session({
         adapterSlug: "claude-code",
         model: "claude-opus-4-8",
-        accessProfile: { profileRef: "p1", label: "Claude Subs Agentik", vendor: "anthropic", method: "oauth-bearer" },
+        accessProfile: { profileRef: "p1", label: "Claude Team", vendor: "anthropic", method: "oauth-bearer" },
       }),
       nonce: "n",
       mode: "structured",
@@ -3049,7 +3049,7 @@ describe("transcriptPanel webview — book view", () => {
     // The facts a fresh tab needs: who answers, on which model, on whose dime.
     expect(text).toContain("claude-code")
     expect(text).toContain("claude-opus-4-8")
-    expect(text).toContain("Claude Subs Agentik")
+    expect(text).toContain("Claude Team")
   })
 
   it("removes the hero once the first real turns arrive — 'Ready when you are' must not outlive the blank state", () => {

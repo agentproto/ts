@@ -14,7 +14,7 @@ export function refKey(ref: AnyRef | McpToolRef): string {
   return ref.ref ?? ref.file ?? JSON.stringify(ref.inline ?? ref)
 }
 
-/** `@agentik/writer` → `writer`; bare ids untouched. */
+/** `@acme/writer` → `writer`; bare ids untouched. */
 export function stripOwner(id: string): string {
   const m = id.match(/^@[^/]+\/(.+)$/)
   return m ? m[1]! : id

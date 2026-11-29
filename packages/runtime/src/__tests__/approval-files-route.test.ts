@@ -32,7 +32,7 @@ function freePort(): Promise<number> {
   })
 }
 
-const APP_ID = "@agentik/bureau"
+const APP_ID = "@acme/browser"
 const BEARER = "daemon-bearer"
 const OWNER_TG = "4242"
 const FORWARDED = { "x-forwarded-for": "203.0.113.7" }

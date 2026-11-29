@@ -22,8 +22,8 @@ describe("tunnelCredsPath", () => {
     expect(tunnelCredsDir({ home: "/home/me/.agentproto" })).toBe(
       "/home/me/.agentproto/tunnel-creds",
     )
-    expect(tunnelCredsPath("agentik", { home: "/home/me/.agentproto" })).toBe(
-      "/home/me/.agentproto/tunnel-creds/agentik.json",
+    expect(tunnelCredsPath("acme", { home: "/home/me/.agentproto" })).toBe(
+      "/home/me/.agentproto/tunnel-creds/acme.json",
     )
   })
 
@@ -36,10 +36,10 @@ describe("tunnelCredsPath", () => {
 
 describe("credential roundtrip", () => {
   it("writes 0600 and reads the same fields", async () => {
-    const path = await writeTunnelCredentials("agentik", { apiKey: "sk-abc", baseUrl: "https://x" }, { dir })
-    expect(path).toBe(join(dir, "agentik.json"))
+    const path = await writeTunnelCredentials("acme", { apiKey: "sk-abc", baseUrl: "https://x" }, { dir })
+    expect(path).toBe(join(dir, "acme.json"))
     expect((await stat(path)).mode & 0o777).toBe(0o600)
-    await expect(readTunnelCredentials("agentik", { dir })).resolves.toEqual({
+    await expect(readTunnelCredentials("acme", { dir })).resolves.toEqual({
       apiKey: "sk-abc",
       baseUrl: "https://x",
     })
@@ -47,7 +47,7 @@ describe("credential roundtrip", () => {
 
   it("tightens an existing directory to 0700", async () => {
     await chmod(dir, 0o755)
-    await writeTunnelCredentials("agentik", { apiKey: "sk-abc" }, { dir })
+    await writeTunnelCredentials("acme", { apiKey: "sk-abc" }, { dir })
     expect((await stat(dir)).mode & 0o777).toBe(0o700)
   })
 
@@ -60,9 +60,9 @@ describe("credential roundtrip", () => {
   })
 
   it("deletes idempotently", async () => {
-    await writeTunnelCredentials("agentik", { apiKey: "sk-abc" }, { dir })
-    await deleteTunnelCredentials("agentik", { dir })
-    await expect(readTunnelCredentials("agentik", { dir })).resolves.toBeNull()
-    await expect(deleteTunnelCredentials("agentik", { dir })).resolves.toBeUndefined()
+    await writeTunnelCredentials("acme", { apiKey: "sk-abc" }, { dir })
+    await deleteTunnelCredentials("acme", { dir })
+    await expect(readTunnelCredentials("acme", { dir })).resolves.toBeNull()
+    await expect(deleteTunnelCredentials("acme", { dir })).resolves.toBeUndefined()
   })
 })

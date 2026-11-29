@@ -104,7 +104,7 @@ describe("renderAppUiErrorHtml under the VS Code webview CSP", () => {
     const window = render(
       renderAppUiErrorHtml({
         appName: "Model Bench",
-        message: 'could not read app "@agentik/model-bench"\'s ui html',
+        message: 'could not read app "@acme/model-bench"\'s ui html',
         detailPath: "/Users/x/apps/model-bench/.agentproto/ui/index.html",
         logTail: "Error: ENOENT: no such file or directory",
       }),

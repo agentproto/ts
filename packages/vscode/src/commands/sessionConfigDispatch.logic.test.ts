@@ -19,7 +19,7 @@ describe("restartOverrideFor", () => {
     ["model", "claude-opus", { model: "claude-opus" }],
     ["effort", "high", { effort: "high" }],
     ["route", "moonshot", { route: { gateway: "moonshot" } }],
-    ["access", "max-agentik", { access: { profileRef: "max-agentik" } }],
+    ["access", "claude-personal", { access: { profileRef: "claude-personal" } }],
     ["contextProfile", "lean", { contextProfile: "lean" }],
   ]
   it.each(cases)("maps %s", (axis, value, expected) => {

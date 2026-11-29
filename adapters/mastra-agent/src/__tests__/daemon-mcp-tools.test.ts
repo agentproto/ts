@@ -15,21 +15,21 @@ import { injectAppId, listDaemonMcpTools, makeDaemonMcpProxyTool, relaxAppIdRequ
 
 describe("injectAppId", () => {
   it("injects appId into an app_* call that omits one", () => {
-    expect(injectAppId("app_data_read", { path: "sites.json" }, "@test/seo-crew")).toEqual({
+    expect(injectAppId("app_data_read", { path: "sites.json" }, "@test/site-crew")).toEqual({
       path: "sites.json",
-      appId: "@test/seo-crew",
+      appId: "@test/site-crew",
     })
   })
 
   it("never overrides an appId the model already supplied", () => {
-    expect(injectAppId("app_data_read", { path: "x", appId: "other-app" }, "@test/seo-crew")).toEqual({
+    expect(injectAppId("app_data_read", { path: "x", appId: "other-app" }, "@test/site-crew")).toEqual({
       path: "x",
       appId: "other-app",
     })
   })
 
   it("leaves a non-app_ tool's args untouched", () => {
-    expect(injectAppId("mcp_imported_call", { alias: "openseo" }, "@test/seo-crew")).toEqual({
+    expect(injectAppId("mcp_imported_call", { alias: "openseo" }, "@test/site-crew")).toEqual({
       alias: "openseo",
     })
   })
@@ -43,7 +43,7 @@ describe("relaxAppIdRequirement", () => {
   const schema = { type: "object", properties: { appId: {}, path: {} }, required: ["appId", "path"] }
 
   it("drops appId from `required` when an appId is known for an app_ tool", () => {
-    expect(relaxAppIdRequirement(schema, "app_data_read", "@test/seo-crew")).toEqual({
+    expect(relaxAppIdRequirement(schema, "app_data_read", "@test/site-crew")).toEqual({
       ...schema,
       required: ["path"],
     })
@@ -54,12 +54,12 @@ describe("relaxAppIdRequirement", () => {
   })
 
   it("leaves the schema untouched for a non-app_ tool", () => {
-    expect(relaxAppIdRequirement(schema, "mcp_imported_call", "@test/seo-crew")).toBe(schema)
+    expect(relaxAppIdRequirement(schema, "mcp_imported_call", "@test/site-crew")).toBe(schema)
   })
 
   it("is a no-op when the schema doesn't require appId in the first place", () => {
     const noAppIdRequired = { type: "object", properties: { path: {} }, required: ["path"] }
-    expect(relaxAppIdRequirement(noAppIdRequired, "app_data_read", "@test/seo-crew")).toBe(noAppIdRequired)
+    expect(relaxAppIdRequirement(noAppIdRequired, "app_data_read", "@test/site-crew")).toBe(noAppIdRequired)
   })
 })
 
@@ -123,11 +123,11 @@ describe("makeDaemonMcpProxyTool", () => {
   it("calls tools/call and returns structuredContent when present", async () => {
     const defs = await listDaemonMcpTools(client)
     const def = defs.find(d => d.name === "app_data_read")!
-    const tool = makeDaemonMcpProxyTool(def, { getClient: async () => client, appId: "@test/seo-crew" })
+    const tool = makeDaemonMcpProxyTool(def, { getClient: async () => client, appId: "@test/site-crew" })
     const result = await (tool.execute as (input: unknown) => Promise<unknown>)({ path: "sites.json" })
     // appId was injected (the call omitted it) — proven by it round-tripping
     // back in the fake server's structuredContent.
-    expect(result).toEqual({ appId: "@test/seo-crew", path: "sites.json", exists: true, content: { sites: 2 } })
+    expect(result).toEqual({ appId: "@test/site-crew", path: "sites.json", exists: true, content: { sites: 2 } })
   })
 
   it("falls back to extracted text when there's no structuredContent", async () => {
@@ -157,7 +157,7 @@ describe("makeDaemonMcpProxyTool", () => {
         return { content: [{ type: "text" as const, text: "ok" }] }
       },
     } as unknown as Client
-    const tool = makeDaemonMcpProxyTool(def, { getClient: async () => spyClient, appId: "@test/seo-crew" })
+    const tool = makeDaemonMcpProxyTool(def, { getClient: async () => spyClient, appId: "@test/site-crew" })
     await (tool.execute as (input: unknown) => Promise<unknown>)({ msg: "hi" })
     expect(seenArgs).toEqual({ msg: "hi" })
   })

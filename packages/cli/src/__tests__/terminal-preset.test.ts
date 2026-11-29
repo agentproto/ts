@@ -201,17 +201,17 @@ describe("resolveTerminalPreset", () => {
 describe("terminal preset accessProfile", () => {
   const config = {
     terminalPresets: {
-      agentik: { argv: ["claude"], accessProfile: "claude-subs-agentik" },
+      acme: { argv: ["claude"], accessProfile: "claude-team" },
     },
   }
 
   it("carries the preset's access profile", () => {
-    const result = resolveTerminalPreset("agentik", config, {})
-    expect(result.ok && result.preset.accessProfile).toBe("claude-subs-agentik")
+    const result = resolveTerminalPreset("acme", config, {})
+    expect(result.ok && result.preset.accessProfile).toBe("claude-team")
   })
 
   it("lets --access override the preset", () => {
-    const result = resolveTerminalPreset("agentik", config, { accessProfile: "opencode-go" })
+    const result = resolveTerminalPreset("acme", config, { accessProfile: "opencode-go" })
     expect(result.ok && result.preset.accessProfile).toBe("opencode-go")
   })
 

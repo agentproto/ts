@@ -1,7 +1,7 @@
 /**
  * Shared wording for an adapter slug that didn't resolve because it's
  * actually an auth-profile id (`~/.agentproto/auth-profiles.json`), e.g.
- * `adapter: "claude-subs-agentik"` where `access.profileRef` was meant.
+ * `adapter: "claude-team"` where `access.profileRef` was meant.
  * Used by both the cron create-time check (`cron-scheduler.ts`) and
  * `agent_start`'s fire-time error (`session-spawn.ts`) so the two messages
  * can't drift — and so neither tells the user to `agentproto install` a

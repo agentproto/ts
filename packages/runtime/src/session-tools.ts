@@ -8470,7 +8470,7 @@ export function registerSessionTools(
         .string()
         .optional()
         .describe(
-          "Named auth profile (e.g. 'claude-subs-agentik') this provider TUI bills " +
+          "Named auth profile (e.g. 'claude-team') this provider TUI bills " +
             "instead of the daemon's ambient login. Only for a recognised harness " +
             "argv (claude, codex, opencode, …); refused when it cannot be resolved."
         ),

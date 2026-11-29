@@ -9,7 +9,7 @@ function validDef(): WorkspaceDefinition {
     version: "1.0.0",
     name: "Demo",
     type: "project",
-    owner: { type: "org", id: "agentik", slug: "jeremy" },
+    owner: { type: "org", id: "acme", slug: "jeremy" },
     storage: { inline: { provider: "local-fs", config: {} } },
   }
 }
@@ -56,10 +56,10 @@ describe("defineWorkspace (AIP-34 workspace/v2)", () => {
     const ws = defineWorkspace({
       ...validDef(),
       wall: "isolated",
-      includes: [{ ref: "ws://workspaces/@jeremy/agentik#commun", mode: "read" }],
+      includes: [{ ref: "ws://workspaces/@acme/company#commun", mode: "read" }],
       exports: [{ path: "docs/whatsapp-flows", to: "@jeremy/shopbot", mode: "read" }],
-      apps: [{ id: "@agentik/seo-crew", version: "^0.1.0", expose: ["agents", "tools"] }],
-      accepted_apps: [{ from: "@jeremy/other", app: "@agentik/seo-crew" }],
+      apps: [{ id: "@acme/site-crew", version: "^0.1.0", expose: ["agents", "tools"] }],
+      accepted_apps: [{ from: "@jeremy/other", app: "@acme/site-crew" }],
       policy: { limits: [{ kind: "budget-usd-per-month", value: 80 }] },
       secrets: { file: ".secrets/SECRETS.md" },
       code: { file: "CODE.md" },

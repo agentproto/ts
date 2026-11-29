@@ -21,7 +21,7 @@ describe("catalogSlug", () => {
 
   it("keeps an unscoped appId as-is", () => {
     expect(catalogSlug("job-hunter")).toBe("job-hunter")
-    expect(catalogSlug("agentik/tools/inspector")).toBe("inspector")
+    expect(catalogSlug("acme/tools/inspector")).toBe("inspector")
   })
 })
 
@@ -42,7 +42,7 @@ describe("buildCatalogEntry", () => {
     icon: "icon.svg",
     placement: "any" as const,
     version: "1.2.3",
-    publisher: "Agentik",
+    publisher: "Acme",
     url: bundleReleaseAssetUrl("session-chat", "1.2.3"),
     sha256: "a".repeat(64),
     size: 12345,

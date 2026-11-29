@@ -28,7 +28,7 @@ describe("githubPrUrlBuilder", () => {
     ).toBe("https://github.com/demo-app/demo-app/pull/7")
     // Multi-account ssh host alias.
     expect(
-      githubPrUrlBuilder(repoWithOrigin("git@github.com-agentik:demo-app/demo-app.git"))?.(307),
+      githubPrUrlBuilder(repoWithOrigin("git@github.com-acme:demo-app/demo-app.git"))?.(307),
     ).toBe("https://github.com/demo-app/demo-app/pull/307")
   })
 

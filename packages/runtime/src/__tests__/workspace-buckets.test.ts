@@ -99,7 +99,7 @@ describe("resolveBucketSlug", () => {
   it("treats slugs as exact, not fuzzy", () => {
     expect(resolveBucketSlug("DEMO-APP", REGISTERED)).toBe(DEFAULT_BUCKET)
     expect(resolveBucketSlug("demo-app ", REGISTERED)).toBe(DEFAULT_BUCKET)
-    expect(resolveBucketSlug("agentik", REGISTERED)).toBe(DEFAULT_BUCKET)
+    expect(resolveBucketSlug("acme", REGISTERED)).toBe(DEFAULT_BUCKET)
   })
 })
 

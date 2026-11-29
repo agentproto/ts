@@ -19,7 +19,7 @@ const writerHandle: AgentHandle = defineAgent({
   description:
     "Long-form writing agent — drafts, briefs, editorial copy.",
   model: "anthropic/claude-opus-4-7",
-  tools: ["@agentik/tools-standard/web-fetch"],
+  tools: ["@acme/tools-standard/web-fetch"],
   memory: { scope: "per-conversation", retention_turns: 50 },
   autonomy: 7,
   boundaries: [
@@ -73,7 +73,7 @@ describe("buildMastraAgent", () => {
     })
     expect(result.resolvedTools).toEqual([])
     expect(result.droppedTools).toEqual([
-      "@agentik/tools-standard/web-fetch",
+      "@acme/tools-standard/web-fetch",
     ])
     expect(warnSpy).toHaveBeenCalled()
     warnSpy.mockRestore()
@@ -122,7 +122,7 @@ describe("buildMastraAgent", () => {
   it("strips @owner/ prefix from id for the agent name", async () => {
     const namespaced = defineAgent({
       schema: "agent/v1",
-      id: "@agentik/writer",
+      id: "@acme/writer",
       description: "Namespaced writer",
       model: "anthropic/claude-opus-4-7",
     })
@@ -130,7 +130,7 @@ describe("buildMastraAgent", () => {
       resolveModel: () => fakeModel,
     })
     expect(result.agent.name).toBe("writer")
-    expect(result.agent.id).toBe("@agentik/writer")
+    expect(result.agent.id).toBe("@acme/writer")
   })
 
   it("round-trips through parseAgentManifest + agentFromManifest", async () => {

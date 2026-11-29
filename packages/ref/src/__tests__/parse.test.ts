@@ -89,7 +89,7 @@ describe("schema validation rejects bad object inputs", () => {
 
   it("rejects missing required fields", () => {
     expect(() =>
-      defineRef({ kind: "github", owner: "agentik" } as never)
+      defineRef({ kind: "github", owner: "acme" } as never)
     ).toThrow()
   })
 })

@@ -14,8 +14,8 @@ function validDef(): WorkspaceDefinition {
     name: "Shopbot",
     type: "project",
     wall: "isolated",
-    owner: { type: "org", id: "agentik", slug: "jeremy" },
-    storage: { inline: { provider: "local-fs", config: { mount_path: "/tmp/agentik/shopbot" } } },
+    owner: { type: "org", id: "acme", slug: "jeremy" },
+    storage: { inline: { provider: "local-fs", config: { mount_path: "/tmp/acme/shopbot" } } },
     includes: [{ ref: "ws://workspaces/@jeremy/demo#docs/whatsapp-flows", mode: "read" }],
   }
 }

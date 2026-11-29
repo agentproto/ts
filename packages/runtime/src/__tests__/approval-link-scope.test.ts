@@ -58,7 +58,7 @@ function noopHeartbeat(): HeartbeatRunner {
   return { start() {}, stop() {}, async fireNow() {} }
 }
 
-const APP_ID = "@agentik/bureau"
+const APP_ID = "@acme/browser"
 const FORWARDED = { "x-forwarded-for": "203.0.113.7" }
 const BOT_SECRET = "bot-bridge-secret"
 const OWNER_TG = "4242"

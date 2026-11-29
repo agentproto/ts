@@ -9,7 +9,14 @@
     "law[ -]?hub",
     "katchy",
     "guilde",
-    "REGLAGES-VOIX"
+    "REGLAGES-VOIX",
+    "(claude|cc|max)-subs-agentik",
+    "max-agentik",
+    "anthropic-api-local-dev-agentik",
+    "openagentik",
+    "@agentik/bureau",
+    "seo[-_](crew|auditor)",
+    "@agentik/writer"
   ],
   "exceptions": []
 }

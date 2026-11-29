@@ -47,7 +47,7 @@ works too:
 }
 ```
 
-The field names mirror `openagentik/router`'s `providers[]` schema, so a
+The field names mirror a reference router's `providers[]` schema, so a
 config is portable between the two gateways. `connector` is new: it names
 which local/LAN runtime `baseUrl` points at (`lmstudio`, `ollama`, `vllm`,
 `llama-server`, or the generic `openai-compatible` fallback) — it never

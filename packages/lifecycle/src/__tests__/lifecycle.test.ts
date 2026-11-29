@@ -32,8 +32,8 @@ describe("@agentproto/lifecycle (AIP-37)", () => {
   it("passes through non-alias names unchanged", () => {
     expect(resolveLifecycleEvent("turn-end")).toBe("turn-end")
     expect(resolveLifecycleEvent("idle-300")).toBe("idle-300")
-    expect(resolveLifecycleEvent("agentik:scheduled-pull")).toBe(
-      "agentik:scheduled-pull",
+    expect(resolveLifecycleEvent("acme:scheduled-pull")).toBe(
+      "acme:scheduled-pull",
     )
   })
 
@@ -59,7 +59,7 @@ describe("@agentproto/lifecycle (AIP-37)", () => {
   })
 
   it("detects namespaced (host-specific) event names", () => {
-    expect(isNamespacedLifecycleEvent("agentik:scheduled-pull")).toBe(true)
+    expect(isNamespacedLifecycleEvent("acme:scheduled-pull")).toBe(true)
     expect(isNamespacedLifecycleEvent("turn-end")).toBe(false)
   })
 

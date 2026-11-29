@@ -991,7 +991,7 @@ describe("buildCatalogModels — adapter-grounded eligibleProfiles (route-author
     credentialRef: "ref-codex-openai",
   }
   const claudeSubs: AuthProfile = {
-    id: "claude-subs-agentik",
+    id: "claude-team",
     endpoint: "anthropic",
     method: "oauth-bearer",
     credentialRef: "ref-claude-subs",
@@ -1013,7 +1013,7 @@ describe("buildCatalogModels — adapter-grounded eligibleProfiles (route-author
     routeSelection: "derived-from-model",
   }
 
-  it("the known repro: opencode on a claude/anthropic route lists claude-subs-agentik, never codex-openai/openai-oauth-bearer", () => {
+  it("the known repro: opencode on a claude/anthropic route lists claude-team, never codex-openai/openai-oauth-bearer", () => {
     const opencode: CatalogAdapterInput = {
       slug: "opencode",
       models: [{ id: "anthropic/claude-sonnet-4-5", provider: "anthropic" }],
@@ -1033,7 +1033,7 @@ describe("buildCatalogModels — adapter-grounded eligibleProfiles (route-author
     })
     const route = findRoute(response, "anthropic", "claude-sonnet-4-5", "anthropic")
     expect(route?.runnable).toBe(true)
-    expect(route?.eligibleProfiles).toEqual(["claude-subs-agentik"])
+    expect(route?.eligibleProfiles).toEqual(["claude-team"])
     expect(route?.eligibleProfiles).not.toContain("codex-openai")
   })
 
@@ -1054,7 +1054,7 @@ describe("buildCatalogModels — adapter-grounded eligibleProfiles (route-author
     // Route-level (no adapter named): the union still offers the subscription.
     expect(
       findRoute(noAdapterQuery, "anthropic", "claude-opus-4-8", "anthropic")?.eligibleProfiles.sort(),
-    ).toEqual(["claude-subs-agentik", "work-anthropic-key"])
+    ).toEqual(["claude-team", "work-anthropic-key"])
 
     const jcodeQuery = buildCatalogModels({
       adapters: [API_KEY_ONLY, withSubscription],

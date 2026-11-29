@@ -18,7 +18,7 @@ profile:
 skills:
   - fact-check
   - id: summarise
-    source: agentik
+    source: acme
 tools:
   - kind: mcp
     server: mcp-local

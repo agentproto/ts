@@ -12,7 +12,7 @@ pnpm add @agentproto/bridge @agentproto/agent @mastra/core
 `@agentproto/agent` parses an `AGENT.md` and gives you a typed
 `AgentHandle`. That's the spec layer. To actually *run* the agent,
 something has to translate ref strings (`anthropic/claude-opus-4-7`,
-`@agentik/tools-standard/web-fetch`, `per-conversation` memory scope)
+`@acme/tools-standard/web-fetch`, `per-conversation` memory scope)
 into runtime objects.
 
 This package is that something for Mastra.

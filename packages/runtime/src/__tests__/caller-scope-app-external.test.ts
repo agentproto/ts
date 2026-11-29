@@ -32,7 +32,7 @@ async function harness(callerScope: CallerScope | undefined) {
   const apps: Array<[string, string, string[]]> = [
     [DIARY, join(fx.user.perso, "apps", "diary"), [join(fx.user.perso, "journal")]],
     [TODO, join(fx.user.notes, "apps", "todo"), [fx.user.notes]],
-    [CRM, join(fx.company.agentik, "apps", "crm"), [fx.company.agentik]],
+    [CRM, join(fx.company.acme, "apps", "crm"), [fx.company.acme]],
     [BRIDGE, join(fx.user.notes, "apps", "bridge"), [fx.user.perso]],
   ]
   for (const [appId, dir, externalReadRoots] of apps) {
@@ -74,7 +74,7 @@ describe("an app in a node the caller cannot see is absent", () => {
     const h = await harness(fx.caller(SESSION.perso))
     for (const [appId, root, path] of [
       [TODO, fx.user.notes, "todo.txt"],
-      [CRM, fx.company.agentik, "plan.txt"],
+      [CRM, fx.company.acme, "plan.txt"],
     ] as const) {
       const res = await h.call("app_external_read", readOf(appId, root, path))
       expect(res.isError, appId).toBe(true)

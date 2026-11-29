@@ -871,7 +871,7 @@ describe("CronScheduler — create-time adapter check", () => {
     tmpDirs = []
   })
 
-  /** Only `claude-code` resolves; `claude-subs-agentik` is an auth profile id. */
+  /** Only `claude-code` resolves; `claude-team` is an auth profile id. */
   function makeScheduler(extra: Partial<Parameters<typeof createCronScheduler>[0]> = {}) {
     const workspace = makeTmpWorkspace()
     tmpDirs.push(workspace)
@@ -884,7 +884,7 @@ describe("CronScheduler — create-time adapter check", () => {
       registry,
       workspace,
       resolveAgentAdapter,
-      getAuthProfile: async id => (id === "claude-subs-agentik" ? { endpoint: "anthropic" } : undefined),
+      getAuthProfile: async id => (id === "claude-team" ? { endpoint: "anthropic" } : undefined),
       listAgentAdapters: async () => [{ slug: "codex" }, { slug: "claude-code" }] as never,
       ...extra,
     })
@@ -926,12 +926,12 @@ describe("CronScheduler — create-time adapter check", () => {
       await expect(
         scheduler.create({
           schedule: "50 20 * * *",
-          action: { kind: "agent", adapter: "claude-subs-agentik", prompt: "x" },
+          action: { kind: "agent", adapter: "claude-team", prompt: "x" },
         }),
       ).rejects.toThrow(
-        "'claude-subs-agentik' is an auth profile (endpoint 'anthropic'), not an adapter; " +
+        "'claude-team' is an auth profile (endpoint 'anthropic'), not an adapter; " +
           "use adapter: 'claude-code' (or the adapter that bills that endpoint) with " +
-          "access.profileRef: 'claude-subs-agentik' (or presetId).",
+          "access.profileRef: 'claude-team' (or presetId).",
       )
       expect(scheduler.list()).toEqual([])
     } finally {
@@ -945,7 +945,7 @@ describe("CronScheduler — create-time adapter check", () => {
       await expect(
         scheduler.create({
           schedule: "0 9 * * *",
-          action: { kind: "tool", tool: "agent_start", inputs: { adapter: "claude-subs-agentik", prompt: "x" } },
+          action: { kind: "tool", tool: "agent_start", inputs: { adapter: "claude-team", prompt: "x" } },
         }),
       ).rejects.toThrow(/is an auth profile/)
     } finally {
@@ -958,7 +958,7 @@ describe("CronScheduler — create-time adapter check", () => {
     try {
       const job = await scheduler.create({
         schedule: "0 9 * * *",
-        action: { kind: "agent", adapter: "claude-code", access: { profileRef: "claude-subs-agentik" }, prompt: "x" },
+        action: { kind: "agent", adapter: "claude-code", access: { profileRef: "claude-team" }, prompt: "x" },
       })
       expect(job.id).toMatch(/^cron_/)
       expect(resolveAgentAdapter).toHaveBeenCalledWith("claude-code")
@@ -986,7 +986,7 @@ describe("CronScheduler — create-time adapter check", () => {
     try {
       const job = await scheduler.create({
         schedule: "0 9 * * *",
-        action: { kind: "agent", presetId: "cc-subs-agentik", prompt: "x" },
+        action: { kind: "agent", presetId: "claude-team", prompt: "x" },
       })
       expect(job.id).toMatch(/^cron_/)
       expect(resolveAgentAdapter).not.toHaveBeenCalled()
@@ -1009,7 +1009,7 @@ describe("CronScheduler — create-time adapter check", () => {
           recurring: true,
           active: true,
           createdAt: new Date().toISOString(),
-          action: { kind: "agent", adapter: "claude-subs-agentik", prompt: "x" },
+          action: { kind: "agent", adapter: "claude-team", prompt: "x" },
         },
       ]),
     )

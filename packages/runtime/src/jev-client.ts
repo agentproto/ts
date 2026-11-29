@@ -1,8 +1,7 @@
 /**
  * Minimal Jev (TypeSafe System One) client — a calibrated judge that answers
- * TYPED questions with probabilities. Ported (choice questions only) from
- * openagentik's `forge/packages/cli/src/ports/jev-judge.adapter.ts`
- * (`callJevSystemOne`); that repo is not a dependency, so this is a copy of
+ * TYPED questions with probabilities. Ported (choice questions only) from an upstream
+ * project (`callJevSystemOne`); that repo is not a dependency, so this is a copy of
  * the contract, not an import: POST `https://api.typesafe.ai/v1/systemone`,
  * `Authorization: Bearer <key>`, body `{ model, state, questions }`, bounded
  * retries on 429/5xx (backoff, or the server's `Retry-After`), a per-attempt

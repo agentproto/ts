@@ -4,7 +4,7 @@
  * An agent-cli spawn resolves its named `access.profileRef` into a billing
  * credential (`resolveAccessProfileAuth`). A raw `sessions terminal -- claude`
  * used to inherit the daemon's ambient login instead, so an operator could not
- * say "this TUI bills the Agentik subscription / the OpenCode Go key". This
+ * say "this TUI bills the Acme subscription / the OpenCode Go key". This
  * helper runs the SAME resolver against the harness the argv launches and
  * turns the result into what a PTY can consume: the env to set, the env to
  * scrub, and the non-secret `accessProfile` echo for the descriptor.

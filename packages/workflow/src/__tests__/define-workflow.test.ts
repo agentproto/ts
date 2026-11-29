@@ -249,7 +249,7 @@ describe("defineWorkflow — routines (AIP-15 × AIP-41)", () => {
       defineWorkflow({
         ...base(),
         routines: [
-          { ref: "@agentik/routines-standard/daily-9am-utc" },
+          { ref: "@acme/routines-standard/daily-9am-utc" },
           { file: "./.routines/quarterly-rotation/ROUTINE.md" },
           {
             inline: {
@@ -267,7 +267,7 @@ describe("defineWorkflow — routines (AIP-15 × AIP-41)", () => {
     // Built as a variable so the object literal's excess-property check
     // doesn't flag `notAField` at compile time — the zod schema must be
     // the thing that rejects it at runtime.
-    const bad = { ...base(), routines: [{ ref: "@agentik/daily" }], notAField: true }
+    const bad = { ...base(), routines: [{ ref: "@acme/daily" }], notAField: true }
     expect(() => defineWorkflow(bad)).toThrow(/notAField/)
   })
 })

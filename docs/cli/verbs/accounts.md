@@ -17,14 +17,14 @@ when. A thin wrapper over the daemon's `account_slots_list` /
 ## Why this exists
 
 A preset or an agent manifest that names a real account
-(`profileRef: "claude-subs-agentik"`) has to be edited, and every session on it
+(`profileRef: "claude-team"`) has to be edited, and every session on it
 restarted by hand, the day that subscription hits its limit. A slot moves that
 choice to one place, `accountSlots` in `~/.agentproto/config.json`:
 
 ```json
 "accountSlots": {
   "claude-primary":   "anthropic-sub-hodl",
-  "claude-secondary": "claude-subs-agentik"
+  "claude-secondary": "claude-team"
 }
 ```
 

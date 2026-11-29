@@ -377,7 +377,7 @@ describe("defineOperator — skills + tools accept ref shapes", () => {
   it("accepts string and object skill refs", () => {
     const op = defineOperator({
       ...MINIMAL,
-      skills: ["fact-check", { id: "summarise", source: "agentik" }],
+      skills: ["fact-check", { id: "summarise", source: "acme" }],
     })
     expect(op.skills).toHaveLength(2)
   })

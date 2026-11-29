@@ -262,7 +262,7 @@ describe("cron_create schema — agent action is agent_start's own shape", () =>
     kind: "agent",
     adapter: "claude-code",
     prompt: "supervise tonight's run",
-    access: { profileRef: "claude-subs-agentik" },
+    access: { profileRef: "claude-team" },
     role: "supervisor",
     label: "nightly-supervisor",
     effort: "high",

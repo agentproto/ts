@@ -34,7 +34,7 @@ describe("parseGithubOwnerRepo", () => {
     expect(parseGithubOwnerRepo("https://github.com/agentproto/ts")).toEqual({ owner: "agentproto", repo: "ts" })
   })
   it("parses an ssh remote through a multi-account host alias", () => {
-    expect(parseGithubOwnerRepo("git@github.com-agentik:demo-app/demo-app.git")).toEqual({
+    expect(parseGithubOwnerRepo("git@github.com-acme:demo-app/demo-app.git")).toEqual({
       owner: "demo-app",
       repo: "demo-app",
     })
@@ -42,18 +42,18 @@ describe("parseGithubOwnerRepo", () => {
   it("normalizes every ssh-alias form of github.com-<alias> to the same slug", () => {
     const want = { owner: "demo-app", repo: "demo-app" }
     for (const url of [
-      "git@github.com-agentik:demo-app/demo-app",
-      "git@github.com-agentik:demo-app/demo-app.git",
-      "git@github.com-agentik:demo-app/demo-app/",
-      "git@github.com-agentik:demo-app/demo-app.git/",
-      "ssh://git@github.com-agentik/demo-app/demo-app",
-      "ssh://git@github.com-agentik/demo-app/demo-app.git",
-      "ssh://git@github.com-agentik/demo-app/demo-app.git/",
-      "ssh://git@github.com-agentik:22/demo-app/demo-app.git",
+      "git@github.com-acme:demo-app/demo-app",
+      "git@github.com-acme:demo-app/demo-app.git",
+      "git@github.com-acme:demo-app/demo-app/",
+      "git@github.com-acme:demo-app/demo-app.git/",
+      "ssh://git@github.com-acme/demo-app/demo-app",
+      "ssh://git@github.com-acme/demo-app/demo-app.git",
+      "ssh://git@github.com-acme/demo-app/demo-app.git/",
+      "ssh://git@github.com-acme:22/demo-app/demo-app.git",
       "ssh://git@github.com/demo-app/demo-app.git",
-      "https://github.com-agentik/demo-app/demo-app",
-      "https://github.com-agentik/demo-app/demo-app.git",
-      "https://github.com-agentik/demo-app/demo-app.git/",
+      "https://github.com-acme/demo-app/demo-app",
+      "https://github.com-acme/demo-app/demo-app.git",
+      "https://github.com-acme/demo-app/demo-app.git/",
       "https://user@github.com/demo-app/demo-app.git/",
     ]) {
       expect(parseGithubOwnerRepo(url), url).toEqual(want)
@@ -203,7 +203,7 @@ describe("createForgeClient — the `gh` usability probe", () => {
   })
 })
 
-const ALIAS_ORIGIN = "git@github.com-agentik:demo-app/demo-app.git"
+const ALIAS_ORIGIN = "git@github.com-acme:demo-app/demo-app.git"
 
 function aliasRepoExec(record: Array<{ cmd: string; args: readonly string[]; cwd: string; env?: Record<string, string> }>) {
   return async (
@@ -284,7 +284,7 @@ describe("createForgeClient: alias origins", () => {
     process.env.GITHUB_TOKEN = "tok"
     execArgvMock.mockImplementation(async (cmd, args) => {
       if (cmd === "gh") return fail("no host")
-      if (cmd === "git" && args.includes("get-url")) return ok("ssh://git@github.com-agentik/demo-app/demo-app.git\n")
+      if (cmd === "git" && args.includes("get-url")) return ok("ssh://git@github.com-acme/demo-app/demo-app.git\n")
       return ok()
     })
     expect(await createForgeClient("/repo")).toBeInstanceOf(RestForgeClient)

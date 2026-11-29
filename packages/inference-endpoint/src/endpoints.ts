@@ -1,11 +1,9 @@
 /**
  * Named OpenAI-compatible endpoints — N local/LAN model servers (Ollama,
  * llama-server, vLLM, …) configured from a JSON file instead of one-off env
- * vars. Mirrors the field names of `openagentik/router`'s `providers[]`
+ * vars. Mirrors the field names of a reference router's `providers[]`
  * schema (`kind`, `baseUrl`, `apiKeyEnv`, `defaultRequestFields`, `timeoutMs`)
- * so a config is portable between the two — see
- * `projects/openagentik/router/router.example.yaml` and
- * `packages/core/src/config/schema.ts` in that repo.
+ * so a config is portable between the two.
  *
  * Deliberately dependency-free (no zod, no fs writes) and side-effect-free at
  * import time, like packs.ts — this module is imported by both the proxy

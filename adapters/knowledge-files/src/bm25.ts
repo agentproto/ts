@@ -27,7 +27,7 @@ export const MIN_TOKEN_LEN = 2
 export const MAX_TOKEN_LEN = 32
 
 // Short en stopword list — keeps the index lean without doing real NLP.
-// Domain stopwords ("the company", "agentik") could be added per-corpus
+// Domain stopwords ("the company", "acme") could be added per-corpus
 // in a follow-up if the noise becomes meaningful.
 export const STOPWORD_LIST: readonly string[] = Object.freeze([
   "a",

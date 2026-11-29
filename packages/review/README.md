@@ -149,7 +149,7 @@ uses:
   - pack: "@agentproto/review-pack-core"   # npm name | ./relative/path | git+https://...#<40-hex sha>
     as: core                               # namespace — the pack's checks become core/<id>
     checks: [correctness, security]        # optional subset; default all
-    preset: cc-subs-agentik                # default preset for the pack's agent checks
+    preset: claude-team                # default preset for the pack's agent checks
     fallbackPresets: [opencode-default-go] # optional: reviewers tried if the preset's is unavailable
     overrides:                             # optional per-check field overrides (by the pack's own id)
       security: {blockOn: medium, timeoutMs: 600000}

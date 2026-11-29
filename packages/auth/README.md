@@ -38,7 +38,7 @@ export const acme = defineAuthProvider({
   auth: {
     flow: "service-auth",
     clientId: "agentproto-cli",
-    tokenStore: { keychain: "bureau-acme", account: "{server}" },
+    tokenStore: { keychain: "browser-acme", account: "{server}" },
   },
   install: {
     sealKey: "/acme/api/v1/connectors/seal-key",

@@ -27,7 +27,7 @@ import { restartAgentSession } from "../session-restart-core.js"
 import { spawnAgentSession } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import { AGENTIK_ID, NOTES_ID, PERSO_ID, USER_ROOT_ID, buildCallerFixture, type CallerFixture } from "./caller-scope-fixture.js"
+import { COMPANY_ID, NOTES_ID, PERSO_ID, USER_ROOT_ID, buildCallerFixture, type CallerFixture } from "./caller-scope-fixture.js"
 
 const NOW = new Date("2026-10-28T12:00:00.000Z")
 
@@ -59,7 +59,7 @@ beforeEach(async () => {
     doc("perso-item", ["agent:scout", `node:${PERSO_ID}`]),
     doc("notes-item", ["agent:scout", `node:${NOTES_ID}`]),
     doc("root-item", ["agent:scout", `node:${USER_ROOT_ID}`]),
-    doc("company-item", ["agent:scout", `node:${AGENTIK_ID}`]),
+    doc("company-item", ["agent:scout", `node:${COMPANY_ID}`]),
     doc("notes-mallory-item", ["agent:scout", `node:${NOTES_ID}`, "operator:mallory"]),
     doc("notes-jeremy-item", ["agent:scout", `node:${NOTES_ID}`, "operator:jeremy"]),
     doc("plain-item", ["agent:scout"]),
@@ -145,7 +145,7 @@ describe("the system-prompt digest is scoped to the spawned session's ground", (
   })
 
   it("a session in another tree gets that tree's items only", async () => {
-    expect(await spawnDigest(fx.company.agentik)).toEqual(["company-item"])
+    expect(await spawnDigest(fx.company.acme)).toEqual(["company-item"])
   })
 
   it("a ground in no declared tree keeps today's digest: the node-free items", async () => {

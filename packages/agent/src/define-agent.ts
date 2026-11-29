@@ -5,7 +5,7 @@ import type { AgentDefinition, AgentHandle } from "./types.js"
 /**
  * AIP-42 id pattern — the single source of truth for a valid agent id.
  *
- * Bare ids, or an `@<owner>/`-prefixed namespaced id (`@agentik/writer`).
+ * Bare ids, or an `@<owner>/`-prefixed namespaced id (`@acme/writer`).
  * Exported so callers that must resolve an id to a filesystem path (e.g.
  * `create_tool`'s grant check) can reject path-traversal (`..`, `/`) BEFORE
  * any `join`, instead of re-deriving a looser regex locally.
@@ -30,7 +30,7 @@ export const defineAgent = createDoctype<AgentDefinition, AgentHandle>({
   aip: 42,
   name: "agent",
   // AIP-42 ids accept an optional `@<owner>/` prefix for namespacing
-  // across registries (e.g. `@agentik/writer`). Bare ids stay valid.
+  // across registries (e.g. `@acme/writer`). Bare ids stay valid.
   idPattern: AGENT_ID_PATTERN,
   validate(def) {
     // `model` is `z.any()` in the generated schema, so zod's own message

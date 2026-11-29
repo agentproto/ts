@@ -50,7 +50,7 @@ function node(dir: string, id: string, type: string, extra: Partial<WorkspaceDef
  * @t/root
  *   perso (@t/perso, type perso: sealed floor, wall omitted)
  *     coach (@t/coach)
- *   agentik (@t/agentik)
+ *   acme (@t/company)
  *     demo (@t/demo, guild)   exports/includes a door with nova
  *       docs/deep                  plain folders, no WORKSPACE.md
  *     nova (@t/nova, guild)
@@ -64,19 +64,19 @@ function buildTree(root: string, policies: Record<string, unknown> = {}): void {
   node(root, "@t/root", "root", p("@t/root"))
   node(join(root, "perso"), "@t/perso", "perso", p("@t/perso"))
   node(join(root, "perso", "coach"), "@t/coach", "project", p("@t/coach"))
-  node(join(root, "agentik"), "@t/agentik", "company", p("@t/agentik"))
-  node(join(root, "agentik", "demo"), "@t/demo", "guild", {
+  node(join(root, "acme"), "@t/company", "company", p("@t/company"))
+  node(join(root, "acme", "demo"), "@t/demo", "guild", {
     ...p("@t/demo"),
     includes: [{ ref: "ws://workspaces/@t/nova", mode: "read" }],
   })
-  mkdirSync(join(root, "agentik", "demo", "docs", "deep"), { recursive: true })
-  node(join(root, "agentik", "nova"), "@t/nova", "guild", {
+  mkdirSync(join(root, "acme", "demo", "docs", "deep"), { recursive: true })
+  node(join(root, "acme", "nova"), "@t/nova", "guild", {
     ...p("@t/nova"),
     exports: [{ path: "docs", to: "@t/demo", mode: "read" }],
   })
-  node(join(root, "agentik", "ops"), "@t/ops", "project", { wall: "sealed", ...p("@t/ops") })
-  node(join(root, "agentik", "vault"), "@t/vault", "vault", p("@t/vault"))
-  node(join(root, "agentik", "vault", "inner"), "@t/inner", "project", p("@t/inner"))
+  node(join(root, "acme", "ops"), "@t/ops", "project", { wall: "sealed", ...p("@t/ops") })
+  node(join(root, "acme", "vault"), "@t/vault", "vault", p("@t/vault"))
+  node(join(root, "acme", "vault", "inner"), "@t/inner", "project", p("@t/inner"))
 }
 
 beforeEach(() => {
@@ -100,30 +100,30 @@ function byId(tree: NodeTree, id: string) {
 describe("node scope of a ground (C3)", () => {
   it("a path inside a declared node's subfolder resolves to that node with the subpath", () => {
     const tree = load()
-    const scope = resolveNodeScope(tree, join(tree.rootDir, "agentik", "demo", "docs", "deep"))
+    const scope = resolveNodeScope(tree, join(tree.rootDir, "acme", "demo", "docs", "deep"))
     expect(scope?.node.id).toBe("@t/demo")
     expect(scope?.subpath).toBe("docs/deep")
   })
 
   it("the node folder itself has an empty subpath", () => {
     const tree = load()
-    const scope = resolveNodeScope(tree, join(tree.rootDir, "agentik", "demo"))
+    const scope = resolveNodeScope(tree, join(tree.rootDir, "acme", "demo"))
     expect(scope).toMatchObject({ subpath: "" })
     expect(scope?.node.id).toBe("@t/demo")
   })
 
   it("a subtree body with slashes resolves like the path", () => {
     const tree = load()
-    const scope = resolveNodeScope(tree, "ws://workspaces/@t/agentik/demo/docs")
+    const scope = resolveNodeScope(tree, "ws://workspaces/@t/company/demo/docs")
     expect(scope?.node.id).toBe("@t/demo")
     expect(scope?.subpath).toBe("docs")
   })
 
   it("a subtree of a folder without WORKSPACE.md belongs to the nearest declared ancestor", () => {
     const tree = load()
-    mkdirSync(join(tree.rootDir, "agentik", "plain"), { recursive: true })
-    const scope = resolveNodeScope(tree, "ws://workspaces/@t/agentik/plain/x")
-    expect(scope?.node.id).toBe("@t/agentik")
+    mkdirSync(join(tree.rootDir, "acme", "plain"), { recursive: true })
+    const scope = resolveNodeScope(tree, "ws://workspaces/@t/company/plain/x")
+    expect(scope?.node.id).toBe("@t/company")
     expect(scope?.subpath).toBe("plain/x")
   })
 
@@ -162,27 +162,27 @@ describe("node scope of a ground (C3)", () => {
 
   it("keeps a literal percent in a path segment instead of URI-decoding it", () => {
     const tree = load()
-    mkdirSync(join(tree.rootDir, "agentik", "demo", "a%41"), { recursive: true })
-    mkdirSync(join(tree.rootDir, "agentik", "demo", "aA"), { recursive: true })
-    const literal = join(tree.rootDir, "agentik", "demo", "a%41")
+    mkdirSync(join(tree.rootDir, "acme", "demo", "a%41"), { recursive: true })
+    mkdirSync(join(tree.rootDir, "acme", "demo", "aA"), { recursive: true })
+    const literal = join(tree.rootDir, "acme", "demo", "a%41")
     expect(resolveNodeScope(tree, literal)?.subpath).toBe("a%41")
-    expect(resolveNodeScope(tree, join(tree.rootDir, "agentik", "demo", "100%"))?.subpath).toBe("100%")
+    expect(resolveNodeScope(tree, join(tree.rootDir, "acme", "demo", "100%"))?.subpath).toBe("100%")
     // A ref body is URI-encoded, so there `%41` does decode to `A`.
-    expect(resolveNodeScope(tree, "ws://workspaces/@t/agentik/demo/a%41")?.subpath).toBe("aA")
+    expect(resolveNodeScope(tree, "ws://workspaces/@t/company/demo/a%41")?.subpath).toBe("aA")
   })
 
   it("refuses a malformed ground instead of treating it as unscoped", () => {
     const tree = load()
-    expect(() => resolveNodeScope(tree, "ws://workspaces/@t/agentik/../perso")).toThrow(NodeScopeError)
-    expect(() => resolveNodeScope(tree, "ws://workspaces/@t/agentik#docs")).toThrow(NodeScopeError)
-    expect(() => resolveNodeScope(tree, "ws://workspaces/agentik")).toThrow(NodeScopeError)
-    expect(() => resolveNodeScope(tree, `${tree.rootDir}/agentik/../perso`)).toThrow(NodeScopeError)
+    expect(() => resolveNodeScope(tree, "ws://workspaces/@t/company/../perso")).toThrow(NodeScopeError)
+    expect(() => resolveNodeScope(tree, "ws://workspaces/@t/company#docs")).toThrow(NodeScopeError)
+    expect(() => resolveNodeScope(tree, "ws://workspaces/acme")).toThrow(NodeScopeError)
+    expect(() => resolveNodeScope(tree, `${tree.rootDir}/acme/../perso`)).toThrow(NodeScopeError)
   })
 
   it("canonicalizes a path ground through a symlink to the node it really lies in", () => {
     const tree = load()
-    symlinkSync(join(tree.rootDir, "agentik", "nova"), join(tree.rootDir, "agentik", "demo", "docs", "link"))
-    const viaLink = join(tree.rootDir, "agentik", "demo", "docs", "link", "notes")
+    symlinkSync(join(tree.rootDir, "acme", "nova"), join(tree.rootDir, "acme", "demo", "docs", "link"))
+    const viaLink = join(tree.rootDir, "acme", "demo", "docs", "link", "notes")
     expect(resolveNodeScope(tree, viaLink)?.node.id).toBe("@t/demo")
     expect(resolveNodeScope(tree, canonicalizeGround(viaLink))?.node.id).toBe("@t/nova")
   })
@@ -191,14 +191,14 @@ describe("node scope of a ground (C3)", () => {
 describe("node chain", () => {
   it("runs nearest first and stops at the tree root", () => {
     const tree = load()
-    expect(nodeChain(tree, "@t/demo").map((n) => n.id)).toEqual(["@t/demo", "@t/agentik", "@t/root"])
+    expect(nodeChain(tree, "@t/demo").map((n) => n.id)).toEqual(["@t/demo", "@t/company", "@t/root"])
     expect(nodeChain(tree, "@t/root").map((n) => n.id)).toEqual(["@t/root"])
   })
 
   it("ends at the root of the tree it is loaded from, not at a folder above it", () => {
     load()
-    const company = loadNodeTree(join(base, "agentik"))
-    expect(nodeChain(company, "@t/demo").map((n) => n.id)).toEqual(["@t/demo", "@t/agentik"])
+    const company = loadNodeTree(join(base, "acme"))
+    expect(nodeChain(company, "@t/demo").map((n) => n.id)).toEqual(["@t/demo", "@t/company"])
   })
 
   it("never holds a sibling, a descendant, or a node reached through a door", () => {
@@ -235,7 +235,7 @@ describe("memory projection cut (AIP-72 section 10)", () => {
   it("holds the whole chain when no wall cuts it", () => {
     const tree = load()
     const projection = nodeProjection(nodeChain(tree, "@t/demo"))
-    expect(projection.nodes.map((n) => n.id)).toEqual(["@t/demo", "@t/agentik", "@t/root"])
+    expect(projection.nodes.map((n) => n.id)).toEqual(["@t/demo", "@t/company", "@t/root"])
     expect(projection.cutAt).toBeUndefined()
   })
 
@@ -264,11 +264,11 @@ describe("memory projection cut (AIP-72 section 10)", () => {
 describe("policy follows the node chain", () => {
   it("keeps an ancestor deny next to a child allow, so the deny wins at evaluation", () => {
     const tree = load({
-      "@t/agentik": { grants: [{ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: "agentproto/command_execute" }] }] },
+      "@t/company": { grants: [{ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: "agentproto/command_execute" }] }] },
       "@t/demo": { grants: [{ principal: "*", actions: [{ action: "tool:invoke", scope: "agentproto/command_execute" }] }] },
     })
     const composed = composeNodeChainPolicy(nodeChain(tree, "@t/demo"))
-    expect(composed.denies.map((d) => d.nodeId)).toEqual(["@t/agentik"])
+    expect(composed.denies.map((d) => d.nodeId)).toEqual(["@t/company"])
     expect(composed.allows.map((a) => a.nodeId)).toEqual(["@t/demo"])
   })
 
@@ -281,13 +281,13 @@ describe("policy follows the node chain", () => {
   })
 
   it("an ancestor default deny prevails whichever side declares allow", () => {
-    const tree = load({ "@t/agentik": { default: "allow" }, "@t/root": { default: "deny" } })
+    const tree = load({ "@t/company": { default: "allow" }, "@t/root": { default: "deny" } })
     expect(composeNodeChainPolicy(nodeChain(tree, "@t/demo")).default).toBe("deny")
   })
 
   it("is deny when no node declares a default, allow only when declared and never denied", () => {
     expect(composeNodeChainPolicy(nodeChain(load(), "@t/demo")).default).toBe("deny")
-    const tree = load({ "@t/agentik": { default: "allow" } })
+    const tree = load({ "@t/company": { default: "allow" } })
     expect(composeNodeChainPolicy(nodeChain(tree, "@t/demo")).default).toBe("allow")
   })
 
@@ -316,7 +316,7 @@ describe("policy follows the node chain", () => {
   })
 
   it("refuses a malformed policy block instead of ignoring it", () => {
-    const tree = load({ "@t/agentik": { default: "maybe" } })
+    const tree = load({ "@t/company": { default: "maybe" } })
     expect(() => composeNodeChainPolicy(nodeChain(tree, "@t/demo"))).toThrow(NodeScopeError)
   })
 })

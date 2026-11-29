@@ -59,7 +59,7 @@ describe("refMatchesCollection — runtime constraint", () => {
   })
 
   it("a github ref is in 'file'", () => {
-    const r = defineRef("github:agentik/studio@main")
+    const r = defineRef("github:acme/studio@main")
     expect(refMatchesCollection(r.value, "file")).toBe(true)
   })
 })

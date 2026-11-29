@@ -20,7 +20,7 @@ describe("appUiToolId", () => {
   it("strips an @owner/ scope", () => {
     expect(appUiToolId("@acme/media-viewer")).toBe("app_ui_media_viewer")
     expect(appUiToolId("@agentproto/mail-triage")).toBe("app_ui_mail_triage")
-    expect(appUiToolId("@agentik/clipsmith")).toBe("app_ui_clipsmith")
+    expect(appUiToolId("@acme/clipsmith")).toBe("app_ui_clipsmith")
   })
 
   it("maps every non [a-z0-9] character to _", () => {
@@ -73,8 +73,8 @@ describe("appStandaloneUrl", () => {
     expect(appStandaloneUrl("http://127.0.0.1:18790", "@agentproto/mail-triage")).toBe(
       "http://127.0.0.1:18790/apps/@agentproto/mail-triage/ui",
     )
-    expect(appStandaloneUrl("http://127.0.0.1:18790/", "@agentik/clipsmith")).toBe(
-      "http://127.0.0.1:18790/apps/@agentik/clipsmith/ui",
+    expect(appStandaloneUrl("http://127.0.0.1:18790/", "@acme/clipsmith")).toBe(
+      "http://127.0.0.1:18790/apps/@acme/clipsmith/ui",
     )
   })
 

@@ -17,7 +17,7 @@ import { FilesMemoryStore, type MemoryDocument } from "@agentproto/memory"
 
 import { HOST_CALLER, type CallerScope } from "../caller-scope.js"
 import { registerMemoryTools, type MemoryCaller } from "../memory-tools.js"
-import { AGENTIK_ID, NOTES_ID, PERSO_ID, SESSION, USER_ROOT_ID, buildCallerFixture, type CallerFixture } from "./caller-scope-fixture.js"
+import { COMPANY_ID, NOTES_ID, PERSO_ID, SESSION, USER_ROOT_ID, buildCallerFixture, type CallerFixture } from "./caller-scope-fixture.js"
 
 const NOW = new Date("2026-10-28T10:00:00.000Z")
 const SUPERVISOR: MemoryCaller = { kind: "session", id: "sess_sup", role: "supervisor" }
@@ -52,7 +52,7 @@ beforeEach(async () => {
     doc("perso-item", ["global", `node:${PERSO_ID}`]),
     doc("notes-item", ["global", `node:${NOTES_ID}`]),
     doc("root-item", ["global", `node:${USER_ROOT_ID}`]),
-    doc("company-item", ["global", `node:${AGENTIK_ID}`]),
+    doc("company-item", ["global", `node:${COMPANY_ID}`]),
     doc("untagged-item", ["global"]),
     doc("other-operator-item", ["global", `node:${NOTES_ID}`, "operator:mallory"]),
     doc("own-operator-item", ["global", `node:${NOTES_ID}`, "operator:jeremy"]),

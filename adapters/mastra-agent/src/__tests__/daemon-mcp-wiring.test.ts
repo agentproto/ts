@@ -48,7 +48,7 @@ afterEach(async () => {
   capturedConfigs.length = 0
 })
 
-/** A fixture app agent (mirrors `@agentik/seo-auditor`'s shape from the P7
+/** A fixture app agent (mirrors `@acme/site-auditor`'s shape from the P7
  *  brief) declaring ONE daemon tool (`app_data_read`) that neither
  *  workspace-tools.ts nor daemon-tools.ts's curated set can wire. */
 async function writeSeoAuditorAgentMd(cwd: string): Promise<string> {
@@ -58,7 +58,7 @@ async function writeSeoAuditorAgentMd(cwd: string): Promise<string> {
     [
       "---",
       "schema: agent/v1",
-      "id: seo-auditor",
+      "id: site-auditor",
       "description: Reads site data and reports on it.",
       "model: mock/p7-mcp-wiring",
       "tools:",
@@ -113,7 +113,7 @@ describe("makeAgentFactory — generic daemon MCP proxy (P7 deliverable 1)", () 
     const factory = makeAgentFactory({
       agentFile,
       cwd,
-      appId: "@agentik/seo-auditor",
+      appId: "@acme/site-auditor",
       daemonMcp: { client },
     })
     await factory()
@@ -126,7 +126,7 @@ describe("makeAgentFactory — generic daemon MCP proxy (P7 deliverable 1)", () 
     // the call actually round-trips through the fake daemon.
     const result = await tools.app_data_read!.execute!({ path: ".agentproto/data/sites.json" })
     expect(result).toEqual({
-      appId: "@agentik/seo-auditor",
+      appId: "@acme/site-auditor",
       path: ".agentproto/data/sites.json",
       exists: true,
       content: { sites: [{ name: "Demo Shop" }, { name: "Freelance Blog" }] },

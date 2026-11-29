@@ -29,7 +29,7 @@ const provider = {
   auth: {
     flow: "service-auth",
     clientId: "agentproto-cli",
-    tokenStore: { keychain: "bureau-acme", account: "{server}" },
+    tokenStore: { keychain: "browser-acme", account: "{server}" },
   },
 } as AuthProviderHandle
 
@@ -39,7 +39,7 @@ const discovered = {
 } as DiscoveredEndpoints
 
 // Matches resolveStoreRef(config.tokenStore, server) for `provider` above.
-const ref = { path: "bureau-acme", account: API }
+const ref = { path: "browser-acme", account: API }
 
 function jsonRes(body: unknown, ok = true, status = 200) {
   return {

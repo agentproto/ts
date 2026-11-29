@@ -20,7 +20,7 @@ describe("installedSessionChatApp", () => {
   it("requires the appId AND a ui block", () => {
     expect(installedSessionChatApp([])).toBe(false)
     expect(installedSessionChatApp([app(SESSION_CHAT_APP_ID)])).toBe(false)
-    expect(installedSessionChatApp([app("@agentik/other", { path: "ui" }), CHAT_APP])).toBe(true)
+    expect(installedSessionChatApp([app("@acme/other", { path: "ui" }), CHAT_APP])).toBe(true)
     expect(installedSessionChatApp([CHAT_APP])).toBe(true)
   })
 })
@@ -71,7 +71,7 @@ describe("resolveSessionOpen", () => {
       resolveSessionOpen([app(SESSION_CHAT_APP_ID)], "chat", daemonUrl, "sess_1"),
     ).toEqual({ kind: "builtin" })
     expect(
-      resolveSessionOpen([app("@agentik/other", { path: "ui" })], "chat", daemonUrl, "sess_1"),
+      resolveSessionOpen([app("@acme/other", { path: "ui" })], "chat", daemonUrl, "sess_1"),
     ).toEqual({ kind: "builtin" })
   })
 
@@ -95,7 +95,7 @@ describe("resolveSessionOpen", () => {
       resolveSessionOpen([app(SESSION_CHAT_APP_ID)], "chat-panel", daemonUrl, "sess_1"),
     ).toEqual({ kind: "builtin" })
     expect(
-      resolveSessionOpen([app("@agentik/other", { path: "ui" })], "chat-panel", daemonUrl, "sess_1"),
+      resolveSessionOpen([app("@acme/other", { path: "ui" })], "chat-panel", daemonUrl, "sess_1"),
     ).toEqual({ kind: "builtin" })
   })
 })

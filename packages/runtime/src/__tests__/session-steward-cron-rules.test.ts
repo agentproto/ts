@@ -332,18 +332,18 @@ describe("cron rules — terminalRelabelCandidate", () => {
         status: "produced",
         verdict: null,
         artifacts: [
-          { type: "pr", ref: "https://github.com/agentik/agent-studio/pull/1816", title: "#1816" },
-          { type: "pr", ref: "https://github.com/agentik/agent-studio/pull/1824", title: "#1824 fully" },
+          { type: "pr", ref: "https://github.com/acme/agent-studio/pull/1816", title: "#1816" },
+          { type: "pr", ref: "https://github.com/acme/agent-studio/pull/1824", title: "#1824 fully" },
         ],
       },
     }
     const r = mod.terminalRelabelCandidate(withRepo)
-    expect(r.reason).toBe("PRs agentik/agent-studio#1816, agentik/agent-studio#1824 recorded, state unknown")
-    expect(mod.prReposOf(withRepo)).toEqual({ 1816: "agentik/agent-studio", 1824: "agentik/agent-studio" })
+    expect(r.reason).toBe("PRs acme/agent-studio#1816, acme/agent-studio#1824 recorded, state unknown")
+    expect(mod.prReposOf(withRepo)).toEqual({ 1816: "acme/agent-studio", 1824: "acme/agent-studio" })
     expect(mod.prReposOf({ status: "killed", openedPrs: [{ number: 1 }] })).toEqual({})
-    expect(mod.fmtPr(504, "agentik/demo-app")).toBe("agentik/demo-app#504")
+    expect(mod.fmtPr(504, "acme/demo-app")).toBe("acme/demo-app#504")
     expect(mod.fmtPr(504)).toBe("#504")
-    expect(mod.repoOfPrUrl("https://github.com/agentik/demo-app/pull/504")).toBe("agentik/demo-app")
+    expect(mod.repoOfPrUrl("https://github.com/acme/demo-app/pull/504")).toBe("acme/demo-app")
     expect(mod.repoOfPrUrl("nope")).toBeUndefined()
   })
 
@@ -369,15 +369,15 @@ describe("cron rules — terminalRelabelCandidate", () => {
     })
     expect(mod.refineRelabel(base, { pullRequests: { opened: 1, merged: 0, state: null } })).toMatchObject({ proposedVerdict: "unknown", reason: "1 PR opened, state unknown" })
     const own = { ...base, reason: "PR #8 recorded, state unknown", prs: [8] }
-    expect(mod.refineRelabel(own, { worktree: { pr: { state: "merged", number: 8, url: "https://github.com/agentik/demo-app/pull/8" } } })).toMatchObject({
+    expect(mod.refineRelabel(own, { worktree: { pr: { state: "merged", number: 8, url: "https://github.com/acme/demo-app/pull/8" } } })).toMatchObject({
       proposedVerdict: "done",
-      reason: "PR agentik/demo-app#8 merged",
-      repos: { 8: "agentik/demo-app" },
+      reason: "PR acme/demo-app#8 merged",
+      repos: { 8: "acme/demo-app" },
     })
     // G1: an OPEN PR is never `done` — and not even "unknown" when it is the session's own.
-    expect(mod.refineRelabel(own, { worktree: { pr: { state: "open", number: 8, url: "https://github.com/agentik/demo-app/pull/8" } } })).toMatchObject({
+    expect(mod.refineRelabel(own, { worktree: { pr: { state: "open", number: 8, url: "https://github.com/acme/demo-app/pull/8" } } })).toMatchObject({
       proposedVerdict: "needs-follow-up",
-      reason: "PR agentik/demo-app#8 open — awaiting review/merge",
+      reason: "PR acme/demo-app#8 open — awaiting review/merge",
     })
     expect(mod.refineRelabel(base, { worktree: { pr: { state: "open", number: 505 } } })).toMatchObject({ proposedVerdict: "unknown" })
   })

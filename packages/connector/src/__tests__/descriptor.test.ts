@@ -78,8 +78,8 @@ describe("ConnectorMcpDescriptor", () => {
     const parsed = parseConnectorMcp(acmeHosted)
     expect(parsed.kind).toBe("hosted")
 
-    const acmeBureau = { kind: "local-daemon", slug: "bureau", importAlias: "bureau" }
-    expect(isLocalDaemonConnector(parseConnectorMcp(acmeBureau))).toBe(true)
+    const acmeBrowser = { kind: "local-daemon", slug: "bureau", importAlias: "bureau" }
+    expect(isLocalDaemonConnector(parseConnectorMcp(acmeBrowser))).toBe(true)
   })
 
   it("schema covers exactly the four discriminants (exhaustiveness)", () => {

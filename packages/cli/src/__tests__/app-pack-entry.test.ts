@@ -35,7 +35,7 @@ async function buildFixture(root: string, appMd?: string): Promise<string> {
     join(appDir, ".agentproto", "APP.md"),
     appMd ??
       `---\n` +
-        `id: "@agentik/shop-app"\n` +
+        `id: "@acme/shop-app"\n` +
         `name: Shop App\n` +
         `version: 2.0.1\n` +
         `description: A shop\n` +
@@ -88,7 +88,7 @@ describe("app pack --release --entry", () => {
     const appDir = await buildFixture(root)
     const outDir = join(root, "dist")
 
-    const res = await runPack([appDir, "--release", "--entry", "--out", outDir, "--publisher", "Agentik"])
+    const res = await runPack([appDir, "--release", "--entry", "--out", outDir, "--publisher", "Acme"])
     expect(res.code).toBe(0)
 
     const bundle = join(outDir, "shop-app-2.0.1.agentapp")
@@ -97,7 +97,7 @@ describe("app pack --release --entry", () => {
     expect(existsSync(entryFile)).toBe(true)
 
     const entry = JSON.parse(await readFile(entryFile, "utf8"))
-    expect(entry.appId).toBe("@agentik/shop-app")
+    expect(entry.appId).toBe("@acme/shop-app")
     expect(entry.name).toBe("Shop App")
     expect(entry.description).toBe("A shop")
     expect(entry.category).toBe("commerce")
@@ -106,7 +106,7 @@ describe("app pack --release --entry", () => {
     expect(entry.version).toBe("2.0.1")
     expect(entry.tier).toBe("bundle")
     expect(entry.placement).toBe("any")
-    expect(entry.publisher).toBe("Agentik")
+    expect(entry.publisher).toBe("Acme")
     expect(entry.license).toEqual({ kind: "free" })
     expect(entry.source.kind).toBe("agentapp")
     expect(entry.source.url).toBe(
@@ -156,7 +156,7 @@ describe("app pack --release --entry", () => {
     const res = await runPack([appDir, "--release", "--entry", "--out", join(root, "dist"), "--json"])
     expect(res.code).toBe(0)
     const parsed = JSON.parse(res.stdout) as { entry: { appId: string }; entryFile: string; bundle: string }
-    expect(parsed.entry.appId).toBe("@agentik/shop-app")
+    expect(parsed.entry.appId).toBe("@acme/shop-app")
     expect(existsSync(parsed.entryFile)).toBe(true)
     expect(existsSync(parsed.bundle)).toBe(true)
   })

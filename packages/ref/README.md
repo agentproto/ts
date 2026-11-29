@@ -9,10 +9,10 @@ over kinds, with a canonical compact string form.
 ```ts
 import { defineRef } from "@agentproto/ref"
 
-const r = defineRef("github:agentik/studio@main:packages/ref")
+const r = defineRef("github:acme/studio@main:packages/ref")
 r.kind // "github"
-r.value // { kind: "github", owner: "agentik", repo: "studio", ref: "main", path: "packages/ref" }
-r.compact // "github:agentik/studio@main:packages/ref"
+r.value // { kind: "github", owner: "acme", repo: "studio", ref: "main", path: "packages/ref" }
+r.compact // "github:acme/studio@main:packages/ref"
 r.resolvable // true
 ```
 

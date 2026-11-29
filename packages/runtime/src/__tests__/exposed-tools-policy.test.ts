@@ -96,7 +96,7 @@ describe("planExposedTools", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const { registry, cleanup } = await registryWith([
       {
-        appId: "@t/bureau",
+        appId: "@t/browser",
         prefix: "bureau",
         tools: [
           tool("bureau.status"),
@@ -110,13 +110,13 @@ describe("planExposedTools", () => {
       const plan = await planExposedTools(registry)
       expect(plan.tools.map(t => t.name)).toEqual(["bureau_status", "bureau_navigate"])
       expect(plan.skipped.map(s => [s.appId, s.name])).toEqual([
-        ["@t/bureau", "bureau_broken"],
-        ["@t/bureau", "imported:bureau/browser_click"],
+        ["@t/browser", "bureau_broken"],
+        ["@t/browser", "imported:bureau/browser_click"],
       ])
       expect(plan.skipped[0]?.reason).toMatch(/description/)
       expect(plan.skipped[1]?.reason).toMatch(/mcpName/)
       const logged = warn.mock.calls.map(c => String(c[0]))
-      expect(logged.some(l => l.includes('"@t/bureau"') && l.includes("bureau.broken") && l.includes("description"))).toBe(true)
+      expect(logged.some(l => l.includes('"@t/browser"') && l.includes("bureau.broken") && l.includes("description"))).toBe(true)
     } finally {
       warn.mockRestore()
       await cleanup()

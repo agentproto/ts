@@ -45,7 +45,7 @@ function corpus(): Hit[] {
     ...persoHits,
     hit(SESSION.userRoot, "ROOT-HIT", 50),
     hit(SESSION.notes, "NOTES-HIT", 40),
-    hit(SESSION.agentik, "COMPANY-HIT", 30),
+    hit(SESSION.acme, "COMPANY-HIT", 30),
     hit(SESSION.free, "FREE-HIT", 20),
     hit("sess_orphan", "ORPHAN-HIT", 15),
     hit(undefined, "NO-SESSION-HIT", 10),

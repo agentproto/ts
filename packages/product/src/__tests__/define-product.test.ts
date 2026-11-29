@@ -93,7 +93,7 @@ describe("ONE pricing mechanism across four artifact kinds", () => {
     expect(Object.keys(sandbox)).toEqual(["id", "provider"])
   })
 
-  it("Agentik verticals, via the general mechanism", () => {
+  it("Acme verticals, via the general mechanism", () => {
     const { app } = buildWorld()
     // book1/coder: open repo, pay-per-call (repo ref — unresolved here, valid ref)
     const coder = attachPricing(

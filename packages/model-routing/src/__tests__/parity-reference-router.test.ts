@@ -1,5 +1,5 @@
 /**
- * Parity with openagentik router's `packages/core/src/routing/virtual-resolve.ts`
+ * Parity with a reference router's `packages/core/src/routing/virtual-resolve.ts`
  * — `resolveStickyServedModel` → `resolveChain`, `StickyVirtualModel` → `Chain`.
  *
  * The original's `fnv1a32` + `serializeStablePrefix` are reimplemented
@@ -56,7 +56,7 @@ function conversation(firstUserText: string, extraTurns = 0): RoutableRequest {
   return { messages }
 }
 
-describe("parity: openagentik virtual-resolve.ts", () => {
+describe("parity: upstream virtual-resolve.ts", () => {
   const virtual = { id: "virtual-coder", chain: ["openai/gpt-4o", "anthropic/claude-sonnet-5", "z-ai/glm-5.2"] }
 
   it("agrees bit-for-bit with an independent reimplementation of the same formula", () => {
