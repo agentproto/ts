@@ -386,9 +386,9 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
  */
 function textDateIsReal(v: string): boolean {
   const monthOf = (name: string) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1
-  const dmy = /\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})\b/.exec(v)
+  const dmy = /\b(\d{1,2})(?:st|nd|rd|th)?[\s-]+([A-Za-z]{3,9})\.?,?[\s-]+(\d{4})\b/.exec(v)
   const mdy = /\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/.exec(v)
-  const ymd = /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/.exec(v)
+  const ymd = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/.exec(v)
   const slash = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/.exec(v)
   const parts = dmy ? [+dmy[1]!, monthOf(dmy[2]!), +dmy[3]!] : mdy ? [+mdy[2]!, monthOf(mdy[1]!), +mdy[3]!] : ymd ? [+ymd[3]!, +ymd[2]!, +ymd[1]!] : slash ? [+slash[2]!, +slash[1]!, +slash[3]!] : undefined
   if (!parts || !validDay(parts[2]!, parts[1]!, parts[0]!)) return false

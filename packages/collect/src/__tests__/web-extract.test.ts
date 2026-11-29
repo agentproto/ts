@@ -423,6 +423,9 @@ describe("final review items", () => {
   it("rejects every unrecognised or impossible text date shape", () => {
     expect(normalizeDate("2026/02/30 GMT")).toBeUndefined()
     expect(normalizeDate("2026/03/04 09:30 GMT")).toBe("2026-03-04T09:30:00Z")
+    expect(normalizeDate("04-Mar-2026 GMT")).toBe("2026-03-04T00:00:00Z")
+    expect(normalizeDate("2026.03.04 GMT")).toBe("2026-03-04T00:00:00Z")
+    expect(normalizeDate("30-Feb-2026 GMT")).toBeUndefined()
     expect(normalizeDate("some words GMT")).toBeUndefined()
     expect(normalizeDate("tomorrow 10:00 UTC")).toBeUndefined()
     expect(normalizeDate("Wed, 04 Mar 2026 09:30:00 +2575")).toBeUndefined()
