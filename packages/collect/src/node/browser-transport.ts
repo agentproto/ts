@@ -929,9 +929,9 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
           await closeTab(id).catch(() => undefined)
           throw e
         }
-    
       } catch (e) {
-        // A page that was never handed out gives its slot back: failures do not eat the budget.
+        // A page that was never handed out gives its slot back: failures do not eat the budget. Best effort: if the
+        // browser is so degraded that the tab could not be closed either, the soft cap can be exceeded until it recovers.
         if (!uncounted) used = Math.max(0, used - 1)
         throw e
       }
