@@ -32,6 +32,17 @@ export {
   type IndexedDbCredentialStoreOptions,
   type PairCredential,
 } from "./credential.js"
+export {
+  recoverPairing,
+  generateRecoverySecret,
+  combineRecoveryStores,
+  createIndexedDbRecoveryStore,
+  createMemoryRecoveryStore,
+  isRecoveryRecord,
+  type RecoverOptions,
+  type RecoveryRecord,
+  type RecoveryStore,
+} from "./recovery.js"
 export { TunnelClientError, type TunnelClientErrorCode } from "./errors.js"
 /** The short code both screens show while a pairing waits for the operator's
  *  confirmation (AIP-59 §3.7). */

@@ -22,6 +22,7 @@ import {
   parseOfferUrl,
   PAIR_VERSION,
   PairingError,
+  recoveryRegistration,
   type PairingOffer,
 } from "@agentproto/secrets/pairing/browser"
 import {
@@ -32,6 +33,7 @@ import {
   type WebSocketConstructor,
 } from "./channel.js"
 import type { CredentialStore, PairCredential } from "./credential.js"
+import { generateRecoverySecret, type RecoveryRecord, type RecoveryStore } from "./recovery.js"
 import { errMsg, outdatedError, TunnelClientError } from "./errors.js"
 
 export interface OfferInfo {
@@ -79,6 +81,10 @@ export interface PairFromOfferOptions extends ChannelTimeouts {
   clientName?: string
   /** Where `confirm()` stores the credential. Omit to only get it back. */
   store?: CredentialStore
+  /** Where `confirm()` also keeps the recovery record (the secret that lets
+   *  this browser reattach without a QR after it loses the credential). The
+   *  page adds its own redundant copies from `PendingPairing.recovery`. */
+  recoveryStore?: RecoveryStore
   /** WebSocket constructor. Default: the global `WebSocket`. */
   WebSocket?: WebSocketConstructor
   /** Clock (ms). Default `Date.now`. */
@@ -105,6 +111,9 @@ export interface PendingPairing {
   clientFingerprint: string
   /** Short, human-comparable form of `clientFingerprint`. */
   code: string
+  /** The recovery record for this pairing (secret included): keep it in as
+   *  many independent places as possible, right when the pairing is confirmed. */
+  recovery: RecoveryRecord
   /** Build the credential without persisting it, so a caller can wait for the
    *  daemon's confirmation before it stores anything. */
   credential(): Promise<PairCredential>
@@ -133,6 +142,11 @@ export async function pairFromOffer(
   const offer = await parse(offerUrl, now())
   const clientName = opts.clientName ?? defaultClientName()
 
+  // A fresh recovery secret, registered with the daemon inside the sealed hello
+  // (only its route and a hash of its proof go over; the secret stays here).
+  const recoverySecret = generateRecoverySecret()
+  const recovery = await recoveryRegistration(recoverySecret)
+
   let channel: Awaited<ReturnType<typeof openChannel>>
   try {
     // The offer secret never goes on the wire: the broker gets its route, the
@@ -145,6 +159,7 @@ export async function pairFromOffer(
       daemonX25519Pub: offer.daemonX25519Pub,
       daemonEd25519Pub: offer.daemonEd25519Pub,
       clientName,
+      recovery,
       WebSocket: opts.WebSocket ?? defaultWebSocket(),
       ...(opts.dialTimeoutMs !== undefined ? { dialTimeoutMs: opts.dialTimeoutMs } : {}),
       ...(opts.handshakeTimeoutMs !== undefined ? { handshakeTimeoutMs: opts.handshakeTimeoutMs } : {}),
@@ -203,14 +218,27 @@ export async function pairFromOffer(
     }
   }
 
+  const recoveryRecord: RecoveryRecord = {
+    v: 1,
+    fingerprint: offer.fingerprint,
+    name: daemon.name,
+    clientName,
+    daemonX25519Pub: offer.daemonX25519Pub,
+    daemonEd25519Pub: offer.daemonEd25519Pub,
+    rendezvousUrl: offer.rendezvousUrl,
+    secret: recoverySecret,
+  }
+
   return {
     daemon,
+    recovery: recoveryRecord,
     clientFingerprint: channel.clientFingerprint,
     code: clientCode(channel.clientFingerprint),
     credential: buildCredential,
     async confirm() {
       const credential = await buildCredential()
       await opts.store?.put(credential)
+      await opts.recoveryStore?.put(recoveryRecord).catch(() => {})
       return credential
     },
     cancel() {

@@ -21,6 +21,7 @@ import {
   forgetPairing,
   pairStore,
   postToWorker,
+  recoveryStore,
   registerPairingWorker,
   serviceWorkersSupported,
 } from "../lib/worker-client"
@@ -230,6 +231,9 @@ export function startPairPage(root: HTMLElement): void {
         }
       }
       await putVerified(pairStore(), credential)
+      // The recovery secret, in its redundant homes (cookie + IndexedDB). A
+      // failure here only costs the QR-less recovery, never the pairing.
+      await recoveryStore().put(pending.recovery).catch(() => {})
       client.close()
       const reg = await registerPairingWorker(credential.id)
       // A worker already running for this daemon (a re-pair after a revoke

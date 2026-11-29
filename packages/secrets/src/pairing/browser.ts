@@ -28,6 +28,8 @@ export {
   type PairingHello,
   type PairingReply,
   type PairingSession,
+  type PairingRecovery,
+  type PersistedState,
   type ClientHandshakeParams,
   type StartedClientHandshake,
   type DaemonHandshakeParams,
@@ -60,6 +62,9 @@ export {
   deriveEpochAuthToken,
   deriveEpochTokens,
   deriveOfferTokens,
+  deriveRecoveryTokens,
+  recoveryVerifier,
+  recoveryRegistration,
   epochRoutingTokens,
   type RouteAuthTokens,
 } from "./derive.js"

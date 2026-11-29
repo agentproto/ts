@@ -26,7 +26,9 @@ import {
   encodePairingMessage,
   identityFingerprint,
   startClientHandshake,
+  type PairingRecovery,
   type PairingSession,
+  type PersistedState,
 } from "@agentproto/secrets/pairing/browser"
 import { TunnelClientError } from "./errors.js"
 
@@ -120,6 +122,26 @@ export interface OpenChannelParams extends ChannelTimeouts {
   daemonEd25519Pub: string
   clientName: string
   WebSocket: WebSocketConstructor
+  /** Recovery registration to announce in the sealed hello (first contact: the
+   *  secret to register; recovery: the NEXT one). Omit for a plain reconnect. */
+  recovery?: PairingRecovery
+  /** `navigator.storage.persisted()` for the daemon's diagnostic log. Default:
+   *  read it here; left out of the hello when unknown. */
+  persisted?: PersistedState | "unknown"
+}
+
+/** `navigator.storage.persisted()` as the hello reports it. `undefined` when
+ *  the API is missing or throws: the daemon logs that as `unknown`. Works in a
+ *  window and in a service worker. No personal data. */
+export async function readPersisted(): Promise<PersistedState | undefined> {
+  try {
+    const storage = (globalThis as { navigator?: { storage?: { persisted?: () => Promise<boolean> } } }).navigator
+      ?.storage
+    if (!storage?.persisted) return undefined
+    return (await storage.persisted()) ? "yes" : "no"
+  } catch {
+    return undefined
+  }
 }
 
 export type Greeting =
@@ -159,11 +181,14 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenedChan
   let session: PairingSession | null = null
   let clientFingerprint = ""
   try {
+    const persisted = params.persisted === undefined ? await readPersisted() : params.persisted
     const started = await startClientHandshake({
       daemonX25519Pub: params.daemonX25519Pub,
       daemonEd25519Pub: params.daemonEd25519Pub,
       authToken: params.auth,
       clientName: params.clientName,
+      ...(params.recovery ? { recovery: params.recovery } : {}),
+      ...(persisted && persisted !== "unknown" ? { persisted } : {}),
     })
     clientFingerprint = await identityFingerprint(started.hello.ePub)
     sink = await clientHandshakeOverSink(

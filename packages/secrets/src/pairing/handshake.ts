@@ -134,6 +134,18 @@ export interface PairingReply {
   sig: string
 }
 
+/** What a client registers (first pairing) or rotates to (recovery) so the
+ *  daemon can later recognise it without its pair root: the public rendezvous
+ *  `route` of its recovery secret and `verifier = sha256(auth)` (see
+ *  `deriveRecoveryTokens` / `recoveryVerifier`). The secret never travels. */
+export interface PairingRecovery {
+  route: string
+  verifier: string
+}
+
+/** The client's report of `navigator.storage.persisted()`; absent = unknown. */
+export type PersistedState = "yes" | "no"
+
 /** The sealed hello payload, opened only by the daemon. */
 interface HelloPayload {
   /** Echo of the client ephemeral public key — bound inside the seal so a
@@ -145,6 +157,11 @@ interface HelloPayload {
    *  reconnect) — the daemon's proof the client holds the pairing secret.
    *  Distinct from, and not derivable from, the route the broker sees. */
   auth: string
+  /** Optional: the recovery registration (see `PairingRecovery`). Older
+   *  clients omit it; older daemons ignore it. */
+  recovery?: PairingRecovery
+  /** Optional: `navigator.storage.persisted()`, a diagnostic only. */
+  persisted?: PersistedState
 }
 
 /**
@@ -173,6 +190,10 @@ export interface PairingSession {
    * the seal a second time. Populated by both handshake entry points below.
    */
   clientName?: string
+  /** The recovery registration the (daemon-side) hello carried, if any. */
+  recovery?: PairingRecovery
+  /** The persisted-storage state the (daemon-side) hello reported, if any. */
+  persisted?: PersistedState
 }
 
 // ─── key helpers ────────────────────────────────────────────────
@@ -237,6 +258,11 @@ export interface ClientHandshakeParams {
   authToken: string
   /** Human-facing client label the daemon displays on accept. */
   clientName: string
+  /** Recovery registration to announce (first pairing, or the next one on a
+   *  recovery). Optional. */
+  recovery?: PairingRecovery
+  /** `navigator.storage.persisted()`, when known. Optional. */
+  persisted?: PersistedState
 }
 
 /** A started client handshake: send `hello`, then feed the daemon's reply to
@@ -272,6 +298,8 @@ export async function startClientHandshake(
     clientPub: ePubB64,
     clientName: params.clientName,
     auth: params.authToken,
+    ...(params.recovery ? { recovery: params.recovery } : {}),
+    ...(params.persisted ? { persisted: params.persisted } : {}),
   }
   const ct0 = await seal(JSON.stringify(payload), params.daemonX25519Pub, crypto)
   const hello: PairingHello = { v: PAIR_VERSION, ePub: ePubB64, ct0 }
@@ -433,6 +461,8 @@ export async function respondToHandshake(
       peerFingerprint: await identityFingerprint(payload.clientPub, crypto),
       transcriptHash: d.transcript,
       clientName: payload.clientName,
+      ...(payload.recovery ? { recovery: payload.recovery } : {}),
+      ...(payload.persisted ? { persisted: payload.persisted } : {}),
     },
   }
 }
@@ -496,10 +526,19 @@ function parseHelloPayload(parsed: Record<string, unknown>): HelloPayload {
   ) {
     throw new PairingError("malformed_hello", "sealed hello payload is missing required fields")
   }
+  const rec = parsed["recovery"]
+  const recovery =
+    isRecord(rec) && typeof rec["route"] === "string" && typeof rec["verifier"] === "string" &&
+    rec["route"].length > 0 && rec["route"].length <= 64 && rec["verifier"].length > 0 && rec["verifier"].length <= 64
+      ? { route: rec["route"], verifier: rec["verifier"] }
+      : undefined
+  const persisted = parsed["persisted"] === "yes" || parsed["persisted"] === "no" ? parsed["persisted"] : undefined
   return {
     clientPub: parsed["clientPub"],
     clientName: parsed["clientName"],
     auth: parsed["auth"],
+    ...(recovery ? { recovery } : {}),
+    ...(persisted ? { persisted } : {}),
   }
 }
 

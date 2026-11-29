@@ -3,8 +3,9 @@
  * worker registration, and page → worker messages.
  */
 
-import { createIndexedDbCredentialStore, type CredentialStore } from "@agentproto/pairing"
+import { createIndexedDbCredentialStore, type CredentialStore, type RecoveryStore } from "@agentproto/pairing"
 import { pageMode, scopeCredentialStore, type PageMode } from "./host"
+import { pageRecoveryStore } from "./recovery"
 import { PAIR_SW_URL, pairingScope, type PairWorkerRequest } from "./pair"
 
 let store: CredentialStore | null = null
@@ -20,6 +21,12 @@ export function currentMode(): PageMode {
 export function pairStore(): CredentialStore {
   store ??= scopeCredentialStore(createIndexedDbCredentialStore(), currentMode())
   return store
+}
+
+/** The redundant copies (cookie + IndexedDB) of the recovery record that let
+ *  this browser reattach to its daemon after it loses the credential. */
+export function recoveryStore(): RecoveryStore {
+  return pageRecoveryStore()
 }
 
 export function serviceWorkersSupported(): boolean {
@@ -63,6 +70,8 @@ export function postToWorker(reg: ServiceWorkerRegistration, message: PairWorker
  *  revoke`. */
 export async function forgetPairing(id: string): Promise<void> {
   await pairStore().delete(id)
+  // An explicit forget must not be undone by the recovery path.
+  await recoveryStore().delete(id).catch(() => {})
   if (!serviceWorkersSupported()) return
   const reg = await navigator.serviceWorker.getRegistration(pairingScope(id))
   if (reg && new URL(reg.scope).pathname === pairingScope(id)) await reg.unregister()

@@ -31,6 +31,8 @@ export {
   type PairingHello,
   type PairingReply,
   type PairingSession,
+  type PairingRecovery,
+  type PersistedState,
   type ClientHandshakeParams,
   type StartedClientHandshake,
   type DaemonHandshakeParams,
@@ -136,6 +138,30 @@ export function deriveOfferTokens(
   crypto: CryptoProvider = nodeCryptoProvider,
 ): Promise<derive.RouteAuthTokens> {
   return derive.deriveOfferTokens(offerSecret, crypto)
+}
+
+/** Route + auth tokens for a recovery secret (see ./derive.ts). */
+export function deriveRecoveryTokens(
+  recoverySecret: string,
+  crypto: CryptoProvider = nodeCryptoProvider,
+): Promise<derive.RouteAuthTokens> {
+  return derive.deriveRecoveryTokens(recoverySecret, crypto)
+}
+
+/** `sha256(auth)` of a recovery auth token (see ./derive.ts). */
+export function recoveryVerifier(
+  auth: string,
+  crypto: CryptoProvider = nodeCryptoProvider,
+): Promise<string> {
+  return derive.recoveryVerifier(auth, crypto)
+}
+
+/** The registration a client announces for a recovery secret (see ./derive.ts). */
+export function recoveryRegistration(
+  recoverySecret: string,
+  crypto: CryptoProvider = nodeCryptoProvider,
+): Promise<{ route: string; verifier: string }> {
+  return derive.recoveryRegistration(recoverySecret, crypto)
 }
 
 /** Current + previous epoch route/auth tokens (see ./derive.ts). */

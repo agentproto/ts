@@ -80,6 +80,9 @@ const RV_AUTH_SALT = "agentproto/rv-auth-salt"
 /** Salt for both offer derivations (the offer secret is the IKM). */
 const OFFER_SALT = "agentproto/pair-offer"
 
+/** Salt for the recovery derivations (the recovery secret is the IKM). */
+const RECOVERY_SALT = "agentproto/pair-recovery"
+
 /** Length of a route token, in bytes (→ 22 base64url chars, the width the
  *  broker has always carried). */
 const ROUTE_TOKEN_LEN = 16
@@ -252,4 +255,43 @@ export async function epochRoutingTokens(
     { epoch, ...(await deriveEpochTokens(pairRoot, epoch, crypto)) },
     { epoch: epoch - 1, ...(await deriveEpochTokens(pairRoot, epoch - 1, crypto)) },
   ]
+}
+
+/**
+ * Route + auth tokens for a device's RECOVERY secret (a random value the
+ * browser keeps redundantly, see `PairingRecovery`): same shape as an offer's
+ * tokens, under their own salt so a recovery secret and an offer secret can
+ * never alias. The daemon parks on `route`; the client seals `auth` into its
+ * hello as the proof of possession.
+ */
+export async function deriveRecoveryTokens(
+  recoverySecret: string,
+  crypto: CryptoProvider = webCryptoProvider,
+): Promise<RouteAuthTokens> {
+  const ikm = utf8Encode(recoverySecret)
+  const salt = utf8Encode(RECOVERY_SALT)
+  const route = await crypto.hkdfSha256(ikm, salt, utf8Encode(RV_ROUTE_INFO), ROUTE_TOKEN_LEN)
+  const auth = await crypto.hkdfSha256(ikm, salt, utf8Encode(RV_AUTH_INFO), AUTH_TOKEN_LEN)
+  return { route: base64UrlEncode(route), auth: base64UrlEncode(auth) }
+}
+
+/**
+ * What the daemon keeps of a recovery secret: the public route and
+ * `sha256(auth)` (base64url). The auth token itself is never stored, so a read
+ * of `pairings.json` does not yield the proof.
+ */
+export async function recoveryVerifier(
+  auth: string,
+  crypto: CryptoProvider = webCryptoProvider,
+): Promise<string> {
+  return base64UrlEncode(await crypto.sha256(utf8Encode(auth)))
+}
+
+/** Build the registration a client announces for a recovery secret. */
+export async function recoveryRegistration(
+  recoverySecret: string,
+  crypto: CryptoProvider = webCryptoProvider,
+): Promise<{ route: string; verifier: string }> {
+  const { route, auth } = await deriveRecoveryTokens(recoverySecret, crypto)
+  return { route, verifier: await recoveryVerifier(auth, crypto) }
 }
