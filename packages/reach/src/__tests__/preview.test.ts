@@ -35,7 +35,7 @@ describe("reachContentFromPreview", () => {
     expect(reachContentFromPreview(undefined, "T")).toEqual({ summary: "T" })
   })
 
-  it("reads the job kit shape: objects with filename and mimeType", () => {
+  it("reads the CRM app shape: objects with filename and mimeType", () => {
     const content = reachContentFromPreview(
       {
         attachments: [

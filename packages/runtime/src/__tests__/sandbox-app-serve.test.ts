@@ -141,15 +141,15 @@ describe("pollServeReady", () => {
 
 describe("serveLogPath / extractServeError", () => {
   it("mirrors the launcher's log redirect path", () => {
-    expect(serveLogPath("/home/user/apps/job-kit")).toBe("/home/user/apps/job-kit/.agentproto/app-serve.log")
-    expect(serveLogPath("/home/user/apps/job-kit/")).toBe("/home/user/apps/job-kit/.agentproto/app-serve.log")
+    expect(serveLogPath("/home/user/apps/crm-app")).toBe("/home/user/apps/crm-app/.agentproto/app-serve.log")
+    expect(serveLogPath("/home/user/apps/crm-app/")).toBe("/home/user/apps/crm-app/.agentproto/app-serve.log")
   })
 
   it("extracts the last agentproto app serve error line", () => {
     const log =
       "agentproto app: serving /x at http://127.0.0.1:3210/\n" +
-      "agentproto app serve: /home/user/apps/job-kit has no UI to serve: the resolved UI root " +
-      "'/home/user/apps/job-kit/ui' does not exist. It comes from APP.md frontmatter 'ui.path'.\n"
+      "agentproto app serve: /home/user/apps/crm-app has no UI to serve: the resolved UI root " +
+      "'/home/user/apps/crm-app/ui' does not exist. It comes from APP.md frontmatter 'ui.path'.\n"
     const err = extractServeError(log)
     expect(err).toContain("has no UI to serve")
     expect(err).toContain("'ui.path'")
@@ -162,7 +162,7 @@ describe("serveLogPath / extractServeError", () => {
 })
 
 describe("startSandboxAppServe", () => {
-  const DIR = "/home/user/apps/job-kit"
+  const DIR = "/home/user/apps/crm-app"
   const PUBLIC_URL = "https://3210-sbx.example.e2b.app"
 
   function fakeHost(overrides?: Partial<SandboxServeHost>): SandboxServeHost {
@@ -175,7 +175,7 @@ describe("startSandboxAppServe", () => {
 
   function makeServingClient(): BoxToolClient & { calls: FakeCall[] } {
     return makeFakeClient((name, args) => {
-      if (name === "app_install") return textResult({ appId: "acme/job-kit", dir: DIR })
+      if (name === "app_install") return textResult({ appId: "acme/crm-app", dir: DIR })
       if (name === "command_execute") {
         return textResult({ exitCode: 0, signal: null, stdout: "1234\n", stderr: "" })
       }
@@ -199,7 +199,7 @@ describe("startSandboxAppServe", () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.appServe).toEqual({
-      appId: "acme/job-kit",
+      appId: "acme/crm-app",
       dir: DIR,
       port: 3210,
       url: PUBLIC_URL,
@@ -222,14 +222,14 @@ describe("startSandboxAppServe", () => {
     expect(execute?.args.command).toBe("sh")
     const argv = execute?.args.args
     const script = Array.isArray(argv) ? argv[1] : undefined
-    expect(script).toEqual(expect.stringContaining("nohup agentproto app serve '/home/user/apps/job-kit'"))
+    expect(script).toEqual(expect.stringContaining("nohup agentproto app serve '/home/user/apps/crm-app'"))
     expect(script).toContain("--port 3210")
     expect(script).toContain("--access-token-file")
   })
 
   it("refuses to launch anything when the box's agentproto has no --access-token-file (old CLI)", async () => {
     const client = makeFakeClient((name, args) => {
-      if (name === "app_install") return textResult({ appId: "acme/job-kit", dir: DIR })
+      if (name === "app_install") return textResult({ appId: "acme/crm-app", dir: DIR })
       if (name === "command_execute") {
         const script = String(Array.isArray(args.args) ? args.args[1] : "")
         // The capability probe exits 42 on a CLI that runs but lacks the flag.
@@ -250,7 +250,7 @@ describe("startSandboxAppServe", () => {
 
   it("still launches when the capability probe cannot run at all (the later probes decide)", async () => {
     const client = makeFakeClient((name, args) => {
-      if (name === "app_install") return textResult({ appId: "acme/job-kit", dir: DIR })
+      if (name === "app_install") return textResult({ appId: "acme/crm-app", dir: DIR })
       if (name === "command_execute") {
         const script = String(Array.isArray(args.args) ? args.args[1] : "")
         if (script.includes("--help")) throw new Error("transport down")
@@ -321,7 +321,7 @@ describe("startSandboxAppServe", () => {
 
   it("serves without an entryUrl when the token file cannot be read", async () => {
     const client = makeFakeClient((name, args) => {
-      if (name === "app_install") return textResult({ appId: "acme/job-kit", dir: DIR })
+      if (name === "app_install") return textResult({ appId: "acme/crm-app", dir: DIR })
       if (name === "command_execute") return textResult({ exitCode: 0, signal: null, stdout: "1234\n", stderr: "" })
       if (name === "file_read" && String(args.path).endsWith("app-serve.token")) throw new Error("ENOENT")
       return textResult({ ok: true })
@@ -377,10 +377,10 @@ describe("startSandboxAppServe", () => {
 
   it("surfaces the serve log's error text with ready:false when the server died on boot", async () => {
     const ERR_LINE =
-      "agentproto app serve: /home/user/apps/job-kit has no UI to serve: the resolved UI root " +
-      "'/home/user/apps/job-kit/ui' does not exist. It comes from APP.md frontmatter 'ui.path'."
+      "agentproto app serve: /home/user/apps/crm-app has no UI to serve: the resolved UI root " +
+      "'/home/user/apps/crm-app/ui' does not exist. It comes from APP.md frontmatter 'ui.path'."
     const client = makeFakeClient((name, args) => {
-      if (name === "app_install") return textResult({ appId: "acme/job-kit", dir: DIR })
+      if (name === "app_install") return textResult({ appId: "acme/crm-app", dir: DIR })
       if (name === "command_execute") {
         return textResult({ exitCode: 0, signal: null, stdout: "1234\n", stderr: "" })
       }
@@ -431,7 +431,7 @@ describe("startSandboxAppServe", () => {
 
   it("fails cleanly when the launcher command exits non-zero", async () => {
     const client = makeFakeClient(name => {
-      if (name === "app_install") return textResult({ appId: "acme/job-kit" })
+      if (name === "app_install") return textResult({ appId: "acme/crm-app" })
       if (name === "command_execute") {
         return textResult({ exitCode: 127, signal: null, stdout: "", stderr: "sh: agentproto: not found" })
       }

@@ -58,20 +58,20 @@ describe("exposedAccessAllowed / exposedOptInMatches", () => {
   })
 
   it("matches an opt-in by exact MCP name only", () => {
-    expect(exposedOptInMatches(["jobkit_leads_upsert"], "jobkit_leads_upsert")).toBe(true)
-    expect(exposedOptInMatches(["jobkit_leads_upsert"], "jobkit_list")).toBe(false)
-    expect(exposedOptInMatches(undefined, "jobkit_list")).toBe(false)
+    expect(exposedOptInMatches(["crm_leads_upsert"], "crm_leads_upsert")).toBe(true)
+    expect(exposedOptInMatches(["crm_leads_upsert"], "crm_list")).toBe(false)
+    expect(exposedOptInMatches(undefined, "crm_list")).toBe(false)
   })
 })
 
 describe("planExposedTools", () => {
   it("plans each tool under its computed MCP name", async () => {
     const { registry, cleanup } = await registryWith([
-      { appId: "@t/jobkit", prefix: "jobkit", tools: [tool("jobkit.list"), tool("jobkit.leads.upsert", "write")] },
+      { appId: "@t/crm", prefix: "crm", tools: [tool("crm.list"), tool("crm.leads.upsert", "write")] },
     ])
     try {
       const plan = await planExposedTools(registry)
-      expect(plan.tools.map(t => t.name)).toEqual(["jobkit_list", "jobkit_leads_upsert"])
+      expect(plan.tools.map(t => t.name)).toEqual(["crm_list", "crm_leads_upsert"])
       expect(plan.skipped).toEqual([])
     } finally {
       await cleanup()
@@ -80,7 +80,7 @@ describe("planExposedTools", () => {
 
   it("never exposes an approval* tool, even from a hand-edited registry record", async () => {
     const { registry, cleanup } = await registryWith([
-      { appId: "@t/jobkit", prefix: "jobkit", tools: [tool("approval_request"), tool("jobkit.list", "read", { mcpName: "approval_list" }), tool("jobkit.ok")] },
+      { appId: "@t/crm", prefix: "crm", tools: [tool("approval_request"), tool("crm.list", "read", { mcpName: "approval_list" }), tool("crm.ok")] },
     ])
     try {
       const plan = await planExposedTools(registry)
@@ -138,13 +138,13 @@ describe("planExposedTools", () => {
 
   it("keeps the first app's name when a second one computes the same MCP name", async () => {
     const { registry, cleanup } = await registryWith([
-      { appId: "@t/one", prefix: "jobkit", tools: [tool("jobkit.list")] },
-      { appId: "@t/two", prefix: "jobkit", tools: [tool("jobkit.list")] },
+      { appId: "@t/one", prefix: "crm", tools: [tool("crm.list")] },
+      { appId: "@t/two", prefix: "crm", tools: [tool("crm.list")] },
     ])
     try {
       const plan = await planExposedTools(registry)
-      expect(plan.tools.map(t => [t.appId, t.name])).toEqual([["@t/one", "jobkit_list"]])
-      expect(plan.skipped).toEqual([expect.objectContaining({ appId: "@t/two", name: "jobkit_list", reason: expect.stringContaining("@t/one") })])
+      expect(plan.tools.map(t => [t.appId, t.name])).toEqual([["@t/one", "crm_list"]])
+      expect(plan.skipped).toEqual([expect.objectContaining({ appId: "@t/two", name: "crm_list", reason: expect.stringContaining("@t/one") })])
     } finally {
       await cleanup()
     }

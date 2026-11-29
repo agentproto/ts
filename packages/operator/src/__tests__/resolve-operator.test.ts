@@ -200,12 +200,12 @@ describe("exposedToolOptIn", () => {
     expect(
       exposedToolOptIn([
         "agentproto/plain",
-        { kind: "mcp", server: "agentproto", allow: ["jobkit_leads_upsert", "bureau_navigate"], deny: ["cron_create"] },
+        { kind: "mcp", server: "agentproto", allow: ["crm_leads_upsert", "bureau_navigate"], deny: ["cron_create"] },
         { kind: "mcp", server: "agentproto", allow: ["bureau_navigate"] },
         { kind: "mcp", server: "other", allow: ["x"] },
         { kind: "mcp", server: "agentproto" },
       ]),
-    ).toEqual(["jobkit_leads_upsert", "bureau_navigate"])
+    ).toEqual(["crm_leads_upsert", "bureau_navigate"])
   })
 
   it("is empty for a manifest with no mcp allow", () => {

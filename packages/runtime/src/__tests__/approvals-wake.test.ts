@@ -48,7 +48,7 @@ afterEach(() => {
 
 const ask = (wake?: { sessionId?: string; agent?: string }) =>
   engine.request(
-    { kind: "jobkit.submit", title: "Submit the Brevo form", preview: {}, payload: { x: 1 }, ...(wake ? { wake } : {}) },
+    { kind: "crm.submit", title: "Submit the Brevo form", preview: {}, payload: { x: 1 }, ...(wake ? { wake } : {}) },
     { operator: true },
   )
 

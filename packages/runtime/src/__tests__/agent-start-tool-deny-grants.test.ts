@@ -115,7 +115,7 @@ describe("agent_start from an AGENT.md records its tool deny grants on the descr
       "tools:",
       "  - kind: mcp",
       "    server: agentproto",
-      "    allow: [jobkit_leads_upsert, bureau_navigate]",
+      "    allow: [crm_leads_upsert, bureau_navigate]",
       "    deny: [cron_create]",
       "  - kind: mcp",
       "    server: agentpush",
@@ -123,7 +123,7 @@ describe("agent_start from an AGENT.md records its tool deny grants on the descr
     ])
     const { registry, start } = await setup()
     const body = await start(path)
-    expect(registry.get(body.id)?.exposedToolOptIn).toEqual(["jobkit_leads_upsert", "bureau_navigate"])
+    expect(registry.get(body.id)?.exposedToolOptIn).toEqual(["crm_leads_upsert", "bureau_navigate"])
     expect(registry.get(body.id)?.toolDenyGrants).toHaveLength(1)
   })
 

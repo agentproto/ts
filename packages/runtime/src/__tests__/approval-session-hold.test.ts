@@ -7,7 +7,7 @@ const NOW = Date.parse("2026-11-14T03:00:00Z")
 
 function rec(over: Partial<ApprovalRecord> & { id: string }): ApprovalRecord {
   return {
-    kind: "jobkit.submit",
+    kind: "crm.submit",
     title: "t",
     preview: {},
     payloadHash: "h",
