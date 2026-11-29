@@ -24,7 +24,10 @@ import {
   registerPairingWorker,
   serviceWorkersSupported,
 } from "../lib/worker-client"
+import { CredentialNotKeptError, putVerified, requestPersistence } from "../lib/storage"
+import { isTelegramWebview, stripTelegramParams } from "../lib/telegram"
 import { button, code, errorText, fingerprint, h, howToPair, linkButton, p, render, row, shell } from "../ui/dom"
+import { telegramEnv, telegramNotice } from "../ui/telegram"
 
 const OFFER_PREFIX = "agentproto://pair?"
 
@@ -35,7 +38,8 @@ const OFFER_PREFIX = "agentproto://pair?"
  * server.
  */
 function takeOfferFromFragment(): string | null {
-  const fragment = window.location.hash.replace(/^#/, "")
+  // Telegram adds its own `tgWebApp*` parameters to the fragment: not part of the offer.
+  const fragment = stripTelegramParams(window.location.hash)
   if (!fragment) return null
   window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search)
   return `${OFFER_PREFIX}${fragment}`
@@ -62,6 +66,15 @@ function deviceName(): string {
 
 function errorView(err: unknown): HTMLElement {
   const message = err instanceof Error ? err.message : String(err)
+  if (err instanceof CredentialNotKeptError) {
+    return shell(
+      { eyebrow: "pairing not kept", title: "This browser did not keep the pairing", tone: "danger" },
+      errorText(message),
+      isTelegramWebview(telegramEnv())
+        ? telegramNotice(window.location.origin + window.location.pathname)
+        : p("Open the pairing link in Safari or Chrome instead of an in-app window."),
+    )
+  }
   if (isOutdatedPairingError(err)) {
     return shell(
       { eyebrow: "pairing failed", title: "This pairing link is from an older agentproto", tone: "danger" },
@@ -101,10 +114,15 @@ export function startPairPage(root: HTMLElement): void {
   // An offer link opened while this page is already showing is only a
   // fragment change (no load): start over so it is read like a fresh scan.
   window.addEventListener("hashchange", () => {
-    if (window.location.hash.length > 1) window.location.reload()
+    if (stripTelegramParams(window.location.hash)) window.location.reload()
   })
 
+  const inTelegram = isTelegramWebview(telegramEnv())
   const offer = takeOfferFromFragment()
+  // Where to reopen this very page outside Telegram (the offer included, as
+  // it was wiped from the address bar above).
+  const externalUrl =
+    window.location.origin + window.location.pathname + window.location.search + (offer ? `#${offer.slice(OFFER_PREFIX.length)}` : "")
   if (!serviceWorkersSupported()) {
     show(
       shell(
@@ -134,7 +152,11 @@ export function startPairPage(root: HTMLElement): void {
         mode.kind === "daemon"
           ? `Pair this phone with daemon ${mode.fingerprint}`
           : "Pair this phone with your agentproto daemon"
-      return shell({ eyebrow: "not paired", title }, ...howToPair())
+      return shell(
+        { eyebrow: "not paired", title },
+        inTelegram ? telegramNotice(externalUrl) : null,
+        ...howToPair(),
+      )
     }
     return shell(
       { eyebrow: "paired daemons", title: "Open the Control Center", tone: "ok" },
@@ -207,7 +229,7 @@ export function startPairPage(root: HTMLElement): void {
           await new Promise(resolve => setTimeout(resolve, 1_000))
         }
       }
-      await pairStore().put(credential)
+      await putVerified(pairStore(), credential)
       client.close()
       const reg = await registerPairingWorker(credential.id)
       // A worker already running for this daemon (a re-pair after a revoke
@@ -227,8 +249,15 @@ export function startPairPage(root: HTMLElement): void {
     return
   }
 
-  void (async () => {
+  let started = false
+  const runPairing = (offer: string): void => {
+    if (started) return
+    started = true
+    void (async () => {
     try {
+      // Ask the browser to keep this origin's data before anything is stored.
+      // Not awaited: some browsers prompt for it, and the offer is ticking.
+      void requestPersistence(navigator.storage)
       // No network: parse and validate what the QR says.
       const info = await inspectOffer(offer)
       if (mode.kind === "daemon" && info.fingerprint !== mode.fingerprint) {
@@ -257,4 +286,20 @@ export function startPairPage(root: HTMLElement): void {
       show(errorView(err))
     }
   })()
+  }
+
+  // In a Telegram webview the pairing would not outlive the window, and the
+  // offer is single-use: say so first, and only spend it here on request.
+  if (inTelegram) {
+    show(
+      shell(
+        { eyebrow: "pairing", title: "Open this link in your browser", tone: "warn" },
+        telegramNotice(externalUrl, [
+          button("Continue in this window anyway", () => runPairing(offer), { variant: "secondary" }),
+        ]),
+      ),
+    )
+    return
+  }
+  runPairing(offer)
 }
