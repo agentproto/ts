@@ -120,3 +120,34 @@ describe("the connectors entry stays pure", () => {
     for (const f of readdirSync(dir)) expect(readFileSync(join(dir, f), "utf8"), f).not.toMatch(/from\s+["'](?:node:|fs|path|os|crypto|http|https|zlib|url|util|stream|buffer)["']/)
   })
 })
+
+describe("failed responses keep their content type", () => {
+  it("an empty or challenged response is stored with the content type it came with", async () => {
+    const http = fakeHttp()
+    http.respond.set("https://walled.example.test/a", () => {
+      throw new TransportError("blocked", "blocked", { status: 403, url: "https://walled.example.test/a", body: enc("denied"), ext: "html", contentType: "text/html; charset=windows-1252" })
+    })
+    http.respond.set("https://walled.example.test/b", reply(`<!doctype html><html><body><div id="root"></div></body></html>`, "text/html; charset=iso-8859-2"))
+    const { store } = await run(["https://walled.example.test/a", "https://walled.example.test/b"], http)
+    const types = (await readAll(store.rawIndex())).records.map((r) => [r.url, r.failure, r.contentType])
+    expect(types).toContainEqual(["https://walled.example.test/a", "blocked", "text/html; charset=windows-1252"])
+    expect(types).toContainEqual(["https://walled.example.test/b", "empty", "text/html; charset=iso-8859-2"])
+  })
+})
+
+describe("the connectors entry builds for the browser", () => {
+  it("bundles with no Node built-in, direct or transitive", async () => {
+    const { createRequire } = await import("node:module")
+    const { join } = await import("node:path")
+    // esbuild comes with tsup; resolve it from there.
+    const esbuild = createRequire(createRequire(import.meta.url).resolve("tsup/package.json"))("esbuild") as { build(options: Record<string, unknown>): Promise<{ errors: unknown[] }> }
+    const entry = join(__dirname, "..", "connectors", "index.ts")
+    const options = { bundle: true, platform: "browser", format: "esm", write: false, logLevel: "silent" } as const
+    const out = await esbuild.build({ ...options, entryPoints: [entry] })
+    expect(out.errors).toEqual([])
+    // The same check fails on a built-in, with or without the `node:` prefix.
+    for (const spec of ["node:fs", "fs"]) {
+      await expect(esbuild.build({ ...options, stdin: { contents: `import "${spec}"`, resolveDir: __dirname } })).rejects.toThrow()
+    }
+  })
+})

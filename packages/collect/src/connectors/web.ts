@@ -198,7 +198,7 @@ function assess(raw: FetchedRaw, context: WebTaskContext | undefined): void {
   const page = readPage(raw.bytes, raw.contentType, raw.url, context)
   if (page.extraction === "ok") return
   const cause = page.extraction === "blocked" ? "challenge" : "empty"
-  throw new TransportError(cause, cause === "challenge" ? "verification page" : "no article text in the page", { status: raw.httpStatus, url: raw.url, body: raw.bytes, ext: raw.ext })
+  throw new TransportError(cause, cause === "challenge" ? "verification page" : "no article text in the page", { status: raw.httpStatus, url: raw.url, body: raw.bytes, ext: raw.ext, contentType: raw.contentType })
 }
 
 type Page = ArticleExtraction

@@ -1032,7 +1032,7 @@ export function createCollector(options: CollectorOptions): Collector {
         if (state.stopped && !failure.challenge) return skip(entry, "challenge", "challenge")
         thrown = true
         if (e instanceof TransportError && e.url) {
-          failedRaws = [{ url: e.url, ext: e.ext ?? "bin", bytes: e.body ?? new Uint8Array(), httpStatus: e.status }]
+          failedRaws = [{ url: e.url, ext: e.ext ?? "bin", bytes: e.body ?? new Uint8Array(), httpStatus: e.status, contentType: e.contentType }]
         }
       }
 

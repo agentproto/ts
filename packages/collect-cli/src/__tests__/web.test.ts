@@ -68,6 +68,14 @@ describe("collect run --source web", () => {
     const [second] = await rows("rebuilt")
     expect(second!.text).toBe(first!.text)
     expect(second!.contentId).toBe(first!.contentId)
+    // The rebuilt store keeps the content type, so a second reparse decodes the page the same way.
+    // (A rebuilt store has no task log, so this pass is flagged partial with a synthetic task; the page still decodes the same.)
+    const again = await cli(["reparse", "--store", "rebuilt", "--into", "rebuilt2"], { cwd: dir })
+    expect(again.code).toBe(1)
+    expect(again.stderr).toContain("no recorded task")
+    const [third] = await rows("rebuilt2")
+    expect(third!.text).toBe(first!.text)
+    expect(third!.contentId).toBe(first!.contentId)
   }, 30_000)
 
   it("plans a task per URL on a dry run", async () => {

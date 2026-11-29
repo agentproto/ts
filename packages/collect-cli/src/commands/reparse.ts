@@ -280,6 +280,7 @@ export async function runReparse(argv: string[], io: Io): Promise<ExitCode> {
         url: entry.url,
         fetchedAt: entry.fetchedAt,
         httpStatus: entry.httpStatus,
+        contentType: entry.contentType,
         transport: entry.transport,
         runId: entry.runId,
         taskId: entry.taskId,

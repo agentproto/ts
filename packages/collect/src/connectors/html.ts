@@ -5,7 +5,7 @@
  * flattens elements nested deeper than `MAX_DEPTH`, so no later pass can
  * recurse without bound.
  */
-import { type DefaultTreeAdapterMap, parse } from "parse5"
+import { type DefaultTreeAdapterMap, defaultTreeAdapter, parse } from "parse5"
 
 export interface HtmlText {
   type: "text"
@@ -28,6 +28,44 @@ export type HtmlNode = HtmlElement | HtmlText
 /** Deepest nesting kept as a tree; deeper elements are merged into their ancestor. */
 export const MAX_DEPTH = 200
 export const DEFAULT_MAX_NODES = 150_000
+/**
+ * Most tree operations (element and text creation, moves) the parser may make.
+ * It bounds the parser's own repair work, whatever the markup. Measured on
+ * 5 MiB of adversarial markup, the parser took up to about 1.6 s before it, and
+ * this ceiling sits above a legitimate 5 MiB page.
+ */
+export const DEFAULT_MAX_PARSE_OPS = 3_000_000
+
+/** The parser went over its operation budget: the page is too tangled to read. */
+export class TooComplexError extends Error {
+  readonly code = "TOO_COMPLEX"
+  constructor() {
+    super("page is too complex to parse within its work budget")
+    this.name = "TooComplexError"
+  }
+}
+
+type Adapter = typeof defaultTreeAdapter
+
+/** The default tree adapter, counting every operation that builds or moves nodes. */
+function budgetedAdapter(limit: number): Adapter {
+  let ops = 0
+  const tick = () => {
+    if (++ops > limit) throw new TooComplexError()
+  }
+  const a = defaultTreeAdapter
+  return {
+    ...a,
+    createElement: (...args) => (tick(), a.createElement(...args)),
+    createCommentNode: (...args) => (tick(), a.createCommentNode(...args)),
+    appendChild: (...args) => (tick(), a.appendChild(...args)),
+    insertBefore: (...args) => (tick(), a.insertBefore(...args)),
+    insertText: (...args) => (tick(), a.insertText(...args)),
+    insertTextBefore: (...args) => (tick(), a.insertTextBefore(...args)),
+    detachNode: (...args) => (tick(), a.detachNode(...args)),
+    adoptAttributes: (...args) => (tick(), a.adoptAttributes(...args)),
+  }
+}
 
 type P5Node = DefaultTreeAdapterMap["node"]
 
@@ -35,10 +73,26 @@ export interface ParsedHtml {
   root: HtmlElement
   /** The node cap was reached: the rest of the page was left out. */
   capped: boolean
+  /** The parser's work budget ran out: the tree is empty. */
+  tooComplex?: boolean
 }
 
-export function parseHtml(html: string, maxNodes = DEFAULT_MAX_NODES): ParsedHtml {
-  const document = parse(html)
+export interface ParseHtmlOptions {
+  maxNodes?: number
+  maxOps?: number
+  /** An element whose subtree is not worth copying (page furniture): it is kept as an empty shell. */
+  skip?: (el: HtmlElement) => boolean
+}
+
+export function parseHtml(html: string, options: ParseHtmlOptions = {}): ParsedHtml {
+  const maxNodes = options.maxNodes ?? DEFAULT_MAX_NODES
+  let document: DefaultTreeAdapterMap["document"]
+  try {
+    document = parse(html, { treeAdapter: budgetedAdapter(options.maxOps ?? DEFAULT_MAX_PARSE_OPS) })
+  } catch (e) {
+    if (e instanceof TooComplexError) return { root: { type: "element", tag: "#root", attrs: {}, children: [] }, capped: true, tooComplex: true }
+    throw e
+  }
   const root: HtmlElement = { type: "element", tag: "#root", attrs: {}, children: [] }
   let count = 0
   let capped = false
@@ -79,6 +133,7 @@ export function parseHtml(html: string, maxNodes = DEFAULT_MAX_NODES): ParsedHtm
     for (const a of source.attrs) if (!(a.name in attrs)) attrs[a.name] = a.value
     const el: HtmlElement = { type: "element", tag: source.tagName, attrs, children: [], parent }
     parent.children.push(el)
+    if (options.skip?.(el)) continue
     push(source.childNodes as P5Node[], el, depth + 1)
   }
   return { root, capped }

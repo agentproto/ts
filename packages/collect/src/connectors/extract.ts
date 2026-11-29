@@ -6,7 +6,7 @@
  */
 import { z } from "zod"
 import { canonicalUrl } from "../ids"
-import { DEFAULT_MAX_NODES, type HtmlElement, type HtmlNode, collapse, parseHtml, rawTextOf, textOf, walk } from "./html"
+import { DEFAULT_MAX_NODES, DEFAULT_MAX_PARSE_OPS, type HtmlElement, type HtmlNode, collapse, parseHtml, rawTextOf, textOf, walk } from "./html"
 
 export type ExtractionStatus = "ok" | "empty" | "not_html" | "blocked"
 
@@ -40,7 +40,7 @@ export interface ArticleExtraction {
   paywalled?: boolean
   /** The page is a verification or challenge page (the status is then `blocked`). */
   challenge: boolean
-  /** Why the result is cut or partial: `input_truncated`, `node_cap`, `text_cap`, `link_cap`. */
+  /** Why the result is cut or partial: `input_truncated`, `node_cap`, `too_complex`, `text_cap`, `link_cap`. */
   notes: string[]
 }
 
@@ -48,6 +48,8 @@ export interface ExtractOptions {
   maxChars?: number
   maxNodes?: number
   maxLinks?: number
+  /** Most tree operations the HTML parser may make before the page is given up as too tangled. */
+  maxParseOps?: number
   /** The caller already cut the input at its byte cap. */
   inputTruncated?: boolean
   /** Hosts, besides the page's own, that a `rel=canonical` may point to. */
@@ -55,10 +57,10 @@ export interface ExtractOptions {
 }
 
 const NOISE_TAGS = new Set([
-  "script", "style", "noscript", "template", "nav", "footer", "aside", "form", "iframe", "svg", "button",
+  "script", "style", "noscript", "template", "nav", "footer", "aside", "iframe", "svg", "button",
   "select", "option", "dialog", "canvas", "object", "embed", "menu", "head", "textarea", "input", "label",
 ])
-const NOISE_ROLES = new Set(["navigation", "banner", "complementary", "contentinfo", "search", "dialog", "alert", "form"])
+const NOISE_ROLES = new Set(["navigation", "banner", "complementary", "contentinfo", "search", "dialog", "alert"])
 const NOISE_WORDS = [
   "comment", "comments", "comment-list", "commentlist", "disqus", "respond", "sidebar", "side-bar", "nav", "navbar", "navigation",
   "menu", "footer", "masthead", "banner", "cookie", "cookies", "consent", "gdpr", "share", "sharing", "social", "related",
@@ -96,6 +98,29 @@ function isNoise(el: HtmlElement): boolean {
   if ((el.tag === "main" || el.tag === "article") && !hasAncestor(el, ["article", "main"])) return false
   const marks = idClass(el)
   return marks.trim() !== "" && NOISE_RE.test(marks)
+}
+
+/** Tags whose subtree is never read: furniture and non-content. (`head` and `script` stay: they carry the metadata.) */
+const SKIP_TAGS = new Set(["nav", "footer", "aside", "iframe", "svg", "button", "select", "dialog", "canvas", "object", "embed", "menu", "style", "template", "noscript", "textarea"])
+/** Words that name page furniture. The byline and date words of NOISE_WORDS are left out: their text is still read for the author and date. */
+const KEEP_FOR_META = new Set(["byline", "author", "author-name", "author-info", "author-bio", "about-author", "dateline", "entry-meta", "post-meta", "article-meta", "posted-on"])
+const SKIP_RE = new RegExp(`(?:^|[\\s_-])(?:${NOISE_WORDS.filter((w) => !KEEP_FOR_META.has(w)).map((w) => w.replace(/-/g, "[-_]?")).join("|")})(?:$|[\\s_-])`, "i")
+
+/**
+ * Whether the copy of the page leaves this element's content out, so the node
+ * budget goes to the article: navigation, footers, asides, comments, related
+ * lists, share bars, hidden elements.
+ */
+function skipSubtree(el: HtmlElement): boolean {
+  if (SKIP_TAGS.has(el.tag)) return true
+  if (el.tag === "head" || el.tag === "script" || el.tag === "html" || el.tag === "body" || el.tag === "#root") return false
+  if ("hidden" in el.attrs || el.attrs["aria-hidden"] === "true") return true
+  if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(el.attrs.style ?? "")) return true
+  if (el.attrs.role && NOISE_ROLES.has(el.attrs.role.toLowerCase())) return true
+  if (el.tag === "header") return !hasAncestor(el, ["article", "main"])
+  if ((el.tag === "main" || el.tag === "article") && !hasAncestor(el, ["article", "main"])) return false
+  const marks = idClass(el)
+  return marks.trim() !== "" && SKIP_RE.test(marks)
 }
 
 interface Metrics {
@@ -231,7 +256,7 @@ function renderBlocks(
   let hasMedia = false
   let total = 0
   let full = false
-  let linkCount = 0
+  const distinct = new Set<string>()
   let linkCapped = false
   const flush = () => {
     const text = cur.replace(/[ \t\r\f\v ]+/g, " ").replace(/ ?\n ?/g, "\n").trim()
@@ -248,11 +273,13 @@ function renderBlocks(
     if (href === undefined) return
     const link = linkOf(href)
     if (!link) return
-    if (linkCount >= maxLinks) {
+    // The cap counts distinct URLs; a repeated one costs nothing.
+    if (distinct.has(link)) return
+    if (distinct.size >= maxLinks) {
       linkCapped = true
       return
     }
-    linkCount++
+    distinct.add(link)
     into.push(link)
   }
   const dropped = (el: HtmlElement): boolean => {
@@ -281,9 +308,9 @@ function renderBlocks(
     }
     if (el.tag === "pre") {
       flush()
-      const raw = textOf(el).trimEnd().replace(/^\n+/, "")
+      // Whitespace is kept, hidden and noise elements are not read, links are kept.
       const links: string[] = []
-      for (const a of walk(el)) if (a.tag === "a") addLink(a.attrs.href, links)
+      const raw = preText(el, (href) => addLink(href, links)).trimEnd().replace(/^\n+/, "")
       if (raw.trim()) {
         blocks.push({ text: raw, links, linkChars: 0 })
         total += raw.length + 2
@@ -303,6 +330,14 @@ function renderBlocks(
   for (const c of roots) visit(c, false)
   flush()
   return { blocks, hasMedia, full, linkCapped }
+}
+
+function preText(node: HtmlNode, onLink: (href: string | undefined) => void): string {
+  if (node.type === "text") return node.value
+  if (node.dead) return ""
+  if (node.tag === "br") return "\n"
+  if (node.tag === "a") onLink(node.attrs.href)
+  return node.children.map((c) => preText(c, onLink)).join("")
 }
 
 function countWords(text: string): number {
@@ -325,6 +360,19 @@ const dateOrTimestamp = z.union([z.iso.date(), z.iso.datetime({ offset: true })]
 function validDay(y: number, m: number, d: number): boolean {
   if (y < 1000 || m < 1 || m > 12 || d < 1) return false
   return d <= new Date(Date.UTC(y, m, 0)).getUTCDate()
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+/** The day, month and time of a text date must exist before the date is converted (no "30 Feb"). */
+function textDateIsReal(v: string): boolean {
+  const monthOf = (name: string) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1
+  const dmy = /\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})\b/.exec(v)
+  const mdy = /\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/.exec(v)
+  const [day, month, year] = dmy ? [+dmy[1]!, monthOf(dmy[2]!), +dmy[3]!] : mdy ? [+mdy[2]!, monthOf(mdy[1]!), +mdy[3]!] : [0, 0, 0]
+  if (!validDay(year, month, day)) return false
+  const time = /\b(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(v)
+  return !time || (+time[1]! <= 23 && +time[2]! <= 59 && +(time[3] ?? 0) <= 59)
 }
 
 /**
@@ -350,7 +398,7 @@ export function normalizeDate(value: string | undefined): string | undefined {
       tzOk = +t.slice(1, 3) <= 23 && +t.slice(3) <= 59
     }
     if (tzOk && validDay(+y!, +mo!, +d!) && +h! <= 23 && +mi! <= 59 && +(s ?? 0) <= 59) out = `${y}-${mo}-${d}T${h}:${mi}:${s ?? "00"}${tz}`
-  } else if (/(?:\b(?:GMT|UTC|UT)\b|[+-]\d{2}:?\d{2}\b|\dZ$)/.test(v)) {
+  } else if (/(?:\b(?:GMT|UTC|UT)\b|[+-]\d{2}:?\d{2}\b|\dZ$)/.test(v) && textDateIsReal(v)) {
     const t = Date.parse(v)
     if (!Number.isNaN(t)) out = new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z")
   }
@@ -457,6 +505,13 @@ function labelText(node: HtmlNode): string {
 const isByline = (el: HtmlElement): boolean =>
   /(?:^|[\s_-])(?:byline|author|author-name|authorname|writer)(?:$|[\s_-])/i.test(idClass(el)) && !/(?:bio|box|list|avatar|image|photo)/i.test(idClass(el))
 
+/** Text of the live (not noise) regions of a subtree. */
+function visibleText(node: HtmlNode): string {
+  if (node.type === "text") return node.value
+  if (node.dead || node.tag === "script" || node.tag === "style") return " "
+  return node.children.map(visibleText).join("")
+}
+
 function inFurniture(el: HtmlElement): boolean {
   for (let p: HtmlElement | undefined = el; p; p = p.parent) {
     if (p.tag === "footer" || p.tag === "nav" || p.tag === "aside") return true
@@ -475,7 +530,16 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
   const maxLinks = options.maxLinks ?? DEFAULT_MAX_LINKS
   const notes: string[] = []
   if (options.inputTruncated) notes.push("input_truncated")
-  const { root, capped } = parseHtml(html, options.maxNodes ?? DEFAULT_MAX_NODES)
+  const { root, capped, tooComplex } = parseHtml(html, {
+    maxNodes: options.maxNodes ?? DEFAULT_MAX_NODES,
+    maxOps: options.maxParseOps ?? DEFAULT_MAX_PARSE_OPS,
+    skip: skipSubtree,
+  })
+  if (tooComplex) {
+    notes.push("too_complex")
+    const cu = canonicalUrl(pageUrl)
+    return { extraction: "empty", text: "", textTruncated: true, wordCount: 0, canonicalUrl: cu, site: hostKey(safeHost(pageUrl)), outboundLinks: [], hasMedia: false, challenge: false, notes }
+  }
   if (capped) notes.push("node_cap")
 
   // Mark noise once, top down, so every later pass is linear.
@@ -591,8 +655,17 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
     const page = deref(ld, o.mainEntityOfPage)
     return [o.url, o["@id"], typeof page === "string" ? page : isObject(page) ? [page.url, page["@id"]] : []].flat()
   }
-  const viaMainEntity = ld.objects.flatMap((o) => ["mainEntity", "mainEntityOfPage"].map((k) => deref(ld, o[k]))).filter((v): v is Json => isObject(v) && hasArticleType(v))
-  const article = typed.find((o) => refsOf(o).some(isThisPage)) ?? viaMainEntity[0] ?? typed[0]
+  const asArticle = (v: unknown): Json | undefined => {
+    const d = deref(ld, v)
+    return isObject(d) && hasArticleType(d) ? d : undefined
+  }
+  // A page object for this very URL that names its main entity decides first.
+  const explicit = ld.objects
+    .filter((o) => o.mainEntity !== undefined && [o.url, o["@id"]].some(isThisPage))
+    .flatMap((o) => asArray(o.mainEntity as unknown).map(asArticle))
+    .find((a) => a !== undefined)
+  const viaMainEntity = ld.objects.flatMap((o) => ["mainEntity", "mainEntityOfPage"].flatMap((k) => asArray(o[k] as unknown).map(asArticle))).filter((v): v is Json => v !== undefined)
+  const article = explicit ?? typed.find((o) => refsOf(o).some(isThisPage)) ?? viaMainEntity[0] ?? typed[0]
 
   const site = collapse(meta.get("og:site_name") ?? "") || hostKey(safeHost(pageUrl))
 
@@ -612,8 +685,19 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
 
   const lang = languageOf(docLang) ?? languageOf(meta.get("og:locale")) ?? languageOf(meta.get("content-language")) ?? languageOf(meta.get("language"))
 
-  // Main text.
   const bodyEl = body ?? root
+
+  // Verification pages, judged on the live regions of the page before anything is rendered:
+  // a marker plus almost no real content. Footers and other furniture do not count.
+  const visible = collapse(visibleText(bodyEl))
+  const challenge =
+    visible.length < 2000 &&
+    ((titleTag !== undefined && CHALLENGE_TITLE.test(titleTag)) || CHALLENGE_TEXT.test(visible.slice(0, 1500)) || widget || (scriptMarker && visible.length < 200))
+  if (challenge) {
+    return { extraction: "blocked", ...(title ? { title } : {}), text: "", textTruncated: false, wordCount: 0, canonicalUrl: canonical, site, outboundLinks: [], hasMedia: false, challenge: true, notes }
+  }
+
+  // Main text.
   const metrics = measure(bodyEl)
   const main = pickMain(bodyEl, metrics)
   const titleKey = title?.toLowerCase()
@@ -716,18 +800,12 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
   const free = article?.isAccessibleForFree
   const paywalled = free === false || (typeof free === "string" && free.toLowerCase() === "false") ? true : undefined
 
-  // Verification pages: a marker plus almost no real content.
-  const visible = collapse(textOf(bodyEl))
-  const challenge =
-    visible.length < 2000 &&
-    ((titleTag !== undefined && CHALLENGE_TITLE.test(titleTag)) || CHALLENGE_TEXT.test(visible.slice(0, 1500)) || widget || (scriptMarker && visible.length < 200))
-
   const wordCount = countWords(text)
   // Editorial evidence: enough text outside links, and a text that is not mostly links.
   const linkChars = blocks.reduce((n, b) => n + b.linkChars, 0)
   const textChars = blocks.reduce((n, b) => n + b.text.length, 0)
   const editorial = textChars - linkChars >= 80 && linkChars / Math.max(textChars, 1) <= 0.5
-  const extraction: ExtractionStatus = challenge ? "blocked" : wordCount < MIN_WORDS || !editorial ? "empty" : "ok"
+  const extraction: ExtractionStatus = wordCount < MIN_WORDS || !editorial ? "empty" : "ok"
   return {
     extraction,
     ...(title ? { title } : {}),
@@ -748,19 +826,70 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
   }
 }
 
-/** Charset named by a `<meta>` of the first bytes, ignoring comments and unrelated attributes. */
+/** Index of the `>` that ends a tag starting at `from`, skipping quoted attribute values. */
+function tagEnd(text: string, from: number): number {
+  let quote = ""
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]!
+    if (quote) {
+      if (c === quote) quote = ""
+    } else if (c === '"' || c === "'") quote = c
+    else if (c === ">") return i
+  }
+  return -1
+}
+
+const PRESCAN_BYTES = 8192
+
+/**
+ * Charset named by a `<meta>` among the first bytes, following the HTML
+ * prescan: comments are skipped, other tags are skipped whole (their
+ * attributes included), and the text of `script`, `style`, `title` and
+ * `textarea` is skipped, so a decoy in any of them is ignored.
+ */
 function sniffCharset(bytes: Uint8Array): string | undefined {
-  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 8192)).replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
-  for (const tag of head.matchAll(/<meta\b([^>]*)>/gi)) {
-    const attrs = new Map<string, string>()
-    for (const a of tag[1]!.matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
-      if (!attrs.has(a[1]!.toLowerCase())) attrs.set(a[1]!.toLowerCase(), a[2] ?? a[3] ?? a[4] ?? "")
+  const head = new TextDecoder("latin1").decode(bytes.subarray(0, PRESCAN_BYTES))
+  let i = 0
+  while (i < head.length) {
+    const lt = head.indexOf("<", i)
+    if (lt === -1) return undefined
+    i = lt
+    if (head.startsWith("<!--", i)) {
+      const end = head.indexOf("-->", i + 2)
+      if (end === -1) return undefined
+      i = end + 3
+      continue
     }
-    const direct = attrs.get("charset")
-    if (direct) return direct.trim()
-    if (attrs.get("http-equiv")?.toLowerCase() === "content-type") {
-      const m = /charset\s*=\s*["']?([\w:.-]+)/i.exec(attrs.get("content") ?? "")
-      if (m) return m[1]
+    const m = /^<(\/?)([a-zA-Z][^\s/>]*)/.exec(head.slice(i, i + 40))
+    if (!m) {
+      // `<!doctype>`, `</ ...>`, `<?...>`: skip to the next `>`.
+      if (/^<[!/?]/.test(head.slice(i, i + 2))) {
+        const end = head.indexOf(">", i)
+        if (end === -1) return undefined
+        i = end + 1
+      } else i += 1
+      continue
+    }
+    const end = tagEnd(head, i + 1)
+    if (end === -1) return undefined
+    const name = m[2]!.toLowerCase()
+    if (!m[1] && name === "meta") {
+      const attrs = new Map<string, string>()
+      for (const a of head.slice(i + 1 + m[0].length - 1, end).matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+        if (!attrs.has(a[1]!.toLowerCase())) attrs.set(a[1]!.toLowerCase(), a[2] ?? a[3] ?? a[4] ?? "")
+      }
+      const direct = attrs.get("charset")
+      if (direct) return direct.trim()
+      if (attrs.get("http-equiv")?.toLowerCase() === "content-type") {
+        const found = /charset\s*=\s*["']?([\w:.-]+)/i.exec(attrs.get("content") ?? "")
+        if (found) return found[1]
+      }
+    }
+    i = end + 1
+    if (!m[1] && (name === "script" || name === "style" || name === "title" || name === "textarea")) {
+      const close = head.toLowerCase().indexOf(`</${name}`, i)
+      if (close === -1) return undefined
+      i = close
     }
   }
   return undefined

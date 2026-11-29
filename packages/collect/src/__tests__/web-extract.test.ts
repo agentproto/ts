@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { parseHtml, walk } from "../connectors/html"
 import { charsetOf, decodeHtml, extractArticle, normalizeDate } from "../connectors"
 
 const words = "Some plain words about a subject that readers care about, written with care and enough length to count. "
@@ -19,9 +20,11 @@ describe("malformed input goes through a real HTML5 parser", () => {
     expect(r.text).toContain("Some plain words")
   })
   it("a self-closed non-void tag opens an element, as HTML5 specifies", () => {
-    const r = extractArticle(page("", `<div class="post"/>${para()}${para()}`), URL1)
-    expect(r.extraction).toBe("ok")
-    expect(r.text.match(/Some plain words/g)).toHaveLength(4)
+    const { root } = parseHtml(page("", `<div class="post"/>${para()}${para()}`))
+    const div = [...walk(root)].find((e) => e.tag === "div")!
+    // The slash is ignored: the paragraphs that follow are inside the div, not its siblings.
+    expect(div.children.filter((c) => c.type === "element" && c.tag === "p")).toHaveLength(2)
+    expect(extractArticle(page("", `<div class="post"/>${para()}${para()}`), URL1).extraction).toBe("ok")
   })
   it("CDATA in HTML is a bogus comment, not text", () => {
     const r = extractArticle(page("", `<![CDATA[ hidden data ]]>${para()}`), URL1)
@@ -246,5 +249,99 @@ describe("review follow-ups", () => {
     const ld = { "@graph": [{ "@type": "Person", "@id": `${URL1}#ada`, name: "Ada Example" }, { "@type": "Article", author: { "@id": "#ada" } }] }
     const html = page(`<script type="application/ld+json">${JSON.stringify(ld)}</script>`, para())
     expect(extractArticle(html, URL1).author).toBe("Ada Example")
+  })
+})
+
+describe("parser work budget", () => {
+  const MB = 1024 * 1024
+  const bomb = (unit: string) => page("", unit.repeat(Math.floor((5 * MB) / unit.length)))
+  it.each(["<p><b>x", "<b><p>", "<table><b><td>", "<a><div><b></a>"])("5 MiB of tangled markup %s ends in bounded time", (unit) => {
+    const t0 = Date.now()
+    const r = extractArticle(bomb(unit), URL1)
+    expect(Date.now() - t0).toBeLessThan(12_000)
+    expect(["empty", "ok"]).toContain(r.extraction)
+  })
+  it("gives up with `empty` and a note when the parser budget runs out", () => {
+    const r = extractArticle(page("", para().repeat(500)), URL1, { maxParseOps: 200 })
+    expect(r.extraction).toBe("empty")
+    expect(r.notes).toContain("too_complex")
+  })
+})
+
+describe("page furniture does not use the node budget", () => {
+  it("prose after oversized navigation, footer and comments is still read", () => {
+    const links = Array.from({ length: 20_000 }, (_, i) => `<li><a href="/p/${i}">Page ${i}</a></li>`).join("")
+    const html = page("", `<nav><ul>${links}</ul></nav><div class="comments">${links}</div><article>${para()}${para()}</article><footer><ul>${links}</ul></footer>`)
+    const r = extractArticle(html, URL1, { maxNodes: 3000 })
+    expect(r.extraction).toBe("ok")
+    expect(r.notes).not.toContain("node_cap")
+    expect(r.text).toContain("Some plain words")
+    expect(r.text).not.toContain("Page 1")
+  })
+})
+
+describe("challenge regions", () => {
+  it("a verification prompt in the footer of a real short article stays an article", () => {
+    const html = page("", `<article>${para()}</article><footer><p>Verify you are human to post a comment.</p><div class="g-recaptcha" data-sitekey="k"></div></footer>`)
+    expect(extractArticle(html, URL1).extraction).toBe("ok")
+  })
+  it("a real interstitial is a challenge", () => {
+    const html = page("<title>Please wait</title>", `<form id="challenge-form"><div class="cf-turnstile"></div></form><p>Checking your browser.</p>`)
+    expect(extractArticle(html, URL1).extraction).toBe("blocked")
+  })
+})
+
+describe("structured data: explicit main entity", () => {
+  it("the page object's mainEntity wins over an earlier article on the same URL", () => {
+    const ld = [
+      { "@type": "Article", url: URL1, author: "Decoy Person", datePublished: "2020-01-01" },
+      { "@type": "WebPage", url: URL1, mainEntity: { "@type": "NewsArticle", author: "Main Person", datePublished: "2026-07-07" } },
+    ]
+    const r = extractArticle(page(`<script type="application/ld+json">${JSON.stringify(ld)}</script>`, para()), URL1)
+    expect(r.author).toBe("Main Person")
+    expect(r.publishedAt).toBe("2026-07-07")
+  })
+})
+
+describe("charset prescan", () => {
+  const latin = (s: string) => Uint8Array.from(Array.from(s, (c) => c.charCodeAt(0)))
+  it("ignores a decoy meta inside a script, a comment or a title", () => {
+    const real = `<meta http-equiv="content-type" content="text/html; charset=windows-1252">`
+    for (const decoy of [`<script>document.write('<meta charset="utf-16">')</script>`, `<!-- <meta charset="utf-16"> -->`, `<title><meta charset="utf-16"></title>`, `<script>var a = "</scr" + "ipt>"; </script><style>/* <meta charset=utf-16> */</style>`]) {
+      expect(charsetOf(latin(`<!doctype html><html><head>${decoy}${real}</head><body>caf\xe9</body></html>`))).toBe("windows-1252")
+    }
+  })
+})
+
+describe("text dates", () => {
+  it("rejects a day that does not exist before converting", () => {
+    expect(normalizeDate("Fri, 30 Feb 2026 09:30:00 GMT")).toBeUndefined()
+    expect(normalizeDate("Feb 30, 2026 10:00 UTC")).toBeUndefined()
+    expect(normalizeDate("Thu, 05 Mar 2026 09:30:00 GMT")).toBe("2026-03-05T09:30:00Z")
+    expect(normalizeDate("Mar 5, 2026 25:00 UTC")).toBeUndefined()
+  })
+})
+
+describe("pre blocks", () => {
+  it("keep whitespace and links, and leave out hidden and noise elements", () => {
+    const html = page("", `${para()}<pre>  first\n    indented <span hidden>HIDDENMARK</span><div class="share-bar">SHAREMARK</div><a href="https://code.example.test/x">link</a>\n</pre>`)
+    const r = extractArticle(html, URL1)
+    expect(r.text).toContain("  first\n    indented link")
+    expect(r.text).not.toContain("HIDDENMARK")
+    expect(r.text).not.toContain("SHAREMARK")
+    expect(r.outboundLinks).toEqual(["https://code.example.test/x"])
+  })
+})
+
+describe("link cap", () => {
+  it("counts distinct URLs, so repeats do not use the budget", () => {
+    const dup = `<a href="https://dup.example.test/">same</a> `.repeat(5000)
+    const html = page("", `<p>${words}${dup}<a href="https://b.example.test/">b</a> <a href="https://c.example.test/">c</a></p>${para()}`)
+    const r = extractArticle(html, URL1, { maxLinks: 3 })
+    expect(r.outboundLinks).toEqual(["https://dup.example.test", "https://b.example.test", "https://c.example.test"])
+    expect(r.notes).not.toContain("link_cap")
+    const tight = extractArticle(html, URL1, { maxLinks: 2 })
+    expect(tight.outboundLinks).toHaveLength(2)
+    expect(tight.notes).toContain("link_cap")
   })
 })

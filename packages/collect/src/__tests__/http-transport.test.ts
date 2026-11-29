@@ -289,6 +289,14 @@ describe("http transport", () => {
     expect((await caught(createHttpTransport(fast).request({ url: `${base}/n` }))).cause).toBe("empty")
   })
 
+  it("keeps the content type of a failed response with its body", async () => {
+    routes.set("/ct403", (_q, res) => text(res, 403, "denied", { "content-type": "text/html; charset=windows-1252" }))
+    routes.set("/ctc", (_q, res) => text(res, 403, "<html><head><title>Just a moment...</title></head><body>x</body></html>", { "content-type": "text/html; charset=iso-8859-2" }))
+    const t = createHttpTransport(fast)
+    expect((await caught(t.request({ url: `${base}/ct403` }))).contentType).toBe("text/html; charset=windows-1252")
+    expect((await caught(t.request({ url: `${base}/ctc` }))).contentType).toBe("text/html; charset=iso-8859-2")
+  })
+
   it("recognises an interstitial on a challenge status, and does not retry it", async () => {
     routes.set("/c", (_q, res) => text(res, 403, "<html><head><title>Just a moment...</title></head><body>cf-chl-x</body></html>"))
     routes.set("/c503", (_q, res) => text(res, 503, "<p>Please verify you are human</p>"))
