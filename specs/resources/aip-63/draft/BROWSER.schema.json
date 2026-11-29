@@ -364,7 +364,7 @@
       "description": "A host record of one account on one site in one profile (C17). It authorizes nothing: only grants do. It never holds a cookie, token or storage value (C9).",
       "required": ["id", "site", "profileRef", "session", "source", "grantIds"],
       "properties": {
-        "id": { "type": "string", "minLength": 1, "description": "Stable name, for example linkedin-jeremy." },
+        "id": { "type": "string", "minLength": 1, "description": "Stable name, for example linkedin-alice." },
         "site": { "$ref": "#/$defs/domain" },
         "account": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Display name or address on the site. Personal data, not a secret." },
         "profileRef": { "type": "string", "minLength": 1, "description": "<instance>/<profile> the account lives in." },

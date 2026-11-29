@@ -1,0 +1,241 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentproto.sh/docs/aip-79/pickup.schema.json",
+  "title": "collect.pickup/v1",
+  "description": "A link between an item and a later item that republishes or cites it. verified is true exactly for link, content_id and declared; link and content_id need evidence and evidence.rawRef; declared needs an excerpt, an outbound link or an outlet.",
+  "type": "object",
+  "properties": {
+    "itemId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "media_pickup",
+        "crosspost",
+        "media_publication"
+      ]
+    },
+    "pickupItemId": {
+      "type": "string"
+    },
+    "pickupUrl": {
+      "type": "string"
+    },
+    "outlet": {
+      "type": "string"
+    },
+    "relation": {
+      "type": "string",
+      "enum": [
+        "republication",
+        "citation"
+      ]
+    },
+    "evidence": {
+      "type": "object",
+      "properties": {
+        "outboundLink": {
+          "type": "string"
+        },
+        "excerpt": {
+          "type": "string"
+        },
+        "similarity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "rawRef": {
+          "type": "string"
+        }
+      }
+    },
+    "method": {
+      "type": "string",
+      "enum": [
+        "link",
+        "content_id",
+        "near_text",
+        "declared",
+        "legacy_flag"
+      ]
+    },
+    "verified": {
+      "type": "boolean"
+    },
+    "firstSeenAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+    },
+    "measuredAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+    },
+    "runId": {
+      "type": "string"
+    },
+    "taskId": {
+      "type": "string"
+    },
+    "recordKey": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "itemId",
+    "kind",
+    "relation",
+    "evidence",
+    "method",
+    "verified",
+    "firstSeenAt",
+    "measuredAt"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "enum": [
+              "link",
+              "content_id",
+              "declared"
+            ]
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "verified": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "enum": [
+              "near_text",
+              "legacy_flag"
+            ]
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "verified": {
+            "const": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "enum": [
+              "link",
+              "content_id"
+            ]
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "required": [
+          "evidence"
+        ],
+        "properties": {
+          "evidence": {
+            "required": [
+              "rawRef"
+            ],
+            "properties": {
+              "rawRef": {
+                "minLength": 1
+              }
+            },
+            "anyOf": [
+              {
+                "required": [
+                  "outboundLink"
+                ]
+              },
+              {
+                "required": [
+                  "excerpt"
+                ]
+              },
+              {
+                "required": [
+                  "similarity"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "const": "declared"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "evidence"
+            ],
+            "properties": {
+              "evidence": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "outboundLink"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "excerpt"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "required": [
+              "outlet"
+            ],
+            "properties": {
+              "outlet": {
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
