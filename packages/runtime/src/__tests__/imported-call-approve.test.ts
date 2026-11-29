@@ -222,6 +222,28 @@ describe("approve rules at the imported-call guard", () => {
     expect(upstream).not.toHaveBeenCalled()
   })
 
+  it("a guard timeout shorter than the rule expiry also expires the approval", async () => {
+    writeHooks(workspace, [{ ...APPROVE_TRANSFER, approve: { expiresInMs: 600_000 } }])
+    install(engine, 40)
+    const out = await proxy.callTool("payments", "create_transfer", { to: "acct-1" })
+    expect(out.ok).toBe(false)
+    expect(upstream).not.toHaveBeenCalled()
+    const [record] = engine.list()
+    expect(Date.parse(record!.expiresAt!) - Date.parse(record!.requestedAt)).toBeLessThanOrEqual(40)
+    await new Promise(r => setTimeout(r, 20))
+    expect(engine.get(record!.id)?.status).toBe("expired")
+  })
+
+  it("an approve rule wins over a deny rule matching the same call: still pinned, never a plain prompt", async () => {
+    writeHooks(workspace, [{ ...APPROVE_TRANSFER, id: "deny-bare", match: { tool: "create_transfer" }, action: "deny" }, APPROVE_TRANSFER])
+    const call = proxy.callTool("payments", "create_transfer", { to: "acct-1" })
+    const pending = await waitForPendingApproval(engine)
+    expect(registry.listPendingPermissions()).toHaveLength(0)
+    await engine.decideWeb(pending.id, "deny", EVIDENCE)
+    await call
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
   it("binds the request to the calling session", async () => {
     const desc = registry.spawnAgent({
       workspaceSlug: "default",

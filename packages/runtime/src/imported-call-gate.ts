@@ -106,8 +106,10 @@ async function requireApproval(
 ): Promise<ApproveOutcome> {
   const { alias, toolName, args } = call
   const label = `${toolName} on ${alias}`
-  const ttlMs = rule.approve?.expiresInMs ?? DEFAULT_APPROVAL_TTL_MS
-  const deadline = Date.now() + Math.min(ttlMs, totalTimeoutMs ?? ttlMs) + 1_000
+  // The request never outlives the guard's own wait: when the guard gives up,
+  // the approval is already expired and cannot be decided afterwards.
+  const ttlMs = Math.min(rule.approve?.expiresInMs ?? DEFAULT_APPROVAL_TTL_MS, totalTimeoutMs ?? Infinity)
+  const deadline = Date.now() + ttlMs + 1_000
   try {
     const record = engine.request(
       {
@@ -187,7 +189,9 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
       .filter(d => d.decision !== "allow")
     if (matched.length === 0) return proceed
 
-    // A pinned approval is the stricter outcome: it wins over a plain hold.
+    // A pinned approval wins over any other matching non-allow rule: at this
+    // seam hold, deny and gate all degrade to the same plain human prompt, and
+    // the pinned, single-use approval is strictly stronger than that prompt.
     const approveRule = matched.find(d => d.decision === "approve")?.rule
     if (approveRule) {
       if (!opts.approvals) {
