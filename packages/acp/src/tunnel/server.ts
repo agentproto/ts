@@ -1023,7 +1023,7 @@ export function createTunnelServer(opts: TunnelServerOptions): TunnelServer {
         outHeaders[key] = value
       })
 
-      // Streaming detection — SSE responses MUST go through the
+      // Streaming detection — SSE and live MJPEG responses MUST go through the
       // chunked-frame protocol so the host can pipe bytes to the
       // browser in real time. Anything else stays on the buffered
       // path for now (small JSON responses are simpler that way; we
@@ -1031,7 +1031,10 @@ export function createTunnelServer(opts: TunnelServerOptions): TunnelServer {
       const contentType = (outHeaders["content-type"] ?? "").toLowerCase()
       const isStream =
         contentType.startsWith("text/event-stream") ||
-        contentType.includes("application/x-ndjson")
+        contentType.includes("application/x-ndjson") ||
+        // The daemon's live browser feed (`/sessions/:id/live.mjpeg`): it only
+        // ends when the stream does, so buffering it hits the forward timeout.
+        contentType.startsWith("multipart/x-mixed-replace")
 
       if (isStream && upstreamRes.body) {
         // Disarm the request-level timeout — SSE streams are
