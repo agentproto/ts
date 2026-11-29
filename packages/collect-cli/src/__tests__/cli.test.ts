@@ -70,7 +70,7 @@ describe("doctor", () => {
     const missing = await cli(["doctor", "--connector", KEYED, "--source", "keyed"], { cwd: dir })
     expect(missing.code).toBe(1)
     expect(missing.stdout).toContain("FAKE_TOKEN: missing")
-    expect(missing.stdout).toContain("not available in this version")
+    expect(missing.stdout).toContain("no browser: use --browser-mcp <url>")
     const present = await cli(["doctor", "--connector", KEYED, "--source", "keyed", "--json"], { cwd: dir, env: { FAKE_TOKEN: "s3cr3t-value" } })
     expect(present.code).toBe(0)
     expect(present.stdout).not.toContain("s3cr3t-value")

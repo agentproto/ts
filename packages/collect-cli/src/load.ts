@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import {
+  type BrowserTransport,
   type Connector,
   type ConnectorRegistry,
   type SecretsPort,
@@ -87,8 +88,8 @@ export async function loadConnectors(paths: string[], cwd: string): Promise<Load
       if (name === "apiAuth") continue
       for (const v of Array.isArray(value) ? value : [value]) {
         if (!looksLikeConnector(v)) continue
-        const { id, version, transports, access, capabilities, counters, pace } = v as unknown as Record<string, unknown>
-        const declared = ConnectorDeclaration.safeParse({ id, version, transports, access, capabilities, counters, pace })
+        const { id, version, transports, access, capabilities, counters, pace, sessionCheck } = v as unknown as Record<string, unknown>
+        const declared = ConnectorDeclaration.safeParse({ id, version, transports, access, capabilities, counters, pace, sessionCheck })
         if (!declared.success) throw new UsageError(`connector module ${p}: export "${name}" is not a valid connector:\n${formatIssues(declared.error)}`)
         // One validated copy per exported object, so identity still tells "the same connector" apart from "another one".
         let copy = merged.get(v)
@@ -120,12 +121,13 @@ export function secretNameOf(c: Connector): string | undefined {
  * transport per connector over the shared HTTP transport. A connector that
  * declares a key gets its own secret, sent the way its module says (bearer by
  * default); a connector without a key gets the plain HTTP transport and never a
- * credential. The browser transport is not available yet.
+ * credential. The `browser` transport is present only when one is given.
  */
-export function buildTransports(loaded: LoadedConnectors, secrets: SecretsPort, rateMs?: number): TransportSet {
+export function buildTransports(loaded: LoadedConnectors, secrets: SecretsPort, rateMs?: number, browser?: BrowserTransport): TransportSet {
   const http = createHttpTransport(rateMs === undefined ? {} : { minIntervalMs: rateMs })
   return {
     http,
+    ...(browser ? { browser } : {}),
     api: (connector) => {
       if (connector.access.level !== "key") return http
       const secret = connector.access.secret

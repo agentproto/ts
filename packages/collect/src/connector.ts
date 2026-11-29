@@ -49,6 +49,22 @@ export const Pace = z.object({
 })
 export type Pace = z.infer<typeof Pace>
 
+/**
+ * How to tell whether the browser holds an open session on the site of a
+ * `session` connector. `collect doctor` opens `url`, then runs `evaluate`, a
+ * function body, in the page, wrapped there: an exception is caught in the
+ * page and only a fixed code crosses back (`open` when the body returned
+ * exactly `true`, `none` for anything else, `error` when it threw). It must
+ * answer from what the page shows and never return cookies or tokens. The
+ * script is the connector's own trusted code; the read-only rule binds the
+ * connector author (no submitting, posting or changing anything).
+ */
+export const SessionCheck = z.object({
+  url: z.string().url(),
+  evaluate: z.string().min(1),
+})
+export type SessionCheck = z.infer<typeof SessionCheck>
+
 export const TransportNameSchema = z.enum(["api", "http", "browser"])
 
 /** The data part of a connector, validated by `defineConnector`. */
@@ -62,6 +78,7 @@ export const ConnectorDeclaration = z
     capabilities: z.array(Capability).default([]),
     counters: z.array(CounterDeclaration).default([]),
     pace: Pace.default({ delayMs: 0 }),
+    sessionCheck: SessionCheck.optional(),
   })
   .superRefine((d, ctx) => {
     if (new Set(d.transports).size !== d.transports.length) {
@@ -162,6 +179,7 @@ export interface Connector extends Omit<ConnectorDefinition, keyof ConnectorDecl
   readonly capabilities: readonly Capability[]
   readonly counters: ReadonlyArray<z.infer<typeof CounterDeclaration>>
   readonly pace: Pace
+  readonly sessionCheck?: SessionCheck
 }
 
 /** Validate the declaration of a connector and return it with its defaults filled. */

@@ -262,6 +262,197 @@ responses, and in the message, url and body of errors; a query-parameter
 secret is removed from the returned `url`, and the underlying error object is
 dropped.
 
+## Browser transport over an MCP client (`@agentproto/collect/node`)
+
+`createMcpClient({ endpoint, headers?, protocolVersion?, timeoutMs?, signal? })`
+is a streamable-HTTP MCP client on Node built-ins: `initialize`,
+`notifications/initialized`, `listTools()`, `callTool(name, args, { signal, timeoutMs, detached })`.
+
+- Replies are plain JSON or an event stream, read incrementally: each complete
+  frame is consumed once (a bare CR, a bare LF or CRLF ends a line, also across
+  chunks; multi-byte characters split across chunks are decoded whole), and
+  only the JSON-RPC response whose id matches the request counts;
+  notifications and other responses are ignored. The call returns as soon as
+  its response is complete, even if the server keeps the stream open.
+- The session id (`Mcp-Session-Id`) and the negotiated protocol version are
+  taken from a successful `initialize` only, whose result must carry a
+  `protocolVersion`. A server that gives no session id is used statelessly.
+  Recovery is driven by the HTTP status 404 alone on a request that carried a
+  session (the body is optional and read defensively: empty, `null`, an array
+  with a `null`, or not JSON all work), uses the session generation the request
+  carried, and is one serialised re-initialisation however many calls met it. A
+  session whose replay fails is invalidated, never kept. A detached call
+  (cleanup) waits for a handshake or recovery started by someone else only
+  within its own deadline, and starts its own when that one was cancelled.
+- Redirects are never followed by the platform (`redirect: "manual"`). A
+  redirect to the same origin is followed, and the credentials are resent there
+  only; a redirect to another origin is refused with a typed `http` error, for
+  every method (a `DELETE` that ends the session included), and nothing is sent
+  there. The location is not repeated in the message.
+- Once its reply is read, the client lets go of the response stream without
+  waiting for it to finish closing.
+- Failures are `McpError` (`kind`: `http`, `rpc`, `protocol`, `timeout`,
+  `aborted`, `network`) and keep the HTTP `status` and the JSON-RPC `code`.
+- Scrubbing. The configured header values (any length) and credentials in the
+  endpoint URL are removed from remote data before it leaves the client, field
+  by field: every string of every content block (except its `type` and
+  `mimeType`), structured content (keys and values), tool descriptions, error
+  messages, error data and causes (an abort or timeout cause is rebuilt from a
+  scrubbed message). Protocol control fields (`isError`, `type`, the shape of
+  the result) are never touched. A caller that decodes wrappers itself (the
+  proxy wrapper, a JSON text) passes `scrub: false`, decodes first, and then
+  scrubs only the payload with `scrubResult` / `scrubValue` (decoded payload object keys included): raw JSON text that
+  carries protocol structure is never scrubbed, and tool descriptors keep their
+  name, schema keywords and property names (only `title` and `description`
+  text is scrubbed). A raw occurrence is replaced by `[redacted]`. A text that
+  still carries a value once its wrappers are removed (percent-encoding in
+  either case, form `+`, JSON escapes such as `\uXXXX`, double encoding, inside
+  JSON text) cannot be cut safely: it is dropped whole and replaced by
+  `REDACTED_NOTICE`. Result blocks are scrubbed one by one, then the scrubbed
+  concatenation is checked: a value that still shows there crosses a block
+  boundary, and only the blocks that span touches are replaced.
+  `client.scrub(text)` applies the same text rule.
+
+`createBrowserTransport({ client, profile, instance?, proxy?, tools?, pace?, maxPages?, signal? })`
+returns a `BrowserTransport` (`open`, `evaluate`, `fetchInPage`, `scroll`,
+`waitFor`, `close`) plus `closeAll()`, `openPages()`, `pagesUsed()`,
+`canList()` and `probe()`.
+
+Tool profiles say how a browser server is driven:
+
+| Profile | Tools | Addressing | Evaluate | Result |
+|---|---|---|---|---|
+| `CHROME_DEVTOOLS_PROFILE` (`chrome-devtools`) | `new_page`, `navigate_page`, `evaluate_script`, `close_page`, `list_pages` (chrome-devtools-mcp v1.14 and later) | the stable numeric `pageId` on every page tool | `function` argument | JSON in a fenced block |
+| `CHROME_DEVTOOLS_INDEX_PROFILE` (`chrome-devtools-index`) | the same, plus `select_page` | fallback for servers that name pages by index (`pageIdx`) and act on the selected page | `function` argument | JSON in a fenced block |
+| `TAB_TOOLS_PROFILE` (`tab-tools`) | `browser_new_tab`, `browser_navigate`, `browser_evaluate { expression, tabId, instance }`, `browser_close_tab`, `browser_list_owned_tabs` (optional) | the browser-issued `tabId` on every call | `expression`, so the body is wrapped as an IIFE | `content[0].text` is JSON `{ value, truncated }` |
+
+`tools` overrides any tool name. `proxy: { tool, alias }` sends every call
+through one tool taking `{ alias, toolName, args }`. `instance` is sent with
+every call of a profile that takes one.
+
+### The ownership lock
+
+One lock per transport handle, separate from pacing, serialises verify, select,
+act, close, create registration, sweeps and the page-budget reservation, so no
+two of them interleave and an index never changes between the check and the
+call. The engine runs one browser task at a time, so it costs nothing. Pacing
+waits happen outside it. Cleanup (`close`, `closeAll`) takes it with its own
+deadline (`cleanupTimeoutMs`) and, if it is still held then, acts anyway: it
+only ever closes what it can prove is its own.
+
+### Ownership of tabs
+
+- **`tab-tools`**: the id the browser issued when the tab was created is the
+  identity. Every call addresses that id. Nothing is ever matched by URL or by
+  order.
+- **`chrome-devtools`** (chrome-devtools-mcp v1.14 and later): the tools take a
+  stable numeric `pageId` (`select_page`, `close_page`, `navigate_page`,
+  `evaluate_script`), listed by `list_pages` as `<id>: <title> (<url>)`, and ids
+  are never reused. Ownership is by id: a new page is created on a marker URL
+  (a data URL with a full random UUID) and its id is the listed page whose URL
+  equals that marker exactly. The transport never changes the browser's
+  selection. If the server runs with page-id routing off it would act on the
+  selected page, so right after a create the transport checks that a script run
+  on the page it addressed really ran there, and fails closed (typed `blocked`)
+  otherwise. `collect doctor` also says when the profile does not match the
+  server's schema (`pageId` against `pageIdx`).
+- **`chrome-devtools-index`** is the fallback for servers that return no page
+  id: they name pages by index. It works in **exclusive mode only** (a browser
+  session no other client drives). A page is found once, by its exact marker
+  URL. After that, ownership is continuity: right before each call the pages are
+  listed again, the count must be the one this transport's own opens and
+  closes produce, and the page must still be at its index; a page that has not
+  been navigated yet must still show its exact marker, so another page at the
+  same index is never accepted. A different URL on a navigated page is a
+  transition, checked for a verification page first. If continuity cannot be
+  re-established nothing is done and the error is a typed `blocked` one. Every
+  index-based mutation, cleanup included, runs under the ownership lock: if
+  cleanup cannot get it within its deadline it does not close by index, and
+  `leftOpen()` reports the tab (the CLI prints a warning).
+  When the browser is shared, use `tab-tools` or `chrome-devtools`.
+
+### Behaviour
+
+- `evaluate(page, script)`: `script` is an expression (`document.title`) or a
+  function body that returns (`const a = 1; return a`); the transport compiles
+  it, without running it, to tell which. The value must be JSON. A `truncated: true` result is an error (`empty`, with the
+  reason), never used silently. `isError: true`, a JSON-RPC error (`-32603`) and
+  a timeout are `TransportError`s.
+- `fetchInPage(page, request)`: only GET and HEAD. It navigates the tab to the
+  target origin first when needed, then runs a same-origin `fetch` in the page
+  and returns `{ status, headers, body, url }` (text bodies). A cross-origin
+  redirect or a CORS failure has cause `blocked`. A response header that
+  demands a verification (`cf-mitigated: challenge`, an `x-amzn-waf-action` of
+  `captcha` or `challenge`) is a `challenge`, recognised from the headers
+  alone, before the body is read. Otherwise only a bounded prefix (at most
+  `maxBodyChars`) of the body is read; a larger body is cut off and is an
+  `empty` error (its head is still checked for a verification page).
+- Tabs: every tab is created on a unique marker URL
+  (`data:text/html,collect-<random uuid>`, a tiny document that loads at once),
+  one per `open`, closed by `close`. When `open` fails after creating the tab it
+  closes it before throwing. When a create fails, times out or is cancelled
+  without the tab id being learned, the tabs are listed and any whose URL is
+  exactly that marker is closed.
+- Late creates: `closeAll()` closes the tabs still open, lets creates still in
+  flight settle (or reach their own deadline), sweeps, and, if a create that
+  gave up left its tab unaccounted for, waits `lateCreateGraceMs` (3 s) and
+  sweeps once more. **Without a list tool this is impossible**: a tab whose
+  creation timed out cannot be found afterwards. `canList()` tells, and
+  `collect doctor` reports it.
+- Cleanup survives cancellation: closing and listing use their own deadline
+  (`cleanupTimeoutMs`, 5 s) and ignore the run's `signal`.
+- Pace: before each page action (open, evaluate, fetch, each scroll step) a
+  wait drawn between `pace.minMs` and `pace.maxMs` (defaults 2 s and 6 s;
+  `random` and `clock` are injectable). Reservations go through one queue, so
+  concurrent actions never share a slot. `waitFor` polls no faster than
+  `pace.pollMinMs` (500 ms), with a random extra up to `pollMaxMs`, and what is
+  left of its deadline bounds each poll.
+- Page budget: `maxPages` (default 100) is reserved under the lock before a tab
+  is created (concurrent opens at the cap: exactly the free slots succeed) and
+  enforced at navigation boundaries: the navigation that would exceed it is
+  refused before it happens. Redirect
+  hops the browser followed and page transitions (a URL other than the expected
+  one after an action) are counted, so the next navigation can be refused.
+- Challenges: after a navigation, after each evaluate, each scroll step, each
+  `waitFor` poll and the evaluation of each `fetchInPage`, and before acting on a page that moved to another URL,
+  the page is checked for a bot-check interstitial (`CHALLENGE_SCRIPT`): a
+  challenge form or running-check container, on a short page (under 3 000
+  characters of text) a turnstile or captcha widget or iframe (a normal article
+  can carry a captcha badge, so a long page is never judged on it), a title such as "Just a moment" or "Attention required", or a short
+  page (under 3 000 characters) that asks to verify the visitor, says the
+  browser is being checked or mentions a captcha. A fetched response is checked
+  the same way (`detectChallengeInBody`, `challengeInHeaders`). The error has
+  cause `challenge`, which the engine turns into a hard stop of the connector;
+  nothing is bypassed. A long article that talks about captchas is not a
+  challenge.
+- Outward-facing URLs (the `url` of an error, the final URL of a fetch, `openPages()`) are scrubbed; the raw URL is used for navigation only.
+- Read-only: the transport has no click, type or form operation, and
+  `fetchInPage` refuses anything but GET and HEAD.
+- `probe()` (used by `collect doctor`): opens a probe tab, navigates it to a
+  safe `data:` URL, evaluates `1+1` in it and closes it. A probe tab that cannot
+  be closed is an error (the browser is not healthy), not something to swallow.
+
+### Trust boundary
+
+`evaluate` runs the connector's own script in the page, so a connector can do
+anything a script in that page can do. Connectors are trusted code: they are
+written or reviewed by whoever runs them, and the transport is not a sandbox
+for them. What the transport guarantees is the surface it exposes (no click,
+type, fill or form helper, GET and HEAD only for `fetchInPage`, only tabs it
+opened), and the read-only rule binds connector authors: a connector must
+never open a compose or publish field, and must not use `evaluate` to submit,
+post or change anything. Do not run a connector you do not trust against a
+browser that holds a logged-in session.
+
+A connector with `access: { level: "session", site }` may declare
+`sessionCheck: { url, evaluate }`. `collect doctor` opens `url` and runs
+`evaluate` (a function body) in the page, wrapped there: an exception is caught
+in the page, and only one of three fixed codes leaves it: `open` (the body
+returned exactly `true`), `none` (anything else) or `error` (it threw). The
+report uses four fixed words, `open`, `none`, `unknown` and `error`, and never
+repeats page text or error messages. A check must answer from what the page
+shows, never return cookies or tokens.
+
 ## Recipe sampling
 
 `recipe.sampling` thins the candidate items a connector's `parse` returns from

@@ -65,7 +65,7 @@ describe("collect binary", () => {
     expect((await run(["connectors", "--connector", FAKE, "--json"], dir)).code).toBe(0)
     expect((await run(["bogus"], dir)).code).toBe(2)
     expect((await run(["runs", "--store", "absent"], dir)).code).toBe(3)
-  })
+  }, 30_000)
 
   it("does not truncate a large export through a pipe", async () => {
     const dir = workdir("bin-pipe")

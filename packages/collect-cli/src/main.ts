@@ -20,8 +20,10 @@ const HELP = `collect: collect public posts and articles with provenance (v${VER
 Commands:
   init <store>                 Create a store
   connectors                   List the connectors that are registered or loaded
-  doctor [recipe.yaml]         Check connectors: access level, secret (name only), transports
+  doctor [recipe.yaml]         Check connectors: access level, secret (name only), transports, browser session
                                [--source id]... (default: every registered connector)
+                               With a browser configured: lists its tools, opens and closes a blank tab,
+                               and asks each session connector whether its site has an open session.
   run [recipe.yaml]            Run a recipe
                                [--source id]... [--query text]... [--subject label] [--max n]
                                [--dry-run] [--store path]
@@ -34,6 +36,19 @@ Commands:
   reparse --into <new store>   Rebuild items, observations, actors and pickups from stored raws.
                                No network; the source store is never modified. The copy keeps the run
                                records of its raws for reparsing again; it is not meant for resume.
+
+Browser (run, resume, doctor), over an MCP server for an already-connected browser:
+  --browser-mcp url            streamable-HTTP endpoint ($COLLECT_BROWSER_MCP)
+  --browser-profile name       chrome-devtools (default, stable page ids), chrome-devtools-index (older
+                               servers that name pages by index; exclusive mode) or tab-tools
+                               ($COLLECT_BROWSER_PROFILE)
+  --browser-proxy-tool name    reach the browser tools through one tool taking { alias, toolName, args }
+  --browser-alias name         alias sent to the proxy tool (both go together)
+  --browser-instance name      browser instance sent with every call (tab-tools)
+  --browser-pace min-max       wait between page actions in ms, e.g. 2000-6000 (default; $COLLECT_BROWSER_PACE)
+  --browser-header 'Name: v'   extra header, e.g. authorisation (repeatable; $COLLECT_BROWSER_HEADER, one
+                               per line). Values never appear in output.
+  The browser only reads pages: no clicks, no typing, no forms.
 
 Options on every command:
   --json         machine output on stdout (progress stays on stderr)

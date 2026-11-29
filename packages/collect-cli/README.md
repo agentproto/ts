@@ -75,8 +75,50 @@ set.
 
 ### Transports
 
-`http` and `api` are wired. The browser transport is not available in this
-version: `doctor` says so, and a connector that needs it is reported unusable.
+`http` and `api` are always wired. The `browser` transport is wired when a
+browser MCP endpoint is given (run, resume and doctor):
+
+| Flag | Environment | Meaning |
+|---|---|---|
+| `--browser-mcp <url>` | `COLLECT_BROWSER_MCP` | streamable-HTTP MCP endpoint of an already-connected browser |
+| `--browser-profile <name>` | `COLLECT_BROWSER_PROFILE` | `chrome-devtools` (default: chrome-devtools-mcp v1.14 and later, stable page ids), `chrome-devtools-index` (older servers that name pages by index; exclusive mode) or `tab-tools` |
+| `--browser-proxy-tool <name>` `--browser-alias <alias>` | `COLLECT_BROWSER_PROXY_TOOL`, `COLLECT_BROWSER_ALIAS` | reach the browser tools through one tool taking `{ alias, toolName, args }` (the two go together) |
+| `--browser-instance <name>` | `COLLECT_BROWSER_INSTANCE` | instance sent with every call (`tab-tools`) |
+| `--browser-header 'Name: value'` | `COLLECT_BROWSER_HEADER` (one per line) | extra header, repeatable, for authentication |
+| `--browser-pace <min>-<max>` | `COLLECT_BROWSER_PACE` | wait between page actions in ms (default `2000-6000`) |
+
+Header values, and the user, password and query values of the endpoint URL,
+are scrubbed from all output (do not put a token in the URL path: the path is
+printed by `doctor`). The browser only reads pages, in new background tabs that are closed
+at the end of the run, even when it fails or is interrupted. A verification
+page stops the connector and is never bypassed.
+
+`collect doctor --browser-mcp <url> ...` connects, lists the tools, checks that
+every tool the profile needs exists (`list_pages` included, `select_page` too
+for `chrome-devtools-index`; through a proxy tool, that the proxy tool exists)
+and that the profile matches how the server names pages (`pageId` or `pageIdx`), then
+runs one probe through the same direct or proxy path a run uses: it opens a
+probe tab, navigates it to a safe `data:` URL, evaluates `1+1` in it and closes
+it; a probe tab that cannot be closed makes the browser unhealthy (exit 1), and disposal is still tried. It also says whether the browser can list tabs: without that, a tab whose
+creation times out cannot be found and closed afterwards. Then, for each
+requested `session` connector, it runs the connector's `sessionCheck` page-side
+and reports `open`, `none`, `unknown` (no check, or a verification page) or
+`error` (the check could not run). Only a fixed code crosses back from the page
+(`open` only for exactly `true`) and no page text or error message is reported.
+`none` makes the connector unusable (exit 1), as does a browser that was asked
+for and does not work; the JSON `ok` and the exit code come from the same test.
+Without a browser, a connector that needs one is reported unusable.
+
+On cancellation (Ctrl-C, SIGTERM) the run stops and every tab it opened is
+closed with its own short deadline, including a tab whose creation was still
+in flight; `collect resume <runId>` then finishes the run. The `chrome-devtools`
+profile routes every call by the page's stable id and never changes the
+browser's selection; the `chrome-devtools-index` fallback works in exclusive mode
+only (a browser session no other client drives), fails closed when it cannot
+re-establish ownership of its page, and, if it cannot get its lock in time on
+cleanup, leaves a tab open rather than close one by index (a warning says so).
+Use `tab-tools` or `chrome-devtools` for a shared browser.
+
 `--rate-ms <n>` sets the minimum gap between two requests to one host
 (default 1000).
 
