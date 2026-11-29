@@ -244,6 +244,7 @@ import {
   readInstallIcon,
   servedInstallIcons,
 } from "./app-ui-install.js"
+import { parseAppUiPagePath } from "./app-ui-page-path.js"
 import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "./app-ui-placeholder.js"
 import {
   IMMUTABLE_CACHE_CONTROL,
@@ -6707,9 +6708,10 @@ export async function startHttpServer(
             else await handleAppIcon(res, installAppId, Number(iconMatch![2]), opts.appRegistry)
             return
           }
-          const uiMatch = path.match(APP_UI_PAGE_RE)
+          const uiMatch = parseAppUiPagePath(path)
           if (uiMatch && req.method === "GET") {
-            if (appUiShellBlocked(decodeURIComponent(uiMatch[1]!))) return
+            const uiAppId = decodeURIComponent(uiMatch.rawAppId)
+            if (appUiShellBlocked(uiAppId)) return
             // No `authorize()` call here (unlike /tool-call and
             // /external-blob below): this exact route is the P0 tunnel-auth
             // gate's static-shell exemption (`tunnelBearerAllowed`'s doc) —
@@ -6719,9 +6721,10 @@ export async function startHttpServer(
             await handleAppUiPage(
               req,
               res,
-              decodeURIComponent(uiMatch[1]!),
+              uiAppId,
               opts.appRegistry,
               [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])],
+              uiMatch.subpath.length > 0,
             )
             return
           }
@@ -14758,6 +14761,7 @@ async function handleAppUiPage(
   appId: string,
   appRegistry: AppRegistry,
   frameAncestors: readonly string[],
+  isSubpath = false,
 ): Promise<void> {
   const app = appRegistry.getApp(appId)
   // `?sessionId=` — only consulted by the live-session builtin
@@ -14846,12 +14850,12 @@ async function handleAppUiPage(
       const base = appBasePath(reqPath)
       const { icons, served } = base ? await servedInstallIcons(app) : { icons: [], served: [] }
       rep = await appUiRepresentations.get(
-        `page\0${uiPath}\0${baseUrl}\0${variant ?? ""}\0${base ?? ""}\0${JSON.stringify(app.ui.install ?? null)}\0${JSON.stringify(icons)}\0${served.join()}`,
+        `page\0${uiPath}\0${baseUrl}\0${variant ?? ""}\0${base ?? ""}\0${isSubpath ? "sub" : ""}\0${JSON.stringify(app.ui.install ?? null)}\0${JSON.stringify(icons)}\0${served.join()}`,
         `${st.mtimeMs}:${st.size}`,
         async () => {
           const raw = await readFile(uiPath, "utf8")
           const tags = base ? installHeadTags(raw, app, base, appleIconIndex(icons, served)) : ""
-          return appUiPageRepresentation(injectIntoHead(raw, tags), baseUrl, variant)
+          return appUiPageRepresentation(injectIntoHead(raw, tags), baseUrl, variant, isSubpath ? base : undefined)
         },
       )
     } else {
@@ -14861,9 +14865,15 @@ async function handleAppUiPage(
       // different pinned sessions land in distinct LRU slots instead of
       // repeatedly evicting one shared "builtin\0live_session\0..." entry.
       rep = await appUiRepresentations.get(
-        `builtin\0${appId}\0${baseUrl}\0${variant ?? ""}\0${sessionIdParam ?? ""}`,
+        `builtin\0${appId}\0${baseUrl}\0${variant ?? ""}\0${sessionIdParam ?? ""}\0${isSubpath ? "sub" : ""}\0${isSubpath ? (appBasePath((req.url ?? "").split("?")[0] ?? "") ?? "") : ""}`,
         html,
-        () => appUiPageRepresentation(html, baseUrl, variant),
+        () =>
+          appUiPageRepresentation(
+            html,
+            baseUrl,
+            variant,
+            isSubpath ? appBasePath((req.url ?? "").split("?")[0] ?? "") : undefined,
+          ),
       )
     }
   } catch (err) {
@@ -14918,11 +14928,6 @@ async function handleAppUiPage(
   }
   sendRepresentation(req, res, rep, headers)
 }
-
-/** `GET /apps/:appId/ui` — the page route. `(.+)` (not `[^/]+`): appIds are
- *  `@scope/name`, so both the literal-slash and the %2F-encoded spelling
- *  route; optional trailing slash for a basepath-mounted SPA's reload. */
-const APP_UI_PAGE_RE = /^\/apps\/(.+)\/ui\/?$/
 
 /** `GET /store`'s redirect target: `/apps/@agentproto/store/ui` (the @ kept
  *  literal, the `/`s kept — the standalone route's `(.+)` appId group accepts
@@ -15019,7 +15024,7 @@ async function handleAppIcon(
  *  a malformed asset path) stays gated. */
 function isAppUiShellRequest(method: string, path: string): boolean {
   if (method !== "GET") return false
-  if (APP_UI_PAGE_RE.test(path)) return true
+  if (parseAppUiPagePath(path) !== undefined) return true
   if (APP_MANIFEST_RE.test(path) || APP_ICON_RE.test(path)) return true
   const asset = path.match(APP_UI_ASSET_RE)
   return asset !== null && isValidAppUiAssetName(asset[2]!)
@@ -15033,8 +15038,17 @@ function appUiPageRepresentation(
   raw: string,
   baseUrl: string,
   variant: string | undefined,
+  subpathBase?: string,
 ): EncodedRepresentation {
-  const body = Buffer.from(injectStandaloneAppBridge(raw, baseUrl), "utf8")
+  let html = injectStandaloneAppBridge(raw, baseUrl)
+  // A page served below `/ui/<...>` cannot reach `./tool-call` relatively
+  // (it would resolve under the sub-path), so the bridge's call is pinned to
+  // the app's own route. `/ui` itself keeps the relative form, byte for byte.
+  if (subpathBase !== undefined) {
+    const target = JSON.stringify(`${subpathBase}/tool-call`).replace(/</g, "\\u003c")
+    html = html.replace('fetch("./tool-call"', () => `fetch(${target}`)
+  }
+  const body = Buffer.from(html, "utf8")
   return createEncodedRepresentation(body, { compressible: true, etag: strongEtag(body, variant) })
 }
 
