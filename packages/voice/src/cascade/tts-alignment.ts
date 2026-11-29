@@ -103,14 +103,19 @@ export class TtsAlignment {
       }
       const { start, end } = locate(text, seg.text, cursor)
       const len = end - start
-      // A sentence that produced no audio is never counted as heard.
-      if (seg.complete && seg.ms > 0 && remaining >= seg.ms) {
+      // A sentence that produced no audio takes no playback time: it is passed
+      // over, and what follows is judged on the audio that remains.
+      if (seg.complete && seg.ms === 0) {
+        cursor = end
+        continue
+      }
+      if (seg.complete && remaining >= seg.ms) {
         cursor = end
         remaining -= seg.ms
         continue
       }
       const chars =
-        seg.complete && seg.ms > 0
+        seg.complete
           ? Math.floor((len * remaining) / seg.ms)
           : Math.min(len, Math.floor((remaining / 1000) * this.cps))
       cursor = Math.min(text.length, start + chars)

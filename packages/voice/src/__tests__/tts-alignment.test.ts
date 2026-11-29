@@ -87,4 +87,18 @@ describe("TtsAlignment", () => {
     a.endSentence()
     expect(a.split(0).heardText).toBe("")
   })
+
+  it("a silent sentence before a played one does not make the rest unheard", () => {
+    const a = new TtsAlignment({ charsPerSecond: 12 })
+    a.text("Silent. Next sentence here.")
+    a.beginSentence("Silent.")
+    a.endSentence()
+    a.beginSentence("Next sentence here.")
+    a.addAudio(1000)
+    a.endSentence()
+    const r = a.split(500)
+    expect(r.heardText.startsWith("Silent.")).toBe(true)
+    expect(r.heardText.length).toBeGreaterThan("Silent.".length)
+    expect(r.heardText + r.unheardText).toBe("Silent. Next sentence here.")
+  })
 })
