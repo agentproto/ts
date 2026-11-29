@@ -18,9 +18,12 @@ import {
   parseOfferUrl,
   deriveOfferTokens,
   deriveEpochTokens,
+  deriveRecoveryTokens,
   currentEpoch,
   derivePairRoot,
+  type PairingRecovery,
   type PairingSession,
+  type PersistedState,
 } from "@agentproto/secrets/pairing"
 import { connect } from "./frame-harness.js"
 
@@ -63,8 +66,15 @@ export async function acceptHandshake(
   daemonEd25519Pub: string,
   authToken: string,
   name: string,
+  extras: { recovery?: PairingRecovery; persisted?: PersistedState } = {},
 ): Promise<{ client: TunnelClient; session: PairingSession }> {
-  const started = await startClientHandshake({ daemonX25519Pub, daemonEd25519Pub, authToken, clientName: name })
+  const started = await startClientHandshake({
+    daemonX25519Pub,
+    daemonEd25519Pub,
+    authToken,
+    clientName: name,
+    ...extras,
+  })
   let session: PairingSession | null = null
   const wrapped = await clientHandshakeOverSink(
     raw,
@@ -84,6 +94,7 @@ export async function pairViaOffer(
   rv: FakeRendezvous,
   offerUrl: string,
   name: string,
+  extras: { recovery?: PairingRecovery; persisted?: PersistedState } = {},
 ): Promise<{ client: TunnelClient; pairRoot: string; daemon: { x: string; ed: string } }> {
   const parsed = await parseOfferUrl(offerUrl)
   const tokens = await deriveOfferTokens(parsed.secret)
@@ -94,6 +105,7 @@ export async function pairViaOffer(
     parsed.daemonEd25519Pub,
     tokens.auth,
     name,
+    extras,
   )
   return {
     client,
@@ -108,9 +120,30 @@ export async function reconnect(
   pairRoot: string,
   daemon: { x: string; ed: string },
   name: string,
+  extras: { recovery?: PairingRecovery; persisted?: PersistedState } = {},
 ): Promise<TunnelClient> {
   const epoch = await deriveEpochTokens(pairRoot, currentEpoch())
   const raw = await rv.dialClient(epoch.route)
-  const { client } = await acceptHandshake(raw, daemon.x, daemon.ed, epoch.auth, name)
+  const { client } = await acceptHandshake(raw, daemon.x, daemon.ed, epoch.auth, name, extras)
   return client
+}
+
+/** Client side of a recovery: the recovery route to dial, the recovery auth to
+ *  prove, and the NEXT registration the rotation installs. Returns the new
+ *  pair root derived from the fresh session. */
+export async function recoverWith(
+  rv: FakeRendezvous,
+  secret: string,
+  next: PairingRecovery,
+  daemon: { x: string; ed: string },
+  name: string,
+  extras: { persisted?: PersistedState } = {},
+): Promise<{ client: TunnelClient; pairRoot: string }> {
+  const tokens = await deriveRecoveryTokens(secret)
+  const raw = await rv.dialClient(tokens.route)
+  const { client, session } = await acceptHandshake(raw, daemon.x, daemon.ed, tokens.auth, name, {
+    recovery: next,
+    ...extras,
+  })
+  return { client, pairRoot: await derivePairRoot(session) }
 }

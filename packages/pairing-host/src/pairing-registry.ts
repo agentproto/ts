@@ -59,6 +59,27 @@
  * the proof and be served.) The stored `fingerprint` (of the first handshake's
  * ephemeral key) is a stable display/revocation handle, not an auth input.
  *
+ * ## Recovery (a browser that lost its key)
+ *
+ * A browser can lose its pair root (a webview that does not keep storage, a
+ * Chrome eviction) while the daemon still holds the pairing. The reconnect proof
+ * is derived from that root, so the device could only re-pair by QR. To avoid
+ * that, a client may register, at first contact, a RECOVERY secret it keeps
+ * redundantly (cookie + IndexedDB). The daemon stores only
+ * `{route, verifier = sha256(auth), expiresAt, failures}` on the pairing: the
+ * route is the public rendezvous meeting point the secret derives, `auth` is
+ * the proof (sealed in the hello, never stored). A standing loop parks on that
+ * route. A hello whose auth hashes to the verifier proves possession of the
+ * secret (the device fingerprint alone is not a secret and proves nothing); the
+ * daemon then ROTATES the pairing: the new session's pair root replaces the old
+ * (its epoch loops are restarted, so the old key stops working) and the
+ * client's next recovery registration replaces the verifier (the secret is
+ * single-use). Comparison is constant-time, wrong proofs count toward a
+ * ceiling (`recoveryMaxFailures`, reset by any authenticated session) that only throttles further wrong proofs — the route is public to the broker, so wrong proofs must never lock the owner out, the
+ * registration expires (`recoveryTtlMs`, extended by every authenticated
+ * reconnect), and a revoked pairing's tombstone answers the same route with
+ * `pairing_revoked`. A pairing without a registration behaves exactly as before.
+ *
  * ## Legacy (pair/v1) pairings
  *
  * A v1 `pairings.json` is loaded with every record flagged `legacy`: listed and
@@ -119,6 +140,9 @@ import {
   OFFER_VERSION,
   PAIRING_PROTOCOL_OUTDATED_MESSAGE,
   PairingError,
+  recoveryVerifier,
+  type PairingRecovery,
+  type PersistedState,
   type RouteAuthTokens,
 } from "@agentproto/secrets/pairing"
 import {
@@ -169,10 +193,25 @@ export interface PairingRecord {
    *  pairing. Purely informational here — it does not change how this
    *  pairing is served. */
   scope?: "host"
+  /** Recovery registration (see "Recovery"). Absent for a pairing made by a
+   *  client that predates it; never returned by `list()`. */
+  recovery?: PairingRecoveryState
   /** Set on a record returned by `list()` for a local device (see "Local
    *  devices"): it has no rendezvous, `clientPub`/`pairRoot`/`rendezvousUrl`
    *  are empty strings. Never written to the `pairings` array of the file. */
   local?: true
+}
+
+/** Persisted recovery state of one pairing. */
+export interface PairingRecoveryState {
+  /** Public rendezvous route the recovery secret derives. */
+  route: string
+  /** `sha256(auth)` (base64url) of the recovery secret's auth token. */
+  verifier: string
+  /** ISO-8601 end of validity; extended by every authenticated reconnect. */
+  expiresAt: string
+  /** Wrong proofs since the last authenticated session. */
+  failures: number
 }
 
 /** A revoked pairing still answered with `pairing_revoked` until `expiresAt`
@@ -193,6 +232,9 @@ export interface RevokedPairingRecord {
    *  derived from the pair root at revoke time so the root itself need not be
    *  kept. */
   routes: ({ epoch: number } & RouteAuthTokens)[]
+  /** The pairing's recovery route + verifier at revoke time, so a device that
+   *  tries to recover is told `pairing_revoked` rather than left to time out. */
+  recovery?: { route: string; verifier: string }
 }
 
 /** A pairing whose first-contact handshake succeeded but which the operator
@@ -358,6 +400,12 @@ export interface PairingRegistryDeps {
    *  "Revocation" above). Default 14 days; `0` disables tombstones, so a
    *  revoked client just stops finding the daemon. */
   revokedGraceMs?: number
+  /** How long a recovery registration stays valid after it was made or last
+   *  extended by an authenticated reconnect. Default 30 days. */
+  recoveryTtlMs?: number
+  /** Wrong recovery proofs counted (and logged) before further ones are
+   *  throttled. A correct proof is never refused for it. Default 5. */
+  recoveryMaxFailures?: number
 }
 
 export interface PairingRegistry {
@@ -420,6 +468,9 @@ const DEFAULT_RECONNECT_MIN_MS = 1_000
 const DEFAULT_RECONNECT_MAX_MS = 30_000
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 110_000
 const DEFAULT_REVOKED_GRACE_MS = 14 * 86_400_000
+const DEFAULT_RECOVERY_TTL_MS = 30 * 86_400_000
+const DEFAULT_RECOVERY_MAX_FAILURES = 5
+const RECOVERY_THROTTLE_MS = 1_000
 
 function defaultPairingsPath(): string {
   return join(homedir(), ".agentproto", "pairings.json")
@@ -494,6 +545,8 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
   const handshakeTimeoutMs = deps.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS
   const revokedGraceMs = deps.revokedGraceMs ?? DEFAULT_REVOKED_GRACE_MS
   const codeForFingerprint = deps.codeForFingerprint ?? pairingCode
+  const recoveryTtlMs = deps.recoveryTtlMs ?? DEFAULT_RECOVERY_TTL_MS
+  const recoveryMaxFailures = deps.recoveryMaxFailures ?? DEFAULT_RECOVERY_MAX_FAILURES
 
   // Rate-limit dial-failure logging per loop key. A revoked/offline peer's
   // standing reconnect re-dials forever; without this a single dead pairing
@@ -556,6 +609,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     record: PendingPairing
     clientPub: string
     pairRoot: string
+    recovery?: PairingRecovery
     expMs: number
     gate: PendingGate
   }
@@ -803,7 +857,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     tokens: () => RouteAuthTokens | Promise<RouteAuthTokens>
     /** Verify the auth token presented in the sealed hello against this
      *  iteration's `tokens()`. Must be constant-time. */
-    verify: (presented: string, expected: RouteAuthTokens) => boolean
+    verify: (presented: string, expected: RouteAuthTokens) => boolean | Promise<boolean>
     /** Whether to stop after the first successful serve (offers) vs. loop
      *  forever re-parking (reconnect). */
     singleUse: boolean
@@ -823,9 +877,15 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
   function startLoop(spec: LoopSpec): void {
     if (loops.has(spec.key)) return
     const abort = new AbortController()
-    const done = runLoop(spec, abort.signal).catch(err => {
-      log(`[pairing] loop ${spec.key} ended: ${errMsg(err)}`)
-    })
+    const done = runLoop(spec, abort.signal)
+      .catch(err => {
+        log(`[pairing] loop ${spec.key} ended: ${errMsg(err)}`)
+      })
+      .then(() => {
+        // A loop that ended by itself (e.g. an expired recovery registration)
+        // frees its key so it can be started again.
+        if (loops.get(spec.key)?.abort === abort) loops.delete(spec.key)
+      })
     loops.set(spec.key, { abort, done })
   }
 
@@ -1007,6 +1067,22 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
           continue
         }
 
+        // One line per handshake: the short device code and the browser's
+        // `navigator.storage.persisted()` report (diagnostic only). Reconnect
+        // flaps are gated per (loop, value) so a retry storm cannot bury the log.
+        {
+          // `capturedSession` is assigned inside the handshake callback, so TS
+          // narrows it to `never` here; the guard above proved it is set.
+          const handshakeSession = capturedSession as import("@agentproto/secrets/pairing").PairingSession
+          const persisted: PersistedState | "unknown" = handshakeSession.persisted ?? "unknown"
+          const okLine = `[pairing] handshake ok ${codeForFingerprint(ctx.fingerprint)} persisted=${persistedLabel(persisted)}`
+          const out =
+            ctx.mode === "reconnect"
+              ? channelFlapGate.onFailure(`${spec.key}:hs:${persisted}`, okLine)
+              : okLine
+          if (out) log(out)
+        }
+
         serving = true
         const gate = ctx.pending ? pending.get(ctx.fingerprint)?.gate : undefined
         if (gate) gate.live = wrapped
@@ -1152,6 +1228,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
           },
           clientPub: hello.ePub,
           pairRoot,
+          ...(session.recovery ? { recovery: session.recovery } : {}),
           expMs,
           gate: { open: false, live: null },
         })
@@ -1172,7 +1249,87 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
 
   // ── reconnect handling ─────────────────────────────────────────
 
+  function recoveryUsable(rec: PairingRecord): boolean {
+    const r = rec.recovery
+    return (
+      !!r && !rec.legacy && Date.parse(r.expiresAt) > now()
+    )
+  }
+
+  /** The standing connection a recovering device reaches (see "Recovery"). */
+  function startRecoveryLoop(record: PairingRecord): void {
+    if (!record.recovery || record.legacy) return
+    startLoop({
+      key: `recover:${record.fingerprint}`,
+      rendezvousUrl: record.rendezvousUrl,
+      tokens: () => ({ route: record.recovery?.route ?? "", auth: "" }),
+      shouldContinue: () => pairings.get(record.fingerprint) === record && recoveryUsable(record),
+      singleUse: false,
+      verify: async presented => {
+        const reg = record.recovery
+        if (!reg || !recoveryUsable(record)) return false
+        // Constant-time on the HASH of the proof; the proof itself is never stored.
+        // A correct proof is always honoured (until expiry): the route is public to
+        // the broker, so wrong proofs must not be able to lock the owner out.
+        if (constantTimeEqual(await recoveryVerifier(presented), reg.verifier)) return true
+        if (reg.failures < recoveryMaxFailures) {
+          reg.failures += 1
+          if (reg.failures >= recoveryMaxFailures) {
+            log(`[pairing] recovery for ${codeForFingerprint(record.fingerprint)}: ${reg.failures} wrong proofs, throttling further ones`)
+          }
+          void persist().catch(err => log(`[pairing] recovery failure persist failed: ${errMsg(err)}`))
+        } else {
+          // Past the ceiling: slow every further guess (256-bit secret, so guessing is
+          // infeasible anyway) without burning the owner's budget or the disk.
+          await new Promise(resolve => setTimeout(resolve, RECOVERY_THROTTLE_MS))
+        }
+        return false
+      },
+      onPaired: async (session, _hello) => {
+        const current = pairings.get(record.fingerprint)
+        const next = session.recovery
+        if (current !== record || !record.recovery) throw new Error("pairing no longer recoverable")
+        if (!next) throw new Error("recovery hello carried no renewed secret")
+        for (const other of pairings.values()) {
+          if (other !== record && other.recovery?.route === next.route) {
+            throw new Error("recovery route already in use")
+          }
+        }
+        // Rotate: the new session's root replaces the old one and the secret is
+        // renewed; revert in memory if the write fails so memory = disk.
+        const before = { pairRoot: record.pairRoot, recovery: record.recovery, lastSeen: record.lastSeen }
+        record.pairRoot = await derivePairRoot(session)
+        record.recovery = {
+          route: next.route,
+          verifier: next.verifier,
+          expiresAt: new Date(now() + recoveryTtlMs).toISOString(),
+          failures: 0,
+        }
+        record.lastSeen = new Date(now()).toISOString()
+        try {
+          await persist()
+        } catch (err) {
+          Object.assign(record, before)
+          throw err
+        }
+        // The old key must stop working: drop the epoch loops parked on (and any
+        // channel served with) the previous root, and park on the new one.
+        await stopLoop(`pair:${record.fingerprint}:cur`)
+        await stopLoop(`pair:${record.fingerprint}:prev`)
+        startReconnectLoops(record)
+        log(`[pairing] recovered ${record.fingerprint} (${record.name}): key rotated`)
+        return {
+          mode: "reconnect",
+          fingerprint: record.fingerprint,
+          name: record.name,
+          ...(record.scope ? { scope: record.scope } : {}),
+        }
+      },
+    })
+  }
+
   function startReconnectLoops(record: PairingRecord): void {
+    startRecoveryLoop(record)
     // Two standing connections — current + previous epoch — so a client whose
     // clock sits on either side of the UTC-day boundary can still splice.
     for (const slot of ["cur", "prev"] as const) {
@@ -1191,6 +1348,11 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
           const existing = pairings.get(record.fingerprint)
           if (existing) {
             existing.lastSeen = new Date(now()).toISOString()
+            if (existing.recovery) {
+              existing.recovery.expiresAt = new Date(now() + recoveryTtlMs).toISOString()
+              existing.recovery.failures = 0
+              startRecoveryLoop(existing)
+            }
             await persist().catch(err => log(`[pairing] lastSeen persist failed: ${errMsg(err)}`))
           }
           // Silence unused-session lint while keeping the signature uniform.
@@ -1207,6 +1369,21 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
   }
 
   function startTombstoneLoops(rec: RevokedPairingRecord): void {
+    const recovery = rec.recovery
+    if (recovery) {
+      startLoop({
+        key: `revoked:${rec.fingerprint}:recover`,
+        rendezvousUrl: rec.rendezvousUrl,
+        tokens: () => ({ route: recovery.route, auth: "" }),
+        shouldContinue: () => revoked.get(rec.fingerprint) === rec && tombstoneLive(rec),
+        singleUse: false,
+        verify: async presented => constantTimeEqual(await recoveryVerifier(presented), recovery.verifier),
+        reject: revokedFrame(),
+        onPaired: async () => {
+          throw new Error("unreachable: a tombstone never serves")
+        },
+      })
+    }
     for (const slot of ["cur", "prev"] as const) {
       const epochOf = () => (slot === "cur" ? currentEpoch(now()) : currentEpoch(now()) - 1)
       const tokensFor = () => rec.routes.find(r => r.epoch === epochOf())
@@ -1288,6 +1465,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
         expiresAt: new Date(expiresAt).toISOString(),
         routes,
       }
+      if (target.recovery) tombstone.recovery = { route: target.recovery.route, verifier: target.recovery.verifier }
       revoked.set(target.fingerprint, tombstone)
     }
     await persist()
@@ -1295,6 +1473,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     // `pairing_revoked` before it closes (see waitClosed).
     await stopLoop(`pair:${target.fingerprint}:cur`, REVOKED)
     await stopLoop(`pair:${target.fingerprint}:prev`, REVOKED)
+    await stopLoop(`recover:${target.fingerprint}`, REVOKED)
     if (tombstone) startTombstoneLoops(tombstone)
     log(`[pairing] revoked ${target.fingerprint} (${target.name})`)
     return true
@@ -1330,6 +1509,16 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
       pairRoot: entry.pairRoot,
       rendezvousUrl: entry.record.rendezvousUrl,
       ...(entry.record.scope ? { scope: entry.record.scope } : {}),
+      ...(entry.recovery
+        ? {
+            recovery: {
+              route: entry.recovery.route,
+              verifier: entry.recovery.verifier,
+              expiresAt: new Date(now() + recoveryTtlMs).toISOString(),
+              failures: 0,
+            },
+          }
+        : {}),
     }
     pairings.set(record.fingerprint, record)
     revoked.delete(record.fingerprint)
@@ -1372,7 +1561,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     sweepExpiredPending()
     await refreshLocalDevices()
     return [
-      ...Array.from(pairings.values()).map(r => ({ ...r })),
+      ...Array.from(pairings.values()).map(({ recovery: _recovery, ...r }) => ({ ...r })),
       ...Array.from(localDevices.values()).map(localDeviceView),
     ]
   }
@@ -1643,6 +1832,10 @@ function isEnoent(err: unknown): boolean {
     "code" in err &&
     (err as { code?: unknown }).code === "ENOENT"
   )
+}
+
+function persistedLabel(state: PersistedState | "unknown"): string {
+  return state
 }
 
 function errMsg(err: unknown): string {

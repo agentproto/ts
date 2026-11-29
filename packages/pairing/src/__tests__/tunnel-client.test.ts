@@ -16,6 +16,7 @@ import { connect, type TunnelClient, type StateChange } from "../client.js"
 import { createMemoryCredentialStore, type PairCredential } from "../credential.js"
 import { TunnelClientError } from "../errors.js"
 import { inspectOffer, pairFromOffer } from "../pair.js"
+import { createMemoryRecoveryStore, recoverPairing } from "../recovery.js"
 import { bigBody, countingWebSocket, readAll, sha256, startDaemon, type Daemon } from "./harness.js"
 
 const FAST = { reconnectMinMs: 50, reconnectMaxMs: 200, handshakeTimeoutMs: 3_000, greetingTimeoutMs: 3_000 }
@@ -436,4 +437,86 @@ describe("TunnelClient connection lifecycle", () => {
     await new Promise(r => setTimeout(r, 400))
     expect(sockets.length).toBeLessThanOrEqual(n + 1)
   }, 30_000)
+})
+
+describe("recoverPairing", () => {
+  it("reattaches a browser that lost its credential, with a fresh key and a renewed secret", async () => {
+    const d = await startDaemon({ autoConfirmPending: true })
+    daemon = d
+    const { WebSocket } = countingWebSocket()
+    const pending = await pairFromOffer(await d.offer(), {
+      WebSocket,
+      clientName: "phone@test",
+      recoveryStore: createMemoryRecoveryStore(),
+    })
+    const first = await pending.confirm()
+    await vi.waitFor(() => expect(d.rendezvous.stats.parked).toBeGreaterThanOrEqual(2))
+
+    // The browser forgot everything but the recovery record.
+    const recoveryStore = createMemoryRecoveryStore([pending.recovery!])
+    const store = createMemoryCredentialStore()
+    const recovered = await recoverPairing(pending.recovery!, { recoveryStore, store, WebSocket, ...FAST })
+    expect(recovered.fingerprint).toBe(first.fingerprint)
+    expect((await store.get(recovered.id))?.pairRoot).toBeDefined()
+    // The secret was renewed and the write-ahead cleared.
+    const kept = await recoveryStore.get(first.fingerprint)
+    expect(kept?.secret).not.toBe(pending.recovery!.secret)
+    expect(kept?.pending).toBeUndefined()
+
+    // The new credential serves requests.
+    const client = connect(recovered, { WebSocket, ...FAST })
+    clients.push(client)
+    await client.ready()
+    expect((await client.fetch(new Request("http://x/hello"))).status).toBeLessThan(500)
+
+    // The OLD key no longer reaches the daemon; the spent secret neither.
+    const stale = connect(first, { WebSocket, ...FAST })
+    clients.push(stale)
+    const outcome = await Promise.race([
+      stale.ready().then(() => "connected"),
+      new Promise<string>(resolve => setTimeout(() => resolve("still not connected"), 2_500)),
+    ])
+    expect(outcome).toBe("still not connected")
+    await expect(
+      recoverPairing(pending.recovery!, {
+        recoveryStore: createMemoryRecoveryStore(),
+        WebSocket,
+        ...FAST,
+        dialTimeoutMs: 1_000,
+        handshakeTimeoutMs: 1_000,
+        greetingTimeoutMs: 1_000,
+      }),
+    ).rejects.toMatchObject({ code: "offline" })
+  }, 30_000)
+
+  it("tells a revoked device so and forgets its recovery record", async () => {
+    const d = await startDaemon({ autoConfirmPending: true })
+    daemon = d
+    const { WebSocket } = countingWebSocket()
+    const pending = await pairFromOffer(await d.offer(), {
+      WebSocket,
+      clientName: "phone@test",
+      recoveryStore: createMemoryRecoveryStore(),
+    })
+    await pending.confirm()
+    await vi.waitFor(() => expect(d.rendezvous.stats.parked).toBeGreaterThanOrEqual(2))
+    expect(await d.registry.revoke("phone@test")).toBe(true)
+    const recoveryStore = createMemoryRecoveryStore([pending.recovery!])
+    await expect(recoverPairing(pending.recovery!, { recoveryStore, WebSocket, ...FAST })).rejects.toMatchObject({
+      code: "revoked",
+    })
+    expect(await recoveryStore.get(pending.recovery!.fingerprint)).toBeUndefined()
+  }, 30_000)
+})
+
+describe("recovery registration is opt-in", () => {
+  it("registers nothing without a recoveryStore", async () => {
+    const d = await startDaemon({ autoConfirmPending: true })
+    daemon = d
+    const { WebSocket } = countingWebSocket()
+    const pending = await pairFromOffer(await d.offer(), { WebSocket, clientName: "phone@test" })
+    expect(pending.recovery).toBeUndefined()
+    await pending.confirm()
+    await vi.waitFor(() => expect(d.rendezvous.stats.parked).toBe(2)) // cur + prev only
+  }, 20_000)
 })

@@ -22,11 +22,14 @@
 import {
   connect,
   createIndexedDbCredentialStore,
+  recoverPairing,
   TunnelClientError,
+  type PairCredential,
   type StateChange,
   type TunnelClient,
 } from "@agentproto/pairing"
 import { pageMode, scopeCredentialStore } from "./lib/host"
+import { pageRecoveryStore } from "./lib/recovery"
 import {
   CONTROL_CENTER_PATH,
   isOutdatedPairingError,
@@ -50,6 +53,13 @@ const prefix = scope.slice(0, -1) // "/d/<id>"
 
 // On a daemon origin this only ever yields that daemon's credential (§5.8).
 const store = scopeCredentialStore(createIndexedDbCredentialStore(), pageMode(self.location.hostname))
+// The redundant recovery copies (cookie read through `cookieStore` where the
+// worker has it, plus IndexedDB). See lib/recovery.ts.
+const recoveries = pageRecoveryStore({ document: null, scopeUrl: self.registration.scope })
+/** After a failed recovery attempt, wait this long before dialing again (every
+ *  fetch would otherwise retry it). */
+const RECOVERY_RETRY_MS = 60_000
+let recoveryFailedAt = 0
 let client: TunnelClient | null = null
 let building: Promise<TunnelClient> | null = null
 let notPaired = false
@@ -65,7 +75,12 @@ function getClient(): Promise<TunnelClient> {
     return Promise.resolve(client)
   }
   building ??= (async () => {
-    const credential = isPairingId(id) ? await store.get(id) : undefined
+    let credential = isPairingId(id) ? await store.get(id) : undefined
+    // The browser lost its key but may still hold the recovery secret: get the
+    // pairing back through the daemon, with no QR (a fresh key, a renewed secret).
+    if (!credential && isPairingId(id) && Date.now() - recoveryFailedAt > RECOVERY_RETRY_MS) {
+      credential = await tryRecover()
+    }
     notPaired = !credential
     if (!credential) throw new NotPairedError(`no pairing stored for ${id}`)
     const c = connect(credential, {
@@ -79,6 +94,26 @@ function getClient(): Promise<TunnelClient> {
     building = null
   })
   return building
+}
+
+async function tryRecover(): Promise<PairCredential | undefined> {
+  try {
+    const record = await recoveries.get(id)
+    if (!record) return undefined
+    return await recoverPairing(record, {
+      recoveryStore: recoveries,
+      store,
+      dialTimeoutMs: 6_000,
+      handshakeTimeoutMs: 6_000,
+      greetingTimeoutMs: 6_000,
+    })
+  } catch (err) {
+    recoveryFailedAt = Date.now()
+    // The daemon says this device is unpaired: nothing to recover, and the
+    // record must not keep retrying.
+    if (err instanceof TunnelClientError && err.code === "revoked") await recoveries.delete(id).catch(() => {})
+    return undefined
+  }
 }
 
 function dropClient(): void {
@@ -130,6 +165,7 @@ function onState(c: TunnelClient, change: StateChange): void {
     offlineTimer = null
   }
   // Both terminal: the client stops retrying, and only a new pairing helps.
+  if (state === "revoked") void recoveries.delete(id).catch(() => {})
   if (state === "revoked" || state === "outdated") void leaveControlCenter(state)
   if (state === "offline" && !offlineTimer) {
     offlineTimer = setTimeout(() => {
