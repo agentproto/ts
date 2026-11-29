@@ -204,8 +204,8 @@ export interface HttpCancelFrame {
  *   - SHORT RESPONSES (most HTTP): daemon emits a single `http_response`
  *     with body inline. The buffered `forwardHttp` resolves directly
  *     from this frame.
- *   - STREAMED RESPONSES (text/event-stream, long-lived chunked
- *     transfers, large downloads): daemon emits `http_response_head`
+ *   - STREAMED RESPONSES (text/event-stream, NDJSON, multipart/x-mixed-replace
+ *     such as the live MJPEG feed, long-lived chunked transfers, large downloads): daemon emits `http_response_head`
  *     first with status+headers, then one or more `http_response_chunk`
  *     frames, the last of which has `end: true`. The streaming
  *     `forwardHttpStream` builds a `ReadableStream` from the chunks.

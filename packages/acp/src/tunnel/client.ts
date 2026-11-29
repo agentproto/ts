@@ -173,7 +173,7 @@ export interface TunnelClient {
    * failure; the daemon-reported HTTP status (incl. 5xx) is returned
    * in the resolved value.
    *
-   * Streaming responses (text/event-stream, NDJSON) are buffered into
+   * Streaming responses (text/event-stream, NDJSON, multipart/x-mixed-replace) are buffered into
    * the returned Buffer. For real streaming, use `forwardHttpStream`.
    */
   forwardHttp(req: TunnelHttpRequest): Promise<TunnelHttpResponse>
