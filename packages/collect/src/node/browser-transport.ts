@@ -987,7 +987,10 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     canList: async () => (await listTabs(cleanup)) !== undefined,
 
     async probe() {
+      // The probe tab is the transport's own: it does not spend the run's page budget.
+      const spent = used
       const page = await api.open("about:blank")
+      used = spent
       try {
         const entry = known(page)
         // A safe document that loads at once, with nothing in it.

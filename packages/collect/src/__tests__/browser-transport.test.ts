@@ -836,9 +836,10 @@ describe("page actions", () => {
     expectClean(server, transport)
   })
 
-  it("probes with a safe data URL and 1+1", async () => {
-    const { server, transport } = await setup()
+  it("probes with a safe data URL and 1+1, without spending the page budget", async () => {
+    const { server, transport } = await setup({}, { maxPages: 1 })
     expect(await transport.probe()).toBe(2)
+    expect(transport.pagesUsed()).toBe(0)
     expect(server.calls.some((c) => c.tool === "browser_navigate" && String(c.args.url).startsWith("data:text/html,collect-probe"))).toBe(true)
     expectClean(server, transport)
   })
