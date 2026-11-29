@@ -74,7 +74,13 @@ export function parseAppUiPagePath(path: string): AppUiPagePath | undefined {
  * the browser drops the last path segment (the document), so a page without a
  * trailing slash needs one hop per sub-path segment (`/ui/a/b` is in
  * `/ui/a/`, two hops reach `/apps/<id>/`) and a page with a trailing slash
- * needs one more. Returns undefined for `/ui` itself and for any non-page path.
+ * needs one more.
+ *
+ * Known limits (the target is resolved by the browser, not the server): a page
+ * that rewrites its address bar (adds or drops the trailing slash) before the
+ * first call, or that sets its own `<base href>`, resolves the target against
+ * that URL instead, and lands one or more levels off. Such a page must call
+ * the app route itself, or avoid `<base>`. Returns undefined for `/ui` itself and for any non-page path.
  */
 export function appUiBridgeTarget(path: string): string | undefined {
   const parsed = parseAppUiPagePath(path)

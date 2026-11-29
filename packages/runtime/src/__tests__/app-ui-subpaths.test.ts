@@ -12,6 +12,7 @@ import { join } from "node:path"
 import { createServer, request } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
+import { workBoardApp } from "@agentproto/apps"
 
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
@@ -220,6 +221,32 @@ describe("app UI sub-paths over HTTP", () => {
         }
       }
     })
+  })
+
+  it("applies the same relative bridge target to a builtin panel", async () => {
+    await withServer({ mode: "none" }, async port => {
+      const id = encodeURIComponent(workBoardApp.id!)
+      const base = (await raw(port, "GET", `/apps/${id}/ui`)).body
+      expect(base).toContain('fetch("./tool-call"')
+      const sub = await raw(port, "GET", `/apps/${id}/ui/i/inst-1/view`)
+      expect(sub.status).toBe(200)
+      expect(sub.body).toContain('fetch("../../../tool-call"')
+      const hit = new URL("../../../tool-call", new URL(`https://host.example/d/abc/apps/${id}/ui/i/inst-1/view`))
+      expect(hit.pathname).toBe(`/d/abc/apps/${id}/tool-call`)
+    })
+  })
+
+  it("documents the known limits: trailing-slash rewrite and a page-provided <base href>", () => {
+    const page = "https://host.example/d/abc/apps/my-app/ui/a/b"
+    const target = appUiBridgeTarget("/apps/my-app/ui/a/b")!
+    // Served for `/ui/a/b`, resolved from the same URL: correct.
+    expect(new URL(target, page).pathname).toBe("/d/abc/apps/my-app/tool-call")
+    // A page that rewrites its address bar to add a trailing slash before the
+    // call lands one level too high (a reserved segment, so a 404).
+    expect(new URL(target, `${page}/`).pathname).toBe("/d/abc/apps/my-app/ui/tool-call")
+    // A page that sets its own `<base href=".../ui">` resolves the target
+    // against that base, so it lands above the app route.
+    expect(new URL(target, "https://host.example/d/abc/apps/my-app/ui").pathname).toBe("/d/abc/tool-call")
   })
 
   it("does not serve shapes outside the grammar", async () => {
