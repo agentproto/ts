@@ -5,6 +5,12 @@
  * a simple silence VAD, transcribed, handed to `onTurn`, and the reply PCM is
  * pushed back through the transport as pcm16 audio messages.
  *
+ * The inbound side is split into processors, one module each:
+ * `utterance-buffer.ts` (audio in, VAD facts), `stt-stream-state.ts` (streaming
+ * STT state), `barge-in.ts` (caller speech over a turn) and
+ * `utterance-transcript.ts` (final text of an utterance). This file wires them
+ * and runs the turn.
+ *
  * Left out on purpose, they stay in the host product: the endpoint and
  * backchannel shadows (observation logs, never read by the pipeline). The STT
  * provider labels are injected.
@@ -14,6 +20,10 @@
 import { VOICE_DEFAULTS } from "../defaults.js"
 import type { SttSession } from "./stt-session.js"
 import type { SttDedup } from "./stt-dedup.js"
+import { BargeInDetector } from "./barge-in.js"
+import { SttStreamState } from "./stt-stream-state.js"
+import { rms, UtteranceBuffer } from "./utterance-buffer.js"
+import { transcribeUtterance } from "./utterance-transcript.js"
 
 /** The two calls the pipeline makes on its outbound side. */
 export interface CascadeTransport {
@@ -205,25 +215,6 @@ const BARGE_IN_GAP_MS = V.bargeIn.gapMs.value
 // is declared dead.
 const PLAYBACK_SETTLE_GRACE_MS = V.playback.settleGraceMs.value
 const BACKPRESSURE_GRACE_MS = V.playback.backpressureGraceMs.value
-// Why an utterance was transcribed by the file fallback: no streaming session
-// configured (`disabled`), session not ready when the utterance started or
-// ended (`not_ready`), part of the speech never reached the stream or the
-// stream heard audio the buffer no longer has so its final was discarded
-// (`dirty`), no final in time or the socket dropped (`timeout`), the stream
-// answered with blank text (`empty`).
-type FileReason = "disabled" | "not_ready" | "dirty" | "timeout" | "empty"
-type DirtyCause = "trimmed_speech" | "socket_dropped"
-
-function rms(pcm: Int16Array): number {
-  if (pcm.length === 0) return 0
-  let sum = 0
-  for (let i = 0; i < pcm.length; i++) {
-    const v = pcm[i]!
-    sum += v * v
-  }
-  return Math.sqrt(sum / pcm.length)
-}
-
 export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
   const sampleRate = deps.sampleRate ?? V.audio.inboundSampleRate.value
   const outboundSampleRate = deps.outboundSampleRate ?? V.audio.outboundSampleRate.value
@@ -233,52 +224,29 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
   const preRollSamples = Math.floor(
     ((deps.preRollMs ?? DEFAULT_PRE_ROLL_MS) * sampleRate) / 1000
   )
-  const bargeInEnabled = deps.bargeIn?.enabled ?? true
   const bargeInMinMs = deps.bargeIn?.minSpeechMs ?? DEFAULT_BARGE_IN_MS
-  const bargeInGuardMs = deps.bargeIn?.guardMs ?? DEFAULT_BARGE_IN_GUARD_MS
-  const bargeInRms = deps.bargeIn?.rms ?? DEFAULT_BARGE_IN_RMS
   const queueMaxMs = deps.outboundQueueMaxMs ?? 0
   const playback = deps.playback
   const sttStream = deps.sttStream
   const sttFinalTimeoutMs = deps.sttFinalTimeoutMs ?? V.stt.finalTimeoutMs.value
   const log = deps.logPrefix ?? "[call-pipeline]"
-  const streamLabel = deps.sttStreamLabel ?? "stream"
-  const fileLabel = deps.sttFileLabel ?? "file"
   const msOf = (samples: number) => Math.round((samples / sampleRate) * 1000)
 
-  // Streaming STT state: audio is pushed only for an utterance the local RMS
-  // VAD has opened (so TTS echo during a reply is not streamed), and a commit
-  // promise is kept when the VAD ends the utterance while the pipeline is free.
-  let streamOpen = false
-  // A deferred utterance stops being pushed after its VAD end, so a long
-  // reply does not stream minutes of silence; the caller speaking again
-  // resumes it (see pushFrame), so only silence is ever held back.
-  let streamMuted = false
-  // Quiet samples held back since the stream was muted: the tail of the
-  // buffer, replayed up to the pre-roll when the caller speaks again.
-  let mutedSamples = 0
-  // Some speech of the buffered utterance never reached the stream (socket
-  // dropped mid-utterance, leading noise trimmed after it was streamed): its
-  // transcript would not match the buffer, so the utterance is flushed from
-  // the stream and transcribed from the PCM buffer by file STT instead.
-  let streamDirty = false
-  let streamDirtyCause: DirtyCause | null = null
-  let pendingFinal: Promise<string | null> | null = null
-  // Why the final requested at the VAD end was not taken (file STT will serve).
-  let pendingWhy: FileReason | null = null
-  const markDirty = (cause: DirtyCause) => {
-    streamDirty = true
-    streamDirtyCause ??= cause
-  }
+  // The inbound side is three processors, each owning its own state:
+  //  - `vad`: the audio of the utterance being captured and the VAD facts;
+  //  - `stt`: which of that audio reached the streaming STT, and its final;
+  //  - `barge`: caller speech over a turn that is already talking.
+  // The pipeline wires them and runs the turn (sequential, one at a time).
+  const vad = new UtteranceBuffer({ sampleRate, silenceEndMs, preRollSamples })
+  const stt = new SttStreamState(sttStream, sttFinalTimeoutMs, preRollSamples)
+  const barge = new BargeInDetector({
+    enabled: deps.bargeIn?.enabled ?? true,
+    minSpeechMs: bargeInMinMs,
+    guardMs: deps.bargeIn?.guardMs ?? DEFAULT_BARGE_IN_GUARD_MS,
+    rms: deps.bargeIn?.rms ?? DEFAULT_BARGE_IN_RMS,
+    gapMs: BARGE_IN_GAP_MS,
+  })
 
-  let buffer: Int16Array[] = []
-  let bufferSamples = 0
-  let speechSamples = 0
-  // Quiet samples received since the last loud frame (tail of the buffer).
-  let quietTailSamples = 0
-  let lastLoudAt = 0
-  // Wall-clock instants of the utterance being captured, for the VAD log.
-  let speechStartAt = 0
   let processing = false
   // An utterance ended while a turn was running: its audio stays buffered and
   // is processed the moment the turn settles (see processUtterance's finally).
@@ -292,131 +260,19 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
   let utteranceSeq = 0
   const pending: Array<Promise<void>> = []
 
-  // Barge-in state for the turn currently running.
-  let turnAudioAt = 0 // first outbound audio of the active turn (0 = none yet)
-  let guardFromAt = 0 // last time audio (re)started playing from an empty queue
-  let bargeRunStart = 0 // start of the current run of caller speech (0 = none)
-  let bargeLastLoudAt = 0
-  let bargeTrigger: (() => void) | undefined
-  // Aborts the per-turn barge-in signal (see CallPipelineDeps.onTurn);
-  // distinct from the turn controller so the consumer can tell a real
-  // caller interruption from a watchdog/hang-up abort.
-  let bargeAbort: (() => void) | undefined
-  let bargeRunPeak = 0 // peak frame RMS of the current run of caller speech
-  // Caller-side audio levels over the turn, logged once when it ends so the
-  // barge-in threshold can be calibrated on a real call.
-  let turnPeakRms = 0
-  let turnSoftFrames = 0 // VAD speech (>= 500) below the barge-in threshold
-  let turnBargeFrames = 0 // frames at or above the barge-in threshold
-
-  const drainBuffer = (): Int16Array => {
-    // A deferred utterance keeps collecting quiet frames until its turn gets
-    // its turn: only the end-of-speech silence is worth sending.
-    let excess =
-      quietTailSamples - Math.floor((silenceEndMs * sampleRate) / 1000)
-    while (excess > 0 && buffer.length > 0) {
-      const last = buffer[buffer.length - 1]!
-      if (last.length <= excess) {
-        buffer.pop()
-        bufferSamples -= last.length
-        excess -= last.length
-      } else {
-        buffer[buffer.length - 1] = last.subarray(0, last.length - excess)
-        bufferSamples -= excess
-        excess = 0
-      }
-    }
-    quietTailSamples = 0
-    const out = new Int16Array(bufferSamples)
-    let off = 0
-    for (const chunk of buffer) {
-      out.set(chunk, off)
-      off += chunk.length
-    }
-    buffer = []
-    bufferSamples = 0
-    speechSamples = 0
-    speechStartAt = 0
-    return out
-  }
-
-  // Before the first loud frame only the last `preRollSamples` are worth
-  // keeping: the silence that piles up while the assistant speaks or the caller
-  // listens would otherwise be uploaded to file STT for nothing.
-  const trimLeadingSilence = () => {
-    while (
-      bufferSamples - buffer[0]!.length >= preRollSamples &&
-      buffer.length > 1
-    ) {
-      bufferSamples -= buffer.shift()!.length
-    }
-  }
-
-  // Stream the last `samples` of the buffer (held-back silence) to the stream.
-  const pushTail = (samples: number) => {
-    const tail: Int16Array[] = []
-    for (let i = buffer.length - 1; i >= 0 && samples > 0; i--) {
-      const chunk = buffer[i]!
-      const part =
-        chunk.length <= samples ? chunk : chunk.subarray(chunk.length - samples)
-      tail.unshift(part)
-      samples -= part.length
-    }
-    for (const chunk of tail) sttStream?.pushAudio(chunk)
-  }
-
-  // Final of the utterance being processed: the one requested at the VAD end,
-  // or a commit now if the utterance was deferred behind a turn. Null (file STT)
-  // when nothing was streamed or the streamed audio is incomplete.
-  const takeStreamFinal = (): {
-    final: Promise<string | null> | null
-    why: FileReason | null
-    dirtyCause: DirtyCause | null
-  } => {
-    const inFlight = pendingFinal
-    const earlyWhy = pendingWhy
-    const open = streamOpen
-    const dirty = streamDirty
-    const dirtyCause = streamDirtyCause
-    pendingFinal = null
-    pendingWhy = null
-    streamOpen = false
-    streamMuted = false
-    mutedSamples = 0
-    streamDirty = false
-    streamDirtyCause = null
-    if (inFlight) return { final: inFlight, why: null, dirtyCause: null }
-    if (earlyWhy) return { final: null, why: earlyWhy, dirtyCause }
-    if (!sttStream) return { final: null, why: "disabled", dirtyCause: null }
-    if (!open) return { final: null, why: "not_ready", dirtyCause: null }
-    if (dirty || !sttStream.isReady()) {
-      if (sttStream.isReady()) sttStream.discard()
-      return {
-        final: null,
-        why: dirty ? "dirty" : "not_ready",
-        dirtyCause: dirty ? dirtyCause : null,
-      }
-    }
-    return {
-      final: sttStream.commit(sttFinalTimeoutMs),
-      why: null,
-      dirtyCause: null,
-    }
-  }
-
   async function processUtterance(endAt: number = Date.now()): Promise<void> {
     if (processing) {
       // Sequential by design (no overlapping STT/brain/TTS): keep the audio in
       // the buffer instead of dropping it, and say so once per busy period.
-      if (!utteranceDeferred || deferredLastLoudAt !== lastLoudAt) {
+      if (!utteranceDeferred || deferredLastLoudAt !== vad.lastLoudAt) {
         deferredEndAt = endAt
-        deferredLastLoudAt = lastLoudAt
+        deferredLastLoudAt = vad.lastLoudAt
       }
       if (!utteranceDeferred) {
         utteranceDeferred = true
         console.warn(
           `${log} speech ended while a turn is running, queued for after it`,
-          { bufferedMs: msOf(bufferSamples) }
+          { bufferedMs: msOf(vad.samples) }
         )
       }
       return
@@ -424,7 +280,7 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
     // A deferred utterance ended when the VAD said so, not when its turn got
     // its turn; fresh speech since then moves the end forward.
     const speechEndAt =
-      utteranceDeferred && deferredLastLoudAt === lastLoudAt
+      utteranceDeferred && deferredLastLoudAt === vad.lastLoudAt
         ? deferredEndAt
         : endAt
     processing = true
@@ -432,15 +288,8 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
     const controller = new AbortController()
     const { signal } = controller
     const bargeController = new AbortController()
-    bargeAbort = () => bargeController.abort()
     activeTurn = controller
-    turnAudioAt = 0
-    guardFromAt = 0
-    bargeRunStart = 0
-    bargeLastLoudAt = 0
-    turnPeakRms = 0
-    turnSoftFrames = 0
-    turnBargeFrames = 0
+    barge.beginTurn(() => bargeController.abort())
     // A turn that was abandoned (watchdog), cut by the caller or whose call
     // closed must not advance: checked after every await below.
     const dead = () => signal.aborted || closed
@@ -449,13 +298,13 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
     // failure, so no "utterance failed" log and no apology.
     let voluntary = false
     let completed = false
-    const startAt = speechStartAt
-    const trailingMs = lastLoudAt === 0 ? 0 : speechEndAt - lastLoudAt
+    const startAt = vad.speechStartAt
+    const trailingMs = vad.lastLoudAt === 0 ? 0 : speechEndAt - vad.lastLoudAt
     const voluntaryAbort = new Promise<void>(resolve => {
-      bargeTrigger = () => {
+      barge.arm(() => {
         voluntary = true
         resolve()
-      }
+      })
     })
     const stallAbort = (why: string, extra: Record<string, unknown> = {}) => {
       if (dead()) return
@@ -486,7 +335,7 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
     }
     const id = ++utteranceSeq
     try {
-      const pcm = drainBuffer()
+      const pcm = vad.drain()
       if (pcm.length === 0) return
       const wavMs = msOf(pcm.length)
       const speechMs =
@@ -496,65 +345,25 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
       )
       armWatchdog()
       const turn = (async () => {
-        const sttStart = Date.now()
-        let text = ""
-        let provider = fileLabel
-        let usedStream = false
-        let whyFile: FileReason | null = null
-        let dirtyCause: DirtyCause | null = null
-        // A final requested when the VAD ended the utterance (before the turn
-        // started) is already in flight; otherwise commit now. The PCM buffer
-        // is still intact, so a miss falls back to file STT without losing it.
-        const taken = takeStreamFinal()
-        whyFile = taken.why
-        dirtyCause = taken.dirtyCause
-        if (taken.final) {
-          const streamText = await taken.final.catch(() => null)
-          if (streamText && streamText.trim()) {
-            text = streamText.trim()
-            provider = streamLabel
-            usedStream = true
-          } else {
-            whyFile = streamText === null ? "timeout" : "empty"
-          }
-        }
-        if (!text && !dead()) {
-          text = (
-            await deps.transcribe({ pcm16: pcm, sampleRate }, { signal })
-          ).trim()
-        }
-        console.log(
-          `${log} stt done utt=${id} stt_ms=${Date.now() - sttStart} wav_ms=${wavMs} chars=${text.length} stt_latency_ms=${Date.now() - speechEndAt} provider=${provider} fallback=${!usedStream && sttStream ? 1 : 0}${!usedStream ? ` reason=${whyFile ?? "disabled"}${dirtyCause ? ` dirty_cause=${dirtyCause}` : ""}` : ""}`
-        )
-        if (text) {
-          try {
-            const model = usedStream ? deps.sttStreamModel : deps.sttFileModel
-            deps.onSttUsage?.({
-              provider,
-              seconds: wavMs / 1000,
-              ...(model ? { model } : {}),
-            })
-          } catch {
-            // usage metering never affects the turn
-          }
-        }
-        if (!text || dead()) return
-        // The dedup guards see the transcript before it becomes a turn: a
-        // double-fire of the same intent, or the assistant's own TTS coming
-        // back through the mic, must not start a reply to itself.
-        if (deps.sttDedup) {
-          const why = deps.sttDedup.isAssistantEcho(text)
-            ? "assistant-echo"
-            : deps.sttDedup.isDuplicateRecentText(text)
-              ? "duplicate"
-              : undefined
-          if (why) {
-            console.log(
-              `${log} stt dedup dropped utt=${id} reason=${why} chars=${text.length}`
-            )
-            return
-          }
-        }
+        const text = await transcribeUtterance({
+          pcm,
+          sampleRate,
+          signal,
+          stream: stt,
+          hasStream: sttStream !== undefined,
+          transcribe: deps.transcribe,
+          ...(deps.onSttUsage ? { onSttUsage: deps.onSttUsage } : {}),
+          ...(deps.sttDedup ? { sttDedup: deps.sttDedup } : {}),
+          streamLabel: deps.sttStreamLabel ?? "stream",
+          fileLabel: deps.sttFileLabel ?? "file",
+          ...(deps.sttStreamModel ? { streamModel: deps.sttStreamModel } : {}),
+          ...(deps.sttFileModel ? { fileModel: deps.sttFileModel } : {}),
+          dead,
+          log,
+          utteranceId: id,
+          speechEndAt,
+        })
+        if (!text) return
         api.lastUserTranscript = text
         deps.onTranscript?.(text, "user")
 
@@ -577,13 +386,10 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
             // filler or a tool wait.
             const restarting = playback
               ? playback.queuedMs() <= QUEUE_IDLE_MS
-              : turnAudioAt === 0
-            if (restarting) {
-              guardFromAt = Date.now()
-              bargeRunStart = 0
-            }
-            if (turnAudioAt === 0) {
-              turnAudioAt = Date.now()
+              : barge.turnAudioAt === 0
+            if (restarting) barge.restartGuard(Date.now())
+            if (barge.turnAudioAt === 0) {
+              barge.turnAudioAt = Date.now()
               console.log(
                 `${log} outbound first audio utt=${id} queue_ms=${Math.round(playback?.queuedMs() ?? 0)}`
               )
@@ -623,7 +429,7 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
         // The turn ends when the caller has heard it, not when the last byte
         // was queued: otherwise the next utterance (and barge-in) would run
         // against audio that is still playing.
-        if (playback && turnAudioAt !== 0) {
+        if (playback && barge.turnAudioAt !== 0) {
           const queued = playback.queuedMs()
           if (queued > 0) {
             const r = await playback.waitBelow(0, {
@@ -651,7 +457,7 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
       }
     } finally {
       console.log(
-        `${log} caller audio utt=${id} peak_rms=${Math.round(turnPeakRms)} soft_frames=${turnSoftFrames} barge_frames=${turnBargeFrames} barge_rms=${bargeInRms} barge_in=${voluntary ? 1 : 0}`
+        `${log} caller audio utt=${id} peak_rms=${Math.round(barge.peakRms)} soft_frames=${barge.softFrames} barge_frames=${barge.bargeFrames} barge_rms=${barge.settings.rms} barge_in=${voluntary ? 1 : 0}`
       )
       clearTimeout(watchdog)
       if (!closed && (!signal.aborted || voluntary)) {
@@ -662,11 +468,7 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
         }
       }
       if (activeTurn === controller) activeTurn = undefined
-      bargeTrigger = undefined
-      bargeAbort = undefined
-      turnAudioAt = 0
-      guardFromAt = 0
-      bargeRunStart = 0
+      barge.endTurn()
       processing = false
       // Do not wait for the next inbound frame to notice the queued speech,
       // unless the caller is still talking: the VAD then ends the utterance
@@ -674,8 +476,8 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
       if (
         utteranceDeferred &&
         !closed &&
-        speechSamples > 0 &&
-        Date.now() - lastLoudAt >= silenceEndMs
+        vad.speechSamples > 0 &&
+        Date.now() - vad.lastLoudAt >= silenceEndMs
       ) {
         const next = processUtterance()
         pending.push(next)
@@ -693,66 +495,14 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
   const dropLeadingNoise = (runMs: number) => {
     const runSamples = Math.floor((runMs * sampleRate) / 1000)
     const minSamples = Math.floor((bargeInMinMs * sampleRate) / 1000)
-    if (speechSamples - runSamples >= minSamples) return
+    if (vad.speechSamples - runSamples >= minSamples) return
     const keep = runSamples + preRollSamples
-    while (buffer.length > 1 && bufferSamples - buffer[0]!.length >= keep) {
-      const dropped = buffer.shift()!
-      bufferSamples -= dropped.length
-      // the stream already heard the dropped chunk. Silence does not change its
-      // transcript; a loud chunk might, so only that one forces file STT.
-      if (streamOpen && rms(dropped) >= RMS_SILENCE_THRESHOLD) {
-        markDirty("trimmed_speech")
-      }
-    }
-    speechSamples = Math.min(speechSamples, runSamples)
-    speechStartAt = bargeRunStart
+    // the stream already heard the dropped chunk. Silence does not change its
+    // transcript; a loud chunk might, so only that one forces file STT.
+    vad.dropLeading(keep, dropped => stt.trimmed(rms(dropped) >= RMS_SILENCE_THRESHOLD))
+    vad.speechSamples = Math.min(vad.speechSamples, runSamples)
+    vad.speechStartAt = barge.runStart
     utteranceDeferred = false
-  }
-
-  // Caller speech over a turn that already started talking. Returns true when
-  // it fires (once per turn: `bargeTrigger` is consumed).
-  const detectBargeIn = (level: number, now: number, frameMs: number) => {
-    const loud = level >= bargeInRms
-    if (
-      !bargeInEnabled ||
-      !activeTurn ||
-      activeTurn.signal.aborted ||
-      !bargeTrigger ||
-      turnAudioAt === 0
-    ) {
-      return
-    }
-    if (loud) {
-      // Speech inside the echo guard is never counted, it cannot start a run.
-      if (now - frameMs < guardFromAt + bargeInGuardMs) return
-      if (
-        bargeRunStart === 0 ||
-        now - bargeLastLoudAt > BARGE_IN_GAP_MS + frameMs
-      ) {
-        bargeRunStart = now - frameMs
-        bargeRunPeak = 0
-      }
-      bargeRunPeak = Math.max(bargeRunPeak, level)
-      bargeLastLoudAt = now
-      const speechMs = now - bargeRunStart
-      if (speechMs < bargeInMinMs) return
-      const trigger = bargeTrigger
-      bargeTrigger = undefined
-      dropLeadingNoise(speechMs)
-      const purgedMs = Math.round(playback?.queuedMs() ?? 0)
-      console.log(
-        `${log} barge-in triggered utt=${utteranceSeq} speech_ms=${speechMs} peak_rms=${Math.round(bargeRunPeak)} purged_ms=${purgedMs} since_audio_ms=${now - turnAudioAt}`
-      )
-      // Abort first so no late chunk is queued behind the purge. The
-      // barge-in signal fires before the abort/purge so the turn can snapshot
-      // the played text against the still-full queue.
-      bargeAbort?.()
-      activeTurn.abort()
-      deps.transport.send({ type: "control", event: "interrupt" } as never)
-      trigger()
-    } else if (bargeRunStart !== 0 && now - bargeLastLoudAt > BARGE_IN_GAP_MS) {
-      bargeRunStart = 0
-    }
   }
 
   const api = {
@@ -761,9 +511,8 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
 
     interrupt(): void {
       if (closed || !activeTurn || activeTurn.signal.aborted) return
-      const trigger = bargeTrigger
-      bargeTrigger = undefined
-      bargeAbort?.()
+      const trigger = barge.takeTrigger()
+      barge.abort?.()
       activeTurn.abort()
       deps.transport.send({ type: "control", event: "interrupt" } as never)
       trigger?.()
@@ -779,77 +528,55 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
       // Streaming starts on the first loud frame of an utterance and sends the
       // pre-roll buffered before it; only VAD-confirmed speech reaches the stream,
       // so the TTS echo during a reply is never streamed.
-      const starting = loud && speechSamples === 0
-      if (starting && sttStream?.isReady() && !streamOpen) {
-        for (const chunk of buffer) sttStream.pushAudio(chunk)
-        streamOpen = true
-      }
-      // The caller speaks again after the VAD end of an utterance deferred
-      // behind a turn: resume streaming with the end of the held-back silence
-      // as pre-roll. Only silence was skipped, which does not change the
-      // transcript, so the stream still matches the buffer and serves the turn.
-      if (loud && streamMuted) {
-        streamMuted = false
-        if (streamOpen && sttStream?.isReady()) {
-          pushTail(Math.min(mutedSamples, preRollSamples))
-        }
-        mutedSamples = 0
-      }
-      buffer.push(pcm)
-      bufferSamples += pcm.length
-      if (streamOpen && sttStream) {
-        if (streamMuted) {
-          // A drop while held back loses what the stream heard of the utterance.
-          if (!sttStream.isReady()) markDirty("socket_dropped")
-          mutedSamples += pcm.length
-        } else if (sttStream.isReady()) {
-          sttStream.pushAudio(pcm)
-        } else {
-          markDirty("socket_dropped")
-        }
-      }
-      if (processing) {
-        turnPeakRms = Math.max(turnPeakRms, level)
-        if (level >= bargeInRms) turnBargeFrames++
-        else if (loud) turnSoftFrames++
-      }
+      stt.startIfReady(loud && vad.speechSamples === 0, vad.chunks)
+      stt.resumeIfMuted(loud, n => vad.tail(n))
+      vad.append(pcm)
+      stt.feed(pcm)
+      if (processing) barge.recordFrame(level, loud)
       if (loud) {
-        lastLoudAt = now
-        quietTailSamples = 0
-        if (speechSamples === 0) speechStartAt = now - Math.round(frameMs)
-        speechSamples += pcm.length
+        vad.markLoud(now, pcm.length, now - Math.round(frameMs))
       } else {
-        quietTailSamples += pcm.length
-        if (speechSamples === 0) {
-          trimLeadingSilence()
+        vad.markQuiet(pcm.length)
+        if (vad.speechSamples === 0) {
+          vad.trimLeadingSilence()
         } else if (
           processing &&
-          turnAudioAt !== 0 &&
-          speechSamples < Math.floor((bargeInMinMs * sampleRate) / 1000) &&
-          now - lastLoudAt >= Math.min(BLIP_QUIET_MS, silenceEndMs)
+          barge.turnAudioAt !== 0 &&
+          vad.speechSamples < Math.floor((bargeInMinMs * sampleRate) / 1000) &&
+          now - vad.lastLoudAt >= Math.min(BLIP_QUIET_MS, silenceEndMs)
         ) {
           // Too short to be speech and the assistant is talking: a soft echo leak or
           // a cough. Forget it, so the quiet of the whole reply is not kept,
           // and flush the stream so the echo cannot leak into the next utterance.
-          speechSamples = 0
-          speechStartAt = 0
           utteranceDeferred = false
-          trimLeadingSilence()
-          if (streamOpen) {
-            if (sttStream?.isReady()) sttStream.discard()
-            streamOpen = false
-            streamMuted = false
-            mutedSamples = 0
-            streamDirty = false
-            streamDirtyCause = null
-          }
+          vad.forgetSpeech()
+          stt.discardBlip()
         }
       }
-      detectBargeIn(level, now, frameMs)
+      // Caller speech over a turn that already started talking.
+      const fire = barge.detect(
+        level,
+        now,
+        frameMs,
+        activeTurn !== undefined && !activeTurn.signal.aborted
+      )
+      if (fire) {
+        dropLeadingNoise(fire.speechMs)
+        console.log(
+          `${log} barge-in triggered utt=${utteranceSeq} speech_ms=${fire.speechMs} peak_rms=${Math.round(fire.peakRms)} purged_ms=${Math.round(playback?.queuedMs() ?? 0)} since_audio_ms=${now - barge.turnAudioAt}`
+        )
+        // Abort first so no late chunk is queued behind the purge. The
+        // barge-in signal fires before the abort/purge so the turn can snapshot
+        // the played text against the still-full queue.
+        barge.abort?.()
+        activeTurn!.abort()
+        deps.transport.send({ type: "control", event: "interrupt" } as never)
+        fire.trigger()
+      }
 
-      const bufferedMs = (bufferSamples / sampleRate) * 1000
-      const silentMs = lastLoudAt === 0 ? 0 : now - lastLoudAt
-      const hasSpeech = speechSamples > 0
+      const bufferedMs = (vad.samples / sampleRate) * 1000
+      const silentMs = vad.lastLoudAt === 0 ? 0 : now - vad.lastLoudAt
+      const hasSpeech = vad.speechSamples > 0
       if (
         hasSpeech &&
         (silentMs >= silenceEndMs || bufferedMs >= maxUtteranceMs)
@@ -857,15 +584,12 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
         // Commit at the VAD end, before the turn starts, so the stream finishes
         // while the pipeline is still setting up. A deferred utterance (a turn
         // is running) commits when it is finally processed; until then its
-        // trailing silence is not streamed (streamMuted) unless the caller
+        // trailing silence is not streamed (held back) unless the caller
         // speaks again.
-        if (!processing && streamOpen) {
-          const early = takeStreamFinal()
-          pendingFinal = early.final
-          pendingWhy = early.final ? null : early.why
-          if (early.dirtyCause) streamDirtyCause = early.dirtyCause
+        if (!processing && stt.open) {
+          stt.commitEarly()
         } else if (processing) {
-          streamMuted = true
+          stt.holdBack()
         }
         const p = processUtterance(now)
         pending.push(p)
@@ -874,7 +598,7 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
     },
 
     async flush(): Promise<void> {
-      if (bufferSamples > 0 && speechSamples > 0) {
+      if (vad.samples > 0 && vad.speechSamples > 0) {
         const p = processUtterance()
         pending.push(p)
         await p
@@ -884,16 +608,15 @@ export function createCallPipeline(deps: CallPipelineDeps): CallPipeline {
 
     close(): void {
       closed = true
-      if (speechSamples > 0) {
+      if (vad.speechSamples > 0) {
         console.warn(`${log} call closed with untranscribed speech, dropped`, {
-          bufferedMs: msOf(bufferSamples),
+          bufferedMs: msOf(vad.samples),
           queuedBehindTurn: utteranceDeferred,
         })
       }
       activeTurn?.abort()
-      sttStream?.close()
-      buffer = []
-      bufferSamples = 0
+      stt.close()
+      vad.clear()
     },
   } as CallPipeline
   return api
