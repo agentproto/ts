@@ -1,5 +1,5 @@
 import { createServer, type Server } from "node:http"
-import { readFileSync } from "node:fs"
+import { appendFileSync, readFileSync, readdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -80,6 +80,17 @@ describe("collect run --source web", () => {
     expect((await cli(["reparse", "--store", "rebuilt2", "--into", "rebuilt3"], { cwd: dir })).code).toBe(0)
     const runs = await cli(["runs", "--store", "rebuilt2", "--json"], { cwd: dir })
     expect(runs.code).toBe(0)
+  }, 30_000)
+
+  it("reparse reports a task log line it could not read", async () => {
+    const dir = workdir("web-badlog")
+    expect((await cli(["init", "store"], { cwd: dir })).code).toBe(0)
+    expect((await cli(["run", "--source", "web", "--subject", "s", "--query", `${base}/docs.html`, "--rate-ms", "0", "--store", "store", "-q"], { cwd: dir })).code).toBe(0)
+    const runId = readdirSync(join(dir, "store", "runs"))[0]!
+    appendFileSync(join(dir, "store", "runs", runId, "tasks.jsonl"), "{not json\n")
+    const r = await cli(["reparse", "--store", "store", "--into", "rebuilt"], { cwd: dir })
+    expect(r.code).toBe(1)
+    expect(r.stderr).toContain("unreadable line(s) in its task log were not copied")
   }, 30_000)
 
   it("plans a task per URL on a dry run", async () => {
