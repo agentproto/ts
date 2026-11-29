@@ -7,7 +7,7 @@ import {
   createBrowserTransport,
   createMcpClient,
 } from "@agentproto/collect/node"
-import { UsageError, type Io } from "./io"
+import { UsageError, type Io, err } from "./io"
 
 /** Options of the commands that can use a browser. */
 export const BROWSER_OPTIONS = {
@@ -148,6 +148,9 @@ export function createBrowser(config: BrowserConfig, io: Io, defaultPace?: { min
     transport,
     async dispose() {
       await transport.closeAll()
+      // A tab that index-based cleanup could not close safely is still open in the browser: say so.
+      const left = transport.leftOpen()
+      if (left.length > 0) err(io, `collect: ${left.length} browser tab${left.length === 1 ? "" : "s"} could not be closed safely and ${left.length === 1 ? "was" : "were"} left open`)
       await client.close()
     },
   }

@@ -80,7 +80,7 @@ browser MCP endpoint is given (run, resume and doctor):
 | Flag | Environment | Meaning |
 |---|---|---|
 | `--browser-mcp <url>` | `COLLECT_BROWSER_MCP` | streamable-HTTP MCP endpoint of an already-connected browser |
-| `--browser-profile <name>` | `COLLECT_BROWSER_PROFILE` | `chrome-devtools` (default) or `tab-tools` |
+| `--browser-profile <name>` | `COLLECT_BROWSER_PROFILE` | `chrome-devtools` (default: chrome-devtools-mcp v1.14 and later, stable page ids), `chrome-devtools-index` (older servers that name pages by index; exclusive mode) or `tab-tools` |
 | `--browser-proxy-tool <name>` `--browser-alias <alias>` | `COLLECT_BROWSER_PROXY_TOOL`, `COLLECT_BROWSER_ALIAS` | reach the browser tools through one tool taking `{ alias, toolName, args }` (the two go together) |
 | `--browser-instance <name>` | `COLLECT_BROWSER_INSTANCE` | instance sent with every call (`tab-tools`) |
 | `--browser-header 'Name: value'` | `COLLECT_BROWSER_HEADER` (one per line) | extra header, repeatable, for authentication |
@@ -93,8 +93,9 @@ at the end of the run, even when it fails or is interrupted. A verification
 page stops the connector and is never bypassed.
 
 `collect doctor --browser-mcp <url> ...` connects, lists the tools, checks that
-every tool the profile needs exists (`select_page` and `list_pages` included
-for `chrome-devtools`; through a proxy tool, that the proxy tool exists), then
+every tool the profile needs exists (`list_pages` included, `select_page` too
+for `chrome-devtools-index`; through a proxy tool, that the proxy tool exists)
+and that the profile matches how the server names pages (`pageId` or `pageIdx`), then
 runs one probe through the same direct or proxy path a run uses: it opens a
 probe tab, navigates it to a safe `data:` URL, evaluates `1+1` in it and closes
 it; a probe tab that cannot be closed makes the browser unhealthy (exit 1), and disposal is still tried. It also says whether the browser can list tabs: without that, a tab whose
@@ -110,10 +111,12 @@ Without a browser, a connector that needs one is reported unusable.
 On cancellation (Ctrl-C, SIGTERM) the run stops and every tab it opened is
 closed with its own short deadline, including a tab whose creation was still
 in flight; `collect resume <runId>` then finishes the run. The `chrome-devtools`
-profile works in exclusive mode only (a browser session no other client
-drives); it fails closed, doing nothing, when it cannot re-establish ownership
-of its page. Use `tab-tools`, which names its tab on every call, for a shared
-browser.
+profile routes every call by the page's stable id and never changes the
+browser's selection; the `chrome-devtools-index` fallback works in exclusive mode
+only (a browser session no other client drives), fails closed when it cannot
+re-establish ownership of its page, and, if it cannot get its lock in time on
+cleanup, leaves a tab open rather than close one by index (a warning says so).
+Use `tab-tools` or `chrome-devtools` for a shared browser.
 
 `--rate-ms <n>` sets the minimum gap between two requests to one host
 (default 1000).

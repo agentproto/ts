@@ -5,6 +5,7 @@ import {
   type BrowserTransportHandle,
   type BrowserTransportOptions,
   CHROME_DEVTOOLS_PROFILE,
+  CHROME_DEVTOOLS_INDEX_PROFILE,
   TAB_TOOLS_PROFILE,
   createBrowserTransport,
   createMcpClient,
@@ -40,10 +41,10 @@ const SITE: Record<string, FakeSite> = {
 }
 
 async function setup(mcp: FakeMcpOptions = {}, extra: Partial<BrowserTransportOptions> = {}) {
-  const server = await startFakeMcp({ site: SITE, ...mcp })
+  const server = await startFakeMcp({ site: structuredClone(SITE), ...mcp })
   servers.push(server)
   const client = createMcpClient({ endpoint: server.endpoint, timeoutMs: 2000 })
-  const profile = (mcp.profile ?? "tab-tools") === "tab-tools" ? TAB_TOOLS_PROFILE : CHROME_DEVTOOLS_PROFILE
+  const profile = { "tab-tools": TAB_TOOLS_PROFILE, "chrome-devtools": CHROME_DEVTOOLS_PROFILE, "chrome-devtools-index": CHROME_DEVTOOLS_INDEX_PROFILE }[mcp.profile ?? "tab-tools"]
   const transport = createBrowserTransport({
     client,
     profile,
@@ -346,9 +347,9 @@ describe("tab-tools profile", () => {
   })
 })
 
-describe("chrome-devtools profile", () => {
+describe("chrome-devtools-index profile", () => {
   it("opens a background page, selects it, unwraps the fenced result and closes it", async () => {
-    const { server, transport } = await setup({ profile: "chrome-devtools", framing: "json", session: true })
+    const { server, transport } = await setup({ profile: "chrome-devtools-index", framing: "json", session: true })
     const page = await transport.open("https://a.test/page")
     expect(await transport.evaluate<string>(page, "return document.body.innerText")).toBe("a page")
     const res = await transport.fetchInPage(page, { url: "https://a.test/api" })
@@ -362,7 +363,7 @@ describe("chrome-devtools profile", () => {
   })
 
   it("raises a challenge and still closes the page", async () => {
-    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const { server, transport } = await setup({ profile: "chrome-devtools-index" })
     expect((await fail(transport.open("https://c.test/check"))).cause).toBe("challenge")
     expectClean(server, transport)
   })
@@ -381,7 +382,7 @@ describe("proxy wrapper", () => {
   })
 
   it("reports an unknown alias as an error", async () => {
-    const server = await startFakeMcp({ site: SITE, proxy: { tool: "call_remote", alias: "main" } })
+    const server = await startFakeMcp({ site: structuredClone(SITE), proxy: { tool: "call_remote", alias: "main" } })
     servers.push(server)
     const transport = createBrowserTransport({
       client: createMcpClient({ endpoint: server.endpoint }),
@@ -450,7 +451,7 @@ describe("engine, end to end", () => {
 
 describe("cleanup survives cancellation", () => {
   it("closes the tab of a navigation that was cancelled, with its own deadline", async () => {
-    const server = await startFakeMcp({ site: SITE })
+    const server = await startFakeMcp({ site: structuredClone(SITE) })
     servers.push(server)
     const run = new AbortController()
     const client = createMcpClient({ endpoint: server.endpoint, timeoutMs: 2000, signal: run.signal })
@@ -470,7 +471,7 @@ describe("cleanup survives cancellation", () => {
   })
 
   it("closeAll still works after the run was aborted", async () => {
-    const server = await startFakeMcp({ site: SITE })
+    const server = await startFakeMcp({ site: structuredClone(SITE) })
     servers.push(server)
     const run = new AbortController()
     const client = createMcpClient({ endpoint: server.endpoint, timeoutMs: 2000, signal: run.signal })
@@ -483,7 +484,7 @@ describe("cleanup survives cancellation", () => {
     expect(server.opened).toHaveLength(2)
   })
 
-  it.each(["tab-tools", "chrome-devtools"] as const)("%s: a create that times out and lands late is found by its marker and closed", async (profile) => {
+  it.each(["tab-tools", "chrome-devtools", "chrome-devtools-index"] as const)("%s: a create that times out and lands late is found by its marker and closed", async (profile) => {
     const { server, transport } = await setup({ profile }, { navigationTimeoutMs: 80 })
     server.inject.createDelayMs = 300
     const e = await fail(transport.open("https://a.test/"))
@@ -501,9 +502,9 @@ describe("cleanup survives cancellation", () => {
   })
 })
 
-describe("chrome-devtools: the selected page must be ours", () => {
+describe("chrome-devtools-index: the selected page must be ours", () => {
   it("fails with a typed error, running nothing, when the selection changes under us", async () => {
-    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const { server, transport } = await setup({ profile: "chrome-devtools-index" })
     const page = await transport.open("https://a.test/page")
     const before = server.calls.filter((c) => c.tool === "evaluate_script").length
     server.inject.afterSelect = () => server.select(0)
@@ -519,7 +520,7 @@ describe("chrome-devtools: the selected page must be ours", () => {
   })
 
   it("fails closed, closing only its own page by its exact marker, when another page appears while opening", async () => {
-    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const { server, transport } = await setup({ profile: "chrome-devtools-index" })
     server.inject.afterNewTab = () => {
       server.inject.afterNewTab = undefined
       server.pages.splice(1, 0, { id: "user-1", url: "https://other.test/", foreign: true })
@@ -533,7 +534,7 @@ describe("chrome-devtools: the selected page must be ours", () => {
   })
 
   it("matches the marker exactly: a page whose URL only contains it is never taken for ours", async () => {
-    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const { server, transport } = await setup({ profile: "chrome-devtools-index" })
     server.inject.afterNewTab = () => {
       server.inject.afterNewTab = undefined
       const ours = server.pages[server.pages.length - 1]!
@@ -549,7 +550,7 @@ describe("chrome-devtools: the selected page must be ours", () => {
   })
 
   it("fails closed, doing nothing, when a foreign page at the same URL appears next to ours", async () => {
-    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const { server, transport } = await setup({ profile: "chrome-devtools-index" })
     const page = await transport.open("https://a.test/page")
     const calls = server.calls.length
     server.pages.push({ id: "user-same", url: "https://a.test/page", foreign: true })
@@ -562,7 +563,7 @@ describe("chrome-devtools: the selected page must be ours", () => {
   })
 
   it("fails closed when its page disappears, and closes nothing in its place", async () => {
-    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const { server, transport } = await setup({ profile: "chrome-devtools-index" })
     const page = await transport.open("https://a.test/page")
     server.pages.splice(1, 1)
     expect((await fail(transport.evaluate(page, "return 1"))).cause).toBe("blocked")
@@ -573,7 +574,7 @@ describe("chrome-devtools: the selected page must be ours", () => {
   })
 
   it("looks at a page that moved to another URL for a verification page before anything else", async () => {
-    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const { server, transport } = await setup({ profile: "chrome-devtools-index" })
     const page = await transport.open("https://a.test/page")
     // The page itself navigated (same page, same place in the list).
     server.pages.find((p) => !p.foreign)!.url = "https://c.test/check"
@@ -586,7 +587,7 @@ describe("chrome-devtools: the selected page must be ours", () => {
   })
 
   it("keeps the indices of two tabs on the same URL in step with its own closes", async () => {
-    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const { server, transport } = await setup({ profile: "chrome-devtools-index" })
     const first = await transport.open("https://a.test/page")
     const twinA = await transport.open("https://a.test/api")
     const twinB = await transport.open("https://a.test/api")
@@ -604,7 +605,7 @@ describe("chrome-devtools: the selected page must be ours", () => {
   })
 
   it("never closes a page it cannot recognise", async () => {
-    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const { server, transport } = await setup({ profile: "chrome-devtools-index" })
     const page = await transport.open("https://a.test/page")
     // The page was taken over: it now shows something unrelated, at the same index.
     server.pages.find((p) => !p.foreign)!.url = "https://elsewhere.test/"
@@ -693,7 +694,7 @@ describe("pacing covers every page action", () => {
 
 describe("redaction through the transport", () => {
   it("never lets a header value reach an error, even when the server echoes it", async () => {
-    const server = await startFakeMcp({ site: SITE, echoHeaders: true })
+    const server = await startFakeMcp({ site: structuredClone(SITE), echoHeaders: true })
     servers.push(server)
     const client = createMcpClient({ endpoint: server.endpoint, headers: { authorization: "Bearer zz-top-secret-77" } })
     const transport = createBrowserTransport({ client, profile: TAB_TOOLS_PROFILE, pace: { minMs: 0, maxMs: 0 } })
@@ -714,7 +715,7 @@ describe("redaction through the transport", () => {
 })
 
 describe("late creates and the final sweep", () => {
-  it.each(["tab-tools", "chrome-devtools"] as const)("%s: closeAll called BEFORE the tab appears still finds it, after the grace period", async (profile) => {
+  it.each(["tab-tools", "chrome-devtools", "chrome-devtools-index"] as const)("%s: closeAll called BEFORE the tab appears still finds it, after the grace period", async (profile) => {
     const { server, transport } = await setup({ profile }, { navigationTimeoutMs: 80, lateCreateGraceMs: 600 })
     server.inject.createDelayMs = 300
     await fail(transport.open("https://a.test/"))
@@ -847,7 +848,7 @@ describe("page actions", () => {
 
 describe("the ownership lock", () => {
   it("overlapping actions and closes never touch a foreign page (chrome-devtools)", async () => {
-    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const { server, transport } = await setup({ profile: "chrome-devtools-index" })
     const site = (n: string) => ({ contentType: "text/html", text: n })
     for (const n of ["one", "two", "three", "four"]) server.site[`https://s.test/${n}`] = site(n)
     const one = await transport.open("https://s.test/one")
@@ -871,7 +872,7 @@ describe("the ownership lock", () => {
     expect(server.pages.map((p) => p.id)).toEqual(["user-0"])
   })
 
-  it.each(["tab-tools", "chrome-devtools"] as const)("%s: concurrent opens at the cap reserve their slot before creating a tab", async (profile) => {
+  it.each(["tab-tools", "chrome-devtools", "chrome-devtools-index"] as const)("%s: concurrent opens at the cap reserve their slot before creating a tab", async (profile) => {
     const { server, transport } = await setup({ profile }, { maxPages: 2 })
     const results = await Promise.allSettled([1, 2, 3, 4, 5].map((n) => transport.open(n % 2 ? "https://a.test/" : "https://a.test/page")))
     const ok = results.filter((r) => r.status === "fulfilled")
@@ -937,7 +938,7 @@ describe("decoding comes before scrubbing", () => {
     ["proxy, inner result", proxy, false],
     ["proxy, inner result as JSON text", proxy, true],
   ])("%s: header values equal to protocol words change no structure, and page data is still scrubbed", async (_n, p, asText) => {
-    const server = await startFakeMcp({ site: SITE, ...(p ? { proxy: p } : {}), ...(asText ? { proxyAsText: true } : {}) })
+    const server = await startFakeMcp({ site: structuredClone(SITE), ...(p ? { proxy: p } : {}), ...(asText ? { proxyAsText: true } : {}) })
     servers.push(server)
     // Values that are also protocol words and schema keywords.
     const client = createMcpClient({ endpoint: server.endpoint, headers: { a: "text", b: "type", c: "value", d: "truncated", e: "content", f: "isError", g: "properties", h: "tabId" } })
@@ -947,18 +948,140 @@ describe("decoding comes before scrubbing", () => {
     server.site["https://a.test/page"]!.text = "plain text and a type of value"
     expect(await transport.evaluate<string>(page, "return document.body.innerText")).toBe("plain [redacted] and a [redacted] of [redacted]")
     const obj = await transport.evaluate<{ text: string; n: number }>(page, "return { text: 'x', n: 7 }")
-    // Keys are the connector's structure and stay; the value that equals a credential does not.
-    expect(obj).toEqual({ text: "x", n: 7 })
+    // Decoded payload keys are remote data too: a key that equals a credential is scrubbed with the values.
+    expect(obj).toEqual({ "[redacted]": "x", n: 7 })
     await transport.close(page)
     expectClean(server, transport)
   })
 
   it("never scrubs the keywords or property names of tool descriptors", async () => {
-    const server = await startFakeMcp({ site: SITE })
+    const server = await startFakeMcp({ site: structuredClone(SITE) })
     servers.push(server)
     const client = createMcpClient({ endpoint: server.endpoint, headers: { a: "type", b: "properties", c: "object", d: "string" } })
     const tools = await client.listTools()
     expect(tools[0]!.name).toMatch(/^browser_/)
     expect(JSON.stringify(tools[0]!.inputSchema)).toBe(JSON.stringify({ type: "object" }))
+  })
+})
+
+describe("chrome-devtools: stable page ids (chrome-devtools-mcp v1.14 tool schema)", () => {
+  it("routes every call by pageId, finds the new page by its exact marker in a titled listing, and never selects", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const page = await transport.open("https://a.test/page")
+    expect(await transport.evaluate<string>(page, "return document.body.innerText")).toBe("a page")
+    const res = await transport.fetchInPage(page, { url: "https://a.test/api" })
+    expect(new TextDecoder().decode(res.body)).toBe('{"n":1}')
+    await transport.close(page)
+    expectClean(server, transport)
+    const id = server.opened[0]!
+    for (const c of server.calls.filter((c) => ["navigate_page", "evaluate_script", "close_page"].includes(c.tool))) expect(c.args.pageId).toBe(Number(id))
+    // The page tools name their page; the browser's selection is never touched.
+    expect(server.calls.some((c) => c.tool === "select_page")).toBe(false)
+    expect(server.calls.find((c) => c.tool === "new_page")!.args).toMatchObject({ background: true })
+    expect(String(server.calls.find((c) => c.tool === "new_page")!.args.url)).toMatch(/^data:text\/html,collect-[0-9a-f-]{36}$/)
+  })
+
+  it("reads the page id from structured content when the server sends it", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools", structuredPages: true })
+    const page = await transport.open("https://a.test/page")
+    await transport.close(page)
+    expectClean(server, transport)
+  })
+
+  it("is not disturbed by other pages appearing, closing or being selected: ownership is by id", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const one = await transport.open("https://a.test/page")
+    server.pages.push({ id: "900", url: "https://a.test/page", foreign: true })
+    const two = await transport.open("https://a.test/api")
+    server.pages.splice(0, 1)
+    server.select(0)
+    expect(await transport.evaluate<string>(one, "return document.body.innerText")).toBe("a page")
+    expect(await transport.evaluate<string>(two, "return document.body.innerText")).toBe('{"n":1}')
+    await transport.close(one)
+    await transport.close(two)
+    expect(server.foreignTouched).toEqual([])
+    expectClean(server, transport)
+  })
+
+  it("an id is never reused: a page that was closed behind our back is an error, not another page", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    const page = await transport.open("https://a.test/page")
+    server.pages.splice(server.pages.findIndex((p) => !p.foreign), 1)
+    server.pages.push({ id: "901", url: "https://a.test/page", foreign: true })
+    const e = await fail(transport.evaluate(page, "return 1"))
+    expect(e.message).toMatch(/No page found with id/)
+    expect(server.foreignTouched).toEqual([])
+  })
+
+  it("fails closed when the server ignores pageId (routing off), and closes the page it made", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools", noRouting: true })
+    const e = await fail(transport.open("https://a.test/page"))
+    expect(e.cause).toBe("blocked")
+    expect(e.message).toMatch(/routing/)
+    // Only the read-only check ran on the wrong page; nothing was navigated, nothing else was done to it.
+    expect(server.calls.filter((c) => c.tool === "navigate_page")).toHaveLength(0)
+    expect(server.pages.map((p) => p.id)).toEqual(["1"])
+    expect(server.closed).toEqual(server.opened)
+  })
+
+  it("probes and checks that the probe script ran on the probe page", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools" })
+    expect(await transport.probe()).toBe(2)
+    expectClean(server, transport)
+  })
+})
+
+describe("chrome-devtools-index: the lock and the marker", () => {
+  it("does not close by index when cleanup could not take the lock: the tab is reported as left open", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools-index" }, { cleanupTimeoutMs: 100, navigationTimeoutMs: 600, lateCreateGraceMs: 10 })
+    const kept = await transport.open("https://a.test/page")
+    server.inject.hang!.add("new_page")
+    const stuck = transport.open("https://a.test/").catch((e: unknown) => e)
+    while (server.calls.filter((c) => c.tool === "new_page").length < 2) await new Promise((r) => setTimeout(r, 5))
+    const closes = server.calls.filter((c) => c.tool === "close_page").length
+    const e = await fail(transport.close(kept))
+    expect(e.cause).toBe("blocked")
+    expect(e.message).toMatch(/left open/)
+    await transport.closeAll()
+    expect(server.calls.filter((c) => c.tool === "close_page")).toHaveLength(closes)
+    expect(transport.leftOpen().map((p) => p.id)).toContain(kept.id)
+    expect(server.closed).toEqual([])
+    // Once the lock is free again, the same cleanup works.
+    server.inject.hang!.clear()
+    await stuck
+    await transport.closeAll()
+    expectClean(server, transport)
+    expect(transport.leftOpen()).toEqual([])
+  })
+
+  it("never accepts another page at the index of a tab that has not been navigated", async () => {
+    const { server, transport } = await setup({ profile: "chrome-devtools-index" })
+    const page = await transport.open("about:blank")
+    // The same index and the same number of pages, but not our marker.
+    server.pages.find((p) => !p.foreign)!.url = "https://replacement.test/"
+    const e = await fail(transport.evaluate(page, "return 1"))
+    expect(e.cause).toBe("blocked")
+    expect(e.message).toMatch(/another page is at the index/)
+    expect(server.calls.filter((c) => c.tool === "evaluate_script" && String(c.args.function).includes("return 1"))).toHaveLength(0)
+    expect((await fail(transport.close(page))).cause).toBe("blocked")
+    expect(server.closed).toEqual([])
+  })
+})
+
+describe("outward-facing URLs are scrubbed, raw ones stay internal", () => {
+  it("a credential in a page URL is not in the challenge error, while the navigation used the real URL", async () => {
+    const SECRET = "url-secret-5151"
+    const url = `https://c.test/check?k=${SECRET}`
+    const server = await startFakeMcp({ site: { ...SITE, [url]: { contentType: "text/html", text: "Verify you are human", selectors: ["#challenge-form"] } } })
+    servers.push(server)
+    const client = createMcpClient({ endpoint: server.endpoint, headers: { authorization: `Bearer ${SECRET}` } })
+    const transport = createBrowserTransport({ client, profile: TAB_TOOLS_PROFILE, pace: { minMs: 0, maxMs: 0 } })
+    const e = await fail(transport.open(url))
+    expect(e.cause).toBe("challenge")
+    expect(e.url).toBeDefined()
+    expect(`${e.message} ${e.url}`).not.toContain(SECRET)
+    // The browser was told the real URL.
+    expect(server.calls.some((c) => c.tool === "browser_navigate" && String(c.args.url).includes(SECRET))).toBe(true)
+    expectClean(server, transport)
   })
 })

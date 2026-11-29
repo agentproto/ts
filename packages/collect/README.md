@@ -283,6 +283,13 @@ is a streamable-HTTP MCP client on Node built-ins: `initialize`,
   session whose replay fails is invalidated, never kept. A detached call
   (cleanup) waits for a handshake or recovery started by someone else only
   within its own deadline, and starts its own when that one was cancelled.
+- Redirects are never followed by the platform (`redirect: "manual"`). A
+  redirect to the same origin is followed, and the credentials are resent there
+  only; a redirect to another origin is refused with a typed `http` error, for
+  every method (a `DELETE` that ends the session included), and nothing is sent
+  there. The location is not repeated in the message.
+- Once its reply is read, the client lets go of the response stream without
+  waiting for it to finish closing.
 - Failures are `McpError` (`kind`: `http`, `rpc`, `protocol`, `timeout`,
   `aborted`, `network`) and keep the HTTP `status` and the JSON-RPC `code`.
 - Scrubbing. The configured header values (any length) and credentials in the
@@ -293,7 +300,7 @@ is a streamable-HTTP MCP client on Node built-ins: `initialize`,
   scrubbed message). Protocol control fields (`isError`, `type`, the shape of
   the result) are never touched. A caller that decodes wrappers itself (the
   proxy wrapper, a JSON text) passes `scrub: false`, decodes first, and then
-  scrubs only the payload with `scrubResult` / `scrubValue`: raw JSON text that
+  scrubs only the payload with `scrubResult` / `scrubValue` (decoded payload object keys included): raw JSON text that
   carries protocol structure is never scrubbed, and tool descriptors keep their
   name, schema keywords and property names (only `title` and `description`
   text is scrubbed). A raw occurrence is replaced by `[redacted]`. A text that
@@ -314,7 +321,8 @@ Tool profiles say how a browser server is driven:
 
 | Profile | Tools | Addressing | Evaluate | Result |
 |---|---|---|---|---|
-| `CHROME_DEVTOOLS_PROFILE` (`chrome-devtools`) | `new_page`, `navigate_page`, `evaluate_script`, `close_page`, `select_page`, `list_pages` | the selected page, pages named by index | `function` argument | JSON in a fenced block |
+| `CHROME_DEVTOOLS_PROFILE` (`chrome-devtools`) | `new_page`, `navigate_page`, `evaluate_script`, `close_page`, `list_pages` (chrome-devtools-mcp v1.14 and later) | the stable numeric `pageId` on every page tool | `function` argument | JSON in a fenced block |
+| `CHROME_DEVTOOLS_INDEX_PROFILE` (`chrome-devtools-index`) | the same, plus `select_page` | fallback for servers that name pages by index (`pageIdx`) and act on the selected page | `function` argument | JSON in a fenced block |
 | `TAB_TOOLS_PROFILE` (`tab-tools`) | `browser_new_tab`, `browser_navigate`, `browser_evaluate { expression, tabId, instance }`, `browser_close_tab`, `browser_list_owned_tabs` (optional) | the browser-issued `tabId` on every call | `expression`, so the body is wrapped as an IIFE | `content[0].text` is JSON `{ value, truncated }` |
 
 `tools` overrides any tool name. `proxy: { tool, alias }` sends every call
@@ -336,19 +344,31 @@ only ever closes what it can prove is its own.
 - **`tab-tools`**: the id the browser issued when the tab was created is the
   identity. Every call addresses that id. Nothing is ever matched by URL or by
   order.
-- **`chrome-devtools`** exposes only page indexes, so the profile works in
-  **exclusive mode only**: it requires a browser session that no other client
-  drives. Each create uses a data URL with a full random token and is found by
-  matching that exact URL (never a prefix or a substring, so a page-controlled
-  URL cannot match). From then on ownership is continuity: right before every
-  call that acts on a page or closes one, the pages are listed again, the count
-  must be the one this transport's own opens and closes produce, and its page
-  must still be at its index. A different URL at that index is a page
-  transition, not an ownership failure: it is checked for a verification page
-  first. If continuity cannot be re-established (another page appeared, the page
-  is gone, the selection changed), nothing is done and the error is a typed
-  `blocked` one. A server that exposes stable page ids would not need exclusive
-  mode; this profile does not use one. When the browser is shared, use `tab-tools`.
+- **`chrome-devtools`** (chrome-devtools-mcp v1.14 and later): the tools take a
+  stable numeric `pageId` (`select_page`, `close_page`, `navigate_page`,
+  `evaluate_script`), listed by `list_pages` as `<id>: <title> (<url>)`, and ids
+  are never reused. Ownership is by id: a new page is created on a marker URL
+  (a data URL with a full random UUID) and its id is the listed page whose URL
+  equals that marker exactly. The transport never changes the browser's
+  selection. If the server runs with page-id routing off it would act on the
+  selected page, so right after a create the transport checks that a script run
+  on the page it addressed really ran there, and fails closed (typed `blocked`)
+  otherwise. `collect doctor` also says when the profile does not match the
+  server's schema (`pageId` against `pageIdx`).
+- **`chrome-devtools-index`** is the fallback for servers that return no page
+  id: they name pages by index. It works in **exclusive mode only** (a browser
+  session no other client drives). A page is found once, by its exact marker
+  URL. After that, ownership is continuity: right before each call the pages are
+  listed again, the count must be the one this transport's own opens and
+  closes produce, and the page must still be at its index; a page that has not
+  been navigated yet must still show its exact marker, so another page at the
+  same index is never accepted. A different URL on a navigated page is a
+  transition, checked for a verification page first. If continuity cannot be
+  re-established nothing is done and the error is a typed `blocked` one. Every
+  index-based mutation, cleanup included, runs under the ownership lock: if
+  cleanup cannot get it within its deadline it does not close by index, and
+  `leftOpen()` reports the tab (the CLI prints a warning).
+  When the browser is shared, use `tab-tools` or `chrome-devtools`.
 
 ### Behaviour
 
@@ -402,6 +422,7 @@ only ever closes what it can prove is its own.
   cause `challenge`, which the engine turns into a hard stop of the connector;
   nothing is bypassed. A long article that talks about captchas is not a
   challenge.
+- Outward-facing URLs (the `url` of an error, the final URL of a fetch, `openPages()`) are scrubbed; the raw URL is used for navigation only.
 - Read-only: the transport has no click, type or form operation, and
   `fetchInPage` refuses anything but GET and HEAD.
 - `probe()` (used by `collect doctor`): opens a probe tab, navigates it to a

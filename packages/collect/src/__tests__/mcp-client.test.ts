@@ -1,3 +1,5 @@
+import { createServer, type IncomingMessage, type Server } from "node:http"
+import type { AddressInfo } from "node:net"
 import { afterEach, describe, expect, it } from "vitest"
 import { McpError, REDACTED_NOTICE, SseParser, createMcpClient, parseSseMessages } from "../node"
 import { type FakeMcp, startFakeMcp } from "./fake-mcp"
@@ -575,5 +577,102 @@ describe("recovery keys on the status alone", () => {
     const c = createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: stub })
     await expect(c.listTools()).resolves.toEqual([])
     expect(inits).toBe(2)
+  })
+})
+
+describe("redirects are followed only within the origin", () => {
+  const raw: Server[] = []
+  afterEach(async () => {
+    while (raw.length) await new Promise((r) => raw.pop()!.close(() => r(undefined)))
+  })
+  interface Seen {
+    method?: string
+    url?: string
+    auth?: string
+  }
+  async function listen(handler: (req: IncomingMessage, res: import("node:http").ServerResponse, seen: Seen[]) => void): Promise<{ base: string; seen: Seen[] }> {
+    const seen: Seen[] = []
+    const srv = createServer((req, res) => {
+      seen.push({ method: req.method, url: req.url, auth: String(req.headers.authorization ?? "") })
+      handler(req, res, seen)
+    })
+    raw.push(srv)
+    srv.closeAllConnections?.()
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r))
+    return { base: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, seen }
+  }
+  const rpcOk = (req: IncomingMessage, res: import("node:http").ServerResponse) => {
+    const chunks: Buffer[] = []
+    req.on("data", (c: Buffer) => chunks.push(c))
+    req.on("end", () => {
+      if (req.method === "DELETE") return void res.writeHead(200).end()
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as { id?: number; method?: string }
+      if (body.id === undefined) return void res.writeHead(202).end()
+      const result = body.method === "initialize" ? { protocolVersion: "2025-06-18" } : { tools: [{ name: "t" }] }
+      res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "sess" }).end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }))
+    })
+  }
+
+  it("follows a same-origin redirect and resends its credentials there", async () => {
+    const a = await listen((req, res) => (req.url === "/mcp" ? void res.writeHead(307, { location: "/moved/mcp" }).end() : rpcOk(req, res)))
+    const client = createMcpClient({ endpoint: `${a.base}/mcp`, headers: { authorization: "Bearer same-origin-token" } })
+    await expect(client.listTools()).resolves.toHaveLength(1)
+    const moved = a.seen.filter((s) => s.url === "/moved/mcp")
+    expect(moved.length).toBeGreaterThan(0)
+    expect(moved.every((s) => s.auth === "Bearer same-origin-token" && s.method === "POST")).toBe(true)
+  })
+
+  it.each([301, 302, 307, 308])("refuses a cross-origin redirect (%i) with a typed error, and sends nothing there", async (status) => {
+    const other = await listen((req, res) => rpcOk(req, res))
+    const a = await listen((_req, res) => void res.writeHead(status, { location: `${other.base}/mcp?token=in-the-location` }).end())
+    const client = createMcpClient({ endpoint: `${a.base}/mcp`, headers: { authorization: "Bearer must-not-travel" } })
+    const e = (await client.listTools().catch((x: unknown) => x)) as McpError
+    expect(e).toBeInstanceOf(McpError)
+    expect(e.kind).toBe("http")
+    expect(e.status).toBe(status)
+    expect(e.message).toMatch(/another origin/)
+    expect(e.message).not.toContain("in-the-location")
+    expect(other.seen).toEqual([])
+  })
+
+  it("refuses it for every method: a DELETE (ending the session) is not sent across origins either", async () => {
+    const other = await listen((req, res) => rpcOk(req, res))
+    let redirect = false
+    const a = await listen((req, res) => {
+      if (redirect) return void res.writeHead(307, { location: `${other.base}/mcp` }).end()
+      rpcOk(req, res)
+    })
+    const client = createMcpClient({ endpoint: `${a.base}/mcp`, headers: { authorization: "Bearer must-not-travel" } })
+    await client.listTools()
+    expect(client.sessionId).toBe("sess")
+    redirect = true
+    await client.close()
+    expect(other.seen).toEqual([])
+    // A notification or a call in the middle of a session is the same.
+    const e = (await createMcpClient({ endpoint: `${a.base}/mcp`, headers: { authorization: "Bearer must-not-travel" } }).listTools().catch((x: unknown) => x)) as McpError
+    expect(e.kind).toBe("http")
+    expect(other.seen).toEqual([])
+  })
+})
+
+describe("the end of a reply does not wait for the rest of the stream", () => {
+  it("returns promptly when the body is one branch of a tee whose other branch stays open", async () => {
+    const stub = (async (_u: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { id?: number; method: string }
+      if (body.method === "initialize") return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } }), { headers: { "content-type": "application/json" } })
+      if (body.id === undefined) return new Response(null, { status: 202 })
+      const source = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "t" }] } })}\n\n`))
+        },
+      })
+      // cancel() on this branch waits for the other branch, which nobody reads or cancels.
+      const [mine] = source.tee()
+      return new Response(mine, { headers: { "content-type": "text/event-stream" } })
+    }) as unknown as typeof fetch
+    const t0 = Date.now()
+    const tools = await createMcpClient({ endpoint: "http://127.0.0.1:1/mcp", fetch: stub, timeoutMs: 1500 }).listTools()
+    expect(tools).toHaveLength(1)
+    expect(Date.now() - t0).toBeLessThan(1000)
   })
 })

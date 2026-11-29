@@ -23,7 +23,8 @@ export interface FakeSite {
   onFetch?: string
 }
 
-export type FakeProfile = "tab-tools" | "chrome-devtools"
+/** `chrome-devtools`: page ids as chrome-devtools-mcp v1.14 (pageId on every page tool, stable numeric ids). `chrome-devtools-index`: the older index-addressed tools. */
+export type FakeProfile = "tab-tools" | "chrome-devtools" | "chrome-devtools-index"
 
 export interface FakeMcpOptions {
   profile?: FakeProfile
@@ -33,6 +34,10 @@ export interface FakeMcpOptions {
   session?: boolean
   /** Reach the tools through a proxy tool taking `{ alias, toolName, args }`. */
   proxy?: { tool: string; alias: string }
+  /** chrome-devtools: the server ignores `pageId` (routing disabled) and acts on the selected page. */
+  noRouting?: boolean
+  /** chrome-devtools: also send the page list as structured content. */
+  structuredPages?: boolean
   /** The proxy hands the inner result back as JSON text in one text block. */
   proxyAsText?: boolean
   /** The server has no tool to list tabs. */
@@ -145,7 +150,13 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
   // chrome-devtools acts on the selected page; tab-tools addresses a tab id.
   const pages = mcp.pages
   let selectedIdx = 0
-  if (profile === "chrome-devtools") {
+  /** chrome-devtools v1.14: ids are stable numbers that are never reused. */
+  const byId = profile === "chrome-devtools"
+  let nextPageId = 2
+  let selectedId = "1"
+  if (byId) {
+    pages.push({ id: "1", url: "https://user-tab.test/", foreign: true })
+  } else if (profile === "chrome-devtools-index") {
     pages.push({ id: "user-0", url: "https://user-tab.test/", foreign: true })
   } else {
     tabs.set("user", { id: "user", url: "https://user-tab.test/", foreign: true })
@@ -237,11 +248,27 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
       if (options.instance && args.instance !== options.instance) throw new Error(`instance "${String(args.instance)}" is not the expected one`)
       return tabs.get(String(args.tabId))
     }
+    if (byId) {
+      // With routing, the page named by pageId; without, whatever is selected.
+      if (!options.noRouting && args.pageId !== undefined) return pages.find((p) => p.id === String(args.pageId))
+      return pages.find((p) => p.id === selectedId)
+    }
     return pages[selectedIdx]
   }
 
+  /** `<id>: <title> (<url>) [selected]` as the published server prints it (http pages carry a host-added title prefix). */
   function listPagesText(): string {
+    if (byId) {
+      return ["## Pages", ...pages.map((p) => `${p.id}: ${/^https?:/.test(p.url) ? `[host ●] Title of ${p.id} (${p.url})` : p.url}${p.id === selectedId ? " [selected]" : ""}`)].join("\n")
+    }
     return ["## Pages", ...pages.map((p, i) => `${i}: ${p.url}${i === selectedIdx ? " [selected]" : ""}`)].join("\n")
+  }
+
+  function listResult() {
+    return {
+      ...textResult(listPagesText()),
+      ...(byId && options.structuredPages ? { structuredContent: { pages: pages.map((p) => ({ id: Number(p.id), url: p.url, title: "t", selected: p.id === selectedId })) } } : {}),
+    }
   }
 
   let currentHeaders: Record<string, string | string[] | undefined> = {}
@@ -256,6 +283,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
   /** Test hook: the selected page of the chrome-devtools profile. */
   mcp.select = (idx) => {
     selectedIdx = idx
+    if (byId && pages[idx]) selectedId = pages[idx]!.id
   }
 
   function textResult(text: string) {
@@ -284,6 +312,14 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
         mcp.inject.afterNewTab?.()
         return textResult(JSON.stringify({ tabId: id, url }, null, 2))
       }
+      if (byId) {
+        const page = { id: String(nextPageId++), url, foreign: false }
+        pages.push(page)
+        mcp.opened.push(page.id)
+        if (args.background !== true) selectedId = page.id
+        mcp.inject.afterNewTab?.()
+        return listResult()
+      }
       const tab = { id: `p${++n}`, url, foreign: false }
       pages.push(tab)
       mcp.opened.push(tab.id)
@@ -291,7 +327,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
       return textResult(listPagesText())
     }
     if (tool === names.listTabs) {
-      if (profile === "chrome-devtools") return textResult(listPagesText())
+      if (profile !== "tab-tools") return byId ? listResult() : textResult(listPagesText())
       return textResult(JSON.stringify({ tabs: [...tabs.values()].filter((t) => !t.foreign).map((t) => ({ tabId: t.id, url: t.url })) }, null, 2))
     }
     if (tool === names.closeTab) {
@@ -306,6 +342,18 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
         mcp.closed.push(id)
         return textResult("closed")
       }
+      if (byId) {
+        const at = pages.findIndex((p) => p.id === String(args.pageId))
+        const gone = pages[at]
+        if (!gone || gone.foreign) {
+          mcp.foreignTouched.push(`close ${String(args.pageId)}`)
+          return { isError: true, content: [{ type: "text", text: `No page found with id ${String(args.pageId)}` }] }
+        }
+        pages.splice(at, 1)
+        if (selectedId === gone.id) selectedId = pages[0]?.id ?? ""
+        mcp.closed.push(gone.id)
+        return listResult()
+      }
       const idx = Number((args as { pageIdx: number }).pageIdx)
       const page = pages[idx]
       if (!page || page.foreign) {
@@ -319,12 +367,19 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
       return textResult("closed")
     }
     if (tool === names.selectTab) {
+      if (byId) {
+        const page = pages.find((p) => p.id === String(args.pageId))
+        if (!page) return { isError: true, content: [{ type: "text", text: `No page found with id ${String(args.pageId)}` }] }
+        selectedId = page.id
+        mcp.inject.afterSelect?.()
+        return listResult()
+      }
       selectedIdx = Number(args.pageIdx)
       mcp.inject.afterSelect?.()
       return textResult("selected")
     }
     const tab = tabFor(args)
-    if (!tab) return { isError: true, content: [{ type: "text", text: `no tab ${String(args.tabId)}` }] }
+    if (!tab) return { isError: true, content: [{ type: "text", text: byId ? `No page found with id ${String(args.pageId)}` : `no tab ${String(args.tabId)}` }] }
     if (tab.foreign) mcp.foreignTouched.push(`${tool} ${tab.id}`)
     if (tool === names.navigate) {
       let url = String(args.url)
@@ -359,7 +414,11 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
     if (msg.method === "initialize") {
       return ok(msg.id, { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "0" } })
     }
-    if (msg.method === "tools/list") return ok(msg.id, { tools: toolList.map((name) => ({ name, description: name, inputSchema: { type: "object" } })) })
+    if (msg.method === "tools/list") return ok(msg.id, { tools: toolList.map((name) => ({
+          name,
+          description: name,
+          inputSchema: name === names.closeTab && profile !== "tab-tools" ? { type: "object", properties: byId ? { pageId: { type: "number" } } : { pageIdx: { type: "number" } } } : { type: "object" },
+        })) })
     if (msg.method === "tools/call") {
       const params = msg.params as { name: string; arguments?: Record<string, unknown> }
       try {

@@ -35,6 +35,7 @@ export {
   challengeInHeaders,
   CHALLENGE_SCRIPT,
   CHROME_DEVTOOLS_PROFILE,
+  CHROME_DEVTOOLS_INDEX_PROFILE,
   TAB_TOOLS_PROFILE,
   type BrowserClock,
   type ListedTab,

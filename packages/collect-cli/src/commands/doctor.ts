@@ -55,12 +55,24 @@ async function checkBrowser(config: BrowserConfig | undefined, io: Io, browser: 
     missingTools: [],
   }
   try {
-    const tools = new Set((await browser.client.listTools({ signal: io.signal })).map((t) => t.name))
+    const toolList = await browser.client.listTools({ signal: io.signal })
+    const tools = new Set(toolList.map((t) => t.name))
     if (config.proxy) {
       // The browser tools sit behind the proxy tool: only the proxy tool is listed, the rest is proven by opening a tab.
       if (!tools.has(config.proxy.tool)) report.missingTools = [config.proxy.tool]
     } else {
       report.missingTools = requiredTools(config.profile).filter((t) => !tools.has(t))
+      // The published tools name pages by `pageId`; the older ones by `pageIdx`. The profile has to match the server.
+      const schemaOf = (name: string) => ((toolList.find((t) => t.name === name)?.inputSchema ?? {}) as { properties?: Record<string, unknown> }).properties ?? {}
+      const closeProps = schemaOf(config.profile.tools.closeTab)
+      if (config.profile.name === "chrome-devtools" && "pageIdx" in closeProps && !("pageId" in closeProps)) {
+        report.error = "this server names pages by index (pageIdx): use --browser-profile chrome-devtools-index (a fallback that needs a browser session no other client drives)"
+        return report
+      }
+      if (config.profile.name === "chrome-devtools-index" && "pageId" in closeProps) {
+        report.error = "this server names pages by stable id (pageId): use --browser-profile chrome-devtools"
+        return report
+      }
     }
     if (report.missingTools.length) {
       report.error = `missing tools: ${report.missingTools.join(", ")}`

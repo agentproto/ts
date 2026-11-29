@@ -38,7 +38,9 @@ Commands:
 
 Browser (run, resume, doctor), over an MCP server for an already-connected browser:
   --browser-mcp url            streamable-HTTP endpoint ($COLLECT_BROWSER_MCP)
-  --browser-profile name       chrome-devtools (default) or tab-tools ($COLLECT_BROWSER_PROFILE)
+  --browser-profile name       chrome-devtools (default, stable page ids), chrome-devtools-index (older
+                               servers that name pages by index; exclusive mode) or tab-tools
+                               ($COLLECT_BROWSER_PROFILE)
   --browser-proxy-tool name    reach the browser tools through one tool taking { alias, toolName, args }
   --browser-alias name         alias sent to the proxy tool (both go together)
   --browser-instance name      browser instance sent with every call (tab-tools)

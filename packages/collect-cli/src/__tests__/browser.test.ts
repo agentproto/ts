@@ -84,28 +84,46 @@ describe("doctor with a browser", () => {
     expect(r.stdout).toContain("no usable browser is configured")
   })
 
-  it("evaluates 1+1 on the probe tab, directly and through a proxy, and checks every tool of the profile", async () => {
+  it.each(["chrome-devtools", "chrome-devtools-index"] as const)("%s: evaluates 1+1 on the probe tab, directly and through a proxy, and checks every tool of the profile", async (profile) => {
     for (const proxy of [undefined, { tool: "call_remote", alias: "main" }]) {
-      const s = await mcp({ profile: "chrome-devtools", ...(proxy ? { proxy } : {}) })
+      const s = await mcp({ profile, ...(proxy ? { proxy } : {}) })
       const dir = workdir("doctor-probe")
       const flags = proxy ? ["--browser-proxy-tool", proxy.tool, "--browser-alias", proxy.alias] : []
-      const r = await cli(["doctor", ...sessions, "--source", "site-in", "--browser-mcp", s.endpoint, "--browser-profile", "chrome-devtools", ...flags, "--json", ...PACE], { cwd: dir })
+      const r = await cli(["doctor", ...sessions, "--source", "site-in", "--browser-mcp", s.endpoint, "--browser-profile", profile, ...flags, "--json", ...PACE], { cwd: dir })
       expect(r.code).toBe(0)
       expect(r.json<{ browser: { evaluate: boolean } }>().browser.evaluate).toBe(true)
       expect(s.calls.some((c) => String(c.args.function ?? "").includes("1+1"))).toBe(true)
       // The probe tab is navigated to a safe data: URL, through the proxy too.
       expect(s.calls.some((c) => c.tool === "navigate_page" && String(c.args.url).startsWith("data:text/html,collect-probe"))).toBe(true)
-      expect(s.calls.some((c) => c.tool === "select_page")).toBe(true)
+      // Only the index fallback selects pages; the id profile names them in every call.
+      expect(s.calls.some((c) => c.tool === "select_page")).toBe(profile === "chrome-devtools-index")
+      if (profile === "chrome-devtools") expect(s.calls.filter((c) => ["navigate_page", "evaluate_script", "close_page"].includes(c.tool)).every((c) => typeof c.args.pageId === "number")).toBe(true)
       tabsClean(s)
     }
   })
 
-  it("reports a missing select or list tool", async () => {
+  it("reports missing tools for each profile", async () => {
     const s = await mcp({ profile: "tab-tools" })
     const dir = workdir("doctor-tools")
-    const r = await cli(["doctor", ...sessions, "--source", "site-in", "--browser-mcp", s.endpoint, "--browser-profile", "chrome-devtools", "--json"], { cwd: dir })
-    expect(r.code).toBe(1)
-    expect(r.json<{ browser: { missingTools: string[] } }>().browser.missingTools).toEqual(expect.arrayContaining(["select_page", "list_pages"]))
+    const index = await cli(["doctor", ...sessions, "--source", "site-in", "--browser-mcp", s.endpoint, "--browser-profile", "chrome-devtools-index", "--json"], { cwd: dir })
+    expect(index.code).toBe(1)
+    expect(index.json<{ browser: { missingTools: string[] } }>().browser.missingTools).toEqual(expect.arrayContaining(["select_page", "list_pages"]))
+    const ids = await cli(["doctor", ...sessions, "--source", "site-in", "--browser-mcp", s.endpoint, "--browser-profile", "chrome-devtools", "--json"], { cwd: dir })
+    expect(ids.code).toBe(1)
+    expect(ids.json<{ browser: { missingTools: string[] } }>().browser.missingTools).toEqual(expect.arrayContaining(["new_page", "list_pages"]))
+  })
+
+  it("says when the profile does not match how the server names pages", async () => {
+    const dir = workdir("doctor-mismatch")
+    const old = await mcp({ profile: "chrome-devtools-index" })
+    const a = await cli(["doctor", ...sessions, "--source", "site-in", "--browser-mcp", old.endpoint, "--browser-profile", "chrome-devtools", "--json"], { cwd: dir })
+    expect(a.code).toBe(1)
+    expect(a.json<{ browser: { error: string } }>().browser.error).toContain("--browser-profile chrome-devtools-index")
+    const current = await mcp({ profile: "chrome-devtools" })
+    const b = await cli(["doctor", ...sessions, "--source", "site-in", "--browser-mcp", current.endpoint, "--browser-profile", "chrome-devtools-index", "--json"], { cwd: dir })
+    expect(b.code).toBe(1)
+    expect(b.json<{ browser: { error: string } }>().browser.error).toContain("--browser-profile chrome-devtools")
+    expect(old.opened).toHaveLength(0)
   })
 
   it("lets only a fixed code cross back from a session check, and reports fixed words", async () => {

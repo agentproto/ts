@@ -378,6 +378,36 @@ export function createMcpClient(options: McpClientOptions): McpClient {
 
   const protocol = () => negotiated ?? requestedProtocol
 
+  const REDIRECTS = new Set([301, 302, 303, 307, 308])
+
+  /**
+   * One request. A redirect is never followed by the platform: it is followed
+   * here, only to the same origin (credentials are resent only there), for every
+   * method. A redirect to another origin is refused with a typed error, and
+   * nothing is sent to it.
+   */
+  async function fetchSameOrigin(url: string, init: RequestInit): Promise<Response> {
+    let target = url
+    for (let hop = 0; hop < 6; hop++) {
+      const res = await doFetch(target, { ...init, redirect: "manual" })
+      const location = REDIRECTS.has(res.status) ? res.headers.get("location") : null
+      if (!location) return res
+      void res.body?.cancel().catch(() => undefined)
+      let next: URL
+      try {
+        next = new URL(location, target)
+      } catch {
+        throw remoteError("http", `HTTP ${res.status}: redirect with an invalid location; refused`, { status: res.status })
+      }
+      if (next.origin !== new URL(target).origin) {
+        // The location is not repeated: it can carry credentials.
+        throw remoteError("http", `HTTP ${res.status}: redirect to another origin; refused, nothing was sent there`, { status: res.status })
+      }
+      target = next.toString()
+    }
+    throw remoteError("http", "too many redirects; refused")
+  }
+
   /** An error whose text and data can carry remote content: scrubbed. */
   function remoteError(kind: McpErrorKind, message: string, extra: { code?: number; status?: number; data?: unknown } = {}): McpError {
     return new McpError(kind, scrub(message), { ...extra, ...(extra.data === undefined ? {} : { data: scrubber.values(extra.data) }) })
@@ -410,7 +440,7 @@ export function createMcpClient(options: McpClientOptions): McpClient {
     const id = body.id as number | undefined
     const usedSession = withSession ? sessionId : undefined
     try {
-      const res = await doFetch(options.endpoint, {
+      const res = await fetchSameOrigin(options.endpoint, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -502,7 +532,8 @@ export function createMcpClient(options: McpClientOptions): McpClient {
         }
       }
     } finally {
-      await reader.cancel().catch(() => undefined)
+      // Not awaited: cancelling one branch of a teed body waits for the other, which may never be read.
+      void reader.cancel().catch(() => undefined)
     }
   }
 
@@ -649,7 +680,7 @@ export function createMcpClient(options: McpClientOptions): McpClient {
       sessionId = undefined
       ready = undefined
       try {
-        await doFetch(options.endpoint, {
+        await fetchSameOrigin(options.endpoint, {
           method: "DELETE",
           headers: { "mcp-session-id": sid, "mcp-protocol-version": protocol(), ...options.headers },
           signal: AbortSignal.timeout(5000),

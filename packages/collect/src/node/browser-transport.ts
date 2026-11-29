@@ -77,6 +77,13 @@ export interface BrowserToolProfile {
   tabs?(result: McpToolResult): ListedTab[]
   /** The JSON value an `evaluate` result carries. Throws a `TransportError` on a truncated or unreadable result. */
   value(result: McpToolResult): unknown
+  /**
+   * The server is supposed to route each call to the page the call names, but
+   * can be started with routing off (it then acts on the selected page). When
+   * set, the transport checks right after a create that a script run on the page
+   * it addressed really ran there, and fails closed otherwise.
+   */
+  verifyRouting?: boolean
 }
 
 function textOf(result: McpToolResult): string {
@@ -189,26 +196,83 @@ export const TAB_TOOLS_PROFILE: BrowserToolProfile = {
   value: unwrapValueJson,
 }
 
-/** Lines `<index>: <url> [selected]` of a `list_pages` or `new_page` result. */
-function listFromLines(result: McpToolResult): ListedTab[] {
+/** What follows `<id>: ` in a page listing, without its trailing labels: `<title> (<url>)` or just `<url>`. */
+function urlOfListing(rest: string): string {
+  let text = rest.trim()
+  // Labels the server appends after the page: [selected], isolatedContext=..., webauthn=...
+  for (;;) {
+    const next = text.replace(/\s+(\[selected\]|isolatedContext=\S+|webauthn=\S+)$/, "")
+    if (next === text) break
+    text = next
+  }
+  if (text.endsWith(")")) {
+    const at = text.lastIndexOf(" (")
+    const url = at >= 0 ? text.slice(at + 2, -1) : ""
+    if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url
+  }
+  return text
+}
+
+/** Pages of a `list_pages`, `select_page`, `close_page` or `new_page` result: structured content when there is, else the printed lines (`<id>: <title> (<url>) [selected]`). */
+function listFromPages(result: McpToolResult): ListedTab[] {
+  const structured = isRecord(result.structuredContent) ? result.structuredContent.pages : undefined
+  if (Array.isArray(structured)) {
+    const out: ListedTab[] = []
+    for (const p of structured) {
+      if (!isRecord(p)) continue
+      const id = idFrom(p.id)
+      if (id && typeof p.url === "string") out.push({ id, url: p.url, ...(p.selected === true ? { selected: true } : {}) })
+    }
+    if (out.length) return out
+  }
   const out: ListedTab[] = []
   for (const line of textOf(result).split(/\r?\n/)) {
-    const m = /^\s*(\d+):\s+(\S+)(.*)$/.exec(line)
-    if (m) out.push({ id: m[1]!, url: m[2]!, ...(/\[selected\]/.test(m[3]!) ? { selected: true } : {}) })
+    const m = /^\s*(\d+):\s+(.*)$/.exec(line)
+    if (m) out.push({ id: m[1]!, url: urlOfListing(m[2]!), ...(/\[selected\](?:\s+\S+=\S+)*\s*$/.test(m[2]!) ? { selected: true } : {}) })
   }
   return out
 }
 
 /**
- * `chrome-devtools`: `new_page`, `navigate_page`, `evaluate_script` with a
- * `function` argument, `close_page`, `select_page` and `list_pages`. Pages are
- * addressed by index and the tools act on the selected page, so the transport
- * selects its page before each call and checks, by listing the pages, that the
- * selected page is still the one it opened (it fails with a typed error if
- * not). This profile requires a browser session that no other client drives.
+ * `chrome-devtools` (chrome-devtools-mcp v1.14 and later): every page tool takes
+ * the page's stable numeric `pageId` (`select_page`, `close_page`,
+ * `navigate_page`, `evaluate_script`), the ids come from `list_pages` and are
+ * never reused, so ownership is by id. `new_page` is created on a marker URL
+ * and its id is the listed page carrying that exact URL. The transport never
+ * changes the browser's selection. If the server runs with page-id routing off
+ * it would act on the selected page: the transport checks right after a create
+ * that its script ran on the page it addressed, and fails closed otherwise.
  */
 export const CHROME_DEVTOOLS_PROFILE: BrowserToolProfile = {
   name: "chrome-devtools",
+  tools: { newTab: "new_page", navigate: "navigate_page", evaluate: "evaluate_script", closeTab: "close_page", listTabs: "list_pages" },
+  script: "function",
+  addressing: "explicit",
+  verifyRouting: true,
+  args: {
+    newTab: (url) => ({ url, background: true }),
+    navigate: (tab, url) => ({ pageId: Number(tab), type: "url", url }),
+    evaluate: (tab, code) => ({ pageId: Number(tab), function: code }),
+    closeTab: (tab) => ({ pageId: Number(tab) }),
+    listTabs: () => ({}),
+  },
+  // The new page is the listed one that carries the marker; the transport looks it up by exact URL.
+  tabId: () => undefined,
+  tabs: listFromPages,
+  value: unwrapFenced,
+}
+
+/**
+ * `chrome-devtools-index`: the older chrome-devtools-mcp tools, which name pages
+ * by index (`pageIdx`) and act on the selected page. Index mode is only a
+ * fallback, for servers that return no page id, and it works in exclusive mode:
+ * a browser session no other client drives. The transport selects its own page,
+ * and before each call lists the pages and checks, by continuity, that the
+ * selected page is still its own; it fails closed (typed `blocked`, nothing
+ * done) when it cannot re-establish ownership.
+ */
+export const CHROME_DEVTOOLS_INDEX_PROFILE: BrowserToolProfile = {
+  name: "chrome-devtools-index",
   tools: { newTab: "new_page", navigate: "navigate_page", evaluate: "evaluate_script", closeTab: "close_page", selectTab: "select_page", listTabs: "list_pages" },
   script: "function",
   addressing: "selected",
@@ -220,19 +284,18 @@ export const CHROME_DEVTOOLS_PROFILE: BrowserToolProfile = {
     selectTab: (tab) => ({ pageIdx: Number(tab), bringToFront: false }),
     listTabs: () => ({}),
   },
-  tabId(result) {
-    // `new_page` lists every page and appends the new one, which is not marked selected in the background.
-    const pages = listFromLines(result)
-    return pages.length ? pages[pages.length - 1]!.id : undefined
+  tabId() {
+    return undefined
   },
-  tabs: listFromLines,
+  tabs: listFromPages,
   value: unwrapFenced,
 }
 
 export function browserProfile(name: string): BrowserToolProfile {
   if (name === "tab-tools") return TAB_TOOLS_PROFILE
   if (name === "chrome-devtools") return CHROME_DEVTOOLS_PROFILE
-  throw new Error(`unknown browser profile "${name}" (use chrome-devtools or tab-tools)`)
+  if (name === "chrome-devtools-index") return CHROME_DEVTOOLS_INDEX_PROFILE
+  throw new Error(`unknown browser profile "${name}" (use chrome-devtools, chrome-devtools-index or tab-tools)`)
 }
 
 /** Every call goes through one tool taking `{ alias, toolName, args }`. */
@@ -250,7 +313,7 @@ export function requiredTools(profile: BrowserToolProfile, overrides: Partial<Br
   const t = { ...profile.tools, ...overrides }
   const names = [t.newTab, t.navigate, t.evaluate, t.closeTab]
   if (t.selectTab) names.push(t.selectTab)
-  if (profile.addressing === "selected" && t.listTabs) names.push(t.listTabs)
+  if ((profile.addressing === "selected" || profile.verifyRouting) && t.listTabs) names.push(t.listTabs)
   return names
 }
 
@@ -470,6 +533,8 @@ export interface BrowserTransportHandle extends BrowserTransport {
   openPages(): BrowserPage[]
   /** Pages used so far against the cap. */
   pagesUsed(): number
+  /** Tabs that were not closed because index-based cleanup could not take the ownership lock in time. They are still open in the browser. */
+  leftOpen(): BrowserPage[]
   /** Can this transport list tabs? Without it, a tab whose creation timed out cannot be found afterwards. */
   canList(): Promise<boolean>
   /**
@@ -558,37 +623,54 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
    */
   let lockTail: Promise<void> = Promise.resolve()
 
-  function acquire(deadlineMs?: number): Promise<() => void> {
+  function acquire(deadlineMs?: number): Promise<{ release: () => void; held: boolean }> {
     let release!: () => void
     const mine = new Promise<void>((resolve) => {
       release = resolve
     })
     const before = lockTail
     lockTail = before.then(() => mine)
-    if (deadlineMs === undefined) return before.then(() => release)
+    if (deadlineMs === undefined) return before.then(() => ({ release, held: true }))
     return new Promise((resolve) => {
       let late = false
       const timer = setTimeout(() => {
         late = true
         // Not holding it: our place in the queue is given back at once.
         release()
-        resolve(() => undefined)
+        resolve({ release: () => undefined, held: false })
       }, deadlineMs)
       void before.then(() => {
         clearTimeout(timer)
-        if (!late) resolve(release)
+        if (!late) resolve({ release, held: true })
       })
     })
   }
 
-  async function locked<T>(fn: () => Promise<T>, deadlineMs?: number): Promise<T> {
-    const release = await acquire(deadlineMs)
+  async function locked<T>(fn: () => Promise<T>): Promise<T> {
+    const { release } = await acquire()
     try {
       return await fn()
     } finally {
       release()
     }
   }
+
+  /**
+   * Cleanup: the lock with its own deadline. `held` says whether it was got. A
+   * mutation by index (index mode) is only ever made while it is held; id-addressed
+   * cleanup is safe without it and goes ahead.
+   */
+  async function lockedCleanup<T>(fn: (held: boolean) => Promise<T>): Promise<T> {
+    const { release, held } = await acquire(cleanupTimeout)
+    try {
+      return await fn(held)
+    } finally {
+      release()
+    }
+  }
+
+  /** Tabs not closed because index-based cleanup could not take the lock in time. */
+  const leftOpenIds = new Set<string>()
 
   function pause(signal?: AbortSignal): Promise<void> {
     const turn = paceChain.then(async () => {
@@ -706,6 +788,9 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     if (expectedCount === undefined || listed.length !== expectedCount) throw lostOwnership("the set of pages changed")
     const mine = listed.find((t) => t.id === entry.tab)
     if (!mine) throw lostOwnership("the page is gone")
+    // A page that has not been navigated yet is known by its exact marker, token included: a page that is
+    // anything else at the same index is a replacement, never "moved".
+    if (entry.url === entry.marker && mine.url !== entry.marker) throw lostOwnership("another page is at the index of this one")
     return { mine, moved: !sameDocument(mine.url, entry.url) }
   }
 
@@ -744,8 +829,8 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
       // The profile's own reasons can quote the page.
       throw e instanceof TransportError ? new TransportError(e.cause, client.scrub(e.message), { status: e.status, url: e.url }) : e
     }
-    // Decoded first; then only the string values of the payload are scrubbed.
-    return client.scrubValue(value) as T
+    // Decoded first; then the payload's strings are scrubbed, keys included.
+    return client.scrubValue(value, true) as T
   }
 
   interface Checked {
@@ -755,7 +840,7 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
   }
 
   function challengeError(entry: Tab, r: Checked): TransportError {
-    return new TransportError("challenge", `verification page detected on ${client.scrub(entry.url)} (${r.marker ?? "marker"}); not bypassed`, { url: entry.url })
+    return new TransportError("challenge", `verification page detected on ${client.scrub(entry.url)} (${r.marker ?? "marker"}); not bypassed`, { url: client.scrub(entry.url) })
   }
 
   /**
@@ -902,7 +987,8 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
             expectedCount = listed.length
           } else {
             let id = profile.tabId(created)
-            // The browser did not name the tab: it is the one listed with our exact marker.
+            // The browser did not name the tab: it is the one listed (in the reply, else by listing) with our exact marker.
+            if (!id) id = profile.tabs?.(created)?.find((t) => t.url === marker)?.id
             if (!id) id = (await listTabs({ timeoutMs: navTimeout }))?.find((t) => t.url === marker)?.id
             if (!id) throw new TransportError("network", `browser ${tools.newTab}: the result carries no tab id`)
             tab = id
@@ -919,6 +1005,13 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
         tabs.set(id, entry)
         const page: BrowserPage = { id, url }
         try {
+          if (profile.verifyRouting) {
+            // The calls name the page by id: make sure the server really ran a script there (routing can be switched off).
+            const here = await evalRaw<string>(entry, "return location.href", {})
+            if (here !== marker) {
+              throw new TransportError("blocked", "the server did not route a call to the page it was named for (is page-id routing off?): refusing to go on; nothing was done")
+            }
+          }
           if (!blank) {
             await navigate(entry, url, { reserved: true })
             await inspect(entry, url)
@@ -950,10 +1043,10 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
       const entry = known(page)
       const method = (request.method ?? "GET").toUpperCase()
       if (method !== "GET" && method !== "HEAD") {
-        throw new TransportError("blocked", `the browser transport is read-only: ${method} is not allowed`, { url: request.url })
+        throw new TransportError("blocked", `the browser transport is read-only: ${method} is not allowed`, { url: client.scrub(request.url) })
       }
       const origin = originOf(request.url)
-      if (!origin) throw new TransportError("blocked", `cannot fetch ${request.url}: only http and https URLs`, { url: request.url })
+      if (!origin) throw new TransportError("blocked", `cannot fetch ${request.url}: only http and https URLs`, { url: client.scrub(request.url) })
       if (originOf(entry.url) !== origin) {
         await navigate(entry, `${origin}/`, { signal: request.signal })
         await inspect(entry, `${origin}/`, { signal: request.signal })
@@ -964,21 +1057,21 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
       // The page may have moved (to a verification page) while the fetch ran: look before returning anything.
       await inspect(entry, beforeFetch, { signal: request.signal })
       if (!r || !r.ok) {
-        throw new TransportError("blocked", `in-page fetch of ${request.url} failed (cross-origin or CORS): ${r?.error ?? "no detail"}`, { url: request.url })
+        throw new TransportError("blocked", `in-page fetch of ${request.url} failed (cross-origin or CORS): ${r?.error ?? "no detail"}`, { url: client.scrub(request.url) })
       }
       const status = r.status ?? 0
       // Headers first: a verification demand is never reported as "too large", and its body was not read.
       const byHeader = challengeInHeaders(r.headers)
-      if (byHeader) throw new TransportError("challenge", `verification demanded by the response of ${request.url} (${byHeader}); not bypassed`, { url: request.url, status })
+      if (byHeader) throw new TransportError("challenge", `verification demanded by the response of ${request.url} (${byHeader}); not bypassed`, { url: client.scrub(request.url), status })
       if (r.tooLarge) {
         const inHead = detectChallengeInBody(status, r.headers?.["content-type"], r.head ?? "")
-        if (inHead) throw new TransportError("challenge", `verification page in the response of ${request.url} (${inHead}); not bypassed`, { url: request.url, status })
-        throw new TransportError("empty", `response of ${request.url} is larger than ${maxBodyChars} characters`, { url: request.url })
+        if (inHead) throw new TransportError("challenge", `verification page in the response of ${request.url} (${inHead}); not bypassed`, { url: client.scrub(request.url), status })
+        throw new TransportError("empty", `response of ${request.url} is larger than ${maxBodyChars} characters`, { url: client.scrub(request.url) })
       }
       const body = r.body ?? ""
       const marker = detectChallengeInBody(status, r.headers?.["content-type"], body)
-      if (marker) throw new TransportError("challenge", `verification page in the response of ${request.url} (${marker}); not bypassed`, { url: request.url, status })
-      return { status, headers: r.headers ?? {}, body: new TextEncoder().encode(body), url: r.url ?? request.url }
+      if (marker) throw new TransportError("challenge", `verification page in the response of ${request.url} (${marker}); not bypassed`, { url: client.scrub(request.url), status })
+      return { status, headers: r.headers ?? {}, body: new TextEncoder().encode(body), url: client.scrub(r.url ?? request.url) }
     },
 
     async close(page: BrowserPage) {
@@ -1011,7 +1104,12 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
         const entry = known(page)
         // A safe document that loads at once, with nothing in it.
         await navigate(entry, "data:text/html,collect-probe", { free: true })
-        value = await run<number>(entry, "return 1+1")
+        const probed = await run<[number, string]>(entry, "return [1+1, location.href]")
+        // The script must have run on the probe page itself, not on whatever the server had selected.
+        if (!Array.isArray(probed) || probed[1] !== "data:text/html,collect-probe") {
+          throw new TransportError("blocked", "the probe script did not run on the probe tab (is page-id routing off?)")
+        }
+        value = probed[0]
       } catch (e) {
         failure = e
       }
@@ -1096,11 +1194,27 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
     },
 
     // Cleanup takes the lock with its own deadline.
-    close: (page) => locked(() => inner.close(page), cleanupTimeout),
-    closeAll: () => locked(() => inner.closeAll(), cleanupTimeout),
+    close: (page) =>
+      lockedCleanup(async (held) => {
+        if (selecting && !held) {
+          // An index-based close without the lock could hit another page: it is not done.
+          if (tabs.has(page.id)) leftOpenIds.add(page.id)
+          throw new TransportError("blocked", "the tab was left open: the ownership lock could not be taken in time, and it cannot be closed by index without it")
+        }
+        return inner.close(page)
+      }),
+    closeAll: () =>
+      lockedCleanup(async (held) => {
+        if (selecting && !held) {
+          for (const id of tabs.keys()) leftOpenIds.add(id)
+          return
+        }
+        return inner.closeAll()
+      }),
     probe: () => locked(() => inner.probe()),
 
-    openPages: () => [...tabs.entries()].map(([id, e]) => ({ id, url: e.url })),
+    openPages: () => [...tabs.entries()].map(([id, e]) => ({ id, url: client.scrub(e.url) })),
+    leftOpen: () => [...leftOpenIds].filter((id) => tabs.has(id)).map((id) => ({ id, url: client.scrub(tabs.get(id)!.url) })),
     pagesUsed: () => used,
     canList: async () => (await listTabs(cleanup)) !== undefined,
   }
