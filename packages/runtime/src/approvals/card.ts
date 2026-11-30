@@ -11,6 +11,12 @@
  * `ui/notifications/tool-result`, after each decision and every 30 s while
  * visible. A ticket therefore exists only in the page's memory and is only
  * ever returned by that app-only tool.
+ *
+ * The preview a card shows is parsed once on the daemon side, by
+ * `@agentproto/reach`'s convention parser (the same one the other surfaces
+ * read): `approval_card_list` hands each card the parsed
+ * `summary`/`sections`/`links`/`attachments` model, and the page renders
+ * that model without parsing anything of its own.
  */
 
 export function approvalCardResourceUri(id: string): string {
@@ -58,12 +64,15 @@ const PAGE_STYLE = `
   html, body { background: transparent; }
   body { font-family: var(--ap-font); font-size: 13px; line-height: 1.45; margin: 0; padding: 12px; color: var(--ap-fg); }
   h3 { margin: 0 0 8px; font-size: 14px; font-weight: 500; }
-  p { margin: 0; color: var(--ap-muted); }
-  dl { display: grid; grid-template-columns: minmax(72px, 28%) 1fr; gap: 4px 12px; margin: 0 0 8px; }
-  dt { color: var(--ap-muted); }
-  dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
-  .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
-  .body { border-top: 1px solid var(--ap-border); border-bottom: 1px solid var(--ap-border); padding: 8px 0; margin: 0 0 8px; max-height: 10em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #note { margin: 0; color: var(--ap-muted); }
+  .summary { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 10em; overflow: auto; }
+  h4 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
+  .section { margin: 0 0 8px; }
+  .body { margin: 0 0 8px; max-height: 10em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .links { margin: 0 0 8px; padding: 0; list-style: none; }
+  .links li { margin: 2px 0; }
+  .links a { color: var(--ap-fg); }
+  .more { margin: 0 0 8px; font-size: 11px; color: var(--ap-muted); }
   .attachments { margin: 0 0 8px; }
   .attachments .label { color: var(--ap-muted); margin-bottom: 2px; }
   .attachments ul { margin: 0; padding-left: 18px; }
@@ -222,12 +231,7 @@ const MSG_NOTHING_TO_APPROVE = "Nothing to approve"
 const MSG_LOADING = "Loading"
 const MSG_LOAD_FAILED = "Could not load. Try again."
 
-/** Rows kept per card and nesting followed when flattening a preview. */
-const MAX_ROWS = 40
-const MAX_DEPTH = 4
-/** Values longer than this carry their full text in a tooltip and a visually
- *  hidden span (the clipped copy is aria-hidden to avoid reading it twice). */
-const TITLE_MIN_LENGTH = 80
+/** How often the page refreshes while visible. */
 const REFRESH_MS = 30_000
 
 /** The widget behind the model-visible `approval_pending` tool: every
@@ -247,9 +251,6 @@ function cardPageJs(approvalId: string | null): string {
   var MSG_NOT_WAITING = ${scriptJson(MSG_NOT_WAITING)};
   var MSG_NOTHING = ${scriptJson(MSG_NOTHING_TO_APPROVE)};
   var MSG_LOAD_FAILED = ${scriptJson(MSG_LOAD_FAILED)};
-  var MAX_ROWS = ${MAX_ROWS};
-  var MAX_DEPTH = ${MAX_DEPTH};
-  var TITLE_MIN_LENGTH = ${TITLE_MIN_LENGTH};
   var REFRESH_MS = ${REFRESH_MS};
   var FINAL_TEXT = { approved: 'Approved', consumed: 'Approved', denied: 'Refused', expired: 'Expired' };
 
@@ -295,128 +296,73 @@ function cardPageJs(approvalId: string | null): string {
     return n;
   }
 
-  function humanizeKey(key) {
-    var words = String(key)
-      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-      .replace(/[_.-]+/g, ' ')
-      .replace(/ +/g, ' ')
-      .trim()
-      .toLowerCase();
-    return words.length === 0 ? 'Value' : words.charAt(0).toUpperCase() + words.slice(1);
-  }
+  // The preview arrives already parsed into the reach convention
+  // (summary/sections/links/attachments) by the daemon-side approval_card_list
+  // tool; the page renders that model and parses nothing of its own. The
+  // guards only tolerate a malformed payload. The parser applies no caps
+  // (caps are a surface concern), so the page bounds what it renders and
+  // says how much is left out.
+  var MAX_ITEMS = 20;
 
-  function scalarText(v) {
-    if (v === null || v === undefined) return undefined;
-    if (typeof v === 'string') return v;
-    if (typeof v === 'boolean') return v ? 'Yes' : 'No';
-    if (typeof v === 'number') return String(v);
-    return undefined;
-  }
-
-  function flattenRows(value, label, depth, out) {
-    if (out.length >= MAX_ROWS) return;
-    var scalar = scalarText(value);
-    if (scalar !== undefined) { out.push([label, scalar]); return; }
-    if (value === null || value === undefined) return;
-    if (Array.isArray(value)) {
-      if (value.length === 0) return;
-      var allScalar = true;
-      for (var i = 0; i < value.length; i++) if (scalarText(value[i]) === undefined) allScalar = false;
-      if (allScalar) {
-        var parts = [];
-        for (var j = 0; j < value.length; j++) parts.push(scalarText(value[j]));
-        out.push([label, parts.join(', ')]);
-        return;
+  function renderContent(content) {
+    if (!isObj(content)) return null;
+    var wrap = node('div', 'content');
+    var summary = typeof content.summary === 'string' ? content.summary : '';
+    if (summary) wrap.appendChild(node('p', 'summary', summary));
+    var more = [];
+    if (Array.isArray(content.sections)) {
+      var shownSections = 0;
+      var moreSections = 0;
+      for (var i = 0; i < content.sections.length; i++) {
+        var s = content.sections[i];
+        if (!isObj(s) || typeof s.title !== 'string' || typeof s.text !== 'string') continue;
+        if (shownSections >= MAX_ITEMS) { moreSections++; continue; }
+        var sec = node('div', 'section');
+        sec.appendChild(node('h4', '', s.title));
+        sec.appendChild(node('div', 'body', s.text));
+        wrap.appendChild(sec);
+        shownSections++;
       }
-      for (var k = 0; k < value.length; k++) flattenRows(value[k], label + ' ' + (k + 1), depth + 1, out);
-      return;
+      if (moreSections > 0) more.push(moreSections + ' more sections');
     }
-    if (isObj(value)) {
-      if (depth >= MAX_DEPTH) return;
-      var keys = Object.keys(value);
-      for (var n = 0; n < keys.length; n++) {
-        flattenRows(value[keys[n]], label ? label + ' / ' + humanizeKey(keys[n]) : humanizeKey(keys[n]), depth + 1, out);
+    if (Array.isArray(content.links)) {
+      var links = node('ul', 'links');
+      var moreLinks = 0;
+      for (var j = 0; j < content.links.length; j++) {
+        var l = content.links[j];
+        if (!isObj(l) || typeof l.url !== 'string') continue;
+        if (links.children.length >= MAX_ITEMS) { moreLinks++; continue; }
+        var a = node('a', '', (typeof l.label === 'string' && l.label) || l.url);
+        a.setAttribute('href', l.url);
+        a.setAttribute('rel', 'noopener noreferrer');
+        var li = node('li');
+        li.appendChild(a);
+        links.appendChild(li);
       }
+      if (links.children.length > 0) wrap.appendChild(links);
+      if (moreLinks > 0) more.push(moreLinks + ' more links');
     }
-  }
-
-  function humanSize(bytes) {
-    if (typeof bytes !== 'number' || !isFinite(bytes) || bytes < 0) return '';
-    if (bytes < 1024) return Math.round(bytes) + ' B';
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1).replace(/\.0$/, '') + ' KB';
-    return (bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '') + ' MB';
-  }
-
-  function addressList(v) {
-    if (Array.isArray(v)) {
-      var out = [];
-      for (var i = 0; i < v.length; i++) {
-        var t = scalarText(v[i]);
-        if (t) out.push(t);
+    if (Array.isArray(content.attachments)) {
+      var names = [];
+      var moreNames = 0;
+      for (var k = 0; k < content.attachments.length; k++) {
+        var at = content.attachments[k];
+        if (!isObj(at) || typeof at.name !== 'string' || !at.name) continue;
+        if (names.length >= MAX_ITEMS) { moreNames++; continue; }
+        names.push(at.name);
       }
-      return out.join(', ');
-    }
-    return scalarText(v) || '';
-  }
-
-  function addRow(dl, key, value) {
-    dl.appendChild(node('dt', '', key));
-    var dd = node('dd');
-    if (value.length > TITLE_MIN_LENGTH || value.indexOf('\n') >= 0) {
-      dd.setAttribute('title', value);
-      var clipped = node('span', '', value);
-      clipped.setAttribute('aria-hidden', 'true');
-      dd.appendChild(clipped);
-      dd.appendChild(node('span', 'sr-only', value));
-    } else {
-      dd.textContent = value;
-    }
-    dl.appendChild(dd);
-  }
-
-  function renderMail(preview) {
-    var wrap = node('div');
-    var head = node('dl', 'mail');
-    addRow(head, 'To', addressList(preview.to));
-    var cc = addressList(preview.cc);
-    if (cc.length > 0) addRow(head, 'Cc', cc);
-    addRow(head, 'Subject', scalarText(preview.subject) || '');
-    wrap.appendChild(head);
-    wrap.appendChild(node('div', 'body', scalarText(preview.body) || ''));
-    var names = [];
-    if (Array.isArray(preview.attachments)) {
-      for (var i = 0; i < preview.attachments.length; i++) {
-        var a = preview.attachments[i];
-        if (!isObj(a)) continue;
-        var name = scalarText(a.fileName) || '';
-        var size = humanSize(a.sizeBytes);
-        names.push(size ? name + ' (' + size + ')' : name);
+      if (names.length > 0) {
+        var box = node('div', 'attachments');
+        box.appendChild(node('div', 'label', 'Attachments'));
+        var ul = node('ul');
+        for (var m = 0; m < names.length; m++) ul.appendChild(node('li', '', names[m]));
+        box.appendChild(ul);
+        wrap.appendChild(box);
       }
+      if (moreNames > 0) more.push(moreNames + ' more attachments');
     }
-    if (names.length > 0) {
-      var box = node('div', 'attachments');
-      box.appendChild(node('div', 'label', 'Attachments'));
-      var ul = node('ul');
-      for (var j = 0; j < names.length; j++) ul.appendChild(node('li', '', names[j]));
-      box.appendChild(ul);
-      wrap.appendChild(box);
-    }
-    return wrap;
-  }
-
-  function renderPreview(preview) {
-    if (isObj(preview) && preview.kind === 'mail') return renderMail(preview);
-    var rows = [];
-    if (isObj(preview)) {
-      var keys = Object.keys(preview);
-      for (var i = 0; i < keys.length; i++) flattenRows(preview[keys[i]], humanizeKey(keys[i]), 1, rows);
-    } else {
-      flattenRows(preview, 'Details', 1, rows);
-    }
-    if (rows.length === 0) return null;
-    var dl = node('dl', 'list');
-    for (var j = 0; j < rows.length; j++) addRow(dl, rows[j][0], rows[j][1]);
-    return dl;
+    if (more.length > 0) wrap.appendChild(node('p', 'more', '+' + more.join(', ')));
+    return wrap.children.length > 0 ? wrap : null;
   }
 
   function syncButtons(card) {
@@ -449,8 +395,8 @@ function cardPageJs(approvalId: string | null): string {
   function buildCard(item) {
     var el = node('section', 'card');
     el.appendChild(node('h3', '', item.title === undefined ? '' : String(item.title)));
-    var preview = renderPreview(item.preview);
-    if (preview) el.appendChild(preview);
+    var content = renderContent(item.content);
+    if (content) el.appendChild(content);
     var card = {
       id: item.id, el: el, ticket: '', expiresAt: '', busy: false, final: false, remembered: false,
       meta: node('div', 'meta'), actions: node('div', 'actions'),
