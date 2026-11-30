@@ -18,6 +18,7 @@
     "pretest": "node scripts/agentflow/docs.mjs --check",
     "test": "pnpm -r --workspace-concurrency=2 --filter \"./packages/**\" --filter \"./adapters/**\" test",
     "gate": "node scripts/gate.mjs",
+    "skills:check": "pnpm --filter @agentproto/runtime exec vitest run src/__tests__/tool-docs.test.ts && pnpm --filter @agentproto/skill-pack-agentproto exec vitest run test/skills.test.mjs test/checks.test.mjs",
     "check-types": "pnpm -r --filter \"./packages/**\" --filter \"./adapters/**\" check-types",
     "clean": "pnpm -r --filter \"./packages/**\" --filter \"./adapters/**\" clean",
     "scaffold-aip": "node scripts/scaffold-aip.mjs",
