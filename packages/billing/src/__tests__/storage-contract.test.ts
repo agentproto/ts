@@ -135,6 +135,9 @@ class UnguardedStore implements StoragePort {
   async loadEvents(accountId: string): Promise<WalletEvent[]> {
     return [...(this.journals.get(accountId) ?? [])]
   }
+  async loadEventsByKey(accountId: string, key: string): Promise<WalletEvent[]> {
+    return (await this.loadEvents(accountId)).filter(event => event.correlationId === key)
+  }
   async loadLots(accountId: string) {
     return fold(await this.loadEvents(accountId), this.clock.nowMs())
   }

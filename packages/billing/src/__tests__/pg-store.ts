@@ -46,6 +46,8 @@ export async function createPgSchema(client: Client, schema: string, opts: PgSch
     payload jsonb NOT NULL,
     PRIMARY KEY (account_id, seq),
     UNIQUE (account_id, id))`)
+  await client.query(`CREATE INDEX journal_entry_key_idx ON ${id(schema, "journal_entry")}
+    (account_id, (payload->>'correlationId'), seq)`)
   const checks = opts.constraints ? `,
     CHECK (remaining <= original),
     CHECK (remaining >= floor),
@@ -105,6 +107,16 @@ export class PgStorage implements StoragePort {
   async loadEvents(accountId: string): Promise<WalletEvent[]> {
     this.inUnit(accountId)
     const res = await this.client.query(`SELECT payload FROM ${id(this.schema, "journal_entry")} WHERE account_id = $1 ORDER BY seq`, [accountId])
+    return res.rows.map(r => r.payload as WalletEvent)
+  }
+
+  async loadEventsByKey(accountId: string, key: string): Promise<WalletEvent[]> {
+    this.inUnit(accountId)
+    const res = await this.client.query(
+      `SELECT payload FROM ${id(this.schema, "journal_entry")}
+       WHERE account_id = $1 AND payload->>'correlationId' = $2 ORDER BY seq`,
+      [accountId, key],
+    )
     return res.rows.map(r => r.payload as WalletEvent)
   }
 

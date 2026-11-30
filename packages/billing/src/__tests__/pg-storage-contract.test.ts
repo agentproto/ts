@@ -45,6 +45,27 @@ describe.skipIf(URL === "")("storage contract on real Postgres, two connections 
     })
   }
 
+  it("looks up one account's key in journal order and sees writes staged by its own unit", async () => {
+    await store.reset()
+    const { a, b } = store.connect()
+    const mint = {
+      id: "m1", accountId: "acct", kind: "mint", asset: "credits",
+      partitionId: "credits:general", restriction: [], amount: 100,
+      lotId: "L", occurredAt: NOW, correlationId: "key",
+    } as const
+
+    await a.commit("acct", [mint, { ...mint, id: "m2", lotId: "M", correlationId: "other" }])
+    await a.commit("other", [{ ...mint, accountId: "other" }])
+    const staged = { ...mint, id: "m3", lotId: "N" }
+    await a.withAccount("acct", async () => {
+      await a.commit("acct", [staged])
+      expect(await a.loadEventsByKey("acct", "key")).toEqual([mint, staged])
+      expect(await b.loadEventsByKey("acct", "key")).toEqual([mint])
+    })
+    expect(await b.loadEventsByKey("acct", "key")).toEqual([mint, staged])
+    expect(await b.loadEventsByKey("acct", "missing")).toEqual([])
+  })
+
   describe("red first: without the lot CHECK constraints the guard is gone, and the cases fail", () => {
     let raw!: PgStoreHarness
     const rawCtx: StorageContractContext = {
