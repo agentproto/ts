@@ -20,6 +20,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 interface BundleShape {
@@ -49,12 +50,14 @@ describe("capability bundles — REST routes", () => {
   async function withServer(
     fn: (base: string) => Promise<void>,
     token?: string,
+    sessions?: SessionsRegistry,
   ): Promise<void> {
     const port = await freePort()
     const http = await startHttpServer({
       port,
       auth: { mode: "none" },
       ...(token ? { token } : {}),
+      ...(sessions ? { sessions } : {}),
       mcpServerFactory: async () =>
         (await createMcpServer({ specs: [], name: "main", version: "0" })).server,
       conversations: noopConversations(),
@@ -197,6 +200,37 @@ describe("capability bundles — REST routes", () => {
       const listed = (await (await fetch(`${base}/bundles`)).json()) as { bundles: BundleShape[] }
       expect(listed.bundles[0]).toMatchObject({ id: "research", dangling: ["imp1"] })
     })
+  })
+
+  it("requires confirmation to delete an import mounted in an active session", async () => {
+    const { saveImportedMcps, loadImportedMcps } = await import("../mcp-imports.js")
+    const id = "workspace:global:example"
+    await saveImportedMcps({ version: 1, imports: [{
+      id, alias: "example", addedAt: "2026-01-01T00:00:00Z",
+      snapshot: { id, source: "workspace", scope: "global", name: "example", type: "stdio" },
+    }] })
+    const registry = createSessionsRegistry({ persist: false })
+    const mount = `/mcp/imported/${encodeURIComponent(id)}`
+    const token = "test-import-removal-token"
+    await withServer(async base => {
+      const session = registry.spawnAgent({
+        workspaceSlug: "default",
+        cwd: fakeHome,
+        adapterSlug: "fake",
+        agentSession: { sessionId: "active-mount", async *send() {}, async cancel() {}, async close() {} },
+        mcpServers: [{ name: "renamed", transport: "http", ref: `${base}${mount}` }],
+      })
+      const url = `${base}/mcps/imports/${encodeURIComponent(id)}`
+      const request = { method: "DELETE", headers: { authorization: `Bearer ${token}` } }
+      const refused = await fetch(url, request)
+      expect(refused.status).toBe(409)
+      expect(await refused.json()).toEqual({ error: "import_in_use", sessionIds: [session.id] })
+      expect((await loadImportedMcps()).imports.map(entry => entry.id)).toEqual([id])
+
+      const removed = await fetch(`${url}?confirmInUse=true`, request)
+      expect(removed.status).toBe(200)
+      expect((await loadImportedMcps()).imports).toEqual([])
+    }, token, registry)
   })
 
   it("gates the mutating routes behind the per-boot token, same as /user-presets", async () => {

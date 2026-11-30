@@ -213,6 +213,10 @@ export async function resolveImportConnection(
     const workspaces = await loadWorkspacesConfig().catch(() => undefined)
     const workspace = workspaces?.workspaces.find(candidate => candidate.slug === slug)
     if (workspace) config.cwd = resolvePath(workspace.path, config.cwd ?? ".")
+  } else if (config.type === "stdio" && config.cwd !== undefined && !isAbsolute(config.cwd)
+      && base.scope.startsWith("project:")) {
+    const projectPath = base.scope.slice("project:".length)
+    if (isAbsolute(projectPath)) config.cwd = resolvePath(projectPath, config.cwd)
   }
   if (entry.auth?.type === "oauth" && (config.type === "http" || config.type === "sse")) {
     // The stored OAuth state is bound to its origin (checked by the provider),

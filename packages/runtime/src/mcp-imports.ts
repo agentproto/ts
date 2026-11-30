@@ -32,7 +32,7 @@
 
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
-import { homedir, userInfo } from "node:os"
+import { homedir } from "node:os"
 import { dirname, resolve as resolvePath } from "node:path"
 import type { DiscoveredMcp } from "./mcp-discovery.js"
 import type { SessionDescriptor } from "./sessions.js"
@@ -269,7 +269,7 @@ export async function saveImportedMcps(
   config: ImportedMcpsConfig,
   path: string = IMPORTED_MCPS_PATH()
 ): Promise<void> {
-  const defaultPath = resolvePath(userInfo().homedir, ".agentproto", "imported-mcps.json")
+  const defaultPath = resolvePath(homedir(), ".agentproto", "imported-mcps.json")
   if (resolvePath(path) === defaultPath && config.imports.some(entry => entry.id.startsWith("fixture:"))) {
     throw new Error("Refusing to write MCP fixtures to the user import store. Use a temporary AGENTPROTO_HOME.")
   }

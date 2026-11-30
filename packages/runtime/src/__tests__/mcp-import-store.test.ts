@@ -1,5 +1,5 @@
 import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises"
-import { tmpdir, userInfo } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { parseMcpServerEntry } from "../mcp-discovery.js"
@@ -15,7 +15,7 @@ const entry: ImportedMcpEntry = {
 }
 
 it("rejects fixtures at the real registry path before writing", async () => {
-  const path = join(userInfo().homedir, ".agentproto", "imported-mcps.json")
+  const path = join(homedir(), ".agentproto", "imported-mcps.json")
   await expect(saveImportedMcps({ version: 1, imports: [entry] }, path)).rejects.toThrow("Refusing to write MCP fixtures")
 })
 
@@ -68,4 +68,14 @@ it("anchors legacy and explicit relative stdio working directories to the source
     loadWorkspaces.mockRestore()
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+it("anchors an explicit relative stdio directory to the discovered project", async () => {
+  const projectPath = join(tmpdir(), "mcp-import-project")
+  const snapshot = parseMcpServerEntry({
+    source: "claude-code", scope: `project:${projectPath}`, name: "test",
+    raw: { command: "node", args: ["./server.mjs"], cwd: "server" },
+  })
+  const { config } = await resolveImportConnection({ ...entry, snapshot: snapshot! })
+  expect(config.cwd).toBe(join(projectPath, "server"))
 })

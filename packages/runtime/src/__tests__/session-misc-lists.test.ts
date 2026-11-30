@@ -18,7 +18,7 @@ import type { AgentSessionLike } from "../sessions.js"
 
 import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
-import { saveImportedMcps } from "../mcp-imports.js"
+import { loadImportedMcps, saveImportedMcps } from "../mcp-imports.js"
 import type { DiscoveredMcp } from "../mcp-discovery.js"
 
 vi.mock("../mcp-discovery.js", () => ({
@@ -146,6 +146,40 @@ describe("mcp_imported_list pagination (PR-8)", () => {
 
     await close()
   })
+})
+
+it("mcp_imported_remove requires confirmation for an active mount", async () => {
+  const id = "workspace:global:example"
+  await saveImportedMcps({ version: 1, imports: [{
+    id, alias: "example", addedAt: "2026-01-01T00:00:00Z",
+    snapshot: { id, source: "workspace", scope: "global", name: "example", type: "stdio" },
+  }] })
+  const registry = createSessionsRegistry({ persist: false })
+  const session = registry.spawnAgent({
+    workspaceSlug: "default",
+    cwd: home,
+    adapterSlug: "fake",
+    agentSession: { sessionId: "active-mount", async *send() {}, async cancel() {}, async close() {} },
+    mcpServers: [{
+      name: "renamed", transport: "http",
+      ref: `http://localhost/mcp/imported/${encodeURIComponent(id)}?callerSessionId=example`,
+    }],
+  })
+  const { client, close } = await connect(server => registerSessionTools(server, { registry, workspace: home }))
+  try {
+    const refused = await client.callTool({ name: "mcp_imported_remove", arguments: { id } })
+    expect(refused.isError).toBe(true)
+    expect(parse(refused)).toEqual({ error: "import_in_use", sessionIds: [session.id] })
+    expect((await loadImportedMcps()).imports.map(entry => entry.id)).toEqual([id])
+
+    const removed = await client.callTool({
+      name: "mcp_imported_remove", arguments: { id, confirmInUse: true },
+    })
+    expect(parse(removed)).toEqual({ ok: true, id })
+    expect((await loadImportedMcps()).imports).toEqual([])
+  } finally {
+    await close()
+  }
 })
 
 describe("session_queue_list pagination (PR-8)", () => {
