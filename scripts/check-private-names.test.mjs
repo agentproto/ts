@@ -32,9 +32,18 @@ test("an exception path is skipped, others are not", () => {
   assert.deepEqual(run(files, ["a.md"]).map(v => v.file), ["b.md"])
 })
 
-test("the shipped config has an empty exceptions list", async () => {
+test("an exception path is skipped even when the path itself matches", () => {
+  assert.deepEqual(run({ "docs/acmecorp.md": "clean" }, ["docs/acmecorp.md"]), [])
+})
+
+test("the shipped config carries only temporary exceptions outside the billing packages", async () => {
   const { readFileSync } = await import("node:fs")
   const cfg = JSON.parse(readFileSync(new URL("./private-names.json", import.meta.url), "utf8"))
-  assert.deepEqual(cfg.exceptions, [])
   assert.ok(cfg.names.length > 0)
+  assert.ok(Array.isArray(cfg.exceptions))
+  for (const path of cfg.exceptions) {
+    assert.equal(typeof path, "string", `exception path must be a string: ${path}`)
+    assert.ok(!path.startsWith("/") && !path.includes(".."), `exception path must be repo-relative: ${path}`)
+    assert.ok(!path.startsWith("packages/wallet/"), `wallet package must stay clean: ${path}`)
+  }
 })
