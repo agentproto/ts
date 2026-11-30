@@ -1125,6 +1125,7 @@ export {
   type ToolListMeasurement,
 } from "./tool-schema-measure.js"
 export { extractHelpSection, getToolHelp, listToolHelpTopics } from "./tool-help.js"
+export { getToolFamilyHelp, isKnownDaemonTool, suggestToolNames, unknownToolHelpMessage } from "./tool-help-family.js"
 export { deriveSessionUsage, pickUsageDetail, projectSessionUsage } from "./usage.js"
 export type { UsageBilling } from "./usage.js"
 export {

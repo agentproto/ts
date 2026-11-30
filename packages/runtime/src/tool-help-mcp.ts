@@ -10,7 +10,8 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import { extractHelpSection, getToolHelp, listToolHelpTopics } from "./tool-help.js"
+import { getToolFamilyHelp, isKnownDaemonTool, unknownToolHelpMessage } from "./tool-help-family.js"
+import { extractHelpSection, getToolHelp } from "./tool-help.js"
 import { profilesExposingTool, type ToolProfileName } from "./tool-profiles.js"
 
 export interface RegisterToolHelpOptions {
@@ -47,20 +48,24 @@ export function registerToolHelpTool(server: McpServer, options: RegisterToolHel
     async ({ name, topic }) => {
       const doc = getToolHelp(name)
       if (!doc) {
-        const topics = listToolHelpTopics()
+        const family = getToolFamilyHelp(name)
+        if (family) {
+          const section = topic ? extractHelpSection(family, topic) : undefined
+          const note = topic && !section ? `"${name}" has no "${topic}" section. Returning the full doc instead.\n\n` : ""
+          return {
+            content: [
+              { type: "text", text: note + (section ?? family) + profileNote(name, options.activeProfiles) },
+            ],
+          }
+        }
         return {
           content: [
             {
               type: "text",
-              text:
-                `No help doc for "${name}". ` +
-                (topics.length > 0
-                  ? `Tools with docs: ${topics.join(", ")}.`
-                  : "No tool docs are installed.") +
-                profileNote(name, options.activeProfiles),
+              text: unknownToolHelpMessage(name) + profileNote(name, options.activeProfiles),
             },
           ],
-          isError: true,
+          isError: !isKnownDaemonTool(name),
         }
       }
       if (!topic) {

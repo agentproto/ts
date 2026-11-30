@@ -54,6 +54,36 @@ describe("runHelp", () => {
     expect(err).toContain("not_a_real_tool")
   })
 
+  it("prints the family doc for a tool with no long doc", async () => {
+    const { out, code } = await capture(["desktop_conversation_create"])
+    expect(code).toBe(0)
+    expect(out).toContain("## Workflow")
+    expect(out).toContain('"tool":"desktop_conversation_create"')
+  })
+
+  it("suggests at most ten names and points at ap-tool-index", async () => {
+    const { err, code } = await capture(["session"])
+    expect(code).toBe(1)
+    expect(err).toContain("ap-tool-index")
+    const list = /Close names: ([^.]*)\./.exec(err)?.[1]?.split(", ") ?? []
+    expect(list.length).toBeLessThanOrEqual(10)
+  })
+
+  it("says a real tool has no doc yet, exit 0, no suggestions", async () => {
+    const { out, err, code } = await capture(["adapter_list"])
+    expect(code).toBe(0)
+    expect(err).toBe("")
+    expect(out).toContain("has no help doc yet")
+    expect(out).not.toContain("Close names")
+  })
+
+  it("--topic selects a section of the family doc", async () => {
+    const { out, code } = await capture(["desktop_conversation_create", "--topic", "Examples"])
+    expect(code).toBe(0)
+    expect(out).toContain("## Examples")
+    expect(out).not.toContain("## Workflow")
+  })
+
   it("with no args prints usage", async () => {
     const { out, code } = await capture([])
     expect(code).toBe(0)

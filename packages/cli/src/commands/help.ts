@@ -9,7 +9,13 @@
  * verbs in this file.
  */
 
-import { extractHelpSection, getToolHelp, listToolHelpTopics } from "@agentproto/runtime"
+import {
+  extractHelpSection,
+  getToolFamilyHelp,
+  getToolHelp,
+  isKnownDaemonTool,
+  unknownToolHelpMessage,
+} from "@agentproto/runtime"
 
 const USAGE = `agentproto help <tool> — long-form docs for an MCP tool
 
@@ -20,6 +26,7 @@ Options:
   --topic <section>   print just the "## <section>" heading instead of the whole doc
   -h, --help          show this help
 
+When a tool has no long doc, its family doc is printed instead.
 The same text a live daemon session gets from \`tool_help {name, topic?}\`.
 `
 
@@ -39,12 +46,18 @@ export async function runHelp(argv: readonly string[]): Promise<number> {
 
   const doc = getToolHelp(name)
   if (!doc) {
-    const topics = listToolHelpTopics()
-    process.stderr.write(
-      `agentproto help: no doc for "${name}".\n` +
-        (topics.length > 0 ? `Tools with docs: ${topics.join(", ")}\n` : "No tool docs are installed.\n"),
-    )
-    return 1
+    const family = getToolFamilyHelp(name)
+    if (family) {
+      const section = topic ? extractHelpSection(family, topic) : undefined
+      if (topic && !section) {
+        process.stderr.write(`agentproto help: "${name}" has no "${topic}" section. Printing the full doc.\n\n`)
+      }
+      process.stdout.write((section ?? family) + "\n")
+      return 0
+    }
+    const known = isKnownDaemonTool(name)
+    ;(known ? process.stdout : process.stderr).write(`agentproto help: ${unknownToolHelpMessage(name)}\n`)
+    return known ? 0 : 1
   }
 
   if (!topic) {

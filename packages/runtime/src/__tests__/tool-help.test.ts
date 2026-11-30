@@ -18,6 +18,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { createGateway } from "../index.js"
 import { registerToolHelpTool } from "../tool-help-mcp.js"
 import { getToolHelp, listToolHelpTopics } from "../tool-help.js"
+import { getToolFamilyHelp, suggestToolNames } from "../tool-help-family.js"
 
 async function buildHarness(): Promise<{ client: Client; close: () => Promise<void> }> {
   const { server } = await createMcpServer({ specs: [], name: "test", version: "0" })
@@ -65,6 +66,81 @@ describe("tool_help MCP tool", () => {
     const result = await client.callTool({ name: "tool_help", arguments: { name: "agent_start" } })
     expect(result.isError).toBeFalsy()
     expect(textOf(result)).toContain("agent_start")
+    await close()
+  })
+
+  it("long doc keeps priority over any family doc", async () => {
+    const { client, close } = await buildHarness()
+    const result = await client.callTool({ name: "tool_help", arguments: { name: "agent_start" } })
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toContain("## worktree")
+    expect(textOf(result)).not.toContain("## Workflow")
+    await close()
+  })
+
+  it("answers with the family doc when a tool has no long doc", async () => {
+    const { client, close } = await buildHarness()
+    const result = await client.callTool({
+      name: "tool_help",
+      arguments: { name: "desktop_conversation_create" },
+    })
+    expect(result.isError).toBeFalsy()
+    const text = textOf(result)
+    expect(text).toContain("## Workflow")
+    expect(text).toContain("## Examples")
+    expect(text).toContain('"tool":"desktop_conversation_create"')
+    expect(text).toContain("## MCP profiles")
+    await close()
+  })
+
+  it("gives a short message, not the tool list, when nothing documents the name", async () => {
+    const { client, close } = await buildHarness()
+    const result = await client.callTool({
+      name: "tool_help",
+      arguments: { name: "zzzz_qqqq_nothing_like_it" },
+    })
+    expect(result.isError).toBe(true)
+    const text = textOf(result)
+    expect(text).toContain("ap-tool-index")
+    expect(text.length).toBeLessThan(400)
+    await close()
+  })
+
+  it("says a real tool has no doc yet, without suggestions or an error", async () => {
+    const { client, close } = await buildHarness()
+    const result = await client.callTool({ name: "tool_help", arguments: { name: "adapter_list" } })
+    expect(result.isError).toBeFalsy()
+    const text = textOf(result)
+    expect(text).toContain("`adapter_list` has no help doc yet")
+    expect(text).toContain("tools/list")
+    expect(text).not.toContain("Close names")
+    await close()
+  })
+
+  it("does not crash on Object.prototype names and honors topic on the family doc", async () => {
+    expect(getToolFamilyHelp("constructor")).toBeUndefined()
+    expect(getToolFamilyHelp("__proto__")).toBeUndefined()
+    const { client, close } = await buildHarness()
+    const proto = await client.callTool({ name: "tool_help", arguments: { name: "toString" } })
+    expect(textOf(proto)).toContain("No help doc")
+    const sec = await client.callTool({
+      name: "tool_help",
+      arguments: { name: "desktop_conversation_create", topic: "Examples" },
+    })
+    expect(textOf(sec)).toContain("## Examples")
+    expect(textOf(sec)).not.toContain("## Workflow")
+    await close()
+  })
+
+  it("lists at most ten close names for a misspelt name", async () => {
+    const { client, close } = await buildHarness()
+    const result = await client.callTool({ name: "tool_help", arguments: { name: "session" } })
+    const text = textOf(result)
+    const list = /Close names: ([^.]*)\./.exec(text)?.[1]?.split(", ") ?? []
+    expect(list.length).toBeGreaterThan(0)
+    expect(list.length).toBeLessThanOrEqual(10)
+    expect(suggestToolNames("sesion_lst").length).toBeLessThanOrEqual(10)
+    expect(suggestToolNames("sesion_lst")).toContain("session_list")
     await close()
   })
 
