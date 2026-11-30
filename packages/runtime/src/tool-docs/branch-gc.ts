@@ -80,7 +80,7 @@ export const branchGcToolDoc = defineToolFamilyDoc({
         "The default is to block until the gc ends; `wait: false`, or a `waitMs` that runs out, returns a `jobId` and the run keeps going.",
         "Defaults: base `origin/main`, `minAgeDays` 3, `minLineCoverage` 95, 100 rows per page, at most 500.",
         "A `cursor` made by `branch_gc` does not work in `branch_gc_status`, and the cursor keeps the `section`, `classes` and `limit` it was made with.",
-        "A `review` ref is never deleted unless `includeReviewed: true` and a stored verdict agrees for the same tip sha; below the line-coverage guard it stays `refused-guard` unless an operator approved it.",
+        "A `review` ref is never deleted unless `includeReviewed: true` and a stored verdict agrees for the same tip sha; below the line-coverage guard it stays `review` with `verdictGuard` in a plan, and an apply reports `refused-guard`, unless an operator approved it.",
       ],
     },
     branch_gc_status: {

@@ -38,7 +38,7 @@ export const prToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "It targets an `agent-cli` session with a sandbox work branch; any other session returns `opened: false`.",
         "A calling session may open a PR only for itself or a session it spawned; the operator is not scoped.",
-        "`gh` must be in the target workspace's `.agentproto/allowed-commands.json`, and its `args` constraints must allow `gh pr create` and the footer's `gh pr view` and `gh pr edit`.",
+        "`gh` must be in the target workspace's `.agentproto/allowed-commands.json`, and its `args` constraints must allow `gh pr create` and the footer's `gh pr view`, `gh pr edit` and checkpoint `gh api` read.",
         "It opens the PR only: it never merges it and never enables auto-merge.",
       ],
       humanGate: {
