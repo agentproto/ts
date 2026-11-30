@@ -70,6 +70,9 @@ jobs:
             case "$1" in
               .github/*) return 1 ;;
               .changeset/*) return 0 ;;
+              # Skill-pack sources are checked by tests (build + test), even
+              # when the file is a SKILL.md: never a plain doc.
+              packages/skill-pack-*/*) return 1 ;;
               *.md) return 0 ;;
               *) return 1 ;;
             esac
@@ -792,6 +795,13 @@ jobs:
 
       - name: Run provenance-footer check tests
         run: node --test scripts/check-provenance-footer.test.mjs
+
+      # LEGACY_UNDOCUMENTED_TOOLS may only shrink: fail when a name is added
+      # relative to main. Skips while the file does not exist.
+      - name: Check the legacy undocumented-tools list only shrinks
+        run: |
+          node --test scripts/check-tool-docs-legacy.test.mjs
+          node scripts/check-tool-docs-legacy.mjs --base origin/main
 
       - name: Check scratch docs, AI-attribution trailers, and provenance footer
         # Pass PR_TITLE via env, not inline `${{ … }}` interpolation — see the
