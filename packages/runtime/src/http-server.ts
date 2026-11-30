@@ -1630,10 +1630,11 @@ export interface RuntimeHttpServerOptions {
    *  /approvals?status=`, `GET /approvals/:id`, `GET /approvals/:id/wait`,
    *  `POST /approvals/:id/consume`, the `web_click` decision route
    *  `POST /approvals/:id/decision` (gated by BOTH the per-boot token and
-   *  `approvalsWebOrigins`), and the `telegram` decision route
-   *  `POST /approvals/:id/decision/telegram` (gated by
-   *  `approvalsTelegramBotSecret`). HTTP callers are OPERATOR context,
-   *  same as `/tasks` and `/policies`. Without it the routes 404. */
+   *  `approvalsWebOrigins`), and every configured adapter channel's decision
+   *  route `POST /approvals/:id/decision/:channel` (gated by that surface's
+   *  shared secret in `approvalsAdapterSurfaces`). HTTP callers are OPERATOR
+   *  context, same as `/tasks` and `/policies`. Without it the routes
+   *  404. */
   approvals?: import("./approvals/engine.js").ApprovalsEngine
   /** Where `/.well-known/assetlinks.json` is read from (default `~/.agentproto/assetlinks.json`). */
   assetLinksPath?: string
@@ -1642,14 +1643,16 @@ export interface RuntimeHttpServerOptions {
    *  — the decision route always 403s regardless of token. Only read when
    *  `approvals` is wired. */
   approvalsWebOrigins?: readonly string[]
-  /** Shared secret gating the `telegram` decision route
-   *  (`approvals.telegramBotSecret` in config). Absent ⇒ the channel is
-   *  off — the route always 403s. Only read when `approvals` is wired. */
-  approvalsTelegramBotSecret?: string
-  /** Telegram user ids allowed to read and decide one approval through an
+  /** The adapter decision surfaces this daemon serves over HTTP (one per
+   *  configured adapter channel; the telegram one's secret is
+   *  `approvals.telegramBotSecret` in config). A channel with no entry has
+   *  no route; one whose surface carries no secret always 403s. Only read
+   *  when `approvals` is wired. */
+  approvalsAdapterSurfaces?: readonly import("./approvals/http.js").AdapterDecisionSurface[]
+  /** Verified user ids allowed to read and decide one approval through an
    *  approval link (`approvals.humanTelegramIds` in config, digits only).
-   *  Empty/absent ⇒ approval links are off: `GET /approvals/:id` and
-   *  `POST /approvals/:id/decision/telegram` refuse every link token. */
+   *  Empty/absent ⇒ approval links are off: `GET /approvals/:id` and the
+   *  link channel's decision route refuse every link token. */
   approvalsHumanTelegramIds?: readonly string[]
   /** The folder an approval's files are relative to, for
    *  `GET /approvals/:id/attachments[/:name]` (same resolver as the Telegram bridge). */
@@ -6480,18 +6483,19 @@ export async function startHttpServer(
         // GET /approvals/:id, GET /approvals/:id/wait, POST
         // /approvals/:id/consume, GET /approvals/:id/attachments and
         // GET /approvals/:id/attachments/:name (an approval's files), plus two decide routes: web_click
-        // (POST /approvals/:id/decision) and telegram
-        // (POST /approvals/:id/decision/telegram). HTTP callers are
+        // (POST /approvals/:id/decision) and every configured adapter
+        // channel (POST /approvals/:id/decision/:channel). HTTP callers are
         // OPERATOR context, same split as /tasks and /policies. Neither
         // decide route goes through the general `guardBrowserOrigin` gate:
         // web_click enforces its own, stricter Origin check against
         // `approvalsWebOrigins` (a DIFFERENT allowlist than
         // `daemon.allowedOrigins`) plus the per-boot token — applying both
         // gates would reject an origin that's correctly listed in one but
-        // not the other; telegram has no Origin at all (a webhook callback
-        // isn't a browser) and is gated solely by `approvalsTelegramBotSecret`.
+        // not the other; an adapter channel has no Origin at all (a webhook
+        // callback isn't a browser) and is gated solely by that surface's
+        // shared secret in `approvalsAdapterSurfaces`.
         // An approval link (a link-session token on `GET /approvals/:id`, its
-        // attachments pair, or `POST /approvals/:id/decision/telegram`, `app-link-gate.ts`) is
+        // attachments pair, or the link channel's decision route, `app-link-gate.ts`) is
         // served in link mode by the handler, never as the operator; like
         // `link-auth`, the page the link opened may call it same-origin.
         if (
@@ -6508,11 +6512,9 @@ export async function startHttpServer(
           const handled = await handleApprovals(req, res, path, opts.approvals, {
             ...(opts.token !== undefined ? { token: opts.token } : {}),
             webOrigins: opts.approvalsWebOrigins ?? [],
-            ...(opts.approvalsTelegramBotSecret !== undefined
-              ? { telegramBotSecret: opts.approvalsTelegramBotSecret }
-              : {}),
-            ...(approvalLink ? { link: approvalLink } : {}),
-            humanTelegramIds: opts.approvalsHumanTelegramIds ?? [],
+            ...(opts.approvalsAdapterSurfaces ? { adapterSurfaces: opts.approvalsAdapterSurfaces } : {}),
+            ...(approvalLink ? { link: approvalLink, linkChannel: "telegram" } : {}),
+            linkActorIds: opts.approvalsHumanTelegramIds ?? [],
             ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}),
           })
           if (handled) return

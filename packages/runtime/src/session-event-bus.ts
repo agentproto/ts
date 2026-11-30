@@ -1329,10 +1329,10 @@ export interface ApprovalDecidedEvent {
   type: "approval:decided"
   approvalId: string
   decision: "approved" | "denied"
-  channel: "web_click" | "ui_card" | "telegram"
-  /** The decider's verified Telegram user id, for a decision made through
-   *  an approval link. */
-  telegramUserId?: string
+  channel: string
+  /** The decider's verified user id on the deciding surface (an approval
+   *  link's verified user, a chat adapter's verified member). */
+  actorId?: string
   taskId?: string
   ts: string
 }

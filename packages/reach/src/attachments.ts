@@ -1,31 +1,27 @@
 /**
- * Files an approval card attaches on Telegram: `preview.attachments`, a list
- * of file names relative to the folder the approval is about (for the job
- * kit: `cv.pdf`, the capture of the filled form).
+ * Preview attachments: the file names `preview.attachments` lists and the
+ * one resolver every renderer uses (the approval page's files routes, a
+ * chat adapter's uploads). The preview is written by whoever opened the
+ * request, so every name is untrusted: a name is only ever read when it is
+ * a plain relative path with no `..` segment AND its real path (symlinks
+ * followed) is still inside the real path of the folder. Anything else, a
+ * missing file or one over the limit becomes a problem line the renderer
+ * prints: nothing is dropped silently.
  *
- * The preview is written by whoever opened the approval, so every name is
- * untrusted. A name is only ever read when it is a plain relative path with no
- * `..` segment AND its real path (symlinks followed) is still inside the real
- * path of the folder. Anything else, a missing file or one over Telegram's
- * size limits becomes a problem line the card prints: nothing is dropped
- * silently.
+ * Renderer-specific choices (which of these files an environment can show,
+ * and as what) are the adapter's, not this module's.
  */
 
 import { open, readdir, realpath, stat } from "node:fs/promises"
 import { isAbsolute, join, sep, win32 } from "node:path"
 
-import { attachmentNameOf } from "@agentproto/reach"
+import { attachmentNameOf } from "./preview.js"
 
-/** Bot API limits for an upload: 10 MB as a photo, 50 MB as a document. */
-export const MAX_PHOTO_BYTES = 10 * 1024 * 1024
-export const MAX_DOCUMENT_BYTES = 50 * 1024 * 1024
 export const MAX_ATTACHMENTS = 10
+/** The largest file a preview attachment may be (the historical chat-upload
+ * cap; a renderer may enforce a tighter one). */
+export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 const MAX_NAME_CHARS = 120
-// Telegram scales a photo down to 1280 px on its long side, which makes a
-// full-page capture unreadable: past these bounds an image goes as a document.
-const MAX_PHOTO_SIDE = 2560
-const MAX_PHOTO_RATIO = 3
-const PHOTO_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp"])
 
 export interface AttachmentFile {
   /** The name as the preview gave it. */
@@ -33,7 +29,6 @@ export interface AttachmentFile {
   /** Real absolute path, already checked to be inside the folder. */
   path: string
   size: number
-  kind: "photo" | "document"
 }
 
 export interface AttachmentProblem {
@@ -51,7 +46,7 @@ export function humanSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MB`
 }
 
-/** A name as the card prints it. */
+/** A name as a card prints it. */
 export function shortName(value: string): string {
   return value.length > MAX_NAME_CHARS ? `${value.slice(0, MAX_NAME_CHARS)}...` : value
 }
@@ -152,36 +147,6 @@ export async function approvalAttachmentDir(preview: unknown, dataRoot: string):
   return matches.length === 1 ? matches[0] : undefined
 }
 
-/** Width and height of a PNG, read from its IHDR chunk. */
-async function pngSize(path: string): Promise<{ width: number; height: number } | undefined> {
-  let handle
-  try {
-    handle = await open(path, "r")
-    const head = Buffer.alloc(24)
-    const { bytesRead } = await handle.read(head, 0, 24, 0)
-    if (bytesRead < 24 || head.readUInt32BE(0) !== 0x89504e47 || head.toString("latin1", 12, 16) !== "IHDR") {
-      return undefined
-    }
-    return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) }
-  } catch {
-    return undefined
-  } finally {
-    await handle?.close().catch(() => {})
-  }
-}
-
-async function attachmentKind(path: string, name: string, size: number): Promise<"photo" | "document"> {
-  const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase()
-  if (!PHOTO_EXTENSIONS.has(ext) || size > MAX_PHOTO_BYTES) return "document"
-  const dims = ext === "png" ? await pngSize(path) : undefined
-  if (dims) {
-    const long = Math.max(dims.width, dims.height)
-    const short = Math.max(1, Math.min(dims.width, dims.height))
-    if (long > MAX_PHOTO_SIDE || long / short > MAX_PHOTO_RATIO) return "document"
-  }
-  return "photo"
-}
-
 /** Check every name against `dir`. Each name ends up in exactly one list. */
 export async function resolveAttachments(
   names: readonly string[],
@@ -220,14 +185,14 @@ export async function resolveAttachments(
       problems.push({ name, reason: "empty file" })
       continue
     }
-    if (info.size > MAX_DOCUMENT_BYTES) {
+    if (info.size > MAX_ATTACHMENT_BYTES) {
       problems.push({
         name,
-        reason: `too large (${humanSize(info.size)}, Telegram limit ${humanSize(MAX_DOCUMENT_BYTES)})`,
+        reason: `too large (${humanSize(info.size)}, over the ${humanSize(MAX_ATTACHMENT_BYTES)} attachment limit)`,
       })
       continue
     }
-    files.push({ name, path: real, size: info.size, kind: await attachmentKind(real, raw, info.size) })
+    files.push({ name, path: real, size: info.size })
   }
   return { files, problems }
 }

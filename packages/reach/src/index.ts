@@ -1,5 +1,17 @@
 export * from "./types.js"
 export { reachContentFromPreview, isBareFileName, attachmentNameOf } from "./preview.js"
+export {
+  approvalAttachmentDir,
+  humanSize,
+  isInside,
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENT_BYTES,
+  readAttachmentNames,
+  resolveAttachments,
+  shortName,
+  type AttachmentFile,
+  type AttachmentProblem,
+} from "./attachments.js"
 export { parseReachReceipt, type ParseReachReceiptResult } from "./receipt.js"
 export {
   runReachConformance,

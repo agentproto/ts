@@ -38,9 +38,14 @@ function raw(
     const req = httpRequest({ host: "127.0.0.1", port, method, path, headers }, (res) => {
       const chunks: Buffer[] = []
       res.on("data", (c: Buffer) => chunks.push(c))
-      res.on("end", () =>
-        resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }),
-      )
+      res.on("end", () => {
+        // The server refuses an oversized body mid-upload; the response ends
+        // while this request may still have unsent bytes buffered. Destroy
+        // the request so those writes are cancelled instead of racing the
+        // server's closed socket into an uncaught EPIPE/ECONNRESET.
+        req.destroy()
+        resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") })
+      })
     })
     req.once("error", reject)
     if (body !== undefined) req.write(body)

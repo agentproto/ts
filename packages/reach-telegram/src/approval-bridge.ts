@@ -27,19 +27,22 @@
  * `approval:decided` relay (for example to Bureau) run unchanged, whichever
  * form the card took.
  *
- * Same trust rules as `permission-telegram-bridge.ts`: callback data carries an
+ * Same trust rules as `permission-bridge.ts`: callback data carries an
  * opaque random token (never the approval id), and taps from another user or
  * another chat are refused. When the approval is decided or expires through any
  * other channel, the buttons are stripped and the outcome is appended.
  *
- * Each open card is persisted next to its approval (`telegram-card.json`), so
- * a tap on a card sent before a daemon restart still decides, and a card whose
- * approval was decided while the daemon was down is closed once at `start()`.
+ * Each open card is persisted next to its approval (the engine's generic
+ * adapter state, `<id>/adapter-state.json` under this adapter's id; a card
+ * written before the extraction is read from its legacy file), so a tap on a
+ * card sent before a daemon restart still decides, and a card whose approval
+ * was decided while the daemon was down is closed once at `start()`.
  *
- * The card is Telegram HTML (`telegram-card-text.ts`): a summary, with every
+ * The card is Telegram HTML (`approval-card-text.ts`): a summary, with every
  * cut announced and pointed at the approval page. The files listed in
  * `preview.attachments` are sent first as real documents or photos
- * (`telegram-attachments.ts`) only when `sendAttachments` is on; by default the
+ * (this package's `attachments.ts` over the shared resolver in
+ * `@agentproto/reach`) only when `sendAttachments` is on; by default the
  * card just names the files on one `Files:` line.
  *
  * With `announceOnRequested: false` (the REACH router is configured), the
@@ -55,17 +58,15 @@ import { randomBytes } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { basename } from "node:path"
 
-import { buildApprovalUrl } from "../mcp-modern/human-gate.js"
-import type { SessionEventBus } from "../session-event-bus.js"
-import type { TelegramBotCredsStore } from "../telegram-bot-creds.js"
-import type { ApprovalsEngine } from "./engine.js"
 import {
   humanSize,
   readAttachmentNames,
   resolveAttachments,
   shortName,
   type AttachmentFile,
-} from "./telegram-attachments.js"
+} from "@agentproto/reach"
+
+import { attachmentKind } from "./attachments.js"
 import {
   describeApproval,
   describeApprovalMessages,
@@ -74,20 +75,25 @@ import {
   promisesApprovalPage,
   type AttachmentLine,
   type FileNames,
-} from "./telegram-card-text.js"
-import type { ApprovalRecord } from "./types.js"
+} from "./approval-card-text.js"
+import {
+  ADAPTER_ID,
+  APPROVAL_CHANNEL,
+  type BridgeApprovalEvent,
+  type BridgeApprovalEvents,
+  type BridgeApprovalsEngine,
+  type BridgeApprovalRecord,
+  type BridgeTelegramCredsStore,
+} from "./host.js"
 
 const CALLBACK_PREFIX = "apr:"
 /** Telegram caps a media caption at 1024 characters. */
 const MAX_CAPTION_CHARS = 1024
 
 export interface ApprovalTelegramBridgeOptions {
-  events: Pick<SessionEventBus, "onAny">
-  engine: Pick<
-    ApprovalsEngine,
-    "get" | "decideTelegram" | "putTelegramCard" | "removeTelegramCard" | "listTelegramCards"
-  >
-  telegramCreds: TelegramBotCredsStore
+  events: BridgeApprovalEvents
+  engine: BridgeApprovalsEngine
+  telegramCreds: BridgeTelegramCredsStore
   /** Bot credential alias (`telegram_bot_token_set`). */
   alias: string
   /** Chat the cards go to, and the only chat taps are accepted from. */
@@ -104,16 +110,16 @@ export interface ApprovalTelegramBridgeOptions {
   /** The folder `preview.attachments` names are relative to, for one approval.
    *  Only used when `sendAttachments` is on. Absent, or returning undefined,
    *  means no file is sent and the card says so for each name. */
-  attachmentDir?: (record: ApprovalRecord) => string | undefined | Promise<string | undefined>
-  /** The authenticated approval page (`approvals.uiBaseUrl`), shared with
-   *  the MCP human gate. A card that announces the page (a cut, more
-   *  sections, links or details) or that needs it (`presentation: "webview"`,
-   *  or files the chat does not receive) carries a Voir button to
-   *  `<uiBaseUrl>?approval=<id>`. Absent or refused: the page form fails
-   *  closed and the whole request goes out as successive messages closed
-   *  by the native Approve / Refuse, with the receipt
+  attachmentDir?: (approval: { appId?: string; preview: unknown }) => string | undefined | Promise<string | undefined>
+  /** The host's approval-page URL for one approval (`buildApprovalUrl` over
+   *  `approvals.uiBaseUrl`, shared with the MCP human gate). A card that
+   *  announces the page (a cut, more sections, links or details) or that
+   *  needs it (`presentation: "webview"`, or files the chat does not receive)
+   *  carries a Voir button to it. Absent, or returning undefined: the page
+   *  form fails closed and the whole request goes out as successive messages
+   *  closed by the native Approve / Refuse, with the receipt
    *  `approval-page-unavailable`. */
-  uiBaseUrl?: string
+  pageUrl?: (approvalId: string) => string | undefined
   fetchImpl?: typeof fetch
   onError?: (err: unknown) => void
   /** Default true: every `approval:requested` is announced by the bridge
@@ -227,7 +233,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     byToken.delete(token)
     tokenByApproval.delete(t.approvalId)
     try {
-      opts.engine.removeTelegramCard(t.approvalId)
+      opts.engine.removeAdapterState(t.approvalId, ADAPTER_ID)
     } catch (err) {
       reportError(err)
     }
@@ -254,7 +260,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
 
   /** Send the files of `preview.attachments` and return one line per name for
    *  the card: sent, or not sent and why. Never throws. */
-  async function sendAttachments(record: ApprovalRecord): Promise<AttachmentLine[]> {
+  async function sendAttachments(record: BridgeApprovalRecord): Promise<AttachmentLine[]> {
     const listed = readAttachmentNames(record.preview)
     if (!listed.claimed) return []
     let dir: string | undefined
@@ -269,13 +275,14 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     for (const name of listed.names) outcome.set(shortName(name), { name: shortName(name), problem: "not sent" })
     for (const problem of resolved.problems) outcome.set(problem.name, { name: problem.name, problem: problem.reason })
     for (const file of resolved.files) {
+      const kind = await attachmentKind(file)
       const caption = `${record.title} · ${file.name}`.slice(0, MAX_CAPTION_CHARS)
       try {
         try {
-          await upload(file, file.kind, caption)
+          await upload(file, kind, caption)
         } catch (err) {
           // Telegram refuses some images as photos (dimensions, format).
-          if (file.kind !== "photo") throw err
+          if (kind !== "photo") throw err
           await upload(file, "document", caption)
         }
         outcome.set(file.name, { name: file.name, sent: { size: humanSize(file.size) } })
@@ -289,7 +296,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     return lines
   }
 
-  function outcomeLine(record: ApprovalRecord): string {
+  function outcomeLine(record: BridgeApprovalRecord): string {
     if (record.status === "expired") return "Expired: nothing was approved."
     const decision = record.decision
     if (!decision) return `No longer pending (${record.status}).`
@@ -350,10 +357,10 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     keyboard: Array<Array<Record<string, unknown>>>,
   ): Promise<void> {
     const sent = await sendCardMessage(text, keyboard)
-    const card = { approvalId, messageId: sent.messageId, text: sent.text, ...(sent.parseMode ? { parseMode: sent.parseMode } : {}) }
-    track(token, card)
+    const card = { messageId: sent.messageId, text: sent.text, ...(sent.parseMode ? { parseMode: sent.parseMode } : {}) }
+    track(token, { approvalId, ...card })
     try {
-      opts.engine.putTelegramCard({ token, ...card })
+      opts.engine.putAdapterState(approvalId, ADAPTER_ID, { token, ...card })
     } catch (err) {
       reportError(err)
     }
@@ -368,7 +375,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
    *  same engine decision with its single consumption as any card: the
    *  request is never left without a decision path. */
   async function announceByFullText(
-    record: ApprovalRecord,
+    record: BridgeApprovalRecord,
     attachments: readonly AttachmentLine[],
     files: FileNames | undefined,
     token: string,
@@ -391,7 +398,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     const record = opts.engine.get(approvalId)
     if (!record) return { posted: false, reason: "not-found" }
     if (record.status !== "pending") return { posted: false, reason: "not-pending" }
-    if (!record.channels.includes("telegram")) return { posted: false, reason: "channel-not-listed" }
+    if (!record.channels.includes(APPROVAL_CHANNEL)) return { posted: false, reason: "channel-not-listed" }
     // The card's form, decided here alone (the engine is form-blind):
     //  - page-only when the substance is not on the card: the preview asks
     //    for the page (`presentation: "webview"`), or names files the chat
@@ -401,7 +408,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     //  - a card that needs the page with none configured: the page form
     //    fails closed, the full text goes out in successive messages and
     //    the last one carries the native Approve / Refuse.
-    const pageUrl = buildApprovalUrl(opts.uiBaseUrl, record.id)
+    const pageUrl = opts.pageUrl?.(record.id)
     const readNames = readAttachmentNames(record.preview)
     const listed = opts.sendAttachments === true ? undefined : readNames
     const files: FileNames | undefined = listed?.claimed
@@ -427,19 +434,36 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     return { posted: true }
   }
 
+  /** This adapter's persisted card state, validated: the engine treats the
+   *  state as opaque JSON, so a malformed file is skipped here rather than
+   *  trusted (same policy the host's loader applied when it owned the shape). */
+  function cardStateOf(state: unknown): { token: string; messageId: number; text: string; parseMode?: "HTML" } | undefined {
+    if (state === null || typeof state !== "object" || Array.isArray(state)) return undefined
+    const s = state as Record<string, unknown>
+    if (typeof s.token !== "string" || s.token === "") return undefined
+    if (typeof s.messageId !== "number" || !Number.isFinite(s.messageId)) return undefined
+    if (typeof s.text !== "string") return undefined
+    if (s.parseMode !== undefined && s.parseMode !== "HTML") return undefined
+    return { token: s.token, messageId: s.messageId, text: s.text, ...(s.parseMode === "HTML" ? { parseMode: "HTML" } : {}) }
+  }
+
   /** Cards persisted by an earlier run: a still-pending approval is tracked
-   *  again; anything else gets its message closed once and its file removed. */
+   *  again; anything else gets its message closed once and its state removed.
+   *  Both layouts are read: the generic `adapter-state.json` and the legacy
+   *  single-adapter file written before the extraction. */
   async function restoreCards(): Promise<void> {
-    for (const card of opts.engine.listTelegramCards()) {
+    for (const entry of opts.engine.listAdapterStates(ADAPTER_ID)) {
+      const card = cardStateOf(entry.state)
+      if (!card) continue
       const t: Tracked = {
-        approvalId: card.approvalId,
+        approvalId: entry.approvalId,
         messageId: card.messageId,
         text: card.text,
         ...(card.parseMode === "HTML" ? { parseMode: "HTML" as const } : {}),
       }
-      const record = opts.engine.get(card.approvalId)
+      const record = opts.engine.get(entry.approvalId)
       if (record && record.status === "pending") {
-        if (!tokenByApproval.has(card.approvalId)) track(card.token, t)
+        if (!tokenByApproval.has(entry.approvalId)) track(card.token, t)
         continue
       }
       try {
@@ -448,7 +472,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
         reportError(err)
       }
       try {
-        opts.engine.removeTelegramCard(card.approvalId)
+        opts.engine.removeAdapterState(entry.approvalId, ADAPTER_ID)
       } catch (err) {
         reportError(err)
       }
@@ -467,7 +491,10 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     tell,
     start() {
       if (unsubscribe) return
-      unsubscribe = opts.events.onAny(ev => {
+      unsubscribe = opts.events.onAny(raw => {
+        // The host delivers every session event; this adapter reads only the
+        // approval ones, in the shapes `BridgeApprovalEvent` mirrors.
+        const ev = raw as BridgeApprovalEvent
         if (ev.type === "approval:requested") {
           if (announceOnRequested) announce(ev.approvalId).then(result => {
             if ("fallback" in result && result.fallback === "approval-page-unavailable") {
@@ -520,10 +547,10 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       let decided = false
       try {
         // The `approval:decided` event closes the message (and forgets the token).
-        await opts.engine.decideTelegram(t.approvalId, approve ? "approve" : "deny", {
+        await opts.engine.decideByChannel(t.approvalId, approve ? "approve" : "deny", APPROVAL_CHANNEL, {
           ipAddress: "telegram",
           userAgent: "agentproto-approval-telegram-bridge",
-          telegramUserId: fromId,
+          actorId: fromId,
         })
         decided = true
       } catch (err) {

@@ -2,17 +2,20 @@
  * HTTP twins over the approvals engine — for non-MCP clients (a product
  * like Orchestrator's core): `POST /approvals`, `GET /approvals?status=`,
  * `GET /approvals/:id`, `GET /approvals/:id/wait`,
- * `POST /approvals/:id/consume`, plus the two decide routes reachable over
- * HTTP: `web_click` (`POST /approvals/:id/decision`) and `telegram`
- * (`POST /approvals/:id/decision/telegram`). There is no HTTP
+ * `POST /approvals/:id/consume`, plus the decide routes reachable over
+ * HTTP: `web_click` (`POST /approvals/:id/decision`) and every configured
+ * adapter channel (`POST /approvals/:id/decision/:channel` — the registry
+ * is `auth.adapterSurfaces`; a channel with no registered surface has no
+ * route). There is no HTTP
  * ticket-minting or `ui_card` decide route — those live only inside the
  * card's `ui://` resource (`card.ts`) and the app-only
  * `approval_card_decide` MCP tool (`card-tool.ts`).
  *
- * `telegram` trusts a shared bearer secret instead of `web_click`'s
- * Origin check — a Telegram webhook callback has no browser Origin to
- * verify, so the bridge service holding `approvals.telegramBotSecret` IS
- * the credential, the same way `web_click`'s Origin+token pair is.
+ * An adapter decide route trusts a shared bearer secret instead of
+ * `web_click`'s Origin check — its request is a webhook callback with no
+ * browser Origin to verify, so the bridge service holding the surface's
+ * secret IS the credential, the same way `web_click`'s Origin+token pair
+ * is.
  *
  * `GET /approvals/:id/attachments` lists the files `preview.attachments`
  * names and `GET /approvals/:id/attachments/:name` serves one (four content
@@ -20,11 +23,11 @@
  *
  * An approval link (a link-session token whose `approvalId` claim names one
  * approval, `app-link-gate.ts`) reaches exactly these routes,
- * `GET /approvals/:id`, the two files routes (action `files`) and
- * `POST /approvals/:id/decision/telegram`, for that
- * one id, and only for a verified Telegram user listed in the owner-only
- * `approvals.humanTelegramIds`. It replaces the bot secret on the decide
- * route for that request; the secret keeps working for the bot bridge.
+ * `GET /approvals/:id`, the two files routes (action `files`) and its
+ * channel's decide route, for that
+ * one id, and only for a verified user listed in the owner-only
+ * allow-list. It replaces the shared secret on the decide
+ * route for that request; the secret keeps working for the bridge.
  * Every refusal is the same 403 `approval_link_forbidden`, so a caller never
  * learns which condition failed (an allow-listed id included).
  *
@@ -39,6 +42,8 @@ import { realpath, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { join } from "node:path"
 
+import { isInside, readAttachmentNames, resolveAttachments } from "@agentproto/reach"
+
 import {
   appLinkApprovalRefusal,
   logAppLinkApprovalAccess,
@@ -48,13 +53,26 @@ import {
   ApprovalError,
   ApprovalNotPendingError,
   parseApprovalStatus,
+  type ApprovalChannel,
   type ApprovalRecord,
   type ApprovalReachOption,
   type ApprovalRequester,
   type ApprovalWakeTarget,
 } from "./types.js"
 import type { ApprovalsEngine } from "./engine.js"
-import { isInside, readAttachmentNames, resolveAttachments } from "./telegram-attachments.js"
+
+/** One adapter decide surface: the channel id its route decides as, and
+ *  the shared bearer secret gating that route. This list (wired from host
+ *  configuration) plus the engine's enabled channels are the registry: a
+ *  channel with no entry here has no HTTP decide route, and one whose
+ *  secret is absent always 403s. */
+export interface AdapterDecisionSurface {
+  /** The AIP-7 channel id this surface decides as. */
+  channel: string
+  /** The shared secret a trusted bridge service presents in place of
+   *  `web_click`'s Origin check. */
+  secret?: string
+}
 
 export interface ApprovalsHttpAuth {
   /** The daemon's per-boot bearer token. Absent ⇒ the `web_click` decision
@@ -63,18 +81,22 @@ export interface ApprovalsHttpAuth {
   /** `approvals.webOrigins` — exact-match allowlist for the `web_click`
    *  decision route. Empty ⇒ the channel is off; the route always 403s. */
   webOrigins: readonly string[]
-  /** `approvals.telegramBotSecret` — shared secret gating the `telegram`
-   *  decision route. Absent ⇒ the channel is off; the route always 403s. */
-  telegramBotSecret?: string
+  /** The adapter decide surfaces this daemon serves (one per configured
+   *  adapter channel). Absent ⇒ no adapter decide route at all. */
+  adapterSurfaces?: readonly AdapterDecisionSurface[]
   /** The approval link this request carries (`appLinkApprovalRequest`,
    *  resolved once per request by the caller). Present ⇒ the request is
    *  served in link mode and NEVER as the operator, whatever its claims. */
   link?: AppLinkApprovalRequest
-  /** `approvals.humanTelegramIds`: Telegram user ids allowed to use an
-   *  approval link. Empty/absent ⇒ every link is refused. */
-  humanTelegramIds?: readonly string[]
-  /** The folder an approval's files are relative to (the one resolver the
-   *  Telegram bridge uses too). Absent ⇒ every name is a `no-folder` problem. */
+  /** The verified actor ids allowed to use an approval link (the owner-only
+   *  allow-list the host wires from its config). Empty/absent ⇒ every link is
+   *  refused. */
+  linkActorIds?: readonly string[]
+  /** The channel an approval link decides as. Absent ⇒ a link decide always
+   *  refuses `channel_disabled`. */
+  linkChannel?: ApprovalChannel
+  /** The folder an approval's files are relative to (the one resolver every
+   *  renderer uses too). Absent ⇒ every name is a `no-folder` problem. */
   attachmentDir?: (record: ApprovalRecord) => string | undefined | Promise<string | undefined>
 }
 
@@ -274,24 +296,23 @@ function errorStatus(code: ApprovalError["code"]): number {
 }
 
 /** Link mode: read or decide exactly the claimed approval, nothing else.
- *  Authorization (claim, Telegram identity, allow-list) is checked before
+ *  Authorization (claim, verified identity, allow-list) is checked before
  *  the body is read or the approval is looked up. */
 async function handleApprovalLink(
   req: IncomingMessage,
   res: ServerResponse,
   engine: ApprovalsEngine,
-  link: AppLinkApprovalRequest,
-  humanTelegramIds: readonly string[],
-  attachmentDir: ApprovalsHttpAuth["attachmentDir"],
+  auth: ApprovalsHttpAuth,
 ): Promise<void> {
+  const link = auth.link!
   const ip = req.socket.remoteAddress ?? undefined
   const deny = (reason: string): void => {
     logAppLinkApprovalAccess({ request: link, allowed: false, reason, ...(ip ? { ip } : {}) })
     json(res, 403, { error: "approval_link_forbidden" })
   }
-  const refusal = appLinkApprovalRefusal(link, humanTelegramIds)
+  const refusal = appLinkApprovalRefusal(link, auth.linkActorIds ?? [])
   if (refusal) return deny(refusal)
-  const telegramUserId = link.auth.telegramUserId!
+  const actorId = link.actorId
 
   if (link.action === "read") {
     const record = engine.get(link.approvalId)
@@ -305,7 +326,7 @@ async function handleApprovalLink(
     const record = engine.get(link.approvalId)
     if (!record) return deny("not_found")
     logAppLinkApprovalAccess({ request: link, allowed: true, ...(ip ? { ip } : {}) })
-    await serveApprovalFiles(res, record, FILES_PATH_RE.exec(req.url?.split("?")[0] ?? "")?.[2], attachmentDir)
+    await serveApprovalFiles(res, record, FILES_PATH_RE.exec(req.url?.split("?")[0] ?? "")?.[2], auth.attachmentDir)
     return
   }
 
@@ -319,13 +340,13 @@ async function handleApprovalLink(
   const current = engine.get(link.approvalId)
   if (!current) return deny("not_found")
   if (current.status !== "pending") return deny("not_pending")
-  if (!current.channels.includes("telegram")) return deny("channel_disabled")
+  if (!auth.linkChannel || !current.channels.includes(auth.linkChannel)) return deny("channel_disabled")
   const userAgentHeader = req.headers["user-agent"]
   try {
-    const record = await engine.decideTelegram(link.approvalId, decision, {
+    const record = await engine.decideByChannel(link.approvalId, decision, auth.linkChannel, {
       ipAddress: ip ?? "unknown",
       userAgent: typeof userAgentHeader === "string" ? userAgentHeader : "unknown",
-      telegramUserId,
+      ...(actorId ? { actorId } : {}),
     })
     logAppLinkApprovalAccess({ request: link, allowed: true, ...(ip ? { ip } : {}) })
     json(res, 200, record)
@@ -368,7 +389,7 @@ export async function handleApprovals(
   const requester: ApprovalRequester = { operator: true }
 
   if (auth.link) {
-    await handleApprovalLink(req, res, engine, auth.link, auth.humanTelegramIds ?? [], auth.attachmentDir)
+    await handleApprovalLink(req, res, engine, auth)
     return true
   }
 
@@ -463,20 +484,22 @@ export async function handleApprovals(
     return true
   }
 
-  // POST /approvals/:id/decision/telegram — the `telegram` decide route.
-  // Gated by a single shared-secret bearer token (`auth.telegramBotSecret`)
-  // instead of `web_click`'s Origin+token pair: a Telegram webhook callback
-  // carries no browser Origin, so the bridge service holding the secret IS
-  // the credential. Absent secret ⇒ always 403, same convention as an
-  // empty `webOrigins`.
-  const telegramDecisionMatch = path.match(/^\/approvals\/([^/]+)\/decision\/telegram$/)
-  if (telegramDecisionMatch && req.method === "POST") {
-    const id = decodeURIComponent(telegramDecisionMatch[1] ?? "")
+  // POST /approvals/:id/decision/:channel — an adapter channel's decide
+  // route. Gated by the registered surface's shared-secret bearer token
+  // instead of `web_click`'s Origin+token pair: a webhook callback carries
+  // no browser Origin, so the bridge service holding the secret IS the
+  // credential. A channel with no registered surface, or one whose surface
+  // has no secret, always 403s — same convention as an empty `webOrigins`.
+  const adapterDecisionMatch = path.match(/^\/approvals\/([^/]+)\/decision\/([^/]+)$/)
+  if (adapterDecisionMatch && req.method === "POST") {
+    const id = decodeURIComponent(adapterDecisionMatch[1] ?? "")
+    const channel = decodeURIComponent(adapterDecisionMatch[2] ?? "")
+    const surface = (auth.adapterSurfaces ?? []).find(s => s.channel === channel)
     const header = req.headers.authorization
-    if (!auth.telegramBotSecret || header !== `Bearer ${auth.telegramBotSecret}`) {
+    if (!surface?.secret || header !== `Bearer ${surface.secret}`) {
       json(res, 403, {
         error: "forbidden_channel",
-        message: "telegram decisions require the configured approvals.telegramBotSecret bearer token.",
+        message: `"${channel}" decisions require that channel's configured shared-secret bearer token.`,
       })
       return true
     }
@@ -490,7 +513,7 @@ export async function handleApprovals(
     const userAgentHeader = req.headers["user-agent"]
     const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : "unknown"
     try {
-      const record = await engine.decideTelegram(id, decision, { ipAddress, userAgent })
+      const record = await engine.decideByChannel(id, decision, channel, { ipAddress, userAgent })
       json(res, 200, record)
     } catch (err) {
       if (err instanceof ApprovalError) json(res, errorStatus(err.code), { error: err.code, message: err.message })
@@ -558,7 +581,7 @@ export async function handleApprovals(
     return true
   }
 
-  if (path === "/approvals" || idMatch || decisionMatch || telegramDecisionMatch || waitMatch || consumeMatch || filesMatch) {
+  if (path === "/approvals" || idMatch || decisionMatch || adapterDecisionMatch || waitMatch || consumeMatch || filesMatch) {
     json(res, 405, { error: "method_not_allowed" })
     return true
   }

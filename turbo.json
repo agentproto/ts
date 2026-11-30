@@ -18,6 +18,14 @@
     "test": {
       "dependsOn": ["^build"],
       "outputs": []
+    },
+    "@agentproto/reach-telegram#check-types": {
+      "dependsOn": ["^build", "@agentproto/runtime#build"],
+      "outputs": []
+    },
+    "@agentproto/reach-telegram#test": {
+      "dependsOn": ["^build", "@agentproto/runtime#build"],
+      "outputs": []
     }
   }
 }

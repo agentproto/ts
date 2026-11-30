@@ -210,6 +210,7 @@ import {
   defaultTurnTaskLedgerDir,
 } from "./mcp-modern/index.js"
 import { registerServedSkills } from "./mcp-modern/skills.js"
+import { buildApprovalUrl } from "./mcp-modern/human-gate.js"
 import { registerExposedAppTools } from "./app-exposed-tools.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./exposed-tools-policy.js"
 import { spawningCallerContext } from "./spawning-caller-context.js"
@@ -325,7 +326,7 @@ import { IMPORTED_MCPS_PATH, loadImportedMcps } from "./mcp-imports.js"
 import { resolveImportConnection } from "./mcp-import-resolve.js"
 import { sessionHoldsApproval } from "./approvals/session-hold.js"
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
-import { createPermissionTelegramBridge } from "./permission-telegram-bridge.js"
+import { createPermissionTelegramBridge } from "@agentproto/reach-telegram"
 import { createWorkflowRunner } from "./workflow-runner.js"
 import { createReviewRunner } from "./review-runner.js"
 import { createReviewLedger } from "./review-ledger.js"
@@ -359,9 +360,9 @@ import { createActivityProjector, type PrResolution, type PrStateResolver } from
 import { createTaskLedger } from "./task-ledger.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.js"
 import { createBureauApprovalBridge } from "./approvals/bureau-bridge.js"
-import { approvalAttachmentDir } from "./approvals/telegram-attachments.js"
+import { approvalAttachmentDir } from "@agentproto/reach"
 import type { ApprovalRecord } from "./approvals/types.js"
-import { createApprovalTelegramBridge } from "./approvals/telegram-bridge.js"
+import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
 import {
   createReachRouter,
   createReachTeller,
@@ -3969,15 +3970,18 @@ export async function createGateway(
     permissionTelegramCfg?.telegramApprovalCards === true &&
     !!permissionTelegramCfg.permissionTelegramChatId &&
     (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
+  // The engine knows the adapter channel only as an id: which channels exist
+  // is host configuration (`approvals.telegramBotSecret` or the in-process
+  // bridge), resolved here, never hard-coded in the engine. The
+  // implementations live in @agentproto/reach-telegram.
+  const approvalsAdapterChannels: string[] = []
+  if (telegramApprovalCardsOn || daemonConfig.approvals?.telegramBotSecret) approvalsAdapterChannels.push("telegram")
   let reachTeller: ReachTeller | undefined
   const approvalsEngine: ApprovalsEngine = createApprovalsEngine({
     sessionEvents,
-    ...(telegramApprovalCardsOn ? { telegramCards: true } : {}),
+    ...(approvalsAdapterChannels.length > 0 ? { adapterChannels: approvalsAdapterChannels } : {}),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     webOrigins: daemonConfig.approvals?.webOrigins ?? [],
-    ...(daemonConfig.approvals?.telegramBotSecret
-      ? { telegramBotSecret: daemonConfig.approvals.telegramBotSecret }
-      : {}),
   })
 
   // Supervisor crash-notification (crash-detect PR-4). Opt-in per child
@@ -5497,9 +5501,9 @@ export async function createGateway(
   // The folder an approval's `preview.attachments` are relative to: only for
   // an approval opened by an installed app, inside that app's data root. One
   // resolver for the Telegram bridge and the approval page's files routes.
-  const approvalFolder = (record: ApprovalRecord): Promise<string | undefined> | undefined => {
-    const app = record.appId ? appRegistry.getApp(record.appId) : undefined
-    return app ? approvalAttachmentDir(record.preview, appDataDir(app)) : undefined
+  const approvalFolder = (approval: { appId?: string; preview: unknown }): Promise<string | undefined> | undefined => {
+    const app = approval.appId ? appRegistry.getApp(approval.appId) : undefined
+    return app ? approvalAttachmentDir(approval.preview, appDataDir(app)) : undefined
   }
   // REACH (reach/router.ts): with a `reach.routes.owner` that has at least
   // one adapter able to deliver, the router decides who announces each
@@ -5539,7 +5543,10 @@ export async function createGateway(
         // Same list, same digits-only filter as the approval page route below.
         ownerUserIds: approvalsHumanTelegramIds,
         sendAttachments: permissionTelegramCfg?.telegramAttachments === true,
-        uiBaseUrl: daemonConfig.approvals?.uiBaseUrl,
+        // The host builds the approval page URL (the same `buildApprovalUrl`
+        // the MCP human gate uses); the adapter only carries it on a Voir
+        // button or fails closed without it.
+        pageUrl: (approvalId: string) => buildApprovalUrl(daemonConfig.approvals?.uiBaseUrl, approvalId),
         // `preview.attachments` is only resolved for an approval opened by an
         // installed app, inside that app's data root.
         attachmentDir: approvalFolder,
@@ -5728,9 +5735,18 @@ export async function createGateway(
     taskLedger,
     approvals: approvalsEngine,
     approvalsWebOrigins: daemonConfig.approvals?.webOrigins ?? [],
-    ...(daemonConfig.approvals?.telegramBotSecret
-      ? { approvalsTelegramBotSecret: daemonConfig.approvals.telegramBotSecret }
-      : {}),
+    // The adapter decide surfaces the HTTP layer serves: one per configured
+    // adapter channel. The engine has the same id enabled (see
+    // `approvalsAdapterChannels` above); the surface carries the shared
+    // secret its decide route is gated by.
+    approvalsAdapterSurfaces: [
+      {
+        channel: "telegram",
+        ...(daemonConfig.approvals?.telegramBotSecret
+          ? { secret: daemonConfig.approvals.telegramBotSecret }
+          : {}),
+      },
+    ],
     // Digits only, even if a hand edit slipped past the config validation
     // (an invalid config only warns at load).
     approvalsHumanTelegramIds,

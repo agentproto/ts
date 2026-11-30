@@ -22,12 +22,12 @@ import {
 } from "node:fs"
 
 import type {
+  AdapterStateEntry,
   ApprovalRecord,
   CardTicketRecord,
   RelayOutboxEntry,
   ReachReceiptEntry,
   RelayedMarker,
-  TelegramCardEntry,
 } from "./types.js"
 
 export function defaultApprovalsHomeDir(): string {
@@ -70,8 +70,15 @@ function relayOutboxPath(homeDir: string, id: string): string {
   return join(approvalDir(homeDir, id), "relay-outbox.json")
 }
 
-function telegramCardPath(homeDir: string, id: string): string {
-  return join(approvalDir(homeDir, id), "telegram-card.json")
+function adapterStatePath(homeDir: string, id: string): string {
+  return join(approvalDir(homeDir, id), "adapter-state.json")
+}
+
+/** The pre-extraction layout: one file per adapter, written before adapter
+ *  state became generic. Still read, so a card sent before an upgrade still
+ *  decides after it; new writes always go to the generic file. */
+function legacyAdapterStatePath(homeDir: string, id: string, adapter: string): string {
+  return join(approvalDir(homeDir, id), `${adapter}-card.json`)
 }
 
 function reachPath(homeDir: string, id: string): string {
@@ -191,18 +198,48 @@ export function loadAllRelayOutbox(homeDir: string): RelayOutboxEntry[] {
   return out
 }
 
-export function writeTelegramCard(homeDir: string, card: TelegramCardEntry): void {
-  writeJsonAtomic(telegramCardPath(homeDir, card.approvalId), card)
+/** The generic adapter-state map of one approval, or undefined when the file
+ *  is missing or malformed. */
+function readAdapterStateMap(homeDir: string, id: string): Record<string, unknown> | undefined {
+  const file = readJsonIfExists<Record<string, unknown>>(adapterStatePath(homeDir, id))
+  if (!file || typeof file !== "object" || Array.isArray(file)) return undefined
+  return file
 }
 
-export function removeTelegramCard(homeDir: string, id: string): void {
-  rmSync(telegramCardPath(homeDir, id), { force: true })
+/** Write one adapter's state, merging into the generic map. */
+export function writeAdapterState(homeDir: string, id: string, adapter: string, state: unknown): void {
+  const map = readAdapterStateMap(homeDir, id) ?? {}
+  map[adapter] = state
+  writeJsonAtomic(adapterStatePath(homeDir, id), map)
 }
 
-/** Every Telegram card still open, the boot-recovery pass. Malformed files
- *  are ignored, same policy as the other loaders. */
-export function loadAllTelegramCards(homeDir: string): TelegramCardEntry[] {
-  const out: TelegramCardEntry[] = []
+/** Drop one adapter's state: the generic map's key, and the legacy
+ *  single-adapter file when one is still there. A map left with no key
+ *  removes its file, so a closed card leaves no empty state behind. */
+export function removeAdapterState(homeDir: string, id: string, adapter: string): void {
+  const map = readAdapterStateMap(homeDir, id)
+  if (map && adapter in map) {
+    const rest: Record<string, unknown> = { ...map }
+    delete rest[adapter]
+    if (Object.keys(rest).length === 0) rmSync(adapterStatePath(homeDir, id), { force: true })
+    else writeJsonAtomic(adapterStatePath(homeDir, id), rest)
+  }
+  rmSync(legacyAdapterStatePath(homeDir, id, adapter), { force: true })
+}
+
+/** One adapter's state for one approval: the generic file first, then the
+ *  legacy single-adapter file. `undefined` when neither exists or the file
+ *  is malformed — the adapter validates the shape of what it reads. */
+export function readAdapterState(homeDir: string, id: string, adapter: string): unknown | undefined {
+  const map = readAdapterStateMap(homeDir, id)
+  if (map && adapter in map) return map[adapter]
+  return readJsonIfExists<unknown>(legacyAdapterStatePath(homeDir, id, adapter))
+}
+
+/** Every persisted state of one adapter, the boot-recovery pass. Both layouts
+ *  are read; malformed files are ignored, same policy as the other loaders. */
+export function loadAdapterStates(homeDir: string, adapter: string): AdapterStateEntry[] {
+  const out: AdapterStateEntry[] = []
   if (!existsSync(homeDir)) return out
   let entries: string[]
   try {
@@ -212,18 +249,8 @@ export function loadAllTelegramCards(homeDir: string): TelegramCardEntry[] {
   }
   for (const id of entries) {
     if (id.startsWith(".") || id === "audit" || id === "_secrets.json") continue
-    const card = readJsonIfExists<TelegramCardEntry>(telegramCardPath(homeDir, id))
-    if (
-      card &&
-      card.approvalId === id &&
-      typeof card.token === "string" &&
-      card.token !== "" &&
-      typeof card.messageId === "number" &&
-      Number.isFinite(card.messageId) &&
-      typeof card.text === "string"
-    ) {
-      out.push(card)
-    }
+    const state = readAdapterState(homeDir, id, adapter)
+    if (state !== undefined) out.push({ approvalId: id, adapter, state })
   }
   return out
 }

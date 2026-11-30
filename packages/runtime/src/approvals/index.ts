@@ -8,7 +8,7 @@ export {
 } from "./engine.js"
 export {
   APPROVAL_STATUSES,
-  APPROVAL_CHANNELS,
+  CORE_APPROVAL_CHANNELS,
   CARD_TICKET_TTL_MS,
   parseApprovalStatus,
   ApprovalError,
@@ -16,6 +16,7 @@ export {
   CardTicketError,
   type ApprovalStatus,
   type ApprovalChannel,
+  type CoreApprovalChannel,
   type ApprovalDecision,
   type ApprovalRequester,
   type ApprovalRecord,
@@ -23,14 +24,14 @@ export {
   type ApprovalWakeTarget,
   type ApprovalReachOption,
   type ReachReceiptEntry,
+  type AdapterStateEntry,
   type ApprovalErrorCode,
   type CardTicketErrorCode,
   type CardTicketRecord,
   type RelayOutboxEntry,
   type RelayedMarker,
-  type TelegramCardEntry,
 } from "./types.js"
-export { handleApprovals, type ApprovalsHttpAuth } from "./http.js"
+export { handleApprovals, type ApprovalsHttpAuth, type AdapterDecisionSurface } from "./http.js"
 export { wireApprovalWake, type ApprovalWakeRegistry } from "./wake.js"
 export {
   createBureauApprovalBridge,
@@ -40,13 +41,6 @@ export {
   type BureauImportResolver,
   type ImportedResultHookCall,
 } from "./bureau-bridge.js"
-export {
-  createApprovalTelegramBridge,
-  type ApprovalTelegramBridge,
-  type ApprovalTelegramBridgeOptions,
-  type ApprovalTelegramAnnounceResult,
-  type ApprovalTelegramAnnounceSkip,
-} from "./telegram-bridge.js"
 export { registerApprovalTools, type RegisterApprovalToolsOptions } from "./tools.js"
 export { registerApprovalCardDecideTool } from "./card-tool.js"
 export { renderApprovalCardHtml, approvalCardResourceUri } from "./card.js"

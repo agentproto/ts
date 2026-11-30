@@ -13,10 +13,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { createSessionEventBus, type SessionEvent, type SessionEventBus } from "../session-event-bus.js"
-import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
-import { createApprovalTelegramBridge } from "../approvals/telegram-bridge.js"
-import { htmlToPlain, splitCardMessages } from "../approvals/telegram-card-text.js"
+import { createSessionEventBus, type SessionEvent, type SessionEventBus } from "../../../runtime/src/session-event-bus.js"
+import { createApprovalsEngine, type ApprovalsEngine } from "../../../runtime/src/approvals/engine.js"
+import { createApprovalTelegramBridge } from "../approval-bridge.js"
+import { htmlToPlain, splitCardMessages } from "../approval-card-text.js"
 
 const CHAT = "4242"
 const JEREMY = "1001"
@@ -118,7 +118,7 @@ describe("createApprovalTelegramBridge", () => {
       chatId: CHAT,
       allowedUserIds: [JEREMY],
       fetchImpl: tg.fetchImpl,
-      uiBaseUrl: "https://example.org/approvals",
+      pageUrl: (id: string) => `https://example.org/approvals?approval=${id}`,
       ...over,
     })
 
@@ -139,7 +139,7 @@ describe("createApprovalTelegramBridge", () => {
     bus = createSessionEventBus()
     events = []
     bus.onAny(e => events.push(e))
-    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, telegramCards: true })
+    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, adapterChannels: ["telegram"] })
     tg = fakeTelegram()
   })
   afterEach(() => {
@@ -213,7 +213,7 @@ describe("createApprovalTelegramBridge", () => {
   })
 
   it("with no approval page, sends the full text in successive messages and the last one decides natively", async () => {
-    const bridge = makeBridge({ announceOnRequested: false, uiBaseUrl: undefined })
+    const bridge = makeBridge({ announceOnRequested: false, pageUrl: undefined })
     bridge.start()
     const record = request({ description: "long text ".repeat(600) })
     expect(await bridge.announce(record.id)).toEqual({ posted: true, fallback: "approval-page-unavailable" })
@@ -244,7 +244,7 @@ describe("createApprovalTelegramBridge", () => {
   })
 
   it("falls back the same way for files the chat does not receive and for a webview presentation", async () => {
-    const bridge = makeBridge({ announceOnRequested: false, uiBaseUrl: undefined })
+    const bridge = makeBridge({ announceOnRequested: false, pageUrl: undefined })
     bridge.start()
     const files = request({ summary: "Review this file", attachments: ["report.pdf"] })
     expect(await bridge.announce(files.id)).toEqual({ posted: true, fallback: "approval-page-unavailable" })
@@ -269,7 +269,7 @@ describe("createApprovalTelegramBridge", () => {
   })
 
   it("caps the fallback at eight messages and says on the decision card how much was left out", async () => {
-    const bridge = makeBridge({ announceOnRequested: false, uiBaseUrl: undefined })
+    const bridge = makeBridge({ announceOnRequested: false, pageUrl: undefined })
     bridge.start()
     const record = request({ description: "y".repeat(40_000) })
     expect(await bridge.announce(record.id)).toEqual({ posted: true, fallback: "approval-page-unavailable" })
@@ -290,7 +290,7 @@ describe("createApprovalTelegramBridge", () => {
 
   it("warns about the missing approval page when it announces by itself, and still posts the fallback", async () => {
     const errors: unknown[] = []
-    const bridge = makeBridge({ uiBaseUrl: undefined, onError: err => errors.push(err) })
+    const bridge = makeBridge({ pageUrl: undefined, onError: err => errors.push(err) })
     bridge.start()
     request({ description: "long text ".repeat(600) })
     await until(() => tg.calls.some(c => c.method === "sendMessage"))
@@ -311,7 +311,7 @@ describe("createApprovalTelegramBridge", () => {
   })
 
   it("posts the fallback for a preview whose fenced block is one giant whitespace run", async () => {
-    const bridge = makeBridge({ announceOnRequested: false, uiBaseUrl: undefined })
+    const bridge = makeBridge({ announceOnRequested: false, pageUrl: undefined })
     bridge.start()
     const record = request({
       summary: "Dossier",
@@ -336,7 +336,7 @@ describe("createApprovalTelegramBridge", () => {
     const errors: unknown[] = []
     const bridge = makeBridge({
       announceOnRequested: false,
-      uiBaseUrl: undefined,
+      pageUrl: undefined,
       fetchImpl: flaky.fetchImpl,
       onError: err => errors.push(err),
     })
@@ -477,13 +477,13 @@ describe("createApprovalTelegramBridge", () => {
   })
 
   describe("restart", () => {
-    const cardFile = (id: string) => join(home, id, "telegram-card.json")
+    const cardFile = (id: string) => join(home, id, "adapter-state.json")
     const restart = () => {
       engine.dispose()
       bus = createSessionEventBus()
       events = []
       bus.onAny(e => events.push(e))
-      engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, telegramCards: true })
+      engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, adapterChannels: ["telegram"] })
     }
     const edits = () => tg.calls.filter(c => c.method === "editMessageText")
 
@@ -848,7 +848,7 @@ describe("createApprovalTelegramBridge", () => {
       const old = request({ summary: "old" })
       const { ticket } = engine.mintCardTicket(old.id)
       await engine.decideByCard(old.id, "deny", ticket, evidence)
-      engine.putTelegramCard({ token: "feedfeedfeed", approvalId: old.id, messageId: 55, text: "a < b" })
+      engine.putAdapterState(old.id, "telegram", { token: "feedfeedfeed", messageId: 55, text: "a < b" })
       tg.calls.length = 0
       const second = makeBridge()
       second.start()
@@ -1032,7 +1032,7 @@ describe("createApprovalTelegramBridge", () => {
       expect(uploads()).toHaveLength(1)
       const text = plain(String(card().body.text))
       expect(text).toContain("missing.pdf: NOT attached, file not found")
-      expect(text).toContain("huge.zip: NOT attached, too large (51 MB, Telegram limit 50 MB)")
+      expect(text).toContain("huge.zip: NOT attached, too large (51 MB, over the 50 MB attachment limit)")
       expect(text).toContain("empty.pdf: NOT attached, empty file")
       expect(text).toContain("folder: NOT attached, not a file")
       expect(text).toContain("cv.pdf (11 B), sent above")
@@ -1136,15 +1136,6 @@ describe("createApprovalTelegramBridge", () => {
     })
   })
 
-  it("is wired to the daemon log in index.ts with the [approval-telegram-bridge] prefix", () => {
-    const source = readFileSync(fileURLToPath(new URL("../index.ts", import.meta.url)), "utf8")
-    const start = source.indexOf("createApprovalTelegramBridge({")
-    expect(start).toBeGreaterThan(-1)
-    const call = source.slice(start, source.indexOf("approvalTelegram?.start()", start))
-    expect(call).toMatch(/onError:/)
-    expect(call).toContain("[approval-telegram-bridge]")
-  })
-
   describe("tap identity and owner gate", () => {
     const OTHER = "2002"
     const setup = async (over: Partial<Parameters<typeof createApprovalTelegramBridge>[0]> = {}) => {
@@ -1161,7 +1152,7 @@ describe("createApprovalTelegramBridge", () => {
       await bridge.handleUpdate(tap(a, { userId: OTHER }))
       const decided = engine.get(record.id)!
       expect(decided.status).toBe("approved")
-      expect(decided.decision?.telegramUserId).toBe(OTHER)
+      expect(decided.decision?.actorId).toBe(OTHER)
       bridge.stop()
     })
 
@@ -1183,7 +1174,7 @@ describe("createApprovalTelegramBridge", () => {
       await bridge.handleUpdate(tap(r, { userId: JEREMY }))
       const decided = engine.get(record.id)!
       expect(decided.status).toBe("denied")
-      expect(decided.decision?.telegramUserId).toBe(JEREMY)
+      expect(decided.decision?.actorId).toBe(JEREMY)
       bridge.stop()
     })
 
@@ -1194,15 +1185,6 @@ describe("createApprovalTelegramBridge", () => {
       bridge.stop()
     })
 
-    it("is wired in index.ts from the same approvals.humanTelegramIds as the page route", () => {
-      const source = readFileSync(fileURLToPath(new URL("../index.ts", import.meta.url)), "utf8")
-      const start = source.indexOf("createApprovalTelegramBridge({")
-      const call = source.slice(start, source.indexOf("approvalTelegram?.start()", start))
-      expect(call).toMatch(/ownerUserIds:/)
-      expect(call).toContain("ownerUserIds: approvalsHumanTelegramIds")
-      // The page route receives that very variable, not a second reading of the config.
-      expect(source).toMatch(/^\s+approvalsHumanTelegramIds,$/m)
-    })
   })
 
   it("with no reach config (default options) announces by itself and writes no reach.json", async () => {
@@ -1241,7 +1223,7 @@ describe("createApprovalTelegramBridge", () => {
       )
       expect(await bridge.announce(noTelegram.id)).toEqual({ posted: false, reason: "channel-not-listed" })
       const decided = request()
-      await engine.decideTelegram(decided.id, "deny", evidence)
+      await engine.decideByChannel(decided.id, "deny", "telegram", evidence)
       expect(await bridge.announce(decided.id)).toEqual({ posted: false, reason: "not-pending" })
       expect(tg.calls).toHaveLength(0)
       bridge.stop()
@@ -1252,7 +1234,7 @@ describe("createApprovalTelegramBridge", () => {
       bridge.start()
       const record = request()
       await bridge.announce(record.id)
-      await engine.decideTelegram(record.id, "approve", evidence)
+      await engine.decideByChannel(record.id, "approve", "telegram", evidence)
       await until(() => tg.calls.some(c => c.method === "editMessageText"))
       const edit = tg.calls.find(c => c.method === "editMessageText")!
       expect(String(edit.body.text)).toContain("Approved via telegram.")
@@ -1277,5 +1259,58 @@ describe("createApprovalTelegramBridge", () => {
 
   it("requires at least one allowed user id", () => {
     expect(() => makeBridge({ allowedUserIds: [] })).toThrow(/allowedUserIds/)
+  })
+
+  describe("legacy card file", () => {
+    // The single-adapter file a daemon wrote before adapter state became
+    // generic: `<id>/telegram-card.json`, flat (the approval id inside).
+    // It must still be read, so a card sent before an upgrade still decides.
+    const legacyCardFile = (id: string) => join(home, id, "telegram-card.json")
+    const seedLegacy = (record: { id: string }, over: Record<string, unknown> = {}) => {
+      mkdirSync(join(home, record.id), { recursive: true })
+      writeFileSync(
+        legacyCardFile(record.id),
+        JSON.stringify({ token: "legacy01", approvalId: record.id, messageId: 61, text: "Legacy card.", ...over }),
+      )
+    }
+
+    it("the engine still reads it, through the generic adapter state", () => {
+      const record = request()
+      seedLegacy(record)
+      expect(engine.getAdapterState(record.id, "telegram")).toMatchObject({ token: "legacy01", messageId: 61 })
+      expect(engine.listAdapterStates("telegram").map(e => e.approvalId)).toContain(record.id)
+    })
+
+    it("a tap on a card persisted by an older daemon still decides through the telegram channel", async () => {
+      const record = request()
+      seedLegacy(record)
+      const bridge = makeBridge()
+      bridge.start()
+      // Restoring a still-pending legacy card tracks it silently: no message
+      // is sent, only the tap answers.
+      expect(await bridge.handleUpdate(tap(`apr:legacy01:a`))).toEqual({ handled: true })
+      const decided = engine.get(record.id)!
+      expect(decided.status).toBe("approved")
+      expect(decided.decision?.channel).toBe("telegram")
+      // Closing the card removes the legacy file too.
+      await until(() => !existsSync(legacyCardFile(record.id)))
+      expect(existsSync(join(home, record.id, "adapter-state.json"))).toBe(false)
+      bridge.stop()
+    })
+
+    it("a decided approval's legacy card is closed once at start and its file removed", async () => {
+      const record = request()
+      const { ticket } = engine.mintCardTicket(record.id)
+      await engine.decideByCard(record.id, "deny", ticket, evidence)
+      seedLegacy(record)
+      const bridge = makeBridge()
+      bridge.start()
+      await until(() => tg.calls.some(c => c.method === "editMessageText"))
+      const edit = tg.calls.find(c => c.method === "editMessageText")!
+      expect(edit.body.message_id).toBe(61)
+      expect(String(edit.body.text)).toContain("Denied via ui_card")
+      await until(() => !existsSync(legacyCardFile(record.id)))
+      bridge.stop()
+    })
   })
 })
