@@ -102,6 +102,21 @@ refused, and the daemon logs the reason once, never the URL. The daemon ships no
 address: the human surfaces for an approval remain the MCP Apps card (`ui://agentproto/approval/<id>`) and the
 Telegram link.
 
+The Telegram approval card links the same page, in one of three forms chosen at the channel's rendering edge
+(the approvals engine never sees a form):
+
+- a request that fits on a card: the native Approve / Refuse buttons only;
+- a card whose text announces the page (a cut, or more sections, links or details left off): Approve / Refuse
+  plus a `Voir` button to the page;
+- a request the card cannot carry: a single `Voir` button, and the page displays and decides. A producer asks
+  for that form explicitly with `preview.presentation: "webview"`; a preview whose `attachments` the chat will
+  not receive gets it too.
+
+With `approvals.uiBaseUrl` unset, a card that would point at the page is not sent in that form: the request is
+rendered in full as successive Telegram messages closed by the native Approve / Refuse, capped at eight messages
+with an honest notice for whatever is left out. The decision guarantees are the same in every form: the payload
+stays pinned, and the decision is taken once, through the same engine.
+
 ## Tasks (one turn as a task)
 
 For a client that declared `io.modelcontextprotocol/tasks`, `agent_start` (with a prompt) and `agent_prompt`

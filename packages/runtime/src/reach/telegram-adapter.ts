@@ -16,7 +16,7 @@ export const TELEGRAM_REACH_CAPABILITIES: ReachCapabilities = {
   maxChars: 4096,
   actions: 2,
   files: true,
-  link: false,
+  link: true,
   defers: false,
   retracts: true,
   identity: true,

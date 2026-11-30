@@ -2,10 +2,30 @@
  * Telegram front-end for the approvals engine.
  *
  * Every `approval:requested` whose record lists the `telegram` channel is sent
- * to the configured chat as a message with Approve / Refuse buttons. A tap from
- * an allowed user in that chat decides the approval in-process through the
- * engine's `telegram` channel, so the usual audit trail and the
- * `approval:decided` relay (for example to Bureau) run unchanged.
+ * to the configured chat as a card in one of three forms, chosen here at the
+ * channel's rendering edge (the engine never sees a form):
+ *
+ *  - native: the whole request fits on the card, Approve / Refuse buttons;
+ *  - native + Voir: the card text announces that part of the request lives on
+ *    the approval page (a cut, more sections, links or details), so a Voir
+ *    button is added next to Approve / Refuse;
+ *  - page-only: the card cannot carry the substance of the request, so the
+ *    single Voir button is the decision surface and the page's own
+ *    Approve / Refuse decide through the same engine. The preview asks for it
+ *    with `presentation: "webview"`, or names files (`preview.attachments`)
+ *    the chat will not receive.
+ *
+ * A card that points at the page is never sent without one: the page form
+ * fails closed, and with no usable `uiBaseUrl` `announce()` REPLIes (the
+ * receipt `approval-page-unavailable`): the whole request goes out as
+ * successive messages and the last one carries the native Approve / Refuse,
+ * so a request is never left without a decision path, and no "Voir" ever
+ * points at a page that does not exist.
+ *
+ * A tap from an allowed user in that chat decides the approval in-process
+ * through the engine's `telegram` channel, so the usual audit trail and the
+ * `approval:decided` relay (for example to Bureau) run unchanged, whichever
+ * form the card took.
  *
  * Same trust rules as `permission-telegram-bridge.ts`: callback data carries an
  * opaque random token (never the approval id), and taps from another user or
@@ -35,6 +55,7 @@ import { randomBytes } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { basename } from "node:path"
 
+import { buildApprovalUrl } from "../mcp-modern/human-gate.js"
 import type { SessionEventBus } from "../session-event-bus.js"
 import type { TelegramBotCredsStore } from "../telegram-bot-creds.js"
 import type { ApprovalsEngine } from "./engine.js"
@@ -45,7 +66,15 @@ import {
   shortName,
   type AttachmentFile,
 } from "./telegram-attachments.js"
-import { describeApproval, escapeHtml, htmlToPlain, type AttachmentLine } from "./telegram-card-text.js"
+import {
+  describeApproval,
+  describeApprovalMessages,
+  escapeHtml,
+  htmlToPlain,
+  promisesApprovalPage,
+  type AttachmentLine,
+  type FileNames,
+} from "./telegram-card-text.js"
 import type { ApprovalRecord } from "./types.js"
 
 const CALLBACK_PREFIX = "apr:"
@@ -76,6 +105,15 @@ export interface ApprovalTelegramBridgeOptions {
    *  Only used when `sendAttachments` is on. Absent, or returning undefined,
    *  means no file is sent and the card says so for each name. */
   attachmentDir?: (record: ApprovalRecord) => string | undefined | Promise<string | undefined>
+  /** The authenticated approval page (`approvals.uiBaseUrl`), shared with
+   *  the MCP human gate. A card that announces the page (a cut, more
+   *  sections, links or details) or that needs it (`presentation: "webview"`,
+   *  or files the chat does not receive) carries a Voir button to
+   *  `<uiBaseUrl>?approval=<id>`. Absent or refused: the page form fails
+   *  closed and the whole request goes out as successive messages closed
+   *  by the native Approve / Refuse, with the receipt
+   *  `approval-page-unavailable`. */
+  uiBaseUrl?: string
   fetchImpl?: typeof fetch
   onError?: (err: unknown) => void
   /** Default true: every `approval:requested` is announced by the bridge
@@ -86,8 +124,15 @@ export interface ApprovalTelegramBridgeOptions {
 /** Why `announce()` posted nothing. */
 export type ApprovalTelegramAnnounceSkip = "not-found" | "not-pending" | "channel-not-listed" | "already-posted"
 
+/** The result of `announce()`. `posted: true` with
+ *  `fallback: "approval-page-unavailable"`: the card would have carried a
+ *  Voir button (or been page-only) but no approval page
+ *  (`approvals.uiBaseUrl`) is configured, so the page form failed closed
+ *  and the full text went out in successive messages, the last one with
+ *  the native Approve / Refuse. */
 export type ApprovalTelegramAnnounceResult =
   | { posted: true }
+  | { posted: true; fallback: "approval-page-unavailable" }
   | { posted: false; reason: ApprovalTelegramAnnounceSkip }
 
 export interface ApprovalTelegramBridge {
@@ -116,6 +161,18 @@ interface CallbackQuery {
   from?: { id?: number | string }
   message?: { message_id?: number; chat?: { id?: number | string } }
   data?: string
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+/** The documented page-form contract: a requester who knows the preview
+ *  cannot be reviewed on a compact card (a long dossier, a form to read)
+ *  asks for the page with `presentation: "webview"`. It travels in the
+ *  preview, outside the engine, and only this rendering edge reads it. */
+function wantsFullPage(preview: unknown): boolean {
+  return isRecord(preview) && preview.presentation === "webview"
 }
 
 export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions): ApprovalTelegramBridge {
@@ -247,55 +304,126 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     await closeMessage(t, status)
   }
 
-  async function announce(approvalId: string): Promise<ApprovalTelegramAnnounceResult> {
-    const record = opts.engine.get(approvalId)
-    if (!record) return { posted: false, reason: "not-found" }
-    if (record.status !== "pending") return { posted: false, reason: "not-pending" }
-    if (!record.channels.includes("telegram")) return { posted: false, reason: "channel-not-listed" }
-    const token = randomBytes(6).toString("hex")
-    const attachments = opts.sendAttachments === true ? await sendAttachments(record) : []
-    const listed = opts.sendAttachments === true ? undefined : readAttachmentNames(record.preview)
-    const files = listed?.claimed
-      ? { names: listed.names.map(shortName), more: Number(listed.problems.map(p => /^(\d+) more$/.exec(p.name)?.[1]).find(Boolean) ?? 0) }
-      : undefined
-    const reply_markup = {
-      inline_keyboard: [
-        [
-          { text: "Approve", callback_data: `${CALLBACK_PREFIX}${token}:a` },
-          { text: "Refuse", callback_data: `${CALLBACK_PREFIX}${token}:r` },
-        ],
+  /** The native Approve / Refuse row, the buttons of the plain card and of
+   *  the full-text fallback alike. */
+  function nativeKeyboard(token: string): Array<Array<Record<string, unknown>>> {
+    return [
+      [
+        { text: "Approve", callback_data: `${CALLBACK_PREFIX}${token}:a` },
+        { text: "Refuse", callback_data: `${CALLBACK_PREFIX}${token}:r` },
       ],
-    }
-    let text = describeApproval(record, attachments, files)
-    let parseMode: "HTML" | undefined = "HTML"
-    let result: Record<string, unknown>
+    ]
+  }
+
+  /** Send one card message. A card is never lost to a markup error: when
+   *  Telegram refuses the HTML, it goes again as plain text. */
+  async function sendCardMessage(
+    text: string,
+    keyboard: Array<Array<Record<string, unknown>>>,
+  ): Promise<{ messageId: number; text: string; parseMode?: "HTML" }> {
+    const replyMarkup = { inline_keyboard: keyboard }
     try {
-      result = await call("sendMessage", {
+      const result = await call("sendMessage", {
         chat_id: chatId,
         text,
         parse_mode: "HTML",
         link_preview_options: { is_disabled: true },
-        reply_markup,
+        reply_markup: replyMarkup,
       })
+      return { messageId: Number(result.message_id), text, parseMode: "HTML" }
     } catch (err) {
-      // A card must never be lost to a markup error: send it as plain text.
       if (!/parse|entit|tag/i.test(err instanceof Error ? err.message : "")) throw err
       reportError(err)
-      text = htmlToPlain(text)
-      parseMode = undefined
-      result = await call("sendMessage", { chat_id: chatId, text, reply_markup })
+      const plain = htmlToPlain(text)
+      const result = await call("sendMessage", { chat_id: chatId, text: plain, reply_markup: replyMarkup })
+      return { messageId: Number(result.message_id), text: plain }
     }
-    const messageId = Number(result.message_id)
-    const sent = { approvalId, messageId, text, ...(parseMode ? { parseMode } : {}) }
-    track(token, sent)
+  }
+
+  /** Send the decision message of one card, then track and persist it: a
+   *  tap decides through the engine, and a decision from any other channel
+   *  closes the message. */
+  async function postCard(
+    approvalId: string,
+    token: string,
+    text: string,
+    keyboard: Array<Array<Record<string, unknown>>>,
+  ): Promise<void> {
+    const sent = await sendCardMessage(text, keyboard)
+    const card = { approvalId, messageId: sent.messageId, text: sent.text, ...(sent.parseMode ? { parseMode: sent.parseMode } : {}) }
+    track(token, card)
     try {
-      opts.engine.putTelegramCard({ token, ...sent })
+      opts.engine.putTelegramCard({ token, ...card })
     } catch (err) {
       reportError(err)
     }
     // Decided elsewhere while the send was in flight: its event found nothing to close.
     const now = opts.engine.get(approvalId)
     if (now && now.status !== "pending") await finish(approvalId, outcomeLine(now))
+  }
+
+  /** The REPLI of a card that needs the approval page when none is
+   *  configured: the whole request in successive messages, the last one
+   *  carrying the native Approve / Refuse. Same token, same allowed users,
+   *  same engine decision with its single consumption as any card: the
+   *  request is never left without a decision path. */
+  async function announceByFullText(
+    record: ApprovalRecord,
+    attachments: readonly AttachmentLine[],
+    files: FileNames | undefined,
+    token: string,
+  ): Promise<ApprovalTelegramAnnounceResult> {
+    const { messages } = describeApprovalMessages(record, attachments, files)
+    // One body message failing must not leave the request without its
+    // decision card: the failure is reported and the rest still goes out.
+    for (const body of messages.slice(0, -1)) {
+      try {
+        await sendCardMessage(body, [])
+      } catch (err) {
+        reportError(err)
+      }
+    }
+    await postCard(record.id, token, messages[messages.length - 1]!, nativeKeyboard(token))
+    return { posted: true, fallback: "approval-page-unavailable" }
+  }
+
+  async function announce(approvalId: string): Promise<ApprovalTelegramAnnounceResult> {
+    const record = opts.engine.get(approvalId)
+    if (!record) return { posted: false, reason: "not-found" }
+    if (record.status !== "pending") return { posted: false, reason: "not-pending" }
+    if (!record.channels.includes("telegram")) return { posted: false, reason: "channel-not-listed" }
+    // The card's form, decided here alone (the engine is form-blind):
+    //  - page-only when the substance is not on the card: the preview asks
+    //    for the page (`presentation: "webview"`), or names files the chat
+    //    will not receive (they can only be reviewed on the page);
+    //  - Voir added when the card text itself announces that part of the
+    //    request lives on the page (a cut, more sections, links or details);
+    //  - a card that needs the page with none configured: the page form
+    //    fails closed, the full text goes out in successive messages and
+    //    the last one carries the native Approve / Refuse.
+    const pageUrl = buildApprovalUrl(opts.uiBaseUrl, record.id)
+    const readNames = readAttachmentNames(record.preview)
+    const listed = opts.sendAttachments === true ? undefined : readNames
+    const files: FileNames | undefined = listed?.claimed
+      ? { names: listed.names.map(shortName), more: Number(listed.problems.map(p => /^(\d+) more$/.exec(p.name)?.[1]).find(Boolean) ?? 0) }
+      : undefined
+    const pageOnly = wantsFullPage(record.preview) || (listed?.claimed ?? false)
+    const token = randomBytes(6).toString("hex")
+    const attachments = opts.sendAttachments === true ? await sendAttachments(record) : []
+    const text = describeApproval(record, attachments, files)
+    // The sent text itself announces the page: the Voir button is mandatory.
+    const truncated = promisesApprovalPage(text)
+    if ((pageOnly || truncated) && !pageUrl) {
+      return announceByFullText(record, attachments, files, token)
+    }
+    await postCard(
+      approvalId,
+      token,
+      text,
+      pageOnly
+        ? [[{ text: "Voir", url: pageUrl }]]
+        : [...nativeKeyboard(token), ...(truncated ? [[{ text: "Voir", url: pageUrl }]] : [])],
+    )
     return { posted: true }
   }
 
@@ -341,7 +469,11 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       if (unsubscribe) return
       unsubscribe = opts.events.onAny(ev => {
         if (ev.type === "approval:requested") {
-          if (announceOnRequested) announce(ev.approvalId).catch(reportError)
+          if (announceOnRequested) announce(ev.approvalId).then(result => {
+            if ("fallback" in result && result.fallback === "approval-page-unavailable") {
+              reportError(new Error(`approval ${ev.approvalId} announced without the approval page (approvals.uiBaseUrl): full text sent in successive messages, decide on the last one`))
+            }
+          }).catch(reportError)
         } else if (ev.type === "approval:decided") {
           finish(ev.approvalId, `${ev.decision === "approved" ? "Approved" : "Denied"} via ${ev.channel}.`).catch(
             reportError,

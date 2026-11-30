@@ -10,6 +10,11 @@
  * full text lives on the approval page (the "Voir" button). When a text does
  * not fit, it is cut on a line or word boundary and the cut is announced right
  * there with the number of characters left out. Nothing is cut silently.
+ *
+ * When no approval page exists (`approvals.uiBaseUrl` unset), a card must not
+ * point at one: `describeApprovalMessages` renders the whole request instead,
+ * as successive messages closed by a decision card, with a cap on the number
+ * of messages and an honest notice for whatever is left out.
  */
 
 import type { ApprovalRecord } from "./types.js"
@@ -43,6 +48,10 @@ const COMPACT_EXTRA_VALUE_CHARS = 40
 const COMPACT_MAX_EXTRAS = 6
 /** Room kept for one cut notice when sharing the card between texts. */
 const NOTICE_RESERVE = 90
+/** The most messages one full-text fallback may send, the decision card
+ *  included. A pathological preview must not flood the chat: whatever goes
+ *  past the cap is counted and announced on the decision card instead. */
+const MAX_FALLBACK_MESSAGES = 8
 
 /** One line of the card's Attachments block. */
 export interface AttachmentLine {
@@ -178,6 +187,14 @@ export function cutNoticeText(hidden: number): string {
   return `[cut here: ${hidden} more characters. Full text on the approval page ("Voir").]`
 }
 
+/** True when a card text announces that part of the request lives on the
+ *  approval page: a cut, or sections, links or details left off. The notice
+ *  vocabulary is this module's, so is its detection. Such a card must carry a
+ *  link to the page (the "Voir" button), or not be sent at all. */
+export function promisesApprovalPage(html: string): boolean {
+  return /(?:\[cut here:|more (?:details|sections|links) on the approval page)/.test(html)
+}
+
 function notice(cut: Cut): string {
   return cut.hidden > 0 ? `<i>${escapeHtml(cutNoticeText(cut.hidden))}</i>` : ""
 }
@@ -236,8 +253,10 @@ function clipLabel(value: string, max: number): string {
 }
 
 /** The `{ summary?, sections?, links? }` convention the approval page renders,
- *  or undefined when the preview carries none of its three keys. */
-function readConvention(preview: Record<string, unknown>): ConventionPreview | undefined {
+ *  or undefined when the preview carries none of its three keys. `full` keeps
+ *  every section and link (the full-text fallback renders the whole request),
+ *  so `moreSections` and `moreLinks` stay 0. */
+function readConvention(preview: Record<string, unknown>, full = false): ConventionPreview | undefined {
   const summary = typeof preview.summary === "string" ? preview.summary : undefined
   const sectionsRaw = Array.isArray(preview.sections) ? preview.sections : undefined
   const linksRaw = Array.isArray(preview.links) ? preview.links : undefined
@@ -247,7 +266,7 @@ function readConvention(preview: Record<string, unknown>): ConventionPreview | u
   let moreSections = 0
   for (const item of sectionsRaw ?? []) {
     if (!isRecord(item) || typeof item.title !== "string" || typeof item.text !== "string") continue
-    if (sections.length >= MAX_SECTIONS) {
+    if (!full && sections.length >= MAX_SECTIONS) {
       moreSections++
       continue
     }
@@ -270,7 +289,7 @@ function readConvention(preview: Record<string, unknown>): ConventionPreview | u
       typeof item.label === "string" && item.label.length > 0 ? item.label : item.url,
       MAX_LABEL_CHARS,
     )
-    if (links.length >= MAX_LINKS || linkChars + label.length + item.url.length > MAX_LINKS_CHARS) {
+    if (!full && (links.length >= MAX_LINKS || linkChars + label.length + item.url.length > MAX_LINKS_CHARS)) {
       moreLinks++
       continue
     }
@@ -299,11 +318,14 @@ export interface FileNames {
   more?: number
 }
 
-function filesBlock(files: FileNames): string | undefined {
+/** `page`: the names are on the approval page. `chat`: no page exists, the
+ *  files were not sent into the chat either, the names are all the reader
+ *  gets. */
+function filesBlock(files: FileNames, pointer: "page" | "chat" = "page"): string | undefined {
   if (files.names.length === 0) return undefined
   const names = files.names.map(n => escapeHtml(clipLabel(n, MAX_LABEL_CHARS)))
   if (files.more && files.more > 0) names.push(`+${files.more} more`)
-  return `Files: ${names.join(", ")} (on the approval page)`
+  return `Files: ${names.join(", ")} (${pointer === "page" ? "on the approval page" : "not sent here"})`
 }
 
 function attachmentsBlock(attachments: readonly AttachmentLine[]): string | undefined {
@@ -420,6 +442,14 @@ function plainPreviewHtml(
   return assemble(cuts.map((cut, i) => cutHtml(cut, fields[i]!.key !== undefined && !cut.text.includes("\n"))))
 }
 
+/** The footer every card ends with: who asked, and when it expires. */
+function cardTailHtml(record: ApprovalRecord): string {
+  const by = record.requestedBy
+  const footer = ["", "sessionId" in by ? `Session: ${escapeHtml(by.sessionId)}` : "Requested by the operator"]
+  if (record.expiresAt) footer.push(`Expires: ${escapeHtml(record.expiresAt)}`)
+  return footer.join("\n")
+}
+
 /**
  * The card for one approval, as Telegram HTML whose parsed text is at most
  * `MAX_BODY_CHARS` characters. `attachments` are the lines of the Attachments
@@ -431,10 +461,7 @@ export function describeApproval(
   attachments: readonly AttachmentLine[] = [],
   files?: FileNames,
 ): string {
-  const by = record.requestedBy
-  const footer = ["", "sessionId" in by ? `Session: ${escapeHtml(by.sessionId)}` : "Requested by the operator"]
-  if (record.expiresAt) footer.push(`Expires: ${escapeHtml(record.expiresAt)}`)
-  const tail = footer.join("\n")
+  const tail = cardTailHtml(record)
   const block = attachmentsBlock(attachments) ?? (files ? filesBlock(files) : undefined)
 
   let preview = record.preview
@@ -467,4 +494,214 @@ export function describeApproval(
   const head = plain.slice(0, plain.length - plainTail.length)
   const cut = cutText(head, limit - plainTail.length - NOTICE_RESERVE - 2)
   return `${escapeHtml(cut.text)}\n${notice(cut)}\n${tail}`
+}
+
+// --- The full-text fallback (no approval page configured) ---
+//
+// A card that announces the approval page must link it, so with no
+// `approvals.uiBaseUrl` the bridge does not send that card at all: the whole
+// request travels as successive messages instead, closed by a decision card.
+// Everything below renders that fallback; nothing here points at a page.
+
+/** The lines of `html`, with a fenced block kept whole: a `<pre>` run is one
+ *  line, so no split lands inside it. */
+function fencedLines(html: string): string[] {
+  const out: string[] = []
+  let pre: string[] | undefined
+  for (const line of html.split("\n")) {
+    if (pre) {
+      pre.push(line)
+      if (line.includes("</pre>")) {
+        out.push(pre.join("\n"))
+        pre = undefined
+      }
+    } else if (line.includes("<pre>") && !line.includes("</pre>")) {
+      pre = [line]
+    } else {
+      out.push(line)
+    }
+  }
+  if (pre && pre.length > 0) out.push(pre.join("\n"))
+  return out
+}
+
+/** The last index at most `from` where `html` can be cut in two without
+ *  breaking a tag or leaving one open: a line break inserted there leaves
+ *  every tag closed. Undefined when no such boundary exists (one unbroken
+ *  tag run, for example a giant link). */
+function safeCut(html: string, from: number): number | undefined {
+  let inside = false
+  let open = 0
+  let cut: number | undefined
+  for (let i = 0; i <= from; i++) {
+    const ch = html[i]!
+    if (inside) {
+      if (ch === ">") inside = false
+      continue
+    }
+    if (ch === "<") {
+      inside = true
+      open += html[i + 1] === "/" ? -1 : 1
+      continue
+    }
+    if (open === 0 && (ch === " " || ch === "\n")) cut = i
+  }
+  return cut
+}
+
+/** One over-long plain text (no tags) as pieces of at most `limit`
+ *  characters, cut on line or word boundaries. `cutText` strips trailing
+ *  whitespace, so a run of whitespace longer than the limit would return an
+ *  empty piece and never advance: such a piece is consumed as a fixed
+ *  slice instead, so the loop always makes progress. */
+function cutPlain(text: string, limit: number): string[] {
+  const cap = Math.max(1, limit)
+  const pieces: string[] = []
+  let rest = text
+  while (rest.length > cap) {
+    const cut = cutText(rest, cap)
+    if (cut.text.length === 0) {
+      pieces.push(rest.slice(0, cap))
+      rest = rest.slice(cap)
+      continue
+    }
+    pieces.push(cut.text)
+    rest = rest.slice(cut.text.length)
+  }
+  if (rest.length > 0) pieces.push(rest)
+  return pieces
+}
+
+/** One over-long line of inline HTML as pieces of at most `limit` visible
+ *  characters, cut at word boundaries that leave every tag closed; a line
+ *  with no such boundary is cut as plain text, losing only its formatting. */
+function cutInline(line: string, limit: number): string[] {
+  const pieces: string[] = []
+  let rest = line
+  while (visibleLength(rest) > limit) {
+    const at = safeCut(rest, limit)
+    if (at === undefined) return [...pieces, ...cutPlain(htmlToPlain(rest), limit)]
+    pieces.push(rest.slice(0, at))
+    rest = rest.slice(at + 1)
+  }
+  return [...pieces, rest]
+}
+
+/** One line over the message limit as pieces that each fit: a fenced block
+ *  becomes one `<pre>` per fenced line, so the tag is never broken. */
+function splitLongLine(line: string, limit: number): string[] {
+  if (visibleLength(line) <= limit) return [line]
+  if (line.startsWith("<pre>") && line.endsWith("</pre>")) {
+    const inner = line.slice("<pre>".length, line.length - "</pre>".length)
+    return inner.split("\n").flatMap(part =>
+      visibleLength(part) > limit
+        ? cutPlain(part, limit).map(piece => `<pre>${piece}</pre>`)
+        : [`<pre>${part}</pre>`],
+    )
+  }
+  return cutInline(line, limit)
+}
+
+/** `html` as Telegram messages whose parsed text is at most `limit`
+ *  characters, split on line boundaries so no tag is ever broken. */
+export function splitCardMessages(html: string, limit = MAX_BODY_CHARS): string[] {
+  const messages: string[] = []
+  let current: string[] = []
+  let length = 0
+  const flush = () => {
+    const message = current.join("\n").replace(/^[ \t]*\n+/, "")
+    current = []
+    length = 0
+    if (message.length > 0) messages.push(message)
+  }
+  for (const line of fencedLines(html)) {
+    for (const piece of splitLongLine(line, limit)) {
+      const len = visibleLength(piece)
+      if (length > 0 && length + 1 + len > limit) flush()
+      current.push(piece)
+      length += (length > 0 ? 1 : 0) + len
+    }
+  }
+  flush()
+  return messages
+}
+
+/** The whole request as Telegram HTML: every section, link and field in
+ *  full, no cut, nothing that points at the approval page. This is the
+ *  fallback of a setup with no `approvals.uiBaseUrl`: the chat itself
+ *  carries the substance of the request. No footer: the caller closes with
+ *  `cardTailHtml`. */
+export function describeApprovalFull(
+  record: ApprovalRecord,
+  attachments: readonly AttachmentLine[] = [],
+  files?: FileNames,
+): string {
+  const block = attachmentsBlock(attachments) ?? (files ? filesBlock(files, "chat") : undefined)
+  let preview = record.preview
+  if (block && isRecord(preview)) {
+    const { attachments: _sent, ...others } = preview
+    preview = others
+  }
+  const blocks: string[] = [headHtml(record)]
+  const conv = isRecord(preview) ? readConvention(preview, true) : undefined
+  if (conv) {
+    if (conv.summary !== undefined) blocks.push(textToHtml(conv.summary))
+    for (const section of conv.sections) {
+      blocks.push(`<b>${escapeHtml(section.title)}</b>\n${textToHtml(section.text)}`)
+    }
+    if (conv.links.length > 0) blocks.push(conv.links.map(linkHtml).join("\n"))
+    for (const [key, value] of conv.rest) {
+      if (value === undefined || value === null) continue
+      blocks.push(`<b>${escapeHtml(clipLabel(key, MAX_LABEL_CHARS))}</b>\n${textToHtml(renderValue(value))}`)
+    }
+  } else if (isRecord(preview)) {
+    for (const [key, value] of Object.entries(preview)) {
+      if (value === undefined || value === null) continue
+      blocks.push(`<b>${escapeHtml(clipLabel(key, MAX_LABEL_CHARS))}</b>\n${textToHtml(renderValue(value))}`)
+    }
+  } else if (preview !== undefined && preview !== null) {
+    blocks.push(textToHtml(renderValue(preview)))
+  }
+  if (block) blocks.push(block)
+  return blocks.join("\n\n")
+}
+
+/** The closing card of a capped fallback: the title, an honest count of
+ *  what was left out and why, the files, and the footer. It is the message
+ *  the caller attaches the native Approve / Refuse to. */
+function fallbackDecisionCard(
+  record: ApprovalRecord,
+  attachments: readonly AttachmentLine[],
+  files: FileNames | undefined,
+  hidden: number,
+): string {
+  const blocks = [
+    headHtml(record),
+    `<i>[${hidden} more characters not shown: no approval page is configured (approvals.uiBaseUrl).]</i>`,
+  ]
+  const block = attachmentsBlock(attachments) ?? (files ? filesBlock(files, "chat") : undefined)
+  if (block) blocks.push(block)
+  return `${blocks.join("\n\n")}\n${cardTailHtml(record)}`
+}
+
+/** The full-text fallback as the messages to send in order: the whole
+ *  request in successive messages, the last one closing with the footer
+ *  (the caller attaches the native Approve / Refuse buttons to it). A
+ *  request too big for `maxMessages` is capped the same way a card is cut:
+ *  what is left out is counted and announced on the decision card, never
+ *  dropped silently. */
+export function describeApprovalMessages(
+  record: ApprovalRecord,
+  attachments: readonly AttachmentLine[] = [],
+  files?: FileNames,
+  maxMessages = MAX_FALLBACK_MESSAGES,
+): { messages: string[]; hidden: number } {
+  const full = `${describeApprovalFull(record, attachments, files)}\n${cardTailHtml(record)}`
+  const chunks = splitCardMessages(full)
+  if (chunks.length < maxMessages) return { messages: chunks, hidden: 0 }
+  const hidden = chunks.slice(maxMessages - 1).reduce((sum, chunk) => sum + visibleLength(chunk), 0)
+  return {
+    messages: [...chunks.slice(0, maxMessages - 1), fallbackDecisionCard(record, attachments, files, hidden)],
+    hidden,
+  }
 }

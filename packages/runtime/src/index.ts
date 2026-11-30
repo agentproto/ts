@@ -5539,6 +5539,7 @@ export async function createGateway(
         // Same list, same digits-only filter as the approval page route below.
         ownerUserIds: approvalsHumanTelegramIds,
         sendAttachments: permissionTelegramCfg?.telegramAttachments === true,
+        uiBaseUrl: daemonConfig.approvals?.uiBaseUrl,
         // `preview.attachments` is only resolved for an approval opened by an
         // installed app, inside that app's data root.
         attachmentDir: approvalFolder,
