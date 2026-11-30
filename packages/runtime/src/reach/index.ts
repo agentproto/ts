@@ -16,7 +16,7 @@ export {
   WEBHOOK_REACH_CAPABILITIES,
   type WebhookReachAdapterOptions,
 } from "./webhook-adapter.js"
-export { buildApprovalReachMessage, approvalDedupeKey, APPROVAL_ASK_OPTIONS } from "./message.js"
+export { buildApprovalReachMessage, buildPermissionReachMessage, approvalDedupeKey, APPROVAL_ASK_OPTIONS } from "./message.js"
 export {
   applyReachAnswer,
   permissionDedupeKey,

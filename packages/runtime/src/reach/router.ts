@@ -26,6 +26,12 @@
  * On `approval:decided` and `approval:expired` it calls `close` on the
  * adapter that acknowledged, if that adapter has one.
  *
+ * A parked tool permission rides the same route: on `session:permission-request`
+ * (for a tool the host chose to announce) the host-built `permission:<id>` ask
+ * is handed to the same adapters. It has no record to keep receipts on, so an
+ * undelivered one is only logged; the permission itself still fails closed on
+ * its own timeout. The answer comes back through `applyReachAnswer`.
+ *
  * An approval requested with `reach: false` is left alone entirely.
  */
 
@@ -34,7 +40,8 @@ import { isAcknowledged, type ReachAdapter, type ReachMessage, type ReachReceipt
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import type { ReachReceiptEntry } from "../approvals/types.js"
 import type { SessionEventBus } from "../session-event-bus.js"
-import { approvalDedupeKey, buildApprovalReachMessage } from "./message.js"
+import type { PendingPermission } from "../sessions.js"
+import { approvalDedupeKey, buildApprovalReachMessage, buildPermissionReachMessage } from "./message.js"
 
 export const REACH_WATCHDOG_INTERVAL_MS = 30_000
 export const REACH_MISSING_AFTER_MS = 60_000
@@ -92,6 +99,12 @@ export interface ReachRouterOptions {
   engine: Pick<ApprovalsEngine, "get" | "list" | "listReachReceipts" | "appendReachReceipt">
   /** The owner's route, in order. */
   route: readonly ReachAdapter[]
+  /** Parked tool permissions to route. Absent: only approvals are routed. */
+  permissions?: {
+    listPendingPermissions(): PendingPermission[]
+    /** Tool names that get an ask (the host's allow-list). */
+    tools: readonly string[]
+  }
   /** One line per event worth an operator's eye. Default `console.warn`. */
   log?: (line: string) => void
   watchdogIntervalMs?: number
@@ -103,6 +116,8 @@ export interface ReachRouter {
   stop(): void
   /** The `approval:requested` pass for one approval. Resolves when done. */
   route(approvalId: string): Promise<void>
+  /** The `session:permission-request` pass for one parked permission. */
+  routePermission(permissionId: string): Promise<void>
   /** One watchdog pass. Resolves when every floor attempt it started is done. */
   sweep(): Promise<void>
 }
@@ -255,6 +270,25 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     }
   }
 
+  const routedPermissions = new Set<string>()
+
+  async function routePermission(permissionId: string): Promise<void> {
+    const parked = opts.permissions
+    if (!parked || routedPermissions.has(permissionId)) return
+    const pending = parked.listPendingPermissions().find(p => p.id === permissionId)
+    if (!pending || !pending.toolName || !parked.tools.includes(pending.toolName)) return
+    const message = buildPermissionReachMessage(pending)
+    if (!message) return
+    routedPermissions.add(permissionId)
+    const attempts: Attempt[] = []
+    for (const adapter of opts.route) {
+      const receipt = await sendToAdapter(adapter, message)
+      attempts.push(summarize(receipt))
+      if (isAcknowledged(receipt)) return
+    }
+    log(`reach: undelivered permission ${permissionId} (${attempts.map(a => `${a.adapterId}:${a.reason ?? a.status}`).join(", ")})`)
+  }
+
   const report = (err: unknown): void => log(`reach: ${err instanceof Error ? err.message : String(err)}`)
 
   return {
@@ -263,6 +297,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
       unsubscribe = opts.events.onAny(ev => {
         if (ev.type === "approval:requested") routeApproval(ev.approvalId).catch(report)
         else if (ev.type === "approval:decided") close(ev.approvalId, ev.decision).catch(report)
+        else if (ev.type === "session:permission-request") routePermission(ev.permissionId).catch(report)
         else if (ev.type === "approval:expired") close(ev.approvalId, "expired").catch(report)
       })
       timer = setInterval(() => {
@@ -277,6 +312,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
       timer = undefined
     },
     route: routeApproval,
+    routePermission,
     sweep,
   }
 }

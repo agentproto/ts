@@ -20,6 +20,8 @@ export {
   createPermissionTelegramBridge,
   type PermissionTelegramBridge,
   type PermissionTelegramBridgeOptions,
+  type PermissionTapAnswer,
+  type PermissionTelegramAnnounceResult,
   DEFAULT_BRIDGED_TOOLS,
 } from "./permission-bridge.js"
 export { attachmentKind, MAX_PHOTO_BYTES } from "./attachments.js"
