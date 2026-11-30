@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { Pool } from "pg"
+import { Pool, type PoolClient } from "pg"
 import { applyMigrations } from "../migrations.js"
 import type { BillingOverdraftStore } from "@agentproto/billing"
 import { MemoryOverdraftStore } from "@agentproto/billing/testing"
@@ -178,7 +178,8 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
         ctx.skip("CREATE ROLE refused: cannot play a second role here")
         return
       }
-      // The documented least-privilege recipe: USAGE, account_row SELECT/INSERT/UPDATE (the lock), account_limit SELECT/INSERT.
+      // Explicit grants of the README recipe; this schema has PUBLIC default grants, so the
+      // test below only proves the REVOKE. The recipe itself is proven in the next test.
       await pool.query(`GRANT USAGE ON SCHEMA ${fresh} TO ${role}`)
       await pool.query(`GRANT SELECT, INSERT, UPDATE ON ${fresh}.account_row TO ${role}`)
       await pool.query(`GRANT SELECT, INSERT ON ${fresh}.account_limit TO ${role}`)
@@ -217,6 +218,76 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
       }
       await pool.query(`DROP SCHEMA IF EXISTS ${fresh} CASCADE`)
     }
+  })
+
+  describe("least-privilege recipe, in a schema with no default grants to PUBLIC", () => {
+    const fresh = `${schema}_lp`
+    const role = `${schema}_lp_app`
+    let usable = true
+    const code = async (client: { query(sql: string): Promise<unknown> }, sql: string) => {
+      try { await client.query(sql) } catch (error) { return (error as { code?: string }).code }
+      return undefined
+    }
+    const asRole = async (body: (client: PoolClient) => Promise<void>) => {
+      const client = await pool.connect()
+      let discard = false
+      try {
+        await client.query(`SET ROLE ${role}`)
+        try { await body(client) } finally { await client.query("RESET ROLE").catch(() => { discard = true }) }
+      } finally {
+        client.release(discard)
+      }
+    }
+
+    beforeAll(async () => {
+      await pool.query(`DROP SCHEMA IF EXISTS ${fresh} CASCADE`)
+      await pool.query(`DROP ROLE IF EXISTS ${role}`)
+      try {
+        await pool.query(`CREATE ROLE ${role}`)
+      } catch (error) {
+        if ((error as { code?: string }).code !== "42501") throw error
+        usable = false
+        return
+      }
+      await applyMigrations(pool, { schema: fresh })
+      await pool.query(`GRANT USAGE ON SCHEMA ${fresh} TO ${role}`)
+      await pool.query(`GRANT SELECT, INSERT, UPDATE ON ${fresh}.account_row TO ${role}`)
+      await pool.query(`GRANT SELECT, INSERT ON ${fresh}.account_limit TO ${role}`)
+    })
+    afterAll(async () => {
+      await pool.query(`DROP OWNED BY ${role}`).catch((e) => console.warn(`cleanup: DROP OWNED BY ${role} failed`, e))
+      await pool.query(`DROP ROLE IF EXISTS ${role}`).catch((e) => console.warn(`cleanup: DROP ROLE ${role} failed`, e))
+      await pool.query(`DROP SCHEMA IF EXISTS ${fresh} CASCADE`)
+    })
+
+    it("USAGE + account_row SELECT/INSERT/UPDATE + account_limit SELECT/INSERT is enough to append, and nothing rewrites", async (ctx) => {
+      if (!usable) return ctx.skip("CREATE ROLE refused")
+      await asRole(async (client) => {
+        await client.query("BEGIN")
+        const store = PostgresOverdraftStore.forUnit(client, "lp1", { schema: fresh })
+        await store.appendAccountLimit("lp1", "credits", { limit: 3, setAt: 1, setBy: "app" })
+        await client.query("COMMIT")
+        expect(await store.getAccountLimit("lp1", "credits")).toBe(3)
+        expect(await code(client, `UPDATE ${fresh}.account_limit SET amount = 5`)).toBe("42501")
+        expect(await code(client, `DELETE FROM ${fresh}.account_limit`)).toBe("42501")
+        expect(await code(client, `TRUNCATE ${fresh}.account_limit`)).toBe("42501")
+      })
+    })
+
+    it("without UPDATE on account_row the append is refused: the README grant is required", async (ctx) => {
+      if (!usable) return ctx.skip("CREATE ROLE refused")
+      await pool.query(`REVOKE UPDATE ON ${fresh}.account_row FROM ${role}`)
+      try {
+        await asRole(async (client) => {
+          await client.query("BEGIN")
+          const store = PostgresOverdraftStore.forUnit(client, "lp2", { schema: fresh })
+          await expect(store.appendAccountLimit("lp2", "credits", { limit: 3, setAt: 1, setBy: "app" })).rejects.toMatchObject({ code: "42501" })
+          await client.query("ROLLBACK")
+        })
+      } finally {
+        await pool.query(`GRANT UPDATE ON ${fresh}.account_row TO ${role}`)
+      }
+    })
   })
 
   it("migrations replay without effect and 2 -> 3 applies only the new one", async () => {
