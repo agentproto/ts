@@ -38,6 +38,29 @@ daemon; nothing writes to a Claude or Codex data store directly.
   (`cc:<id>` / `codex:<id>`). Both are accepted by `read` and `ask`.
 - A Claude draft is not a conversation until a human opens the link and sends;
   do not loop waiting for a `threadId` that will not appear.
+- `read` looks the id up among the 500 most recent conversations of that app,
+  archived ones included: an archived chat is readable by id even though a
+  default list hides it, but an id outside that window, or unknown, is an
+  error, never a guess.
+- `list` shows chats that never called agentproto, but only those with an
+  addressable session. Rows are newest first by last activity and carry
+  `lastActivityMs`, `cwd`, `title` and `archived`. `limit` is 1 to 500
+  (default 50). On a Node older than 22.5 the Codex rows are empty without an
+  error, and the Claude rows still come back.
+- `read`: `tail` is 1 to 200 (default 20).
+- Codex `create`: `cwd` must be an absolute path to an existing directory;
+  `prompt` is at most 20,000 characters; `timeoutMs` defaults to 120,000 (min
+  1,000, max 600,000); a failed or timed-out first turn is an error result. The
+  creating session is recorded as the thread's owner, so its later `ask` passes
+  the messaging ACL. Claude `create`: `cwd` must be absolute, and the 14,000
+  character cap on `prompt` is below the schema's 20,000 ceiling.
+- `ask`: `text` is at most 20,000 characters; `urgency` is never `interrupt`;
+  `waitMs` is at most 300,000 and `0` only sends. A parked message (`delivered.via`
+  is `inbox`) is read at the chat's next hook poll and normally yields no reply
+  inside `waitMs`; the `note` says so. On Codex, `desktopWake` is `accepted`,
+  `unavailable`, `busy` or `uncertain`. A session caller needs the chat's
+  workspace, a grant or a peer group that allows it.
+- Nothing here writes to a Claude or Codex data store directly.
 - On a messaging refusal (e.g. `forbidden_recipient`) run `permissions_explain`
   for the exact rule rather than retrying, and never echo a credential.
 
