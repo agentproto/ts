@@ -13,6 +13,7 @@ import type { BillingDefinition, Offer, Grant } from "./types.js"
 import {
   fiatDeclaration,
   fiatPartition,
+  hasFiatForm,
   isFiatRef,
   normalizeCurrency,
   normalizeRef,
@@ -140,6 +141,11 @@ export function rateDecimal(def: Pick<BillingDefinition, "anchor" | "fx">, curre
   return typeof v === "number" ? decimalOfNumber(v) : null
 }
 
+const normalizeTier = <T extends { limits: Record<string, number | "unlimited"> }>(t: T): T => ({
+  ...t,
+  limits: Object.fromEntries(Object.entries(t.limits).map(([k, v]) => [normalizeRef(k), v])),
+})
+
 /** Rule 22: refs without `aip://49/`, currency codes upper case. Pure, returns a new object. */
 export function normalizeManifest(def: BillingDefinition): BillingDefinition {
   const cur = normalizeCurrency
@@ -152,6 +158,7 @@ export function normalizeManifest(def: BillingDefinition): BillingDefinition {
     anchor: { ...def.anchor, currency: cur(def.anchor.currency) },
     ...(fx ? { fx } : {}),
     conversions: def.conversions?.map(c => ({ ...c, from: ref(c.from), to: ref(c.to) })),
+    ...(def.overdraft ? { overdraft: normalizeTier(def.overdraft) } : {}),
     ...(def.usage
       ? {
           usage: {
@@ -160,7 +167,7 @@ export function normalizeManifest(def: BillingDefinition): BillingDefinition {
           },
         }
       : {}),
-    offers: def.offers?.map(o => ({ ...o, price: { ...o.price, ...(typeof o.price.currency === "string" ? { currency: cur(o.price.currency) } : {}) } }) as Offer),
+    offers: def.offers?.map(o => ({ ...o, ...(o.overdraft ? { overdraft: normalizeTier(o.overdraft) } : {}), price: { ...o.price, ...(typeof o.price.currency === "string" ? { currency: cur(o.price.currency) } : {}) } }) as Offer),
   }
 }
 
@@ -182,6 +189,12 @@ export function manifestProblems(input: BillingDefinition, opts: DefineBillingMa
     if (declared.has(a.ref)) out.push(`assets: '${a.ref}' is declared twice`)
     declared.set(a.ref, a)
     if (isFiatRef(a.ref)) partitions.add(fiatPartition(a.ref))
+    // rule 21: a declared asset whose `standard` is not iso4217 must not have the fiat form (`GEM`), and an iso4217 one must (`EURO`).
+    if ("standard" in a) {
+      const form = hasFiatForm(a.ref)
+      if (a.standard !== "iso4217" && form) out.push(`assets.${a.ref}: a ${a.standard} asset has the fiat form (three letters, rule 22): name it <ORIGIN>_<SYMBOL>`)
+      if (a.standard === "iso4217" && !form) out.push(`assets.${a.ref}: an iso4217 asset must have the fiat form (three letters, rule 22)`)
+    }
     if ("partitions" in a) {
       for (const p of a.partitions ?? []) {
         if (p.asset !== a.ref) out.push(`assets.${a.ref}: partition '${p.id}' belongs to '${p.asset}'`)
@@ -215,6 +228,27 @@ export function manifestProblems(input: BillingDefinition, opts: DefineBillingMa
     for (const c of def.usage.categories) if (c.payer?.startsWith("x-")) refused(`usage.categories.${c.id}.payer`, c.payer)
   }
   for (const p of def.transfers?.from ?? []) partitionOk(p, "transfers.from")
+  // overdraft (AIP-74 O8): a limit names a declared, non-fiat asset (rules 21, 22: the fiat form, three letters, is refused); the schema already checked the value.
+  const overdraftTier = (where: string, tier: { limits: Record<string, number | "unlimited"> } | undefined) => {
+    for (const a of Object.keys(tier?.limits ?? {})) {
+      // rule 21/22: a debt exists only on an internal asset; the fiat form is a test of form (`usd` and `aip://49/usd` included), tested on the normalised key.
+      if (hasFiatForm(a)) out.push(`${where}: '${a}' is a fiat asset (three letters, rule 22), an overdraft limit is refused on it (rule 21)`)
+      else if (!assetOk(a)) out.push(`${where}: unknown asset '${a}' (rule 21)`)
+    }
+  }
+  overdraftTier("overdraft", def.overdraft)
+  for (const o of def.offers ?? []) overdraftTier(`offers.${o.id}.overdraft`, o.overdraft)
+  // rule 22: two keys of one `limits` map that normalise to the same asset are a duplicate (read on the raw input: normalising merges them).
+  const collisions = (where: string, tier: { limits: Record<string, unknown> } | undefined) => {
+    const seen = new Set<string>()
+    for (const k of Object.keys(tier?.limits ?? {})) {
+      const n = normalizeRef(k)
+      if (seen.has(n)) out.push(`${where}: two limits name '${n}' (rule 22)`)
+      seen.add(n)
+    }
+  }
+  collisions("overdraft", input.overdraft)
+  for (const o of input.offers ?? []) collisions(`offers.${o.id}.overdraft`, o.overdraft)
 
   const features = new Map((def.features ?? []).map(f => [f.id, f.type]))
   const rails = new Set<string>()

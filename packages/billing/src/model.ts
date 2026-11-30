@@ -15,6 +15,13 @@ export const normalizeCurrency = (c: string): string => c.toUpperCase()
 /** A fiat reference is a bare ISO 4217 code (AIP-74 schema `fiatRef`). */
 export const isFiatRef = (ref: string): boolean => /^[A-Z]{3}$/.test(normalizeRef(ref))
 
+/**
+ * AIP-74 rule 22, "Fiat form": a ref is fiat if, after normalisation (the `aip://49/` prefix removed, upper-case), it is
+ * exactly three letters A-Z. A test of form, no ISO 4217 list: `XXX`, `XAU` and unlisted codes are fiat, `XP`, `G3M` and
+ * `APP_CREDITS` are not. The parser, the store (`normalizeLimitAsset` applies the same form) and the host use this one test.
+ */
+export const hasFiatForm = (ref: string): boolean => /^[A-Z]{3}$/.test(normalizeRef(ref).toUpperCase())
+
 /** Fiat default partition, implicit in a manifest (AIP-74 assets). */
 export const fiatPartition = (currency: string): string => `${normalizeCurrency(currency)}:default`
 
