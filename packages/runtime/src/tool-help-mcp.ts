@@ -10,7 +10,8 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import { extractHelpSection, getToolFamilyHelp, getToolHelp, unknownToolHelpMessage } from "./tool-help.js"
+import { getToolFamilyHelp, unknownToolHelpMessage } from "./tool-help-family.js"
+import { extractHelpSection, getToolHelp } from "./tool-help.js"
 import { profilesExposingTool, type ToolProfileName } from "./tool-profiles.js"
 
 export interface RegisterToolHelpOptions {
