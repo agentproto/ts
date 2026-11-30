@@ -16,9 +16,9 @@ function cases(make: () => Promise<BillingOverdraftStore>) {
   })
   it("keeps 0 (prepaid), null (unlimited) and undefined (fallback) distinct", async () => {
     const s = await make()
-    await s.appendAccountLimit("a2", "credits", { limit: 0, setAt: 1 })
+    await s.appendAccountLimit("a2", "credits", { limit: 0, setAt: 1, setBy: "t" })
     expect(await s.getAccountLimit("a2", "credits")).toBe(0)
-    await s.appendAccountLimit("a2", "credits", { limit: null, setAt: 2 })
+    await s.appendAccountLimit("a2", "credits", { limit: null, setAt: 2, setBy: "t" })
     expect(await s.getAccountLimit("a2", "credits")).toBeNull()
     await s.appendAccountLimit("a2", "credits", { limit: 500, setAt: 3, setBy: "ops", reason: "raise" })
     expect(await s.getAccountLimit("a2", "credits")).toBe(500)
@@ -26,16 +26,42 @@ function cases(make: () => Promise<BillingOverdraftStore>) {
   })
   it("never replaces: every change is a new gap-free entry", async () => {
     const s = await make()
-    for (const [i, limit] of [100, null, 0].entries()) await s.appendAccountLimit("a3", "credits", { limit, setAt: i })
+    for (const [i, limit] of [100, null, 0].entries()) await s.appendAccountLimit("a3", "credits", { limit, setAt: i, setBy: "t" })
     const h = await s.listAccountLimitHistory("a3", "credits")
     expect(h.map((e) => [e.seq, e.limit])).toEqual([[1, 100], [2, null], [3, 0]])
   })
   it("refuses a negative, fractional or non-finite limit", async () => {
     const s = await make()
     for (const bad of [-1, 1.5, Number.NaN, Infinity]) {
-      await expect(s.appendAccountLimit("a4", "credits", { limit: bad, setAt: 1 })).rejects.toThrow(RangeError)
+      await expect(s.appendAccountLimit("a4", "credits", { limit: bad, setAt: 1, setBy: "t" })).rejects.toThrow(RangeError)
     }
     expect(await s.listAccountLimitHistory("a4", "credits")).toEqual([])
+  })
+  it("refuses a bad setAt and a missing author", async () => {
+    const s = await make()
+    for (const setAt of [1.5, Number.NaN, Infinity, 2 ** 60]) {
+      await expect(s.appendAccountLimit("a5", "credits", { limit: 1, setAt, setBy: "t" })).rejects.toThrow(RangeError)
+    }
+    for (const setBy of ["", undefined as unknown as string]) {
+      await expect(s.appendAccountLimit("a5", "credits", { limit: 1, setAt: 1, setBy })).rejects.toThrow(RangeError)
+    }
+    expect(await s.listAccountLimitHistory("a5", "credits")).toEqual([])
+  })
+  it("numbers each (account, asset) history on its own, 1..n", async () => {
+    const s = await make()
+    const put = (a: string, asset: string, limit: number) => s.appendAccountLimit(a, asset, { limit, setAt: 1, setBy: "t" })
+    await put("m1", "credits", 1); await put("m1", "tokens", 1); await put("m1", "credits", 2); await put("m2", "credits", 9)
+    await put("m1", "tokens", 2); await put("m1", "credits", 3)
+    expect((await s.listAccountLimitHistory("m1", "credits")).map((e) => e.seq)).toEqual([1, 2, 3])
+    expect((await s.listAccountLimitHistory("m1", "tokens")).map((e) => e.seq)).toEqual([1, 2])
+    expect((await s.listAccountLimitHistory("m2", "credits")).map((e) => [e.seq, e.limit])).toEqual([[1, 9]])
+    expect(await s.getAccountLimit("m1", "credits")).toBe(3)
+  })
+  it("returns the same shape whether or not an optional field was given", async () => {
+    const s = await make()
+    const row = await s.appendAccountLimit("n1", "credits", { limit: 1, setAt: 1, setBy: "t", reason: undefined })
+    expect(Object.keys(row).sort()).toEqual(["accountId", "asset", "limit", "seq", "setAt", "setBy"])
+    expect(Object.keys((await s.listAccountLimitHistory("n1", "credits"))[0]!).sort()).toEqual(Object.keys(row).sort())
   })
 }
 
@@ -53,12 +79,12 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`)
     await pool.end()
   })
-  const make = async () => new PostgresOverdraftStore(pool, { schema })
+  const make = async () => PostgresOverdraftStore.forPool(pool, { schema })
   cases(make)
 
   it("history is append only at the database", async () => {
     const s = await make()
-    await s.appendAccountLimit("ao", "credits", { limit: 10, setAt: 1 })
+    await s.appendAccountLimit("ao", "credits", { limit: 10, setAt: 1, setBy: "t" })
     await expect(pool.query(`UPDATE ${schema}.account_limit SET amount = 99`)).rejects.toThrow(/append only/)
     await expect(pool.query(`DELETE FROM ${schema}.account_limit`)).rejects.toThrow(/append only/)
     await expect(pool.query(`TRUNCATE ${schema}.account_limit`)).rejects.toThrow(/append only/)
@@ -67,7 +93,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
 
   it("concurrent appends on one account serialize on the account lock: no gap, no duplicate", async () => {
     const s = await make()
-    await Promise.all(Array.from({ length: 12 }, (_, i) => s.appendAccountLimit("cc", "credits", { limit: i, setAt: i })))
+    await Promise.all(Array.from({ length: 12 }, (_, i) => s.appendAccountLimit("cc", "credits", { limit: i, setAt: i, setBy: "t" })))
     const h = await s.listAccountLimitHistory("cc", "credits")
     expect(h.map((e) => e.seq)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1))
   })
@@ -79,13 +105,75 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     await unit.query(`INSERT INTO ${schema}.account_row (account_id) VALUES ('lk') ON CONFLICT DO NOTHING`)
     await unit.query(`SELECT 1 FROM ${schema}.account_row WHERE account_id = 'lk' FOR UPDATE`)
     let done = false
-    const change = s.appendAccountLimit("lk", "credits", { limit: 5, setAt: 1 }).then(() => { done = true })
+    const change = s.appendAccountLimit("lk", "credits", { limit: 5, setAt: 1, setBy: "t" }).then(() => { done = true })
     await new Promise((r) => setTimeout(r, 300))
     expect(done).toBe(false)
     await unit.query("COMMIT")
     unit.release()
     await change
     expect(await s.getAccountLimit("lk", "credits")).toBe(5)
+  })
+
+  it("joins a running unit: ROLLBACK leaves nothing, COMMIT keeps one row, a concurrent pool append waits", async () => {
+    const pooled = await make()
+    const client = await pool.connect()
+    try {
+      await client.query("BEGIN")
+      const inUnit = PostgresOverdraftStore.forUnit(client, "un", { schema })
+      await inUnit.appendAccountLimit("un", "credits", { limit: 7, setAt: 1, setBy: "t" })
+      expect(await inUnit.getAccountLimit("un", "credits")).toBe(7)
+      expect(await pooled.getAccountLimit("un", "credits")).toBeUndefined()
+      await client.query("ROLLBACK")
+      expect(await pooled.listAccountLimitHistory("un", "credits")).toEqual([])
+
+      await client.query("BEGIN")
+      await inUnit.appendAccountLimit("un", "credits", { limit: 8, setAt: 2, setBy: "t" })
+      let done = false
+      const outside = pooled.appendAccountLimit("un", "credits", { limit: 9, setAt: 3, setBy: "t" }).then(() => { done = true })
+      await new Promise((r) => setTimeout(r, 300))
+      expect(done).toBe(false)
+      await client.query("COMMIT")
+      await outside
+      expect((await pooled.listAccountLimitHistory("un", "credits")).map((e) => [e.seq, e.limit])).toEqual([[1, 8], [2, 9]])
+    } finally {
+      client.release()
+    }
+  })
+
+  it("a unit refuses another account (A-UNIT clause 2)", async () => {
+    const client = await pool.connect()
+    try {
+      await client.query("BEGIN")
+      const inUnit = PostgresOverdraftStore.forUnit(client, "ua", { schema })
+      await expect(inUnit.appendAccountLimit("ub", "credits", { limit: 1, setAt: 1, setBy: "t" })).rejects.toThrow(/another account/)
+      await expect(inUnit.getAccountLimit("ub", "credits")).rejects.toThrow(/another account/)
+      await client.query("ROLLBACK")
+    } finally {
+      client.release()
+    }
+  })
+
+  it("another role can insert and read but cannot rewrite, the grants being revoked from PUBLIC", async () => {
+    const role = `${schema}_app`
+    await pool.query(`DROP ROLE IF EXISTS ${role}`)
+    await pool.query(`CREATE ROLE ${role}`)
+    await pool.query(`GRANT USAGE ON SCHEMA ${schema} TO ${role}`)
+    await pool.query(`GRANT SELECT, INSERT ON ${schema}.account_limit, ${schema}.account_row TO ${role}`)
+    await pool.query(`GRANT UPDATE ON ${schema}.account_row TO ${role}`)
+    const client = await pool.connect()
+    try {
+      await client.query(`SET ROLE ${role}`)
+      const s = PostgresOverdraftStore.forUnit(client, "ro", { schema })
+      await s.appendAccountLimit("ro", "credits", { limit: 1, setAt: 1, setBy: "t" })
+      await expect(client.query(`UPDATE ${schema}.account_limit SET amount = 5`)).rejects.toThrow(/permission|autorisation|droit/i)
+      await expect(client.query(`DELETE FROM ${schema}.account_limit`)).rejects.toThrow(/permission|autorisation|droit/i)
+      await expect(client.query(`TRUNCATE ${schema}.account_limit`)).rejects.toThrow(/permission|autorisation|droit/i)
+      await client.query("RESET ROLE")
+    } finally {
+      client.release()
+    }
+    await pool.query(`DROP OWNED BY ${role}`)
+    await pool.query(`DROP ROLE ${role}`)
   })
 
   it("migrations replay without effect and 2 -> 3 applies only the new one", async () => {

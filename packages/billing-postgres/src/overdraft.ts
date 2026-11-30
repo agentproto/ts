@@ -1,22 +1,44 @@
-import { assertAccountLimit, type AccountLimit, type AccountLimitEntry, type AppendAccountLimit, type BillingOverdraftStore } from "@agentproto/billing"
+import { assertAppendAccountLimit, type AccountLimit, type AccountLimitEntry, type AppendAccountLimit, type BillingOverdraftStore } from "@agentproto/billing"
 import type { Pool } from "pg"
 import type { Queryable } from "./queryable.js"
 import { namespace, type PostgresNamespace } from "./migrations.js"
 
-function isPool(db: Queryable): db is Pool {
-  return typeof (db as Partial<Pool>).connect === "function"
-}
+type Target = { pool: Pool } | { unit: Queryable; accountId: string }
 
 export class PostgresOverdraftStore implements BillingOverdraftStore {
   private readonly names: ReturnType<typeof namespace>
 
-  /** `db` is the connection of the running unit when called inside one, else a pool. */
-  constructor(private readonly db: Queryable, options: PostgresNamespace = {}) {
+  private constructor(private readonly target: Target, options: PostgresNamespace) {
     this.names = namespace(options)
   }
 
+  /** Each change runs in its own transaction on its own connection, under the account row lock. */
+  static forPool(pool: Pool, options: PostgresNamespace = {}): PostgresOverdraftStore {
+    return new PostgresOverdraftStore({ pool }, options)
+  }
+
+  /**
+   * Joins the transaction of a running `withAccount` unit: `client` is the unit's connection
+   * (already in BEGIN) and `accountId` the unit's account. A change for another account is
+   * refused (A-UNIT clause 2); the transaction, and its lock, end with the unit.
+   */
+  static forUnit(client: Queryable, accountId: string, options: PostgresNamespace = {}): PostgresOverdraftStore {
+    return new PostgresOverdraftStore({ unit: client, accountId }, options)
+  }
+
+  private get reader(): Queryable {
+    return "pool" in this.target ? this.target.pool : this.target.unit
+  }
+
+  private checkUnit(accountId: string): void {
+    if ("unit" in this.target && this.target.accountId !== accountId) {
+      throw new Error(`a unit is open for ${this.target.accountId}: another account (${accountId}) cannot be used inside it`)
+    }
+  }
+
   async getAccountLimit(accountId: string, asset: string): Promise<AccountLimit | undefined> {
-    const { rows } = await this.db.query<{ unlimited: boolean; amount: string | null }>(
+    this.checkUnit(accountId)
+    const { rows } = await this.reader.query<{ unlimited: boolean; amount: string | null }>(
       `SELECT unlimited, amount FROM ${this.names.table("account_limit")}
        WHERE account_id = $1 AND asset = $2 ORDER BY seq DESC LIMIT 1`,
       [accountId, asset],
@@ -27,11 +49,10 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
   }
 
   async appendAccountLimit(accountId: string, asset: string, entry: AppendAccountLimit): Promise<AccountLimitEntry> {
-    assertAccountLimit(entry.limit)
-    // Given a pool, the lock and the insert must share one connection and one transaction.
-    // Given a unit's client, join the unit: its transaction holds the lock until it ends.
-    if (!isPool(this.db)) return this.append(this.db, accountId, asset, entry)
-    const client = await this.db.connect()
+    assertAppendAccountLimit(entry)
+    this.checkUnit(accountId)
+    if ("unit" in this.target) return this.append(this.target.unit, accountId, asset, entry)
+    const client = await this.target.pool.connect()
     let discard = false
     try {
       await client.query("BEGIN")
@@ -57,22 +78,25 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
        SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5, $6, $7
        FROM ${this.names.table("account_limit")} WHERE account_id = $1 AND asset = $2
        RETURNING seq`,
-      [accountId, asset, entry.limit === null, entry.limit, entry.setAt, entry.setBy ?? null, entry.reason ?? null],
+      [accountId, asset, entry.limit === null, entry.limit, entry.setAt, entry.setBy, entry.reason ?? null],
     )
-    return { accountId, asset, seq: Number(rows[0]!.seq), ...entry }
+    return {
+      accountId, asset, seq: Number(rows[0]!.seq), limit: entry.limit, setAt: entry.setAt, setBy: entry.setBy,
+      ...(entry.reason !== undefined ? { reason: entry.reason } : {}),
+    }
   }
 
   async listAccountLimitHistory(accountId: string, asset: string): Promise<AccountLimitEntry[]> {
-    const { rows } = await this.db.query<{
-      seq: string; unlimited: boolean; amount: string | null; set_at: string; set_by: string | null; reason: string | null
+    this.checkUnit(accountId)
+    const { rows } = await this.reader.query<{
+      seq: string; unlimited: boolean; amount: string | null; set_at: string; set_by: string; reason: string | null
     }>(
       `SELECT seq, unlimited, amount, set_at, set_by, reason FROM ${this.names.table("account_limit")}
        WHERE account_id = $1 AND asset = $2 ORDER BY seq`,
       [accountId, asset],
     )
     return rows.map((r) => ({
-      accountId, asset, seq: Number(r.seq), limit: r.unlimited ? null : Number(r.amount), setAt: Number(r.set_at),
-      ...(r.set_by !== null ? { setBy: r.set_by } : {}),
+      accountId, asset, seq: Number(r.seq), limit: r.unlimited ? null : Number(r.amount), setAt: Number(r.set_at), setBy: r.set_by,
       ...(r.reason !== null ? { reason: r.reason } : {}),
     }))
   }

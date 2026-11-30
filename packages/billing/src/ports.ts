@@ -106,14 +106,16 @@ export interface AccountLimitEntry {
   seq: number
   limit: AccountLimit
   setAt: number
-  setBy?: string
+  setBy: string
   reason?: string
 }
 
 export interface AppendAccountLimit {
   limit: AccountLimit
+  /** When (ms epoch, a safe integer). */
   setAt: number
-  setBy?: string
+  /** Who or what changed it (AIP-74 O8: who, what, when). Required: a limit change without an author is refused. */
+  setBy: string
   reason?: string
 }
 
@@ -123,6 +125,11 @@ export interface AppendAccountLimit {
  * same per-account lock/version as `StoragePort.withAccount`, so a limit change
  * never interleaves with a unit that reads the limit to size a spend: inside a
  * unit it joins the unit, outside it serializes against every unit on the account.
+ *
+ * A store that is transactional (a database, `InMemoryTransactionalStore`)
+ * and bound to a running unit MUST refuse an entry for another account than
+ * the unit's (A-UNIT clause 2). `MemoryOverdraftStore` is not transactional:
+ * it has no unit and the clause does not apply to it.
  */
 export interface BillingOverdraftStore {
   /** Current limit: `0` prepaid, `null` unlimited, `undefined` no entry (host fallback). */
@@ -136,5 +143,16 @@ export interface BillingOverdraftStore {
 export function assertAccountLimit(limit: AccountLimit): void {
   if (limit !== null && (!Number.isSafeInteger(limit) || limit < 0)) {
     throw new RangeError(`Invalid account limit: ${String(limit)} (expected a non-negative integer or null)`)
+  }
+}
+
+/** Shared by every implementation: the limit, the time (a safe integer) and the author. */
+export function assertAppendAccountLimit(entry: AppendAccountLimit): void {
+  assertAccountLimit(entry.limit)
+  if (!Number.isSafeInteger(entry.setAt)) {
+    throw new RangeError(`Invalid setAt: ${String(entry.setAt)} (expected a safe integer, ms epoch)`)
+  }
+  if (typeof entry.setBy !== "string" || entry.setBy === "") {
+    throw new RangeError("Invalid setBy: an account limit change needs an author")
   }
 }
