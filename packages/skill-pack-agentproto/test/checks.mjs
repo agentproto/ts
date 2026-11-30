@@ -153,11 +153,13 @@ const NAME_KEYS = ["name", "toolName", "tool_name", "method", "function"]
  * @param {string[]} input.verbs   VERBS of the CLI
  * @param {{journeyFamilies:string[],verbs:Record<string,{skill?:string,exception?:string}>}} input.cliVerbs
  * @param {Record<string,string>|string[]} input.renamed   old tool name -> current name
- * @param {(tool:string,args:unknown)=>Promise<{ok:true,value:unknown}|{ok:false,error:string}>} [input.validate]
- *   the real zod validation of a call; check 6 is skipped when absent
+ * @param {(tool:string,args:unknown)=>Promise<{ok:true,value:unknown}|{ok:false,error:string}>} input.validate
+ *   the real zod validation of a call (required: without it check 6 would be
+ *   silently skipped, so its absence throws)
  * @returns {Promise<{check:number,file:string,detail:string}[]>}
  */
 export async function runChecks({ skills, manifestSkills, tools, families, verbs, cliVerbs, renamed, validate }) {
+  if (typeof validate !== "function") throw new TypeError("runChecks: `validate` is required (check 6 needs the zod validator)")
   const failures = []
   const pending = []
   const fail = (check, file, detail) => failures.push({ check, file, detail })
@@ -253,14 +255,14 @@ export async function runChecks({ skills, manifestSkills, tools, families, verbs
       fail(5, s.file, `${call.tool}: ${e.path || "(args)"}: ${e.text}`)
     }
     // 6. the real zod schema, awaited after the sync pass.
-    if (validate) {
-      pending.push(
-        validate(call.tool, args).then((r) => {
+    pending.push(
+      validate(call.tool, args)
+        .then((r) => {
           if (!r.ok) return void fail(6, s.file, `${call.tool}: rejected by the zod schema: ${zodReason(r.error)}`)
           for (const k of missingKeys(args, r.value)) fail(6, s.file, `${call.tool}: ${k}: silently stripped by the zod schema`)
-        }),
-      )
-    }
+        })
+        .catch((e) => fail(6, s.file, `${call.tool}: zod validation threw: ${zodReason(e?.message ?? e)}`)),
+    )
   }
 
   function validateAgainstSchema(args, schema) {

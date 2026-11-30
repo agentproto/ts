@@ -102,8 +102,11 @@ describe("test B checks", () => {
     expect(await run([skill("alpha", call({ tool: "widget_send", args: { id: "a", payload: { k: "anything" } } }))])).toEqual([])
   })
 
-  it("6: skipped when no validator is given", async () => {
-    expect(await run([skill("alpha", call({ tool: "widget_send", args: { id: "a", payload: "x" } }))], { validate: undefined })).toEqual([])
+  it("6: a validator that throws is a check-6 failure, a missing validator throws", async () => {
+    const boom = async () => { throw new Error("boom") }
+    const f = await run([skill("alpha", call({ tool: "widget_send", args: { id: "a" } }))], { validate: boom })
+    expect(f.map((x) => x.detail)).toEqual(["widget_send: zod validation threw: boom"])
+    await expect(run([skill("alpha", "x")], { validate: undefined })).rejects.toThrow(/validate/)
   })
 
   it("7: a tool that does not exist, and a renamed name between backticks", async () => {
