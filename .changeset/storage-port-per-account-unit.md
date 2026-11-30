@@ -1,3 +1,4 @@
+---
 "@agentproto/wallet": minor
 "@agentproto/billing": minor
 ---
