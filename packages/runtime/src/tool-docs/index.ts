@@ -3,6 +3,9 @@
  * A tool is documented here, or listed in `LEGACY_UNDOCUMENTED_TOOLS`, never both.
  */
 import { desktopToolDoc } from "./desktop.js"
+import { devicesToolDoc } from "./devices.js"
+import { joinTokensToolDoc } from "./join-tokens.js"
+import { pairingToolDoc } from "./pairing.js"
 import { reviewToolDoc } from "./review.js"
 import type { ToolFamilyDoc } from "./types.js"
 
@@ -17,4 +20,10 @@ export type {
   ToolHumanGate,
 } from "./types.js"
 
-export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [desktopToolDoc, reviewToolDoc]
+export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
+  desktopToolDoc,
+  devicesToolDoc,
+  joinTokensToolDoc,
+  pairingToolDoc,
+  reviewToolDoc,
+]

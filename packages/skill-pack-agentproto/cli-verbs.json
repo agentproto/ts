@@ -1,6 +1,9 @@
 {
   "journeyFamilies": [
     "desktop",
+    "devices",
+    "join-tokens",
+    "pairing",
     "review"
   ],
   "verbs": {
@@ -52,9 +55,6 @@
     "daemon": {
       "skill": "ap-run-command"
     },
-    "devices": {
-      "exception": "no skill presents this verb yet"
-    },
     "doctor": {
       "exception": "no skill presents this verb yet"
     },
@@ -100,9 +100,6 @@
     "pack": {
       "skill": "agentproto"
     },
-    "pair": {
-      "exception": "no skill presents this verb yet"
-    },
     "permissions": {
       "exception": "no skill presents this verb yet"
     },
@@ -123,9 +120,6 @@
     },
     "remote": {
       "exception": "no skill presents this verb yet"
-    },
-    "rendezvous": {
-      "exception": "relay server entry point, operator-only"
     },
     "run": {
       "skill": "ap-adapters"
