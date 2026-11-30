@@ -60,7 +60,6 @@ daemon; nothing writes to a Claude or Codex data store directly.
   inside `waitMs`; the `note` says so. On Codex, `desktopWake` is `accepted`,
   `unavailable`, `busy` or `uncertain`. A session caller needs the chat's
   workspace, a grant or a peer group that allows it.
-- Nothing here writes to a Claude or Codex data store directly.
 - On a messaging refusal (e.g. `forbidden_recipient`) run `permissions_explain`
   for the exact rule rather than retrying, and never echo a credential.
 
