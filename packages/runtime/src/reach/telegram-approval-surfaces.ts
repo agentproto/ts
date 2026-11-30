@@ -1,0 +1,58 @@
+/**
+ * The Telegram contribution to the approval registry: which channels,
+ * surfaces and bridge route the configured Telegram keys switch on. It lives
+ * with the REACH host code, not in `approvals/`, so the engine names no
+ * vendor. Behaviour is unchanged from when `approvals/surfaces.ts` held it.
+ */
+
+import { APPROVAL_CHANNEL as TELEGRAM_CHANNEL } from "@agentproto/reach-telegram"
+
+import type { ApprovalsConfig } from "../config.js"
+import { NATIVE_ACTIONS_FORM, WEBVIEW_FORM, type ApprovalSurfaceRegistration } from "../approvals/registry.js"
+import type { ApprovalSurfaceContribution, ApprovalSurfaceContributor } from "../approvals/surfaces.js"
+
+const FACTS_KEY = "reach-telegram"
+
+export interface TelegramApprovalFacts {
+  /** Digits-only owner ids allowed to decide through an approval link. */
+  humanTelegramIds: string[]
+  /** Native approval cards are configured (chat, users and the flag). */
+  telegramCardsOn: boolean
+}
+
+function cardsEnabled(config?: ApprovalsConfig): boolean {
+  return config?.telegramApprovalCards === true &&
+    !!config.permissionTelegramChatId &&
+    (config.permissionTelegramUserIds?.length ?? 0) > 0
+}
+
+export const telegramApprovalSurfaces: ApprovalSurfaceContributor = (config): ApprovalSurfaceContribution => {
+  const native = cardsEnabled(config)
+  const humanTelegramIds = (config?.humanTelegramIds ?? []).filter(id => typeof id === "string" && /^\d+$/.test(id))
+  const link = humanTelegramIds.length > 0
+  const secret = config?.telegramBotSecret
+  const facts: TelegramApprovalFacts = { humanTelegramIds, telegramCardsOn: native }
+  const base = { reservedChannels: [TELEGRAM_CHANNEL], facts: { [FACTS_KEY]: facts } }
+  if (!(native || link || secret)) return base
+
+  const surfaces: ApprovalSurfaceRegistration[] = []
+  if (native || secret) {
+    surfaces.push({
+      channel: TELEGRAM_CHANNEL,
+      form: NATIVE_ACTIONS_FORM,
+      proof: native ? "messaging_identity" : "trusted_bridge",
+      ...(native && secret ? { alternativeProofs: ["trusted_bridge"] } : {}),
+    })
+  }
+  if (link) surfaces.push({ channel: TELEGRAM_CHANNEL, form: WEBVIEW_FORM, proof: "link_token" })
+  return {
+    ...base,
+    channels: [{ id: TELEGRAM_CHANNEL, proof: "messaging_identity" }],
+    surfaces,
+    ...(secret ? { bridgeRoutes: [{ channel: TELEGRAM_CHANNEL, secret }] } : {}),
+  }
+}
+
+export function telegramApprovalFacts(facts: Record<string, unknown>): TelegramApprovalFacts {
+  return (facts[FACTS_KEY] as TelegramApprovalFacts | undefined) ?? { humanTelegramIds: [], telegramCardsOn: false }
+}
