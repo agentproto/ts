@@ -14,6 +14,12 @@ one-line contract plus the rule that prevents a wrong call. The detail that
 used to live inline — edge cases, cross-field interactions, examples — moved
 here instead, one `##` heading per field, fetched on demand.
 
+When a tool has no long doc, the answer is its family doc instead: family
+workflow, the tool's examples (`{"tool","args"}` JSON and outcome), pitfalls,
+the human gate if any, and the MCP profiles that expose it. A long doc always
+wins. For an unknown name it prints at most ten close names and points at the
+`ap-tool-index` skill.
+
 ## Flags
 
 | Flag | Default | Description |
@@ -23,8 +29,8 @@ here instead, one `##` heading per field, fetched on demand.
 
 ## Exit code
 
-`1` when no doc exists for `<tool>` (prints the list of tools that do have
-one), `0` otherwise.
+`1` when neither a long doc nor a family doc exists for `<tool>` (prints at
+most ten close names), `0` otherwise.
 
 ## Examples
 

@@ -54,6 +54,21 @@ describe("runHelp", () => {
     expect(err).toContain("not_a_real_tool")
   })
 
+  it("prints the family doc for a tool with no long doc", async () => {
+    const { out, code } = await capture(["desktop_conversation_create"])
+    expect(code).toBe(0)
+    expect(out).toContain("## Workflow")
+    expect(out).toContain('"tool":"desktop_conversation_create"')
+  })
+
+  it("suggests at most ten names and points at ap-tool-index", async () => {
+    const { err, code } = await capture(["session"])
+    expect(code).toBe(1)
+    expect(err).toContain("ap-tool-index")
+    const list = /Close names: ([^.]*)\./.exec(err)?.[1]?.split(", ") ?? []
+    expect(list.length).toBeLessThanOrEqual(10)
+  })
+
   it("with no args prints usage", async () => {
     const { out, code } = await capture([])
     expect(code).toBe(0)

@@ -10,7 +10,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import { extractHelpSection, getToolHelp, listToolHelpTopics } from "./tool-help.js"
+import { extractHelpSection, getToolFamilyHelp, getToolHelp, unknownToolHelpMessage } from "./tool-help.js"
 import { profilesExposingTool, type ToolProfileName } from "./tool-profiles.js"
 
 export interface RegisterToolHelpOptions {
@@ -47,17 +47,17 @@ export function registerToolHelpTool(server: McpServer, options: RegisterToolHel
     async ({ name, topic }) => {
       const doc = getToolHelp(name)
       if (!doc) {
-        const topics = listToolHelpTopics()
+        const family = getToolFamilyHelp(name)
+        if (family) {
+          return {
+            content: [{ type: "text", text: family + profileNote(name, options.activeProfiles) }],
+          }
+        }
         return {
           content: [
             {
               type: "text",
-              text:
-                `No help doc for "${name}". ` +
-                (topics.length > 0
-                  ? `Tools with docs: ${topics.join(", ")}.`
-                  : "No tool docs are installed.") +
-                profileNote(name, options.activeProfiles),
+              text: unknownToolHelpMessage(name) + profileNote(name, options.activeProfiles),
             },
           ],
           isError: true,
