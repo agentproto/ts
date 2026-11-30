@@ -102,6 +102,10 @@ export interface FrozenQuote {
 
 /** E5: the host's registry of quotes. `get` may be sync or async; nothing means no quote. */
 export interface QuoteSource {
+  // `get` is awaited INSIDE the account's unit (`StoragePort.withAccount`), so a slow registry holds that
+  // account's lock. The host MUST bound it: set `timeoutMs` (absent, NaN or negative: no limit; 0: immediate),
+  // or keep `get` local and fast. Reading before the unit is not done: a replay and the incomplete-then-complete
+  // fact (rule 43) must read the quote at the instant of the fact that writes.
   get(movement: string): FrozenQuote | null | undefined | Promise<FrozenQuote | null | undefined>
   /** How long the engine waits for `get`. Absent: the engine sets no limit. */
   timeoutMs?: number

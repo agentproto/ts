@@ -48,10 +48,13 @@ export function mul(a: Decimal, b: Decimal): Decimal {
 
 /** `floor(inMinor x ratio x 10^(toDecimals - fromDecimals))`, exact (rule 9, E7). */
 export function convertMinorExact(inMinor: number, ratio: Decimal, fromDecimals: number, toDecimals: number): number {
+  if (!Number.isSafeInteger(inMinor) || inMinor < 0) throw new Error(`convertMinor: '${inMinor}' is not a non-negative safe integer`)
   const shift = toDecimals - fromDecimals
   let num = BigInt(inMinor) * ratio.int
   let den = 10n ** BigInt(ratio.scale)
   if (shift >= 0) num *= 10n ** BigInt(shift)
   else den *= 10n ** BigInt(-shift)
-  return Number(num / den)
+  const out = num / den
+  if (out > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("convertMinor: the result exceeds the safe integer range")
+  return Number(out)
 }

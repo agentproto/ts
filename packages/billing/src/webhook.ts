@@ -134,7 +134,13 @@ export function webhookStatus(outcome: FactOutcome): number {
   return outcome.type === "payment" && outcome.outcome.status === "uncertain" ? 503 : 200
 }
 
-/** Rule 1: a webhook whose signature fails throws here and nothing is written. */
+/**
+ * Rule 1: a webhook whose signature fails throws here and nothing is written.
+ *
+ * The HOST endpoint MUST answer the rail with `webhookStatus(outcome)` (503 on an `uncertain` payment) so
+ * the rail redelivers. Nothing in this package or in `runtime/http-server.ts` wires that status: a host
+ * that always answers 200 loses the payment.
+ */
 export async function handleWebhook(deps: BillingDeps, provider: SettlementProvider, raw: WebhookRequest): Promise<FactOutcome> {
   const fact = await provider.verifyWebhook(raw)
   if (!fact) return { type: "ignored" }

@@ -54,6 +54,17 @@ describe("BILL-RATES-HOST-FX (E4)", () => {
     expect(a.ratesDigest).toBe(createHash("sha256").update('{"EUR":"1.18"}').digest("hex"))
     expect(load({ EUR: "1.5" }).ratesDigest).not.toBe(a.ratesDigest)
   })
+  it("a leading zero is accepted and canonicalised", () => {
+    expect(load({ EUR: "01.5" }).derived.rates.get("EUR")).toBe("1.5")
+  })
+  it("a 21 digit rate is carried as text: no float truncation in the ratio, the rates or the digest", () => {
+    const rate = "1.18000000000000000001"
+    const h = load({ EUR: rate })
+    expect(h.derived.rates.get("EUR")).toBe(rate)
+    expect(h.derived.conversions.get("eur-to-credits")!.ratioDecimal).toBe("118.000000000000000001")
+    expect(h.ratesDigest).toBe(createHash("sha256").update(`{"EUR":"${rate}"}`).digest("hex"))
+    expect(h.ratesDigest).not.toBe(load({ EUR: "1.18" }).ratesDigest)
+  })
   it("the handle's fx is frozen", () => {
     expect(Object.isFrozen(load({ EUR: "1.18" }).fx)).toBe(true)
   })
@@ -66,6 +77,11 @@ describe("BILL-RATES-ROUND (E7)", () => {
   })
   it("a derived ratio is not rounded to nine decimals", () => {
     expect(entryRatio(load({ EUR: "1.180000000001" }), "EUR")).toBe(118.0000000001)
+  })
+  it("a non integer or an unsafe amount is refused, not rounded", () => {
+    expect(() => convertMinor(1.5, 118, 2, 2)).toThrow()
+    expect(() => convertMinor(2 ** 53, 118, 2, 2)).toThrow()
+    expect(() => convertMinor(Number.MAX_SAFE_INTEGER, 118, 2, 2)).toThrow(/safe integer/)
   })
   it("one floor on the exact result, no epsilon rounding up", () => {
     expect(convertMinor(1, 0.9999999999999, 0, 0)).toBe(0)
@@ -96,19 +112,27 @@ describe("BILL-RATES-QUOTE (E5)", () => {
     expect(minted(await run(quote()))).toBe(AT_QUOTE)
   })
   it("at or after expiresAt converts at the current rate", async () => {
+    expect(minted(await run(quote())), "valid control").toBe(AT_QUOTE)
     expect(minted(await run(quote({ expiresAt: T0 }))), "at").toBe(AT_CURRENT)
     expect(minted(await run(quote({ expiresAt: T0 - 1 }))), "after").toBe(AT_CURRENT)
+  })
+  it("a quote for the anchor currency is ignored: fx[anchor] is 1", async () => {
+    const usd = fact({ offerId: "pack-usd", amountMinor: 1000, currency: "USD" })
+    expect(minted(await run(quote({ currency: "USD", rate: "2" }), usd))).toBe(minted(await run(undefined, usd)))
+    expect(minted(await run(quote(), fact()))).toBe(AT_QUOTE)
   })
   it("the instant is the host clock, not the rail timestamp", async () => {
     expect(minted(await run(quote(), fact({ paidAt: T0 + 10 * 60_000 })))).toBe(AT_QUOTE)
   })
   it("another currency, movement, manifestVersion or an invalid rate is ignored", async () => {
+    expect(minted(await run(quote())), "valid control").toBe(AT_QUOTE)
     expect(minted(await run(quote({ currency: "USD" })))).toBe(AT_CURRENT)
     expect(minted(await run(quote({ movement: "fake:other" })))).toBe(AT_CURRENT)
     expect(minted(await run(quote({ manifestVersion: "0.9.0" })))).toBe(AT_CURRENT)
     for (const rate of ["", "0", "-1", "NaN", "1e2", 1.5 as unknown as string]) expect(minted(await run(quote({ rate }))), String(rate)).toBe(AT_CURRENT)
   })
   it("a deployment that bumps the version invalidates the quote still open", async () => {
+    expect(minted(await run(quote(), fact(), "1.0.0")), "same version control").toBe(AT_QUOTE)
     expect(minted(await run(quote(), fact(), "1.0.1"))).toBe(AT_CURRENT)
   })
   it("a get that returns nothing applies the current rates; an async get is awaited", async () => {
@@ -152,10 +176,13 @@ describe("BILL-RATES-QUOTE (E5)", () => {
   })
   it("a host without a registry converts at the rate in force", async () => {
     const w = world()
+    expect(minted(await handleRailFact(world("1.0.0", { get: () => quote() }).deps, fact())), "registry control").toBe(AT_QUOTE)
     expect(minted(await handleRailFact(w.deps, fact()))).toBe(AT_CURRENT)
   })
   it("the engine never refuses a payment for a bad quote", async () => {
     const out = await run(quote({ currency: "USD", rate: "x" }))
     expect(out.type === "payment" && out.outcome.status).toBe("applied")
+    expect(minted(out)).toBe(AT_CURRENT)
+    expect(minted(await run(quote())), "valid control").toBe(AT_QUOTE)
   })
 })

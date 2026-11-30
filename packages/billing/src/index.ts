@@ -11,13 +11,11 @@
 export const SPEC_NAME = "billing/v1" as const
 export const SPEC_VERSION = "0.4.0" as const
 
-export { defineBillingManifest, resolveFxRates, manifestProblems, normalizeManifest, deriveManifest } from "./define-billing-manifest.js"
+export { defineBillingManifest, manifestProblems, normalizeManifest, deriveManifest } from "./define-billing-manifest.js"
 export type { BillingHandle, BillingDerived, DerivedConversion, DefineBillingManifestOptions } from "./define-billing-manifest.js"
 export { billingFrontmatterSchema, type BillingFrontmatter } from "./schema.js"
 export type { BillingDefinition, Offer, Grant, Conversion } from "./types.js"
 export { entryRatio } from "./rate.js"
-export { convertMinorExact, parseDecimalString, canonical as canonicalDecimal } from "./decimal.js"
-export { usableQuoteRate } from "./quote.js"
 export { convertMinor, addDuration, addMonthsUtc, normalizeCurrency, normalizeRef, fiatDeclaration, fiatDecimals } from "./model.js"
 
 export type { CauseEvent, PeriodRecord, PeriodStatus, AccessRecord, BillingStateStore, BillingDeps, DeferredFact, FrozenQuote, QuoteSource } from "./ports.js"

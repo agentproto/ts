@@ -14,6 +14,8 @@ export function usableQuoteRate(manifest: BillingHandle, fact: PaymentFact, quot
   if (!quote || typeof quote !== "object") return null
   if (quote.movement !== fact.movement) return null
   if (typeof quote.currency !== "string" || normalizeCurrency(quote.currency) !== normalizeCurrency(fact.currency)) return null
+  // fx[anchor] is 1 by rule 26 and is never written: a quote for the anchor currency cannot move it.
+  if (normalizeCurrency(quote.currency) === normalizeCurrency(manifest.anchor.currency)) return null
   if (quote.manifestVersion !== manifest.version) return null
   if (typeof quote.expiresAt !== "number" || !Number.isFinite(quote.expiresAt) || !(nowMs < quote.expiresAt)) return null
   const rate = parseDecimalString(quote.rate)
