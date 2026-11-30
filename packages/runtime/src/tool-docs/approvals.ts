@@ -1,0 +1,152 @@
+import { defineToolFamilyDoc } from "./types.js"
+
+/**
+ * Sources: `approvals/tools.ts` (schemas and descriptions), `approvals/engine.ts`
+ * (consume, cancel, wait, expiry), `approvals/canonical.ts` (the digest),
+ * `approvals/types.ts` (statuses, error codes), `tool-profiles.ts` (profile),
+ * `docs/approvals-aip7.md` (who may decide).
+ */
+export const approvalsToolDoc = defineToolFamilyDoc({
+  family: "approvals",
+  title: "Human approvals (AIP-7)",
+  summary:
+    "Ask a human to approve an exact payload before an irreversible action, wait for the answer, then consume the approval once.",
+  whenToUse: [
+    "Before an action you cannot undo (send, spend, publish, delete) when a human must say yes first.",
+    "To wait, for a bounded time, for the human's decision on a request you raised.",
+    "To withdraw a pending request you raised, usually because a newer one replaces it.",
+  ],
+  workflow: [
+    "Call `approval_request` with the exact `payload` the action will run with; keep the returned `id`. Status is `pending`.",
+    "Call `approval_wait` with that `id` in a loop until `status` is no longer `pending` (each call blocks at most 45 seconds).",
+    "On `approved`, call `approval_consume` with the same `id` and a byte-identical `payload`; run the action only if it succeeds.",
+    "To replace a pending request, raise the new one, then call `approval_cancel` on the old `id` with `supersedeBy` set to the new `id`.",
+  ],
+  cliCommands: [],
+  seeAlso: ["ap-approvals", "permissions"],
+  tools: {
+    approval_request: {
+      effect: "write",
+      examples: [
+        {
+          label: "Gate an outbound message and ask to be re-prompted on the decision",
+          args: {
+            kind: "send",
+            title: "Send the release announcement to the customer list",
+            preview: { to: "customers@example.com", subject: "Release 2.0" },
+            payload: { to: "customers@example.com", subject: "Release 2.0", body: "Release 2.0 is out." },
+            wake: true,
+          },
+          outcome:
+            "Returns the record with `id`, `status: \"pending\"`, `payloadHash` and `channels`, plus `_meta.ui.resourceUri` for the approval card. Returns at once.",
+        },
+        {
+          label: "Gate a spend that auto-expires and may be grouped in the owner's digest",
+          args: {
+            kind: "spend",
+            title: "Buy 10 build-box hours",
+            preview: { amount: 40, unit: "USD" },
+            payload: { vendor: "build-box", hours: 10 },
+            expiresAt: "2026-12-31T23:59:59Z",
+            reach: { urgency: "digest" },
+          },
+          outcome:
+            "A pending record with `expiresAt`; once that time passes, the next read flips it to `expired`.",
+        },
+      ],
+      returns:
+        "`id` (for every later call), `status`, `payloadHash` (sha256 hex of the canonical payload), `channels` (who may decide), `expiresAt` and `_meta.ui.resourceUri` while pending.",
+      pitfalls: [
+        "Only `payload` is pinned and hashed: `title` and `preview` are display text and are not covered by the digest, so put everything the action depends on in `payload`.",
+        "`payload` is hashed as canonical JSON (object keys sorted, array order kept), so key order does not matter but values and array order do.",
+        "`wake: true` only has an effect when the call comes from a daemon-spawned session; from the operator or an unidentified client it is ignored.",
+        "`reach.urgency` accepts `normal` or `digest` here; `false` makes the daemon send no announcement, so the owner is not told unless they open the card themselves.",
+        "A request whose `kind` is the created-tool class gets its title and preview rewritten by the daemon from the tool's files, and is refused when the surface has no workspace.",
+      ],
+      aip: [7],
+    },
+    approval_get: {
+      effect: "read",
+      examples: [
+        {
+          label: "Read the current state of one approval",
+          args: { id: "apr_0123456789abcdef0123" },
+          outcome:
+            "Returns the record (`status`, `decision`, `consumedAt`, `cancelledAt`, `supersedeBy`) or `{ error: \"approval_not_found\" }`.",
+        },
+      ],
+      returns:
+        "`status` (`pending`, `approved`, `denied`, `expired`, `consumed` or `cancelled`) and, once decided, `decision.decision`, `decision.channel` and `decision.decidedAt`.",
+      pitfalls: [
+        "Expiry is lazy: a pending record past its `expiresAt` reads as `expired` the next time anything looks at it.",
+      ],
+      aip: [7],
+    },
+    approval_wait: {
+      effect: "read",
+      examples: [
+        {
+          label: "Block up to 30 seconds for the decision",
+          args: { id: "apr_0123456789abcdef0123", timeoutMs: 30000 },
+          outcome:
+            "Returns the record as soon as it leaves `pending`, or after 30 seconds with `status` still `pending`.",
+        },
+      ],
+      returns: "The approval's current record, whether or not it was decided: read `status`.",
+      pitfalls: [
+        "`timeoutMs` is 0 to 45000 and defaults to 45000; a longer wait is a loop of calls, not a bigger number.",
+        "Returning is not deciding: a call that timed out returns a still `pending` record, and `expired`, `cancelled` and `denied` also end the wait.",
+        "An `approved` result is not yet permission to act: the action is allowed only after `approval_consume` succeeds.",
+      ],
+      aip: [7],
+    },
+    approval_consume: {
+      effect: "write",
+      examples: [
+        {
+          label: "Consume an approved request just before acting",
+          args: {
+            id: "apr_0123456789abcdef0123",
+            payload: { to: "customers@example.com", subject: "Release 2.0", body: "Release 2.0 is out." },
+          },
+          outcome:
+            "Returns the record with `status: \"consumed\"` and `consumedAt`. On refusal returns `{ error, message }` and nothing changes.",
+        },
+      ],
+      returns:
+        "The record with `status: \"consumed\"`, or `{ error, message }` with `error` one of `approval_not_found`, `not_requester`, `approval_already_consumed`, `approval_expired`, `approval_not_approved` or `payload_mismatch`.",
+      pitfalls: [
+        "It succeeds once per approval: a second call returns `approval_already_consumed`, so a retry of the action needs a new request.",
+        "Only the requester may consume: the session that raised it, or the operator for an operator-raised request.",
+        "A denied, cancelled or still pending approval is refused as `approval_not_approved`; `approval_expired` is reported when it expired before use.",
+        "A payload that hashes differently, even by one value, returns `payload_mismatch` and the approval stays approved and unconsumed.",
+        "A tool error does not throw to the model: check the `error` field and do not run the action when it is present.",
+      ],
+      aip: [7],
+    },
+    approval_cancel: {
+      effect: "write",
+      examples: [
+        {
+          label: "Withdraw a pending request that a newer one replaces",
+          args: { id: "apr_0123456789abcdef0123", supersedeBy: "apr_fedcba9876543210fedc" },
+          outcome:
+            "Returns the record with `status: \"cancelled\"`, `cancelledAt` and `supersedeBy`; the cards announced for it are closed.",
+        },
+        {
+          label: "Withdraw a pending request with no replacement",
+          args: { id: "apr_0123456789abcdef0123" },
+          outcome: "Returns the cancelled record without `supersedeBy`.",
+        },
+      ],
+      returns:
+        "The cancelled record, or `{ error, message }` with `error` `approval_not_found`, `not_requester` or `approval_not_pending`.",
+      pitfalls: [
+        "Only a `pending` request can be cancelled; an approved, denied, expired or consumed one is refused as `approval_not_pending` and never altered.",
+        "Only the requester may cancel. Cancelling is not a decision and signs nothing; a cancelled request can never be decided or consumed.",
+        "`supersedeBy` is recorded as given and not checked against an existing request.",
+      ],
+      aip: [7],
+    },
+  },
+})

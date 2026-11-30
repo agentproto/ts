@@ -3,6 +3,7 @@
  * A tool is documented here, or listed in `LEGACY_UNDOCUMENTED_TOOLS`, never both.
  */
 import { branchGcToolDoc } from "./branch-gc.js"
+import { approvalsToolDoc } from "./approvals.js"
 import { desktopToolDoc } from "./desktop.js"
 import { devicesToolDoc } from "./devices.js"
 import { joinTokensToolDoc } from "./join-tokens.js"
@@ -27,6 +28,7 @@ export type {
 
 export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   branchGcToolDoc,
+  approvalsToolDoc,
   desktopToolDoc,
   devicesToolDoc,
   joinTokensToolDoc,

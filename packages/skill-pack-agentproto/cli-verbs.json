@@ -1,6 +1,7 @@
 {
   "journeyFamilies": [
     "branch-gc",
+    "approvals",
     "desktop",
     "devices",
     "join-tokens",
