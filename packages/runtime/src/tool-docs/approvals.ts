@@ -63,6 +63,11 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         "`reach.urgency` accepts `normal` or `digest` here; `false` makes the daemon send no announcement, so the owner is not told unless they open the card themselves.",
         "A request whose `kind` is the created-tool class gets its title and preview rewritten by the daemon from the tool's files, and is refused when the surface has no workspace.",
       ],
+      humanGate: {
+        when: "always, for every request",
+        action:
+          "A human decides it through one of the channels listed in the record's `channels` (the approval card's Approve or Deny, a messaging adapter the operator enabled, or an approval link opened by a listed human). Until then it stays `pending`; nothing the agent can call approves or denies it.",
+      },
       aip: [7],
     },
     approval_get: {
@@ -98,6 +103,11 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         "Returning is not deciding: a call that timed out returns a still `pending` record, and `expired`, `cancelled` and `denied` also end the wait.",
         "An `approved` result is not yet permission to act: the action is allowed only after `approval_consume` succeeds.",
       ],
+      humanGate: {
+        when: "while `status` is `pending`",
+        action:
+          "The human's decision (Approve or Deny on a declared channel) is what ends the wait with `approved` or `denied`; the agent cannot decide, and without a decision the wait only ends by timeout, expiry or cancel.",
+      },
       aip: [7],
     },
     approval_consume: {
