@@ -34,6 +34,13 @@ Apply these repo-specific rules to any review, fix, or PR you produce.
   fails before the fix.
 - Tests run via Vitest. Keep them deterministic — no real network, no clocks.
 
+## Tool family docs
+- Touching a tool's code (schema, description, behavior) means re-reading its
+  family doc in `packages/runtime/src/tool-docs/`; flag a doc the change made
+  stale (tests only catch schema drift, not behavior drift).
+- Never add a name to `LEGACY_UNDOCUMENTED_TOOLS`. The list only shrinks; a new
+  tool needs its family doc in the same PR.
+
 ## Review tone
 - Lead with correctness and type-safety findings; nits last and clearly labeled.
 - Approve when the change is correct, typed, tested, and changeset-accurate.

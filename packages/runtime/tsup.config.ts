@@ -56,6 +56,7 @@ export default createTsupConfig({
     "app-install-offline": "src/app-install-offline.ts",
     "app-mcp-server": "src/app-mcp-server.ts",
     "tool-surface": "src/tool-surface.ts",
+    "tool-docs": "src/tool-docs/index.ts",
   },
   format: ["esm"],
   splitting: false,

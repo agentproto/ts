@@ -245,6 +245,13 @@ one if it's missing, but that's the backup, not the plan. Docs/test/config-only
 changes need no changeset. `AGENTFLOW_SKIP_CHANGESET=1 git push` bypasses the
 gate when you genuinely want CI to write it.
 
+**Tool family docs (`packages/runtime/src/tool-docs/`).** Two review rules:
+touching a tool's code (its schema, description or behavior) means re-reading
+its family doc and fixing it if it went stale (the tests catch a schema drift,
+not a behavior change); and never add a name to `LEGACY_UNDOCUMENTED_TOOLS`:
+the list only shrinks, a new tool ships with its family doc
+(`scripts/check-tool-docs-legacy.mjs` refuses an added line).
+
 **Don't stamp `[agentflow-reviewed]`** in a commit message, and don't run
 `review:ai --stamp` locally, unless a human explicitly told you to. That
 marker makes the cloud reviewer skip its pass entirely
