@@ -6,7 +6,7 @@
  */
 import { fold, type WalletEvent } from "@agentproto/wallet"
 import { describe, expect, it } from "vitest"
-import { applyPayment, debtLotId, resolveLimit, accountLimit, type PaymentFact } from "./cases-kit.js"
+import { applyPayment, debtLotId, resolveLimit, accountLimit, planCompensation, spendCapacity, type PaymentFact } from "./cases-kit.js"
 import { loadBillingManifestForTest } from "./cases-kit.js"
 import { InMemoryBillingState, InMemoryStorage, ManualClock, MemoryOverdraftStore } from "../testing/index.js"
 
@@ -16,80 +16,152 @@ const withOverdraft = (block: string) => (src: string) => src.replace("primaryAs
 const demo = (edit?: (s: string) => string) => loadBillingManifestForTest("demo", edit)
 
 describe("the overdraft field of the manifest", () => {
-  it("is optional and per asset, at the application and the offer tier, aip:// refs normalised", () => {
+  it("is optional and per asset, at the application and the offer tier: an integer or the word unlimited, aip:// refs normalised", () => {
     const m = demo(s =>
-      withOverdraft("overdraft:\n  limits: { aip://49/DEMO_CREDITS: 5000 }")(s).replace(
+      withOverdraft("overdraft:\n  limits: { aip://49/DEMO_CREDITS: unlimited }")(s).replace(
         "  - { id: credits_2400, price:",
         "  - { id: credits_2400, overdraft: { limits: { DEMO_CREDITS: 0 } }, price:",
       ),
     )
-    expect(m.overdraft).toEqual({ limits: { DEMO_CREDITS: 5000 } })
+    expect(m.overdraft).toEqual({ limits: { DEMO_CREDITS: "unlimited" } })
     expect(m.derived.offers.get("credits_2400")?.overdraft).toEqual({ limits: { DEMO_CREDITS: 0 } })
     expect(demo().overdraft).toBeUndefined()
+    expect(demo(withOverdraft("overdraft:\n  limits: {}")).overdraft).toEqual({ limits: {} })
+    expect(demo(withOverdraft(`overdraft:\n  limits: { DEMO_CREDITS: ${Number.MAX_SAFE_INTEGER} }`)).overdraft?.limits.DEMO_CREDITS).toBe(Number.MAX_SAFE_INTEGER)
   })
+  // BILL-OVERDRAFT-FALLBACK (f): the parser rejects an undeclared asset, `Unlimited`, `null`, -1, 1.5, and EUR with aip://49/EUR in one map.
   it.each([
     ["an undeclared asset", "overdraft:\n  limits: { NOPE_CREDITS: 100 }", /unknown asset 'NOPE_CREDITS'/],
-    ["a fiat asset", "overdraft:\n  limits: { EUR: 100 }", /fiat/],
+    ["Unlimited", "overdraft:\n  limits: { DEMO_CREDITS: Unlimited }", /overdraft/],
+    ["null", "overdraft:\n  limits: { DEMO_CREDITS: null }", /overdraft/],
     ["a negative limit", "overdraft:\n  limits: { DEMO_CREDITS: -1 }", /overdraft/],
     ["a fractional limit", "overdraft:\n  limits: { DEMO_CREDITS: 1.5 }", /overdraft/],
-    ["a limit that is not a number", "overdraft:\n  limits: { DEMO_CREDITS: lots }", /overdraft/],
+    ["a limit past the largest safe integer", `overdraft:\n  limits: { DEMO_CREDITS: ${Number.MAX_SAFE_INTEGER + 2} }`, /overdraft/],
+    ["a string that is not the word", "overdraft:\n  limits: { DEMO_CREDITS: lots }", /overdraft/],
     ["an unknown key", "overdraft:\n  limits: { DEMO_CREDITS: 1 }\n  floor: 3", /overdraft/],
+    ["EUR and aip://49/EUR in one map (rule 22)", "overdraft:\n  limits: { EUR: 10, aip://49/EUR: 20 }", /two limits name 'EUR'/],
   ])("refuses %s", (_n, block, err) => {
     expect(() => demo(withOverdraft(block))).toThrow(err)
   })
-  it("refuses an undeclared asset in an offer tier", () => {
-    expect(() => demo(s => s.replace("  - { id: credits_2400, price:", "  - { id: credits_2400, overdraft: { limits: { NOPE: 1 } }, price:"))).toThrow(/offers\.credits_2400\.overdraft: unknown asset/)
+  it("refuses an undeclared asset, a null and a collision in an offer tier", () => {
+    const withOffer = (limits: string) => demo(s => s.replace("  - { id: credits_2400, price:", `  - { id: credits_2400, overdraft: { limits: ${limits} }, price:`))
+    expect(() => withOffer("{ NOPE: 1 }")).toThrow(/offers\.credits_2400\.overdraft: unknown asset/)
+    expect(() => withOffer("{ DEMO_CREDITS: null }")).toThrow(/overdraft/)
+    expect(() => withOffer("{ EUR: 1, aip://49/EUR: 2 }")).toThrow(/offers\.credits_2400\.overdraft: two limits name 'EUR'/)
   })
 })
 
-describe("O8: the limit of an account, three tiers", () => {
-  const m = demo(s =>
-    withOverdraft("overdraft:\n  limits: { DEMO_CREDITS: 5000 }")(s)
-      .replace("  - { id: credits_2400, price:", "  - { id: credits_2400, overdraft: { limits: { DEMO_CREDITS: 800 } }, price:"),
-  )
-  it("the account tier wins, then the offer with an open period (the smallest), then the application", () => {
-    expect(resolveLimit(m, CREDITS, { account: 100, openOfferIds: ["credits_2400"] })).toBe(100)
-    expect(resolveLimit(m, CREDITS, { account: 0 })).toBe(0)
-    expect(resolveLimit(m, CREDITS, { account: null })).toBeNull()
-    expect(resolveLimit(m, CREDITS, { openOfferIds: ["credits_2400"] })).toBe(800)
-    expect(resolveLimit(m, CREDITS, { openOfferIds: ["credits_2400", "demo_go_month_eur"] })).toBe(800)
-    expect(resolveLimit(m, CREDITS, {})).toBe(5000)
-  })
-  it("O12: an open dispute counts the limit as 0", () => {
-    expect(resolveLimit(m, CREDITS, { account: null, disputeOpen: true })).toBe(0)
-  })
-  it("absent at every tier: unbounded when the manifest names the asset in a tier, 0 when it declares no overdraft", () => {
-    const offerOnly = demo(s => s.replace("  - { id: credits_2400, price:", "  - { id: credits_2400, overdraft: { limits: { DEMO_CREDITS: 800 } }, price:"))
-    expect(resolveLimit(offerOnly, CREDITS, {})).toBeNull()
-    expect(resolveLimit(demo(), CREDITS, {})).toBe(0)
-  })
-  it("an offer tier applies only while its period is open: not past its end, grace counted, closed never", async () => {
-    const state = new InMemoryBillingState()
-    const deps = { manifest: m, state }
-    const day = 86_400_000
-    const period = (over: Record<string, unknown>) => ({ id: "p1", accountId: "u1", offerId: "credits_2400", startAt: T0 - 30 * day, endAt: T0 + 30 * day, interval: "month" as const, graceMs: 0, status: "active" as const, given: [], features: [], ...over })
-    await state.putPeriod(period({}))
-    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(800)
-    // an active period whose end has passed and that nobody swept: not open
-    await state.putPeriod(period({ endAt: T0 - day }))
-    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(5000)
-    // past_due: open until its grace ends (rule 17), then not
-    await state.putPeriod(period({ status: "past_due", endAt: T0 - day, graceEndsAt: T0 + day }))
-    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(800)
-    await state.putPeriod(period({ status: "past_due", endAt: T0 - 3 * day, graceEndsAt: T0 - day }))
-    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(5000)
-    await state.putPeriod(period({ status: "closed" }))
-    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(5000)
-  })
-  it("reads the account tier from the store and the open periods from the state", async () => {
+/**
+ * BILL-OVERDRAFT-FALLBACK (AIP-74, agentproto#214): `overdraft` names the asset, the account owns one lot of 100 and no
+ * debt unless stated. The limit is resolved by `accountLimit` (account store, open periods, manifest tiers), the
+ * capacity by O1 (`spendCapacity`), a spend passes when it is within the capacity.
+ */
+describe("BILL-OVERDRAFT-FALLBACK: the limit of an account falls back to 0, never to unbounded", () => {
+  const UNL = "unlimited"
+  const day = 86_400_000
+  const OFFER_A = "credits_2400"
+  const OFFER_B = "demo_go_month_eur"
+  const manifest = (app: string | undefined, a: string | undefined, b?: string) =>
+    demo(s => {
+      let out = app === undefined ? s : withOverdraft(`overdraft:\n  limits: { DEMO_CREDITS: ${app} }`)(s)
+      if (a !== undefined) out = out.replace(`  - { id: ${OFFER_A}, price:`, `  - { id: ${OFFER_A}, overdraft: { limits: { DEMO_CREDITS: ${a} } }, price:`)
+      if (b !== undefined) out = out.replace(`  - id: ${OFFER_B}\n`, `  - id: ${OFFER_B}\n    overdraft: { limits: { DEMO_CREDITS: ${b} } }\n`)
+      return out
+    })
+  const period = (offerId: string, over: Record<string, unknown> = {}) => ({ id: `p-${offerId}`, accountId: "u1", offerId, startAt: T0 - 30 * day, endAt: T0 + 30 * day, interval: "month" as const, graceMs: 0, status: "active" as const, given: [], features: [], ...over })
+  async function limitOf(m: ReturnType<typeof manifest>, o: { account?: number | null; periods?: ReturnType<typeof period>[]; dispute?: boolean } = {}) {
     const state = new InMemoryBillingState()
     const overdraft = new MemoryOverdraftStore()
+    for (const p of o.periods ?? []) await state.putPeriod(p)
+    if (o.account !== undefined) await overdraft.appendAccountLimit("u1", CREDITS, { limit: o.account, setAt: T0, setBy: "test" })
+    return accountLimit({ manifest: m, state, overdraft }, "u1", CREDITS, T0, o.dispute ? { disputeOpen: true } : {})
+  }
+  const passes = (spend: number, limit: number | "unlimited", debt = 0, owned = 100) => spend <= spendCapacity({ owned, limit, debt })
+
+  it("(a) no tier holds a limit: a spend of 300 is refused (capacity 100); with no owned lot, a debt of 200 and the limit then removed, capacity 0, and a grant of 150 compensates 150 in the same write (debt 50)", async () => {
+    const m = manifest(undefined, undefined)
+    const limit = await limitOf(m)
+    expect(limit).toBe(0)
+    expect(spendCapacity({ owned: 100, limit })).toBe(100)
+    expect(passes(300, limit)).toBe(false)
+    // no limit at any tier any more (removed): the fallback is 0
+    const state = new InMemoryBillingState()
+    const removed = await accountLimit({ manifest: m, state }, "u1", CREDITS, T0)
+    expect(spendCapacity({ owned: 0, limit: removed, debt: 200 })).toBe(0)
+    const debt = debtLotId("u1", CREDITS)
+    const journal = [
+      { id: "d0", accountId: "u1", kind: "mint", asset: CREDITS, partitionId: `${CREDITS}:debt`, restriction: [], amount: 0, lotId: debt, floor: null, occurredAt: T0 - 1 },
+      { id: "d1", accountId: "u1", kind: "burn", asset: CREDITS, partitionId: `${CREDITS}:debt`, restriction: [], amount: 200, lotId: debt, occurredAt: T0 - 1 },
+    ] as WalletEvent[]
+    const grant = [{ id: "g0", accountId: "u1", kind: "mint", asset: CREDITS, partitionId: `${CREDITS}:purchased`, restriction: [], amount: 150, lotId: "grant", occurredAt: T0 }] as WalletEvent[]
+    const comp = planCompensation(journal, grant, "grant-1", "u1", T0)
+    expect(comp.map(e => [e.kind, e.amount])).toEqual([["burn", 150], ["repay", 150]])
+    const lots = fold([...journal, ...grant, ...comp], T0)
+    expect(lots.find(l => l.id === debt)?.remaining).toBe(-50)
+  })
+  it("(b) account unlimited with an open offer at 500: a spend of 700 passes; two open offers, unlimited and 500: a spend of 700 is refused (capacity 600)", async () => {
+    const m = manifest(undefined, "500")
+    const l1 = await limitOf(m, { account: null, periods: [period(OFFER_A)] })
+    expect(l1).toBe(UNL)
+    expect(passes(700, l1)).toBe(true)
+    const m2 = manifest(undefined, "500", UNL)
+    const l2 = await limitOf(m2, { periods: [period(OFFER_A), period(OFFER_B)] })
+    expect(l2).toBe(500)
+    expect(spendCapacity({ owned: 100, limit: l2 })).toBe(600)
+    expect(passes(700, l2)).toBe(false)
+  })
+  it("(c) an open offer at 0 over an application unlimited: a spend of 200 is refused (capacity 100, the 0 masks the unlimited below)", async () => {
+    const l = await limitOf(manifest(UNL, "0"), { periods: [period(OFFER_A)] })
+    expect(l).toBe(0)
+    expect(spendCapacity({ owned: 100, limit: l })).toBe(100)
+    expect(passes(200, l)).toBe(false)
+  })
+  it("(d) no account limit, an open offer at 50: a spend of 200 is refused (capacity 150); a closed offer at 500 under an application limit 20: 130 is refused (capacity 120); the same offer past_due inside its grace: 130 passes (capacity 600)", async () => {
+    const l1 = await limitOf(manifest(undefined, "50"), { periods: [period(OFFER_A)] })
+    expect(spendCapacity({ owned: 100, limit: l1 })).toBe(150)
+    expect(passes(200, l1)).toBe(false)
+    const m = manifest("20", "500")
+    const closed = await limitOf(m, { periods: [period(OFFER_A, { status: "closed" })] })
+    expect(spendCapacity({ owned: 100, limit: closed })).toBe(120)
+    expect(passes(130, closed)).toBe(false)
+    const graced = await limitOf(m, { periods: [period(OFFER_A, { status: "past_due", endAt: T0 - day, graceEndsAt: T0 + day })] })
+    expect(spendCapacity({ owned: 100, limit: graced })).toBe(600)
+    expect(passes(130, graced)).toBe(true)
+    // rule 17: an active period past its end and past_due past its grace are not open either
+    expect(await limitOf(m, { periods: [period(OFFER_A, { endAt: T0 - day })] })).toBe(20)
+    expect(await limitOf(m, { periods: [period(OFFER_A, { status: "past_due", endAt: T0 - 3 * day, graceEndsAt: T0 - day })] })).toBe(20)
+  })
+  it("(e) application unlimited and an open offer at 500: a spend of 700 is refused (capacity 600)", async () => {
+    const l = await limitOf(manifest(UNL, "500"), { periods: [period(OFFER_A)] })
+    expect(l).toBe(500)
+    expect(spendCapacity({ owned: 100, limit: l })).toBe(600)
+    expect(passes(700, l)).toBe(false)
+  })
+  it("(g) no owned lot, a debt of 400, the account limit changed from unlimited to 300: capacity 0, the debt stands, no journal write; an open dispute makes an unlimited limit count as 0 (O12)", async () => {
+    const m = manifest(undefined, undefined)
+    const overdraft = new MemoryOverdraftStore()
+    const state = new InMemoryBillingState()
+    const storage = new InMemoryStorage(new ManualClock(T0))
     const deps = { manifest: m, state, overdraft }
-    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(5000)
-    await overdraft.appendAccountLimit("u1", CREDITS, { limit: 42, setAt: T0 })
-    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(42)
-    await overdraft.appendAccountLimit("u1", CREDITS, { limit: null, setAt: T0 })
-    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBeNull()
+    await overdraft.appendAccountLimit("u1", CREDITS, { limit: null, setAt: T0, setBy: "ops" })
+    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(UNL)
+    expect(await accountLimit(deps, "u1", CREDITS, T0, { disputeOpen: true })).toBe(0)
+    await overdraft.appendAccountLimit("u1", CREDITS, { limit: 300, setAt: T0 + 1, setBy: "ops" })
+    const l = await accountLimit(deps, "u1", CREDITS, T0)
+    expect(l).toBe(300)
+    expect(spendCapacity({ owned: 0, limit: l, debt: 400 })).toBe(0)
+    expect(await storage.loadEvents("u1")).toEqual([])
+    expect((await overdraft.listAccountLimitHistory("u1", CREDITS)).map(e => e.limit)).toEqual([null, 300])
+  })
+  it("O8: the account tier wins over every offer, an integer from the offers beats unlimited, a tier with no value passes to the next", async () => {
+    const m = manifest("5000", "800", "300")
+    expect(await limitOf(m, { account: 7, periods: [period(OFFER_A)] })).toBe(7)
+    expect(await limitOf(m, { account: 0 })).toBe(0)
+    expect(await limitOf(m, { periods: [period(OFFER_A), period(OFFER_B)] })).toBe(300)
+    expect(await limitOf(m, { periods: [period(OFFER_A)] })).toBe(800)
+    expect(await limitOf(m, {})).toBe(5000)
+    // an open offer with no value for the asset takes no part
+    expect(resolveLimit(manifest(undefined, "800"), CREDITS, { openOfferIds: [OFFER_A, "no-such-offer"] })).toBe(800)
   })
 })
 

@@ -63,7 +63,7 @@ export interface DefineBillingManifestOptions {
   oracleRates?: Readonly<Record<string, number>>
 }
 
-const normalizeTier = <T extends { limits: Record<string, number> }>(t: T): T => ({
+const normalizeTier = <T extends { limits: Record<string, number | "unlimited"> }>(t: T): T => ({
   ...t,
   limits: Object.fromEntries(Object.entries(t.limits).map(([k, v]) => [normalizeRef(k), v])),
 })
@@ -145,14 +145,24 @@ export function manifestProblems(input: BillingDefinition, opts: DefineBillingMa
   }
   for (const p of def.transfers?.from ?? []) partitionOk(p, "transfers.from")
   // overdraft (AIP-74 O8): a limit names a declared, non-fiat asset (rule 21); the schema already checked the value.
-  const overdraftTier = (where: string, tier: { limits: Record<string, number> } | undefined) => {
+  const overdraftTier = (where: string, tier: { limits: Record<string, number | "unlimited"> } | undefined) => {
     for (const a of Object.keys(tier?.limits ?? {})) {
       if (!assetOk(a)) out.push(`${where}: unknown asset '${a}' (rule 21)`)
-      else if (isFiatRef(a)) out.push(`${where}: '${a}' is a fiat asset, an overdraft limit is for a credit asset`)
     }
   }
   overdraftTier("overdraft", def.overdraft)
   for (const o of def.offers ?? []) overdraftTier(`offers.${o.id}.overdraft`, o.overdraft)
+  // rule 22: two keys of one `limits` map that normalise to the same asset are a duplicate (read on the raw input: normalising merges them).
+  const collisions = (where: string, tier: { limits: Record<string, unknown> } | undefined) => {
+    const seen = new Set<string>()
+    for (const k of Object.keys(tier?.limits ?? {})) {
+      const n = normalizeRef(k)
+      if (seen.has(n)) out.push(`${where}: two limits name '${n}' (rule 22)`)
+      seen.add(n)
+    }
+  }
+  collisions("overdraft", input.overdraft)
+  for (const o of input.offers ?? []) collisions(`offers.${o.id}.overdraft`, o.overdraft)
 
   const features = new Map((def.features ?? []).map(f => [f.id, f.type]))
   const rails = new Set<string>()

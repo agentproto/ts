@@ -79,14 +79,16 @@
           "additionalProperties": false,
           "properties": {
             "margin": { "type": "number", "exclusiveMinimum": 0 },
-            "floorMinor": { "type": "integer", "minimum": 0 }
+            "floorMinor": { "type": "integer", "minimum": 0 },
+            "preflight": { "$ref": "#/$defs/preflightMode" }
           }
         },
         "categories": {
           "type": "array",
           "minItems": 1,
           "items": { "$ref": "#/$defs/usageCategory" }
-        }
+        },
+        "caps": { "type": "array", "items": { "$ref": "#/$defs/usageCap" } }
       }
     },
     "taxBasis": {
@@ -176,8 +178,11 @@
       }
     },
     "overdraft": {
-      "$ref": "#/$defs/overdraft",
-      "description": "Optional: the application tier of the overdraft limits (AIP-74 O8). Absent means no overdraft."
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["limits"],
+      "description": "The application tier of the overdraft limit (O8). An asset with no limit at any tier is prepaid (0); the word `unlimited` is the only way to write no bound.",
+      "properties": { "limits": { "$ref": "#/$defs/overdraftLimits" } }
     },
     "conversions": {
       "type": "array",
@@ -226,7 +231,38 @@
     }
   },
   "$defs": {
+    "overdraftLimits": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/assetRef" },
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          { "const": "unlimited" }
+        ]
+      },
+      "description": "Per asset: an amount in minor units (0 is prepaid) or the word `unlimited`. An absent asset is not unbounded: it falls back to the next tier, then to 0 (O8). `{}` is valid (prepaid everywhere). Keys that normalise to one asset (rule 22) are rejected by the parser."
+    },
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "preflightMode": { "enum": ["none", "balance", "spendable"] },
+    "usageCap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "scope", "measure", "action"],
+      "description": "Usage cap (A-CAP). The parser validates unique cap ids and declared categories.",
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "scope": { "enum": ["action", "account", "platform"] },
+        "measure": { "enum": ["credits", "providerCost"] },
+        "window": { "$ref": "#/$defs/duration", "description": "Must be strictly positive; the parser rejects a zero duration." },
+        "max": { "type": "number", "exclusiveMinimum": 0, "description": "The threshold; exactly one of max or above. Same comparison: hit when the sum strictly exceeds it." },
+        "above": { "type": "number", "exclusiveMinimum": 0, "description": "Same threshold and comparison as max, another spelling." },
+        "action": { "enum": ["alert", "refuse"] },
+        "applies": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/id" } }
+      },
+      "oneOf": [{ "required": ["max"] }, { "required": ["above"] }],
+      "if": { "properties": { "scope": { "const": "action" } } },
+      "then": { "not": { "required": ["window"] } }
+    },
     "usageCategory": {
       "type": "object",
       "additionalProperties": false,
@@ -257,7 +293,14 @@
           "description": "A multiplier on the cost, or `at-cost` (margin 1.0, nothing overrides it, rule 31)."
         },
         "marginFloor": { "type": "number", "exclusiveMinimum": 0, "description": "The lowest real margin (price / cost) the category may sell at (rule 35)." },
-        "floorMinor": { "type": "integer", "minimum": 0, "description": "Smallest charge per action, minor units of primaryAsset." }
+        "floorMinor": { "type": "integer", "minimum": 0, "description": "Smallest charge per action, minor units of primaryAsset." },
+        "preflight": { "$ref": "#/$defs/preflightMode" },
+        "payer": {
+          "oneOf": [
+            { "enum": ["inherit", "self", "hierarchy/v1"] },
+            { "$ref": "#/$defs/vendorStrategy" }
+          ]
+        }
       }
     },
     "featureId": {
@@ -275,19 +318,6 @@
     "assetRef": {
       "type": "string",
       "pattern": "^(aip://49/)?[A-Z][A-Z0-9_]*$"
-    },
-    "overdraft": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["limits"],
-      "description": "Overdraft limits per asset: each value a non-negative integer in the asset's smallest unit, 0 is prepaid. Every value is the host's.",
-      "properties": {
-        "limits": {
-          "type": "object",
-          "propertyNames": { "$ref": "#/$defs/assetRef" },
-          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
-        }
-      }
     },
     "fiatRef": {
       "type": "string",
@@ -498,13 +528,16 @@
           "$ref": "#/$defs/id",
           "description": "prepaid-pool only: the conversion the payment runs."
         },
-        "overdraft": {
-          "$ref": "#/$defs/overdraft",
-          "description": "The offer tier of the overdraft limits, while the account holds an open period of this offer (AIP-74 O8)."
-        },
         "discounts": {
           "enum": ["allow", "refuse"],
           "description": "Whether a payment may carry a discount (coupon, promotion code): amount plus discount then equals the price. Absent means refuse."
+        },
+        "overdraft": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["limits"],
+          "description": "The offer tier of the overdraft limit (O8), while the account holds an open period of this offer.",
+          "properties": { "limits": { "$ref": "#/$defs/overdraftLimits" } }
         },
         "includes": {
           "type": "array",

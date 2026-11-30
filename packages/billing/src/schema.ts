@@ -166,8 +166,16 @@ const price = z.union([
   z.looseObject({ model: vendorStrategy }),
 ])
 
-/** AIP-74 O8: a tier of overdraft limits, per asset, each a non-negative integer in the asset's smallest unit (AIP-49 A-UNIT). 0 is prepaid. */
-const overdraftTier = z.object({ limits: z.record(assetRef, z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)) }).strict()
+/**
+ * AIP-74 O8, rules 21 and 22: a tier of overdraft limits, per asset. A limit is an integer from 0
+ * to Number.MAX_SAFE_INTEGER (minor units, 0 is prepaid) or the WORD `unlimited`, never `null`
+ * (the absent value of YAML and JSON) and never `Unlimited` or a large number standing for it.
+ * `{}` is valid: prepaid everywhere. Keys that normalise to one asset are refused by the parser (`manifestProblems`, a cross-key rule JSON Schema cannot state).
+ */
+export const OVERDRAFT_UNLIMITED = "unlimited" as const
+const overdraftLimits = z
+  .record(assetRef, z.union([z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), z.literal(OVERDRAFT_UNLIMITED)]))
+const overdraftTier = z.object({ limits: overdraftLimits }).strict()
 
 const offer = z
   .object({
