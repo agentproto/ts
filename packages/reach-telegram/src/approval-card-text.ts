@@ -248,6 +248,14 @@ interface ConventionPreview {
   rest: Array<[string, unknown]>
 }
 
+/** `preview.presentation` (`native` | `webview`) is a presentation preference
+ *  carried by the request, read at the bridge; it is never card content. */
+function withoutPresentation(preview: unknown): unknown {
+  if (!isRecord(preview) || !("presentation" in preview)) return preview
+  const { presentation: _preference, ...others } = preview
+  return others
+}
+
 function clipLabel(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max)}...` : value
 }
@@ -265,12 +273,15 @@ function readConvention(preview: Record<string, unknown>, full = false): Convent
   const sections: ConventionSection[] = []
   let moreSections = 0
   for (const item of sectionsRaw ?? []) {
-    if (!isRecord(item) || typeof item.title !== "string" || typeof item.text !== "string") continue
+    if (!isRecord(item) || typeof item.title !== "string") continue
+    // `body` is an alias of `text` (same rule as reach's `reachContentFromPreview`); `body` wins.
+    const sectionText = typeof item.body === "string" ? item.body : typeof item.text === "string" ? item.text : undefined
+    if (sectionText === undefined) continue
     if (!full && sections.length >= MAX_SECTIONS) {
       moreSections++
       continue
     }
-    sections.push({ title: clipLabel(item.title, MAX_TITLE_CHARS), text: item.text })
+    sections.push({ title: clipLabel(item.title, MAX_TITLE_CHARS), text: sectionText })
   }
 
   const links: Array<{ label: string; url: string }> = []
@@ -464,7 +475,7 @@ export function describeApproval(
   const tail = cardTailHtml(record)
   const block = attachmentsBlock(attachments) ?? (files ? filesBlock(files) : undefined)
 
-  let preview = record.preview
+  let preview = withoutPresentation(record.preview)
   if (block && isRecord(preview)) {
     const { attachments: _sent, ...others } = preview
     preview = others
@@ -637,7 +648,7 @@ export function describeApprovalFull(
   files?: FileNames,
 ): string {
   const block = attachmentsBlock(attachments) ?? (files ? filesBlock(files, "chat") : undefined)
-  let preview = record.preview
+  let preview = withoutPresentation(record.preview)
   if (block && isRecord(preview)) {
     const { attachments: _sent, ...others } = preview
     preview = others
