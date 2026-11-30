@@ -1,0 +1,178 @@
+{
+  "journeyFamilies": [
+    "desktop"
+  ],
+  "verbs": {
+    "accounts": {
+      "exception": "no skill presents this verb yet"
+    },
+    "acp": {
+      "exception": "protocol entry point started by editors, not run by an agent"
+    },
+    "adapters": {
+      "skill": "ap-adapters"
+    },
+    "agent": {
+      "skill": "ap-spawn-agent"
+    },
+    "app": {
+      "skill": "ap-apps"
+    },
+    "auth": {
+      "skill": "agentproto-llm-endpoint"
+    },
+    "brain": {
+      "exception": "no skill presents this verb yet"
+    },
+    "branch": {
+      "exception": "no skill presents this verb yet"
+    },
+    "browser": {
+      "exception": "no skill presents this verb yet"
+    },
+    "catalog": {
+      "exception": "no skill presents this verb yet"
+    },
+    "chat": {
+      "skill": "ap-adapters"
+    },
+    "chat-tui": {
+      "exception": "interactive terminal UI, no agent-facing workflow"
+    },
+    "config": {
+      "exception": "no skill presents this verb yet"
+    },
+    "conversation": {
+      "exception": "no skill presents this verb yet"
+    },
+    "cron": {
+      "skill": "ap-cron"
+    },
+    "daemon": {
+      "skill": "ap-run-command"
+    },
+    "devices": {
+      "exception": "no skill presents this verb yet"
+    },
+    "doctor": {
+      "exception": "no skill presents this verb yet"
+    },
+    "harness": {
+      "exception": "no skill presents this verb yet"
+    },
+    "help": {
+      "exception": "prints usage, nothing to teach"
+    },
+    "hook": {
+      "exception": "no skill presents this verb yet"
+    },
+    "host": {
+      "skill": "agentproto"
+    },
+    "install": {
+      "skill": "ap-adapters"
+    },
+    "install-mcp": {
+      "exception": "one-time MCP client setup done by a human"
+    },
+    "llm": {
+      "exception": "no skill presents this verb yet"
+    },
+    "maintain": {
+      "exception": "no skill presents this verb yet"
+    },
+    "mcp": {
+      "exception": "no skill presents this verb yet"
+    },
+    "mcp-app": {
+      "exception": "stdio MCP entry point started by clients, not run by an agent"
+    },
+    "mcp-bridge": {
+      "exception": "stdio bridge started by MCP clients, not run by an agent"
+    },
+    "models": {
+      "skill": "ap-models-auth"
+    },
+    "onboard": {
+      "exception": "interactive first-run wizard for a human"
+    },
+    "pack": {
+      "skill": "agentproto"
+    },
+    "pair": {
+      "exception": "no skill presents this verb yet"
+    },
+    "permissions": {
+      "exception": "no skill presents this verb yet"
+    },
+    "policy": {
+      "exception": "no skill presents this verb yet"
+    },
+    "preset": {
+      "exception": "no skill presents this verb yet"
+    },
+    "presets": {
+      "exception": "no skill presents this verb yet"
+    },
+    "provider-preset": {
+      "exception": "no skill presents this verb yet"
+    },
+    "quota": {
+      "exception": "no skill presents this verb yet"
+    },
+    "remote": {
+      "exception": "no skill presents this verb yet"
+    },
+    "rendezvous": {
+      "exception": "relay server entry point, operator-only"
+    },
+    "review": {
+      "exception": "no skill presents this verb yet"
+    },
+    "run": {
+      "skill": "ap-adapters"
+    },
+    "run-swarm": {
+      "exception": "no skill presents this verb yet"
+    },
+    "sandbox": {
+      "exception": "no skill presents this verb yet"
+    },
+    "sentinel": {
+      "exception": "no skill presents this verb yet"
+    },
+    "serve": {
+      "skill": "agentproto-llm-endpoint"
+    },
+    "sessions": {
+      "skill": "ap-lifecycle"
+    },
+    "settings": {
+      "exception": "no skill presents this verb yet"
+    },
+    "setup": {
+      "skill": "ap-adapters"
+    },
+    "steward": {
+      "exception": "no skill presents this verb yet"
+    },
+    "task": {
+      "exception": "no skill presents this verb yet"
+    },
+    "tunnel": {
+      "exception": "no skill presents this verb yet"
+    },
+    "usage": {
+      "skill": "ap-models-auth"
+    },
+    "workflow": {
+      "skill": "agentproto"
+    },
+    "workspace": {
+      "exception": "no skill presents this verb yet"
+    },
+    "worktree": {
+      "exception": "no skill presents this verb yet"
+    }
+  }
+}
