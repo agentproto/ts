@@ -56,10 +56,10 @@ offer URL. Use neutral names for machines (`build-box`, `team-laptop`).
 3. **Human gesture:** the operator of the host machine runs `pair_pending`
    there and `pair_confirm` with the matching code. Until then the host is
    registered on one side only and drives nothing.
-4. To send prompts, the host must also run `agentproto devices allow-spawn on`
-   (off by default; restart the daemon for it to apply). Then
-   `device_sessions` lists its sessions or tails one, and `device_prompt`
-   sends a follow-up turn.
+4. `device_sessions` lists the host's sessions or tails one; it is read-only
+   and needs no opt-in. To send prompts with `device_prompt`, the host must
+   also run `agentproto devices allow-spawn on` (off by default; restart the
+   daemon for it to apply).
 5. Check `device_list` for `online`, `lastError` and `stale` before blaming
    the session.
 

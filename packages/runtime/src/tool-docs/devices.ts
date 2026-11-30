@@ -73,7 +73,7 @@ export const devicesToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "An offer that was not minted with `host: true` is refused before any dial: a plain remote-control offer does not allow registration.",
         "Failures come back as `{ ok: false, message }`, not as a tool error.",
-        "The offering machine holds its side pending until its operator runs `pair_confirm`; until then the host can be driven from nowhere.",
+        "The offering machine holds its side pending until its operator runs `pair_confirm`; until then nothing can drive the host: it is registered on one side only.",
         "`offerUrl` is a single-use secret; do not log or repeat it.",
       ],
       aip: [59],

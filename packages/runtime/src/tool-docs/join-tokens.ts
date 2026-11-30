@@ -41,7 +41,7 @@ export const joinTokensToolDoc = defineToolFamilyDoc({
         {
           label: "A short-lived token usable at most 5 times",
           args: { name: "ci-runner", ttlMs: 2592000000, maxUses: 5 },
-          outcome: "Same shape; it expires in 30 days and is revoked automatically after 5 joins.",
+          outcome: "Same shape; it expires in 30 days and stops accepting new joins after 5 (it becomes inactive; `revokedAt` stays unset).",
         },
       ],
       returns: "`id` (for `join_token_revoke`) and `token` (the `AGENTPROTO_JOIN` value, shown once).",
