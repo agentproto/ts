@@ -13,7 +13,7 @@
  * `DELETE /pair/subsessions/<id>` and serves a streamable-HTTP MCP endpoint.
  */
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { createServer, type IncomingMessage, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { spawn, type ChildProcess } from "node:child_process"
@@ -207,6 +207,8 @@ describe("AIP-59 sub-session token on every gateway path", () => {
         // teardown is best effort
       }
     }
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
   })
 
   async function boot(
@@ -222,8 +224,9 @@ describe("AIP-59 sub-session token on every gateway path", () => {
     cleanups.push(() => bureau.close())
     const workspace = mkdtempSync(join(tmpdir(), "aip59-every-path-ws-"))
     cleanups.push(() => rmSync(workspace, { recursive: true, force: true }))
-    mkdirSync(join(process.env["HOME"]!, ".agentproto"), { recursive: true })
-    mkdirSync(join(workspace, ".agentproto"), { recursive: true })
+    const agentprotoHome = join(workspace, ".agentproto")
+    mkdirSync(agentprotoHome, { recursive: true })
+    vi.stubEnv("AGENTPROTO_HOME", agentprotoHome)
     await saveImportedMcps(
       { version: 1, imports: [entry(bureau.url, withSubsession)] },
       IMPORTED_MCPS_PATH(),

@@ -21,7 +21,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -105,7 +105,6 @@ afterAll(async () => {
 })
 
 let home: string
-let prevHome: string | undefined
 const TTL = 45_000
 let clock = 1_000_000
 
@@ -132,9 +131,7 @@ beforeEach(async () => {
   listRequests = 0
   clock = 1_000_000
   home = mkdtempSync(join(tmpdir(), "mcp-stale-"))
-  mkdirSync(join(home, ".agentproto"), { recursive: true })
-  prevHome = process.env.HOME
-  process.env.HOME = home
+  vi.stubEnv("AGENTPROTO_HOME", home)
   openMock.mockReset()
   // Real network by default; the notification test overrides this once.
   openMock.mockImplementation((...args: never[]) => actualRef.open!(...args))
@@ -143,8 +140,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await Promise.all(pools.splice(0).map(p => p.closeAll()))
-  if (prevHome === undefined) delete process.env.HOME
-  else process.env.HOME = prevHome
+  vi.unstubAllEnvs()
   rmSync(home, { recursive: true, force: true })
 })
 
