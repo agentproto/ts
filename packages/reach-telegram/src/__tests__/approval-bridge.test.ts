@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url"
 
 import { createSessionEventBus, type SessionEvent, type SessionEventBus } from "../../../runtime/src/session-event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../../../runtime/src/approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../../../runtime/src/approvals/registry.js"
 import { createApprovalTelegramBridge } from "../approval-bridge.js"
 import { htmlToPlain, splitCardMessages } from "../approval-card-text.js"
 
@@ -139,7 +140,7 @@ describe("createApprovalTelegramBridge", () => {
     bus = createSessionEventBus()
     events = []
     bus.onAny(e => events.push(e))
-    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, adapterChannels: ["telegram"] })
+    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"] })
     tg = fakeTelegram()
   })
   afterEach(() => {
@@ -183,7 +184,7 @@ describe("createApprovalTelegramBridge", () => {
     // The page is the decision surface, through the same engine: the card
     // closes with the page's decision and the approval is decided once.
     const { ticket } = engine.mintCardTicket(record.id)
-    await engine.decideByCard(record.id, "approve", ticket, evidence)
+    await engine.decideByChannel(record.id, "approve", UI_CARD_CHANNEL, evidence, { ticket: ticket })
     expect(engine.get(record.id)!.status).toBe("approved")
     expect(engine.get(record.id)!.decision!.channel).toBe("ui_card")
     await until(() => tg.calls.some(c => c.method === "editMessageText"))
@@ -429,7 +430,7 @@ describe("createApprovalTelegramBridge", () => {
     expect(text).toContain(`Expires: ${record.expiresAt}`)
 
     const { ticket } = engine.mintCardTicket(record.id)
-    await engine.decideByCard(record.id, "deny", ticket, evidence)
+    await engine.decideByChannel(record.id, "deny", UI_CARD_CHANNEL, evidence, { ticket: ticket })
     await until(() => tg.calls.some(c => c.method === "editMessageText"))
     const closed = plain(String(tg.calls.find(c => c.method === "editMessageText")!.body.text))
     expect(closed).toContain("Denied via ui_card")
@@ -445,7 +446,7 @@ describe("createApprovalTelegramBridge", () => {
     const data = buttons(tg.calls[0]!)[0]!.callback_data
 
     const { ticket } = engine.mintCardTicket(record.id)
-    await engine.decideByCard(record.id, "deny", ticket, evidence)
+    await engine.decideByChannel(record.id, "deny", UI_CARD_CHANNEL, evidence, { ticket: ticket })
     await until(() => tg.calls.some(c => c.method === "editMessageText"))
     const edit = tg.calls.find(c => c.method === "editMessageText")!
     expect(String(edit.body.text)).toContain("Denied via ui_card")
@@ -483,7 +484,7 @@ describe("createApprovalTelegramBridge", () => {
       bus = createSessionEventBus()
       events = []
       bus.onAny(e => events.push(e))
-      engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, adapterChannels: ["telegram"] })
+      engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"] })
     }
     const edits = () => tg.calls.filter(c => c.method === "editMessageText")
 
@@ -532,7 +533,7 @@ describe("createApprovalTelegramBridge", () => {
 
       restart()
       const { ticket } = engine.mintCardTicket(record.id)
-      await engine.decideByCard(record.id, "deny", ticket, evidence)
+      await engine.decideByChannel(record.id, "deny", UI_CARD_CHANNEL, evidence, { ticket: ticket })
       expect(edits()).toHaveLength(0)
 
       const second = makeBridge()
@@ -559,7 +560,7 @@ describe("createApprovalTelegramBridge", () => {
       await until(() => tg.calls.length > 0)
       expect(existsSync(cardFile(record.id))).toBe(true)
       const { ticket } = engine.mintCardTicket(record.id)
-      await engine.decideByCard(record.id, "approve", ticket, evidence)
+      await engine.decideByChannel(record.id, "approve", UI_CARD_CHANNEL, evidence, { ticket: ticket })
       await until(() => !existsSync(cardFile(record.id)))
       bridge.stop()
     })
@@ -847,7 +848,7 @@ describe("createApprovalTelegramBridge", () => {
       // A card persisted by an older daemon: no parseMode, raw text.
       const old = request({ summary: "old" })
       const { ticket } = engine.mintCardTicket(old.id)
-      await engine.decideByCard(old.id, "deny", ticket, evidence)
+      await engine.decideByChannel(old.id, "deny", UI_CARD_CHANNEL, evidence, { ticket: ticket })
       engine.putAdapterState(old.id, "telegram", { token: "feedfeedfeed", messageId: 55, text: "a < b" })
       tg.calls.length = 0
       const second = makeBridge()
@@ -1301,7 +1302,7 @@ describe("createApprovalTelegramBridge", () => {
     it("a decided approval's legacy card is closed once at start and its file removed", async () => {
       const record = request()
       const { ticket } = engine.mintCardTicket(record.id)
-      await engine.decideByCard(record.id, "deny", ticket, evidence)
+      await engine.decideByChannel(record.id, "deny", UI_CARD_CHANNEL, evidence, { ticket: ticket })
       seedLegacy(record)
       const bridge = makeBridge()
       bridge.start()

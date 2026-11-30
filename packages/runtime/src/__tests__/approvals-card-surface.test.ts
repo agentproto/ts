@@ -28,6 +28,7 @@ import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { registerApprovalTools } from "../approvals/tools.js"
 import { registerApprovalCardDecideTool, registerApprovalCardListTool } from "../approvals/card-tool.js"
 import { approvalCardResourceUri, renderApprovalCardHtml } from "../approvals/card.js"
@@ -40,7 +41,7 @@ let engine: ApprovalsEngine
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "approvals-card-surface-"))
   const bus = createSessionEventBus()
-  engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus })
+  engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL] })
 })
 
 afterEach(() => {

@@ -29,6 +29,7 @@ import { createEventRing } from "../event-ring.js"
 import { registerOrchestrationTools } from "../orchestration-tools.js"
 import { registerAgentTools } from "../agent-tools.js"
 import { createApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { registerApprovalTools } from "../approvals/tools.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
 import { registerServedSkills } from "../mcp-modern/skills.js"
@@ -155,7 +156,7 @@ async function startRig(): Promise<Rig> {
   const sessionEvents = createSessionEventBus()
   const eventRing = createEventRing()
   const registry = createSessionsRegistry({ persist: false, sessionEvents })
-  const engine = createApprovalsEngine({ homeDir: join(work, "home"), sessionEvents, webOrigins: ["https://console.example.test"] })
+  const engine = createApprovalsEngine({ homeDir: join(work, "home"), sessionEvents, channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL] })
   const humanGate = createHumanGate({
     sessions: registry,
     stateStore: createMrtrStateStore({ dir: join(work, "mrtr"), now }),

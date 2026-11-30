@@ -25,6 +25,7 @@ import { reachContentFromPreview } from "@agentproto/reach"
 
 import { CardTicketError, type ApprovalRecord } from "./types.js"
 import type { ApprovalsEngine } from "./engine.js"
+import { UI_CARD_CHANNEL } from "./registry.js"
 import { approvalCardResourceUri } from "./card.js"
 
 const cardDecideInputSchema = z.object({
@@ -69,10 +70,13 @@ function cardDecideDriver(): DriverHandle {
         const { engine } = context as CardDecideContext
         const { approvalId, decision, ticket } = input as CardDecideInput
         try {
-          const record = await engine.decideByCard(approvalId, decision, ticket, {
-            ipAddress: "mcp-app",
-            userAgent: "mcp-app",
-          })
+          const record = await engine.decideByChannel(
+            approvalId,
+            decision,
+            UI_CARD_CHANNEL,
+            { ipAddress: "mcp-app", userAgent: "mcp-app" },
+            { ticket },
+          )
           return { approvalId: record.id, status: record.status }
         } catch (err) {
           if (err instanceof CardTicketError) {

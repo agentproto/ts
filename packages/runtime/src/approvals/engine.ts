@@ -11,21 +11,24 @@
  * signature can arrive slightly after the status flip a `wait()` caller
  * already observed pending→approved.
  *
- * Nothing exported here can decide, mint a ticket, or sign — `decideWeb`
- * is reachable only from the HTTP route `POST /approvals/:id/decision`,
- * `decideByChannel` only from a surface the host has registered (an
- * adapter bridge that has checked its own actor proof, or the HTTP decide
- * route of a configured adapter channel — a webhook callback has no
- * browser Origin to check, so its surface's shared secret IS the
- * credential), `mintCardTicket`/`decideByCard` only
- * from the app-only `approval_card_list` / `approval_card_decide` tools. The MCP
- * tools facing an agent (`approvals/tools.ts`) expose only `request` /
- * `get` / `wait` / `consume`.
+ * Nothing exported here can decide, mint a ticket, or sign — the one
+ * decide entry, `decideByChannel`, is reachable only from a surface whose
+ * caller has already checked that surface's actor proof (an HTTP decide
+ * route behind its Origin allowlist or shared secret, an adapter bridge
+ * that verified its chat and user allow-lists, a link token's verified
+ * claims, the app-only card tool presenting its one-time ticket);
+ * `mintCardTicket` only from the card list tool. The MCP tools facing an
+ * agent (`approvals/tools.ts`) expose only `request` / `get` / `wait` /
+ * `consume`.
  *
- * The engine knows an adapter channel only as an id: `adapterChannels`
- * lists the ones the host's configuration enables, a request declares a
+ * The engine knows no channel by name — not even the AIP-7 reference
+ * channels. Which channels exist is the registry plus the host's
+ * configuration (`registry.ts`, wired by the host); the host passes the
+ * enabled channel ids to `createApprovalsEngine`, a request declares a
  * subset, and `decideByChannel` refuses anything the request did not
- * declare. The implementations live in adapter packages.
+ * declare. The surface implementations live in the host's routes and the
+ * adapter packages; a new channel appears by configuration alone, with
+ * zero engine diff.
  *
  * No task-board coupling here — that lands in a later lane (E1b). A
  * request's `taskId` is recorded verbatim and rides the `approval:*`
@@ -89,7 +92,7 @@ export interface ApprovalRequestInput {
   taskId?: string
   appId?: string
   /** Restrict to a subset of the enabled channels. Omit for "every
-   *  channel this daemon has enabled" (see {@link ApprovalsEngineOptions.webOrigins}). */
+   *  channel this daemon has enabled" (see {@link ApprovalsEngineOptions.channels}). */
   channels?: readonly ApprovalChannel[]
   expiresAt?: string
   /** Re-prompt this session or agent label when a human decides. */
@@ -103,16 +106,13 @@ export interface ApprovalsEngineOptions {
    *  tests pass a tmp dir. */
   homeDir?: string
   sessionEvents: SessionEventBus
-  /** Origins allowed to decide through the `web_click` channel
-   *  (`approvals.webOrigins`). Empty/absent ⇒ `web_click` is OFF — every
-   *  new request's `channels` omits it, and the HTTP decision route always
-   *  403s. `ui_card` has no such gate (its own ticket IS the credential). */
-  webOrigins?: readonly string[]
-  /** Adapter decision-channel ids the host's configuration enables (one per
-   *  configured adapter surface; the host resolves which channels exist —
-   *  the engine only stores the ids). Empty/absent ⇒ none: every new
-   *  request's `channels` omits them, and `decideByChannel` refuses them. */
-  adapterChannels?: readonly string[]
+  /** The decision-channel ids the host's configuration enables — the
+   *  registry-resolved set the host wired (the reference channels, the
+   *  adapter channels its config names, a link-configured channel). The
+   *  engine only stores the ids; it knows none by name. Empty/absent ⇒ no
+   *  channel: every new request's `channels` is empty and every decide is
+   *  refused. A request narrows this set, it never widens it. */
+  channels?: readonly string[]
 }
 
 /** Same requester? Used by `consume`'s `not_requester` check — the
@@ -172,29 +172,30 @@ export interface ApprovalsEngine {
   listReachReceipts(id: string): ReachReceiptEntry[]
   /** Append one REACH attempt next to the approval record. */
   appendReachReceipt(id: string, entry: ReachReceiptEntry): void
-  /** Resolves once the approval leaves `pending` (approved/denied/expired),
+  /** Resolve once the approval leaves `pending` (approved/denied/expired),
    *  or after `timeoutMs` with whatever the current record is (still
    *  pending, most likely). Resolves immediately if already decided. */
   wait(id: string, timeoutMs: number): Promise<ApprovalRecord | undefined>
-  decideWeb(id: string, decision: ApprovalDecision, evidence: ApprovalDecideEvidence): Promise<ApprovalRecord>
-  /** Decide as an adapter channel: the caller (a bridge that has checked its
-   *  actor proof, or the channel's HTTP decide route behind its shared
-   *  secret) supplies the channel id; this refuses anything the request did
-   *  not declare. Same AIP-7 signature, same single consumption, as
-   *  `decideWeb`. */
+  /** The one decide entry. The caller — a surface that has already checked
+   *  its own actor proof (an HTTP decide route behind its Origin allowlist
+   *  or shared secret, an adapter bridge that verified its allow-lists, a
+   *  link token's verified claims, the app-only card tool presenting its
+   *  one-time ticket) — supplies the channel id; this refuses anything the
+   *  request did not declare. Same AIP-7 signature, same single
+   *  consumption, whatever the channel. `proof` is the channel's actor
+   *  proof credential when it is a one-time ticket: verified and burned
+   *  here (on any attempt), and its hash recorded as the signature's
+   *  `signedUrlToken`. */
   decideByChannel(
     id: string,
     decision: ApprovalDecision,
     channel: ApprovalChannel,
     evidence: ApprovalDecideEvidence,
+    proof?: { ticket: string },
   ): Promise<ApprovalRecord>
+  /** Mint the one-time ticket the card surface's proof rests on (only the
+   *  hash is ever persisted). Refuses anything not pending. */
   mintCardTicket(id: string): { ticket: string; expiresAt: string }
-  decideByCard(
-    id: string,
-    decision: ApprovalDecision,
-    ticket: string,
-    evidence: ApprovalDecideEvidence,
-  ): Promise<ApprovalRecord>
   consume(id: string, requester: ApprovalRequester, payload: unknown): ApprovalRecord
   dispose(): void
 }
@@ -202,10 +203,11 @@ export interface ApprovalsEngine {
 export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEngine {
   const homeDir = opts.homeDir ?? defaultApprovalsHomeDir()
   const { sessionEvents } = opts
-  const webOrigins = opts.webOrigins ?? []
-  const enabledChannels: ApprovalChannel[] = ["ui_card"]
-  if (webOrigins.length > 0) enabledChannels.push("web_click")
-  for (const channel of opts.adapterChannels ?? []) {
+  // The engine knows no channel by name: the host resolved this list from
+  // its configuration (registry + adapter wiring); a request narrows it,
+  // never widens it.
+  const enabledChannels: ApprovalChannel[] = []
+  for (const channel of opts.channels ?? []) {
     if (!enabledChannels.includes(channel)) enabledChannels.push(channel)
   }
 
@@ -401,58 +403,42 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return final
   }
 
-  const decideWeb = async (
-    id: string,
-    decision: ApprovalDecision,
-    evidence: ApprovalDecideEvidence,
-  ): Promise<ApprovalRecord> => {
-    const record = decideCore(id, decision, "web_click")
-    return finishDecide(record, evidence, randomBytes(16).toString("hex"))
-  }
-
-  /** An adapter channel: same shape as `decideWeb` — the trust boundary is
-   *  the actor proof the surface checked before this ever runs (a bridge's
-   *  chat and user allow-list, the HTTP decide route's shared secret, an
-   *  approval link's verified claims), not anything checked here.
-   *  `evidence` is the (truthful) ip/UA of the request that carried the
-   *  human's tap, same convention as `decideWeb`'s evidence being the
-   *  browser request's. The request must have declared the channel. */
+  /** The one decide entry — see the interface doc. The trust boundary is
+   *  the actor proof the surface checked before this ever runs (a route's
+   *  Origin allowlist or shared secret, a bridge's chat and user
+   *  allow-list, an approval link's verified claims), not anything checked
+   *  here — except the one proof the engine itself holds the state for: a
+   *  one-time card ticket, verified and burned below before anything async
+   *  runs. `evidence` is the (truthful) ip/UA of the request that carried
+   *  the human's tap. The request must have declared the channel. */
   const decideByChannel = async (
     id: string,
     decision: ApprovalDecision,
     channel: ApprovalChannel,
     evidence: ApprovalDecideEvidence,
+    proof?: { ticket: string },
   ): Promise<ApprovalRecord> => {
+    // Burned synchronously, before the decide: a wrong guess kills the
+    // real ticket too, and the ticket's hash rides the signature evidence
+    // (every proof-less channel records a fresh random token instead).
+    const signedUrlToken = proof ? takeCardTicket(id, proof.ticket) : randomBytes(16).toString("hex")
     const record = decideCore(id, decision, channel, evidence.actorId)
-    return finishDecide(record, evidence, randomBytes(16).toString("hex"))
+    return finishDecide(record, evidence, signedUrlToken)
   }
 
-  const mintCardTicket = (id: string): { ticket: string; expiresAt: string } => {
-    const existing = liveGet(id)
-    if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
-    if (existing.status !== "pending") throw new ApprovalNotPendingError(existing.status)
-    const ticket = randomBytes(32).toString("base64url")
-    const expiresAt = new Date(Date.now() + CARD_TICKET_TTL_MS).toISOString()
-    const record: CardTicketRecord = { approvalId: id, ticketHash: sha256Hex(ticket), expiresAt }
-    cardTickets.set(id, record)
-    writeCardTicket(homeDir, record)
-    return { ticket, expiresAt }
-  }
-
-  const decideByCard = async (
-    id: string,
-    decision: ApprovalDecision,
-    ticket: string,
-    evidence: ApprovalDecideEvidence,
-  ): Promise<ApprovalRecord> => {
+  /** Validate and burn a one-time card ticket (the card surface's actor
+   *  proof), synchronously — burned on ANY attempt, valid or not, so a
+   *  second try with the same ticket can never decide. Returns the stored
+   *  ticket hash for the signature's `signedUrlToken`; throws
+   *  `CardTicketError` when the ticket is missing, already used, expired
+   *  or a mismatch. */
+  const takeCardTicket = (id: string, ticket: string): string => {
     const before = cardTickets.get(id) ?? readCardTicket(homeDir, id)
     const nowMs = Date.now()
     const notExpired = before !== undefined && Date.parse(before.expiresAt) > nowMs
     const matches = before !== undefined && constantTimeEqualHex(sha256Hex(ticket), before.ticketHash)
     const valid = before !== undefined && !before.usedAt && notExpired && matches
 
-    // Burned on any attempt (valid or not), synchronously, before anything
-    // async runs — a wrong guess kills the real ticket too.
     if (before && !before.usedAt) {
       const burned: CardTicketRecord = { ...before, usedAt: new Date().toISOString() }
       cardTickets.set(id, burned)
@@ -469,9 +455,19 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
             : "mismatch"
       throw new CardTicketError(code, `card ticket ${code} for approval ${id}`)
     }
+    return before!.ticketHash
+  }
 
-    const record = decideCore(id, decision, "ui_card")
-    return finishDecide(record, evidence, before!.ticketHash)
+  const mintCardTicket = (id: string): { ticket: string; expiresAt: string } => {
+    const existing = liveGet(id)
+    if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
+    if (existing.status !== "pending") throw new ApprovalNotPendingError(existing.status)
+    const ticket = randomBytes(32).toString("base64url")
+    const expiresAt = new Date(Date.now() + CARD_TICKET_TTL_MS).toISOString()
+    const record: CardTicketRecord = { approvalId: id, ticketHash: sha256Hex(ticket), expiresAt }
+    cardTickets.set(id, record)
+    writeCardTicket(homeDir, record)
+    return { ticket, expiresAt }
   }
 
   const consume = (id: string, requester: ApprovalRequester, payload: unknown): ApprovalRecord => {
@@ -517,10 +513,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     listReachReceipts: id => readReachReceipts(homeDir, id),
     appendReachReceipt: (id, entry) => appendReachReceipt(homeDir, id, entry),
     wait,
-    decideWeb,
     decideByChannel,
     mintCardTicket,
-    decideByCard,
     consume,
     dispose(): void {
       waiters.clear()

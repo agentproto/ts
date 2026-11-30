@@ -3,12 +3,12 @@
  *
  * An `ApprovalRequest` pins an exact payload (sha256 of its canonical JSON)
  * behind a human decision. Only a declared human channel may decide it —
- * never a model-callable MCP tool. The engine knows a channel only as an id
- * declared on the request and enabled by the host's configuration: its own
- * `web_click` and `ui_card`, plus the adapter channels the host resolves
- * (their implementations live in adapter packages). An approve writes an
- * AIP-7 `signature` on the pinned payload bytes and appends a hash-chained
- * audit event; a deny appends an audit event with no signature. See AIP-7
+ * never a model-callable MCP tool. Channels and forms register
+ * (`registry.ts`); which channels a host enables is its configuration, and
+ * the engine knows a channel only as an id declared on the request and
+ * enabled by the host. An approve writes an AIP-7 `signature` on the pinned
+ * payload bytes and appends a hash-chained audit event; a deny appends an
+ * audit event with no signature. See AIP-7
  * (https://agentproto.dev/docs/aip-7) for the accepted specification.
  */
 
@@ -27,16 +27,11 @@ export function parseApprovalStatus(raw: string | null | undefined): ApprovalSta
   return APPROVAL_STATUSES.find(s => s === raw)
 }
 
-/** The channels the engine itself owns. Adapter channels (enabled by host
- *  configuration, implemented in adapter packages) join by id: the engine
- *  never closes the list. */
-export const CORE_APPROVAL_CHANNELS = ["web_click", "ui_card"] as const
-export type CoreApprovalChannel = (typeof CORE_APPROVAL_CHANNELS)[number]
-
-/** Any decision-channel id: a core channel, or an adapter channel the host
- *  declared. Kept as an open string on purpose — a record on disk keeps
- *  whatever channels its request declared. */
-export type ApprovalChannel = CoreApprovalChannel | (string & {})
+/** Any decision-channel id: an AIP-7 reference channel (registered by
+ * `registry.ts`) or an adapter channel the host declared. Kept as an open
+ * string on purpose — a record on disk keeps whatever channels its
+ * request declared, including ids an earlier configuration used. */
+export type ApprovalChannel = string
 
 export type ApprovalDecision = "approve" | "deny"
 
@@ -117,10 +112,9 @@ export class ApprovalError extends Error {
   }
 }
 
-/** Thrown by `decideWeb` / `decideByCard` / `decideByChannel` when the
- *  approval isn't `pending` any more — not an `ApprovalErrorCode` (that
- *  vocabulary is about consuming, not deciding); the HTTP layer maps this
- *  to 409. */
+/** Thrown by `decideByChannel` when the approval isn't `pending` any more —
+ * not an `ApprovalErrorCode` (that vocabulary is about consuming, not
+ * deciding); the HTTP layer maps this to 409. */
 export class ApprovalNotPendingError extends Error {
   readonly name = "ApprovalNotPendingError" as const
   constructor(readonly status: ApprovalStatus) {

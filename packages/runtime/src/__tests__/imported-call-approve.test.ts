@@ -15,6 +15,7 @@ import { createSessionEventBus } from "../session-event-bus.js"
 import { McpProxyRegistry } from "../mcp-proxy.js"
 import { createImportedCallGuard } from "../imported-call-gate.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { HooksConfigError, parseHooksConfig } from "../hooks-config.js"
 
 const EVIDENCE = { ipAddress: "127.0.0.1", userAgent: "test" }
@@ -61,7 +62,7 @@ describe("approve rules at the imported-call guard", () => {
     engine = createApprovalsEngine({
       homeDir: join(tmp, "approvals"),
       sessionEvents: bus,
-      webOrigins: ["https://web.example.invalid"],
+      channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
     })
     proxy = new McpProxyRegistry()
     upstream = vi.fn(async () => ({ content: [{ type: "text", text: "done" }] }))
@@ -99,7 +100,7 @@ describe("approve rules at the imported-call guard", () => {
     })
     expect(JSON.stringify(pending.preview)).not.toContain("sk-do-not-show")
 
-    await engine.decideWeb(pending.id, "approve", EVIDENCE)
+    await engine.decideByChannel(pending.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
     await expect(call).resolves.toMatchObject({ ok: true })
     expect(upstream).toHaveBeenCalledTimes(1)
     expect(upstream).toHaveBeenCalledWith({ name: "create_transfer", arguments: args })
@@ -109,7 +110,7 @@ describe("approve rules at the imported-call guard", () => {
   it("sends nothing when the human rejects", async () => {
     const call = proxy.callTool("payments", "create_transfer", { to: "acct-1" })
     const pending = await waitForPendingApproval(engine)
-    await engine.decideWeb(pending.id, "deny", EVIDENCE)
+    await engine.decideByChannel(pending.id, "deny", WEB_CLICK_CHANNEL, EVIDENCE)
     const out = await call
     expect(out.ok).toBe(false)
     expect(out.ok === false && out.error).toMatch(/rejected/i)
@@ -129,7 +130,7 @@ describe("approve rules at the imported-call guard", () => {
     const call = proxy.callTool("payments", "create_transfer", args)
     const pending = await waitForPendingApproval(engine)
     args.to = "acct-2"
-    await engine.decideWeb(pending.id, "approve", EVIDENCE)
+    await engine.decideByChannel(pending.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
     const out = await call
     expect(out.ok).toBe(false)
     expect(out.ok === false && out.error).toMatch(/payload_mismatch/)
@@ -141,7 +142,7 @@ describe("approve rules at the imported-call guard", () => {
     const args = { to: "acct-1", amount: 12 }
     const first = proxy.callTool("payments", "create_transfer", args)
     const pending = await waitForPendingApproval(engine)
-    await engine.decideWeb(pending.id, "approve", EVIDENCE)
+    await engine.decideByChannel(pending.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
     await first
     expect(upstream).toHaveBeenCalledTimes(1)
 
@@ -153,7 +154,7 @@ describe("approve rules at the imported-call guard", () => {
     const next = await waitForPendingApproval(engine)
     expect(next.id).not.toBe(pending.id)
     expect(upstream).toHaveBeenCalledTimes(1)
-    await engine.decideWeb(next.id, "deny", EVIDENCE)
+    await engine.decideByChannel(next.id, "deny", WEB_CLICK_CHANNEL, EVIDENCE)
     await second
     expect(upstream).toHaveBeenCalledTimes(1)
   })
@@ -239,7 +240,7 @@ describe("approve rules at the imported-call guard", () => {
     const call = proxy.callTool("payments", "create_transfer", { to: "acct-1" })
     const pending = await waitForPendingApproval(engine)
     expect(registry.listPendingPermissions()).toHaveLength(0)
-    await engine.decideWeb(pending.id, "deny", EVIDENCE)
+    await engine.decideByChannel(pending.id, "deny", WEB_CLICK_CHANNEL, EVIDENCE)
     await call
     expect(upstream).not.toHaveBeenCalled()
   })
@@ -262,7 +263,7 @@ describe("approve rules at the imported-call guard", () => {
     const call = proxy.callTool("payments", "create_transfer", { to: "acct-1" }, { callerSessionId: desc.id })
     const pending = await waitForPendingApproval(engine)
     expect(pending.requestedBy).toEqual({ sessionId: desc.id })
-    await engine.decideWeb(pending.id, "approve", EVIDENCE)
+    await engine.decideByChannel(pending.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
     await expect(call).resolves.toMatchObject({ ok: true })
     expect(upstream).toHaveBeenCalledTimes(1)
   })

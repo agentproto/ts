@@ -60,6 +60,7 @@ import {
   type ApprovalWakeTarget,
 } from "./types.js"
 import type { ApprovalsEngine } from "./engine.js"
+import { WEB_CLICK_CHANNEL } from "./registry.js"
 
 /** One adapter decide surface: the channel id its route decides as, and
  *  the shared bearer secret gating that route. This list (wired from host
@@ -474,7 +475,7 @@ export async function handleApprovals(
     const userAgentHeader = req.headers["user-agent"]
     const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : "unknown"
     try {
-      const record = await engine.decideWeb(id, decision, { ipAddress, userAgent })
+      const record = await engine.decideByChannel(id, decision, WEB_CLICK_CHANNEL, { ipAddress, userAgent })
       json(res, 200, record)
     } catch (err) {
       if (err instanceof ApprovalError) json(res, errorStatus(err.code), { error: err.code, message: err.message })

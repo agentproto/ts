@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { createApprovalTelegramBridge, type ApprovalTelegramBridge } from "@agentproto/reach-telegram"
 import type { ApprovalReachOption, ApprovalRecord } from "../approvals/types.js"
 import { createReachRoute, createReachRouter, type ReachRouter } from "../reach/index.js"
@@ -156,7 +157,7 @@ describe("REACH router", () => {
     events = []
     logs = []
     bus.onAny(e => events.push(e))
-    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, adapterChannels: ["telegram"] })
+    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"] })
     router = undefined
   })
 
@@ -310,7 +311,7 @@ describe("REACH router", () => {
     engine.dispose()
 
     // A new daemon run on the same approvals dir, and the event replayed.
-    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, adapterChannels: ["telegram"] })
+    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"] })
     const r2 = startReach()
     bus.emit({ type: "approval:requested", approvalId: record.id, kind: record.kind, ts: new Date().toISOString() })
     await r2.route(record.id)

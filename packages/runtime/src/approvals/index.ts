@@ -8,7 +8,6 @@ export {
 } from "./engine.js"
 export {
   APPROVAL_STATUSES,
-  CORE_APPROVAL_CHANNELS,
   CARD_TICKET_TTL_MS,
   parseApprovalStatus,
   ApprovalError,
@@ -16,7 +15,6 @@ export {
   CardTicketError,
   type ApprovalStatus,
   type ApprovalChannel,
-  type CoreApprovalChannel,
   type ApprovalDecision,
   type ApprovalRequester,
   type ApprovalRecord,
@@ -31,6 +29,28 @@ export {
   type RelayOutboxEntry,
   type RelayedMarker,
 } from "./types.js"
+export {
+  registerApprovalChannel,
+  registerApprovalForm,
+  registerApprovalSurface,
+  getApprovalChannel,
+  getApprovalForm,
+  listApprovalChannels,
+  listApprovalForms,
+  listApprovalSurfaces,
+  surfacesForApprovalChannel,
+  WEB_CLICK_CHANNEL,
+  UI_CARD_CHANNEL,
+  NATIVE_ACTIONS_FORM,
+  WEBVIEW_FORM,
+  PAGE_FORM,
+  UI_CARD_FORM,
+  LINK_FORM,
+  type ApprovalActorProofKind,
+  type ApprovalChannelRegistration,
+  type ApprovalFormRegistration,
+  type ApprovalSurfaceRegistration,
+} from "./registry.js"
 export { handleApprovals, type ApprovalsHttpAuth, type AdapterDecisionSurface } from "./http.js"
 export { wireApprovalWake, type ApprovalWakeRegistry } from "./wake.js"
 export {

@@ -17,6 +17,7 @@ import { registerUiResource } from "@agentproto/mcp-server"
 
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { registerApprovalTools } from "../approvals/tools.js"
 import { registerApprovalCardDecideTool, registerApprovalCardListTool } from "../approvals/card-tool.js"
 import { approvalCardResourceUri, renderApprovalCardHtml } from "../approvals/card.js"
@@ -31,7 +32,7 @@ beforeEach(() => {
   engine = createApprovalsEngine({
     homeDir: home,
     sessionEvents: bus,
-    webOrigins: ["https://web.example.invalid"],
+    channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
   })
 })
 
@@ -93,7 +94,7 @@ describe("Approvals MCP: model-visible tools", () => {
 
     // No model-callable tool can decide it — approve directly on the
     // engine (standing in for a human channel) before consuming.
-    await engine.decideWeb(id, "approve", { ipAddress: "1.2.3.4", userAgent: "test" })
+    await engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
 
     const consumed = parse(
       await client.callTool({
@@ -113,7 +114,7 @@ describe("Approvals MCP: model-visible tools", () => {
       }),
     )
     const id = requested.id as string
-    await engine.decideWeb(id, "approve", { ipAddress: "1.2.3.4", userAgent: "test" })
+    await engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
 
     // A different session tries to consume.
     const other = await connectClient("sess_B")
@@ -137,7 +138,7 @@ describe("Approvals MCP: model-visible tools", () => {
 
     const waitPromise = client.callTool({ name: "approval_wait", arguments: { id, timeoutMs: 5000 } })
     await new Promise(r => setTimeout(r, 20))
-    await engine.decideWeb(id, "deny", { ipAddress: "1.2.3.4", userAgent: "test" })
+    await engine.decideByChannel(id, "deny", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
     const waited = parse(await waitPromise)
     expect(waited.status).toBe("denied")
   })
@@ -268,7 +269,7 @@ describe("Approvals MCP: the ticket never appears in a model-visible result", ()
     const got = parse(await client.callTool({ name: "approval_get", arguments: { id } }))
     const waitResult = parse(await client.callTool({ name: "approval_wait", arguments: { id, timeoutMs: 50 } }))
 
-    await engine.decideByCard(id, "approve", ticket, { ipAddress: "mcp-app", userAgent: "mcp-app" })
+    await engine.decideByChannel(id, "approve", UI_CARD_CHANNEL, { ipAddress: "mcp-app", userAgent: "mcp-app" }, { ticket: ticket })
     const consumed = parse(await client.callTool({ name: "approval_consume", arguments: { id, payload: { x: 1 } } }))
 
     for (const blob of [JSON.stringify(requested), JSON.stringify(got), JSON.stringify(waitResult), JSON.stringify(consumed)]) {

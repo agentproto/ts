@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { wireApprovalWake, type ApprovalWakeRegistry } from "../approvals/wake.js"
 import type { SessionDescriptor } from "../sessions.js"
 import type { SessionMessage } from "../session-message.js"
@@ -30,7 +31,7 @@ beforeEach(() => {
   sessions = new Map()
   sent = []
   const bus = createSessionEventBus()
-  engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, webOrigins: ["https://web.example.invalid"] })
+  engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL] })
   const registry: ApprovalWakeRegistry = {
     get: id => sessions.get(id) as SessionDescriptor | undefined,
     list: () => [...sessions.values()] as SessionDescriptor[],
@@ -57,7 +58,7 @@ describe("approval wake", () => {
     sessions.set("sess_a", live("sess_a", "emploi", "2026-11-10T10:00:00Z"))
     const rec = ask({ sessionId: "sess_a" })
 
-    await engine.decideWeb(rec.id, "approve", evidence)
+    await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
 
     expect(sent).toHaveLength(1)
     expect(sent[0]!.to).toBe("sess_a")
@@ -68,7 +69,7 @@ describe("approval wake", () => {
     sessions.set("sess_a", live("sess_a", "emploi", "2026-11-10T10:00:00Z"))
     const rec = ask({ sessionId: "sess_a" })
 
-    await engine.decideWeb(rec.id, "deny", evidence)
+    await engine.decideByChannel(rec.id, "deny", WEB_CLICK_CHANNEL, evidence)
 
     expect(sent[0]!.text).toContain(`[Approbation ${rec.id} décidée : refused]`)
   })
@@ -78,7 +79,7 @@ describe("approval wake", () => {
     sessions.set("sess_new", live("sess_new", "emploi", "2026-11-10T12:00:00Z"))
     const rec = ask({ sessionId: "sess_old" })
 
-    await engine.decideWeb(rec.id, "approve", evidence)
+    await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
 
     expect(sent.map(s => s.to)).toEqual(["sess_new"])
   })
@@ -88,17 +89,17 @@ describe("approval wake", () => {
     const rec = ask({ agent: "Orchestrator-Agent-Emploi" })
     sessions.set("sess_2", live("sess_2", "orchestrator-agent-emploi", "2026-11-10T12:00:00Z"))
 
-    await engine.decideWeb(rec.id, "approve", evidence)
+    await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
 
     expect(sent.map(s => s.to)).toEqual(["sess_2"])
   })
 
   it("no wake target, or no live target: nothing is sent", async () => {
     sessions.set("sess_a", live("sess_a", "emploi", "2026-11-10T10:00:00Z"))
-    await engine.decideWeb(ask().id, "approve", evidence)
+    await engine.decideByChannel(ask().id, "approve", WEB_CLICK_CHANNEL, evidence)
 
     sessions.set("sess_dead", { ...live("sess_dead", "gone", "2026-11-10T10:00:00Z"), status: "killed" })
-    await engine.decideWeb(ask({ sessionId: "sess_dead" }).id, "approve", evidence)
+    await engine.decideByChannel(ask({ sessionId: "sess_dead" }).id, "approve", WEB_CLICK_CHANNEL, evidence)
 
     expect(sent).toHaveLength(0)
   })

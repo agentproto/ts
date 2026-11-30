@@ -12,6 +12,7 @@ import { createRuntimeEvents } from "../events.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import { createApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { registerApprovalTools } from "../approvals/tools.js"
 import {
   createSessionsRegistry,
@@ -104,7 +105,7 @@ async function startRig(opts: { surfaces?: HumanGateSurfaces; mrtrDir?: string; 
   })
   const sessionEvents = createSessionEventBus()
   const registry = createSessionsRegistry({ persist: false, sessionEvents })
-  const engine = createApprovalsEngine({ homeDir: home, sessionEvents, webOrigins: ["https://console.example.test"] })
+  const engine = createApprovalsEngine({ homeDir: home, sessionEvents, channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL] })
   const runs = new Map<string, FakeRun>()
   const resumed: Array<{ runId: string; payload: unknown }> = []
   const runner: RunSuspendLookup = {
@@ -195,7 +196,7 @@ describe("MCP 2026-07-28 elicitation: approvals (url) and runs observed by the o
     const rec = newApproval(rig.engine)
     const first = await callTool(rig.baseUrl, "approval_get", { id: rec.id })
     const key = Object.keys(first.json.result.inputRequests)[0]!
-    await rig.engine.decideWeb(rec.id, "approve", { ipAddress: "127.0.0.1", userAgent: "test" })
+    await rig.engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test" })
     expect(rig.engine.get(rec.id)?.status).toBe("approved")
     const replay = await callTool(
       rig.baseUrl,

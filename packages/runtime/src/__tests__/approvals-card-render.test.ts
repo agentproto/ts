@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { humanizeApprovalError, renderApprovalCardHtml } from "../approvals/card.js"
 import { connectCards, type FakeNode, runCardPage } from "./helpers/approvals-card-page.js"
 
@@ -26,7 +27,7 @@ let closeCards: (() => Promise<void>) | undefined
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "approvals-card-render-"))
-  engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus() })
+  engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL] })
 })
 
 afterEach(async () => {

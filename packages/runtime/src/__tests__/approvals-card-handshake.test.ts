@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { renderApprovalCardHtml, renderPendingApprovalsHtml } from "../approvals/card.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { makeTerminalPanelApp } from "../terminal-panel-app.js"
 import { connectCards, runCardPage, type CardPage } from "./helpers/approvals-card-page.js"
@@ -24,7 +25,7 @@ let closeCards: (() => Promise<void>) | undefined
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "approvals-card-handshake-"))
-  engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus() })
+  engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL] })
 })
 
 afterEach(async () => {
@@ -109,7 +110,7 @@ describe("cards and buttons wait for the handshake", () => {
     const host = await connectCards(engine)
     closeCards = host.close
     const ticket = engine.mintCardTicket(id).ticket
-    await engine.decideByCard(id, "approve", ticket, { ipAddress: "t", userAgent: "t" })
+    await engine.decideByChannel(id, "approve", UI_CARD_CHANNEL, { ipAddress: "t", userAgent: "t" }, { ticket: ticket })
 
     const page = runCardPage(renderApprovalCardHtml(id), { callTool: host.callTool })
     await page.flush()

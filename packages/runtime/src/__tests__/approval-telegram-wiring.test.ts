@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url"
 import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
 
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { buildApprovalUrl } from "../mcp-modern/human-gate.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
 
@@ -74,14 +75,19 @@ describe("the Telegram bridges' wiring in index.ts", () => {
     expect(call).toContain("buildApprovalUrl")
   })
 
-  it("enables the telegram channel through adapterChannels resolved from host config", () => {
-    expect(source).toContain('approvalsAdapterChannels.push("telegram")')
-    expect(source).toContain("adapterChannels: approvalsAdapterChannels")
+  it("enables the telegram channel from host configuration, links alone included", () => {
+    // The adapter package owns the id; the host registers it and passes the
+    // enabled ids to the engine, which knows none by name.
+    expect(source).toContain("TELEGRAM_APPROVAL_CHANNEL")
+    expect(source).toContain("channels: approvalsEnabledChannels")
+    // A configured human approval link (no bot bridge, no cards) enables the
+    // channel too — the link's verified claims are a deciding surface.
+    expect(source).toMatch(/telegramApprovalChannelOn =[\s\S]*?approvalsHumanTelegramIds\.length > 0/)
   })
 
   it("serves the telegram decide route through the adapter-surface registry", () => {
     expect(source).toContain("approvalsAdapterSurfaces:")
-    expect(source).toContain('channel: "telegram"')
+    expect(source).toContain("channel: TELEGRAM_APPROVAL_CHANNEL")
   })
 })
 
@@ -94,7 +100,7 @@ describe("the real engine behind the adapter's seams", () => {
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "approval-tg-wiring-"))
     bus = createSessionEventBus()
-    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, adapterChannels: ["telegram"] })
+    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"] })
     tg = fakeTelegram()
   })
   afterEach(() => {

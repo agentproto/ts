@@ -326,7 +326,7 @@ import { IMPORTED_MCPS_PATH, loadImportedMcps } from "./mcp-imports.js"
 import { resolveImportConnection } from "./mcp-import-resolve.js"
 import { sessionHoldsApproval } from "./approvals/session-hold.js"
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
-import { createPermissionTelegramBridge } from "@agentproto/reach-telegram"
+import { createPermissionTelegramBridge, APPROVAL_CHANNEL as TELEGRAM_APPROVAL_CHANNEL } from "@agentproto/reach-telegram"
 import { createWorkflowRunner } from "./workflow-runner.js"
 import { createReviewRunner } from "./review-runner.js"
 import { createReviewLedger } from "./review-ledger.js"
@@ -359,6 +359,16 @@ import { loadFooterSkipRepos } from "./pr-provenance-skip.js"
 import { createActivityProjector, type PrResolution, type PrStateResolver } from "./activities.js"
 import { createTaskLedger } from "./task-ledger.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.js"
+import {
+  registerApprovalChannel,
+  registerApprovalSurface,
+  NATIVE_ACTIONS_FORM,
+  PAGE_FORM,
+  UI_CARD_CHANNEL,
+  UI_CARD_FORM,
+  WEBVIEW_FORM,
+  WEB_CLICK_CHANNEL,
+} from "./approvals/registry.js"
 import { createBureauApprovalBridge } from "./approvals/bureau-bridge.js"
 import { approvalAttachmentDir } from "@agentproto/reach"
 import type { ApprovalRecord } from "./approvals/types.js"
@@ -3970,18 +3980,54 @@ export async function createGateway(
     permissionTelegramCfg?.telegramApprovalCards === true &&
     !!permissionTelegramCfg.permissionTelegramChatId &&
     (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
-  // The engine knows the adapter channel only as an id: which channels exist
-  // is host configuration (`approvals.telegramBotSecret` or the in-process
-  // bridge), resolved here, never hard-coded in the engine. The
-  // implementations live in @agentproto/reach-telegram.
-  const approvalsAdapterChannels: string[] = []
-  if (telegramApprovalCardsOn || daemonConfig.approvals?.telegramBotSecret) approvalsAdapterChannels.push("telegram")
+  // Digits only, even if a hand edit slipped past the config validation
+  // (an invalid config only warns at load). One source for the approval
+  // page route, the Telegram card bridge and the channel list below.
+  const approvalsHumanTelegramIds = (daemonConfig.approvals?.humanTelegramIds ?? []).filter(
+    id => typeof id === "string" && /^\d+$/.test(id),
+  )
+  // Which channels exist is host configuration (AIP-7's amendment: channels
+  // and surfaces are registered, not hardcoded). The registry carries the
+  // ids and their actor proofs; the engine only stores the ids the host
+  // enables — it knows none by name, so a new channel is configuration
+  // plus an adapter package, zero engine diff. The reference channels are
+  // pre-registered by the registry module; the Telegram channel registers
+  // here, under the adapter package's own id, when one of its deciding
+  // surfaces is configured: the bot-bridge decide route (its shared
+  // secret), the native cards (the bridge's verified chat/user
+  // allow-lists), or a human approval link (an AIP-53 link token verified
+  // against the allowlist above) — a link with no bot bridge still
+  // decides, so that configuration alone enables the channel.
+  const approvalsWebOrigins = daemonConfig.approvals?.webOrigins ?? []
+  const telegramApprovalChannelOn =
+    telegramApprovalCardsOn ||
+    !!daemonConfig.approvals?.telegramBotSecret ||
+    approvalsHumanTelegramIds.length > 0
+  if (telegramApprovalChannelOn) {
+    registerApprovalChannel({
+      id: TELEGRAM_APPROVAL_CHANNEL,
+      proof: "messaging_identity",
+      description:
+        "The Telegram adapter's verified chat and user allow-lists, or an AIP-53 link token's verified claims.",
+    })
+  }
+  const approvalsEnabledChannels: string[] = [UI_CARD_CHANNEL]
+  if (approvalsWebOrigins.length > 0) approvalsEnabledChannels.push(WEB_CLICK_CHANNEL)
+  if (telegramApprovalChannelOn) approvalsEnabledChannels.push(TELEGRAM_APPROVAL_CHANNEL)
+  // The surfaces this daemon serves: the declared couplings of a channel
+  // and a form. Every one of them funnels its answer back through the
+  // engine's single decide entry, with the same AIP-7 guarantees.
+  registerApprovalSurface({ channel: UI_CARD_CHANNEL, form: UI_CARD_FORM })
+  if (approvalsWebOrigins.length > 0) registerApprovalSurface({ channel: WEB_CLICK_CHANNEL, form: PAGE_FORM })
+  if (telegramApprovalChannelOn) {
+    registerApprovalSurface({ channel: TELEGRAM_APPROVAL_CHANNEL, form: NATIVE_ACTIONS_FORM })
+    registerApprovalSurface({ channel: TELEGRAM_APPROVAL_CHANNEL, form: WEBVIEW_FORM })
+  }
   let reachTeller: ReachTeller | undefined
   const approvalsEngine: ApprovalsEngine = createApprovalsEngine({
     sessionEvents,
-    ...(approvalsAdapterChannels.length > 0 ? { adapterChannels: approvalsAdapterChannels } : {}),
+    channels: approvalsEnabledChannels,
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
-    webOrigins: daemonConfig.approvals?.webOrigins ?? [],
   })
 
   // Supervisor crash-notification (crash-detect PR-4). Opt-in per child
@@ -5492,12 +5538,6 @@ export async function createGateway(
         })
       : undefined
   permissionTelegram?.start()
-  // Digits only, even if a hand edit slipped past the config validation
-  // (an invalid config only warns at load). One source for the approval page
-  // route and the Telegram card bridge.
-  const approvalsHumanTelegramIds = (daemonConfig.approvals?.humanTelegramIds ?? []).filter(
-    id => typeof id === "string" && /^\d+$/.test(id),
-  )
   // The folder an approval's `preview.attachments` are relative to: only for
   // an approval opened by an installed app, inside that app's data root. One
   // resolver for the Telegram bridge and the approval page's files routes.
@@ -5741,7 +5781,7 @@ export async function createGateway(
     // secret its decide route is gated by.
     approvalsAdapterSurfaces: [
       {
-        channel: "telegram",
+        channel: TELEGRAM_APPROVAL_CHANNEL,
         ...(daemonConfig.approvals?.telegramBotSecret
           ? { secret: daemonConfig.approvals.telegramBotSecret }
           : {}),
@@ -5750,6 +5790,9 @@ export async function createGateway(
     // Digits only, even if a hand edit slipped past the config validation
     // (an invalid config only warns at load).
     approvalsHumanTelegramIds,
+    // The channel an approval link decides as — the adapter package's own
+    // id, wired (not hardcoded in the HTTP layer).
+    ...(telegramApprovalChannelOn ? { approvalsLinkChannel: TELEGRAM_APPROVAL_CHANNEL } : {}),
     approvalsAttachmentDir: approvalFolder,
     ...(workflowRunner ? { workflowRunner } : {}),
     appRegistry,

@@ -16,6 +16,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { registerCreateToolTools } from "../create-tool-tool.js"
 import { registerApprovalTools } from "../approvals/tools.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 
 let workspace: string
@@ -28,7 +29,7 @@ beforeEach(async () => {
   engine = createApprovalsEngine({
     homeDir: approvalsHome,
     sessionEvents: createSessionEventBus(),
-    webOrigins: ["https://web.example.invalid"],
+    channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
   })
   const dir = join(workspace, ".agents", "builder")
   await mkdir(dir, { recursive: true })
@@ -78,7 +79,7 @@ const BUNDLE_SCRIPT = [".agentproto/tools/proof.script/run.js"]
 
 async function approvePayload(sessionId: string, payload: unknown): Promise<string> {
   const record = engine.request({ kind: "created_tool_call", title: "t", preview: payload, payload }, { sessionId })
-  await engine.decideWeb(record.id, "approve", { ipAddress: "127.0.0.1", userAgent: "test" })
+  await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test" })
   return record.id
 }
 
