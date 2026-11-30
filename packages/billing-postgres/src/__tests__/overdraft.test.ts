@@ -442,7 +442,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     try {
       expect(await applyMigrations(pool, { schema: other, throughVersion: 2 })).toEqual([1, 2])
       expect(await applyMigrations(pool, { schema: other, throughVersion: 3 })).toEqual([3])
-      expect(await applyMigrations(pool, { schema: other })).toEqual([4])
+      expect(await applyMigrations(pool, { schema: other })).toEqual([4, 5])
     } finally {
       await pool.query(`DROP SCHEMA IF EXISTS ${other} CASCADE`)
     }
