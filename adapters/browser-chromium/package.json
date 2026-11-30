@@ -62,7 +62,7 @@
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
-    "@types/node": "^25.9.9",
+    "@types/node": "^25.9.12",
     "playwright-core": "1.63.0",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",

@@ -57,7 +57,7 @@
   "devDependencies": {
     "@agentproto/pack": "workspace:*",
     "@agentproto/tooling": "workspace:*",
-    "@types/node": "^25.9.9",
+    "@types/node": "^25.9.12",
     "gray-matter": "^4.0.3",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",

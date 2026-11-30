@@ -50,15 +50,15 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@agentproto/harness": "workspace:*",
     "@agentproto/model-catalog": "workspace:*",
     "@agentproto/provider-kit": "workspace:*",
     "@mastra/core": "1.66.0",
-    "mastracode": "0.39.1",
-    "@agentproto/harness": "workspace:*"
+    "mastracode": "0.39.1"
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
-    "@types/node": "^25.9.9",
+    "@types/node": "^25.9.12",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"

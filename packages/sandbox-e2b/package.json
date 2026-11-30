@@ -51,11 +51,11 @@
   },
   "dependencies": {
     "@agentproto/sandbox": "workspace:*",
-    "e2b": "^2.64.0"
+    "e2b": "^2.67.1"
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
-    "@types/node": "^25.9.9",
+    "@types/node": "^25.9.12",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"

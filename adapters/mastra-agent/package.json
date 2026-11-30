@@ -60,7 +60,7 @@
     "@agentproto/bridge": "workspace:*",
     "@agentproto/harness": "workspace:*",
     "@agentproto/runtime": "workspace:*",
-    "@ai-sdk/anthropic": "^3.0.143",
+    "@ai-sdk/anthropic": "^3.0.146",
     "@ai-sdk/provider": "^3.0.19",
     "@mastra/core": "1.66.0",
     "@mastra/libsql": "~1.22.5",
@@ -72,7 +72,7 @@
     "@agentproto/app": "workspace:*",
     "@agentproto/apps": "workspace:*",
     "@agentproto/tooling": "workspace:*",
-    "@types/node": "^25.9.9",
+    "@types/node": "^25.9.12",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"

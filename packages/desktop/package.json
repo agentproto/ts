@@ -14,15 +14,15 @@
     "check-types": "tsc --noEmit"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.12.5",
+    "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
-    "@tauri-apps/cli": "^2.12.6",
-    "@types/react": "^19.3.0",
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.7.0",
     "typescript": "~5.8.3",
