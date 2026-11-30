@@ -16,7 +16,15 @@
 
 import { cp, mkdir, realpath } from "node:fs/promises"
 import { relative } from "node:path"
-import { pathExists, promptOverwrite } from "./shared.js"
+import {
+  INSTALL_RECORD_FILE,
+  listFilesRelative,
+  pathExists,
+  promptOverwrite,
+  readInstallRecord,
+  removeStaleEntries,
+  writeInstallRecord,
+} from "./shared.js"
 import { zipPackDir } from "./zip-pack.js"
 import type { SkillInstallHandler } from "./types.js"
 
@@ -65,10 +73,12 @@ export const installClaudePlugin: SkillInstallHandler = async (skill, opts, targ
   // Matched relative to the pack root, so a pack that itself lives under a
   // global node_modules still copies.
   const source = await realpath(packDir)
+  const isExcluded = (rel: string): boolean =>
+    /(^|[\\/])(node_modules|\.turbo)([\\/]|$)/.test(rel) || rel === INSTALL_RECORD_FILE
   await cp(source, outDir, {
     recursive: true,
     force: true,
-    filter: (src) => !/(^|[\\/])(node_modules|\.turbo)([\\/]|$)/.test(relative(source, src)),
+    filter: (src) => !isExcluded(relative(source, src)),
   })
 
   // Create a .zip of the plugin (best-effort — the plugin dir is the
@@ -80,6 +90,22 @@ export const installClaudePlugin: SkillInstallHandler = async (skill, opts, targ
       "agentproto install skill: warning — 'zip' failed or is not on PATH; emitted the plugin dir without an archive.\n",
     )
   }
+
+  // Record what we placed (after the zip, so the archive does not carry it),
+  // and remove what an earlier install of THIS pack placed that left it. Only
+  // recorded files are candidates: anything else in the target (a skill added
+  // by hand, a file from another pack) stays.
+  const placed = await listFilesRelative(source, isExcluded)
+  const previous = await readInstallRecord(outDir)
+  const samePack = previous !== null && previous.pack !== null && previous.pack === (opts.packId ?? null)
+  if (previous && samePack) await removeStaleEntries(outDir, previous.entries, new Set(placed))
+  await writeInstallRecord(outDir, {
+    version: 1,
+    pack: opts.packId ?? null,
+    packVersion: opts.packVersion ?? null,
+    installedAt: new Date().toISOString(),
+    entries: previous && !samePack ? [...new Set([...previous.entries, ...placed])].sort() : placed,
+  })
 
   // Print guidance
   const suffix =

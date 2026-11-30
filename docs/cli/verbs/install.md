@@ -7,6 +7,7 @@ agentproto install runtime-profile/<name>     [--force] [--dry-run] [--skip-setu
                                               [--cwd <dir>] [--package <pkg>]
 agentproto install skill/<slug>               [--pack <path|name>] [--target ...]
                                               [--force] [--dry-run] [--list]
+                                              [--status]
                                               [--out <dir>]
 ```
 
@@ -103,6 +104,7 @@ Skip with `--skip-setup`.
 agentproto install skill/agent-session-orchestration-agentproto
 agentproto install skill/my-skill --target hermes
 agentproto install skill/agentproto-pack --list
+agentproto install skill/agentproto-pack --status
 agentproto install skill/my-skill --pack ./my-pack --dry-run
 ```
 
@@ -114,6 +116,25 @@ multiple times to install directly into known drivers (`hermes`,
 `claude-code`, `claude-desktop`). `--list` prints the skills in a pack
 without installing. `--out` sets the output directory for
 `claude-plugin` targets (default `./agentproto-skill-plugin`).
+
+Each target gets an install record, `.agentproto-install.json`, listing
+what the installer placed (skill directories for flat-dir targets, files
+for `claude-plugin`) and the pack version. A whole-pack install
+(`skill/agentproto-pack`) removes what an earlier install placed and that
+has since left that same pack (each recorded skill is tagged with the pack that
+placed it); it never touches anything not in the record or owned by another
+pack, so a skill added by hand stays. `--status` prints, per target, the installed
+version (from the record) next to the available version (from the pack
+already on disk; nothing is fetched) and whether the target is `current`,
+`outdated`, `not-installed`, `no-record` or `untracked` (`claude-desktop`
+keeps no record).
+
+A target installed before records existed has no record (`--status` shows
+`no-record`), so the first reinstall into it prunes nothing: skills that
+already left the pack stay until removed by hand. From that reinstall on the
+target is tracked. Removal also skips any entry with a `..` segment, a symlink on its path, or a
+real path outside the target; the record is never trusted to point elsewhere. A skill linked to a source checkout is never deleted through the link, so a skill linked to a source checkout is never deleted through
+the link. `--status` accepts `--target`, `--pack` and `--out`.
 
 ## Runtime profile install
 
