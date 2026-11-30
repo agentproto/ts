@@ -18,7 +18,8 @@ CREATE TABLE billing.account_limit (
 
 -- Append only is enforced at the database, in layers. The real protection is the privileges:
 -- the application role gets SELECT and INSERT on this table only, never UPDATE, DELETE or
--- TRUNCATE, and does not own it. REVOKE FROM PUBLIC below only neutralises what a role would
+-- TRUNCATE, and does not own it (it also needs SELECT, INSERT and UPDATE on account_row, whose
+-- row lock the store takes with SELECT ... FOR UPDATE, and USAGE on the schema). REVOKE FROM PUBLIC below only neutralises what a role would
 -- inherit through PUBLIC (for example from ALTER DEFAULT PRIVILEGES ... TO PUBLIC). The trigger
 -- is a last guard, refusing a rewrite by a role that holds the privilege, the owner included;
 -- it is not a barrier against the owner or a superuser, who can drop it.

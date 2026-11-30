@@ -154,7 +154,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     }
   })
 
-  it("privileges keep the history append only: without the REVOKE a PUBLIC default grant would let a role reach the trigger", async () => {
+  it("privileges keep the history append only: without the REVOKE a PUBLIC default grant would let a role reach the trigger", async (ctx) => {
     const fresh = `${schema}_rv`
     const role = `${schema}_rv_app`
     await pool.query(`DROP SCHEMA IF EXISTS ${fresh} CASCADE`)
@@ -175,9 +175,13 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
         created = true
       } catch (error) {
         if ((error as { code?: string }).code !== "42501") throw error
-        return // CREATE ROLE refused: cannot play a second role here
+        ctx.skip("CREATE ROLE refused: cannot play a second role here")
+        return
       }
+      // The documented least-privilege recipe: USAGE, account_row SELECT/INSERT/UPDATE (the lock), account_limit SELECT/INSERT.
       await pool.query(`GRANT USAGE ON SCHEMA ${fresh} TO ${role}`)
+      await pool.query(`GRANT SELECT, INSERT, UPDATE ON ${fresh}.account_row TO ${role}`)
+      await pool.query(`GRANT SELECT, INSERT ON ${fresh}.account_limit TO ${role}`)
       const owner = PostgresOverdraftStore.forPool(pool, { schema: fresh })
       await owner.appendAccountLimit("rv", "credits", { limit: 1, setAt: 1, setBy: "t" })
       // The owner reaches the trigger: integrity_constraint_violation.
@@ -186,7 +190,19 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
       expect(await code(client, `TRUNCATE ${fresh}.account_limit`)).toBe("23000")
       // A role with no explicit grant inherits SELECT/INSERT from PUBLIC but not the revoked three.
       try {
-        await client.query(`SET ROLE ${role}`)
+        try {
+          await client.query(`SET ROLE ${role}`)
+        } catch (error) {
+          if ((error as { code?: string }).code !== "42501") throw error
+          ctx.skip("SET ROLE refused (a CREATEROLE role that is not a superuser cannot become the new role)")
+          return
+        }
+        // Minimal grants are enough to append, lock included, inside a unit.
+        await client.query("BEGIN")
+        const asRole = PostgresOverdraftStore.forUnit(client, "rv", { schema: fresh })
+        await asRole.appendAccountLimit("rv", "credits", { limit: 2, setAt: 2, setBy: "app" })
+        await client.query("COMMIT")
+        expect(await asRole.getAccountLimit("rv", "credits")).toBe(2)
         expect(await code(client, `UPDATE ${fresh}.account_limit SET amount = 5`)).toBe("42501")
         expect(await code(client, `DELETE FROM ${fresh}.account_limit`)).toBe("42501")
         expect(await code(client, `TRUNCATE ${fresh}.account_limit`)).toBe("42501")
@@ -196,8 +212,8 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     } finally {
       client.release(discard)
       if (created) {
-        await pool.query(`DROP OWNED BY ${role}`).catch(() => undefined)
-        await pool.query(`DROP ROLE IF EXISTS ${role}`).catch(() => undefined)
+        await pool.query(`DROP OWNED BY ${role}`).catch((e) => console.warn(`cleanup: DROP OWNED BY ${role} failed`, e))
+        await pool.query(`DROP ROLE IF EXISTS ${role}`).catch((e) => console.warn(`cleanup: DROP ROLE ${role} failed`, e))
       }
       await pool.query(`DROP SCHEMA IF EXISTS ${fresh} CASCADE`)
     }

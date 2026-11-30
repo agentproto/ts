@@ -18,10 +18,10 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
   }
 
   /**
-   * Joins the transaction of a running `withAccount` unit: `client` is the unit's connection,
-   * and joining only means something once BEGIN has been issued on it (outside a transaction every
-   * statement commits alone and the lock is released at once) and `accountId` the unit's account. A change for another account is
-   * refused (A-UNIT clause 2); the transaction, and its lock, end with the unit.
+   * Joins the transaction of a running `withAccount` unit: `client` is the unit's connection, already
+   * past BEGIN, and `accountId` is the unit's account. Outside a transaction every statement commits
+   * alone and the lock is released at once, so joining means nothing there.
+   * A change for another account is refused (A-UNIT clause 2); the transaction, and its lock, end with the unit.
    */
   static forUnit(client: Queryable, accountId: string, options: PostgresNamespace = {}): PostgresOverdraftStore {
     return new PostgresOverdraftStore({ unit: client, accountId }, options)
