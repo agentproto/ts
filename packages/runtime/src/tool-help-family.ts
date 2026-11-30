@@ -50,8 +50,19 @@ export function suggestToolNames(name: string, limit = MAX_TOOL_SUGGESTIONS): st
     .map(entry => entry.tool)
 }
 
+/** True when `name` is a real daemon tool (so a missing doc is not a wrong name). */
+export function isKnownDaemonTool(name: string): boolean {
+  return (DAEMON_TOOL_NAMES as readonly string[]).includes(name)
+}
+
 /** Short answer for a name with neither a long doc nor a family doc. */
 export function unknownToolHelpMessage(name: string): string {
+  if (isKnownDaemonTool(name)) {
+    return (
+      `\`${name}\` has no help doc yet; its description and input schema are in tools/list. ` +
+      "The `ap-tool-index` skill lists every tool by family."
+    )
+  }
   const close = suggestToolNames(name)
   return (
     `No help doc for "${name}". ` +

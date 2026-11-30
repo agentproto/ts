@@ -9,7 +9,13 @@
  * verbs in this file.
  */
 
-import { extractHelpSection, getToolFamilyHelp, getToolHelp, unknownToolHelpMessage } from "@agentproto/runtime"
+import {
+  extractHelpSection,
+  getToolFamilyHelp,
+  getToolHelp,
+  isKnownDaemonTool,
+  unknownToolHelpMessage,
+} from "@agentproto/runtime"
 
 const USAGE = `agentproto help <tool> — long-form docs for an MCP tool
 
@@ -45,8 +51,9 @@ export async function runHelp(argv: readonly string[]): Promise<number> {
       process.stdout.write(family + "\n")
       return 0
     }
-    process.stderr.write(`agentproto help: ${unknownToolHelpMessage(name)}\n`)
-    return 1
+    const known = isKnownDaemonTool(name)
+    ;(known ? process.stdout : process.stderr).write(`agentproto help: ${unknownToolHelpMessage(name)}\n`)
+    return known ? 0 : 1
   }
 
   if (!topic) {

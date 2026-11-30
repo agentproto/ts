@@ -17,7 +17,7 @@ here instead, one `##` heading per field, fetched on demand.
 When a tool has no long doc, the answer is its family doc instead: family
 workflow, the tool's examples (`{"tool","args"}` JSON and outcome), pitfalls,
 the human gate if any, and the MCP profiles that expose it. A long doc always
-wins. For an unknown name it prints at most ten close names and points at the
+wins. A real tool with no doc yet gets a one-line answer (exit 0). For an unknown name it prints at most ten close names and points at the
 `ap-tool-index` skill.
 
 ## Flags
@@ -29,8 +29,8 @@ wins. For an unknown name it prints at most ten close names and points at the
 
 ## Exit code
 
-`1` when neither a long doc nor a family doc exists for `<tool>` (prints at
-most ten close names), `0` otherwise.
+`1` when `<tool>` is not a known tool and has no doc (prints at most ten
+close names), `0` otherwise.
 
 ## Examples
 
