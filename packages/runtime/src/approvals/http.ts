@@ -2,7 +2,7 @@
  * HTTP twins over the approvals engine — for non-MCP clients (a product
  * like Orchestrator's core): `POST /approvals`, `GET /approvals?status=`,
  * `GET /approvals/:id`, `GET /approvals/:id/wait`,
- * `POST /approvals/:id/consume`, plus the decide routes reachable over
+ * `POST /approvals/:id/consume`, `POST /approvals/:id/cancel`, plus the decide routes reachable over
  * HTTP: `web_click` (`POST /approvals/:id/decision`) and every configured
  * adapter channel (`POST /approvals/:id/decision/:channel` — the registry
  * is `auth.adapterSurfaces`; a channel with no registered surface has no
@@ -291,6 +291,7 @@ function errorStatus(code: ApprovalError["code"]): number {
     case "not_requester":
       return 403
     case "approval_already_consumed":
+    case "approval_not_pending":
     case "approval_not_approved":
     case "approval_expired":
       return 409
@@ -568,6 +569,23 @@ export async function handleApprovals(
     return true
   }
 
+  // POST /approvals/:id/cancel — the producer cancels its own pending
+  // request (`supersedeBy` optional). Same caller identity as consume.
+  const cancelMatch = path.match(/^\/approvals\/([^/]+)\/cancel$/)
+  if (cancelMatch && req.method === "POST") {
+    const id = decodeURIComponent(cancelMatch[1] ?? "")
+    const body = await readJsonBody(req)
+    const supersedeBy = isJsonRecord(body) && typeof body.supersedeBy === "string" ? body.supersedeBy : undefined
+    try {
+      const record = await engine.cancel(id, requester, supersedeBy ? { supersedeBy } : undefined)
+      json(res, 200, record)
+    } catch (err) {
+      if (err instanceof ApprovalError) json(res, errorStatus(err.code), { error: err.code, message: err.message })
+      else json(res, 400, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
   const filesMatch = FILES_PATH_RE.exec(path)
   if (filesMatch && req.method === "GET") {
     const id = decodeURIComponent(filesMatch[1] ?? "")
@@ -592,7 +610,7 @@ export async function handleApprovals(
     return true
   }
 
-  if (path === "/approvals" || idMatch || decisionMatch || adapterDecisionMatch || waitMatch || consumeMatch || filesMatch) {
+  if (path === "/approvals" || idMatch || decisionMatch || adapterDecisionMatch || waitMatch || consumeMatch || cancelMatch || filesMatch) {
     json(res, 405, { error: "method_not_allowed" })
     return true
   }

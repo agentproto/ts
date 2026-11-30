@@ -101,6 +101,7 @@ function decidedFrom(approvals: ApprovalsEngine | undefined, approvalId: string 
   if (rec.status === "approved" || rec.status === "consumed") return "approved"
   if (rec.status === "denied") return "denied"
   if (rec.status === "expired") return "expired"
+  if (rec.status === "cancelled") return "denied"
   return undefined
 }
 

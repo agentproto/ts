@@ -18,7 +18,7 @@ export type { BillingDefinition, Offer, Grant, Conversion } from "./types.js"
 export { entryRatio } from "./rate.js"
 export { convertMinor, addDuration, addMonthsUtc, normalizeCurrency, normalizeRef, fiatDeclaration, fiatDecimals } from "./model.js"
 
-export type { CauseEvent, PeriodRecord, PeriodStatus, AccessRecord, BillingStateStore, BillingDeps, DeferredFact, AccountLimit, AccountLimitEntry, AppendAccountLimit, BillingOverdraftStore } from "./ports.js"
+export type { CauseEvent, PeriodRecord, PeriodStatus, AccessRecord, BillingStateStore, BillingDeps, DeferredFact, FrozenQuote, QuoteSource, AccountLimit, AccountLimitEntry, AppendAccountLimit, BillingOverdraftStore } from "./ports.js"
 export { assertAccountLimit } from "./ports.js"
 export type {
   SettlementProvider,
@@ -56,7 +56,7 @@ export { resolvePayer, resolvePayerWith, canPay } from "./payer.js"
 export type { AccountNode, AccountDirectory, PayerResolution, PayerStrategy } from "./payer.js"
 export { applyTransfer } from "./transfers.js"
 export type { TransferRequest, TransferResult } from "./transfers.js"
-export { handleRailFact, handleWebhook } from "./webhook.js"
+export { handleRailFact, handleWebhook, webhookStatus } from "./webhook.js"
 export type { FactOutcome, SubscriptionFactOutcome } from "./webhook.js"
 export { railEnvNames, missingRailEnv, assertRailEnv, railMode, assertKeyMatchesMode } from "./rails.js"
 export type { RailEnvNames, RailMode } from "./rails.js"

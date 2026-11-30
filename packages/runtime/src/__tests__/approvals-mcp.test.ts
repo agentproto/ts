@@ -307,3 +307,26 @@ describe("Approvals MCP: reach on approval_request", () => {
     expect(engine.get(String(created.id))).not.toHaveProperty("reach")
   })
 })
+
+describe("Approvals MCP: approval_cancel", () => {
+  it("cancels the caller's own pending request; a consume is then refused", async () => {
+    client = await connectClient()
+    const requested = parse(
+      await client.callTool({
+        name: "approval_request",
+        arguments: { kind: "send", title: "Send", preview: {}, payload: { x: 1 } },
+      }),
+    )
+    const id = requested.id as string
+    const cancelled = parse(
+      await client.callTool({ name: "approval_cancel", arguments: { id, supersedeBy: "apr_next" } }),
+    )
+    expect(cancelled).toMatchObject({ status: "cancelled", supersedeBy: "apr_next" })
+    expect(cancelled._meta).toBeUndefined()
+
+    const consumed = parse(await client.callTool({ name: "approval_consume", arguments: { id, payload: { x: 1 } } }))
+    expect(consumed.error).toBe("approval_not_approved")
+    const again = parse(await client.callTool({ name: "approval_cancel", arguments: { id } }))
+    expect(again.error).toBe("approval_not_pending")
+  })
+})

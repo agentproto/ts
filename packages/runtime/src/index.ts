@@ -326,7 +326,7 @@ import { IMPORTED_MCPS_PATH, loadImportedMcps } from "./mcp-imports.js"
 import { resolveImportConnection } from "./mcp-import-resolve.js"
 import { sessionHoldsApproval } from "./approvals/session-hold.js"
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
-import { createPermissionTelegramBridge } from "@agentproto/reach-telegram"
+import { createPermissionTelegramBridge, DEFAULT_BRIDGED_TOOLS } from "@agentproto/reach-telegram"
 import { createWorkflowRunner } from "./workflow-runner.js"
 import { createReviewRunner } from "./review-runner.js"
 import { createReviewLedger } from "./review-ledger.js"
@@ -368,6 +368,8 @@ import type { ApprovalRecord } from "./approvals/types.js"
 import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
 import {
   createReachRouter,
+  applyReachAnswer,
+  permissionDedupeKey,
   createReachTeller,
   resolveReachTellDir,
   createTelegramReachAdapter,
@@ -5474,19 +5476,6 @@ export async function createGateway(
 
   // Telegram tap-to-approve for pending permissions. Off unless a chat id and
   // at least one allowed user id are configured.
-  const permissionTelegram =
-    permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
-      ? createPermissionTelegramBridge({
-          events: sessionEvents,
-          registry: sessions,
-          telegramCreds: telegramBotCreds,
-          alias: permissionTelegramCfg.permissionTelegramAlias ?? "default",
-          chatId: permissionTelegramCfg.permissionTelegramChatId,
-          allowedUserIds: permissionTelegramCfg.permissionTelegramUserIds!,
-          ...(permissionTelegramCfg.permissionTelegramTools ? { tools: permissionTelegramCfg.permissionTelegramTools } : {}),
-        })
-      : undefined
-  permissionTelegram?.start()
   // The folder an approval's `preview.attachments` are relative to: only for
   // an approval opened by an installed app, inside that app's data root. One
   // resolver for the Telegram bridge and the approval page's files routes.
@@ -5510,10 +5499,14 @@ export async function createGateway(
   if (routeNamesChatSdk(reachOwnerEntries) && !reachChatSdkFactory) {
     console.warn("reach: @agentproto/reach-chat-sdk is not installed; chat-sdk route entries are skipped")
   }
+  const permissionTelegramOn =
+    !!permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
+  const permissionTelegramTools = permissionTelegramCfg?.permissionTelegramTools ?? DEFAULT_BRIDGED_TOOLS
   const reachPlan = planReachRoute(reachOwnerEntries, {
     telegramBridge: () => approvalTelegram,
+    telegramPermissionBridge: () => permissionTelegram,
     ...(reachChatSdkFactory ? { chatSdkFactory: reachChatSdkFactory } : {}),
-    telegramAvailable: telegramApprovalCardsOn,
+    telegramAvailable: telegramApprovalCardsOn || permissionTelegramOn,
     telegramAlias: permissionTelegramCfg?.permissionTelegramAlias ?? "default",
     onError: err => {
       console.warn(`reach: ${err instanceof Error ? err.message : String(err)}`)
@@ -5521,6 +5514,40 @@ export async function createGateway(
   })
   for (const warning of reachPlan.warnings) console.warn(warning)
   const reachOn = reachPlan.on
+  // Telegram tap-to-approve for pending permissions. Off unless a chat id and
+  // at least one allowed user id are configured. With a REACH route on, the
+  // router announces each parked permission as an ask and this bridge only
+  // renders it and collects the tap.
+  const permissionTelegram =
+    permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
+      ? createPermissionTelegramBridge({
+          events: sessionEvents,
+          registry: sessions,
+          telegramCreds: telegramBotCreds,
+          alias: permissionTelegramCfg.permissionTelegramAlias ?? "default",
+          chatId: permissionTelegramCfg.permissionTelegramChatId,
+          allowedUserIds: permissionTelegramCfg.permissionTelegramUserIds!,
+          ...(permissionTelegramCfg.permissionTelegramTools ? { tools: permissionTelegramCfg.permissionTelegramTools } : {}),
+          // A tap is an answer to the ask: it goes to the permission judge
+          // through the inbound path, never straight to the inbox.
+          answer: async (permissionId, tap) => {
+            const result = await applyReachAnswer(
+              {
+                permissions: {
+                  channels: ["telegram"],
+                  listPendingPermissions: () => sessions.listPendingPermissions(),
+                  respondPermission: (id, input) => sessions.respondPermission(id, input),
+                },
+              },
+              { channel: "telegram" },
+              { dedupeKey: permissionDedupeKey(permissionId), option: tap.optionId, actor: { ...tap.actor } },
+            )
+            return { ok: result.ok }
+          },
+          ...(reachOn ? { announceOnRequested: false } : {}),
+        })
+      : undefined
+  permissionTelegram?.start()
   const approvalTelegram = telegramApprovalCardsOn
     ? createApprovalTelegramBridge({
         events: sessionEvents,
@@ -5547,7 +5574,14 @@ export async function createGateway(
     : undefined
   approvalTelegram?.start()
   const reachRouter = reachOn
-    ? createReachRouter({ events: sessionEvents, engine: approvalsEngine, route: reachPlan.adapters })
+    ? createReachRouter({
+        events: sessionEvents,
+        engine: approvalsEngine,
+        route: reachPlan.adapters,
+        ...(permissionTelegram
+          ? { permissions: { listPendingPermissions: () => sessions.listPendingPermissions(), tools: permissionTelegramTools } }
+          : {}),
+      })
     : undefined
   reachRouter?.start()
   // Tells (reach_send): the owner route when it is on, else the floor alone

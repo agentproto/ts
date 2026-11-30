@@ -18,6 +18,7 @@ export const APPROVAL_STATUSES = [
   "denied",
   "expired",
   "consumed",
+  "cancelled",
 ] as const
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number]
 
@@ -91,6 +92,11 @@ export interface ApprovalRecord {
   reach?: ApprovalReachOption
   decision?: ApprovalDecisionRecord
   consumedAt?: string
+  /** Set when the producer cancelled the request (`pending -> cancelled`):
+   *  never a signature, never consumable. Absent on every older record. */
+  cancelledAt?: string
+  /** Id of the replacement request, when the cancel named one. */
+  supersedeBy?: string
 }
 
 /** Stable error codes for `approval_consume` / the HTTP twin. */
@@ -101,6 +107,7 @@ export type ApprovalErrorCode =
   | "payload_mismatch"
   | "approval_expired"
   | "not_requester"
+  | "approval_not_pending"
 
 export class ApprovalError extends Error {
   readonly name = "ApprovalError" as const

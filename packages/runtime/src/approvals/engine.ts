@@ -19,7 +19,7 @@
  * claims, the app-only card tool presenting its one-time ticket);
  * `mintCardTicket` only from the card list tool. The MCP tools facing an
  * agent (`approvals/tools.ts`) expose only `request` / `get` / `wait` /
- * `consume`.
+ * `consume` / `cancel` (a caller cancelling its own request, never deciding).
  *
  * The engine knows no channel by name — not even the AIP-7 reference
  * channels. Which channels exist is the registry plus the host's
@@ -174,7 +174,7 @@ export interface ApprovalsEngine {
   listReachReceipts(id: string): ReachReceiptEntry[]
   /** Append one REACH attempt next to the approval record. */
   appendReachReceipt(id: string, entry: ReachReceiptEntry): void
-  /** Resolve once the approval leaves `pending` (approved/denied/expired),
+  /** Resolve once the approval leaves `pending` (approved/denied/expired/cancelled),
    *  or after `timeoutMs` with whatever the current record is (still
    *  pending, most likely). Resolves immediately if already decided. */
   wait(id: string, timeoutMs: number): Promise<ApprovalRecord | undefined>
@@ -199,6 +199,15 @@ export interface ApprovalsEngine {
    *  hash is ever persisted). Refuses anything not pending. */
   mintCardTicket(id: string): { ticket: string; expiresAt: string }
   consume(id: string, requester: ApprovalRequester, payload: unknown): ApprovalRecord
+  /** `pending -> cancelled`, requested by the producer of the request (the
+   *  session that created it, or the operator) and nobody else. Never a
+   *  signature: the record gets `cancelledAt` (and `supersedeBy`, the
+   *  replacement request's id, when given), an `approval:cancelled` audit
+   *  event is appended and the event of the same name is emitted so
+   *  announced cards are closed. Refuses a request that is not pending
+   *  (`approval_not_pending`) and one the caller did not create
+   *  (`not_requester`); an existing decision is never altered. */
+  cancel(id: string, requester: ApprovalRequester, opts?: { supersedeBy?: string }): Promise<ApprovalRecord>
   dispose(): void
 }
 
@@ -226,7 +235,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   }
 
   const emit = (
-    type: "approval:requested" | "approval:decided" | "approval:consumed" | "approval:expired",
+    type: "approval:requested" | "approval:decided" | "approval:consumed" | "approval:expired" | "approval:cancelled",
     record: ApprovalRecord,
   ): void => {
     const ts = new Date().toISOString()
@@ -241,6 +250,12 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         decision: decision.decision,
         channel: decision.channel,
         ...(decision.actorId ? { actorId: decision.actorId } : {}),
+        ...base,
+      })
+    } else if (type === "approval:cancelled") {
+      sessionEvents.emit({
+        type,
+        ...(record.supersedeBy ? { supersedeBy: record.supersedeBy } : {}),
         ...base,
       })
     } else {
@@ -501,6 +516,45 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return record
   }
 
+  const cancel = async (
+    id: string,
+    requester: ApprovalRequester,
+    opts?: { supersedeBy?: string },
+  ): Promise<ApprovalRecord> => {
+    // Synchronous transition, like `decideCore`: no await before the write.
+    const existing = liveGet(id)
+    if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
+    if (!sameRequester(existing.requestedBy, requester)) {
+      throw new ApprovalError("not_requester", `approval ${id} was not requested by this caller`)
+    }
+    if (existing.status !== "pending") {
+      throw new ApprovalError("approval_not_pending", `approval ${id} is "${existing.status}", not pending`)
+    }
+    const supersedeBy = opts?.supersedeBy?.trim() || undefined
+    const record: ApprovalRecord = {
+      ...existing,
+      status: "cancelled",
+      cancelledAt: new Date().toISOString(),
+      ...(supersedeBy ? { supersedeBy } : {}),
+    }
+    approvals.set(id, record)
+    writeApprovalRecord(homeDir, record)
+    emit("approval:cancelled", record)
+    notifyWaiters(record)
+    await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
+      ...("sessionId" in requester
+        ? { actorKind: "agent" as const, actorId: requester.sessionId }
+        : { actorKind: "operator" as const, actorId: "local" }),
+      entityType: "approval",
+      entityId: payloadRelativePath(record.id),
+      // The audit grammar is `<entity>.<verb>` (like `approval.denied`): the
+      // spec's `approval:cancelled` is this event's name on the session bus.
+      action: "approval.cancelled",
+      payload: { approvalId: record.id, ...(supersedeBy ? { supersedeBy } : {}) },
+    })
+    return record
+  }
+
   return {
     enabledChannels,
     request,
@@ -522,6 +576,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     decideByChannel,
     mintCardTicket,
     consume,
+    cancel,
     dispose(): void {
       waiters.clear()
     },

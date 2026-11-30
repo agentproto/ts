@@ -79,14 +79,16 @@
           "additionalProperties": false,
           "properties": {
             "margin": { "type": "number", "exclusiveMinimum": 0 },
-            "floorMinor": { "type": "integer", "minimum": 0 }
+            "floorMinor": { "type": "integer", "minimum": 0 },
+            "preflight": { "$ref": "#/$defs/preflightMode" }
           }
         },
         "categories": {
           "type": "array",
           "minItems": 1,
           "items": { "$ref": "#/$defs/usageCategory" }
-        }
+        },
+        "caps": { "type": "array", "items": { "$ref": "#/$defs/usageCap" } }
       }
     },
     "taxBasis": {
@@ -223,6 +225,26 @@
   },
   "$defs": {
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "preflightMode": { "enum": ["none", "balance", "spendable"] },
+    "usageCap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "scope", "measure", "action"],
+      "description": "Usage cap (A-CAP). The parser validates unique cap ids and declared categories.",
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "scope": { "enum": ["action", "account", "platform"] },
+        "measure": { "enum": ["credits", "providerCost"] },
+        "window": { "$ref": "#/$defs/duration", "description": "Must be strictly positive; the parser rejects a zero duration." },
+        "max": { "type": "number", "exclusiveMinimum": 0, "description": "The threshold; exactly one of max or above. Same comparison: hit when the sum strictly exceeds it." },
+        "above": { "type": "number", "exclusiveMinimum": 0, "description": "Same threshold and comparison as max, another spelling." },
+        "action": { "enum": ["alert", "refuse"] },
+        "applies": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/id" } }
+      },
+      "oneOf": [{ "required": ["max"] }, { "required": ["above"] }],
+      "if": { "properties": { "scope": { "const": "action" } } },
+      "then": { "not": { "required": ["window"] } }
+    },
     "usageCategory": {
       "type": "object",
       "additionalProperties": false,
@@ -253,7 +275,14 @@
           "description": "A multiplier on the cost, or `at-cost` (margin 1.0, nothing overrides it, rule 31)."
         },
         "marginFloor": { "type": "number", "exclusiveMinimum": 0, "description": "The lowest real margin (price / cost) the category may sell at (rule 35)." },
-        "floorMinor": { "type": "integer", "minimum": 0, "description": "Smallest charge per action, minor units of primaryAsset." }
+        "floorMinor": { "type": "integer", "minimum": 0, "description": "Smallest charge per action, minor units of primaryAsset." },
+        "preflight": { "$ref": "#/$defs/preflightMode" },
+        "payer": {
+          "oneOf": [
+            { "enum": ["inherit", "self", "hierarchy/v1"] },
+            { "$ref": "#/$defs/vendorStrategy" }
+          ]
+        }
       }
     },
     "featureId": {
