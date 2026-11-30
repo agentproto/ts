@@ -30,13 +30,15 @@
  * stops listing it as "available to import."
  */
 
+import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, userInfo } from "node:os"
 import { dirname, resolve as resolvePath } from "node:path"
 import type { DiscoveredMcp } from "./mcp-discovery.js"
+import type { SessionDescriptor } from "./sessions.js"
 
 export const IMPORTED_MCPS_PATH = (): string =>
-  resolvePath(homedir(), ".agentproto", "imported-mcps.json")
+  resolvePath(process.env.AGENTPROTO_HOME ?? resolvePath(homedir(), ".agentproto"), "imported-mcps.json")
 
 export const IMPORTED_MCPS_VERSION = 1 as const
 
@@ -267,14 +269,29 @@ export async function saveImportedMcps(
   config: ImportedMcpsConfig,
   path: string = IMPORTED_MCPS_PATH()
 ): Promise<void> {
+  const defaultPath = resolvePath(userInfo().homedir, ".agentproto", "imported-mcps.json")
+  if (resolvePath(path) === defaultPath && config.imports.some(entry => entry.id.startsWith("fixture:"))) {
+    throw new Error("Refusing to write MCP fixtures to the user import store. Use a temporary AGENTPROTO_HOME.")
+  }
   await fs.mkdir(dirname(path), { recursive: true })
-  const tmp = `${path}.tmp.${process.pid}`
-  // 0600: entries may hold literal upstream credentials (parity with bundles.ts).
-  await fs.writeFile(tmp, JSON.stringify(config, null, 2) + "\n", {
-    encoding: "utf8",
-    mode: 0o600,
+  const previous = await fs.readFile(path, "utf8").catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return undefined
+    throw err
   })
-  await fs.rename(tmp, path)
+  const suffix = randomUUID()
+  const tmp = `${path}.tmp.${suffix}`
+  // The old and new documents can contain upstream credentials.
+  const options = { encoding: "utf8", mode: 0o600, flag: "wx" } as const
+  try {
+    await fs.writeFile(tmp, JSON.stringify(config, null, 2) + "\n", options)
+    if (previous !== undefined && normalize(JSON.parse(previous)).imports.length > config.imports.length) {
+      const timestamp = new Date().toISOString().replace(/:/g, "-")
+      await fs.writeFile(`${path}.bak-${timestamp}-${suffix}`, previous, options)
+    }
+    await fs.rename(tmp, path)
+  } finally {
+    await fs.rm(tmp, { force: true })
+  }
 }
 
 /**
@@ -336,6 +353,21 @@ export async function addImportWithSecrets(
     entry: moved.entry,
     warnings: moved.warnings,
   }
+}
+
+/** Active sessions whose native MCP mount points at this import. */
+export function sessionsUsingMcpImport(
+  id: string,
+  sessions: readonly Pick<SessionDescriptor, "id" | "status" | "mcpServers">[],
+): string[] {
+  const mountPath = `/mcp/imported/${encodeURIComponent(id)}`
+  return sessions.filter(session =>
+    (session.status === "running" || session.status === "starting") &&
+    session.mcpServers?.some(server =>
+      server.transport === "http" &&
+      server.ref?.split(/[?#]/, 1)[0]?.endsWith(mountPath)
+    )
+  ).map(session => session.id)
 }
 
 export function removeImport(

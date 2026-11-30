@@ -20,7 +20,7 @@
  */
 
 import { homedir } from "node:os"
-import { resolve as resolvePath } from "node:path"
+import { isAbsolute, resolve as resolvePath } from "node:path"
 import type { McpConnectionConfig } from "./mcp-client-pool.js"
 import type { McpCredentialDeps } from "./mcp-credential-deps.js"
 import { discoverMcps, type DiscoveredMcp } from "./mcp-discovery.js"
@@ -45,6 +45,7 @@ export function connectionOf(m: DiscoveredMcp): McpConnectionConfig {
     type: m.type,
     ...(m.command !== undefined ? { command: m.command } : {}),
     ...(m.args !== undefined ? { args: m.args } : {}),
+    ...(m.cwd !== undefined ? { cwd: m.cwd } : {}),
     ...(m.env !== undefined ? { env: m.env } : {}),
     ...(m.url !== undefined ? { url: m.url } : {}),
     ...(m.headers !== undefined ? { headers: m.headers } : {}),
@@ -125,6 +126,7 @@ function sameIdentity(a: DiscoveredMcp, b: DiscoveredMcp): boolean {
   }
   return (
     a.command === b.command &&
+    a.cwd === b.cwd &&
     JSON.stringify(a.args ?? []) === JSON.stringify(b.args ?? [])
   )
 }
@@ -204,7 +206,14 @@ export async function resolveImportConnection(
     }
   }
 
-  const config = { ...connectionOf(base) }
+  const config = connectionOf(base)
+  if (config.type === "stdio" && base.source === "workspace" && base.scope.startsWith("workspace:")
+      && (config.cwd === undefined || !isAbsolute(config.cwd))) {
+    const slug = base.scope.slice("workspace:".length)
+    const workspaces = await loadWorkspacesConfig().catch(() => undefined)
+    const workspace = workspaces?.workspaces.find(candidate => candidate.slug === slug)
+    if (workspace) config.cwd = resolvePath(workspace.path, config.cwd ?? ".")
+  }
   if (entry.auth?.type === "oauth" && (config.type === "http" || config.type === "sse")) {
     // The stored OAuth state is bound to its origin (checked by the provider),
     // so a re-pointed live entry cannot receive these tokens.

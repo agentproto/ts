@@ -21,6 +21,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
 import { createGateway, type GatewayHandle } from "../index.js"
+import * as configModule from "../config.js"
 import {
   IMPORTED_MCPS_PATH,
   saveImportedMcps,
@@ -227,6 +228,7 @@ describe("Bureau approval bridge", () => {
       }
     }
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
   })
 
   async function setup(
@@ -236,10 +238,15 @@ describe("Bureau approval bridge", () => {
     cleanups.push(() => bureau.close())
     const workspace = mkdtempSync(join(tmpdir(), "bureau-approval-ws-"))
     cleanups.push(() => rmSync(workspace, { recursive: true, force: true }))
-    mkdirSync(join(process.env["HOME"]!, ".agentproto"), { recursive: true })
+    const agentprotoHome = mkdtempSync(join(tmpdir(), "bureau-approval-home-"))
+    cleanups.push(() => rmSync(agentprotoHome, { recursive: true, force: true }))
+    vi.stubEnv("AGENTPROTO_HOME", agentprotoHome)
     mkdirSync(join(workspace, ".agentproto"), { recursive: true })
+    const configPath = join(agentprotoHome, "config.json")
+    const loadConfig = configModule.loadConfig
+    vi.spyOn(configModule, "loadConfig").mockImplementation(path => loadConfig(path ?? configPath))
     writeFileSync(
-      join(process.env["HOME"]!, ".agentproto", "config.json"),
+      configPath,
       JSON.stringify({ approvals: { webOrigins: ["https://web.example.invalid"] } }),
       "utf8",
     )

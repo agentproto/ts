@@ -42,6 +42,7 @@ export interface McpConnectionConfig {
   type: DiscoveredMcp["type"]
   command?: string
   args?: string[]
+  cwd?: string
   env?: Record<string, string>
   url?: string
   headers?: Record<string, string>
@@ -180,6 +181,7 @@ export async function openMcpClient(
     const transport = new StdioClientTransport({
       command: config.command,
       args: config.args ?? [],
+      cwd: config.cwd,
       env: { ...process.env, ...expandedEnv } as Record<string, string>,
       // Pipe stderr so we can include it in the error message instead of
       // surfacing the opaque "Connection closed" MCP error code.
