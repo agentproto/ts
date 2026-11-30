@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url"
 import { createSessionEventBus, type SessionEvent, type SessionEventBus } from "../session-event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { createApprovalTelegramBridge } from "../approvals/telegram-bridge.js"
+import { htmlToPlain, splitCardMessages } from "../approvals/telegram-card-text.js"
 
 const CHAT = "4242"
 const JEREMY = "1001"
@@ -297,6 +298,57 @@ describe("createApprovalTelegramBridge", () => {
     expect(String((errors[0] as Error).message)).toContain("approvals.uiBaseUrl")
     const sends = tg.calls.filter(c => c.method === "sendMessage")
     expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
+    bridge.stop()
+  })
+
+  it("splits a fenced line of pure whitespace without hanging, and keeps every character", async () => {
+    const pieces = splitCardMessages(`<pre>${" ".repeat(4000)}x</pre>`)
+    expect(pieces.length).toBeGreaterThan(1)
+    expect(htmlToPlain(pieces.join(""))).toContain("x")
+    for (const piece of pieces) {
+      expect((piece.match(/<pre>/g) ?? []).length).toBe((piece.match(/<\/pre>/g) ?? []).length)
+    }
+  })
+
+  it("posts the fallback for a preview whose fenced block is one giant whitespace run", async () => {
+    const bridge = makeBridge({ announceOnRequested: false, uiBaseUrl: undefined })
+    bridge.start()
+    const record = request({
+      summary: "Dossier",
+      sections: [{ title: "blob", text: "```\n" + " ".repeat(4000) + "x\n```" }],
+    })
+    expect(await bridge.announce(record.id)).toEqual({ posted: true, fallback: "approval-page-unavailable" })
+    const text = plain(tg.calls.filter(c => c.method === "sendMessage").map(c => String(c.body.text)).join("\n"))
+    expect(text).toContain("x")
+    expect(buttons(tg.calls[tg.calls.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
+    bridge.stop()
+  })
+
+  it("still posts the decision card when one full-text message fails to send", async () => {
+    let refused = false
+    const flaky = fakeTelegram(call => {
+      if (!refused && call.method === "sendMessage") {
+        refused = true
+        return "chat is unavailable"
+      }
+      return undefined
+    })
+    const errors: unknown[] = []
+    const bridge = makeBridge({
+      announceOnRequested: false,
+      uiBaseUrl: undefined,
+      fetchImpl: flaky.fetchImpl,
+      onError: err => errors.push(err),
+    })
+    bridge.start()
+    const record = request({ description: "long text ".repeat(1200) })
+    expect(await bridge.announce(record.id)).toEqual({ posted: true, fallback: "approval-page-unavailable" })
+    const sends = flaky.calls.filter(c => c.method === "sendMessage")
+    expect(sends.length).toBeGreaterThan(1)
+    expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
+    expect(errors).toHaveLength(1)
+    expect(String((errors[0] as Error).message)).toContain("sendMessage")
+    expect(engine.get(record.id)?.status).toBe("pending")
     bridge.stop()
   })
 

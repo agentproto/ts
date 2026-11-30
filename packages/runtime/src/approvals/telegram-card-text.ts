@@ -550,12 +550,21 @@ function safeCut(html: string, from: number): number | undefined {
 }
 
 /** One over-long plain text (no tags) as pieces of at most `limit`
- *  characters, cut on line or word boundaries. */
+ *  characters, cut on line or word boundaries. `cutText` strips trailing
+ *  whitespace, so a run of whitespace longer than the limit would return an
+ *  empty piece and never advance: such a piece is consumed as a fixed
+ *  slice instead, so the loop always makes progress. */
 function cutPlain(text: string, limit: number): string[] {
+  const cap = Math.max(1, limit)
   const pieces: string[] = []
   let rest = text
-  while (rest.length > limit) {
-    const cut = cutText(rest, limit)
+  while (rest.length > cap) {
+    const cut = cutText(rest, cap)
+    if (cut.text.length === 0) {
+      pieces.push(rest.slice(0, cap))
+      rest = rest.slice(cap)
+      continue
+    }
     pieces.push(cut.text)
     rest = rest.slice(cut.text.length)
   }

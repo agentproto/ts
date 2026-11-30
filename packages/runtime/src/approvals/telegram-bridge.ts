@@ -374,7 +374,15 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     token: string,
   ): Promise<ApprovalTelegramAnnounceResult> {
     const { messages } = describeApprovalMessages(record, attachments, files)
-    for (const body of messages.slice(0, -1)) await sendCardMessage(body, [])
+    // One body message failing must not leave the request without its
+    // decision card: the failure is reported and the rest still goes out.
+    for (const body of messages.slice(0, -1)) {
+      try {
+        await sendCardMessage(body, [])
+      } catch (err) {
+        reportError(err)
+      }
+    }
     await postCard(record.id, token, messages[messages.length - 1]!, nativeKeyboard(token))
     return { posted: true, fallback: "approval-page-unavailable" }
   }
