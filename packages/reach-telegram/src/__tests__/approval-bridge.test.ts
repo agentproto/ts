@@ -140,7 +140,7 @@ describe("createApprovalTelegramBridge", () => {
     bus = createSessionEventBus()
     events = []
     bus.onAny(e => events.push(e))
-    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"] })
+    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"], ticketChannel: UI_CARD_CHANNEL })
     tg = fakeTelegram()
   })
   afterEach(() => {
@@ -484,7 +484,7 @@ describe("createApprovalTelegramBridge", () => {
       bus = createSessionEventBus()
       events = []
       bus.onAny(e => events.push(e))
-      engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"] })
+      engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"], ticketChannel: UI_CARD_CHANNEL })
     }
     const edits = () => tg.calls.filter(c => c.method === "editMessageText")
 
