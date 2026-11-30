@@ -1,6 +1,12 @@
 /**
  * Store wrappers the contract cases use to simulate a store whose write can
  * lose its acknowledgement: the write lands (or not), then the call throws.
+ *
+ * `flaky` cuts at `commit` (the two-commit path of a transfer); `flakyUnit`
+ * cuts at `withAccount` (the per-account unit of STORE-CONC): the ambiguous
+ * outcome of a unit lives at its boundary, where the whole read-compute-write
+ * is one transaction and a commit that half-lands is no longer a state an
+ * adapter can be in.
  */
 import type { WalletEvent } from "@agentproto/wallet"
 import type { StoragePort } from "@agentproto/wallet/ports"
@@ -19,6 +25,25 @@ export function flaky(inner: StoragePort, mode: FlakyMode): StoragePort {
         if (m === "none") return target.commit(accountId, events)
         mode.failNext = "none"
         if (m === "applied") await target.commit(accountId, events)
+        throw new Error("commit outcome unknown")
+      }
+    },
+  })
+}
+
+/** A journal whose unit can lose its acknowledgement: the unit lands (or not), then the call throws. */
+export function flakyUnit(inner: StoragePort, mode: FlakyMode): StoragePort {
+  return new Proxy(inner, {
+    get(target, prop, recv) {
+      if (prop !== "withAccount") return Reflect.get(target, prop, recv)
+      return async (accountId: string, unit: () => Promise<unknown>) => {
+        const m = mode.failNext
+        if (m === "none") return target.withAccount(accountId, unit)
+        mode.failNext = "none"
+        if (m === "dropped") return target.withAccount(accountId, async () => {
+          throw new Error("commit outcome unknown")
+        })
+        await target.withAccount(accountId, unit)
         throw new Error("commit outcome unknown")
       }
     },

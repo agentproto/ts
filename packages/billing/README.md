@@ -17,7 +17,7 @@ start-up    ->  assertRailEnv, assertRailCapabilities
 | `schema.ts` | The zod schema of the frontmatter, mirroring `BILLING.schema.json` (see below). |
 | `define-billing-manifest.ts` | `defineBillingManifest`: shape check, cross-reference rules (21), normalisation (22), derived rates from `anchor` and `fx` (26), AIP-49 edges, arbitrage check over every declared edge (14). |
 | `manifest/` | `parseBillingManifest` (BILLING.md) and `loadBillingManifest`. |
-| `payment.ts` | The payment path: check, fact, effect, trace. One `StoragePort.commit`, idempotent by event id, `traceOf`, `listOwed`. |
+| `payment.ts` | The payment path: check, fact, effect, trace. One unit per account (`StoragePort.withAccount`), the journal and the state in one transaction, idempotent by event id, `traceOf`, `listOwed`. |
 | `reclaim.ts` | Refunds (rule 6, never the bonus, cumulative per payment), reversed refunds, and disputes for their amount (freeze, release, reclaim, give back on a late win). |
 | `periods.ts` | Paid subscription periods, the include drops (monthly inside a yearly period), `past_due` and grace. |
 | `grants.ts`, `payer.ts`, `transfers.ts` | Free credits with deterministic keys, who pays (`self`, `hierarchy/v1`), parent to child allocation: one operation on a store that implements `commitAcross` (amendment A-ATOMIC), two ordered commits with deterministic ids otherwise, and a replay of the same `ref` finishes what a crash left half done. |
@@ -48,6 +48,14 @@ A provider implements `SettlementProvider` and declares what its rail can do in 
 import { settlementProviderContractCases } from "@agentproto/billing/contract-tests"
 for (const c of settlementProviderContractCases({ provider, stores, clock, events, secrets, returnUrls, misconfigured, railWrites })) it(c.name, c.run)
 ```
+
+## One unit per account
+
+Every read-compute-write of the kit — a payment, a refund, a dispute, a debit, a hold, a grant, an include drop, a drain of kept facts — runs inside `StoragePort.withAccount(accountId, unit)`: ONE unit per account, serialized by the store across every connection and every process that share it (AIP-49 amendment, STORE-CONC). The engine's own in-process queue (`serial`) stays, but only as an optimization: it stops at the process boundary, while the unit holds wherever the store lives. A transfer between two accounts is the one read-compute-write left outside the units on purpose: it is A-ATOMIC territory (`transfers.ts`), one `commitAcross` operation on a store that implements it, or two ordered commits whose per-account guard refuses a stale plan as `uncertain` instead of letting it double-spend.
+
+What this buys, concretely: two simultaneous debits on one account both answer (the second draws from a fresh read, never from a stale plan the storage guard must refuse), the same idempotency key played from two processes charges once and replays the second time, and the state writes made inside the unit — the period a payment opens, the payment-to-account link, deferred facts — commit in the SAME transaction as the journal, so a crash between them leaves no payment effect without its period: the unit leaves nothing, and a replay applies the payment whole.
+
+A host provides the unit: hold the account row for the unit's duration in one transaction, or check the journal's version at flush and re-run the unit body when it moved. The lock is the recommendation, and what production adapters do; the wallet's `InMemoryStorage` test adapter implements both mechanisms, the stores this kit ships are lock-only. A single database connection runs one transaction at a time, so the reference adapters run ONE unit at a time per connection and a second unit WAITS for the running one; a pool-backed adapter gives each unit its own connection and the units run in parallel, on every account the pool has a connection for. A host's state store enlists by sharing the storage's transaction; `InMemoryTransactionalStore` in the testing kit is the wiring to copy. The holds answer `uncertain` on a unit that fails: the write may have landed, and `reconcile` tells what the journal proves.
 
 ## Facts that arrive before their payment
 

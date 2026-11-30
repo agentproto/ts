@@ -111,12 +111,17 @@ export async function runDueIncludes(deps: BillingDeps, now = deps.clock.nowMs()
     if (drops.length === 0) continue
     const offer = deps.manifest.derived.offers.get(p.offerId)
     if (!offer) continue
-    const events = drops.flatMap(d => dropEvents(deps.manifest, offer, p, d))
-    const known = new Set((await deps.storage.loadEvents(p.accountId)).map(e => e.id))
-    const fresh = events.filter(e => !known.has(e.id))
-    if (fresh.length > 0) await deps.storage.commit(p.accountId, fresh)
-    given += fresh.length
-    await deps.state.putPeriod({ ...p, given: [...p.given, ...drops.map(d => d.index)] })
+    // One unit per account (STORE-CONC): the journal write and the period's
+    // `given` land together, so a crash cannot give the same drop twice.
+    const fresh = await deps.storage.withAccount(p.accountId, async () => {
+      const events = drops.flatMap(d => dropEvents(deps.manifest, offer, p, d))
+      const known = new Set((await deps.storage.loadEvents(p.accountId)).map(e => e.id))
+      const fresh = events.filter(e => !known.has(e.id))
+      if (fresh.length > 0) await deps.storage.commit(p.accountId, fresh)
+      await deps.state.putPeriod({ ...p, given: [...p.given, ...drops.map(d => d.index)] })
+      return fresh.length
+    })
+    given += fresh
   }
   return { given }
 }

@@ -15,7 +15,7 @@ import type { StoragePort } from "@agentproto/wallet/ports"
 import type { HoldEngine, OpenReservation, ReservationsIndex } from "../spend/index.js"
 import type { ConformanceCase } from "../testing/conformance.js"
 import type { ManualClock } from "../testing/fakes.js"
-import { flaky, type FlakyMode } from "./support.js"
+import { flakyUnit, type FlakyMode } from "./support.js"
 
 export interface StoreContractContext {
   /**
@@ -89,7 +89,7 @@ export function storeContractCases(ctx: StoreContractContext): ConformanceCase[]
       run: async () => {
         const mode: FlakyMode = { failNext: "none" }
         const { storage, engine, mint, bal } = await world()
-        const flakyStore = flaky(storage, mode)
+        const flakyStore = flakyUnit(storage, mode)
         const flakyEngine = ctx.engine(flakyStore as StoragePort & ReservationsIndex)
         await mint("a", 100)
         await mint("b", 100)
