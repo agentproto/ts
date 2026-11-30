@@ -1,65 +1,47 @@
-/**
- * Durable checkout quote (S5d). A prepaid checkout freezes its conversion
- * terms server-side BEFORE the rail is called; the confirming payment is then
- * converted with that quote, never with the rate of the day, even after a
- * restart. The quote id is the only thing the rail carries.
- */
-import { randomUUID } from "node:crypto"
-import type { BillingDeps, CheckoutQuote } from "./ports.js"
-import type { CheckoutOutcome, CheckoutRequest, PaymentFact, SettlementProvider } from "./settlement.js"
+/** E5: reading a frozen quote. Pure helpers; the engine stores nothing. */
+import { canonical, parseDecimalString, type Decimal } from "./decimal.js"
 import type { BillingHandle } from "./define-billing-manifest.js"
 import { normalizeCurrency } from "./model.js"
-
-/** Why a quote cannot stand for a fact, or null when it does. Pure. */
-export function quoteMismatch(manifest: BillingHandle, fact: PaymentFact, accountId: string, quote: CheckoutQuote): string | null {
-  const offer = manifest.derived.offers.get(fact.offerId)
-  if (quote.offerId !== fact.offerId) return `quote '${quote.id}' is for offer '${quote.offerId}', not '${fact.offerId}'`
-  if (quote.rail !== fact.rail) return `quote '${quote.id}' is for rail '${quote.rail}', not '${fact.rail}'`
-  if (quote.accountId !== accountId) return `quote '${quote.id}' is for another account`
-  if (normalizeCurrency(quote.currency) !== normalizeCurrency(fact.currency)) return `quote '${quote.id}' is in ${quote.currency}, the payment in ${fact.currency}`
-  if (offer?.convert !== quote.conversionId) return `quote '${quote.id}' is for conversion '${quote.conversionId}', not '${offer?.convert}'`
-  const c = manifest.derived.conversions.get(quote.conversionId)
-  if (!c || c.from !== quote.fromAsset || c.to !== quote.toAsset) return `quote '${quote.id}' names assets the manifest no longer declares`
-  if (!Number.isFinite(quote.ratio) || quote.ratio <= 0) return `quote '${quote.id}' has no valid ratio`
-  return null
-}
+import type { FrozenQuote, QuoteSource } from "./ports.js"
+import type { PaymentFact } from "./settlement.js"
 
 /**
- * Open a checkout of a prepaid-pool offer with a durable quote: the quote is
- * stored first, then the rail is called with its id, then the rail's own
- * reference is attached. An offer that is not prepaid has nothing to freeze
- * and is passed through without a quote.
+ * The rate the fact converts at, or null when the quote is ignored: another
+ * movement, currency or manifest version, an invalid rate, or an instant at or
+ * after `expiresAt`. A bad quote never refuses a payment: the current rates apply.
  */
-export async function openQuotedCheckout(
-  deps: BillingDeps,
-  provider: SettlementProvider,
-  req: CheckoutRequest,
-): Promise<{ outcome: CheckoutOutcome; quoteId?: string }> {
-  if (!provider.createCheckout) throw new Error(`rail '${provider.id}' has no checkout`)
-  const offer = deps.manifest.derived.offers.get(req.offerId)
-  if (!offer || offer.price.model !== "prepaid-pool") return { outcome: await provider.createCheckout(req) }
-  if (!deps.state.putQuote) throw new Error("this state store cannot keep a checkout quote (putQuote)")
-  const c = offer.convert ? deps.manifest.derived.conversions.get(offer.convert) : undefined
-  if (!c) throw new Error(`offer '${offer.id}': unknown conversion '${offer.convert}'`)
-  const currency = normalizeCurrency(typeof offer.price.currency === "string" ? offer.price.currency : "")
-  const amountMinor = offer.price.amountMinor === "buyer" ? req.amountMinor : offer.price.amountMinor
-  if (typeof amountMinor !== "number" || !Number.isInteger(amountMinor) || amountMinor <= 0) throw new Error("checkout: a prepaid quote needs a positive integer amount")
-  const quote: CheckoutQuote = {
-    id: `q_${randomUUID()}`,
-    rail: provider.id,
-    offerId: offer.id,
-    accountId: req.accountId,
-    conversionId: c.id,
-    currency,
-    amountMinor,
-    ratio: c.ratio,
-    fromAsset: c.from,
-    toAsset: c.to,
-    fromDecimals: c.fromDecimals,
-    toDecimals: c.toDecimals,
-    createdAt: deps.clock.now().getTime(),
+export function usableQuoteRate(manifest: BillingHandle, fact: PaymentFact, quote: FrozenQuote | null | undefined, nowMs: number): Decimal | null {
+  if (!quote || typeof quote !== "object") return null
+  if (quote.movement !== fact.movement) return null
+  if (typeof quote.currency !== "string" || normalizeCurrency(quote.currency) !== normalizeCurrency(fact.currency)) return null
+  if (quote.manifestVersion !== manifest.version) return null
+  if (typeof quote.expiresAt !== "number" || !Number.isFinite(quote.expiresAt) || !(nowMs < quote.expiresAt)) return null
+  const rate = parseDecimalString(quote.rate)
+  if (rate === null || rate.int <= 0n) return null
+  return parseDecimalString(canonical(rate))
+}
+
+/** Thrown by `readQuote` when `get` throws, rejects or exceeds `timeoutMs`: the answer is unknown. */
+export class QuoteUnavailableError extends Error {
+  constructor(cause: unknown) {
+    super(`quote_unavailable: ${(cause as Error)?.message ?? String(cause)}`)
   }
-  await deps.state.putQuote(quote)
-  const outcome = await provider.createCheckout({ ...req, quoteId: quote.id })
-  return { outcome, quoteId: quote.id }
+}
+
+/** Call `quotes.get` once, bounded by `timeoutMs`. Any failure is `QuoteUnavailableError`. */
+export async function readQuote(quotes: QuoteSource, movement: string): Promise<FrozenQuote | null | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const pending = Promise.resolve().then(() => quotes.get(movement))
+    if (typeof quotes.timeoutMs !== "number" || !(quotes.timeoutMs >= 0)) return await pending
+    const limit = new Promise<never>((_, rej) => {
+      timer = setTimeout(() => rej(new Error(`get exceeded ${quotes.timeoutMs} ms`)), quotes.timeoutMs)
+    })
+    pending.catch(() => undefined)
+    return await Promise.race([pending, limit])
+  } catch (e) {
+    throw new QuoteUnavailableError(e)
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
 }

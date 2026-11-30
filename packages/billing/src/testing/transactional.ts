@@ -13,7 +13,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { fold, spendableBalance, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, StoragePort } from "@agentproto/wallet/ports"
-import type { AccessRecord, BillingStateStore, CheckoutQuote, DeferredFact, PeriodRecord } from "../ports.js"
+import type { AccessRecord, BillingStateStore, DeferredFact, PeriodRecord } from "../ports.js"
 
 const clonePeriod = (p: PeriodRecord): PeriodRecord => ({ ...p, given: [...p.given], features: [...p.features] })
 const deferredKey = (fact: DeferredFact): string => `${fact.type}:${fact.movement}:${fact.type === "dispute" ? fact.status : ""}`
@@ -197,16 +197,6 @@ export class InMemoryTransactionalStore implements StoragePort, BillingStateStor
       out.push(clonePeriod(p))
     }
     return out.sort((a, b) => a.endAt - b.endAt)
-  }
-
-  private quotes = new Map<string, CheckoutQuote>()
-  /** Written at once, outside any unit: a quote exists before the payment that confirms it. */
-  async putQuote(q: CheckoutQuote): Promise<void> {
-    if (!this.quotes.has(q.id)) this.quotes.set(q.id, { ...q })
-  }
-  async getQuote(id: string): Promise<CheckoutQuote | null> {
-    const q = this.quotes.get(id)
-    return q ? { ...q } : null
   }
 
   async putPayment(movement: string, accountId: string): Promise<void> {

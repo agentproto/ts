@@ -79,50 +79,39 @@ export interface BillingStateStore {
   deferFact?(paymentMovement: string, fact: DeferredFact): Promise<void>
   /** Optional. Remove and return the facts kept for a payment, in any order. */
   takeDeferred?(paymentMovement: string): Promise<DeferredFact[]>
-  /**
-   * Optional, as a pair. Keep a checkout quote, durably, BEFORE the rail is
-   * called, and read it back by id at confirmation, after any restart. A quote
-   * is immutable: `putQuote` of an id already kept changes nothing. A store
-   * without the pair cannot confirm a quoted payment: the fact is refused and
-   * its money is owed (rule 4), never converted at the current rate.
-   */
-  putQuote?(q: CheckoutQuote): Promise<void>
-  getQuote?(id: string): Promise<CheckoutQuote | null>
-}
-
-/**
- * The server-side terms of one prepaid checkout, frozen when it is opened. The
- * confirming payment is converted with `ratio`, never with the rate of the day.
- */
-export interface CheckoutQuote {
-  /** Opaque, unguessable. Carried to the rail with the checkout and back in the verified fact. */
-  readonly id: string
-  readonly rail: string
-  readonly offerId: string
-  readonly accountId: string
-  readonly conversionId: string
-  /** Fiat currency of the price (upper case). */
-  readonly currency: string
-  /** Price in minor units, or the buyer amount asked for. */
-  readonly amountMinor: number
-  /** Effective ratio: destination major units per source major unit, as derived when the quote was made. */
-  readonly ratio: number
-  /** Source and destination asset identities, with their decimals. */
-  readonly fromAsset: string
-  readonly toAsset: string
-  readonly fromDecimals: number
-  readonly toDecimals: number
-  readonly createdAt: number
-  /** The rail's own reference of the checkout, once the rail answered. */
-  readonly railRef?: string
 }
 
 /** A fact that names a payment: what `deferFact` keeps. */
 export type DeferredFact = RefundFact | RefundReversedFact | DisputeFact
+
+/**
+ * E5: a rate frozen when a payment was opened. The core does not store it: the
+ * host keeps it beside the journal and gives it back through `QuoteSource`.
+ */
+export interface FrozenQuote {
+  /** The payment movement (rule 2) it was written under. */
+  movement: string
+  currency: string
+  /** Anchor units per local unit, an exact decimal string (E4, E7). */
+  rate: string
+  /** The `version` of the manifest in force when the quote was written. */
+  manifestVersion: string
+  /** Epoch ms. A fact strictly before it converts at `rate`. */
+  expiresAt: number
+}
+
+/** E5: the host's registry of quotes. `get` may be sync or async; nothing means no quote. */
+export interface QuoteSource {
+  get(movement: string): FrozenQuote | null | undefined | Promise<FrozenQuote | null | undefined>
+  /** How long the engine waits for `get`. Absent: the engine sets no limit. */
+  timeoutMs?: number
+}
 
 export interface BillingDeps {
   manifest: BillingHandle
   storage: StoragePort
   clock: ClockPort
   state: BillingStateStore
+  /** Optional. Without it a payment converts at the rate in force at the confirmation. */
+  quotes?: QuoteSource
 }

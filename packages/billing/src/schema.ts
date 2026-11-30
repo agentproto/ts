@@ -272,7 +272,7 @@ export const billingFrontmatterSchema = z
     assets: z.array(assetEntry).min(1),
     primaryAsset: assetRef,
     anchor: z.object({ currency, creditsPerUnit: z.number().gt(0) }).strict(),
-    fx: z.record(currency, z.union([z.number().gt(0), z.object({ source: z.string().min(1) }).strict()])).optional(),
+    fx: z.record(currency, z.number().gt(0)).optional(),
     spendOrder: z.array(partitionId).optional(),
     usage: usage.optional(),
     taxBasis: z.enum(["net", "gross"]).optional(),

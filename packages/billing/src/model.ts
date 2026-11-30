@@ -4,6 +4,7 @@
  * minor-unit conversion of rule 9.
  */
 import type { AssetDeclaration } from "@agentproto/wallet"
+import { convertMinorExact, decimalOfNumber } from "./decimal.js"
 
 /** `aip://49/EUR` and `EUR` are the same asset (rule 22). */
 export const normalizeRef = (ref: string): string => ref.replace(/^aip:\/\/49\//, "")
@@ -66,16 +67,12 @@ export function addMonthsUtc(at: number, months: number): number {
   return Date.UTC(year, month, Math.min(d.getUTCDate(), last), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds())
 }
 
-const EPS = 1e-9
-
 /**
  * Rule 9: `out = floor(in x ratio x 10^(decimals(to) - decimals(from)))`, in
- * minor units. The epsilon only absorbs binary floating point (100 x 1.18 is
- * 118 to nine decimals), it never rounds a real fraction up.
+ * minor units, on the exact decimal of `ratio` (E7): no epsilon, one floor.
  */
 export function convertMinor(inMinor: number, ratio: number, fromDecimals: number, toDecimals: number): number {
-  return Math.floor(inMinor * ratio * 10 ** (toDecimals - fromDecimals) + EPS)
+  const d = decimalOfNumber(ratio)
+  if (d === null) throw new Error(`convertMinor: '${ratio}' is not a valid ratio`)
+  return convertMinorExact(inMinor, d, fromDecimals, toDecimals)
 }
-
-/** Round a derived ratio to nine decimals so 100 x 1.18 is exactly 118. */
-export const roundRatio = (r: number): number => Math.round(r * 1e9) / 1e9

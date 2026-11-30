@@ -5,7 +5,7 @@
 import { fold, spendableBalance, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, SettlementResult, StoragePort } from "@agentproto/wallet/ports"
 import type { OpenReservation } from "../spend/index.js"
-import type { AccessRecord, BillingStateStore, CheckoutQuote, DeferredFact, PeriodRecord } from "../ports.js"
+import type { AccessRecord, BillingStateStore, DeferredFact, PeriodRecord } from "../ports.js"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { SettlementEvents } from "../contract/settlement.js"
@@ -278,14 +278,6 @@ export class InMemoryBillingState implements BillingStateStore {
   private periods = new Map<string, PeriodRecord>()
   private access = new Map<string, AccessRecord>()
   private payments = new Map<string, string>()
-  private quotes = new Map<string, CheckoutQuote>()
-  async putQuote(q: CheckoutQuote): Promise<void> {
-    if (!this.quotes.has(q.id)) this.quotes.set(q.id, { ...q })
-  }
-  async getQuote(id: string): Promise<CheckoutQuote | null> {
-    const q = this.quotes.get(id)
-    return q ? { ...q } : null
-  }
   async putPeriod(p: PeriodRecord): Promise<void> {
     this.periods.set(p.id, { ...p, given: [...p.given], features: [...p.features] })
   }
@@ -373,7 +365,7 @@ export class FakeSettlementProvider implements SettlementProvider {
   readonly env: { secretKey: string; webhookSecret: string; mode: string }
   readonly capabilities: SettlementCapabilities
   readonly refunds: { movement: string; amountMinor: number; ref: string }[] = []
-  readonly checkouts: { ref: string; offerId: string; owner: Record<string, string>; accountId: string; quoteId?: string }[] = []
+  readonly checkouts: { ref: string; offerId: string; owner: Record<string, string>; accountId: string }[] = []
   readonly portals: { accountId: string; returnUrl: string }[] = []
   /** Offer id to the projection pushed by `syncCatalog`. */
   readonly catalog = new Map<string, string>()
@@ -425,7 +417,7 @@ export class FakeSettlementProvider implements SettlementProvider {
     assertReturnUrl(req.cancelUrl, this.#allowedReturnOrigins)
     for (const k of this.#ownerKeys) if (typeof req.owner[k] !== "string" || req.owner[k] === "") throw new Error(`checkout: owner key '${k}' is missing`)
     const ref = `cs_${this.checkouts.length + 1}_${req.accountId}`
-    this.checkouts.push({ ref, offerId: req.offerId, owner: { ...req.owner }, accountId: req.accountId, ...(req.quoteId !== undefined ? { quoteId: req.quoteId } : {}) })
+    this.checkouts.push({ ref, offerId: req.offerId, owner: { ...req.owner }, accountId: req.accountId })
     this.railWrites++
     return { outcome: "redirect", url: `https://checkout.example.com/${ref}`, ref }
   }
@@ -520,7 +512,6 @@ export class FakeSettlementProvider implements SettlementProvider {
           taxMinor: 0,
           currency: String(e.currency),
           paidAt: at,
-          ...(session.quoteId !== undefined ? { quote: session.quoteId } : {}),
         }
       }
       case "charge.refunded":

@@ -2,4 +2,4 @@
 "@agentproto/billing": minor
 ---
 
-Host fx rates and durable checkout quotes. `fx` accepts `{ source }` next to a number, resolved at start-up from `defineBillingManifest(def, { fxRates })` (positive finite, fail-fast, frozen copy). `openQuotedCheckout` stores an immutable quote before the rail call; a payment fact carrying `quote` converts at that quote after any restart, and a missing or mismatching quote is refused and owed. `BillingStateStore` gains optional `putQuote` and `getQuote`.
+AIP-74 E4, E5, E7. `defineBillingManifest(def, { fxRates })` takes the host's rates as decimal strings only (canonical form, a number or an invalid value is refused, collisions, anchor key and unused keys refused, `fxRates` wins over `fx`), and the handle carries `ratesDigest`. `BillingDeps.quotes` (`{ get(movement), timeoutMs? }`) lets a host freeze a rate: a fact strictly before `expiresAt` converts at the quoted rate, any unusable quote is ignored, and a failing `get` gives `{ status: "uncertain", reason: "quote_unavailable" }` with nothing written (`webhookStatus` answers 503). Conversions round on exact decimals with one floor.
