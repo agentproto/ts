@@ -23,13 +23,13 @@
  * all when `reach.json` already holds a watchdog receipt `undelivered` with a
  * terminal reason (`channel-not-listed`, `not-found`, `not-pending`).
  *
- * On `approval:decided` and `approval:expired` it calls `close` on the
+ * On `approval:decided`, `approval:expired` and `approval:cancelled` it calls `close` on the
  * adapter that acknowledged, if that adapter has one.
  *
  * An approval requested with `reach: false` is left alone entirely.
  */
 
-import { isAcknowledged, type ReachAdapter, type ReachMessage, type ReachReceipt } from "@agentproto/reach"
+import { isAcknowledged, type ReachAdapter, type ReachCloseOutcome, type ReachMessage, type ReachReceipt } from "@agentproto/reach"
 
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import type { ReachReceiptEntry } from "../approvals/types.js"
@@ -241,7 +241,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     await Promise.all(started)
   }
 
-  async function close(approvalId: string, outcome: "approved" | "denied" | "expired"): Promise<void> {
+  async function close(approvalId: string, outcome: ReachCloseOutcome): Promise<void> {
     if (closed.has(approvalId)) return
     closed.add(approvalId)
     const dedupeKey = approvalDedupeKey(approvalId)
@@ -264,6 +264,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
         if (ev.type === "approval:requested") routeApproval(ev.approvalId).catch(report)
         else if (ev.type === "approval:decided") close(ev.approvalId, ev.decision).catch(report)
         else if (ev.type === "approval:expired") close(ev.approvalId, "expired").catch(report)
+        else if (ev.type === "approval:cancelled") close(ev.approvalId, "cancelled").catch(report)
       })
       timer = setInterval(() => {
         sweep().catch(report)

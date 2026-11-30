@@ -374,6 +374,19 @@ describe("createApprovalTelegramBridge", () => {
     bridge.stop()
   })
 
+  it("a cancelled request strips the buttons and says so", async () => {
+    const bridge = makeBridge()
+    bridge.start()
+    const record = request()
+    await until(() => tg.calls.length > 0)
+    await engine.cancel(record.id, { sessionId: "sess_abc" }, { supersedeBy: "apr_next" })
+    await until(() => tg.calls.some(c => c.method === "editMessageText"))
+    const edit = tg.calls.find(c => c.method === "editMessageText")!
+    expect(String(edit.body.text)).toContain("Cancelled")
+    expect((edit.body.reply_markup as { inline_keyboard: Keyboard }).inline_keyboard).toEqual([])
+    bridge.stop()
+  })
+
   it("a Refuse tap denies the approval", async () => {
     const bridge = makeBridge()
     bridge.start()

@@ -1,6 +1,6 @@
 /**
  * MCP tools over the approvals engine (`engine.ts`):
- *   approval_request / approval_get / approval_wait / approval_consume
+ *   approval_request / approval_get / approval_wait / approval_consume / approval_cancel
  *
  * Model-visible (no `_meta.ui.visibility` restriction) — an agent may
  * request and consume, never decide. Registered unconditionally on the
@@ -140,7 +140,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
   server.tool(
     "approval_wait",
     "Block (bounded, 45s max) until this approval leaves pending — approved, denied, or " +
-      "expired — or the timeout elapses, whichever comes first. Returns the approval's " +
+      "expired or cancelled — or the timeout elapses, whichever comes first. Returns the approval's " +
       "current state either way; check `status`, don't assume the wait means decided.",
     {
       id: z.string().min(1),
@@ -168,6 +168,30 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       if (!engine) return notAvailable
       try {
         const record = engine.consume(input.id, requester(), input.payload)
+        return jsonContent(record)
+      } catch (err) {
+        if (err instanceof ApprovalError) return jsonContent({ error: err.code, message: err.message })
+        return jsonContent({ error: err instanceof Error ? err.message : String(err) })
+      }
+    },
+  )
+
+  server.tool(
+    "approval_cancel",
+    "Cancel a PENDING approval you yourself requested, usually because a newer request replaces it " +
+      "(pass its id as `supersedeBy`). A cancelled approval can never be decided or consumed, and the " +
+      "cards announced for it are closed. This is not a decision and signs nothing; it only ever moves " +
+      "a request away from authorization.",
+    {
+      id: z.string().min(1),
+      supersedeBy: z.string().min(1).optional().describe("Id of the replacement approval request, if any."),
+    },
+    async input => {
+      if (!engine) return notAvailable
+      try {
+        const record = await engine.cancel(input.id, requester(), {
+          ...(input.supersedeBy !== undefined ? { supersedeBy: input.supersedeBy } : {}),
+        })
         return jsonContent(record)
       } catch (err) {
         if (err instanceof ApprovalError) return jsonContent({ error: err.code, message: err.message })

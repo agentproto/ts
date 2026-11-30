@@ -441,6 +441,19 @@ describe("REACH router", () => {
     })
   })
 
+  it("cancelled calls close with outcome cancelled on the acknowledging webhook", async () => {
+    const r = startReach()
+    const record = request()
+    await r.route(record.id)
+    await engine.cancel(record.id, { sessionId: "sess_emploi" }, { supersedeBy: "apr_next" })
+    await until(() => hook.calls.some(c => c.body.type === "close"))
+    expect(hook.calls.find(c => c.body.type === "close")!.body).toEqual({
+      type: "close",
+      dedupeKey: `approval:${record.id}`,
+      outcome: "cancelled",
+    })
+  })
+
   it("does not call close on the webhook when the floor acknowledged", async () => {
     const r = startReach({ answer: () => new Response("", { status: 500 }) })
     const record = request()
