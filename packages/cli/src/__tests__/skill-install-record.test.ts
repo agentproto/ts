@@ -1,0 +1,146 @@
+/**
+ * Install record + stale removal for the flat-dir and claude-plugin skill
+ * installers, and the `--status` report. Everything runs in temp dirs; the
+ * real home directories are never touched.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { existsSync } from "node:fs"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { installFlatDir, pruneFlatDir } from "../commands/skill-install/flat-dir.js"
+import { installClaudePlugin } from "../commands/skill-install/claude-plugin.js"
+import { readInstallRecord } from "../commands/skill-install/shared.js"
+import { collectSkillStatus, formatSkillStatus } from "../commands/skill-install/status.js"
+import type { SkillInfo } from "../commands/skill-install/types.js"
+
+let root: string
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "agentproto-skill-record-"))
+})
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true })
+})
+
+/** Build a pack dir at `<root>/<id>` holding the named skills. */
+async function makePack(id: string, version: string, names: string[]): Promise<{ dir: string; skills: SkillInfo[] }> {
+  const dir = join(root, id)
+  await mkdir(join(dir, ".claude-plugin"), { recursive: true })
+  await writeFile(join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "p", version }))
+  const skills: SkillInfo[] = []
+  for (const name of names) {
+    const sd = join(dir, "skills", name)
+    await mkdir(sd, { recursive: true })
+    await writeFile(join(sd, "SKILL.md"), `---\nname: ${name}\ndescription: d\n---\n`)
+    skills.push({ name, description: "d", dir: sd })
+  }
+  return { dir, skills }
+}
+
+async function installFlat(skills: SkillInfo[], dir: string, version: string): Promise<void> {
+  for (const s of skills) {
+    await installFlatDir(
+      s,
+      { force: true, dryRun: false, slug: "agentproto-pack", dir, packVersion: version },
+      "hermes",
+    )
+  }
+  await pruneFlatDir(dir, skills.map((s) => s.name), { dryRun: false })
+}
+
+describe("flat-dir installer", () => {
+  it("removes a skill that left the pack, keeps the rest and a hand-added skill", async () => {
+    const target = join(root, "target-flat")
+    const v1 = await makePack("v1", "1.0.0", ["a", "b", "c"])
+    const v2 = await makePack("v2", "2.0.0", ["a", "b"])
+
+    await installFlat(v1.skills, target, "1.0.0")
+    await mkdir(join(target, "mine"), { recursive: true })
+    await writeFile(join(target, "mine", "SKILL.md"), "hand")
+
+    await installFlat(v2.skills, target, "2.0.0")
+
+    expect(existsSync(join(target, "a", "SKILL.md"))).toBe(true)
+    expect(existsSync(join(target, "b", "SKILL.md"))).toBe(true)
+    expect(existsSync(join(target, "mine", "SKILL.md"))).toBe(true)
+    expect(existsSync(join(target, "c"))).toBe(false)
+    const rec = await readInstallRecord(target)
+    expect(rec?.packVersion).toBe("2.0.0")
+    expect(rec?.entries).toEqual(["a", "b"])
+  })
+
+  it("never removes a skill that is not in the record, even when its name matches a stale one later", async () => {
+    const target = join(root, "target-flat2")
+    const v1 = await makePack("v1", "1.0.0", ["a"])
+    await mkdir(join(target, "x"), { recursive: true })
+    await installFlat(v1.skills, target, "1.0.0")
+    await installFlat([], target, "2.0.0")
+    expect(existsSync(join(target, "x"))).toBe(true)
+    expect(existsSync(join(target, "a"))).toBe(false)
+  })
+})
+
+describe("claude-plugin installer", () => {
+  it("removes a skill that left the pack, keeps the rest and a hand-added skill", async () => {
+    const out = join(root, "plugin-out")
+    const v1 = await makePack("v1", "1.0.0", ["a", "b", "c"])
+    const v2 = await makePack("v2", "2.0.0", ["a", "b"])
+    const run = (dir: string, version: string) =>
+      installClaudePlugin(
+        v1.skills[0]!,
+        { force: true, dryRun: false, slug: "agentproto-pack", outDir: out, packDir: dir, packVersion: version },
+        "claude-code",
+      )
+
+    await run(v1.dir, "1.0.0")
+    await mkdir(join(out, "skills", "mine"), { recursive: true })
+    await writeFile(join(out, "skills", "mine", "SKILL.md"), "hand")
+
+    await run(v2.dir, "2.0.0")
+
+    expect(existsSync(join(out, "skills", "a", "SKILL.md"))).toBe(true)
+    expect(existsSync(join(out, "skills", "b", "SKILL.md"))).toBe(true)
+    expect(existsSync(join(out, "skills", "mine", "SKILL.md"))).toBe(true)
+    expect(existsSync(join(out, "skills", "c"))).toBe(false)
+    const rec = await readInstallRecord(out)
+    expect(rec?.packVersion).toBe("2.0.0")
+    expect(rec?.entries).not.toContain("skills/c/SKILL.md")
+    expect(rec?.entries).not.toContain("skills/mine/SKILL.md")
+    expect(JSON.parse(await readFile(join(out, ".claude-plugin", "plugin.json"), "utf8")).version).toBe("2.0.0")
+  })
+})
+
+describe("--status report", () => {
+  it("shows the installed and the available version per target", async () => {
+    const flat = join(root, "t-flat")
+    const out = join(root, "t-plugin")
+    const v1 = await makePack("v1", "1.0.0", ["a"])
+    await installFlat(v1.skills, flat, "1.0.0")
+    await installClaudePlugin(
+      v1.skills[0]!,
+      { force: true, dryRun: false, slug: "agentproto-pack", outDir: out, packDir: v1.dir, packVersion: "1.0.0" },
+      "claude-code",
+    )
+
+    const rows = await collectSkillStatus(
+      [
+        { target: "hermes", dir: flat },
+        { target: "claude-code", dir: out },
+        { target: "empty", dir: join(root, "nope") },
+        { target: "claude-desktop", dir: null },
+      ],
+      "2.0.0",
+    )
+    expect(rows.map((r) => [r.target, r.installed, r.available, r.state])).toEqual([
+      ["hermes", "1.0.0", "2.0.0", "outdated"],
+      ["claude-code", "1.0.0", "2.0.0", "outdated"],
+      ["empty", null, "2.0.0", "not-installed"],
+      ["claude-desktop", null, "2.0.0", "untracked"],
+    ])
+    const text = formatSkillStatus(rows)
+    expect(text).toContain("hermes: installed 1.0.0, available 2.0.0 (outdated)")
+  })
+})

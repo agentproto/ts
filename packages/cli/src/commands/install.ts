@@ -95,6 +95,9 @@ skill/<name> surface flags:
                            .skills/ directory → node_modules → npm latest
   --refresh              bypass the pack cache and re-fetch
   --list                 list the pack's skills (name + description) and exit
+  --status               per target, show the installed pack version next to
+                           the available one and exit (reads the install
+                           record the installer leaves; fetches nothing)
   --out <dir>            output directory for the built plugin bundle
                            (default: ./agentproto-skill-plugin)
   --force                overwrite existing skill files

@@ -9,8 +9,55 @@
 
 import { cp, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { freshCopyDir, isSymlink, pathExists, promptOverwrite } from "./shared.js"
-import type { SkillInstallHandler } from "./types.js"
+import {
+  freshCopyDir,
+  isSymlink,
+  pathExists,
+  promptOverwrite,
+  readInstallRecord,
+  removeStaleEntries,
+  writeInstallRecord,
+} from "./shared.js"
+import type { SkillInstallHandler, SkillInstallHandlerOpts } from "./types.js"
+
+/** Add `name` to the target's install record, keeping what it already lists. */
+async function recordPlaced(dir: string, name: string, opts: SkillInstallHandlerOpts): Promise<void> {
+  const prev = await readInstallRecord(dir)
+  const entries = new Set(prev?.entries ?? [])
+  entries.add(name)
+  await writeInstallRecord(dir, {
+    version: 1,
+    pack: opts.slug === "agentproto-pack" ? "agentproto-pack" : (prev?.pack ?? null),
+    packVersion: opts.packVersion ?? prev?.packVersion ?? null,
+    installedAt: new Date().toISOString(),
+    entries: [...entries].sort(),
+  })
+}
+
+/**
+ * After a whole-pack install: remove the skills this installer placed earlier
+ * that are no longer in the pack. Only names listed in the install record are
+ * candidates, so a skill added by hand (or by another tool) is never touched.
+ * Returns the removed skill names.
+ */
+export async function pruneFlatDir(
+  dir: string,
+  packSkillNames: readonly string[],
+  opts: { dryRun: boolean },
+): Promise<string[]> {
+  const prev = await readInstallRecord(dir)
+  if (!prev) return []
+  const keep = new Set(packSkillNames)
+  const stale = prev.entries.filter((e) => !keep.has(e))
+  if (opts.dryRun) return stale
+  const removed = await removeStaleEntries(dir, prev.entries, keep)
+  // A stale entry left alone (a symlink) is no longer ours: drop it from the record.
+  await writeInstallRecord(dir, {
+    ...prev,
+    entries: prev.entries.filter((e) => keep.has(e)),
+  })
+  return removed
+}
 
 export const installFlatDir: SkillInstallHandler = async (skill, opts, target) => {
   if (!opts.dir) {
@@ -50,6 +97,7 @@ export const installFlatDir: SkillInstallHandler = async (skill, opts, target) =
       }
     }
     await freshCopyDir(skill.dir, destDir)
+    await recordPlaced(opts.dir, skill.name, opts)
     return {
       target,
       status: "overwritten",
@@ -69,6 +117,7 @@ export const installFlatDir: SkillInstallHandler = async (skill, opts, target) =
 
   await mkdir(dirname(destDir), { recursive: true })
   await cp(skill.dir, destDir, { recursive: true })
+  await recordPlaced(opts.dir, skill.name, opts)
   return {
     target,
     status: "created",

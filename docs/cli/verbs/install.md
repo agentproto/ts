@@ -7,6 +7,7 @@ agentproto install runtime-profile/<name>     [--force] [--dry-run] [--skip-setu
                                               [--cwd <dir>] [--package <pkg>]
 agentproto install skill/<slug>               [--pack <path|name>] [--target ...]
                                               [--force] [--dry-run] [--list]
+                                              [--status]
                                               [--out <dir>]
 ```
 
@@ -103,6 +104,7 @@ Skip with `--skip-setup`.
 agentproto install skill/agent-session-orchestration-agentproto
 agentproto install skill/my-skill --target hermes
 agentproto install skill/agentproto-pack --list
+agentproto install skill/agentproto-pack --status
 agentproto install skill/my-skill --pack ./my-pack --dry-run
 ```
 
@@ -114,6 +116,17 @@ multiple times to install directly into known drivers (`hermes`,
 `claude-code`, `claude-desktop`). `--list` prints the skills in a pack
 without installing. `--out` sets the output directory for
 `claude-plugin` targets (default `./agentproto-skill-plugin`).
+
+Each target gets an install record, `.agentproto-install.json`, listing
+what the installer placed (skill directories for flat-dir targets, files
+for `claude-plugin`) and the pack version. A whole-pack install
+(`skill/agentproto-pack`) removes what an earlier install placed and that
+has since left the pack; it never touches anything not in the record, so a
+skill added by hand stays. `--status` prints, per target, the installed
+version (from the record) next to the available version (from the pack
+already on disk; nothing is fetched) and whether the target is `current`,
+`outdated`, `not-installed` or `untracked` (`claude-desktop` keeps no
+record). `--status` accepts `--target`, `--pack` and `--out`.
 
 ## Runtime profile install
 

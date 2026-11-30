@@ -67,6 +67,11 @@ export interface SkillInstallHandlerOpts {
   dir?: string
   outDir?: string
   packDir?: string
+  /** Version of the pack being installed (recorded in the target). */
+  packVersion?: string | null
+  /** The names of every skill in the pack. Set only for a whole-pack install:
+   *  flat-dir then removes previously placed skills that left the pack. */
+  packSkillNames?: readonly string[]
 }
 
 export type SkillInstallHandler = (

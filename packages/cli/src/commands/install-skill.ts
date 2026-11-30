@@ -58,10 +58,15 @@ import {
   parseSkillFrontmatter,
   resolveSkillPackDir,
 } from "./skill-install/pack-resolve.js"
-import { installFlatDir } from "./skill-install/flat-dir.js"
+import { installFlatDir, pruneFlatDir } from "./skill-install/flat-dir.js"
 import { installClaudePlugin } from "./skill-install/claude-plugin.js"
 import { installDesktopBundle } from "./skill-install/desktop-bundle.js"
-import { pathExists } from "./skill-install/shared.js"
+import { pathExists, readPackVersion } from "./skill-install/shared.js"
+import {
+  collectSkillStatus,
+  formatSkillStatus,
+  type StatusTarget,
+} from "./skill-install/status.js"
 
 // ── re-exports for back-compat (tests + other call-sites import these
 // pure helpers from "./install-skill.js" — relocating them into
@@ -103,6 +108,7 @@ export async function runInstallSkill(
       list: { type: "boolean" },
       out: { type: "string" },
       refresh: { type: "boolean" },
+      status: { type: "boolean" },
     },
   })
 
@@ -125,6 +131,11 @@ export async function runInstallSkill(
       process.stdout.write(`${s.name.padEnd(44)} ${s.description}\n`)
     }
     return 0
+  }
+
+  // --status → per target, installed version vs available version, and exit
+  if (values.status) {
+    return runStatus(packArg, values.target ?? [], values.out)
   }
 
   // Validate slug — must be a real skill name or "agentproto-pack"
@@ -171,6 +182,7 @@ export async function runInstallSkill(
     : join(process.cwd(), "agentproto-skill-plugin")
 
   const explicitTargets: string[] = values.target ?? []
+  const packVersion = await readPackVersion(packDir)
 
   if (explicitTargets.length > 0) {
     return runExplicitTargets(explicitTargets, skills, {
@@ -179,6 +191,8 @@ export async function runInstallSkill(
       dryRun: values["dry-run"] === true,
       outDir,
       packDir,
+      packVersion,
+      wholePack: rawSlug === "agentproto-pack",
     })
   }
 
@@ -188,6 +202,8 @@ export async function runInstallSkill(
     dryRun: values["dry-run"] === true,
     outDir,
     packDir,
+    packVersion,
+    wholePack: rawSlug === "agentproto-pack",
   })
 }
 
@@ -217,6 +233,10 @@ interface RunOpts {
   dryRun: boolean
   outDir: string
   packDir: string
+  packVersion: string | null
+  /** True for `skill/agentproto-pack`: every pack skill is installed, so
+   *  skills that left the pack can be pruned from flat-dir targets. */
+  wholePack: boolean
 }
 
 async function runExplicitTargets(
@@ -252,29 +272,62 @@ async function runExplicitTargets(
       outDir: runOpts.outDir,
     }
     for (const skill of skills) {
-      const result = await installOne(skill, opts, runOpts.packDir)
+      const result = await installOne(skill, opts, runOpts)
       actions.push(result)
+    }
+    if (target === "hermes" && runOpts.wholePack) {
+      await pruneAndReport(hermesDir(), "hermes", skills, runOpts, actions)
     }
   }
 
   return printSummaryAndExit(actions)
 }
 
+function hermesDir(): string {
+  return join(homedir(), ".hermes", "skills")
+}
+
+/** Whole-pack install only: drop skills a previous install placed that left the pack. */
+async function pruneAndReport(
+  dir: string,
+  target: string,
+  skills: SkillInfo[],
+  runOpts: RunOpts,
+  actions: InstallAction[],
+): Promise<void> {
+  if (!runOpts.wholePack) return
+  const removed = await pruneFlatDir(
+    dir,
+    skills.map((s) => s.name),
+    { dryRun: runOpts.dryRun },
+  )
+  for (const name of removed) {
+    actions.push({
+      target,
+      status: runOpts.dryRun ? "dry-run" : "overwritten",
+      label: name,
+      detail: `${runOpts.dryRun ? "[dry-run] would remove" : "removed"} ${name} (left the pack)`,
+    })
+  }
+}
+
 async function installOne(
   skill: SkillInfo,
   opts: InstallOpts,
-  packDir: string,
+  runOpts: RunOpts,
 ): Promise<InstallAction> {
+  const packDir = runOpts.packDir
   const handlerOpts: SkillInstallHandlerOpts = {
     force: opts.force,
     dryRun: opts.dryRun,
     slug: opts.slug,
+    packVersion: runOpts.packVersion,
   }
   switch (opts.target) {
     case "hermes":
       return installFlatDir(
         skill,
-        { ...handlerOpts, dir: join(homedir(), ".hermes", "skills") },
+        { ...handlerOpts, dir: hermesDir() },
         "hermes",
       )
     case "claude-code":
@@ -344,11 +397,18 @@ async function runFanOut(skills: SkillInfo[], runOpts: RunOpts): Promise<number>
       for (const skill of skills) {
         const result = await installFlatDir(
           skill,
-          { force: runOpts.force, dryRun: runOpts.dryRun, slug: runOpts.slug, dir },
+          {
+            force: runOpts.force,
+            dryRun: runOpts.dryRun,
+            slug: runOpts.slug,
+            dir,
+            packVersion: runOpts.packVersion,
+          },
           slug,
         )
         actions.push(result)
       }
+      await pruneAndReport(dir, slug, skills, runOpts, actions)
     } else if (skillsTarget.format === "claude-plugin") {
       const outDir = expandHome(skillsTarget.outDir ?? runOpts.outDir)
       // whole-pack: install ONCE regardless of how many skills were requested
@@ -362,6 +422,7 @@ async function runFanOut(skills: SkillInfo[], runOpts: RunOpts): Promise<number>
           slug: runOpts.slug,
           outDir,
           packDir: runOpts.packDir,
+          packVersion: runOpts.packVersion,
         },
         slug,
       )
@@ -391,6 +452,41 @@ async function runFanOut(skills: SkillInfo[], runOpts: RunOpts): Promise<number>
   }
 
   return printSummaryAndExit(actions)
+}
+
+// ── --status ───────────────────────────────────────────────────────────
+
+async function runStatus(
+  packArg: string | undefined,
+  explicit: string[],
+  out: string | undefined,
+): Promise<number> {
+  // Offline: report the version of a pack already on disk, never fetch.
+  const packDir = await resolveSkillPackDir(packArg, { allowFetch: false, refresh: false })
+  const available = packDir ? await readPackVersion(packDir) : null
+  const outDir = out ? normalize(out) : join(process.cwd(), "agentproto-skill-plugin")
+
+  const targets: StatusTarget[] = []
+  if (explicit.length > 0) {
+    for (const t of explicit) {
+      if (t === "hermes") targets.push({ target: t, dir: hermesDir() })
+      else if (t === "claude-code") targets.push({ target: t, dir: outDir })
+      else if (t === "claude-desktop") targets.push({ target: t, dir: null })
+      else process.stderr.write(`agentproto install skill: unknown target '${t}'. Known: ${VALID_TARGETS.join(", ")}\n`)
+    }
+  } else {
+    const { targets: fan } = await resolveSkillFanOutTargets()
+    for (const { slug, target } of fan) {
+      if (target.format === "flat-dir") targets.push({ target: slug, dir: expandHome(target.dir ?? "") || null })
+      else if (target.format === "claude-plugin") targets.push({ target: slug, dir: expandHome(target.outDir ?? outDir) })
+      else targets.push({ target: slug, dir: null })
+    }
+  }
+  if (!packDir) {
+    process.stderr.write("agentproto install skill: no local pack found, available version unknown.\n")
+  }
+  process.stdout.write(formatSkillStatus(await collectSkillStatus(targets, available)))
+  return 0
 }
 
 // ── summary ────────────────────────────────────────────────────────────
