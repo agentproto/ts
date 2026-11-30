@@ -19,8 +19,8 @@ same cwd/task wastes a process.
 {
   "tool": "agent_start",
   "args": {
-    "adapter": "claude-code",
-    "model": "claude-sonnet-5",
+    "harness": "claude-code",
+    "model": "claude-sonnet-5-5",
     "cwd": "/path/to/project",
     "prompt": "Add input validation to the signup form in apps/acme/web/src/app/signup — reject empty email and password < 8 chars, add a unit test.",
     "label": "signup-validation",
@@ -29,7 +29,6 @@ same cwd/task wastes a process.
     ],
     "access": { "profileRef": "default" },
     "orchestrator": false,
-    "mode": "background",
     "effort": "medium",
     "permissionHold": false,
     "worktree": false,
@@ -40,8 +39,14 @@ same cwd/task wastes a process.
 }
 ```
 
-Only `adapter`, `cwd`, and `prompt` are typically required; the rest are
-tuning knobs. Use `agent_sessions_list` to see what's already running before
+Nothing is strictly required: `harness` (or a `presetId` that supplies one),
+`cwd` (or a `workspaceSlug` resolved to a path) and `prompt` are what you
+normally pass. Other fields worth knowing: `presetId` (a saved spawn preset;
+explicit fields override it), `workspaceSlug`, `skills` and `bundles` (ids to
+attach; each REPLACES the config defaults when set), and `keepAlive` (exempt
+the session from the idle reaper). The rest are tuning knobs. `wait: false`
+(the default) returns as soon as the session exists; the first turn runs in
+the background. `adapter` still works as a deprecated alias of `harness`. Use `agent_sessions_list` to see what's already running before
 you spawn:
 
 ```json
@@ -53,7 +58,7 @@ you spawn:
 ```bash
 agentproto sessions start claude-code \
   --cwd /path/to/project \
-  --model claude-sonnet-5 \
+  --model claude-sonnet-5-5 \
   --prompt "Add input validation to the signup form..." \
   --label signup-validation \
   --attach false \
@@ -86,7 +91,7 @@ route for `agent_start`.
   server-side (`session_list {q:'<label>', excludeNoise:true, limit:10}`)
   instead of reading every session on the daemon.
 - `dedupe` + `idempotencyKey`: calling `agent_start` again with the same
-  key + adapter + cwd within ~10 minutes returns the **same session**
+  key + harness + cwd within ~10 minutes returns the **same session**
   (`deduped:true`) instead of forking a second process — safe to retry a
   spawn call without fear of duplicates.
 

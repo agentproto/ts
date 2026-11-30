@@ -75,11 +75,10 @@ there are more, the reply carries `total`, `truncated: true` and a `nextCursor`
 ## MCP tool: agentproto_terminal
 
 Attach an interactive terminal panel for a human (or you) to watch or drive
-live, instead of polling `terminal_output` in a loop.
-
-```json
-{ "tool": "agentproto_terminal", "args": { "sessionId": "term_4b91" } }
-```
+live, instead of polling `terminal_output` in a loop. It is the tool of the
+terminal panel app, called with `sessionId` set to a `terminal_start` session;
+it is not part of the daemon tool surface, so it only exists where that app is
+mounted.
 
 ## HTTP
 

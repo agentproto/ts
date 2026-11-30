@@ -14,12 +14,22 @@ description: Use the agentproto shared task board — task_create, task_claim (C
 ## Create tasks
 
 ```json
-task_create({
-  "title": "Migrate auth module to new API",
-  "description": "Files under src/auth/. Keep test coverage. See plan.md section 3.",
-  "owner": "self",
-  "verify": { "command": "pnpm", "args": ["test", "auth"], "cwd": "/repo" }
-})
+{
+  "tool": "task_create",
+  "args": {
+    "title": "Migrate auth module to new API",
+    "description": "Files under src/auth/. Keep test coverage. See plan.md section 3.",
+    "owner": "self",
+    "verify": {
+      "command": "pnpm",
+      "args": [
+        "test",
+        "auth"
+      ],
+      "cwd": "/repo"
+    }
+  }
+}
 ```
 
 `title` is required; `description` is for whoever claims it. Leave `owner` absent to make the task **claimable** — anyone on the board can pick it up. `boardId` defaults to your session's lineage board (`tree:<root>`) or the workspace board (`ws:<slug>`). The optional `verify` gate (a shell command, exit 0 = pass) makes `done` gated.
@@ -28,19 +38,57 @@ task_create({
 
 Every task carries a `rev` (revision number). `task_claim` is compare-and-swap: it succeeds only if the task is `pending`, has **no owner**, and the `rev` you pass matches what you last read.
 
+1. List open tasks
+
 ```json
-// 1. List open tasks
-task_list({ "boardId": "ws:studio" })
+{
+  "tool": "task_list",
+  "args": {
+    "boardId": "ws:studio"
+  }
+}
+```
 
-// 2. Claim before touching anything
-task_claim({ "taskId": "task_7", "rev": 3 })
-//    → ok, you own it, status flips to in_progress
+2. Claim before touching anything
 
-// 3. Do the work, then close it
-task_update({ "taskId": "task_7", "rev": 4, "status": "done", "note": "Migrated, 12 tests green" })
+```json
+{
+  "tool": "task_claim",
+  "args": {
+    "taskId": "task_7",
+    "rev": 3
+  }
+}
+```
 
-// 4. Dropping without finishing
-task_update({ "taskId": "task_7", "rev": 5, "owner": null, "status": "pending" })
+Returns: ok, you own it, status flips to in_progress
+
+3. Do the work, then close it
+
+```json
+{
+  "tool": "task_update",
+  "args": {
+    "taskId": "task_7",
+    "rev": 4,
+    "status": "done",
+    "note": "Migrated, 12 tests green"
+  }
+}
+```
+
+4. Dropping without finishing
+
+```json
+{
+  "tool": "task_update",
+  "args": {
+    "taskId": "task_7",
+    "rev": 5,
+    "owner": null,
+    "status": "pending"
+  }
+}
 ```
 
 **ALWAYS claim before working and update when done.** Unclaimed work is invisible to the rest of the board; work you never close blocks everyone downstream.

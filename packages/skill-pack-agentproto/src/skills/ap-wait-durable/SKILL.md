@@ -43,8 +43,11 @@ isn't an option, arm a cron job that re-pings your own living session by id.
   "tool": "cron_create",
   "args": {
     "schedule": "*/10 * * * *",
-    "action": { "kind": "prompt-session", "sessionId": "sess_self001" },
-    "prompt": "Check whether sess_abc123 has finished its turn yet."
+    "action": {
+      "kind": "prompt-session",
+      "sessionId": "sess_self001",
+      "prompt": "Check whether sess_abc123 has finished its turn yet."
+    }
   }
 }
 ```
@@ -54,10 +57,10 @@ isn't an option, arm a cron job that re-pings your own living session by id.
 { "tool": "cron_list", "args": {} }
 ```
 ```json
-{ "tool": "cron_run", "args": { "cronId": "cron_77f1" } }
+{ "tool": "cron_run", "args": { "jobId": "cron_77f1" } }
 ```
 ```json
-{ "tool": "cron_delete", "args": { "cronId": "cron_77f1" } }
+{ "tool": "cron_delete", "args": { "jobId": "cron_77f1" } }
 ```
 `cron_run` fires the job immediately (useful to test it before trusting the
 schedule); `cron_delete` disarms it once the wait is over — a stale

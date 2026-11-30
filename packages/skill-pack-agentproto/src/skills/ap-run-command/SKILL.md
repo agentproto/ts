@@ -45,11 +45,11 @@ List recent command sessions, newest first.
 
 ## MCP tool: command_log_tail
 
-Tail the stdout/stderr of a specific command session, e.g. while it's still
-running.
+Read back the stdout/stderr, exit code and duration of a specific command
+session. Omit `sessionId` to list the most recent invocations (`lastN`).
 
 ```json
-{ "tool": "command_log_tail", "args": { "sessionId": "cmd_7f0a", "lines": 200 } }
+{ "tool": "command_log_tail", "args": { "sessionId": "cmd_7f0a" } }
 ```
 
 ## MCP tool: tool_calls_list

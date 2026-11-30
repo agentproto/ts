@@ -13,33 +13,104 @@ description: Manage models, billing profiles, and spend on the agentproto daemon
 
 ## Catalog: what is spawnable
 
-```json
-// Spawnable routes, profile-aware runnable flags
-catalog_models({ "adapter": "claude-code", "runnableOnly": true })
-// → [{ "vendor": "z-ai", "product": "glm-5.2", "route": "openrouter", "runnable": true }, ...]
+Spawnable routes, profile-aware runnable flags
 
-// Exhaustive per-provider list (for a picker UI)
-catalog_provider_models({ "endpoint": "openrouter" })
+```json
+{
+  "tool": "catalog_models",
+  "args": {
+    "harness": "claude-code",
+    "runnableOnly": true
+  }
+}
+```
+
+Returns: [{ "vendor": "z-ai", "product": "glm-5.2", "route": "openrouter", "runnable": true }, ...]
+
+Exhaustive per-provider list (for a picker UI)
+
+```json
+{
+  "tool": "catalog_provider_models",
+  "args": {
+    "endpoint": "openrouter"
+  }
+}
 ```
 
 Model identity is `vendor/product` with an optional `@route` for transport/billing — e.g. `z-ai/glm-5.2@openrouter`. The route is distinct from the product identity: the same product can exist on several routes with different cost/limits.
 
 ## Auth profiles: named wallets
 
+What exists (non-secret metadata + keyStatus)
+
 ```json
-// What exists (non-secret metadata + keyStatus)
-auth_profile_list({ "endpoint": "anthropic" })
+{
+  "tool": "auth_profile_list",
+  "args": {
+    "endpoint": "anthropic"
+  }
+}
+```
 
-// Import an existing credential discovered on this host (claude-code login, env vars, hermes config)
-auth_discover_credentials({})
-auth_profile_import({ "origin": "claude-code", "endpoint": "anthropic", "id": "anthropic-sub" })
+Import an existing credential discovered on this host (claude-code login, env vars, hermes config)
 
-// Create explicitly — the secret is stored, never echoed
-auth_profile_create({ "id": "openrouter-env", "endpoint": "openrouter", "method": "api-key", "credential": "sk-or-..." })
+```json
+{
+  "tool": "auth_discover_credentials",
+  "args": {}
+}
+```
 
-// Curate: enable/disable; narrow to a model allowlist
-auth_profile_set_enabled({ "id": "openrouter-env", "enabled": false })
-auth_profile_set_models({ "id": "openrouter-env", "mode": "allow", "ids": ["z-ai/glm-5.2", "deepseek/deepseek-v4-pro"] })
+```json
+{
+  "tool": "auth_profile_import",
+  "args": {
+    "origin": "claude-code",
+    "endpoint": "anthropic",
+    "id": "anthropic-sub"
+  }
+}
+```
+
+Create explicitly — the secret is stored, never echoed
+
+```json
+{
+  "tool": "auth_profile_create",
+  "args": {
+    "id": "openrouter-env",
+    "endpoint": "openrouter",
+    "method": "api-key",
+    "credential": "sk-or-..."
+  }
+}
+```
+
+Curate: enable/disable; narrow to a model allowlist
+
+```json
+{
+  "tool": "auth_profile_set_enabled",
+  "args": {
+    "id": "openrouter-env",
+    "enabled": false
+  }
+}
+```
+
+```json
+{
+  "tool": "auth_profile_set_models",
+  "args": {
+    "id": "openrouter-env",
+    "mode": "allow",
+    "ids": [
+      "z-ai/glm-5.2",
+      "deepseek/deepseek-v4-pro"
+    ]
+  }
+}
 ```
 
 Profiles are **named** — spawn with `access: { "profileRef": "openrouter-env" }` to bill through one. A disabled profile drops every model it would serve to non-runnable, immediately.
@@ -47,9 +118,25 @@ Profiles are **named** — spawn with `access: { "profileRef": "openrouter-env" 
 ## Harness presets: pin harness → profile + model
 
 ```json
-harness_preset_create({ "id": "hm-cheap", "harnessSlug": "hermes", "name": "Cheap",
-  "profileRef": "openrouter-env", "defaultModel": "z-ai/glm-5.2" })
-harness_preset_list({ "harnessSlug": "hermes" })
+{
+  "tool": "harness_preset_create",
+  "args": {
+    "id": "hm-cheap",
+    "harnessSlug": "hermes",
+    "name": "Cheap",
+    "profileRef": "openrouter-env",
+    "defaultModel": "z-ai/glm-5.2"
+  }
+}
+```
+
+```json
+{
+  "tool": "harness_preset_list",
+  "args": {
+    "harnessSlug": "hermes"
+  }
+}
 ```
 
 A preset is what a fresh spawn uses when the caller pins neither profile nor model.
@@ -57,7 +144,18 @@ A preset is what a fresh spawn uses when the caller pins neither profile nor mod
 ## Spend: rolling estimates
 
 ```json
-usage_rollup({ "window": "5h", "groupBy": ["profile", "model", "harness"], "probe": false })
+{
+  "tool": "usage_rollup",
+  "args": {
+    "window": "5h",
+    "groupBy": [
+      "profile",
+      "model",
+      "harness"
+    ],
+    "probe": false
+  }
+}
 ```
 
 `basis` is always `local-estimate`: aggregated from per-session snapshots the daemon writes at every turn-end — **not** the provider's actual bill. Models with no catalog price surface in `unpricedTokens` rather than being fabricated as $0.

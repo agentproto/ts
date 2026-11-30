@@ -13,21 +13,71 @@ description: Discover, import, and call external MCP servers from the agentproto
 
 ## Discover → import → inspect → call
 
+1. What MCPs exist in the user's other tooling?
+
 ```json
-// 1. What MCPs exist in the user's other tooling?
-mcp_discovered_list({})
-// → [{ "id": "claude-code:project:/repo:chrome-devtools", "name": "chrome-devtools", ... }]
+{
+  "tool": "mcp_discovered_list",
+  "args": {}
+}
+```
 
-// 2. Import the one you need (alias defaults to its name)
-mcp_import({ "sourceMcpId": "claude-code:project:/repo:chrome-devtools", "alias": "chrome-devtools" })
+Returns: [{ "id": "claude-code:project:/repo:chrome-devtools", "name": "chrome-devtools", ... }]
 
-// 3. See what it exposes + connection state
-mcp_imported_status({})                       // every import: status, transport, tool count
-mcp_imported_list({})                         // the curated set only
-mcp_imported_tool_list({ "alias": "chrome-devtools" })  // tool names + upstream inputSchema (verbatim JSON Schema)
+2. Import the one you need (alias defaults to its name)
 
-// 4. Call a tool — build args from the schema you just fetched
-mcp_imported_call({ "alias": "chrome-devtools", "toolName": "take_snapshot", "args": {} })
+```json
+{
+  "tool": "mcp_import",
+  "args": {
+    "sourceMcpId": "claude-code:project:/repo:chrome-devtools",
+    "alias": "chrome-devtools"
+  }
+}
+```
+
+3. See what it exposes + connection state
+
+```json
+{
+  "tool": "mcp_imported_status",
+  "args": {}
+}
+```
+
+Every import: status, transport, tool count.
+
+```json
+{
+  "tool": "mcp_imported_list",
+  "args": {}
+}
+```
+
+The curated set only.
+
+```json
+{
+  "tool": "mcp_imported_tool_list",
+  "args": {
+    "alias": "chrome-devtools"
+  }
+}
+```
+
+Tool names + upstream inputSchema (verbatim JSON Schema).
+
+4. Call a tool — build args from the schema you just fetched.
+
+```json
+{
+  "tool": "mcp_imported_call",
+  "args": {
+    "alias": "chrome-devtools",
+    "toolName": "take_snapshot",
+    "args": {}
+  }
+}
 ```
 
 `mcp_imported_call` returns the full upstream result including `isError` flags — the proxy forwards verbatim and does not validate. Tool names are the upstream's own, not namespaced.
@@ -37,13 +87,28 @@ mcp_imported_call({ "alias": "chrome-devtools", "toolName": "take_snapshot", "ar
 `mcp_import` accepts an optional `allowTools` list (exact tool names or `*` patterns). Other tools are hidden from `tools/list` and `mcp_imported_tool_list`, and refused on `mcp_imported_call` and `/mcp/imported/<id>` before the upstream is contacted. A re-import keeps the existing list unless a new one is given; an empty list allows nothing.
 
 ```json
-mcp_import({ "sourceMcpId": "claude-code:project:/repo:chrome-devtools", "alias": "chrome-devtools", "allowTools": ["take_snapshot", "list_*"] })
+{
+  "tool": "mcp_import",
+  "args": {
+    "sourceMcpId": "claude-code:project:/repo:chrome-devtools",
+    "alias": "chrome-devtools",
+    "allowTools": [
+      "take_snapshot",
+      "list_*"
+    ]
+  }
+}
 ```
 
 ## Remove
 
 ```json
-mcp_imported_remove({ "id": "claude-code:project:/repo:chrome-devtools" })
+{
+  "tool": "mcp_imported_remove",
+  "args": {
+    "id": "claude-code:project:/repo:chrome-devtools"
+  }
+}
 ```
 
 Removal takes the server out of the daemon's curated set; the source config (claude/cursor) is untouched.

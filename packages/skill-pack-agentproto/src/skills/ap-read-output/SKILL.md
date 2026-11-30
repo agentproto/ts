@@ -29,9 +29,21 @@ whole conversation, not just the tail.
 
 ```json
 { "tool": "conversation_read", "args": { "sessionId": "sess_5f9a3c38" } }
-{ "tool": "conversation_locate", "args": { "sessionId": "sess_5f9a3c38", "query": "signup validation fix" } }
+```
+
+```json
+{ "tool": "conversation_locate", "args": { "target": "sess_5f9a3c38" } }
+```
+
+```json
 { "tool": "session_usage", "args": { "sessionId": "sess_5f9a3c38" } }
+```
+
+```json
 { "tool": "agentproto_session_story", "args": { "sessionId": "sess_5f9a3c38" } }
+```
+
+```json
 { "tool": "summarize_session", "args": { "sessionId": "sess_5f9a3c38" } }
 ```
 

@@ -61,11 +61,11 @@ is still returned, so nothing is lost to a race with fast children.
 ```json
 {
   "tool": "session_events_poll",
-  "args": { "since": "cursor_9f21" }
+  "args": { "since": 41 }
 }
 ```
 
-Returns `{ events: [...], nextCursor: "cursor_9f2c" }`. Keep `nextCursor`
+Returns `{ events: [...], nextCursor: 57 }`. Keep `nextCursor`
 and pass it back in as `since` on the next call.
 
 ## CLI

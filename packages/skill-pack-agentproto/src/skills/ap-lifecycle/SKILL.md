@@ -47,13 +47,14 @@ Archiving hides a session from the default list; it's reversible via
 session — kill or let it finish first.
 
 ```json
-{ "tool": "session_gc", "args": { "mode": "archive", "olderThanDays": 14 } }
+{ "tool": "session_gc", "args": { "olderThanDays": 14 } }
 ```
-Bulk archives (or bulk forgets, depending on `mode`) terminal sessions past a
-retention window. Never touches sessions that are still live.
+Bulk archives terminal sessions past a retention window (`forget: true`
+drops their descriptors instead of archiving them). Never touches sessions that
+are still live.
 
 ```json
-{ "tool": "session_set_keepalive", "args": { "sessionId": "sess_abc123", "keepalive": true } }
+{ "tool": "session_set_keepalive", "args": { "sessionId": "sess_abc123", "keepAlive": true } }
 ```
 Exempts a session from the idle-reaper — use for a long-running background
 watcher you don't want auto-archived out from under you.
@@ -65,17 +66,17 @@ Pins a session: it stays at the top of listings, survives casual GC sweeps
 and is never stopped by the idle reaper (pinned means never stopped). A
 session that holds an approval (pending, or approved and not yet consumed) is
 also never reaped, and keeps its Bureau tabs until the approval is consumed,
-denied or expired. An explicit `session_kill` still stops a pinned session.
+denied or expired. An explicit `agent_kill` still stops a pinned session.
 
 ## MCP: corrections and conversation state
 
 `session_rename` labels a session; `session_flag_status` manually corrects
 `awaitingInput` when the daemon's own detection got it wrong.
 ```json
-{ "tool": "session_rename", "args": { "sessionId": "sess_abc123", "name": "billing-migration" } }
+{ "tool": "session_rename", "args": { "sessionId": "sess_abc123", "label": "billing-migration" } }
 ```
 ```json
-{ "tool": "session_flag_status", "args": { "sessionId": "sess_abc123", "awaitingInput": false } }
+{ "tool": "session_flag_status", "args": { "sessionId": "sess_abc123", "awaitingInput": false, "reason": "the agent was only reading, not waiting for input" } }
 ```
 
 `session_checkpoint` snapshots before a risky compact; `session_compact`

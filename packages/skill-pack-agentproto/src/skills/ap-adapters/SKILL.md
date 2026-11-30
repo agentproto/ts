@@ -14,30 +14,47 @@ description: Install and inspect agent CLI adapters (harnesses) on the agentprot
 ## Inspect what is installed
 
 ```json
-adapter_list({})
-// → [{ "slug": "claude-code", "version": "0.1.0", "protocol": "acp", ... },
-//    { "slug": "hermes", ... }]
-
-role_list({})
-// → spawn-time roles: 'executor' (leaf, cannot delegate), 'supervisor' (may spawn children)
+{
+  "tool": "adapter_list",
+  "args": {}
+}
 ```
+
+Returns: [{ "slug": "claude-code", "version": "0.1.0", "protocol": "acp", ... }, { "slug": "hermes", ... }]
+
+```json
+{
+  "tool": "role_list",
+  "args": {}
+}
+```
+
+Returns: spawn-time roles: 'executor' (leaf, cannot delegate), 'supervisor' (may spawn children)
 
 `adapter_list` is the static manifest view. For what an adapter can actually **DO** here, ask `harness_capabilities`:
 
 ```json
-harness_capabilities({ "adapter": "claude-code" })
-// → { "authStores": [...],            // where creds live (env vars, keychain files)
-//     "providers": [ { "id": "anthropic", "cred": { "present": true, ... } } ],
-//     "models": { "mechanism": "free-form", "ids": [...] },
-//     "application": { "modelApply": "config", "postureApply": "none" } }
+{
+  "tool": "harness_capabilities",
+  "args": {
+    "adapter": "claude-code"
+  }
+}
 ```
+
+Returns: { "authStores": [...] (where creds live: env vars, keychain files), "providers": [ { "id": "anthropic", "cred": { "present": true, ... } } ], "models": { "mechanism": "free-form", "ids": [...] }, "application": { "modelApply": "config", "postureApply": "none" } }
 
 `harness_capabilities` is ground truth — it complements the manifest with the live/parsed picture from each adapter's own native config/creds store. Omit `adapter` to get every installed one.
 
 ## Install
 
 ```json
-adapter_install({ "slug": "claude-code" })
+{
+  "tool": "adapter_install",
+  "args": {
+    "slug": "claude-code"
+  }
+}
 ```
 
 Ordinary install failures come back as `ok: false` in a normal result — read the message, don't assume success. A fresh install still needs credentials before it can bill: run `auth_discover_credentials` and `auth_profile_import` (see ap-models-auth).

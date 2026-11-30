@@ -14,47 +14,68 @@ description: Send messages out and receive replies into agentproto sessions — 
 ## transmit_message: send + bind
 
 ```json
-transmit_message({
-  "provider": "agentpush",
-  "alias": "agentpush",                    // imported MCP alias (agentpush) or bot alias (telegram)
-  "source": "+33612345678",                // channel/phone the message goes out from
-  "contact_ref": "+33698765432",           // recipient (agentpush sender id) / chat id (telegram)
-  "sessionId": "sess_abc123",              // the session replies route into
-  "text": "Deploy finished — see the report.",
-  "bind": true                             // default: upsert contactRef→sessionId after send
-})
+{
+  "tool": "transmit_message",
+  "args": {
+    "provider": "agentpush",
+    "alias": "agentpush",
+    "source": "+15550100",
+    "contact_ref": "+15550101",
+    "sessionId": "sess_abc123",
+    "text": "Deploy finished, see the report.",
+    "bind": true
+  }
+}
 ```
+
+`alias` is the imported MCP alias (agentpush) or the bot alias (telegram). `source` is the channel or phone the message goes out from. `contact_ref` is the recipient (agentpush sender id) or chat id (telegram). `sessionId` is the session replies route into. `bind` defaults to true: upsert contact_ref to sessionId after the send.
 
 **Always pass `sessionId`.** With binding (default), future inbound from that contact lands in the SAME session instead of spawning a fresh orphan agent. Attachments (photo/document/video/audio) take local absolute paths.
 
 ## inbound_watcher_start: poll a source for new messages
 
 ```json
-inbound_watcher_start({
-  "alias": "agentpush",                    // the imported MCP to poll through
-  "source": "+33612345678",
-  "adapter": "claude-code",                // what spawns when a message arrives
-  "promptTemplate": "New message from {{contact_ref}} ({{count}}): {{messages_json}}\nReply with dispatch_request.",
-  "mode": "route-or-spawn",                // bound contacts route into their session; unbound ones spawn fresh
-  "pollIntervalMs": 5000
-})
-// → { "watcherId": "..." }  — stop with inbound_watcher_stop; inspect with inbound_watcher_list
+{
+  "tool": "inbound_watcher_start",
+  "args": {
+    "alias": "agentpush",
+    "source": "+15550100",
+    "harness": "claude-code",
+    "promptTemplate": "New message from {{contact_ref}} ({{count}}): {{messages_json}}\nReply with dispatch_request.",
+    "mode": "route-or-spawn",
+    "pollIntervalMs": 5000
+  }
+}
 ```
+
+`alias` is the imported MCP to poll through; `harness` is what spawns when a message arrives. It returns `{ "watcherId": "..." }`: stop with `inbound_watcher_stop`, inspect with `inbound_watcher_list`.
 
 Modes: `spawn` (always fresh agent — the default), `route` (bound contacts only, skips unbound), `route-or-spawn` (hybrid). Watcher cursors survive daemon restarts only if the watcher was stopped cleanly — after any restart, check `inbound_watcher_list` before starting a duplicate.
 
 ## inbound_endpoint_create: provider-agnostic webhooks
 
 ```json
-inbound_endpoint_create({
-  "slug": "stripe-events",                 // POST https://<daemon>/inbound/stripe-events
-  "provider": "generic",                   // agentpush | telegram | whatsapp | slack | generic | native
-  "alias": "agentpush",                    // routes the normalized payload into this MCP
-  "mode": "route-or-spawn"
-  // secret: omit to auto-generate; it is never echoed back
-})
-inbound_endpoint_list({})                  // endpoints, never secrets
-inbound_endpoint_delete({ "slug": "stripe-events" })
+{
+  "tool": "inbound_endpoint_create",
+  "args": {
+    "slug": "stripe-events",
+    "provider": "generic",
+    "alias": "agentpush",
+    "mode": "route-or-spawn"
+  }
+}
+```
+
+`slug` makes the endpoint `POST https://<daemon>/inbound/stripe-events`. `provider` is one of agentpush, telegram, whatsapp, slack, generic, native. `alias` routes the normalized payload into that MCP. Omit `secret` to auto-generate one; it is never echoed back.
+
+```json
+{ "tool": "inbound_endpoint_list", "args": {} }
+```
+
+Lists endpoints, never secrets.
+
+```json
+{ "tool": "inbound_endpoint_delete", "args": { "slug": "stripe-events" } }
 ```
 
 POSTs are normalized from the provider's dialect and signature-verified when a secret is configured.
@@ -62,9 +83,36 @@ POSTs are normalized from the provider's dialect and signature-verified when a s
 ## Telegram bots
 
 ```json
-telegram_bot_token_set({ "token": "123:ABC...", "alias": "default" })  // stored 0600, never returned
-telegram_bot_token_status({ "alias": "default" })                       // fingerprint + last4 only
-telegram_bot_set_webhook({ "alias": "default", "url": "https://example.com/tg" })
+{
+  "tool": "telegram_bot_token_set",
+  "args": {
+    "token": "123:ABC...",
+    "alias": "default"
+  }
+}
+```
+
+Stored 0600, never returned.
+
+```json
+{
+  "tool": "telegram_bot_token_status",
+  "args": {
+    "alias": "default"
+  }
+}
+```
+
+Fingerprint + last4 only.
+
+```json
+{
+  "tool": "telegram_bot_set_webhook",
+  "args": {
+    "alias": "default",
+    "url": "https://example.com/tg"
+  }
+}
 ```
 
 ## Gotchas

@@ -17,7 +17,7 @@ once that gate is green, pending an explicit human ack.
 Attach a gate to one `sessionId`, or a `sessionIds` array for a fan-in group
 (the policy resolves once ALL sessions in the group reach turn-end). The gate
 is either a shell command (basename must be allowlisted, see ap-run-command)
-or a judge `adapter` + `prompt`. `then` decides what happens on pass: `emit`
+or a judge `harness` + `prompt`. `then` decides what happens on pass: `emit`
 (just publish `policy:passed`) or `commit` (stage + commit specific paths,
 gated by `requireHumanAck`). `onFail` controls retries with a nudge prompt.
 `next` chains another policy as a DAG.
@@ -27,7 +27,7 @@ gated by `requireHumanAck`). `onFail` controls retries with a nudge prompt.
   "tool": "policy_attach",
   "args": {
     "sessionIds": ["sess_a1b2", "sess_c3d4"],
-    "gate": { "command": { "name": "pnpm", "args": ["test:unit"] } },
+    "gate": { "command": "pnpm", "args": ["test:unit"] },
     "then": "commit",
     "commit": {
       "paths": ["services/api-gateway/src/routes/webhook.ts"],
@@ -47,7 +47,7 @@ Judge gate variant:
     "sessionId": "sess_a1b2",
     "gate": {
       "judge": {
-        "adapter": "claude-code",
+        "harness": "claude-code",
         "prompt": "Does the diff add a test for the new webhook signature check? Answer pass/fail with one reason."
       }
     },
@@ -65,6 +65,9 @@ by `sessionId`.
 
 ```json
 { "tool": "policy_status", "args": { "policyId": "pol_9f21" } }
+```
+
+```json
 { "tool": "policy_list", "args": { "sessionId": "sess_a1b2" } }
 ```
 
