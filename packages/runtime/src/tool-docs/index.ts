@@ -6,6 +6,7 @@ import { branchGcToolDoc } from "./branch-gc.js"
 import { desktopToolDoc } from "./desktop.js"
 import { devicesToolDoc } from "./devices.js"
 import { joinTokensToolDoc } from "./join-tokens.js"
+import { memoryToolDoc } from "./memory.js"
 import { pairingToolDoc } from "./pairing.js"
 import { maintainToolDoc } from "./maintain.js"
 import { prToolDoc } from "./pr.js"
@@ -31,6 +32,7 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   devicesToolDoc,
   joinTokensToolDoc,
   maintainToolDoc,
+  memoryToolDoc,
   pairingToolDoc,
   prToolDoc,
   reviewToolDoc,
