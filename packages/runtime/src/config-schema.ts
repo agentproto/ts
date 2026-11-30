@@ -1393,7 +1393,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: false,
     section: "daemon",
     label: "Approval page base URL",
-    help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
+    help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. The Telegram approval card also links it: a card that announces the page (a cut, more sections or links) or that needs it (preview presentation \"webview\", or files the chat does not receive) carries a Voir button to it. Without it, such a request is not left without a path: the full text is sent in successive Telegram messages, closed by the native Approve / Refuse. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
   },
   {
     path: "approvals.humanTelegramIds",

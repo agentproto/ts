@@ -72,10 +72,13 @@ function plain(html: string): string {
 
 const CUT = /\[cut here: (\d+) more characters\. Full text on the approval page \("Voir"\)\.\]/
 
-type Keyboard = Array<Array<{ text: string; callback_data: string }>>
+type Keyboard = Array<Array<{ text: string; callback_data?: string; url?: string }>>
 
 function buttons(call: TgCall): Array<{ text: string; callback_data: string }> {
-  return (call.body.reply_markup as { inline_keyboard: Keyboard }).inline_keyboard.flat()
+  return (call.body.reply_markup as { inline_keyboard: Keyboard }).inline_keyboard.flat() as Array<{
+    text: string
+    callback_data: string
+  }>
 }
 
 function tap(data: string, opts: { userId?: string; chatId?: string } = {}) {
@@ -114,6 +117,7 @@ describe("createApprovalTelegramBridge", () => {
       chatId: CHAT,
       allowedUserIds: [JEREMY],
       fetchImpl: tg.fetchImpl,
+      uiBaseUrl: "https://example.org/approvals",
       ...over,
     })
 
@@ -164,6 +168,135 @@ describe("createApprovalTelegramBridge", () => {
       expect(b.callback_data).not.toContain(record.id)
       expect(Buffer.byteLength(b.callback_data)).toBeLessThanOrEqual(64)
     }
+    bridge.stop()
+  })
+
+  it("uses the approval page alone when the preview asks for the webview form", async () => {
+    const bridge = makeBridge({ announceOnRequested: false })
+    bridge.start()
+    const record = request({ summary: "Review the full dossier before deciding", presentation: "webview" })
+    expect(await bridge.announce(record.id)).toEqual({ posted: true })
+    const keys = buttons(tg.calls[0]!)
+    expect(keys.map(b => b.text)).toEqual(["Voir"])
+    expect(keys[0]).toMatchObject({ url: `https://example.org/approvals?approval=${record.id}` })
+    // The page is the decision surface, through the same engine: the card
+    // closes with the page's decision and the approval is decided once.
+    const { ticket } = engine.mintCardTicket(record.id)
+    await engine.decideByCard(record.id, "approve", ticket, evidence)
+    expect(engine.get(record.id)!.status).toBe("approved")
+    expect(engine.get(record.id)!.decision!.channel).toBe("ui_card")
+    await until(() => tg.calls.some(c => c.method === "editMessageText"))
+    const edit = tg.calls.find(c => c.method === "editMessageText")!
+    expect(String(edit.body.text)).toContain("Approved via ui_card")
+    expect((edit.body.reply_markup as { inline_keyboard: Keyboard }).inline_keyboard).toEqual([])
+    bridge.stop()
+  })
+
+  it("uses the approval page alone for files the chat does not receive", async () => {
+    const bridge = makeBridge({ announceOnRequested: false })
+    const record = request({ summary: "Review this file", attachments: ["report.pdf"] })
+    expect(await bridge.announce(record.id)).toEqual({ posted: true })
+    expect(String(tg.calls[0]!.body.text)).toContain("Files: report.pdf (on the approval page)")
+    const keys = buttons(tg.calls[0]!)
+    expect(keys.map(b => b.text)).toEqual(["Voir"])
+    expect(keys[0]).toMatchObject({ url: `https://example.org/approvals?approval=${record.id}` })
+  })
+
+  it("keeps Approve / Refuse and adds a Voir button on a truncated card", async () => {
+    const bridge = makeBridge({ announceOnRequested: false })
+    const record = request({ description: "long text ".repeat(600) })
+    expect(await bridge.announce(record.id)).toEqual({ posted: true })
+    expect(String(tg.calls[0]!.body.text)).toMatch(CUT)
+    expect(buttons(tg.calls[0]!).map(b => b.text)).toEqual(["Approve", "Refuse", "Voir"])
+    expect(buttons(tg.calls[0]!)[2]).toMatchObject({ url: `https://example.org/approvals?approval=${record.id}` })
+  })
+
+  it("with no approval page, sends the full text in successive messages and the last one decides natively", async () => {
+    const bridge = makeBridge({ announceOnRequested: false, uiBaseUrl: undefined })
+    bridge.start()
+    const record = request({ description: "long text ".repeat(600) })
+    expect(await bridge.announce(record.id)).toEqual({ posted: true, fallback: "approval-page-unavailable" })
+    const sends = tg.calls.filter(c => c.method === "sendMessage")
+    expect(sends.length).toBeGreaterThan(1)
+    // The whole request, nothing cut, nothing pointing at a page that does not exist.
+    const joined = plain(sends.map(c => String(c.body.text)).join("\n"))
+    expect(joined.split("long text").length - 1).toBe(600)
+    expect(joined).not.toMatch(CUT)
+    expect(joined).not.toContain("approval page")
+    expect(joined).toContain("Session: sess_abc")
+    expect(joined).toContain(`Expires: ${record.expiresAt}`)
+    // The last message alone carries the decision: native buttons, no Voir ghost.
+    const last = sends[sends.length - 1]!
+    expect(buttons(last).map(b => b.text)).toEqual(["Approve", "Refuse"])
+    for (const send of sends) {
+      for (const row of (send.body.reply_markup as { inline_keyboard: Keyboard } | undefined)?.inline_keyboard ?? []) {
+        for (const button of row) expect(button.url).toBeUndefined()
+      }
+    }
+    // Same guarantees as any card: a tap from the allowed user decides through the engine.
+    const data = buttons(last)[0]!.callback_data
+    expect(data).not.toContain(record.id)
+    expect(await bridge.handleUpdate(tap(data))).toEqual({ handled: true })
+    expect(engine.get(record.id)!.status).toBe("approved")
+    expect(engine.get(record.id)!.decision!.channel).toBe("telegram")
+    bridge.stop()
+  })
+
+  it("falls back the same way for files the chat does not receive and for a webview presentation", async () => {
+    const bridge = makeBridge({ announceOnRequested: false, uiBaseUrl: undefined })
+    bridge.start()
+    const files = request({ summary: "Review this file", attachments: ["report.pdf"] })
+    expect(await bridge.announce(files.id)).toEqual({ posted: true, fallback: "approval-page-unavailable" })
+    let sends = tg.calls.filter(c => c.method === "sendMessage")
+    expect(plain(String(sends.map(c => String(c.body.text)).join("\n")))).toContain("Files: report.pdf (not sent here)")
+    expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
+
+    tg.calls.length = 0
+    const webview = request({ summary: "Dossier", presentation: "webview" })
+    expect(await bridge.announce(webview.id)).toEqual({ posted: true, fallback: "approval-page-unavailable" })
+    sends = tg.calls.filter(c => c.method === "sendMessage")
+    expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
+    for (const send of sends) {
+      for (const row of (send.body.reply_markup as { inline_keyboard: Keyboard } | undefined)?.inline_keyboard ?? []) {
+        for (const button of row) expect(button.url).toBeUndefined()
+      }
+    }
+    for (const record of [files, webview]) {
+      expect(engine.get(record.id)?.status).toBe("pending")
+    }
+    bridge.stop()
+  })
+
+  it("caps the fallback at eight messages and says on the decision card how much was left out", async () => {
+    const bridge = makeBridge({ announceOnRequested: false, uiBaseUrl: undefined })
+    bridge.start()
+    const record = request({ description: "y".repeat(40_000) })
+    expect(await bridge.announce(record.id)).toEqual({ posted: true, fallback: "approval-page-unavailable" })
+    const sends = tg.calls.filter(c => c.method === "sendMessage")
+    expect(sends).toHaveLength(8)
+    for (const send of sends) {
+      expect(plain(String(send.body.text)).length).toBeLessThanOrEqual(4096)
+    }
+    const last = plain(String(sends[sends.length - 1]!.body.text))
+    expect(last).toMatch(/\[\d+ more characters not shown: no approval page is configured \(approvals\.uiBaseUrl\)\.\]/)
+    expect(last).not.toMatch(CUT)
+    expect(last).toContain("Session: sess_abc")
+    expect(last).toContain(`Expires: ${record.expiresAt}`)
+    expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
+    expect(engine.get(record.id)?.status).toBe("pending")
+    bridge.stop()
+  })
+
+  it("warns about the missing approval page when it announces by itself, and still posts the fallback", async () => {
+    const errors: unknown[] = []
+    const bridge = makeBridge({ uiBaseUrl: undefined, onError: err => errors.push(err) })
+    bridge.start()
+    request({ description: "long text ".repeat(600) })
+    await until(() => tg.calls.some(c => c.method === "sendMessage"))
+    await until(() => errors.length > 0)
+    expect(String((errors[0] as Error).message)).toContain("approvals.uiBaseUrl")
+    const sends = tg.calls.filter(c => c.method === "sendMessage")
+    expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
     bridge.stop()
   })
 
