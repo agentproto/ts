@@ -12,6 +12,7 @@ import type { StoragePort } from "@agentproto/wallet/ports"
 import type { HoldEngine } from "../spend/index.js"
 import type { ConformanceCase } from "../testing/conformance.js"
 import type { ManualClock } from "../testing/fakes.js"
+import { flaky } from "./support.js"
 
 export interface HoldsContractContext {
   /** Fresh, empty journal for one case. */
@@ -25,22 +26,6 @@ export interface HoldsContractContext {
    * `key_conflict` denial (one key, one asset) is checked; when absent, that part of HOLD-14 is skipped.
    */
   engineFor?: (storage: StoragePort, asset: string) => HoldEngine
-}
-
-/** A journal whose `commit` can lose its acknowledgement: the write lands (or not), then the call throws. */
-function flaky(inner: StoragePort, mode: { failNext: "none" | "applied" | "dropped" }): StoragePort {
-  return new Proxy(inner, {
-    get(target, prop, recv) {
-      if (prop !== "commit") return Reflect.get(target, prop, recv)
-      return async (accountId: string, events: WalletEvent[]) => {
-        const m = mode.failNext
-        if (m === "none") return target.commit(accountId, events)
-        mode.failNext = "none"
-        if (m === "applied") await target.commit(accountId, events)
-        throw new Error("commit outcome unknown")
-      }
-    },
-  })
 }
 
 class HoldsContractError extends Error {}

@@ -20,16 +20,16 @@ start-up    ->  assertRailEnv, assertRailCapabilities
 | `payment.ts` | The payment path: check, fact, effect, trace. One `StoragePort.commit`, idempotent by event id, `traceOf`, `listOwed`. |
 | `reclaim.ts` | Refunds (rule 6, never the bonus, cumulative per payment), reversed refunds, and disputes for their amount (freeze, release, reclaim, give back on a late win). |
 | `periods.ts` | Paid subscription periods, the include drops (monthly inside a yearly period), `past_due` and grace. |
-| `grants.ts`, `payer.ts`, `transfers.ts` | Free credits with deterministic keys, who pays (`self`, `hierarchy/v1`), parent to child allocation. |
+| `grants.ts`, `payer.ts`, `transfers.ts` | Free credits with deterministic keys, who pays (`self`, `hierarchy/v1`), parent to child allocation: one operation on a store that implements `commitAcross` (amendment A-ATOMIC), two ordered commits with deterministic ids otherwise, and a replay of the same `ref` finishes what a crash left half done. |
 | `settlement.ts` | `SettlementProvider`: the AIP-49 `SettlementPort` plus `verifyWebhook` and the required `capabilities`; optional `refund`, `check`, `createCheckout`, `createPortalSession`, `syncCatalog`. The facts (`RailFact`). No second settlement interface. |
 | `capabilities.ts` | `assertRailCapabilities`: the start-up check of the offers against what their rails can do. |
 | `return-url.ts` | `assertReturnUrl`: the allow list of return origins every provider applies before a checkout or a portal call. |
 | `webhook.ts` | `handleRailFact` / `handleWebhook`: the dispatch of every fact, and the facts kept until their payment lands. |
 | `registry.ts` | The provider registry, mounted with `makeProviderFamily()` of `@agentproto/provider-kit`; builds a package through its `createProvider` when it exports one. |
 | `rails.ts` | Rail variable names, the start-up guard (rule 24), `test` / `live` mode. |
-| `spend/` | The spend primitives: `createPricer` (`price`), `createDebit` (`debit`), `createShadow` (`shadow`), `createPreflight` (`preflight`), `createCaps` (`caps`). Mechanisms only, with neutral defaults. |
-| `testing/` | In-memory stores, `FakeSettlementProvider`, a reference manifest and the framework-free BILL-* cases. |
-| `contract/` | The contract cases a host or a provider package runs in its CI: spend, holds, and `settlementProviderContractCases` (SET-*). |
+| `spend/` | The spend primitives: `createPricer` (`price`), `createDebit` (`debit`), `createShadow` (`shadow`), `createPreflight` (`preflight`), `createCaps` (`caps`), `createHolds` (`hold`, `settle`, `release`, `sweep`, and the global `listOpenReservations` / `sweepAll` over the store's open-reservations index). Mechanisms only, with neutral defaults. |
+| `testing/` | In-memory stores (journal, multi-account commit, open-reservations index), `FakeSettlementProvider`, a reference manifest and the framework-free BILL-* cases. |
+| `contract/` | The contract cases a host or a provider package runs in its CI: spend, holds, `settlementProviderContractCases` (SET-*), the store's global sweep (STORE-SWEEP, for a store that keeps the open-reservations index) and the transfers between two accounts (TRANSFER, one operation and the cut between the two writes). |
 
 No payment provider lives here. A provider is its own package, `@agentproto/billing-<slug>`, that the registry imports by slug (`BILLING_CATALOG` names the expected ones). The Stripe one is [`@agentproto/billing-stripe`](../billing-stripe): webhooks and money facts, checkout, billing portal, refunds and catalog sync, built through `createProvider` with `providerOptions.stripe`. The other entries of the catalog have no package yet.
 
@@ -69,7 +69,7 @@ Subscription facts are not kept: a `renewal_failed` or `subscription_ended` with
 - `ConvertEdge` has no `excludes`, and `cap` is not enforced (ts#1203). The derived edge carries them on `DerivedConversion`; the host applies the cap itself.
 - No `expire` verb: expiry is `expiresAt` on the lot, a `top-up` grant burns the remainder.
 - `@agentproto/product` types `prepaid-pool` as unit price only and has no `subscription` (AIP-55 amendment, agentproto/agentproto#172): `offerToProduct` handles `one-time` and names the gap for the rest.
-- `StoragePort.commit` is per account: a transfer between two accounts is two commits, ordered and idempotent by id, not one atomic step.
+- `StoragePort.commitAcross` (amendment A-ATOMIC) is optional: a transfer between two accounts is one operation on a store that implements it, and two ordered commits (idempotent by id, the source first) on a store without it.
 
 ## Reading of the draft where it is silent
 
