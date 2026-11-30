@@ -1,6 +1,7 @@
 {
   "journeyFamilies": [
-    "desktop"
+    "desktop",
+    "review"
   ],
   "verbs": {
     "accounts": {
@@ -125,9 +126,6 @@
     },
     "rendezvous": {
       "exception": "relay server entry point, operator-only"
-    },
-    "review": {
-      "exception": "no skill presents this verb yet"
     },
     "run": {
       "skill": "ap-adapters"
