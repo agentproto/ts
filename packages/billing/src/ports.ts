@@ -169,25 +169,68 @@ export type AppendAccountLimit =
  * it has no unit and the clause does not apply to it.
  */
 export interface BillingOverdraftStore {
-  /** Current limit: an integer (0 prepaid), `"unlimited"`, or `undefined` when no entry or the tier was removed (the next tier applies). */
+  /**
+   * Current limit: an integer (0 prepaid), `"unlimited"`, or `undefined` when no entry or the tier was removed
+   * (the next tier applies). On a fiat asset (rule 22 form) it answers `undefined` and does not throw: a fiat
+   * asset provably has no history, so a spend-path check that asks for the limit of the primary asset gets the
+   * absent tier (hence prepaid) instead of an error.
+   */
   getAccountLimit(accountId: string, asset: string): Promise<AccountLimit | undefined>
+  /**
+   * Append one line (a value, `"unlimited"`, or `remove: true`). On a fiat asset (AIP-74 O8, rule 22 form) it
+   * refuses every line with a `FiatAssetLimitError` and writes nothing.
+   */
   appendAccountLimit(accountId: string, asset: string, entry: AppendAccountLimit): Promise<AccountLimitEntry>
-  /** Every entry of the account for the asset, oldest first. */
+  /** Every entry of the account for the asset, oldest first. On a fiat asset it answers `[]` and does not throw (see `getAccountLimit`). */
   listAccountLimitHistory(accountId: string, asset: string): Promise<AccountLimitEntry[]>
 }
 
 /**
- * The asset of a limit, normalised (rule 22): `aip://49/USD`, `USD` and `usd` are one asset, so one history.
- * A bare three-letter code is read as a currency and stored upper case; any other reference keeps its case.
- * Rule 22 only speaks of currencies and a store cannot know whether an asset is fiat, so a non-fiat
- * three-letter asset (`gem`, `GEM`) merges too: name such assets with more than three letters or a
- * `aip://49/` form that is not a bare code. An empty reference is refused (RangeError).
+ * The asset of a limit, normalised (rule 22): the `aip://49/` prefix is removed, surrounding spaces
+ * are trimmed, and a bare three-letter code is upper-cased. `aip://49/usd`, `USD` and `usd` are one asset.
+ * Any other reference keeps its case.
+ *
+ * Rule 22 then calls an asset FIAT when the normalised ref is exactly three letters A-Z, whatever the
+ * declaration: so `gem`, `GEM` and `aip://49/gem` all become `GEM`, which is of fiat form, and a
+ * non-fiat asset of three letters does not exist. A credit takes the `<ORIGIN>_<SYMBOL>` form
+ * (`APP_CREDITS`, `XP`, `G3M`). The stores refuse a limit on a fiat form (`limitWriteAsset`).
+ * An empty reference (`""`, spaces, `aip://49/`) is refused with a RangeError.
  * Every store applies it before keying, inserting or selecting.
  */
 export function normalizeLimitAsset(asset: string): string {
-  const ref = normalizeRef(asset)
+  const ref = normalizeRef(asset.trim()).trim()
   if (ref === "") throw new RangeError(`Invalid account limit asset: ${JSON.stringify(asset)} (empty reference)`)
-  return /^[A-Za-z]{3}$/.test(ref) ? normalizeCurrency(ref) : ref
+  // Rule 22 tests the form AFTER upper-casing: `ıxx` (dotless i) and `ſxx` (long s) become `IXX` and `SXX`,
+  // so they are fiat form too. Testing the form before upper-casing would store them as they are.
+  const upper = normalizeCurrency(ref)
+  return /^[A-Z]{3}$/.test(upper) ? upper : ref
+}
+
+/**
+ * A normalised asset (see `normalizeLimitAsset`) is of FIAT form when it is exactly three letters A-Z
+ * (AIP-74 rule 22): a test of form, no ISO 4217 list is read, so `XXX` and unlisted codes are fiat too.
+ */
+export function isFiatFormAsset(normalizedAsset: string): boolean {
+  return /^[A-Z]{3}$/.test(normalizedAsset)
+}
+
+/** An account limit line (a value, `unlimited` or a removal) on a fiat asset: refused, nothing is written (AIP-74 O8). */
+export class FiatAssetLimitError extends Error {
+  readonly code = "FIAT_ASSET_LIMIT"
+  constructor(readonly asset: string) {
+    super(`No account limit on a fiat asset: ${asset} (AIP-74 O8: a fiat asset has no overdraft)`)
+    this.name = "FiatAssetLimitError"
+  }
+}
+
+/**
+ * The asset a limit WRITE names: normalised, then refused with a `FiatAssetLimitError` when it has the fiat form.
+ * Reads do not use it: see `BillingOverdraftStore`.
+ */
+export function limitWriteAsset(asset: string): string {
+  const normalized = normalizeLimitAsset(asset)
+  if (isFiatFormAsset(normalized)) throw new FiatAssetLimitError(normalized)
+  return normalized
 }
 
 /** Shared by every implementation: a limit is a non-negative safe integer or the word `"unlimited"`. */
