@@ -284,6 +284,12 @@ export class InMemoryTransactionalStore implements StoragePort, BillingStateStor
   private guard(have: WalletEvent[], events: readonly WalletEvent[]): void {
     const ids = new Set(have.map(e => e.id))
     for (const e of events) if (ids.has(e.id)) throw new Error(`duplicate event id ${e.id}`)
+    const lotIds = new Set(have.filter(e => e.kind === "mint" || e.kind === "convert_in").map(e => e.lotId))
+    for (const e of events) {
+      if (e.kind !== "mint" && e.kind !== "convert_in") continue
+      if (lotIds.has(e.lotId)) throw new Error(`lot ${e.lotId} already exists`)
+      lotIds.add(e.lotId)
+    }
     for (const lot of fold([...have, ...events], this.clock.nowMs())) {
       if (lot.remaining - lot.reserved < (lot.floor === undefined ? 0 : (lot.floor ?? -Infinity))) throw new Error(`overdraw on lot ${lot.id}`)
       if (lot.reserved < 0) throw new Error(`negative hold on lot ${lot.id}`)

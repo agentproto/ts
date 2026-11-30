@@ -129,6 +129,8 @@ jobs:
   #                   (scripts/ci-test-shards.mjs): runtime split in two by
   #                   test file (vitest --shard), every other package with a
   #                   test script in exactly one of the 3 weight-balanced rest
+  #   storage-pg      the billing storage contract cases on a real Postgres
+  #                   service, two connections over one database
   #   build-and-test  a tiny aggregate that KEEPS the name "Build + test" and
   #                   the id `build-and-test`: increment-guard's prior-green
   #                   lookup, pr-review's "Wait for Build + test", auto-merge's
@@ -554,15 +556,77 @@ jobs:
           E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 
+  # The STORE-* storage contract cases of AIP-74's Storage section, played on
+  # a real Postgres at TWO connections over one database: the memory reference
+  # adapter checks the guard in JavaScript, so only the real engine proves the
+  # lot table's CHECK constraints refuse what they must (and accept a reserve
+  # on a short lot up to its capacity). The same job plays the suite against a
+  # schema created WITHOUT those constraints and requires the cases to fail:
+  # the constraints are load-bearing.
+  storage-postgres:
+    name: Storage contract (Postgres)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [increment-guard]
+    if: |
+      always() &&
+      needs.increment-guard.outputs.skip_build != 'true'
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-storage-pg
+      cancel-in-progress: ${{ startsWith(github.head_ref, 'changeset-release/') }}
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: billing_store_tests
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        # version read from packageManager field in package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build billing and its dependencies
+        run: pnpm exec turbo run build --filter @agentproto/billing...
+        env:
+          TURBO_API: https://turbo-cache.agentik.net
+          TURBO_TEAM: agentproto-ts
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_SCM_BASE: origin/main
+
+      - name: Run the storage contract cases on Postgres, two connections
+        run: pnpm --filter @agentproto/billing exec vitest run src/__tests__/pg-storage-contract.test.ts
+        env:
+          BILLING_PG_URL: postgres://postgres:postgres@localhost:5432/billing_store_tests
+
   # The single "Build + test" status everything else keys on. Skipped exactly
   # when the pieces above are skipped (same `if`), so increment-guard's
   # chore-only skip still reads as "skipped" to auto-merge and the reviewer's
-  # wait; red if either piece is anything but success.
+  # wait; red if any piece is anything but success.
   build-and-test:
     name: Build + test
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [increment-guard, typecheck, test]
+    needs: [increment-guard, typecheck, test, storage-postgres]
     if: |
       always() &&
       needs.increment-guard.outputs.skip_build != 'true'
@@ -574,10 +638,12 @@ jobs:
         env:
           TYPECHECK: ${{ needs.typecheck.result }}
           TESTS: ${{ needs.test.result }}
+          STORAGE_PG: ${{ needs.storage-postgres.result }}
         run: |
           echo "Type-check + repo gates: $TYPECHECK"
           echo "Tests (all shards):      $TESTS"
-          if [ "$TYPECHECK" != "success" ] || [ "$TESTS" != "success" ]; then
+          echo "Storage contract (Postgres): $STORAGE_PG"
+          if [ "$TYPECHECK" != "success" ] || [ "$TESTS" != "success" ] || [ "$STORAGE_PG" != "success" ]; then
             echo "::error::Build + test is red — see the failing piece above."
             exit 1
           fi
