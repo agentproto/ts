@@ -72,6 +72,8 @@ export type AgentAppPackErrorCode =
   | "digest-mismatch"
   | "invalid-package"
   | "missing-ui"
+  | "forbidden-content"
+  | "invalid-deny-rules"
 
 export class AgentAppPackError extends Error {
   readonly code: AgentAppPackErrorCode
@@ -282,6 +284,129 @@ export const RELEASE_DEFAULT_EXCLUDE: readonly string[] = [
   "**/.env.*",
 ]
 
+/**
+ * Release-mode refusals by file name: internal working notes (briefs,
+ * handoffs, scratch/worklog files) that must never ship in a published
+ * `.agentapp`. Matched on the relative path of every selected file, so they
+ * also catch a file an APP.md `package.include` re-adds.
+ */
+export const RELEASE_FORBIDDEN_PATHS: readonly string[] = [
+  "**/*BRIEF*.md",
+  "**/HANDOFF*.md",
+  "**/*-HANDOFF.md",
+  "**/WORKLOG*",
+  "**/SCRATCH*",
+  "**/.claude/**",
+  "**/CLAUDE.md",
+]
+
+/**
+ * Operator-supplied refusal rules. The names to refuse (private product
+ * names, internal report paths) are NOT part of this package: the caller
+ * supplies them from its own configuration. Both lists are optional.
+ */
+export interface PackDenyRules {
+  /** Globs over the bundle-relative path (same syntax as `package.exclude`). */
+  paths?: string[]
+  /** Regular expression sources, matched case-insensitively against the text
+   *  of every text file that would ship, and against catalog metadata. */
+  content?: string[]
+}
+
+/** One refused file (or metadata field) and the rule that refused it. */
+export interface PackDenyViolation {
+  path: string
+  kind: "path" | "content"
+  /** The glob or regexp source that matched (never the matched text). */
+  rule: string
+}
+
+const MAX_SCANNED_BYTES = 8 * 1024 * 1024
+
+/** Validate caller-supplied deny rules. Throws `invalid-deny-rules`. */
+export function readDenyRules(raw: unknown): PackDenyRules {
+  if (raw === undefined || raw === null) return {}
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new AgentAppPackError("invalid-deny-rules", "deny rules must be an object with `paths` and/or `content`.")
+  }
+  const r = raw as Record<string, unknown>
+  const list = (key: "paths" | "content"): string[] | undefined => {
+    const v = r[key]
+    if (v === undefined) return undefined
+    if (!Array.isArray(v) || v.some((s) => typeof s !== "string" || s.trim() === "")) {
+      throw new AgentAppPackError("invalid-deny-rules", `deny rules \`${key}\` must be an array of non-empty strings.`)
+    }
+    return v as string[]
+  }
+  const paths = list("paths")
+  const content = list("content")
+  for (const src of content ?? []) {
+    try {
+      new RegExp(src, "i")
+    } catch {
+      throw new AgentAppPackError("invalid-deny-rules", `deny rules \`content\` has an invalid regular expression: ${src}`)
+    }
+  }
+  return { ...(paths !== undefined ? { paths } : {}), ...(content !== undefined ? { content } : {}) }
+}
+
+/** Text of a file when it looks like text (no NUL byte), else undefined. */
+async function readIfText(abs: string, size: number): Promise<string | undefined> {
+  if (size > MAX_SCANNED_BYTES) return undefined
+  const buf = await readFile(abs)
+  return buf.subarray(0, 8192).includes(0) ? undefined : buf.toString("utf8")
+}
+
+/**
+ * Check the files that would ship against the built-in working-notes names
+ * (release mode) and the caller's {@link PackDenyRules}. Returns every
+ * violation; the caller decides. `extraText` scans non-file metadata
+ * (catalog entry, listing text) against the content rules.
+ */
+export async function findPackDenyViolations(input: {
+  root: string
+  files: readonly BundleFile[]
+  release: boolean
+  deny?: PackDenyRules
+  extraText?: Readonly<Record<string, string>>
+}): Promise<PackDenyViolation[]> {
+  const pathRules = [...(input.release ? RELEASE_FORBIDDEN_PATHS : []), ...(input.deny?.paths ?? [])].map((glob) => ({
+    glob,
+    re: globToRegExp(glob),
+  }))
+  const contentRules = (input.deny?.content ?? []).map((src) => ({ src, re: new RegExp(src, "i") }))
+  const out: PackDenyViolation[] = []
+  for (const f of input.files) {
+    const p = toPosix(f.path)
+    const byPath = pathRules.find((r) => r.re.test(p))
+    if (byPath !== undefined) {
+      out.push({ path: p, kind: "path", rule: byPath.glob })
+      continue
+    }
+    if (contentRules.length === 0) continue
+    // The path itself is scanned too: a private name in a file name leaks.
+    const text = (await readIfText(join(input.root, f.path), f.size)) ?? ""
+    const hit = contentRules.find((r) => r.re.test(p) || r.re.test(text))
+    if (hit !== undefined) out.push({ path: p, kind: "content", rule: hit.src })
+  }
+  for (const [name, text] of Object.entries(input.extraText ?? {})) {
+    const hit = contentRules.find((r) => r.re.test(text))
+    if (hit !== undefined) out.push({ path: name, kind: "content", rule: hit.src })
+  }
+  return out
+}
+
+/** Throws `forbidden-content` when any violation was found. */
+export function assertNoPackDenyViolations(violations: readonly PackDenyViolation[]): void {
+  if (violations.length === 0) return
+  const lines = violations.map((v) => `  ${v.path} (${v.kind} rule: ${v.rule})`)
+  throw new AgentAppPackError(
+    "forbidden-content",
+    `refusing to pack: ${violations.length} file(s) must not ship in a published bundle ` +
+      `(internal working notes or a refused name):\n${lines.join("\n")}`,
+  )
+}
+
 /** APP.md `package` block — what a `.agentapp` ships. All fields optional. */
 export interface AppPackageRules {
   /** When set, only files matching one of these globs ship (APP.md and the
@@ -394,12 +519,18 @@ function uiRelPath(front: Record<string, unknown>): string | undefined {
  * `package.stripBuild`). `.agentproto/APP.md`, the `ui.path` entry and the
  * files under its sibling `assets/` dir always ship. Only the selected files
  * are staged, and the SHA covers the staged bytes (so a rewritten APP.md is
- * what gets hashed).
+ * what gets hashed). Before staging, the selection is checked: in release
+ * mode a file named like internal working notes
+ * ({@link RELEASE_FORBIDDEN_PATHS}) is refused, and the caller's `deny`
+ * rules (path globs, content patterns) apply in every mode; any hit throws
+ * `forbidden-content` listing every offending file.
  */
 export async function packApp(input: {
   appDir: string
   out?: string
   release?: boolean
+  /** Caller-supplied refusal rules (see {@link PackDenyRules}). */
+  deny?: PackDenyRules
 }): Promise<{ file: string; manifest: AgentAppManifest }> {
   const appDirAbs = resolve(input.appDir)
   const release = input.release === true
@@ -450,6 +581,15 @@ export async function packApp(input: {
         "(`agentproto app build <appDir>`, or `agentproto app pack --release`, which runs `ui.build`).",
     )
   }
+
+  assertNoPackDenyViolations(
+    await findPackDenyViolations({
+      root: appDirAbs,
+      files: selected,
+      release,
+      ...(input.deny !== undefined ? { deny: input.deny } : {}),
+    }),
+  )
 
   const stripBuild = rules.stripBuild ?? release
 
