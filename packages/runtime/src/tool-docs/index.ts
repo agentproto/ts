@@ -7,6 +7,7 @@ import { reviewToolDoc } from "./review.js"
 import type { ToolFamilyDoc } from "./types.js"
 
 export { LEGACY_UNDOCUMENTED_TOOLS } from "./legacy.js"
+export { isDeprecatedDescription, missingKeys } from "./check-helpers.js"
 export { defineToolFamilyDoc } from "./types.js"
 export type {
   CliCommandDoc,

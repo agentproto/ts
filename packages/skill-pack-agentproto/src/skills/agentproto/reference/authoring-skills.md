@@ -129,6 +129,12 @@ one the generated blocks use:
 {"tool": "desktop_conversation_list", "args": {"app": "claude", "limit": 20}}
 ```
 
+Every such call is validated twice: against the tool's JSON schema (unknown
+keys, required fields, enums, deprecated fields) and with the tool's real zod
+schema. A value the zod schema rejects, or a key it would silently drop, fails
+the test. So give a complete, valid example: free-form fields such as `prompt`,
+`access` or `mcpServers` are checked too, not stripped from the example.
+
 **What the checks do not see.** The generated blocks come from the tool schema
 and the family docs, and the tests validate examples against them. They do not
 catch:
