@@ -112,7 +112,7 @@ export function planCompensation(
     if (!debtLot || debtLot.remaining >= 0) continue
     let due = -debtLot.remaining
     const owned = lots
-      .filter((l: Lot) => l.asset === asset && l.id !== debtId && (l.restriction?.length ?? 0) === 0 && (l.floor === undefined || l.floor === 0) && !(l.expiresAt !== undefined && l.expiresAt <= at))
+      .filter((l: Lot) => l.asset === asset && l.id !== debtId && (l.restriction?.length ?? 0) === 0 && !(l.expiresAt !== undefined && l.expiresAt <= at))
       .map((l: Lot) => ({ lot: l, free: l.remaining - l.reserved }))
       .filter(x => x.free > 0)
       .sort((x, y) => (x.lot.expiresAt ?? Infinity) - (y.lot.expiresAt ?? Infinity) || x.lot.createdAt - y.lot.createdAt)

@@ -279,6 +279,23 @@ describe("O3: the payment that lands credits extinguishes the debt in the same c
     expect(burns.map(b => [b.lotId, b.amount])).toEqual([["soon", 50_000], ["old", 50_000]])
     expect((await w.lots("u1")).find(l => l.id === "soon")?.expiresAt).toBe(exp)
   })
+  it("O3 counts the credits a lot holds (remaining - reserved), floor is not part of it: a bounded short lot holding credits compensates, one holding none does not", async () => {
+    const w = world()
+    await w.debt("u1", 100_000)
+    await w.storage.commit("u1", [
+      { id: "short:m", accountId: "u1", kind: "mint", asset: CREDITS, partitionId: `${CREDITS}:purchased`, restriction: [], amount: 500, lotId: "short", floor: -100, occurredAt: T0 - 3 },
+      // holds no credits: mint 0, drawn 30 into its floor (remaining -30)
+      { id: "empty:m", accountId: "u1", kind: "mint", asset: CREDITS, partitionId: `${CREDITS}:purchased`, restriction: [], amount: 0, lotId: "empty", floor: -50, occurredAt: T0 - 2 },
+      { id: "empty:b", accountId: "u1", kind: "burn", asset: CREDITS, partitionId: `${CREDITS}:purchased`, restriction: [], amount: 30, lotId: "empty", occurredAt: T0 - 2 },
+    ] as WalletEvent[])
+    await applyPayment(w.deps, w.pay("credits_2400", 2000, "u1"))
+    const burns = (await w.storage.loadEvents("u1")).filter(e => e.id.includes(":comp:burn:"))
+    expect(burns.map(b => [b.lotId, b.amount])).toEqual([["short", 500], [expect.stringMatching(/:cin$/), 99_500]])
+    const lots = await w.lots("u1")
+    expect(lots.find(l => l.id === "short")?.remaining).toBe(0)
+    expect(lots.find(l => l.id === "empty")?.remaining).toBe(-30)
+    expect(lots.find(l => l.id === debtLotId("u1", CREDITS))?.remaining).toBe(0)
+  })
   it("no debt: the payment writes exactly what it wrote before", async () => {
     const w = world()
     const f = w.pay("credits_2400", 2000, "u1")
