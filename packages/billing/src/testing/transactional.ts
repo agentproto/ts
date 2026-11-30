@@ -11,7 +11,7 @@
  *     const deps = { manifest, storage: store, clock, state: store }
  */
 import { AsyncLocalStorage } from "node:async_hooks"
-import { fold, spendableBalance, type Lot, type WalletEvent } from "@agentproto/wallet"
+import { assertRepayGuard, fold, spendableBalance, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, StoragePort } from "@agentproto/wallet/ports"
 import type { AccessRecord, BillingStateStore, DeferredFact, PeriodRecord } from "../ports.js"
 
@@ -298,6 +298,7 @@ export class InMemoryTransactionalStore implements StoragePort, BillingStateStor
       if (lotIds.has(e.lotId)) throw new Error(`lot ${e.lotId} already exists`)
       lotIds.add(e.lotId)
     }
+    assertRepayGuard(have, events, this.clock.nowMs())
     for (const lot of fold([...have, ...events], this.clock.nowMs())) {
       if (lot.remaining - lot.reserved < (lot.floor === undefined ? 0 : (lot.floor ?? -Infinity))) throw new Error(`overdraw on lot ${lot.id}`)
       if (lot.reserved < 0) throw new Error(`negative hold on lot ${lot.id}`)

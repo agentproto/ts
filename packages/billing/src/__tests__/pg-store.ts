@@ -238,6 +238,16 @@ export class PgStorage implements StoragePort {
         case "transfer":
           await this.updateLot(client, accountId, e, "remaining = remaining - $3")
           break
+        case "repay": {
+          // STORE-REPAY-GUARD: a short lot only, and its remaining stays at most 0.
+          const res = await client.query(
+            `UPDATE ${id(this.schema, "lot")} SET remaining = remaining + $3
+             WHERE account_id = $1 AND lot_id = $2 AND (floor IS NULL OR floor < 0) AND remaining + $3 <= 0`,
+            [accountId, e.lotId, e.amount],
+          )
+          if (res.rowCount !== 1) throw new Error(`repay refused on lot ${e.lotId}`)
+          break
+        }
         case "reserve":
           await this.updateLot(client, accountId, e, "reserved = reserved + $3")
           break

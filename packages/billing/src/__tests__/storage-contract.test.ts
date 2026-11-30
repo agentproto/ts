@@ -3,7 +3,7 @@ import { fold, spendableBalance, type WalletEvent } from "@agentproto/wallet"
 import type { StoragePort } from "@agentproto/wallet/ports"
 import { createMemoryCapMeter, type CapEntry, type CapMeter } from "../spend/index.js"
 import { storageContractCases, type StorageContractContext } from "../contract/index.js"
-import { InMemoryStorage, ManualClock, MemoryStore } from "../testing/index.js"
+import { InMemoryStorage, InMemoryTransactionalStore, ManualClock, MemoryStore } from "../testing/index.js"
 
 /**
  * The STORE-* storage contract cases of AIP-74's Storage section, played on the
@@ -169,6 +169,19 @@ function acrossWithoutLotGuard(storage: InMemoryStorage, backing: MemoryStore): 
   })
 }
 
+/** A store whose commit lets a `repay` through unchecked (no STORE-REPAY-GUARD), every other event guarded as usual. */
+function repayWithoutGuard(storage: InMemoryStorage, backing: MemoryStore): StoragePort {
+  return new Proxy(storage, {
+    get(target, prop, recv) {
+      if (prop !== "commit") return Reflect.get(target, prop, recv)
+      return async (accountId: string, events: readonly WalletEvent[]) => {
+        if (events.some(e => e.kind === "repay")) backing.apply(accountId, events)
+        else await target.commit(accountId, events)
+      }
+    },
+  })
+}
+
 /** The classic non-atomic counter: read the table, yield, write the read plus this entry. Two concurrent adds, one lost. */
 function lostUpdateMeter(): CapMeter {
   let entries = new Map<string, CapEntry>()
@@ -221,6 +234,21 @@ describe("storage contract, red first: each case fails on a store that violates 
       return { a: acrossWithoutLotGuard(a, backing), b: new InMemoryStorage(clock, { store: backing }) }
     }
     await expect(run("STORE-MINT-ZERO", ctx(acrossBroken))).rejects.toThrow(/multi-account commit.*accepted what it must refuse/)
+  })
+  it("STORE-REPAY-GUARD fails on a store that lets a repay cross zero or hit a whole lot", async () => {
+    const unguarded = (): { a: StoragePort; b: StoragePort } => {
+      const backing = new MemoryStore()
+      const a = new InMemoryStorage(clock, { store: backing })
+      return { a: repayWithoutGuard(a, backing), b: new InMemoryStorage(clock, { store: backing }) }
+    }
+    await expect(run("STORE-REPAY-GUARD", ctx(unguarded))).rejects.toThrow(/accepted what it must refuse/)
+  })
+  it("STORE-REPAY-GUARD holds on the transactional reference store too, as the other reference stores", async () => {
+    const tx = () => {
+      const store = new InMemoryTransactionalStore(clock)
+      return { a: store, b: store }
+    }
+    await run("STORE-REPAY-GUARD", ctx(tx))
   })
   it("STORE-RESERVE-SHORT fails on a store that bounds a reserve by the remaining", async () => {
     await expect(run("STORE-RESERVE-SHORT", ctx(broken(boundByRemaining)))).rejects.toThrow(/no remaining left/)

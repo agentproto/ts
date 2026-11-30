@@ -40,7 +40,7 @@ export interface StoragePort {
    * Append events and apply their lot deltas for one account, atomically and
    * serialized against concurrent commits on the SAME account. Throws if the
    * resulting projection would break the storage guard, and then writes
-   * nothing. Three clauses:
+   * nothing. Four clauses:
    *
    * - **Never below the floor.** A commit that would drive any lot's
    *   `remaining − reserved` below that lot's floor is refused (an absent
@@ -57,6 +57,13 @@ export interface StoragePort {
    *   event whose `lotId` already exists in the projection is refused: the fold
    *   would silently replace the lot, rewriting history. Nothing in the kit
    *   re-creates a lot, so a kit-driven path never trips this.
+   *
+   * - **A repay never crosses zero and never touches a whole lot
+   *   (STORE-REPAY-GUARD).** A `repay` event is refused unless the lot it
+   *   names carries a negative or `null` floor, and unless the lot's
+   *   `remaining` after the event would be at most 0: a `repay` raises a
+   *   remaining back towards zero, it never mints and never subsidises a
+   *   whole lot.
    *
    * Inside a `withAccount` unit of the same account this enlists in the unit:
    * the events are staged and land when the unit ends; a commit for ANOTHER

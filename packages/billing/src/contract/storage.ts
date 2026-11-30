@@ -136,6 +136,39 @@ export function storageContractCases(ctx: StorageContractContext): ConformanceCa
       },
     },
     {
+      name: "STORE-REPAY-GUARD a repay raises a short lot back towards zero, never past it, and never touches a whole lot",
+      run: async () => {
+        const { a, b } = ctx.store()
+        const remaining = async (lot: string) => (await b.loadLots(ACCT)).find(l => l.id === lot)?.remaining
+        // A short lot (null floor) drawn to -300: a repay within the debt is accepted.
+        await a.commit(ACCT, [ev("mint", 0, "D", { id: "d0", floor: null })])
+        await a.commit(ACCT, [ev("burn", 300, "D", { id: "d1" })])
+        await a.commit(ACCT, [ev("repay", 100, "D", { id: "d2" })])
+        eq(await remaining("D"), -200, "the repaid short lot")
+        // Past zero: refused, and nothing lands.
+        await refused(() => a.commit(ACCT, [ev("repay", 300, "D", { id: "d3" })]), b, "a repay that would pass above 0")
+        eq(await remaining("D"), -200, "the refused repay changed the lot")
+        // Exactly to zero: accepted (at most 0). A bounded negative floor counts as short too.
+        await a.commit(ACCT, [ev("repay", 200, "D", { id: "d4" })])
+        eq(await remaining("D"), 0, "the debt settled to zero")
+        await a.commit(ACCT, [ev("mint", 0, "B", { id: "bb0", floor: -500 })])
+        await a.commit(ACCT, [ev("burn", 50, "B", { id: "bb1" })])
+        await a.commit(ACCT, [ev("repay", 50, "B", { id: "bb2" })])
+        eq(await remaining("B"), 0, "the bounded short lot settled")
+        // A whole lot (floor 0): nothing to repay, refused even for 1.
+        await a.commit(ACCT, [ev("mint", 100, "W", { id: "w0" })])
+        await refused(() => a.commit(ACCT, [ev("repay", 1, "W", { id: "w1" })]), b, "a repay on a whole lot")
+        // A lot with a negative floor but a positive remaining is not a debt: refused.
+        await a.commit(ACCT, [ev("mint", 100, "P", { id: "p0", floor: -50 })])
+        await refused(() => a.commit(ACCT, [ev("repay", 1, "P", { id: "p1" })]), b, "a repay on a lot holding credits")
+        // A lot that does not exist: refused.
+        await refused(() => a.commit(ACCT, [ev("repay", 1, "NOPE", { id: "n1" })]), b, "a repay on an unknown lot")
+        // The same inside one commit: the guard judges each event in order, the second one crosses zero.
+        await a.commit(ACCT, [ev("burn", 100, "D", { id: "d5" })])
+        await refused(() => a.commit(ACCT, [ev("repay", 60, "D", { id: "d6" }), ev("repay", 60, "D", { id: "d7" })]), b, "two repays that together cross zero")
+      },
+    },
+    {
       name: "STORE-RESERVE-SHORT a reserve on a lot drawn below zero is accepted up to its capacity, never past it, and a null floor carries no bound",
       run: async () => {
         const { a, b } = ctx.store()

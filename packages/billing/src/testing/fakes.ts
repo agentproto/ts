@@ -2,7 +2,7 @@
  * In-memory stand-ins for the ports and a fake payment provider, for tests and
  * for a provider package's own conformance run. No network, no key, no model.
  */
-import { fold, spendableBalance, type Lot, type WalletEvent } from "@agentproto/wallet"
+import { assertRepayGuard, fold, spendableBalance, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, SettlementResult, StoragePort } from "@agentproto/wallet/ports"
 import type { OpenReservation } from "../spend/index.js"
 import type { AccessRecord, BillingStateStore, DeferredFact, PeriodRecord } from "../ports.js"
@@ -199,6 +199,7 @@ export class InMemoryStorage implements StoragePort {
       if (lotIds.has(e.lotId)) throw new Error(`lot ${e.lotId} already exists`)
       lotIds.add(e.lotId)
     }
+    assertRepayGuard(have, events, this.clock.nowMs())
     this.assertFoldable([...have, ...events])
   }
   /**
