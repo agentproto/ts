@@ -177,3 +177,44 @@ describe("checkpoint", () => {
     expect(holds.checkpoint(r.hold, 950).action).toBe("cutoff")
   })
 })
+
+describe("holds: the open reservations of every account", () => {
+  it("lists the open holds across accounts, oldest first, and sweepAll closes exactly the old ones", async () => {
+    const clock = new ManualClock(T0)
+    const storage = new InMemoryStorage(clock)
+    for (const acct of ["a", "b"]) {
+      await storage.commit(acct, [{ id: `mint:${acct}`, accountId: acct, kind: "mint", asset: ASSET, partitionId: "main", restriction: [], amount: 1_000, lotId: "lot", occurredAt: T0 }])
+    }
+    const holds = createHolds({ storage, clock }, { asset: ASSET })
+    await holds.hold({ accountId: "a", key: "old", amount: 300 })
+    clock.advance(60 * 60_000)
+    await holds.hold({ accountId: "b", key: "fresh", amount: 200 })
+    expect(await holds.listOpenReservations()).toMatchObject({
+      status: "ok",
+      reservations: [
+        { accountId: "a", holdId: "old", occurredAt: T0 },
+        { accountId: "b", holdId: "fresh", occurredAt: T0 + 60 * 60_000 },
+      ],
+    })
+    const swept = await holds.sweepAll({ olderThanMs: 30 * 60_000 })
+    expect(swept).toMatchObject({ status: "ok", swept: [{ accountId: "a", holdId: "old" }] })
+    expect(await storage.spendableBalance("a", ASSET)).toBe(1_000)
+    expect(await storage.spendableBalance("b", ASSET)).toBe(800)
+    expect(await holds.sweepAll({ olderThanMs: 30 * 60_000 })).toMatchObject({ status: "ok", swept: [] })
+  })
+  it("answers unsupported to the global verbs on a store that keeps no open-reservations index", async () => {
+    const clock = new ManualClock(T0)
+    const storage = new InMemoryStorage(clock)
+    await storage.commit("a", [{ id: "m", accountId: "a", kind: "mint", asset: ASSET, partitionId: "main", restriction: [], amount: 1_000, lotId: "lot", occurredAt: T0 }])
+    // A store seen without the index, like a host adapter that has not added it yet.
+    const bare = Object.create(storage) as InMemoryStorage
+    ;(bare as unknown as { listOpenReservations?: unknown }).listOpenReservations = undefined
+    const holds = createHolds({ storage: bare, clock }, { asset: ASSET })
+    await holds.hold({ accountId: "a", key: "k", amount: 100 })
+    expect(await holds.listOpenReservations()).toEqual({ status: "unsupported" })
+    expect(await holds.sweepAll({ olderThanMs: 1 })).toEqual({ status: "unsupported" })
+    // The per-account sweep still answers.
+    clock.advance(3_600_000)
+    expect(await holds.sweep("a", { olderThanMs: 1 })).toEqual(["k"])
+  })
+})

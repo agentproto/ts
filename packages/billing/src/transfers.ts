@@ -3,10 +3,16 @@
  *
  * Two journals are touched, the parent's (a `transfer` leg out of the lot) and
  * the child's (a `mint` carrying the origin lot's expiry, `expiry: inherit`).
- * `StoragePort.commit` is per account, so the two commits are not one atomic
- * step: the parent leg goes first and both carry deterministic ids, so a retry
- * finishes what a crash left half done: the destination leg is rebuilt from
- * the recorded `out` events and committed before the replay is answered.
+ * Both legs carry deterministic ids derived from the transfer's `ref`, so a
+ * replay finishes what a crash left half done: the destination leg is rebuilt
+ * from the recorded `out` events and committed before the replay is answered.
+ *
+ * One operation when the store can commit across accounts (`commitAcross`,
+ * amendment A-ATOMIC): both legs land together or not at all, and no reader
+ * can observe the value gone from the parent and not yet in the child. On a
+ * store without it the two legs are two ordered commits, the parent's first.
+ * On both paths a write whose outcome is unknown answers `uncertain`, never a
+ * guess: replay the same `ref` to learn what landed and finish the movement.
  */
 import { fold, type Lot } from "@agentproto/wallet"
 import { serial } from "./payment.js"
@@ -22,7 +28,13 @@ export interface TransferRequest {
   at?: number
 }
 
-export async function applyTransfer(deps: BillingDeps, req: TransferRequest): Promise<{ moved: number; status: "applied" | "replayed" | "refused"; reason?: string }> {
+export interface TransferResult {
+  moved: number
+  status: "applied" | "replayed" | "refused" | "uncertain"
+  reason?: string
+}
+
+export async function applyTransfer(deps: BillingDeps, req: TransferRequest): Promise<TransferResult> {
   const t = deps.manifest.transfers
   if (!t || !t.allow.includes(req.kind)) return { moved: 0, status: "refused", reason: `transfer '${req.kind}' is not allowed` }
   return serial(`transfer:${req.ref}`, async () => {
@@ -58,7 +70,13 @@ export async function applyTransfer(deps: BillingDeps, req: TransferRequest): Pr
           origin: o.origin,
         })
       }
-      if (missing.length > 0) await deps.storage.commit(dst, missing)
+      if (missing.length > 0) {
+        try {
+          await deps.storage.commit(dst, missing)
+        } catch {
+          return { moved: 0, status: "uncertain" as const, reason: "outcome_unknown" }
+        }
+      }
       return { moved: 0, status: "replayed" as const }
     }
     const allowed = new Set(t.from ?? [])
@@ -77,8 +95,22 @@ export async function applyTransfer(deps: BillingDeps, req: TransferRequest): Pr
       need -= take
     }
     if (need > 0) return { moved: 0, status: "refused" as const, reason: `only ${req.amount - need} available` }
-    await deps.storage.commit(src, out)
-    await deps.storage.commit(dst, into)
+    // One operation on a store that commits across accounts (amendment
+    // A-ATOMIC); two ordered commits on a store without it, the source first.
+    // The legs keep their deterministic ids either way, so a replay converges
+    // to the same answers on both paths.
+    const across = deps.storage.commitAcross?.bind(deps.storage)
+    try {
+      if (across) await across([{ accountId: src, events: out }, { accountId: dst, events: into }])
+      else {
+        await deps.storage.commit(src, out)
+        await deps.storage.commit(dst, into)
+      }
+    } catch {
+      // The write may have landed before the error: never guess, and never
+      // throw past a money write. Replay the same ref to finish the movement.
+      return { moved: 0, status: "uncertain" as const, reason: "outcome_unknown" }
+    }
     return { moved: req.amount, status: "applied" as const }
   })
 }

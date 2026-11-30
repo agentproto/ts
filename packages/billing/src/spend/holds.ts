@@ -6,7 +6,10 @@
  *   hold        -> `reserve` on the lots that can pay (owned first, the overdraft last, then soonest expiry, then oldest)
  *   settle      -> `capture` min(actual, reserved), `release` the rest (one commit)
  *   release     -> `release` everything that is still held
- *   sweep       -> release the holds a crash left open
+ *   sweep       -> release the holds a crash left open, on one account
+ *   sweepAll    -> the same, on every account at once, through the store's
+ *                  open-reservations index (the host application's sweep index);
+ *                  `listOpenReservations` is the same index as a query
  *   reconcile   -> what the journal proves about one hold (never a guess)
  *
  * Invariants the host's rules cannot bypass (the host decides amounts, this executes):
@@ -63,6 +66,36 @@ export interface HoldRef {
 }
 
 /**
+ * One open reservation, wherever it is: the store's index answers one for
+ * every hold that is still open, on any account.
+ */
+export interface OpenReservation {
+  accountId: string
+  /** The hold's idempotency key: the `correlationId` of its reserve events. */
+  holdId: string
+  /** When the reservation was taken: the first reserve event's `occurredAt`. */
+  occurredAt: number
+}
+
+/**
+ * The store's index of open reservations, the sweep index of the host
+ * application: every hold that is still open, across every account. A store
+ * answers from an index (status, age) and never by scanning the journals; a
+ * store without it keeps the per-account `sweep` and answers `unsupported` to
+ * the global verbs.
+ */
+export interface ReservationsIndex {
+  /** Every open reservation across every account, oldest first. */
+  listOpenReservations(): Promise<OpenReservation[]>
+}
+
+/** `unsupported`: the store keeps no open-reservations index. */
+export type OpenReservationsResult = { status: "ok"; reservations: OpenReservation[] } | { status: "unsupported" }
+
+/** The holds a global sweep closed. `unsupported`: the store keeps no open-reservations index. */
+export type SweepAllResult = { status: "ok"; swept: OpenReservation[] } | { status: "unsupported" }
+
+/**
  * `ok` stays the single gate for starting work: only `status: "reserved"` has `ok: true`.
  * `uncertain` (the journal threw, the write may or may not have landed) is `ok: false`.
  */
@@ -105,6 +138,13 @@ export interface HoldEngine {
   release(hold: HoldRef): Promise<SettleResult>
   /** Release every hold on the account that is still open and older than `olderThanMs`. Returns their keys. */
   sweep(accountId: string, opts: { olderThanMs: number }): Promise<string[]>
+  /** The open reservations of every account, oldest first, read through the store's index. `unsupported` when the store keeps no index. */
+  listOpenReservations(): Promise<OpenReservationsResult>
+  /**
+   * Release every hold older than `olderThanMs` on EVERY account, and return what was closed.
+   * `unsupported` when the store keeps no open-reservations index: the per-account `sweep` still works.
+   */
+  sweepAll(opts: { olderThanMs: number }): Promise<SweepAllResult>
   /** The state of one hold, read from the journal by its key. Proof only: a hold nothing wrote is `absent`, never assumed. */
   reconcile(accountId: string, holdId: string): Promise<ReconcileResult>
 }
@@ -125,6 +165,12 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
   // A metered action is the cost of the agent existing, never a chosen payment: always passive.
   const intent = "passive" as const
   const lane = (accountId: string) => `spend:${accountId}`
+
+  // The store's open-reservations index, when it keeps one (the host application's sweep index).
+  const openList = (): Promise<OpenReservation[] | undefined> => {
+    const s = deps.storage as Partial<ReservationsIndex>
+    return typeof s.listOpenReservations === "function" ? s.listOpenReservations.call(deps.storage) : Promise.resolve(undefined)
+  }
 
   async function close(hold: HoldRef, actual: number): Promise<SettleResult> {
     // Invariant: never guess an amount. A non-number would capture 0 or everything.
@@ -241,6 +287,32 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
         if (!r.replayed && r.status !== "uncertain") swept.push(key)
       }
       return swept
+    },
+
+    async listOpenReservations() {
+      const listed = await openList()
+      return listed ? { status: "ok" as const, reservations: listed } : { status: "unsupported" as const }
+    },
+
+    async sweepAll({ olderThanMs }) {
+      const listed = await openList()
+      if (!listed) return { status: "unsupported" as const }
+      const now = deps.clock.nowMs()
+      const swept: OpenReservation[] = []
+      for (const o of listed) {
+        if (now - o.occurredAt < olderThanMs) continue
+        // The index is a projection: what the journal proves wins. Nothing
+        // reserved under the key, or a hold its owner already closed, is not
+        // ours to sweep; `close` still replays against the journal, so a hold
+        // settled between the listing and the close is not reported either.
+        const mine = (await deps.storage.loadEvents(o.accountId)).filter(e => e.correlationId === o.holdId)
+        const first = mine.find(e => e.kind === "reserve")
+        if (!first || mine.some(e => e.kind === "capture" || e.kind === "release")) continue
+        const draws = drawsOf(mine, o.holdId)
+        const r = await close({ holdId: o.holdId, accountId: o.accountId, asset: first.asset, reserved: draws.reduce((s, d) => s + d.amount, 0), draws, createdAt: first.occurredAt }, 0)
+        if (!r.replayed && r.status !== "uncertain") swept.push(o)
+      }
+      return { status: "ok" as const, swept }
     },
   }
 }

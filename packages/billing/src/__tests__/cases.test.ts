@@ -148,17 +148,20 @@ describe("case 4: Acme, an organization funds its groups; packs in EUR and USD a
     expect(await resolvePayer(w.m, dir, "me", strat)).toMatchObject({ ok: true, payerId: "me" })
     expect(await resolvePayer(w.m, dir, "me")).toMatchObject({ ok: false })
   })
-  it("a crash between the two commits loses nothing: the retry mints the child leg from the recorded out leg", async () => {
+  it("a crash between the two commits loses nothing: the transfer answers uncertain and the retry mints the child leg from the recorded out leg", async () => {
     const w = world("acme", "stripe")
     await applyPayment(w.deps, w.pay("starter_eur", 1000, "EUR", { organizationId: "org", groupId: "g", userId: "u" }))
     const req: TransferRequest = { kind: "allocate", ref: "alloc-crash", parentId: "org:g:u", childId: "group-crash", amount: 50_000 }
-    // A storage that dies after the source leg was committed, before the destination leg.
+    // A storage seen without the multi-account commit that dies after the source
+    // leg was committed, before the destination leg.
     const crash: StoragePort = Object.create(w.storage) as StoragePort
+    ;(crash as { commitAcross?: unknown }).commitAcross = undefined
     crash.commit = async (accountId: string, events: readonly WalletEvent[]): Promise<void> => {
       if (accountId === req.childId) throw new Error("crash between the two commits")
       return w.storage.commit(accountId, events)
     }
-    await expect(applyTransfer({ ...w.deps, storage: crash }, req)).rejects.toThrow(/crash/)
+    const cut = await applyTransfer({ ...w.deps, storage: crash }, req)
+    expect(cut).toMatchObject({ status: "uncertain", moved: 0 })
     expect(await balance(w, "org:g:u")).toBe(118_000 + 11_800 - 50_000) // the source leg is committed
     expect(await balance(w, "group-crash")).toBe(0) // the destination leg is not
     const retry = await applyTransfer(w.deps, req)

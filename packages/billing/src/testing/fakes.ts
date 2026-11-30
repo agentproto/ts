@@ -4,6 +4,7 @@
  */
 import { fold, spendableBalance, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, SettlementResult, StoragePort } from "@agentproto/wallet/ports"
+import type { OpenReservation } from "../spend/index.js"
 import type { AccessRecord, BillingStateStore, DeferredFact, PeriodRecord } from "../ports.js"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import type { SettlementEvents } from "../contract/settlement.js"
@@ -58,6 +59,49 @@ export class InMemoryStorage implements StoragePort {
       if (lot.reserved < 0) throw new Error(`negative hold on lot ${lot.id}`)
     }
     this.journals.set(accountId, next)
+  }
+  /**
+   * The multi-account commit (amendment A-ATOMIC), the way a transactional
+   * adapter must do it: the events of every account land together or none does.
+   * Everything is validated on the merged journals first, so a failure writes
+   * nothing anywhere.
+   */
+  async commitAcross(entries: ReadonlyArray<{ accountId: string; events: readonly WalletEvent[] }>): Promise<void> {
+    const merged = new Map<string, WalletEvent[]>()
+    for (const { accountId, events } of entries) merged.set(accountId, [...(merged.get(accountId) ?? []), ...events])
+    const next = new Map<string, WalletEvent[]>()
+    for (const [accountId, add] of merged) {
+      const have = this.journals.get(accountId) ?? []
+      const ids = new Set(have.map(e => e.id))
+      for (const e of add) if (ids.has(e.id)) throw new Error(`duplicate event id ${e.id}`)
+      next.set(accountId, [...have, ...add])
+    }
+    for (const journal of next.values()) {
+      for (const lot of fold(journal, this.clock.nowMs())) {
+        if (lot.remaining - lot.reserved < (lot.floor === undefined ? 0 : (lot.floor ?? -Infinity))) throw new Error(`overdraw on lot ${lot.id}`)
+        if (lot.reserved < 0) throw new Error(`negative hold on lot ${lot.id}`)
+      }
+    }
+    for (const [accountId, journal] of next) this.journals.set(accountId, journal)
+  }
+  /**
+   * The open-reservations index (the host application's sweep index): every
+   * hold that is still open, across every account, oldest first. In memory it
+   * reads the journals; a real store answers from an index of open holds
+   * (status, age), never by scanning every journal.
+   */
+  async listOpenReservations(): Promise<OpenReservation[]> {
+    const out: OpenReservation[] = []
+    for (const [accountId, events] of this.journals) {
+      const closed = new Set(events.filter(e => e.kind === "capture" || e.kind === "release").map(e => e.correlationId))
+      const seen = new Set<string>()
+      for (const e of events) {
+        if (e.kind !== "reserve" || !e.correlationId || closed.has(e.correlationId) || seen.has(e.correlationId)) continue
+        seen.add(e.correlationId)
+        out.push({ accountId, holdId: e.correlationId, occurredAt: e.occurredAt })
+      }
+    }
+    return out.sort((a, b) => a.occurredAt - b.occurredAt)
   }
   async spendableBalance(accountId: string, asset: string): Promise<number> {
     return spendableBalance(fold(this.journals.get(accountId) ?? [], this.clock.nowMs()), asset, this.clock.nowMs())

@@ -43,6 +43,18 @@ export interface StoragePort {
   commit(accountId: string, events: readonly WalletEvent[]): Promise<void>
 
   /**
+   * Optional (amendment A-ATOMIC): append the events of SEVERAL accounts in
+   * one atomic step — every account's events land together, or none does.
+   * MUST be serialized against a per-account `commit` on every account it
+   * touches, and throws on the same conditions as `commit`. A transfer
+   * between two accounts is then one operation: no reader can observe the
+   * value gone from one journal and not yet in the other. A store without it
+   * keeps the per-account `commit`: the two legs of a transfer are two
+   * ordered commits, finished by a replay.
+   */
+  commitAcross?(entries: ReadonlyArray<{ accountId: string; events: readonly WalletEvent[] }>): Promise<void>
+
+  /**
    * Spendable balance for an asset on an account (Σ remaining − reserved over
    * live lots). The single accessor all readers route through (P6).
    */
