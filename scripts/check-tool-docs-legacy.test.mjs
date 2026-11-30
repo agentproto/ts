@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { LEGACY_FILE, check, findAdded } from "./check-tool-docs-legacy.mjs"
+import { LEGACY_FILE, UnknownRefError, check, findAdded } from "./check-tool-docs-legacy.mjs"
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "check-tool-docs-legacy.mjs")
 const list = (...names) => `export const LEGACY_UNDOCUMENTED_TOOLS = [\n${names.map((n) => `  "${n}",\n`).join("")}]\n`
@@ -76,4 +76,22 @@ test("CLI exit codes: 1 on add, 0 otherwise", (t) => {
   }
   assert.equal(exec(bad), 1)
   assert.equal(exec(ok), 0)
+})
+
+test("unknown base ref -> error, not a silent skip", (t) => {
+  const root = repo(t, { base: list("a"), head: list("a", "b") })
+  const cwd = process.cwd()
+  process.chdir(root)
+  try {
+    assert.throws(() => check({ base: "origin/nope" }), UnknownRefError)
+  } finally {
+    process.chdir(cwd)
+  }
+  let status
+  try {
+    execFileSync("node", [SCRIPT, "--base", "origin/nope"], { cwd: root, stdio: "ignore" })
+  } catch (e) {
+    status = e.status
+  }
+  assert.equal(status, 2)
 })

@@ -7,6 +7,7 @@
 // `origin/main`) and fails when a name is ADDED. There is no numeric ceiling
 // to keep up to date, so there is no way around it by raising a number.
 //
+// An unknown base ref is an error (exit 2), never a silent skip.
 // It does nothing when the file is absent on either side: before the file
 // exists, and in the PR that creates it, there is nothing to compare.
 //
@@ -34,7 +35,21 @@ export function findAdded(baseText, headText) {
   return [...parseNames(headText)].filter((n) => !base.has(n)).sort()
 }
 
+export class UnknownRefError extends Error {}
+
+function refExists(ref) {
+  try {
+    execFileSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { stdio: "ignore" })
+    return true
+  } catch {
+    return false
+  }
+}
+
 function readBase(ref, file) {
+  if (!refExists(ref)) {
+    throw new UnknownRefError(`base ref "${ref}" is unknown or not fetched; cannot compare (fetch it, e.g. fetch-depth: 0)`)
+  }
   try {
     return execFileSync("git", ["show", `${ref}:${file}`], {
       encoding: "utf8",
@@ -58,7 +73,14 @@ function main(argv) {
     const i = argv.indexOf(flag)
     return i >= 0 ? argv[i + 1] : undefined
   }
-  const result = check({ base: opt("--base"), file: opt("--file") })
+  let result
+  try {
+    result = check({ base: opt("--base"), file: opt("--file") })
+  } catch (e) {
+    if (!(e instanceof UnknownRefError)) throw e
+    console.error(`::error::check-tool-docs-legacy: ${e.message}`)
+    return 2
+  }
   if (result.status === "skip") {
     console.log(`check-tool-docs-legacy: skipped (${result.reason}).`)
     return 0
