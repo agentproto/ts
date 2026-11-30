@@ -1,5 +1,5 @@
-import { capDecimal, capRequestHash, type BillingCapStore, type CapAdmission, type CapAdmitResult, type CapEntry, type CapQuery, type CapRecordedEntry } from "@agentproto/billing/spend"
-import type { Pool } from "pg"
+import { assertAdmissionHash, capDecimal, capRequestHash, type BillingCapStore, type CapAdmission, type CapAdmitResult, type CapEntry, type CapQuery, type CapRecordedEntry } from "@agentproto/billing/spend"
+import type { Pool, PoolClient } from "pg"
 import { namespace, type PostgresNamespace } from "./migrations.js"
 import type { Queryable } from "./queryable.js"
 
@@ -8,7 +8,7 @@ interface Row { action_key: string; request_hash: string; acting_account_id: str
 /** The timestamp of an epoch-millisecond parameter, exact (no float): the admission clock, never now(). */
 const at = (n: number) => `('epoch'::timestamptz + $${n}::bigint * interval '1 millisecond')`
 const SELECT = (table: string) => `SELECT action_key, request_hash, acting_account_id, category_id,
-  floor(extract(epoch from admitted_at) * 1000)::text AS at, credits::text, provider_cost::text FROM ${table}`
+  floor(extract(epoch from admitted_at)::numeric * 1000)::text AS at, credits::text, provider_cost::text FROM ${table}`
 
 const entryOf = (r: Row): CapRecordedEntry => ({
   key: r.action_key, requestHash: r.request_hash, accountId: r.acting_account_id, categoryId: r.category_id,
@@ -30,8 +30,42 @@ export class PostgresCapStore implements BillingCapStore {
   private get usage() { return this.names.table("cap_usage") }
   private get guard() { return this.names.table("cap_guard") }
 
+  /**
+   * Record an action (the `CapMeter` write). It adds to the totals an admission reads under its locks, so it
+   * takes part (CAP4: every writer that affects those totals): it locks the guard rows of the acting account
+   * and of the platform, in the same fixed order as `admit`, then inserts. It does not check any cap: what
+   * `add` records has already happened, so there is nothing to refuse (a refusing admission is `admit`).
+   */
   async add(entry: CapEntry): Promise<void> {
-    await this.insert(this.pool, { ...entry, requestHash: await capRequestHash(entry) })
+    const row = { ...entry, requestHash: await capRequestHash(entry) }
+    await this.inTransaction([`account:${entry.accountId}`, "platform"], client => this.insert(client, row).then(() => undefined))
+  }
+
+  /** Create the guard rows, then lock them in a fixed order inside a READ COMMITTED transaction and run `body` there. */
+  private async inTransaction<T>(scopes: readonly string[], body: (client: PoolClient) => Promise<T>): Promise<T> {
+    const ordered = [...new Set(scopes)].sort()
+    const client = await this.pool.connect()
+    let discard = false
+    try {
+      // The guard rows are created in a transaction of their own (READ COMMITTED: ON CONFLICT DO NOTHING under
+      // repeatable read or serializable fails on a row inserted after the snapshot), so locking never waits on an insert.
+      if (ordered.length > 0) {
+        await client.query("BEGIN ISOLATION LEVEL READ COMMITTED")
+        await client.query(`INSERT INTO ${this.guard} (scope) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING`, [ordered])
+        await client.query("COMMIT")
+      }
+      // READ COMMITTED: under repeatable read or serializable the snapshot would predate the locks and the sums would be stale
+      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED")
+      for (const scope of ordered) await client.query(`SELECT scope FROM ${this.guard} WHERE scope = $1 FOR UPDATE`, [scope])
+      const result = await body(client)
+      await client.query("COMMIT")
+      return result
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => { discard = true })
+      throw error
+    } finally {
+      client.release(discard)
+    }
   }
 
   async has(key: string): Promise<boolean> {
@@ -65,25 +99,17 @@ export class PostgresCapStore implements BillingCapStore {
   }
 
   async admit(a: CapAdmission): Promise<CapAdmitResult> {
+    await assertAdmissionHash(a)
     const candidate: CapRecordedEntry = { key: a.key, accountId: a.accountId, categoryId: a.categoryId, at: a.at, credits: a.credits, providerCost: a.providerCost, requestHash: a.requestHash }
     const creditsText = capDecimal(a.credits)
     const costText = capDecimal(a.providerCost)
-    const scopes = [...new Set(a.caps.map(c => (c.scope === "platform" ? "platform" : `account:${a.accountId}`)))].sort()
-    // The guard rows exist before the transaction (a short statement of their own), so locking never waits on an insert.
-    for (const scope of scopes) await this.pool.query(`INSERT INTO ${this.guard} (scope) VALUES ($1) ON CONFLICT DO NOTHING`, [scope])
-    const client = await this.pool.connect()
-    let discard = false
-    try {
-      await client.query("BEGIN")
-      for (const scope of scopes) await client.query(`SELECT scope FROM ${this.guard} WHERE scope = $1 FOR UPDATE`, [scope])
+    const scopes = a.caps.map(c => (c.scope === "platform" ? "platform" : `account:${a.accountId}`))
+    return this.inTransaction(scopes, async (client): Promise<CapAdmitResult> => {
       const decided = (row: Row): CapAdmitResult => row.request_hash === a.requestHash
         ? { status: "admitted", replayed: true, entry: entryOf(row) }
         : { status: "conflict", storedHash: row.request_hash }
       const found = await client.query<Row>(`${SELECT(this.usage)} WHERE action_key = $1`, [a.key])
-      if (found.rows[0]) {
-        await client.query("COMMIT")
-        return decided(found.rows[0])
-      }
+      if (found.rows[0]) return decided(found.rows[0])
       for (const cap of a.caps) {
         const col = cap.measure === "credits" ? "credits" : "provider_cost"
         const mine = cap.measure === "credits" ? creditsText : costText
@@ -93,24 +119,14 @@ export class PostgresCapStore implements BillingCapStore {
            WHERE admitted_at >= ${at(1)} AND ($2::text IS NULL OR acting_account_id = $2) AND ($3::text[] IS NULL OR category_id = ANY($3))`,
           [cap.since, cap.scope === "account" ? a.accountId : null, cap.categories ? [...cap.categories] : null, mine, capDecimal(cap.limit)],
         )
-        if (rows[0]!.over) {
-          await client.query("ROLLBACK")
-          return { status: "refused", capId: cap.id, value: Number(rows[0]!.total), limit: cap.limit }
-        }
+        if (rows[0]!.over) return { status: "refused", capId: cap.id, value: Number(rows[0]!.total), limit: cap.limit }
       }
       if (!(await this.insert(client, candidate))) {
         // The same key landed meanwhile with no shared scope to serialize on: one decision, counted once.
         const again = await client.query<Row>(`${SELECT(this.usage)} WHERE action_key = $1`, [a.key])
-        await client.query("COMMIT")
         return decided(again.rows[0]!)
       }
-      await client.query("COMMIT")
       return { status: "admitted", replayed: false, entry: candidate }
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => { discard = true })
-      throw error
-    } finally {
-      client.release(discard)
-    }
+    })
   }
 }

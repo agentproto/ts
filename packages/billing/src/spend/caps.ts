@@ -32,7 +32,7 @@ import type { BillingHandle } from "../define-billing-manifest.js"
 import { entryRatio } from "../rate.js"
 import { normalizeCurrency } from "../model.js"
 import type { BillingCapStore, CapAdmissionCap } from "./cap-store.js"
-import { capRequestHash } from "./cap-store.js"
+import { capRequestHash, exceeds } from "./cap-store.js"
 import type { PriceResult, UsageCap, UsageConfig, UsageEvent } from "./types.js"
 
 export type CapMeasure = UsageCap["measure"]
@@ -269,7 +269,7 @@ export function createCaps(deps: CapsDeps): CapsEngine {
       // 1. action caps: the candidate alone, no history, no store lock, a refusal writes nothing
       for (const cap of applicable.filter(c => c.scope === "action")) {
         const hit = hitOf(cap, mineOf(cap))
-        if (hit.value > hit.limit + EPS) {
+        if (exceeds([hit.value], hit.limit)) {
           hits.push(hit)
           if (cap.action === "refuse") return { ok: false, refusedBy: hit, hits }
         }
@@ -294,7 +294,7 @@ export function createCaps(deps: CapsDeps): CapsEngine {
           since: cap.window ? windowStart(cap.window, now) : 0, ...(cap.applies ? { categories: cap.applies } : {}), excludeKey: event.key,
         })
         const hit = hitOf(cap, past + mineOf(cap))
-        if (hit.value > hit.limit + EPS) hits.push(hit)
+        if (exceeds([past, mineOf(cap)], hit.limit)) hits.push(hit)
       }
       const alertErrors: { capId: string; message: string }[] = []
       for (const h of hits) {

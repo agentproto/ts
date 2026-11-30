@@ -77,6 +77,11 @@ export async function capRequestHash(input: { accountId: string; categoryId: str
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("")
 }
 
+/** The hash is the one of the fields it covers: a caller cannot store a row whose hash says otherwise. */
+export async function assertAdmissionHash(a: { accountId: string; categoryId: string; credits: number; providerCost: number; requestHash: string }): Promise<void> {
+  if (a.requestHash !== (await capRequestHash(a))) throw new RangeError("Invalid request hash: it is not the canonical SHA-256 of account, category, credits and provider cost")
+}
+
 const toDecimal = (n: number): Decimal => {
   const d = decimalOfNumber(n)
   if (d === null) throw new RangeError(`Invalid cap measure: ${String(n)}`)
@@ -84,7 +89,7 @@ const toDecimal = (n: number): Decimal => {
 }
 
 /** Exact comparison of a sum of numbers with a limit, in scaled integers (no float noise, no epsilon). */
-function exceeds(values: readonly number[], limit: number): boolean {
+export function exceeds(values: readonly number[], limit: number): boolean {
   const ds = [...values, limit].map(toDecimal)
   const scale = Math.max(...ds.map(d => d.scale))
   const at = (d: Decimal) => d.int * 10n ** BigInt(scale - d.scale)
@@ -118,6 +123,7 @@ export function createMemoryCapStore(): BillingCapStore {
       return row ? { ...row } : null
     },
     async admit(a) {
+      await assertAdmissionHash(a)
       const stored = rows.get(a.key)
       if (stored) return stored.requestHash === a.requestHash ? { status: "admitted", replayed: true, entry: { ...stored } } : { status: "conflict", storedHash: stored.requestHash }
       for (const cap of a.caps) {

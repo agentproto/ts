@@ -7,7 +7,7 @@ export { createPreflight, preflightModeOf, payerStrategyOf } from "./preflight.j
 export type { PreflightDeps, PreflightOptions, PreflightResult, PreflightEngine } from "./preflight.js"
 export { createCaps, createMemoryCapMeter, capProblems, isCapWindow, windowStart } from "./caps.js"
 export type { CapsDeps, CapsEngine, CapMeter, CapEntry, CapQuery, CapHit, CapVerdict, CapMeasure, CapAdmitVerdict } from "./caps.js"
-export { createMemoryCapStore, capRequestHash, capDecimal } from "./cap-store.js"
+export { createMemoryCapStore, capRequestHash, capDecimal, exceeds, assertAdmissionHash } from "./cap-store.js"
 export type { BillingCapStore, CapAdmission, CapAdmissionCap, CapAdmitResult, CapRecordedEntry } from "./cap-store.js"
 export { createDebit } from "./debit.js"
 export type { DebitDeps, DebitOptions, DebitRequest, DebitResult, DebitEngine, DebitContext, DebitDecision, DebitRule, DebitHistoryWindow } from "./debit.js"

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { Pool } from "pg"
 import { capAdmissionContractCases } from "@agentproto/billing/contract-tests"
 import type { ConformanceCase } from "@agentproto/billing/contract-tests"
-import { capRequestHash } from "@agentproto/billing/spend"
+import { capRequestHash, type CapAdmission } from "@agentproto/billing/spend"
 import { applyMigrations } from "../migrations.js"
 import { PostgresCapStore } from "../caps.js"
 
@@ -47,6 +47,63 @@ describe.skipIf(URL === "")("cap admission on Postgres, two connections", () => 
     expect(await s.get("t")).toEqual({ key: "t", accountId: "a", categoryId: "llm", at, credits: 1.5, providerCost: 0.25, requestHash })
     const { rows } = await pool.query(`SELECT admitted_at, pg_typeof(credits)::text AS t FROM ${schema}.cap_usage`)
     expect(rows[0].t).toBe("numeric")
+  })
+
+  const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+  const settled = async (p: Promise<unknown>, ms = 400) => {
+    let done = false
+    void p.then(() => { done = true }, () => { done = true })
+    await wait(ms)
+    return done
+  }
+  const adm = async (key: string, over: { accountId?: string; caps?: CapAdmission["caps"] } = {}): Promise<CapAdmission> => {
+    const base = { accountId: "acct", categoryId: "llm", credits: 10, providerCost: 5 }
+    return { key, at: Date.UTC(2026, 10, 20, 12), caps: [], ...base, ...over, requestHash: await capRequestHash({ ...base, ...(over.accountId ? { accountId: over.accountId } : {}) }) }
+  }
+  const platform10: CapAdmission["caps"][number] = { id: "plat", scope: "platform", measure: "credits", limit: 10, since: 0 }
+
+  it("deterministic: a held platform guard blocks a platform admission and an add, not an admission with no cap", async () => {
+    await pool.query(`TRUNCATE ${schema}.cap_usage, ${schema}.cap_guard`)
+    await pool.query(`INSERT INTO ${schema}.cap_guard (scope) VALUES ('platform')`)
+    const s = new PostgresCapStore(pool, { schema })
+    const holder = await pool2.connect()
+    try {
+      await holder.query("BEGIN")
+      await holder.query(`SELECT scope FROM ${schema}.cap_guard WHERE scope = 'platform' FOR UPDATE`)
+      const blocked = s.admit(await adm("d1", { caps: [{ ...platform10, limit: 100 }] }))
+      const added = s.add({ key: "d2", accountId: "acct", categoryId: "llm", at: Date.UTC(2026, 10, 20, 12), credits: 5, providerCost: 2 })
+      const free = s.admit(await adm("d3"))
+      expect(await settled(free)).toBe(true) // no shared scope: nothing to wait for
+      expect(await settled(blocked)).toBe(false)
+      expect(await settled(added, 100)).toBe(false) // add takes part in the guards
+      await holder.query("COMMIT")
+      expect((await blocked).status).toBe("admitted")
+      await added
+    } finally {
+      await holder.query("ROLLBACK").catch(() => undefined)
+      holder.release()
+    }
+  })
+
+  it("holds under default_transaction_isolation = serializable and repeatable read (the snapshot is taken after the lock)", async () => {
+    for (const level of ["serializable", "repeatable read"]) {
+      await pool.query(`TRUNCATE ${schema}.cap_usage, ${schema}.cap_guard`)
+      const strict = [0, 1].map(() => new Pool({ connectionString: URL, max: 4, options: `-c default_transaction_isolation=${level.replace(" ", "\\ ")}` }))
+      try {
+        const [a, b] = strict.map(p => new PostgresCapStore(p, { schema }))
+        const results = await Promise.all(Array.from({ length: 6 }, async (_, i) => (i % 2 ? b! : a!).admit(await adm(`iso${level}${i}`, { caps: [{ ...platform10, id: "plat" }] }))))
+        expect(results.filter(r => r.status === "admitted")).toHaveLength(1)
+        expect(await a!.sum({ measure: "credits", since: 0 })).toBe(10)
+      } finally {
+        await Promise.all(strict.map(p => p.end()))
+      }
+    }
+  })
+
+  it("refuses a request hash that does not cover the fields, on Postgres too", async () => {
+    const s = new PostgresCapStore(pool, { schema })
+    await expect(s.admit({ ...(await adm("bad")), requestHash: "f".repeat(64) })).rejects.toThrow(RangeError)
+    expect(await s.get("bad")).toBeNull()
   })
 
   it("the table refuses a malformed hash and a negative measure", async () => {

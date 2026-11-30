@@ -7,6 +7,7 @@
  * play both at ONE clock instant and prove what a standalone check followed by a record cannot: that the
  * check and the count are one operation.
  */
+import type { CapEntry } from "../spend/caps.js"
 import type { BillingCapStore, CapAdmission, CapAdmissionCap } from "../spend/cap-store.js"
 import { capRequestHash } from "../spend/cap-store.js"
 import type { ConformanceCase } from "../testing/conformance.js"
@@ -158,7 +159,41 @@ export function capAdmissionContractCases(ctx: CapAdmissionContractContext): Con
         const h = await capRequestHash({ accountId: "acct", categoryId: "llm", credits: 1.5, providerCost: 0 })
         const expected = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("acct\nllm\n1.5\n0")))].map(b => b.toString(16).padStart(2, "0")).join("")
         check(h === expected && /^[0-9a-f]{64}$/.test(h), "the request hash is not the canonical SHA-256")
+        // pinned, so two implementations can compare: SHA-256 of "acct\nllm\n1.5\n0"
+        check(h === "d82d2f0188b09fc3fa4390c315f9c0a31ce807ebd0bf76ed2c6799f4c9c81662", `the request hash differs from the pinned value: ${h}`)
         check(h !== (await capRequestHash({ accountId: "acct", categoryId: "llm", credits: 1.5, providerCost: 1 })), "the provider cost is not in the hash")
+      },
+    },
+    {
+      name: "BILL-CAP the store refuses a request hash that is not the canonical one of the admitted fields, and writes nothing",
+      run: async () => {
+        const { a, b } = ctx.caps()
+        let refused = 0
+        for (const store of [a, b]) {
+          try {
+            await store.admit(await admission({ key: "h1", requestHash: "f".repeat(64) }))
+          } catch (e) {
+            if (e instanceof RangeError) refused++
+          }
+        }
+        check(refused === 2, "a hash that does not cover the admitted fields was accepted")
+        check((await a.get("h1")) === null, "a row with a foreign hash was stored")
+      },
+    },
+    {
+      name: "STORE-CAP-COUNTER a key counts once, concurrent adds of distinct keys are all kept, a row is visible to the next read from the other connection",
+      run: async () => {
+        const { a, b } = ctx.caps()
+        const entry = (key: string, credits: number): CapEntry => ({ key, accountId: "acct", categoryId: "llm", at: AT, credits, providerCost: credits / 2 })
+        await a.add(entry("k1", 4))
+        await b.add(entry("k1", 4))
+        check((await a.sum({ measure: "credits", since: 0 })) === 4, "the same key was counted twice")
+        await Promise.all([a.add(entry("w1", 4)), b.add(entry("w2", 4))])
+        check((await b.sum({ measure: "credits", since: 0 })) === 12, "a concurrent add was lost")
+        check((await a.sum({ measure: "credits", since: 0 })) === 12, "the other connection does not see the same total")
+        check((await a.has?.("k1")) === true && (await b.has?.("w2")) === true, "a recorded key is not visible to the other connection")
+        check((await a.has?.("never")) === false, "an unrecorded key is known")
+        check((await b.get("w1")) !== null, "a recorded row is not readable from the other connection")
       },
     },
   ]

@@ -46,7 +46,8 @@ export async function applyMigrations(pool: Pool, options: MigrationOptions = {}
   const client = await pool.connect()
   let discard = false
   try {
-    await client.query("BEGIN")
+    // READ COMMITTED: under repeatable read the snapshot would predate the advisory lock
+    await client.query("BEGIN ISOLATION LEVEL READ COMMITTED")
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`agentproto:billing:${names.key}`])
     const run = async (file: typeof files[number]) => {
       const sql = await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8")
