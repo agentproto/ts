@@ -1,11 +1,11 @@
 /**
  * The Stripe rules of this adapter (SET-1 with two `v1`, SET-8, SET-9,
- * SET-13 to SET-23), each one written once against a provider MAKER, so that
+ * SET-13 to SET-25), each one written once against a provider MAKER, so that
  * the same rule runs against this adapter (`rules.test.ts`, green) and against
  * the naive translation (`naive.ts`: a direct switch on the event type), where
  * each rule must fail (`naive.test.ts`). Each run throws on failure.
  */
-import { handleWebhook, listOwed, type BillingDeps, type FactOutcome, type SettlementProvider, type WebhookRequest } from "@agentproto/billing"
+import { handleWebhook, listOwed, type BillingDeps, type CauseEvent, type FactOutcome, type SettlementProvider, type WebhookRequest } from "@agentproto/billing"
 import { loadBillingManifest } from "@agentproto/billing/manifest"
 import type { StripeEventLike } from "../client.js"
 import { stripeSignatureHeader } from "../signature.js"
@@ -296,6 +296,86 @@ export const RULES: Rule[] = [
       }
       check((await b.spendable()) < full, "two refunds took nothing back")
       eq(await w.spendable(), await b.spendable(), "credits after two refunds, each announced by charge.refunded")
+    },
+  },
+  {
+    id: "SET-24",
+    title: "a refund after a consumption takes back only what is left, never below zero",
+    naivePasses:
+      "the floor is the core's (reclaim.ts caps the share at the payment's live lots), not the adapter's: the naive translation names the same refund",
+    run: async make => {
+      const w = world(make)
+      await w.deliver(checkoutPaid("24", w.created))
+      const full = await w.spendable()
+      const bought = ((await w.storage.loadEvents("acme")) as CauseEvent[]).find(e => e.id === "stripe:pi_24:cin")!.amount
+      check(bought > 0 && bought <= full, "the credits the payment bought")
+      // Three quarters of the purchase are consumed.
+      const eaten = Math.floor((bought * 3) / 4)
+      await w.storage.spend("acme", w.m.primaryAsset, eaten, "spend-24")
+      const left = await w.spendable()
+      eq(left, full - eaten, "credits after the consumption")
+      const ownLive = (await w.storage.loadLots("acme")).find(l => l.id === "stripe:pi_24:cin")!.remaining
+      check(ownLive < bought, "the consumption ate the purchase")
+      // A refund of the whole payment: only what is left is taken back.
+      const refund = (id: string, amount: number) => eventOf("refund.updated", { id: `evt_${id}`, created: w.created, object: { id, amount, payment_intent: "pi_24", status: "succeeded" } })
+      eq(statusOf(await w.deliver(refund("re_24", 2000))), "applied", "the refund of the whole payment")
+      const events = (await w.storage.loadEvents("acme")) as CauseEvent[]
+      const took = events.filter(e => e.origin === "reclaim" && e.cause === "stripe:re_24").reduce((s, e) => s + e.amount, 0)
+      eq(took, ownLive, "what the refund took back: only what was left of the purchase")
+      const after = await w.spendable()
+      eq(after, left - took, "credits after the refund")
+      eq(after, full - bought, "credits after the refund: the bonus is never taken back")
+      check(after >= 0, "the account went negative")
+      const trace = events.find(e => e.id === "stripe:re_24:refund:2000")
+      check(trace !== undefined, "the trace of the refund in the journal")
+      eq(trace!.origin, "refund", "the origin of the trace")
+      eq(trace!.correlationId, "stripe:pi_24", "the payment the trace names")
+      // One more refund: the share is cumulative and capped at the payment, and the account stays above zero.
+      eq(statusOf(await w.deliver(refund("re_24b", 500))), "applied", "a refund past the whole payment")
+      eq(await w.spendable(), after, "credits after the second refund")
+    },
+  },
+  {
+    id: "SET-25",
+    title: "a dispute after a consumption takes back only what is left, never below zero, and the journal keeps its trace with its origin",
+    run: async make => {
+      const w = world(make)
+      await w.deliver(checkoutPaid("25", w.created))
+      const full = await w.spendable()
+      const bought = ((await w.storage.loadEvents("acme")) as CauseEvent[]).find(e => e.id === "stripe:pi_25:cin")!.amount
+      // Half of the purchase is consumed.
+      const eaten = Math.floor(bought / 2)
+      await w.storage.spend("acme", w.m.primaryAsset, eaten, "spend-25")
+      const left = await w.spendable()
+      eq(left, full - eaten, "credits after the consumption")
+      const ownLive = (await w.storage.loadLots("acme")).find(l => l.id === "stripe:pi_25:cin")!.remaining
+      check(ownLive < bought, "the consumption ate the purchase")
+      const dispute = (status: string, type = "charge.dispute.created") => eventOf("charge.dispute.created", { type, id: `evt_dp_25_${status}`, created: w.created, object: { id: "dp_25", amount: 2000, payment_intent: "pi_25", status } })
+      // Opened: the whole payment is disputed, what is left is frozen, nothing goes below zero.
+      eq(statusOf(await w.deliver(dispute("needs_response"))), "applied", "the dispute opened")
+      const frozen = await w.spendable()
+      check(frozen < left, "the dispute froze nothing")
+      check(frozen >= 0, "the account went negative while frozen")
+      // Lost: the freeze is released and only what is left is taken back.
+      eq(statusOf(await w.deliver(dispute("lost", "charge.dispute.closed"))), "applied", "the dispute lost")
+      const events = (await w.storage.loadEvents("acme")) as CauseEvent[]
+      const took = events.filter(e => e.origin === "reclaim" && e.cause === "stripe:dp_25").reduce((s, e) => s + e.amount, 0)
+      eq(took, ownLive, "what the lost dispute took back: only what was left of the purchase")
+      const lost = await w.spendable()
+      eq(lost, left - took, "credits after the loss")
+      eq(lost, full - bought, "credits after the loss: the bonus is never taken back")
+      check(lost >= 0, "the account went negative")
+      // The trace of the dispute is in the journal, with its origin.
+      const openedTrace = events.find(e => e.id === "stripe:dp_25:opened")
+      check(openedTrace !== undefined, "the trace of the opening in the journal")
+      eq(openedTrace!.origin, "dispute-opened", "the origin of the opening")
+      const lostTrace = events.find(e => e.id === "stripe:dp_25:lost:2000")
+      check(lostTrace !== undefined, "the trace of the loss in the journal")
+      eq(lostTrace!.origin, "dispute-lost", "the origin of the loss")
+      eq(lostTrace!.correlationId, "stripe:pi_25", "the payment the trace names")
+      // Won after the loss: what it took is given back.
+      eq(statusOf(await w.deliver(dispute("won", "charge.dispute.funds_reinstated"))), "applied", "the dispute won after the loss")
+      eq(await w.spendable(), left, "credits after the win")
     },
   },
   {
