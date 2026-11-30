@@ -105,6 +105,15 @@ export class InMemoryStorage implements StoragePort {
     return fold(await this.loadEvents(accountId), this.now)
   }
 
+  async loadEventsByKey(accountId: string, key: string): Promise<WalletEvent[]> {
+    // The targeted lookup (A-LOOKUP): the reference adapter has no key index,
+    // so it filters the journal — a store with an (account, correlationId)
+    // index answers the same events from it, and the answer must agree with a
+    // full read (that exactness is the STORE-KEY-LOOKUP case).
+    this.assertInUnit(accountId)
+    return (await this.loadEvents(accountId)).filter(e => e.correlationId === key)
+  }
+
   async commit(accountId: string, events: readonly WalletEvent[]): Promise<void> {
     // A write from inside the running unit's own chain enlists in it; the
     // unit flush validates again.

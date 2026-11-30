@@ -154,6 +154,9 @@ export function spendContractCases(ctx: SpendContractContext): ConformanceCase[]
     let attempt = "none"
     const w = await world(1_000, {}, [{
       name: "meddler",
+      // The window the rule asks to see: without a declaration the history is
+      // empty and there is nothing to try to mutate.
+      history: { limit: 10 },
       decide: ctx2 => {
         try { (ctx2.history as WalletEvent[]).push({} as WalletEvent); attempt = "pushed" } catch { attempt = "blocked" }
         try { (ctx2.history[0]!.restriction as string[]).push("x"); attempt += "+nested" } catch { attempt += "+nested-blocked" }

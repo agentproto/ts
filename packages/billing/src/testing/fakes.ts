@@ -106,6 +106,13 @@ export class InMemoryStorage implements StoragePort {
   async loadLots(accountId: string): Promise<Lot[]> {
     return fold(await this.loadEvents(accountId), this.clock.nowMs())
   }
+  async loadEventsByKey(accountId: string, key: string): Promise<WalletEvent[]> {
+    // The targeted lookup (A-LOOKUP): the reference has no key index, so it
+    // filters the journal; a store with an (account, correlationId) index
+    // answers the same events from it (the STORE-KEY-LOOKUP exactness).
+    this.assertInUnit(accountId)
+    return (await this.loadEvents(accountId)).filter(e => e.correlationId === key)
+  }
   /** The condition a Postgres adapter must enforce in the transaction: no lot under its floor, no negative hold. */
   private assertFoldable(journal: readonly WalletEvent[]): void {
     for (const lot of fold(journal, this.clock.nowMs())) {

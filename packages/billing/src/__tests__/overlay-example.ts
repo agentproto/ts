@@ -33,6 +33,10 @@ export function overlayRules(policy: OverlayPolicy): DebitRule[] {
   return [
     {
       name: "daily-cap",
+      // The rule asks for the window it needs: one day of history. Without
+      // the declaration it would see no history at all — the whole journal is
+      // never the default view, it is asked for (`history: {}`).
+      history: { sinceMs: DAY_MS },
       decide: ctx => {
         const since = ctx.now - DAY_MS
         const spent = ctx.history.filter(e => e.kind === "burn" && e.occurredAt > since).reduce((s, e) => s + e.amount, 0)

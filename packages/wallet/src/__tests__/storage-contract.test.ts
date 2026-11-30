@@ -121,6 +121,36 @@ describe("storage contract", () => {
     expect(await store.spendableBalance(acct, CREDIT)).toBe(500)
   })
 
+  it("STORE-KEY-LOOKUP: the events one key wrote, exactly, and the unit's staged writes are visible to it", async () => {
+    const store = new InMemoryStorage(NOW)
+    const acct = "acct-1"
+    await store.commit(acct, [
+      ev({ id: "m1", kind: "mint", lotId: "L", amount: 100 }),
+      ev({ id: "b1", kind: "burn", lotId: "L", amount: 10, correlationId: "k" }),
+      ev({ id: "b2", kind: "burn", lotId: "L", amount: 5, correlationId: "other" }),
+      ev({ id: "b3", kind: "burn", lotId: "L", amount: 3 }),
+    ])
+
+    // Every event the key wrote, in occurrence order — and nothing else.
+    expect((await store.loadEventsByKey(acct, "k")).map(e => e.id)).toEqual(["b1"])
+    expect((await store.loadEventsByKey(acct, "other")).map(e => e.id)).toEqual(["b2"])
+    // An event with no correlationId is never any key's answer.
+    expect((await store.loadEventsByKey(acct, "b3")).length).toBe(0)
+    // A key that wrote nothing answers empty, never a scan of the journal.
+    expect(await store.loadEventsByKey(acct, "nobody")).toEqual([])
+    // Exactness: the lookup agrees with a full read of the journal filtered
+    // by the key — the journal's own record for one key, never a window.
+    expect(await store.loadEventsByKey(acct, "k")).toEqual((await store.loadEvents(acct)).filter(e => e.correlationId === "k"))
+
+    // Inside a unit the targeted read joins it: staged writes are visible.
+    await store.withAccount(acct, async () => {
+      await store.commit(acct, [ev({ id: "b4", kind: "burn", lotId: "L", amount: 2, correlationId: "k" })])
+      expect((await store.loadEventsByKey(acct, "k")).map(e => e.id)).toEqual(["b1", "b4"])
+    })
+    expect((await store.loadEventsByKey(acct, "k")).map(e => e.id)).toEqual(["b1", "b4"])
+    expect(await store.loadEventsByKey("acct-2", "k")).toEqual([])
+  })
+
   // ── STORE-CONC: one unit of work per account, held across connections ──
 
   it("STORE-CONC: a unit per account serializes two connections on one account, and a unit that throws writes nothing", async () => {

@@ -57,6 +57,16 @@ What this buys, concretely: two simultaneous debits on one account both answer (
 
 A host provides the unit: hold the account row for the unit's duration in one transaction, or check the journal's version at flush and re-run the unit body when it moved. The lock is the recommendation, and what production adapters do; the wallet's `InMemoryStorage` test adapter implements both mechanisms, the stores this kit ships are lock-only. A single database connection runs one transaction at a time, so the reference adapters run ONE unit at a time per connection and a second unit WAITS for the running one; a pool-backed adapter gives each unit its own connection and the units run in parallel, on every account the pool has a connection for. A host's state store enlists by sharing the storage's transaction; `InMemoryTransactionalStore` in the testing kit is the wiring to copy. The holds answer `uncertain` on a unit that fails: the write may have landed, and `reconcile` tells what the journal proves.
 
+## What a call reads
+
+No call replays the whole journal (AIP-74 rule 57: a large account is bounded by a recovery point, never by a window). The spend engines read the smallest thing that answers, all inside the account's unit:
+
+- `preflight`'s affordability check (`canPay`) reads the lot projection the store maintains (`loadLots`), not a fold of the journal: the check costs the projection's size, whatever the journal's size.
+- `debit`'s replay check asks the store's targeted lookup `loadEventsByKey(accountId, key)` (AIP-49 amendment A-LOOKUP) for what THIS key already wrote — never a scan of the journal — and plans its draw on `loadLots`.
+- The history a debit rule sees is the window the rule declared; a rule that declares none reads nothing and a rule that asks for the whole journal gets it (`history: {}`).
+
+A storage adapter MUST implement `loadEventsByKey` like every other member of `StoragePort`: the events whose `correlationId` is the key, in occurrence order, exactly what a scan would find (a store answers from an index when it keeps one, and filters the journal when it does not), and the unit's staged writes are visible to it inside a `withAccount` unit of the same account.
+
 ## Facts that arrive before their payment
 
 Webhooks are not ordered. A refund, a refund reversal or a dispute that names a payment the store does not know yet is kept when the `BillingStateStore` implements the two optional methods `deferFact(paymentMovement, fact)` and `takeDeferred(paymentMovement)`: `handleRailFact` answers `deferred`, and applies the kept facts, in the order of their dates, right after their payment is applied through `handleRailFact` (`outcome.deferred`). `InMemoryBillingState` implements them.
@@ -92,12 +102,12 @@ Subscription facts are not kept: a `renewal_failed` or `subscription_ended` with
 
 The kit knows how to price an event from a cost and one anchor rate, how to spend on the journal, and how to record an event without spending it. It does not know your packs, bonuses, expiries, caps, overdraft policy, fees or per-product prices. Those are **your rules**, and they live in one **overlay**: a package of yours that sits on the kit's primitives and is shared by every app of yours. Do not copy a rule app by app, and do not ask the kit to carry it.
 
-**Money is not pluggable like the rest.** The core keeps invariants nobody can bypass: a key charges once (idempotence), an amount a rule returns can only be lower than the one requested, a lot is never drawn below its `floor` (0 for a prepaid lot), and a rule that throws or answers badly refuses the spend. Your rules are **pure functions that decide** an amount or a refusal; the core **executes** the decision. A rule receives a frozen snapshot (`DebitContext`: the request, what the account can pay, the journal so far) and never a handle that can write.
+**Money is not pluggable like the rest.** The core keeps invariants nobody can bypass: a key charges once (idempotence), an amount a rule returns can only be lower than the one requested, a lot is never drawn below its `floor` (0 for a prepaid lot), and a rule that throws or answers badly refuses the spend. Your rules are **pure functions that decide** an amount or a refusal; the core **executes** the decision. A rule receives a frozen snapshot (`DebitContext`: the request, what the account can pay, the history window the rule declared) and never a handle that can write.
 
 The shape of an overlay:
 
 1. **Configuration, not code.** Put every value in one object: category margins and floors (`UsageConfig`), caps, limits, what a shortfall does (`shortfall`, no default). The kit has no value of its own for any of them (floor 0, margin 1).
-2. **Rules are named and ordered.** `rules: [{ name, decide }]` on `createDebit`. A rule passes with `undefined`, refuses with `{ refuse }` (stops the run) or lowers the amount with `{ amount }` (the next rule sees the lowered amount). The result names the deciding rule (`decidedBy`) and lists the others (`trace`). Order matters and is yours to choose.
+2. **Rules are named and ordered.** `rules: [{ name, decide }]` on `createDebit`. A rule passes with `undefined`, refuses with `{ refuse }` (stops the run) or lowers the amount with `{ amount }` (the next rule sees the lowered amount). The result names the deciding rule (`decidedBy`) and lists the others (`trace`). Order matters and is yours to choose. A rule that reads history declares the window it needs (`history: { sinceMs, limit }`): it sees exactly that slice of the account's journal, nothing more — a rule that declares no window sees an empty history and costs the journal no read, and a rule that wants the whole journal asks for it explicitly (`history: {}`). The whole journal is never the default view: an account of thousands of movements gives a windowed rule its window, not a copy of everything.
 3. **Data stays data.** A bonus on a pack and an expiry are declared in `BILLING.md` (`conversions[].bonus`, `expires`) and executed by the payment path; a fee at cost is a category with `margin: at-cost` whose measured cost your code computes; a price book plugs in as `priceBook`. None of these needs a hook.
 4. **Keep every write keyed** by the action's key, so a replay writes once.
 5. **Stay on the journal.** Prepaid or postpaid is the `floor` of the lots you mint, not a mode of a spend.
@@ -113,6 +123,7 @@ A complete, tested example (a rolling-day cap and a per-call maximum as two name
 ```ts
 const dailyCap: DebitRule = {
   name: "daily-cap",
+  history: { sinceMs: DAY_MS }, // the window the rule needs: one day of burns
   decide: ctx => (spentInLastDay(ctx.history) + ctx.requested > cap ? { refuse: "daily cap reached" } : undefined),
 }
 const debit = createDebit({ storage, clock }, { asset, rules: [dailyCap, perCallMax] })

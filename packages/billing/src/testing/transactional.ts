@@ -73,6 +73,14 @@ export class InMemoryTransactionalStore implements StoragePort, BillingStateStor
     return fold(await this.loadEvents(accountId), this.clock.nowMs())
   }
 
+  async loadEventsByKey(accountId: string, key: string): Promise<WalletEvent[]> {
+    // The targeted lookup (A-LOOKUP) on the reference transactional pair: no
+    // key index, so the journal is filtered — a store with an index answers
+    // the same events from it, and sees the unit's staged writes either way.
+    this.assertInUnit(accountId)
+    return (await this.loadEvents(accountId)).filter(e => e.correlationId === key)
+  }
+
   async commit(accountId: string, events: readonly WalletEvent[]): Promise<void> {
     // A write from inside the running unit's own chain enlists in it; the
     // unit flush validates again.
