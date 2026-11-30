@@ -72,7 +72,8 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
     const client = await this.target.pool.connect()
     let discard = false
     try {
-      await client.query("BEGIN")
+      // READ COMMITTED: a default_transaction_isolation of repeatable read or serializable would take the snapshot before the lock
+      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED")
       const row = await this.append(client, accountId, asset, entry)
       await client.query("COMMIT")
       return row

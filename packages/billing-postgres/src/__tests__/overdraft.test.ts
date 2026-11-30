@@ -167,6 +167,17 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     expect(h.map((e) => e.seq)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1))
   })
 
+  it("concurrent appends stay gap-free under default_transaction_isolation = serializable", async () => {
+    const strict = new Pool({ connectionString: URL, max: 6, options: "-c default_transaction_isolation=serializable" })
+    try {
+      const s = PostgresOverdraftStore.forPool(strict, { schema })
+      await Promise.all(Array.from({ length: 8 }, (_, i) => s.appendAccountLimit("iso", "credits", { limit: i, setAt: i, setBy: "t" })))
+      expect((await s.listAccountLimitHistory("iso", "credits")).map((e) => e.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    } finally {
+      await strict.end()
+    }
+  })
+
   it("a limit change waits for a running unit that holds the account row", async () => {
     const s = await make()
     const unit = await pool.connect()
@@ -442,7 +453,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     try {
       expect(await applyMigrations(pool, { schema: other, throughVersion: 2 })).toEqual([1, 2])
       expect(await applyMigrations(pool, { schema: other, throughVersion: 3 })).toEqual([3])
-      expect(await applyMigrations(pool, { schema: other })).toEqual([4])
+      expect(await applyMigrations(pool, { schema: other })).toEqual([4, 5])
     } finally {
       await pool.query(`DROP SCHEMA IF EXISTS ${other} CASCADE`)
     }

@@ -13,7 +13,7 @@ export interface MigrationOptions extends PostgresNamespace {
   throughVersion?: number
 }
 
-const files = ["0000-bootstrap.sql", "0001-journal.sql", "0002-billing-state.sql", "0003-overdraft-limit.sql", "0004-limit-asset-not-fiat.sql"] as const
+const files = ["0000-bootstrap.sql", "0001-journal.sql", "0002-billing-state.sql", "0003-overdraft-limit.sql", "0004-limit-asset-not-fiat.sql", "0005-cap-usage.sql"] as const
 
 function identifier(value: string): string {
   if (!/^[a-z_][a-z0-9_]*$/.test(value) || value.length > 63) {
@@ -46,7 +46,8 @@ export async function applyMigrations(pool: Pool, options: MigrationOptions = {}
   const client = await pool.connect()
   let discard = false
   try {
-    await client.query("BEGIN")
+    // READ COMMITTED: under repeatable read the snapshot would predate the advisory lock
+    await client.query("BEGIN ISOLATION LEVEL READ COMMITTED")
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`agentproto:billing:${names.key}`])
     const run = async (file: typeof files[number]) => {
       const sql = await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8")

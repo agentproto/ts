@@ -14,3 +14,5 @@ Append only is kept by privileges first. Grant the application role `USAGE` on t
 Migration 0004 refuses to apply on a database that already holds a line on a fiat asset (written under 0003): it fails and rolls back, the schema stays at version 3. Clean the lines by hand (`ALTER TABLE ... DISABLE TRIGGER account_limit_no_rewrite`, `DELETE`, `ENABLE TRIGGER`) or recreate the development database.
 
 Version 0003 was edited in place before the first publication: a development database that applied an earlier 0003 must be recreated.
+
+The cap counters (`PostgresCapStore`, migration 0005: `cap_usage`, `cap_guard`) admit an action atomically: the guard rows of the shared scopes are locked in a fixed order inside a READ COMMITTED transaction, so the totals read under the lock are fresh even when the connection defaults to repeatable read or serializable. `add` takes the same locks (it records what already happened and checks nothing). The `cap_entry` table created by migration 0002 is no longer read and is left in place.
