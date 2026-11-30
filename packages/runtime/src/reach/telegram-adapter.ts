@@ -9,7 +9,9 @@
  */
 
 import type { ReachAdapter, ReachCapabilities, ReachMessage, ReachReceipt, ReachReceiptBody } from "@agentproto/reach"
-import type { ApprovalTelegramBridge } from "@agentproto/reach-telegram"
+import type { ApprovalTelegramBridge, PermissionTelegramBridge } from "@agentproto/reach-telegram"
+
+import { permissionDedupeKey } from "./message.js"
 
 export const TELEGRAM_REACH_CAPABILITIES: ReachCapabilities = {
   maxChars: 4096,
@@ -32,6 +34,17 @@ function tellText(message: ReachMessage): string {
   return lines.join("\n")
 }
 
+/** What the adapter needs of the permission bridge: post a parked permission
+ *  with the host-built text. */
+export type TelegramPermissionReachBridge = Pick<PermissionTelegramBridge, "announce">
+
+/** The card text of a permission ask: the summary, then each section. */
+function askText(message: ReachMessage): string {
+  const lines = [message.summary]
+  for (const section of message.sections ?? []) lines.push("", `${section.title}: ${section.text}`)
+  return lines.join("\n")
+}
+
 export interface TelegramReachAdapterOptions {
   id: string
   /** The route entry's alias. Absent: the bridge's own. */
@@ -40,6 +53,9 @@ export interface TelegramReachAdapterOptions {
    *  approval cards configured. A function is read at send time, so the route
    *  can be built before the bridge. */
   bridge?: TelegramReachBridge | (() => TelegramReachBridge | undefined)
+  /** The permission bridge, when the daemon has one: serves a `permission:`
+   *  ask the same way the approval bridge serves an approval one. */
+  permissionBridge?: TelegramPermissionReachBridge | (() => TelegramPermissionReachBridge | undefined)
   /** The alias the bridge was built with. */
   bridgeAlias?: string
   onError?: (err: unknown) => void
@@ -50,11 +66,30 @@ export function createTelegramReachAdapter(opts: TelegramReachAdapterOptions): R
   const now = opts.now ?? (() => new Date())
   const receipt = (body: ReachReceiptBody): ReachReceipt =>
     ({ ...body, adapterId: opts.id, at: now().toISOString() }) as ReachReceipt
+  async function sendPermission(message: ReachMessage): Promise<ReachReceipt> {
+    const bridge = typeof opts.permissionBridge === "function" ? opts.permissionBridge() : opts.permissionBridge
+    if (!bridge) return receipt({ status: "undelivered", reason: "telegram-not-configured" })
+    if (opts.alias !== undefined && opts.alias !== (opts.bridgeAlias ?? "default")) {
+      return receipt({ status: "undelivered", reason: "alias-not-configured" })
+    }
+    try {
+      const result = await bridge.announce(message.ask!.ref, { text: askText(message) })
+      if (result.posted) return receipt({ status: "delivered" })
+      if (result.reason === "already-posted") return receipt({ status: "deduped" })
+      return receipt({ status: "undelivered", reason: result.reason })
+    } catch (err) {
+      opts.onError?.(err)
+      return receipt({ status: "failed", reason: "telegram-send-failed" })
+    }
+  }
   return {
     id: opts.id,
     kind: "telegram",
     capabilities: TELEGRAM_REACH_CAPABILITIES,
     async send(message) {
+      if (message.intent === "ask" && message.dedupeKey === permissionDedupeKey(message.ask?.ref ?? "")) {
+        return sendPermission(message)
+      }
       const bridge = typeof opts.bridge === "function" ? opts.bridge() : opts.bridge
       if (!bridge) return receipt({ status: "undelivered", reason: "telegram-not-configured" })
       if (opts.alias !== undefined && opts.alias !== (opts.bridgeAlias ?? "default")) {

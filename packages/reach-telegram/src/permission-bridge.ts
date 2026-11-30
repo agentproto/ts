@@ -43,11 +43,35 @@ export interface PermissionTelegramBridgeOptions {
   tools?: readonly string[]
   fetchImpl?: typeof fetch
   onError?: (err: unknown) => void
+  /** Announce each parked permission by itself, from the session events
+   *  (default true). The host sets false when REACH routes the ask: the router
+   *  then calls `announce` and this bridge only renders and collects the tap. */
+  announceOnRequested?: boolean
+  /** Where a verified tap goes. The host points it at the inbound judge
+   *  (`applyReachAnswer`); absent, the tap resolves the inbox directly. The
+   *  bridge never decides on its own: it hands over who tapped and what. */
+  answer?: (permissionId: string, input: PermissionTapAnswer) => Promise<{ ok: boolean }>
 }
+
+/** A verified tap, as handed to the host. */
+export interface PermissionTapAnswer {
+  /** The option the button stands for. */
+  optionId: "allow_once" | "reject_once"
+  decision: "approve" | "deny"
+  actor: { kind: "telegram-callback"; id: string; verifiedBy: "chat+allowlist" }
+}
+
+export type PermissionTelegramAnnounceResult =
+  | { posted: true }
+  | { posted: false; reason: "already-posted" | "not-pending" }
 
 export interface PermissionTelegramBridge {
   start(): void
   stop(): void
+  /** Post one parked permission now. `content.text` is the host-built card
+   *  text (REACH preview); without it the bridge renders its own. Does not
+   *  filter by tool: choosing what to announce is the caller's. */
+  announce(permissionId: string, content?: { text: string }): Promise<PermissionTelegramAnnounceResult>
   /** Feed a raw Telegram update. `handled: true` means it was a permission
    *  tap (answered or refused) and must not be processed any further. */
   handleUpdate(update: unknown): Promise<{ handled: boolean }>
@@ -134,11 +158,12 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     })
   }
 
-  async function announce(permissionId: string): Promise<void> {
+  async function announce(permissionId: string, content?: { text: string }): Promise<PermissionTelegramAnnounceResult> {
+    if (tokenByPermission.has(permissionId)) return { posted: false, reason: "already-posted" }
     const p = opts.registry.listPendingPermissions().find(x => x.id === permissionId)
-    if (!p || !p.toolName || !tools.has(p.toolName)) return
+    if (!p) return { posted: false, reason: "not-pending" }
     const token = randomBytes(6).toString("hex")
-    const text = describe(p)
+    const text = content ? content.text.slice(0, MAX_BODY_CHARS) : describe(p)
     const result = await call("sendMessage", {
       chat_id: chatId,
       text,
@@ -154,6 +179,7 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     const messageId = Number(result.message_id)
     byToken.set(token, { permissionId, messageId, text })
     tokenByPermission.set(permissionId, token)
+    return { posted: true }
   }
 
   async function onResolved(permissionId: string, decision: string): Promise<void> {
@@ -180,6 +206,10 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
         // permission ones, in the shapes `BridgePermissionEvent` mirrors.
         const ev = raw as BridgePermissionEvent
         if (ev.type === "session:permission-request") {
+          if (opts.announceOnRequested === false) return
+          // The tool filter belongs to the event path: an explicit `announce`
+          // is the caller's choice.
+          if (!ev.toolName || !tools.has(ev.toolName)) return
           announce(ev.permissionId).catch(reportError)
         } else if (ev.type === "session:permission-resolved") {
           onResolved(ev.permissionId, ev.decision).catch(reportError)
@@ -193,6 +223,8 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
       byToken.clear()
       tokenByPermission.clear()
     },
+
+    announce,
 
     async handleUpdate(update) {
       const cq = (update as { callback_query?: CallbackQuery } | null)?.callback_query
@@ -215,11 +247,18 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
       const approve = choice === "a"
       let result: { ok: boolean } | undefined
       try {
-        result = await opts.registry.respondPermission(t.permissionId, {
-          decision: approve ? "approve" : "deny",
+        const tap: PermissionTapAnswer = {
           optionId: approve ? "allow_once" : "reject_once",
-          scope: "once",
-        })
+          decision: approve ? "approve" : "deny",
+          actor: { kind: "telegram-callback", id: fromId, verifiedBy: "chat+allowlist" },
+        }
+        result = opts.answer
+          ? await opts.answer(t.permissionId, tap)
+          : await opts.registry.respondPermission(t.permissionId, {
+              decision: tap.decision,
+              optionId: tap.optionId,
+              scope: "once",
+            })
       } catch (err) {
         reportError(err)
       }

@@ -14,7 +14,7 @@
 import type { ReachAdapter, ReachChatSdkRouteEntry } from "@agentproto/reach"
 
 import { decodeWhsecSecret } from "../webhook-egress/signing.js"
-import { createTelegramReachAdapter, type TelegramReachBridge } from "./telegram-adapter.js"
+import { createTelegramReachAdapter, type TelegramPermissionReachBridge, type TelegramReachBridge } from "./telegram-adapter.js"
 import { createWebhookReachAdapter } from "./webhook-adapter.js"
 
 export const REACH_ADAPTER_KINDS = ["telegram", "webhook", "chat-sdk"] as const
@@ -25,6 +25,8 @@ export type ChatSdkReachAdapterFactory = (entry: ReachChatSdkRouteEntry) => Reac
 export interface ReachRouteDeps {
   /** The bridge, or a function returning it at send time. */
   telegramBridge?: TelegramReachBridge | (() => TelegramReachBridge | undefined)
+  /** The permission bridge, or a function returning it at send time. */
+  telegramPermissionBridge?: TelegramPermissionReachBridge | (() => TelegramPermissionReachBridge | undefined)
   /** Whether a bridge exists to serve `telegram` entries. Default: whether
    *  `telegramBridge` is given. */
   telegramAvailable?: boolean
@@ -92,6 +94,7 @@ export function createReachRoute(entries: readonly unknown[], deps: ReachRouteDe
           id,
           ...(typeof entry.alias === "string" ? { alias: entry.alias } : {}),
           ...(deps.telegramBridge ? { bridge: deps.telegramBridge } : {}),
+          ...(deps.telegramPermissionBridge ? { permissionBridge: deps.telegramPermissionBridge } : {}),
           ...(deps.telegramAlias ? { bridgeAlias: deps.telegramAlias } : {}),
           ...(deps.onError ? { onError: deps.onError } : {}),
         }),
