@@ -48,7 +48,11 @@ export async function runHelp(argv: readonly string[]): Promise<number> {
   if (!doc) {
     const family = getToolFamilyHelp(name)
     if (family) {
-      process.stdout.write(family + "\n")
+      const section = topic ? extractHelpSection(family, topic) : undefined
+      if (topic && !section) {
+        process.stderr.write(`agentproto help: "${name}" has no "${topic}" section. Printing the full doc.\n\n`)
+      }
+      process.stdout.write((section ?? family) + "\n")
       return 0
     }
     const known = isKnownDaemonTool(name)

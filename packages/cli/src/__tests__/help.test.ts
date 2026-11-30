@@ -77,6 +77,13 @@ describe("runHelp", () => {
     expect(out).not.toContain("Close names")
   })
 
+  it("--topic selects a section of the family doc", async () => {
+    const { out, code } = await capture(["desktop_conversation_create", "--topic", "Examples"])
+    expect(code).toBe(0)
+    expect(out).toContain("## Examples")
+    expect(out).not.toContain("## Workflow")
+  })
+
   it("with no args prints usage", async () => {
     const { out, code } = await capture([])
     expect(code).toBe(0)

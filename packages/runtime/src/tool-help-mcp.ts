@@ -50,8 +50,12 @@ export function registerToolHelpTool(server: McpServer, options: RegisterToolHel
       if (!doc) {
         const family = getToolFamilyHelp(name)
         if (family) {
+          const section = topic ? extractHelpSection(family, topic) : undefined
+          const note = topic && !section ? `"${name}" has no "${topic}" section. Returning the full doc instead.\n\n` : ""
           return {
-            content: [{ type: "text", text: family + profileNote(name, options.activeProfiles) }],
+            content: [
+              { type: "text", text: note + (section ?? family) + profileNote(name, options.activeProfiles) },
+            ],
           }
         }
         return {

@@ -18,7 +18,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { createGateway } from "../index.js"
 import { registerToolHelpTool } from "../tool-help-mcp.js"
 import { getToolHelp, listToolHelpTopics } from "../tool-help.js"
-import { suggestToolNames } from "../tool-help-family.js"
+import { getToolFamilyHelp, suggestToolNames } from "../tool-help-family.js"
 
 async function buildHarness(): Promise<{ client: Client; close: () => Promise<void> }> {
   const { server } = await createMcpServer({ specs: [], name: "test", version: "0" })
@@ -114,6 +114,21 @@ describe("tool_help MCP tool", () => {
     expect(text).toContain("`adapter_list` has no help doc yet")
     expect(text).toContain("tools/list")
     expect(text).not.toContain("Close names")
+    await close()
+  })
+
+  it("does not crash on Object.prototype names and honors topic on the family doc", async () => {
+    expect(getToolFamilyHelp("constructor")).toBeUndefined()
+    expect(getToolFamilyHelp("__proto__")).toBeUndefined()
+    const { client, close } = await buildHarness()
+    const proto = await client.callTool({ name: "tool_help", arguments: { name: "toString" } })
+    expect(textOf(proto)).toContain("No help doc")
+    const sec = await client.callTool({
+      name: "tool_help",
+      arguments: { name: "desktop_conversation_create", topic: "Examples" },
+    })
+    expect(textOf(sec)).toContain("## Examples")
+    expect(textOf(sec)).not.toContain("## Workflow")
     await close()
   })
 

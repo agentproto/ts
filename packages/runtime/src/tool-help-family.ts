@@ -74,6 +74,7 @@ export function unknownToolHelpMessage(name: string): string {
 /** Family doc rendered for one tool, or `undefined` when no family documents it. */
 export function getToolFamilyHelp(name: string): string | undefined {
   for (const family of TOOL_FAMILY_DOCS) {
+    if (!Object.hasOwn(family.tools, name)) continue
     const doc = (family.tools as Record<string, (typeof family.tools)[keyof typeof family.tools]>)[name]
     if (!doc) continue
     const lines: string[] = [`# ${name}`, "", `Family: ${family.title} (\`${family.family}\`). Effect: ${doc.effect}.`, ""]
