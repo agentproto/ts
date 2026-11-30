@@ -1,7 +1,7 @@
 import { buildSignedReachRequest, runReachConformance, type ReachMessage } from "@agentproto/reach"
 import { describe, expect, it } from "vitest"
 
-import { createSignalReachReceiver, renderSignalText } from "../index.js"
+import { createSignalReachReceiver, renderSignalText, SIGNAL_MAX_BODY_BYTES, SIGNAL_MAX_CHARS, SIGNAL_MAX_DEDUPE_KEYS } from "../index.js"
 
 const secret = `whsec_${Buffer.from("signal-test-secret-key-0123456789").toString("base64")}`
 const url = "https://receiver.invalid/reach"
@@ -77,5 +77,65 @@ describe("createSignalReachReceiver", () => {
       message: { ...tell, dedupeKey: "conf" },
     })
     expect(result.ok).toBe(true)
+  })
+
+  it("sends once for two concurrent requests with the same dedupeKey", async () => {
+    const { calls, handler } = setup()
+    const a = await buildSignedReachRequest(url, secret, { type: "message", message: tell })
+    const b = await buildSignedReachRequest(url, secret, { type: "message", message: tell })
+    const out = (await Promise.all([handler(a), handler(b)])).map(r => r.status)
+    expect(out).toEqual([200, 200])
+    expect(calls).toHaveLength(1)
+  })
+
+  it("lets a failed send be retried with the same dedupeKey", async () => {
+    let status = 500
+    const calls: unknown[] = []
+    const handler = createSignalReachReceiver({
+      secret, apiUrl: "http://s.invalid", account: "+1", recipient: "+2",
+      fetchImpl: (async () => { calls.push(1); return new Response("{}", { status }) }) as unknown as typeof fetch,
+    })
+    const req = () => buildSignedReachRequest(url, secret, { type: "message", message: tell })
+    expect(await receiptOf(await handler(await req()))).toMatchObject({ status: "failed" })
+    status = 201
+    expect(await receiptOf(await handler(await req()))).toEqual({ status: "delivered" })
+    expect(calls).toHaveLength(2)
+  })
+
+  it("evicts the oldest dedupeKey beyond the bound", async () => {
+    const { calls, handler } = setup()
+    const send = async (key: string) =>
+      receiptOf(await handler(await buildSignedReachRequest(url, secret, { type: "message", message: { ...tell, dedupeKey: key } })))
+    for (let i = 0; i <= SIGNAL_MAX_DEDUPE_KEYS; i++) await send(`k${i}`)
+    expect(await send("k0")).toEqual({ status: "delivered" })
+    expect(calls).toHaveLength(SIGNAL_MAX_DEDUPE_KEYS + 2)
+  })
+
+  it("refuses an oversized body before reading or authenticating it", async () => {
+    const { calls, handler } = setup()
+    const big = "x".repeat(SIGNAL_MAX_BODY_BYTES + 1)
+    const declared = await handler(new Request(url, { method: "POST", body: big }))
+    expect(declared.status).toBe(413)
+    const streamed = new Request(url, {
+      method: "POST",
+      body: new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(big)); c.close() } }),
+      duplex: "half",
+    } as RequestInit)
+    expect((await handler(streamed)).status).toBe(413)
+    expect(calls).toHaveLength(0)
+  })
+
+  it("rejects an invalid secret once, at construction", () => {
+    const make = (s: string) => () =>
+      createSignalReachReceiver({ secret: s, apiUrl: "http://s.invalid", account: "+1", recipient: "+2" })
+    expect(make("nope")).toThrow(/whsec_/)
+    expect(make("whsec_")).toThrow(/whsec_/)
+  })
+
+  it("truncates by code point without splitting a surrogate pair", () => {
+    const text = renderSignalText({ ...tell, summary: "😀".repeat(SIGNAL_MAX_CHARS + 10), sections: [], links: [] })
+    expect(Array.from(text)).toHaveLength(SIGNAL_MAX_CHARS)
+    expect(text.endsWith("…")).toBe(true)
+    expect(text).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/)
   })
 })

@@ -21,6 +21,12 @@ export const SIGNAL_MAX_CHARS = 4000
 
 const MAX_SKEW_SECONDS = 300
 
+/** A REACH message is small; anything larger is refused before it is read. */
+export const SIGNAL_MAX_BODY_BYTES = 64 * 1024
+
+/** Remembered `dedupeKey`s. Oldest evicted first. */
+export const SIGNAL_MAX_DEDUPE_KEYS = 1000
+
 export interface SignalReachReceiverOptions {
   /** The `whsec_` secret the daemon route signs with. */
   secret: string
@@ -39,7 +45,9 @@ export function renderSignalText(message: ReachMessage): string {
   for (const s of message.sections ?? []) parts.push(`${s.title}\n${s.text}`)
   for (const l of message.links ?? []) parts.push(`${l.label}: ${l.url}`)
   const text = parts.join("\n\n")
-  return text.length <= SIGNAL_MAX_CHARS ? text : `${text.slice(0, SIGNAL_MAX_CHARS - 1)}…`
+  // By code point, so a surrogate pair is never cut in half.
+  const points = Array.from(text)
+  return points.length <= SIGNAL_MAX_CHARS ? text : `${points.slice(0, SIGNAL_MAX_CHARS - 1).join("")}…`
 }
 
 function json(status: number, body: unknown): Response {
@@ -63,15 +71,45 @@ async function verified(req: Request, text: string, secret: string, now: Date): 
   })
 }
 
+/** Reads at most `limit` bytes; undefined when the body is larger. */
+async function readBounded(req: Request, limit: number): Promise<string | undefined> {
+  const declared = req.headers.get("content-length")
+  if (declared !== null && Number(declared) > limit) return undefined
+  if (!req.body) return ""
+  const reader = req.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > limit) {
+      await reader.cancel().catch(() => undefined)
+      return undefined
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks).toString("utf8")
+}
+
+/**
+ * The deduplication memory lives in this process: after a restart a repeated
+ * `dedupeKey` is sent again. The host's own store is the durable one.
+ */
 export function createSignalReachReceiver(opts: SignalReachReceiverOptions): (req: Request) => Promise<Response> {
+  // Fail at construction, not on every request: the secret must be usable.
+  if (!opts.secret.startsWith("whsec_") || opts.secret.length <= "whsec_".length) {
+    throw new Error("reach-signal: the secret must be a whsec_ secret")
+  }
   const doFetch = opts.fetchImpl ?? fetch
   const now = opts.now ?? (() => new Date())
-  const sent = new Set<string>()
+  const seen = new Set<string>() // reserved or sent, insertion-ordered
   const base = opts.apiUrl.replace(/\/+$/, "")
 
   return async req => {
     if (req.method !== "POST") return json(405, { error: "method-not-allowed" })
-    const text = await req.text()
+    const text = await readBounded(req, SIGNAL_MAX_BODY_BYTES)
+    if (text === undefined) return json(413, { error: "body-too-large" })
     if (!(await verified(req, text, opts.secret, now()))) return json(401, { error: "bad-signature" })
     let body: ReachWebhookBody
     try {
@@ -84,7 +122,10 @@ export function createSignalReachReceiver(opts: SignalReachReceiverOptions): (re
     if (body.type !== "message" || typeof body.message?.summary !== "string") return json(400, { error: "bad-body" })
     const message = body.message
     if (message.intent === "ask") return receipt({ status: "undelivered", reason: "signal-tell-only" })
-    if (sent.has(message.dedupeKey)) return receipt({ status: "deduped" })
+    // Reserve before the send so a concurrent repeat cannot send twice; release on failure.
+    if (seen.has(message.dedupeKey)) return receipt({ status: "deduped" })
+    seen.add(message.dedupeKey)
+    if (seen.size > SIGNAL_MAX_DEDUPE_KEYS) seen.delete(seen.values().next().value as string)
     try {
       const res = await doFetch(`${base}/v2/send`, {
         method: "POST",
@@ -92,11 +133,14 @@ export function createSignalReachReceiver(opts: SignalReachReceiverOptions): (re
         body: JSON.stringify({ message: renderSignalText(message), number: opts.account, recipients: [opts.recipient] }),
         redirect: "manual",
       })
-      if (!res.ok) return receipt({ status: "failed", reason: `signal-http-${res.status}` })
+      if (!res.ok) {
+        seen.delete(message.dedupeKey)
+        return receipt({ status: "failed", reason: `signal-http-${res.status}` })
+      }
     } catch {
+      seen.delete(message.dedupeKey)
       return receipt({ status: "failed", reason: "signal-unreachable" })
     }
-    sent.add(message.dedupeKey)
     return receipt({ status: "delivered" })
   }
 }
