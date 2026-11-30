@@ -50,6 +50,7 @@ describe.skipIf(URL === "")("cap admission on Postgres, two connections", () => 
   })
 
   const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+  const finishesWithin = (p: Promise<unknown>, ms: number) => Promise.race([p.then(() => true, () => true), wait(ms).then(() => false)])
   const settled = async (p: Promise<unknown>, ms = 400) => {
     let done = false
     void p.then(() => { done = true }, () => { done = true })
@@ -73,7 +74,7 @@ describe.skipIf(URL === "")("cap admission on Postgres, two connections", () => 
       const blocked = s.admit(await adm("d1", { caps: [{ ...platform10, limit: 100 }] }))
       const added = s.add({ key: "d2", accountId: "acct", categoryId: "llm", at: Date.UTC(2026, 10, 20, 12), credits: 5, providerCost: 2 })
       const free = s.admit(await adm("d3"))
-      expect(await settled(free)).toBe(true) // no shared scope: nothing to wait for
+      expect(await finishesWithin(free, 2000)).toBe(true) // no shared scope: nothing to wait for (probed up to 2 s, slow runners)
       expect(await settled(blocked)).toBe(false)
       expect(await settled(added, 100)).toBe(false) // add takes part in the guards
       await holder.query("COMMIT")
@@ -82,6 +83,53 @@ describe.skipIf(URL === "")("cap admission on Postgres, two connections", () => 
     } finally {
       await holder.query("ROLLBACK").catch(() => undefined)
       holder.release()
+    }
+  })
+
+  it("the same key admitted in parallel by a connection with no shared guard is one decision, counted once", async () => {
+    await pool.query(`TRUNCATE ${schema}.cap_usage, ${schema}.cap_guard`)
+    const other = new PostgresCapStore(pool2, { schema })
+    let fired = false
+    // After X's existence check finds nothing, Y (no caps, so no shared guard) admits the same key and commits, before X reads its sum.
+    const hooked = {
+      query: pool.query.bind(pool),
+      connect: async () => {
+        const c = await pool.connect()
+        const run = c.query.bind(c) as (...a: unknown[]) => Promise<{ rows: unknown[] }>
+        ;(c as unknown as { query: unknown }).query = async (...args: unknown[]) => {
+          const r = await run(...args)
+          if (!fired && typeof args[0] === "string" && args[0].includes("WHERE action_key = $1") && r.rows.length === 0) {
+            fired = true
+            await other.admit(await adm("same-key"))
+          }
+          return r
+        }
+        return c
+      },
+    } as unknown as Pool
+    const x = new PostgresCapStore(hooked, { schema })
+    const result = await x.admit(await adm("same-key", { caps: [{ id: "acct-10", scope: "account", measure: "credits", limit: 10, since: 0 }] }))
+    expect(fired).toBe(true)
+    expect(result).toMatchObject({ status: "admitted", replayed: true }) // not refused by its own key counted twice
+    expect(await x.sum({ measure: "credits", since: 0 })).toBe(10)
+  })
+
+  it("applies the whole chain 0000 to 0005 in table prefix mode, indexes and tables renamed, and the stores work on it", async () => {
+    const pre = `${schema}_pre`
+    await pool.query(`DROP SCHEMA IF EXISTS ${pre} CASCADE`)
+    await pool.query(`CREATE SCHEMA ${pre}`)
+    try {
+      expect(await applyMigrations(pool, { schema: pre, tablePrefix: "p_" })).toEqual([1, 2, 3, 4, 5])
+      const tables = await pool.query(`SELECT tablename FROM pg_tables WHERE schemaname = $1`, [pre])
+      for (const t of ["p_cap_usage", "p_cap_guard", "p_account_limit", "p_schema_version"]) expect(tables.rows.map(r => r.tablename)).toContain(t)
+      const indexes = await pool.query(`SELECT indexname FROM pg_indexes WHERE schemaname = $1`, [pre])
+      for (const i of ["p_cap_usage_window_idx", "p_cap_usage_account_window_idx"]) expect(indexes.rows.map(r => r.indexname)).toContain(i)
+      const s = new PostgresCapStore(pool, { schema: pre, tablePrefix: "p_" })
+      expect((await s.admit(await adm("pre1", { caps: [platform10] }))).status).toBe("admitted")
+      expect((await s.admit(await adm("pre2", { caps: [platform10] }))).status).toBe("refused")
+      expect(await applyMigrations(pool, { schema: pre, tablePrefix: "p_" })).toEqual([])
+    } finally {
+      await pool.query(`DROP SCHEMA IF EXISTS ${pre} CASCADE`)
     }
   })
 

@@ -113,8 +113,10 @@ export function createMemoryCapStore(): BillingCapStore {
   }
   return {
     async add(entry) {
+      // the hash first: no await between the existence check and the write, so a key is recorded once
+      const requestHash = await capRequestHash(entry)
       if (rows.has(entry.key)) return
-      rows.set(entry.key, { ...entry, requestHash: await capRequestHash(entry) })
+      rows.set(entry.key, { ...entry, requestHash })
     },
     has: key => rows.has(key),
     sum: sumOf,

@@ -116,8 +116,9 @@ export class PostgresCapStore implements BillingCapStore {
         const { rows } = await client.query<{ total: string; over: boolean }>(
           `SELECT (COALESCE(SUM(${col}), 0) + $4::numeric)::text AS total, COALESCE(SUM(${col}), 0) + $4::numeric > $5::numeric AS over
            FROM ${this.usage}
-           WHERE admitted_at >= ${at(1)} AND ($2::text IS NULL OR acting_account_id = $2) AND ($3::text[] IS NULL OR category_id = ANY($3))`,
-          [cap.since, cap.scope === "account" ? a.accountId : null, cap.categories ? [...cap.categories] : null, mine, capDecimal(cap.limit)],
+           WHERE admitted_at >= ${at(1)} AND ($2::text IS NULL OR acting_account_id = $2) AND ($3::text[] IS NULL OR category_id = ANY($3))
+             AND action_key <> $6`,
+          [cap.since, cap.scope === "account" ? a.accountId : null, cap.categories ? [...cap.categories] : null, mine, capDecimal(cap.limit), a.key],
         )
         if (rows[0]!.over) return { status: "refused", capId: cap.id, value: Number(rows[0]!.total), limit: cap.limit }
       }

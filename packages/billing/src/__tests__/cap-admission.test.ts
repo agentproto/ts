@@ -68,6 +68,13 @@ describe("CapsEngine.admit (CAP4)", () => {
     clock.set(Date.UTC(2026, 2, 31, 12, 0, 1))
     expect(await s.admit(ev("edge"))).toMatchObject({ ok: true }) // one second later it has slid out
   })
+  it("the memory store records one key once even when two adds race", async () => {
+    const store = createMemoryCapStore()
+    const entry = (credits: number) => ({ key: "same", accountId: "a", categoryId: "llm", at: T0, credits, providerCost: 0 })
+    await Promise.all([store.add(entry(1)), store.add(entry(2))])
+    expect((await store.get("same"))?.credits).toBe(1)
+    expect(await store.sum({ measure: "credits", since: 0 })).toBe(1)
+  })
   it("needs a BillingCapStore as the meter", async () => {
     const clock = new ManualClock(T0)
     const { createMemoryCapMeter } = await import("../spend/index.js")
