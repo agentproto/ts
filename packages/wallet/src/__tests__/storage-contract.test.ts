@@ -83,6 +83,24 @@ describe("storage contract", () => {
     expect(await store.spendableBalance(acct, CREDIT)).toBe(0)
   })
 
+  it("STORE-CAPACITY-SHORT: on a short lot the reserve may push the position negative, within the capacity", async () => {
+    const store = new InMemoryStorage(NOW)
+    const acct = "acct-1"
+    // remaining 0, floor −1000: position 0, capacity 1000. A hold fits the
+    // capacity even though it drives the position negative — the two numbers
+    // diverge exactly here.
+    await store.commit(acct, [ev({ id: "m1", kind: "mint", lotId: "S", amount: 0, floor: -1000 })])
+
+    await store.commit(acct, [ev({ id: "r1", kind: "reserve", lotId: "S", amount: 1000 })])
+    expect(await store.spendableBalance(acct, CREDIT)).toBe(-1000)
+
+    // One more than the capacity is refused, and writes nothing.
+    await expect(
+      store.commit(acct, [ev({ id: "r2", kind: "reserve", lotId: "S", amount: 1 })]),
+    ).rejects.toThrow(/overdraw on lot S/)
+    expect((await store.loadLots(acct)).find(l => l.id === "S")!.reserved).toBe(1000)
+  })
+
   it("STORE-MINT-ONCE: a mint on an existing lot is refused", async () => {
     const store = new InMemoryStorage(NOW)
     const acct = "acct-1"
