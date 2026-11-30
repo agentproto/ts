@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "@agentproto/billing": "workspace:*",
+    "@agentproto/wallet": "workspace:*",
     "pg": "^8.23.1"
   },
   "devDependencies": {
