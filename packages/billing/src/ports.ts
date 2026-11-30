@@ -6,6 +6,7 @@
 import type { WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, StoragePort } from "@agentproto/wallet/ports"
 import type { BillingHandle } from "./define-billing-manifest.js"
+import { normalizeCurrency, normalizeRef } from "./model.js"
 import type { DisputeFact, RefundFact, RefundReversedFact } from "./settlement.js"
 
 /**
@@ -175,6 +176,16 @@ export interface BillingOverdraftStore {
   listAccountLimitHistory(accountId: string, asset: string): Promise<AccountLimitEntry[]>
 }
 
+/**
+ * The asset of a limit, normalised (rule 22): `aip://49/USD`, `USD` and `usd` are one asset, so one history.
+ * A bare three-letter code is a currency and stored upper case; any other reference keeps its case.
+ * Every store applies it before keying, inserting or selecting.
+ */
+export function normalizeLimitAsset(asset: string): string {
+  const ref = normalizeRef(asset)
+  return /^[A-Za-z]{3}$/.test(ref) ? normalizeCurrency(ref) : ref
+}
+
 /** Shared by every implementation: a limit is a non-negative safe integer or the word `"unlimited"`. */
 export function assertAccountLimit(limit: unknown): asserts limit is AccountLimit {
   if (limit === "unlimited") return
@@ -186,6 +197,9 @@ export function assertAccountLimit(limit: unknown): asserts limit is AccountLimi
 /** Shared by every implementation: the limit, the time (a safe integer) and the author. */
 export function assertAppendAccountLimit(entry: AppendAccountLimit): void {
   const hasLimit = "limit" in entry && entry.limit !== undefined
+  if (entry.remove !== undefined && entry.remove !== true) {
+    throw new RangeError("Invalid account limit change: `remove` is only ever `true` (omit it to set a limit)")
+  }
   if (entry.remove === true) {
     if (hasLimit) throw new RangeError("Invalid account limit change: `remove` and `limit` are exclusive")
   } else if (!hasLimit) {

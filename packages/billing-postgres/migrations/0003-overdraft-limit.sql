@@ -1,10 +1,11 @@
 -- R8 (AIP-74 O7/O8/O11/O12, AIP-49 A-UNIT): the account tier of the overdraft limit, per asset,
--- and its history. Same columns as the limit_change table of AIP-74, with a seq in place of
+-- and its history. Same shape and checks as the limit_change table of AIP-74, with a seq in place of
 -- the changed_at key (two changes may share a millisecond). Append only: a change is a new row,
 -- never an update; the current state is the row with the highest seq.
 --   unlimited = true             the word "unlimited" (no bound), amount is NULL
 --   unlimited = false, amount n  the bound n (0 = prepaid)
 --   unlimited = false, NULL      the tier is removed: the walk continues to the next tier
+-- The asset is stored normalised (rule 22): the store does it, the table cannot.
 -- No row at all is the same absence as a removal. NULL is never "unlimited".
 CREATE TABLE billing.account_limit (
   account_id text NOT NULL REFERENCES billing.account_row (account_id),
@@ -16,9 +17,9 @@ CREATE TABLE billing.account_limit (
   set_by text NOT NULL,
   reason text,
   PRIMARY KEY (account_id, asset, seq),
-  CHECK (seq >= 1),
-  CHECK (NOT unlimited OR amount IS NULL),
-  CHECK (amount IS NULL OR amount BETWEEN 0 AND 9007199254740991)
+  CONSTRAINT account_limit_seq_positive CHECK (seq >= 1),
+  CONSTRAINT account_limit_unlimited_has_no_amount CHECK (NOT unlimited OR amount IS NULL),
+  CONSTRAINT account_limit_amount_range CHECK (amount IS NULL OR amount BETWEEN 0 AND 9007199254740991)
 );
 
 -- Append only is enforced at the database, in layers. The real protection is the privileges:

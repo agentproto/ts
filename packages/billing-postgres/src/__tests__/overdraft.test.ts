@@ -50,6 +50,27 @@ function cases(make: () => Promise<BillingOverdraftStore>) {
     await expect(s.appendAccountLimit("rm", "credits", { setAt: 4, setBy: "t" } as never)).rejects.toThrow(RangeError)
     await expect(s.appendAccountLimit("rm", "credits", { remove: true, limit: 1, setAt: 4, setBy: "t" } as never)).rejects.toThrow(RangeError)
   })
+  it("normalises the asset: USD, usd and aip://49/USD are one history (rule 22)", async () => {
+    const s = await make()
+    await s.appendAccountLimit("as", "USD", { limit: 10, setAt: 1, setBy: "t" })
+    await s.appendAccountLimit("as", "aip://49/USD", { limit: "unlimited", setAt: 2, setBy: "t" })
+    await s.appendAccountLimit("as", "usd", { limit: 5, setAt: 3, setBy: "t" })
+    for (const a of ["USD", "usd", "aip://49/USD", "aip://49/usd"]) {
+      expect(await s.getAccountLimit("as", a)).toBe(5)
+      const h = await s.listAccountLimitHistory("as", a)
+      expect(h.map((e) => [e.seq, e.limit, e.asset])).toEqual([[1, 10, "USD"], [2, "unlimited", "USD"], [3, 5, "USD"]])
+    }
+    // a non-currency reference keeps its case and is its own asset
+    await s.appendAccountLimit("as", "credits", { limit: 1, setAt: 4, setBy: "t" })
+    expect(await s.getAccountLimit("as", "Credits")).toBeUndefined()
+    expect(await s.getAccountLimit("as", "credits")).toBe(1)
+  })
+  it("refuses remove: false and remove with a limit", async () => {
+    const s = await make()
+    await expect(s.appendAccountLimit("rf", "credits", { remove: false, limit: 5, setAt: 1, setBy: "t" } as never)).rejects.toThrow(RangeError)
+    await expect(s.appendAccountLimit("rf", "credits", { remove: false, setAt: 1, setBy: "t" } as never)).rejects.toThrow(RangeError)
+    expect(await s.listAccountLimitHistory("rf", "credits")).toEqual([])
+  })
   it("refuses a bad setAt and a missing author", async () => {
     const s = await make()
     for (const setAt of [1.5, Number.NaN, Infinity, 2 ** 60]) {
@@ -335,7 +356,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     await pool.query(`DROP SCHEMA IF EXISTS ${scratch} CASCADE`)
     await applyMigrations(pool, { schema: scratch })
     try {
-      await pool.query(`ALTER TABLE ${scratch}.account_limit DROP CONSTRAINT account_limit_amount_check`)
+      await pool.query(`ALTER TABLE ${scratch}.account_limit DROP CONSTRAINT account_limit_amount_range`)
       await pool.query(`INSERT INTO ${scratch}.account_row (account_id) VALUES ('big')`)
       await pool.query(`INSERT INTO ${scratch}.account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('big', 'credits', 1, false, 9223372036854775807, 1, 't')`)
       const s = PostgresOverdraftStore.forPool(pool, { schema: scratch })

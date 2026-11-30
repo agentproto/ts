@@ -1,4 +1,4 @@
-import { assertAppendAccountLimit, type AccountLimit, type AccountLimitEntry, type AppendAccountLimit, type BillingOverdraftStore } from "@agentproto/billing"
+import { assertAppendAccountLimit, normalizeLimitAsset, type AccountLimit, type AccountLimitEntry, type AppendAccountLimit, type BillingOverdraftStore } from "@agentproto/billing"
 import type { Pool } from "pg"
 import type { Queryable } from "./queryable.js"
 import { namespace, type PostgresNamespace } from "./migrations.js"
@@ -50,7 +50,8 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
     }
   }
 
-  async getAccountLimit(accountId: string, asset: string): Promise<AccountLimit | undefined> {
+  async getAccountLimit(accountId: string, rawAsset: string): Promise<AccountLimit | undefined> {
+    const asset = normalizeLimitAsset(rawAsset)
     this.checkUnit(accountId)
     const { rows } = await this.reader.query<{ unlimited: boolean; amount: string | null }>(
       `SELECT unlimited, amount FROM ${this.names.table("account_limit")}
@@ -62,8 +63,9 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
     return readLimit(row.unlimited, row.amount)
   }
 
-  async appendAccountLimit(accountId: string, asset: string, entry: AppendAccountLimit): Promise<AccountLimitEntry> {
+  async appendAccountLimit(accountId: string, rawAsset: string, entry: AppendAccountLimit): Promise<AccountLimitEntry> {
     assertAppendAccountLimit(entry)
+    const asset = normalizeLimitAsset(rawAsset)
     this.checkUnit(accountId)
     if ("unit" in this.target) return this.append(this.target.unit, accountId, asset, entry)
     const client = await this.target.pool.connect()
@@ -101,7 +103,8 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
     }
   }
 
-  async listAccountLimitHistory(accountId: string, asset: string): Promise<AccountLimitEntry[]> {
+  async listAccountLimitHistory(accountId: string, rawAsset: string): Promise<AccountLimitEntry[]> {
+    const asset = normalizeLimitAsset(rawAsset)
     this.checkUnit(accountId)
     const { rows } = await this.reader.query<{
       seq: string; unlimited: boolean; amount: string | null; set_at: string; set_by: string; reason: string | null
@@ -110,10 +113,13 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
        WHERE account_id = $1 AND asset = $2 ORDER BY seq`,
       [accountId, asset],
     )
-    return rows.map((r) => ({
-      accountId, asset, seq: Number(r.seq), setAt: Number(r.set_at), setBy: r.set_by,
-      ...(readLimit(r.unlimited, r.amount) !== undefined ? { limit: readLimit(r.unlimited, r.amount)! } : {}),
-      ...(r.reason !== null ? { reason: r.reason } : {}),
-    }))
+    return rows.map((r) => {
+      const limit = readLimit(r.unlimited, r.amount)
+      return {
+        accountId, asset, seq: Number(r.seq), setAt: Number(r.set_at), setBy: r.set_by,
+        ...(limit !== undefined ? { limit } : {}),
+        ...(r.reason !== null ? { reason: r.reason } : {}),
+      }
+    })
   }
 }
