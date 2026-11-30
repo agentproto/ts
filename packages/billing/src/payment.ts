@@ -79,7 +79,7 @@ export function checkPayment(manifest: BillingHandle, fact: PaymentFact): CheckR
   if (normalizeCurrency(fact.currency) !== normalizeCurrency(price.currency)) {
     return { ok: false, reason: `currency ${fact.currency} differs from the price currency ${price.currency}` }
   }
-  if (!Number.isInteger(fact.amountMinor) || fact.amountMinor < 0) return { ok: false, reason: "amount is not a non-negative integer" }
+  if (!Number.isSafeInteger(fact.amountMinor) || fact.amountMinor < 0) return { ok: false, reason: "amount is not a non-negative safe integer" }
   if (!Number.isInteger(fact.taxMinor) || fact.taxMinor < 0 || fact.taxMinor > fact.amountMinor) return { ok: false, reason: "tax is out of range" }
   const discount = fact.discountMinor ?? 0
   if (!Number.isInteger(discount) || discount < 0) return { ok: false, reason: "discount is not a non-negative integer" }

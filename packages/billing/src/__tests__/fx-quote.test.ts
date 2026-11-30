@@ -78,6 +78,12 @@ describe("BILL-RATES-ROUND (E7)", () => {
   it("a derived ratio is not rounded to nine decimals", () => {
     expect(entryRatio(load({ EUR: "1.180000000001" }), "EUR")).toBe(118.0000000001)
   })
+  it("a payment above the safe integer range is refused and owed (rule 4), not thrown inside the unit", async () => {
+    const w = world()
+    const big = await handleRailFact(w.deps, fact({ offerId: "top-up", amountMinor: 2 ** 53 }))
+    expect(big.type === "payment" && big.outcome).toMatchObject({ status: "refused", owedMinor: 2 ** 53 })
+    expect(minted(await handleRailFact(w.deps, fact({ movement: "fake:pi_ok" })))).toBe(AT_CURRENT)
+  })
   it("a non integer or an unsafe amount is refused, not rounded", () => {
     expect(() => convertMinor(1.5, 118, 2, 2)).toThrow()
     expect(() => convertMinor(2 ** 53, 118, 2, 2)).toThrow()

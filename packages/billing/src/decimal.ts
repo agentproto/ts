@@ -29,8 +29,6 @@ export function decimalOfNumber(n: number): Decimal | null {
   return scale >= 0 ? { int: BigInt(digits), scale } : { int: BigInt(digits) * 10n ** BigInt(-scale), scale: 0 }
 }
 
-export const isPositive = (d: Decimal): boolean => d.int > 0n
-
 /** Canonical text: no exponent, no leading `+`, no trailing zeros after the point, no point when whole. */
 export function canonical(d: Decimal): string {
   let { int, scale } = d
