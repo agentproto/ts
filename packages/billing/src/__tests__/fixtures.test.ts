@@ -48,6 +48,12 @@ describe("the zod schema and BILLING.schema.json give the same verdict (no silen
 
   const mutations: Record<string, (d: any) => void> = {
     "unchanged": () => undefined,
+    "overdraft at the application tier": d => { d.overdraft = { limits: { [d.primaryAsset]: 5000 } } },
+    "overdraft on an offer": d => { d.offers[0].overdraft = { limits: { [d.primaryAsset]: 0 } } },
+    "overdraft with a negative limit": d => { d.overdraft = { limits: { [d.primaryAsset]: -1 } } },
+    "overdraft with a fractional limit": d => { d.overdraft = { limits: { [d.primaryAsset]: 1.5 } } },
+    "overdraft with an unknown key": d => { d.overdraft = { limits: {}, floor: 1 } },
+    "overdraft without limits": d => { d.overdraft = {} },
     "fiat conversion writes its own rate": d => { d.conversions[0].rate = { kind: "fixed", ratio: 100 } },
     "no anchor": d => { delete d.anchor },
     "unknown top-level key": d => { d.salePeg = {} },

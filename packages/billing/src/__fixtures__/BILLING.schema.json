@@ -175,6 +175,10 @@
         }
       }
     },
+    "overdraft": {
+      "$ref": "#/$defs/overdraft",
+      "description": "Optional: the application tier of the overdraft limits (AIP-74 O8). Absent means no overdraft."
+    },
     "conversions": {
       "type": "array",
       "items": { "$ref": "#/$defs/conversion" }
@@ -271,6 +275,19 @@
     "assetRef": {
       "type": "string",
       "pattern": "^(aip://49/)?[A-Z][A-Z0-9_]*$"
+    },
+    "overdraft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["limits"],
+      "description": "Overdraft limits per asset: each value a non-negative integer in the asset's smallest unit, 0 is prepaid. Every value is the host's.",
+      "properties": {
+        "limits": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/assetRef" },
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        }
+      }
     },
     "fiatRef": {
       "type": "string",
@@ -480,6 +497,10 @@
         "convert": {
           "$ref": "#/$defs/id",
           "description": "prepaid-pool only: the conversion the payment runs."
+        },
+        "overdraft": {
+          "$ref": "#/$defs/overdraft",
+          "description": "The offer tier of the overdraft limits, while the account holds an open period of this offer (AIP-74 O8)."
         },
         "discounts": {
           "enum": ["allow", "refuse"],
