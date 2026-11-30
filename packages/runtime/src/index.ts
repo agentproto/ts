@@ -1444,6 +1444,8 @@ export type {
   LlmEndpointStatus,
 } from "./llm-endpoint-registry.js"
 export { resolveEffectiveLlmEndpointFlag } from "./llm-endpoint-feature-flag.js"
+/** Registers the llm-endpoint MCP tools on a server; read by `tool-surface.ts`. */
+export { registerLlmEndpointTools } from "./llm-endpoint-tools.js"
 export type { EnableInput, EnableResult, RemoteStatus } from "./remote-controller.js"
 export {
   decideWorktreeIsolation,
@@ -2338,6 +2340,10 @@ export interface GatewayHandle {
    *  shell that hosts the gateway in-process) can pass it to child
    *  tools without re-reading the runtime.json file. */
   token: string
+  /** Internal: the same in-process MCP server the gateway uses to dispatch
+   *  cron/routine tool jobs, built lazily. Read by `tool-surface.ts` to reach
+   *  each tool's real zod input schema; not a public API. */
+  internalMcpServer(): Promise<unknown>
   /** Mint a scope-token for the scoped orchestrator sub-gateway
    *  (`/mcp/orchestrator`). The returned `token` gates that endpoint
    *  and `tools` is the effective allowlist (⊆ the default orchestrator
@@ -6270,6 +6276,10 @@ export async function createGateway(
     ...(opts.hostRegistry ? { hosts: opts.hostRegistry } : {}),
     ...(opts.joinTokens ? { joinTokens: opts.joinTokens } : {}),
     token,
+    internalMcpServer: async () => {
+      if (!internalToolServerPromise) internalToolServerPromise = mcpServerFactory()
+      return internalToolServerPromise
+    },
     approvals: approvalsEngine,
     mintOrchestratorScope: scopeTokens.mint,
     async resumeSessionsOnBoot(passOpts) {

@@ -1,6 +1,18 @@
 import { createTsupConfig } from "@agentproto/tooling/tsup/base"
 
+// `tool-surface` loads the runtime lazily (HOME must be swapped first); keep
+// that import external so its bundle does not inline a second copy of index.
+const externalizeRuntimeIndex = {
+  name: "externalize-runtime-index",
+  setup(build: { onResolve: (o: { filter: RegExp }, cb: (a: { importer: string }) => unknown) => void }) {
+    build.onResolve({ filter: /^\.\/index\.js$/ }, args =>
+      /tool-surface\.ts$/.test(args.importer) ? { path: "./index.mjs", external: true } : undefined,
+    )
+  },
+}
+
 export default createTsupConfig({
+  esbuildPlugins: [externalizeRuntimeIndex],
   banner: `/**
  * @agentproto/runtime v0.1.0-alpha
  * Long-running gateway: MCP server + HTTP transport + HEARTBEAT autonomy + conversation persistence over a workspace dir.
@@ -43,6 +55,7 @@ export default createTsupConfig({
     "app-remote-install": "src/app-remote-install.ts",
     "app-install-offline": "src/app-install-offline.ts",
     "app-mcp-server": "src/app-mcp-server.ts",
+    "tool-surface": "src/tool-surface.ts",
   },
   format: ["esm"],
   splitting: false,
