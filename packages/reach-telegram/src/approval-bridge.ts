@@ -296,8 +296,13 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     return lines
   }
 
+  function cancelledLine(supersedeBy?: string): string {
+    return supersedeBy ? "Cancelled: replaced by a newer request." : "Cancelled: nothing was approved."
+  }
+
   function outcomeLine(record: BridgeApprovalRecord): string {
     if (record.status === "expired") return "Expired: nothing was approved."
+    if (record.status === "cancelled") return cancelledLine(record.supersedeBy)
     const decision = record.decision
     if (!decision) return `No longer pending (${record.status}).`
     return `${decision.decision === "approved" ? "Approved" : "Denied"} via ${decision.channel}.`
@@ -507,6 +512,8 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
           )
         } else if (ev.type === "approval:expired") {
           finish(ev.approvalId, "Expired: nothing was approved.").catch(reportError)
+        } else if (ev.type === "approval:cancelled") {
+          finish(ev.approvalId, cancelledLine(ev.supersedeBy)).catch(reportError)
         }
       })
       restoreCards().catch(reportError)

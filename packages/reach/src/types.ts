@@ -126,7 +126,7 @@ export interface ReachCapabilities {
 }
 
 /** What happened to the subject of a message, for `close`. */
-export type ReachCloseOutcome = "approved" | "denied" | "expired"
+export type ReachCloseOutcome = "approved" | "denied" | "expired" | "cancelled"
 
 /** One way out. `kind` names the code, `id` the configured instance. */
 export interface ReachAdapter {

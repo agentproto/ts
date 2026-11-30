@@ -33,6 +33,7 @@ function answer(over: Record<string, unknown> = {}) {
 function judgesOf(registry: SessionsRegistry): ReachAnswerJudges {
   return {
     permissions: {
+      channels: ["telegram"],
       listPendingPermissions: (filter?: { sessionId?: string }) => registry.listPendingPermissions(filter),
       respondPermission: (id, input) => registry.respondPermission(id, input),
     },
@@ -195,6 +196,19 @@ describe("applyReachAnswer: permissions", () => {
     expect(result).toEqual({ ok: true, applied: "permission", permissionId: pending.id })
     await expect(outcome).resolves.toMatchObject({ decision: "approve", optionId: "allow_once" })
     expect(registry.listPendingPermissions()).toHaveLength(0)
+  })
+
+  it("an answer from a surface the host did not declare for permissions decides nothing", async () => {
+    const { pending, outcome } = parkSendMessage()
+    const result = await applyReachAnswer(
+      judgesOf(registry),
+      { channel: "signal" },
+      answer({ dedupeKey: permissionDedupeKey(pending.id), option: "allow_once" }),
+    )
+    expect(result).toEqual({ ok: false, reason: "channel_not_declared" })
+    expect(registry.listPendingPermissions()).toHaveLength(1)
+    await registry.respondPermission(pending.id, { decision: "deny", optionId: "reject_once" })
+    await expect(outcome).resolves.toMatchObject({ decision: "deny" })
   })
 
   it("a reject answer denies it through the same path", async () => {

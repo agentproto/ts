@@ -74,6 +74,7 @@ export type SessionEventType =
   | "approval:decided"
   | "approval:consumed"
   | "approval:expired"
+  | "approval:cancelled"
   | "reach:undelivered"
 
 /**
@@ -1356,6 +1357,18 @@ export interface ApprovalExpiredEvent {
   ts: string
 }
 
+/** Emitted when the producer cancels its own pending approval
+ *  (`pending -> cancelled`, AIP-7 reach amendment). Not a decision: no
+ *  signature, and the approval can never be consumed. `supersedeBy` is the
+ *  replacement request's id, when one was named. */
+export interface ApprovalCancelledEvent {
+  type: "approval:cancelled"
+  approvalId: string
+  supersedeBy?: string
+  taskId?: string
+  ts: string
+}
+
 /**
  * Emitted by the REACH router (`reach/router.ts`) when no adapter of the
  * owner's route acknowledged an `ask` (neither `delivered`, `deferred` nor
@@ -1432,6 +1445,7 @@ export type SessionEvent =
   | ApprovalDecidedEvent
   | ApprovalConsumedEvent
   | ApprovalExpiredEvent
+  | ApprovalCancelledEvent
   | ReachUndeliveredEvent
 
 export interface SessionEventBus {

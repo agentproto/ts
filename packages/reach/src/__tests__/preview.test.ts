@@ -68,3 +68,17 @@ describe("reachContentFromPreview", () => {
     expect(attachmentNameOf(null)).toBeUndefined()
   })
 })
+
+describe("reachContentFromPreview section body alias", () => {
+  it("reads body as text, body winning over text", () => {
+    const content = reachContentFromPreview(
+      { sections: [{ title: "A", body: "from body" }, { title: "B", text: "from text" }, { title: "C", body: "wins", text: "loses" }] },
+      "fallback",
+    )
+    expect(content.sections).toEqual([
+      { title: "A", text: "from body" },
+      { title: "B", text: "from text" },
+      { title: "C", text: "wins" },
+    ])
+  })
+})

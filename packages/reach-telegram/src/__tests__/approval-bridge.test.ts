@@ -374,6 +374,32 @@ describe("createApprovalTelegramBridge", () => {
     bridge.stop()
   })
 
+  it("a cancelled request strips the buttons and says so", async () => {
+    const bridge = makeBridge()
+    bridge.start()
+    const record = request()
+    await until(() => tg.calls.length > 0)
+    await engine.cancel(record.id, { sessionId: "sess_abc" }, { supersedeBy: "apr_next" })
+    await until(() => tg.calls.some(c => c.method === "editMessageText"))
+    const edit = tg.calls.find(c => c.method === "editMessageText")!
+    expect(String(edit.body.text)).toContain("Cancelled")
+    expect((edit.body.reply_markup as { inline_keyboard: Keyboard }).inline_keyboard).toEqual([])
+    bridge.stop()
+  })
+
+  it("a plain cancel (no replacement named) reads neutrally", async () => {
+    const bridge = makeBridge()
+    bridge.start()
+    const record = request()
+    await until(() => tg.calls.length > 0)
+    await engine.cancel(record.id, { sessionId: "sess_abc" })
+    await until(() => tg.calls.some(c => c.method === "editMessageText"))
+    const text = String(tg.calls.find(c => c.method === "editMessageText")!.body.text)
+    expect(text).toContain("Cancelled: nothing was approved.")
+    expect(text).not.toContain("replaced by")
+    bridge.stop()
+  })
+
   it("a Refuse tap denies the approval", async () => {
     const bridge = makeBridge()
     bridge.start()
@@ -616,6 +642,31 @@ describe("createApprovalTelegramBridge", () => {
       expect(text).toContain(FOOTER_SESSION)
       expect(text).toContain("Expires:")
       expect(text.startsWith("Approval needed: linkedin · linkedin_react\nKind: bureau.recipe-write\n\nApplication to Acme")).toBe(true)
+    })
+
+    it("never prints preview.presentation and renders sections written with a body", async () => {
+      const html = await cardFor({
+        summary: "Carte de test",
+        presentation: "webview",
+        sections: [{ title: "Test", body: "Message fictif pour verifier le rendu" }],
+      })
+      const text = plain(html)
+      expect(text).not.toContain("presentation")
+      expect(text).not.toContain("webview")
+      expect(text).toContain("Test\nMessage fictif pour verifier le rendu")
+    })
+
+    it("the full-text fallback renders body sections and never the presentation", async () => {
+      const { describeApprovalFull } = await import("../approval-card-text.js")
+      const text = plain(
+        describeApprovalFull({
+          id: "apr_x", title: "t", kind: "k", channels: ["telegram"], status: "pending",
+          preview: { summary: "S", presentation: "webview", sections: [{ title: "T", body: "B1", text: "ignored" }] },
+        } as never),
+      )
+      expect(text).toContain("T\nB1")
+      expect(text).not.toContain("ignored")
+      expect(text).not.toContain("presentation")
     })
 
     it("does not let a long section push a short later one out of the card", async () => {

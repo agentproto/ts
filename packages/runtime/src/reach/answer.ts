@@ -26,12 +26,9 @@ import type { ReachAnswer } from "@agentproto/reach"
 import type { ApprovalDecideEvidence, ApprovalsEngine } from "../approvals/engine.js"
 import { ApprovalNotPendingError } from "../approvals/types.js"
 import type { PendingPermission } from "../sessions.js"
-import { APPROVAL_ASK_OPTIONS } from "./message.js"
+import { APPROVAL_ASK_OPTIONS, permissionDedupeKey } from "./message.js"
 
-/** The dedupeKey of a `permission` ask: the ref is the permission id. */
-export function permissionDedupeKey(permissionId: string): string {
-  return `permission:${permissionId}`
-}
+export { permissionDedupeKey }
 
 /** The surface an answer came through: the channel its proof speaks as. */
 export interface ReachAnswerSurface {
@@ -48,6 +45,10 @@ export interface ReachAnswerJudges {
     engine: Pick<ApprovalsEngine, "get" | "decideByChannel">
   }
   permissions?: {
+    /** The surface channels the host enabled for answering a parked
+     *  permission. A permission carries no per-fiche channel list, so this is
+     *  its declaration: a surface outside it decides nothing. */
+    channels: readonly string[]
     listPendingPermissions(): PendingPermission[]
     respondPermission(
       id: string,
@@ -143,6 +144,7 @@ export async function applyReachAnswer(
 
   const judge = judges.permissions
   if (!judge) return { ok: false, reason: "no_judge" }
+  if (!judge.channels.includes(surface.channel)) return { ok: false, reason: "channel_not_declared" }
   const pending = judge.listPendingPermissions().find(p => p.id === subject.id)
   if (!pending) return { ok: false, reason: "unknown_subject" }
   const option = pending.options.find(o => o.optionId === answer.option)

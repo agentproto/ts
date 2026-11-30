@@ -66,6 +66,11 @@ class ProjectedStorage implements StoragePort {
         if (lot) lot.remaining -= e.amount
         break
       }
+      case "repay": {
+        const lot = lots.get(e.lotId)
+        if (lot) lot.remaining += e.amount
+        break
+      }
       case "reserve": {
         const lot = lots.get(e.lotId)
         if (lot) lot.reserved += e.amount

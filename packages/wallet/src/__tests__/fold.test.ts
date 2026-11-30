@@ -34,6 +34,20 @@ describe("fold — journal is truth, balance is a fold", () => {
     expect(spendableBalance(lots, CREDIT, 2000)).toBe(380)
   })
 
+  it("repay raises a short lot's remaining and nothing else", () => {
+    const lots = fold(
+      [
+        ev({ kind: "mint", lotId: "D", amount: 0, floor: null }),
+        ev({ kind: "burn", lotId: "D", amount: 300 }),
+        ev({ id: "rp", kind: "repay", lotId: "D", amount: 120 }),
+      ],
+      2000,
+    )
+    expect(lots[0]!.remaining).toBe(-180)
+    expect(lots[0]!.reserved).toBe(0)
+    expect(lots[0]!.original).toBe(0)
+  })
+
   it("hold cycle: reserve protects, capture settles, release returns", () => {
     const base = [ev({ kind: "mint", lotId: "L1", amount: 500 })]
 

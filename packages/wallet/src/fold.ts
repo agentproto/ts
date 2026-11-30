@@ -18,7 +18,9 @@ export type Intent = "passive" | "active"
 
 /**
  * Journal verbs. `reserve`/`capture`/`release` are the hold two-phase commit;
- * `convert_out`+`convert_in` are the atomic, correlated inter-asset pair.
+ * `convert_out`+`convert_in` are the atomic, correlated inter-asset pair;
+ * `repay` is the only verb that raises a lot's `remaining` (AIP-49 amendment
+ * "the repay verb"): it settles a debt a short lot carries, it never mints.
  */
 export type EventKind =
   | "mint"
@@ -29,6 +31,7 @@ export type EventKind =
   | "convert_in"
   | "convert_out"
   | "transfer"
+  | "repay"
 
 export interface WalletEvent {
   id: string
@@ -100,6 +103,27 @@ export function floorOf(floor: number | null | undefined): number {
   return floor
 }
 
+/**
+ * STORE-REPAY-GUARD (AIP-49 storage port, clause 4), the one check every
+ * reference storage runs on a commit: judged event by event over the journal
+ * already held plus the events being written, a `repay` is refused unless its
+ * lot exists with a negative or `null` floor and its `remaining` stays at most
+ * 0 after the event. Throws; a store calls it before it writes anything.
+ */
+export function assertRepayGuard(have: readonly WalletEvent[], events: readonly WalletEvent[], now: number): void {
+  if (!events.some(e => e.kind === "repay")) return
+  const seen = [...have]
+  for (const e of events) {
+    if (e.kind === "repay") {
+      const lot = fold(seen, now).find(l => l.id === e.lotId)
+      if (!lot) throw new Error(`repay on unknown lot ${e.lotId}`)
+      if (lot.floor === undefined || (lot.floor !== null && lot.floor >= 0)) throw new Error(`repay on lot ${lot.id}: its floor is not short`)
+      if (lot.remaining + e.amount > 0) throw new Error(`repay on lot ${lot.id} would pass above 0`)
+    }
+    seen.push(e)
+  }
+}
+
 function deriveStatus(lot: Lot, now: number): LotStatus {
   // A lot is exhausted once it reaches its floor (0 for a normal grant lot,
   // negative for a bounded short position, never for an unbounded one). A
@@ -151,6 +175,11 @@ export function fold(events: readonly WalletEvent[], now: number): Lot[] {
         // destination account's journal (separate accountId).
         const lot = lots.get(e.lotId)
         if (lot) lot.remaining -= e.amount
+        break
+      }
+      case "repay": {
+        const lot = lots.get(e.lotId)
+        if (lot) lot.remaining += e.amount
         break
       }
       case "reserve": {
