@@ -35,7 +35,9 @@ packages/apps/src/store/panel.generated.ts
 packages/runtime-profile-standard/files/.claude/hooks/user-prompt-submit.mjs
 
 # Skill packs — skills/ + .claude-plugin/ are `pnpm build` output from
-# src/skills/ + manifest.json (see packages/skill-pack-*/scripts/build.mjs).
+# src/skills/ + manifest.json via `agentproto pack build` (skill-pack-agentproto
+# first stages dist/gen/ with scripts/gen-skills.mjs; `dist` is ignored above, so
+# dist/gen/ and dist/staging/ never reach git).
 # Never hand-edit or commit them; edit src/skills/ instead.
 packages/skill-pack-agentproto/skills/
 packages/skill-pack-agentproto/.claude-plugin/

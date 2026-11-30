@@ -726,6 +726,60 @@ description: "Description for skill-a"
     expect(code).toBe(1)
     expect(stderr).toContain("version")
   })
+
+  it("--manifest builds from the given manifest, not <dir>/manifest.json", async () => {
+    const { packageDir, packName, version } = await createPackageFixture()
+    // A second skill that only the derived manifest lists; its sourceDir is
+    // relative to the derived manifest's own directory.
+    const genDir = join(packageDir, "dist", "gen")
+    await mkdir(join(genDir, "skills", "skill-b"), { recursive: true })
+    await mkdir(join(genDir, "skills", "skill-a"), { recursive: true })
+    for (const slug of ["skill-a", "skill-b"]) {
+      await writeFile(
+        join(genDir, "skills", slug, "SKILL.md"),
+        `---\nname: ${slug}\ndescription: "Derived ${slug}"\n---\n\n# ${slug}\n`,
+        "utf8",
+      )
+    }
+    await writeFile(
+      join(genDir, "manifest.json"),
+      JSON.stringify({
+        name: packName,
+        description: "A derived pack",
+        skills: ["skill-a", "skill-b"],
+        sourceDir: "./skills",
+        author: { name: "Test Author" },
+        keywords: [],
+      }),
+      "utf8",
+    )
+
+    const { code } = runPackCli(
+      ["build", packageDir, "--manifest", join("dist", "gen", "manifest.json")],
+      packageDir,
+    )
+
+    expect(code).toBe(0)
+    // skill-b exists only in the given manifest, and skill-a comes from dist/gen.
+    expect(existsSync(join(packageDir, "skills", "skill-b", "SKILL.md"))).toBe(true)
+    expect(readFileSync(join(packageDir, "skills", "skill-a", "SKILL.md"), "utf8")).toContain("Derived skill-a")
+    expect(existsSync(join(packageDir, "skills", "skill-a", "asset.txt"))).toBe(false)
+    const plugin = JSON.parse(readFileSync(join(packageDir, ".claude-plugin", "plugin.json"), "utf8"))
+    expect(plugin.version).toBe(version)
+    expect(plugin.description).toBe("A derived pack")
+  })
+
+  it("--manifest pointing at a missing file fails with its path", async () => {
+    const { packageDir } = await createPackageFixture()
+
+    const { code, stderr } = runPackCli(
+      ["build", packageDir, "--manifest", join(packageDir, "nope.json")],
+      tmp,
+    )
+
+    expect(code).toBe(1)
+    expect(stderr).toContain("nope.json")
+  })
 })
 
 describe("agentproto pack skill — manifest sourceDir env-var expansion", () => {

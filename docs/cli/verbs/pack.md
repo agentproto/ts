@@ -3,7 +3,7 @@
 ```text
 agentproto pack skill --manifest <path> [--source <dir>] [--version <semver>]
                       [--bump patch|minor|major] [--dry-run] [--out <dir>]
-agentproto pack build [dir]
+agentproto pack build [dir] [--manifest <path>]
 ```
 
 Generate a versioned skill pack from a manifest of source skills — the reverse
@@ -109,6 +109,9 @@ agentproto pack build
 
 # Build a specific package directory
 agentproto pack build packages/skill-pack-agentproto
+
+# Build from another manifest than <dir>/manifest.json
+agentproto pack build --manifest dist/gen/manifest.json
 ```
 
 Builds a skill-pack **package** from its own `package.json` version. It expects
@@ -120,8 +123,16 @@ the same assembly logic as `pack skill`, then:
 2. Writes `dist/<name>-v<version>.zip` containing the self-contained versioned
    bundle for Claude Code / Anthropic consumers.
 
+`--manifest <path>` (resolved against the cwd) replaces `<dir>/manifest.json`.
+The manifest's `sourceDir` still resolves against **that manifest's own
+directory**. A package whose build stages generated skills first (for example
+`skill-pack-agentproto`, which writes `dist/gen/skills/` and a derived
+`dist/gen/manifest.json`) uses it to build from the staged copy. Without the
+option the behaviour is unchanged.
+
 Fails with exit code `1` if `package.json` has no `version` or if either
-required file is missing; exit code `2` for argument errors.
+required file (`package.json`, the manifest) is missing; exit code `2` for
+argument errors.
 
 - [`install.md`](./install.md) — the consuming side: `install skill/<slug>`
 - [`onboard.md`](./onboard.md) — installs the published pack on first run

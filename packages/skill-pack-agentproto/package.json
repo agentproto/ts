@@ -40,7 +40,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node node_modules/@agentproto/cli/dist/cli.mjs pack build",
+    "build": "node scripts/gen-skills.mjs && node node_modules/@agentproto/cli/dist/cli.mjs pack build --manifest dist/gen/manifest.json",
     "clean": "rm -rf dist skills .claude-plugin",
     "test": "vitest run --passWithNoTests"
   },

@@ -123,7 +123,7 @@ export async function runPack(args: readonly string[]): Promise<number> {
   process.stderr.write(
       `agentproto pack: unknown sub-command${subVerb ? " '" + subVerb + "'" : ""}.\n` +
       "Usage: agentproto pack skill --manifest <path> [--source <dir>] [--version <semver>] [--bump patch|minor|major] [--dry-run] [--out <dir>]\n" +
-      "       agentproto pack build [dir]\n",
+      "       agentproto pack build [dir] [--manifest <path>]\n",
   )
   return 2
 }
@@ -144,17 +144,20 @@ export async function runPack(args: readonly string[]): Promise<number> {
  *     release by .github/workflows/release.yml. Not published to npm —
  *     "files" in package.json only lists skills/ + .claude-plugin/.
  *
+ * `--manifest <path>` builds from another manifest than `<dir>/manifest.json`
+ * (the skill-pack-agentproto staging step writes a derived one to dist/gen/).
+ *
  * Both come from ONE call to `runPackSkill` plus one directory copy and one
  * zip. The version is the package's own package.json version — changesets'
  * source of truth — never hand-declared in manifest.json. This replaces the
  * per-pack scripts/build.mjs copies that used to carry these semantics.
  */
 export async function runPackBuild(args: readonly string[]): Promise<number> {
-  const { positionals } = parseArgs({
+  const { positionals, values } = parseArgs({
     args: [...args],
     allowPositionals: true,
     strict: true,
-    options: {},
+    options: { manifest: { type: "string" } },
   })
 
   if (positionals.length > 1) {
@@ -166,7 +169,12 @@ export async function runPackBuild(args: readonly string[]): Promise<number> {
 
   const packageDir = resolve(process.cwd(), positionals[0] ?? ".")
   const packageJsonPath = join(packageDir, "package.json")
-  const manifestPath = join(packageDir, "manifest.json")
+  // `--manifest <path>` swaps the pack manifest (e.g. a derived one a staging
+  // step wrote); its `sourceDir` still resolves against the manifest's own
+  // directory. Without it the package's own manifest.json is used.
+  const manifestPath = values.manifest
+    ? resolve(process.cwd(), values.manifest)
+    : join(packageDir, "manifest.json")
 
   for (const p of [packageJsonPath, manifestPath]) {
     if (!(await pathExists(p))) {
