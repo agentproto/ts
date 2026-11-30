@@ -18,7 +18,9 @@ export type Intent = "passive" | "active"
 
 /**
  * Journal verbs. `reserve`/`capture`/`release` are the hold two-phase commit;
- * `convert_out`+`convert_in` are the atomic, correlated inter-asset pair.
+ * `convert_out`+`convert_in` are the atomic, correlated inter-asset pair;
+ * `repay` is the only verb that raises a lot's `remaining` (AIP-49 amendment
+ * "the repay verb"): it settles a debt a short lot carries, it never mints.
  */
 export type EventKind =
   | "mint"
@@ -29,6 +31,7 @@ export type EventKind =
   | "convert_in"
   | "convert_out"
   | "transfer"
+  | "repay"
 
 export interface WalletEvent {
   id: string
@@ -151,6 +154,11 @@ export function fold(events: readonly WalletEvent[], now: number): Lot[] {
         // destination account's journal (separate accountId).
         const lot = lots.get(e.lotId)
         if (lot) lot.remaining -= e.amount
+        break
+      }
+      case "repay": {
+        const lot = lots.get(e.lotId)
+        if (lot) lot.remaining += e.amount
         break
       }
       case "reserve": {

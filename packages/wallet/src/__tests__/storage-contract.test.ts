@@ -121,6 +121,26 @@ describe("storage contract", () => {
     expect(await store.spendableBalance(acct, CREDIT)).toBe(500)
   })
 
+  it("STORE-REPAY-GUARD: a repay settles a short lot up to zero, never past it, never a whole lot", async () => {
+    const store = new InMemoryStorage(NOW)
+    const acct = "acct-1"
+    await store.commit(acct, [
+      ev({ id: "d0", kind: "mint", lotId: "D", amount: 0, floor: null }),
+      ev({ id: "d1", kind: "burn", lotId: "D", amount: 300 }),
+      ev({ id: "w0", kind: "mint", lotId: "W", amount: 100 }),
+    ])
+    await store.commit(acct, [ev({ id: "r1", kind: "repay", lotId: "D", amount: 100 })])
+    expect((await store.loadLots(acct)).find(l => l.id === "D")!.remaining).toBe(-200)
+    await expect(store.commit(acct, [ev({ id: "r2", kind: "repay", lotId: "D", amount: 300 })])).rejects.toThrow(/pass above 0/)
+    await expect(store.commit(acct, [ev({ id: "r3", kind: "repay", lotId: "W", amount: 1 })])).rejects.toThrow(/floor is not short/)
+    await expect(store.commit(acct, [ev({ id: "r4", kind: "repay", lotId: "NOPE", amount: 1 })])).rejects.toThrow(/unknown lot/)
+    await expect(
+      store.commit(acct, [ev({ id: "r5", kind: "repay", lotId: "D", amount: 150 }), ev({ id: "r6", kind: "repay", lotId: "D", amount: 150 })]),
+    ).rejects.toThrow(/pass above 0/)
+    await store.commit(acct, [ev({ id: "r7", kind: "repay", lotId: "D", amount: 200 })])
+    expect((await store.loadLots(acct)).find(l => l.id === "D")!.remaining).toBe(0)
+  })
+
   it("STORE-KEY-LOOKUP: the events one key wrote, exactly, and the unit's staged writes are visible to it", async () => {
     const store = new InMemoryStorage(NOW)
     const acct = "acct-1"

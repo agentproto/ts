@@ -199,7 +199,21 @@ export class InMemoryStorage implements StoragePort {
       if (lotIds.has(e.lotId)) throw new Error(`lot ${e.lotId} already exists`)
       lotIds.add(e.lotId)
     }
+    this.assertRepays(have, events)
     this.assertFoldable([...have, ...events])
+  }
+  /** STORE-REPAY-GUARD, event by event: a floor negative or null, and a remaining that stays at most 0. */
+  private assertRepays(have: readonly WalletEvent[], events: readonly WalletEvent[]): void {
+    const seen = [...have]
+    for (const e of events) {
+      if (e.kind === "repay") {
+        const lot = fold(seen, this.clock.nowMs()).find(l => l.id === e.lotId)
+        if (!lot) throw new Error(`repay on unknown lot ${e.lotId}`)
+        if (lot.floor === undefined || (lot.floor !== null && lot.floor >= 0)) throw new Error(`repay on lot ${lot.id}: its floor is not short`)
+        if (lot.remaining + e.amount > 0) throw new Error(`repay on lot ${lot.id} would pass above 0`)
+      }
+      seen.push(e)
+    }
   }
   /**
    * The multi-account commit (amendment A-ATOMIC), the way a transactional
