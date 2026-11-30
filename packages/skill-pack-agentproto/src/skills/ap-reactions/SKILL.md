@@ -81,6 +81,9 @@ Two builtin reactions are opt-in per workspace, hot, default off. A listed works
 
 ```json
 { "tool": "config_get", "args": { "keys": ["defaults.reactions.brainIngest.workspaces", "defaults.reactions.clerk.workspaces"] } }
+```
+
+```json
 { "tool": "config_set", "args": { "key": "defaults.reactions.brainIngest.workspaces", "value": ["my-workspace"] } }
 ```
 

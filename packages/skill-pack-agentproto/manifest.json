@@ -1,6 +1,6 @@
 {
   "name": "agentproto-plugin",
-  "description": "Operate and supervise a fleet of coding agents (claude-code, claude-sdk, hermes, codex, ...) through the agentproto daemon via a 3-layer skill family: an L0 master map, 20 L1 primitives (ap-*) teaching one daemon action each, 4 L2 groupers that route to primitives, 5 L3 end-to-end playbooks (pb-*), plus app authoring/serving and custom LLM endpoint guides.",
+  "description": "Operate and supervise a fleet of coding agents (claude-code, claude-sdk, hermes, codex, ...) through the agentproto daemon via a 3-layer skill family: an L0 master map, L1 primitives (ap-*) teaching one daemon action each, L2 groupers that route to primitives, L3 end-to-end playbooks (pb-*), plus app authoring/serving and custom LLM endpoint guides.",
   "skills": [
     "agentproto",
     "ap-spawn-agent",

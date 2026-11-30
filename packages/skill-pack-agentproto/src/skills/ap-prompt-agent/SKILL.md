@@ -70,7 +70,13 @@ and it's routed by urgency.
 
 ```json
 { "tool": "message_send", "args": { "to": "sess_5f9a3c38", "text": "Use branch main.", "kind": "report" } }
+```
+
+```json
 { "tool": "message_reply", "args": { "replyTo": "msg_3f2a91c0", "text": "Approved — go ahead." } }
+```
+
+```json
 { "tool": "message_parent", "args": { "message": "Tests pass, PR opened.", "kind": "done" } }
 ```
 
@@ -89,8 +95,14 @@ result. Every send result reports `urgencyApplied` — the tier actually used.
 No restart needed — these apply to the session in place:
 
 ```json
-{ "tool": "agent_set_model", "args": { "sessionId": "sess_5f9a3c38", "model": "claude-haiku-4-5-20251001" } }
+{ "tool": "agent_set_model", "args": { "sessionId": "sess_5f9a3c38", "model": "claude-haiku-5-5" } }
+```
+
+```json
 { "tool": "agent_set_effort", "args": { "sessionId": "sess_5f9a3c38", "effort": "low" } }
+```
+
+```json
 { "tool": "agent_set_posture", "args": { "sessionId": "sess_5f9a3c38", "posture": "cautious" } }
 ```
 
@@ -102,9 +114,18 @@ to restore the old reject-with-`mid-turn`-error behavior instead:
 
 ```json
 { "tool": "session_queue_list", "args": { "sessionId": "sess_5f9a3c38" } }
-{ "tool": "session_queue_promote", "args": { "sessionId": "sess_5f9a3c38", "queueItemId": "q_1" } }
-{ "tool": "session_queue_deliver", "args": { "sessionId": "sess_5f9a3c38", "queueItemId": "q_1" } }
-{ "tool": "session_queue_drop", "args": { "sessionId": "sess_5f9a3c38", "queueItemId": "q_1" } }
+```
+
+```json
+{ "tool": "session_queue_promote", "args": { "sessionId": "sess_5f9a3c38", "queueId": "q_1" } }
+```
+
+```json
+{ "tool": "session_queue_deliver", "args": { "sessionId": "sess_5f9a3c38", "queueId": "q_1" } }
+```
+
+```json
+{ "tool": "session_queue_drop", "args": { "sessionId": "sess_5f9a3c38", "queueId": "q_1" } }
 ```
 
 - `session_queue_promote` reorders — jumps an item to the front of the

@@ -13,39 +13,158 @@ description: Install and run agentproto APPs (AIP-53 bundles of agents and workf
 
 ## Install → apply → run
 
+1. Install from the emitted app directory (validates ALL WORKFLOW.md tool ids up front)
+
 ```json
-// 1. Install from the emitted app directory (validates ALL WORKFLOW.md tool ids up front)
-app_install({ "dir": "/path/to/app" })
-// → { "appId": "@agentproto/code-team", ... }
-
-// 2. Apply to a scope (default 'root') — makes its capabilities available there
-app_apply({ "appId": "@agentproto/code-team" })
-
-// 3. Run: all agents concurrently (default)
-app_run({ "appId": "@agentproto/code-team", "prompt": "Review the auth module" })
-
-//    ...or one-at-a-time in order — each waits for the previous to finish
-app_run({ "appId": "@agentproto/scout-tailor",
-  "sequence": ["scout", "tailor"] })
-
-// 4. Poll / stop
-app_status({ "appRunId": "run_..." })   // live session descriptors + workflow runs
-app_stop({ "appRunId": "run_..." })     // kills every session in the run, marks ended
+{
+  "tool": "app_install",
+  "args": {
+    "dir": "/path/to/app"
+  }
+}
 ```
+
+Returns: { "appId": "@agentproto/code-team", ... }
+
+2. Apply to a scope (default 'root') — makes its capabilities available there
+
+```json
+{
+  "tool": "app_apply",
+  "args": {
+    "appId": "@agentproto/code-team"
+  }
+}
+```
+
+3. Run: all agents concurrently (default)
+
+```json
+{
+  "tool": "app_run",
+  "args": {
+    "appId": "@agentproto/code-team",
+    "prompt": "Review the auth module"
+  }
+}
+```
+
+...or one-at-a-time in order — each waits for the previous to finish
+
+```json
+{
+  "tool": "app_run",
+  "args": {
+    "appId": "@agentproto/scout-tailor",
+    "sequence": [
+      "scout",
+      "tailor"
+    ]
+  }
+}
+```
+
+4. Poll / stop
+
+```json
+{
+  "tool": "app_status",
+  "args": {
+    "appRunId": "run_..."
+  }
+}
+```
+
+Live session descriptors + workflow runs.
+
+```json
+{
+  "tool": "app_stop",
+  "args": {
+    "appRunId": "run_..."
+  }
+}
+```
+
+Kills every session in the run, marks ended.
 
 `app_install` validates every WORKFLOW.md `tool` id against the daemon's dispatchable tools **all at once** — you get the full missing-id list, not one failure at a time. Re-installing the same appId upserts. The `mastra-agent` adapter must resolve for agent steps.
 
 ## Catalog, artifacts, data
 
 ```json
-app_catalog({})                                        // browsable apps merged with install status
-app_list({})                                           // installed apps + run history
-app_artifact_get({ "appId": "..." })                   // artifact HTML (daemon exposes it, host writes it)
-app_skill_get({ "appId": "..." })                      // skill files (utf-8; binaries skipped with a warning)
+{
+  "tool": "app_catalog",
+  "args": {}
+}
+```
 
-app_data_list({ "appId": "...", "dir": "data/jobs" })  // entries under the app dir
-app_data_read({ "appId": "...", "path": "data/state.json" })
-app_data_write({ "appId": "...", "path": "data/state.json", "content": { "ok": true } })
+Browsable apps merged with install status.
+
+```json
+{
+  "tool": "app_list",
+  "args": {}
+}
+```
+
+Installed apps + run history.
+
+```json
+{
+  "tool": "app_artifact_get",
+  "args": {
+    "appId": "..."
+  }
+}
+```
+
+Artifact HTML (daemon exposes it, host writes it).
+
+```json
+{
+  "tool": "app_skill_get",
+  "args": {
+    "appId": "..."
+  }
+}
+```
+
+Skill files (utf-8; binaries skipped with a warning).
+
+```json
+{
+  "tool": "app_data_list",
+  "args": {
+    "appId": "...",
+    "dir": "data/jobs"
+  }
+}
+```
+
+Entries under the app dir.
+
+```json
+{
+  "tool": "app_data_read",
+  "args": {
+    "appId": "...",
+    "path": "data/state.json"
+  }
+}
+```
+
+```json
+{
+  "tool": "app_data_write",
+  "args": {
+    "appId": "...",
+    "path": "data/state.json",
+    "content": {
+      "ok": true
+    }
+  }
+}
 ```
 
 `app_data_*` paths are app-relative with traversal guards; `.json` paths stringify the value. For granted external read roots, `app_external_list` / `app_external_read` work the same way (read-only). `app_tool_call` invokes one of the app's UI-exposed tools by id.
@@ -53,9 +172,26 @@ app_data_write({ "appId": "...", "path": "data/state.json", "content": { "ok": t
 ## Lifecycle
 
 ```json
-app_unapply({ "appId": "..." })     // remove from scope (refuses if another applied app requires it)
-app_uninstall({ "appId": "..." })   // remove the record (refuses while applied or a run is alive)
+{
+  "tool": "app_unapply",
+  "args": {
+    "appId": "..."
+  }
+}
 ```
+
+Remove from scope (refuses if another applied app requires it).
+
+```json
+{
+  "tool": "app_uninstall",
+  "args": {
+    "appId": "..."
+  }
+}
+```
+
+Remove the record (refuses while applied or a run is alive).
 
 ## Gotchas
 

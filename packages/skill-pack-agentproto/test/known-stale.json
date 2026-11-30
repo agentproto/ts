@@ -1,112 +1,34 @@
 {
-  "ap-adapters/SKILL.md": {
-    "4": [
-      "\"adapter_install(...)\" call form; use {\"tool\": \"adapter_install\", \"args\": {...}}",
-      "\"adapter_list(...)\" call form; use {\"tool\": \"adapter_list\", \"args\": {...}}",
-      "\"harness_capabilities(...)\" call form; use {\"tool\": \"harness_capabilities\", \"args\": {...}}",
-      "\"role_list(...)\" call form; use {\"tool\": \"role_list\", \"args\": {...}}"
-    ]
-  },
   "ap-apps/SKILL.md": {
-    "4": [
-      "\"app_apply(...)\" call form; use {\"tool\": \"app_apply\", \"args\": {...}}",
-      "\"app_artifact_get(...)\" call form; use {\"tool\": \"app_artifact_get\", \"args\": {...}}",
-      "\"app_catalog(...)\" call form; use {\"tool\": \"app_catalog\", \"args\": {...}}",
-      "\"app_data_list(...)\" call form; use {\"tool\": \"app_data_list\", \"args\": {...}}",
-      "\"app_data_read(...)\" call form; use {\"tool\": \"app_data_read\", \"args\": {...}}",
-      "\"app_data_write(...)\" call form; use {\"tool\": \"app_data_write\", \"args\": {...}}",
-      "\"app_install(...)\" call form; use {\"tool\": \"app_install\", \"args\": {...}}",
-      "\"app_list(...)\" call form; use {\"tool\": \"app_list\", \"args\": {...}}",
-      "\"app_run(...)\" call form; use {\"tool\": \"app_run\", \"args\": {...}}",
-      "\"app_skill_get(...)\" call form; use {\"tool\": \"app_skill_get\", \"args\": {...}}",
-      "\"app_status(...)\" call form; use {\"tool\": \"app_status\", \"args\": {...}}",
-      "\"app_stop(...)\" call form; use {\"tool\": \"app_stop\", \"args\": {...}}",
-      "\"app_unapply(...)\" call form; use {\"tool\": \"app_unapply\", \"args\": {...}}",
-      "\"app_uninstall(...)\" call form; use {\"tool\": \"app_uninstall\", \"args\": {...}}"
+    "6": [
+      "app_data_write: content: opaque field: value is not one the tool's family doc shows"
     ]
   },
   "ap-cron/SKILL.md": {
-    "4": [
-      "\"cron_delete(...)\" call form; use {\"tool\": \"cron_delete\", \"args\": {...}}",
-      "\"cron_list(...)\" call form; use {\"tool\": \"cron_list\", \"args\": {...}}",
-      "\"cron_run(...)\" call form; use {\"tool\": \"cron_run\", \"args\": {...}}"
-    ]
-  },
-  "ap-import-mcp/SKILL.md": {
-    "4": [
-      "\"mcp_discovered_list(...)\" call form; use {\"tool\": \"mcp_discovered_list\", \"args\": {...}}",
-      "\"mcp_import(...)\" call form; use {\"tool\": \"mcp_import\", \"args\": {...}}",
-      "\"mcp_imported_call(...)\" call form; use {\"tool\": \"mcp_imported_call\", \"args\": {...}}",
-      "\"mcp_imported_list(...)\" call form; use {\"tool\": \"mcp_imported_list\", \"args\": {...}}",
-      "\"mcp_imported_remove(...)\" call form; use {\"tool\": \"mcp_imported_remove\", \"args\": {...}}",
-      "\"mcp_imported_status(...)\" call form; use {\"tool\": \"mcp_imported_status\", \"args\": {...}}",
-      "\"mcp_imported_tool_list(...)\" call form; use {\"tool\": \"mcp_imported_tool_list\", \"args\": {...}}"
-    ]
-  },
-  "ap-lifecycle/SKILL.md": {
     "5": [
-      "session_flag_status: reason: required field missing",
-      "session_gc: mode: unknown field",
-      "session_rename: name: unknown field",
-      "session_set_keepalive: keepAlive: required field missing",
-      "session_set_keepalive: keepalive: unknown field"
-    ]
-  },
-  "ap-models-auth/SKILL.md": {
-    "4": [
-      "\"auth_discover_credentials(...)\" call form; use {\"tool\": \"auth_discover_credentials\", \"args\": {...}}",
-      "\"auth_profile_create(...)\" call form; use {\"tool\": \"auth_profile_create\", \"args\": {...}}",
-      "\"auth_profile_import(...)\" call form; use {\"tool\": \"auth_profile_import\", \"args\": {...}}",
-      "\"auth_profile_list(...)\" call form; use {\"tool\": \"auth_profile_list\", \"args\": {...}}",
-      "\"auth_profile_set_enabled(...)\" call form; use {\"tool\": \"auth_profile_set_enabled\", \"args\": {...}}",
-      "\"auth_profile_set_models(...)\" call form; use {\"tool\": \"auth_profile_set_models\", \"args\": {...}}",
-      "\"catalog_models(...)\" call form; use {\"tool\": \"catalog_models\", \"args\": {...}}",
-      "\"catalog_provider_models(...)\" call form; use {\"tool\": \"catalog_provider_models\", \"args\": {...}}",
-      "\"harness_preset_create(...)\" call form; use {\"tool\": \"harness_preset_create\", \"args\": {...}}",
-      "\"harness_preset_list(...)\" call form; use {\"tool\": \"harness_preset_list\", \"args\": {...}}",
-      "\"usage_rollup(...)\" call form; use {\"tool\": \"usage_rollup\", \"args\": {...}}"
+      "cron_create: action.command: required field missing",
+      "cron_create: action.harness: unknown field",
+      "cron_create: action.model: unknown field",
+      "cron_create: action.prompt: unknown field"
     ]
   },
   "ap-policies/SKILL.md": {
-    "4": [
-      "block with a \"tool\" key is not valid JSON: { \"tool\": \"policy_status\", \"args\": { \"policyId\": \"pol_9f21\" "
-    ],
     "5": [
       "policy_attach: gate.command: required field missing",
-      "policy_attach: gate.command: unknown field",
-      "policy_attach: gate.judge: required field missing",
       "policy_attach: gate.judge: unknown field"
     ]
   },
   "ap-prompt-agent/SKILL.md": {
-    "4": [
-      "block with a \"tool\" key is not valid JSON: { \"tool\": \"agent_set_model\", \"args\": { \"sessionId\": \"sess_5f",
-      "block with a \"tool\" key is not valid JSON: { \"tool\": \"message_send\", \"args\": { \"to\": \"sess_5f9a3c38\", \"",
-      "block with a \"tool\" key is not valid JSON: { \"tool\": \"session_queue_list\", \"args\": { \"sessionId\": \"sess"
-    ],
     "6": [
       "agent_prompt: prompt: opaque field: value is not one the tool's family doc shows"
     ]
   },
   "ap-reactions/SKILL.md": {
-    "4": [
-      "block with a \"tool\" key is not valid JSON: { \"tool\": \"config_get\", \"args\": { \"keys\": [\"defaults.reactio"
-    ]
-  },
-  "ap-read-output/SKILL.md": {
-    "4": [
-      "block with a \"tool\" key is not valid JSON: { \"tool\": \"conversation_read\", \"args\": { \"sessionId\": \"sess_"
-    ]
-  },
-  "ap-run-command/SKILL.md": {
-    "5": [
-      "command_log_tail: lines: unknown field"
+    "6": [
+      "config_set: value: opaque field: value is not one the tool's family doc shows"
     ]
   },
   "ap-spawn-agent/SKILL.md": {
-    "5": [
-      "agent_start: adapter: deprecated field"
-    ],
     "6": [
       "agent_start: access: opaque field: value is not one the tool's family doc shows",
       "agent_start: mcpServers: opaque field: value is not one the tool's family doc shows",
@@ -116,67 +38,13 @@
     ]
   },
   "ap-tasks/SKILL.md": {
-    "4": [
-      "\"task_claim(...)\" call form; use {\"tool\": \"task_claim\", \"args\": {...}}",
-      "\"task_create(...)\" call form; use {\"tool\": \"task_create\", \"args\": {...}}",
-      "\"task_list(...)\" call form; use {\"tool\": \"task_list\", \"args\": {...}}",
-      "\"task_update(...)\" call form; use {\"tool\": \"task_update\", \"args\": {...}}"
-    ]
-  },
-  "ap-terminal/SKILL.md": {
-    "7": [
-      "\"agentproto_terminal\" is not a tool"
+    "6": [
+      "task_create: verify: opaque field: value is not one the tool's family doc shows"
     ]
   },
   "ap-transmit/SKILL.md": {
-    "4": [
-      "\"inbound_endpoint_create(...)\" call form; use {\"tool\": \"inbound_endpoint_create\", \"args\": {...}}",
-      "\"inbound_endpoint_delete(...)\" call form; use {\"tool\": \"inbound_endpoint_delete\", \"args\": {...}}",
-      "\"inbound_endpoint_list(...)\" call form; use {\"tool\": \"inbound_endpoint_list\", \"args\": {...}}",
-      "\"inbound_watcher_start(...)\" call form; use {\"tool\": \"inbound_watcher_start\", \"args\": {...}}",
-      "\"telegram_bot_set_webhook(...)\" call form; use {\"tool\": \"telegram_bot_set_webhook\", \"args\": {...}}",
-      "\"telegram_bot_token_set(...)\" call form; use {\"tool\": \"telegram_bot_token_set\", \"args\": {...}}",
-      "\"telegram_bot_token_status(...)\" call form; use {\"tool\": \"telegram_bot_token_status\", \"args\": {...}}",
-      "\"transmit_message(...)\" call form; use {\"tool\": \"transmit_message\", \"args\": {...}}"
-    ]
-  },
-  "ap-tunnels/SKILL.md": {
-    "4": [
-      "\"remote_disable(...)\" call form; use {\"tool\": \"remote_disable\", \"args\": {...}}",
-      "\"remote_enable(...)\" call form; use {\"tool\": \"remote_enable\", \"args\": {...}}",
-      "\"remote_status(...)\" call form; use {\"tool\": \"remote_status\", \"args\": {...}}",
-      "\"tunnel_create(...)\" call form; use {\"tool\": \"tunnel_create\", \"args\": {...}}",
-      "\"tunnel_list(...)\" call form; use {\"tool\": \"tunnel_list\", \"args\": {...}}",
-      "\"tunnel_revoke(...)\" call form; use {\"tool\": \"tunnel_revoke\", \"args\": {...}}",
-      "\"tunnel_status(...)\" call form; use {\"tool\": \"tunnel_status\", \"args\": {...}}",
-      "\"tunnel_stop(...)\" call form; use {\"tool\": \"tunnel_stop\", \"args\": {...}}"
-    ]
-  },
-  "ap-wait-durable/SKILL.md": {
     "5": [
-      "cron_create: action.command: required field missing",
-      "cron_create: action.sessionId: unknown field",
-      "cron_create: prompt: unknown field",
-      "cron_delete: cronId: unknown field",
-      "cron_delete: jobId: required field missing",
-      "cron_run: cronId: unknown field",
-      "cron_run: jobId: required field missing"
-    ]
-  },
-  "ap-wait-fanin/SKILL.md": {
-    "5": [
-      "session_events_poll: since: expected integer"
-    ]
-  },
-  "ap-workflows/SKILL.md": {
-    "4": [
-      "\"workflow_cancel(...)\" call form; use {\"tool\": \"workflow_cancel\", \"args\": {...}}",
-      "\"workflow_escalation_resolve(...)\" call form; use {\"tool\": \"workflow_escalation_resolve\", \"args\": {...}}",
-      "\"workflow_list(...)\" call form; use {\"tool\": \"workflow_list\", \"args\": {...}}",
-      "\"workflow_retry(...)\" call form; use {\"tool\": \"workflow_retry\", \"args\": {...}}",
-      "\"workflow_run_file(...)\" call form; use {\"tool\": \"workflow_run_file\", \"args\": {...}}",
-      "\"workflow_start(...)\" call form; use {\"tool\": \"workflow_start\", \"args\": {...}}",
-      "\"workflow_status(...)\" call form; use {\"tool\": \"workflow_status\", \"args\": {...}}"
+      "inbound_watcher_start: harness: deprecated field"
     ]
   },
   "pb-boss-checkins/SKILL.md": {

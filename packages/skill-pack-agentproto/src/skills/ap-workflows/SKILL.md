@@ -14,43 +14,101 @@ description: Run multi-stage session pipelines with agentproto workflows — wor
 ## Start a pipeline
 
 ```json
-workflow_start({
-  "workflowId": "review-then-fix",
-  "stages": [
-    { "label": "produce", "steps": [
-        { "label": "plan", "adapter": "claude-code", "prompt": "Draft the migration plan for src/auth." }
-    ]},
-    { "label": "review", "steps": [
-        { "label": "review-a", "adapter": "claude-code", "prompt": "Review the plan for data-loss risks." },
-        { "label": "review-b", "adapter": "claude-code", "prompt": "Review the plan for test coverage." }
-    ]},
-    { "label": "fix", "steps": [
-        { "label": "fixer", "sessionRef": "review-a", "prompt": "Address the review comments." }
-    ]}
-  ]
-})
-// → { "runId": "wf_..." } — execution is background; returns immediately.
+{
+  "tool": "workflow_start",
+  "args": {
+    "workflowId": "review-then-fix",
+    "stages": [
+      {
+        "label": "produce",
+        "steps": [
+          {
+            "label": "plan",
+            "harness": "claude-code",
+            "prompt": "Draft the migration plan for src/auth."
+          }
+        ]
+      },
+      {
+        "label": "review",
+        "steps": [
+          {
+            "label": "review-a",
+            "harness": "claude-code",
+            "prompt": "Review the plan for data-loss risks."
+          },
+          {
+            "label": "review-b",
+            "harness": "claude-code",
+            "prompt": "Review the plan for test coverage."
+          }
+        ]
+      },
+      {
+        "label": "fix",
+        "steps": [
+          {
+            "label": "fixer",
+            "sessionRef": "review-a",
+            "prompt": "Address the review comments."
+          }
+        ]
+      }
+    ]
+  }
+}
 ```
 
-**Steps within a stage run CONCURRENTLY. Stages are barriers:** stage N+1 does not start until every step of stage N has finished (or failed). `adapter` spawns a NEW session for the step; `sessionRef` (a prior step's `label`, any earlier stage) reuses that session instead — ignoring `adapter`.
+Returns: { "runId": "wf_..." } — execution is background; returns immediately.
+
+**Steps within a stage run CONCURRENTLY. Stages are barriers:** stage N+1 does not start until every step of stage N has finished (or failed). `harness` spawns a NEW session for the step; `sessionRef` (a prior step's `label`, any earlier stage) reuses that session instead, ignoring `harness`.
 
 ## Poll and steer
 
 ```json
-workflow_status({ "runId": "wf_..." })
-// → per-stage: each step's status + sessionId — read earlier output via ap-read-output on that id
-workflow_cancel({ "runId": "wf_..." })   // in-flight steps finish; no new stage starts
-workflow_list({})                        // running / done / failed / cancelled runs
+{
+  "tool": "workflow_status",
+  "args": {
+    "runId": "wf_..."
+  }
+}
 ```
+
+Returns: per-stage: each step's status + sessionId — read earlier output via ap-read-output on that id
+
+```json
+{
+  "tool": "workflow_cancel",
+  "args": {
+    "runId": "wf_..."
+  }
+}
+```
+
+In-flight steps finish; no new stage starts.
+
+```json
+{
+  "tool": "workflow_list",
+  "args": {}
+}
+```
+
+Running / done / failed / cancelled runs.
 
 ## Run a WORKFLOW.md file
 
 ```json
-workflow_run_file({
-  "path": "workflows/morning-sweep/WORKFLOW.md",
-  "input": { "date": "2026-09-01" },
-  "cacheKey": "morning-sweep-2026-09-01"
-})
+{
+  "tool": "workflow_run_file",
+  "args": {
+    "path": "workflows/morning-sweep/WORKFLOW.md",
+    "input": {
+      "date": "2026-09-01"
+    },
+    "cacheKey": "morning-sweep-2026-09-01"
+  }
+}
 ```
 
 Loads the AIP-15 file via the workflow-loader and runs it through the same runner as `workflow_start`, in the background. With a `cacheKey`, cacheable steps replay unchanged output on re-invocation instead of re-spawning.
@@ -72,9 +130,10 @@ It only covers transport failures. A turn that ended (even with an empty/errored
 ### Retry a failed run (AIP-58 §6)
 
 ```json
-workflow_retry({ "runId": "wfrun_..." })
-// → { "runId": "wfrun_...", "status": "running", "retryOf": "wfrun_..." }
+{ "tool": "workflow_retry", "args": { "runId": "wfrun_..." } }
 ```
+
+Returns `{ "runId": "wfrun_...", "status": "running", "retryOf": "wfrun_..." }`.
 
 Starts a NEW run (its own runId + workspace) that replays every step the original already completed — no re-spawn — and re-executes only from the first step that never succeeded. Works even when the original run never passed a `cacheKey`: every run journals its own steps internally for this purpose. Refused on a still-`running`/`succeeded` run — only `failed`/`cancelled` is retryable. Pass `input` to override the workflow's `$input` binding for the retry; any step whose resolved input changes as a result (directly, or transitively via an upstream step it depends on) re-executes instead of replaying.
 
@@ -131,10 +190,15 @@ Arms are **exclusive** with a join — exactly one arm's steps run, then the run
 When a step's `policy` is `escalate` and its session asks for human input mid-stage, the run parks until answered:
 
 ```json
-workflow_escalation_resolve({
-  "runId": "wf_...", "stageIndex": 1, "stepIndex": 0,
-  "response": "Use the staging DB, not prod."
-})
+{
+  "tool": "workflow_escalation_resolve",
+  "args": {
+    "runId": "wf_...",
+    "stageIndex": 1,
+    "stepIndex": 0,
+    "response": "Use the staging DB, not prod."
+  }
+}
 ```
 
 The answer is injected into the awaiting session and the stage resumes.

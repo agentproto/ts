@@ -13,30 +13,77 @@ description: Expose a local port publicly via agentproto tunnels — tunnel_crea
 
 ## tunnel_*: expose any local port
 
+1. Always check first — one tunnel per port; duplicates just fail
+
 ```json
-// 1. Always check first — one tunnel per port; duplicates just fail
-tunnel_list({ "onlyActive": true })
+{
+  "tool": "tunnel_list",
+  "args": {
+    "onlyActive": true
+  }
+}
+```
 
-// 2. Quick tunnel: no account, ephemeral URL, ready in seconds
-tunnel_create({ "targetPort": 3000, "provider": "cloudflare-quick", "label": "vite-preview" })
-// → { "id": "uuid", "publicUrl": "https://random-words.trycloudflare.com",
-//     "url": "https://random-words.trycloudflare.com/?t=<signed token>", "access": "private", ... }
-// Share `url`, not `publicUrl` — the bare host rejects requests without the token.
+2. Quick tunnel: no account, ephemeral URL, ready in seconds
 
-// 3. Named tunnel: stable hostname you provisioned once
-tunnel_create({
-  "targetPort": 3000,
-  "provider": "cloudflare-named",
-  "hostname": "app.example.com",
-  "tunnelId": "11111111-2222-3333-4444-555555555555",
-  "credentialsFile": "~/.cloudflared/<tunnelId>.json",
-  "autostart": true
-})
+```json
+{
+  "tool": "tunnel_create",
+  "args": {
+    "targetPort": 3000,
+    "provider": "cloudflare-quick",
+    "label": "vite-preview"
+  }
+}
+```
 
-// 4. Inspect / revoke the link / stop (stop is idempotent)
-tunnel_status({ "tunnelId": "uuid" })
-tunnel_revoke({ "tunnelId": "uuid" })   // invalidate the current link, get a fresh `url`; tunnel keeps running
-tunnel_stop({ "tunnelId": "uuid" })
+Returns: { "id": "uuid", "publicUrl": "https://random-words.trycloudflare.com", "url": "https://random-words.trycloudflare.com/?t=<signed token>", "access": "private", ... } Share `url`, not `publicUrl` — the bare host rejects requests without the token.
+
+3. Named tunnel: stable hostname you provisioned once
+
+```json
+{
+  "tool": "tunnel_create",
+  "args": {
+    "targetPort": 3000,
+    "provider": "cloudflare-named",
+    "hostname": "app.example.com",
+    "tunnelId": "11111111-2222-3333-4444-555555555555",
+    "credentialsFile": "~/.cloudflared/<tunnelId>.json",
+    "autostart": true
+  }
+}
+```
+
+4. Inspect / revoke the link / stop (stop is idempotent)
+
+```json
+{
+  "tool": "tunnel_status",
+  "args": {
+    "tunnelId": "uuid"
+  }
+}
+```
+
+```json
+{
+  "tool": "tunnel_revoke",
+  "args": {
+    "tunnelId": "uuid"
+  }
+}
+```
+
+Invalidate the current link, get a fresh `url`; tunnel keeps running.
+
+```json
+{
+  "tool": "tunnel_stop",
+  "args": {
+    "tunnelId": "uuid"
+  }
+}
 ```
 
 `tunnel_create` is **private by default**: an access guard (random bearer token, `ttl` default 24h, `X-Robots-Tag: noindex`, blocks `/@fs/` and `*.map`) sits in front of `targetPort`, and the returned `url` carries the signed token. Pass `"public": true` only for content meant to be public — it skips the guard entirely (no token, no TTL, no revoke) and the descriptor carries a `warning`. `list_tunnel_adapters` enumerates the installed tunnel backends and their capabilities. Providers with credentials (e.g. ngrok authtokens, named-tunnel ids) are configured once, stored sensitively, and never echoed.
@@ -44,10 +91,33 @@ tunnel_stop({ "tunnelId": "uuid" })
 ## remote_enable: publish the gateway itself
 
 ```json
-remote_enable({ "provider": "quick" })            // bearer-gated MCP gateway, URL shown once
-remote_status({})                                  // provider, public URL, createdAt — no token
-remote_disable({})                                 // tear down + drop bearer auth (idempotent no-op if off)
+{
+  "tool": "remote_enable",
+  "args": {
+    "provider": "quick"
+  }
+}
 ```
+
+Bearer-gated MCP gateway, URL shown once.
+
+```json
+{
+  "tool": "remote_status",
+  "args": {}
+}
+```
+
+Provider, public URL, createdAt — no token.
+
+```json
+{
+  "tool": "remote_disable",
+  "args": {}
+}
+```
+
+Tear down + drop bearer auth (idempotent no-op if off).
 
 `remote_enable` with no `targetPort` publishes **this MCP gateway** and gates it with a bearer token. Re-running while active errors — call `remote_disable` first to rotate.
 

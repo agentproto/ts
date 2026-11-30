@@ -17,14 +17,17 @@ description: Schedule recurring or one-shot jobs on the agentproto daemon — cr
 
 ```json
 {
-  "schedule": "0 9 * * 1-5",
-  "label": "morning-standup",
-  "action": {
-    "kind": "agent",
-    "adapter": "claude-code",
-    "prompt": "Summarize overnight commits and draft the day's priority list.",
-    "cwd": "/repo",
-    "model": "claude-sonnet-4-5"
+  "tool": "cron_create",
+  "args": {
+    "schedule": "0 9 * * 1-5",
+    "label": "morning-standup",
+    "action": {
+      "kind": "agent",
+      "harness": "claude-code",
+      "prompt": "Summarize overnight commits and draft the day's priority list.",
+      "cwd": "/repo",
+      "model": "claude-sonnet-5-5"
+    }
   }
 }
 ```
@@ -35,9 +38,21 @@ Three action kinds:
 
 ```json
 {
-  "schedule": "*/30 * * * *",
-  "label": "health-check",
-  "action": { "kind": "command", "command": "curl", "args": ["-fsS", "http://localhost:8080/health"], "cwd": ".", "timeoutMs": 15000 }
+  "tool": "cron_create",
+  "args": {
+    "schedule": "*/30 * * * *",
+    "label": "health-check",
+    "action": {
+      "kind": "command",
+      "command": "curl",
+      "args": [
+        "-fsS",
+        "http://localhost:8080/health"
+      ],
+      "cwd": ".",
+      "timeoutMs": 15000
+    }
+  }
 }
 ```
 
@@ -50,9 +65,19 @@ wakes them.
 
 ```json
 {
-  "schedule": "*/30 * * * *",
-  "notify": "onFailure",
-  "action": { "kind": "command", "command": "curl", "args": ["-fsS", "http://localhost:8080/health"] }
+  "tool": "cron_create",
+  "args": {
+    "schedule": "*/30 * * * *",
+    "notify": "onFailure",
+    "action": {
+      "kind": "command",
+      "command": "curl",
+      "args": [
+        "-fsS",
+        "http://localhost:8080/health"
+      ]
+    }
+  }
 }
 ```
 
@@ -61,9 +86,16 @@ wakes them.
 
 ```json
 {
-  "schedule": "0 8,14,20 * * *",
-  "label": "mission-checkin",
-  "action": { "kind": "prompt-session", "sessionId": "sess_abc123", "prompt": "Check-in: post progress, blockers, and next step." }
+  "tool": "cron_create",
+  "args": {
+    "schedule": "0 8,14,20 * * *",
+    "label": "mission-checkin",
+    "action": {
+      "kind": "prompt-session",
+      "sessionId": "sess_abc123",
+      "prompt": "Check-in: post progress, blockers, and next step."
+    }
+  }
 }
 ```
 
@@ -77,9 +109,16 @@ job fires**:
 
 ```json
 {
-  "schedule": "0 8,14,20 * * *",
-  "label": "mission-checkin",
-  "action": { "kind": "prompt-session", "agent": "pm", "prompt": "Check-in: post progress, blockers, and next step." }
+  "tool": "cron_create",
+  "args": {
+    "schedule": "0 8,14,20 * * *",
+    "label": "mission-checkin",
+    "action": {
+      "kind": "prompt-session",
+      "agent": "pm",
+      "prompt": "Check-in: post progress, blockers, and next step."
+    }
+  }
 }
 ```
 
@@ -102,10 +141,22 @@ agentproto cron add --schedule "0 8,14,20 * * *" --target-session agent:pm --pro
 ## Inspect, test, delete
 
 ```json
-cron_list({})          // every job, active + inactive, with schedule, lastResult, nextRunAt
-cron_run({ "jobId": "job_01J..." })     // fire NOW, bypassing the schedule — the test path
-cron_delete({ "jobId": "job_01J..." })  // permanent removal
+{ "tool": "cron_list", "args": {} }
 ```
+
+Lists every job, active and inactive, with schedule, `lastResult` and `nextRunAt`.
+
+```json
+{ "tool": "cron_run", "args": { "jobId": "job_01J..." } }
+```
+
+Fires the job NOW, bypassing the schedule: the test path.
+
+```json
+{ "tool": "cron_delete", "args": { "jobId": "job_01J..." } }
+```
+
+Permanent removal.
 
 After creating a job, call `cron_run` once and read `lastResult` from `cron_list` before trusting the schedule. A fired cron does not notify you — `lastResult` is the only feedback.
 
