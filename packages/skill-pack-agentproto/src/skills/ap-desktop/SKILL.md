@@ -139,7 +139,7 @@ daemon; nothing writes to a Claude or Codex data store directly.
 
 ## Pointers
 
-- agentproto, daemon overview and MCP profiles.
-- ap-spawn-agent, for daemon-owned agent sessions (different from Desktop
+- agentproto — daemon overview and MCP profiles.
+- ap-spawn-agent — daemon-owned agent sessions (different from Desktop
   conversations).
-- ap-transmit, for outbound messages to chat providers.
+- ap-transmit — outbound messages to chat providers.
