@@ -100,7 +100,8 @@
       "edgedriver",
       "geckodriver",
       "node-pty",
-      "protobufjs"
+      "protobufjs",
+      "workerd"
     ],
     "ignoredBuiltDependencies": [
       "bufferutil",
