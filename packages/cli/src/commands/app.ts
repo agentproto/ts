@@ -98,7 +98,8 @@ pack:
   your own rules, kept outside the app: {"paths": [globs], "content":
   [regular expressions]}; a path glob matching a file to ship, or a content
   pattern (case-insensitive) matching its name or text, fails the pack and
-  lists every offending file. With --entry the catalog metadata is checked
+  lists every offending file. A text file over 8 MiB cannot be scanned and
+  is refused too (fail closed); binary files are skipped. With --entry the catalog metadata is checked
   against the content patterns too.
   --entry (requires --release) also writes a catalog entry next to the
   bundle: <slug>-<version>.entry.json, a validated AppCatalogEntry with
