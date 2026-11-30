@@ -48,6 +48,18 @@ export interface AccessRecord {
   revokedAt?: number
 }
 
+/**
+ * The state that is not money: paid subscription periods and one-time access.
+ *
+ * **One transaction with the journal (STORE-CONC).** A state store that shares
+ * the storage's database MUST enlist: a write made while a
+ * `StoragePort.withAccount` unit is running joins that unit's transaction, so
+ * periods, the payment-to-account link and deferred facts land WITH the journal
+ * or not at all. A host wires the two over one transaction (the reference pair
+ * is `InMemoryTransactionalStore` in the testing kit); a store that cannot
+ * enlist keeps the older replay-repairs semantics and accepts the window
+ * between the journal commit and the state write.
+ */
 export interface BillingStateStore {
   /** Insert or replace by `id`. */
   putPeriod(p: PeriodRecord): Promise<void>

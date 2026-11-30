@@ -106,22 +106,26 @@ export async function applyGrant(deps: BillingDeps, grantId: string, ctx: GrantC
             throw new Error(`grant strategy '${grant.amount.strategy}' is not registered`)
           })())
   if (!Number.isInteger(amount) || amount <= 0) return { status: "ineligible", minted: 0, key }
-  return serial(key, async () => {
-    const events = (await deps.storage.loadEvents(ctx.accountId)) as CauseEvent[]
-    if (events.some(e => e.id === `${key}:mint`)) return { status: "replayed" as const, minted: 0, key }
-    const part = deps.manifest.derived.partitions.get(grant.partition)
-    const out: CauseEvent[] = []
-    if ((grant.mode ?? "add") === "top-up") {
-      for (const l of fold(events, ctx.at)) {
-        if (l.partitionId === grant.partition && l.remaining > 0 && !(l.expiresAt !== undefined && l.expiresAt <= ctx.at)) {
-          out.push({ id: `${key}:wipe:${l.id}`, accountId: ctx.accountId, kind: "burn", asset: l.asset, partitionId: l.partitionId, restriction: l.restriction, amount: l.remaining - l.reserved, lotId: l.id, occurredAt: ctx.at, cause: key, origin: "top-up" })
+  return serial(key, async () =>
+    // One unit per account (STORE-CONC): the key check reads the journal no
+    // concurrent grant can pass in front of.
+    deps.storage.withAccount(ctx.accountId, async () => {
+      const events = (await deps.storage.loadEvents(ctx.accountId)) as CauseEvent[]
+      if (events.some(e => e.id === `${key}:mint`)) return { status: "replayed" as const, minted: 0, key }
+      const part = deps.manifest.derived.partitions.get(grant.partition)
+      const out: CauseEvent[] = []
+      if ((grant.mode ?? "add") === "top-up") {
+        for (const l of fold(events, ctx.at)) {
+          if (l.partitionId === grant.partition && l.remaining > 0 && !(l.expiresAt !== undefined && l.expiresAt <= ctx.at)) {
+            out.push({ id: `${key}:wipe:${l.id}`, accountId: ctx.accountId, kind: "burn", asset: l.asset, partitionId: l.partitionId, restriction: l.restriction, amount: l.remaining - l.reserved, lotId: l.id, occurredAt: ctx.at, cause: key, origin: "top-up" })
+          }
         }
       }
-    }
-    const spec = grant.expires
-    const expiresAt = spec && "after" in spec ? addDuration(ctx.at, spec.after) : part?.defaultTtlMs !== undefined ? ctx.at + part.defaultTtlMs : undefined
-    out.push({ id: `${key}:mint`, accountId: ctx.accountId, kind: "mint", asset: part?.asset ?? deps.manifest.primaryAsset, partitionId: grant.partition, restriction: part?.restriction ?? [], amount, lotId: `${key}:mint`, ...(expiresAt !== undefined ? { expiresAt } : {}), occurredAt: ctx.at, cause: key, origin: "grant" })
-    await deps.storage.commit(ctx.accountId, out)
-    return { status: "applied" as const, minted: amount, key }
-  })
+      const spec = grant.expires
+      const expiresAt = spec && "after" in spec ? addDuration(ctx.at, spec.after) : part?.defaultTtlMs !== undefined ? ctx.at + part.defaultTtlMs : undefined
+      out.push({ id: `${key}:mint`, accountId: ctx.accountId, kind: "mint", asset: part?.asset ?? deps.manifest.primaryAsset, partitionId: grant.partition, restriction: part?.restriction ?? [], amount, lotId: `${key}:mint`, ...(expiresAt !== undefined ? { expiresAt } : {}), occurredAt: ctx.at, cause: key, origin: "grant" })
+      await deps.storage.commit(ctx.accountId, out)
+      return { status: "applied" as const, minted: amount, key }
+    }),
+  )
 }

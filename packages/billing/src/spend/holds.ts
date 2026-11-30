@@ -176,36 +176,40 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
     // Invariant: never guess an amount. A non-number would capture 0 or everything.
     if (typeof actual !== "number" || Number.isNaN(actual)) throw new RangeError("settle: actual must be a number")
     return serial(lane(hold.accountId), async () => {
-      const events = await deps.storage.loadEvents(hold.accountId)
-      const mine = events.filter(e => e.correlationId === hold.holdId)
-      const done = mine.filter(e => e.kind === "capture" || e.kind === "release")
-      if (done.length > 0) {
-        const charged = done.filter(e => e.kind === "capture").reduce((s, e) => s + e.amount, 0)
-        const released = done.filter(e => e.kind === "release").reduce((s, e) => s + e.amount, 0)
-        return { status: charged > 0 ? "confirmed" : "released", charged, released, overrun: Math.max(0, Math.floor(actual) - charged), replayed: true }
-      }
-      const reserved = drawsOf(mine, hold.holdId)
-      const total = reserved.reduce((s, d) => s + d.amount, 0)
-      if (total === 0) return { status: "absent", charged: 0, released: 0, overrun: Math.max(0, Math.floor(actual)), replayed: false }
-      const now = deps.clock.nowMs()
-      let toCapture = Math.min(Math.max(0, Math.floor(actual)), total)
-      const out: WalletEvent[] = []
-      for (const d of reserved) {
-        const cap = Math.min(toCapture, d.amount)
-        toCapture -= cap
-        const rel = d.amount - cap
-        const base = { accountId: hold.accountId, asset: hold.asset, partitionId: d.partitionId, restriction: d.restriction, lotId: d.lotId, correlationId: hold.holdId, intent, occurredAt: now }
-        if (cap > 0) out.push({ ...base, id: captureId(hold.holdId, d.lotId), kind: "capture", amount: cap })
-        if (rel > 0) out.push({ ...base, id: releaseId(hold.holdId, d.lotId), kind: "release", amount: rel })
-      }
+      // One unit per account (STORE-CONC); a unit that fails answers
+      // `uncertain`, the one honest answer when the write may have landed.
       try {
-        await deps.storage.commit(hold.accountId, out)
+        return await deps.storage.withAccount(hold.accountId, async () => {
+          const events = await deps.storage.loadEvents(hold.accountId)
+          const mine = events.filter(e => e.correlationId === hold.holdId)
+          const done = mine.filter(e => e.kind === "capture" || e.kind === "release")
+          if (done.length > 0) {
+            const charged = done.filter(e => e.kind === "capture").reduce((s, e) => s + e.amount, 0)
+            const released = done.filter(e => e.kind === "release").reduce((s, e) => s + e.amount, 0)
+            return { status: charged > 0 ? "confirmed" : "released", charged, released, overrun: Math.max(0, Math.floor(actual) - charged), replayed: true }
+          }
+          const reserved = drawsOf(mine, hold.holdId)
+          const total = reserved.reduce((s, d) => s + d.amount, 0)
+          if (total === 0) return { status: "absent", charged: 0, released: 0, overrun: Math.max(0, Math.floor(actual)), replayed: false }
+          const now = deps.clock.nowMs()
+          let toCapture = Math.min(Math.max(0, Math.floor(actual)), total)
+          const out: WalletEvent[] = []
+          for (const d of reserved) {
+            const cap = Math.min(toCapture, d.amount)
+            toCapture -= cap
+            const rel = d.amount - cap
+            const base = { accountId: hold.accountId, asset: hold.asset, partitionId: d.partitionId, restriction: d.restriction, lotId: d.lotId, correlationId: hold.holdId, intent, occurredAt: now }
+            if (cap > 0) out.push({ ...base, id: captureId(hold.holdId, d.lotId), kind: "capture", amount: cap })
+            if (rel > 0) out.push({ ...base, id: releaseId(hold.holdId, d.lotId), kind: "release", amount: rel })
+          }
+          await deps.storage.commit(hold.accountId, out)
+          const charged = out.filter(e => e.kind === "capture").reduce((s, e) => s + e.amount, 0)
+          return { status: charged > 0 ? "confirmed" : "released", charged, released: total - charged, overrun: Math.max(0, Math.floor(actual) - charged), replayed: false }
+        })
       } catch {
         // The write may have landed before the error: say so instead of guessing.
         return { status: "uncertain", charged: 0, released: 0, overrun: 0, replayed: false }
       }
-      const charged = out.filter(e => e.kind === "capture").reduce((s, e) => s + e.amount, 0)
-      return { status: charged > 0 ? "confirmed" : "released", charged, released: total - charged, overrun: Math.max(0, Math.floor(actual) - charged), replayed: false }
     })
   }
 
@@ -214,37 +218,42 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
       if (!Number.isFinite(amount) || amount <= 0) return { ok: false, status: "denied", reason: "invalid_amount" }
       const want = Math.floor(amount)
       return serial(lane(accountId), async () => {
-        const events = await deps.storage.loadEvents(accountId)
-        const have = events.filter(e => e.kind === "reserve" && e.correlationId === key)
-        if (have.length > 0) {
-          // One key, one hold: a key already used for another asset is a caller bug, never a replay.
-          if (have.some(e => e.asset !== opts.asset)) return { ok: false as const, status: "denied" as const, reason: "key_conflict" as const }
-          const draws = drawsOf(have, key)
-          return { ok: true as const, status: "reserved" as const, replayed: true, hold: { holdId: key, accountId, asset: opts.asset, reserved: draws.reduce((s, d) => s + d.amount, 0), draws, createdAt: have[0]!.occurredAt } }
-        }
-        const now = deps.clock.nowMs()
-        const lots = fold(events, now)
-          .filter(l => l.asset === opts.asset && availableOn(l, now) > 0 && (opts.lotFilter?.(l) ?? true))
-          .sort(drawOrder)
-        const spendable = lots.reduce((s, l) => s + availableOn(l, now), 0)
-        const take = spendable >= want ? want : opts.minToStart !== undefined && spendable >= opts.minToStart && spendable > 0 ? spendable : 0
-        if (take === 0) return { ok: false as const, status: "denied" as const, reason: "insufficient_funds" as const }
-        let need = take
-        const out: WalletEvent[] = []
-        for (const l of lots) {
-          if (need <= 0) break
-          const part = Math.min(need, availableOn(l, now))
-          out.push({ id: reserveId(key, l.id), accountId, kind: "reserve", asset: l.asset, partitionId: l.partitionId, restriction: l.restriction, amount: part, lotId: l.id, correlationId: key, intent, occurredAt: now })
-          need -= part
-        }
+        // One unit per account (STORE-CONC); a unit that fails answers
+        // `uncertain`: the reservation may have landed, and no work may be
+        // authorized on it.
         try {
-          await deps.storage.commit(accountId, out)
+          return await deps.storage.withAccount(accountId, async () => {
+            const events = await deps.storage.loadEvents(accountId)
+            const have = events.filter(e => e.kind === "reserve" && e.correlationId === key)
+            if (have.length > 0) {
+              // One key, one hold: a key already used for another asset is a caller bug, never a replay.
+              if (have.some(e => e.asset !== opts.asset)) return { ok: false as const, status: "denied" as const, reason: "key_conflict" as const }
+              const draws = drawsOf(have, key)
+              return { ok: true as const, status: "reserved" as const, replayed: true, hold: { holdId: key, accountId, asset: opts.asset, reserved: draws.reduce((s, d) => s + d.amount, 0), draws, createdAt: have[0]!.occurredAt } }
+            }
+            const now = deps.clock.nowMs()
+            const lots = fold(events, now)
+              .filter(l => l.asset === opts.asset && availableOn(l, now) > 0 && (opts.lotFilter?.(l) ?? true))
+              .sort(drawOrder)
+            const spendable = lots.reduce((s, l) => s + availableOn(l, now), 0)
+            const take = spendable >= want ? want : opts.minToStart !== undefined && spendable >= opts.minToStart && spendable > 0 ? spendable : 0
+            if (take === 0) return { ok: false as const, status: "denied" as const, reason: "insufficient_funds" as const }
+            let need = take
+            const out: WalletEvent[] = []
+            for (const l of lots) {
+              if (need <= 0) break
+              const part = Math.min(need, availableOn(l, now))
+              out.push({ id: reserveId(key, l.id), accountId, kind: "reserve", asset: l.asset, partitionId: l.partitionId, restriction: l.restriction, amount: part, lotId: l.id, correlationId: key, intent, occurredAt: now })
+              need -= part
+            }
+            await deps.storage.commit(accountId, out)
+            const draws = drawsOf(out, key)
+            return { ok: true as const, status: "reserved" as const, replayed: false, hold: { holdId: key, accountId, asset: opts.asset, reserved: take, draws, createdAt: now } }
+          })
         } catch {
           // The reservation may have landed: never authorize work on it; replay the key or reconcile.
           return { ok: false as const, status: "uncertain" as const, reason: "outcome_unknown" as const }
         }
-        const draws = drawsOf(out, key)
-        return { ok: true as const, status: "reserved" as const, replayed: false, hold: { holdId: key, accountId, asset: opts.asset, reserved: take, draws, createdAt: now } }
       })
     },
 

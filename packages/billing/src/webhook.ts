@@ -65,22 +65,28 @@ async function handleMoneyFact(deps: BillingDeps, fact: DeferredFact): Promise<F
 async function drainDeferred(deps: BillingDeps, payment: PaymentFact): Promise<FactOutcome[]> {
   if (!defers(deps.state)) return []
   return serial(`defer:${payment.movement}`, async () => {
-    const kept = (await deps.state.takeDeferred!(payment.movement)).sort((a, b) => a.at - b.at)
-    if (kept.length === 0) return []
     const accountId = await deps.state.paymentAccount(payment.movement)
-    const out: FactOutcome[] = []
-    for (let i = 0; i < kept.length; i++) {
-      const f = kept[i]!
-      try {
-        // A fact dated before its payment takes effect when the payment lands.
-        out.push(await applyMoneyFact(deps, { ...f, at: Math.max(f.at, payment.paidAt) }, accountId!))
-      } catch (e) {
-        // Keep what was not applied, so a replay of the payment applies it.
-        for (const rest of kept.slice(i)) await deps.state.deferFact!(payment.movement, rest)
-        throw e
+    if (!accountId) return []
+    // One unit per account: the take, the writes of every fact it applies
+    // (each fact's own unit joins this one) and the re-keeps of what a failure
+    // leaves land together, so a crash mid-drain keeps the kept facts kept.
+    return deps.storage.withAccount(accountId, async () => {
+      const kept = (await deps.state.takeDeferred!(payment.movement)).sort((a, b) => a.at - b.at)
+      if (kept.length === 0) return [] as FactOutcome[]
+      const out: FactOutcome[] = []
+      for (let i = 0; i < kept.length; i++) {
+        const f = kept[i]!
+        try {
+          // A fact dated before its payment takes effect when the payment lands.
+          out.push(await applyMoneyFact(deps, { ...f, at: Math.max(f.at, payment.paidAt) }, accountId))
+        } catch (e) {
+          // Keep what was not applied, so a replay of the payment applies it.
+          for (const rest of kept.slice(i)) await deps.state.deferFact!(payment.movement, rest)
+          throw e
+        }
       }
-    }
-    return out
+      return out
+    })
   })
 }
 

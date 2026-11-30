@@ -272,7 +272,11 @@ export function planPayment(
   return { check, events, period }
 }
 
-/** In-process serialisation by key. The host's storage must also serialise per account (AIP-49 StoragePort). */
+/**
+ * In-process serialisation by key: the OPTIMIZATION, not the guarantee. It
+ * stops at the process boundary; what serialises two processes on one account
+ * is the storage's per-account unit (`withAccount`, AIP-49 StoragePort).
+ */
 const chains = new Map<string, Promise<unknown>>()
 export function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const prev = chains.get(key) ?? Promise.resolve()
@@ -289,6 +293,14 @@ export function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
 /**
  * Apply a verified payment, once (rules 1 to 5). A replay writes nothing; a
  * refused payment is completed by the first valid fact of the same movement.
+ *
+ * The whole read-compute-write runs in ONE unit per account
+ * (`StoragePort.withAccount`, STORE-CONC): the journal commit and the state
+ * writes — the payment-to-account link, the period, the access — commit in
+ * the same transaction, so a crash between them leaves no payment without
+ * its period: the unit leaves nothing, and a replay applies the payment
+ * whole. The in-process chain below is only the optimization; the unit is
+ * what serializes two processes on one account.
  */
 export async function applyPayment(deps: BillingDeps, fact: PaymentFact): Promise<PaymentOutcome> {
   const { manifest } = deps
@@ -301,6 +313,7 @@ export async function applyPayment(deps: BillingDeps, fact: PaymentFact): Promis
   return serial(`payment:${fact.movement}`, async () => {
     const m = fact.movement
     // One movement, one account (rule 2): the account recorded for it is the only one it can ever land on.
+    // The recorded journal of another account is read outside the unit: a unit writes one account.
     const recordedAccountId = await deps.state.paymentAccount(m)
     if (recordedAccountId !== null && recordedAccountId !== accountId) {
       const there = ((await deps.storage.loadEvents(recordedAccountId)) as CauseEvent[]).find(e => e.id === `${m}:fiat`)
@@ -315,42 +328,46 @@ export async function applyPayment(deps: BillingDeps, fact: PaymentFact): Promis
         receivedAccountId: accountId,
       } as PaymentOutcome
     }
-    const journal = (await deps.storage.loadEvents(accountId)) as CauseEvent[]
-    const fiat = journal.find(e => e.id === `${m}:fiat`)
-    if (fiat) {
-      const recorded = { amountMinor: fiat.amount, currency: normalizeRef(fiat.asset) }
-      const received = { amountMinor: fact.amountMinor, currency: normalizeCurrency(fact.currency) }
-      if (recorded.amountMinor !== received.amountMinor || recorded.currency !== received.currency) {
-        return { status: "conflict", movement: m, recorded, received } as PaymentOutcome
+    return deps.storage.withAccount(accountId, async () => {
+      const journal = (await deps.storage.loadEvents(accountId)) as CauseEvent[]
+      const fiat = journal.find(e => e.id === `${m}:fiat`)
+      if (fiat) {
+        const recorded = { amountMinor: fiat.amount, currency: normalizeRef(fiat.asset) }
+        const received = { amountMinor: fact.amountMinor, currency: normalizeCurrency(fact.currency) }
+        if (recorded.amountMinor !== received.amountMinor || recorded.currency !== received.currency) {
+          return { status: "conflict", movement: m, recorded, received } as PaymentOutcome
+        }
       }
-    }
-    // The effect is every entry of the movement past its fiat mint (conversion, burn, includes).
-    const effectDone = journal.some(e => e.cause === m && e.id !== `${m}:fiat`)
-    // A renewal continues the open period of the same offer, so the periods chain without a gap.
-    const prior = (await deps.state.listPeriods({ accountId, offerId: fact.offerId }))
-      .filter(p => p.status !== "closed" && p.id !== fact.movement)
-      .sort((a, b) => b.endAt - a.endAt)[0]
-    const plan = planPayment(manifest, fact, accountId, prior && prior.endAt + prior.graceMs > fact.paidAt ? prior.endAt : undefined)
-    // Nothing more to write once the effect is there, or while the facts stay incomplete.
-    const replay = effectDone || (fiat !== undefined && !plan.check.ok)
-    const toWrite = fiat ? plan.events.filter(e => e.id !== fiat.id) : plan.events
-    if (!replay) await deps.storage.commit(accountId, toWrite)
-    // State follows the commit and is idempotent by id, so a crash between the two is repaired by a replay.
-    await deps.state.putPayment(fact.movement, accountId)
-    if (plan.check.ok) {
-      if (plan.period && !(await deps.state.getPeriod(plan.period.id))) {
-        await deps.state.putPeriod(plan.period)
-        if (prior) await deps.state.putPeriod({ ...prior, status: "closed", closedAt: fact.paidAt, closedReason: "renewed" })
+      // The effect is every entry of the movement past its fiat mint (conversion, burn, includes).
+      const effectDone = journal.some(e => e.cause === m && e.id !== `${m}:fiat`)
+      // A renewal continues the open period of the same offer, so the periods chain without a gap.
+      const prior = (await deps.state.listPeriods({ accountId, offerId: fact.offerId }))
+        .filter(p => p.status !== "closed" && p.id !== fact.movement)
+        .sort((a, b) => b.endAt - a.endAt)[0]
+      const plan = planPayment(manifest, fact, accountId, prior && prior.endAt + prior.graceMs > fact.paidAt ? prior.endAt : undefined)
+      // Nothing more to write once the effect is there, or while the facts stay incomplete.
+      const replay = effectDone || (fiat !== undefined && !plan.check.ok)
+      const toWrite = fiat ? plan.events.filter(e => e.id !== fiat.id) : plan.events
+      if (!replay) await deps.storage.commit(accountId, toWrite)
+      // The state writes enlist in the unit's transaction, so they land with
+      // the journal or not at all (a store that cannot enlist keeps the older
+      // replay-repairs semantics, and accepts the window between the two).
+      await deps.state.putPayment(fact.movement, accountId)
+      if (plan.check.ok) {
+        if (plan.period && !(await deps.state.getPeriod(plan.period.id))) {
+          await deps.state.putPeriod(plan.period)
+          if (prior) await deps.state.putPeriod({ ...prior, status: "closed", closedAt: fact.paidAt, closedReason: "renewed" })
+        }
+        if (plan.access && !(await deps.state.getAccess(fact.movement))) {
+          await deps.state.putAccess({ id: fact.movement, accountId, features: plan.access.features })
+        }
       }
-      if (plan.access && !(await deps.state.getAccess(fact.movement))) {
-        await deps.state.putAccess({ id: fact.movement, accountId, features: plan.access.features })
+      if (replay) return { status: "replayed", movement: fact.movement } as PaymentOutcome
+      if (!plan.check.ok) {
+        return { status: "refused", movement: fact.movement, reason: plan.check.reason, owedMinor: fact.amountMinor, currency: normalizeCurrency(fact.currency) } as PaymentOutcome
       }
-    }
-    if (replay) return { status: "replayed", movement: fact.movement } as PaymentOutcome
-    if (!plan.check.ok) {
-      return { status: "refused", movement: fact.movement, reason: plan.check.reason, owedMinor: fact.amountMinor, currency: normalizeCurrency(fact.currency) } as PaymentOutcome
-    }
-    return { status: "applied", movement: fact.movement, events: toWrite } as PaymentOutcome
+      return { status: "applied", movement: fact.movement, events: toWrite } as PaymentOutcome
+    })
   })
 }
 

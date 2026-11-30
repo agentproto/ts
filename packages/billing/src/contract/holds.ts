@@ -12,7 +12,7 @@ import type { StoragePort } from "@agentproto/wallet/ports"
 import type { HoldEngine } from "../spend/index.js"
 import type { ConformanceCase } from "../testing/conformance.js"
 import type { ManualClock } from "../testing/fakes.js"
-import { flaky } from "./support.js"
+import { flakyUnit } from "./support.js"
 
 export interface HoldsContractContext {
   /** Fresh, empty journal for one case. */
@@ -138,7 +138,7 @@ export function holdsContractCases(ctx: HoldsContractContext): ConformanceCase[]
       run: async () => {
         const mode = { failNext: "none" as "none" | "applied" | "dropped" }
         const { storage, bal } = await fresh(100)
-        const engine = ctx.engine(flaky(storage, mode))
+        const engine = ctx.engine(flakyUnit(storage, mode))
         mode.failNext = "applied"
         const lost = await engine.hold({ accountId: "a", key: "k1", amount: 30 })
         check(!lost.ok && lost.status === "uncertain", `a lost acknowledgement answered ${JSON.stringify(lost)}`)
@@ -160,7 +160,7 @@ export function holdsContractCases(ctx: HoldsContractContext): ConformanceCase[]
       run: async () => {
         const mode = { failNext: "none" as "none" | "applied" | "dropped" }
         const { storage, bal } = await fresh(100)
-        const engine = ctx.engine(flaky(storage, mode))
+        const engine = ctx.engine(flakyUnit(storage, mode))
         const h = await engine.hold({ accountId: "a", key: "k", amount: 50 })
         check(h.ok, "hold refused")
         if (!h.ok) return
@@ -197,7 +197,7 @@ export function holdsContractCases(ctx: HoldsContractContext): ConformanceCase[]
       run: async () => {
         const mode = { failNext: "none" as "none" | "applied" | "dropped" }
         const { storage, bal } = await fresh(100)
-        const engine = ctx.engine(flaky(storage, mode))
+        const engine = ctx.engine(flakyUnit(storage, mode))
         const h = await engine.hold({ accountId: "a", key: "k", amount: 40 })
         check(h.ok, "hold refused")
         if (!h.ok) return
@@ -265,7 +265,7 @@ export function holdsContractCases(ctx: HoldsContractContext): ConformanceCase[]
       run: async () => {
         const mode = { failNext: "none" as "none" | "applied" | "dropped" }
         const { storage, bal } = await fresh(100)
-        const engine = ctx.engine(flaky(storage, mode))
+        const engine = ctx.engine(flakyUnit(storage, mode))
         const h = await engine.hold({ accountId: "a", key: "orphan", amount: 30 })
         check(h.ok, "hold refused")
         ctx.clock.advance(3_600_000)

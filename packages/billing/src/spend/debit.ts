@@ -105,56 +105,61 @@ export function createDebit(deps: DebitDeps, opts: DebitOptions): DebitEngine {
       if (typeof key !== "string" || key.length === 0) return { ok: false, reason: "invalid_key", trace: [] }
       if (!Number.isInteger(amount) || amount <= 0) return { ok: false, reason: "invalid_amount", trace: [] }
       const want = amount
-      return serial(`spend:${accountId}`, async () => {
-        const events = await deps.storage.loadEvents(accountId)
-        const done = events.filter(e => e.kind === "burn" && e.correlationId === key && e.id.startsWith(`${key}:burn:`))
-        if (done.length > 0) {
-          // The first outcome is not stored: a replay reports the charge, no shortfall and no rule.
-          const charged = done.reduce((s, e) => s + e.amount, 0)
-          return { ok: true as const, charged, shortfall: 0, replayed: true, trace: [] }
-        }
-        const now = deps.clock.nowMs()
-        const lots = fold(events, now)
-          .filter(l => l.asset === opts.asset && availableOn(l, now) > 0 && (opts.lotFilter?.(l) ?? true))
-          .sort(drawOrder)
-        const spendable = lots.reduce((s, l) => s + availableOn(l, now), 0)
-
-        let target = want
-        let decidedBy: string | undefined
-        let trace: RuleTrace[] = []
-        if (rules.length > 0) {
-          const ctx: DebitContext = Object.freeze({ accountId, key, asset: opts.asset, requested: want, spendable, now, history: deepFreeze(structuredClone(events)) })
-          // A rule that lowers the amount passes the lowered amount to the next rule; a refusal stops the run.
-          const run = runRules(rules, ctx, (c, d) => (isDecision(d) && "amount" in d && Number.isInteger(d.amount) && d.amount >= 1 && d.amount <= c.requested ? { ctx: Object.freeze({ ...c, requested: d.amount }), stop: false } : { ctx: c, stop: true }))
-          trace = run.trace
-          if (run.error) return { ok: false as const, reason: "rule_error" as const, rule: run.error.rule, detail: run.error.message, trace }
-          if (run.decision !== undefined) {
-            const d = run.decision
-            if (!isDecision(d)) return { ok: false as const, reason: "invalid_decision" as const, rule: run.decidedBy!, detail: "a rule answers undefined, { refuse } or { amount }", trace }
-            if ("refuse" in d) return { ok: false as const, reason: "refused_by_rule" as const, rule: run.decidedBy!, detail: d.refuse, trace }
-            if (!Number.isInteger(d.amount) || d.amount < 1 || d.amount > run.ctx.requested) return { ok: false as const, reason: "invalid_decision" as const, rule: run.decidedBy!, detail: `a rule may only lower the amount to an integer between 1 and ${run.ctx.requested}, got ${d.amount}`, trace }
-            decidedBy = run.decidedBy
-            target = run.ctx.requested
+      return serial(`spend:${accountId}`, async () =>
+        // One unit per account (STORE-CONC): the draw is planned from a read
+        // no concurrent spend can pass in front of. The chain is the
+        // in-process optimization; the unit is the guarantee.
+        deps.storage.withAccount(accountId, async () => {
+          const events = await deps.storage.loadEvents(accountId)
+          const done = events.filter(e => e.kind === "burn" && e.correlationId === key && e.id.startsWith(`${key}:burn:`))
+          if (done.length > 0) {
+            // The first outcome is not stored: a replay reports the charge, no shortfall and no rule.
+            const charged = done.reduce((s, e) => s + e.amount, 0)
+            return { ok: true as const, charged, shortfall: 0, replayed: true, trace: [] }
           }
-        }
+          const now = deps.clock.nowMs()
+          const lots = fold(events, now)
+            .filter(l => l.asset === opts.asset && availableOn(l, now) > 0 && (opts.lotFilter?.(l) ?? true))
+            .sort(drawOrder)
+          const spendable = lots.reduce((s, l) => s + availableOn(l, now), 0)
 
-        if (shortfall === "refuse" && spendable < target) return { ok: false as const, reason: "insufficient_funds" as const, trace }
-        const take = Math.min(target, spendable)
-        if (take === 0) return { ok: true as const, charged: 0, shortfall: target, replayed: false, ...(decidedBy ? { decidedBy } : {}), trace }
-        let need = take
-        const out: CauseEvent[] = []
-        for (const l of lots) {
-          if (need <= 0) break
-          const part = Math.min(need, availableOn(l, now))
-          out.push({
-            id: burnId(key, l.id), accountId, kind: "burn", asset: l.asset, partitionId: l.partitionId, restriction: l.restriction,
-            amount: part, lotId: l.id, correlationId: key, intent: "passive", occurredAt: now, ...(cause ? { cause } : {}),
-          } as WalletEvent & { cause?: string })
-          need -= part
-        }
-        await deps.storage.commit(accountId, out)
-        return { ok: true as const, charged: take, shortfall: target - take, replayed: false, ...(decidedBy ? { decidedBy } : {}), trace }
-      })
+          let target = want
+          let decidedBy: string | undefined
+          let trace: RuleTrace[] = []
+          if (rules.length > 0) {
+            const ctx: DebitContext = Object.freeze({ accountId, key, asset: opts.asset, requested: want, spendable, now, history: deepFreeze(structuredClone(events)) })
+            // A rule that lowers the amount passes the lowered amount to the next rule; a refusal stops the run.
+            const run = runRules(rules, ctx, (c, d) => (isDecision(d) && "amount" in d && Number.isInteger(d.amount) && d.amount >= 1 && d.amount <= c.requested ? { ctx: Object.freeze({ ...c, requested: d.amount }), stop: false } : { ctx: c, stop: true }))
+            trace = run.trace
+            if (run.error) return { ok: false as const, reason: "rule_error" as const, rule: run.error.rule, detail: run.error.message, trace }
+            if (run.decision !== undefined) {
+              const d = run.decision
+              if (!isDecision(d)) return { ok: false as const, reason: "invalid_decision" as const, rule: run.decidedBy!, detail: "a rule answers undefined, { refuse } or { amount }", trace }
+              if ("refuse" in d) return { ok: false as const, reason: "refused_by_rule" as const, rule: run.decidedBy!, detail: d.refuse, trace }
+              if (!Number.isInteger(d.amount) || d.amount < 1 || d.amount > run.ctx.requested) return { ok: false as const, reason: "invalid_decision" as const, rule: run.decidedBy!, detail: `a rule may only lower the amount to an integer between 1 and ${run.ctx.requested}, got ${d.amount}`, trace }
+              decidedBy = run.decidedBy
+              target = run.ctx.requested
+            }
+          }
+
+          if (shortfall === "refuse" && spendable < target) return { ok: false as const, reason: "insufficient_funds" as const, trace }
+          const take = Math.min(target, spendable)
+          if (take === 0) return { ok: true as const, charged: 0, shortfall: target, replayed: false, ...(decidedBy ? { decidedBy } : {}), trace }
+          let need = take
+          const out: CauseEvent[] = []
+          for (const l of lots) {
+            if (need <= 0) break
+            const part = Math.min(need, availableOn(l, now))
+            out.push({
+              id: burnId(key, l.id), accountId, kind: "burn", asset: l.asset, partitionId: l.partitionId, restriction: l.restriction,
+              amount: part, lotId: l.id, correlationId: key, intent: "passive", occurredAt: now, ...(cause ? { cause } : {}),
+            } as WalletEvent & { cause?: string })
+            need -= part
+          }
+          await deps.storage.commit(accountId, out)
+          return { ok: true as const, charged: take, shortfall: target - take, replayed: false, ...(decidedBy ? { decidedBy } : {}), trace }
+        }),
+      )
     },
   }
 }

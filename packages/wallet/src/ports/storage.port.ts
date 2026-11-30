@@ -5,7 +5,9 @@
  * host (a Postgres adapter in production, an in-memory one for tests) implements
  * append + projection. `commit` MUST be atomic AND serialized per account — the
  * lattice spend is lot-precise (multi-row), so a lock-free single-column guard
- * is not enough; lock the account row while picking lots + applying deltas.
+ * is not enough. Read-compute-write as a whole runs inside `withAccount`: one
+ * unit per account, held across processes, so an engine's in-process queue is an
+ * optimization, never the guarantee.
  */
 
 import type { AssetRef } from "../asset.js"
@@ -39,18 +41,28 @@ export interface StoragePort {
    *   event whose `lotId` already exists in the projection is refused: the fold
    *   would silently replace the lot, rewriting history. Nothing in the kit
    *   re-creates a lot, so a kit-driven path never trips this.
+   *
+   * Inside a `withAccount` unit of the same account this enlists in the unit:
+   * the events are staged and land when the unit ends; a commit for ANOTHER
+   * account inside a unit is refused. Outside any unit it serializes against
+   * every unit and every commit on the same account.
    */
   commit(accountId: string, events: readonly WalletEvent[]): Promise<void>
 
   /**
    * Optional (amendment A-ATOMIC): append the events of SEVERAL accounts in
    * one atomic step — every account's events land together, or none does.
-   * MUST be serialized against a per-account `commit` on every account it
-   * touches, and throws on the same conditions as `commit`. A transfer
-   * between two accounts is then one operation: no reader can observe the
-   * value gone from one journal and not yet in the other. A store without it
-   * keeps the per-account `commit`: the two legs of a transfer are two
-   * ordered commits, finished by a replay.
+   * MUST be serialized against a per-account `commit` AND against every
+   * `withAccount` unit on every account it touches: the per-account
+   * serialization is one and the same (the account row, or the journal
+   * version), so a multi-account commit cannot land inside a running unit's
+   * read-compute-write window on any account it names, and a unit cannot
+   * read stale state a `commitAcross` is about to change. It throws on the
+   * same conditions as `commit`. A transfer between two accounts is then one
+   * operation: no reader can observe the value gone from one journal and
+   * not yet in the other. A store without it keeps the per-account
+   * `commit`: the two legs of a transfer are two ordered commits, finished
+   * by a replay.
    */
   commitAcross?(entries: ReadonlyArray<{ accountId: string; events: readonly WalletEvent[] }>): Promise<void>
 
@@ -59,4 +71,52 @@ export interface StoragePort {
    * live lots). The single accessor all readers route through (P6).
    */
   spendableBalance(accountId: string, asset: AssetRef): Promise<number>
+
+  /**
+   * ONE UNIT PER ACCOUNT: read, compute and write for a single account in one
+   * unit of work, serialized against every other unit, every bare `commit`
+   * and every `commitAcross` that names the account, on the SAME account —
+   * across every connection and every process that shares the store. This is
+   * the guarantee the engine leans on: its in-process queue is an
+   * optimization that stops at the process boundary, while this unit holds
+   * wherever the store lives. The serialization it shares with `commit` and
+   * `commitAcross` is one and the same per-account serialization, which is
+   * what keeps the two amendments from contradicting each other: nothing can
+   * write an account's journal inside a running unit's read-compute-write
+   * window, whatever the shape of the write.
+   *
+   * The body runs inside the unit; the unit's result is the body's result.
+   * Contract, all clauses MUST hold:
+   *
+   * - **The body is pure to the outside world and safe to re-run.** It reads
+   *   and writes through this port (and through a state store shared with the
+   *   storage); it must do no other side effect, because an adapter MAY run it
+   *   again after losing a race (see the version mechanism below).
+   * - **Reads and writes through this port join the unit.** A journal read of
+   *   the unit's account sees the unit's own staged writes; a journal write of
+   *   the unit's account lands when the unit ends. A read or write for another
+   *   account inside the unit is refused.
+   * - **All or nothing.** When the body ends normally, its writes land
+   *   together; when it throws, NOTHING it wrote lands — journal, or the state
+   *   writes that enlisted in the unit — and the account is free for the next
+   *   unit. A crash between the journal and the state is then not a state a
+   *   host can observe: the payment is applied whole by the replay, or not at
+   *   all.
+   * - **State writes enlist.** The host's state store, when it shares the
+   *   storage's transaction (a host wires them over one database), MUST write
+   *   into the transaction of the running unit, so subscription periods, the
+   *   payment-to-account link and deferred facts commit with the journal or
+   *   not at all. A host whose state store cannot enlist keeps the older
+   *   replay-repairs semantics, and accepts the window between the two.
+   * - **Re-entrant on the same account and connection.** A `withAccount` for
+   *   the same account inside a running unit joins it; for another account it
+   *   is refused.
+   * - **The mechanism is the adapter's, the serialization is not.** Hold the
+   *   account row for the whole unit (what production adapters do: SELECT ...
+   *   FOR UPDATE inside one transaction), or read the journal's version at
+   *   unit start, hold no lock, and re-run the body when the version moved at
+   *   flush. Either way two units on one account never interleave, and one
+   *   unit never writes on a stale read.
+   */
+  withAccount<T>(accountId: string, unit: () => Promise<T>): Promise<T>
 }
