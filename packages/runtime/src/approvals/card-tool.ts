@@ -21,6 +21,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { defineTool, catchErrors, type ToolContext } from "@agentproto/tool"
 import type { DriverHandle } from "@agentproto/driver"
 import { toMcpTool } from "@agentproto/mcp-server"
+import { reachContentFromPreview } from "@agentproto/reach"
 
 import { CardTicketError, type ApprovalRecord } from "./types.js"
 import type { ApprovalsEngine } from "./engine.js"
@@ -111,11 +112,21 @@ const cardListInputSchema = z.object({
 })
 type CardListInput = z.infer<typeof cardListInputSchema>
 
+/** The preview already parsed into the one reach convention
+ *  (`summary`/`sections`/`links`/`attachments`), so the card page renders a
+ *  model and parses nothing of its own. */
+const cardListContentSchema = z.object({
+  summary: z.string(),
+  sections: z.array(z.object({ title: z.string(), text: z.string() })).optional(),
+  links: z.array(z.object({ label: z.string(), url: z.string() })).optional(),
+  attachments: z.array(z.object({ name: z.string() })).optional(),
+})
+
 const cardListItemSchema = z.object({
   id: z.string(),
   title: z.string(),
   kind: z.string(),
-  preview: z.unknown().optional(),
+  content: cardListContentSchema,
   requestedBy: z.string(),
   status: z.string(),
   /** The approval's own expiry. Never the ticket's. */
@@ -175,7 +186,11 @@ function cardListDriver(): DriverHandle {
             id: record.id,
             title: record.title,
             kind: record.kind,
-            ...(record.preview !== undefined ? { preview: record.preview } : {}),
+            // The one convention parser, the same one every other surface
+            // reads. The card passes an empty fallback summary: the title is
+            // already the card's heading, so a summary line appears only
+            // when the preview itself carries one.
+            content: reachContentFromPreview(record.preview, ""),
             requestedBy: requestedByText(record),
             status: engine.get(record.id)?.status ?? record.status,
             ...(record.expiresAt !== undefined ? { expiresAt: record.expiresAt } : {}),

@@ -1,9 +1,13 @@
 /**
- * The approval card page is what a human reads in "card" mode: a mail
- * preview renders as an email, any other preview as a clean label/value
- * list, everything from an approval is written as text (never markup), and
- * errors map to plain copy. The page renders client-side, so these tests run
- * its script against a fake DOM fed by the real `approval_card_list` tool.
+ * The approval card page is what a human reads in "card" mode: a rich
+ * preview renders through the one reach convention (summary, sections,
+ * links, attachments), parsed once on the daemon side by
+ * `approval_card_list` (`@agentproto/reach`'s parser, the same one the
+ * other surfaces use). The page renders that model and parses nothing of
+ * its own; everything that comes from an approval is written with
+ * `textContent`, never `innerHTML`. The page renders client-side, so these
+ * tests run its script against a fake DOM fed by the real
+ * `approval_card_list` tool.
  */
 
 import { mkdtempSync, rmSync } from "node:fs"
@@ -14,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { humanizeApprovalError, renderApprovalCardHtml } from "../approvals/card.js"
-import { connectCards, FakeNode, runCardPage } from "./helpers/approvals-card-page.js"
+import { connectCards, type FakeNode, runCardPage } from "./helpers/approvals-card-page.js"
 
 let home: string
 let engine: ApprovalsEngine
@@ -40,92 +44,110 @@ async function render(preview: unknown, title = "Send this email") {
   const page = runCardPage(renderApprovalCardHtml(id), { callTool: host.callTool })
   await page.flush()
   const card = page.cards()[0]!
-  const rows = (cls: string) => card.findAll(n => n.tag === "dl" && n.className === cls)[0]
-  const pairs = (dl: FakeNode | undefined) => {
-    const out: Array<[string, string]> = []
-    const kids = dl?.children ?? []
-    for (let i = 0; i + 1 < kids.length; i += 2) out.push([kids[i]!.textContent, kids[i + 1]!.textContent])
-    return out
-  }
-  return { page, card, id, rows, pairs, text: card.textContent }
+  const one = (cls: string): FakeNode | undefined => card.findAll(n => n.className === cls)[0]
+  return { page, card, id, one, text: card.textContent }
 }
 
 describe("readable approval card", () => {
-  it("renders a mail preview as an email, without a JSON dump", async () => {
-    const { rows, pairs, card, text } = await render({
+  it("renders a rich preview through the reach convention: summary, sections, links, attachments", async () => {
+    const { one, card } = await render({
+      summary: "Pay the October invoice",
+      sections: [
+        { title: "Amount", text: "12 EUR, due today" },
+        { title: "Detail", text: "Line one\nLine two" },
+      ],
+      links: [{ label: "Invoice", url: "https://example.com/invoice" }],
+      attachments: ["invoice.pdf", { name: "receipt.pdf" }],
+    })
+    expect(one("summary")!.textContent).toBe("Pay the October invoice")
+    expect(card.findAll(n => n.tag === "h4").map(n => n.textContent)).toEqual(["Amount", "Detail"])
+    expect(card.findAll(n => n.className === "body").map(n => n.textContent)).toEqual([
+      "12 EUR, due today",
+      "Line one\nLine two",
+    ])
+    const anchors = card.findAll(n => n.tag === "a")
+    expect(anchors.map(a => a.textContent)).toEqual(["Invoice"])
+    expect(anchors[0]!.getAttribute("href")).toBe("https://example.com/invoice")
+    expect(one("attachments")!.findAll(n => n.tag === "li").map(n => n.textContent)).toEqual([
+      "invoice.pdf",
+      "receipt.pdf",
+    ])
+    expect(card.textContent).not.toContain("{")
+  })
+
+  it("a link without a label shows its url", async () => {
+    const { card } = await render({ summary: "s", links: [{ label: "", url: "https://example.com/plain" }] })
+    const anchors = card.findAll(n => n.tag === "a")
+    expect(anchors.map(a => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["https://example.com/plain", "https://example.com/plain"],
+    ])
+  })
+
+  it("a minimal preview renders its summary and nothing else", async () => {
+    const { one, card } = await render({ summary: "Approve the payment" })
+    expect(one("summary")!.textContent).toBe("Approve the payment")
+    expect(card.findAll(n => n.tag === "h4")).toHaveLength(0)
+    expect(card.findAll(n => n.tag === "a")).toHaveLength(0)
+    expect(card.findAll(n => n.className === "attachments")).toHaveLength(0)
+  })
+
+  it("a preview without a summary leaves the title alone on the card", async () => {
+    const { page, card } = await render({}, "Just a title")
+    expect(page.titleOf(card)).toBe("Just a title")
+    expect(card.findAll(n => n.className === "summary")).toHaveLength(0)
+    expect(card.findAll(n => n.tag === "h4")).toHaveLength(0)
+  })
+
+  it("keeps only what the one parser keeps: a section without a title, an http link and a path attachment are dropped", async () => {
+    const { one, card } = await render({
+      summary: "Mixed",
+      sections: [{ title: "Good", text: "kept" }, { text: "no title" }],
+      links: [
+        { label: "Safe", url: "https://example.com/safe" },
+        { label: "Unsafe", url: "http://example.com/unsafe" },
+      ],
+      attachments: ["ok.pdf", { name: "../escape.pdf" }, 42],
+    })
+    expect(card.findAll(n => n.tag === "h4").map(n => n.textContent)).toEqual(["Good"])
+    expect(card.findAll(n => n.tag === "a").map(a => a.textContent)).toEqual(["Safe"])
+    expect(one("attachments")!.findAll(n => n.tag === "li").map(n => n.textContent)).toEqual(["ok.pdf"])
+    expect(card.textContent).not.toContain("Unsafe")
+    expect(card.textContent).not.toContain("escape")
+  })
+
+  it("a non-object preview is tolerated like on every other surface: the card stays readable, no dump", async () => {
+    const { page, card } = await render("just a string, not an object")
+    expect(page.titleOf(card)).toBe("Send this email")
+    expect(card.textContent).not.toContain("just a string")
+    expect(card.textContent).not.toContain("{")
+  })
+
+  it("a legacy preview shape is left to the approval page: the card keeps the convention fields only", async () => {
+    const { card } = await render({
       kind: "mail",
       to: ["ana@example.com"],
       cc: [],
       subject: "Invoice for October",
-      body: "Hello,\nPlease find the invoice attached.",
-      attachments: [{ fileName: "invoice.pdf", sizeBytes: 2048 }],
+      body: "Please pay.",
     })
-    expect(pairs(rows("mail"))).toEqual([
-      ["To", "ana@example.com"],
-      ["Subject", "Invoice for October"],
-    ])
-    expect(card.findAll(n => n.className === "body")[0]!.textContent).toBe("Hello,\nPlease find the invoice attached.")
-    expect(card.findAll(n => n.tag === "li").map(n => n.textContent)).toEqual(["invoice.pdf (2 KB)"])
-    expect(text).not.toContain("Cc")
-    expect(text).not.toContain("{")
+    expect(card.textContent).not.toContain("ana@example.com")
+    expect(card.textContent).not.toContain("Invoice for October")
+    expect(card.textContent).not.toContain("Please pay")
+    expect(card.textContent).not.toContain("{")
   })
 
-  it("shows Cc only when it has recipients", async () => {
-    const { rows, pairs } = await render({ kind: "mail", to: "a@x.io", cc: ["b@x.io"], subject: "s", body: "b" })
-    expect(pairs(rows("mail")).map(([k]) => k)).toEqual(["To", "Cc", "Subject"])
-  })
-
-  it("writes an injection attempt in the subject and the title as plain text, never as nodes", async () => {
+  it("writes an injection attempt in the summary, a section title and the card title as plain text, never as nodes", async () => {
     const attack = `<img src=x onerror=alert(1)><script>alert(2)</script>`
-    const { card, pairs, rows, page } = await render({ kind: "mail", to: "a@x.io", subject: attack, body: attack }, attack)
+    const { page, card, one } = await render(
+      { summary: attack, sections: [{ title: attack, text: attack }] },
+      attack,
+    )
     expect(page.titleOf(card)).toBe(attack)
-    expect(pairs(rows("mail")).find(([k]) => k === "Subject")![1]).toBe(attack)
+    expect(one("summary")!.textContent).toBe(attack)
+    expect(card.findAll(n => n.tag === "h4")[0]!.textContent).toBe(attack)
     const tags = new Set(card.findAll(() => true).map(n => n.tag))
     expect(tags.has("img")).toBe(false)
     expect(tags.has("script")).toBe(false)
-  })
-
-  it("renders other previews as a humanized label/value list with nested values flattened", async () => {
-    const { rows, pairs, text } = await render({
-      invoiceNumber: "F-42",
-      sent_to: "ana@example.com",
-      amount: { value: 12, currency: "EUR" },
-      tags: ["a", "b"],
-      urgent: true,
-      nothing: null,
-    })
-    expect(pairs(rows("list"))).toEqual([
-      ["Invoice number", "F-42"],
-      ["Sent to", "ana@example.com"],
-      ["Amount / Value", "12"],
-      ["Amount / Currency", "EUR"],
-      ["Tags", "a, b"],
-      ["Urgent", "Yes"],
-    ])
-    expect(text).not.toContain("Nothing")
-    expect(text).not.toContain("{")
-  })
-
-  it("writes label/value pairs from untrusted previews as text", async () => {
-    const { rows, pairs, card } = await render({ "<b>k</b>": "<i>v</i>" })
-    expect(pairs(rows("list"))).toEqual([["<b>k</b>", "<i>v</i>"]])
-    const tags = new Set(card.findAll(() => true).map(n => n.tag))
-    expect(tags.has("b")).toBe(false)
-    expect(tags.has("i")).toBe(false)
-  })
-
-  it("a long value carries its full text in the tooltip and a hidden span; a short one stays plain", async () => {
-    const long = "x".repeat(120)
-    const { rows } = await render({ note: long, short: "ok" })
-    const dds = rows("list")!.children.filter(n => n.tag === "dd")
-    expect(dds[0]!.getAttribute("title")).toBe(long)
-    expect(dds[0]!.children.map(c => [c.className, c.textContent])).toEqual([
-      ["", long],
-      ["sr-only", long],
-    ])
-    expect(dds[0]!.children[0]!.getAttribute("aria-hidden")).toBe("true")
-    expect(dds[1]!.getAttribute("title")).toBeNull()
-    expect(dds[1]!.textContent).toBe("ok")
   })
 
   it("a script-breaking approval id cannot close the inline script", () => {
