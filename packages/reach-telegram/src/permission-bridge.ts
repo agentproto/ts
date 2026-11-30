@@ -13,9 +13,14 @@
  */
 
 import { randomBytes } from "node:crypto"
-import type { SessionEventBus } from "./session-event-bus.js"
-import type { PendingPermission, PermissionRespondInput, PermissionRespondResult } from "./sessions.js"
-import type { TelegramBotCredsStore } from "./telegram-bot-creds.js"
+
+import type {
+  BridgePendingPermission,
+  BridgePermissionEvent,
+  BridgePermissionEvents,
+  BridgePermissionRegistry,
+  BridgeTelegramCredsStore,
+} from "./host.js"
 
 export const DEFAULT_BRIDGED_TOOLS: readonly string[] = ["send_message"]
 
@@ -25,12 +30,9 @@ const CALLBACK_PREFIX = "perm:"
 const MAX_BODY_CHARS = 3800
 
 export interface PermissionTelegramBridgeOptions {
-  events: Pick<SessionEventBus, "onAny">
-  registry: {
-    listPendingPermissions(): PendingPermission[]
-    respondPermission(id: string, input: PermissionRespondInput): Promise<PermissionRespondResult>
-  }
-  telegramCreds: TelegramBotCredsStore
+  events: BridgePermissionEvents
+  registry: BridgePermissionRegistry
+  telegramCreds: BridgeTelegramCredsStore
   /** Bot credential alias (`telegram_bot_token_set`). */
   alias: string
   /** Chat the approval messages go to, and the only chat taps are accepted from. */
@@ -64,7 +66,7 @@ interface CallbackQuery {
   data?: string
 }
 
-function describe(p: PendingPermission): string {
+function describe(p: BridgePendingPermission): string {
   const raw = p.rawInput as { alias?: unknown; args?: unknown } | undefined
   const lines = [`Approval needed: ${p.toolName ?? "tool call"}`]
   if (raw && typeof raw === "object" && typeof raw.alias === "string") lines.push(`Server: ${raw.alias}`)
@@ -173,7 +175,10 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
   return {
     start() {
       if (unsubscribe) return
-      unsubscribe = opts.events.onAny(ev => {
+      unsubscribe = opts.events.onAny(raw => {
+        // The host delivers every session event; this adapter reads only the
+        // permission ones, in the shapes `BridgePermissionEvent` mirrors.
+        const ev = raw as BridgePermissionEvent
         if (ev.type === "session:permission-request") {
           announce(ev.permissionId).catch(reportError)
         } else if (ev.type === "session:permission-resolved") {
@@ -208,7 +213,7 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
       }
 
       const approve = choice === "a"
-      let result: PermissionRespondResult | undefined
+      let result: { ok: boolean } | undefined
       try {
         result = await opts.registry.respondPermission(t.permissionId, {
           decision: approve ? "approve" : "deny",

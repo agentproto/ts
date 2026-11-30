@@ -39,14 +39,14 @@ const ALLOWED_ORIGIN = "https://approve.example.invalid"
 async function withServer(
   webOrigins: readonly string[],
   fn: (base: string, engine: ApprovalsEngine) => Promise<void>,
-  telegramBotSecret?: string,
+  adapterSecret?: string,
 ): Promise<void> {
   const bus = createSessionEventBus()
   engine = createApprovalsEngine({
     homeDir: home,
     sessionEvents: bus,
     webOrigins,
-    ...(telegramBotSecret !== undefined ? { telegramBotSecret } : {}),
+    ...(adapterSecret !== undefined ? { adapterChannels: ["telegram"] } : {}),
   })
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(home, "sessions") })
   const port = await freePort()
@@ -62,7 +62,9 @@ async function withServer(
     meta: { workspace: process.cwd(), registered: [] },
     approvals: engine,
     approvalsWebOrigins: webOrigins,
-    ...(telegramBotSecret !== undefined ? { approvalsTelegramBotSecret: telegramBotSecret } : {}),
+    approvalsAdapterSurfaces: [
+      { channel: "telegram", ...(adapterSecret !== undefined ? { secret: adapterSecret } : {}) },
+    ],
   })
   try {
     await fn(`http://127.0.0.1:${port}`, engine)
@@ -332,6 +334,22 @@ describe("Approvals HTTP: telegram decision route — shared secret required, no
       },
       TELEGRAM_SECRET,
     )
+  })
+
+  it("a channel with no registered surface has no route: 403 whatever the bearer", async () => {
+    await withServer([], async (base, engine) => {
+      const record = engine.request(
+        { kind: "send", title: "Send", preview: {}, payload: { x: 1 } },
+        { operator: true },
+      )
+      const res = await fetch(`${base}/approvals/${record.id}/decision/signal`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${TELEGRAM_SECRET}` },
+        body: JSON.stringify({ decision: "approve" }),
+      })
+      expect(res.status).toBe(403)
+      expect(engine.get(record.id)?.status).toBe("pending")
+    })
   })
 })
 

@@ -91,7 +91,7 @@ async function withServer(
 ): Promise<void> {
   const bus = createSessionEventBus()
   bus.onAny(ev => events.push(ev))
-  engine = createApprovalsEngine({ homeDir: join(dir, "approvals"), sessionEvents: bus, telegramBotSecret: BOT_SECRET })
+  engine = createApprovalsEngine({ homeDir: join(dir, "approvals"), sessionEvents: bus, adapterChannels: ["telegram"] })
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(dir, "sessions") })
   const port = await freePort()
   const opts: RuntimeHttpServerOptions = {
@@ -105,7 +105,7 @@ async function withServer(
     meta: { workspace: process.cwd(), registered: [] },
     approvals: engine,
     approvalsWebOrigins: [],
-    approvalsTelegramBotSecret: BOT_SECRET,
+    approvalsAdapterSurfaces: [{ channel: "telegram", secret: BOT_SECRET }],
     appLinkKeyPath: keyPath,
     ...(humanTelegramIds !== undefined ? { approvalsHumanTelegramIds: humanTelegramIds } : {}),
   }
@@ -185,9 +185,9 @@ describe("approval link: allowed", () => {
       expect(res.body.status).toBe("approved")
       const stored = engine.get(a.id)!
       expect(stored.status).toBe("approved")
-      expect(stored.decision).toMatchObject({ decision: "approved", channel: "telegram", telegramUserId: OWNER_TG })
+      expect(stored.decision).toMatchObject({ decision: "approved", channel: "telegram", actorId: OWNER_TG })
       const decided = events.find(e => e.type === "approval:decided")
-      expect(decided).toMatchObject({ approvalId: a.id, channel: "telegram", telegramUserId: OWNER_TG })
+      expect(decided).toMatchObject({ approvalId: a.id, channel: "telegram", actorId: OWNER_TG })
 
       const again = await decide(base, a.id, token, "deny")
       expect(again.status).toBe(403)
@@ -203,7 +203,7 @@ describe("approval link: allowed", () => {
       const res = await decide(base, a.id, token, "deny")
       expect(res.status).toBe(200)
       expect(engine.get(a.id)!.status).toBe("denied")
-      expect(engine.get(a.id)!.decision?.telegramUserId).toBe(OWNER_TG)
+      expect(engine.get(a.id)!.decision?.actorId).toBe(OWNER_TG)
       expect((await decide(base, a.id, token, "approve")).status).toBe(403)
       expect(engine.get(a.id)!.status).toBe("denied")
     })
@@ -268,7 +268,7 @@ describe("approval link: refused with one stable 403", () => {
   it("an approval that is already decided or expired", async () => {
     await withServer([OWNER_TG], async base => {
       const decided = requestApproval()
-      await engine.decideTelegram(decided.id, "deny", { ipAddress: "x", userAgent: "y" })
+      await engine.decideByChannel(decided.id, "deny", "telegram", { ipAddress: "x", userAgent: "y" })
       expect(await decide(base, decided.id, ownerToken(decided.id), "approve")).toEqual({ status: 403, body: FORBIDDEN })
       expect(engine.get(decided.id)!.status).toBe("denied")
 
@@ -338,7 +338,7 @@ describe("approval link: the bot bridge is unchanged", () => {
       expect(res.status).toBe(200)
       const stored = engine.get(a.id)!
       expect(stored.status).toBe("approved")
-      expect(stored.decision?.telegramUserId).toBeUndefined()
+      expect(stored.decision?.actorId).toBeUndefined()
     })
   })
 

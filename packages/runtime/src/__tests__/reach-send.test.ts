@@ -13,7 +13,7 @@ import type { ReachAdapter, ReachMessage, ReachReceipt } from "@agentproto/reach
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { resolveReachTellDir } from "../reach/index.js"
 
-import { createApprovalTelegramBridge } from "../approvals/telegram-bridge.js"
+import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
 import { createApprovalsEngine } from "../approvals/engine.js"
 import { createTelegramReachAdapter, createReachTeller, registerReachTools, REACH_TELL_DAILY_LIMIT } from "../reach/index.js"
 import { createSessionEventBus } from "../session-event-bus.js"

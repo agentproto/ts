@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
-import { createApprovalTelegramBridge, type ApprovalTelegramBridge } from "../approvals/telegram-bridge.js"
+import { createApprovalTelegramBridge, type ApprovalTelegramBridge } from "@agentproto/reach-telegram"
 import type { ApprovalReachOption, ApprovalRecord } from "../approvals/types.js"
 import { createReachRoute, createReachRouter, type ReachRouter } from "../reach/index.js"
 import { createSessionEventBus, type SessionEvent, type SessionEventBus } from "../session-event-bus.js"
@@ -156,7 +156,7 @@ describe("REACH router", () => {
     events = []
     logs = []
     bus.onAny(e => events.push(e))
-    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, telegramCards: true })
+    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, adapterChannels: ["telegram"] })
     router = undefined
   })
 
@@ -310,7 +310,7 @@ describe("REACH router", () => {
     engine.dispose()
 
     // A new daemon run on the same approvals dir, and the event replayed.
-    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, telegramCards: true })
+    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, adapterChannels: ["telegram"] })
     const r2 = startReach()
     bus.emit({ type: "approval:requested", approvalId: record.id, kind: record.kind, ts: new Date().toISOString() })
     await r2.route(record.id)
@@ -417,7 +417,7 @@ describe("REACH router", () => {
     const r = startReach()
     const record = request()
     await r.route(record.id)
-    await engine.decideTelegram(record.id, "approve", { ipAddress: "t", userAgent: "t" })
+    await engine.decideByChannel(record.id, "approve", "telegram", { ipAddress: "t", userAgent: "t" })
     await until(() => hook.calls.some(c => c.body.type === "close"))
 
     const closes = hook.calls.filter(c => c.body.type === "close")
@@ -444,7 +444,7 @@ describe("REACH router", () => {
     const r = startReach({ answer: () => new Response("", { status: 500 }) })
     const record = request()
     await r.route(record.id)
-    await engine.decideTelegram(record.id, "deny", { ipAddress: "t", userAgent: "t" })
+    await engine.decideByChannel(record.id, "deny", "telegram", { ipAddress: "t", userAgent: "t" })
     await until(() => tg.calls.some(c => c.method === "editMessageText"))
     expect(hook.calls.filter(c => c.body.type === "close")).toHaveLength(0)
   })

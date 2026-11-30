@@ -17,6 +17,14 @@ export {
   type WebhookReachAdapterOptions,
 } from "./webhook-adapter.js"
 export { buildApprovalReachMessage, approvalDedupeKey, APPROVAL_ASK_OPTIONS } from "./message.js"
+export {
+  applyReachAnswer,
+  permissionDedupeKey,
+  type ReachAnswerJudges,
+  type ReachAnswerResult,
+  type ReachAnswerRefusal,
+  type ReachAnswerSurface,
+} from "./answer.js"
 export { sendThroughRoute, sendToAdapter } from "./router.js"
 export {
   createReachTeller,

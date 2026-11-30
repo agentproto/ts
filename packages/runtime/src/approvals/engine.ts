@@ -13,13 +13,19 @@
  *
  * Nothing exported here can decide, mint a ticket, or sign — `decideWeb`
  * is reachable only from the HTTP route `POST /approvals/:id/decision`,
- * `decideTelegram` only from `POST /approvals/:id/decision/telegram` (gated
- * by a bot-bridge shared secret instead of an Origin — a webhook callback
- * has no browser Origin to check; or by an approval link bound to that one
- * id and an allow-listed Telegram user), `mintCardTicket`/`decideByCard` only
+ * `decideByChannel` only from a surface the host has registered (an
+ * adapter bridge that has checked its own actor proof, or the HTTP decide
+ * route of a configured adapter channel — a webhook callback has no
+ * browser Origin to check, so its surface's shared secret IS the
+ * credential), `mintCardTicket`/`decideByCard` only
  * from the app-only `approval_card_list` / `approval_card_decide` tools. The MCP
  * tools facing an agent (`approvals/tools.ts`) expose only `request` /
  * `get` / `wait` / `consume`.
+ *
+ * The engine knows an adapter channel only as an id: `adapterChannels`
+ * lists the ones the host's configuration enables, a request declares a
+ * subset, and `decideByChannel` refuses anything the request did not
+ * declare. The implementations live in adapter packages.
  *
  * No task-board coupling here — that lands in a later lane (E1b). A
  * request's `taskId` is recorded verbatim and rides the `approval:*`
@@ -40,27 +46,28 @@ import {
   loadAllCardTickets,
   hasRelayedMarker,
   loadAllRelayOutbox,
-  loadAllTelegramCards,
+  loadAdapterStates,
   payloadRelativePath,
+  readAdapterState,
   readCardTicket,
   readPayload,
+  removeAdapterState,
   removeRelayOutbox,
-  removeTelegramCard,
+  writeAdapterState,
   writeApprovalRecord,
   writeCardTicket,
   writePayload,
   writeRelayOutbox,
   writeRelayedMarker,
-  writeTelegramCard,
   appendReachReceipt,
   readReachReceipts,
 } from "./store.js"
 import {
-  APPROVAL_CHANNELS,
   CARD_TICKET_TTL_MS,
   ApprovalError,
   ApprovalNotPendingError,
   CardTicketError,
+  type AdapterStateEntry,
   type ApprovalChannel,
   type ApprovalDecision,
   type ApprovalReachOption,
@@ -72,7 +79,6 @@ import {
   type CardTicketRecord,
   type ReachReceiptEntry,
   type RelayOutboxEntry,
-  type TelegramCardEntry,
 } from "./types.js"
 
 export interface ApprovalRequestInput {
@@ -102,16 +108,11 @@ export interface ApprovalsEngineOptions {
    *  new request's `channels` omits it, and the HTTP decision route always
    *  403s. `ui_card` has no such gate (its own ticket IS the credential). */
   webOrigins?: readonly string[]
-  /** Shared secret gating the `telegram` channel's decide route (`POST
-   *  /approvals/:id/decision/telegram`) — a trusted bot-bridge service
-   *  presents this bearer token in place of `web_click`'s browser Origin
-   *  check (a Telegram webhook callback has no Origin to verify). Absent ⇒
-   *  `telegram` is OFF, same convention as `webOrigins` for `web_click`. */
-  telegramBotSecret?: string
-  /** `approvals.telegramApprovalCards`: an in-process Telegram bridge decides
-   *  through `decideTelegram`, so `telegram` joins the enabled channels
-   *  without a bot secret. The HTTP route still needs `telegramBotSecret`. */
-  telegramCards?: boolean
+  /** Adapter decision-channel ids the host's configuration enables (one per
+   *  configured adapter surface; the host resolves which channels exist —
+   *  the engine only stores the ids). Empty/absent ⇒ none: every new
+   *  request's `channels` omits them, and `decideByChannel` refuses them. */
+  adapterChannels?: readonly string[]
 }
 
 /** Same requester? Used by `consume`'s `not_requester` check — the
@@ -129,9 +130,10 @@ export interface ApprovalListFilter {
 export interface ApprovalDecideEvidence {
   ipAddress: string
   userAgent: string
-  /** The decider's verified Telegram user id (approval link only). Stored
-   *  on the decision record and carried by `approval:decided`. */
-  telegramUserId?: string
+  /** The decider's verified user id on the deciding surface (an approval
+   *  link's verified user, a chat adapter's verified member). Stored on the
+   *  decision record and carried by `approval:decided`. */
+  actorId?: string
 }
 
 export interface ApprovalsEngine {
@@ -155,13 +157,17 @@ export interface ApprovalsEngine {
   markRelayed(id: string): void
   /** Whether {@link markRelayed} was called for this approval. */
   isRelayed(id: string): boolean
-  /** Persist an open Telegram card next to the approval record, so a tap on it
-   *  still works after a daemon restart. Overwrites an earlier card. */
-  putTelegramCard(card: TelegramCardEntry): void
-  /** Drop the card once its message is closed, whatever the channel. */
-  removeTelegramCard(id: string): void
-  /** Every persisted open Telegram card, read from disk. */
-  listTelegramCards(): TelegramCardEntry[]
+  /** Persist one adapter's open state next to the approval record (opaque
+   *  JSON the adapter owns), so a tap on a message sent before a daemon
+   *  restart still decides. Overwrites an earlier state for the pair. */
+  putAdapterState(id: string, adapter: string, state: unknown): void
+  /** Drop the state once its message is closed, whatever the channel. */
+  removeAdapterState(id: string, adapter: string): void
+  /** One adapter's state for one approval: the generic file first, the
+   *  legacy single-adapter file included. */
+  getAdapterState(id: string, adapter: string): unknown | undefined
+  /** Every persisted open state of one adapter, read from disk. */
+  listAdapterStates(adapter: string): AdapterStateEntry[]
   /** Every REACH attempt for this approval (`<id>/reach.json`), oldest first. */
   listReachReceipts(id: string): ReachReceiptEntry[]
   /** Append one REACH attempt next to the approval record. */
@@ -171,7 +177,17 @@ export interface ApprovalsEngine {
    *  pending, most likely). Resolves immediately if already decided. */
   wait(id: string, timeoutMs: number): Promise<ApprovalRecord | undefined>
   decideWeb(id: string, decision: ApprovalDecision, evidence: ApprovalDecideEvidence): Promise<ApprovalRecord>
-  decideTelegram(id: string, decision: ApprovalDecision, evidence: ApprovalDecideEvidence): Promise<ApprovalRecord>
+  /** Decide as an adapter channel: the caller (a bridge that has checked its
+   *  actor proof, or the channel's HTTP decide route behind its shared
+   *  secret) supplies the channel id; this refuses anything the request did
+   *  not declare. Same AIP-7 signature, same single consumption, as
+   *  `decideWeb`. */
+  decideByChannel(
+    id: string,
+    decision: ApprovalDecision,
+    channel: ApprovalChannel,
+    evidence: ApprovalDecideEvidence,
+  ): Promise<ApprovalRecord>
   mintCardTicket(id: string): { ticket: string; expiresAt: string }
   decideByCard(
     id: string,
@@ -187,10 +203,11 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   const homeDir = opts.homeDir ?? defaultApprovalsHomeDir()
   const { sessionEvents } = opts
   const webOrigins = opts.webOrigins ?? []
-  const telegramBotSecret = opts.telegramBotSecret
   const enabledChannels: ApprovalChannel[] = ["ui_card"]
   if (webOrigins.length > 0) enabledChannels.push("web_click")
-  if (telegramBotSecret || opts.telegramCards) enabledChannels.push("telegram")
+  for (const channel of opts.adapterChannels ?? []) {
+    if (!enabledChannels.includes(channel)) enabledChannels.push(channel)
+  }
 
   const approvals = loadAllApprovals(homeDir)
   const cardTickets = loadAllCardTickets(homeDir)
@@ -218,7 +235,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         type,
         decision: decision.decision,
         channel: decision.channel,
-        ...(decision.telegramUserId ? { telegramUserId: decision.telegramUserId } : {}),
+        ...(decision.actorId ? { actorId: decision.actorId } : {}),
         ...base,
       })
     } else {
@@ -316,7 +333,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     id: string,
     decision: ApprovalDecision,
     channel: ApprovalChannel,
-    telegramUserId?: string,
+    actorId?: string,
   ): ApprovalRecord => {
     const existing = liveGet(id)
     if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
@@ -331,7 +348,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         decision: decision === "approve" ? "approved" : "denied",
         channel,
         decidedAt: new Date().toISOString(),
-        ...(telegramUserId ? { telegramUserId } : {}),
+        ...(actorId ? { actorId } : {}),
       },
     }
     approvals.set(id, record)
@@ -393,20 +410,20 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return finishDecide(record, evidence, randomBytes(16).toString("hex"))
   }
 
-  /** `telegram` channel: same shape as `decideWeb` — the trust boundary is
-   *  the shared bot secret the HTTP route checks before this ever runs, not
-   *  anything checked here. `evidence` is the (truthful) ip/UA of the
-   *  webhook request that carried the human's tap, same convention as
-   *  `decideWeb`'s evidence being the browser request's. The in-process
-   *  Telegram bridge calls this directly after checking chat and user id.
-   *  An approval link (`approvals/http.ts`) reaches it too, after its own
-   *  checks, and passes the decider's `telegramUserId`. */
-  const decideTelegram = async (
+  /** An adapter channel: same shape as `decideWeb` — the trust boundary is
+   *  the actor proof the surface checked before this ever runs (a bridge's
+   *  chat and user allow-list, the HTTP decide route's shared secret, an
+   *  approval link's verified claims), not anything checked here.
+   *  `evidence` is the (truthful) ip/UA of the request that carried the
+   *  human's tap, same convention as `decideWeb`'s evidence being the
+   *  browser request's. The request must have declared the channel. */
+  const decideByChannel = async (
     id: string,
     decision: ApprovalDecision,
+    channel: ApprovalChannel,
     evidence: ApprovalDecideEvidence,
   ): Promise<ApprovalRecord> => {
-    const record = decideCore(id, decision, "telegram", evidence.telegramUserId)
+    const record = decideCore(id, decision, channel, evidence.actorId)
     return finishDecide(record, evidence, randomBytes(16).toString("hex"))
   }
 
@@ -493,14 +510,15 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     listRelayOutbox: () => loadAllRelayOutbox(homeDir),
     markRelayed: id => writeRelayedMarker(homeDir, { approvalId: id, relayedAt: new Date().toISOString() }),
     isRelayed: id => hasRelayedMarker(homeDir, id),
-    putTelegramCard: card => writeTelegramCard(homeDir, card),
-    removeTelegramCard: id => removeTelegramCard(homeDir, id),
-    listTelegramCards: () => loadAllTelegramCards(homeDir),
+    putAdapterState: (id, adapter, state) => writeAdapterState(homeDir, id, adapter, state),
+    removeAdapterState: (id, adapter) => removeAdapterState(homeDir, id, adapter),
+    getAdapterState: (id, adapter) => readAdapterState(homeDir, id, adapter),
+    listAdapterStates: adapter => loadAdapterStates(homeDir, adapter),
     listReachReceipts: id => readReachReceipts(homeDir, id),
     appendReachReceipt: (id, entry) => appendReachReceipt(homeDir, id, entry),
     wait,
     decideWeb,
-    decideTelegram,
+    decideByChannel,
     mintCardTicket,
     decideByCard,
     consume,
@@ -521,4 +539,3 @@ function constantTimeEqualHex(a: string, b: string): boolean {
   return timingSafeEqual(da, db)
 }
 
-export { APPROVAL_CHANNELS }

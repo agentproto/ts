@@ -1630,10 +1630,11 @@ export interface RuntimeHttpServerOptions {
    *  /approvals?status=`, `GET /approvals/:id`, `GET /approvals/:id/wait`,
    *  `POST /approvals/:id/consume`, the `web_click` decision route
    *  `POST /approvals/:id/decision` (gated by BOTH the per-boot token and
-   *  `approvalsWebOrigins`), and the `telegram` decision route
-   *  `POST /approvals/:id/decision/telegram` (gated by
-   *  `approvalsTelegramBotSecret`). HTTP callers are OPERATOR context,
-   *  same as `/tasks` and `/policies`. Without it the routes 404. */
+   *  `approvalsWebOrigins`), and every configured adapter channel's decision
+   *  route `POST /approvals/:id/decision/:channel` (gated by that surface's
+   *  shared secret in `approvalsAdapterSurfaces`). HTTP callers are OPERATOR
+   *  context, same as `/tasks` and `/policies`. Without it the routes
+   *  404. */
   approvals?: import("./approvals/engine.js").ApprovalsEngine
   /** Where `/.well-known/assetlinks.json` is read from (default `~/.agentproto/assetlinks.json`). */
   assetLinksPath?: string
@@ -1642,14 +1643,16 @@ export interface RuntimeHttpServerOptions {
    *  — the decision route always 403s regardless of token. Only read when
    *  `approvals` is wired. */
   approvalsWebOrigins?: readonly string[]
-  /** Shared secret gating the `telegram` decision route
-   *  (`approvals.telegramBotSecret` in config). Absent ⇒ the channel is
-   *  off — the route always 403s. Only read when `approvals` is wired. */
-  approvalsTelegramBotSecret?: string
-  /** Telegram user ids allowed to read and decide one approval through an
+  /** The adapter decision surfaces this daemon serves over HTTP (one per
+   *  configured adapter channel; the telegram one's secret is
+   *  `approvals.telegramBotSecret` in config). A channel with no entry has
+   *  no route; one whose surface carries no secret always 403s. Only read
+   *  when `approvals` is wired. */
+  approvalsAdapterSurfaces?: readonly import("./approvals/http.js").AdapterDecisionSurface[]
+  /** Verified user ids allowed to read and decide one approval through an
    *  approval link (`approvals.humanTelegramIds` in config, digits only).
-   *  Empty/absent ⇒ approval links are off: `GET /approvals/:id` and
-   *  `POST /approvals/:id/decision/telegram` refuse every link token. */
+   *  Empty/absent ⇒ approval links are off: `GET /approvals/:id` and the
+   *  link channel's decision route refuse every link token. */
   approvalsHumanTelegramIds?: readonly string[]
   /** The folder an approval's files are relative to, for
    *  `GET /approvals/:id/attachments[/:name]` (same resolver as the Telegram bridge). */
@@ -6508,11 +6511,9 @@ export async function startHttpServer(
           const handled = await handleApprovals(req, res, path, opts.approvals, {
             ...(opts.token !== undefined ? { token: opts.token } : {}),
             webOrigins: opts.approvalsWebOrigins ?? [],
-            ...(opts.approvalsTelegramBotSecret !== undefined
-              ? { telegramBotSecret: opts.approvalsTelegramBotSecret }
-              : {}),
-            ...(approvalLink ? { link: approvalLink } : {}),
-            humanTelegramIds: opts.approvalsHumanTelegramIds ?? [],
+            ...(opts.approvalsAdapterSurfaces ? { adapterSurfaces: opts.approvalsAdapterSurfaces } : {}),
+            ...(approvalLink ? { link: approvalLink, linkChannel: "telegram" } : {}),
+            linkActorIds: opts.approvalsHumanTelegramIds ?? [],
             ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}),
           })
           if (handled) return

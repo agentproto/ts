@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { approvalAttachmentDir, readAttachmentNames, resolveAttachments } from "../approvals/telegram-attachments.js"
+import { approvalAttachmentDir, readAttachmentNames, resolveAttachments } from "../attachments.js"
 
 describe("approval attachments", () => {
   let base: string
@@ -64,23 +64,12 @@ describe("approval attachments", () => {
   it("resolveAttachments puts every name in exactly one list", async () => {
     const dir = join(root, "kits", "acme", "backend")
     writeFileSync(join(dir, "cv.pdf"), "pdf")
-    // A 1000 x 9000 PNG header: too tall to be readable as a Telegram photo.
-    const tall = Buffer.alloc(24)
-    tall.writeUInt32BE(0x89504e47, 0)
-    tall.write("IHDR", 12, "latin1")
-    tall.writeUInt32BE(1000, 16)
-    tall.writeUInt32BE(9000, 20)
-    writeFileSync(join(dir, "full-page.png"), tall)
     writeFileSync(join(dir, "small.jpg"), "jpg")
     const { files, problems } = await resolveAttachments(
-      ["cv.pdf", "full-page.png", "small.jpg", "../../../../elsewhere/secret.txt", "nope.pdf"],
+      ["cv.pdf", "small.jpg", "../../../../elsewhere/secret.txt", "nope.pdf"],
       dir,
     )
-    expect(files.map(f => [f.name, f.kind])).toEqual([
-      ["cv.pdf", "document"],
-      ["full-page.png", "document"],
-      ["small.jpg", "photo"],
-    ])
+    expect(files.map(f => f.name)).toEqual(["cv.pdf", "small.jpg"])
     expect(files.every(f => f.path.startsWith(dir))).toBe(true)
     expect(problems.map(p => p.name)).toEqual(["../../../../elsewhere/secret.txt", "nope.pdf"])
   })

@@ -138,6 +138,10 @@ export interface AppLinkApprovalRequest {
   /** The decoded `:id` of the route, which is what the handler acts on. */
   approvalId: string
   auth: AppLinkSessionAuth
+  /** The link's verified decider id — today the AIP-53-verified user the
+   *  link-auth exchange proved. The approvals handler stores it on the
+   *  decision as the actor, without knowing which transport verified it. */
+  actorId?: string
 }
 
 /** Per-request memo: the tunnel gate and the approvals handler must see the
@@ -179,7 +183,12 @@ export function appLinkApprovalRequest(
   }
   const auth = resolveSessionAuth(req, keyPath)
   const result: AppLinkApprovalRequest | null = auth
-    ? { action: files ? "files" : method === "GET" ? "read" : "decide", approvalId, auth }
+    ? {
+        action: files ? "files" : method === "GET" ? "read" : "decide",
+        approvalId,
+        auth,
+        ...(auth.telegramUserId ? { actorId: auth.telegramUserId } : {}),
+      }
     : null
   approvalRequestMemo.set(req, result)
   return result ?? undefined

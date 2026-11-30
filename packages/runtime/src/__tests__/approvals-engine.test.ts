@@ -6,7 +6,7 @@
  * the engine adds on top.
  */
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -205,28 +205,28 @@ describe("ApprovalsEngine: web_click channel gating", () => {
   })
 })
 
-describe("ApprovalsEngine: telegram channel gating", () => {
-  it("telegram is excluded from enabledChannels when no telegramBotSecret is configured", () => {
+describe("ApprovalsEngine: adapter channel gating", () => {
+  it("an adapter channel is excluded from enabledChannels when the host configures none", () => {
     expect(engine.enabledChannels).not.toContain("telegram")
   })
 
-  it("telegram joins enabledChannels once telegramBotSecret is configured", () => {
+  it("an adapter channel joins enabledChannels once the host declares it", () => {
     const bus = createSessionEventBus()
     const tgEngine = createApprovalsEngine({
       homeDir: home + "-tg-on",
       sessionEvents: bus,
-      telegramBotSecret: "tg-secret",
+      adapterChannels: ["telegram"],
     })
     expect(tgEngine.enabledChannels).toContain("telegram")
     tgEngine.dispose()
   })
 
-  it("decideTelegram refuses a channel the request didn't declare", async () => {
+  it("decideByChannel refuses a channel the request didn't declare", async () => {
     const bus = createSessionEventBus()
     const tgEngine = createApprovalsEngine({
       homeDir: home + "-tg-gate",
       sessionEvents: bus,
-      telegramBotSecret: "tg-secret",
+      adapterChannels: ["telegram"],
     })
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = tgEngine.request(
@@ -234,18 +234,38 @@ describe("ApprovalsEngine: telegram channel gating", () => {
       requester,
     )
     await expect(
-      tgEngine.decideTelegram(record.id, "approve", { ipAddress: "1.2.3.4", userAgent: "test" }),
+      tgEngine.decideByChannel(record.id, "approve", "telegram", { ipAddress: "1.2.3.4", userAgent: "test" }),
     ).rejects.toThrow('channel "telegram" is not allowed')
     tgEngine.dispose()
   })
 
-  it("decideTelegram approves and signs on the pinned payload, same as decideWeb", async () => {
+  it("decideByChannel refuses a channel the host never enabled, even one the request declared", async () => {
+    const bus = createSessionEventBus()
+    const anyChannel = createApprovalsEngine({
+      homeDir: home + "-tg-off",
+      sessionEvents: bus,
+    })
+    const payload = { to: "a@example.invalid", subject: "hi" }
+    const record = anyChannel.request(
+      // A record hand-declaring a channel the host did not enable: the
+      // request narrows, it never widens — the undeclared channel drops out.
+      { kind: "send", title: "Send", preview, payload, channels: ["telegram"] },
+      requester,
+    )
+    expect(record.channels).toEqual([])
+    await expect(
+      anyChannel.decideByChannel(record.id, "approve", "telegram", { ipAddress: "1.2.3.4", userAgent: "test" }),
+    ).rejects.toThrow('channel "telegram" is not allowed')
+    anyChannel.dispose()
+  })
+
+  it("decideByChannel approves and signs on the pinned payload, same as decideWeb", async () => {
     const bus = createSessionEventBus()
     const tgHome = home + "-tg-approve"
-    const tgEngine = createApprovalsEngine({ homeDir: tgHome, sessionEvents: bus, telegramBotSecret: "tg-secret" })
+    const tgEngine = createApprovalsEngine({ homeDir: tgHome, sessionEvents: bus, adapterChannels: ["telegram"] })
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = tgEngine.request({ kind: "send", title: "Send", preview, payload }, requester)
-    const decided = await tgEngine.decideTelegram(record.id, "approve", {
+    const decided = await tgEngine.decideByChannel(record.id, "approve", "telegram", {
       ipAddress: "9.9.9.9",
       userAgent: "telegram-bridge",
     })
@@ -468,23 +488,56 @@ describe("ApprovalsEngine: events", () => {
   })
 })
 
-describe("ApprovalsEngine: telegram channel for the in-process Telegram cards", () => {
-  const make = (extra: { telegramCards?: boolean; telegramBotSecret?: string }) =>
+describe("ApprovalsEngine: adapter channels for the in-process bridges", () => {
+  const make = (extra: { adapterChannels?: readonly string[] }) =>
     createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), ...extra })
 
-  it("lists telegram in channels only when the cards are on or a bot secret is set", () => {
+  it("lists an adapter channel in channels only when the host declares it", () => {
     const req = (e: ApprovalsEngine) => e.request({ kind: "k", title: "t", preview, payload: { a: 1 } }, requester)
     expect(req(make({})).channels).not.toContain("telegram")
-    expect(req(make({ telegramCards: false })).channels).not.toContain("telegram")
-    expect(req(make({ telegramCards: true })).channels).toContain("telegram")
-    expect(req(make({ telegramBotSecret: "s" })).channels).toContain("telegram")
+    expect(req(make({ adapterChannels: [] })).channels).not.toContain("telegram")
+    expect(req(make({ adapterChannels: ["telegram"] })).channels).toContain("telegram")
   })
 
-  it("decides through telegram without a bot secret once the cards are on", async () => {
-    const e = make({ telegramCards: true })
+  it("decides through the adapter channel once the host declares it", async () => {
+    const e = make({ adapterChannels: ["telegram"] })
     const record = e.request({ kind: "k", title: "t", preview, payload: { a: 1 } }, requester)
-    const decided = await e.decideTelegram(record.id, "approve", { ipAddress: "x", userAgent: "x" })
+    const decided = await e.decideByChannel(record.id, "approve", "telegram", { ipAddress: "x", userAgent: "x" })
     expect(decided.decision?.channel).toBe("telegram")
     expect(decided.status).toBe("approved")
+  })
+})
+
+describe("ApprovalsEngine: adapter state", () => {
+  it("writes one adapter's state next to the approval, keyed by adapter, and reads it back", () => {
+    const record = engine.request({ kind: "k", title: "t", preview, payload: { a: 1 } }, requester)
+    engine.putAdapterState(record.id, "telegram", { token: "ab", messageId: 5, text: "card" })
+    expect(engine.getAdapterState(record.id, "telegram")).toEqual({ token: "ab", messageId: 5, text: "card" })
+    expect(engine.listAdapterStates("telegram").map(e => e.approvalId)).toEqual([record.id])
+    // A second adapter's state lives under its own key without clobbering the first.
+    engine.putAdapterState(record.id, "signal", { other: true })
+    expect(engine.getAdapterState(record.id, "telegram")).toEqual({ token: "ab", messageId: 5, text: "card" })
+    expect(engine.getAdapterState(record.id, "signal")).toEqual({ other: true })
+    engine.removeAdapterState(record.id, "signal")
+    expect(engine.getAdapterState(record.id, "signal")).toBeUndefined()
+    engine.removeAdapterState(record.id, "telegram")
+    expect(engine.listAdapterStates("telegram")).toEqual([])
+  })
+
+  it("still reads the pre-extraction single-adapter card file, and closing removes it", () => {
+    const record = engine.request({ kind: "k", title: "t", preview, payload: { a: 1 } }, requester)
+    writeFileSync(
+      join(home, record.id, "telegram-card.json"),
+      JSON.stringify({ token: "old", approvalId: record.id, messageId: 9, text: "old card" }),
+    )
+    expect(engine.getAdapterState(record.id, "telegram")).toMatchObject({ token: "old", messageId: 9 })
+    expect(engine.listAdapterStates("telegram").map(e => e.approvalId)).toEqual([record.id])
+    // A new write goes to the generic file; the legacy copy keeps answering
+    // only until the state is closed, which removes both.
+    engine.putAdapterState(record.id, "telegram", { token: "new", messageId: 10, text: "new card" })
+    expect(engine.getAdapterState(record.id, "telegram")).toEqual({ token: "new", messageId: 10, text: "new card" })
+    engine.removeAdapterState(record.id, "telegram")
+    expect(existsSync(join(home, record.id, "telegram-card.json"))).toBe(false)
+    expect(engine.getAdapterState(record.id, "telegram")).toBeUndefined()
   })
 })

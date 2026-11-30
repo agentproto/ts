@@ -17,7 +17,7 @@
  * of messages and an honest notice for whatever is left out.
  */
 
-import type { ApprovalRecord } from "./types.js"
+import type { BridgeApprovalRecord } from "./host.js"
 
 // Telegram rejects text over 4096 characters (counted after the HTML is
 // parsed). The body leaves room for the outcome line appended on close.
@@ -338,13 +338,13 @@ function attachmentsBlock(attachments: readonly AttachmentLine[]): string | unde
   return `<b>Attachments</b>\n${lines.join("\n")}`
 }
 
-function headHtml(record: ApprovalRecord): string {
+function headHtml(record: BridgeApprovalRecord): string {
   const title = clipLabel(record.title, MAX_CARD_TITLE_CHARS)
   return `<b>Approval needed: ${escapeHtml(title)}</b>\nKind: ${escapeHtml(clipLabel(record.kind, MAX_KIND_CHARS))}`
 }
 
 function conventionHtml(
-  record: ApprovalRecord,
+  record: BridgeApprovalRecord,
   conv: ConventionPreview,
   attachments: string | undefined,
   tail: string,
@@ -407,7 +407,7 @@ function conventionHtml(
 }
 
 function plainPreviewHtml(
-  record: ApprovalRecord,
+  record: BridgeApprovalRecord,
   preview: unknown,
   attachments: string | undefined,
   tail: string,
@@ -443,7 +443,7 @@ function plainPreviewHtml(
 }
 
 /** The footer every card ends with: who asked, and when it expires. */
-function cardTailHtml(record: ApprovalRecord): string {
+function cardTailHtml(record: BridgeApprovalRecord): string {
   const by = record.requestedBy
   const footer = ["", "sessionId" in by ? `Session: ${escapeHtml(by.sessionId)}` : "Requested by the operator"]
   if (record.expiresAt) footer.push(`Expires: ${escapeHtml(record.expiresAt)}`)
@@ -457,7 +457,7 @@ function cardTailHtml(record: ApprovalRecord): string {
  * from is then not printed a second time as a field.
  */
 export function describeApproval(
-  record: ApprovalRecord,
+  record: BridgeApprovalRecord,
   attachments: readonly AttachmentLine[] = [],
   files?: FileNames,
 ): string {
@@ -632,7 +632,7 @@ export function splitCardMessages(html: string, limit = MAX_BODY_CHARS): string[
  *  carries the substance of the request. No footer: the caller closes with
  *  `cardTailHtml`. */
 export function describeApprovalFull(
-  record: ApprovalRecord,
+  record: BridgeApprovalRecord,
   attachments: readonly AttachmentLine[] = [],
   files?: FileNames,
 ): string {
@@ -670,7 +670,7 @@ export function describeApprovalFull(
  *  what was left out and why, the files, and the footer. It is the message
  *  the caller attaches the native Approve / Refuse to. */
 function fallbackDecisionCard(
-  record: ApprovalRecord,
+  record: BridgeApprovalRecord,
   attachments: readonly AttachmentLine[],
   files: FileNames | undefined,
   hidden: number,
@@ -691,7 +691,7 @@ function fallbackDecisionCard(
  *  what is left out is counted and announced on the decision card, never
  *  dropped silently. */
 export function describeApprovalMessages(
-  record: ApprovalRecord,
+  record: BridgeApprovalRecord,
   attachments: readonly AttachmentLine[] = [],
   files?: FileNames,
   maxMessages = MAX_FALLBACK_MESSAGES,

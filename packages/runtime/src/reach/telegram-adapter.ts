@@ -1,7 +1,7 @@
 /**
- * The `telegram` adapter kind: the daemon's own approval bridge
- * (`approvals/telegram-bridge.ts`), wrapped where it is. It is the floor: no
- * dependency outside the runtime, it talks only to `api.telegram.org`.
+ * The `telegram` adapter kind: the Telegram approval bridge
+ * (`@agentproto/reach-telegram`), wrapped where it is. It is the floor: no
+ * dependency outside the adapter package, it talks only to `api.telegram.org`.
  *
  * It answers for an approval `ask` only (`ask.ref` is the approval id). The
  * card text, the buttons and the close on decided or expired stay the
@@ -9,8 +9,7 @@
  */
 
 import type { ReachAdapter, ReachCapabilities, ReachMessage, ReachReceipt, ReachReceiptBody } from "@agentproto/reach"
-
-import type { ApprovalTelegramBridge } from "../approvals/telegram-bridge.js"
+import type { ApprovalTelegramBridge } from "@agentproto/reach-telegram"
 
 export const TELEGRAM_REACH_CAPABILITIES: ReachCapabilities = {
   maxChars: 4096,

@@ -2,12 +2,14 @@
  * Approvals — the daemon's human-approval primitive, on AIP-7 signatures.
  *
  * An `ApprovalRequest` pins an exact payload (sha256 of its canonical JSON)
- * behind a human decision. Only a declared human channel (`web_click`,
- * `ui_card`, `telegram`) may decide it — never a model-callable MCP tool.
- * An approve writes an AIP-7 `signature` on the pinned payload bytes and
- * appends a hash-chained audit event; a deny appends an audit event with no
- * signature. See AIP-7 (https://agentproto.dev/docs/aip-7) for the
- * accepted specification.
+ * behind a human decision. Only a declared human channel may decide it —
+ * never a model-callable MCP tool. The engine knows a channel only as an id
+ * declared on the request and enabled by the host's configuration: its own
+ * `web_click` and `ui_card`, plus the adapter channels the host resolves
+ * (their implementations live in adapter packages). An approve writes an
+ * AIP-7 `signature` on the pinned payload bytes and appends a hash-chained
+ * audit event; a deny appends an audit event with no signature. See AIP-7
+ * (https://agentproto.dev/docs/aip-7) for the accepted specification.
  */
 
 export const APPROVAL_STATUSES = [
@@ -25,8 +27,16 @@ export function parseApprovalStatus(raw: string | null | undefined): ApprovalSta
   return APPROVAL_STATUSES.find(s => s === raw)
 }
 
-export const APPROVAL_CHANNELS = ["web_click", "ui_card", "telegram"] as const
-export type ApprovalChannel = (typeof APPROVAL_CHANNELS)[number]
+/** The channels the engine itself owns. Adapter channels (enabled by host
+ *  configuration, implemented in adapter packages) join by id: the engine
+ *  never closes the list. */
+export const CORE_APPROVAL_CHANNELS = ["web_click", "ui_card"] as const
+export type CoreApprovalChannel = (typeof CORE_APPROVAL_CHANNELS)[number]
+
+/** Any decision-channel id: a core channel, or an adapter channel the host
+ *  declared. Kept as an open string on purpose — a record on disk keeps
+ *  whatever channels its request declared. */
+export type ApprovalChannel = CoreApprovalChannel | (string & {})
 
 export type ApprovalDecision = "approve" | "deny"
 
@@ -55,11 +65,11 @@ export interface ApprovalDecisionRecord {
   /** Workspace-relative path to the AIP-7 signature.json — present only
    *  on an approve (a deny writes an audit event, never a signature). */
   signaturePath?: string
-  /** The verified Telegram user id of the human who decided, when the
-   *  decision came through an approval link (`POST
-   *  /approvals/:id/decision/telegram` under a link-session token). Absent
-   *  for every other decision, including the bot bridge's. */
-  telegramUserId?: string
+  /** The verified user id of the human who decided, when the deciding
+   *  surface attests one (an approval link's verified user, a chat
+   *  adapter's verified member). Absent for every decision whose surface
+   *  proves the actor another way (a ticket, an Origin pair). */
+  actorId?: string
 }
 
 export interface ApprovalRecord {
@@ -107,7 +117,7 @@ export class ApprovalError extends Error {
   }
 }
 
-/** Thrown by `decideWeb` / `decideByCard` / `decideTelegram` when the
+/** Thrown by `decideWeb` / `decideByCard` / `decideByChannel` when the
  *  approval isn't `pending` any more — not an `ApprovalErrorCode` (that
  *  vocabulary is about consuming, not deciding); the HTTP layer maps this
  *  to 409. */
@@ -155,19 +165,20 @@ export interface RelayOutboxEntry {
   queuedAt: string
 }
 
-/** A Telegram card the bridge has sent and not yet closed. Persisted next to
- *  the approval record as `<id>/telegram-card.json`, so a tap on a card sent
- *  before a daemon restart still decides, and a decision made while the daemon
- *  was down still strips the old message's buttons. `token` is the opaque
- *  random callback token; no bot token, chat id or user id is stored.
- *  `parseMode` says how `text` must be sent back when the card is closed; a
- *  card written before the HTML cards has none and is plain text. */
-export interface TelegramCardEntry {
-  token: string
+/** One adapter's pinned state for one approval — the generic form of what
+ *  a chat adapter's open card is (a message sent and not yet closed, so
+ *  a tap on a message sent before a daemon restart still decides, and a
+ *  decision made while the daemon was down still strips the old
+ *  message's buttons). Persisted next to the approval record as
+ *  `<id>/adapter-state.json` keyed by adapter id; the pre-extraction
+ *  single-adapter file is still read, so a card written before an upgrade
+ *  survives it. Opaque JSON to the engine: the adapter owns the shape and
+ *  validates what it reads back. No credentials, chat ids or user ids
+ *  belong in it. */
+export interface AdapterStateEntry {
   approvalId: string
-  messageId: number
-  text: string
-  parseMode?: "HTML"
+  adapter: string
+  state: unknown
 }
 
 /** Marker that a decision reached the system that asked for it, stored as
