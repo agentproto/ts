@@ -129,8 +129,20 @@ export const reddit = defineConnector({
 
   plan(_recipe, sources) {
     const tasks = new Map<string, CollectTask>()
+    // The same subreddit asked twice is one task; its subjects are merged and the
+    // larger listing wins, so neither source's request is silently dropped.
     const add = (task: CollectTask) => {
-      if (!tasks.has(task.id)) tasks.set(task.id, task)
+      const known = tasks.get(task.id)
+      if (!known) return void tasks.set(task.id, task)
+      const a = known.params?.context as RedditTaskContext | undefined
+      const b = task.params?.context as RedditTaskContext | undefined
+      const subjects = [...(a?.subjects ?? [])]
+      for (const s of b?.subjects ?? []) if (!subjects.some((x) => x.label === s.label && x.provenance === s.provenance)) subjects.push(s)
+      const limit = Math.max(Number(known.params?.limit ?? 0), Number(task.params?.limit ?? 0))
+      tasks.set(task.id, {
+        ...known,
+        params: { ...known.params, limit, ...(subjects.length ? { context: { ...(b ?? {}), ...(a ?? {}), subjects } } : {}) },
+      })
     }
     for (const source of sources) {
       const context: RedditTaskContext = {}
@@ -187,9 +199,11 @@ export const reddit = defineConnector({
       const id = typeof d.id === "string" && d.id ? `${REDDIT_CONNECTOR_ID}:${d.id}` : undefined
       const title = typeof d.title === "string" ? d.title : undefined
       if (!id || !title) continue
-      const permalink = typeof d.permalink === "string" ? d.permalink : undefined
-      const url = typeof d.url === "string" ? d.url : permalink
-      const isSelf = d.is_self === true || url === permalink
+      // The listing JSON carries a root-relative permalink; both paths store one absolute shape.
+      const permalink = typeof d.permalink === "string" && d.permalink ? new URL(d.permalink, "https://www.reddit.com").href : undefined
+      const rawUrl = typeof d.url === "string" && d.url ? d.url : permalink
+      const url = rawUrl ? new URL(rawUrl, "https://www.reddit.com").href : undefined
+      const isSelf = d.is_self === true || (url !== undefined && url === permalink)
       const author = typeof d.author === "string" && d.author && d.author !== "[deleted]" ? d.author : undefined
       const authorRef = author ? `${REDDIT_CONNECTOR_ID}:u:${author}` : undefined
       const ratio = typeof d.upvote_ratio === "number" && d.upvote_ratio >= 0 && d.upvote_ratio <= 1 ? d.upvote_ratio : undefined

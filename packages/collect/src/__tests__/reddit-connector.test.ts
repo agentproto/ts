@@ -11,7 +11,7 @@ const post = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   upvote_ratio: 0.91,
   num_comments: 3,
   author: "jo",
-  permalink: "https://www.reddit.com/r/examples/comments/1abc/a_post_about_ferries/",
+  permalink: "/r/examples/comments/1abc/a_post_about_ferries/",
   url: "https://www.reddit.com/r/examples/comments/1abc/a_post_about_ferries/",
   is_self: true,
   subreddit: "examples",
@@ -92,7 +92,7 @@ describe("reddit connector declaration", () => {
 })
 
 describe("reddit plan", () => {
-  const plan = (sources: Array<{ options?: Record<string, unknown> }>) =>
+  const plan = (sources: Array<{ options?: Record<string, unknown>; queries?: Array<{ text: string; subject: string }> }>) =>
     reddit.plan({ sources: sources.map((s) => ({ connector: "reddit", queries: [], ...s })), workers: 8 }, sources.map((s) => ({ connector: "reddit", queries: [], ...s })))
 
   it("makes one deterministic task per source, capped at the listing limit", () => {
@@ -100,8 +100,20 @@ describe("reddit plan", () => {
     const tasks = plan(sources)
     expect(tasks.map((t) => t.id)).toEqual(["hot:examples", "hot:Examples"])
     expect(plan(sources)).toEqual(tasks)
-    expect(tasks[0]).toMatchObject({ kind: "listing", params: { subreddit: "examples", limit: 3 } })
+    // The same subreddit asked at 3 then at 999 merges, and the larger listing (the cap) wins.
+    expect(tasks[0]).toMatchObject({ kind: "listing", params: { subreddit: "examples", limit: 100 } })
     expect(tasks[1]).toMatchObject({ params: { subreddit: "Examples", limit: 5 } })
+  })
+
+  it("merges the subjects of the same subreddit asked twice and keeps the larger limit", () => {
+    const sources = [
+      { options: { subreddit: "examples", limit: 3 }, queries: [{ text: "ferries", subject: "one" }] },
+      { options: { subreddit: "examples", limit: 7 }, queries: [{ text: "ferries", subject: "two" }] },
+    ]
+    const tasks = plan(sources)
+    expect(tasks).toHaveLength(1)
+    expect(tasks[0]).toMatchObject({ params: { subreddit: "examples", limit: 7 } })
+    expect(tasks[0]!.params!.context).toMatchObject({ subjects: [{ label: "one", provenance: "query" }, { label: "two", provenance: "query" }] })
   })
 
   it("keeps an invalid subreddit as a task that fails visibly instead of dropping it", () => {

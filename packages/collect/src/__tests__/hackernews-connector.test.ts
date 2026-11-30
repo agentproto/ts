@@ -62,6 +62,17 @@ describe("hackernews plan", () => {
     expect(tasks[0]!.params!.context).toMatchObject({ query: "MCP", subjects: [{ label: "protocol", provenance: "query" }, { label: "other", provenance: "query" }] })
   })
 
+  it("keeps the larger limit when the same search is asked twice", () => {
+    const sources = [
+      { options: { limit: 3 }, queries: [{ text: "MCP", subject: "one" }] },
+      { options: { limit: 7 }, queries: [{ text: "MCP", subject: "two" }] },
+    ]
+    const tasks = plan(sources)
+    expect(tasks).toHaveLength(1)
+    expect(tasks[0]).toMatchObject({ params: { limit: 7 } })
+    expect(tasks[0]!.params!.context).toMatchObject({ subjects: [{ label: "one", provenance: "query" }, { label: "two", provenance: "query" }] })
+  })
+
   it("keeps an empty query as a task that fails visibly instead of dropping it", () => {
     const tasks = plan([{ queries: [{ text: " ", subject: "s" }] }])
     expect(tasks.map((t) => t.id)).toEqual(["invalid: "])

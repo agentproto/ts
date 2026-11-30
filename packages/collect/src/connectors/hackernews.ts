@@ -85,7 +85,8 @@ export const hackernews = defineConnector({
 
   plan(_recipe, sources) {
     const tasks = new Map<string, CollectTask>()
-    // The same search text asked twice is one task; its subjects are merged so none is lost.
+    // The same search text asked twice is one task; its subjects are merged and
+    // the larger limit wins, so neither source's request is silently dropped.
     const add = (task: CollectTask) => {
       const known = tasks.get(task.id)
       if (!known) return void tasks.set(task.id, task)
@@ -93,9 +94,10 @@ export const hackernews = defineConnector({
       const b = task.params?.context as WebTaskContext | undefined
       const subjects = [...(a?.subjects ?? [])]
       for (const s of b?.subjects ?? []) if (!subjects.some((x) => x.label === s.label && x.provenance === s.provenance)) subjects.push(s)
+      const limit = Math.max(Number(known.params?.limit ?? 0), Number(task.params?.limit ?? 0))
       tasks.set(task.id, {
         ...known,
-        params: { ...known.params, context: { ...(b ?? {}), ...(a ?? {}), subjects } },
+        params: { ...known.params, limit, context: { ...(b ?? {}), ...(a ?? {}), subjects } },
       })
     }
     for (const source of sources) {
