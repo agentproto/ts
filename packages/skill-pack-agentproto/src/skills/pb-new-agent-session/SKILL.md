@@ -21,7 +21,7 @@ picking guidance lives in the `cheap-coders` group.
 ### 1. Pick the harness and model
 
 - Cheap bulk work: `hermes` + `z-ai/glm-5.3-flash`, billed through the
-  `openrouter-env` access profile. Note: hermes has NO built-in file/shell
+  `team-primary` access profile. Note: hermes has NO built-in file/shell
   tools.
 - Work that must edit files or run commands natively: `claude-code` (Read,
   Write, Bash, Edit are built in — no gateway mount needed).
@@ -54,17 +54,19 @@ deliverable, and done-criteria in the prompt:
     "model": "z-ai/glm-5.3-flash",
     "cwd": "/path/to/repo",
     "label": "worker-audit",
+    "access": { "profileRef": "team-primary" },
+    "mcpServers": [
+      { "name": "agentproto", "transport": "http", "ref": "http://127.0.0.1:18790/mcp" }
+    ],
+    "prompt": "Audit src/ for unused exports and list them in AUDIT.md.",
     "wait": false
   }
 }
 ```
 
-Add three more fields to that call: `prompt` (the self-contained brief: goal,
-exact file paths, constraints), `access` (the `openrouter-env` profile, as
-`{ "profileRef": "openrouter-env" }`) and `mcpServers` (one HTTP entry
-pointing at the daemon's `/mcp` endpoint, so the worker gets agentproto
-tools). For `claude-code`, drop `mcpServers` (native tools) and keep the
-rest. The call returns the session id; keep it with the label.
+Replace the `prompt` with your self-contained brief (goal, exact file paths,
+constraints). `mcpServers` gives the worker agentproto tools. For
+`claude-code`, drop `mcpServers` (native tools) and keep the rest. The call returns the session id; keep it with the label.
 
 ### 4. Wait for the turn to end
 

@@ -48,14 +48,17 @@ self-contained:
     "model": "z-ai/glm-5.3-flash",
     "cwd": "/path/to/repo",
     "label": "worker-files",
+    "access": { "profileRef": "team-primary" },
+    "mcpServers": [
+      { "name": "agentproto", "transport": "http", "ref": "http://127.0.0.1:18790/mcp" }
+    ],
+    "prompt": "You own docs/api/*.md only. Rewrite the headings. Report with message_parent.",
     "wait": false
   }
 }
 ```
 
-Each call also carries `prompt` (the child brief, see the template below),
-`access` (`{ "profileRef": "openrouter-env" }`) and `mcpServers` (one HTTP
-entry pointing at the daemon's `/mcp` endpoint). `claude-code` children drop `mcpServers` (native tools are built in). Keep
+Replace the `prompt` with the child brief (see the template below). `claude-code` children drop `mcpServers` (native tools are built in). Keep
 every returned session id paired with its label.
 
 ### 4. Fan-in on the children's messages — never end your turn to wait

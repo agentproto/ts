@@ -32,13 +32,14 @@ Prerequisites (reference by name): `ap-spawn-agent`, `ap-wait-fanin`,
     "harness": "claude-code",
     "cwd": "/path/to/repo",
     "label": "orch-parent",
+    "orchestrator": true,
+    "prompt": "You supervise two workers. Brief: see below.",
     "wait": false
   }
 }
 ```
 
-Add two more fields to that call: `orchestrator: true` and a `prompt` holding
-the parent brief (see step 3). `orchestrator: true` mounts a scoped sub-gateway in the parent: a curated
+Replace the `prompt` with the parent brief (step 3). `orchestrator: true` mounts a scoped sub-gateway in the parent: a curated
 tool subset — start/prompt/wait/poll/output + session_tree + subtree kill —
 with a per-child scope token that is revoked when the parent exits.
 

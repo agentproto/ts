@@ -178,5 +178,25 @@
       "\"workflow_start(...)\" call form; use {\"tool\": \"workflow_start\", \"args\": {...}}",
       "\"workflow_status(...)\" call form; use {\"tool\": \"workflow_status\", \"args\": {...}}"
     ]
+  },
+  "pb-nested-orchestrator/SKILL.md": {
+    "6": [
+      "agent_start: orchestrator: opaque field: value is not one the tool's family doc shows",
+      "agent_start: prompt: opaque field: value is not one the tool's family doc shows"
+    ]
+  },
+  "pb-new-agent-session/SKILL.md": {
+    "6": [
+      "agent_start: access: opaque field: value is not one the tool's family doc shows",
+      "agent_start: mcpServers: opaque field: value is not one the tool's family doc shows",
+      "agent_start: prompt: opaque field: value is not one the tool's family doc shows"
+    ]
+  },
+  "pb-supervise-parallel-mission/SKILL.md": {
+    "6": [
+      "agent_start: access: opaque field: value is not one the tool's family doc shows",
+      "agent_start: mcpServers: opaque field: value is not one the tool's family doc shows",
+      "agent_start: prompt: opaque field: value is not one the tool's family doc shows"
+    ]
   }
 }
