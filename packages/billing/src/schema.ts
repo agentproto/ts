@@ -21,9 +21,10 @@ const featureId = z.string().regex(/^[a-z][a-z0-9_-]*$/)
 const railId = z.string().regex(/^[a-z][a-z0-9-]*$/)
 const envName = z.string().regex(/^[A-Z][A-Z0-9_]*$/)
 const currency = z.string().regex(/^[A-Za-z]{3}$/)
-const assetRef = z.string().regex(/^(aip:\/\/49\/)?[A-Z][A-Z0-9_]*$/)
+/** Rule 22: upper-case ASCII only, the prefix in lower case, the pattern of AIP-49 ASSET.schema.json (full match). */
+const assetRef = z.string().regex(/^(aip:\/\/49\/)?[A-Z0-9][A-Z0-9_]{1,79}$/)
 const fiatRef = /^(aip:\/\/49\/)?[A-Z]{3}$/
-const partitionId = z.string().regex(/^[A-Z][A-Z0-9_]*:[A-Za-z0-9_-]+$/)
+const partitionId = z.string().regex(/^[A-Z0-9][A-Z0-9_]{1,79}:[A-Za-z0-9_-]+$/)
 const duration = z
   .string()
   .regex(/^P(?=\d|T\d)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?$/)

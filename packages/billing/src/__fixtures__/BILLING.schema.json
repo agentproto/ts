@@ -240,7 +240,7 @@
           { "const": "unlimited" }
         ]
       },
-      "description": "Per asset: an amount in minor units (0 is prepaid) or the word `unlimited`. An absent asset is not unbounded: it falls back to the next tier, then to 0 (O8). `{}` is valid (prepaid everywhere). Keys that normalise to one asset (rule 22) are rejected by the parser. A key of fiat form (three letters after the `aip://49/` prefix, rule 22) is rejected by this schema (`assetRef` takes upper-case only, so `usd` is rejected here too; the normalisation of rule 22 happens before the parser); a key naming an undeclared asset depends on the declarations and is rejected by the parser (rule 21), not expressible here."
+      "description": "Per asset: an amount in minor units (0 is prepaid) or the word `unlimited`. An absent asset is not unbounded: it falls back to the next tier, then to 0 (O8). `{}` is valid (prepaid everywhere). Keys that normalise to one asset (rule 22) are rejected by the parser. A key of fiat form (three letters after the `aip://49/` prefix, rule 22) is rejected by this schema (`assetRef` takes upper-case only, so `usd` and `app_credits` are rejected in the file; the parser and the store accept them as an API input and normalise them, rule 22); a key naming an undeclared asset depends on the declarations and is rejected by the parser (rule 21), not expressible here."
     },
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "preflightMode": { "enum": ["none", "balance", "spendable"] },
@@ -317,7 +317,8 @@
     },
     "assetRef": {
       "type": "string",
-      "pattern": "^(aip://49/)?[A-Z][A-Z0-9_]*$"
+      "pattern": "^(aip://49/)?[A-Z0-9][A-Z0-9_]{1,79}$",
+      "description": "Upper-case ASCII only, the prefix in lower-case, the pattern of AIP-49 ASSET.schema.json. The file refuses `app_credits`; a parser or store fed by an API normalises it first (rule 22)."
     },
     "fiatRef": {
       "type": "string",
@@ -325,7 +326,7 @@
     },
     "partitionId": {
       "type": "string",
-      "pattern": "^[A-Z][A-Z0-9_]*:[A-Za-z0-9_-]+$"
+      "pattern": "^[A-Z0-9][A-Z0-9_]{1,79}:[A-Za-z0-9_-]+$"
     },
     "duration": {
       "type": "string",
