@@ -488,3 +488,11 @@ describe("ApprovalsEngine: telegram channel for the in-process Telegram cards", 
     expect(decided.status).toBe("approved")
   })
 })
+
+describe("ApprovalsEngine: Telegram approval links", () => {
+  it("enables the Telegram channel for new requests when a human link is configured", () => {
+    const e = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), telegramLinks: true })
+    const record = e.request({ kind: "k", title: "t", preview, payload: { a: 1 } }, requester)
+    expect(record.channels).toContain("telegram")
+  })
+})

@@ -3969,10 +3969,16 @@ export async function createGateway(
     permissionTelegramCfg?.telegramApprovalCards === true &&
     !!permissionTelegramCfg.permissionTelegramChatId &&
     (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
+  // One validated allow-list controls both link authorization and whether
+  // new approvals offer the Telegram channel.
+  const approvalsHumanTelegramIds = (daemonConfig.approvals?.humanTelegramIds ?? []).filter(
+    id => typeof id === "string" && /^\d+$/.test(id),
+  )
   let reachTeller: ReachTeller | undefined
   const approvalsEngine: ApprovalsEngine = createApprovalsEngine({
     sessionEvents,
     ...(telegramApprovalCardsOn ? { telegramCards: true } : {}),
+    ...(approvalsHumanTelegramIds.length > 0 ? { telegramLinks: true } : {}),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     webOrigins: daemonConfig.approvals?.webOrigins ?? [],
     ...(daemonConfig.approvals?.telegramBotSecret
@@ -5488,12 +5494,6 @@ export async function createGateway(
         })
       : undefined
   permissionTelegram?.start()
-  // Digits only, even if a hand edit slipped past the config validation
-  // (an invalid config only warns at load). One source for the approval page
-  // route and the Telegram card bridge.
-  const approvalsHumanTelegramIds = (daemonConfig.approvals?.humanTelegramIds ?? []).filter(
-    id => typeof id === "string" && /^\d+$/.test(id),
-  )
   // The folder an approval's `preview.attachments` are relative to: only for
   // an approval opened by an installed app, inside that app's data root. One
   // resolver for the Telegram bridge and the approval page's files routes.

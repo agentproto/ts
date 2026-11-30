@@ -88,10 +88,11 @@ afterEach(async () => {
 async function withServer(
   humanTelegramIds: readonly string[] | undefined,
   fn: (base: string) => Promise<void>,
+  linksOnly = false,
 ): Promise<void> {
   const bus = createSessionEventBus()
   bus.onAny(ev => events.push(ev))
-  engine = createApprovalsEngine({ homeDir: join(dir, "approvals"), sessionEvents: bus, telegramBotSecret: BOT_SECRET })
+  engine = createApprovalsEngine({ homeDir: join(dir, "approvals"), sessionEvents: bus, ...(linksOnly ? { telegramLinks: true } : { telegramBotSecret: BOT_SECRET }) })
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(dir, "sessions") })
   const port = await freePort()
   const opts: RuntimeHttpServerOptions = {
@@ -159,6 +160,14 @@ function auditLines(): string[] {
 }
 
 describe("approval link: allowed", () => {
+  it("allows a configured human link without a bot-bridge secret", async () => {
+    await withServer([OWNER_TG], async base => {
+      const a = requestApproval()
+      expect(a.channels).toContain("telegram")
+      expect((await getApproval(base, a.id, ownerToken(a.id))).status).toBe(200)
+      expect((await decide(base, a.id, ownerToken(a.id), "deny")).status).toBe(200)
+    }, true)
+  })
   it("reads its own approval over the tunnel with no daemon bearer", async () => {
     await withServer([OWNER_TG], async base => {
       const a = requestApproval()

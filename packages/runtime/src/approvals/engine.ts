@@ -112,6 +112,8 @@ export interface ApprovalsEngineOptions {
    *  through `decideTelegram`, so `telegram` joins the enabled channels
    *  without a bot secret. The HTTP route still needs `telegramBotSecret`. */
   telegramCards?: boolean
+  /** Verified Telegram approval links are configured for at least one human. */
+  telegramLinks?: boolean
 }
 
 /** Same requester? Used by `consume`'s `not_requester` check — the
@@ -190,7 +192,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   const telegramBotSecret = opts.telegramBotSecret
   const enabledChannels: ApprovalChannel[] = ["ui_card"]
   if (webOrigins.length > 0) enabledChannels.push("web_click")
-  if (telegramBotSecret || opts.telegramCards) enabledChannels.push("telegram")
+  if (telegramBotSecret || opts.telegramCards || opts.telegramLinks) enabledChannels.push("telegram")
 
   const approvals = loadAllApprovals(homeDir)
   const cardTickets = loadAllCardTickets(homeDir)
