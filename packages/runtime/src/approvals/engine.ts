@@ -19,7 +19,7 @@
  * claims, the app-only card tool presenting its one-time ticket);
  * `mintCardTicket` only from the card list tool. The MCP tools facing an
  * agent (`approvals/tools.ts`) expose only `request` / `get` / `wait` /
- * `consume`.
+ * `consume` / `cancel` (a caller cancelling its own request, never deciding).
  *
  * The engine knows no channel by name — not even the AIP-7 reference
  * channels. Which channels exist is the registry plus the host's
@@ -174,7 +174,7 @@ export interface ApprovalsEngine {
   listReachReceipts(id: string): ReachReceiptEntry[]
   /** Append one REACH attempt next to the approval record. */
   appendReachReceipt(id: string, entry: ReachReceiptEntry): void
-  /** Resolve once the approval leaves `pending` (approved/denied/expired),
+  /** Resolve once the approval leaves `pending` (approved/denied/expired/cancelled),
    *  or after `timeoutMs` with whatever the current record is (still
    *  pending, most likely). Resolves immediately if already decided. */
   wait(id: string, timeoutMs: number): Promise<ApprovalRecord | undefined>
@@ -542,8 +542,9 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     emit("approval:cancelled", record)
     notifyWaiters(record)
     await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
-      actorKind: "user",
-      actorId: "local",
+      ...("sessionId" in requester
+        ? { actorKind: "agent" as const, actorId: requester.sessionId }
+        : { actorKind: "operator" as const, actorId: "local" }),
       entityType: "approval",
       entityId: payloadRelativePath(record.id),
       // The audit grammar is `<entity>.<verb>` (like `approval.denied`): the

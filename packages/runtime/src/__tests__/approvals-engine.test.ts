@@ -713,6 +713,14 @@ describe("ApprovalsEngine: cancellation (pending -> cancelled)", () => {
     expect(ev).toMatchObject({ approvalId: id, supersedeBy: "apr_replacement" })
   })
 
+  it("attributes the audit event to the requesting session, not a local human", async () => {
+    const { id } = engine.request({ kind: "send", title: "Send", preview, payload }, { sessionId: "sess_abc" })
+    await engine.cancel(id, { sessionId: "sess_abc" })
+    const log = readFileSync(join(home, "audit", "audit-log.jsonl"), "utf8")
+    expect(log).toContain('"actorKind":"agent"')
+    expect(log).toContain("sess_abc")
+  })
+
   it("is never consumable and can no longer be decided or ticketed", async () => {
     const { id } = request()
     await engine.cancel(id, OPERATOR)

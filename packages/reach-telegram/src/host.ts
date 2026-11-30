@@ -25,6 +25,8 @@ export interface BridgeApprovalRecord {
   /** JSON-ready preview, opaque to everyone but whoever renders it. */
   preview: unknown
   status: "pending" | "approved" | "denied" | "expired" | "consumed" | "cancelled"
+  /** Id of the replacement request, when a cancel named one. */
+  supersedeBy?: string
   /** Human channels allowed to decide this approval. */
   channels: readonly string[]
   requestedAt: string

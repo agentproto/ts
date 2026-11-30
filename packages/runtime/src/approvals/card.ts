@@ -252,7 +252,7 @@ function cardPageJs(approvalId: string | null): string {
   var MSG_NOTHING = ${scriptJson(MSG_NOTHING_TO_APPROVE)};
   var MSG_LOAD_FAILED = ${scriptJson(MSG_LOAD_FAILED)};
   var REFRESH_MS = ${REFRESH_MS};
-  var FINAL_TEXT = { approved: 'Approved', consumed: 'Approved', denied: 'Refused', expired: 'Expired' };
+  var FINAL_TEXT = { approved: 'Approved', consumed: 'Approved', denied: 'Refused', expired: 'Expired', cancelled: 'Cancelled' };
 
   var _ready = false;
   var _cards = {};
