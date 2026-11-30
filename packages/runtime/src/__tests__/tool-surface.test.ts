@@ -6,7 +6,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
-import { bootToolSurface, renderToolSurface, type ToolSurfaceHandle } from "../tool-surface.js"
+import { bootToolSurface, diffToolNames, renderToolSurface, type ToolSurfaceHandle } from "../tool-surface.js"
 
 let surface: ToolSurfaceHandle
 
@@ -50,6 +50,13 @@ describe("bootToolSurface", () => {
     const res = await surface.validate("agent_start", { harness: "claude", notAField: 1 })
     expect(res.ok).toBe(true)
     if (res.ok) expect(res.value).not.toHaveProperty("notAField")
+  })
+
+  it("diffToolNames is empty on the real surface and names every gap", () => {
+    expect(diffToolNames(surface.tools)).toEqual({ missing: [], extra: [] })
+    const dropped = surface.tools.slice(1)
+    expect(diffToolNames(dropped).missing).toEqual([surface.tools[0]!.name])
+    expect(diffToolNames([...surface.tools, { name: "zz_not_a_tool" }]).extra).toEqual(["zz_not_a_tool"])
   })
 
   it("reports an unknown tool", async () => {

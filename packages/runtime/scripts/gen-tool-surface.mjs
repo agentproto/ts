@@ -21,10 +21,13 @@ process.env.AGENTPROTO_HOME = join(home, ".agentproto")
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 let code = 0
 try {
-  const { bootToolSurface, renderToolSurface } = await import(join(root, "dist", "tool-surface.mjs"))
+  const { bootToolSurface, renderToolSurface, diffToolNames } = await import(join(root, "dist", "tool-surface.mjs"))
   const surface = await bootToolSurface()
   try {
-    if (surface.tools.length < 100) throw new Error(`tool surface has only ${surface.tools.length} tools`)
+    const { missing, extra } = diffToolNames(surface.tools)
+    if (missing.length || extra.length) {
+      throw new Error(`tool surface differs from DAEMON_TOOL_NAMES: missing [${missing.join(", ")}], extra [${extra.join(", ")}]`)
+    }
     const out = join(root, "dist", "tool-surface.json")
     writeFileSync(out, renderToolSurface(surface.tools))
     console.log(`wrote ${out} (${surface.tools.length} tools)`)

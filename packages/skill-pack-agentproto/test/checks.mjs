@@ -93,20 +93,57 @@ function typeOk(value, type) {
   }
 }
 
+/** Resolve a local `$ref` (`#/definitions/x`, `#/$defs/x`, any JSON pointer) against the root schema. */
+function resolveRef(ref, root) {
+  if (typeof ref !== "string" || !ref.startsWith("#")) return undefined
+  let node = root
+  for (const part of ref.slice(1).split("/").filter(Boolean)) {
+    if (!isObj(node) && !Array.isArray(node)) return undefined
+    node = node[decodeURIComponent(part).replace(/~1/g, "/").replace(/~0/g, "~")]
+  }
+  return isObj(node) ? node : undefined
+}
+
+/** Errors that mean "this branch is not the one the value targets". */
+const BRANCH_MISS = new Set(["type", "const", "enum"])
+
+/** Pick the branch a value targets (anyOf / oneOf): clean one, else one with no type/const/enum miss, else the first. */
+function pickBranch(branches) {
+  return (
+    branches.find((b) => b.length === 0) ??
+    branches.find((b) => b.every((e) => !BRANCH_MISS.has(e.kind))) ??
+    branches[0]
+  )
+}
+
 /**
  * Validate one value against a JSON-schema node of the surface. Returns
- * `[{ kind, path, text }]` (kind: unknown-key | required | enum | type |
+ * `[{ kind, path, text }]` (kind: unknown-key | required | enum | const | type |
  * deprecated). Opaque nodes (description only) are left to the zod validator.
+ * Supports `$ref` (resolved against `root`, default the node itself), `allOf`,
+ * `anyOf`, `oneOf` (the branch is chosen by `const` / `enum` / `type` first),
+ * `const`, and `additionalProperties` (`true` or a schema allows extra keys).
  */
-export function validateValue(value, node, path) {
+export function validateValue(value, node, path, root = node, depth = 0) {
   const out = []
-  if (!isObj(node)) return out
+  if (!isObj(node) || depth > 32) return out
   if (isOpaque(node)) return out
-  if (Array.isArray(node.anyOf)) {
-    const branches = node.anyOf.map((b) => validateValue(value, b, path))
-    if (branches.every((b) => b.length > 0)) {
-      out.push(...(branches.find((b) => b.every((e) => e.kind !== "type")) ?? branches[0]))
+  if (typeof node.$ref === "string") {
+    const target = resolveRef(node.$ref, root)
+    if (!target) out.push({ kind: "type", path, text: `unresolved $ref "${node.$ref}"` })
+    else out.push(...validateValue(value, target, path, root, depth + 1))
+    return out
+  }
+  if (Array.isArray(node.allOf)) {
+    for (const b of node.allOf) out.push(...validateValue(value, b, path, root, depth + 1))
+  }
+  for (const key of ["anyOf", "oneOf"]) {
+    if (Array.isArray(node[key])) {
+      out.push(...pickBranch(node[key].map((b) => validateValue(value, b, path, root, depth + 1))))
     }
+  }
+  if ("const" in node && !Object.is(node.const, value)) {
+    out.push({ kind: "const", path, text: `value ${JSON.stringify(value)} is not ${JSON.stringify(node.const)}` })
     return out
   }
   if (node.enum && !node.enum.includes(value)) {
@@ -117,24 +154,30 @@ export function validateValue(value, node, path) {
     out.push({ kind: "type", path, text: `expected ${node.type}` })
     return out
   }
-  if (isObj(value) && isObj(node.properties)) {
+  // With anyOf / oneOf / allOf the branches own the key list: do not flag a key the branches declare.
+  const composed = ["allOf", "anyOf", "oneOf"].some((k) => Array.isArray(node[k]))
+  if (isObj(value) && (isObj(node.properties) || node.required)) {
+    const props = isObj(node.properties) ? node.properties : {}
     for (const req of node.required ?? []) {
       if (!(req in value)) out.push({ kind: "required", path: join_(path, req), text: "required field missing" })
     }
     for (const [k, v] of Object.entries(value)) {
-      const child = node.properties[k]
       const at = join_(path, k)
+      const child = props[k]
       if (!child) {
-        out.push({ kind: "unknown-key", path: at, text: "unknown field" })
+        const extra = node.additionalProperties
+        if (extra === true) continue
+        if (isObj(extra)) out.push(...validateValue(v, extra, at, root, depth + 1))
+        else if (isObj(node.properties) && !composed) out.push({ kind: "unknown-key", path: at, text: "unknown field" })
         continue
       }
       if (isDeprecatedDescription(child.description)) {
         out.push({ kind: "deprecated", path: at, text: "deprecated field" })
       }
-      out.push(...validateValue(v, child, at))
+      out.push(...validateValue(v, child, at, root, depth + 1))
     }
   } else if (Array.isArray(value) && isObj(node.items)) {
-    value.forEach((item, i) => out.push(...validateValue(item, node.items, `${path}[${i}]`)))
+    value.forEach((item, i) => out.push(...validateValue(item, node.items, `${path}[${i}]`, root, depth + 1)))
   }
   return out
 }
@@ -266,19 +309,7 @@ export async function runChecks({ skills, manifestSkills, tools, families, verbs
   }
 
   function validateAgainstSchema(args, schema) {
-    const out = []
-    const props = schema.properties ?? {}
-    for (const req of schema.required ?? []) if (!(req in args)) out.push({ kind: "required", path: req, text: "required field missing" })
-    for (const [k, v] of Object.entries(args)) {
-      const node = props[k]
-      if (!node) {
-        out.push({ kind: "unknown-key", path: k, text: "unknown field" })
-        continue
-      }
-      if (isDeprecatedDescription(node.description)) out.push({ kind: "deprecated", path: k, text: "deprecated field" })
-      out.push(...validateValue(v, node, k))
-    }
-    return out
+    return validateValue(args, schema, "", schema)
   }
 
   await Promise.all(pending)
@@ -286,6 +317,10 @@ export async function runChecks({ skills, manifestSkills, tools, families, verbs
   // 8 (inline form is not checked), 9.
   const covered = new Set(families.flatMap((f) => (f.cliCommands ?? []).map((c) => c.verb)))
   for (const [verb, entry] of Object.entries(cliVerbs.verbs ?? {})) {
+    if (!/^[a-z][a-z0-9-]*$/.test(verb)) {
+      fail(9, "cli-verbs.json", `key "${verb}" is not a valid verb name (expected /^[a-z][a-z0-9-]*$/)`)
+      continue
+    }
     if (!verbSet.has(verb)) fail(9, "cli-verbs.json", `"${verb}" is not a CLI verb`)
     if (covered.has(verb)) fail(9, "cli-verbs.json", `"${verb}" is covered by a family doc; remove it here`)
     if (entry.skill !== undefined) {

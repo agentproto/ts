@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { describe, expect, it } from "vitest"
 import {
   deriveManifest,
@@ -7,6 +8,7 @@ import {
   renderReferencePage,
   renderSkillsTable,
 } from "../scripts/render/index.mjs"
+const require = createRequire(import.meta.url)
 import { firstSentence } from "../scripts/render/text.mjs"
 import { gadgetDoc, widgetDoc } from "./fixtures/families.mjs"
 
@@ -128,7 +130,7 @@ describe("real desktop doc against the real surface", () => {
   it("renders every documented desktop tool with valid example blocks", async () => {
     const { TOOL_FAMILY_DOCS } = await import("@agentproto/runtime/tool-docs")
     const real = JSON.parse(
-      readFileSync(new URL("../../runtime/dist/tool-surface.json", import.meta.url), "utf8"),
+      readFileSync(require.resolve("@agentproto/runtime/tool-surface.json"), "utf8"),
     )
     const doc = TOOL_FAMILY_DOCS.find((d) => d.family === "desktop")
     const page = renderReferencePage(doc, real)
@@ -189,7 +191,7 @@ describe("firstSentence", () => {
     expect(firstSentence("No period")).toBe("No period")
   })
   it("handles every real surface description without a dangling abbreviation", () => {
-    const real = JSON.parse(readFileSync(new URL("../../runtime/dist/tool-surface.json", import.meta.url), "utf8"))
+    const real = JSON.parse(readFileSync(require.resolve("@agentproto/runtime/tool-surface.json"), "utf8"))
     for (const t of real.tools) expect(firstSentence(t.description)).not.toMatch(/\b(e\.g|i\.e|etc|vs)\.$/i)
   })
 })

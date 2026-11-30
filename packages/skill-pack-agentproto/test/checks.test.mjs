@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { runChecks } from "./checks.mjs"
+import { runChecks, validateValue } from "./checks.mjs"
 
 // Each test proves one check goes red on a synthetic skill set, and that the
 // clean baseline is green.
@@ -124,5 +124,70 @@ describe("test B checks", () => {
     expect(checks(await run([skill("alpha", "x")], { cliVerbs: { journeyFamilies: [], verbs: {} } }))).toEqual([9])
     const dup = { journeyFamilies: [], verbs: { doctor: { exception: "r" }, widget: { exception: "r" } } }
     expect(checks(await run([skill("alpha", "x")], { cliVerbs: dup }))).toEqual([9])
+  })
+
+  it("9: an unsafe cli-verbs.json key is a clean check-9 failure, not a RegExp error", async () => {
+    const bad = { journeyFamilies: [], verbs: { doctor: { exception: "r" }, "a(b": { skill: "alpha" } } }
+    const f = await run([skill("alpha", "x")], { cliVerbs: bad })
+    expect(f.filter((x) => x.detail.includes('"a(b"')).map((x) => x.check)).toEqual([9])
+  })
+})
+
+describe("validateValue schema keywords", () => {
+  const kinds = (v, schema) => validateValue(v, schema, "", schema).map((e) => `${e.kind}:${e.path}`)
+  const pick = {
+    type: "object",
+    properties: { action: { type: "string" } },
+    oneOf: [
+      { type: "object", properties: { action: { const: "a" }, x: { type: "string" } }, required: ["action", "x"] },
+      { type: "object", properties: { action: { const: "b" }, y: { type: "number" } }, required: ["action", "y"] },
+    ],
+  }
+
+  it("oneOf: the branch is chosen by const, so the right errors are reported", () => {
+    expect(kinds({ action: "a", x: "s" }, pick)).toEqual([])
+    expect(kinds({ action: "b", y: 1 }, pick)).toEqual([])
+    expect(kinds({ action: "b" }, pick)).toEqual(["required:y"])
+  })
+
+  it("anyOf: const picks the branch even when a wrong branch has fewer errors", () => {
+    const schema = {
+      anyOf: [
+        { type: "object", properties: { kind: { const: "a" } }, required: ["kind"] },
+        { type: "object", properties: { kind: { const: "b" }, n: { type: "number" }, m: { type: "number" } }, required: ["kind", "n", "m"] },
+      ],
+    }
+    expect(kinds({ kind: "b", n: 1 }, schema)).toEqual(["required:m"])
+  })
+
+  it("allOf: every part applies", () => {
+    const schema = {
+      allOf: [
+        { type: "object", properties: { a: { type: "string" } }, required: ["a"] },
+        { type: "object", properties: { b: { type: "string" } }, required: ["b"] },
+      ],
+    }
+    expect(kinds({ a: "x" }, schema)).toContain("required:b")
+    expect(kinds({ a: "x", b: "y" }, schema).filter((k) => k.startsWith("required"))).toEqual([])
+  })
+
+  it("$ref: resolved against the root definitions", () => {
+    const schema = {
+      type: "object",
+      properties: { mode: { $ref: "#/definitions/Mode" } },
+      definitions: { Mode: { type: "string", enum: ["fast", "slow"] } },
+    }
+    expect(kinds({ mode: "fast" }, schema)).toEqual([])
+    expect(kinds({ mode: "nope" }, schema)).toEqual(["enum:mode"])
+    expect(kinds({ mode: "fast" }, { ...schema, properties: { mode: { $ref: "#/definitions/Gone" } } })).toEqual(["type:mode"])
+  })
+
+  it("additionalProperties: true or a schema allows extra keys, absent or false does not", () => {
+    const base = { type: "object", properties: { a: { type: "string" } } }
+    expect(kinds({ a: "x", z: 1 }, base)).toEqual(["unknown-key:z"])
+    expect(kinds({ a: "x", z: 1 }, { ...base, additionalProperties: false })).toEqual(["unknown-key:z"])
+    expect(kinds({ a: "x", z: 1 }, { ...base, additionalProperties: true })).toEqual([])
+    expect(kinds({ a: "x", z: 1 }, { ...base, additionalProperties: { type: "number" } })).toEqual([])
+    expect(kinds({ a: "x", z: "s" }, { ...base, additionalProperties: { type: "number" } })).toEqual(["type:z"])
   })
 })
