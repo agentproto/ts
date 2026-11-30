@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import type { ConformanceCase } from "../testing/conformance.js"
 import { ManualClock } from "../testing/index.js"
 import { storageContractCases, type StorageContractContext } from "../contract/index.js"
@@ -33,6 +33,7 @@ describe.skipIf(URL === "")("storage contract on real Postgres, two connections 
   beforeAll(async () => {
     store = await pgStoreHarness(URL, clock, { constraints: true })
   })
+  beforeEach(() => clock.set(NOW))
   afterAll(async () => {
     await store.close()
   })

@@ -218,11 +218,12 @@ export class InMemoryStorage implements StoragePort {
       const next = new Map<string, WalletEvent[]>()
       for (const [accountId, add] of merged) {
         const have = this.store.journals.get(accountId) ?? []
-        const ids = new Set(have.map(e => e.id))
-        for (const e of add) if (ids.has(e.id)) throw new Error(`duplicate event id ${e.id}`)
+        // The same guard as `commit`, per account: duplicate event ids, a lot
+        // created once, then the fold validator. Validating every leg before
+        // applying any is what keeps the failure all-or-nothing.
+        this.guard(have, add)
         next.set(accountId, [...have, ...add])
       }
-      for (const journal of next.values()) this.assertFoldable(journal)
       for (const [accountId, journal] of next) this.store.journals.set(accountId, journal)
     } finally {
       for (const release of releases.reverse()) release()

@@ -224,23 +224,23 @@ export class PgStorage implements StoragePort {
         case "burn":
         case "convert_out":
         case "transfer":
-          await this.updateLot(client, accountId, e, `remaining = remaining - ${e.amount}`)
+          await this.updateLot(client, accountId, e, "remaining = remaining - $3")
           break
         case "reserve":
-          await this.updateLot(client, accountId, e, `reserved = reserved + ${e.amount}`)
+          await this.updateLot(client, accountId, e, "reserved = reserved + $3")
           break
         case "capture":
-          await this.updateLot(client, accountId, e, `remaining = remaining - ${e.amount}, reserved = reserved - ${e.amount}`)
+          await this.updateLot(client, accountId, e, "remaining = remaining - $3, reserved = reserved - $3")
           break
         case "release":
-          await this.updateLot(client, accountId, e, `reserved = reserved - ${e.amount}`)
+          await this.updateLot(client, accountId, e, "reserved = reserved - $3")
           break
       }
     }
   }
 
   private async updateLot(client: Client, accountId: string, e: WalletEvent, set: string): Promise<void> {
-    const res = await client.query(`UPDATE ${id(this.schema, "lot")} SET ${set} WHERE account_id = $1 AND lot_id = $2`, [accountId, e.lotId])
+    const res = await client.query(`UPDATE ${id(this.schema, "lot")} SET ${set} WHERE account_id = $1 AND lot_id = $2`, [accountId, e.lotId, e.amount])
     if (res.rowCount !== 1) throw new Error(`unknown lot ${e.lotId} on ${accountId}`)
   }
 }

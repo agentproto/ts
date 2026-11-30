@@ -20,7 +20,7 @@
  * played by the host's own migrator, outside this kit - the connector proves
  * it there).
  */
-import { fold, type WalletEvent } from "@agentproto/wallet"
+import { fold, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { StoragePort } from "@agentproto/wallet/ports"
 import type { CapEntry, CapMeter } from "../spend/index.js"
 import type { ConformanceCase } from "../testing/conformance.js"
@@ -83,11 +83,11 @@ export function storageContractCases(ctx: StorageContractContext): ConformanceCa
    * as it was. Both halves are the guarantee - a store that accepts what it
    * must refuse is broken, and so is one that refuses but half-lands the write.
    */
-  async function refused(p: Promise<unknown>, storage: StoragePort, what: string): Promise<void> {
+  async function refused(write: () => Promise<unknown>, storage: StoragePort, what: string): Promise<void> {
     const before = await ids(storage)
     let threw = false
     try {
-      await p
+      await write()
     } catch {
       threw = true
     }
@@ -109,11 +109,27 @@ export function storageContractCases(ctx: StorageContractContext): ConformanceCa
         eq(s.sourceEventId, "m0", "the empty lot's source event")
         // Its id is taken once as any mint's (STORE-MINT-ONCE): a second
         // lot-creating event on it is refused and writes nothing.
-        await refused(a.commit(ACCT, [ev("mint", 5, "S", { id: "m1" })]), b, "a second mint on the empty lot")
+        await refused(() => a.commit(ACCT, [ev("mint", 5, "S", { id: "m1" })]), b, "a second mint on the empty lot")
+        // The same through the multi-account commit, when the store has one:
+        // a leg that recreates an existing lot refuses the WHOLE commit, and
+        // no leg of it lands anywhere.
+        const commitAcross = a.commitAcross?.bind(a)
+        if (commitAcross) {
+          const otherBefore = await b.loadEvents(OTHER)
+          await refused(
+            () => commitAcross([
+              { accountId: OTHER, events: [ev("mint", 50, "M", { id: "om1", accountId: OTHER })] },
+              { accountId: ACCT, events: [ev("mint", 1, "S", { id: "om2" })] },
+            ]),
+            b,
+            "a multi-account commit that recreates the empty lot",
+          )
+          eq(await b.loadEvents(OTHER), otherBefore, "the refused multi-account commit landed a leg on the other account")
+        }
         // Bounded by its floor like any lot: within, accepted (drawing the
         // empty lot negative, the point of minting it); past, refused.
         await a.commit(ACCT, [ev("burn", 100, "S", { id: "b1" })])
-        await refused(a.commit(ACCT, [ev("burn", 1, "S", { id: "b2" })]), b, "a burn past the empty lot's floor")
+        await refused(() => a.commit(ACCT, [ev("burn", 1, "S", { id: "b2" })]), b, "a burn past the empty lot's floor")
         const after = (await b.loadLots(ACCT)).find(l => l.id === "S")
         check(after !== undefined, "the empty lot vanished")
         if (after) eq(after.remaining, -100, "the empty lot drawn down to its floor")
@@ -138,7 +154,7 @@ export function storageContractCases(ctx: StorageContractContext): ConformanceCa
         // remainder of the capacity is accepted, one more is refused and
         // writes nothing.
         await a.commit(ACCT, [ev("reserve", 100, "S", { id: "r2" })])
-        await refused(a.commit(ACCT, [ev("reserve", 1, "S", { id: "r3" })]), b, "a reserve past the capacity")
+        await refused(() => a.commit(ACCT, [ev("reserve", 1, "S", { id: "r3" })]), b, "a reserve past the capacity")
         // A lot whose floor is null carries no bound at all: the guard holds
         // nothing for it, on the reserve as on the draw.
         await a.commit(ACCT, [ev("mint", 0, "U", { id: "m2", floor: null })])
@@ -161,11 +177,11 @@ export function storageContractCases(ctx: StorageContractContext): ConformanceCa
         await a.commit(ACCT, [ev("burn", 50, "S", { id: "b2" })])
         s = (await b.loadLots(ACCT)).find(l => l.id === "S")
         if (s) eq(s.remaining, -100, "drawn down exactly to its floor")
-        await refused(a.commit(ACCT, [ev("burn", 1, "S", { id: "b3" })]), b, "one past the floor")
+        await refused(() => a.commit(ACCT, [ev("burn", 1, "S", { id: "b3" })]), b, "one past the floor")
         // A normal lot (floor absent, bound 0) still cannot go short.
         await a.commit(ACCT, [ev("mint", 100, "T", { id: "m2" })])
         await a.commit(ACCT, [ev("burn", 100, "T", { id: "b4" })])
-        await refused(a.commit(ACCT, [ev("burn", 1, "T", { id: "b5" })]), b, "a normal lot going short")
+        await refused(() => a.commit(ACCT, [ev("burn", 1, "T", { id: "b5" })]), b, "a normal lot going short")
         // A null floor removes the lower bound entirely: however far it is
         // drawn, the commit is accepted.
         await a.commit(ACCT, [ev("mint", 10, "U", { id: "m3", floor: null })])
@@ -309,12 +325,20 @@ export function storageContractCases(ctx: StorageContractContext): ConformanceCa
           pegAtGrant: 118,
         }
         const burn = ev("burn", 30, "S", { id: "b1", correlationId: "sub:42", externalRef: "stripe:pi_42", intent: "passive" })
-        await a.commit(ACCT, [mint, burn])
+        // Exercise both representations of the zero floor.
+        const normal = ev("mint", 40, "N", { id: "m2" })
+        const zeroFloor = ev("mint", 20, "Z", { id: "m3", floor: 0 })
+        await a.commit(ACCT, [mint, burn, normal, zeroFloor])
         const back = await b.loadEvents(ACCT)
-        eq(back, [mint, burn], "the events read back through the other connection")
+        eq(back, [mint, burn, normal, zeroFloor], "the events read back through the other connection")
         // The reconciliation oracle of AIP-49: the fold of the stored journal
         // is the stored lots - the projection is a fold, never a mutated cell.
-        eq(fold(back, T()), await b.loadLots(ACCT), "the fold of the stored journal equals the stored lots")
+        // Annex C stores an absent floor as 0. Preserve null for unbounded
+        // lots, and sort by id because loadLots has no ordering guarantee.
+        const normalize = (lots: Lot[]) => lots
+          .map(lot => ({ ...lot, floor: lot.floor === undefined ? 0 : lot.floor }))
+          .sort((a, b) => a.id.localeCompare(b.id))
+        eq(normalize(fold(back, T())), normalize(await b.loadLots(ACCT)), "the fold of the stored journal equals the stored lots")
       },
     },
     {

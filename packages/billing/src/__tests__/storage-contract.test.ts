@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, beforeEach } from "vitest"
 import { fold, spendableBalance, type WalletEvent } from "@agentproto/wallet"
 import type { StoragePort } from "@agentproto/wallet/ports"
 import { createMemoryCapMeter, type CapEntry, type CapMeter } from "../spend/index.js"
@@ -37,6 +37,9 @@ function referenceCtx(clock: ManualClock): StorageContractContext {
 
 describe("storage contract (the reference memory adapter, two connections over one MemoryStore)", () => {
   const clock = new ManualClock(NOW)
+  // One shared clock, rewound before every case: STORE-EXPIRY moves it, and no
+  // case may find a "now" another case left behind.
+  beforeEach(() => clock.set(NOW))
   for (const c of storageContractCases(referenceCtx(clock))) it(c.name, c.run)
 })
 
@@ -146,6 +149,23 @@ class UnguardedStore implements StoragePort {
   }
 }
 
+/** A multi-account commit that skips the lot-created-once check (the violation the port forbids on every write path). */
+function acrossWithoutLotGuard(storage: InMemoryStorage, backing: MemoryStore): StoragePort {
+  return new Proxy(storage, {
+    get(target, prop, recv) {
+      if (prop !== "commitAcross") return Reflect.get(target, prop, recv)
+      return async (entries: ReadonlyArray<{ accountId: string; events: readonly WalletEvent[] }>) => {
+        for (const { accountId, events } of entries) {
+          const have = backing.journals.get(accountId) ?? []
+          const ids = new Set(have.map(e => e.id))
+          for (const e of events) if (ids.has(e.id)) throw new Error(`duplicate event id ${e.id}`)
+          backing.apply(accountId, events)
+        }
+      }
+    },
+  })
+}
+
 /** The classic non-atomic counter: read the table, yield, write the read plus this entry. Two concurrent adds, one lost. */
 function lostUpdateMeter(): CapMeter {
   let entries = new Map<string, CapEntry>()
@@ -172,6 +192,7 @@ function lostUpdateMeter(): CapMeter {
 
 describe("storage contract, red first: each case fails on a store that violates its guarantee", () => {
   const clock = new ManualClock(NOW)
+  beforeEach(() => clock.set(NOW))
   const run = (prefix: string, ctx: StorageContractContext) => {
     const c = storageContractCases(ctx).find(x => x.name.startsWith(prefix))
     if (!c) throw new Error(`no storage contract case starts with ${prefix}`)
@@ -189,6 +210,14 @@ describe("storage contract, red first: each case fails on a store that violates 
 
   it("STORE-MINT-ZERO fails on a store that refuses a mint of 0", async () => {
     await expect(run("STORE-MINT-ZERO", ctx(broken(refuseZeroMints)))).rejects.toThrow(/a mint of 0 is refused/)
+  })
+  it("STORE-MINT-ZERO fails on a store whose multi-account commit recreates a lot", async () => {
+    const acrossBroken = (): { a: StoragePort; b: StoragePort } => {
+      const backing = new MemoryStore()
+      const a = new InMemoryStorage(clock, { store: backing })
+      return { a: acrossWithoutLotGuard(a, backing), b: new InMemoryStorage(clock, { store: backing }) }
+    }
+    await expect(run("STORE-MINT-ZERO", ctx(acrossBroken))).rejects.toThrow(/multi-account commit.*accepted what it must refuse/)
   })
   it("STORE-RESERVE-SHORT fails on a store that bounds a reserve by the remaining", async () => {
     await expect(run("STORE-RESERVE-SHORT", ctx(broken(boundByRemaining)))).rejects.toThrow(/no remaining left/)
