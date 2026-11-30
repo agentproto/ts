@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { APPROVAL_PENDING_RESOURCE_URI, approvalCardResourceUri } from "../approvals/card.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { connectCards, readCardHtml, runCardPage } from "./helpers/approvals-card-page.js"
 
@@ -22,7 +23,7 @@ let closeCards: (() => Promise<void>) | undefined
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "approvals-card-live-"))
-  engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus() })
+  engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL], ticketChannel: UI_CARD_CHANNEL })
 })
 
 afterEach(async () => {
@@ -201,7 +202,7 @@ describe("a cached page shows approvals created after it was read", () => {
     expect(page.cards()).toHaveLength(2)
 
     const { ticket } = engine.mintCardTicket(a)
-    await engine.decideByCard(a, "approve", ticket, { ipAddress: "t", userAgent: "t" })
+    await engine.decideByChannel(a, "approve", UI_CARD_CHANNEL, { ipAddress: "t", userAgent: "t" }, { ticket: ticket })
     page.notify("ui/notifications/tool-result")
     await page.flush()
     expect(page.cards().map(c => page.titleOf(c))).toEqual(["Still waiting"])
@@ -258,9 +259,9 @@ describe("deciding from the page", () => {
       b: await readCardHtml(client, approvalCardResourceUri(denied)),
     }
     const ta = engine.mintCardTicket(approved).ticket
-    await engine.decideByCard(approved, "approve", ta, { ipAddress: "t", userAgent: "t" })
+    await engine.decideByChannel(approved, "approve", UI_CARD_CHANNEL, { ipAddress: "t", userAgent: "t" }, { ticket: ta })
     const tb = engine.mintCardTicket(denied).ticket
-    await engine.decideByCard(denied, "deny", tb, { ipAddress: "t", userAgent: "t" })
+    await engine.decideByChannel(denied, "deny", UI_CARD_CHANNEL, { ipAddress: "t", userAgent: "t" }, { ticket: tb })
 
     const pa = runCardPage(cached.a, { callTool })
     const pb = runCardPage(cached.b, { callTool })

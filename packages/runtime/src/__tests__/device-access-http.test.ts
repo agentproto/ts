@@ -17,6 +17,7 @@ import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.j
 import { createRuntimeEvents } from "../events.js"
 import { createAppRegistry, type AppRegistry } from "../app-registry.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { DeviceAccessStore, setDeviceAccessStoreForTests } from "../device-access.js"
 import { createDeviceRegistry } from "../device-registry.js"
@@ -36,7 +37,7 @@ describe("device pairing over HTTP", () => {
     dir = await mkdtemp(join(tmpdir(), "device-access-http-"))
     store = new DeviceAccessStore({ persist: false })
     setDeviceAccessStoreForTests(store)
-    engine = createApprovalsEngine({ homeDir: join(dir, "approvals"), sessionEvents: createSessionEventBus(), webOrigins: ["https://approve.example.invalid"] })
+    engine = createApprovalsEngine({ homeDir: join(dir, "approvals"), sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL] })
     await writeFile(join(dir, "ui.html"), "<html><body>x</body></html>")
     appRegistry = createAppRegistry()
     for (const [appId, name] of [["acme/one", "One"], ["acme/two", "Two"]] as const) {
@@ -127,7 +128,7 @@ describe("device pairing over HTTP", () => {
     const req = (await r.json()) as { requestId: string; pollSecret: string; number: string }
     const pending = engine.list({ status: "pending" })
     expect(pending).toHaveLength(1)
-    await engine.decideWeb(pending[0]!.id, "approve", { ipAddress: "127.0.0.1", userAgent: "test" })
+    await engine.decideByChannel(pending[0]!.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test" })
     const polled = await fetch(`${base}/device-pair/request/${req.requestId}`, { headers: { ...FWD, "x-poll-secret": req.pollSecret } })
     const body = (await polled.json()) as { status: string; token: string; deviceId: string }
     expect(body.status).toBe("approved")
@@ -152,7 +153,7 @@ describe("device pairing over HTTP", () => {
       expect(await early.json()).toEqual({ status: "pending" })
       expect(store.list()).toHaveLength(0)
 
-      await engine.decideWeb(approval!.id, "approve", { ipAddress: "127.0.0.1", userAgent: "test" })
+      await engine.decideByChannel(approval!.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test" })
       const done = await fetch(`${base}/device-pair/request/${req.requestId}`, { headers: { ...FWD, "x-poll-secret": req.pollSecret } })
       const body = (await done.json()) as { status: string; token: string }
       expect(body.status).toBe("approved")
@@ -168,7 +169,7 @@ describe("device pairing over HTTP", () => {
       const r = await post(base, "/device-pair/request", { offer: offer.code })
       const req = (await r.json()) as { requestId: string; pollSecret: string }
       const [approval] = engine.list({ status: "pending" })
-      await engine.decideWeb(approval!.id, "deny", { ipAddress: "127.0.0.1", userAgent: "test" })
+      await engine.decideByChannel(approval!.id, "deny", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test" })
       const poll = await fetch(`${base}/device-pair/request/${req.requestId}`, { headers: { ...FWD, "x-poll-secret": req.pollSecret } })
       expect(await poll.json()).toEqual({ status: "denied" })
       expect(store.list()).toHaveLength(0)
@@ -193,7 +194,7 @@ describe("device pairing over HTTP", () => {
   })
 
   it("an approvals engine with no enabled channel cannot confirm anything, so nothing is requested", async () => {
-    const mute = createApprovalsEngine({ homeDir: join(dir, "approvals-mute"), sessionEvents: createSessionEventBus(), webOrigins: [] })
+    const mute = createApprovalsEngine({ homeDir: join(dir, "approvals-mute"), sessionEvents: createSessionEventBus(), channels: [] })
     try {
       await withServer(
         async base => {

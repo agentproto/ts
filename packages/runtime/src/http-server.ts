@@ -1655,6 +1655,11 @@ export interface RuntimeHttpServerOptions {
    *  Empty/absent ⇒ approval links are off: `GET /approvals/:id` and the
    *  link channel's decision route refuse every link token. */
   approvalsHumanTelegramIds?: readonly string[]
+  /** The channel an approval link decides as (`approvals/approval-link`
+   *  wiring): the adapter channel id whose link tokens this daemon mints.
+   *  Absent ⇒ a link still reads (and reads files) but its decides always
+   *  refuse `channel_disabled`. Only read when `approvals` is wired. */
+  approvalsLinkChannel?: string
   /** The folder an approval's files are relative to, for
    *  `GET /approvals/:id/attachments[/:name]` (same resolver as the Telegram bridge). */
   approvalsAttachmentDir?: (
@@ -6512,7 +6517,7 @@ export async function startHttpServer(
           const approvalLink = appLinkApprovalRequest(req, path, req.method ?? "GET", opts.appLinkKeyPath)
           const isDecisionRoute =
             /^\/approvals\/[^/]+\/decision$/.test(path) ||
-            /^\/approvals\/[^/]+\/decision\/telegram$/.test(path)
+            /^\/approvals\/[^/]+\/decision\/[^/]+$/.test(path)
           if (approvalLink) {
             if (!isSameOriginRequest(req) && guardBrowserOrigin(req, res)) return
           } else if (!isDecisionRoute && guardBrowserOrigin(req, res)) return
@@ -6520,7 +6525,9 @@ export async function startHttpServer(
             ...(opts.token !== undefined ? { token: opts.token } : {}),
             webOrigins: opts.approvalsWebOrigins ?? [],
             ...(opts.approvalsAdapterSurfaces ? { adapterSurfaces: opts.approvalsAdapterSurfaces } : {}),
-            ...(approvalLink ? { link: approvalLink, linkChannel: "telegram" } : {}),
+            ...(approvalLink
+              ? { link: approvalLink, ...(opts.approvalsLinkChannel ? { linkChannel: opts.approvalsLinkChannel } : {}) }
+              : {}),
             linkActorIds: opts.approvalsHumanTelegramIds ?? [],
             ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}),
           })

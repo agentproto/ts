@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url"
 import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
 
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { buildApprovalUrl } from "../mcp-modern/human-gate.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
 
@@ -74,15 +75,7 @@ describe("the Telegram bridges' wiring in index.ts", () => {
     expect(call).toContain("buildApprovalUrl")
   })
 
-  it("enables the telegram channel through adapterChannels resolved from host config", () => {
-    expect(source).toContain('approvalsAdapterChannels.push("telegram")')
-    expect(source).toContain("adapterChannels: approvalsAdapterChannels")
-  })
 
-  it("serves the telegram decide route through the adapter-surface registry", () => {
-    expect(source).toContain("approvalsAdapterSurfaces:")
-    expect(source).toContain('channel: "telegram"')
-  })
 })
 
 describe("the real engine behind the adapter's seams", () => {
@@ -94,7 +87,7 @@ describe("the real engine behind the adapter's seams", () => {
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "approval-tg-wiring-"))
     bus = createSessionEventBus()
-    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, adapterChannels: ["telegram"] })
+    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"] })
     tg = fakeTelegram()
   })
   afterEach(() => {

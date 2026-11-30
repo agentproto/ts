@@ -6,15 +6,33 @@
  * the engine adds on top.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { verifyChain } from "@agentproto/governance/hash-chain"
 
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { ApprovalError, ApprovalNotPendingError, CardTicketError, CARD_TICKET_TTL_MS } from "../approvals/types.js"
+import {
+  UI_CARD_CHANNEL,
+  WEB_CLICK_CHANNEL,
+  LINK_FORM,
+  NATIVE_ACTIONS_FORM,
+  PAGE_FORM,
+  UI_CARD_FORM,
+  WEBVIEW_FORM,
+  getApprovalChannel,
+  getApprovalForm,
+  listApprovalChannels,
+  registerApprovalChannel,
+  registerApprovalSurface,
+  resetApprovalsRegistryForTests,
+  surfacesForApprovalChannel,
+} from "../approvals/registry.js"
+import { canonicalPayloadFor, payloadSha256 } from "../approvals/canonical.js"
 import { resolveApprovalsGovernanceConfig } from "../approvals/governance.js"
 
 let home: string
@@ -26,7 +44,12 @@ beforeEach(() => {
   events = []
   const bus = createSessionEventBus()
   bus.onAny(e => events.push(e))
-  engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, webOrigins: ["https://web.example.invalid"] })
+  engine = createApprovalsEngine({
+    homeDir: home,
+    sessionEvents: bus,
+    channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
+    ticketChannel: UI_CARD_CHANNEL,
+  })
 })
 
 afterEach(() => {
@@ -51,7 +74,7 @@ describe("ApprovalsEngine: what is approved is what is consumed", () => {
   it("(b) a denied approval throws approval_not_approved when consumed", async () => {
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
-    const decided = await engine.decideWeb(record.id, "deny", { ipAddress: "1.2.3.4", userAgent: "test" })
+    const decided = await engine.decideByChannel(record.id, "deny", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
     expect(decided.status).toBe("denied")
 
     expect(() => engine.consume(record.id, requester, payload)).toThrowError(
@@ -62,7 +85,7 @@ describe("ApprovalsEngine: what is approved is what is consumed", () => {
   it("(c) a second consume throws approval_already_consumed", async () => {
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
-    await engine.decideWeb(record.id, "approve", { ipAddress: "1.2.3.4", userAgent: "test" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
 
     engine.consume(record.id, requester, payload)
     expect(() => engine.consume(record.id, requester, payload)).toThrowError(
@@ -73,7 +96,7 @@ describe("ApprovalsEngine: what is approved is what is consumed", () => {
   it("(d) a payload changed after approval throws payload_mismatch", async () => {
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
-    await engine.decideWeb(record.id, "approve", { ipAddress: "1.2.3.4", userAgent: "test" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
 
     const tampered = { to: "evil@example.invalid", subject: "hi" }
     expect(() => engine.consume(record.id, requester, tampered)).toThrowError(
@@ -84,7 +107,7 @@ describe("ApprovalsEngine: what is approved is what is consumed", () => {
   it("not_requester: only the original requester (or the operator) may consume", async () => {
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
-    await engine.decideWeb(record.id, "approve", { ipAddress: "1.2.3.4", userAgent: "test" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
 
     expect(() => engine.consume(record.id, { sessionId: "sess_other" }, payload)).toThrowError(
       expect.objectContaining({ code: "not_requester" }),
@@ -96,7 +119,7 @@ describe("ApprovalsEngine: what is approved is what is consumed", () => {
   it("the operator may consume an operator-made request; a session may not", async () => {
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, { operator: true })
-    await engine.decideWeb(record.id, "approve", { ipAddress: "1.2.3.4", userAgent: "test" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
 
     expect(() => engine.consume(record.id, requester, payload)).toThrowError(
       expect.objectContaining({ code: "not_requester" }),
@@ -130,7 +153,7 @@ describe("ApprovalsEngine: signature + audit chain (AIP-7)", () => {
   it("an approve writes a signature whose documentHash equals payloadHash, and the audit chain verifies", async () => {
     const payload = { to: "a@example.invalid", subject: "hi", amount: 42 }
     const record = engine.request({ kind: "spend", title: "Pay", preview, payload }, requester)
-    const decided = await engine.decideWeb(record.id, "approve", { ipAddress: "9.9.9.9", userAgent: "vitest" })
+    const decided = await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "9.9.9.9", userAgent: "vitest" })
 
     expect(decided.decision?.signaturePath).toBeDefined()
     const sigAbs = join(home, decided.decision!.signaturePath!)
@@ -154,7 +177,7 @@ describe("ApprovalsEngine: signature + audit chain (AIP-7)", () => {
   it("a deny writes an audit event but no signature", async () => {
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
-    const decided = await engine.decideWeb(record.id, "deny", { ipAddress: "9.9.9.9", userAgent: "vitest" })
+    const decided = await engine.decideByChannel(record.id, "deny", WEB_CLICK_CHANNEL, { ipAddress: "9.9.9.9", userAgent: "vitest" })
     expect(decided.decision?.signaturePath).toBeUndefined()
 
     const config = resolveApprovalsGovernanceConfig(home)
@@ -167,7 +190,7 @@ describe("ApprovalsEngine: signature + audit chain (AIP-7)", () => {
   it("mutation check: a broken chain must be caught by the verifier", async () => {
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
-    await engine.decideWeb(record.id, "approve", { ipAddress: "9.9.9.9", userAgent: "vitest" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "9.9.9.9", userAgent: "vitest" })
 
     const config = resolveApprovalsGovernanceConfig(home)
     const logPath = join(home, "audit", "audit-log.jsonl")
@@ -185,23 +208,23 @@ describe("ApprovalsEngine: signature + audit chain (AIP-7)", () => {
   })
 })
 
-describe("ApprovalsEngine: web_click channel gating", () => {
-  it("decideWeb refuses a channel the request didn't declare", async () => {
+describe("ApprovalsEngine: channel gating", () => {
+  it("decideByChannel refuses a channel the request didn't declare", async () => {
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = engine.request(
-      { kind: "send", title: "Send", preview, payload, channels: ["ui_card"] },
+      { kind: "send", title: "Send", preview, payload, channels: [UI_CARD_CHANNEL] },
       requester,
     )
     await expect(
-      engine.decideWeb(record.id, "approve", { ipAddress: "1.2.3.4", userAgent: "test" }),
+      engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" }),
     ).rejects.toThrow('channel "web_click" is not allowed')
   })
 
-  it("web_click is excluded from enabledChannels when no webOrigins are configured", () => {
+  it("a channel is enabled only when the host's configuration names it", () => {
     const bus = createSessionEventBus()
-    const offEngine = createApprovalsEngine({ homeDir: home + "-off", sessionEvents: bus })
-    expect(offEngine.enabledChannels).toEqual(["ui_card"])
-    offEngine.dispose()
+    const narrowEngine = createApprovalsEngine({ homeDir: home + "-off", sessionEvents: bus, channels: [UI_CARD_CHANNEL], ticketChannel: UI_CARD_CHANNEL })
+    expect(narrowEngine.enabledChannels).toEqual([UI_CARD_CHANNEL])
+    narrowEngine.dispose()
   })
 })
 
@@ -215,7 +238,7 @@ describe("ApprovalsEngine: adapter channel gating", () => {
     const tgEngine = createApprovalsEngine({
       homeDir: home + "-tg-on",
       sessionEvents: bus,
-      adapterChannels: ["telegram"],
+      channels: [UI_CARD_CHANNEL, "telegram"],
     })
     expect(tgEngine.enabledChannels).toContain("telegram")
     tgEngine.dispose()
@@ -226,11 +249,11 @@ describe("ApprovalsEngine: adapter channel gating", () => {
     const tgEngine = createApprovalsEngine({
       homeDir: home + "-tg-gate",
       sessionEvents: bus,
-      adapterChannels: ["telegram"],
+      channels: [UI_CARD_CHANNEL, "telegram"],
     })
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = tgEngine.request(
-      { kind: "send", title: "Send", preview, payload, channels: ["ui_card"] },
+      { kind: "send", title: "Send", preview, payload, channels: [UI_CARD_CHANNEL] },
       requester,
     )
     await expect(
@@ -259,10 +282,10 @@ describe("ApprovalsEngine: adapter channel gating", () => {
     anyChannel.dispose()
   })
 
-  it("decideByChannel approves and signs on the pinned payload, same as decideWeb", async () => {
+  it("decideByChannel approves and signs on the pinned payload, recording its channel", async () => {
     const bus = createSessionEventBus()
     const tgHome = home + "-tg-approve"
-    const tgEngine = createApprovalsEngine({ homeDir: tgHome, sessionEvents: bus, adapterChannels: ["telegram"] })
+    const tgEngine = createApprovalsEngine({ homeDir: tgHome, sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"] })
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = tgEngine.request({ kind: "send", title: "Send", preview, payload }, requester)
     const decided = await tgEngine.decideByChannel(record.id, "approve", "telegram", {
@@ -286,10 +309,10 @@ describe("ApprovalsEngine: card tickets (ui_card channel)", () => {
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
 
     const { ticket } = engine.mintCardTicket(record.id)
-    const decided = await engine.decideByCard(record.id, "approve", ticket, {
+    const decided = await engine.decideByChannel(record.id, "approve", UI_CARD_CHANNEL, {
       ipAddress: "mcp-app",
       userAgent: "mcp-app",
-    })
+    }, { ticket: ticket })
     expect(decided.status).toBe("approved")
     expect(decided.decision?.channel).toBe("ui_card")
     expect(decided.decision?.signaturePath).toBeDefined()
@@ -300,7 +323,7 @@ describe("ApprovalsEngine: card tickets (ui_card channel)", () => {
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
 
     await expect(
-      engine.decideByCard(record.id, "approve", "not-a-real-ticket", { ipAddress: "x", userAgent: "x" }),
+      engine.decideByChannel(record.id, "approve", UI_CARD_CHANNEL, { ipAddress: "x", userAgent: "x" }, { ticket: "not-a-real-ticket" }),
     ).rejects.toBeInstanceOf(CardTicketError)
     expect(engine.get(record.id)?.status).toBe("pending")
   })
@@ -311,12 +334,12 @@ describe("ApprovalsEngine: card tickets (ui_card channel)", () => {
     const { ticket } = engine.mintCardTicket(record.id)
 
     await expect(
-      engine.decideByCard(record.id, "approve", "wrong-guess", { ipAddress: "x", userAgent: "x" }),
+      engine.decideByChannel(record.id, "approve", UI_CARD_CHANNEL, { ipAddress: "x", userAgent: "x" }, { ticket: "wrong-guess" }),
     ).rejects.toBeInstanceOf(CardTicketError)
     expect(engine.get(record.id)?.status).toBe("pending")
 
     await expect(
-      engine.decideByCard(record.id, "approve", ticket, { ipAddress: "x", userAgent: "x" }),
+      engine.decideByChannel(record.id, "approve", UI_CARD_CHANNEL, { ipAddress: "x", userAgent: "x" }, { ticket: ticket }),
     ).rejects.toBeInstanceOf(CardTicketError)
     expect(engine.get(record.id)?.status).toBe("pending")
   })
@@ -328,7 +351,7 @@ describe("ApprovalsEngine: card tickets (ui_card channel)", () => {
     const { ticket: ticketB } = engine.mintCardTicket(recordB.id)
 
     await expect(
-      engine.decideByCard(recordA.id, "approve", ticketB, { ipAddress: "x", userAgent: "x" }),
+      engine.decideByChannel(recordA.id, "approve", UI_CARD_CHANNEL, { ipAddress: "x", userAgent: "x" }, { ticket: ticketB }),
     ).rejects.toBeInstanceOf(CardTicketError)
     expect(engine.get(recordA.id)?.status).toBe("pending")
   })
@@ -342,7 +365,7 @@ describe("ApprovalsEngine: card tickets (ui_card channel)", () => {
     vi.setSystemTime(Date.now() + CARD_TICKET_TTL_MS + 1000)
 
     await expect(
-      engine.decideByCard(record.id, "approve", ticket, { ipAddress: "x", userAgent: "x" }),
+      engine.decideByChannel(record.id, "approve", UI_CARD_CHANNEL, { ipAddress: "x", userAgent: "x" }, { ticket: ticket }),
     ).rejects.toBeInstanceOf(CardTicketError)
     expect(engine.get(record.id)?.status).toBe("pending")
   })
@@ -352,11 +375,11 @@ describe("ApprovalsEngine: card tickets (ui_card channel)", () => {
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
     const { ticket } = engine.mintCardTicket(record.id)
 
-    const first = await engine.decideByCard(record.id, "approve", ticket, { ipAddress: "x", userAgent: "x" })
+    const first = await engine.decideByChannel(record.id, "approve", UI_CARD_CHANNEL, { ipAddress: "x", userAgent: "x" }, { ticket: ticket })
     expect(first.status).toBe("approved")
 
     await expect(
-      engine.decideByCard(record.id, "deny", ticket, { ipAddress: "x", userAgent: "x" }),
+      engine.decideByChannel(record.id, "deny", UI_CARD_CHANNEL, { ipAddress: "x", userAgent: "x" }, { ticket: ticket }),
     ).rejects.toBeInstanceOf(CardTicketError)
     expect(engine.get(record.id)?.status).toBe("approved")
   })
@@ -366,10 +389,10 @@ describe("ApprovalsEngine: card tickets (ui_card channel)", () => {
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
     const { ticket } = engine.mintCardTicket(record.id)
 
-    await engine.decideWeb(record.id, "approve", { ipAddress: "1.2.3.4", userAgent: "test" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
 
     await expect(
-      engine.decideByCard(record.id, "deny", ticket, { ipAddress: "x", userAgent: "x" }),
+      engine.decideByChannel(record.id, "deny", UI_CARD_CHANNEL, { ipAddress: "x", userAgent: "x" }, { ticket: ticket }),
     ).rejects.toBeInstanceOf(ApprovalNotPendingError)
     expect(engine.get(record.id)?.status).toBe("approved")
     expect(engine.get(record.id)?.decision?.channel).toBe("web_click")
@@ -384,10 +407,10 @@ describe("ApprovalsEngine: card tickets (ui_card channel)", () => {
 
     // The fresh (second) ticket decides successfully — proves the mint
     // replaced the stored record, not merely returned a new string.
-    const decided = await engine.decideByCard(record.id, "approve", second.ticket, {
+    const decided = await engine.decideByChannel(record.id, "approve", UI_CARD_CHANNEL, {
       ipAddress: "x",
       userAgent: "x",
-    })
+    }, { ticket: second.ticket })
     expect(decided.status).toBe("approved")
   })
 
@@ -398,7 +421,7 @@ describe("ApprovalsEngine: card tickets (ui_card channel)", () => {
     engine.mintCardTicket(record.id) // supersedes `first`
 
     await expect(
-      engine.decideByCard(record.id, "approve", first.ticket, { ipAddress: "x", userAgent: "x" }),
+      engine.decideByChannel(record.id, "approve", UI_CARD_CHANNEL, { ipAddress: "x", userAgent: "x" }, { ticket: first.ticket }),
     ).rejects.toBeInstanceOf(CardTicketError)
     expect(engine.get(record.id)?.status).toBe("pending")
   })
@@ -406,7 +429,7 @@ describe("ApprovalsEngine: card tickets (ui_card channel)", () => {
   it("mintCardTicket refuses for a non-pending approval, and for one that doesn't exist", async () => {
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
-    await engine.decideWeb(record.id, "deny", { ipAddress: "1.2.3.4", userAgent: "test" })
+    await engine.decideByChannel(record.id, "deny", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
 
     expect(() => engine.mintCardTicket(record.id)).toThrowError(ApprovalNotPendingError)
     expect(() => engine.mintCardTicket("apr_does_not_exist")).toThrowError(ApprovalError)
@@ -445,11 +468,11 @@ describe("ApprovalsEngine: restart persistence", () => {
     const reloaded = createApprovalsEngine({
       homeDir: home,
       sessionEvents: bus2,
-      webOrigins: ["https://web.example.invalid"],
+      channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
     })
     expect(reloaded.get(record.id)?.status).toBe("pending")
 
-    const decided = await reloaded.decideWeb(record.id, "approve", { ipAddress: "1.2.3.4", userAgent: "test" })
+    const decided = await reloaded.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
     expect(decided.status).toBe("approved")
     reloaded.dispose()
   })
@@ -457,7 +480,7 @@ describe("ApprovalsEngine: restart persistence", () => {
   it("consumed state survives a restart", async () => {
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
-    await engine.decideWeb(record.id, "approve", { ipAddress: "1.2.3.4", userAgent: "test" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
     engine.consume(record.id, requester, payload)
     engine.dispose()
 
@@ -475,7 +498,7 @@ describe("ApprovalsEngine: events", () => {
   it("fires approval:requested, approval:decided, approval:consumed", async () => {
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
-    await engine.decideWeb(record.id, "approve", { ipAddress: "1.2.3.4", userAgent: "test" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
     engine.consume(record.id, requester, payload)
 
     expect(events.find(e => e.type === "approval:requested")).toMatchObject({ approvalId: record.id })
@@ -489,18 +512,18 @@ describe("ApprovalsEngine: events", () => {
 })
 
 describe("ApprovalsEngine: adapter channels for the in-process bridges", () => {
-  const make = (extra: { adapterChannels?: readonly string[] }) =>
+  const make = (extra: { channels?: readonly string[] }) =>
     createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), ...extra })
 
   it("lists an adapter channel in channels only when the host declares it", () => {
     const req = (e: ApprovalsEngine) => e.request({ kind: "k", title: "t", preview, payload: { a: 1 } }, requester)
     expect(req(make({})).channels).not.toContain("telegram")
-    expect(req(make({ adapterChannels: [] })).channels).not.toContain("telegram")
-    expect(req(make({ adapterChannels: ["telegram"] })).channels).toContain("telegram")
+    expect(req(make({ channels: [] })).channels).not.toContain("telegram")
+    expect(req(make({ channels: [UI_CARD_CHANNEL, "telegram"] })).channels).toContain("telegram")
   })
 
   it("decides through the adapter channel once the host declares it", async () => {
-    const e = make({ adapterChannels: ["telegram"] })
+    const e = make({ channels: [UI_CARD_CHANNEL, "telegram"] })
     const record = e.request({ kind: "k", title: "t", preview, payload: { a: 1 } }, requester)
     const decided = await e.decideByChannel(record.id, "approve", "telegram", { ipAddress: "x", userAgent: "x" })
     expect(decided.decision?.channel).toBe("telegram")
@@ -539,5 +562,129 @@ describe("ApprovalsEngine: adapter state", () => {
     engine.removeAdapterState(record.id, "telegram")
     expect(existsSync(join(home, record.id, "telegram-card.json"))).toBe(false)
     expect(engine.getAdapterState(record.id, "telegram")).toBeUndefined()
+  })
+})
+
+describe("ApprovalsEngine: the open channel/form/surface registry", () => {
+  afterEach(() => {
+    resetApprovalsRegistryForTests()
+  })
+
+  it("pre-registers the AIP-7 reference channels and the reference forms", () => {
+    resetApprovalsRegistryForTests()
+    expect(listApprovalChannels().map(c => c.id)).toContain(UI_CARD_CHANNEL)
+    expect(listApprovalChannels().map(c => c.id)).toContain(WEB_CLICK_CHANNEL)
+    expect(getApprovalChannel(UI_CARD_CHANNEL)?.proof).toBe("one_time_ticket")
+    expect(getApprovalChannel(WEB_CLICK_CHANNEL)?.proof).toBe("origin_allowlist")
+    for (const form of [NATIVE_ACTIONS_FORM, WEBVIEW_FORM, PAGE_FORM, UI_CARD_FORM, LINK_FORM]) {
+      expect(getApprovalForm(form)?.id).toBe(form)
+    }
+  })
+
+  it("a surface couples a registered channel and a registered form, nothing else", () => {
+    resetApprovalsRegistryForTests()
+    registerApprovalSurface({ channel: UI_CARD_CHANNEL, form: UI_CARD_FORM })
+    expect(surfacesForApprovalChannel(UI_CARD_CHANNEL)).toEqual([
+      { channel: UI_CARD_CHANNEL, form: UI_CARD_FORM },
+    ])
+    // A surface never introduces an id on either axis.
+    expect(() => registerApprovalSurface({ channel: "ghost", form: UI_CARD_FORM })).toThrow(/not registered/)
+    expect(() => registerApprovalSurface({ channel: UI_CARD_CHANNEL, form: "ghost" })).toThrow(/not registered/)
+  })
+
+  it("registering a channel twice is idempotent unless the proof differs", () => {
+    resetApprovalsRegistryForTests()
+    registerApprovalChannel({ id: "signal", proof: "messaging_identity" })
+    registerApprovalChannel({ id: "signal", proof: "messaging_identity" })
+    expect(listApprovalChannels().filter(c => c.id === "signal")).toHaveLength(1)
+    expect(() => registerApprovalChannel({ id: "signal", proof: "link_token" })).toThrow(/already registered/)
+  })
+
+
+})
+
+describe("ApprovalsEngine: no surface id, no vendor method (REACH étape 3)", () => {
+  // The names the plan retired: per-platform decide methods, per-platform
+  // card state, and the closed channel list. None of them may come back on
+  // the engine — not as a method, not as an export, not as a string in its
+  // source.
+  const retired = [
+    "decideTelegram",
+    "decideWeb",
+    "decideByCard",
+    "putTelegramCard",
+    "TelegramCardEntry",
+    "APPROVAL_CHANNELS",
+    "CORE_APPROVAL_CHANNELS",
+    "web_click",
+    "ui_card",
+    "telegram",
+  ] as const
+
+  it("the engine object exposes none of them", () => {
+    const keys = Object.keys(engine)
+    for (const name of retired) {
+      expect(keys, name).not.toContain(name)
+    }
+  })
+
+  it("the engine module exports none of them", async () => {
+    const engineModule = await import("../approvals/engine.js")
+    for (const name of retired) {
+      expect(Object.keys(engineModule), name).not.toContain(name)
+    }
+  })
+
+  it("the approvals module exports none of them", async () => {
+    const approvalsModule = await import("../approvals/index.js")
+    for (const name of retired) {
+      expect(Object.keys(approvalsModule), name).not.toContain(name)
+    }
+  })
+
+  it("the engine source names no channel, no vendor method", () => {
+    const source = readFileSync(fileURLToPath(new URL("../approvals/engine.ts", import.meta.url)), "utf8")
+    for (const name of retired) {
+      expect(source, name).not.toContain(name)
+    }
+  })
+
+  it("old records keep the channels they were created with (tolerant read)", async () => {
+    // A record from an earlier configuration, carrying channel ids the
+    // current registry never heard of, loads unchanged and still decides
+    // on a channel it declares and the host enables.
+    const id = "apr_legacy_channels"
+    mkdirSync(join(home, id))
+    writeFileSync(
+      join(home, id, "request.json"),
+      JSON.stringify({
+        id,
+        kind: "send",
+        title: "Legacy",
+        preview: {},
+        payloadHash: payloadSha256({ legacy: true }),
+        status: "pending",
+        requestedBy: { sessionId: "sess_old" },
+        channels: ["ui_card", "old-channel"],
+        requestedAt: new Date().toISOString(),
+      }),
+      "utf8",
+    )
+    writeFileSync(join(home, id, "payload.json"), canonicalPayloadFor({ legacy: true }), "utf8")
+    const bus = createSessionEventBus()
+    const legacyEngine = createApprovalsEngine({
+      homeDir: home,
+      sessionEvents: bus,
+      channels: ["old-channel"],
+    })
+    const record = legacyEngine.get(id)!
+    expect(record.channels).toEqual(["ui_card", "old-channel"])
+    const decided = await legacyEngine.decideByChannel(id, "approve", "old-channel", {
+      ipAddress: "x",
+      userAgent: "x",
+    })
+    expect(decided.status).toBe("approved")
+    expect(decided.decision?.channel).toBe("old-channel")
+    legacyEngine.dispose()
   })
 })

@@ -30,6 +30,7 @@ import {
 import { approvalCardResourceUri } from "../approvals/card.js"
 import { createBureauApprovalBridge } from "../approvals/bureau-bridge.js"
 import { createApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 
 const IMPORT_ID = "fixture:global:bureau-approval"
@@ -389,7 +390,7 @@ describe("Bureau approval bridge", () => {
     })
     const { approvalId, requestId } = await requestBureauApproval(h)
 
-    await h.gateway.approvals.decideWeb(approvalId, "approve", {
+    await h.gateway.approvals.decideByChannel(approvalId, "approve", WEB_CLICK_CHANNEL, {
       ipAddress: "127.0.0.1",
       userAgent: "vitest",
     })
@@ -417,7 +418,7 @@ describe("Bureau approval bridge", () => {
     const approvalId = body["approvalId"] as string
     expect(h.gateway.approvals.get(approvalId)?.kind).toBe("bureau.recipe-write")
 
-    await h.gateway.approvals.decideWeb(approvalId, "approve", {
+    await h.gateway.approvals.decideByChannel(approvalId, "approve", WEB_CLICK_CHANNEL, {
       ipAddress: "127.0.0.1",
       userAgent: "vitest",
     })
@@ -431,7 +432,7 @@ describe("Bureau approval bridge", () => {
     const h = await setup()
     const { approvalId, requestId } = await requestBureauApproval(h)
 
-    await h.gateway.approvals.decideWeb(approvalId, "deny", {
+    await h.gateway.approvals.decideByChannel(approvalId, "deny", WEB_CLICK_CHANNEL, {
       ipAddress: "127.0.0.1",
       userAgent: "vitest",
     })
@@ -449,7 +450,7 @@ describe("Bureau approval bridge", () => {
     const engine = createApprovalsEngine({
       homeDir: home,
       sessionEvents: bus,
-      webOrigins: ["https://web.example.invalid"],
+      channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
     })
     cleanups.push(() => engine.dispose())
 
@@ -496,7 +497,7 @@ describe("Bureau approval bridge", () => {
     })
     cleanups.push(() => bridgeB.dispose())
 
-    await engine.decideWeb(approvalId, "approve", {
+    await engine.decideByChannel(approvalId, "approve", WEB_CLICK_CHANNEL, {
       ipAddress: "127.0.0.1",
       userAgent: "vitest",
     })
@@ -584,7 +585,7 @@ describe("Bureau approval bridge", () => {
     const { approvalId } = await requestBureauApproval(h)
 
     await expect(
-      h.gateway.approvals.decideWeb(approvalId, "approve", {
+      h.gateway.approvals.decideByChannel(approvalId, "approve", WEB_CLICK_CHANNEL, {
         ipAddress: "127.0.0.1",
         userAgent: "vitest",
       }),
@@ -616,7 +617,7 @@ describe("Bureau approval bridge robustness", () => {
     const engine = createApprovalsEngine({
       homeDir: home,
       sessionEvents: bus,
-      webOrigins: ["https://web.example.invalid"],
+      channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
     })
     cleanups.push(() => engine.dispose())
     return { engine, bus }
@@ -666,7 +667,7 @@ describe("Bureau approval bridge robustness", () => {
   }
 
   const decide = (engine: ReturnType<typeof createApprovalsEngine>, id: string, d: "approve" | "deny" = "approve") =>
-    engine.decideWeb(id, d, { ipAddress: "127.0.0.1", userAgent: "vitest" })
+    engine.decideByChannel(id, d, WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "vitest" })
 
   it("adds the summary but no section when Bureau sends an empty preview string", async () => {
     const home = tmpHome()

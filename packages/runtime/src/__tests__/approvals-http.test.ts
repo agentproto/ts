@@ -18,6 +18,7 @@ import { createSessionEventBus } from "../session-event-bus.js"
 import { createRuntimeEvents } from "../events.js"
 import { startHttpServer } from "../http-server.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
@@ -45,8 +46,11 @@ async function withServer(
   engine = createApprovalsEngine({
     homeDir: home,
     sessionEvents: bus,
-    webOrigins,
-    ...(adapterSecret !== undefined ? { adapterChannels: ["telegram"] } : {}),
+    channels: [
+      UI_CARD_CHANNEL,
+      ...(webOrigins.length > 0 ? [WEB_CLICK_CHANNEL] : []),
+      ...(adapterSecret !== undefined ? ["telegram"] : []),
+    ],
   })
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(home, "sessions") })
   const port = await freePort()
@@ -170,7 +174,7 @@ describe("Approvals HTTP: request / list / get / consume", () => {
       )
       const waitPromise = fetch(`${base}/approvals/${record.id}/wait?timeoutMs=5000`)
       await new Promise(r => setTimeout(r, 20))
-      await engine.decideWeb(record.id, "approve", { ipAddress: "1.2.3.4", userAgent: "test" })
+      await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
       const res = await waitPromise
       expect(res.status).toBe(200)
       const body = (await res.json()) as { status: string }

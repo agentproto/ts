@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { approvalCardResourceUri, renderApprovalCardHtml } from "../approvals/card.js"
 import { connectCards, readCardHtml, runCardPage } from "./helpers/approvals-card-page.js"
 
@@ -21,7 +22,7 @@ let closeCards: (() => Promise<void>) | undefined
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "approvals-card-fit-"))
-  engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus() })
+  engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL], ticketChannel: UI_CARD_CHANNEL })
 })
 
 afterEach(async () => {
@@ -119,7 +120,7 @@ describe("approval card fits its content", () => {
   it("the decided and not-found pages also report their size", async () => {
     const id = request()
     const ticket = engine.mintCardTicket(id).ticket
-    await engine.decideByCard(id, "approve", ticket, { ipAddress: "t", userAgent: "t" })
+    await engine.decideByChannel(id, "approve", UI_CARD_CHANNEL, { ipAddress: "t", userAgent: "t" }, { ticket: ticket })
     const host = await connectCards(engine)
     closeCards = host.close
     for (const target of [id, "apr_missing"]) {

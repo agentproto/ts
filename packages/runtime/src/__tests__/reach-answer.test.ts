@@ -13,6 +13,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { approvalDedupeKey, applyReachAnswer, permissionDedupeKey, type ReachAnswerJudges } from "../reach/index.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
@@ -46,7 +47,7 @@ describe("applyReachAnswer: approvals", () => {
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "reach-answer-"))
     bus = createSessionEventBus()
-    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, adapterChannels: ["telegram"] })
+    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"] })
   })
   afterEach(() => {
     engine.dispose()

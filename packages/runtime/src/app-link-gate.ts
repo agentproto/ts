@@ -124,11 +124,12 @@ export function appLinkSessionReadAuth(
 }
 
 /** The approval routes a link can reach: read one approval, decide it
- *  through the `telegram` channel, read its files (the third constant below).
- *  Nothing else under `/approvals` (list,
+ *  through its link channel (any `POST /approvals/:id/decision/:channel`
+ *  the handler then narrows to the wired link channel), read its files
+ *  (the third constant below). Nothing else under `/approvals` (list,
  *  create, wait, consume, the `web_click` decide, another method). */
 const APPROVAL_READ_RE = /^\/approvals\/([^/]+)$/
-const APPROVAL_DECIDE_RE = /^\/approvals\/([^/]+)\/decision\/telegram$/
+const APPROVAL_DECIDE_RE = /^\/approvals\/([^/]+)\/decision\/[^/]+$/
 /** The approval's files: the list and one file (`approvals/http.ts`). `files`
  *  is a third link action, read only, same refusals as `read`. */
 const APPROVAL_FILES_RE = /^\/approvals\/([^/]+)\/attachments(?:\/[^/]+)?$/

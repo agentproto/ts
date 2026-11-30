@@ -195,7 +195,7 @@ import { createRotationTargetCheck } from "./turn-retry-eligibility.js"
 import { migrateSandboxSession } from "./session-migrate.js"
 import { createCheckpointSources } from "./checkpoint-extract.js"
 import { sweepAppRuns } from "./app-run-liveness.js"
-import { harnessCacheRetentionDays, loadConfig } from "./config.js"
+import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
 import { MESSAGE_URGENCIES, type MessageUrgency } from "./session-message.js"
 import { resolveMessagingDefaults } from "./messaging-defaults.js"
@@ -359,6 +359,9 @@ import { loadFooterSkipRepos } from "./pr-provenance-skip.js"
 import { createActivityProjector, type PrResolution, type PrStateResolver } from "./activities.js"
 import { createTaskLedger } from "./task-ledger.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.js"
+import type { ApprovalSurfaceRegistration } from "./approvals/registry.js"
+import { resolveApprovalSurfaces } from "./approvals/surfaces.js"
+export type { ApprovalDecisionAdapter } from "./approvals/surfaces.js"
 import { createBureauApprovalBridge } from "./approvals/bureau-bridge.js"
 import { approvalAttachmentDir } from "@agentproto/reach"
 import type { ApprovalRecord } from "./approvals/types.js"
@@ -2301,6 +2304,8 @@ let sentinelGithubDeliveryRulesRegistered = false
 
 export interface GatewayHandle {
   url: string
+  /** Active decision surfaces for this gateway, with their proof requirements. */
+  approvalSurfaces: readonly ApprovalSurfaceRegistration[]
   workspace: string
   workspaceFs: WorkspaceFs
   registered: readonly string[]
@@ -2755,6 +2760,7 @@ export async function createGateway(
   // webhook notifier — a brain failure never throws into the exit path.
   // Limits come from `defaults.reactions.brainIngest`, read once at boot.
   const daemonConfig = await loadConfig()
+  const approvalWiring = await resolveApprovalSurfaces(daemonConfig.approvals, CONFIG_FILE_PATH())
   const rawCodexWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeThreadIds
   const codexWakeThreadIds = Array.isArray(rawCodexWakeThreadIds) ? rawCodexWakeThreadIds : []
   const rawCodexDirectWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeDirectThreadIds
@@ -3963,25 +3969,14 @@ export async function createGateway(
   const approvalsHomeDir = persist
     ? undefined
     : mkdtempSync(join(tmpdir(), "agentproto-approvals-"))
-  // Telegram approval cards share the permission bridge's chat, user ids and
-  // alias; they exist only when the opt-in flag AND that setup are present.
   const permissionTelegramCfg = daemonConfig.approvals
-  const telegramApprovalCardsOn =
-    permissionTelegramCfg?.telegramApprovalCards === true &&
-    !!permissionTelegramCfg.permissionTelegramChatId &&
-    (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
-  // The engine knows the adapter channel only as an id: which channels exist
-  // is host configuration (`approvals.telegramBotSecret` or the in-process
-  // bridge), resolved here, never hard-coded in the engine. The
-  // implementations live in @agentproto/reach-telegram.
-  const approvalsAdapterChannels: string[] = []
-  if (telegramApprovalCardsOn || daemonConfig.approvals?.telegramBotSecret) approvalsAdapterChannels.push("telegram")
+  const { telegramCardsOn: telegramApprovalCardsOn, humanTelegramIds: approvalsHumanTelegramIds } = approvalWiring
   let reachTeller: ReachTeller | undefined
   const approvalsEngine: ApprovalsEngine = createApprovalsEngine({
     sessionEvents,
-    ...(approvalsAdapterChannels.length > 0 ? { adapterChannels: approvalsAdapterChannels } : {}),
+    channels: approvalWiring.channels,
+    ...(approvalWiring.ticketChannel ? { ticketChannel: approvalWiring.ticketChannel } : {}),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
-    webOrigins: daemonConfig.approvals?.webOrigins ?? [],
   })
 
   // Supervisor crash-notification (crash-detect PR-4). Opt-in per child
@@ -5492,12 +5487,6 @@ export async function createGateway(
         })
       : undefined
   permissionTelegram?.start()
-  // Digits only, even if a hand edit slipped past the config validation
-  // (an invalid config only warns at load). One source for the approval page
-  // route and the Telegram card bridge.
-  const approvalsHumanTelegramIds = (daemonConfig.approvals?.humanTelegramIds ?? []).filter(
-    id => typeof id === "string" && /^\d+$/.test(id),
-  )
   // The folder an approval's `preview.attachments` are relative to: only for
   // an approval opened by an installed app, inside that app's data root. One
   // resolver for the Telegram bridge and the approval page's files routes.
@@ -5734,22 +5723,10 @@ export async function createGateway(
     activityProjector,
     taskLedger,
     approvals: approvalsEngine,
-    approvalsWebOrigins: daemonConfig.approvals?.webOrigins ?? [],
-    // The adapter decide surfaces the HTTP layer serves: one per configured
-    // adapter channel. The engine has the same id enabled (see
-    // `approvalsAdapterChannels` above); the surface carries the shared
-    // secret its decide route is gated by.
-    approvalsAdapterSurfaces: [
-      {
-        channel: "telegram",
-        ...(daemonConfig.approvals?.telegramBotSecret
-          ? { secret: daemonConfig.approvals.telegramBotSecret }
-          : {}),
-      },
-    ],
-    // Digits only, even if a hand edit slipped past the config validation
-    // (an invalid config only warns at load).
+    approvalsWebOrigins: approvalWiring.webOrigins,
+    approvalsAdapterSurfaces: approvalWiring.adapterRoutes,
     approvalsHumanTelegramIds,
+    ...(approvalWiring.linkChannel ? { approvalsLinkChannel: approvalWiring.linkChannel } : {}),
     approvalsAttachmentDir: approvalFolder,
     ...(workflowRunner ? { workflowRunner } : {}),
     appRegistry,
@@ -6246,6 +6223,7 @@ export async function createGateway(
   })
 
   return {
+    approvalSurfaces: approvalWiring.surfaces,
     url: http.url,
     workspace,
     workspaceFs,

@@ -596,6 +596,10 @@ export interface ProvenanceConfig {
  * (https://agentproto.dev/docs/aip-7) for the full channel design.
  */
 export interface ApprovalsConfig {
+  /** Installed packages contributing approval decision surfaces. The daemon
+   * owner installs these trusted packages beside config.json or the runtime. */
+  decisionAdapters?: Array<{ package: string; secret: string }>
+
   /**
    * Origins allowed to decide a pending approval through `POST
    * /approvals/:id/decision` (in addition to the daemon's own per-boot
@@ -610,7 +614,7 @@ export interface ApprovalsConfig {
    * Shared secret gating the `telegram` decide route (`POST
    * /approvals/:id/decision/telegram`) — presented by a trusted bot-bridge
    * service in place of `web_click`'s browser Origin (a Telegram webhook
-   * callback has none). Default absent — `telegram` is OFF until set.
+   * callback has none). Default absent — the bridge bearer route is off.
    */
   telegramBotSecret?: string
   /**

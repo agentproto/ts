@@ -23,6 +23,7 @@ import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import type { ApprovalRecord } from "../approvals/types.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
@@ -88,10 +89,14 @@ afterEach(async () => {
 async function withServer(
   humanTelegramIds: readonly string[] | undefined,
   fn: (base: string) => Promise<void>,
+  linksOnly = false,
 ): Promise<void> {
   const bus = createSessionEventBus()
   bus.onAny(ev => events.push(ev))
-  engine = createApprovalsEngine({ homeDir: join(dir, "approvals"), sessionEvents: bus, adapterChannels: ["telegram"] })
+  // The host's wiring for a configured human link: the telegram channel is
+  // enabled by that configuration alone — no bot-bridge secret, no cards
+  // flag, no vendor switch on the engine (the closed #2971 behavior).
+  engine = createApprovalsEngine({ homeDir: join(dir, "approvals"), sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"] })
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(dir, "sessions") })
   const port = await freePort()
   const opts: RuntimeHttpServerOptions = {
@@ -105,7 +110,10 @@ async function withServer(
     meta: { workspace: process.cwd(), registered: [] },
     approvals: engine,
     approvalsWebOrigins: [],
-    approvalsAdapterSurfaces: [{ channel: "telegram", secret: BOT_SECRET }],
+    approvalsAdapterSurfaces: [
+      { channel: "telegram", ...(linksOnly ? {} : { secret: BOT_SECRET }) },
+    ],
+    approvalsLinkChannel: "telegram",
     appLinkKeyPath: keyPath,
     ...(humanTelegramIds !== undefined ? { approvalsHumanTelegramIds: humanTelegramIds } : {}),
   }
@@ -159,6 +167,19 @@ function auditLines(): string[] {
 }
 
 describe("approval link: allowed", () => {
+  it("works with a configured human link and no bot-bridge secret — the channel came from configuration alone", async () => {
+    await withServer(
+      [OWNER_TG],
+      async base => {
+        const a = requestApproval()
+        expect(a.channels).toContain("telegram")
+        expect((await getApproval(base, a.id, ownerToken(a.id))).status).toBe(200)
+        expect((await decide(base, a.id, ownerToken(a.id), "deny")).status).toBe(200)
+      },
+      true,
+    )
+  })
+
   it("reads its own approval over the tunnel with no daemon bearer", async () => {
     await withServer([OWNER_TG], async base => {
       const a = requestApproval()

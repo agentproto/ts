@@ -22,6 +22,7 @@ import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { registerApprovalTools } from "../approvals/tools.js"
 import { buildApprovalCardsServer } from "../approvals/card-surface.js"
 import { renderPendingApprovalsHtml } from "../approvals/card.js"
@@ -36,7 +37,7 @@ let engine: ApprovalsEngine
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "approvals-pending-card-"))
-  engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus() })
+  engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL], ticketChannel: UI_CARD_CHANNEL })
 })
 
 afterEach(() => {
@@ -267,7 +268,7 @@ describe("approval_pending tool", () => {
       const b = request("Pay invoice 42", { operator: true })
       const decided = request("Already done")
       const { ticket } = engine.mintCardTicket(decided)
-      await engine.decideByCard(decided, "approve", ticket, { ipAddress: "t", userAgent: "t" })
+      await engine.decideByChannel(decided, "approve", UI_CARD_CHANNEL, { ipAddress: "t", userAgent: "t" }, { ticket: ticket })
 
       const client = await connect(base, "?surface=approval-cards")
       const result = (await client.callTool({ name: "approval_pending", arguments: {} })) as {
@@ -311,7 +312,7 @@ describe("approval_card_list tool", () => {
       const b = request("Pay invoice 42", { operator: true })
       const decided = request("Already done")
       const { ticket } = engine.mintCardTicket(decided)
-      await engine.decideByCard(decided, "approve", ticket, { ipAddress: "t", userAgent: "t" })
+      await engine.decideByChannel(decided, "approve", UI_CARD_CHANNEL, { ipAddress: "t", userAgent: "t" }, { ticket: ticket })
 
       const client = await connect(base, "?surface=approval-cards")
       const items = await listCards(client)
@@ -381,7 +382,7 @@ describe("approval_card_list tool", () => {
     await withServer(async base => {
       const id = request("Done")
       const { ticket } = engine.mintCardTicket(id)
-      await engine.decideByCard(id, "deny", ticket, { ipAddress: "t", userAgent: "t" })
+      await engine.decideByChannel(id, "deny", UI_CARD_CHANNEL, { ipAddress: "t", userAgent: "t" }, { ticket: ticket })
       const client = await connect(base, "?surface=approval-cards")
       const [item] = await listCards(client, id)
       expect(item).toMatchObject({ id, status: "denied" })

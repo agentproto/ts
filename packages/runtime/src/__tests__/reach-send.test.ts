@@ -15,6 +15,7 @@ import { resolveReachTellDir } from "../reach/index.js"
 
 import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
 import { createApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { createTelegramReachAdapter, createReachTeller, registerReachTools, REACH_TELL_DAILY_LIMIT } from "../reach/index.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 
@@ -169,7 +170,7 @@ describe("the floor learns tell", () => {
       return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 })
     }) as typeof fetch
     const bus = createSessionEventBus()
-    const engine = createApprovalsEngine({ homeDir: dir, sessionEvents: bus, webOrigins: [] })
+    const engine = createApprovalsEngine({ homeDir: dir, sessionEvents: bus, channels: [UI_CARD_CHANNEL] })
     const bridge = createApprovalTelegramBridge({
       events: bus,
       engine,
