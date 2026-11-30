@@ -1,9 +1,10 @@
 /**
  * `debit`: a direct spend with no reserve first (a short call, an after-the-fact
  * charge). The core EXECUTES it on the journal's own `burn` verb, one per lot
- * drawn, expiring first then oldest. Policy comes in as named, ordered, pure
- * `rules` that decide an amount or a refusal (see `rules.ts`); they never get
- * write access to the journal.
+ * drawn, in the one shared draw order (see `order.ts`): owned lots first, the
+ * overdraft last, then soonest expiry, then oldest. Policy comes in as named,
+ * ordered, pure `rules` that decide an amount or a refusal (see `rules.ts`);
+ * they never get write access to the journal.
  *
  * Invariants no rule can lift:
  *  - one key charges once: a replay writes nothing and returns the first charge;
@@ -22,10 +23,11 @@
  * (the first outcome is not stored). The amount must be an integer. Lots are chosen by asset and the optional
  * `lotFilter` (restrictions and policies are the host's to apply there).
  */
-import { fold, floorOf, type Lot, type WalletEvent } from "@agentproto/wallet"
+import { fold, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, StoragePort } from "@agentproto/wallet/ports"
 import type { CauseEvent } from "../ports.js"
 import { serial } from "../payment.js"
+import { availableOn, drawOrder } from "./order.js"
 import { ruleProblems, runRules, type Rule, type RuleTrace } from "./rules.js"
 
 export interface DebitDeps {
@@ -93,13 +95,6 @@ const isDecision = (d: unknown): d is DebitDecision =>
   typeof d === "object" && d !== null && (("refuse" in d && typeof (d as { refuse: unknown }).refuse === "string") || ("amount" in d && typeof (d as { amount: unknown }).amount === "number"))
 
 const burnId = (key: string, lotId: string) => `${key}:burn:${lotId}`
-const drawOrder = (a: Lot, b: Lot): number => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity) || a.createdAt - b.createdAt
-
-function available(lot: Lot, now: number): number {
-  if (lot.status === "exhausted") return 0
-  if (lot.expiresAt !== undefined && lot.expiresAt <= now) return 0
-  return Math.max(0, lot.remaining - lot.reserved - floorOf(lot.floor))
-}
 
 export function createDebit(deps: DebitDeps, opts: DebitOptions): DebitEngine {
   const rules = opts.rules ?? []
@@ -120,9 +115,9 @@ export function createDebit(deps: DebitDeps, opts: DebitOptions): DebitEngine {
         }
         const now = deps.clock.nowMs()
         const lots = fold(events, now)
-          .filter(l => l.asset === opts.asset && available(l, now) > 0 && (opts.lotFilter?.(l) ?? true))
+          .filter(l => l.asset === opts.asset && availableOn(l, now) > 0 && (opts.lotFilter?.(l) ?? true))
           .sort(drawOrder)
-        const spendable = lots.reduce((s, l) => s + available(l, now), 0)
+        const spendable = lots.reduce((s, l) => s + availableOn(l, now), 0)
 
         let target = want
         let decidedBy: string | undefined
@@ -150,7 +145,7 @@ export function createDebit(deps: DebitDeps, opts: DebitOptions): DebitEngine {
         const out: CauseEvent[] = []
         for (const l of lots) {
           if (need <= 0) break
-          const part = Math.min(need, available(l, now))
+          const part = Math.min(need, availableOn(l, now))
           out.push({
             id: burnId(key, l.id), accountId, kind: "burn", asset: l.asset, partitionId: l.partitionId, restriction: l.restriction,
             amount: part, lotId: l.id, correlationId: key, intent: "passive", occurredAt: now, ...(cause ? { cause } : {}),

@@ -7,9 +7,10 @@
  * parent is an error. There is no cascade: when the payer cannot pay, nobody
  * else does.
  */
-import { fold, floorOf } from "@agentproto/wallet"
+import { fold } from "@agentproto/wallet"
 import type { StoragePort } from "@agentproto/wallet/ports"
 import type { BillingHandle } from "./define-billing-manifest.js"
+import { availableOn, drawOrder, ownedOn } from "./spend/order.js"
 
 export interface AccountNode {
   id: string
@@ -80,6 +81,12 @@ export async function resolvePayerWith(
  * freeze, an open hold). A lot minted with a `floor` (a bounded short position,
  * `null` for an unbounded one) can be spent below zero down to that floor, the
  * same bound the journal enforces on commit, so its headroom counts too.
+ *
+ * The check runs through the one draw order (`spend/order.ts`): the lots are
+ * walked owned first, the overdraft last, the order `debit` and `holds` draw
+ * in. The sum is order-independent; the walk pins the shared order anyway, so
+ * the affordability check and the draw it authorizes read the journal one way
+ * and a per-lot policy layered on the walk sees the same order as the draw.
  */
 export async function canPay(
   manifest: BillingHandle,
@@ -90,10 +97,10 @@ export async function canPay(
   /** Overrides the manifest's `payer.affordability` for this call. */
   affordability?: "balance" | "spendable",
 ): Promise<boolean> {
-  const lots = fold(await storage.loadEvents(payerId), now).filter(
-    l => l.asset === manifest.primaryAsset && !(l.expiresAt !== undefined && l.expiresAt <= now),
-  )
+  const lots = fold(await storage.loadEvents(payerId), now)
+    .filter(l => l.asset === manifest.primaryAsset)
+    .sort(drawOrder)
   const mode = affordability ?? manifest.payer.affordability ?? "balance"
-  const held = lots.reduce((s, l) => s + l.remaining - (mode === "spendable" ? l.reserved : 0) - floorOf(l.floor), 0)
+  const held = lots.reduce((s, l) => s + (mode === "spendable" ? availableOn(l, now) : ownedOn(l, now)), 0)
   return held >= amount
 }

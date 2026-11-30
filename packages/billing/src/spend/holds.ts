@@ -3,7 +3,7 @@
  * real cost capped to what was reserved, release when the action fails or the
  * process dies. Verbs are the journal's own: `reserve`, `capture`, `release`.
  *
- *   hold        -> `reserve` on the lots that can pay (expiring first, oldest first)
+ *   hold        -> `reserve` on the lots that can pay (owned first, the overdraft last, then soonest expiry, then oldest)
  *   settle      -> `capture` min(actual, reserved), `release` the rest (one commit)
  *   release     -> `release` everything that is still held
  *   sweep       -> release the holds a crash left open
@@ -22,9 +22,10 @@
  * writes nothing twice. Nothing here prices anything: the caller converts
  * usage into minor units of the asset.
  */
-import { fold, floorOf, type Lot, type WalletEvent } from "@agentproto/wallet"
+import { fold, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, StoragePort } from "@agentproto/wallet/ports"
 import { serial } from "../payment.js"
+import { availableOn, drawOrder } from "./order.js"
 
 export interface HoldDeps {
   storage: StoragePort
@@ -43,9 +44,6 @@ export interface HoldOptions {
   /** When the account cannot cover the whole amount, hold what it has if that is at least this much. Default: all or nothing. */
   minToStart?: number
 }
-
-/** The draw order: soonest to expire first, then oldest. */
-const lotOrder = (a: Lot, b: Lot): number => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity) || a.createdAt - b.createdAt
 
 export interface HoldDraw {
   lotId: string
@@ -115,12 +113,6 @@ const reserveId = (key: string, lotId: string) => `${key}:reserve:${lotId}`
 const captureId = (key: string, lotId: string) => `${key}:capture:${lotId}`
 const releaseId = (key: string, lotId: string) => `${key}:release:${lotId}`
 
-function available(lot: Lot, now: number): number {
-  if (lot.status === "exhausted") return 0
-  if (lot.expiresAt !== undefined && lot.expiresAt <= now) return 0
-  return Math.max(0, lot.remaining - lot.reserved - floorOf(lot.floor))
-}
-
 function drawsOf(events: WalletEvent[], key: string): HoldDraw[] {
   return events
     .filter(e => e.kind === "reserve" && e.correlationId === key)
@@ -186,16 +178,16 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
         }
         const now = deps.clock.nowMs()
         const lots = fold(events, now)
-          .filter(l => l.asset === opts.asset && available(l, now) > 0 && (opts.lotFilter?.(l) ?? true))
-          .sort(lotOrder)
-        const spendable = lots.reduce((s, l) => s + available(l, now), 0)
+          .filter(l => l.asset === opts.asset && availableOn(l, now) > 0 && (opts.lotFilter?.(l) ?? true))
+          .sort(drawOrder)
+        const spendable = lots.reduce((s, l) => s + availableOn(l, now), 0)
         const take = spendable >= want ? want : opts.minToStart !== undefined && spendable >= opts.minToStart && spendable > 0 ? spendable : 0
         if (take === 0) return { ok: false as const, status: "denied" as const, reason: "insufficient_funds" as const }
         let need = take
         const out: WalletEvent[] = []
         for (const l of lots) {
           if (need <= 0) break
-          const part = Math.min(need, available(l, now))
+          const part = Math.min(need, availableOn(l, now))
           out.push({ id: reserveId(key, l.id), accountId, kind: "reserve", asset: l.asset, partitionId: l.partitionId, restriction: l.restriction, amount: part, lotId: l.id, correlationId: key, intent, occurredAt: now })
           need -= part
         }
