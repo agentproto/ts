@@ -195,7 +195,7 @@ import { createRotationTargetCheck } from "./turn-retry-eligibility.js"
 import { migrateSandboxSession } from "./session-migrate.js"
 import { createCheckpointSources } from "./checkpoint-extract.js"
 import { sweepAppRuns } from "./app-run-liveness.js"
-import { harnessCacheRetentionDays, loadConfig } from "./config.js"
+import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
 import { MESSAGE_URGENCIES, type MessageUrgency } from "./session-message.js"
 import { resolveMessagingDefaults } from "./messaging-defaults.js"
@@ -326,7 +326,7 @@ import { IMPORTED_MCPS_PATH, loadImportedMcps } from "./mcp-imports.js"
 import { resolveImportConnection } from "./mcp-import-resolve.js"
 import { sessionHoldsApproval } from "./approvals/session-hold.js"
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
-import { createPermissionTelegramBridge, APPROVAL_CHANNEL as TELEGRAM_APPROVAL_CHANNEL } from "@agentproto/reach-telegram"
+import { createPermissionTelegramBridge } from "@agentproto/reach-telegram"
 import { createWorkflowRunner } from "./workflow-runner.js"
 import { createReviewRunner } from "./review-runner.js"
 import { createReviewLedger } from "./review-ledger.js"
@@ -359,16 +359,9 @@ import { loadFooterSkipRepos } from "./pr-provenance-skip.js"
 import { createActivityProjector, type PrResolution, type PrStateResolver } from "./activities.js"
 import { createTaskLedger } from "./task-ledger.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.js"
-import {
-  registerApprovalChannel,
-  registerApprovalSurface,
-  NATIVE_ACTIONS_FORM,
-  PAGE_FORM,
-  UI_CARD_CHANNEL,
-  UI_CARD_FORM,
-  WEBVIEW_FORM,
-  WEB_CLICK_CHANNEL,
-} from "./approvals/registry.js"
+import type { ApprovalSurfaceRegistration } from "./approvals/registry.js"
+import { resolveApprovalSurfaces } from "./approvals/surfaces.js"
+export type { ApprovalDecisionAdapter } from "./approvals/surfaces.js"
 import { createBureauApprovalBridge } from "./approvals/bureau-bridge.js"
 import { approvalAttachmentDir } from "@agentproto/reach"
 import type { ApprovalRecord } from "./approvals/types.js"
@@ -2311,6 +2304,8 @@ let sentinelGithubDeliveryRulesRegistered = false
 
 export interface GatewayHandle {
   url: string
+  /** Active decision surfaces for this gateway, with their proof requirements. */
+  approvalSurfaces: readonly ApprovalSurfaceRegistration[]
   workspace: string
   workspaceFs: WorkspaceFs
   registered: readonly string[]
@@ -2765,6 +2760,7 @@ export async function createGateway(
   // webhook notifier — a brain failure never throws into the exit path.
   // Limits come from `defaults.reactions.brainIngest`, read once at boot.
   const daemonConfig = await loadConfig()
+  const approvalWiring = await resolveApprovalSurfaces(daemonConfig.approvals, CONFIG_FILE_PATH())
   const rawCodexWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeThreadIds
   const codexWakeThreadIds = Array.isArray(rawCodexWakeThreadIds) ? rawCodexWakeThreadIds : []
   const rawCodexDirectWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeDirectThreadIds
@@ -3973,60 +3969,13 @@ export async function createGateway(
   const approvalsHomeDir = persist
     ? undefined
     : mkdtempSync(join(tmpdir(), "agentproto-approvals-"))
-  // Telegram approval cards share the permission bridge's chat, user ids and
-  // alias; they exist only when the opt-in flag AND that setup are present.
   const permissionTelegramCfg = daemonConfig.approvals
-  const telegramApprovalCardsOn =
-    permissionTelegramCfg?.telegramApprovalCards === true &&
-    !!permissionTelegramCfg.permissionTelegramChatId &&
-    (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
-  // Digits only, even if a hand edit slipped past the config validation
-  // (an invalid config only warns at load). One source for the approval
-  // page route, the Telegram card bridge and the channel list below.
-  const approvalsHumanTelegramIds = (daemonConfig.approvals?.humanTelegramIds ?? []).filter(
-    id => typeof id === "string" && /^\d+$/.test(id),
-  )
-  // Which channels exist is host configuration (AIP-7's amendment: channels
-  // and surfaces are registered, not hardcoded). The registry carries the
-  // ids and their actor proofs; the engine only stores the ids the host
-  // enables — it knows none by name, so a new channel is configuration
-  // plus an adapter package, zero engine diff. The reference channels are
-  // pre-registered by the registry module; the Telegram channel registers
-  // here, under the adapter package's own id, when one of its deciding
-  // surfaces is configured: the bot-bridge decide route (its shared
-  // secret), the native cards (the bridge's verified chat/user
-  // allow-lists), or a human approval link (an AIP-53 link token verified
-  // against the allowlist above) — a link with no bot bridge still
-  // decides, so that configuration alone enables the channel.
-  const approvalsWebOrigins = daemonConfig.approvals?.webOrigins ?? []
-  const telegramApprovalChannelOn =
-    telegramApprovalCardsOn ||
-    !!daemonConfig.approvals?.telegramBotSecret ||
-    approvalsHumanTelegramIds.length > 0
-  if (telegramApprovalChannelOn) {
-    registerApprovalChannel({
-      id: TELEGRAM_APPROVAL_CHANNEL,
-      proof: "messaging_identity",
-      description:
-        "The Telegram adapter's verified chat and user allow-lists, or an AIP-53 link token's verified claims.",
-    })
-  }
-  const approvalsEnabledChannels: string[] = [UI_CARD_CHANNEL]
-  if (approvalsWebOrigins.length > 0) approvalsEnabledChannels.push(WEB_CLICK_CHANNEL)
-  if (telegramApprovalChannelOn) approvalsEnabledChannels.push(TELEGRAM_APPROVAL_CHANNEL)
-  // The surfaces this daemon serves: the declared couplings of a channel
-  // and a form. Every one of them funnels its answer back through the
-  // engine's single decide entry, with the same AIP-7 guarantees.
-  registerApprovalSurface({ channel: UI_CARD_CHANNEL, form: UI_CARD_FORM })
-  if (approvalsWebOrigins.length > 0) registerApprovalSurface({ channel: WEB_CLICK_CHANNEL, form: PAGE_FORM })
-  if (telegramApprovalChannelOn) {
-    registerApprovalSurface({ channel: TELEGRAM_APPROVAL_CHANNEL, form: NATIVE_ACTIONS_FORM })
-    registerApprovalSurface({ channel: TELEGRAM_APPROVAL_CHANNEL, form: WEBVIEW_FORM })
-  }
+  const { telegramCardsOn: telegramApprovalCardsOn, humanTelegramIds: approvalsHumanTelegramIds } = approvalWiring
   let reachTeller: ReachTeller | undefined
   const approvalsEngine: ApprovalsEngine = createApprovalsEngine({
     sessionEvents,
-    channels: approvalsEnabledChannels,
+    channels: approvalWiring.channels,
+    ...(approvalWiring.ticketChannel ? { ticketChannel: approvalWiring.ticketChannel } : {}),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
   })
 
@@ -5774,25 +5723,10 @@ export async function createGateway(
     activityProjector,
     taskLedger,
     approvals: approvalsEngine,
-    approvalsWebOrigins: daemonConfig.approvals?.webOrigins ?? [],
-    // The adapter decide surfaces the HTTP layer serves: one per configured
-    // adapter channel. The engine has the same id enabled (see
-    // `approvalsAdapterChannels` above); the surface carries the shared
-    // secret its decide route is gated by.
-    approvalsAdapterSurfaces: [
-      {
-        channel: TELEGRAM_APPROVAL_CHANNEL,
-        ...(daemonConfig.approvals?.telegramBotSecret
-          ? { secret: daemonConfig.approvals.telegramBotSecret }
-          : {}),
-      },
-    ],
-    // Digits only, even if a hand edit slipped past the config validation
-    // (an invalid config only warns at load).
+    approvalsWebOrigins: approvalWiring.webOrigins,
+    approvalsAdapterSurfaces: approvalWiring.adapterRoutes,
     approvalsHumanTelegramIds,
-    // The channel an approval link decides as — the adapter package's own
-    // id, wired (not hardcoded in the HTTP layer).
-    ...(telegramApprovalChannelOn ? { approvalsLinkChannel: TELEGRAM_APPROVAL_CHANNEL } : {}),
+    ...(approvalWiring.linkChannel ? { approvalsLinkChannel: approvalWiring.linkChannel } : {}),
     approvalsAttachmentDir: approvalFolder,
     ...(workflowRunner ? { workflowRunner } : {}),
     appRegistry,
@@ -6289,6 +6223,7 @@ export async function createGateway(
   })
 
   return {
+    approvalSurfaces: approvalWiring.surfaces,
     url: http.url,
     workspace,
     workspaceFs,

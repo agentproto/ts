@@ -113,6 +113,8 @@ export interface ApprovalsEngineOptions {
    *  channel: every new request's `channels` is empty and every decide is
    *  refused. A request narrows this set, it never widens it. */
   channels?: readonly string[]
+  /** The channel whose decisions require an engine-issued one-time ticket. */
+  ticketChannel?: string
 }
 
 /** Same requester? Used by `consume`'s `not_requester` check — the
@@ -211,6 +213,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (!enabledChannels.includes(channel)) enabledChannels.push(channel)
   }
 
+  const { ticketChannel } = opts
   const approvals = loadAllApprovals(homeDir)
   const cardTickets = loadAllCardTickets(homeDir)
   const waiters = new Map<string, Array<(record: ApprovalRecord) => void>>()
@@ -418,9 +421,12 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     evidence: ApprovalDecideEvidence,
     proof?: { ticket: string },
   ): Promise<ApprovalRecord> => {
-    // Burned synchronously, before the decide: a wrong guess kills the
-    // real ticket too, and the ticket's hash rides the signature evidence
-    // (every proof-less channel records a fresh random token instead).
+    // Guard the channel before touching tickets. A guess on the ticket
+    // channel burns the stored ticket synchronously, and a successful
+    // ticket contributes its hash to the signature evidence.
+    const needsTicket = channel === ticketChannel
+    if (needsTicket && !proof) throw new CardTicketError("missing", "this channel requires a decision ticket")
+    if (!needsTicket && proof) throw new CardTicketError("mismatch", "this channel does not accept decision tickets")
     const signedUrlToken = proof ? takeCardTicket(id, proof.ticket) : randomBytes(16).toString("hex")
     const record = decideCore(id, decision, channel, evidence.actorId)
     return finishDecide(record, evidence, signedUrlToken)

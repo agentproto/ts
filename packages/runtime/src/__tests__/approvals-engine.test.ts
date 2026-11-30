@@ -28,7 +28,6 @@ import {
   getApprovalForm,
   listApprovalChannels,
   registerApprovalChannel,
-  registerApprovalForm,
   registerApprovalSurface,
   resetApprovalsRegistryForTests,
   surfacesForApprovalChannel,
@@ -49,6 +48,7 @@ beforeEach(() => {
     homeDir: home,
     sessionEvents: bus,
     channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
+    ticketChannel: UI_CARD_CHANNEL,
   })
 })
 
@@ -222,7 +222,7 @@ describe("ApprovalsEngine: channel gating", () => {
 
   it("a channel is enabled only when the host's configuration names it", () => {
     const bus = createSessionEventBus()
-    const narrowEngine = createApprovalsEngine({ homeDir: home + "-off", sessionEvents: bus, channels: [UI_CARD_CHANNEL] })
+    const narrowEngine = createApprovalsEngine({ homeDir: home + "-off", sessionEvents: bus, channels: [UI_CARD_CHANNEL], ticketChannel: UI_CARD_CHANNEL })
     expect(narrowEngine.enabledChannels).toEqual([UI_CARD_CHANNEL])
     narrowEngine.dispose()
   })
@@ -600,30 +600,7 @@ describe("ApprovalsEngine: the open channel/form/surface registry", () => {
     expect(() => registerApprovalChannel({ id: "signal", proof: "link_token" })).toThrow(/already registered/)
   })
 
-  it("a NEW channel appears by configuration alone — no engine change, no vendor flag", async () => {
-    resetApprovalsRegistryForTests()
-    registerApprovalChannel({ id: "signal", proof: "messaging_identity" })
-    registerApprovalForm({ id: "signal-form", description: "whatever the adapter renders" })
-    registerApprovalSurface({ channel: "signal", form: "signal-form" })
-    // "Configuration": the host enables the channel id when it wires the engine.
-    const bus = createSessionEventBus()
-    const sigEngine = createApprovalsEngine({
-      homeDir: home + "-signal",
-      sessionEvents: bus,
-      channels: [UI_CARD_CHANNEL, "signal"],
-    })
-    const record = sigEngine.request({ kind: "k", title: "t", preview, payload: { a: 1 } }, requester)
-    expect(record.channels).toContain("signal")
-    const decided = await sigEngine.decideByChannel(record.id, "approve", "signal", {
-      ipAddress: "x",
-      userAgent: "signal-adapter",
-      actorId: "user-on-signal",
-    })
-    expect(decided.status).toBe("approved")
-    expect(decided.decision?.channel).toBe("signal")
-    expect(decided.decision?.actorId).toBe("user-on-signal")
-    sigEngine.dispose()
-  })
+
 })
 
 describe("ApprovalsEngine: no surface id, no vendor method (REACH étape 3)", () => {

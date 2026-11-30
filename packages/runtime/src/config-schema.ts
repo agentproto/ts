@@ -574,8 +574,14 @@ const provenanceConfigSchema: z.ZodType<ProvenanceConfig> = z
 /** A numeric Telegram user id, digits only (`approvals.humanTelegramIds`). */
 const telegramUserIdString = z.string().regex(/^\d+$/, "a Telegram user id is digits only")
 
+export const approvalDecisionAdaptersSchema = z.array(z.object({
+  package: z.string().regex(/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/),
+  secret: z.string().min(1),
+}))
+
 const approvalsConfigSchema: z.ZodType<ApprovalsConfig> = z
   .object({
+    decisionAdapters: approvalDecisionAdaptersSchema.optional(),
     webOrigins: z.array(z.string()).optional(),
     telegramBotSecret: z.string().optional(),
     permissionTelegramChatId: z.string().optional(),
@@ -1318,6 +1324,16 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     default: [],
   },
   {
+    path: "approvals.decisionAdapters",
+    schema: approvalDecisionAdaptersSchema,
+    apply: "restart",
+    secretFields: ["secret"],
+    writable: false,
+    section: "daemon",
+    label: "Approval decision adapters",
+    help: "Owner-installed packages exporting approvalDecisionAdapter and their bridge bearer credentials. Install packages in the config directory's node_modules or alongside the runtime.",
+  },
+  {
     path: "approvals.telegramBotSecret",
     schema: str,
     apply: "restart",
@@ -1325,7 +1341,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: false,
     section: "daemon",
     label: "Approval telegram bot secret",
-    help: "Shared bearer secret gating POST /approvals/:id/decision/telegram (telegram channel). A Telegram webhook callback has no browser Origin to check, so this secret IS the credential, held only by the trusted bot-bridge service. Unset (default) turns the channel off entirely.",
+    help: "Shared bearer secret gating POST /approvals/:id/decision/telegram (telegram channel). A Telegram webhook callback has no browser Origin to check, so this secret IS the credential, held only by the trusted bot-bridge service. Unset (default) disables the bridge bearer route.",
   },
   {
     path: "approvals.permissionTelegramChatId",

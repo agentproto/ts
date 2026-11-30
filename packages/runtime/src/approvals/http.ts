@@ -73,6 +73,9 @@ export interface AdapterDecisionSurface {
   /** The shared secret a trusted bridge service presents in place of
    *  `web_click`'s Origin check. */
   secret?: string
+  /** Verify the adapter's actor evidence for this exact decision. */
+  verifyActor?: (body: unknown, context: { approvalId: string; decision: "approve" | "deny" }) =>
+    string | undefined | Promise<string | undefined>
 }
 
 export interface ApprovalsHttpAuth {
@@ -514,7 +517,14 @@ export async function handleApprovals(
     const userAgentHeader = req.headers["user-agent"]
     const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : "unknown"
     try {
-      const record = await engine.decideByChannel(id, decision, channel, { ipAddress, userAgent })
+      const actorId = await surface.verifyActor?.(body, { approvalId: id, decision })
+      if (surface.verifyActor && (typeof actorId !== "string" || !actorId.trim())) {
+        json(res, 403, { error: "forbidden_actor" })
+        return true
+      }
+      const record = await engine.decideByChannel(id, decision, channel, {
+        ipAddress, userAgent, ...(actorId ? { actorId } : {}),
+      })
       json(res, 200, record)
     } catch (err) {
       if (err instanceof ApprovalError) json(res, errorStatus(err.code), { error: err.code, message: err.message })

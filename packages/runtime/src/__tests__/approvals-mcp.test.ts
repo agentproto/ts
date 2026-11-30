@@ -33,6 +33,7 @@ beforeEach(() => {
     homeDir: home,
     sessionEvents: bus,
     channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
+    ticketChannel: UI_CARD_CHANNEL,
   })
 })
 

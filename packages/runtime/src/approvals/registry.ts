@@ -17,19 +17,8 @@
  * channel may offer several forms; the same request must be decidable
  * from any of them with the same guarantees.
  *
- * Registration makes an id EXIST; it never makes it decide. Which
- * channels a request may be decided on remains the request's own
- * `channels` list, narrowed by the channels the host enabled at engine
- * construction — the engine never reads this module. The host resolves
- * which channels its configuration enables and passes the ids to
- * `createApprovalsEngine`; adapter channels register here from the host's
- * wiring (the adapter package owns its id), so a new channel appears by
- * configuration plus an adapter package, with zero engine diff.
- *
- * The AIP-7 reference channels (`web_click`, `ui_card`) and the reference
- * forms are registered at module load: they are spec constants, not
- * vendor names. Existing approval records keep the channel ids they were
- * created with; readers stay tolerant of earlier ids.
+ * A gateway owns its registry. Its active surfaces determine the available
+ * decision channels; persisted approval records retain their original ids.
  */
 
 /** How a channel proves its actor (AIP-7 amendment reference proofs). An
@@ -62,6 +51,10 @@ export interface ApprovalSurfaceRegistration {
   /** A registered form id. */
   form: string
   description?: string
+  /** Actor proof for this surface when it differs from the channel default. */
+  proof?: ApprovalActorProofKind
+  /** Other credentials accepted for the same rendering. */
+  alternativeProofs?: readonly ApprovalActorProofKind[]
 }
 
 /** The AIP-7 base spec's two reference channels. */
@@ -75,117 +68,143 @@ export const PAGE_FORM = "page"
 export const UI_CARD_FORM = "ui_card"
 export const LINK_FORM = "link"
 
-const channels = new Map<string, ApprovalChannelRegistration>()
-const forms = new Map<string, ApprovalFormRegistration>()
-const surfaces = new Map<string, ApprovalSurfaceRegistration>()
+export function createApprovalRegistry() {
+  const channels = new Map<string, ApprovalChannelRegistration>()
+  const forms = new Map<string, ApprovalFormRegistration>()
+  const surfaces = new Map<string, ApprovalSurfaceRegistration>()
 
-function registerChannel(reg: ApprovalChannelRegistration): void {
-  const id = reg.id.trim()
-  if (!id) throw new Error("an approval channel needs a non-empty id")
-  if (!reg.proof) throw new Error(`approval channel "${id}" needs an actor proof`)
-  const existing = channels.get(id)
-  if (existing) {
-    if (existing.proof !== reg.proof) {
-      throw new Error(`approval channel "${id}" is already registered with proof "${existing.proof}"`)
+  function registerChannel(reg: ApprovalChannelRegistration): void {
+    const id = reg.id.trim()
+    if (!id) throw new Error("an approval channel needs a non-empty id")
+    if (!reg.proof) throw new Error(`approval channel "${id}" needs an actor proof`)
+    const existing = channels.get(id)
+    if (existing) {
+      if (existing.proof !== reg.proof) {
+        throw new Error(`approval channel "${id}" is already registered with proof "${existing.proof}"`)
+      }
+      return
     }
-    return
+    channels.set(id, { ...reg, id })
   }
-  channels.set(id, { ...reg, id })
-}
 
-function registerForm(reg: ApprovalFormRegistration): void {
-  const id = reg.id.trim()
-  if (!id) throw new Error("an approval form needs a non-empty id")
-  if (forms.has(id)) return
-  forms.set(id, { ...reg, id })
-}
-
-function surfaceKey(channel: string, form: string): string {
-  return `${channel}\u0000${form}`
-}
-
-function registerSurface(reg: ApprovalSurfaceRegistration): void {
-  const channel = reg.channel.trim()
-  const form = reg.form.trim()
-  if (!channel || !form) throw new Error("an approval surface needs a channel and a form")
-  if (!channels.has(channel)) {
-    throw new Error(`approval surface: channel "${channel}" is not registered`)
+  function registerForm(reg: ApprovalFormRegistration): void {
+    const id = reg.id.trim()
+    if (!id) throw new Error("an approval form needs a non-empty id")
+    if (forms.has(id)) return
+    forms.set(id, { ...reg, id })
   }
-  if (!forms.has(form)) {
-    throw new Error(`approval surface: form "${form}" is not registered`)
+
+  function surfaceKey(channel: string, form: string): string {
+    return `${channel}\u0000${form}`
   }
-  const key = surfaceKey(channel, form)
-  if (surfaces.has(key)) return
-  surfaces.set(key, { ...reg, channel, form })
-}
 
-/** Register a channel. Idempotent for an identical id+proof pair; a
- *  re-registration with a different proof is a wiring error and throws. */
-export function registerApprovalChannel(reg: ApprovalChannelRegistration): void {
-  registerChannel(reg)
-}
+  function registerSurface(reg: ApprovalSurfaceRegistration): void {
+    const channel = reg.channel.trim()
+    const form = reg.form.trim()
+    if (!channel || !form) throw new Error("an approval surface needs a channel and a form")
+    if (!channels.has(channel)) {
+      throw new Error(`approval surface: channel "${channel}" is not registered`)
+    }
+    if (!forms.has(form)) {
+      throw new Error(`approval surface: form "${form}" is not registered`)
+    }
+    const key = surfaceKey(channel, form)
+    if (surfaces.has(key)) return
+    surfaces.set(key, { ...reg, channel, form })
+  }
 
-/** Register a rendering form. Idempotent by id. */
-export function registerApprovalForm(reg: ApprovalFormRegistration): void {
-  registerForm(reg)
-}
+  /** Register a channel. Idempotent for an identical id+proof pair; a
+   *  re-registration with a different proof is a wiring error and throws. */
+  function registerApprovalChannel(reg: ApprovalChannelRegistration): void {
+    registerChannel(reg)
+  }
 
-/** Register a surface — the declared coupling of a channel and a form.
- *  Both must already be registered: a surface never introduces an id on
- *  either axis. Idempotent per channel+form pair. */
-export function registerApprovalSurface(reg: ApprovalSurfaceRegistration): void {
-  registerSurface(reg)
-}
+  /** Register a rendering form. Idempotent by id. */
+  function registerApprovalForm(reg: ApprovalFormRegistration): void {
+    registerForm(reg)
+  }
 
-export function getApprovalChannel(id: string): ApprovalChannelRegistration | undefined {
-  return channels.get(id)
-}
+  /** Register a surface — the declared coupling of a channel and a form.
+   *  Both must already be registered: a surface never introduces an id on
+   *  either axis. Idempotent per channel+form pair. */
+  function registerApprovalSurface(reg: ApprovalSurfaceRegistration): void {
+    registerSurface(reg)
+  }
 
-export function getApprovalForm(id: string): ApprovalFormRegistration | undefined {
-  return forms.get(id)
-}
+  function getApprovalChannel(id: string): ApprovalChannelRegistration | undefined {
+    return channels.get(id)
+  }
 
-export function listApprovalChannels(): ApprovalChannelRegistration[] {
-  return Array.from(channels.values())
-}
+  function getApprovalForm(id: string): ApprovalFormRegistration | undefined {
+    return forms.get(id)
+  }
 
-export function listApprovalForms(): ApprovalFormRegistration[] {
-  return Array.from(forms.values())
-}
+  function listApprovalChannels(): ApprovalChannelRegistration[] {
+    return Array.from(channels.values())
+  }
 
-export function listApprovalSurfaces(): ApprovalSurfaceRegistration[] {
-  return Array.from(surfaces.values())
-}
+  function listApprovalForms(): ApprovalFormRegistration[] {
+    return Array.from(forms.values())
+  }
 
-/** Every surface a channel offers (the forms its environment renders). */
-export function surfacesForApprovalChannel(id: string): ApprovalSurfaceRegistration[] {
-  return Array.from(surfaces.values()).filter(s => s.channel === id)
-}
+  function listApprovalSurfaces(): ApprovalSurfaceRegistration[] {
+    return Array.from(surfaces.values())
+  }
 
-/** Empty the registry and re-register the AIP-7 reference channels and
- *  forms — tests isolate themselves from whatever another test file
- *  registered in the same process. */
-export function resetApprovalsRegistryForTests(): void {
-  channels.clear()
-  forms.clear()
-  surfaces.clear()
+  /** Every surface a channel offers (the forms its environment renders). */
+  function surfacesForApprovalChannel(id: string): ApprovalSurfaceRegistration[] {
+    return Array.from(surfaces.values()).filter(s => s.channel === id)
+  }
+
+  /** Empty the registry and re-register the AIP-7 reference channels and
+   *  forms — tests isolate themselves from whatever another test file
+   *  registered in the same process. */
+  function resetApprovalsRegistryForTests(): void {
+    channels.clear()
+    forms.clear()
+    surfaces.clear()
+    registerReferenceApprovals()
+  }
+
+  function registerReferenceApprovals(): void {
+    registerChannel({
+      id: WEB_CLICK_CHANNEL,
+      proof: "origin_allowlist",
+      description: "A browser Origin in the configured allowlist plus the host's own credential.",
+    })
+    registerChannel({
+      id: UI_CARD_CHANNEL,
+      proof: "one_time_ticket",
+      description: "A one-time ticket bound to a rendered card, minted while the request is pending.",
+    })
+    for (const form of [NATIVE_ACTIONS_FORM, WEBVIEW_FORM, PAGE_FORM, UI_CARD_FORM, LINK_FORM]) {
+      registerForm({ id: form })
+    }
+  }
   registerReferenceApprovals()
-}
-
-function registerReferenceApprovals(): void {
-  registerChannel({
-    id: WEB_CLICK_CHANNEL,
-    proof: "origin_allowlist",
-    description: "A browser Origin in the configured allowlist plus the host's own credential.",
-  })
-  registerChannel({
-    id: UI_CARD_CHANNEL,
-    proof: "one_time_ticket",
-    description: "A one-time ticket bound to a rendered card, minted while the request is pending.",
-  })
-  for (const form of [NATIVE_ACTIONS_FORM, WEBVIEW_FORM, PAGE_FORM, UI_CARD_FORM, LINK_FORM]) {
-    registerForm({ id: form })
+  return {
+    registerApprovalChannel,
+    registerApprovalForm,
+    registerApprovalSurface,
+    getApprovalChannel,
+    getApprovalForm,
+    listApprovalChannels,
+    listApprovalForms,
+    listApprovalSurfaces,
+    surfacesForApprovalChannel,
+    resetApprovalsRegistryForTests,
   }
 }
 
-registerReferenceApprovals()
+export const {
+  registerApprovalChannel,
+  registerApprovalForm,
+  registerApprovalSurface,
+  getApprovalChannel,
+  getApprovalForm,
+  listApprovalChannels,
+  listApprovalForms,
+  listApprovalSurfaces,
+  surfacesForApprovalChannel,
+  resetApprovalsRegistryForTests,
+} = createApprovalRegistry()

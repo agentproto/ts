@@ -75,20 +75,7 @@ describe("the Telegram bridges' wiring in index.ts", () => {
     expect(call).toContain("buildApprovalUrl")
   })
 
-  it("enables the telegram channel from host configuration, links alone included", () => {
-    // The adapter package owns the id; the host registers it and passes the
-    // enabled ids to the engine, which knows none by name.
-    expect(source).toContain("TELEGRAM_APPROVAL_CHANNEL")
-    expect(source).toContain("channels: approvalsEnabledChannels")
-    // A configured human approval link (no bot bridge, no cards) enables the
-    // channel too — the link's verified claims are a deciding surface.
-    expect(source).toMatch(/telegramApprovalChannelOn =[\s\S]*?approvalsHumanTelegramIds\.length > 0/)
-  })
 
-  it("serves the telegram decide route through the adapter-surface registry", () => {
-    expect(source).toContain("approvalsAdapterSurfaces:")
-    expect(source).toContain("channel: TELEGRAM_APPROVAL_CHANNEL")
-  })
 })
 
 describe("the real engine behind the adapter's seams", () => {
