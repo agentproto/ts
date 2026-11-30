@@ -641,3 +641,67 @@ access `none`; no counters; default pace one request per second per host.
 collect run --source web --subject docs --query https://example.com/post
 ```
 
+### `hackernews`: a search, its submissions, their articles and their submitters
+
+Capability `search` and `author-profile`; transport `http` only (the public
+search API needs no key); access `none`; counters `points` (primary) and
+`comments`; default pace one request per second per host.
+
+- **Plan.** One task per query of a source: `queries[].text` is the search
+  text and `queries[].subject` labels the items (the same search text asked
+  twice is one task whose subjects are merged). `options.limit` (default 5,
+  at most 50) and `options.tags` (default `story`) shape the search. An empty
+  query becomes a task that fails visibly instead of being dropped.
+- **Fetch.** The search answer is stored as it came. Each hit queues the
+  submitter's page and, when the submission links to an article, the article
+  itself with `webTask` (the task id is the canonical URL, so two submissions
+  of the same page read it once). The article is read over http, extracted
+  with the same machinery as the `web` connector, and a blocked or unreadable
+  article fails its own task while the run goes on.
+- **Parse.** A submission is `kind: submission`, `source: hackernews`, with
+  `links.target` and an `outboundLinks` entry pointing at the article, and
+  `ext { query, tags, articleUrl?, selfSubmission? }`. The submitter's
+  `Actor` record is written by the user task, whose karma becomes a `karma`
+  audience reading (`unknown: not_exposed` when the answer carries none).
+  The article is written as a `web` item (same id semantics as the `web`
+  connector, so a recipe that also reads the page with `web` deduplicates
+  against it), with the `WebExt` ext of the `web` connector.
+
+```sh
+collect run --source hackernews --subject protocol --query MCP
+```
+
+### `reddit`: the hot listing of a subreddit, from a connected browser session
+
+Capability `list`; transport `browser` only; access a logged-in session on
+`reddit.com` (`collect doctor` reports whether the configured browser holds
+one); counters `score` (primary) and `comments`; default pace four seconds
+between browser actions, at most four tasks per run.
+
+- **Plan.** One task per source: `options.subreddit` (required) and
+  `options.limit` (default 5, at most 100). A name that is not a subreddit
+  becomes a task that fails visibly instead of being dropped. A run with no
+  browser configured skips the connector and goes on.
+- **Fetch.** One background tab on the subreddit's `hot` listing. The
+  listing JSON is tried first, as a same-origin `fetchInPage` (`/r/<sub>/hot.json`):
+  when the endpoint answers, the listing is stored as it came. A refusal or
+  any unreadable answer falls back to reading the rendered page on the same
+  tab: the transport waits for the site's post elements and the attributes
+  of each element are read (no screenshot, no text scraping, so the interface
+  language does not matter). Both paths store the same listing shape, and a
+  listing that reads no post at all fails `empty` (the raw is kept) rather
+  than writing nothing silently.
+- **Parse.** A post is `kind: post`, `source: reddit`, with `url` the
+  permalink, `links.target` and an `outboundLinks` entry pointing at a
+  linked article when there is one, and
+  `ext { subreddit, listing: json | page, upvoteRatio?, postKind: text | link | media, domain?, stickied? }`.
+  The upvote ratio is kept when the listing exposes it (the JSON endpoint
+  and the rendered elements both carry it; a field the page does not show is
+  absent, never zero). An author is an `Actor` record; a deleted author
+  leaves the item without one.
+
+```sh
+collect doctor --source reddit --browser-mcp http://127.0.0.1:3000/mcp --browser-profile tab-tools
+collect run --source reddit --store my-store   # with options.subreddit in the recipe
+```
+

@@ -43,7 +43,7 @@ describe("init, connectors", () => {
     expect(shipped.stdout).toContain("read-by-url")
     const loaded = await cli(["connectors", "--connector", FAKE, "--json"], { cwd: dir })
     expect(loaded.code).toBe(0)
-    expect(loaded.json<Array<{ id: string }>>().map((c) => c.id)).toEqual(["web", "fake"])
+    expect(loaded.json<Array<{ id: string }>>().map((c) => c.id)).toEqual(["web", "hackernews", "reddit", "fake"])
     const text = await cli(["connectors", "--connector", FAKE, "--connector", KEYED], { cwd: dir })
     expect(text.stdout).toContain("keyed")
     expect(text.stdout).toContain("key (FAKE_TOKEN)")
