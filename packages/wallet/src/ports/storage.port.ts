@@ -2,7 +2,7 @@
  * StoragePort — the journal substrate, injected by the host.
  *
  * The kit is pure: it computes events + lot deltas but never persists them. The
- * host (the host repository's Postgres adapter, in-memory for tests) implements
+ * host (a Postgres adapter in production, an in-memory one for tests) implements
  * append + projection. `commit` MUST be atomic AND serialized per account — the
  * lattice spend is lot-precise (multi-row), so a lock-free single-column guard
  * is not enough; lock the account row while picking lots + applying deltas.
@@ -21,7 +21,24 @@ export interface StoragePort {
   /**
    * Append events and apply their lot deltas for one account, atomically and
    * serialized against concurrent commits on the SAME account. Throws if the
-   * resulting projection would drive any lot's `remaining − reserved` below 0.
+   * resulting projection would break the storage guard, and then writes
+   * nothing. Three clauses:
+   *
+   * - **Never below the floor.** A commit that would drive any lot's
+   *   `remaining − reserved` below that lot's floor is refused (an absent
+   *   floor is 0: a normal lot cannot go short). Position and capacity are two
+   *   numbers and MUST NOT be conflated: the position (`remaining − reserved`,
+   *   what the principal holds) may be negative on a short lot, while the
+   *   capacity (`remaining − reserved − floor`, what a further draw or hold
+   *   may still claim) is never negative and bounds the reserve — a hold that
+   *   does not fit the capacity is refused, never silently absorbed.
+   * - **A null floor disables the guard for that lot.** `floor: null` removes
+   *   the lower bound, so the storage guard holds nothing for the lot: a host
+   *   that mints unbounded short lots has no bound left but its own logic.
+   * - **A lot is created once (STORE-MINT-ONCE).** A `mint` / `convert_in`
+   *   event whose `lotId` already exists in the projection is refused: the fold
+   *   would silently replace the lot, rewriting history. Nothing in the kit
+   *   re-creates a lot, so a kit-driven path never trips this.
    */
   commit(accountId: string, events: readonly WalletEvent[]): Promise<void>
 

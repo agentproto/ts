@@ -2,45 +2,10 @@ import { describe, it, expect } from "vitest"
 import { defineAsset } from "../define-asset.js"
 import type { AssetDeclaration } from "../asset.js"
 import type { PartitionSpec } from "../partition.js"
-import {
-  fold,
-  spendableBalance,
-  balanceByAsset,
-  type Lot,
-  type WalletEvent,
-} from "../fold.js"
+import { fold, balanceByAsset } from "../fold.js"
 import { selectLotsForSpend } from "../coalescing.js"
-import type { StoragePort } from "../ports/storage.port.js"
 import { UNRESTRICTED } from "../restriction-lattice.js"
-
-/**
- * Minimal in-memory StoragePort — folds the journal on every read and rejects a
- * commit that would drive any lot's (remaining − reserved) below 0. Mirrors what
- * the Postgres adapter must enforce, serialized per account.
- */
-class InMemoryStorage implements StoragePort {
-  private journals = new Map<string, WalletEvent[]>()
-  constructor(private readonly now: number) {}
-
-  async loadEvents(accountId: string): Promise<WalletEvent[]> {
-    return [...(this.journals.get(accountId) ?? [])]
-  }
-  async loadLots(accountId: string): Promise<Lot[]> {
-    return fold(this.journals.get(accountId) ?? [], this.now)
-  }
-  async commit(accountId: string, events: readonly WalletEvent[]): Promise<void> {
-    const next = [...(this.journals.get(accountId) ?? []), ...events]
-    for (const lot of fold(next, this.now)) {
-      if (lot.remaining - lot.reserved < 0) {
-        throw new Error(`overdraw on lot ${lot.id}`)
-      }
-    }
-    this.journals.set(accountId, next)
-  }
-  async spendableBalance(accountId: string, asset: string): Promise<number> {
-    return spendableBalance(fold(this.journals.get(accountId) ?? [], this.now), asset, this.now)
-  }
-}
+import { InMemoryStorage } from "./in-memory-storage.js"
 
 const CREDIT = defineAsset({
   ref: "ACME_CREDITS",
