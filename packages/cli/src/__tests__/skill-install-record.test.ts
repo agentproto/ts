@@ -12,7 +12,7 @@ import { join } from "node:path"
 
 import { installFlatDir, pruneFlatDir } from "../commands/skill-install/flat-dir.js"
 import { installClaudePlugin } from "../commands/skill-install/claude-plugin.js"
-import { readInstallRecord } from "../commands/skill-install/shared.js"
+import { readInstallRecord, removeStaleEntries } from "../commands/skill-install/shared.js"
 import { collectSkillStatus, formatSkillStatus } from "../commands/skill-install/status.js"
 import type { SkillInfo } from "../commands/skill-install/types.js"
 
@@ -44,11 +44,11 @@ async function installFlat(skills: SkillInfo[], dir: string, version: string): P
   for (const s of skills) {
     await installFlatDir(
       s,
-      { force: true, dryRun: false, slug: "agentproto-pack", dir, packVersion: version },
+      { force: true, dryRun: false, slug: "agentproto-pack", dir, packVersion: version, packId: "p" },
       "hermes",
     )
   }
-  await pruneFlatDir(dir, skills.map((s) => s.name), { dryRun: false })
+  await pruneFlatDir(dir, skills.map((s) => s.name), { dryRun: false, packId: "p" })
 }
 
 describe("flat-dir installer", () => {
@@ -91,7 +91,7 @@ describe("claude-plugin installer", () => {
     const run = (dir: string, version: string) =>
       installClaudePlugin(
         v1.skills[0]!,
-        { force: true, dryRun: false, slug: "agentproto-pack", outDir: out, packDir: dir, packVersion: version },
+        { force: true, dryRun: false, slug: "agentproto-pack", outDir: out, packDir: dir, packVersion: version, packId: "p" },
         "claude-code",
       )
 
@@ -121,7 +121,7 @@ describe("symlinked entries", () => {
     const run = (dir: string, version: string) =>
       installClaudePlugin(
         v1.skills[0]!,
-        { force: true, dryRun: false, slug: "agentproto-pack", outDir: out, packDir: dir, packVersion: version },
+        { force: true, dryRun: false, slug: "agentproto-pack", outDir: out, packDir: dir, packVersion: version, packId: "p" },
         "claude-code",
       )
     await run(v1.dir, "1.0.0")
@@ -138,6 +138,62 @@ describe("symlinked entries", () => {
   })
 })
 
+describe("safety of removal", () => {
+  it("rejects traversal entries, even through a missing early component", async () => {
+    const target = join(root, "tgt")
+    const victim = join(root, "victim")
+    await mkdir(target)
+    await mkdir(victim)
+    await writeFile(join(victim, "f"), "keep")
+    const removed = await removeStaleEntries(
+      target,
+      ["missing/../../victim", "../victim", "skills/../../victim"],
+      new Set(),
+    )
+    expect(removed).toEqual([])
+    expect(existsSync(join(victim, "f"))).toBe(true)
+  })
+
+  it("flat-dir: a whole-pack install does not prune a skill another pack placed", async () => {
+    const target = join(root, "tgt-multi")
+    const other = await makePack("other", "1.0.0", ["foo"])
+    const main = await makePack("main", "1.0.0", ["a"])
+    await installFlatDir(
+      other.skills[0]!,
+      { force: true, dryRun: false, slug: "foo", dir: target, packVersion: "1.0.0", packId: "other" },
+      "hermes",
+    )
+    await installFlat(main.skills, target, "1.0.0")
+    expect(existsSync(join(target, "foo", "SKILL.md"))).toBe(true)
+  })
+
+  it("flat-dir dry-run does not announce a symlinked or absent skill", async () => {
+    const target = join(root, "tgt-dry")
+    const v1 = await makePack("v1", "1.0.0", ["a", "b", "c"])
+    await installFlat(v1.skills, target, "1.0.0")
+    await rm(join(target, "b"), { recursive: true })
+    const source = join(root, "src-c")
+    await mkdir(source)
+    await rm(join(target, "c"), { recursive: true })
+    await symlink(source, join(target, "c"))
+    expect(await pruneFlatDir(target, ["a"], { dryRun: true, packId: "p" })).toEqual([])
+  })
+
+  it("claude-plugin: the emitted archive's directory record is written after zipping", async () => {
+    const out = join(root, "plugin-zip")
+    const v1 = await makePack("v1", "1.0.0", ["a"])
+    await installClaudePlugin(
+      v1.skills[0]!,
+      { force: true, dryRun: false, slug: "agentproto-pack", outDir: out, packDir: v1.dir, packVersion: "1.0.0", packId: "p" },
+      "claude-code",
+    )
+    const { spawnSync } = await import("node:child_process")
+    const z = spawnSync("unzip", ["-l", `${out}.zip`], { encoding: "utf8" })
+    if (z.status === 0) expect(z.stdout).not.toContain(".agentproto-install.json")
+    expect(existsSync(join(out, ".agentproto-install.json"))).toBe(true)
+  })
+})
+
 describe("--status report", () => {
   it("shows the installed and the available version per target", async () => {
     const flat = join(root, "t-flat")
@@ -146,7 +202,7 @@ describe("--status report", () => {
     await installFlat(v1.skills, flat, "1.0.0")
     await installClaudePlugin(
       v1.skills[0]!,
-      { force: true, dryRun: false, slug: "agentproto-pack", outDir: out, packDir: v1.dir, packVersion: "1.0.0" },
+      { force: true, dryRun: false, slug: "agentproto-pack", outDir: out, packDir: v1.dir, packVersion: "1.0.0", packId: "p" },
       "claude-code",
     )
 

@@ -61,7 +61,7 @@ import {
 import { installFlatDir, pruneFlatDir } from "./skill-install/flat-dir.js"
 import { installClaudePlugin } from "./skill-install/claude-plugin.js"
 import { installDesktopBundle } from "./skill-install/desktop-bundle.js"
-import { pathExists, readPackVersion } from "./skill-install/shared.js"
+import { pathExists, readPackName, readPackVersion } from "./skill-install/shared.js"
 import {
   collectSkillStatus,
   formatSkillStatus,
@@ -183,6 +183,7 @@ export async function runInstallSkill(
 
   const explicitTargets: string[] = values.target ?? []
   const packVersion = await readPackVersion(packDir)
+  const packId = await readPackName(packDir)
 
   if (explicitTargets.length > 0) {
     return runExplicitTargets(explicitTargets, skills, {
@@ -192,6 +193,7 @@ export async function runInstallSkill(
       outDir,
       packDir,
       packVersion,
+      packId,
       wholePack: rawSlug === "agentproto-pack",
     })
   }
@@ -203,6 +205,7 @@ export async function runInstallSkill(
     outDir,
     packDir,
     packVersion,
+    packId,
     wholePack: rawSlug === "agentproto-pack",
   })
 }
@@ -234,6 +237,7 @@ interface RunOpts {
   outDir: string
   packDir: string
   packVersion: string | null
+  packId: string | null
   /** True for `skill/agentproto-pack`: every pack skill is installed, so
    *  skills that left the pack can be pruned from flat-dir targets. */
   wholePack: boolean
@@ -299,7 +303,7 @@ async function pruneAndReport(
   const removed = await pruneFlatDir(
     dir,
     skills.map((s) => s.name),
-    { dryRun: runOpts.dryRun },
+    { dryRun: runOpts.dryRun, packId: runOpts.packId },
   )
   for (const name of removed) {
     actions.push({
@@ -322,6 +326,7 @@ async function installOne(
     dryRun: opts.dryRun,
     slug: opts.slug,
     packVersion: runOpts.packVersion,
+    packId: runOpts.packId,
   }
   switch (opts.target) {
     case "hermes":
@@ -403,6 +408,7 @@ async function runFanOut(skills: SkillInfo[], runOpts: RunOpts): Promise<number>
             slug: runOpts.slug,
             dir,
             packVersion: runOpts.packVersion,
+            packId: runOpts.packId,
           },
           slug,
         )
@@ -423,6 +429,7 @@ async function runFanOut(skills: SkillInfo[], runOpts: RunOpts): Promise<number>
           outDir,
           packDir: runOpts.packDir,
           packVersion: runOpts.packVersion,
+          packId: runOpts.packId,
         },
         slug,
       )

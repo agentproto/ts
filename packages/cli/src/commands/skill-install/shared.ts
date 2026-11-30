@@ -5,7 +5,7 @@
  */
 
 import { cp, lstat, mkdir, readdir, realpath, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises"
-import { dirname, join, relative, sep } from "node:path"
+import { dirname, join, relative, resolve, sep } from "node:path"
 import { createInterface } from "node:readline"
 import { spawn } from "node:child_process"
 
@@ -93,6 +93,9 @@ export interface InstallRecord {
   packVersion: string | null
   installedAt: string
   entries: string[]
+  /** entry -> identity of the pack that placed it (flat-dir). Pruning only
+   *  considers entries owned by the pack being installed. */
+  owners?: Record<string, string>
 }
 
 /** Read a target's install record. Null when absent or malformed. */
@@ -108,6 +111,14 @@ export async function readInstallRecord(dir: string): Promise<InstallRecord | nu
       packVersion: typeof r.packVersion === "string" ? r.packVersion : null,
       installedAt: typeof r.installedAt === "string" ? r.installedAt : "",
       entries: r.entries as string[],
+      owners:
+        typeof r.owners === "object" && r.owners !== null && !Array.isArray(r.owners)
+          ? Object.fromEntries(
+              Object.entries(r.owners as Record<string, unknown>).filter(
+                (kv): kv is [string, string] => typeof kv[1] === "string",
+              ),
+            )
+          : undefined,
     }
   } catch {
     return null
@@ -119,27 +130,26 @@ export async function writeInstallRecord(dir: string, record: InstallRecord): Pr
   await writeFile(join(dir, INSTALL_RECORD_FILE), JSON.stringify(record, null, 2) + "\n")
 }
 
-/** True when `rel` stays inside the target (no absolute path, no `..`). */
-function isInside(rel: string): boolean {
-  return rel.length > 0 && !rel.startsWith("..") && !rel.startsWith("/") && !/^[a-zA-Z]:/.test(rel)
-}
-
 /**
- * True when `rel` resolves inside `dir` with no symlink on the way: neither
- * the entry nor any ancestor between `dir` and it is a link, and the real
- * path of its parent stays under the real path of `dir`.
+ * True when `rel` names something strictly inside `dir` that exists and has no
+ * symlink on the way: no `.`/`..`/empty segment, no absolute path, neither the
+ * entry nor any ancestor is a link, and the real path of the entry's parent
+ * stays under the real path of `dir`. Anything missing is "not safe" (there is
+ * nothing to remove).
  */
-async function isSafeToRemove(dir: string, rel: string): Promise<boolean> {
-  const parts = rel.split(/[\\/]/).filter(Boolean)
+export async function isSafeToRemove(dir: string, rel: string): Promise<boolean> {
+  if (rel.length === 0 || rel.includes("\0") || /^([\\/]|[a-zA-Z]:)/.test(rel)) return false
+  const parts = rel.split(/[\\/]/)
+  if (parts.some((p) => p === "" || p === "." || p === "..")) return false
   let cur = dir
   for (const part of parts) {
     cur = join(cur, part)
-    if (!(await pathExists(cur))) return true // nothing there: nothing to remove
+    if (!(await pathExists(cur))) return false
     if (await isSymlink(cur)) return false
   }
   try {
     const realDir = await realpath(dir)
-    const realParent = await realpath(dirname(join(dir, rel)))
+    const realParent = await realpath(dirname(cur))
     return realParent === realDir || realParent.startsWith(realDir + sep)
   } catch {
     return false
@@ -148,8 +158,8 @@ async function isSafeToRemove(dir: string, rel: string): Promise<boolean> {
 
 /**
  * Remove the previously recorded entries that are no longer in `keep`, and
- * nothing else. Directories left empty by the removal are pruned upward
- * (never past `dir`). Returns the entries removed.
+ * nothing else (see `isSafeToRemove`). Directories left empty by the removal
+ * are pruned upward, never past `dir`. Returns the entries removed.
  */
 export async function removeStaleEntries(
   dir: string,
@@ -157,17 +167,14 @@ export async function removeStaleEntries(
   keep: ReadonlySet<string>,
 ): Promise<string[]> {
   const removed: string[] = []
+  const root = resolve(dir)
   for (const rel of previous) {
-    if (keep.has(rel) || !isInside(rel)) continue
+    if (keep.has(rel) || !(await isSafeToRemove(dir, rel))) continue
     const abs = join(dir, rel)
-    // A dev symlink (the entry or any ancestor) is the user's: leave it, and
-    // never delete through it into the real source tree.
-    if (!(await isSafeToRemove(dir, rel))) continue
-    if (!(await pathExists(abs))) continue
     await rm(abs, { recursive: true, force: true })
     removed.push(rel)
     let parent = dirname(abs)
-    while (parent !== dir && parent.startsWith(dir)) {
+    while (parent !== root && parent.startsWith(root + sep)) {
       try {
         await rmdir(parent) // only succeeds when empty
       } catch {
@@ -207,6 +214,20 @@ export async function readPackVersion(packDir: string): Promise<string | null> {
     try {
       const j: unknown = JSON.parse(await readFile(join(packDir, f), "utf8"))
       const v = (j as { version?: unknown } | null)?.version
+      if (typeof v === "string" && v.length > 0) return v
+    } catch {
+      /* try the next file */
+    }
+  }
+  return null
+}
+
+/** Identity of a pack: `.claude-plugin/plugin.json` name, then `package.json`, then `manifest.json`. */
+export async function readPackName(packDir: string): Promise<string | null> {
+  for (const f of [join(".claude-plugin", "plugin.json"), "package.json", "manifest.json"]) {
+    try {
+      const j: unknown = JSON.parse(await readFile(join(packDir, f), "utf8"))
+      const v = (j as { name?: unknown } | null)?.name
       if (typeof v === "string" && v.length > 0) return v
     } catch {
       /* try the next file */

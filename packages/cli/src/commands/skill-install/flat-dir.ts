@@ -11,6 +11,7 @@ import { cp, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
   freshCopyDir,
+  isSafeToRemove,
   isSymlink,
   pathExists,
   promptOverwrite,
@@ -20,41 +21,53 @@ import {
 } from "./shared.js"
 import type { SkillInstallHandler, SkillInstallHandlerOpts } from "./types.js"
 
-/** Add `name` to the target's install record, keeping what it already lists. */
+/** Add `name` to the target's install record, owned by the installing pack. */
 async function recordPlaced(dir: string, name: string, opts: SkillInstallHandlerOpts): Promise<void> {
   const prev = await readInstallRecord(dir)
   const entries = new Set(prev?.entries ?? [])
   entries.add(name)
+  const owners = { ...(prev?.owners ?? {}) }
+  if (opts.packId) owners[name] = opts.packId
+  else delete owners[name]
   await writeInstallRecord(dir, {
     version: 1,
-    pack: opts.slug === "agentproto-pack" ? "agentproto-pack" : (prev?.pack ?? null),
+    pack: opts.packId ?? prev?.pack ?? null,
     packVersion: opts.packVersion ?? prev?.packVersion ?? null,
     installedAt: new Date().toISOString(),
     entries: [...entries].sort(),
+    owners,
   })
 }
 
 /**
- * After a whole-pack install: remove the skills this installer placed earlier
- * that are no longer in the pack. Only names listed in the install record are
- * candidates, so a skill added by hand (or by another tool) is never touched.
- * Returns the removed skill names.
+ * After a whole-pack install: remove the skills THIS pack placed earlier that
+ * are no longer in it. Candidates are record entries owned by `packId`, so a
+ * skill added by hand, or installed from another pack, is never touched.
+ * Returns the skill names removed (or that would be, on a dry run).
  */
 export async function pruneFlatDir(
   dir: string,
   packSkillNames: readonly string[],
-  opts: { dryRun: boolean },
+  opts: { dryRun: boolean; packId: string | null },
 ): Promise<string[]> {
   const prev = await readInstallRecord(dir)
-  if (!prev) return []
+  if (!prev || !opts.packId) return []
   const keep = new Set(packSkillNames)
-  const stale = prev.entries.filter((e) => !keep.has(e))
-  if (opts.dryRun) return stale
-  const removed = await removeStaleEntries(dir, prev.entries, keep)
-  // A stale entry left alone (a symlink) is no longer ours: drop it from the record.
+  const candidates = prev.entries.filter((e) => prev.owners?.[e] === opts.packId && !keep.has(e))
+  if (opts.dryRun) {
+    const out: string[] = []
+    for (const e of candidates) if (await isSafeToRemove(dir, e)) out.push(e)
+    return out
+  }
+  const removed = await removeStaleEntries(dir, candidates, keep)
+  const drop = new Set(candidates)
+  const owners = { ...(prev.owners ?? {}) }
+  for (const e of drop) delete owners[e]
+  // A candidate left alone (a symlink, already gone) is no longer tracked.
   await writeInstallRecord(dir, {
     ...prev,
-    entries: prev.entries.filter((e) => keep.has(e)),
+    entries: prev.entries.filter((e) => !drop.has(e)),
+    owners,
   })
   return removed
 }

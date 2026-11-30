@@ -81,20 +81,6 @@ export const installClaudePlugin: SkillInstallHandler = async (skill, opts, targ
     filter: (src) => !isExcluded(relative(source, src)),
   })
 
-  // Record what we placed, and remove what an earlier install placed that left
-  // the pack. Only recorded files are candidates: anything else in the target
-  // (a skill added by hand) stays.
-  const placed = await listFilesRelative(source, isExcluded)
-  const previous = await readInstallRecord(outDir)
-  if (previous) await removeStaleEntries(outDir, previous.entries, new Set(placed))
-  await writeInstallRecord(outDir, {
-    version: 1,
-    pack: opts.slug === "agentproto-pack" ? "agentproto-pack" : (previous?.pack ?? null),
-    packVersion: opts.packVersion ?? null,
-    installedAt: new Date().toISOString(),
-    entries: placed,
-  })
-
   // Create a .zip of the plugin (best-effort — the plugin dir is the
   // canonical artifact; the archive is a convenience, and `zip` may be
   // absent on minimal/Windows environments).
@@ -104,6 +90,22 @@ export const installClaudePlugin: SkillInstallHandler = async (skill, opts, targ
       "agentproto install skill: warning — 'zip' failed or is not on PATH; emitted the plugin dir without an archive.\n",
     )
   }
+
+  // Record what we placed (after the zip, so the archive does not carry it),
+  // and remove what an earlier install of THIS pack placed that left it. Only
+  // recorded files are candidates: anything else in the target (a skill added
+  // by hand, a file from another pack) stays.
+  const placed = await listFilesRelative(source, isExcluded)
+  const previous = await readInstallRecord(outDir)
+  const samePack = previous !== null && previous.pack !== null && previous.pack === (opts.packId ?? null)
+  if (previous && samePack) await removeStaleEntries(outDir, previous.entries, new Set(placed))
+  await writeInstallRecord(outDir, {
+    version: 1,
+    pack: opts.packId ?? null,
+    packVersion: opts.packVersion ?? null,
+    installedAt: new Date().toISOString(),
+    entries: previous && !samePack ? [...new Set([...previous.entries, ...placed])].sort() : placed,
+  })
 
   // Print guidance
   const suffix =
