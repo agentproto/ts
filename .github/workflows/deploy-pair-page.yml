@@ -16,7 +16,8 @@ on:
     paths:
       - "packages/pair-page/**"
       - "packages/pairing/**"
-      - "packages/rendezvous/**"
+      - "packages/secrets/**"
+      - "packages/acp/**"
       - "pnpm-lock.yaml"
       - ".github/workflows/deploy-pair-page.yml"
   workflow_dispatch:
@@ -60,7 +61,7 @@ jobs:
       # The page imports @agentproto/pairing through its dist/: build the
       # workspace dependencies first, then the page.
       - name: Build dependencies
-        run: pnpm --filter "@agentproto/pair-page^..." build
+        run: pnpm --filter-prod "@agentproto/pair-page^..." build
 
       - name: Test
         run: pnpm --filter @agentproto/pair-page test
@@ -70,7 +71,7 @@ jobs:
 
       - name: Deploy Worker
         working-directory: packages/pair-page
-        run: npx --yes wrangler@4 deploy
+        run: pnpm exec wrangler deploy
 
       # Fail the run if the live bundle lacks the recovery code (the symbol is
       # the IndexedDB database name opened by packages/pairing/src/recovery.ts). Uses a
