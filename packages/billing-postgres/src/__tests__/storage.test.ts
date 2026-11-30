@@ -7,7 +7,7 @@ import { createHolds } from "@agentproto/billing/spend"
 import {
   holdsContractCases, storageContractCases, transferContractCases, type ConformanceCase,
 } from "@agentproto/billing/contract-tests"
-import { billingConformanceCases, FakeSettlementProvider, ManualClock, REFERENCE_MANIFEST } from "@agentproto/billing/testing"
+import { billingConformanceCases, FakeSettlementProvider, InMemoryStorage, ManualClock, REFERENCE_MANIFEST } from "@agentproto/billing/testing"
 import { applyMigrations } from "../migrations.js"
 import { PostgresCapStore } from "../caps.js"
 import { PostgresStoragePort } from "../storage.js"
@@ -174,7 +174,8 @@ describe.skipIf(URL === "")("PostgresStoragePort and PostgresBillingStateStore o
       const { a } = ports()
       await a.commit("acct", [mint("m", "acct", "L", 10)])
       await a.withAccount("acct", async () => {
-        await expect(a.commit("acct", [spend("over", "acct", "L", 11)])).rejects.toThrow()
+        // 23514: the CHECK of the lot table refuses the draw below the floor
+        await expect(a.commit("acct", [spend("over", "acct", "L", 11)])).rejects.toMatchObject({ code: "23514" })
         await a.commit("acct", [spend("ok", "acct", "L", 4)])
       })
       expect((await a.loadEvents("acct")).map(e => e.id)).toEqual(["m", "ok"])
@@ -184,7 +185,8 @@ describe.skipIf(URL === "")("PostgresStoragePort and PostgresBillingStateStore o
     it("an event id writes once: a replayed commit is refused and changes neither the journal nor the lots", async () => {
       const { a } = ports()
       await a.commit("acct", [mint("m", "acct", "L", 10), spend("s", "acct", "L", 3)])
-      await expect(a.commit("acct", [spend("s", "acct", "L", 3)])).rejects.toThrow()
+      // 23505: UNIQUE (account_id, id), an event writes once
+      await expect(a.commit("acct", [spend("s", "acct", "L", 3)])).rejects.toMatchObject({ code: "23505" })
       expect((await a.loadEvents("acct")).map(e => e.id)).toEqual(["m", "s"])
       expect(await a.spendableBalance("acct", "credits")).toBe(7)
     })
@@ -266,8 +268,136 @@ describe.skipIf(URL === "")("PostgresStoragePort and PostgresBillingStateStore o
       await state.putAccess({ id: "ac", accountId: "a", features: ["f"] })
       expect(await state.listAccess("a")).toEqual([{ id: "ac", accountId: "a", features: ["f"] }])
       await state.putPayment("pay", "a")
-      await state.putPayment("pay", "b")
-      expect(await state.paymentAccount("pay")).toBe("b")
+      await state.putPayment("pay", "a") // the same link again is a replay
+      await expect(state.putPayment("pay", "b")).rejects.toThrow(/already linked to account a, not b/)
+      expect(await state.paymentAccount("pay")).toBe("a")
+    })
+
+    it("A: a database error caught inside a unit does not turn into a success: the COMMIT that rolled back is an error", async () => {
+      const { a } = ports()
+      await expect(a.withAccount("acct", async () => {
+        await a.commit("acct", [mint("m", "acct", "L", 10)])
+        // a pg error outside commit(), caught by the unit, which then returns normally: the transaction is aborted
+        await a.currentUnit()!.client.query("SELECT 1/0").catch(() => undefined)
+        return "done"
+      })).rejects.toThrow(/aborted inside the unit/)
+      expect(await a.loadEvents("acct")).toEqual([])
+      // the account is free for the next unit
+      await a.withAccount("acct", async () => { await a.commit("acct", [mint("m", "acct", "L", 10)]) })
+      expect(await a.spendableBalance("acct", "credits")).toBe(10)
+    })
+
+    it("B: an amount, expiry, floor or time outside the safe integers is refused before any write", async () => {
+      const { a } = ports()
+      const bad: Array<[string, Partial<WalletEvent>]> = [
+        ["amount", { amount: 2 ** 53 }],
+        ["amount", { amount: 1.5 }],
+        ["amount", { amount: Number.NaN }],
+        ["expiresAt", { expiresAt: 2 ** 60 } as Partial<WalletEvent>],
+        ["floor", { floor: -(2 ** 53) } as Partial<WalletEvent>],
+        ["occurredAt", { occurredAt: 1.5 }],
+      ]
+      for (const [field, over] of bad) {
+        // the first event is valid: it must not land either
+        await expect(a.commit("acct", [mint("ok", "acct", "L0", 1), mint("bad", "acct", "L1", 1, over)])).rejects.toThrow(new RegExp(`${field} is not a safe integer`))
+      }
+      expect(await a.loadEvents("acct")).toEqual([])
+      expect(await a.loadLots("acct")).toEqual([])
+      expect(await a.spendableBalance("acct", "credits")).toBe(0)
+    })
+
+    it("C: the guard judges each event, not the net of the commit: a burn on a held lot before its release is refused, the other order is accepted", async () => {
+      const { a } = ports()
+      const reserve = { ...mint("r", "acct", "L", 100), kind: "reserve" } as WalletEvent
+      const release = { ...mint("rel", "acct", "L", 100), kind: "release" } as WalletEvent
+      await a.commit("acct", [mint("m", "acct", "L", 100), reserve])
+      // 0001's CHECKs are immediate: after the burn alone, reserved (100) > remaining - floor (0)
+      await expect(a.commit("acct", [spend("b", "acct", "L", 100), release])).rejects.toMatchObject({ code: "23514" })
+      expect((await a.loadEvents("acct")).map(e => e.id)).toEqual(["m", "r"])
+      // the in-memory reference validates the net of the commit, so it accepts the same pattern: this is the gap
+      const memory = new InMemoryStorage(clock)
+      await memory.commit("acct", [mint("m", "acct", "L", 100), reserve])
+      await memory.commit("acct", [spend("b", "acct", "L", 100), release])
+      // the hold engine never emits it: settle writes capture (remaining and reserved down together) and release
+      await a.commit("acct", [release, spend("b", "acct", "L", 100)])
+      expect((await a.loadLots("acct"))[0]).toMatchObject({ remaining: 0, reserved: 0 })
+      const capture = { ...mint("c", "acct", "M", 40), kind: "capture" } as WalletEvent
+      await a.commit("acct", [mint("m2", "acct", "M", 100), { ...mint("r2", "acct", "M", 100), kind: "reserve" } as WalletEvent])
+      await a.commit("acct", [capture, { ...mint("rel2", "acct", "M", 60), kind: "release" } as WalletEvent])
+      expect((await a.loadLots("acct")).find(l => l.id === "M")).toMatchObject({ remaining: 60, reserved: 0 })
+    })
+
+    it("E: two crossed multi-account commits (x to y and y to x) never deadlock", async () => {
+      const { a, b } = ports()
+      await a.commit("x", [mint("mx", "x", "LX", 10_000)])
+      await a.commit("y", [mint("my", "y", "LY", 10_000)])
+      const jobs: Promise<void>[] = []
+      for (let i = 0; i < 20; i++) {
+        jobs.push(a.commitAcross([{ accountId: "x", events: [spend(`x${i}`, "x", "LX", 1)] }, { accountId: "y", events: [mint(`yi${i}`, "y", `NY${i}`, 1)] }]))
+        jobs.push(b.commitAcross([{ accountId: "y", events: [spend(`y${i}`, "y", "LY", 1)] }, { accountId: "x", events: [mint(`xi${i}`, "x", `NX${i}`, 1)] }]))
+      }
+      await Promise.all(jobs)
+      expect(await a.spendableBalance("x", "credits")).toBe(10_000)
+      expect(await a.spendableBalance("y", "credits")).toBe(10_000)
+    })
+
+    it("E: an open unit blocks a bare commit and a multi-account commit on the same account, which land after it ends", async () => {
+      const { a, b } = ports()
+      await a.commit("acct", [mint("m", "acct", "L", 100)])
+      let open!: () => void
+      const gate = new Promise<void>(r => (open = r))
+      let entered!: () => void
+      const inside = new Promise<void>(r => (entered = r))
+      const unit = a.withAccount("acct", async () => {
+        await a.commit("acct", [spend("in-unit", "acct", "L", 1)])
+        entered()
+        await gate
+      })
+      await inside
+      const state = { bare: false, across: false }
+      const bare = b.commit("acct", [spend("bare", "acct", "L", 2)]).then(() => { state.bare = true })
+      const across = b.commitAcross([{ accountId: "acct", events: [spend("across", "acct", "L", 4)] }, { accountId: "z", events: [mint("z1", "z", "LZ", 1)] }]).then(() => { state.across = true })
+      await new Promise(r => setTimeout(r, 200))
+      expect(state).toEqual({ bare: false, across: false })
+      expect((await pool2.query(`SELECT id FROM ${schema}.journal_entry WHERE account_id = 'acct' ORDER BY seq`)).rows.map(r => r.id)).toEqual(["m"])
+      open()
+      await Promise.all([unit, bare, across])
+      expect((await a.loadEvents("acct")).map(e => e.id).slice(0, 2)).toEqual(["m", "in-unit"])
+      expect(await a.spendableBalance("acct", "credits")).toBe(100 - 1 - 2 - 4)
+    })
+
+    it("E: conservation over every verb: the lots equal the journal fold, remaining and reserved, summed in SQL without a cast", async () => {
+      const { a } = ports()
+      const ev = (kind: string, id: string, lotId: string, amount: number, over: object = {}) => ({ ...mint(id, "acct", lotId, amount), kind, ...over }) as WalletEvent
+      await a.commit("acct", [
+        ev("mint", "m1", "L1", 1000),
+        ev("convert_in", "ci", "L2", 500),
+        ev("mint", "debt", "D", 0, { floor: -300 }),
+        ev("burn", "b1", "L1", 100),
+        ev("convert_out", "co", "L2", 50),
+        ev("transfer", "t1", "L1", 25),
+        ev("reserve", "r1", "L1", 200),
+        ev("capture", "c1", "L1", 80),
+        ev("release", "rel1", "L1", 20),
+        ev("burn", "d1", "D", 200),
+        ev("repay", "rp", "D", 150),
+        ev("reserve", "r2", "L2", 10),
+      ])
+      const { rows } = await pool.query<{ remaining: string; reserved: string; jr: string; jh: string }>(
+        `SELECT (SELECT COALESCE(SUM(remaining), 0) FROM ${schema}.lot WHERE account_id = 'acct')::text AS remaining,
+                (SELECT COALESCE(SUM(reserved), 0) FROM ${schema}.lot WHERE account_id = 'acct')::text AS reserved,
+                (SELECT COALESCE(SUM(CASE WHEN payload->>'kind' IN ('mint', 'convert_in', 'repay') THEN (payload->>'amount')::numeric
+                                          WHEN payload->>'kind' IN ('burn', 'convert_out', 'transfer', 'capture') THEN -(payload->>'amount')::numeric
+                                          ELSE 0 END), 0) FROM ${schema}.journal_entry WHERE account_id = 'acct')::text AS jr,
+                (SELECT COALESCE(SUM(CASE WHEN payload->>'kind' = 'reserve' THEN (payload->>'amount')::numeric
+                                          WHEN payload->>'kind' IN ('capture', 'release') THEN -(payload->>'amount')::numeric
+                                          ELSE 0 END), 0) FROM ${schema}.journal_entry WHERE account_id = 'acct')::text AS jh`)
+      expect(rows[0]!.remaining).toBe(rows[0]!.jr)
+      expect(rows[0]!.reserved).toBe(rows[0]!.jh)
+      // and the fold of the journal read back equals the stored lots
+      const { fold } = await import("@agentproto/wallet")
+      const folded = fold(await a.loadEvents("acct"), clock.nowMs()).map(l => [l.id, l.remaining, l.reserved])
+      expect((await a.loadLots("acct")).map(l => [l.id, l.remaining, l.reserved])).toEqual(folded)
     })
 
     it("red first: without the lot constraints the floor guard is gone and STORE-FLOOR fails (the constraints are load-bearing)", async () => {
@@ -282,7 +412,7 @@ describe.skipIf(URL === "")("PostgresStoragePort and PostgresBillingStateStore o
           a: PostgresStoragePort.forPool(pool, { schema: raw, clock }), b: PostgresStoragePort.forPool(pool2, { schema: raw, clock }),
         })
         const c = (storageContractCases({ store: bare, clock, asset: "credits" }) as ConformanceCase[]).find(x => x.name.startsWith("STORE-FLOOR"))!
-        await expect(c.run()).rejects.toThrow()
+        await expect(c.run()).rejects.toThrow(/one past the floor: the store accepted/)
       } finally {
         await pool.query(`DROP SCHEMA IF EXISTS ${raw} CASCADE`)
       }

@@ -50,10 +50,19 @@ export class PostgresBillingStateStore implements BillingStateStore {
     return rows.map(r => r.payload)
   }
 
+  /**
+   * The link from a payment movement to the account it landed on. Written once: the same account again is a
+   * replay and changes nothing; another account is refused, because a refund or a dispute names only the
+   * movement and would silently follow the new link to the wrong journal.
+   */
   async putPayment(movement: string, accountId: string): Promise<void> {
-    await this.db.query(
+    const { rows } = await this.db.query<{ account_id: string }>(
       `INSERT INTO ${this.names.table("payment")} (movement, account_id) VALUES ($1, $2)
-       ON CONFLICT (movement) DO UPDATE SET account_id = EXCLUDED.account_id`, [movement, accountId])
+       ON CONFLICT (movement) DO UPDATE SET account_id = ${this.names.table("payment")}.account_id
+       RETURNING account_id`, [movement, accountId])
+    if (rows[0]!.account_id !== accountId) {
+      throw new Error(`payment ${movement} is already linked to account ${rows[0]!.account_id}, not ${accountId}`)
+    }
   }
 
   async paymentAccount(movement: string): Promise<string | null> {

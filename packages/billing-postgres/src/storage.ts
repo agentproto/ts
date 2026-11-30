@@ -23,6 +23,20 @@ function safe(value: string | number, what: string): number {
   return n
 }
 
+/** Every integer the event writes must be a safe integer: a bigint beyond 2^53 would poison the reads of the account. */
+function assertSafeEvent(e: WalletEvent): void {
+  const fields: Array<[string, unknown]> = [["amount", e.amount], ["occurredAt", e.occurredAt]]
+  if (e.kind === "mint" || e.kind === "convert_in") {
+    if (e.expiresAt !== undefined) fields.push(["expiresAt", e.expiresAt])
+    if (typeof e.floor === "number") fields.push(["floor", e.floor])
+  }
+  for (const [name, value] of fields) {
+    if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+      throw new RangeError(`event ${e.id}: ${name} is not a safe integer: ${String(value)}`)
+    }
+  }
+}
+
 interface LotRow {
   lot_id: string
   account_id: string
@@ -171,7 +185,12 @@ export class PostgresStoragePort implements StoragePort {
     try {
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED")
       const out = await body(client)
-      await client.query("COMMIT")
+      // On an aborted transaction (a pg error caught inside the unit) Postgres answers COMMIT with the tag
+      // ROLLBACK and no error: nothing landed, so say so instead of returning a success.
+      const done = await client.query("COMMIT")
+      if (done.command === "ROLLBACK") {
+        throw new Error("the transaction was aborted inside the unit: a database error was caught and the unit went on, nothing was written")
+      }
       return out
     } catch (error) {
       await client.query("ROLLBACK").catch(() => { discard = true })
@@ -196,6 +215,8 @@ export class PostgresStoragePort implements StoragePort {
 
   /** Journal append plus lot projection, inside the caller's transaction; the constraints refuse what the contract refuses. */
   private async apply(db: Queryable, accountId: string, events: readonly WalletEvent[]): Promise<void> {
+    // Before any INSERT: an amount outside the safe range could never be read back (loadLots, spendableBalance refuse it).
+    for (const e of events) assertSafeEvent(e)
     for (const e of events) {
       const { rows } = await db.query<{ seq: string }>(
         `INSERT INTO ${this.journal} (account_id, seq, id, payload)
