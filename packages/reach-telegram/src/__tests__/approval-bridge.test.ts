@@ -618,6 +618,18 @@ describe("createApprovalTelegramBridge", () => {
       expect(text.startsWith("Approval needed: linkedin · linkedin_react\nKind: bureau.recipe-write\n\nApplication to Acme")).toBe(true)
     })
 
+    it("never prints preview.presentation and renders sections written with a body", async () => {
+      const html = await cardFor({
+        summary: "Carte de test",
+        presentation: "webview",
+        sections: [{ title: "Test", body: "Message fictif pour verifier le rendu" }],
+      })
+      const text = plain(html)
+      expect(text).not.toContain("presentation")
+      expect(text).not.toContain("webview")
+      expect(text).toContain("Test\nMessage fictif pour verifier le rendu")
+    })
+
     it("does not let a long section push a short later one out of the card", async () => {
       const text = plain(
         await cardFor({
