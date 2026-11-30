@@ -24,7 +24,7 @@
  */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
-import { fold, floorOf, type Lot, type WalletEvent } from "@agentproto/wallet"
+import { assertRepayGuard, fold, floorOf, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { StoragePort } from "@agentproto/wallet/ports"
 import { createDebit } from "../spend/index.js"
 import { ManualClock } from "../testing/index.js"
@@ -81,6 +81,7 @@ class SqliteStorage implements StoragePort {
       if (lotIds.has(e.lotId)) throw new Error(`lot ${e.lotId} already exists`)
       lotIds.add(e.lotId)
     }
+    assertRepayGuard(have, events, NOW)
     for (const lot of fold([...have, ...events], NOW)) {
       if (lot.remaining - lot.reserved < floorOf(lot.floor)) throw new Error(`overdraw on lot ${lot.id}`)
     }
