@@ -17,12 +17,16 @@
  * row instead of accumulating.
  */
 
+import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
-export const IMPORTED_MCPS_PATH = (home: string = homedir()): string =>
-  join(home, ".agentproto", "imported-mcps.json")
+export const IMPORTED_MCPS_PATH = (home?: string): string =>
+  join(
+    (home === undefined ? process.env.AGENTPROTO_HOME : undefined) ?? join(home ?? homedir(), ".agentproto"),
+    "imported-mcps.json"
+  )
 
 const IMPORT_ID_PREFIX = "plugin:local-browser"
 const IMPORT_ALIAS = "local-browser"
@@ -112,7 +116,7 @@ export async function registerLocalBrowser(
     },
   }
 
-  const current = await loadFile(path)
+  const { config: current, raw } = await loadFile(path)
   const others = current.imports.filter(
     e => e.id !== id && !e.id.startsWith(`${IMPORT_ID_PREFIX}:`)
   )
@@ -124,13 +128,7 @@ export async function registerLocalBrowser(
     imports: [...others, entry],
   }
 
-  await fs.mkdir(dirname(path), { recursive: true })
-  const tmp = `${path}.tmp.${process.pid}`
-  await fs.writeFile(tmp, JSON.stringify(next, null, 2) + "\n", {
-    encoding: "utf8",
-    mode: 0o600,
-  })
-  await fs.rename(tmp, path)
+  await writeFile(path, next, next.imports.length < current.imports.length ? raw : undefined)
 
   return { importsPath: path, replaced, id }
 }
@@ -138,32 +136,43 @@ export async function registerLocalBrowser(
 export async function unregisterLocalBrowser(
   importsPath: string = IMPORTED_MCPS_PATH()
 ): Promise<{ removed: number }> {
-  const current = await loadFile(importsPath)
+  const { config: current, raw } = await loadFile(importsPath)
   const others = current.imports.filter(
     e => !e.id.startsWith(`${IMPORT_ID_PREFIX}:`)
   )
   const removed = current.imports.length - others.length
   if (removed === 0) return { removed: 0 }
   const next: ImportedMcpsFile = { version: 1, imports: others }
-  await fs.mkdir(dirname(importsPath), { recursive: true })
-  const tmp = `${importsPath}.tmp.${process.pid}`
-  await fs.writeFile(tmp, JSON.stringify(next, null, 2) + "\n", {
-    encoding: "utf8",
-    mode: 0o600,
-  })
-  await fs.rename(tmp, importsPath)
+  await writeFile(importsPath, next, raw)
   return { removed }
 }
 
-async function loadFile(path: string): Promise<ImportedMcpsFile> {
+async function writeFile(path: string, config: ImportedMcpsFile, backup?: string): Promise<void> {
+  await fs.mkdir(dirname(path), { recursive: true })
+  const suffix = randomUUID()
+  const tmp = `${path}.tmp.${suffix}`
+  const options = { encoding: "utf8", mode: 0o600, flag: "wx" } as const
+  try {
+    await fs.writeFile(tmp, JSON.stringify(config, null, 2) + "\n", options)
+    if (backup !== undefined) {
+      const timestamp = new Date().toISOString().replace(/:/g, "-")
+      await fs.writeFile(`${path}.bak-${timestamp}-${suffix}`, backup, options)
+    }
+    await fs.rename(tmp, path)
+  } finally {
+    await fs.rm(tmp, { force: true })
+  }
+}
+
+async function loadFile(path: string): Promise<{ config: ImportedMcpsFile; raw?: string }> {
   try {
     const raw = await fs.readFile(path, "utf8")
     const parsed = JSON.parse(raw) as Partial<ImportedMcpsFile>
     const imports = Array.isArray(parsed.imports) ? parsed.imports : []
-    return { version: 1, imports: imports as ImportEntry[] }
+    return { config: { version: 1, imports: imports as ImportEntry[] }, raw }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-      return { version: 1, imports: [] }
+      return { config: { version: 1, imports: [] } }
     }
     throw err
   }

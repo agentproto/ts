@@ -1,8 +1,8 @@
-import { mkdtemp, stat, writeFile, readFile, chmod } from "node:fs/promises"
+import { mkdtemp, stat, writeFile, readFile, chmod, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
-import { registerLocalBrowser, unregisterLocalBrowser } from "../register.js"
+import { describe, expect, it, vi } from "vitest"
+import { IMPORTED_MCPS_PATH, registerLocalBrowser, unregisterLocalBrowser } from "../register.js"
 
 const opts = (importsPath: string) => ({
   userDataDir: "/tmp/ud",
@@ -72,4 +72,24 @@ describe("preserves P1 fields on other entries", () => {
     const after = JSON.parse(await readFile(path, "utf8"))
     expect(after.imports).toEqual([other])
   })
+})
+
+it("uses the overridden registry and backs it up before unregistering", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lb-import-home-"))
+  vi.stubEnv("AGENTPROTO_HOME", dir)
+  try {
+    const path = IMPORTED_MCPS_PATH()
+    expect(path).toBe(join(dir, "imported-mcps.json"))
+    await registerLocalBrowser({ ...opts(path), importsPath: undefined })
+    const original = await readFile(path, "utf8")
+    await unregisterLocalBrowser()
+    const backups = (await readdir(dir)).filter(name => name.startsWith("imported-mcps.json.bak-"))
+    expect(backups).toHaveLength(1)
+    const backup = join(dir, backups[0]!)
+    expect(await readFile(backup, "utf8")).toBe(original)
+    expect((await stat(backup)).mode & 0o777).toBe(0o600)
+  } finally {
+    vi.unstubAllEnvs()
+    await rm(dir, { recursive: true, force: true })
+  }
 })
