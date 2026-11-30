@@ -2,10 +2,10 @@
  * StoragePort — the journal substrate, injected by the host.
  *
  * The kit is pure: it computes events + lot deltas but never persists them. The
- * host (Postgres adapter for agstudio, in-memory for tests) implements append +
- * projection. `commit` MUST be atomic AND serialized per account — the lattice
- * spend is lot-precise (multi-row), so a lock-free single-column guard is not
- * enough; lock the account row while picking lots + applying deltas.
+ * host (the host repository's Postgres adapter, in-memory for tests) implements
+ * append + projection. `commit` MUST be atomic AND serialized per account — the
+ * lattice spend is lot-precise (multi-row), so a lock-free single-column guard
+ * is not enough; lock the account row while picking lots + applying deltas.
  */
 
 import type { AssetRef } from "../asset.js"
