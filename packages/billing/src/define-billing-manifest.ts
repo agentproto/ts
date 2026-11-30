@@ -13,6 +13,7 @@ import type { BillingDefinition, Offer, Grant } from "./types.js"
 import {
   fiatDeclaration,
   fiatPartition,
+  hasFiatForm,
   isFiatRef,
   normalizeCurrency,
   normalizeRef,
@@ -188,6 +189,12 @@ export function manifestProblems(input: BillingDefinition, opts: DefineBillingMa
     if (declared.has(a.ref)) out.push(`assets: '${a.ref}' is declared twice`)
     declared.set(a.ref, a)
     if (isFiatRef(a.ref)) partitions.add(fiatPartition(a.ref))
+    // rule 21: a declared asset whose `standard` is not iso4217 must not have the fiat form (`GEM`), and an iso4217 one must (`EURO`).
+    if ("standard" in a) {
+      const form = hasFiatForm(a.ref)
+      if (a.standard !== "iso4217" && form) out.push(`assets.${a.ref}: a ${a.standard} asset has the fiat form (three letters, rule 22): name it <ORIGIN>_<SYMBOL>`)
+      if (a.standard === "iso4217" && !form) out.push(`assets.${a.ref}: an iso4217 asset must have the fiat form (three letters, rule 22)`)
+    }
     if ("partitions" in a) {
       for (const p of a.partitions ?? []) {
         if (p.asset !== a.ref) out.push(`assets.${a.ref}: partition '${p.id}' belongs to '${p.asset}'`)
@@ -221,10 +228,12 @@ export function manifestProblems(input: BillingDefinition, opts: DefineBillingMa
     for (const c of def.usage.categories) if (c.payer?.startsWith("x-")) refused(`usage.categories.${c.id}.payer`, c.payer)
   }
   for (const p of def.transfers?.from ?? []) partitionOk(p, "transfers.from")
-  // overdraft (AIP-74 O8): a limit names a declared asset (rule 21); a fiat asset is allowed, the amendment's own cases name USD; the schema already checked the value.
+  // overdraft (AIP-74 O8): a limit names a declared, non-fiat asset (rules 21, 22: the fiat form, three letters, is refused); the schema already checked the value.
   const overdraftTier = (where: string, tier: { limits: Record<string, number | "unlimited"> } | undefined) => {
     for (const a of Object.keys(tier?.limits ?? {})) {
-      if (!assetOk(a)) out.push(`${where}: unknown asset '${a}' (rule 21)`)
+      // rule 21/22: a debt exists only on an internal asset; the fiat form is a test of form (`usd` and `aip://49/usd` included), tested on the normalised key.
+      if (hasFiatForm(a)) out.push(`${where}: '${a}' is a fiat asset (three letters, rule 22), an overdraft limit is refused on it (rule 21)`)
+      else if (!assetOk(a)) out.push(`${where}: unknown asset '${a}' (rule 21)`)
     }
   }
   overdraftTier("overdraft", def.overdraft)

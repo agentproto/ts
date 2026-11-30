@@ -6,7 +6,7 @@
  */
 import { fold, type WalletEvent } from "@agentproto/wallet"
 import { describe, expect, it } from "vitest"
-import { activeFeatures, applyPayment, debtLotId, resolveLimit, accountLimit, planCompensation, spendCapacity, type PaymentFact } from "./cases-kit.js"
+import { manifestProblems, activeFeatures, applyPayment, debtLotId, resolveLimit, accountLimit, planCompensation, spendCapacity, type PaymentFact } from "./cases-kit.js"
 import { loadBillingManifestForTest } from "./cases-kit.js"
 import { InMemoryBillingState, InMemoryStorage, ManualClock, MemoryOverdraftStore } from "../testing/index.js"
 
@@ -39,7 +39,7 @@ describe("the overdraft field of the manifest", () => {
     ["a limit past the largest safe integer", `overdraft:\n  limits: { DEMO_CREDITS: ${Number.MAX_SAFE_INTEGER + 2} }`, /overdraft/],
     ["a string that is not the word", "overdraft:\n  limits: { DEMO_CREDITS: lots }", /overdraft/],
     ["an unknown key", "overdraft:\n  limits: { DEMO_CREDITS: 1 }\n  floor: 3", /overdraft/],
-    ["EUR and aip://49/EUR in one map (rule 22)", "overdraft:\n  limits: { EUR: 10, aip://49/EUR: 20 }", /two limits name 'EUR'/],
+    ["DEMO_CREDITS and aip://49/DEMO_CREDITS in one map (rule 22)", "overdraft:\n  limits: { DEMO_CREDITS: 10, aip://49/DEMO_CREDITS: 20 }", /two limits name 'DEMO_CREDITS'/],
   ])("refuses %s", (_n, block, err) => {
     expect(() => demo(withOverdraft(block))).toThrow(err)
   })
@@ -47,7 +47,7 @@ describe("the overdraft field of the manifest", () => {
     const withOffer = (limits: string) => demo(s => s.replace("  - { id: credits_2400, price:", `  - { id: credits_2400, overdraft: { limits: ${limits} }, price:`))
     expect(() => withOffer("{ NOPE: 1 }")).toThrow(/offers\.credits_2400\.overdraft: unknown asset/)
     expect(() => withOffer("{ DEMO_CREDITS: null }")).toThrow(/overdraft/)
-    expect(() => withOffer("{ EUR: 1, aip://49/EUR: 2 }")).toThrow(/offers\.credits_2400\.overdraft: two limits name 'EUR'/)
+    expect(() => withOffer("{ DEMO_CREDITS: 1, aip://49/DEMO_CREDITS: 2 }")).toThrow(/offers\.credits_2400\.overdraft: two limits name 'DEMO_CREDITS'/)
   })
 })
 
@@ -180,8 +180,31 @@ describe("BILL-OVERDRAFT-FALLBACK: the limit of an account falls back to 0, neve
     const deps = { manifest: m, storage: new InMemoryStorage(new ManualClock(T0)), clock: new ManualClock(T0), state }
     expect(await activeFeatures(deps, "u1", T0)).toEqual(["pro"])
   })
-  it("a fiat asset is accepted in a limit map (the amendment's own cases name USD)", () => {
-    expect(demo(withOverdraft("overdraft:\n  limits: { EUR: 100 }")).overdraft).toEqual({ limits: { EUR: 100 } })
+  // AIP-74 rules 21 and 22 as amended by agentproto#215: a debt exists only on an internal asset, the fiat form is a test of form.
+  it.each([["EUR"], ["USD"], ["usd"], ["aip://49/usd"], ["aip://49/EUR"], ["XXX"]])("refuses a limit on the fiat form %s (application tier)", key => {
+    expect(() => demo(withOverdraft(`overdraft:\n  limits: { "${key}": 100 }`))).toThrow(/fiat|overdraft/)
+  })
+  it("refuses a limit on a fiat asset in an offer tier, and through the TS path (no zod) on the lower-case spellings too", () => {
+    expect(() => demo(s => s.replace("  - { id: credits_2400, price:", "  - { id: credits_2400, overdraft: { limits: { EUR: 1 } }, price:"))).toThrow(/fiat asset/)
+    const m = demo()
+    for (const key of ["usd", "aip://49/usd", "EUR", "XXX"]) {
+      expect(manifestProblems({ ...m, overdraft: { limits: { [key]: 5 } } } as never)).toContainEqual(expect.stringMatching(/is a fiat asset/))
+    }
+  })
+  it("accepts a limit on a non-fiat ref: APP_CREDITS-shaped, XP, G3M", () => {
+    const ok = (ref: string) =>
+      demo(s =>
+        s
+          .replace("assets:\n", `assets:\n  - { ref: ${ref}, name: ${ref}, symbol: ${ref.slice(0, 3)}, decimals: 0, standard: internal, ruleSet: { settleOut: false, spendableOn: ["*"], convertEdges: [], transfer: internal } }\n`)
+          .replace("primaryAsset: DEMO_CREDITS\n", `primaryAsset: DEMO_CREDITS\noverdraft:\n  limits: { ${ref}: 10 }\n`),
+      ).overdraft?.limits[ref]
+    for (const ref of ["APP_CREDITS", "XP", "G3M"]) expect(ok(ref)).toBe(10)
+  })
+  it("refuses a declared non-fiat asset of fiat form (GEM, standard internal) and a declared iso4217 asset that is not of fiat form (EURO)", () => {
+    const declare = (ref: string, standard: string) => (s: string) =>
+      s.replace("assets:\n", `assets:\n  - { ref: ${ref}, name: ${ref}, symbol: ${ref.slice(0, 3)}, decimals: 2, standard: ${standard}, ruleSet: { settleOut: false, spendableOn: ["*"], convertEdges: [], transfer: internal } }\n`)
+    expect(() => demo(declare("GEM", "internal"))).toThrow(/assets\.GEM: a internal asset has the fiat form/)
+    expect(() => demo(declare("EURO", "iso4217"))).toThrow(/assets\.EURO: an iso4217 asset must have the fiat form/)
   })
   it("O8: the account tier wins over every offer, an integer from the offers beats unlimited, a tier with no value passes to the next", async () => {
     const m = manifest("5000", "800", "300")

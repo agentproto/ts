@@ -170,11 +170,18 @@ const price = z.union([
  * AIP-74 O8, rules 21 and 22: a tier of overdraft limits, per asset. A limit is an integer from 0
  * to Number.MAX_SAFE_INTEGER (minor units, 0 is prepaid) or the WORD `unlimited`, never `null`
  * (the absent value of YAML and JSON) and never `Unlimited` or a large number standing for it.
- * `{}` is valid: prepaid everywhere. Keys that normalise to one asset are refused by the parser (`manifestProblems`, a cross-key rule JSON Schema cannot state).
+ * `{}` is valid: prepaid everywhere. A key of fiat form is refused here too (`propertyNames` `not fiatRef` in the draft). Keys that normalise to one asset are refused by the parser (`manifestProblems`, a cross-key rule JSON Schema cannot state).
  */
 export const OVERDRAFT_UNLIMITED = "unlimited" as const
 const overdraftLimits = z
   .record(assetRef, z.union([z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), z.literal(OVERDRAFT_UNLIMITED)]))
+  .superRefine((limits, ctx) => {
+    for (const k of Object.keys(limits)) {
+      if (/^(aip:\/\/49\/)?[A-Z]{3}$/.test(k)) {
+        ctx.addIssue({ code: "custom", path: [k], message: `'${k}' is a fiat asset (three letters, rule 22): an overdraft limit is refused on it, a debt exists only on an internal asset (rule 21)` })
+      }
+    }
+  })
 const overdraftTier = z.object({ limits: overdraftLimits }).strict()
 
 const offer = z

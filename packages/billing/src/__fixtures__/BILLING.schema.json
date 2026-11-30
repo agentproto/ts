@@ -233,14 +233,14 @@
   "$defs": {
     "overdraftLimits": {
       "type": "object",
-      "propertyNames": { "$ref": "#/$defs/assetRef" },
+      "propertyNames": { "allOf": [ { "$ref": "#/$defs/assetRef" }, { "not": { "$ref": "#/$defs/fiatRef" } } ] },
       "additionalProperties": {
         "oneOf": [
           { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
           { "const": "unlimited" }
         ]
       },
-      "description": "Per asset: an amount in minor units (0 is prepaid) or the word `unlimited`. An absent asset is not unbounded: it falls back to the next tier, then to 0 (O8). `{}` is valid (prepaid everywhere). Keys that normalise to one asset (rule 22) are rejected by the parser."
+      "description": "Per asset: an amount in minor units (0 is prepaid) or the word `unlimited`. An absent asset is not unbounded: it falls back to the next tier, then to 0 (O8). `{}` is valid (prepaid everywhere). Keys that normalise to one asset (rule 22) are rejected by the parser. A key of fiat form (three letters after the `aip://49/` prefix, rule 22) is rejected by this schema (`assetRef` takes upper-case only, so `usd` is rejected here too; the normalisation of rule 22 happens before the parser); a key naming an undeclared asset depends on the declarations and is rejected by the parser (rule 21), not expressible here."
     },
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "preflightMode": { "enum": ["none", "balance", "spendable"] },
