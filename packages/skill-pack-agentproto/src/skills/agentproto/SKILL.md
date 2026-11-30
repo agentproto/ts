@@ -76,6 +76,7 @@ commands, cron, task boards, completion policies, apps, and workflows.
 | ap-tunnels | Publish local ports as public HTTPS tunnels. |
 | ap-adapters | Install and inspect agent CLI adapters. |
 | ap-models-auth | Model catalog, auth profiles, presets, usage. |
+| ap-desktop | List, read, create, and ask Claude Desktop / Codex Desktop conversations. |
 | ap-apps | Bundle, install, and run agents+workflows as APPs. |
 | ap-workflows | Multi-stage, multi-session pipelines. |
 | ap-transmit | Send outbound messages from sessions. |
