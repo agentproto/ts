@@ -7,11 +7,19 @@
  * directory to prove a check goes red. Reads sources only, never the output of
  * the pack build.
  *
- * Every failure is `{ check, file, detail }`; `key()` makes it comparable with
- * the waiting list `known-stale.json`.
+ * Check 5 validates a call against the surface JSON schema (unknown keys,
+ * required, enum, deprecated). Check 6 validates it with the REAL zod schema
+ * through an injected `validate(tool, args)` (the test passes
+ * `bootToolSurface().validate`): a rejection, or a key zod strips silently, is
+ * a failure. A field with no structure in the JSON schema (opaque) is left to
+ * that validator.
+ *
+ * Every failure is `{ check, file, detail }`; there is no waiting list: any
+ * failure is a red test.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join, relative } from "node:path"
+import { isDeprecatedDescription, missingKeys } from "@agentproto/runtime/tool-docs"
 
 export const PACKAGE_FILE = "(package)"
 const FAMILY_MARKER = /^[ \t]*<!-- tools:([A-Za-z0-9_-]+) -->[ \t]*$/gm
@@ -19,8 +27,6 @@ const GEN_MARKER = /^[ \t]*<!-- gen:([A-Za-z0-9_-]+) -->[ \t]*$/gm
 const GEN_NAMES = new Set(["tool-count", "skills-table"])
 const SHELL_LANGS = new Set(["sh", "bash", "shell", "zsh", "console", "terminal"])
 const FENCE = /^([ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)[^\n]*\n([\s\S]*?)^\1?\2[ \t]*$/gm
-
-export const key = (f) => `${f.check}|${f.file}|${f.detail}`
 
 /** Every `.md` file of a skills directory: `[{ skill, file (relative), text }]`. */
 export function readSkills(skillsDir) {
@@ -71,13 +77,6 @@ export function fencedBlocks(text) {
 }
 
 const isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v)
-const deepEqual = (a, b) => JSON.stringify(sortDeep(a)) === JSON.stringify(sortDeep(b))
-function sortDeep(v) {
-  if (Array.isArray(v)) return v.map(sortDeep)
-  if (isObj(v)) return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortDeep(v[k])]))
-  return v
-}
-
 /** A field with no structure at all in the surface (only a description). */
 const isOpaque = (node) => isObj(node) && Object.keys(node).every((k) => k === "description")
 
@@ -97,19 +96,14 @@ function typeOk(value, type) {
 /**
  * Validate one value against a JSON-schema node of the surface. Returns
  * `[{ kind, path, text }]` (kind: unknown-key | required | enum | type |
- * deprecated | opaque).
+ * deprecated). Opaque nodes (description only) are left to the zod validator.
  */
-export function validateValue(value, node, path, opaqueExamples) {
+export function validateValue(value, node, path) {
   const out = []
   if (!isObj(node)) return out
-  if (isOpaque(node)) {
-    if (!opaqueExamples.some((ex) => deepEqual(ex, value))) {
-      out.push({ kind: "opaque", path, text: "opaque field: value is not one the tool's family doc shows" })
-    }
-    return out
-  }
+  if (isOpaque(node)) return out
   if (Array.isArray(node.anyOf)) {
-    const branches = node.anyOf.map((b) => validateValue(value, b, path, opaqueExamples))
+    const branches = node.anyOf.map((b) => validateValue(value, b, path))
     if (branches.every((b) => b.length > 0)) {
       out.push(...(branches.find((b) => b.every((e) => e.kind !== "type")) ?? branches[0]))
     }
@@ -134,36 +128,22 @@ export function validateValue(value, node, path, opaqueExamples) {
         out.push({ kind: "unknown-key", path: at, text: "unknown field" })
         continue
       }
-      if (/deprecated/i.test(String(child.description ?? ""))) {
+      if (isDeprecatedDescription(child.description)) {
         out.push({ kind: "deprecated", path: at, text: "deprecated field" })
       }
-      out.push(...validateValue(v, child, at, opaqueExamples))
+      out.push(...validateValue(v, child, at))
     }
   } else if (Array.isArray(value) && isObj(node.items)) {
-    value.forEach((item, i) => out.push(...validateValue(item, node.items, `${path}[${i}]`, opaqueExamples)))
+    value.forEach((item, i) => out.push(...validateValue(item, node.items, `${path}[${i}]`)))
   }
   return out
 }
 const join_ = (path, k) => (path ? `${path}.${k}` : k)
 
-/** Values of `field` in every example of `tool` in the family docs. */
-function docValues(families, tool) {
-  const out = new Map()
-  for (const fam of families) {
-    for (const ex of fam.tools?.[tool]?.examples ?? []) {
-      for (const [k, v] of Object.entries(ex.args ?? {})) {
-        if (!out.has(k)) out.set(k, [])
-        out.get(k).push(v)
-      }
-    }
-  }
-  return out
-}
-
 const NAME_KEYS = ["name", "toolName", "tool_name", "method", "function"]
 
 /**
- * Run the nine checks.
+ * Run the nine checks (async: check 6 awaits the zod validator).
  *
  * @param {object} input
  * @param {{skill:string,file:string,text:string}[]} input.skills
@@ -173,10 +153,13 @@ const NAME_KEYS = ["name", "toolName", "tool_name", "method", "function"]
  * @param {string[]} input.verbs   VERBS of the CLI
  * @param {{journeyFamilies:string[],verbs:Record<string,{skill?:string,exception?:string}>}} input.cliVerbs
  * @param {Record<string,string>|string[]} input.renamed   old tool name -> current name
- * @returns {{check:number,file:string,detail:string}[]}
+ * @param {(tool:string,args:unknown)=>Promise<{ok:true,value:unknown}|{ok:false,error:string}>} [input.validate]
+ *   the real zod validation of a call; check 6 is skipped when absent
+ * @returns {Promise<{check:number,file:string,detail:string}[]>}
  */
-export function runChecks({ skills, manifestSkills, tools, families, verbs, cliVerbs, renamed }) {
+export async function runChecks({ skills, manifestSkills, tools, families, verbs, cliVerbs, renamed, validate }) {
   const failures = []
+  const pending = []
   const fail = (check, file, detail) => failures.push({ check, file, detail })
   const toolByName = new Map(tools.map((t) => [t.name, t]))
   const familyNames = new Set(families.map((f) => f.family))
@@ -266,14 +249,21 @@ export function runChecks({ skills, manifestSkills, tools, families, verbs, cliV
     if (!tool) return void fail(7, s.file, `"${call.tool}" is not a tool`)
     const args = call.args ?? {}
     if (!isObj(args)) return void fail(5, s.file, `${call.tool}: args is not an object`)
-    const values = docValues(families, call.tool)
-    // Opaque values are validated per field: look up the doc examples of that field.
-    for (const e of validateWithDocs(args, tool.inputSchema, values)) {
-      fail(e.kind === "opaque" ? 6 : 5, s.file, `${call.tool}: ${e.path || "(args)"}: ${e.text}`)
+    for (const e of validateAgainstSchema(args, tool.inputSchema)) {
+      fail(5, s.file, `${call.tool}: ${e.path || "(args)"}: ${e.text}`)
+    }
+    // 6. the real zod schema, awaited after the sync pass.
+    if (validate) {
+      pending.push(
+        validate(call.tool, args).then((r) => {
+          if (!r.ok) return void fail(6, s.file, `${call.tool}: rejected by the zod schema: ${zodReason(r.error)}`)
+          for (const k of missingKeys(args, r.value)) fail(6, s.file, `${call.tool}: ${k}: silently stripped by the zod schema`)
+        }),
+      )
     }
   }
 
-  function validateWithDocs(args, schema, values) {
+  function validateAgainstSchema(args, schema) {
     const out = []
     const props = schema.properties ?? {}
     for (const req of schema.required ?? []) if (!(req in args)) out.push({ kind: "required", path: req, text: "required field missing" })
@@ -283,11 +273,13 @@ export function runChecks({ skills, manifestSkills, tools, families, verbs, cliV
         out.push({ kind: "unknown-key", path: k, text: "unknown field" })
         continue
       }
-      if (/deprecated/i.test(String(node.description ?? ""))) out.push({ kind: "deprecated", path: k, text: "deprecated field" })
-      out.push(...validateValue(v, node, k, values.get(k) ?? []))
+      if (isDeprecatedDescription(node.description)) out.push({ kind: "deprecated", path: k, text: "deprecated field" })
+      out.push(...validateValue(v, node, k))
     }
     return out
   }
+
+  await Promise.all(pending)
 
   // 8 (inline form is not checked), 9.
   const covered = new Set(families.flatMap((f) => (f.cliCommands ?? []).map((c) => c.verb)))
@@ -311,6 +303,9 @@ export function runChecks({ skills, manifestSkills, tools, families, verbs, cliV
   return failures
 }
 
+/** The zod message of an MCP validation error, without the transport prefix. */
+const zodReason = (e) => String(e).replace(/^.*?Invalid arguments for tool [^:]+:\s*/s, "").replace(/\s+/g, " ").trim().slice(0, 200)
+
 const snippet = (s) => s.trim().replace(/\s+/g, " ").slice(0, 60)
 
 /** CLI verbs: the `VERBS` set of packages/cli/src/cli.ts, read as text (the CLI is not imported). */
@@ -318,23 +313,4 @@ export function readCliVerbs(cliSourcePath) {
   const src = readFileSync(cliSourcePath, "utf8")
   const body = /const VERBS = new Set\(\[([\s\S]*?)\]\)/.exec(src)?.[1] ?? ""
   return [...body.matchAll(/"([a-z][a-z0-9-]*)"/g)].map((m) => m[1])
-}
-
-/**
- * Split failures into new ones (not waiting-listed) and stale waiting-list
- * entries (matching nothing). Waiting list shape:
- * `{ "<file>": { "<check>": ["<detail>", ...] } }`.
- */
-export function applyKnownStale(failures, knownStale) {
-  const known = new Set()
-  for (const [file, byCheck] of Object.entries(knownStale)) {
-    for (const [check, details] of Object.entries(byCheck)) {
-      for (const detail of details) known.add(`${check}|${file}|${detail}`)
-    }
-  }
-  const seen = new Set(failures.map(key))
-  return {
-    fresh: [...new Set(failures.map(key))].filter((k) => !known.has(k)),
-    stale: [...known].filter((k) => !seen.has(k)),
-  }
 }

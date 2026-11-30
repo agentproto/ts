@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
 import { bootToolSurface, type ToolSurfaceHandle } from "../tool-surface.js"
-import { LEGACY_UNDOCUMENTED_TOOLS, TOOL_FAMILY_DOCS } from "../tool-docs/index.js"
+import { isDeprecatedDescription, LEGACY_UNDOCUMENTED_TOOLS, missingKeys, TOOL_FAMILY_DOCS } from "../tool-docs/index.js"
 import type { ToolFamilyDoc } from "../tool-docs/types.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -30,23 +30,6 @@ function readCliVerbs(): Set<string> {
 type Json = Record<string, unknown>
 const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v)
 
-/** Key paths of `args` missing from `parsed` (zod strips unknown keys without an error). */
-function missingKeys(args: unknown, parsed: unknown, path = ""): string[] {
-  if (Array.isArray(args)) {
-    return args.flatMap((item, i) =>
-      missingKeys(item, Array.isArray(parsed) ? parsed[i] : undefined, `${path}[${i}]`),
-    )
-  }
-  if (!isObj(args)) return []
-  const out: string[] = []
-  for (const [key, value] of Object.entries(args)) {
-    const at = path ? `${path}.${key}` : key
-    if (!isObj(parsed) || !(key in parsed)) out.push(at)
-    else out.push(...missingKeys(value, parsed[key], at))
-  }
-  return out
-}
-
 /** Used fields (at any depth the JSON schema describes) whose description says "deprecated". */
 function deprecatedFields(args: unknown, schema: unknown, path = ""): string[] {
   if (!isObj(schema)) return []
@@ -61,7 +44,7 @@ function deprecatedFields(args: unknown, schema: unknown, path = ""): string[] {
     const node = props[key]
     if (!isObj(node)) continue
     const at = path ? `${path}.${key}` : key
-    if (/deprecated/i.test(String(node.description ?? ""))) out.push(at)
+    if (isDeprecatedDescription(node.description)) out.push(at)
     out.push(...deprecatedFields(value, node, at))
   }
   return out
@@ -167,5 +150,13 @@ describe("tool docs: checker helpers", () => {
     const schema = { properties: { adapter: { description: "Agent. DEPRECATED, use x." }, ok: { description: "fine" } } }
     expect(deprecatedFields({ adapter: "a", ok: 1 }, schema)).toEqual(["adapter"])
     expect(deprecatedFields({ ok: 1 }, schema)).toEqual([])
+  })
+
+  it("isDeprecatedDescription ignores the word when it names another field", () => {
+    expect(isDeprecatedDescription("Deprecated alias of `harness`.")).toBe(true)
+    expect(isDeprecatedDescription("Agent to run, unless the deprecated `adapter` is given.")).toBe(false)
+    expect(isDeprecatedDescription("DEPRECATED, use x.")).toBe(true)
+    expect(isDeprecatedDescription("deprecated `a`, but itself deprecated too")).toBe(true)
+    expect(isDeprecatedDescription(undefined)).toBe(false)
   })
 })
