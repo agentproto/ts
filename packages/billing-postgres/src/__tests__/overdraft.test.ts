@@ -397,7 +397,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
   it("the table itself refuses unlimited with an amount, a negative amount and one above the safe range", async () => {
     await pool.query(`INSERT INTO ${schema}.account_row (account_id) VALUES ('ck') ON CONFLICT DO NOTHING`)
     const insert = (unlimited: boolean, amount: string | null, seq: number) => pool.query(
-      `INSERT INTO ${schema}.account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('ck', 'credits', $1, $2, $3, 1, 't')`,
+      `INSERT INTO ${schema}.account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('ck', 'CREDITS', $1, $2, $3, 1, 't')`,
       [seq, unlimited, amount],
     )
     await expect(insert(true, "5", 1)).rejects.toMatchObject({ code: "23514" })
@@ -438,7 +438,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     )
     for (const [i, asset] of ["EUR", "USD", "XXX"].entries()) await expect(insert(asset, i + 1)).rejects.toMatchObject({ code: "23514" })
     await insert("APP_CREDITS", 10)
-    await insert("usd", 11) // not normalised: the store never sends it; the CHECK is on the stored form
+    await expect(insert("usd", 11)).rejects.toMatchObject({ code: "23514", constraint: "account_limit_asset_form" }) // not the stored form: the pattern CHECK refuses it
   })
 
   it("refuses to read back a stored limit above the safe integer range", async () => {
@@ -459,14 +459,82 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     }
   })
 
-  it("migrations replay without effect and 2 -> 3 -> 4 apply one at a time", async () => {
+  it("the table refuses a direct INSERT of a ref that is not in the stored form (app_credits, AIP://49/USD, usd), by the pattern CHECK", async () => {
+    await pool.query(`INSERT INTO ${schema}.account_row (account_id) VALUES ('fm') ON CONFLICT DO NOTHING`)
+    const insert = (asset: string, seq: number) => pool.query(
+      `INSERT INTO ${schema}.account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('fm', $1, $2, false, 1, 1, 't')`,
+      [asset, seq],
+    )
+    for (const [i, asset] of ["app_credits", "AIP://49/USD", "usd", "aip://49/APP_CREDITS", "ıP", "_X", "X", "XP\n"].entries()) {
+      await expect(insert(asset, i + 1)).rejects.toMatchObject({ code: "23514", constraint: "account_limit_asset_form" })
+    }
+    // a well-formed fiat ref reaches the fiat CHECK, which comes after the pattern one
+    await expect(insert("USD", 20)).rejects.toMatchObject({ code: "23514", constraint: "account_limit_asset_not_fiat" })
+    await insert("APP_CREDITS", 21)
+    await insert("3M", 22)
+  })
+
+  it("migration 0006 fails and rolls back on a database whose lines are not in the stored form", async () => {
+    const dev = `${schema}_f6`
+    await pool.query(`DROP SCHEMA IF EXISTS ${dev} CASCADE`)
+    try {
+      expect(await applyMigrations(pool, { schema: dev, throughVersion: 5 })).toEqual([1, 2, 3, 4, 5])
+      await pool.query(`INSERT INTO ${dev}.account_row (account_id) VALUES ('old')`)
+      await pool.query(`INSERT INTO ${dev}.account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('old', 'app_credits', 1, false, 5, 1, 't')`)
+      await expect(applyMigrations(pool, { schema: dev })).rejects.toThrow(/not a normalised ref: clean it first/)
+      const { rows } = await pool.query(`SELECT max(version) AS v FROM ${dev}.schema_version`)
+      expect(Number(rows[0].v)).toBe(5)
+      // clean it by hand as the message says, then it applies
+      await pool.query(`ALTER TABLE ${dev}.account_limit DISABLE TRIGGER account_limit_no_rewrite`)
+      await pool.query(`UPDATE ${dev}.account_limit SET asset = upper(asset)`)
+      await pool.query(`ALTER TABLE ${dev}.account_limit ENABLE TRIGGER account_limit_no_rewrite`)
+      expect(await applyMigrations(pool, { schema: dev })).toEqual([6])
+    } finally {
+      await pool.query(`DROP SCHEMA IF EXISTS ${dev} CASCADE`)
+    }
+  })
+
+  it("the whole chain 0000 to 0006 applies in table prefix mode and the pattern CHECK is there", async () => {
+    const pre = `${schema}_p6`
+    await pool.query(`DROP SCHEMA IF EXISTS ${pre} CASCADE`)
+    await pool.query(`CREATE SCHEMA ${pre}`)
+    try {
+      expect(await applyMigrations(pool, { schema: pre, tablePrefix: "p_" })).toEqual([1, 2, 3, 4, 5, 6])
+      const { rows } = await pool.query(`SELECT conname FROM pg_constraint WHERE conrelid = '${pre}.p_account_limit'::regclass AND contype = 'c' ORDER BY conname`)
+      expect(rows.map(r => r.conname)).toContain("account_limit_asset_form")
+      await pool.query(`INSERT INTO ${pre}.p_account_row (account_id) VALUES ('x')`)
+      await expect(pool.query(`INSERT INTO ${pre}.p_account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('x', 'app_credits', 1, false, 1, 1, 't')`)).rejects.toMatchObject({ code: "23514", constraint: "account_limit_asset_form" })
+    } finally {
+      await pool.query(`DROP SCHEMA IF EXISTS ${pre} CASCADE`)
+    }
+  })
+
+  // A guard of the migration RUNNER (not of 0006 in particular): whatever the connection's default isolation, two
+  // migrators racing on one schema apply each version once and a replay applies nothing.
+  it("runner guard: applyMigrations under default_transaction_isolation=serializable, two concurrent migrators apply each version once, then it replays empty", async () => {
+    const strictA = new Pool({ connectionString: URL, max: 2, options: "-c default_transaction_isolation=serializable" })
+    const strictB = new Pool({ connectionString: URL, max: 2, options: "-c default_transaction_isolation=serializable" })
+    const conc = `${schema}_conc`
+    await pool.query(`DROP SCHEMA IF EXISTS ${conc} CASCADE`)
+    try {
+      const [ra, rb] = await Promise.all([applyMigrations(strictA, { schema: conc }), applyMigrations(strictB, { schema: conc })])
+      expect([...ra, ...rb].sort()).toEqual([1, 2, 3, 4, 5, 6])
+      expect(await applyMigrations(strictA, { schema: conc })).toEqual([])
+    } finally {
+      await pool.query(`DROP SCHEMA IF EXISTS ${conc} CASCADE`)
+      await Promise.all([strictA.end(), strictB.end()])
+    }
+  })
+
+  it("migrations replay without effect and 2 -> 3 -> 4 -> 5 -> 6 apply in steps", async () => {
     expect(await applyMigrations(pool, { schema })).toEqual([])
     const other = `${schema}_n`
     await pool.query(`DROP SCHEMA IF EXISTS ${other} CASCADE`)
     try {
       expect(await applyMigrations(pool, { schema: other, throughVersion: 2 })).toEqual([1, 2])
       expect(await applyMigrations(pool, { schema: other, throughVersion: 3 })).toEqual([3])
-      expect(await applyMigrations(pool, { schema: other })).toEqual([4, 5])
+      expect(await applyMigrations(pool, { schema: other, throughVersion: 5 })).toEqual([4, 5])
+      expect(await applyMigrations(pool, { schema: other })).toEqual([6])
     } finally {
       await pool.query(`DROP SCHEMA IF EXISTS ${other} CASCADE`)
     }

@@ -23,6 +23,11 @@
  * action alerts once, not once per retry). A meter without `has` re-evaluates a
  * retry from scratch, so a refusing action cap can refuse the same retry again.
  *
+ * `check` keeps a tolerance (`EPS`, 1e-9) on purpose: `CapMeter.sum` returns a floating point number, and a
+ * sum of floats can land a hair above a threshold it equals in decimal. `admit` compares exactly (`exceeds`,
+ * scaled integers on the candidate and on the numerics the store holds), so the two paths agree except at
+ * that float noise, where `check` is the lenient one and `admit` is the decision of record (CAP2).
+ *
  * The check is a read of the meter plus this call, so concurrent calls can each
  * pass a ceiling they jointly cross; a host that needs a hard ceiling under
  * concurrency pairs `refuse` with a hold (the hold is the atomic part).
