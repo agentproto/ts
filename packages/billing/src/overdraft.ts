@@ -7,6 +7,7 @@
 import { fold, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { BillingHandle } from "./define-billing-manifest.js"
 import { normalizeRef } from "./model.js"
+import { periodIsOpen } from "./periods.js"
 import type { AccountLimit, BillingOverdraftStore, BillingStateStore, CauseEvent } from "./ports.js"
 
 /** O4: the one debt lot of an account and an asset has a fixed id, so a replay writes the same lot. */
@@ -60,7 +61,7 @@ export async function accountLimit(
 ): Promise<AccountLimit> {
   const account = deps.overdraft ? await deps.overdraft.getAccountLimit(accountId, normalizeRef(asset)) : undefined
   const periods = await deps.state.listPeriods({ accountId })
-  const open = periods.filter(p => p.status !== "closed" && p.startAt <= now).map(p => p.offerId)
+  const open = periods.filter(p => p.startAt <= now && periodIsOpen(p, now)).map(p => p.offerId)
   return resolveLimit(deps.manifest, asset, { account, openOfferIds: open, ...(opts.disputeOpen ? { disputeOpen: true } : {}) })
 }
 

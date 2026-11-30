@@ -63,6 +63,24 @@ describe("O8: the limit of an account, three tiers", () => {
     expect(resolveLimit(offerOnly, CREDITS, {})).toBeNull()
     expect(resolveLimit(demo(), CREDITS, {})).toBe(0)
   })
+  it("an offer tier applies only while its period is open: not past its end, grace counted, closed never", async () => {
+    const state = new InMemoryBillingState()
+    const deps = { manifest: m, state }
+    const day = 86_400_000
+    const period = (over: Record<string, unknown>) => ({ id: "p1", accountId: "u1", offerId: "credits_2400", startAt: T0 - 30 * day, endAt: T0 + 30 * day, interval: "month" as const, graceMs: 0, status: "active" as const, given: [], features: [], ...over })
+    await state.putPeriod(period({}))
+    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(800)
+    // an active period whose end has passed and that nobody swept: not open
+    await state.putPeriod(period({ endAt: T0 - day }))
+    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(5000)
+    // past_due: open until its grace ends (rule 17), then not
+    await state.putPeriod(period({ status: "past_due", endAt: T0 - day, graceEndsAt: T0 + day }))
+    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(800)
+    await state.putPeriod(period({ status: "past_due", endAt: T0 - 3 * day, graceEndsAt: T0 - day }))
+    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(5000)
+    await state.putPeriod(period({ status: "closed" }))
+    expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(5000)
+  })
   it("reads the account tier from the store and the open periods from the state", async () => {
     const state = new InMemoryBillingState()
     const overdraft = new MemoryOverdraftStore()

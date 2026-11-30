@@ -51,6 +51,8 @@ describe("the zod schema and BILLING.schema.json give the same verdict (no silen
     "overdraft at the application tier": d => { d.overdraft = { limits: { [d.primaryAsset]: 5000 } } },
     "overdraft on an offer": d => { d.offers[0].overdraft = { limits: { [d.primaryAsset]: 0 } } },
     "overdraft with a negative limit": d => { d.overdraft = { limits: { [d.primaryAsset]: -1 } } },
+    "overdraft at the largest safe integer": d => { d.overdraft = { limits: { [d.primaryAsset]: Number.MAX_SAFE_INTEGER } } },
+    "overdraft past the largest safe integer": d => { d.overdraft = { limits: { [d.primaryAsset]: Number.MAX_SAFE_INTEGER + 2 } } },
     "overdraft with a fractional limit": d => { d.overdraft = { limits: { [d.primaryAsset]: 1.5 } } },
     "overdraft with an unknown key": d => { d.overdraft = { limits: {}, floor: 1 } },
     "overdraft without limits": d => { d.overdraft = {} },

@@ -48,7 +48,7 @@ export { applyPayment, planPayment, checkPayment, accountIdFor, bonusPercent, tr
 export type { PaymentOutcome, CheckResult, OwedEntry } from "./payment.js"
 export { applyRefund, applyRefundReversal, applyDispute, planReclaim, takenBackMinor } from "./reclaim.js"
 export type { Minted } from "./reclaim.js"
-export { includeDrops, dueDrops, runDueIncludes, failRenewal, endSubscription, sweepGrace, closePeriod, reopenPeriod, activeFeatures } from "./periods.js"
+export { includeDrops, dueDrops, runDueIncludes, failRenewal, endSubscription, sweepGrace, closePeriod, reopenPeriod, activeFeatures, periodIsOpen } from "./periods.js"
 export { applyGrant, grantKey, periodKey, eligible as grantEligible } from "./grants.js"
 export type { GrantContext, AmountStrategy } from "./grants.js"
 export { resolvePayer, resolvePayerWith, canPay } from "./payer.js"

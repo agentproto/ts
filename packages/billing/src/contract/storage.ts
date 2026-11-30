@@ -22,6 +22,7 @@
  */
 import { fold, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { StoragePort } from "@agentproto/wallet/ports"
+import { debtLotId, planCompensation } from "../overdraft.js"
 import type { CapEntry, CapMeter } from "../spend/index.js"
 import type { ConformanceCase } from "../testing/conformance.js"
 import type { ManualClock } from "../testing/fakes.js"
@@ -166,6 +167,28 @@ export function storageContractCases(ctx: StorageContractContext): ConformanceCa
         // The same inside one commit: the guard judges each event in order, the second one crosses zero.
         await a.commit(ACCT, [ev("burn", 100, "D", { id: "d5" })])
         await refused(() => a.commit(ACCT, [ev("repay", 60, "D", { id: "d6" }), ev("repay", 60, "D", { id: "d7" })]), b, "two repays that together cross zero")
+      },
+    },
+    {
+      name: "STORE-COMP-COMMIT the commit of a compensation (the credits landing, the burn on that lot, the repay on the debt lot) lands whole under the repay guard, and a repay past the debt refuses all of it",
+      run: async () => {
+        const { a, b } = ctx.store()
+        const debt = debtLotId(ACCT, ctx.asset)
+        await a.commit(ACCT, [ev("mint", 0, debt, { id: "c0", floor: null }), ev("burn", 300, debt, { id: "c1" })])
+        // The credits an entry lands, and what the engine writes beside them in the SAME commit (AIP-74 O3).
+        const landed = [ev("mint", 1000, "BOUGHT", { id: "c2" })]
+        const comp = planCompensation(await b.loadEvents(ACCT), landed, "pay-1", ACCT, T())
+        eq(comp.map(e => [e.kind, e.lotId, e.amount]), [["burn", "BOUGHT", 300], ["repay", debt, 300]], "the planned compensation")
+        await a.commit(ACCT, [...landed, ...comp])
+        const lots = await b.loadLots(ACCT)
+        eq(lots.find(l => l.id === debt)?.remaining, 0, "the debt lot after the compensation")
+        eq(lots.find(l => l.id === "BOUGHT")?.remaining, 700, "the bought lot after the compensation")
+        // The same commit shape with a repay larger than the debt left: refused as a whole, the credits included.
+        await refused(
+          () => a.commit(ACCT, [ev("mint", 500, "MORE", { id: "c3" }), ev("burn", 500, "MORE", { id: "c4" }), ev("repay", 500, debt, { id: "c5" })]),
+          b,
+          "a compensation repaying more than the debt",
+        )
       },
     },
     {

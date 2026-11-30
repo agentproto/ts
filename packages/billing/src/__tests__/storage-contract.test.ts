@@ -249,6 +249,15 @@ describe("storage contract, red first: each case fails on a store that violates 
       return { a: store, b: store }
     }
     await run("STORE-REPAY-GUARD", ctx(tx))
+    await run("STORE-COMP-COMMIT", ctx(tx))
+  })
+  it("STORE-COMP-COMMIT fails on a store that lets a repay past the debt through", async () => {
+    const unguarded = (): { a: StoragePort; b: StoragePort } => {
+      const backing = new MemoryStore()
+      const a = new InMemoryStorage(clock, { store: backing })
+      return { a: repayWithoutGuard(a, backing), b: new InMemoryStorage(clock, { store: backing }) }
+    }
+    await expect(run("STORE-COMP-COMMIT", ctx(unguarded))).rejects.toThrow(/accepted what it must refuse|compensation/)
   })
   it("STORE-RESERVE-SHORT fails on a store that bounds a reserve by the remaining", async () => {
     await expect(run("STORE-RESERVE-SHORT", ctx(broken(boundByRemaining)))).rejects.toThrow(/no remaining left/)

@@ -210,13 +210,21 @@ export async function reopenPeriod(deps: BillingDeps, id: string): Promise<Perio
   return next
 }
 
+/**
+ * A period is open at `now` (rule 17): `active` until its end, `past_due` until
+ * its grace ends (includes continue during it), `closed` never. The one
+ * definition, for features and for the overdraft tier of an offer (O8): a period
+ * whose end has passed and that nobody swept yet is not open.
+ */
+export function periodIsOpen(p: Pick<PeriodRecord, "status" | "endAt" | "graceEndsAt">, now: number): boolean {
+  return p.status === "active" ? now < p.endAt : p.status === "past_due" ? now < (p.graceEndsAt ?? p.endAt) : false
+}
+
 /** Boolean features an account holds at `now`: open periods (grace included) and one-time access. */
 export async function activeFeatures(deps: BillingDeps, accountId: string, now = deps.clock.nowMs()): Promise<string[]> {
   const out = new Set<string>()
   for (const p of await deps.state.listPeriods({ accountId })) {
-    const live =
-      p.status === "active" ? now < p.endAt : p.status === "past_due" ? now < (p.graceEndsAt ?? p.endAt) : false
-    if (live) for (const f of p.features) out.add(f)
+    if (periodIsOpen(p, now)) for (const f of p.features) out.add(f)
   }
   for (const a of await deps.state.listAccess(accountId)) if (a.revokedAt === undefined) for (const f of a.features) out.add(f)
   return [...out]

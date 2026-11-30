@@ -18,7 +18,7 @@ fixture follows the AIP-74 draft as the parser needs it, in the same change as t
 (pull request agentproto/agentproto#170, branch `aip-74-billing`, commit
 `e449783d3ef80a3b80f33c84ddc29965f83b8508`), neutralized (no private product names or internal file references); they are not byte copies of the canonical examples.
 
-Also ahead of the canonical draft, in both files: the optional `overdraft` block (`{ limits: { <asset>: <integer >= 0> } }`), at the top level and on an offer (AIP-74 O8, specification text merged on agentproto/agentproto main, the JSON draft not yet carrying it).
+Also ahead of the canonical draft, in both files: the optional `overdraft` block (`{ limits: { <asset>: <integer, 0 to 9007199254740991> } }`; the maximum is `Number.MAX_SAFE_INTEGER`, the bound `schema.ts` applies), at the top level and on an offer (AIP-74 O8, specification text merged on agentproto/agentproto main, the JSON draft not yet carrying it).
 
 Also ahead of the canonical draft, in `schema.ts` only: on a usage category `preflight` (`none` | `balance` | `spendable`) and
 `payer` (`inherit` or a payer strategy name), `usage.defaults.preflight`, and `usage.caps` (ceilings: `id`, `scope`, `measure`,
