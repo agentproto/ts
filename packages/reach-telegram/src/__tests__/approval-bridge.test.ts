@@ -630,6 +630,19 @@ describe("createApprovalTelegramBridge", () => {
       expect(text).toContain("Test\nMessage fictif pour verifier le rendu")
     })
 
+    it("the full-text fallback renders body sections and never the presentation", async () => {
+      const { describeApprovalFull } = await import("../approval-card-text.js")
+      const text = plain(
+        describeApprovalFull({
+          id: "apr_x", title: "t", kind: "k", channels: ["telegram"], status: "pending",
+          preview: { summary: "S", presentation: "webview", sections: [{ title: "T", body: "B1", text: "ignored" }] },
+        } as never),
+      )
+      expect(text).toContain("T\nB1")
+      expect(text).not.toContain("ignored")
+      expect(text).not.toContain("presentation")
+    })
+
     it("does not let a long section push a short later one out of the card", async () => {
       const text = plain(
         await cardFor({

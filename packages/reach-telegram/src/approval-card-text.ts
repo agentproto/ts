@@ -274,7 +274,7 @@ function readConvention(preview: Record<string, unknown>, full = false): Convent
   let moreSections = 0
   for (const item of sectionsRaw ?? []) {
     if (!isRecord(item) || typeof item.title !== "string") continue
-    // AIP-7 names the section text `body`; `text` is the older spelling.
+    // `body` is an alias of `text` (same rule as reach's `reachContentFromPreview`); `body` wins.
     const sectionText = typeof item.body === "string" ? item.body : typeof item.text === "string" ? item.text : undefined
     if (sectionText === undefined) continue
     if (!full && sections.length >= MAX_SECTIONS) {
