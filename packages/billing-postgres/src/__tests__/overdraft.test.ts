@@ -253,6 +253,17 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
       await pool.query(`GRANT USAGE ON SCHEMA ${fresh} TO ${role}`)
       await pool.query(`GRANT SELECT, INSERT, UPDATE ON ${fresh}.account_row TO ${role}`)
       await pool.query(`GRANT SELECT, INSERT ON ${fresh}.account_limit TO ${role}`)
+      // A CREATEROLE user that is not a superuser can create the role but not become it.
+      const probe = await pool.connect()
+      try {
+        await probe.query(`SET ROLE ${role}`)
+        await probe.query("RESET ROLE")
+      } catch (error) {
+        if ((error as { code?: string }).code !== "42501") throw error
+        usable = false
+      } finally {
+        probe.release()
+      }
     })
     afterAll(async () => {
       await pool.query(`DROP OWNED BY ${role}`).catch((e) => console.warn(`cleanup: DROP OWNED BY ${role} failed`, e))
@@ -261,7 +272,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     })
 
     it("USAGE + account_row SELECT/INSERT/UPDATE + account_limit SELECT/INSERT is enough to append, and nothing rewrites", async (ctx) => {
-      if (!usable) return ctx.skip("CREATE ROLE refused")
+      if (!usable) return ctx.skip("CREATE ROLE or SET ROLE refused")
       await asRole(async (client) => {
         await client.query("BEGIN")
         const store = PostgresOverdraftStore.forUnit(client, "lp1", { schema: fresh })
@@ -275,7 +286,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     })
 
     it("without UPDATE on account_row the append is refused: the README grant is required", async (ctx) => {
-      if (!usable) return ctx.skip("CREATE ROLE refused")
+      if (!usable) return ctx.skip("CREATE ROLE or SET ROLE refused")
       await pool.query(`REVOKE UPDATE ON ${fresh}.account_row FROM ${role}`)
       try {
         await asRole(async (client) => {
@@ -288,6 +299,14 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
         await pool.query(`GRANT UPDATE ON ${fresh}.account_row TO ${role}`)
       }
     })
+  })
+
+  it("refuses to read back a stored limit above the safe integer range", async () => {
+    await pool.query(`INSERT INTO ${schema}.account_row (account_id) VALUES ('big') ON CONFLICT DO NOTHING`)
+    await pool.query(`INSERT INTO ${schema}.account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('big', 'credits', 1, false, 9223372036854775807, 1, 't')`)
+    const s = await make()
+    await expect(s.getAccountLimit("big", "credits")).rejects.toThrow(RangeError)
+    await expect(s.listAccountLimitHistory("big", "credits")).rejects.toThrow(RangeError)
   })
 
   it("migrations replay without effect and 2 -> 3 applies only the new one", async () => {

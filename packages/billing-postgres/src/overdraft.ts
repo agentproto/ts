@@ -3,6 +3,13 @@ import type { Pool } from "pg"
 import type { Queryable } from "./queryable.js"
 import { namespace, type PostgresNamespace } from "./migrations.js"
 
+/** A stored limit above the safe integer range cannot be read back exactly: refuse rather than round. */
+function safeAmount(amount: string | null): number {
+  const n = Number(amount)
+  if (amount === null || !Number.isSafeInteger(n)) throw new RangeError(`Stored account limit is not a safe integer: ${String(amount)}`)
+  return n
+}
+
 type Target = { pool: Pool } | { unit: Queryable; accountId: string }
 
 export class PostgresOverdraftStore implements BillingOverdraftStore {
@@ -46,7 +53,7 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
     )
     const row = rows[0]
     if (!row) return undefined
-    return row.unlimited ? null : Number(row.amount)
+    return row.unlimited ? null : safeAmount(row.amount)
   }
 
   async appendAccountLimit(accountId: string, asset: string, entry: AppendAccountLimit): Promise<AccountLimitEntry> {
@@ -97,7 +104,7 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
       [accountId, asset],
     )
     return rows.map((r) => ({
-      accountId, asset, seq: Number(r.seq), limit: r.unlimited ? null : Number(r.amount), setAt: Number(r.set_at), setBy: r.set_by,
+      accountId, asset, seq: Number(r.seq), limit: r.unlimited ? null : safeAmount(r.amount), setAt: Number(r.set_at), setBy: r.set_by,
       ...(r.reason !== null ? { reason: r.reason } : {}),
     }))
   }
