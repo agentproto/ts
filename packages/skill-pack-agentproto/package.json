@@ -46,6 +46,7 @@
   },
   "devDependencies": {
     "@agentproto/cli": "workspace:*",
+    "@agentproto/runtime": "workspace:*",
     "vitest": "^3.2.7"
   },
   "engines": {

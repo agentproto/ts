@@ -1,0 +1,42 @@
+{
+  "tools": [
+    {
+      "name": "widget_list",
+      "description": "List widgets. Newest first, capped by `limit`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": { "type": "number", "description": "Maximum rows. Defaults to 20." },
+          "kind": { "type": "string", "enum": ["a", "b"], "description": "Filter by kind." }
+        }
+      },
+      "profiles": ["admin", "full"]
+    },
+    {
+      "name": "widget_send",
+      "description": "Send a widget to a peer. Irreversible once delivered.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "description": "Widget id." },
+          "to": { "type": "string", "description": "Peer name." },
+          "channel": { "type": "string", "enum": ["web", "mail"], "description": "Delivery channel." }
+        },
+        "required": ["id", "to"]
+      },
+      "profiles": ["full"]
+    },
+    {
+      "name": "gadget_ping",
+      "description": "Ping a gadget. Returns its latency.",
+      "inputSchema": { "type": "object", "properties": {} },
+      "profiles": ["full"]
+    },
+    {
+      "name": "orphan_tool",
+      "description": "Does something old. Has no doc yet.",
+      "inputSchema": { "type": "object", "properties": {} },
+      "profiles": ["full"]
+    }
+  ]
+}
