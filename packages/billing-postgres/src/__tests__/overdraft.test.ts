@@ -465,10 +465,8 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
       `INSERT INTO ${schema}.account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('fm', $1, $2, false, 1, 1, 't')`,
       [asset, seq],
     )
-    const names: Record<string, string> = {}
     for (const [i, asset] of ["app_credits", "AIP://49/USD", "usd", "aip://49/APP_CREDITS", "ıP", "_X", "X", "XP\n"].entries()) {
       await expect(insert(asset, i + 1)).rejects.toMatchObject({ code: "23514", constraint: "account_limit_asset_form" })
-      names[asset] = "account_limit_asset_form"
     }
     // a well-formed fiat ref reaches the fiat CHECK, which comes after the pattern one
     await expect(insert("USD", 20)).rejects.toMatchObject({ code: "23514", constraint: "account_limit_asset_not_fiat" })
@@ -511,7 +509,9 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     }
   })
 
-  it("applyMigrations under default_transaction_isolation=serializable: two concurrent migrators apply each version once, then it replays empty", async () => {
+  // A guard of the migration RUNNER (not of 0006 in particular): whatever the connection's default isolation, two
+  // migrators racing on one schema apply each version once and a replay applies nothing.
+  it("runner guard: applyMigrations under default_transaction_isolation=serializable, two concurrent migrators apply each version once, then it replays empty", async () => {
     const strictA = new Pool({ connectionString: URL, max: 2, options: "-c default_transaction_isolation=serializable" })
     const strictB = new Pool({ connectionString: URL, max: 2, options: "-c default_transaction_isolation=serializable" })
     const conc = `${schema}_conc`
