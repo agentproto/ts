@@ -314,7 +314,7 @@ describe("spawnAgentSession — device sandbox: controller workspace contracts s
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error("expected success")
     const crossed = forwardedPromptText()
-    expect(crossed).not.toContain("/Volumes/SSDExternalMacStudio")
+    expect(crossed).not.toContain("/Volumes/SSD")
     expect(crossed).not.toContain("C:\\Volumes")
     // The remote's OWN cwd is fine to appear — it does not.
     expect(crossed).not.toContain("C:\\Users\\win\\workspace")

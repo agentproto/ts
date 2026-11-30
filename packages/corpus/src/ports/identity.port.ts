@@ -7,7 +7,7 @@
  */
 
 export interface CallerIdentity {
-  /** Stable identity slug. Examples: "operators/sarah", "users/jeremy". */
+  /** Stable identity slug. Examples: "operators/sarah", "users/ada". */
   readonly principal: string
   /**
    * Identity tree, most-specific → least-specific. Used by the corpus

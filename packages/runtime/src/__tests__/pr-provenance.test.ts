@@ -68,7 +68,7 @@ describe("buildFooter — format parity with the runner lanes", () => {
         ...baseProv,
         source: "local",
         host: "jeremy-mac-studio",
-        cwd: "/Volumes/SSDExternalMacStudio/Code/_agentproto-worktrees/ts/local-pr-provenance-audit",
+        cwd: "/Volumes/SSD/Code/_agentproto-worktrees/ts/local-pr-provenance-audit",
         workspaceSlug: "ts",
       },
       authMode: "subscription",

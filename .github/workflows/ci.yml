@@ -211,6 +211,15 @@ jobs:
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
           TURBO_SCM_BASE: origin/main
 
+      # A published file (a source map's embedded `sourcesContent` included)
+      # must not carry an absolute local path or a user name. Runs on whatever
+      # the build above produced; packages not built in an affected run are
+      # skipped, they have nothing new to publish.
+      - name: Check published files for local absolute paths
+        run: |
+          node --test scripts/check-published-paths.test.mjs
+          node scripts/check-published-paths.mjs
+
       - name: Type-check all packages
         run: |
           if [ "${{ github.event_name == 'pull_request' && vars.CI_AFFECTED_ONLY != 'false' }}" = "true" ]; then

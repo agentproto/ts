@@ -2,7 +2,7 @@
  * Device-spawn repo-identity + target-registry discipline (BOOTSTRAP P8 /
  * agentproto/ts #1647). Field-verified silent-wrong-landing evidence: a
  * `device:<fp>` spawn omitting BOTH `cwd` and `workspaceSlug` resolved cwd
- * from the TARGET daemon's ACTIVE workspace (`C:\Users\jerem`) — wrong
+ * from the TARGET daemon's ACTIVE workspace (`C:\Users\me`) — wrong
  * files, wrong AGENTS.md, wrong git repo, no error anywhere — and an
  * unknown workspaceSlug through the bridge should have failed loudly, not
  * silently fallen through to whatever the target had active.

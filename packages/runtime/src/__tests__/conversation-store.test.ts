@@ -69,20 +69,20 @@ describe("claudeProjectSlug", () => {
 
   it("does NOT collapse a dot immediately after a slash into one dash — this is the P1 bug", () => {
     // Old (wrong) encoder: cwd.replace(/\//g, "-") leaves the "." alone,
-    // producing "-Users-jeremy-.agentproto-...". Real claude produces a
+    // producing "-Users-me-.agentproto-...". Real claude produces a
     // DOUBLE dash here: one for "/", one for ".", each character mapped
     // independently.
-    const cwd = "/Users/jeremy/.agentproto/worktrees/ts/gc-fresh-hold"
+    const cwd = "/Users/me/.agentproto/worktrees/ts/gc-fresh-hold"
     expect(claudeProjectSlug(cwd)).toBe(
-      "-Users-jeremy--agentproto-worktrees-ts-gc-fresh-hold",
+      "-Users-me--agentproto-worktrees-ts-gc-fresh-hold",
     )
   })
 
   it("real-world reconstruction #2: an underscore-prefixed worktree root", () => {
     // Live-verified against a real ~/.claude/projects/ directory name.
-    const cwd = "/Volumes/SSDExternalMacStudio/Code/_agentproto-worktrees/adapter-claude-sdk"
+    const cwd = "/Volumes/SSD/Code/_agentproto-worktrees/adapter-claude-sdk"
     expect(claudeProjectSlug(cwd)).toBe(
-      "-Volumes-SSDExternalMacStudio-Code--agentproto-worktrees-adapter-claude-sdk",
+      "-Volumes-SSD-Code--agentproto-worktrees-adapter-claude-sdk",
     )
   })
 

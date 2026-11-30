@@ -9,7 +9,7 @@ import { parseDaemonSection, setConfigKey } from "./daemonConfig.logic.js"
 
 describe("configFilePath", () => {
   it("resolves ~/.agentproto/config.json from the given home", () => {
-    expect(configFilePath("/home/jeremy")).toBe("/home/jeremy/.agentproto/config.json")
+    expect(configFilePath("/home/me")).toBe("/home/me/.agentproto/config.json")
   })
 })
 

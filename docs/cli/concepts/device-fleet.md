@@ -96,7 +96,7 @@ tools + fs in one move.
 **`cwd` is required — the repo-identity guard fires only on a MISSING
 `cwd`/`workspaceSlug`.** Before the guard existed, a device spawn with no
 `cwd` silently landed on the host's active workspace (e.g.
-`C:\Users\jerem`). Today that spawn fails with
+`C:\Users\me`). Today that spawn fails with
 `device_spawn_requires_repo_identity` (issue #1647). An explicit `cwd`
 *outside* the paired repo spawns fine — the guard only saves you from
 forgetting `cwd` entirely, so always pass one.
