@@ -22,6 +22,7 @@ import type { ManualClock } from "../testing/fakes.js"
 export type { ConformanceCase }
 export { holdsContractCases, type HoldsContractContext } from "./holds.js"
 export { storeContractCases, type StoreContractContext } from "./store.js"
+export { storageContractCases, type StorageContractContext } from "./storage.js"
 export { transferContractCases, type TransfersContractContext, type AcrossEntry } from "./transfers.js"
 export { settlementProviderContractCases } from "./settlement.js"
 export type { SettlementContractContext, SettlementEvents, PaymentScenario, MoneyScenario } from "./settlement.js"

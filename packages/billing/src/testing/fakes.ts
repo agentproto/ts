@@ -40,13 +40,43 @@ export class ManualClock implements ClockPort {
   }
 }
 
+/**
+ * The shared backing of several `InMemoryStorage` connections. One instance is
+ * one store; every `InMemoryStorage` built over it is one connection to that
+ * store - two connections over one `MemoryStore` simulate two processes, the
+ * way the STORE-* storage contract cases play a store where an engine's
+ * in-process queue cannot reach.
+ */
+export class MemoryStore {
+  /** Journals by account, in occurrence order. */
+  readonly journals = new Map<string, WalletEvent[]>()
+  /** The per-account lock queue: the account row a unit or a commit holds. */
+  private readonly locks = new Map<string, Promise<void>>()
+
+  async lock(accountId: string): Promise<() => void> {
+    const prev = this.locks.get(accountId) ?? Promise.resolve()
+    let release!: () => void
+    const held = new Promise<void>(resolve => (release = resolve))
+    this.locks.set(accountId, prev.then(() => held))
+    await prev
+    return release
+  }
+
+  apply(accountId: string, events: readonly WalletEvent[]): void {
+    this.journals.set(accountId, [...(this.journals.get(accountId) ?? []), ...events])
+  }
+}
+
+export interface InMemoryStorageOptions {
+  /** The shared backing: two connections over one `MemoryStore` share one store. */
+  store?: MemoryStore
+}
+
 /** Journal in memory: folds on every read and refuses a commit that would overdraw a lot (what the Postgres adapter must do). */
 export class InMemoryStorage implements StoragePort {
-  private journals = new Map<string, WalletEvent[]>()
+  private readonly store: MemoryStore
   /** The running unit of this connection: staged events, and the account they belong to. */
   private scope: { account: string; staged: WalletEvent[] } | undefined
-  /** Per-account lock queue: the account row a unit holds. */
-  private locks = new Map<string, Promise<void>>()
   /**
    * Units of this connection run one at a time, the way one database
    * connection runs one transaction: a second unit WAITS for the running one
@@ -63,13 +93,15 @@ export class InMemoryStorage implements StoragePort {
    * and waits on the connection's queue.
    */
   private readonly unitContext = new AsyncLocalStorage<string>()
-  constructor(private readonly clock: ClockPort) {}
+  constructor(private readonly clock: ClockPort, opts: InMemoryStorageOptions = {}) {
+    this.store = opts.store ?? new MemoryStore()
+  }
   async loadEvents(accountId: string): Promise<WalletEvent[]> {
     this.assertInUnit(accountId)
     // Staged writes are visible only inside the running unit's own chain;
     // a reader outside it sees the committed journal only.
     const staged = this.unitContext.getStore() === accountId ? this.scope!.staged : []
-    return [...(this.journals.get(accountId) ?? []), ...staged]
+    return [...(this.store.journals.get(accountId) ?? []), ...staged]
   }
   async loadLots(accountId: string): Promise<Lot[]> {
     return fold(await this.loadEvents(accountId), this.clock.nowMs())
@@ -93,7 +125,7 @@ export class InMemoryStorage implements StoragePort {
     // unit flush validates again.
     if (this.unitContext.getStore() !== undefined) {
       this.assertInUnit(accountId)
-      this.guard([...(this.journals.get(accountId) ?? []), ...this.scope!.staged], events)
+      this.guard([...(this.store.journals.get(accountId) ?? []), ...this.scope!.staged], events)
       this.scope!.staged.push(...events)
       return
     }
@@ -101,10 +133,10 @@ export class InMemoryStorage implements StoragePort {
     // one transaction at a time, its write waits for the unit to end, then
     // takes the account lock like any bare commit.
     if (this.scope) await this.unitQueue
-    const release = await this.lock(accountId)
+    const release = await this.store.lock(accountId)
     try {
-      this.guard(this.journals.get(accountId) ?? [], events)
-      this.journals.set(accountId, [...(this.journals.get(accountId) ?? []), ...events])
+      this.guard(this.store.journals.get(accountId) ?? [], events)
+      this.store.apply(accountId, events)
     } finally {
       release()
     }
@@ -135,13 +167,13 @@ export class InMemoryStorage implements StoragePort {
     this.unitQueue = new Promise<void>(resolve => (open = resolve))
     await prev
     try {
-      const release = await this.lock(accountId)
+      const release = await this.store.lock(accountId)
       this.scope = { account: accountId, staged: [] }
       try {
         const out = await this.unitContext.run(accountId, unit)
         const staged = this.scope.staged
-        this.guard(this.journals.get(accountId) ?? [], staged)
-        this.journals.set(accountId, [...(this.journals.get(accountId) ?? []), ...staged])
+        this.guard(this.store.journals.get(accountId) ?? [], staged)
+        this.store.apply(accountId, staged)
         return out
       } finally {
         this.scope = undefined
@@ -157,18 +189,16 @@ export class InMemoryStorage implements StoragePort {
       throw new Error(`a unit is open for ${inUnit}: another account (${accountId}) cannot be written inside it`)
     }
   }
-  private async lock(accountId: string): Promise<() => void> {
-    const prev = this.locks.get(accountId) ?? Promise.resolve()
-    let release!: () => void
-    const held = new Promise<void>(resolve => (release = resolve))
-    this.locks.set(accountId, prev.then(() => held))
-    await prev
-    return release
-  }
-  /** The commit guard, unchanged from the bare adapter: duplicate event ids, then the shared fold validator. */
+  /** The commit guard: duplicate event ids, then a lot created once (STORE-MINT-ONCE), then the shared fold validator. */
   private guard(have: WalletEvent[], events: readonly WalletEvent[]): void {
     const ids = new Set(have.map(e => e.id))
     for (const e of events) if (ids.has(e.id)) throw new Error(`duplicate event id ${e.id}`)
+    const lotIds = new Set(have.filter(e => e.kind === "mint" || e.kind === "convert_in").map(e => e.lotId))
+    for (const e of events) {
+      if (e.kind !== "mint" && e.kind !== "convert_in") continue
+      if (lotIds.has(e.lotId)) throw new Error(`lot ${e.lotId} already exists`)
+      lotIds.add(e.lotId)
+    }
     this.assertFoldable([...have, ...events])
   }
   /**
@@ -191,16 +221,17 @@ export class InMemoryStorage implements StoragePort {
     for (const { accountId, events } of entries) merged.set(accountId, [...(merged.get(accountId) ?? []), ...events])
     const releases: (() => void)[] = []
     try {
-      for (const accountId of [...merged.keys()].sort()) releases.push(await this.lock(accountId))
+      for (const accountId of [...merged.keys()].sort()) releases.push(await this.store.lock(accountId))
       const next = new Map<string, WalletEvent[]>()
       for (const [accountId, add] of merged) {
-        const have = this.journals.get(accountId) ?? []
-        const ids = new Set(have.map(e => e.id))
-        for (const e of add) if (ids.has(e.id)) throw new Error(`duplicate event id ${e.id}`)
+        const have = this.store.journals.get(accountId) ?? []
+        // The same guard as `commit`, per account: duplicate event ids, a lot
+        // created once, then the fold validator. Validating every leg before
+        // applying any is what keeps the failure all-or-nothing.
+        this.guard(have, add)
         next.set(accountId, [...have, ...add])
       }
-      for (const journal of next.values()) this.assertFoldable(journal)
-      for (const [accountId, journal] of next) this.journals.set(accountId, journal)
+      for (const [accountId, journal] of next) this.store.journals.set(accountId, journal)
     } finally {
       for (const release of releases.reverse()) release()
     }
@@ -213,7 +244,7 @@ export class InMemoryStorage implements StoragePort {
    */
   async listOpenReservations(): Promise<OpenReservation[]> {
     const out: OpenReservation[] = []
-    for (const [accountId, events] of this.journals) {
+    for (const [accountId, events] of this.store.journals) {
       const closed = new Set(events.filter(e => e.kind === "capture" || e.kind === "release").map(e => e.correlationId))
       const seen = new Set<string>()
       for (const e of events) {
