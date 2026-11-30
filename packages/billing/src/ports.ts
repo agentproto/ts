@@ -169,14 +169,19 @@ export type AppendAccountLimit =
  * it has no unit and the clause does not apply to it.
  */
 export interface BillingOverdraftStore {
-  // Fiat assets (AIP-74 rule 22 form, O8): `appendAccountLimit` refuses every line (value, `unlimited`,
-  // removal) with a `FiatAssetLimitError` and writes nothing. The reads answer what the history provably
-  // holds for a fiat asset, nothing (`undefined`, `[]`): they do not throw, so a spend-path check that
-  // asks for the limit of the primary asset gets the absent tier (hence prepaid) instead of an error.
-  /** Current limit: an integer (0 prepaid), `"unlimited"`, or `undefined` when no entry or the tier was removed (the next tier applies). */
+  /**
+   * Current limit: an integer (0 prepaid), `"unlimited"`, or `undefined` when no entry or the tier was removed
+   * (the next tier applies). On a fiat asset (rule 22 form) it answers `undefined` and does not throw: a fiat
+   * asset provably has no history, so a spend-path check that asks for the limit of the primary asset gets the
+   * absent tier (hence prepaid) instead of an error.
+   */
   getAccountLimit(accountId: string, asset: string): Promise<AccountLimit | undefined>
+  /**
+   * Append one line (a value, `"unlimited"`, or `remove: true`). On a fiat asset (AIP-74 O8, rule 22 form) it
+   * refuses every line with a `FiatAssetLimitError` and writes nothing.
+   */
   appendAccountLimit(accountId: string, asset: string, entry: AppendAccountLimit): Promise<AccountLimitEntry>
-  /** Every entry of the account for the asset, oldest first. */
+  /** Every entry of the account for the asset, oldest first. On a fiat asset it answers `[]` and does not throw (see `getAccountLimit`). */
   listAccountLimitHistory(accountId: string, asset: string): Promise<AccountLimitEntry[]>
 }
 
@@ -195,7 +200,10 @@ export interface BillingOverdraftStore {
 export function normalizeLimitAsset(asset: string): string {
   const ref = normalizeRef(asset.trim()).trim()
   if (ref === "") throw new RangeError(`Invalid account limit asset: ${JSON.stringify(asset)} (empty reference)`)
-  return /^[A-Za-z]{3}$/.test(ref) ? normalizeCurrency(ref) : ref
+  // Rule 22 tests the form AFTER upper-casing: `ıxx` (dotless i) and `ſxx` (long s) become `IXX` and `SXX`,
+  // so they are fiat form too. Testing the form before upper-casing would store them as they are.
+  const upper = normalizeCurrency(ref)
+  return /^[A-Z]{3}$/.test(upper) ? upper : ref
 }
 
 /**

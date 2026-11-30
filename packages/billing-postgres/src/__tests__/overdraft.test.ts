@@ -61,6 +61,8 @@ function cases(make: () => Promise<BillingOverdraftStore>) {
       const h = await s.listAccountLimitHistory("as", a)
       expect(h.map((e) => [e.seq, e.limit, e.asset])).toEqual([[1, 10, "APP_CREDITS"], [2, "unlimited", "APP_CREDITS"], [3, 5, "APP_CREDITS"]])
     }
+    // app_credits and APP_CREDITS are two assets here: rule 22 upper-cases only the fiat form. Whether a
+    // non-fiat ref should also fold case is an open question for the spec author, not decided by this test.
     expect(await s.getAccountLimit("as", "app_credits")).toBeUndefined()
   })
   it("refuses every line on a fiat asset, whatever its spelling, and writes nothing", async () => {
@@ -70,7 +72,8 @@ function cases(make: () => Promise<BillingOverdraftStore>) {
       { limit: "unlimited" as const, setAt: 1, setBy: "t" },
       { remove: true as const, setAt: 1, setBy: "t" },
     ]
-    for (const asset of ["EUR", "USD", "usd", "aip://49/usd", "aip://49/USD", "XXX", "gem", "GEM"]) {
+    // "ıxx" (dotless i) and "ſxx" (long s) upper-case to IXX and SXX: fiat form after normalisation (rule 22).
+    for (const asset of ["EUR", "USD", "usd", "aip://49/usd", "aip://49/USD", "XXX", "gem", "GEM", "ıxx", "ſxx"]) {
       for (const line of lines) {
         await expect(s.appendAccountLimit("fi", asset, line)).rejects.toBeInstanceOf(FiatAssetLimitError)
       }
@@ -381,6 +384,28 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     await insert(false, "9007199254740991", 6)
   })
 
+  it("migration 0004 fails and rolls back on a database that already holds a fiat line", async () => {
+    const dev = `${schema}_dev`
+    await pool.query(`DROP SCHEMA IF EXISTS ${dev} CASCADE`)
+    try {
+      expect(await applyMigrations(pool, { schema: dev, throughVersion: 3 })).toEqual([1, 2, 3])
+      await pool.query(`INSERT INTO ${dev}.account_row (account_id) VALUES ('old')`)
+      await pool.query(`INSERT INTO ${dev}.account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('old', 'USD', 1, false, 5, 1, 't')`)
+      await expect(applyMigrations(pool, { schema: dev })).rejects.toThrow(/fiat asset: clean it first/)
+      const { rows } = await pool.query(`SELECT max(version) AS v FROM ${dev}.schema_version`)
+      expect(Number(rows[0].v)).toBe(3)
+      // and the same through a table prefix
+      await pool.query(`DROP SCHEMA ${dev} CASCADE`)
+      await pool.query(`CREATE SCHEMA ${dev}`)
+      expect(await applyMigrations(pool, { schema: dev, tablePrefix: "p_", throughVersion: 3 })).toEqual([1, 2, 3])
+      await pool.query(`INSERT INTO ${dev}.p_account_row (account_id) VALUES ('old')`)
+      await pool.query(`INSERT INTO ${dev}.p_account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('old', 'EUR', 1, false, 5, 1, 't')`)
+      await expect(applyMigrations(pool, { schema: dev, tablePrefix: "p_" })).rejects.toThrow(/fiat asset: clean it first/)
+    } finally {
+      await pool.query(`DROP SCHEMA IF EXISTS ${dev} CASCADE`)
+    }
+  })
+
   it("the table itself refuses a fiat-form asset, behind the store", async () => {
     await pool.query(`INSERT INTO ${schema}.account_row (account_id) VALUES ('fk') ON CONFLICT DO NOTHING`)
     const insert = (asset: string, seq: number) => pool.query(
@@ -410,7 +435,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     }
   })
 
-  it("migrations replay without effect and 2 -> 3 applies only the new one", async () => {
+  it("migrations replay without effect and 2 -> 3 -> 4 apply one at a time", async () => {
     expect(await applyMigrations(pool, { schema })).toEqual([])
     const other = `${schema}_n`
     await pool.query(`DROP SCHEMA IF EXISTS ${other} CASCADE`)
