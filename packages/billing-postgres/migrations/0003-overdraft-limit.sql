@@ -1,0 +1,31 @@
+-- R8 (AIP-74 O7/O8/O11/O12, AIP-49 A-UNIT): the overdraft limit of an account, per asset.
+-- Append only: a change is a new row, never an update. The current limit is the row
+-- with the highest seq. Tri-state: unlimited = true means no bound (null), otherwise
+-- amount is the bound (0 = prepaid). No row at all = the host's fallback (undefined).
+CREATE TABLE billing.account_limit (
+  account_id text NOT NULL REFERENCES billing.account_row (account_id),
+  asset text NOT NULL,
+  seq bigint NOT NULL,
+  unlimited boolean NOT NULL,
+  amount bigint,
+  set_at bigint NOT NULL,
+  set_by text,
+  reason text,
+  PRIMARY KEY (account_id, asset, seq),
+  CHECK (seq >= 1),
+  CHECK ((unlimited AND amount IS NULL) OR (NOT unlimited AND amount IS NOT NULL AND amount >= 0))
+);
+
+CREATE FUNCTION billing.account_limit_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'account_limit is append only' USING ERRCODE = 'integrity_constraint_violation';
+END $$;
+
+CREATE TRIGGER account_limit_no_rewrite
+  BEFORE UPDATE OR DELETE ON billing.account_limit
+  FOR EACH ROW EXECUTE FUNCTION billing.account_limit_append_only();
+CREATE TRIGGER account_limit_no_truncate
+  BEFORE TRUNCATE ON billing.account_limit
+  FOR EACH STATEMENT EXECUTE FUNCTION billing.account_limit_append_only();
+
+INSERT INTO billing.schema_version (version, name) VALUES (3, '0003-overdraft-limit.sql');

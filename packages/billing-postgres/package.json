@@ -1,0 +1,42 @@
+{
+  "name": "@agentproto/billing-postgres",
+  "version": "0.1.0",
+  "description": "Postgres storage for AIP-49 wallet and AIP-74 billing.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "dist/index.mjs",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs"
+    },
+    "./migrations/*.sql": "./migrations/*.sql"
+  },
+  "files": [
+    "dist",
+    "migrations",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "check-types": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@agentproto/billing": "workspace:*",
+    "@agentproto/wallet": "workspace:*",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@agentproto/tooling": "workspace:*",
+    "@types/node": "^25.9.9",
+    "@types/pg": "^8.11.10",
+    "tsup": "^8.5.1",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
