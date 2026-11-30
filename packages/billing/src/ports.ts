@@ -181,15 +181,19 @@ export interface BillingOverdraftStore {
 }
 
 /**
- * The asset of a limit, normalised (rule 22): `aip://49/USD`, `USD` and `usd` are one asset, so one history.
- * A bare three-letter code is read as a currency and stored upper case; any other reference keeps its case.
- * Rule 22 only speaks of currencies and a store cannot know whether an asset is fiat, so a non-fiat
- * three-letter asset (`gem`, `GEM`) merges too: name such assets with more than three letters or a
- * `aip://49/` form that is not a bare code. An empty reference is refused (RangeError).
+ * The asset of a limit, normalised (rule 22): the `aip://49/` prefix is removed, surrounding spaces
+ * are trimmed, and a bare three-letter code is upper-cased. `aip://49/usd`, `USD` and `usd` are one asset.
+ * Any other reference keeps its case.
+ *
+ * Rule 22 then calls an asset FIAT when the normalised ref is exactly three letters A-Z, whatever the
+ * declaration: so `gem`, `GEM` and `aip://49/gem` all become `GEM`, which is of fiat form, and a
+ * non-fiat asset of three letters does not exist. A credit takes the `<ORIGIN>_<SYMBOL>` form
+ * (`APP_CREDITS`, `XP`, `G3M`). The stores refuse a limit on a fiat form (`limitWriteAsset`).
+ * An empty reference (`""`, spaces, `aip://49/`) is refused with a RangeError.
  * Every store applies it before keying, inserting or selecting.
  */
 export function normalizeLimitAsset(asset: string): string {
-  const ref = normalizeRef(asset)
+  const ref = normalizeRef(asset.trim()).trim()
   if (ref === "") throw new RangeError(`Invalid account limit asset: ${JSON.stringify(asset)} (empty reference)`)
   return /^[A-Za-z]{3}$/.test(ref) ? normalizeCurrency(ref) : ref
 }

@@ -89,9 +89,9 @@ function cases(make: () => Promise<BillingOverdraftStore>) {
       expect(await s.getAccountLimit("nf", asset)).toBeUndefined()
     }
   })
-  it("refuses an empty asset, on every call", async () => {
+  it("refuses an empty or blank asset, on every call", async () => {
     const s = await make()
-    for (const asset of ["", "aip://49/"]) {
+    for (const asset of ["", "  ", "\t", "aip://49/", "aip://49/  ", " aip://49/ "]) {
       await expect(s.appendAccountLimit("em", asset, { limit: 1, setAt: 1, setBy: "t" })).rejects.toThrow(RangeError)
       await expect(s.getAccountLimit("em", asset)).rejects.toThrow(RangeError)
       await expect(s.listAccountLimitHistory("em", asset)).rejects.toThrow(RangeError)
