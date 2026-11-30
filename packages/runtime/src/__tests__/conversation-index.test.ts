@@ -222,7 +222,7 @@ describe("resolveNativeLink", () => {
   })
 
   it("claude-code: derives the jsonl path via the CORRECTED claudeProjectSlug, and [] subagents when none exist", async () => {
-    const cwd = "/Users/jeremy/.agentproto/worktrees/ts/gc-fresh-hold"
+    const cwd = "/Users/me/.agentproto/worktrees/ts/gc-fresh-hold"
     const adapterSessionId = "22222222-0000-0000-0000-000000000002"
     const native = await resolveNativeLink({ cwd, adapterSlug: "claude-code", adapterSessionId })
     expect(native).toEqual({
@@ -231,7 +231,7 @@ describe("resolveNativeLink", () => {
         fakeHome,
         ".claude",
         "projects",
-        "-Users-jeremy--agentproto-worktrees-ts-gc-fresh-hold",
+        "-Users-me--agentproto-worktrees-ts-gc-fresh-hold",
         `${adapterSessionId}.jsonl`,
       ),
       subagents: [],

@@ -12,7 +12,7 @@ describe("sessionRefToProv", () => {
       tokensIn: 1234,
       tokensOut: 5678,
       authMode: "subscription",
-      cwd: "/Volumes/SSDExternalMacStudio/Code/_agentproto-worktrees/ts/footer-smoketest",
+      cwd: "/Volumes/SSD/Code/_agentproto-worktrees/ts/footer-smoketest",
       status: "closed",
       startedAt: "2026-07-20T12:00:00Z",
     }

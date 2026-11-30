@@ -39,7 +39,7 @@ describe("listClaudeConversationCandidates", () => {
       {
         type: "user",
         timestamp: "2026-07-19T09:00:00.000Z",
-        cwd: "/Volumes/SSDExternalMacStudio/Code/_agentproto-worktrees/ts/term-conv-harmonize",
+        cwd: "/Volumes/SSD/Code/_agentproto-worktrees/ts/term-conv-harmonize",
         message: { role: "user", content: [{ type: "text", text: "launch" }] },
       },
       {
@@ -52,7 +52,7 @@ describe("listClaudeConversationCandidates", () => {
 
     const [candidate] = await listClaudeConversationCandidates(root)
     expect(candidate?.conversationId).toBe("sess_1")
-    expect(candidate?.cwd).toBe("/Volumes/SSDExternalMacStudio/Code/_agentproto-worktrees/ts/term-conv-harmonize")
+    expect(candidate?.cwd).toBe("/Volumes/SSD/Code/_agentproto-worktrees/ts/term-conv-harmonize")
     expect(candidate?.preview).toBe("launch")
   })
 

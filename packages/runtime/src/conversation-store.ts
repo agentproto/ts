@@ -147,12 +147,12 @@ interface ClaudeJsonlMeta {
  * directory never matches the one claude actually created.
  *
  * Reconstruction proof (both real, both `ls ~/.claude/projects/`-verified):
- *   cwd  /Users/jeremy/.agentproto/worktrees/ts/gc-fresh-hold
- *   →    -Users-jeremy--agentproto-worktrees-ts-gc-fresh-hold
+ *   cwd  /Users/me/.agentproto/worktrees/ts/gc-fresh-hold
+ *   →    -Users-me--agentproto-worktrees-ts-gc-fresh-hold
  *   (note the "--" from "/." — one dash for "/", one for ".", not collapsed)
  *
- *   cwd  /Volumes/SSDExternalMacStudio/Code/_agentproto-worktrees/adapter-claude-sdk
- *   →    -Volumes-SSDExternalMacStudio-Code--agentproto-worktrees-adapter-claude-sdk
+ *   cwd  /Volumes/SSD/Code/_agentproto-worktrees/adapter-claude-sdk
+ *   →    -Volumes-SSD-Code--agentproto-worktrees-adapter-claude-sdk
  *   (same double-dash shape, this time from "/_")
  */
 export function claudeProjectSlug(cwd: string): string {

@@ -77,13 +77,13 @@ function fakeGatherDeps(overrides: Partial<SettingsGatherDeps> = {}): SettingsGa
       version: 1,
       imports: [
         {
-          id: "claude-code:project:/Users/jeremy/repo:chrome-devtools",
+          id: "claude-code:project:/Users/me/repo:chrome-devtools",
           alias: "chrome-devtools",
           addedAt: "2026-05-10T00:00:00.000Z",
           snapshot: {
-            id: "claude-code:project:/Users/jeremy/repo:chrome-devtools",
+            id: "claude-code:project:/Users/me/repo:chrome-devtools",
             source: "claude-code",
-            scope: "project:/Users/jeremy/repo",
+            scope: "project:/Users/me/repo",
             name: "chrome-devtools",
             type: "http",
             url: "https://mcp.example/chrome-devtools",
@@ -100,15 +100,15 @@ function fakeGatherDeps(overrides: Partial<SettingsGatherDeps> = {}): SettingsGa
             scope: "workspace:repo",
             name: "local-chrome",
             type: "stdio",
-            command: "/Users/jeremy/.agentproto/chrome-mcp/node_modules/.bin/chrome-devtools-mcp",
-            args: ["--profile", "/Users/jeremy/.agentproto/chrome-profile-acmebrowser"],
+            command: "/Users/me/.agentproto/chrome-mcp/node_modules/.bin/chrome-devtools-mcp",
+            args: ["--profile", "/Users/me/.agentproto/chrome-profile-acmebrowser"],
           },
         },
       ],
     }),
     loadConfig: async () =>
       ({
-        daemon: { authToken: "super-secret-token", workspace: "/Users/jeremy/.agentproto/workspace" },
+        daemon: { authToken: "super-secret-token", workspace: "/Users/me/.agentproto/workspace" },
         remote: { host: "wss://example.com/api/v1/agentproto/tunnel" },
         profiles: { local: { tunnel: { token: "apt_local_secret_value" } } },
       }) as never,
@@ -186,7 +186,7 @@ describe("sanitizeConfigForExport", () => {
 
   it("drops absolute-path and loopback string values as machine-specific", () => {
     const { config, skipped } = sanitizeConfigForExport({
-      daemon: { workspace: "/Users/jeremy/.agentproto/workspace" },
+      daemon: { workspace: "/Users/me/.agentproto/workspace" },
       dev: { previewUrl: "http://localhost:5173" },
       label: "my-laptop",
     })
@@ -265,7 +265,7 @@ describe("gatherSettingsBundle", () => {
     expect(mcp.snapshot.command).toBeUndefined()
     expect(mcp.snapshot.args).toBeUndefined()
     expect(mcp.snapshot.redacted).toEqual(["command", "args"])
-    expect(JSON.stringify(bundle)).not.toContain("/Users/jeremy/.agentproto")
+    expect(JSON.stringify(bundle)).not.toContain("/Users/me/.agentproto")
   })
 
   it("sanitizes config.json and reports what was skipped", async () => {

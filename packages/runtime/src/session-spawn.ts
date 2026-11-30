@@ -3368,7 +3368,7 @@ async function spawnAgentSessionOnce(
   // caller-declared landing spot on the target machine at all — the
   // inner (host-side) resolve would silently fall through to whatever
   // workspace the TARGET daemon has active right now (field-verified in
-  // #1647: a WIN11 host landed `C:\Users\jerem` instead of the daemon's
+  // #1647: a WIN11 host landed `C:\Users\me` instead of the daemon's
   // configured `daemon.workspace` dir or the intended project — wrong
   // files, wrong AGENTS.md context, wrong git repo, no error). Unlike the
   // worktree guard this one is NOT depth-gated: a nested device spawn with
