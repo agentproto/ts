@@ -73,7 +73,7 @@ jobs:
         run: npx --yes wrangler@4 deploy
 
       # Fail the run if the live bundle lacks the recovery code (the symbol is
-      # the IndexedDB database name written by src/lib/recovery.ts). Uses a
+      # the IndexedDB database name opened by packages/pairing/src/recovery.ts). Uses a
       # throwaway host: any 32-hex label is a valid daemon origin.
       - name: Smoke test served bundle
         run: |
