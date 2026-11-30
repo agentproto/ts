@@ -65,13 +65,14 @@ const PAGE_STYLE = `
   body { font-family: var(--ap-font); font-size: 13px; line-height: 1.45; margin: 0; padding: 12px; color: var(--ap-fg); }
   h3 { margin: 0 0 8px; font-size: 14px; font-weight: 500; }
   #note { margin: 0; color: var(--ap-muted); }
-  .summary { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .summary { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 10em; overflow: auto; }
   h4 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
   .section { margin: 0 0 8px; }
   .body { margin: 0 0 8px; max-height: 10em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   .links { margin: 0 0 8px; padding: 0; list-style: none; }
   .links li { margin: 2px 0; }
   .links a { color: var(--ap-fg); }
+  .more { margin: 0 0 8px; font-size: 11px; color: var(--ap-muted); }
   .attachments { margin: 0 0 8px; }
   .attachments .label { color: var(--ap-muted); margin-bottom: 2px; }
   .attachments ul { margin: 0; padding-left: 18px; }
@@ -298,27 +299,39 @@ function cardPageJs(approvalId: string | null): string {
   // The preview arrives already parsed into the reach convention
   // (summary/sections/links/attachments) by the daemon-side approval_card_list
   // tool; the page renders that model and parses nothing of its own. The
-  // guards only tolerate a malformed payload.
+  // guards only tolerate a malformed payload. The parser applies no caps
+  // (caps are a surface concern), so the page bounds what it renders and
+  // says how much is left out.
+  var MAX_ITEMS = 20;
+
   function renderContent(content) {
     if (!isObj(content)) return null;
     var wrap = node('div', 'content');
     var summary = typeof content.summary === 'string' ? content.summary : '';
     if (summary) wrap.appendChild(node('p', 'summary', summary));
+    var more = [];
     if (Array.isArray(content.sections)) {
+      var shownSections = 0;
+      var moreSections = 0;
       for (var i = 0; i < content.sections.length; i++) {
         var s = content.sections[i];
         if (!isObj(s) || typeof s.title !== 'string' || typeof s.text !== 'string') continue;
+        if (shownSections >= MAX_ITEMS) { moreSections++; continue; }
         var sec = node('div', 'section');
         sec.appendChild(node('h4', '', s.title));
         sec.appendChild(node('div', 'body', s.text));
         wrap.appendChild(sec);
+        shownSections++;
       }
+      if (moreSections > 0) more.push(moreSections + ' more sections');
     }
     if (Array.isArray(content.links)) {
       var links = node('ul', 'links');
+      var moreLinks = 0;
       for (var j = 0; j < content.links.length; j++) {
         var l = content.links[j];
         if (!isObj(l) || typeof l.url !== 'string') continue;
+        if (links.children.length >= MAX_ITEMS) { moreLinks++; continue; }
         var a = node('a', '', (typeof l.label === 'string' && l.label) || l.url);
         a.setAttribute('href', l.url);
         a.setAttribute('rel', 'noopener noreferrer');
@@ -327,12 +340,16 @@ function cardPageJs(approvalId: string | null): string {
         links.appendChild(li);
       }
       if (links.children.length > 0) wrap.appendChild(links);
+      if (moreLinks > 0) more.push(moreLinks + ' more links');
     }
     if (Array.isArray(content.attachments)) {
       var names = [];
+      var moreNames = 0;
       for (var k = 0; k < content.attachments.length; k++) {
         var at = content.attachments[k];
-        if (isObj(at) && typeof at.name === 'string' && at.name) names.push(at.name);
+        if (!isObj(at) || typeof at.name !== 'string' || !at.name) continue;
+        if (names.length >= MAX_ITEMS) { moreNames++; continue; }
+        names.push(at.name);
       }
       if (names.length > 0) {
         var box = node('div', 'attachments');
@@ -342,7 +359,9 @@ function cardPageJs(approvalId: string | null): string {
         box.appendChild(ul);
         wrap.appendChild(box);
       }
+      if (moreNames > 0) more.push(moreNames + ' more attachments');
     }
+    if (more.length > 0) wrap.appendChild(node('p', 'more', '+' + more.join(', ')));
     return wrap.children.length > 0 ? wrap : null;
   }
 

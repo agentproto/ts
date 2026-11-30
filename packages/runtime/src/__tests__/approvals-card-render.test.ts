@@ -150,6 +150,19 @@ describe("readable approval card", () => {
     expect(tags.has("script")).toBe(false)
   })
 
+  it("caps the sections, links and attachments it renders, and says how many are left out", async () => {
+    const { one, card } = await render({
+      summary: "s",
+      sections: Array.from({ length: 25 }, (_, i) => ({ title: `t${i}`, text: "x" })),
+      links: Array.from({ length: 25 }, (_, i) => ({ label: "l", url: `https://example.com/l${i}` })),
+      attachments: Array.from({ length: 25 }, (_, i) => `f-${i}.pdf`),
+    })
+    expect(card.findAll(n => n.tag === "h4")).toHaveLength(20)
+    expect(card.findAll(n => n.tag === "a")).toHaveLength(20)
+    expect(one("attachments")!.findAll(n => n.tag === "li")).toHaveLength(20)
+    expect(one("more")!.textContent).toBe("+5 more sections, 5 more links, 5 more attachments")
+  })
+
   it("a script-breaking approval id cannot close the inline script", () => {
     const html = renderApprovalCardHtml("</script><b>x")
     expect(html.match(/<\/script>/g)).toHaveLength(1)
