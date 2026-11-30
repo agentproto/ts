@@ -125,8 +125,15 @@ has since left the pack; it never touches anything not in the record, so a
 skill added by hand stays. `--status` prints, per target, the installed
 version (from the record) next to the available version (from the pack
 already on disk; nothing is fetched) and whether the target is `current`,
-`outdated`, `not-installed` or `untracked` (`claude-desktop` keeps no
-record). `--status` accepts `--target`, `--pack` and `--out`.
+`outdated`, `not-installed`, `no-record` or `untracked` (`claude-desktop`
+keeps no record).
+
+A target installed before records existed has no record (`--status` shows
+`no-record`), so the first reinstall into it prunes nothing: skills that
+already left the pack stay until removed by hand. From that reinstall on the
+target is tracked. Removal also skips any entry that is, or sits under, a
+symlink, so a skill linked to a source checkout is never deleted through
+the link. `--status` accepts `--target`, `--pack` and `--out`.
 
 ## Runtime profile install
 

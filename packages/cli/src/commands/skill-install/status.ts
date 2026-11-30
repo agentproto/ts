@@ -4,7 +4,7 @@
  * version available from the resolved pack. Read-only.
  */
 
-import { readInstallRecord } from "./shared.js"
+import { pathExists, readInstallRecord } from "./shared.js"
 
 export interface StatusTarget {
   /** Display name: adapter slug or legacy target name. */
@@ -19,7 +19,7 @@ export interface StatusRow {
   installed: string | null
   available: string | null
   entries: number
-  state: "current" | "outdated" | "not-installed" | "untracked" | "unknown"
+  state: "current" | "outdated" | "not-installed" | "untracked" | "unknown" | "no-record"
 }
 
 export async function collectSkillStatus(
@@ -33,6 +33,12 @@ export async function collectSkillStatus(
       continue
     }
     const rec = await readInstallRecord(t.dir)
+    if (!rec && (await pathExists(t.dir))) {
+      // Installed before records existed (or by hand): the next install
+      // cannot tell which skills it placed, so it prunes nothing.
+      rows.push({ ...t, installed: null, available, entries: 0, state: "no-record" })
+      continue
+    }
     if (!rec) {
       rows.push({ ...t, installed: null, available, entries: 0, state: "not-installed" })
       continue

@@ -4,8 +4,8 @@
  * `install-skill.ts` orchestrator.
  */
 
-import { cp, lstat, mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises"
-import { dirname, join, relative } from "node:path"
+import { cp, lstat, mkdir, readdir, realpath, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises"
+import { dirname, join, relative, sep } from "node:path"
 import { createInterface } from "node:readline"
 import { spawn } from "node:child_process"
 
@@ -125,6 +125,28 @@ function isInside(rel: string): boolean {
 }
 
 /**
+ * True when `rel` resolves inside `dir` with no symlink on the way: neither
+ * the entry nor any ancestor between `dir` and it is a link, and the real
+ * path of its parent stays under the real path of `dir`.
+ */
+async function isSafeToRemove(dir: string, rel: string): Promise<boolean> {
+  const parts = rel.split(/[\\/]/).filter(Boolean)
+  let cur = dir
+  for (const part of parts) {
+    cur = join(cur, part)
+    if (!(await pathExists(cur))) return true // nothing there: nothing to remove
+    if (await isSymlink(cur)) return false
+  }
+  try {
+    const realDir = await realpath(dir)
+    const realParent = await realpath(dirname(join(dir, rel)))
+    return realParent === realDir || realParent.startsWith(realDir + sep)
+  } catch {
+    return false
+  }
+}
+
+/**
  * Remove the previously recorded entries that are no longer in `keep`, and
  * nothing else. Directories left empty by the removal are pruned upward
  * (never past `dir`). Returns the entries removed.
@@ -138,9 +160,9 @@ export async function removeStaleEntries(
   for (const rel of previous) {
     if (keep.has(rel) || !isInside(rel)) continue
     const abs = join(dir, rel)
-    // Never follow a dev symlink: unlink only the link itself is also wrong
-    // here (the user put it there), so leave it.
-    if (await isSymlink(abs)) continue
+    // A dev symlink (the entry or any ancestor) is the user's: leave it, and
+    // never delete through it into the real source tree.
+    if (!(await isSafeToRemove(dir, rel))) continue
     if (!(await pathExists(abs))) continue
     await rm(abs, { recursive: true, force: true })
     removed.push(rel)

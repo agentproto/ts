@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -113,6 +113,31 @@ describe("claude-plugin installer", () => {
   })
 })
 
+describe("symlinked entries", () => {
+  it("claude-plugin: a skill dir symlinked to a source checkout is left alone, source file untouched", async () => {
+    const out = join(root, "plugin-link")
+    const v1 = await makePack("v1", "1.0.0", ["a", "c"])
+    const v2 = await makePack("v2", "2.0.0", ["a"])
+    const run = (dir: string, version: string) =>
+      installClaudePlugin(
+        v1.skills[0]!,
+        { force: true, dryRun: false, slug: "agentproto-pack", outDir: out, packDir: dir, packVersion: version },
+        "claude-code",
+      )
+    await run(v1.dir, "1.0.0")
+    // The user replaces skills/c with a link to their own checkout.
+    const source = join(root, "my-checkout", "c")
+    await mkdir(source, { recursive: true })
+    await writeFile(join(source, "SKILL.md"), "mine")
+    await rm(join(out, "skills", "c"), { recursive: true })
+    await symlink(source, join(out, "skills", "c"))
+
+    await run(v2.dir, "2.0.0")
+
+    expect(await readFile(join(source, "SKILL.md"), "utf8")).toBe("mine")
+  })
+})
+
 describe("--status report", () => {
   it("shows the installed and the available version per target", async () => {
     const flat = join(root, "t-flat")
@@ -141,6 +166,10 @@ describe("--status report", () => {
       ["claude-desktop", null, "2.0.0", "untracked"],
     ])
     const text = formatSkillStatus(rows)
+    const bare = join(root, "bare")
+    await mkdir(bare)
+    const [noRec] = await collectSkillStatus([{ target: "old", dir: bare }], "2.0.0")
+    expect(noRec?.state).toBe("no-record")
     expect(text).toContain("hermes: installed 1.0.0, available 2.0.0 (outdated)")
   })
 })
