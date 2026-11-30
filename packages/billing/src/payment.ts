@@ -25,8 +25,10 @@ import { fold, meet, type Lot, type Restriction } from "@agentproto/wallet"
 import type { StoragePort } from "@agentproto/wallet/ports"
 import type { BillingHandle } from "./define-billing-manifest.js"
 import type { Offer } from "./types.js"
-import { addDuration, convertMinor, fiatPartition, isFiatRef, normalizeCurrency, normalizeRef } from "./model.js"
+import { addDuration, fiatPartition, isFiatRef, normalizeCurrency, normalizeRef } from "./model.js"
 import type { BillingDeps, CauseEvent, PeriodRecord } from "./ports.js"
+import { convertMinorExact, parseDecimalString, type Decimal } from "./decimal.js"
+import { QuoteUnavailableError, readQuote, usableQuoteRate } from "./quote.js"
 import { dropEvents, graceMsOf, periodBounds, dueDrops } from "./periods.js"
 import type { PaymentFact } from "./settlement.js"
 
@@ -34,6 +36,11 @@ export type PaymentOutcome =
   | { status: "applied"; movement: string; events: CauseEvent[] }
   | { status: "replayed"; movement: string }
   | { status: "refused"; movement: string; reason: string; owedMinor: number; currency: string }
+  /**
+   * E5: the host's registry of quotes did not answer (`get` threw, rejected or timed out). Nothing was
+   * written, the fact is neither applied nor owed: answer the rail non-2xx so it redelivers (`webhookStatus`).
+   */
+  | { status: "uncertain"; movement: string; reason: "quote_unavailable" }
   | {
       status: "conflict"
       movement: string
@@ -72,7 +79,7 @@ export function checkPayment(manifest: BillingHandle, fact: PaymentFact): CheckR
   if (normalizeCurrency(fact.currency) !== normalizeCurrency(price.currency)) {
     return { ok: false, reason: `currency ${fact.currency} differs from the price currency ${price.currency}` }
   }
-  if (!Number.isInteger(fact.amountMinor) || fact.amountMinor < 0) return { ok: false, reason: "amount is not a non-negative integer" }
+  if (!Number.isSafeInteger(fact.amountMinor) || fact.amountMinor < 0) return { ok: false, reason: "amount is not a non-negative safe integer" }
   if (!Number.isInteger(fact.taxMinor) || fact.taxMinor < 0 || fact.taxMinor > fact.amountMinor) return { ok: false, reason: "tax is out of range" }
   const discount = fact.discountMinor ?? 0
   if (!Number.isInteger(discount) || discount < 0) return { ok: false, reason: "discount is not a non-negative integer" }
@@ -124,6 +131,8 @@ export function planPayment(
   fact: PaymentFact,
   accountId: string,
   continuesAt?: number,
+  /** E5: the quoted rate (anchor units per local unit) the conversion uses instead of the manifest's. */
+  quotedRate?: Decimal,
 ): { check: CheckResult; events: CauseEvent[]; period?: PeriodRecord; access?: { features: string[] } } {
   const m = fact.movement
   const cur = normalizeCurrency(fact.currency)
@@ -163,7 +172,12 @@ export function planPayment(
   if (offer.price.model === "prepaid-pool") {
     const c = manifest.derived.conversions.get(offer.convert!)!
     const input = manifest.taxBasis === "net" ? fact.amountMinor - fact.taxMinor : fact.amountMinor
-    const out = convertMinor(input, c.ratio, c.fromDecimals, c.toDecimals)
+    // E7: exact decimals, one floor. A quote replaces the rate, never the anchor (E5).
+    const ratio = quotedRate
+      ? parseDecimalString(manifest.derived.creditsPerUnit)!
+      : parseDecimalString(c.ratioDecimal)!
+    const exact = quotedRate ? { int: ratio.int * quotedRate.int, scale: ratio.scale + quotedRate.scale } : ratio
+    const out = convertMinorExact(input, exact, c.fromDecimals, c.toDecimals)
     const part = manifest.derived.partitions.get(c.mintPartition)
     const restriction: Restriction = meet(part?.restriction ?? [], c.edge.addsRestriction ?? [])
     const expiresAt = expiryOf(c.expires, part?.defaultTtlMs, fact.paidAt)
@@ -344,7 +358,19 @@ export async function applyPayment(deps: BillingDeps, fact: PaymentFact): Promis
       const prior = (await deps.state.listPeriods({ accountId, offerId: fact.offerId }))
         .filter(p => p.status !== "closed" && p.id !== fact.movement)
         .sort((a, b) => b.endAt - a.endAt)[0]
-      const plan = planPayment(manifest, fact, accountId, prior && prior.endAt + prior.graceMs > fact.paidAt ? prior.endAt : undefined)
+      // E5: read the host's quote only for a prepaid fiat conversion that is still to be written.
+      let quotedRate: Decimal | undefined
+      const offer = manifest.derived.offers.get(fact.offerId)
+      if (deps.quotes && !effectDone && offer?.price.model === "prepaid-pool" && checkPayment(manifest, fact).ok) {
+        try {
+          const quote = await readQuote(deps.quotes, m)
+          quotedRate = usableQuoteRate(manifest, fact, quote, deps.clock.now().getTime()) ?? undefined
+        } catch (e) {
+          if (e instanceof QuoteUnavailableError) return { status: "uncertain", movement: m, reason: "quote_unavailable" } as PaymentOutcome
+          throw e
+        }
+      }
+      const plan = planPayment(manifest, fact, accountId, prior && prior.endAt + prior.graceMs > fact.paidAt ? prior.endAt : undefined, quotedRate)
       // Nothing more to write once the effect is there, or while the facts stay incomplete.
       const replay = effectDone || (fiat !== undefined && !plan.check.ok)
       const toWrite = fiat ? plan.events.filter(e => e.id !== fiat.id) : plan.events

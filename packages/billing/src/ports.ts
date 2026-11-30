@@ -84,9 +84,38 @@ export interface BillingStateStore {
 /** A fact that names a payment: what `deferFact` keeps. */
 export type DeferredFact = RefundFact | RefundReversedFact | DisputeFact
 
+/**
+ * E5: a rate frozen when a payment was opened. The core does not store it: the
+ * host keeps it beside the journal and gives it back through `QuoteSource`.
+ */
+export interface FrozenQuote {
+  /** The payment movement (rule 2) it was written under. */
+  movement: string
+  currency: string
+  /** Anchor units per local unit, an exact decimal string (E4, E7). */
+  rate: string
+  /** The `version` of the manifest in force when the quote was written. */
+  manifestVersion: string
+  /** Epoch ms. A fact strictly before it converts at `rate`. */
+  expiresAt: number
+}
+
+/** E5: the host's registry of quotes. `get` may be sync or async; nothing means no quote. */
+export interface QuoteSource {
+  // `get` is awaited INSIDE the account's unit (`StoragePort.withAccount`), so a slow registry holds that
+  // account's lock. The host MUST bound it: set `timeoutMs` (absent, NaN or negative: no limit; 0: immediate),
+  // or keep `get` local and fast. Reading before the unit is not done: a replay and the incomplete-then-complete
+  // fact (rule 43) must read the quote at the instant of the fact that writes.
+  get(movement: string): FrozenQuote | null | undefined | Promise<FrozenQuote | null | undefined>
+  /** How long the engine waits for `get`. Absent: the engine sets no limit. */
+  timeoutMs?: number
+}
+
 export interface BillingDeps {
   manifest: BillingHandle
   storage: StoragePort
   clock: ClockPort
   state: BillingStateStore
+  /** Optional. Without it a payment converts at the rate in force at the confirmation. */
+  quotes?: QuoteSource
 }

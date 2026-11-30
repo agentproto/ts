@@ -18,6 +18,8 @@ import {
   normalizeRef,
 } from "./model.js"
 import { entryRatio } from "./rate.js"
+import { canonical, decimalOfNumber, mul, parseDecimalString, type Decimal } from "./decimal.js"
+import { createHash } from "node:crypto"
 import { usageProblems } from "./spend/price.js"
 import type { UsageConfig } from "./spend/types.js"
 
@@ -28,6 +30,8 @@ export interface DerivedConversion {
   readonly to: string
   /** Destination major units per source major unit, derived for a fiat `from` (rule 26). */
   readonly ratio: number
+  /** The same ratio as an exact decimal string (E7): computed in integers, never from the float. */
+  readonly ratioDecimal: string
   readonly fromDecimals: number
   readonly toDecimals: number
   readonly rail?: string
@@ -51,16 +55,89 @@ export interface BillingDerived {
   readonly conversions: ReadonlyMap<string, DerivedConversion>
   readonly offers: ReadonlyMap<string, Offer>
   readonly features: ReadonlyMap<string, "boolean" | "credits">
+  /** Resolved rate per fx currency, canonical decimal text (E4). The anchor currency is 1 (rule 26). */
+  readonly rates: ReadonlyMap<string, string>
+  /** `anchor.creditsPerUnit` as canonical decimal text. */
+  readonly creditsPerUnit: string
 }
 
 /** The validated, normalised manifest plus everything derived from it. */
-export type BillingHandle = Readonly<BillingDefinition> & { readonly derived: BillingDerived }
+export type BillingHandle = Readonly<BillingDefinition> & {
+  readonly derived: BillingDerived
+  /** E4: SHA-256 (hex) of the JCS canonical JSON of `{ currency: canonical rate }` over the resolved fx. Informative. */
+  readonly ratesDigest: string
+}
 
 export interface DefineBillingManifestOptions {
   /** Vendor strategies this host knows (`x-<vendor>:<name>`). An unknown one is refused (rules 21, 25). */
   strategies?: readonly string[]
   /** Oracle rates by source id, for the no-arbitrage check. An oracle edge with no entry is skipped. */
   oracleRates?: Readonly<Record<string, number>>
+  /**
+   * E4: rates read by the host (an environment variable, say), by currency code:
+   * anchor units per local unit, as DECIMAL STRINGS only. A number or any other
+   * type is refused so that no rate passes through a binary float. Resolved once,
+   * before the manifest is sealed; a key present in `fx` too wins here.
+   */
+  fxRates?: Readonly<Record<string, string>>
+}
+
+const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k)
+
+/**
+ * E4. Merge `fxRates` into `fx`, once. Pure. Every refusal of the clause is a
+ * problem; none is a silent default.
+ */
+export function resolveFxRates(
+  input: BillingDefinition,
+  fxRates: Readonly<Record<string, unknown>>,
+): { def: BillingDefinition; problems: string[]; exact: Record<string, string> } {
+  const exact: Record<string, string> = {}
+  const problems: string[] = []
+  const def = normalizeManifest(input)
+  const anchor = def.anchor.currency
+  const fx: Record<string, number> = { ...(def.fx as Record<string, number> | undefined) }
+  const used = new Set<string>()
+  for (const o of def.offers ?? []) if (typeof o.price.currency === "string") used.add(o.price.currency)
+  for (const c of def.conversions ?? []) if (isFiatRef(c.from)) used.add(normalizeRef(c.from))
+  const seen = new Map<string, string>()
+  for (const [rawKey, raw] of Object.entries(fxRates)) {
+    const key = normalizeCurrency(rawKey)
+    const w = `fxRates.${rawKey}`
+    const prior = seen.get(key)
+    if (prior !== undefined) {
+      problems.push(`${w}: collides with '${prior}' after normalisation`)
+      continue
+    }
+    seen.set(key, rawKey)
+    if (key === anchor) {
+      problems.push(`${w}: the anchor currency is 1 by rule 26 and is never written`)
+      continue
+    }
+    if (!hasOwn(fx, key) && !used.has(key)) {
+      problems.push(`${w}: used by no offer or fiat conversion and not a key of fx`)
+      continue
+    }
+    const d = typeof raw === "string" ? parseDecimalString(raw) : null
+    if (d === null) problems.push(`${w}: must be a decimal string (a number or any other type is refused)`)
+    else if (d.int <= 0n) problems.push(`${w}: must be above 0`)
+    else {
+      // The canonical text is what the engine computes with; the number kept in `fx` is only its nearest float.
+      exact[key] = canonical(d)
+      fx[key] = Number(exact[key])
+    }
+  }
+  return { def: { ...def, fx } as BillingDefinition, problems, exact }
+}
+
+/** The canonical decimal of a currency's rate in a resolved manifest, or null. */
+export function rateDecimal(def: Pick<BillingDefinition, "anchor" | "fx">, currency: string, exact: Readonly<Record<string, string>> = {}): Decimal | null {
+  const code = normalizeRef(currency).toUpperCase()
+  if (code === normalizeCurrency(def.anchor.currency)) return { int: 1n, scale: 0 }
+  // A rate the host supplied as text is never read back from its float (E4).
+  if (hasOwn(exact, code)) return parseDecimalString(exact[code])
+  const v = Object.entries(def.fx ?? {}).find(([k]) => normalizeCurrency(k) === code)?.[1]
+  return typeof v === "number" ? decimalOfNumber(v) : null
 }
 
 /** Rule 22: refs without `aip://49/`, currency codes upper case. Pure, returns a new object. */
@@ -230,7 +307,7 @@ export function manifestProblems(input: BillingDefinition, opts: DefineBillingMa
 }
 
 /** Build the derived data. Assumes `manifestProblems` found nothing. */
-export function deriveManifest(def: BillingDefinition, opts: DefineBillingManifestOptions = {}): BillingDerived {
+export function deriveManifest(def: BillingDefinition, opts: DefineBillingManifestOptions = {}, exactRates: Readonly<Record<string, string>> = {}): BillingDerived {
   const assets = new Map<string, AssetDeclaration>()
   const partitions = new Map<string, PartitionSpec>()
   const conversions = new Map<string, DerivedConversion>()
@@ -248,7 +325,15 @@ export function deriveManifest(def: BillingDefinition, opts: DefineBillingManife
   for (const c of def.conversions ?? []) {
     const fromDecl = raw.get(c.from)!
     const toDecl = raw.get(c.to)!
-    const ratio = isFiatRef(c.from) ? entryRatio(def, c.from)! : c.rate && c.rate.kind === "fixed" ? c.rate.ratio : 0
+    const fiatRatio = isFiatRef(c.from) ? entryRatio(def, c.from) : null
+    if (isFiatRef(c.from) && fiatRatio === null) throw new Error(`conversions.${c.id}: no rate for '${c.from}'`)
+    const ratio = isFiatRef(c.from) ? fiatRatio! : c.rate && c.rate.kind === "fixed" ? c.rate.ratio : 0
+    const cpu = decimalOfNumber(def.anchor.creditsPerUnit)
+    const rate = isFiatRef(c.from) ? rateDecimal(def, c.from, exactRates) : null
+    if (isFiatRef(c.from) && (cpu === null || rate === null)) throw new Error(`conversions.${c.id}: no rate for '${c.from}'`)
+    const exact = isFiatRef(c.from) ? mul(cpu!, rate!) : decimalOfNumber(ratio)
+    if (exact === null) throw new Error(`conversions.${c.id}: ratio '${ratio}' is not a finite number`)
+    const ratioDecimal = canonical(exact)
     const excludes = c.bonus ? [...restrictionOf(c.bonus.partition)] : []
     const edge: ConvertEdge = {
       to: c.to,
@@ -261,6 +346,7 @@ export function deriveManifest(def: BillingDefinition, opts: DefineBillingManife
       from: c.from,
       to: c.to,
       ratio,
+      ratioDecimal,
       fromDecimals: fromDecl.decimals,
       toDecimals: toDecl.decimals,
       ...(c.rail ? { rail: c.rail } : {}),
@@ -295,7 +381,15 @@ export function deriveManifest(def: BillingDefinition, opts: DefineBillingManife
 
   const offers = new Map<string, Offer>((def.offers ?? []).map(o => [o.id, o]))
   const features = new Map<string, "boolean" | "credits">((def.features ?? []).map(f => [f.id, f.type]))
-  return { assets, partitions, conversions, offers, features }
+  const rates = new Map<string, string>()
+  for (const k of Object.keys(def.fx ?? {})) {
+    const d = rateDecimal(def, k, exactRates)
+    if (d) rates.set(normalizeCurrency(k), canonical(d))
+  }
+  const cpuDecimal = decimalOfNumber(def.anchor.creditsPerUnit)
+  if (cpuDecimal === null) throw new Error("anchor.creditsPerUnit is not a finite number")
+  const creditsPerUnit = canonical(cpuDecimal)
+  return { assets, partitions, conversions, offers, features, rates, creditsPerUnit }
 }
 
 /**
@@ -307,7 +401,20 @@ export function deriveManifest(def: BillingDefinition, opts: DefineBillingManife
  * the diagnostic of a malformed file. The cross-reference rules of AIP-74 rule
  * 21 and the arbitrage check of rule 14 then run on the normalised document.
  */
-export function defineBillingManifest(def: BillingDefinition, opts: DefineBillingManifestOptions = {}): BillingHandle {
+export function defineBillingManifest(input: BillingDefinition, opts: DefineBillingManifestOptions = {}): BillingHandle {
+  // E4: resolve the host's rates first, so rule 21 reads the merged fx. A shape the file check refuses is left to it.
+  let def = input
+  let exactRates: Record<string, string> = {}
+  if (opts.fxRates !== undefined) {
+    if (!billingFrontmatterSchema.safeParse(input).success) {
+      // fall through: the doctype validation reports the shape
+    } else {
+      const r = resolveFxRates(input, opts.fxRates)
+      if (r.problems.length > 0) throw new Error(`defineBillingManifest (AIP-74): ${r.problems.join("; ")}`)
+      def = r.def
+      exactRates = r.exact
+    }
+  }
   return createDoctype<BillingDefinition, BillingHandle>({
     aip: 74,
     name: "billingManifest",
@@ -326,7 +433,12 @@ export function defineBillingManifest(def: BillingDefinition, opts: DefineBillin
     },
     build(d) {
       const normalized = normalizeManifest(d)
-      return { ...normalized, derived: deriveManifest(normalized, opts) } as BillingHandle
+      const frozen = normalized.fx ? { ...normalized, fx: Object.freeze({ ...normalized.fx }) } : normalized
+      const derived = deriveManifest(frozen, opts, exactRates)
+      // JCS of a flat object of strings: keys in code-unit order, no blanks.
+      const jcs = JSON.stringify(Object.fromEntries([...derived.rates].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))))
+      const ratesDigest = createHash("sha256").update(jcs).digest("hex")
+      return { ...frozen, derived, ratesDigest } as BillingHandle
     },
   })(def)
 }
