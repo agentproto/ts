@@ -1,8 +1,6 @@
 import { createRequire } from "node:module"
 import { pathToFileURL } from "node:url"
 
-import { APPROVAL_CHANNEL as TELEGRAM_CHANNEL } from "@agentproto/reach-telegram"
-
 import type { ApprovalsConfig } from "../config.js"
 import { approvalDecisionAdaptersSchema } from "../config-schema.js"
 import type { AdapterDecisionSurface } from "./http.js"
@@ -29,15 +27,35 @@ export interface ApprovalDecisionAdapter {
   verifyActor: NonNullable<AdapterDecisionSurface["verifyActor"]>
 }
 
-function telegramCardsEnabled(config?: ApprovalsConfig): boolean {
-  return config?.telegramApprovalCards === true &&
-    !!config.permissionTelegramChatId &&
-    (config.permissionTelegramUserIds?.length ?? 0) > 0
+/**
+ * What a messaging package contributes to the approval registry. The engine
+ * names no vendor: a package hands over its channels, surfaces and bridge
+ * routes here, and its own findings travel back to the host in `facts`.
+ */
+export interface ApprovalSurfaceContribution {
+  /** Channel ids that no installed adapter may take, even when this
+   *  contribution registers nothing for the current config. */
+  reservedChannels?: readonly string[]
+  /** Channels to declare, registered before the surfaces. */
+  channels?: readonly { id: string; proof: ApprovalActorProofKind }[]
+  surfaces?: readonly ApprovalSurfaceRegistration[]
+  /** Bridge routes, keyed by the channel they serve. */
+  bridgeRoutes?: readonly AdapterDecisionSurface[]
+  /** Opaque to the engine; read back by the contributor's own host code. */
+  facts?: Record<string, unknown>
 }
 
-export async function resolveApprovalSurfaces(config: ApprovalsConfig | undefined, configPath: string) {
+export type ApprovalSurfaceContributor = (config: ApprovalsConfig | undefined) => ApprovalSurfaceContribution
+
+export async function resolveApprovalSurfaces(
+  config: ApprovalsConfig | undefined,
+  configPath: string,
+  contributors: readonly ApprovalSurfaceContributor[] = [],
+) {
   const registry = createApprovalRegistry()
   const bridgeRoutes = new Map<string, AdapterDecisionSurface>()
+  const reserved = new Set<string>()
+  const facts: Record<string, unknown> = {}
 
   const add = (surface: ApprovalSurfaceRegistration) => registry.registerApprovalSurface(surface)
   add({ channel: UI_CARD_CHANNEL, form: UI_CARD_FORM, proof: "one_time_ticket" })
@@ -46,22 +64,13 @@ export async function resolveApprovalSurfaces(config: ApprovalsConfig | undefine
     add({ channel: WEB_CLICK_CHANNEL, form: PAGE_FORM, proof: "origin_allowlist" })
   }
 
-  const native = telegramCardsEnabled(config)
-  const humanTelegramIds = (config?.humanTelegramIds ?? []).filter(id => typeof id === "string" && /^\d+$/.test(id))
-  const link = humanTelegramIds.length > 0
-  const telegramSecret = config?.telegramBotSecret
-  if (native || link || telegramSecret) {
-    registry.registerApprovalChannel({ id: TELEGRAM_CHANNEL, proof: "messaging_identity" })
-    if (native || telegramSecret) {
-      add({
-        channel: TELEGRAM_CHANNEL,
-        form: NATIVE_ACTIONS_FORM,
-        proof: native ? "messaging_identity" : "trusted_bridge",
-        ...(native && telegramSecret ? { alternativeProofs: ["trusted_bridge"] } : {}),
-      })
-    }
-    if (link) add({ channel: TELEGRAM_CHANNEL, form: WEBVIEW_FORM, proof: "link_token" })
-    if (telegramSecret) bridgeRoutes.set(TELEGRAM_CHANNEL, { channel: TELEGRAM_CHANNEL, secret: telegramSecret })
+  for (const contribute of contributors) {
+    const contribution = contribute(config)
+    for (const id of contribution.reservedChannels ?? []) reserved.add(id)
+    for (const channel of contribution.channels ?? []) registry.registerApprovalChannel(channel)
+    for (const surface of contribution.surfaces ?? []) add(surface)
+    for (const route of contribution.bridgeRoutes ?? []) bridgeRoutes.set(route.channel, route)
+    Object.assign(facts, contribution.facts)
   }
 
   const ownerRequire = createRequire(configPath)
@@ -85,7 +94,7 @@ export async function resolveApprovalSurfaces(config: ApprovalsConfig | undefine
     ) {
       throw new Error(`Invalid approvalDecisionAdapter export from ${entry.package}`)
     }
-    if (adapter.channel === TELEGRAM_CHANNEL || registry.getApprovalChannel(adapter.channel)) {
+    if (reserved.has(adapter.channel) || registry.getApprovalChannel(adapter.channel)) {
       throw new Error(`Approval channel "${adapter.channel}" is already reserved or registered`)
     }
     registry.registerApprovalChannel({ id: adapter.channel, proof: adapter.proof })
@@ -104,8 +113,7 @@ export async function resolveApprovalSurfaces(config: ApprovalsConfig | undefine
     surfaces,
     channels,
     webOrigins,
-    humanTelegramIds,
-    telegramCardsOn: native,
+    facts,
     ticketChannel: surfaces.find(surface => surface.proof === "one_time_ticket")?.channel,
     linkChannel: surfaces.find(surface => surface.proof === "link_token")?.channel,
     adapterRoutes: channels.map(channel => bridgeRoutes.get(channel)).filter(

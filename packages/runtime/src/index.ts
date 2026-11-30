@@ -361,6 +361,7 @@ import { createTaskLedger } from "./task-ledger.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.js"
 import type { ApprovalSurfaceRegistration } from "./approvals/registry.js"
 import { resolveApprovalSurfaces } from "./approvals/surfaces.js"
+import { telegramApprovalFacts, telegramApprovalSurfaces } from "./reach/telegram-approval-surfaces.js"
 export type { ApprovalDecisionAdapter } from "./approvals/surfaces.js"
 import { createBureauApprovalBridge } from "./approvals/bureau-bridge.js"
 import { approvalAttachmentDir } from "@agentproto/reach"
@@ -2762,7 +2763,7 @@ export async function createGateway(
   // webhook notifier — a brain failure never throws into the exit path.
   // Limits come from `defaults.reactions.brainIngest`, read once at boot.
   const daemonConfig = await loadConfig()
-  const approvalWiring = await resolveApprovalSurfaces(daemonConfig.approvals, CONFIG_FILE_PATH())
+  const approvalWiring = await resolveApprovalSurfaces(daemonConfig.approvals, CONFIG_FILE_PATH(), [telegramApprovalSurfaces])
   const rawCodexWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeThreadIds
   const codexWakeThreadIds = Array.isArray(rawCodexWakeThreadIds) ? rawCodexWakeThreadIds : []
   const rawCodexDirectWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeDirectThreadIds
@@ -3972,7 +3973,8 @@ export async function createGateway(
     ? undefined
     : mkdtempSync(join(tmpdir(), "agentproto-approvals-"))
   const permissionTelegramCfg = daemonConfig.approvals
-  const { telegramCardsOn: telegramApprovalCardsOn, humanTelegramIds: approvalsHumanTelegramIds } = approvalWiring
+  const { telegramCardsOn: telegramApprovalCardsOn, humanTelegramIds: approvalsHumanTelegramIds } =
+    telegramApprovalFacts(approvalWiring.facts)
   let reachTeller: ReachTeller | undefined
   const approvalsEngine: ApprovalsEngine = createApprovalsEngine({
     sessionEvents,
