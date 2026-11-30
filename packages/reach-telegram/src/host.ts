@@ -24,7 +24,9 @@ export interface BridgeApprovalRecord {
   title: string
   /** JSON-ready preview, opaque to everyone but whoever renders it. */
   preview: unknown
-  status: "pending" | "approved" | "denied" | "expired" | "consumed"
+  status: "pending" | "approved" | "denied" | "expired" | "consumed" | "cancelled"
+  /** Id of the replacement request, when a cancel named one. */
+  supersedeBy?: string
   /** Human channels allowed to decide this approval. */
   channels: readonly string[]
   requestedAt: string
@@ -87,6 +89,7 @@ export type BridgeApprovalEvent =
       ts: string
     }
   | { type: "approval:expired"; approvalId: string; taskId?: string; ts: string }
+  | { type: "approval:cancelled"; approvalId: string; supersedeBy?: string; taskId?: string; ts: string }
 
 /** The host's event bus, as this adapter subscribes to it: `onAny` delivers
  *  every session event; the handler must accept any of them. */

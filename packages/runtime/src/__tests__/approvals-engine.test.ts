@@ -688,3 +688,85 @@ describe("ApprovalsEngine: no surface id, no vendor method (REACH étape 3)", ()
     legacyEngine.dispose()
   })
 })
+
+describe("ApprovalsEngine: cancellation (pending -> cancelled)", () => {
+  const OPERATOR = { operator: true } as const
+  const payload = { to: "a@example.invalid", subject: "hi" }
+  const request = () => engine.request({ kind: "send", title: "Send", preview, payload }, OPERATOR)
+
+  it("cancels a pending request: no signature, audit event, event emitted, supersedeBy kept", async () => {
+    const { id } = request()
+    const cancelled = await engine.cancel(id, OPERATOR, { supersedeBy: "apr_replacement" })
+    expect(cancelled.status).toBe("cancelled")
+    expect(cancelled.supersedeBy).toBe("apr_replacement")
+    expect(typeof cancelled.cancelledAt).toBe("string")
+    expect(cancelled.decision).toBeUndefined()
+    expect(existsSync(join(home, id, "signature.json"))).toBe(false)
+
+    const log = readFileSync(join(home, "audit", "audit-log.jsonl"), "utf8")
+    expect(log).toContain("approval.cancelled")
+    expect(log).toContain("apr_replacement")
+    const config = resolveApprovalsGovernanceConfig(home)
+    expect(verifyChain(log, { secret: config.hmacSecret, genesisSeed: config.genesisSeed }).ok).toBe(true)
+
+    const ev = events.find(e => e.type === "approval:cancelled")
+    expect(ev).toMatchObject({ approvalId: id, supersedeBy: "apr_replacement" })
+  })
+
+  it("attributes the audit event to the requesting session, not a local human", async () => {
+    const { id } = engine.request({ kind: "send", title: "Send", preview, payload }, { sessionId: "sess_abc" })
+    await engine.cancel(id, { sessionId: "sess_abc" })
+    const log = readFileSync(join(home, "audit", "audit-log.jsonl"), "utf8")
+    expect(log).toContain('"actorKind":"agent"')
+    expect(log).toContain("sess_abc")
+  })
+
+  it("is never consumable and can no longer be decided or ticketed", async () => {
+    const { id } = request()
+    await engine.cancel(id, OPERATOR)
+    expect(() => engine.consume(id, OPERATOR, payload)).toThrowError(
+      expect.objectContaining({ code: "approval_not_approved" }),
+    )
+    await expect(
+      engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "x", userAgent: "x" }),
+    ).rejects.toBeInstanceOf(ApprovalNotPendingError)
+    expect(() => engine.mintCardTicket(id)).toThrow(ApprovalNotPendingError)
+  })
+
+  it("wakes a waiter", async () => {
+    const { id } = request()
+    const waiting = engine.wait(id, 5000)
+    await engine.cancel(id, OPERATOR)
+    expect((await waiting)?.status).toBe("cancelled")
+  })
+
+  it("refuses a non-pending request and leaves the decision untouched", async () => {
+    const { id } = request()
+    await engine.decideByChannel(id, "deny", WEB_CLICK_CHANNEL, { ipAddress: "x", userAgent: "x" })
+    await expect(engine.cancel(id, OPERATOR)).rejects.toMatchObject({ code: "approval_not_pending" })
+    expect(engine.get(id)?.status).toBe("denied")
+    expect(engine.get(id)?.cancelledAt).toBeUndefined()
+  })
+
+  it("refuses a caller that did not create the request", async () => {
+    const { id } = request()
+    await expect(engine.cancel(id, { sessionId: "sess_other" })).rejects.toMatchObject({ code: "not_requester" })
+    expect(engine.get(id)?.status).toBe("pending")
+    await expect(engine.cancel("apr_missing", OPERATOR)).rejects.toMatchObject({ code: "approval_not_found" })
+  })
+
+  it("survives a restart, and an older record without the new fields reads unchanged", async () => {
+    const { id } = request()
+    const { id: older } = request()
+    await engine.cancel(id, OPERATOR, { supersedeBy: "apr_next" })
+    const reborn = createApprovalsEngine({
+      homeDir: home,
+      sessionEvents: createSessionEventBus(),
+      channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
+    })
+    expect(reborn.get(id)).toMatchObject({ status: "cancelled", supersedeBy: "apr_next" })
+    expect(reborn.get(older)?.status).toBe("pending")
+    expect(reborn.get(older)?.cancelledAt).toBeUndefined()
+    reborn.dispose()
+  })
+})

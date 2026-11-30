@@ -61,6 +61,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "app_unapply",
   "app_uninstall",
   "app_updates",
+  "approval_cancel",
   "approval_consume",
   "approval_get",
   "approval_request",

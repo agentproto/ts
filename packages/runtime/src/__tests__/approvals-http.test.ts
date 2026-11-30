@@ -166,6 +166,31 @@ describe("Approvals HTTP: request / list / get / consume", () => {
     })
   })
 
+  it("POST /approvals/:id/cancel: 200 cancelled, 409 on re-cancel, 403 for a foreign requester", async () => {
+    await withServer([], async (base, engine) => {
+      const mine = engine.request({ kind: "send", title: "Send", preview: {}, payload: { x: 1 } }, { operator: true })
+      const foreign = engine.request(
+        { kind: "send", title: "Send", preview: {}, payload: { x: 1 } },
+        { sessionId: "sess_other" },
+      )
+      const post = (id: string, body: unknown) =>
+        fetch(`${base}/approvals/${id}/cancel`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      const ok = await post(mine.id, { supersedeBy: "apr_next" })
+      expect(ok.status).toBe(200)
+      expect(await ok.json()).toMatchObject({ status: "cancelled", supersedeBy: "apr_next" })
+      const again = await post(mine.id, {})
+      expect(again.status).toBe(409)
+      expect(((await again.json()) as { error: string }).error).toBe("approval_not_pending")
+      const denied = await post(foreign.id, {})
+      expect(denied.status).toBe(403)
+      expect(engine.get(foreign.id)?.status).toBe("pending")
+    })
+  })
+
   it("GET /approvals/:id/wait resolves once decided", async () => {
     await withServer([ALLOWED_ORIGIN], async (base, engine) => {
       const record = engine.request(
