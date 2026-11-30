@@ -7,6 +7,7 @@ import {
   renderReferencePage,
   renderSkillsTable,
 } from "../scripts/render/index.mjs"
+import { firstSentence } from "../scripts/render/text.mjs"
 import { gadgetDoc, widgetDoc } from "./fixtures/families.mjs"
 
 const surface = JSON.parse(readFileSync(new URL("./fixtures/surface.json", import.meta.url), "utf8"))
@@ -35,7 +36,7 @@ describe("family block", () => {
   })
 
   it("renders required and optional fields, first sentence, pitfalls, tool_help, CLI", () => {
-    expect(block).toContain("Required fields: `id` (string): Widget id.; `to` (string): Peer name.")
+    expect(block).toContain("- Required fields:\n  - `id` (string): Widget id.\n  - `to` (string): Peer name.")
     expect(block).toContain("`kind` (\"a\" | \"b\"): Filter by kind.")
     expect(block).toContain("- Send a widget to a peer.")
     expect(block).not.toContain("Irreversible once delivered")
@@ -137,5 +138,58 @@ describe("real desktop doc against the real surface", () => {
     const blocks = [...page.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) => JSON.parse(m[1]))
     expect(blocks.length).toBeGreaterThan(0)
     for (const b of blocks) expect(Object.keys(b)).toEqual(["tool", "args"])
+  })
+})
+
+describe("deprecated fields", () => {
+  const dep = {
+    tools: [
+      {
+        name: "old_tool",
+        description: "Old thing.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            harness: { type: "string", description: "Harness slug." },
+            adapter: { type: "string", description: "Deprecated alias of `harness`; removed later." },
+            Role: { type: "string", description: "Delegation gate. DEPRECATED alias of agent." },
+          },
+        },
+        profiles: ["full"],
+      },
+    ],
+  }
+  const doc = {
+    ...gadgetDoc,
+    tools: { old_tool: { effect: "read", examples: [{ label: "x", args: {}, outcome: "y" }], returns: "z" } },
+  }
+  it("keeps them out of Required/Optional and lists them on one line", () => {
+    const block = renderFamilyBlock(doc, dep)
+    expect(block).toContain("  - `harness` (string): Harness slug.")
+    expect(block).not.toContain("  - `adapter`")
+    expect(block).not.toContain("  - `Role`")
+    expect(block).toContain("- Deprecated fields (do not use): `Role`, `adapter`")
+  })
+})
+
+describe("firstSentence", () => {
+  it("does not cut at e.g. inside parentheses (real agent_start.harness)", () => {
+    expect(firstSentence("Harness slug (e.g. 'claude-code', 'hermes'); omit when `presetId` supplies one.")).toBe(
+      "Harness slug (e.g. 'claude-code', 'hermes'); omit when `presetId` supplies one.",
+    )
+  })
+  it("does not cut after an abbreviation outside brackets", () => {
+    expect(firstSentence("Pick a mode, i.e. fast or slow, etc. Then go. More.")).toBe(
+      "Pick a mode, i.e. fast or slow, etc. Then go.",
+    )
+    expect(firstSentence("Use A vs. B for speed. Next.")).toBe("Use A vs. B for speed.")
+  })
+  it("still cuts at a plain sentence end", () => {
+    expect(firstSentence("List widgets. Newest first.")).toBe("List widgets.")
+    expect(firstSentence("No period")).toBe("No period")
+  })
+  it("handles every real surface description without a dangling abbreviation", () => {
+    const real = JSON.parse(readFileSync(new URL("../../runtime/dist/tool-surface.json", import.meta.url), "utf8"))
+    for (const t of real.tools) expect(firstSentence(t.description)).not.toMatch(/\b(e\.g|i\.e|etc|vs)\.$/i)
   })
 })

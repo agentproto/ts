@@ -13,9 +13,17 @@ function toolLines(name, doc, surfaceTool, level) {
   out.push(`- Effect: ${doc.effect}`)
   out.push(`- ${profilesLine(surfaceTool.profiles)}`)
   out.push(`- ${firstSentence(surfaceTool.description)}`)
-  const { required, optional } = schemaFields(surfaceTool.inputSchema)
-  out.push(`- Required fields: ${required.length ? required.map(formatField).join("; ") : "none"}`)
-  out.push(`- Optional fields: ${optional.length ? optional.map(formatField).join("; ") : "none"}`)
+  const { required, optional, deprecated } = schemaFields(surfaceTool.inputSchema)
+  for (const [label, list] of [["Required fields", required], ["Optional fields", optional]]) {
+    if (list.length === 0) out.push(`- ${label}: none`)
+    else {
+      out.push(`- ${label}:`)
+      for (const f of list) out.push(`  - ${formatField(f)}`)
+    }
+  }
+  if (deprecated.length) {
+    out.push(`- Deprecated fields (do not use): ${deprecated.map((f) => `\`${f.name}\``).join(", ")}`)
+  }
   out.push(`- Returns: ${doc.returns}`)
   if (doc.humanGate) {
     out.push(`- Human gate (${doc.humanGate.when}): ${doc.humanGate.action}`)
