@@ -6,6 +6,7 @@
 import type { WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, StoragePort } from "@agentproto/wallet/ports"
 import type { BillingHandle } from "./define-billing-manifest.js"
+import { normalizeCurrency, normalizeRef } from "./model.js"
 import type { DisputeFact, RefundFact, RefundReversedFact } from "./settlement.js"
 
 /**
@@ -121,30 +122,39 @@ export interface BillingDeps {
 }
 
 /**
- * A limit is tri-state. `0` is prepaid (no overdraft), `null` is unlimited, a
- * positive integer is the bound in the asset's smallest unit (AIP-49 A-UNIT).
- * "No limit was ever set" is not a limit: reads answer `undefined`, and the
- * host's fallback applies.
+ * An account limit (AIP-74 O8). `0` is prepaid, a positive integer is the bound in the asset's
+ * smallest unit (AIP-49 A-UNIT), and the word `"unlimited"` is the one way to write no bound.
+ * Never `null` (the absent value of YAML and JSON, which would turn an empty entry into unbounded
+ * debt) and never a large number standing for it. `undefined` is not a limit but the absence of one:
+ * the account tier has no value and the resolution walks down to the next tier.
  */
-export type AccountLimit = number | null
+export type AccountLimit = number | "unlimited"
 
+/** A history entry: a limit, or (`limit` absent) the removal of the account tier. */
 export interface AccountLimitEntry {
   accountId: string
   asset: string
-  /** 1-based, gap-free per (account, asset). The highest seq is the current limit. */
+  /** 1-based, gap-free per (account, asset). The highest seq is the current state. */
   seq: number
-  limit: AccountLimit
+  /** Absent when the entry removes the account tier (the current limit is then `undefined`). */
+  limit?: AccountLimit
   setAt: number
-  setBy?: string
+  setBy: string
   reason?: string
 }
 
-export interface AppendAccountLimit {
-  limit: AccountLimit
+interface AccountLimitChange {
+  /** When (ms epoch, a safe integer). */
   setAt: number
-  setBy?: string
+  /** Who or what changed it (AIP-74 O8: who, what, when). Required: a limit change without an author is refused. */
+  setBy: string
   reason?: string
 }
+
+/** Set the account tier to a limit, or (`remove: true`) drop the tier so the walk continues below it. Never both. */
+export type AppendAccountLimit =
+  | (AccountLimitChange & { limit: AccountLimit; remove?: never })
+  | (AccountLimitChange & { remove: true; limit?: never })
 
 /**
  * R8 minimal contract (AIP-74 O7/O8/O11/O12). History is append only: a change
@@ -152,18 +162,59 @@ export interface AppendAccountLimit {
  * same per-account lock/version as `StoragePort.withAccount`, so a limit change
  * never interleaves with a unit that reads the limit to size a spend: inside a
  * unit it joins the unit, outside it serializes against every unit on the account.
+ *
+ * A store that is transactional (a database, `InMemoryTransactionalStore`)
+ * and bound to a running unit MUST refuse an entry for another account than
+ * the unit's (A-UNIT clause 2). `MemoryOverdraftStore` is not transactional:
+ * it has no unit and the clause does not apply to it.
  */
 export interface BillingOverdraftStore {
-  /** Current limit: `0` prepaid, `null` unlimited, `undefined` no entry (host fallback). */
+  /** Current limit: an integer (0 prepaid), `"unlimited"`, or `undefined` when no entry or the tier was removed (the next tier applies). */
   getAccountLimit(accountId: string, asset: string): Promise<AccountLimit | undefined>
   appendAccountLimit(accountId: string, asset: string, entry: AppendAccountLimit): Promise<AccountLimitEntry>
   /** Every entry of the account for the asset, oldest first. */
   listAccountLimitHistory(accountId: string, asset: string): Promise<AccountLimitEntry[]>
 }
 
-/** Shared by every implementation: a limit is a non-negative safe integer or null. */
-export function assertAccountLimit(limit: AccountLimit): void {
-  if (limit !== null && (!Number.isSafeInteger(limit) || limit < 0)) {
-    throw new RangeError(`Invalid account limit: ${String(limit)} (expected a non-negative integer or null)`)
+/**
+ * The asset of a limit, normalised (rule 22): `aip://49/USD`, `USD` and `usd` are one asset, so one history.
+ * A bare three-letter code is read as a currency and stored upper case; any other reference keeps its case.
+ * Rule 22 only speaks of currencies and a store cannot know whether an asset is fiat, so a non-fiat
+ * three-letter asset (`gem`, `GEM`) merges too: name such assets with more than three letters or a
+ * `aip://49/` form that is not a bare code. An empty reference is refused (RangeError).
+ * Every store applies it before keying, inserting or selecting.
+ */
+export function normalizeLimitAsset(asset: string): string {
+  const ref = normalizeRef(asset)
+  if (ref === "") throw new RangeError(`Invalid account limit asset: ${JSON.stringify(asset)} (empty reference)`)
+  return /^[A-Za-z]{3}$/.test(ref) ? normalizeCurrency(ref) : ref
+}
+
+/** Shared by every implementation: a limit is a non-negative safe integer or the word `"unlimited"`. */
+export function assertAccountLimit(limit: unknown): asserts limit is AccountLimit {
+  if (limit === "unlimited") return
+  if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 0) {
+    throw new RangeError(`Invalid account limit: ${String(limit)} (expected a non-negative safe integer or "unlimited")`)
+  }
+}
+
+/** Shared by every implementation: the limit, the time (a safe integer) and the author. */
+export function assertAppendAccountLimit(entry: AppendAccountLimit): void {
+  const hasLimit = "limit" in entry && entry.limit !== undefined
+  if (entry.remove !== undefined && entry.remove !== true) {
+    throw new RangeError("Invalid account limit change: `remove` is only ever `true` (omit it to set a limit)")
+  }
+  if (entry.remove === true) {
+    if (hasLimit) throw new RangeError("Invalid account limit change: `remove` and `limit` are exclusive")
+  } else if (!hasLimit) {
+    throw new RangeError("Invalid account limit change: give a `limit`, or `remove: true` to drop the tier")
+  } else {
+    assertAccountLimit(entry.limit)
+  }
+  if (!Number.isSafeInteger(entry.setAt)) {
+    throw new RangeError(`Invalid setAt: ${String(entry.setAt)} (expected a safe integer, ms epoch)`)
+  }
+  if (typeof entry.setBy !== "string" || entry.setBy.trim() === "") {
+    throw new RangeError("Invalid setBy: an account limit change needs an author")
   }
 }

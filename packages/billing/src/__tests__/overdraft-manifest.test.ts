@@ -69,11 +69,14 @@ describe("BILL-OVERDRAFT-FALLBACK: the limit of an account falls back to 0, neve
       return out
     })
   const period = (offerId: string, over: Record<string, unknown> = {}) => ({ id: `p-${offerId}`, accountId: "u1", offerId, startAt: T0 - 30 * day, endAt: T0 + 30 * day, interval: "month" as const, graceMs: 0, status: "active" as const, given: [], features: [], ...over })
-  async function limitOf(m: ReturnType<typeof manifest>, o: { account?: number | null; periods?: ReturnType<typeof period>[]; dispute?: boolean } = {}) {
+  async function limitOf(m: ReturnType<typeof manifest>, o: { account?: number | "unlimited" | "removed"; periods?: ReturnType<typeof period>[]; dispute?: boolean } = {}) {
     const state = new InMemoryBillingState()
     const overdraft = new MemoryOverdraftStore()
     for (const p of o.periods ?? []) await state.putPeriod(p)
-    if (o.account !== undefined) await overdraft.appendAccountLimit("u1", CREDITS, { limit: o.account, setAt: T0, setBy: "test" })
+    if (o.account === "removed") {
+      await overdraft.appendAccountLimit("u1", CREDITS, { limit: 7, setAt: T0 - 1, setBy: "test" })
+      await overdraft.appendAccountLimit("u1", CREDITS, { remove: true, setAt: T0, setBy: "test" })
+    } else if (o.account !== undefined) await overdraft.appendAccountLimit("u1", CREDITS, { limit: o.account, setAt: T0, setBy: "test" })
     return accountLimit({ manifest: m, state, overdraft }, "u1", CREDITS, T0, o.dispute ? { disputeOpen: true } : {})
   }
   const passes = (spend: number, limit: number | "unlimited", debt = 0, owned = 100) => spend <= spendCapacity({ owned, limit, debt })
@@ -101,7 +104,7 @@ describe("BILL-OVERDRAFT-FALLBACK: the limit of an account falls back to 0, neve
   })
   it("(b) account unlimited with an open offer at 500: a spend of 700 passes; two open offers, unlimited and 500: a spend of 700 is refused (capacity 600)", async () => {
     const m = manifest(undefined, "500")
-    const l1 = await limitOf(m, { account: null, periods: [period(OFFER_A)] })
+    const l1 = await limitOf(m, { account: UNL, periods: [period(OFFER_A)] })
     expect(l1).toBe(UNL)
     expect(passes(700, l1)).toBe(true)
     const m2 = manifest(undefined, "500", UNL)
@@ -143,7 +146,7 @@ describe("BILL-OVERDRAFT-FALLBACK: the limit of an account falls back to 0, neve
     const state = new InMemoryBillingState()
     const storage = new InMemoryStorage(new ManualClock(T0))
     const deps = { manifest: m, state, overdraft }
-    await overdraft.appendAccountLimit("u1", CREDITS, { limit: null, setAt: T0, setBy: "ops" })
+    await overdraft.appendAccountLimit("u1", CREDITS, { limit: "unlimited", setAt: T0, setBy: "ops" })
     expect(await accountLimit(deps, "u1", CREDITS, T0)).toBe(UNL)
     expect(await accountLimit(deps, "u1", CREDITS, T0, { disputeOpen: true })).toBe(0)
     await overdraft.appendAccountLimit("u1", CREDITS, { limit: 300, setAt: T0 + 1, setBy: "ops" })
@@ -151,7 +154,13 @@ describe("BILL-OVERDRAFT-FALLBACK: the limit of an account falls back to 0, neve
     expect(l).toBe(300)
     expect(spendCapacity({ owned: 0, limit: l, debt: 400 })).toBe(0)
     expect(await storage.loadEvents("u1")).toEqual([])
-    expect((await overdraft.listAccountLimitHistory("u1", CREDITS)).map(e => e.limit)).toEqual([null, 300])
+    expect((await overdraft.listAccountLimitHistory("u1", CREDITS)).map(e => e.limit)).toEqual(["unlimited", 300])
+  })
+  it("a removed account tier lets the walk continue below it, to the offer and the application tiers, then 0", async () => {
+    const m = manifest("5000", "800")
+    expect(await limitOf(m, { account: "removed", periods: [period(OFFER_A)] })).toBe(800)
+    expect(await limitOf(m, { account: "removed" })).toBe(5000)
+    expect(await limitOf(manifest(undefined, undefined), { account: "removed" })).toBe(0)
   })
   it("an open offer written unlimited overrides a bounded application tier: the first value walking down", async () => {
     const l = await limitOf(manifest("100", UNL), { periods: [period(OFFER_A)] })

@@ -8,7 +8,7 @@ import { fold, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { BillingHandle } from "./define-billing-manifest.js"
 import { normalizeRef } from "./model.js"
 import { periodIsOpen } from "./periods.js"
-import type { BillingOverdraftStore, BillingStateStore, CauseEvent } from "./ports.js"
+import { normalizeLimitAsset, type BillingOverdraftStore, type BillingStateStore, type CauseEvent } from "./ports.js"
 import { OVERDRAFT_UNLIMITED } from "./schema.js"
 
 /** O4: the one debt lot of an account and an asset has a fixed id, so a replay writes the same lot. */
@@ -59,8 +59,8 @@ export function resolveLimit(manifest: BillingHandle, asset: string, inputs: Lim
 }
 
 /**
- * The limit of an account for an asset: the account tier from `BillingOverdraftStore` (the port's `null` is the
- * `unlimited` state of the history, mapped to the word here), the open periods from the state (rule 17, `periodIsOpen`).
+ * The limit of an account for an asset: the account tier from `BillingOverdraftStore` (an amount, `"unlimited"`, or `undefined`
+ * when there is no entry or the tier was removed), the open periods from the state (rule 17, `periodIsOpen`).
  */
 export async function accountLimit(
   deps: { manifest: BillingHandle; state: Pick<BillingStateStore, "listPeriods">; overdraft?: Pick<BillingOverdraftStore, "getAccountLimit"> },
@@ -69,8 +69,7 @@ export async function accountLimit(
   now: number,
   opts: { disputeOpen?: boolean } = {},
 ): Promise<OverdraftLimit> {
-  const stored = deps.overdraft ? await deps.overdraft.getAccountLimit(accountId, normalizeRef(asset)) : undefined
-  const account: OverdraftLimit | undefined = stored === null ? OVERDRAFT_UNLIMITED : stored
+  const account = deps.overdraft ? await deps.overdraft.getAccountLimit(accountId, normalizeLimitAsset(asset)) : undefined
   const periods = await deps.state.listPeriods({ accountId })
   const open = periods.filter(p => p.startAt <= now && periodIsOpen(p, now)).map(p => p.offerId)
   return resolveLimit(deps.manifest, asset, { account, openOfferIds: open, ...(opts.disputeOpen ? { disputeOpen: true } : {}) })
