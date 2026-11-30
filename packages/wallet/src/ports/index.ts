@@ -2,8 +2,9 @@
  * @agentproto/wallet/ports — runtime ports injected by the host.
  *
  * The kit is pure: it never touches a database, network socket, or payment rail
- * directly. Hosts (the agstudio Postgres + settlement adapters for cloud, an
- * in-memory pair for tests) supply concrete implementations at construction.
+ * directly. Hosts (the host repository's Postgres + settlement adapters for
+ * cloud, an in-memory pair for tests) supply concrete implementations at
+ * construction.
  */
 
 export type { ClockPort } from "./clock.port.js"

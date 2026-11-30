@@ -292,8 +292,8 @@ jobs:
           node scripts/check-spec-drift.mjs
 
       # This repository is public: no private product or repository name may
-      # appear in a tracked file or path. The list lives in
-      # scripts/private-names.json (exceptions empty by default).
+      # appear in a tracked file or path outside the temporary file exemptions
+      # listed in scripts/private-names.json.
       - name: Check private names
         run: |
           node --test scripts/check-private-names.test.mjs

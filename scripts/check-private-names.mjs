@@ -4,8 +4,8 @@
  * in a tracked file or file path of this public repository.
  *
  * The list lives in scripts/private-names.json (`names`: case-insensitive
- * regular expressions; `exceptions`: repo-relative paths allowed to match,
- * empty by default). The config file itself is never scanned.
+ * regular expressions; `exceptions`: temporary repo-relative file exemptions).
+ * Exempt files and the config file itself are never scanned.
  *
  * Usage: node scripts/check-private-names.mjs [--config <file>]
  */
