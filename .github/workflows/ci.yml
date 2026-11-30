@@ -618,6 +618,32 @@ jobs:
         env:
           BILLING_PG_URL: postgres://postgres:postgres@localhost:5432/billing_store_tests
 
+      # The billing-postgres package may not exist on a branch that predates it: the two steps
+      # below run only when it is there, and are skipped cleanly otherwise.
+      - name: Detect the billing-postgres package
+        id: billing-postgres
+        run: |
+          if [ -f packages/billing-postgres/package.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build billing-postgres and its dependencies
+        if: steps.billing-postgres.outputs.present == 'true'
+        run: pnpm exec turbo run build --filter @agentproto/billing-postgres...
+        env:
+          TURBO_API: https://turbo-cache.agentik.net
+          TURBO_TEAM: agentproto-ts
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_SCM_BASE: origin/main
+
+      - name: Run the billing-postgres tests on Postgres
+        if: steps.billing-postgres.outputs.present == 'true'
+        run: pnpm --filter @agentproto/billing-postgres exec vitest run
+        env:
+          BILLING_PG_URL: postgres://postgres:postgres@localhost:5432/billing_store_tests
+
   # The single "Build + test" status everything else keys on. Skipped exactly
   # when the pieces above are skipped (same `if`), so increment-guard's
   # chore-only skip still reads as "skipped" to auto-merge and the reviewer's
