@@ -134,7 +134,7 @@ export function resolveFxRates(
 
 /** The canonical decimal of a currency's rate in a resolved manifest, or null. */
 export function rateDecimal(def: Pick<BillingDefinition, "anchor" | "fx">, currency: string, exact: Readonly<Record<string, string>> = {}): Decimal | null {
-  const code = normalizeRef(currency).toUpperCase()
+  const code = normalizeCurrency(normalizeRef(currency))
   if (code === normalizeCurrency(def.anchor.currency)) return { int: 1n, scale: 0 }
   // A rate the host supplied as text is never read back from its float (E4).
   if (hasOwn(exact, code)) return parseDecimalString(exact[code])
@@ -144,13 +144,14 @@ export function rateDecimal(def: Pick<BillingDefinition, "anchor" | "fx">, curre
 
 const normalizeTier = <T extends { limits: Record<string, number | "unlimited"> }>(t: T): T => ({
   ...t,
-  limits: Object.fromEntries(Object.entries(t.limits).map(([k, v]) => [canonicalAssetRef(k) ?? normalizeRef(k), v])),
+  limits: Object.fromEntries(Object.entries(t.limits).map(([k, v]) => [canonicalAssetRef(k) ?? k, v])),
 })
 
 /** Rule 22: refs without `aip://49/`, currency codes upper case. Pure, returns a new object. */
 export function normalizeManifest(def: BillingDefinition): BillingDefinition {
   const cur = normalizeCurrency
-  const ref = normalizeRef
+  // rule 22: the one normalisation of every declared ref (assets, primaryAsset, conversions); a ref that fails it is kept AS WRITTEN so manifestProblems reports the raw value.
+  const ref = (r: string): string => canonicalAssetRef(r) ?? r
   const fx = def.fx ? Object.fromEntries(Object.entries(def.fx).map(([k, v]) => [cur(k), v])) : undefined
   return {
     ...def,

@@ -80,6 +80,44 @@ describe("rule 22: the one normalisation of an asset ref", () => {
     expect(problems({ NOPE_CREDITS: 1 })).toContainEqual(expect.stringMatching(/unknown asset/))
     for (const key of ["EUR", "USD", "usd", "aip://49/usd"]) expect(problems({ [key]: 1 })).toContainEqual(expect.stringMatching(/is a fiat asset/))
   })
+  it("the TS path normalises DECLARED refs by the same rule: lower case, two spellings, double prefix, a declared usd", () => {
+    const m = demo()
+    const credits = (ref: string) => ({ ref, name: "x", symbol: "XXY", decimals: 0, standard: "internal", ruleSet: { settleOut: false, spendableOn: ["*"], convertEdges: [], transfer: "internal" } })
+    const withAssets = (assets: unknown[], overdraft?: unknown) =>
+      manifestProblems({ ...m, assets: [...m.assets, ...assets], ...(overdraft ? { overdraft } : {}) } as never, { strategies: STRATEGIES })
+    // a declared `app_credits` is the asset APP_CREDITS: a limit on APP_CREDITS finds it
+    expect(withAssets([credits("app_credits")], { limits: { APP_CREDITS: 1 } })).toEqual([])
+    // two spellings declared: a duplicate
+    expect(withAssets([credits("app_credits"), credits("APP_CREDITS")])).toContainEqual(expect.stringMatching(/'APP_CREDITS' is declared twice/))
+    expect(withAssets([credits("aip://49/APP_CREDITS"), credits("APP_CREDITS")])).toContainEqual(expect.stringMatching(/declared twice/))
+    // a double prefix, an upper-case scheme or a non ASCII ref is not a ref, reported as written
+    for (const ref of ["aip://49/aip://49/XX", "AIP://49/XP", "ÀPP_X"]) {
+      expect(withAssets([credits(ref)])).toContainEqual(expect.stringContaining(`assets.${ref}: not an asset ref`))
+    }
+    expect(withAssets([], { limits: { "aip://49/aip://49/XX": 1 } })).toContainEqual(expect.stringContaining("'aip://49/aip://49/XX' is not an asset ref"))
+    // a declared lower-case `usd` is fiat: a limit on it is refused, and a non-fiat declaration of that form is refused
+    expect(withAssets([{ ref: "usd" }], { limits: { usd: 1 } })).toContainEqual(expect.stringMatching(/is a fiat asset/))
+    expect(withAssets([credits("gem")])).toContainEqual(expect.stringMatching(/assets\.GEM: an asset of standard internal has the fiat form/))
+  })
+  it("entryRatio and the fiat test read the same ASCII rule: uſd is not USD", async () => {
+    const { entryRatio } = await import("../index.js")
+    const { isFiatRef } = await import("../model.js")
+    const m = demo()
+    expect(entryRatio(m, "USD")).not.toBeNull()
+    expect(entryRatio(m, "usd")).toEqual(entryRatio(m, "USD"))
+    expect(entryRatio(m, "uſd")).toBeNull()
+    expect(isFiatRef("usd")).toBe(true)
+    expect(isFiatRef("uſd")).toBe(false)
+  })
+  it("a partition of a digit-led asset is a partition: 3M:promo", () => {
+    const m = demo(s =>
+      s
+        .replace("assets:\n", `assets:\n  - { ref: 3M, name: Three M, symbol: TMM, decimals: 0, standard: internal, ruleSet: { settleOut: false, spendableOn: ["*"], convertEdges: [], transfer: internal }, partitions: [ { id: "3M:promo", asset: 3M, restriction: [] } ] }\n`)
+        .replace("primaryAsset: DEMO_CREDITS\n", `primaryAsset: DEMO_CREDITS\nspendOrder: ["3M:promo"]\n`),
+    )
+    expect(m.spendOrder).toContain("3M:promo")
+    expect(() => demo(s => s.replace("primaryAsset: DEMO_CREDITS\n", `primaryAsset: DEMO_CREDITS\nspendOrder: ["_M:promo"]\n`))).toThrow()
+  })
   it("the file accepts upper-case refs only: app_credits and a non ASCII key are rejected by the shape", () => {
     expect(() => demo(withOverdraft("overdraft:\n  limits: { demo_credits: 1 }"))).toThrow(/overdraft/)
     expect(() => demo(withOverdraft("overdraft:\n  limits: { ÀPP: 1 }"))).toThrow(/overdraft/)

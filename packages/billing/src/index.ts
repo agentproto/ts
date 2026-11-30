@@ -16,10 +16,10 @@ export type { BillingHandle, BillingDerived, DerivedConversion, DefineBillingMan
 export { billingFrontmatterSchema, type BillingFrontmatter } from "./schema.js"
 export type { BillingDefinition, Offer, Grant, Conversion } from "./types.js"
 export { entryRatio } from "./rate.js"
-export { convertMinor, addDuration, addMonthsUtc, normalizeCurrency, normalizeRef, hasFiatForm, fiatDeclaration, fiatDecimals } from "./model.js"
+export { convertMinor, addDuration, addMonthsUtc, normalizeCurrency, normalizeRef, canonicalAssetRef, hasFiatForm, fiatDeclaration, fiatDecimals } from "./model.js"
 
 export type { CauseEvent, PeriodRecord, PeriodStatus, AccessRecord, BillingStateStore, BillingDeps, DeferredFact, FrozenQuote, QuoteSource, AccountLimit, AccountLimitEntry, AppendAccountLimit, BillingOverdraftStore } from "./ports.js"
-export { assertAccountLimit, assertAppendAccountLimit, normalizeLimitAsset, isFiatFormAsset, limitWriteAsset, FiatAssetLimitError } from "./ports.js"
+export { assertAccountLimit, assertAppendAccountLimit, normalizeLimitAsset, isFiatFormAsset, limitWriteAsset, FiatAssetLimitError, InvalidLimitAssetError } from "./ports.js"
 export type {
   SettlementProvider,
   SettlementCapabilities,

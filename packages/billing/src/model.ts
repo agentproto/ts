@@ -27,8 +27,8 @@ export function canonicalAssetRef(ref: string): string | null {
   return ASSET_PATTERN.test(bare) && !bare.includes("\n") ? bare : null
 }
 
-/** A fiat reference is a bare ISO 4217 code (AIP-74 schema `fiatRef`). */
-export const isFiatRef = (ref: string): boolean => /^[A-Z]{3}$/.test(normalizeRef(ref))
+/** A fiat reference has the fiat form of rule 22 (AIP-74 schema `fiatRef`): `usd` and `aip://49/usd` are fiat, `uſd` is not a ref at all. */
+export const isFiatRef = (ref: string): boolean => hasFiatForm(ref)
 
 /**
  * AIP-74 rule 22, "Fiat form": a ref is fiat if, after normalisation (the `aip://49/` prefix removed, upper-case), it is

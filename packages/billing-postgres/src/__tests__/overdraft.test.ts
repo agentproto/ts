@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { Pool, type PoolClient } from "pg"
 import { applyMigrations } from "../migrations.js"
 import type { BillingOverdraftStore } from "@agentproto/billing"
-import { FiatAssetLimitError } from "@agentproto/billing"
+import { FiatAssetLimitError, InvalidLimitAssetError } from "@agentproto/billing"
 import { MemoryOverdraftStore } from "@agentproto/billing/testing"
 import { PostgresOverdraftStore } from "../overdraft.js"
 
@@ -51,19 +51,20 @@ function cases(make: () => Promise<BillingOverdraftStore>) {
     await expect(s.appendAccountLimit("rm", "credits", { setAt: 4, setBy: "t" } as never)).rejects.toThrow(RangeError)
     await expect(s.appendAccountLimit("rm", "credits", { remove: true, limit: 1, setAt: 4, setBy: "t" } as never)).rejects.toThrow(RangeError)
   })
-  it("normalises the asset: the aip://49/ prefix is removed, a non-fiat ref keeps its case (rule 22)", async () => {
+  it("normalises the asset by the one rule 22: prefix removed, ASCII upper case, one asset whatever the case", async () => {
     const s = await make()
     await s.appendAccountLimit("as", "APP_CREDITS", { limit: 10, setAt: 1, setBy: "t" })
     await s.appendAccountLimit("as", "aip://49/APP_CREDITS", { limit: "unlimited", setAt: 2, setBy: "t" })
     await s.appendAccountLimit("as", "APP_CREDITS", { limit: 5, setAt: 3, setBy: "t" })
-    for (const a of ["APP_CREDITS", "aip://49/APP_CREDITS"]) {
+    for (const a of ["APP_CREDITS", "aip://49/APP_CREDITS", "app_credits", "aip://49/app_credits", "App_Credits"]) {
       expect(await s.getAccountLimit("as", a)).toBe(5)
       const h = await s.listAccountLimitHistory("as", a)
       expect(h.map((e) => [e.seq, e.limit, e.asset])).toEqual([[1, 10, "APP_CREDITS"], [2, "unlimited", "APP_CREDITS"], [3, 5, "APP_CREDITS"]])
     }
-    // app_credits and APP_CREDITS are two assets here: rule 22 upper-cases only the fiat form. Whether a
-    // non-fiat ref should also fold case is an open question for the spec author, not decided by this test.
-    expect(await s.getAccountLimit("as", "app_credits")).toBeUndefined()
+    // app_credits, APP_CREDITS and aip://49/app_credits are ONE asset, one history (rule 22: case never tells two assets apart).
+    await s.appendAccountLimit("as", "app_credits", { limit: 7, setAt: 4, setBy: "t" })
+    expect(await s.getAccountLimit("as", "aip://49/APP_CREDITS")).toBe(7)
+    expect((await s.listAccountLimitHistory("as", "APP_CREDITS")).map((e) => e.seq)).toEqual([1, 2, 3, 4])
   })
   it("refuses every line on a fiat asset, whatever its spelling, and writes nothing", async () => {
     const s = await make()
@@ -72,8 +73,7 @@ function cases(make: () => Promise<BillingOverdraftStore>) {
       { limit: "unlimited" as const, setAt: 1, setBy: "t" },
       { remove: true as const, setAt: 1, setBy: "t" },
     ]
-    // "ıxx" (dotless i) and "ſxx" (long s) upper-case to IXX and SXX: fiat form after normalisation (rule 22).
-    for (const asset of ["EUR", "USD", "usd", "aip://49/usd", "aip://49/USD", "XXX", "gem", "GEM", "ıxx", "ſxx"]) {
+    for (const asset of ["EUR", "USD", "usd", "aip://49/usd", "aip://49/USD", "XXX", "gem", "GEM"]) {
       for (const line of lines) {
         await expect(s.appendAccountLimit("fi", asset, line)).rejects.toBeInstanceOf(FiatAssetLimitError)
       }
@@ -82,9 +82,22 @@ function cases(make: () => Promise<BillingOverdraftStore>) {
     }
     await expect(s.appendAccountLimit("fi", "EUR", lines[0]!)).rejects.toMatchObject({ code: "FIAT_ASSET_LIMIT", asset: "EUR" })
   })
-  it("accepts the same lines on a non-fiat ref: APP_CREDITS, XP, G3M, GEM_X", async () => {
+  it("refuses a ref that fails rule 22 on every call, and writes nothing: no Unicode case mapping, no trimming, one pattern", async () => {
     const s = await make()
-    for (const asset of ["APP_CREDITS", "XP", "G3M", "GEM_X"]) {
+    // `ı` (dotless i), `ſ` (long s), `ß`, `ﬁ` do not become ASCII letters: they fail the pattern instead of folding to a fiat form.
+    const bad = ["ı", "ıxx", "ſxx", "uſd", "ßx", "ﬁx", "_X", "A", "A".repeat(81), "AIP://49/x", "AIP://49/USD", "APP-CREDITS", "APP:CREDITS", "APP/CREDITS", "APP_CREDITS\n", " APP", "ÀPP", "aip://49/aip://49/USD"]
+    for (const asset of bad) {
+      const line = { limit: 1, setAt: 1, setBy: "t" }
+      await expect(s.appendAccountLimit("iv", asset, line)).rejects.toBeInstanceOf(InvalidLimitAssetError)
+      await expect(s.appendAccountLimit("iv", asset, line)).rejects.toThrow(RangeError)
+      await expect(s.getAccountLimit("iv", asset)).rejects.toBeInstanceOf(InvalidLimitAssetError)
+      await expect(s.listAccountLimitHistory("iv", asset)).rejects.toBeInstanceOf(InvalidLimitAssetError)
+    }
+    await expect(s.appendAccountLimit("iv", "ıxx", { limit: 1, setAt: 1, setBy: "t" })).rejects.toMatchObject({ code: "INVALID_LIMIT_ASSET", asset: "ıxx" })
+  })
+  it("accepts the same lines on a non-fiat ref: APP_CREDITS, XP, G3M, GEM_X, APP_CREDITS2, APP_CREDITS_2, 3M", async () => {
+    const s = await make()
+    for (const asset of ["APP_CREDITS", "XP", "G3M", "GEM_X", "APP_CREDITS2", "APP_CREDITS_2", "3M"]) {
       await s.appendAccountLimit("nf", asset, { limit: 1, setAt: 1, setBy: "t" })
       await s.appendAccountLimit("nf", asset, { limit: "unlimited", setAt: 2, setBy: "t" })
       await s.appendAccountLimit("nf", asset, { remove: true, setAt: 3, setBy: "t" })
@@ -437,7 +450,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     try {
       await pool.query(`ALTER TABLE ${scratch}.account_limit DROP CONSTRAINT account_limit_amount_range`)
       await pool.query(`INSERT INTO ${scratch}.account_row (account_id) VALUES ('big')`)
-      await pool.query(`INSERT INTO ${scratch}.account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('big', 'credits', 1, false, 9223372036854775807, 1, 't')`)
+      await pool.query(`INSERT INTO ${scratch}.account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('big', 'CREDITS', 1, false, 9223372036854775807, 1, 't')`)
       const s = PostgresOverdraftStore.forPool(pool, { schema: scratch })
       await expect(s.getAccountLimit("big", "credits")).rejects.toThrow(RangeError)
       await expect(s.listAccountLimitHistory("big", "credits")).rejects.toThrow(RangeError)
