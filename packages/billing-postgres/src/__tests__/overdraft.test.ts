@@ -14,28 +14,41 @@ function cases(make: () => Promise<BillingOverdraftStore>) {
     expect(await s.getAccountLimit("a1", "credits")).toBeUndefined()
     expect(await s.listAccountLimitHistory("a1", "credits")).toEqual([])
   })
-  it("keeps 0 (prepaid), null (unlimited) and undefined (fallback) distinct", async () => {
+  it("keeps 0 (prepaid), the word unlimited and undefined (absent) distinct", async () => {
     const s = await make()
     await s.appendAccountLimit("a2", "credits", { limit: 0, setAt: 1, setBy: "t" })
     expect(await s.getAccountLimit("a2", "credits")).toBe(0)
-    await s.appendAccountLimit("a2", "credits", { limit: null, setAt: 2, setBy: "t" })
-    expect(await s.getAccountLimit("a2", "credits")).toBeNull()
+    await s.appendAccountLimit("a2", "credits", { limit: "unlimited", setAt: 2, setBy: "t" })
+    expect(await s.getAccountLimit("a2", "credits")).toBe("unlimited")
     await s.appendAccountLimit("a2", "credits", { limit: 500, setAt: 3, setBy: "ops", reason: "raise" })
     expect(await s.getAccountLimit("a2", "credits")).toBe(500)
     expect(await s.getAccountLimit("a2", "other")).toBeUndefined()
   })
   it("never replaces: every change is a new gap-free entry", async () => {
     const s = await make()
-    for (const [i, limit] of [100, null, 0].entries()) await s.appendAccountLimit("a3", "credits", { limit, setAt: i, setBy: "t" })
+    for (const [i, limit] of ([100, "unlimited", 0] as const).entries()) await s.appendAccountLimit("a3", "credits", { limit, setAt: i, setBy: "t" })
     const h = await s.listAccountLimitHistory("a3", "credits")
-    expect(h.map((e) => [e.seq, e.limit])).toEqual([[1, 100], [2, null], [3, 0]])
+    expect(h.map((e) => [e.seq, e.limit])).toEqual([[1, 100], [2, "unlimited"], [3, 0]])
   })
-  it("refuses a negative, fractional or non-finite limit", async () => {
+  it("refuses null, other words, negative, fractional, non-finite and beyond-safe limits", async () => {
     const s = await make()
-    for (const bad of [-1, 1.5, Number.NaN, Infinity]) {
-      await expect(s.appendAccountLimit("a4", "credits", { limit: bad, setAt: 1, setBy: "t" })).rejects.toThrow(RangeError)
+    for (const bad of [null, "Unlimited", "null", "", -1, 1.5, Number.NaN, Infinity, 2 ** 53, "5"]) {
+      await expect(s.appendAccountLimit("a4", "credits", { limit: bad as never, setAt: 1, setBy: "t" })).rejects.toThrow(RangeError)
     }
     expect(await s.listAccountLimitHistory("a4", "credits")).toEqual([])
+  })
+  it("removes the account tier by an entry, never by null; the history keeps it", async () => {
+    const s = await make()
+    await s.appendAccountLimit("rm", "credits", { limit: 50, setAt: 1, setBy: "t" })
+    await s.appendAccountLimit("rm", "credits", { remove: true, setAt: 2, setBy: "t", reason: "back to the offer tier" })
+    expect(await s.getAccountLimit("rm", "credits")).toBeUndefined()
+    await s.appendAccountLimit("rm", "credits", { limit: "unlimited", setAt: 3, setBy: "t" })
+    expect(await s.getAccountLimit("rm", "credits")).toBe("unlimited")
+    const h = await s.listAccountLimitHistory("rm", "credits")
+    expect(h.map((e) => [e.seq, e.limit])).toEqual([[1, 50], [2, undefined], [3, "unlimited"]])
+    expect("limit" in h[1]!).toBe(false)
+    await expect(s.appendAccountLimit("rm", "credits", { setAt: 4, setBy: "t" } as never)).rejects.toThrow(RangeError)
+    await expect(s.appendAccountLimit("rm", "credits", { remove: true, limit: 1, setAt: 4, setBy: "t" } as never)).rejects.toThrow(RangeError)
   })
   it("refuses a bad setAt and a missing author", async () => {
     const s = await make()
@@ -301,12 +314,36 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     })
   })
 
+  it("the table itself refuses unlimited with an amount, a negative amount and one above the safe range", async () => {
+    await pool.query(`INSERT INTO ${schema}.account_row (account_id) VALUES ('ck') ON CONFLICT DO NOTHING`)
+    const insert = (unlimited: boolean, amount: string | null, seq: number) => pool.query(
+      `INSERT INTO ${schema}.account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('ck', 'credits', $1, $2, $3, 1, 't')`,
+      [seq, unlimited, amount],
+    )
+    await expect(insert(true, "5", 1)).rejects.toMatchObject({ code: "23514" })
+    await expect(insert(false, "-1", 2)).rejects.toMatchObject({ code: "23514" })
+    await expect(insert(false, "9007199254740992", 3)).rejects.toMatchObject({ code: "23514" })
+    await insert(false, null, 4) // NULL with unlimited false removes the tier
+    await insert(true, null, 5)
+    await insert(false, "9007199254740991", 6)
+  })
+
   it("refuses to read back a stored limit above the safe integer range", async () => {
     await pool.query(`INSERT INTO ${schema}.account_row (account_id) VALUES ('big') ON CONFLICT DO NOTHING`)
-    await pool.query(`INSERT INTO ${schema}.account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('big', 'credits', 1, false, 9223372036854775807, 1, 't')`)
-    const s = await make()
-    await expect(s.getAccountLimit("big", "credits")).rejects.toThrow(RangeError)
-    await expect(s.listAccountLimitHistory("big", "credits")).rejects.toThrow(RangeError)
+    // The table's CHECK refuses such a row; drop it on a scratch schema to prove the reader's own guard.
+    const scratch = `${schema}_big`
+    await pool.query(`DROP SCHEMA IF EXISTS ${scratch} CASCADE`)
+    await applyMigrations(pool, { schema: scratch })
+    try {
+      await pool.query(`ALTER TABLE ${scratch}.account_limit DROP CONSTRAINT account_limit_amount_check`)
+      await pool.query(`INSERT INTO ${scratch}.account_row (account_id) VALUES ('big')`)
+      await pool.query(`INSERT INTO ${scratch}.account_limit (account_id, asset, seq, unlimited, amount, set_at, set_by) VALUES ('big', 'credits', 1, false, 9223372036854775807, 1, 't')`)
+      const s = PostgresOverdraftStore.forPool(pool, { schema: scratch })
+      await expect(s.getAccountLimit("big", "credits")).rejects.toThrow(RangeError)
+      await expect(s.listAccountLimitHistory("big", "credits")).rejects.toThrow(RangeError)
+    } finally {
+      await pool.query(`DROP SCHEMA IF EXISTS ${scratch} CASCADE`)
+    }
   })
 
   it("migrations replay without effect and 2 -> 3 applies only the new one", async () => {

@@ -3,7 +3,7 @@
 Postgres storage for AIP-49 wallet and AIP-74 billing.
 
 - `applyMigrations(pool, { schema | tablePrefix, throughVersion })` applies the shipped SQL under an advisory lock, replayable.
-- `PostgresOverdraftStore` implements `BillingOverdraftStore` from `@agentproto/billing`: an append-only history of account limits (tri-state: `0` prepaid, `null` unlimited, `undefined` host fallback).
+- `PostgresOverdraftStore` implements `BillingOverdraftStore` from `@agentproto/billing`: an append-only history of account limits (`0` prepaid, an integer bound, the word `"unlimited"`; `undefined` when the account tier is absent or was removed by an entry. Never `null`).
   - `PostgresOverdraftStore.forPool(pool, options)` runs each change in its own transaction under the account row lock.
   - `PostgresOverdraftStore.forUnit(client, accountId, options)` joins the transaction of a running `withAccount` unit and refuses any other account.
 

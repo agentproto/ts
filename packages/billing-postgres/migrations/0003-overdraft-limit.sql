@@ -1,19 +1,24 @@
--- R8 (AIP-74 O7/O8/O11/O12, AIP-49 A-UNIT): the overdraft limit of an account, per asset.
--- Append only: a change is a new row, never an update. The current limit is the row
--- with the highest seq. Tri-state: unlimited = true means no bound (null), otherwise
--- amount is the bound (0 = prepaid). No row at all = the host's fallback (undefined).
+-- R8 (AIP-74 O7/O8/O11/O12, AIP-49 A-UNIT): the account tier of the overdraft limit, per asset,
+-- and its history. Same columns as the limit_change table of AIP-74, with a seq in place of
+-- the changed_at key (two changes may share a millisecond). Append only: a change is a new row,
+-- never an update; the current state is the row with the highest seq.
+--   unlimited = true             the word "unlimited" (no bound), amount is NULL
+--   unlimited = false, amount n  the bound n (0 = prepaid)
+--   unlimited = false, NULL      the tier is removed: the walk continues to the next tier
+-- No row at all is the same absence as a removal. NULL is never "unlimited".
 CREATE TABLE billing.account_limit (
   account_id text NOT NULL REFERENCES billing.account_row (account_id),
   asset text NOT NULL,
   seq bigint NOT NULL,
-  unlimited boolean NOT NULL,
   amount bigint,
+  unlimited boolean NOT NULL DEFAULT false,
   set_at bigint NOT NULL,
   set_by text NOT NULL,
   reason text,
   PRIMARY KEY (account_id, asset, seq),
   CHECK (seq >= 1),
-  CHECK ((unlimited AND amount IS NULL) OR (NOT unlimited AND amount IS NOT NULL AND amount >= 0))
+  CHECK (NOT unlimited OR amount IS NULL),
+  CHECK (amount IS NULL OR amount BETWEEN 0 AND 9007199254740991)
 );
 
 -- Append only is enforced at the database, in layers. The real protection is the privileges:

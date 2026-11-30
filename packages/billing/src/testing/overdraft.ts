@@ -15,7 +15,8 @@ export class MemoryOverdraftStore implements BillingOverdraftStore {
     const k = this.key(accountId, asset)
     const list = this.log.get(k) ?? []
     const row: AccountLimitEntry = {
-      accountId, asset, seq: list.length + 1, limit: entry.limit, setAt: entry.setAt, setBy: entry.setBy,
+      accountId, asset, seq: list.length + 1, setAt: entry.setAt, setBy: entry.setBy,
+      ...(entry.remove === true ? {} : { limit: entry.limit }),
       ...(entry.reason !== undefined ? { reason: entry.reason } : {}),
     }
     this.log.set(k, [...list, row])

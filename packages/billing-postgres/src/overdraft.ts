@@ -4,10 +4,16 @@ import type { Queryable } from "./queryable.js"
 import { namespace, type PostgresNamespace } from "./migrations.js"
 
 /** A stored limit above the safe integer range cannot be read back exactly: refuse rather than round. */
-function safeAmount(amount: string | null): number {
+function safeAmount(amount: string): number {
   const n = Number(amount)
-  if (amount === null || !Number.isSafeInteger(n)) throw new RangeError(`Stored account limit is not a safe integer: ${String(amount)}`)
+  if (!Number.isSafeInteger(n)) throw new RangeError(`Stored account limit is not a safe integer: ${String(amount)}`)
   return n
+}
+
+/** Explicit mapping of the columns: the word, an amount, or (NULL with unlimited false) a removed tier. */
+function readLimit(unlimited: boolean, amount: string | null): AccountLimit | undefined {
+  if (unlimited) return "unlimited"
+  return amount === null ? undefined : safeAmount(amount)
 }
 
 type Target = { pool: Pool } | { unit: Queryable; accountId: string }
@@ -53,7 +59,7 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
     )
     const row = rows[0]
     if (!row) return undefined
-    return row.unlimited ? null : safeAmount(row.amount)
+    return readLimit(row.unlimited, row.amount)
   }
 
   async appendAccountLimit(accountId: string, asset: string, entry: AppendAccountLimit): Promise<AccountLimitEntry> {
@@ -86,10 +92,11 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
        SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5, $6, $7
        FROM ${this.names.table("account_limit")} WHERE account_id = $1 AND asset = $2
        RETURNING seq`,
-      [accountId, asset, entry.limit === null, entry.limit, entry.setAt, entry.setBy, entry.reason ?? null],
+      [accountId, asset, entry.remove === true ? false : entry.limit === "unlimited", entry.remove === true || entry.limit === "unlimited" ? null : entry.limit, entry.setAt, entry.setBy, entry.reason ?? null],
     )
     return {
-      accountId, asset, seq: Number(rows[0]!.seq), limit: entry.limit, setAt: entry.setAt, setBy: entry.setBy,
+      accountId, asset, seq: Number(rows[0]!.seq), setAt: entry.setAt, setBy: entry.setBy,
+      ...(entry.remove === true ? {} : { limit: entry.limit }),
       ...(entry.reason !== undefined ? { reason: entry.reason } : {}),
     }
   }
@@ -104,7 +111,8 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
       [accountId, asset],
     )
     return rows.map((r) => ({
-      accountId, asset, seq: Number(r.seq), limit: r.unlimited ? null : safeAmount(r.amount), setAt: Number(r.set_at), setBy: r.set_by,
+      accountId, asset, seq: Number(r.seq), setAt: Number(r.set_at), setBy: r.set_by,
+      ...(readLimit(r.unlimited, r.amount) !== undefined ? { limit: readLimit(r.unlimited, r.amount)! } : {}),
       ...(r.reason !== null ? { reason: r.reason } : {}),
     }))
   }
