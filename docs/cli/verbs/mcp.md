@@ -14,6 +14,15 @@ carries them between machines). `migrate-secrets` and `mount-default` operate
 on local files only and need no running daemon; `login`/`logout` manage the
 OAuth credential for a remote import.
 
+When `AGENTPROTO_HOME` is set, the import registry is stored there.
+Shrinking the registry leaves a timestamped sibling backup with mode `0600`.
+Backups are kept until you delete them and may contain credentials that were
+present in the original registry.
+
+Removing an import mounted in an active session returns `import_in_use`.
+To confirm removal, pass `confirmInUse: true` to `mcp_imported_remove` or
+`?confirmInUse=true` to the HTTP DELETE endpoint.
+
 Not to be confused with [`mcp-bridge`](./mcp-bridge.md) / [`mcp-app`](./mcp-app.md),
 which are stdio MCP servers, or [`install-mcp`](./install-mcp.md), which registers
 the daemon's own MCP server with coding CLIs.

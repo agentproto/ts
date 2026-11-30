@@ -305,6 +305,7 @@ import {
   saveImportedMcps,
   addImportWithSecrets,
   removeImport,
+  sessionsUsingMcpImport,
 } from "./mcp-imports.js"
 import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
 import { exportAgentSession } from "./transcript-export.js"
@@ -5683,6 +5684,12 @@ export async function startHttpServer(
           if (!cfg.imports.some(e => e.id === id)) {
             res.writeHead(404, { "content-type": "application/json" })
             res.end(JSON.stringify({ error: "import_not_found", id }))
+            return
+          }
+          const sessionIds = sessionsUsingMcpImport(id, opts.sessions?.list() ?? [])
+          if (sessionIds.length && new URL(req.url ?? "/", "http://localhost").searchParams.get("confirmInUse") !== "true") {
+            res.writeHead(409, { "content-type": "application/json" })
+            res.end(JSON.stringify({ error: "import_in_use", sessionIds }))
             return
           }
           await saveImportedMcps(removeImport(cfg, id))

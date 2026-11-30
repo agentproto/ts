@@ -69,6 +69,7 @@ import {
   saveImportedMcps,
   addImportWithSecrets,
   removeImport,
+  sessionsUsingMcpImport,
   type ImportedMcpEntry,
 } from "./mcp-imports.js"
 import {
@@ -3866,6 +3867,7 @@ export function registerSessionTools(
     "Remove a previously-imported MCP from the daemon's curated set. " +
       "Use when the user no longer wants the operator referencing it.",
     {
+      confirmInUse: z.boolean().optional().describe("Confirm removal when active sessions still mount this import."),
       id: z
         .string()
         .min(1)
@@ -3884,6 +3886,13 @@ export function registerSessionTools(
                 text: `mcp_imported_remove: id "${input.id}" not in imports. Use mcp_imported_list to see current entries.`,
               },
             ],
+            isError: true,
+          }
+        }
+        const sessionIds = sessionsUsingMcpImport(input.id, registry.list())
+        if (sessionIds.length && input.confirmInUse !== true) {
+          return {
+            content: [{ type: "text", text: JSON.stringify({ error: "import_in_use", sessionIds }) }],
             isError: true,
           }
         }

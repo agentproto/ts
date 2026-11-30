@@ -52,6 +52,7 @@ export interface DiscoveredMcp {
   /** stdio entries: argv to spawn. */
   command?: string
   args?: string[]
+  cwd?: string
   /** stdio entries: env injected into the child. */
   env?: Record<string, string>
   /** http/sse entries: target URL. */
@@ -109,6 +110,7 @@ export async function discoverMcps(
 }
 
 interface RawMcpEntry {
+  cwd?: unknown
   type?: string
   command?: string
   args?: string[]
@@ -370,6 +372,7 @@ export function parseMcpServerEntry(args: {
     type,
   }
   if (command !== undefined) m.command = command
+  if (type === "stdio" && typeof entry.cwd === "string" && entry.cwd) m.cwd = entry.cwd
   if (Array.isArray(entry.args)) {
     m.args = entry.args.filter((a): a is string => typeof a === "string")
   }

@@ -5,7 +5,7 @@
  * on each `tools/call`, the same way agentproto/bureau#41 checks ownership.
  */
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { createServer, type IncomingMessage, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { spawn, type ChildProcess } from "node:child_process"
@@ -18,6 +18,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
 import { createGateway, type GatewayHandle } from "../index.js"
+import * as configModule from "../config.js"
 import {
   IMPORTED_MCPS_PATH,
   saveImportedMcps,
@@ -141,6 +142,8 @@ describe("browser proxy caller identity", () => {
         // teardown is best effort
       }
     }
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
   })
 
   it("two caller sessions reach Bureau as two different owners", async () => {
@@ -148,14 +151,18 @@ describe("browser proxy caller identity", () => {
     cleanups.push(() => bureau.close())
     const workspace = mkdtempSync(join(tmpdir(), "browser-owner-ws-"))
     cleanups.push(() => rmSync(workspace, { recursive: true, force: true }))
-    mkdirSync(join(process.env["HOME"]!, ".agentproto"), { recursive: true })
-    mkdirSync(join(workspace, ".agentproto"), { recursive: true })
+    const agentprotoHome = join(workspace, ".agentproto")
+    mkdirSync(agentprotoHome, { recursive: true })
+    vi.stubEnv("AGENTPROTO_HOME", agentprotoHome)
     await saveImportedMcps(
       { version: 1, imports: [entry(bureau.url)] },
       IMPORTED_MCPS_PATH(),
     )
+    const configPath = join(agentprotoHome, "config.json")
+    const loadConfig = configModule.loadConfig
+    vi.spyOn(configModule, "loadConfig").mockImplementation(path => loadConfig(path ?? configPath))
     writeFileSync(
-      join(process.env["HOME"]!, ".agentproto", "config.json"),
+      configPath,
       JSON.stringify({
         defaults: { browser: { builtin: "proxy", proxyImport: IMPORT_ALIAS } },
       }),
