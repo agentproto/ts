@@ -37,7 +37,13 @@ export interface TransferResult {
 export async function applyTransfer(deps: BillingDeps, req: TransferRequest): Promise<TransferResult> {
   const t = deps.manifest.transfers
   if (!t || !t.allow.includes(req.kind)) return { moved: 0, status: "refused", reason: `transfer '${req.kind}' is not allowed` }
-  return serial(`transfer:${req.ref}`, async () => {
+  return serial(`transfer:${req.ref}`, () =>
+    // The ref lane keeps one transfer idempotent; the account lane keeps two
+    // transfers on the same source from reading the same lots and racing to
+    // the overdraw check. A cross-type pair (an allocate and a reclaim on the
+    // same two accounts) still interleaves, but only on the destination mint,
+    // which cannot overdraw; the store serializes the rest.
+    serial(`transfer-account:${req.kind === "allocate" ? req.parentId : req.childId}`, async () => {
     const now = req.at ?? deps.clock.nowMs()
     const [src, dst] = req.kind === "allocate" ? [req.parentId, req.childId] : [req.childId, req.parentId]
     const outId = (lotId: string) => `${req.ref}:out:${lotId}`
@@ -108,9 +114,12 @@ export async function applyTransfer(deps: BillingDeps, req: TransferRequest): Pr
       }
     } catch {
       // The write may have landed before the error: never guess, and never
-      // throw past a money write. Replay the same ref to finish the movement.
+      // throw past a money write. This covers a lost acknowledgement and a
+      // rejection alike: at this boundary the two are indistinguishable, and
+      // both converge by replaying the same ref (a rejection replays into the
+      // same refusal, a lost acknowledgement into the finished movement).
       return { moved: 0, status: "uncertain" as const, reason: "outcome_unknown" }
     }
     return { moved: req.amount, status: "applied" as const }
-  })
+    }))
 }

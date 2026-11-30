@@ -49,15 +49,19 @@ export class InMemoryStorage implements StoragePort {
   async loadLots(accountId: string): Promise<Lot[]> {
     return fold(this.journals.get(accountId) ?? [], this.clock.nowMs())
   }
+  /** The condition a Postgres adapter must enforce in the transaction: no lot under its floor, no negative hold. */
+  private assertFoldable(journal: readonly WalletEvent[]): void {
+    for (const lot of fold(journal, this.clock.nowMs())) {
+      if (lot.remaining - lot.reserved < (lot.floor === undefined ? 0 : (lot.floor ?? -Infinity))) throw new Error(`overdraw on lot ${lot.id}`)
+      if (lot.reserved < 0) throw new Error(`negative hold on lot ${lot.id}`)
+    }
+  }
   async commit(accountId: string, events: readonly WalletEvent[]): Promise<void> {
     const have = this.journals.get(accountId) ?? []
     const ids = new Set(have.map(e => e.id))
     for (const e of events) if (ids.has(e.id)) throw new Error(`duplicate event id ${e.id}`)
     const next = [...have, ...events]
-    for (const lot of fold(next, this.clock.nowMs())) {
-      if (lot.remaining - lot.reserved < (lot.floor === undefined ? 0 : (lot.floor ?? -Infinity))) throw new Error(`overdraw on lot ${lot.id}`)
-      if (lot.reserved < 0) throw new Error(`negative hold on lot ${lot.id}`)
-    }
+    this.assertFoldable(next)
     this.journals.set(accountId, next)
   }
   /**
@@ -76,12 +80,7 @@ export class InMemoryStorage implements StoragePort {
       for (const e of add) if (ids.has(e.id)) throw new Error(`duplicate event id ${e.id}`)
       next.set(accountId, [...have, ...add])
     }
-    for (const journal of next.values()) {
-      for (const lot of fold(journal, this.clock.nowMs())) {
-        if (lot.remaining - lot.reserved < (lot.floor === undefined ? 0 : (lot.floor ?? -Infinity))) throw new Error(`overdraw on lot ${lot.id}`)
-        if (lot.reserved < 0) throw new Error(`negative hold on lot ${lot.id}`)
-      }
-    }
+    for (const journal of next.values()) this.assertFoldable(journal)
     for (const [accountId, journal] of next) this.journals.set(accountId, journal)
   }
   /**

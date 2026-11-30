@@ -46,8 +46,8 @@ export function storeContractCases(ctx: StoreContractContext): ConformanceCase[]
     return { storage, engine, mint, bal: (accountId: string) => storage.spendableBalance(accountId, ctx.asset) }
   }
   const hold = (engine: HoldEngine, accountId: string, key: string, amount: number) => engine.hold({ accountId, key, amount })
-  const byAccount = (rs: OpenReservation[]) => rs.map(r => `${r.accountId}:${r.holdId}`).sort()
-  const sweptIds = (rs: OpenReservation[]) => rs.map(r => `${r.accountId}:${r.holdId}`).sort()
+  /** One reservation as the cases compare them: `account:hold`, sorted. */
+  const ids = (rs: OpenReservation[]) => rs.map(r => `${r.accountId}:${r.holdId}`).sort()
 
   return [
     {
@@ -68,14 +68,14 @@ export function storeContractCases(ctx: StoreContractContext): ConformanceCase[]
         const listed = await engine.listOpenReservations()
         check(listed.status === "ok", `the global query answered ${JSON.stringify(listed)} over a store with an index`)
         if (listed.status !== "ok") return
-        check(byAccount(listed.reservations).join(",") === "a:orphan,c:fresh", `the index listed ${JSON.stringify(listed.reservations)}`)
+        check(ids(listed.reservations).join(",") === "a:orphan,c:fresh", `the index listed ${JSON.stringify(listed.reservations)}`)
         const swept = await engine.sweepAll({ olderThanMs: 45 * 60_000 })
         check(swept.status === "ok", `the global sweep answered ${JSON.stringify(swept)} over a store with an index`)
         if (swept.status !== "ok") return
-        check(sweptIds(swept.swept).join(",") === "a:orphan", `the sweep closed ${JSON.stringify(swept.swept)}`)
+        check(ids(swept.swept).join(",") === "a:orphan", `the sweep closed ${JSON.stringify(swept.swept)}`)
         check((await bal("a")) === 100 && (await bal("b")) === 80 && (await bal("c")) === 90, `balances after the sweep: a=${await bal("a")} b=${await bal("b")} c=${await bal("c")}`)
         const after = await engine.listOpenReservations()
-        check(after.status === "ok" && byAccount(after.reservations).join(",") === "c:fresh", `after the sweep the index lists ${JSON.stringify(after.status === "ok" ? after.reservations : after)}`)
+        check(after.status === "ok" && ids(after.reservations).join(",") === "c:fresh", `after the sweep the index lists ${JSON.stringify(after.status === "ok" ? after.reservations : after)}`)
         const again = await engine.sweepAll({ olderThanMs: 45 * 60_000 })
         check(again.status === "ok" && again.swept.length === 0, `a second sweep closed ${JSON.stringify(again.status === "ok" ? again.swept : again)}`)
         // The per-account sweep still answers on the same store.
@@ -111,9 +111,9 @@ export function storeContractCases(ctx: StoreContractContext): ConformanceCase[]
         check(sweptDropped.status === "ok" && sweptDropped.swept.length === 0, `a sweep whose close was dropped reported ${JSON.stringify(sweptDropped.status === "ok" ? sweptDropped.swept : sweptDropped)}`)
         check((await bal("b")) === 70, `the balance moved although nothing was written: b=${await bal("b")}`)
         const listed = await flakyEngine.listOpenReservations()
-        check(listed.status === "ok" && byAccount(listed.reservations).includes("b:orphan"), `the index lost the hold whose close was dropped: ${JSON.stringify(listed.status === "ok" ? listed.reservations : listed)}`)
+        check(listed.status === "ok" && ids(listed.reservations).includes("b:orphan"), `the index lost the hold whose close was dropped: ${JSON.stringify(listed.status === "ok" ? listed.reservations : listed)}`)
         const again = await flakyEngine.sweepAll({ olderThanMs: 1 })
-        check(again.status === "ok" && sweptIds(again.swept).join(",") === "b:orphan", `the next sweep closed ${JSON.stringify(again.status === "ok" ? again.swept : again)}`)
+        check(again.status === "ok" && ids(again.swept).join(",") === "b:orphan", `the next sweep closed ${JSON.stringify(again.status === "ok" ? again.swept : again)}`)
         check((await bal("b")) === 100, "the next sweep did not give the reserve back")
       },
     },
