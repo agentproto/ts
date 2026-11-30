@@ -6,6 +6,7 @@
 import type { WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, StoragePort } from "@agentproto/wallet/ports"
 import type { BillingHandle } from "./define-billing-manifest.js"
+import { canonicalAssetRef, hasFiatForm } from "./model.js"
 import type { DisputeFact, RefundFact, RefundReversedFact } from "./settlement.js"
 
 /**
@@ -184,37 +185,31 @@ export interface BillingOverdraftStore {
   listAccountLimitHistory(accountId: string, asset: string): Promise<AccountLimitEntry[]>
 }
 
-/** A ref that does not survive the normalisation of rule 22: the store refuses it and writes nothing. */
+/** A ref that does not pass rule 22 (non ASCII, wrong scheme, empty, too short or long, `:` `/` `-`, a leading `_`): refused, nothing is read or written. A RangeError, as the empty asset always was. */
 export class InvalidLimitAssetError extends RangeError {
   readonly code = "INVALID_LIMIT_ASSET"
   constructor(readonly asset: string) {
-    super(`Invalid asset ref: ${JSON.stringify(asset)} (AIP-74 rule 22: after the lower-case aip://49/ prefix is removed and ASCII upper-cased, it must match ^[A-Z0-9][A-Z0-9_]{1,79}$)`)
+    super(`Invalid account limit asset: ${JSON.stringify(asset)} (AIP-74 rule 22: an optional lower-case aip://49/ prefix, then 2 to 80 upper-case ASCII letters, digits or _, not starting with _; case never tells two assets apart)`)
     this.name = "InvalidLimitAssetError"
   }
 }
 
-const ASSET_FORM = /^[A-Z0-9][A-Z0-9_]{1,79}$/
-
 /**
- * The asset of a limit, normalised by rule 22 of AIP-74, in this order. (1) The prefix `aip://49/` is removed;
- * it is recognised in lower case only, so `AIP://49/USD` and any other scheme fail the pattern below.
- * (2) The rest is upper-cased, ASCII only: `a-z` becomes `A-Z` and nothing else changes (no Unicode case
- * mapping: `ı`, `ſ`, `ß` and `ﬁ` stay and fail the pattern). (3) The whole result must match
- * `^[A-Z0-9][A-Z0-9_]{1,79}$`, a full match; any other ref (empty, one character, a leading `_`, a `:`, `/`
- * or `-`, a space) throws `InvalidLimitAssetError`. EVERY ref is normalised, not only currency codes:
- * case never tells two assets apart, so `app_credits`, `APP_CREDITS` and `aip://49/app_credits` are one
- * asset and one history. Every store applies it before keying, inserting or selecting, reads included.
+ * The asset of a limit, normalised by the ONE rule of AIP-74 rule 22 (`canonicalAssetRef`, model.ts, shared with the
+ * manifest parser): the `aip://49/` prefix (lower case only) is removed, the rest is put in ASCII upper case, and the
+ * result must fully match `^[A-Z0-9][A-Z0-9_]{1,79}$`; any other ref is refused with an `InvalidLimitAssetError`
+ * (no trimming, no Unicode case mapping: `ı`, `ſ`, `ß`, `ﬁ` fail the pattern). So `app_credits`, `APP_CREDITS` and
+ * `aip://49/app_credits` are one asset, one balance and one history, and `aip://49/usd`, `USD`, `usd` are one fiat asset.
  *
- * Rule 22 then calls an asset FIAT when the normalised ref is exactly three letters A-Z, whatever its
- * declaration: `gem`, `GEM` and `aip://49/gem` are all `GEM`, of fiat form, and a non-fiat asset of three
- * letters does not exist (a credit takes the `<ORIGIN>_<SYMBOL>` form: `APP_CREDITS`, `XP`, `G3M`, `3M`).
- * The stores refuse a limit on a fiat form (`limitWriteAsset`).
+ * Rule 22 then calls an asset FIAT when the normalised ref is exactly three letters A-Z, whatever the
+ * declaration: `gem` becomes `GEM`, which is of fiat form, and a non-fiat asset of three letters does not
+ * exist. A credit takes the `<ORIGIN>_<SYMBOL>` form (`APP_CREDITS`, `XP`, `G3M`, `3M`). The stores refuse a limit on a
+ * fiat form (`limitWriteAsset`). Every store applies it before keying, inserting or selecting.
  */
 export function normalizeLimitAsset(asset: string): string {
-  const bare = asset.startsWith("aip://49/") ? asset.slice("aip://49/".length) : asset
-  const upper = bare.replace(/[a-z]/g, c => String.fromCharCode(c.charCodeAt(0) - 32))
-  if (!ASSET_FORM.test(upper)) throw new InvalidLimitAssetError(asset)
-  return upper
+  const ref = canonicalAssetRef(asset)
+  if (ref === null) throw new InvalidLimitAssetError(asset)
+  return ref
 }
 
 /**
@@ -222,7 +217,7 @@ export function normalizeLimitAsset(asset: string): string {
  * (AIP-74 rule 22): a test of form, no ISO 4217 list is read, so `XXX` and unlisted codes are fiat too.
  */
 export function isFiatFormAsset(normalizedAsset: string): boolean {
-  return /^[A-Z]{3}$/.test(normalizedAsset)
+  return hasFiatForm(normalizedAsset)
 }
 
 /** An account limit line (a value, `unlimited` or a removal) on a fiat asset: refused, nothing is written (AIP-74 O8). */

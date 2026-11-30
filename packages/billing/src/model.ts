@@ -9,18 +9,33 @@ import { convertMinorExact, decimalOfNumber } from "./decimal.js"
 /** `aip://49/EUR` and `EUR` are the same asset (rule 22). */
 export const normalizeRef = (ref: string): string => ref.replace(/^aip:\/\/49\//, "")
 
-/** Currency codes compare case-insensitively and are stored upper case (rule 22). */
-export const normalizeCurrency = (c: string): string => c.toUpperCase()
+/** Upper-case, ASCII only (rule 22): `a-z` becomes `A-Z`, no other character changes. No Unicode case mapping: `ı`, `ſ`, `ß`, `ﬁ` stay. */
+export const asciiUpper = (s: string): string => s.replace(/[a-z]/g, c => String.fromCharCode(c.charCodeAt(0) - 32))
 
-/** A fiat reference is a bare ISO 4217 code (AIP-74 schema `fiatRef`). */
-export const isFiatRef = (ref: string): boolean => /^[A-Z]{3}$/.test(normalizeRef(ref))
+/** Currency codes compare case-insensitively and are stored upper case, ASCII only (rule 22). */
+export const normalizeCurrency = (c: string): string => asciiUpper(c)
+
+/**
+ * AIP-74 rule 22, the one normalisation of an asset ref, in this order: (1) the `aip://49/` prefix, recognised in lower
+ * case only (`AIP://49/USD` and any other scheme fail the pattern), is removed; (2) the rest is put in upper case, ASCII
+ * only; (3) the result must fully match `^[A-Z0-9][A-Z0-9_]{1,79}$` (the pattern of AIP-49 `ASSET.schema.json`, no
+ * trailing newline). Answers `null` for any other ref: the parser rejects it. Case never tells two assets apart.
+ */
+const ASSET_PATTERN = /^[A-Z0-9][A-Z0-9_]{1,79}$/
+export function canonicalAssetRef(ref: string): string | null {
+  const bare = asciiUpper(ref.startsWith("aip://49/") ? ref.slice("aip://49/".length) : ref)
+  return ASSET_PATTERN.test(bare) && !bare.includes("\n") ? bare : null
+}
+
+/** A fiat reference has the fiat form of rule 22 (AIP-74 schema `fiatRef`): `usd` and `aip://49/usd` are fiat, `uſd` is not a ref at all. */
+export const isFiatRef = (ref: string): boolean => hasFiatForm(ref)
 
 /**
  * AIP-74 rule 22, "Fiat form": a ref is fiat if, after normalisation (the `aip://49/` prefix removed, upper-case), it is
  * exactly three letters A-Z. A test of form, no ISO 4217 list: `XXX`, `XAU` and unlisted codes are fiat, `XP`, `G3M` and
  * `APP_CREDITS` are not. The parser, the store (`normalizeLimitAsset` applies the same form) and the host use this one test.
  */
-export const hasFiatForm = (ref: string): boolean => /^[A-Z]{3}$/.test(normalizeRef(ref).toUpperCase())
+export const hasFiatForm = (ref: string): boolean => /^[A-Z]{3}$/.test(canonicalAssetRef(ref) ?? "")
 
 /** Fiat default partition, implicit in a manifest (AIP-74 assets). */
 export const fiatPartition = (currency: string): string => `${normalizeCurrency(currency)}:default`
