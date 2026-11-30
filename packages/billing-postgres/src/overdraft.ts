@@ -1,4 +1,4 @@
-import { assertAppendAccountLimit, normalizeLimitAsset, type AccountLimit, type AccountLimitEntry, type AppendAccountLimit, type BillingOverdraftStore } from "@agentproto/billing"
+import { assertAppendAccountLimit, isFiatFormAsset, limitWriteAsset, normalizeLimitAsset, type AccountLimit, type AccountLimitEntry, type AppendAccountLimit, type BillingOverdraftStore } from "@agentproto/billing"
 import type { Pool } from "pg"
 import type { Queryable } from "./queryable.js"
 import { namespace, type PostgresNamespace } from "./migrations.js"
@@ -53,6 +53,7 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
   async getAccountLimit(accountId: string, rawAsset: string): Promise<AccountLimit | undefined> {
     const asset = normalizeLimitAsset(rawAsset)
     this.checkUnit(accountId)
+    if (isFiatFormAsset(asset)) return undefined // the table holds no line on a fiat asset
     const { rows } = await this.reader.query<{ unlimited: boolean; amount: string | null }>(
       `SELECT unlimited, amount FROM ${this.names.table("account_limit")}
        WHERE account_id = $1 AND asset = $2 ORDER BY seq DESC LIMIT 1`,
@@ -65,7 +66,7 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
 
   async appendAccountLimit(accountId: string, rawAsset: string, entry: AppendAccountLimit): Promise<AccountLimitEntry> {
     assertAppendAccountLimit(entry)
-    const asset = normalizeLimitAsset(rawAsset)
+    const asset = limitWriteAsset(rawAsset)
     this.checkUnit(accountId)
     if ("unit" in this.target) return this.append(this.target.unit, accountId, asset, entry)
     const client = await this.target.pool.connect()
@@ -106,6 +107,7 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
   async listAccountLimitHistory(accountId: string, rawAsset: string): Promise<AccountLimitEntry[]> {
     const asset = normalizeLimitAsset(rawAsset)
     this.checkUnit(accountId)
+    if (isFiatFormAsset(asset)) return []
     const { rows } = await this.reader.query<{
       seq: string; unlimited: boolean; amount: string | null; set_at: string; set_by: string; reason: string | null
     }>(

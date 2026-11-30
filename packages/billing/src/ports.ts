@@ -169,6 +169,10 @@ export type AppendAccountLimit =
  * it has no unit and the clause does not apply to it.
  */
 export interface BillingOverdraftStore {
+  // Fiat assets (AIP-74 rule 22 form, O8): `appendAccountLimit` refuses every line (value, `unlimited`,
+  // removal) with a `FiatAssetLimitError` and writes nothing. The reads answer what the history provably
+  // holds for a fiat asset, nothing (`undefined`, `[]`): they do not throw, so a spend-path check that
+  // asks for the limit of the primary asset gets the absent tier (hence prepaid) instead of an error.
   /** Current limit: an integer (0 prepaid), `"unlimited"`, or `undefined` when no entry or the tier was removed (the next tier applies). */
   getAccountLimit(accountId: string, asset: string): Promise<AccountLimit | undefined>
   appendAccountLimit(accountId: string, asset: string, entry: AppendAccountLimit): Promise<AccountLimitEntry>
@@ -188,6 +192,33 @@ export function normalizeLimitAsset(asset: string): string {
   const ref = normalizeRef(asset)
   if (ref === "") throw new RangeError(`Invalid account limit asset: ${JSON.stringify(asset)} (empty reference)`)
   return /^[A-Za-z]{3}$/.test(ref) ? normalizeCurrency(ref) : ref
+}
+
+/**
+ * A normalised asset (see `normalizeLimitAsset`) is of FIAT form when it is exactly three letters A-Z
+ * (AIP-74 rule 22): a test of form, no ISO 4217 list is read, so `XXX` and unlisted codes are fiat too.
+ */
+export function isFiatFormAsset(normalizedAsset: string): boolean {
+  return /^[A-Z]{3}$/.test(normalizedAsset)
+}
+
+/** An account limit line (a value, `unlimited` or a removal) on a fiat asset: refused, nothing is written (AIP-74 O8). */
+export class FiatAssetLimitError extends Error {
+  readonly code = "FIAT_ASSET_LIMIT"
+  constructor(readonly asset: string) {
+    super(`No account limit on a fiat asset: ${asset} (AIP-74 O8: a fiat asset has no overdraft)`)
+    this.name = "FiatAssetLimitError"
+  }
+}
+
+/**
+ * The asset a limit WRITE names: normalised, then refused with a `FiatAssetLimitError` when it has the fiat form.
+ * Reads do not use it: see `BillingOverdraftStore`.
+ */
+export function limitWriteAsset(asset: string): string {
+  const normalized = normalizeLimitAsset(asset)
+  if (isFiatFormAsset(normalized)) throw new FiatAssetLimitError(normalized)
+  return normalized
 }
 
 /** Shared by every implementation: a limit is a non-negative safe integer or the word `"unlimited"`. */

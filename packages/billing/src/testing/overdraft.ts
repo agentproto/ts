@@ -1,4 +1,4 @@
-import { assertAppendAccountLimit, normalizeLimitAsset, type AccountLimit, type AccountLimitEntry, type AppendAccountLimit, type BillingOverdraftStore } from "../ports.js"
+import { assertAppendAccountLimit, limitWriteAsset, normalizeLimitAsset, type AccountLimit, type AccountLimitEntry, type AppendAccountLimit, type BillingOverdraftStore } from "../ports.js"
 
 /** Reference implementation for tests and hosts without a database. */
 export class MemoryOverdraftStore implements BillingOverdraftStore {
@@ -12,6 +12,7 @@ export class MemoryOverdraftStore implements BillingOverdraftStore {
 
   async appendAccountLimit(accountId: string, asset: string, entry: AppendAccountLimit): Promise<AccountLimitEntry> {
     assertAppendAccountLimit(entry)
+    asset = limitWriteAsset(asset)
     const k = this.key(accountId, asset)
     const list = this.log.get(k) ?? []
     const row: AccountLimitEntry = {
