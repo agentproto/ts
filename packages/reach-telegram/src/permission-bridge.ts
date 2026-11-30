@@ -263,6 +263,15 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
         reportError(err)
       }
       const ok = result?.ok === true
+      // A refused answer (an option the driver did not offer) leaves the
+      // permission parked: keep the card and its buttons so the human can
+      // still answer, instead of claiming it is no longer pending.
+      if (!ok && opts.registry.listPendingPermissions().some(x => x.id === t.permissionId)) {
+        byToken.set(token!, t)
+        tokenByPermission.set(t.permissionId, token!)
+        await answer(cq.id, "Could not apply: still pending.")
+        return { handled: true }
+      }
       await answer(cq.id, ok ? (approve ? "Allowed" : "Rejected") : "Could not apply (already resolved?)")
       try {
         await closeMessage(

@@ -177,6 +177,19 @@ describe("permission ask over REACH", () => {
     expect(registry.listPendingPermissions().find(p => p.id === pending.id)).toBeDefined()
   })
 
+  it("a refused answer keeps the card: the permission is still pending, the human can retry", async () => {
+    declared = ["signal"]
+    const { pending } = park()
+    await until(() => tg.calls.some(c => c.method === "sendMessage"))
+    const sent = tg.calls.find(c => c.method === "sendMessage")!
+    const callback = /perm:[0-9a-f]+:a/.exec(JSON.stringify(sent.body.reply_markup))![0]
+    await bridge.handleUpdate(tap(callback))
+    expect(tg.calls.some(c => c.method === "editMessageText")).toBe(false)
+    declared = ["telegram"]
+    await bridge.handleUpdate(tap(callback))
+    expect(registry.listPendingPermissions().find(p => p.id === pending.id)).toBeUndefined()
+  })
+
   it("a tool outside the host's list is not announced", async () => {
     park("other_tool")
     await new Promise(r => setTimeout(r, 40))

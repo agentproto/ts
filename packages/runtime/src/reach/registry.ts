@@ -176,8 +176,8 @@ const TELL_ONLY_KINDS: ReadonlySet<string> = new Set(["chat-sdk"])
 
 /**
  * The route the daemon runs for one principal, built once. `on` is true only
- * when at least one adapter can acknowledge an approval (a webhook, or a
- * telegram entry the bridge serves; a tell-only `chat-sdk` entry does not
+ * when at least one adapter can acknowledge an approval or a parked
+ * permission ask (a webhook, or a telegram entry one of the bridges serves; a tell-only `chat-sdk` entry does not
  * count): a route that can never deliver starts no router, and the bridge
  * keeps announcing by itself. `warnings` are the `reach:` lines to
  * log at boot; none names a URL or a secret.
