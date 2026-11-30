@@ -8,7 +8,7 @@ export type { PreflightDeps, PreflightOptions, PreflightResult, PreflightEngine 
 export { createCaps, createMemoryCapMeter, capProblems, isCapWindow, windowStart } from "./caps.js"
 export type { CapsDeps, CapsEngine, CapMeter, CapEntry, CapQuery, CapHit, CapVerdict, CapMeasure } from "./caps.js"
 export { createDebit } from "./debit.js"
-export type { DebitDeps, DebitOptions, DebitRequest, DebitResult, DebitEngine, DebitContext, DebitDecision, DebitRule } from "./debit.js"
+export type { DebitDeps, DebitOptions, DebitRequest, DebitResult, DebitEngine, DebitContext, DebitDecision, DebitRule, DebitHistoryWindow } from "./debit.js"
 export { runRules, ruleProblems } from "./rules.js"
 export type { Rule, RuleTrace, RuleRun } from "./rules.js"
 export { usageReport } from "./report.js"

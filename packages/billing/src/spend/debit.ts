@@ -6,6 +6,18 @@
  * ordered, pure `rules` that decide an amount or a refusal (see `rules.ts`);
  * they never get write access to the journal.
  *
+ * The reads of a call are three and each is the smallest one that answers
+ * (no call replays the whole journal, whatever the account's size — AIP-74
+ * rule 57):
+ *  - the key's own events, through the store's targeted lookup
+ *    (`loadEventsByKey`, amendment A-LOOKUP): the replay check asks what THIS
+ *    key already wrote, never a scan of the journal;
+ *  - the lot projection (`loadLots`, maintained in the transaction of every
+ *    commit): the draw is planned on what the store already folded;
+ *  - the history a rule asked to see: a window declared ON the rule
+ *    (`history: { sinceMs?, limit? }`), so a rule sees exactly the slice it
+ *    needs and a rule that asks for nothing costs the journal no read at all.
+ *
  * Invariants no rule can lift:
  *  - one key charges once: a replay writes nothing and returns the first charge;
  *  - a rule can only LOWER the requested amount (never raise it); a rule that
@@ -23,7 +35,7 @@
  * (the first outcome is not stored). The amount must be an integer. Lots are chosen by asset and the optional
  * `lotFilter` (restrictions and policies are the host's to apply there).
  */
-import { fold, type Lot, type WalletEvent } from "@agentproto/wallet"
+import type { Lot, WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, StoragePort } from "@agentproto/wallet/ports"
 import type { CauseEvent } from "../ports.js"
 import { serial } from "../payment.js"
@@ -45,14 +57,47 @@ export interface DebitContext {
   /** What the account could pay right now (sum over the eligible lots). */
   spendable: number
   now: number
-  /** The account's journal so far, frozen. */
+  /**
+   * The slice of the account's history this rule asked to see: the window
+   * declared on the rule (`history`), and nothing more. A rule that declares
+   * no window sees an empty array and costs the journal no read; a rule that
+   * wants the whole journal asks for it explicitly (`history: {}`) — the
+   * whole is the rule's to ask for, never the default.
+   */
   history: readonly Readonly<WalletEvent>[]
 }
 
 /** `refuse` stops the spend; `amount` charges that much instead (an integer from 1 to the requested amount). */
 export type DebitDecision = { refuse: string } | { amount: number }
 
-export type DebitRule = Rule<DebitContext, DebitDecision>
+export type DebitRule = Rule<DebitContext, DebitDecision> & {
+  /**
+   * The history window this rule asks to see, in addition to its name and
+   * `decide`: `sinceMs` bounds how far back (events after `now − sinceMs`),
+   * `limit` caps how many of the most recent events reach the rule. Absent:
+   * the rule wants no history — it sees `ctx.history === []` and the journal
+   * is not read for it. An empty object `{}` asks for the whole journal.
+   * The window is the rule's own declaration: two rules see two windows,
+   * each exactly what it asked for.
+   */
+  history?: DebitHistoryWindow
+}
+
+/**
+ * The slice of the account's history a rule asks to see: `sinceMs` bounds how
+ * far back (events with `occurredAt > now − sinceMs`), `limit` caps how many
+ * of the most recent events reach the rule (`0`: none). Both absent (an empty
+ * object): the whole journal, what every rule received before windows existed
+ * — the whole is asked for, never assumed. An invalid window (a negative or
+ * fractional `limit`, a negative `sinceMs`) refuses at construction, with the
+ * other rule problems.
+ */
+export interface DebitHistoryWindow {
+  /** Only events after `now − sinceMs`. Absent: no time bound. */
+  sinceMs?: number
+  /** At most the last `limit` events, in occurrence order. Absent: no count bound. `0`: no events. */
+  limit?: number
+}
 
 export interface DebitOptions {
   asset: string
@@ -91,6 +136,19 @@ function deepFreeze<T>(o: T): T {
   return o
 }
 
+const EMPTY_HISTORY: readonly Readonly<WalletEvent>[] = Object.freeze([])
+
+/** The window's own slice of the journal: the rule's declaration, frozen. */
+function historyFor(journal: readonly WalletEvent[], window: DebitHistoryWindow | undefined, now: number): readonly Readonly<WalletEvent>[] {
+  if (!window) return EMPTY_HISTORY
+  const sinceMs = window.sinceMs
+  const since = sinceMs !== undefined ? journal.filter(e => e.occurredAt > now - sinceMs) : journal
+  const limit = window.limit
+  // `slice(-0)` would return everything, so the `0` window is empty by hand.
+  const capped = limit === undefined ? since : limit === 0 ? [] : since.slice(-limit)
+  return deepFreeze(structuredClone(capped))
+}
+
 const isDecision = (d: unknown): d is DebitDecision =>
   typeof d === "object" && d !== null && (("refuse" in d && typeof (d as { refuse: unknown }).refuse === "string") || ("amount" in d && typeof (d as { amount: unknown }).amount === "number"))
 
@@ -99,7 +157,18 @@ const burnId = (key: string, lotId: string) => `${key}:burn:${lotId}`
 export function createDebit(deps: DebitDeps, opts: DebitOptions): DebitEngine {
   const rules = opts.rules ?? []
   const problems = ruleProblems(rules as readonly Rule<never, unknown>[])
+  // A window the engine cannot honour is a caller bug, not a policy: it is
+  // refused with the other rule problems, before any spend runs.
+  for (const r of rules) {
+    const w = r.history
+    if (!w) continue
+    if (w.sinceMs !== undefined && (!Number.isFinite(w.sinceMs) || w.sinceMs < 0)) problems.push(`rule '${r.name}' declares an invalid history window: sinceMs must be a non-negative number`)
+    if (w.limit !== undefined && (!Number.isInteger(w.limit) || w.limit < 0)) problems.push(`rule '${r.name}' declares an invalid history window: limit must be a non-negative integer`)
+  }
   if (problems.length > 0) throw new Error(`invalid debit rules: ${problems.join("; ")}`)
+  // Whether any rule asks to see history: the journal is read for the rules
+  // only when one does (the whole journal is never the default view).
+  const wantsHistory = rules.some(r => r.history !== undefined)
   return {
     async debit({ accountId, key, amount, shortfall, cause }) {
       if (typeof key !== "string" || key.length === 0) return { ok: false, reason: "invalid_key", trace: [] }
@@ -110,26 +179,42 @@ export function createDebit(deps: DebitDeps, opts: DebitOptions): DebitEngine {
         // no concurrent spend can pass in front of. The chain is the
         // in-process optimization; the unit is the guarantee.
         deps.storage.withAccount(accountId, async () => {
-          const events = await deps.storage.loadEvents(accountId)
-          const done = events.filter(e => e.kind === "burn" && e.correlationId === key && e.id.startsWith(`${key}:burn:`))
+          // One key charges once: the store's targeted lookup (A-LOOKUP)
+          // answers what this key wrote, never a scan of the journal.
+          const written = await deps.storage.loadEventsByKey(accountId, key)
+          const done = written.filter(e => e.kind === "burn" && e.id.startsWith(`${key}:burn:`))
           if (done.length > 0) {
             // The first outcome is not stored: a replay reports the charge, no shortfall and no rule.
             const charged = done.reduce((s, e) => s + e.amount, 0)
             return { ok: true as const, charged, shortfall: 0, replayed: true, trace: [] }
           }
           const now = deps.clock.nowMs()
-          const lots = fold(events, now)
+          // The draw is planned on the lot projection the store maintains in
+          // every commit (AIP-74 rule 57), not on a replay of the journal.
+          const lots = (await deps.storage.loadLots(accountId))
             .filter(l => l.asset === opts.asset && availableOn(l, now) > 0 && (opts.lotFilter?.(l) ?? true))
             .sort(drawOrder)
           const spendable = lots.reduce((s, l) => s + availableOn(l, now), 0)
+          // The rules' history: one read of the journal, only because a rule
+          // asked for a window; each rule then sees exactly its own slice.
+          const journal = wantsHistory ? await deps.storage.loadEvents(accountId) : undefined
 
           let target = want
           let decidedBy: string | undefined
           let trace: RuleTrace[] = []
           if (rules.length > 0) {
-            const ctx: DebitContext = Object.freeze({ accountId, key, asset: opts.asset, requested: want, spendable, now, history: deepFreeze(structuredClone(events)) })
+            const ctx: DebitContext = Object.freeze({ accountId, key, asset: opts.asset, requested: want, spendable, now, history: EMPTY_HISTORY })
+            // Each rule sees its own declared window (a rule that declares none
+            // sees the empty history of the shared context), and the amount the
+            // earlier rules lowered, exactly as before.
+            const windowed: DebitRule[] = rules.map(r => {
+              const window = r.history
+              if (!window) return r
+              const history = historyFor(journal ?? [], window, now)
+              return { name: r.name, decide: (c: Readonly<DebitContext>) => r.decide(Object.freeze({ ...c, history })) }
+            })
             // A rule that lowers the amount passes the lowered amount to the next rule; a refusal stops the run.
-            const run = runRules(rules, ctx, (c, d) => (isDecision(d) && "amount" in d && Number.isInteger(d.amount) && d.amount >= 1 && d.amount <= c.requested ? { ctx: Object.freeze({ ...c, requested: d.amount }), stop: false } : { ctx: c, stop: true }))
+            const run = runRules(windowed, ctx, (c, d) => (isDecision(d) && "amount" in d && Number.isInteger(d.amount) && d.amount >= 1 && d.amount <= c.requested ? { ctx: Object.freeze({ ...c, requested: d.amount }), stop: false } : { ctx: c, stop: true }))
             trace = run.trace
             if (run.error) return { ok: false as const, reason: "rule_error" as const, rule: run.error.rule, detail: run.error.message, trace }
             if (run.decision !== undefined) {

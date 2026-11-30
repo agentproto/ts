@@ -1,4 +1,5 @@
-import type { WalletEvent } from "@agentproto/wallet"
+import type { Lot, WalletEvent } from "@agentproto/wallet"
+import { fold } from "@agentproto/wallet"
 import { describe, expect, it } from "vitest"
 import { createDebit } from "../spend/index.js"
 import { InMemoryStorage, ManualClock } from "../testing/index.js"
@@ -163,8 +164,138 @@ describe("debit: rule composition", () => {
     }
   })
   it("a rule cannot change the stored journal through the snapshot", async () => {
-    const s = await setup2([{ name: "meddler", decide: c => { try { (c.history[0]!.restriction as string[]).push("x") } catch { /* frozen */ } return undefined } }])
+    const s = await setup2([{ name: "meddler", history: { limit: 5 }, decide: c => { try { (c.history[0]!.restriction as string[]).push("x") } catch { /* frozen */ } return undefined } }])
     await s.d.debit({ accountId: "acct", key: "k", amount: 10, shortfall: "refuse" })
     expect((await s.storage.loadEvents("acct"))[0]!.restriction).toEqual([])
+  })
+})
+
+describe("debit: the history a rule sees is the window it asks for", () => {
+  const HOUR = 3_600_000
+  const DAY = 86_400_000
+  // An adapter with a real key index and a maintained lot projection, so a
+  // scan of the journal is counted for what it is: the engine never scans for
+  // a replay check (A-LOOKUP), and it reads the journal for the rules only
+  // when a rule declares a window.
+  class IndexedStorage extends InMemoryStorage {
+    private index = new Map<string, WalletEvent[]>()
+    private readonly clockRef: ManualClock
+    scans = 0
+    constructor(clock: ManualClock) {
+      super(clock)
+      this.clockRef = clock
+    }
+    async loadEvents(accountId: string): Promise<WalletEvent[]> {
+      this.scans++
+      return super.loadEvents(accountId)
+    }
+    async loadLots(accountId: string): Promise<Lot[]> {
+      // The maintained projection: the store keeps lots and does not fold the
+      // journal to answer this read (the counted scan is the engine's own).
+      return fold(await super.loadEvents(accountId), this.clockRef.nowMs())
+    }
+    async commit(accountId: string, events: readonly WalletEvent[]): Promise<void> {
+      await super.commit(accountId, events)
+      for (const e of events) {
+        if (e.correlationId === undefined) continue
+        const list = this.index.get(`${accountId}\u0000${e.correlationId}`) ?? []
+        list.push(e)
+        this.index.set(`${accountId}\u0000${e.correlationId}`, list)
+      }
+    }
+    async loadEventsByKey(accountId: string, key: string): Promise<WalletEvent[]> {
+      // The index answers; the test's debits never ask for a key their own
+      // unit is staging, so nothing staged needs to be visible here.
+      return [...(this.index.get(`${accountId}\u0000${key}`) ?? [])]
+    }
+  }
+
+  async function setupWindowed(rules: Parameters<typeof createDebit>[1]["rules"]) {
+    const clock = new ManualClock(T0)
+    const storage = new IndexedStorage(clock)
+    await storage.commit("acct", [mint("l1", 1_000, { occurredAt: T0 - 3 * DAY })])
+    const burnAt = (when: number, key: string): WalletEvent => ({ id: `${key}:burn:l1`, accountId: "acct", kind: "burn", asset: ASSET, partitionId: "main", restriction: [], amount: 1, lotId: "l1", correlationId: key, occurredAt: when })
+    await storage.commit("acct", [burnAt(T0 - 2 * DAY, "old-burn"), burnAt(T0 - 2 * HOUR, "recent-burn")])
+    return { storage, d: createDebit({ storage, clock }, { asset: ASSET, rules }) }
+  }
+
+  it("a rule that declares no window sees an empty history and the journal is not read for the rules", async () => {
+    let seen = -1
+    const s = await setupWindowed([{ name: "no-window", decide: c => { seen = c.history.length; return undefined } }])
+    expect(await s.d.debit({ accountId: "acct", key: "k", amount: 1, shortfall: "absorb" })).toMatchObject({ ok: true, charged: 1 })
+    expect(seen).toBe(0)
+    expect(s.storage.scans).toBe(0)
+  })
+
+  it("a rule that asks for a time window sees only that slice", async () => {
+    let seen: (string | undefined)[] = []
+    const s = await setupWindowed([{
+      name: "last-day",
+      history: { sinceMs: DAY },
+      decide: c => { seen = c.history.map(e => e.correlationId); return undefined },
+    }])
+    expect(await s.d.debit({ accountId: "acct", key: "k", amount: 1, shortfall: "absorb" })).toMatchObject({ ok: true, charged: 1 })
+    expect(seen).toEqual(["recent-burn"])
+    expect(s.storage.scans).toBe(1)
+  })
+
+  it("a rule that asks for the last N events sees exactly the last N, in occurrence order", async () => {
+    let seen: (string | undefined)[] = []
+    const s = await setupWindowed([{
+      name: "last-two",
+      history: { limit: 2 },
+      decide: c => { seen = c.history.map(e => e.correlationId); return undefined },
+    }])
+    expect(await s.d.debit({ accountId: "acct", key: "k", amount: 1, shortfall: "absorb" })).toMatchObject({ ok: true })
+    expect(seen).toEqual(["old-burn", "recent-burn"])
+  })
+
+  it("history: {} asks for the whole journal — asked for, never the default", async () => {
+    let seen: string[] = []
+    const s = await setupWindowed([{
+      name: "everything",
+      history: {},
+      decide: c => { seen = c.history.map(e => e.kind); return undefined },
+    }])
+    expect(await s.d.debit({ accountId: "acct", key: "k", amount: 1, shortfall: "absorb" })).toMatchObject({ ok: true })
+    expect(seen).toEqual(["mint", "burn", "burn"])
+  })
+
+  it("two rules see two windows, each exactly what it asked for", async () => {
+    const seen: Record<string, string[]> = {}
+    const s = await setupWindowed([
+      { name: "day", history: { sinceMs: DAY }, decide: c => { seen.day = c.history.map(e => e.kind); return undefined } },
+      { name: "all", history: {}, decide: c => { seen.all = c.history.map(e => e.kind); return undefined } },
+    ])
+    expect(await s.d.debit({ accountId: "acct", key: "k", amount: 1, shortfall: "absorb" })).toMatchObject({ ok: true })
+    expect(seen.day).toEqual(["burn"])
+    expect(seen.all).toEqual(["mint", "burn", "burn"])
+  })
+
+  it("a rule's window is frozen: it cannot write the journal through it", async () => {
+    const s = await setupWindowed([{
+      name: "meddler",
+      history: { limit: 3 },
+      decide: c => {
+        try { (c.history as WalletEvent[]).push({} as WalletEvent) } catch { /* frozen */ }
+        try { (c.history[0]!.restriction as string[]).push("x") } catch { /* frozen */ }
+        return undefined
+      },
+    }])
+    expect(await s.d.debit({ accountId: "acct", key: "k", amount: 1, shortfall: "absorb" })).toMatchObject({ ok: true })
+    expect((await s.storage.loadEvents("acct")).every(e => e.restriction.length === 0)).toBe(true)
+  })
+
+  it("a limit of 0 is an empty window, and an invalid window refuses at construction", async () => {
+    let seen = -1
+    const s = await setupWindowed([{ name: "nothing", history: { limit: 0 }, decide: c => { seen = c.history.length; return undefined } }])
+    expect(await s.d.debit({ accountId: "acct", key: "k", amount: 1, shortfall: "absorb" })).toMatchObject({ ok: true, charged: 1 })
+    expect(seen).toBe(0)
+    const clock = new ManualClock(T0)
+    const storage = new InMemoryStorage(clock)
+    await storage.commit("acct", [mint("l1", 1_000)])
+    expect(() => createDebit({ storage, clock }, { asset: ASSET, rules: [{ name: "bad", history: { limit: -3 }, decide: () => undefined }] })).toThrowError(/invalid debit rules: .*limit/)
+    expect(() => createDebit({ storage, clock }, { asset: ASSET, rules: [{ name: "bad", history: { limit: 0.5 }, decide: () => undefined }] })).toThrowError(/invalid debit rules: .*limit/)
+    expect(() => createDebit({ storage, clock }, { asset: ASSET, rules: [{ name: "bad", history: { sinceMs: -1 }, decide: () => undefined }] })).toThrowError(/invalid debit rules: .*sinceMs/)
   })
 })

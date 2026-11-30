@@ -21,6 +21,22 @@ export interface StoragePort {
   loadLots(accountId: string): Promise<Lot[]>
 
   /**
+   * Targeted lookup (amendment A-LOOKUP): every event an idempotency key has
+   * already written on an account — the events whose `correlationId` is that
+   * key, in occurrence order. The answer MUST be exactly what a full read of
+   * the journal filtered by `correlationId` would give: this is the journal's
+   * own record for one key, never a projection and never a window (AIP-74
+   * rule 57 — a window may never bound a read of the journal; this lookup is
+   * its exact opposite, bounded by a key instead of by time). The answer is
+   * empty when the key has written nothing. Inside a `withAccount` unit of the
+   * same account it joins the unit: the unit's staged writes are visible to
+   * it, like every other read of the unit's account. A store answers from an
+   * index on (account, correlationId) or an equivalent targeted path; an
+   * index-less store filters the journal, same answer at its own cost.
+   */
+  loadEventsByKey(accountId: string, key: string): Promise<WalletEvent[]>
+
+  /**
    * Append events and apply their lot deltas for one account, atomically and
    * serialized against concurrent commits on the SAME account. Throws if the
    * resulting projection would break the storage guard, and then writes
