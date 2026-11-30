@@ -51,9 +51,10 @@ daemon; nothing writes to a Claude or Codex data store directly.
 - `app` is required. `id` accepts the row's `id` or its `externalId`.
   `tail` keeps only the last N messages, default 20 (min 1, max 200).
 - Returns `conversation`, `meta`, `totalMessages` and the trimmed `messages`.
-- An id that the list does not return is an error, never a guess. Read a
-  conversation with `includeArchived` in mind: an archived chat is still
-  readable by id but will not appear in a default list.
+- `id` is resolved against every conversation including archived ones (the
+  read does not apply the list's default archived filter), so an archived
+  chat stays readable by id even though a default list hides it. An id that
+  matches no conversation at all is an error, never a guess.
 
 ## Create: two modes
 
