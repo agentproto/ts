@@ -28,8 +28,8 @@ test("matches a name written with a separator", () => {
 })
 
 test("an exception path is skipped, others are not", () => {
-  const files = { "a.md": "acmecorp", "b.md": "acmecorp" }
-  assert.deepEqual(run(files, ["a.md"]).map(v => v.file), ["b.md"])
+  const files = { "a.md": "acmecorp", "b.md": "acmecorp", "docs/acmecorp.md": "clean" }
+  assert.deepEqual(run(files, ["a.md", "docs/acmecorp.md"]).map(v => v.file), ["b.md"])
 })
 
 test("the shipped config lists existing repo-relative exception paths", async () => {
@@ -37,9 +37,15 @@ test("the shipped config lists existing repo-relative exception paths", async ()
   const cfg = JSON.parse(readFileSync(new URL("./private-names.json", import.meta.url), "utf8"))
   assert.ok(cfg.names.length > 0)
   assert.equal(new Set(cfg.exceptions).size, cfg.exceptions.length)
+  const res = cfg.names.map(n => ({ n, re: new RegExp(n, "i") }))
   for (const path of cfg.exceptions) {
     assert.match(path, /^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$)).+$/)
     assert.ok(existsSync(new URL(`../${path}`, import.meta.url)), `missing exception: ${path}`)
     assert.ok(!path.startsWith("packages/wallet/"), `wallet must remain clean: ${path}`)
+    const text = readFileSync(new URL(`../${path}`, import.meta.url), "utf8")
+    assert.ok(
+      res.some(({ re }) => re.test(path)) || res.some(({ re }) => re.test(text)),
+      `stale exemption, no guarded name matches this file anymore: ${path}`,
+    )
   }
 })
