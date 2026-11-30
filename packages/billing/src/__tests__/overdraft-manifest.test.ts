@@ -6,7 +6,7 @@
  */
 import { fold, type WalletEvent } from "@agentproto/wallet"
 import { describe, expect, it } from "vitest"
-import { applyPayment, debtLotId, resolveLimit, accountLimit, planCompensation, spendCapacity, type PaymentFact } from "./cases-kit.js"
+import { activeFeatures, applyPayment, debtLotId, resolveLimit, accountLimit, planCompensation, spendCapacity, type PaymentFact } from "./cases-kit.js"
 import { loadBillingManifestForTest } from "./cases-kit.js"
 import { InMemoryBillingState, InMemoryStorage, ManualClock, MemoryOverdraftStore } from "../testing/index.js"
 
@@ -152,6 +152,27 @@ describe("BILL-OVERDRAFT-FALLBACK: the limit of an account falls back to 0, neve
     expect(spendCapacity({ owned: 0, limit: l, debt: 400 })).toBe(0)
     expect(await storage.loadEvents("u1")).toEqual([])
     expect((await overdraft.listAccountLimitHistory("u1", CREDITS)).map(e => e.limit)).toEqual([null, 300])
+  })
+  it("an open offer written unlimited overrides a bounded application tier: the first value walking down", async () => {
+    const l = await limitOf(manifest("100", UNL), { periods: [period(OFFER_A)] })
+    expect(l).toBe(UNL)
+    expect(spendCapacity({ owned: 100, limit: l })).toBe(Infinity)
+    expect(await limitOf(manifest("100", UNL), {})).toBe(100)
+  })
+  it("a period that has not started opens neither the offer tier nor loses a renewal's features: startAt is read by the tier, not by periodIsOpen", async () => {
+    const m = manifest("20", "500")
+    const future = period(OFFER_A, { startAt: T0 + 10 * day, endAt: T0 + 40 * day, features: ["pro"] })
+    expect(await limitOf(m, { periods: [future] })).toBe(20)
+    // A renewal is written at the payment, its predecessor closed as `renewed` at once, its start is the predecessor's end:
+    // the features of the new period must hold from the payment (activeFeatures), so periodIsOpen cannot require startAt <= now.
+    const state = new InMemoryBillingState()
+    await state.putPeriod(period(OFFER_A, { id: "old", status: "closed", closedReason: "renewed", features: ["pro"] }))
+    await state.putPeriod(future)
+    const deps = { manifest: m, storage: new InMemoryStorage(new ManualClock(T0)), clock: new ManualClock(T0), state }
+    expect(await activeFeatures(deps, "u1", T0)).toEqual(["pro"])
+  })
+  it("a fiat asset is accepted in a limit map (the amendment's own cases name USD)", () => {
+    expect(demo(withOverdraft("overdraft:\n  limits: { EUR: 100 }")).overdraft).toEqual({ limits: { EUR: 100 } })
   })
   it("O8: the account tier wins over every offer, an integer from the offers beats unlimited, a tier with no value passes to the next", async () => {
     const m = manifest("5000", "800", "300")

@@ -8,8 +8,11 @@ fallback amendment). The draft now carries everything `schema.ts` mirrors: `disc
 an integer from 0 to 9007199254740991, or the word `unlimited`, never `null`). Re-copy the whole
 file from the draft on the next amendment and update the commit above.
 
-The base is not the repo-wide pin in `specs/canonical.lock.json`, which may be older: this
-fixture follows the AIP-74 draft as the parser needs it, in the same change as the parser.
+The base is NOT the repo-wide pin: `specs/canonical.lock.json` pins agentproto/agentproto at
+`0b908f59…`, whose vendored `specs/resources/aip-74/draft/BILLING.schema.json` has no `overdraft`.
+This fixture is ahead of that pin on purpose. Re-copying the draft from the pin would silently drop
+`overdraft` from the fixture (and fail the parity cases): move `canonical.lock.json` to a commit at or
+after 9fe21cb (the vendoring sync, `pnpm sync-specs`) first, then re-copy.
 
 `examples/*.BILLING.md` are test data copied from the AIP-74 draft
 (pull request agentproto/agentproto#170, branch `aip-74-billing`, commit

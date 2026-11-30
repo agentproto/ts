@@ -221,7 +221,7 @@ export function manifestProblems(input: BillingDefinition, opts: DefineBillingMa
     for (const c of def.usage.categories) if (c.payer?.startsWith("x-")) refused(`usage.categories.${c.id}.payer`, c.payer)
   }
   for (const p of def.transfers?.from ?? []) partitionOk(p, "transfers.from")
-  // overdraft (AIP-74 O8): a limit names a declared, non-fiat asset (rule 21); the schema already checked the value.
+  // overdraft (AIP-74 O8): a limit names a declared asset (rule 21); a fiat asset is allowed, the amendment's own cases name USD; the schema already checked the value.
   const overdraftTier = (where: string, tier: { limits: Record<string, number | "unlimited"> } | undefined) => {
     for (const a of Object.keys(tier?.limits ?? {})) {
       if (!assetOk(a)) out.push(`${where}: unknown asset '${a}' (rule 21)`)

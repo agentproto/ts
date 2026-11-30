@@ -40,7 +40,10 @@ export interface LimitInputs {
  * it; an account `unlimited` beats a bounded offer (the account tier comes
  * first). Absent at every tier the limit is 0, prepaid, even when `overdraft`
  * names the asset: no limit is unbounded by omission. `unlimited` exists only
- * when written.
+ * when written. "An integer beats `unlimited`" holds INSIDE the offer tier; across tiers it is
+ * the first value walking down, so an open offer written `unlimited` overrides a bounded
+ * application tier (and an account `unlimited` overrides a bounded offer): intended, the
+ * lower tier is only a default.
  */
 export function resolveLimit(manifest: BillingHandle, asset: string, inputs: LimitInputs = {}): OverdraftLimit {
   if (inputs.disputeOpen) return 0

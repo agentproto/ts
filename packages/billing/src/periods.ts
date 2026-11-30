@@ -214,7 +214,10 @@ export async function reopenPeriod(deps: BillingDeps, id: string): Promise<Perio
  * A period is open at `now` (rule 17): `active` until its end, `past_due` until
  * its grace ends (includes continue during it), `closed` never. The one
  * definition, for features and for the overdraft tier of an offer (O8): a period
- * whose end has passed and that nobody swept yet is not open.
+ * whose end has passed and that nobody swept yet is not open. `startAt` is deliberately not
+ * read: a renewal is written (and its predecessor closed as `renewed`) at the payment, before
+ * the period starts, and its features must hold from then; the overdraft tier adds its own
+ * `startAt <= now` (accountLimit).
  */
 export function periodIsOpen(p: Pick<PeriodRecord, "status" | "endAt" | "graceEndsAt">, now: number): boolean {
   return p.status === "active" ? now < p.endAt : p.status === "past_due" ? now < (p.graceEndsAt ?? p.endAt) : false
