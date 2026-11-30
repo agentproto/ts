@@ -51,10 +51,7 @@ daemon; nothing writes to a Claude or Codex data store directly.
 - `app` is required. `id` accepts the row's `id` or its `externalId`.
   `tail` keeps only the last N messages, default 20 (min 1, max 200).
 - Returns `conversation`, `meta`, `totalMessages` and the trimmed `messages`.
-- `id` is resolved against every conversation including archived ones (the
-  read does not apply the list's default archived filter), so an archived
-  chat stays readable by id even though a default list hides it. An id that
-  matches no conversation at all is an error, never a guess.
+- The id is looked up among the 500 most recent conversations of that app, archived ones included: an archived chat is readable by id even though a default list hides it, but an id outside that window, or unknown, is an error, never a guess.
 
 ## Create: two modes
 
@@ -140,7 +137,7 @@ daemon; nothing writes to a Claude or Codex data store directly.
 
 ## Pointers
 
-- agentproto — daemon overview and MCP profiles.
-- ap-spawn-agent — daemon-owned agent sessions (different from Desktop
+- agentproto: daemon overview and MCP profiles.
+- ap-spawn-agent: daemon-owned agent sessions (different from Desktop
   conversations).
-- ap-transmit — outbound messages to chat providers.
+- ap-transmit: outbound messages to chat providers.
