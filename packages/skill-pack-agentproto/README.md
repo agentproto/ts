@@ -18,6 +18,17 @@ edit `skills/` or `.claude-plugin/` directly — `pnpm build` generates both
 from `src/skills/` + `manifest.json`, using this package's own
 `package.json` version (never hand-declared in the manifest).
 
+The build runs in two steps. `scripts/gen-skills.mjs` first reads the daemon's
+tool surface and tool family docs (both from `@agentproto/runtime`, which must
+be built first) and writes a staging dir `dist/gen/`: each skill copied with its
+`<!-- tools:<family> -->` marker lines replaced by the generated tool reference,
+the generated `ap-tool-index` skill, the tool count and skills table of the
+master card, and a derived `manifest.json`. Then
+`agentproto pack build --manifest dist/gen/manifest.json` assembles the pack from
+it. Adding a skill is adding a folder under `src/skills/`; `manifest.json` only
+fixes the display order of the first ones. Nothing generated is committed. See
+`src/skills/agentproto/reference/authoring-skills.md`.
+
 ## Consuming
 
 - **agentproto**: `agentproto install skill/<slug> --pack agentproto-plugin`,

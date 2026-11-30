@@ -70,9 +70,11 @@ Key constraints (enforced by the zod schema):
 
 ```
 packages/skill-pack-agentproto/
-├── manifest.json          # { name: "agentproto-plugin", skills: [...slugs], sourceDir: "./src/skills" }
+├── manifest.json          # { name: "agentproto-plugin", skills: [...slugs], sourceDir: "./src/skills" } (skills[] only fixes the display order)
 ├── package.json           # version = source of truth (changesets); NOT in manifest
 ├── src/skills/<slug>/SKILL.md   ← EDIT HERE ONLY
+├── scripts/gen-skills.mjs ← staging step: writes dist/gen/ before the pack build
+├── dist/gen/              ← generated staging dir (skills with tool blocks, ap-tool-index, derived manifest)
 ├── skills/                ← generated (flat, npm consumer)
 └── .claude-plugin/plugin.json   ← generated (Claude Code plugin)
 ```
@@ -80,12 +82,64 @@ packages/skill-pack-agentproto/
 To add a skill:
 1. `mkdir packages/skill-pack-agentproto/src/skills/<slug>/` and write `SKILL.md`
    (+ any `reference/`/assets).
-2. Add `<slug>` to `manifest.json` `skills[]` (order = display order).
+2. Optional: add `<slug>` to `manifest.json` `skills[]` to pin its display
+   order. A skill missing from the list is appended alphabetically by the
+   staging step, so adding a folder is enough.
 3. Build: `pnpm --filter @agentproto/skill-pack-agentproto build`
    — regenerates `skills/`, `.claude-plugin/plugin.json`, and
    `dist/agentproto-plugin-v<version>/` + `.zip`. Version comes from the
    package's own `package.json` (changesets), never hand-declared.
 4. **Never** edit `skills/` or `.claude-plugin/` directly — they're overwritten.
+
+### Tool reference blocks (generated)
+
+The per-tool reference (fields, examples, pitfalls, human gestures) is not
+written by hand in a skill. It lives in the tool family docs
+(`@agentproto/runtime/tool-docs`, one per family) and is rendered into the skill
+at build time. A skill claims a family by putting a marker alone on a line
+(the line is `<!-- tools:` + the family id + ` -->`; the family id is the
+`family` field of a doc, e.g. `desktop`):
+
+Under a `## Tools` heading, write `<!-- tools:desktop -->` on its own line
+(the quotes here are inline code only because a marker on its own line would be
+replaced in this very file).
+
+The staging step (`scripts/gen-skills.mjs`) replaces that line with the family
+block and writes `dist/gen/`. It also:
+
+- writes the `ap-tool-index` skill with one `reference/<family>.md` page per
+  family and a "Not yet documented" list for tools without a doc;
+- fills the tool count and the skills table of the master card from the markers
+  `<!-- gen:tool-count -->` and `<!-- gen:skills-table -->`;
+- writes the derived `dist/gen/manifest.json`, which
+  `agentproto pack build --manifest dist/gen/manifest.json` then builds from.
+
+It fails the build when the tool surface is missing, when a marker names an
+unknown family, when two skills claim one family, and when a marker is left in
+the output. To mention a marker in prose, put it in inline code, as above.
+
+**The block says what each tool does and in what order; the skill says how to
+carry out a task with it.** Keep the task narrative, the pitfalls of the
+situation, and the pointers in the skill; do not retype tool fields.
+
+Example calls in a skill (outside a generated block) use one format, the same
+one the generated blocks use:
+
+```json
+{"tool": "desktop_conversation_list", "args": {"app": "claude", "limit": 20}}
+```
+
+**What the checks do not see.** The generated blocks come from the tool schema
+and the family docs, and the tests validate examples against them. They do not
+catch:
+
+- a rule enforced in the tool's code but not in its schema (for example a
+  `model` refused when `app` is `claude`): say it in the family doc's pitfalls;
+- a behaviour that changes without a schema change: the doc stays valid and
+  becomes wrong;
+- a CLI option that is renamed: only the verb is checked, not its flags.
+
+Review the doc whenever the tool's code changes, not only its schema.
 
 Cross-repo source: `agentproto pack skill` also supports a manifest
 `sourceDir: "${SOME_ENV_VAR}/.claude/skills"` — expands `${VAR}` against
@@ -152,7 +206,7 @@ authoritative**; the studio copy is a materialized install that may lag.
 
 Checklist for a new pack skill:
 - [ ] `src/skills/<slug>/SKILL.md`, `name:` == `<slug>`, description says what+when
-- [ ] slug added to `manifest.json` `skills[]`
+- [ ] (optional) slug added to `manifest.json` `skills[]` to fix its display order
 - [ ] `pnpm --filter @agentproto/skill-pack-agentproto build` green
 - [ ] changeset (the reviewer writes it) — bump the pack package
 - [ ] PR to `agentproto/ts`; do NOT hand-edit `skills/` or `.claude-plugin/`

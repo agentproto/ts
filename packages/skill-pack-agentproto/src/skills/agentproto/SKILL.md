@@ -23,7 +23,7 @@ commands, cron, task boards, completion policies, apps, and workflows.
 
 ## Three surfaces to the same daemon
 
-1. **MCP tools** (preferred): ~150 tools. Use for everything interactive.
+1. **MCP tools** (preferred): <!-- gen:tool-count --> tools. Use for everything interactive. For any need missing from the table below, open `ap-tool-index` before guessing a tool name.
 2. **`agentproto` CLI**: for long waits, attach, mirror, export — anything a
    single MCP call cannot outlive.
 3. **Plain HTTP GET routes**: `/health`, `/sessions`, `/sessions/:id`,
@@ -56,48 +56,7 @@ commands, cron, task boards, completion policies, apps, and workflows.
 
 ## Skill index
 
-### Primitives — mechanics live here
-
-| Skill | One-liner |
-| ----- | --------- |
-| ap-spawn-agent | Create a session for an adapter CLI, with options. |
-| ap-prompt-agent | Send follow-up prompts, queue turns, interrupt. |
-| ap-read-output | Read a session's output and transcripts safely. |
-| ap-wait-fanin | Block until one or many sessions end their turn. |
-| ap-wait-durable | Non-blocking completion watching with notification. |
-| ap-lifecycle | Kill, archive, GC, rename, pin, restart sessions. |
-| ap-policies | Completion gates, retry nudges, commit policies. |
-| ap-run-command | One-shot allowlisted shell command runs. |
-| ap-terminal | Real PTY sessions for interactive TUIs. |
-| ap-cron | Cron jobs: command, agent spawn, or session re-prompt. |
-| ap-reactions | React when a session completes: event routines, AGENT.md `on` maps, `session:archive`, receipts, `GET /reactions`. |
-| ap-tasks | Task boards with claims and rev-CAS updates. |
-| ap-import-mcp | Import and call external MCP servers. |
-| ap-tunnels | Publish local ports as public HTTPS tunnels. |
-| ap-adapters | Install and inspect agent CLI adapters. |
-| ap-models-auth | Model catalog, auth profiles, presets, usage. |
-| ap-desktop | List, read, create, and ask Claude Desktop / Codex Desktop conversations. |
-| ap-apps | Bundle, install, and run agents+workflows as APPs. |
-| ap-workflows | Multi-stage, multi-session pipelines. |
-| ap-transmit | Send outbound messages from sessions. |
-
-### Groupers — thin indexes
-
-- `drive-agents` — spawn → prompt → read → wait → lifecycle.
-- `supervise-long-missions` — missions that outlive your attention.
-- `cheap-coders` — route code work to cheap capable models.
-- `extend-agentproto` — make the platform do new things.
-
-### Playbooks — end-to-end processes
-
-| Playbook | One-liner |
-| -------- | --------- |
-| pb-new-agent-session | Spawn one agent, brief it, verify its output. |
-| pb-supervise-parallel-mission | Fan out parallel workers with fan-in and gates. |
-| pb-nested-orchestrator | An orchestrator session that spawns its own workers. |
-| pb-boss-checkins | Scheduled cron check-ins re-pinging your session. |
-| agentproto-apps | Author, build, and package an agentproto APP. |
-| pb-build-pack | Author and import company/agency/knowledge packs. |
+<!-- gen:skills-table -->
 
 ## Rules and permissions
 
