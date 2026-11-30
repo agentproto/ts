@@ -6,7 +6,8 @@
  */
 import { fold, type WalletEvent } from "@agentproto/wallet"
 import { describe, expect, it } from "vitest"
-import { manifestProblems, activeFeatures, applyPayment, debtLotId, resolveLimit, accountLimit, planCompensation, spendCapacity, type PaymentFact } from "./cases-kit.js"
+import { canonicalAssetRef, hasFiatForm } from "../model.js"
+import { STRATEGIES, manifestProblems, activeFeatures, applyPayment, debtLotId, resolveLimit, accountLimit, planCompensation, spendCapacity, type PaymentFact } from "./cases-kit.js"
 import { loadBillingManifestForTest } from "./cases-kit.js"
 import { InMemoryBillingState, InMemoryStorage, ManualClock, MemoryOverdraftStore } from "../testing/index.js"
 
@@ -48,6 +49,93 @@ describe("the overdraft field of the manifest", () => {
     expect(() => withOffer("{ NOPE: 1 }")).toThrow(/offers\.credits_2400\.overdraft: unknown asset/)
     expect(() => withOffer("{ DEMO_CREDITS: null }")).toThrow(/overdraft/)
     expect(() => withOffer("{ DEMO_CREDITS: 1, aip://49/DEMO_CREDITS: 2 }")).toThrow(/offers\.credits_2400\.overdraft: two limits name 'DEMO_CREDITS'/)
+  })
+})
+
+/** AIP-74 rule 22 as amended by agentproto#216: ONE case (ASCII), one pattern, case never tells two assets apart. */
+describe("rule 22: the one normalisation of an asset ref", () => {
+  it.each([
+    ["APP_CREDITS", "APP_CREDITS"], ["app_credits", "APP_CREDITS"], ["aip://49/app_credits", "APP_CREDITS"], ["aip://49/EUR", "EUR"],
+    ["APP_CREDITS2", "APP_CREDITS2"], ["APP_CREDITS_2", "APP_CREDITS_2"], ["3M", "3M"], ["XP", "XP"], ["G3M", "G3M"], ["A".repeat(80), "A".repeat(80)],
+  ])("%s normalises to %s", (ref, out) => expect(canonicalAssetRef(ref)).toBe(out))
+  it.each([
+    ["AIP://49/USD"], ["Aip://49/usd"], ["http://49/USD"], [""], ["A"], ["_APP"], ["APP-CREDITS"], ["APP:CREDITS"], ["APP/CREDITS"], ["APP_CREDITS\n"], [" APP"],
+    ["A".repeat(81)], ["uſd"], ["ıd"], ["ßx"], ["ﬁx"], ["ÀPP"], ["ＡＰＰ"], ["aip://49/"], ["aip://49/aip://49/USD"],
+  ])("%j is not an asset ref", ref => expect(canonicalAssetRef(ref)).toBeNull())
+  it("the fiat form is exactly three letters A-Z on the normalised ASCII ref: XXX, usd, aip://49/usd are fiat; 3M, XP, G3M, APP_CREDITS, uſd, AIP://49/USD are not", () => {
+    for (const r of ["EUR", "USD", "usd", "aip://49/usd", "XXX", "XAU", "xts"]) expect(hasFiatForm(r)).toBe(true)
+    for (const r of ["3M", "XP", "G3M", "APP_CREDITS", "GEMS", "uſd", "AIP://49/USD", "", "US"]) expect(hasFiatForm(r)).toBe(false)
+  })
+  it("the TS path (manifestProblems) normalises an API input and refuses what the pattern refuses, in both tiers", () => {
+    const m = demo()
+    const problems = (limits: Record<string, number>) => manifestProblems({ ...m, overdraft: { limits } } as never, { strategies: STRATEGIES })
+    // one asset in two spellings is a duplicate (rule 22); `app_credits` is accepted as an API input and is the same asset
+    expect(problems({ app_credits: 1, DEMO_CREDITS: 2, demo_credits: 3 })).toContainEqual(expect.stringMatching(/two limits name 'DEMO_CREDITS'/))
+    expect(problems({ "aip://49/demo_credits": 1, DEMO_CREDITS: 2 })).toContainEqual(expect.stringMatching(/two limits name 'DEMO_CREDITS'/))
+    expect(problems({ demo_credits: 1 })).toEqual([])
+    for (const key of ["AIP://49/DEMO_CREDITS", "uſd", "ÀPP", "DEMO-CREDITS", "D", "DEMO_CREDITS\n"]) {
+      expect(problems({ [key]: 1 })).toContainEqual(expect.stringMatching(/is not an asset ref/))
+    }
+    expect(problems({ "uſd": 1 })).not.toContainEqual(expect.stringMatching(/fiat asset/))
+    expect(problems({ NOPE_CREDITS: 1 })).toContainEqual(expect.stringMatching(/unknown asset/))
+    for (const key of ["EUR", "USD", "usd", "aip://49/usd"]) expect(problems({ [key]: 1 })).toContainEqual(expect.stringMatching(/is a fiat asset/))
+  })
+  it("the TS path normalises DECLARED refs by the same rule: lower case, two spellings, double prefix, a declared usd", () => {
+    const m = demo()
+    const credits = (ref: string) => ({ ref, name: "x", symbol: "XXY", decimals: 0, standard: "internal", ruleSet: { settleOut: false, spendableOn: ["*"], convertEdges: [], transfer: "internal" } })
+    const withAssets = (assets: unknown[], overdraft?: unknown) =>
+      manifestProblems({ ...m, assets: [...m.assets, ...assets], ...(overdraft ? { overdraft } : {}) } as never, { strategies: STRATEGIES })
+    // a declared `app_credits` is the asset APP_CREDITS: a limit on APP_CREDITS finds it
+    expect(withAssets([credits("app_credits")], { limits: { APP_CREDITS: 1 } })).toEqual([])
+    // two spellings declared: a duplicate
+    expect(withAssets([credits("app_credits"), credits("APP_CREDITS")])).toContainEqual(expect.stringMatching(/'APP_CREDITS' is declared twice/))
+    expect(withAssets([credits("aip://49/APP_CREDITS"), credits("APP_CREDITS")])).toContainEqual(expect.stringMatching(/declared twice/))
+    // a double prefix, an upper-case scheme or a non ASCII ref is not a ref, reported as written
+    for (const ref of ["aip://49/aip://49/XX", "AIP://49/XP", "ÀPP_X"]) {
+      expect(withAssets([credits(ref)])).toContainEqual(expect.stringContaining(`assets.${ref}: not an asset ref`))
+    }
+    expect(withAssets([], { limits: { "aip://49/aip://49/XX": 1 } })).toContainEqual(expect.stringContaining("'aip://49/aip://49/XX' is not an asset ref"))
+    // a declared lower-case `usd` is fiat: a limit on it is refused, and a non-fiat declaration of that form is refused
+    expect(withAssets([{ ref: "usd" }], { limits: { usd: 1 } })).toContainEqual(expect.stringMatching(/is a fiat asset/))
+    expect(withAssets([credits("gem")])).toContainEqual(expect.stringMatching(/assets\.GEM: an asset of standard internal has the fiat form/))
+  })
+  it("entryRatio and the fiat test read the same ASCII rule: uſd is not USD", async () => {
+    const { entryRatio } = await import("../index.js")
+    const { isFiatRef } = await import("../model.js")
+    const m = demo()
+    expect(entryRatio(m, "USD")).not.toBeNull()
+    expect(entryRatio(m, "usd")).toEqual(entryRatio(m, "USD"))
+    expect(entryRatio(m, "uſd")).toBeNull()
+    expect(isFiatRef("usd")).toBe(true)
+    expect(isFiatRef("uſd")).toBe(false)
+  })
+  it("a partition of a digit-led asset is a partition: 3M:promo", () => {
+    const m = demo(s =>
+      s
+        .replace("assets:\n", `assets:\n  - { ref: 3M, name: Three M, symbol: TMM, decimals: 0, standard: internal, ruleSet: { settleOut: false, spendableOn: ["*"], convertEdges: [], transfer: internal }, partitions: [ { id: "3M:promo", asset: 3M, restriction: [] } ] }\n`)
+        .replace("primaryAsset: DEMO_CREDITS\n", `primaryAsset: DEMO_CREDITS\nspendOrder: ["3M:promo"]\n`),
+    )
+    expect(m.spendOrder).toContain("3M:promo")
+    expect(() => demo(s => s.replace("primaryAsset: DEMO_CREDITS\n", `primaryAsset: DEMO_CREDITS\nspendOrder: ["_M:promo"]\n`))).toThrow()
+  })
+  it("the file accepts upper-case refs only: app_credits and a non ASCII key are rejected by the shape", () => {
+    expect(() => demo(withOverdraft("overdraft:\n  limits: { demo_credits: 1 }"))).toThrow(/overdraft/)
+    expect(() => demo(withOverdraft("overdraft:\n  limits: { ÀPP: 1 }"))).toThrow(/overdraft/)
+    expect(() => demo(withOverdraft("overdraft:\n  limits: { AIP://49/DEMO_CREDITS: 1 }"))).toThrow(/overdraft/)
+  })
+  it("credits named APP_CREDITS2, APP_CREDITS_2, 3M, XP, G3M take a limit", () => {
+    for (const ref of ["APP_CREDITS2", "APP_CREDITS_2", "3M", "XP", "G3M"]) {
+      const m = demo(s =>
+        s
+          .replace("assets:\n", `assets:\n  - { ref: ${ref}, name: ${ref}, symbol: XXY, decimals: 0, standard: internal, ruleSet: { settleOut: false, spendableOn: ["*"], convertEdges: [], transfer: internal } }\n`)
+          .replace("primaryAsset: DEMO_CREDITS\n", `primaryAsset: DEMO_CREDITS\noverdraft:\n  limits: { ${ref}: 10 }\n`),
+      )
+      expect(m.overdraft?.limits[ref]).toBe(10)
+    }
+  })
+  it("a declared asset whose ref fails the pattern is rejected, whatever its standard", () => {
+    const declare = (ref: string) => (s: string) => s.replace("assets:\n", `assets:\n  - { ref: "${ref}", name: x, symbol: XXY, decimals: 0, standard: internal, ruleSet: { settleOut: false, spendableOn: ["*"], convertEdges: [], transfer: internal } }\n`)
+    for (const ref of ["_BAD", "BAD-REF", "X", "app_credits", "ÀPP"]) expect(() => demo(declare(ref))).toThrow()
   })
 })
 
@@ -188,7 +276,7 @@ describe("BILL-OVERDRAFT-FALLBACK: the limit of an account falls back to 0, neve
     expect(() => demo(s => s.replace("  - { id: credits_2400, price:", "  - { id: credits_2400, overdraft: { limits: { EUR: 1 } }, price:"))).toThrow(/fiat asset/)
     const m = demo()
     for (const key of ["usd", "aip://49/usd", "EUR", "XXX"]) {
-      expect(manifestProblems({ ...m, overdraft: { limits: { [key]: 5 } } } as never)).toContainEqual(expect.stringMatching(/is a fiat asset/))
+      expect(manifestProblems({ ...m, overdraft: { limits: { [key]: 5 } } } as never, { strategies: STRATEGIES })).toContainEqual(expect.stringMatching(/is a fiat asset/))
     }
   })
   it("accepts a limit on a non-fiat ref: APP_CREDITS-shaped, XP, G3M", () => {
@@ -203,7 +291,7 @@ describe("BILL-OVERDRAFT-FALLBACK: the limit of an account falls back to 0, neve
   it("refuses a declared non-fiat asset of fiat form (GEM, standard internal) and a declared iso4217 asset that is not of fiat form (EURO)", () => {
     const declare = (ref: string, standard: string) => (s: string) =>
       s.replace("assets:\n", `assets:\n  - { ref: ${ref}, name: ${ref}, symbol: ${ref.slice(0, 3)}, decimals: 2, standard: ${standard}, ruleSet: { settleOut: false, spendableOn: ["*"], convertEdges: [], transfer: internal } }\n`)
-    expect(() => demo(declare("GEM", "internal"))).toThrow(/assets\.GEM: a internal asset has the fiat form/)
+    expect(() => demo(declare("GEM", "internal"))).toThrow(/assets\.GEM: an asset of standard internal has the fiat form/)
     expect(() => demo(declare("EURO", "iso4217"))).toThrow(/assets\.EURO: an iso4217 asset must have the fiat form/)
   })
   it("O8: the account tier wins over every offer, an integer from the offers beats unlimited, a tier with no value passes to the next", async () => {

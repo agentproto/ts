@@ -11,6 +11,7 @@ import {
 import { billingFrontmatterSchema } from "./schema.js"
 import type { BillingDefinition, Offer, Grant } from "./types.js"
 import {
+  canonicalAssetRef,
   fiatDeclaration,
   fiatPartition,
   hasFiatForm,
@@ -133,7 +134,7 @@ export function resolveFxRates(
 
 /** The canonical decimal of a currency's rate in a resolved manifest, or null. */
 export function rateDecimal(def: Pick<BillingDefinition, "anchor" | "fx">, currency: string, exact: Readonly<Record<string, string>> = {}): Decimal | null {
-  const code = normalizeRef(currency).toUpperCase()
+  const code = normalizeCurrency(normalizeRef(currency))
   if (code === normalizeCurrency(def.anchor.currency)) return { int: 1n, scale: 0 }
   // A rate the host supplied as text is never read back from its float (E4).
   if (hasOwn(exact, code)) return parseDecimalString(exact[code])
@@ -143,13 +144,14 @@ export function rateDecimal(def: Pick<BillingDefinition, "anchor" | "fx">, curre
 
 const normalizeTier = <T extends { limits: Record<string, number | "unlimited"> }>(t: T): T => ({
   ...t,
-  limits: Object.fromEntries(Object.entries(t.limits).map(([k, v]) => [normalizeRef(k), v])),
+  limits: Object.fromEntries(Object.entries(t.limits).map(([k, v]) => [canonicalAssetRef(k) ?? k, v])),
 })
 
 /** Rule 22: refs without `aip://49/`, currency codes upper case. Pure, returns a new object. */
 export function normalizeManifest(def: BillingDefinition): BillingDefinition {
   const cur = normalizeCurrency
-  const ref = normalizeRef
+  // rule 22: the one normalisation of every declared ref (assets, primaryAsset, conversions); a ref that fails it is kept AS WRITTEN so manifestProblems reports the raw value.
+  const ref = (r: string): string => canonicalAssetRef(r) ?? r
   const fx = def.fx ? Object.fromEntries(Object.entries(def.fx).map(([k, v]) => [cur(k), v])) : undefined
   return {
     ...def,
@@ -189,10 +191,11 @@ export function manifestProblems(input: BillingDefinition, opts: DefineBillingMa
     if (declared.has(a.ref)) out.push(`assets: '${a.ref}' is declared twice`)
     declared.set(a.ref, a)
     if (isFiatRef(a.ref)) partitions.add(fiatPartition(a.ref))
+    if (canonicalAssetRef(a.ref) === null) out.push(`assets.${a.ref}: not an asset ref (rule 22: upper-case ASCII letters, digits and _, 2 to 80 characters, optional lower-case aip://49/ prefix)`)
     // rule 21: a declared asset whose `standard` is not iso4217 must not have the fiat form (`GEM`), and an iso4217 one must (`EURO`).
     if ("standard" in a) {
       const form = hasFiatForm(a.ref)
-      if (a.standard !== "iso4217" && form) out.push(`assets.${a.ref}: a ${a.standard} asset has the fiat form (three letters, rule 22): name it <ORIGIN>_<SYMBOL>`)
+      if (a.standard !== "iso4217" && form) out.push(`assets.${a.ref}: an asset of standard ${a.standard} has the fiat form (three letters, rule 22): name it <ORIGIN>_<SYMBOL>`)
       if (a.standard === "iso4217" && !form) out.push(`assets.${a.ref}: an iso4217 asset must have the fiat form (three letters, rule 22)`)
     }
     if ("partitions" in a) {
@@ -231,9 +234,12 @@ export function manifestProblems(input: BillingDefinition, opts: DefineBillingMa
   // overdraft (AIP-74 O8): a limit names a declared, non-fiat asset (rules 21, 22: the fiat form, three letters, is refused); the schema already checked the value.
   const overdraftTier = (where: string, tier: { limits: Record<string, number | "unlimited"> } | undefined) => {
     for (const a of Object.keys(tier?.limits ?? {})) {
-      // rule 21/22: a debt exists only on an internal asset; the fiat form is a test of form (`usd` and `aip://49/usd` included), tested on the normalised key.
-      if (hasFiatForm(a)) out.push(`${where}: '${a}' is a fiat asset (three letters, rule 22), an overdraft limit is refused on it (rule 21)`)
-      else if (!assetOk(a)) out.push(`${where}: unknown asset '${a}' (rule 21)`)
+      // rule 22: one normalisation (prefix in lower case only, ASCII upper case, full match of the AIP-49 pattern); any other ref is rejected.
+      const ref = canonicalAssetRef(a)
+      if (ref === null) out.push(`${where}: '${a}' is not an asset ref (rule 22: upper-case ASCII letters, digits and _, 2 to 80 characters, optional lower-case aip://49/ prefix)`)
+      // rule 21: a debt exists only on an internal asset; the fiat form is a test of form, on the normalised ref.
+      else if (hasFiatForm(ref)) out.push(`${where}: '${a}' is a fiat asset (three letters, rule 22), an overdraft limit is refused on it (rule 21)`)
+      else if (!declared.has(ref)) out.push(`${where}: unknown asset '${a}' (rule 21)`)
     }
   }
   overdraftTier("overdraft", def.overdraft)
@@ -242,7 +248,8 @@ export function manifestProblems(input: BillingDefinition, opts: DefineBillingMa
   const collisions = (where: string, tier: { limits: Record<string, unknown> } | undefined) => {
     const seen = new Set<string>()
     for (const k of Object.keys(tier?.limits ?? {})) {
-      const n = normalizeRef(k)
+      const n = canonicalAssetRef(k)
+      if (n === null) continue
       if (seen.has(n)) out.push(`${where}: two limits name '${n}' (rule 22)`)
       seen.add(n)
     }

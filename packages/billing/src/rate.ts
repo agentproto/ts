@@ -9,7 +9,7 @@ import { canonical, decimalOfNumber, mul } from "./decimal.js"
  * not a positive finite number throws: it is never masked.
  */
 export function entryRatio(def: Pick<BillingDefinition, "anchor" | "fx">, currency: string): number | null {
-  const code = normalizeRef(currency).toUpperCase()
+  const code = normalizeCurrency(normalizeRef(currency))
   const cpu = decimalOfNumber(def.anchor.creditsPerUnit)
   if (cpu === null || cpu.int <= 0n) throw new Error(`anchor.creditsPerUnit '${def.anchor.creditsPerUnit}' is not a positive finite number`)
   if (code === normalizeCurrency(def.anchor.currency)) return Number(canonical(cpu))
