@@ -21,13 +21,29 @@ itself.
 
 ## Definition of done for agent sessions
 
-**Done = a green local gate + an open PR. That is the terminal state for an
+**Done = green targeted local checks + an open PR. That is the terminal state for an
 agent session — the handoff, not a request for permission.** Your rung ends
 there; review, risk-judgement, escalation, and merge are the CI plane's job,
 already declared in `.github/agentic-review.json` + `.github/workflows/ci.yml`.
 Each rung has exactly one owner — don't reach into the next one.
 
-1. **Green gate.** Run this repo's own gate before calling anything done:
+1. **Green targeted checks, then push.** CI (`.github/workflows/ci.yml`) runs
+   the full build, type-check and test suite on every PR, so do not repeat it
+   locally. Before pushing run only:
+   - the tests of the files or packages you touched
+     (`pnpm --filter @agentproto/<pkg> test`) and that package's
+     `pnpm --filter @agentproto/<pkg> check-types`;
+   - `pnpm check:private-names` (this repo is public) and, when a publishable
+     package changed, its changeset (the pre-push hook blocks without one).
+
+   Push as soon as those are green, open the PR ready, then wait for CI and fix
+   what it reports. Do not run the bare `pnpm test`, `pnpm build` or
+   `pnpm check-types`, nor `pnpm gate`, as a pre-push ritual. The wide gate below
+   is for a change to `turbo.json`, root `package.json`, `vitest.shared.ts` or
+   `pnpm-lock.yaml`, or an explicit human request; the rest of this item
+   describes how to run it and read its result.
+
+   **Wide gate.** Run this repo's own gate:
    **`pnpm gate`** (`scripts/gate.mjs`, declared as `scripts.gate` in
    `agentproto.json`). It is the normal local gate: it takes a machine-wide
    lock (`~/.agentproto/gate.lock`, `AGENTPROTO_GATE_SLOTS` slots, default 1;
