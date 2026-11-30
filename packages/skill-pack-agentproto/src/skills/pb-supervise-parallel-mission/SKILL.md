@@ -28,8 +28,8 @@ the ownership down BEFORE spawning — it goes verbatim into each brief.
 
 ### 2. Take the cursor FIRST
 
-```
-session_events_poll({})
+```json
+{ "tool": "session_events_poll", "args": {} }
 ```
 
 Arm the watch before any child exists: events emitted before your first poll
@@ -40,19 +40,22 @@ come back immediately with `since`, so a fast child can never slip past.
 Parallel `agent_start` calls in the same turn, distinct labels, each brief
 self-contained:
 
-```
-agent_start({
-  adapter: 'hermes',
-  model: 'z-ai/glm-5.3-flash',
-  cwd: '<ABSOLUTE host path>',
-  label: 'worker-files',
-  access: { profileRef: 'openrouter-env' },
-  mcpServers: [{ name: 'agentproto', transport: 'http', ref: 'http://127.0.0.1:18790/mcp' }],
-  prompt: '<child brief - see template below>'
-})
+```json
+{
+  "tool": "agent_start",
+  "args": {
+    "harness": "hermes",
+    "model": "z-ai/glm-5.3-flash",
+    "cwd": "/path/to/repo",
+    "label": "worker-files",
+    "wait": false
+  }
+}
 ```
 
-`claude-code` children drop `mcpServers` (native tools are built in). Keep
+Each call also carries `prompt` (the child brief, see the template below),
+`access` (`{ "profileRef": "openrouter-env" }`) and `mcpServers` (one HTTP
+entry pointing at the daemon's `/mcp` endpoint). `claude-code` children drop `mcpServers` (native tools are built in). Keep
 every returned session id paired with its label.
 
 ### 4. Fan-in on the children's messages — never end your turn to wait
@@ -60,14 +63,17 @@ every returned session id paired with its label.
 Each child reports with `message_parent` (see the brief template). Stay in
 your turn and loop:
 
-```
-inbox_wait({ from: 'children', kind: ['done', 'blocker'], timeoutMs: 45000 })
+```json
+{
+  "tool": "inbox_wait",
+  "args": { "from": "children", "kind": ["done", "blocker"], "timeoutMs": 45000 }
+}
 ```
 
 It returns as soon as a child reports — the message comes back as the
 tool result (daemon-attested sender in `from`), never as a later prompt.
 Handle each message (answer a blocker with
-`message_reply({ replyTo: <msg id>, text })`), then call it again. Stop when
+`message_reply` (`replyTo` set to the message id, plus `text`)), then call it again. Stop when
 every child has sent `done`, or when `pendingChildren` in the result is
 empty (no child still working). `timedOut: true` just means "nothing yet" —
 loop again.
@@ -81,9 +87,19 @@ with `notifyParentOnCrash: true` (a `system` / `blocker` message). As a
 fallback for children that can't message at all, fan in on their turn-ends
 instead:
 
+```json
+{
+  "tool": "session_monitor",
+  "args": {
+    "sessionIds": ["sess_a1", "sess_b2", "sess_c3"],
+    "event": "turn-end",
+    "since": 42,
+    "timeoutMs": 25000
+  }
+}
 ```
-session_monitor({ sessionIds: ['id1', 'id2', 'id3'], event: 'turn-end', since: <cursor>, timeoutMs: 25000 })
-```
+
+Here `42` stands for the cursor from your first poll.
 
 ### 5. Verify each result YOURSELF
 
@@ -94,13 +110,13 @@ check counts as verification.
 ### 6. Targeted fix-tasks for failures
 
 For each verified failure, re-prompt that child
-(`agent_prompt({sessionId, prompt})`) with the exact defect and its ownership
-scope — or create a tracked fix with `task_create({title, description})` and
+(`agent_prompt` with `sessionId` and `prompt`) with the exact defect and its ownership
+scope, or create a tracked fix with `task_create` (`title`, `description`) and
 have it claimed. Do not re-decompose the whole mission over one defect.
 
 ### 7. Kill children, synthesize
 
-`agent_kill({sessionId})` for every child, then merge the verified outputs
+`agent_kill` (`sessionId`) for every child, then merge the verified outputs
 into the single result.
 
 ## Child brief template (all four items are mandatory)
@@ -136,6 +152,6 @@ not drift beyond the brief.
 ## Verify
 
 Every child's deliverable exists and passes YOUR check (files read back,
-commands re-run), `session_tree({})` shows no leftover children of this
+commands re-run), `session_tree` shows no leftover children of this
 mission, and the synthesized result incorporates only verified pieces. A
 child that "reports done" without your verification is not done.

@@ -67,9 +67,9 @@ operator-install) route through it.
 
 ### 5. Verify with a re-sync
 
-```
-resync_pack({ guildId: '<guildId>' })
-```
+Call the host application's pack re-sync tool (`resync_pack`, taking the
+`guildId`). It is a tool of the application that hosts the packs, not an
+agentproto daemon tool, so it has no `{"tool", "args"}` example here.
 
 `resyncGuildPackage` re-fetches the source, sha-diffs against the stored
 `guild.sourcePackage`, and upserts only on change (no migration; reuses

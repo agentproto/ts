@@ -13,9 +13,9 @@ inspect the whole tree from the root and tear it all down at the end.
 
 ## Golden rule
 
-The nesting PARENT must be adapter `claude-code` or `claude-sdk`. A `hermes`
+The nesting PARENT must use harness `claude-code` or `claude-sdk`. A `hermes`
 parent ignores the injected orchestration gateway (proven) and simply cannot
-spawn. Children can be any adapter.
+spawn. Children can use any harness.
 
 Prerequisites (reference by name): `ap-spawn-agent`, `ap-wait-fanin`,
 `ap-lifecycle`, and the `drive-agents` group. Single-level supervision is
@@ -25,17 +25,20 @@ Prerequisites (reference by name): `ap-spawn-agent`, `ap-wait-fanin`,
 
 ### 1. Spawn the parent as an orchestrator
 
-```
-agent_start({
-  adapter: 'claude-code',
-  cwd: '<ABSOLUTE host path>',
-  label: 'orch-parent',
-  orchestrator: true,
-  prompt: '<parent brief - see step 3>'
-})
+```json
+{
+  "tool": "agent_start",
+  "args": {
+    "harness": "claude-code",
+    "cwd": "/path/to/repo",
+    "label": "orch-parent",
+    "wait": false
+  }
+}
 ```
 
-`orchestrator: true` mounts a scoped sub-gateway in the parent: a curated
+Add two more fields to that call: `orchestrator: true` and a `prompt` holding
+the parent brief (see step 3). `orchestrator: true` mounts a scoped sub-gateway in the parent: a curated
 tool subset — start/prompt/wait/poll/output + session_tree + subtree kill —
 with a per-child scope token that is revoked when the parent exits.
 
@@ -63,8 +66,8 @@ The parent brief MUST:
 
 From YOUR session:
 
-```
-session_tree({})
+```json
+{ "tool": "session_tree", "args": {} }
 ```
 
 The parent shows `isOrchestrator: true` at depth 0; its children appear at
@@ -75,8 +78,8 @@ it cannot enumerate your other sessions.
 ### 5. Collect and tear down
 
 When the parent's final turn ends, verify its deliverable yourself, then kill
-the PARENT AND the CHILDREN — `agent_kill({sessionId})` for each id from
-`session_tree({})`. Killing the parent alone leaves orphans in the tree.
+the PARENT AND the CHILDREN: `agent_kill` (with `sessionId`) for each id from
+`session_tree`. Killing the parent alone leaves orphans in the tree.
 
 ## Narrowing the tool subset (optional)
 
@@ -101,7 +104,7 @@ unsure, use `orchestrator: true` and take the default curated subset.
 
 ## Verify
 
-`session_tree({})` shows the parent (isOrchestrator, depth 0) plus children
+`session_tree` shows the parent (isOrchestrator, depth 0) plus children
 (depth 1, parentSessionId set); each child produced a real deliverable you
 verified; after teardown the tree lists NO member of this subtree. The
 parent's `agent_start` response containing the `.../mcp/orchestrator?scope=`

@@ -178,40 +178,5 @@
       "\"workflow_start(...)\" call form; use {\"tool\": \"workflow_start\", \"args\": {...}}",
       "\"workflow_status(...)\" call form; use {\"tool\": \"workflow_status\", \"args\": {...}}"
     ]
-  },
-  "pb-boss-checkins/SKILL.md": {
-    "4": [
-      "\"cron_create(...)\" call form; use {\"tool\": \"cron_create\", \"args\": {...}}",
-      "\"cron_delete(...)\" call form; use {\"tool\": \"cron_delete\", \"args\": {...}}"
-    ]
-  },
-  "pb-build-pack/SKILL.md": {
-    "4": [
-      "\"resync_pack(...)\" call form; use {\"tool\": \"resync_pack\", \"args\": {...}}"
-    ],
-    "7": [
-      "\"resync_pack\" in tool position is not a tool"
-    ]
-  },
-  "pb-nested-orchestrator/SKILL.md": {
-    "4": [
-      "\"agent_start(...)\" call form; use {\"tool\": \"agent_start\", \"args\": {...}}",
-      "\"session_tree(...)\" call form; use {\"tool\": \"session_tree\", \"args\": {...}}"
-    ]
-  },
-  "pb-new-agent-session/SKILL.md": {
-    "4": [
-      "\"agent_start(...)\" call form; use {\"tool\": \"agent_start\", \"args\": {...}}",
-      "\"session_events_poll(...)\" call form; use {\"tool\": \"session_events_poll\", \"args\": {...}}",
-      "\"session_monitor(...)\" call form; use {\"tool\": \"session_monitor\", \"args\": {...}}"
-    ]
-  },
-  "pb-supervise-parallel-mission/SKILL.md": {
-    "4": [
-      "\"agent_start(...)\" call form; use {\"tool\": \"agent_start\", \"args\": {...}}",
-      "\"inbox_wait(...)\" call form; use {\"tool\": \"inbox_wait\", \"args\": {...}}",
-      "\"session_events_poll(...)\" call form; use {\"tool\": \"session_events_poll\", \"args\": {...}}",
-      "\"session_monitor(...)\" call form; use {\"tool\": \"session_monitor\", \"args\": {...}}"
-    ]
   }
 }

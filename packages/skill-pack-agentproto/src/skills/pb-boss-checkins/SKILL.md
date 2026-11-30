@@ -22,20 +22,25 @@ supervision playbook.
 ### 1. Get your own session id
 
 The boss targets a session id, so know yours (from your spawn descriptor or
-`session_list {q:'<label>', excludeNoise:true, limit:10}` on the daemon).
+`session_list` with `q` set to your label, `excludeNoise: true` and `limit: 10`).
 
 ### 2. Create the boss
 
-```
-cron_create({
-  schedule: '30 4 * * *',
-  action: {
-    kind: 'prompt-session',
-    sessionId: '<my session id>',
-    prompt: 'report status: tasks done? agents alive? blockers? next action?'
+```json
+{
+  "tool": "cron_create",
+  "args": {
+    "schedule": "30 4 * * *",
+    "action": {
+      "kind": "prompt-session",
+      "sessionId": "sess_5f9a3c38",
+      "prompt": "report status: tasks done? agents alive? blockers? next action?"
+    }
   }
-})
+}
 ```
+
+Replace `sess_5f9a3c38` with your own session id.
 
 Five-field cron in LOCAL time: minute hour day-of-month month day-of-week.
 The response returns the job id and `nextRunAt` — note both. A morning tick
@@ -47,14 +52,14 @@ cadence keeps the mission honest.
 When the boss fires, it wakes your session with the prompt. Answer it with
 facts, not intentions:
 
-- `task_update({taskId, rev, note})` notes on the task board for progress.
-- `session_tree({})` to confirm children are alive or finished.
+- `task_update` with `taskId`, `rev` and `note` to log progress on the task board.
+- `session_tree` to confirm children are alive or finished.
 - Name the next concrete action, or declare the mission complete.
 
 ### 4. Delete the boss when the mission ends
 
-```
-cron_delete({ jobId: '<jobId>' })
+```json
+{ "tool": "cron_delete", "args": { "jobId": "job_3a7c91" } }
 ```
 
 The job is a persistent host-level job that survives daemon restarts — a
@@ -79,7 +84,7 @@ forgotten boss pings your session forever. This step is not optional.
   spawns fresh.
 - Cron survives daemon restarts. ALWAYS delete it when done — or it pings
   forever.
-- Test with `cron_run({jobId})` BEFORE trusting the schedule: it fires the
+- Test with `cron_run` (`jobId`) BEFORE trusting the schedule: it fires the
   job immediately so you confirm the prompt reaches the right session with
   the right wording.
 - One-shot missions: pass `recurring: false` so the job deactivates after a
@@ -87,7 +92,7 @@ forgotten boss pings your session forever. This step is not optional.
 
 ## Verify
 
-`cron_run({jobId})` produces an actual status turn in the target session
+`cron_run` produces an actual status turn in the target session
 (the prompt appears, you answer it with facts), `cron_list` shows the job
 with a sane `nextRunAt`, and after the mission `cron_delete` removes it —
 `cron_list` no longer lists it. A boss you have not test-fired is unverified.
