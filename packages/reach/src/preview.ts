@@ -56,9 +56,10 @@ export function reachContentFromPreview(preview: unknown, fallbackSummary: strin
   const sections: ReachSection[] = []
   if (Array.isArray(p.sections)) {
     for (const item of p.sections) {
-      if (isRecord(item) && typeof item.title === "string" && typeof item.text === "string") {
-        sections.push({ title: item.title, text: item.text })
-      }
+      if (!isRecord(item) || typeof item.title !== "string") continue
+      // `body` is accepted as an alias of `text`; `body` wins when both exist.
+      const text = typeof item.body === "string" ? item.body : typeof item.text === "string" ? item.text : undefined
+      if (text !== undefined) sections.push({ title: item.title, text })
     }
   }
 
