@@ -195,6 +195,11 @@
       "import": "./dist/app-catalog.mjs",
       "default": "./dist/app-catalog.mjs"
     },
+    "./tool-docs": {
+      "types": "./dist/tool-docs.d.ts",
+      "import": "./dist/tool-docs.mjs",
+      "default": "./dist/tool-docs.mjs"
+    },
     "./daemon-tool-names": {
       "types": "./dist/daemon-tool-names.d.ts",
       "import": "./dist/daemon-tool-names.mjs",
