@@ -183,6 +183,13 @@ describe("packApp refusals: review follow-ups", () => {
     expect(manifest.files).toContain("big.txt")
   })
 
+  it("treats a file whose content equals an internal marker word as ordinary text", async () => {
+    const { root, appDir } = await fixture({ "a.txt": "binary", "b.txt": "too-large" })
+    const err = await packError({ appDir, out: join(root, "x.agentapp"), deny: { content: ["binary", "too-large"] } })
+    expect(err.message).toContain("a.txt")
+    expect(err.message).toContain("b.txt")
+  })
+
   it("still skips a large binary file", async () => {
     const { root, appDir } = await fixture()
     await writeFile(join(appDir, "big.bin"), Buffer.alloc(8 * 1024 * 1024 + 1))
