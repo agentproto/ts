@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { Lot, WalletEvent } from "../fold.js"
-import { fold, floorOf, spendableBalance } from "../fold.js"
+import { assertRepayGuard, fold, floorOf, spendableBalance } from "../fold.js"
 import type { AssetRef } from "../asset.js"
 import type { StoragePort } from "../ports/storage.port.js"
 
@@ -200,17 +200,7 @@ export class InMemoryStorage implements StoragePort {
       if (lotIds.has(e.lotId)) throw new Error(`lot ${e.lotId} already exists`)
       lotIds.add(e.lotId)
     }
-    // STORE-REPAY-GUARD, event by event: a short lot, and a remaining that stays at most 0.
-    const seen = [...have]
-    for (const e of events) {
-      if (e.kind === "repay") {
-        const lot = fold(seen, this.now).find(l => l.id === e.lotId)
-        if (!lot) throw new Error(`repay on unknown lot ${e.lotId}`)
-        if (lot.floor === undefined || (lot.floor !== null && lot.floor >= 0)) throw new Error(`repay on lot ${lot.id}: its floor is not short`)
-        if (lot.remaining + e.amount > 0) throw new Error(`repay on lot ${lot.id} would pass above 0`)
-      }
-      seen.push(e)
-    }
+    assertRepayGuard(have, events, this.now)
     for (const lot of fold([...have, ...events], this.now)) {
       if (lot.remaining - lot.reserved < floorOf(lot.floor)) throw new Error(`overdraw on lot ${lot.id}`)
     }
