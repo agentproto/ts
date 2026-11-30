@@ -387,6 +387,19 @@ describe("createApprovalTelegramBridge", () => {
     bridge.stop()
   })
 
+  it("a plain cancel (no replacement named) reads neutrally", async () => {
+    const bridge = makeBridge()
+    bridge.start()
+    const record = request()
+    await until(() => tg.calls.length > 0)
+    await engine.cancel(record.id, { sessionId: "sess_abc" })
+    await until(() => tg.calls.some(c => c.method === "editMessageText"))
+    const text = String(tg.calls.find(c => c.method === "editMessageText")!.body.text)
+    expect(text).toContain("Cancelled: nothing was approved.")
+    expect(text).not.toContain("replaced by")
+    bridge.stop()
+  })
+
   it("a Refuse tap denies the approval", async () => {
     const bridge = makeBridge()
     bridge.start()
