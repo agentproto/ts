@@ -63,6 +63,11 @@ export interface DefineBillingManifestOptions {
   oracleRates?: Readonly<Record<string, number>>
 }
 
+const normalizeTier = <T extends { limits: Record<string, number> }>(t: T): T => ({
+  ...t,
+  limits: Object.fromEntries(Object.entries(t.limits).map(([k, v]) => [normalizeRef(k), v])),
+})
+
 /** Rule 22: refs without `aip://49/`, currency codes upper case. Pure, returns a new object. */
 export function normalizeManifest(def: BillingDefinition): BillingDefinition {
   const cur = normalizeCurrency
@@ -75,6 +80,7 @@ export function normalizeManifest(def: BillingDefinition): BillingDefinition {
     anchor: { ...def.anchor, currency: cur(def.anchor.currency) },
     ...(fx ? { fx } : {}),
     conversions: def.conversions?.map(c => ({ ...c, from: ref(c.from), to: ref(c.to) })),
+    ...(def.overdraft ? { overdraft: normalizeTier(def.overdraft) } : {}),
     ...(def.usage
       ? {
           usage: {
@@ -83,7 +89,7 @@ export function normalizeManifest(def: BillingDefinition): BillingDefinition {
           },
         }
       : {}),
-    offers: def.offers?.map(o => ({ ...o, price: { ...o.price, ...(typeof o.price.currency === "string" ? { currency: cur(o.price.currency) } : {}) } }) as Offer),
+    offers: def.offers?.map(o => ({ ...o, ...(o.overdraft ? { overdraft: normalizeTier(o.overdraft) } : {}), price: { ...o.price, ...(typeof o.price.currency === "string" ? { currency: cur(o.price.currency) } : {}) } }) as Offer),
   }
 }
 
@@ -138,6 +144,15 @@ export function manifestProblems(input: BillingDefinition, opts: DefineBillingMa
     for (const c of def.usage.categories) if (c.payer?.startsWith("x-")) refused(`usage.categories.${c.id}.payer`, c.payer)
   }
   for (const p of def.transfers?.from ?? []) partitionOk(p, "transfers.from")
+  // overdraft (AIP-74 O8): a limit names a declared, non-fiat asset (rule 21); the schema already checked the value.
+  const overdraftTier = (where: string, tier: { limits: Record<string, number> } | undefined) => {
+    for (const a of Object.keys(tier?.limits ?? {})) {
+      if (!assetOk(a)) out.push(`${where}: unknown asset '${a}' (rule 21)`)
+      else if (isFiatRef(a)) out.push(`${where}: '${a}' is a fiat asset, an overdraft limit is for a credit asset`)
+    }
+  }
+  overdraftTier("overdraft", def.overdraft)
+  for (const o of def.offers ?? []) overdraftTier(`offers.${o.id}.overdraft`, o.overdraft)
 
   const features = new Map((def.features ?? []).map(f => [f.id, f.type]))
   const rails = new Set<string>()

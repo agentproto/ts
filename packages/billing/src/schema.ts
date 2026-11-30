@@ -166,11 +166,15 @@ const price = z.union([
   z.looseObject({ model: vendorStrategy }),
 ])
 
+/** AIP-74 O8: a tier of overdraft limits, per asset, each a non-negative integer in the asset's smallest unit (AIP-49 A-UNIT). 0 is prepaid. */
+const overdraftTier = z.object({ limits: z.record(assetRef, z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)) }).strict()
+
 const offer = z
   .object({
     id: z.string().regex(/^[a-z][a-z0-9_-]*$/),
     price,
     convert: id.optional(),
+    overdraft: overdraftTier.optional(),
     discounts: z.enum(["allow", "refuse"]).optional(),
     includes: z.array(include).optional(),
     subscription: z
@@ -303,6 +307,7 @@ export const billingFrontmatterSchema = z
       })
       .strict()
       .optional(),
+    overdraft: overdraftTier.optional(),
     conversions: z.array(conversion).optional(),
     offers: z.array(offer).optional(),
     grants: z.array(grant).optional(),

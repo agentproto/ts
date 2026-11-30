@@ -29,6 +29,7 @@ import { addDuration, convertMinor, fiatPartition, isFiatRef, normalizeCurrency,
 import type { BillingDeps, CauseEvent, PeriodRecord } from "./ports.js"
 import { dropEvents, graceMsOf, periodBounds, dueDrops } from "./periods.js"
 import type { PaymentFact } from "./settlement.js"
+import { planCompensation } from "./overdraft.js"
 
 export type PaymentOutcome =
   | { status: "applied"; movement: string; events: CauseEvent[] }
@@ -347,7 +348,9 @@ export async function applyPayment(deps: BillingDeps, fact: PaymentFact): Promis
       const plan = planPayment(manifest, fact, accountId, prior && prior.endAt + prior.graceMs > fact.paidAt ? prior.endAt : undefined)
       // Nothing more to write once the effect is there, or while the facts stay incomplete.
       const replay = effectDone || (fiat !== undefined && !plan.check.ok)
-      const toWrite = fiat ? plan.events.filter(e => e.id !== fiat.id) : plan.events
+      const planned = fiat ? plan.events.filter(e => e.id !== fiat.id) : plan.events
+      // O3: the credits this payment lands extinguish a standing debt in the SAME commit.
+      const toWrite = plan.check.ok && !replay ? [...planned, ...planCompensation(journal, planned, m, accountId, fact.paidAt)] : planned
       if (!replay) await deps.storage.commit(accountId, toWrite)
       // The state writes enlist in the unit's transaction, so they land with
       // the journal or not at all (a store that cannot enlist keeps the older
