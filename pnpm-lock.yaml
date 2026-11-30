@@ -1512,6 +1512,9 @@ importers:
       '@agentproto/billing':
         specifier: workspace:*
         version: link:../billing
+      '@agentproto/wallet':
+        specifier: workspace:*
+        version: link:../wallet
       pg:
         specifier: ^8.23.1
         version: 8.23.1
