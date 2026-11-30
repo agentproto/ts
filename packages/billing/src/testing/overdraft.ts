@@ -1,0 +1,25 @@
+import { assertAccountLimit, type AccountLimit, type AccountLimitEntry, type AppendAccountLimit, type BillingOverdraftStore } from "../ports.js"
+
+/** Reference implementation for tests and hosts without a database. */
+export class MemoryOverdraftStore implements BillingOverdraftStore {
+  private readonly log = new Map<string, AccountLimitEntry[]>()
+  private key(accountId: string, asset: string) { return JSON.stringify([accountId, asset]) }
+
+  async getAccountLimit(accountId: string, asset: string): Promise<AccountLimit | undefined> {
+    const list = this.log.get(this.key(accountId, asset))
+    return list && list.length > 0 ? list[list.length - 1]!.limit : undefined
+  }
+
+  async appendAccountLimit(accountId: string, asset: string, entry: AppendAccountLimit): Promise<AccountLimitEntry> {
+    assertAccountLimit(entry.limit)
+    const k = this.key(accountId, asset)
+    const list = this.log.get(k) ?? []
+    const row: AccountLimitEntry = { accountId, asset, seq: list.length + 1, ...entry }
+    this.log.set(k, [...list, row])
+    return { ...row }
+  }
+
+  async listAccountLimitHistory(accountId: string, asset: string): Promise<AccountLimitEntry[]> {
+    return (this.log.get(this.key(accountId, asset)) ?? []).map((e) => ({ ...e }))
+  }
+}

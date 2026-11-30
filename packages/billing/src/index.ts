@@ -18,7 +18,8 @@ export type { BillingDefinition, Offer, Grant, Conversion } from "./types.js"
 export { entryRatio } from "./rate.js"
 export { convertMinor, addDuration, addMonthsUtc, normalizeCurrency, normalizeRef, fiatDeclaration, fiatDecimals } from "./model.js"
 
-export type { CauseEvent, PeriodRecord, PeriodStatus, AccessRecord, BillingStateStore, BillingDeps, DeferredFact } from "./ports.js"
+export type { CauseEvent, PeriodRecord, PeriodStatus, AccessRecord, BillingStateStore, BillingDeps, DeferredFact, AccountLimit, AccountLimitEntry, AppendAccountLimit, BillingOverdraftStore } from "./ports.js"
+export { assertAccountLimit } from "./ports.js"
 export type {
   SettlementProvider,
   SettlementCapabilities,
