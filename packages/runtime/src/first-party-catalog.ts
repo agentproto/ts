@@ -19,53 +19,54 @@ export const FIRST_PARTY_CATALOG_ENTRIES: readonly AppCatalogEntry[] = [
     "description": "View and continue any agentproto daemon session's conversation in the Agentik chat UI (assistant-ui based). Pick a session from the live/recent list or deep-link with ?session=<id>; the page replays the session's full transcript, then follows it live over SSE, and lets you send follow-up prompts into the same session. Built on @agstudio/react-agentproto (SSE transcript projection, permission approval, thread list) and @agstudio/chat-starter's assistant-ui shell, reused almost as-is.",
     "source": {
       "kind": "agentapp",
-      "url": "https://github.com/agentproto/apps/releases/download/session-chat%400.1.4/session-chat-0.1.4.agentapp",
-      "sha256": "07d8d32167f599a1a03972fe8bc05fac83f123d8732882de1d553c3c74116a6c",
-      "version": "0.1.4",
-      "size": 518086
+      "url": "https://github.com/agentproto/apps/releases/download/session-chat%400.1.8/session-chat-0.1.8.agentapp",
+      "sha256": "68f477ac4de5489b65283cdd0efe3aa698880f86a0eb4a268b069b65ae0b0ab3",
+      "version": "0.1.8",
+      "size": 1160195
     },
-    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.4/icon.svg",
-    "version": "0.1.4",
+    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/icon.svg",
+    "version": "0.1.8",
     "tier": "bundle",
     "publisher": "Agentik",
+    "publisherUrl": "https://agentik.net",
     "license": {
       "kind": "free"
     },
     "tagline": "One chat window for every agent session, on your phone too.",
-    "longDescription": "Your agents run in many harnesses, terminals and machines, and it is easy to\nlose track of them. Session Chat puts every session on your daemon in one chat\nwindow.\n\n## From your phone\n\nSession Chat installs as a web app on your phone. Open it over the daemon's\nremote tunnel to read a session, answer the agent or send a new prompt from\nanywhere.\n\n## Any harness, one place\n\nStart a session with the harness, model, account and location you pick: this\nmachine or a sandbox. The sidebar follows sessions from every harness, such as\nClaude Code, Codex and OpenCode, so you read them all the same way.\n\n## What each session costs\n\nOpen the Stats tab on a session to see its model, cost, turns, tool calls and\nhow much of the context window is used. Token counts show up when the harness\nreports them.\n\n## Know when work finishes\n\nThe bell lists what happened on your daemon: sessions that finished or failed,\npull requests opened and merged, and push checks that passed or failed. You get\nnotified without keeping a terminal open.\n\n## Pick who pays\n\nChoose the account for each session when you start it, so a job runs on the\nsubscription or API key you want it to use.\n\n## And more\n\n- Change posture and effort in the middle of a session.\n- Schedule sessions to run on their own.\n- Queue prompts while the agent is still working.\n- Approve or deny permission requests right in the thread.\n\n## Requirements\n\nSession Chat talks to your local agentproto daemon. Its bundled agent runs on\nthe `mastra-agent` adapter: install it first with\n`agentproto install mastra-agent`.",
+    "longDescription": "Your agents run in many harnesses, terminals and machines, and it is easy to\nlose track of them. Session Chat puts every session on your daemon in one chat\nwindow.\n\n## From your phone\n\nSession Chat installs as a web app on your phone. Open it over the daemon's\nremote tunnel to read a session, answer the agent or send a new prompt from\nanywhere.\n\n![](screenshots/mobile.png)\n\n## Any harness, one place\n\nStart a session with the harness, model, account and location you pick: this\nmachine or a sandbox. The sidebar follows sessions from every harness, such as\nClaude Code, Codex and OpenCode, so you read them all the same way.\n\n![](screenshots/new-session.png)\n\n## What each session costs\n\nOpen the Stats tab on a session to see its model, cost, turns, tool calls and\nhow much of the context window is used. Token counts show up when the harness\nreports them.\n\n![](screenshots/stats.png)\n\n## Know when work finishes\n\nThe bell lists what happened on your daemon: sessions that finished or failed,\npull requests opened and merged, and push checks that passed or failed. You get\nnotified without keeping a terminal open.\n\n![](screenshots/notifications.png)\n\n## Pick who pays\n\nChoose the account for each session when you start it, so a job runs on the\nsubscription or API key you want it to use.\n\n## And more\n\n- Change posture and effort in the middle of a session.\n- Schedule sessions to run on their own.\n- Queue prompts while the agent is still working.\n- Approve or deny permission requests right in the thread.\n\n## Requirements\n\nSession Chat talks to your local agentproto daemon. It works with any harness\ninstalled on it, such as Claude Code, Codex or OpenCode.",
     "screenshots": [
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.4/conversation.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/conversation.png",
         "alt": "A finished session as a chat thread, with a reply that has bullet points, inline code and a markdown table, then a Done card and the composer below",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.4/mobile.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/mobile.png",
         "alt": "The same thread on a phone screen, with a compact header, the reply table, the Done card and the composer at the bottom",
         "width": 780,
         "height": 1688
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.4/new-session.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/new-session.png",
         "alt": "The new session dialog with the harness list open, showing Claude Code, OpenCode and other harnesses, above fields for model and account",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.4/sessions.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/sessions.png",
         "alt": "The sidebar filtered to two finished sessions, one from Claude Code and one from Codex, with recently used harness and model shortcuts above",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.4/stats.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/stats.png",
         "alt": "The Stats tab beside the thread, listing the session's model, cost, turns, tool calls, duration and context used",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.4/notifications.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/notifications.png",
         "alt": "The notifications bell open over the sidebar, with two entries named after their sessions, \"Export invoices to CSV\" and \"Add VAT and discounts to invoice-cli\", each marked Done with how long ago",
         "width": 1440,
         "height": 900
@@ -84,13 +85,13 @@ export const FIRST_PARTY_CATALOG_ENTRIES: readonly AppCatalogEntry[] = [
     "description": "Browse, install and update agentproto apps. Projects the daemon's catalog and installed app registry into one storefront (featured shelf, category filters, detail pages, install drawer, update badges) and dispatches the existing app_catalog / app_list / app_updates / app_install / app_resync / app_uninstall / app_ui_app verbs and its own app_store.scaffold tool. Installs keep the existing preview-then-confirm step (source URL, pinned digest or commit, and whether a build command runs) before any write. My apps opens a read-only Details page that reads the full app record and, through its own app_store.inspect tool, the files of an installed folder.",
     "source": {
       "kind": "agentapp",
-      "url": "https://github.com/agentproto/apps/releases/download/app-store%400.3.4/app-store-0.3.4.agentapp",
-      "sha256": "eda17837538ed3d06d839181ad2c657430c965209e265fe37a46ae50df37d764",
-      "version": "0.3.4",
-      "size": 56151
+      "url": "https://github.com/agentproto/apps/releases/download/app-store%400.3.5/app-store-0.3.5.agentapp",
+      "sha256": "683595987841d9dd93e5c585aae40a575cc8da8b11337e23a0eb1e56540bf9f4",
+      "version": "0.3.5",
+      "size": 53832
     },
-    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/app-store/0.3.4/icon.svg",
-    "version": "0.3.4",
+    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/app-store/0.3.5/icon.svg",
+    "version": "0.3.5",
     "tier": "bundle",
     "publisher": "agentproto",
     "publisherUrl": "https://agentproto.sh",

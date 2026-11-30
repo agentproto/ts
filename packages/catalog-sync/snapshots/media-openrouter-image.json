@@ -52,15 +52,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1374,
-            "win_rate": 56.4,
+            "elo": 1376,
+            "win_rate": 56.3,
             "rank": 3
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1328,
-            "win_rate": 61,
+            "elo": 1321,
+            "win_rate": 60.6,
             "rank": 3
           }
         ]
@@ -119,14 +119,14 @@
             "arena": "models",
             "category": "image",
             "elo": 1401,
-            "win_rate": 59.9,
+            "win_rate": 59.7,
             "rank": 2
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1337,
-            "win_rate": 62.4,
+            "elo": 1336,
+            "win_rate": 62.7,
             "rank": 1
           }
         ]
@@ -168,47 +168,6 @@
       "supported_voices": null,
       "knowledge_cutoff": null,
       "expiration_date": null,
-      "links": {
-        "details": "/api/v1/models/recraft/recraft-v4.1-flash-v2-20261113/endpoints"
-      },
-      "endpoints": [
-        "/api/v1/images"
-      ]
-    },
-    {
-      "id": "recraft/recraft-v4.1-flash-v2:free",
-      "canonical_slug": "recraft/recraft-v4.1-flash-v2-20261113",
-      "hugging_face_id": null,
-      "name": "Recraft: Recraft V4.1 Flash V2 (free)",
-      "created": 1794608385,
-      "description": "Recraft V4.1 Flash V2 is a text-to-image model from Recraft, an updated version of [Recraft V4.1 Flash](/recraft/recraft-v4.1-flash) in the speed tier of the V4.1 family. It is suited for rapid...",
-      "context_length": 65536,
-      "architecture": {
-        "modality": "text->image",
-        "input_modalities": [
-          "text"
-        ],
-        "output_modalities": [
-          "image"
-        ],
-        "tokenizer": "Other",
-        "instruct_type": null
-      },
-      "pricing": {
-        "prompt": "0",
-        "completion": "0"
-      },
-      "top_provider": {
-        "context_length": 65536,
-        "max_completion_tokens": 58982,
-        "is_moderated": false
-      },
-      "per_request_limits": null,
-      "supported_parameters": [],
-      "default_parameters": {},
-      "supported_voices": null,
-      "knowledge_cutoff": null,
-      "expiration_date": "2026-11-28",
       "links": {
         "details": "/api/v1/models/recraft/recraft-v4.1-flash-v2-20261113/endpoints"
       },
@@ -1180,15 +1139,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1363,
-            "win_rate": 59.1,
+            "elo": 1364,
+            "win_rate": 58.7,
             "rank": 4
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1273,
-            "win_rate": 50.7,
+            "elo": 1274,
+            "win_rate": 51,
             "rank": 6
           },
           {
@@ -1261,14 +1220,14 @@
             "arena": "models",
             "category": "image",
             "elo": 1349,
-            "win_rate": 58.3,
+            "win_rate": 57.8,
             "rank": 5
           },
           {
             "arena": "models",
             "category": "imageediting",
             "elo": 1283,
-            "win_rate": 55.9,
+            "win_rate": 55.8,
             "rank": 4
           },
           {
@@ -1766,54 +1725,6 @@
       "expiration_date": null,
       "links": {
         "details": "/api/v1/models/qwen/qwen-image-3-pro-20260805/endpoints"
-      },
-      "endpoints": [
-        "/api/v1/images"
-      ]
-    },
-    {
-      "id": "microsoft/mai-image-2.5-pro",
-      "canonical_slug": "microsoft/mai-image-2.5-pro-20260723",
-      "hugging_face_id": null,
-      "name": "Microsoft AI: MAI-Image-2.5 Pro",
-      "created": 1784827701,
-      "description": "Microsoft AI's MAI-Image-2.5 is a high-quality image generation model available via Azure AI Foundry. It produces photorealistic and artistic images from text prompts with support for various aspect ratios.",
-      "context_length": 4096,
-      "architecture": {
-        "modality": "text+image->image",
-        "input_modalities": [
-          "text",
-          "image"
-        ],
-        "output_modalities": [
-          "image"
-        ],
-        "tokenizer": "Other",
-        "instruct_type": null
-      },
-      "pricing": {
-        "prompt": "0.000005",
-        "completion": "0",
-        "image_token": "0.000108",
-        "image_output": "0.000108"
-      },
-      "top_provider": {
-        "context_length": 4096,
-        "max_completion_tokens": 1024,
-        "is_moderated": false
-      },
-      "per_request_limits": null,
-      "supported_parameters": [
-        "max_completion_tokens",
-        "max_tokens",
-        "temperature"
-      ],
-      "default_parameters": {},
-      "supported_voices": null,
-      "knowledge_cutoff": null,
-      "expiration_date": "2026-11-27",
-      "links": {
-        "details": "/api/v1/models/microsoft/mai-image-2.5-pro-20260723/endpoints"
       },
       "endpoints": [
         "/api/v1/images"
@@ -2478,86 +2389,6 @@
           "low"
         ],
         "default_effort": "medium"
-      }
-    },
-    {
-      "id": "microsoft/mai-image-2.5",
-      "canonical_slug": "microsoft/mai-image-2.5",
-      "hugging_face_id": null,
-      "name": "Microsoft AI: MAI-Image-2.5",
-      "created": 1780424896,
-      "description": "Microsoft AI's MAI-Image-2.5 is a high-quality image generation model available via Azure AI Foundry. It produces photorealistic and artistic images from text prompts with support for various aspect ratios.",
-      "context_length": 4096,
-      "architecture": {
-        "modality": "text+image->image",
-        "input_modalities": [
-          "text",
-          "image"
-        ],
-        "output_modalities": [
-          "image"
-        ],
-        "tokenizer": "Other",
-        "instruct_type": null
-      },
-      "pricing": {
-        "prompt": "0.000005",
-        "completion": "0",
-        "image_token": "0.000047",
-        "image_output": "0.000047"
-      },
-      "top_provider": {
-        "context_length": 4096,
-        "max_completion_tokens": 1024,
-        "is_moderated": false
-      },
-      "per_request_limits": null,
-      "supported_parameters": [
-        "max_completion_tokens",
-        "max_tokens",
-        "temperature"
-      ],
-      "default_parameters": {},
-      "supported_voices": null,
-      "knowledge_cutoff": null,
-      "expiration_date": "2026-11-27",
-      "links": {
-        "details": "/api/v1/models/microsoft/mai-image-2.5/endpoints"
-      },
-      "endpoints": [
-        "/api/v1/images"
-      ],
-      "benchmarks": {
-        "design_arena": [
-          {
-            "arena": "models",
-            "category": "graphicdesign",
-            "elo": 1268,
-            "win_rate": 52.3,
-            "rank": 6
-          },
-          {
-            "arena": "models",
-            "category": "image",
-            "elo": 1277,
-            "win_rate": 54.4,
-            "rank": 8
-          },
-          {
-            "arena": "models",
-            "category": "imageediting",
-            "elo": 1251,
-            "win_rate": 52.3,
-            "rank": 7
-          },
-          {
-            "arena": "models",
-            "category": "logo",
-            "elo": 1288,
-            "win_rate": 53.6,
-            "rank": 5
-          }
-        ]
       }
     },
     {
@@ -3609,7 +3440,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1243,
+            "elo": 1242,
             "win_rate": 54.7,
             "rank": 9
           },
@@ -4312,7 +4143,7 @@
       ]
     }
   ],
-  "total_count": 74,
+  "total_count": 71,
   "links": {
     "next": null
   }

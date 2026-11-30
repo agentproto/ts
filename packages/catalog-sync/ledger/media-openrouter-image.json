@@ -91,14 +91,6 @@
     "hash": "f2d83a7d441a7b233705748f155a4283f576368d5e0d8c3f2e99e51c64bbde4b",
     "fetchedAt": "2026-11-02"
   },
-  "microsoft/mai-image-2.5": {
-    "hash": "3ae8511bc15b075269df1fe486a1b06cf34429aa129453de6775be23776685d7",
-    "fetchedAt": "2026-11-02"
-  },
-  "microsoft/mai-image-2.5-pro": {
-    "hash": "a8c0e1a1565b7c2e5d61daae229565db15321bb4c17ea2de636157c5dc4b1a57",
-    "fetchedAt": "2026-11-02"
-  },
   "microsoft/mai-image-2.6": {
     "hash": "954bc7869d8a7eadbe1396f4ab99a42b7b91b8eadee075a6e438892b1e816b4a",
     "fetchedAt": "2026-11-02"

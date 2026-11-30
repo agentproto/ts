@@ -30,8 +30,6 @@ export const OPENROUTER_IMAGE_PRICING: Record<string, MediaPricing> = {
   "krea/krea-2-medium": { unit: "per_token", priceUsd: 0.000007186, source: "openrouter", fetchedAt: "2026-11-02" },
   "krea/krea-2-medium-turbo": { unit: "per_token", priceUsd: 0.000003593, source: "openrouter", fetchedAt: "2026-11-02" },
   "meta/muse-image": { unit: "per_token", priceUsd: 0.000002395, source: "openrouter", fetchedAt: "2026-11-02" },
-  "microsoft/mai-image-2.5": { unit: "per_token", priceUsd: 0.000047, source: "openrouter", fetchedAt: "2026-11-02" },
-  "microsoft/mai-image-2.5-pro": { unit: "per_token", priceUsd: 0.000108, source: "openrouter", fetchedAt: "2026-11-02" },
   "microsoft/mai-image-2.6": { unit: "per_token", priceUsd: 0.000038, source: "openrouter", fetchedAt: "2026-11-02" },
   "microsoft/mai-image-2.6-flash": { unit: "per_token", priceUsd: 0.000019, source: "openrouter", fetchedAt: "2026-11-02" },
   "microsoft/mai-image-2.7": { unit: "per_token", priceUsd: 0.000034, source: "openrouter", fetchedAt: "2026-11-20" },
