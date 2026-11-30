@@ -19,6 +19,7 @@
     "ap-tunnels",
     "ap-adapters",
     "ap-models-auth",
+    "ap-desktop",
     "ap-apps",
     "ap-workflows",
     "ap-transmit",
