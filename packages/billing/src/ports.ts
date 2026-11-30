@@ -178,11 +178,15 @@ export interface BillingOverdraftStore {
 
 /**
  * The asset of a limit, normalised (rule 22): `aip://49/USD`, `USD` and `usd` are one asset, so one history.
- * A bare three-letter code is a currency and stored upper case; any other reference keeps its case.
+ * A bare three-letter code is read as a currency and stored upper case; any other reference keeps its case.
+ * Rule 22 only speaks of currencies and a store cannot know whether an asset is fiat, so a non-fiat
+ * three-letter asset (`gem`, `GEM`) merges too: name such assets with more than three letters or a
+ * `aip://49/` form that is not a bare code. An empty reference is refused (RangeError).
  * Every store applies it before keying, inserting or selecting.
  */
 export function normalizeLimitAsset(asset: string): string {
   const ref = normalizeRef(asset)
+  if (ref === "") throw new RangeError(`Invalid account limit asset: ${JSON.stringify(asset)} (empty reference)`)
   return /^[A-Za-z]{3}$/.test(ref) ? normalizeCurrency(ref) : ref
 }
 
