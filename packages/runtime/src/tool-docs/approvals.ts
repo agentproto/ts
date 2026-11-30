@@ -97,7 +97,8 @@ export const approvalsToolDoc = defineToolFamilyDoc({
             "Returns the record as soon as it leaves `pending`, or after 30 seconds with `status` still `pending`.",
         },
       ],
-      returns: "The approval's current record, whether or not it was decided: read `status`.",
+      returns:
+        "The approval's current record, whether or not it was decided: read `status`. An unknown `id` returns `{ error: \"approval_not_found\" }` as a result, not a thrown error.",
       pitfalls: [
         "`timeoutMs` is 0 to 45000 and defaults to 45000; a longer wait is a loop of calls, not a bigger number.",
         "Returning is not deciding: a call that timed out returns a still `pending` record, and `expired`, `cancelled` and `denied` also end the wait.",
