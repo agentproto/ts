@@ -1,5 +1,6 @@
 export { createHolds } from "./holds.js"
 export type { HoldDeps, HoldOptions, HoldDraw, HoldRef, HoldResult, SettleResult, ReconcileResult, CheckpointAction, HoldEngine } from "./holds.js"
+export { drawOrder, availableOn, ownedOn, isOverdraftLot } from "./order.js"
 export { createPricer, usageProblems, assertMarginFloors } from "./price.js"
 export type { PricerDeps, Pricer } from "./price.js"
 export { createPreflight, preflightModeOf, payerStrategyOf } from "./preflight.js"
