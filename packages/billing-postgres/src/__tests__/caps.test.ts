@@ -119,7 +119,7 @@ describe.skipIf(URL === "")("cap admission on Postgres, two connections", () => 
     await pool.query(`DROP SCHEMA IF EXISTS ${pre} CASCADE`)
     await pool.query(`CREATE SCHEMA ${pre}`)
     try {
-      expect(await applyMigrations(pool, { schema: pre, tablePrefix: "p_" })).toEqual([1, 2, 3, 4, 5])
+      expect(await applyMigrations(pool, { schema: pre, tablePrefix: "p_" })).toEqual([1, 2, 3, 4, 5, 6])
       const tables = await pool.query(`SELECT tablename FROM pg_tables WHERE schemaname = $1`, [pre])
       for (const t of ["p_cap_usage", "p_cap_guard", "p_account_limit", "p_schema_version"]) expect(tables.rows.map(r => r.tablename)).toContain(t)
       const indexes = await pool.query(`SELECT indexname FROM pg_indexes WHERE schemaname = $1`, [pre])

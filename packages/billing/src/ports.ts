@@ -6,7 +6,6 @@
 import type { WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, StoragePort } from "@agentproto/wallet/ports"
 import type { BillingHandle } from "./define-billing-manifest.js"
-import { normalizeCurrency, normalizeRef } from "./model.js"
 import type { DisputeFact, RefundFact, RefundReversedFact } from "./settlement.js"
 
 /**
@@ -185,25 +184,37 @@ export interface BillingOverdraftStore {
   listAccountLimitHistory(accountId: string, asset: string): Promise<AccountLimitEntry[]>
 }
 
+/** A ref that does not survive the normalisation of rule 22: the store refuses it and writes nothing. */
+export class InvalidLimitAssetError extends RangeError {
+  readonly code = "INVALID_LIMIT_ASSET"
+  constructor(readonly asset: string) {
+    super(`Invalid asset ref: ${JSON.stringify(asset)} (AIP-74 rule 22: after the lower-case aip://49/ prefix is removed and ASCII upper-cased, it must match ^[A-Z0-9][A-Z0-9_]{1,79}$)`)
+    this.name = "InvalidLimitAssetError"
+  }
+}
+
+const ASSET_FORM = /^[A-Z0-9][A-Z0-9_]{1,79}$/
+
 /**
- * The asset of a limit, normalised (rule 22): the `aip://49/` prefix is removed, surrounding spaces
- * are trimmed, and a bare three-letter code is upper-cased. `aip://49/usd`, `USD` and `usd` are one asset.
- * Any other reference keeps its case.
+ * The asset of a limit, normalised by rule 22 of AIP-74, in this order. (1) The prefix `aip://49/` is removed;
+ * it is recognised in lower case only, so `AIP://49/USD` and any other scheme fail the pattern below.
+ * (2) The rest is upper-cased, ASCII only: `a-z` becomes `A-Z` and nothing else changes (no Unicode case
+ * mapping: `ı`, `ſ`, `ß` and `ﬁ` stay and fail the pattern). (3) The whole result must match
+ * `^[A-Z0-9][A-Z0-9_]{1,79}$`, a full match; any other ref (empty, one character, a leading `_`, a `:`, `/`
+ * or `-`, a space) throws `InvalidLimitAssetError`. EVERY ref is normalised, not only currency codes:
+ * case never tells two assets apart, so `app_credits`, `APP_CREDITS` and `aip://49/app_credits` are one
+ * asset and one history. Every store applies it before keying, inserting or selecting, reads included.
  *
- * Rule 22 then calls an asset FIAT when the normalised ref is exactly three letters A-Z, whatever the
- * declaration: so `gem`, `GEM` and `aip://49/gem` all become `GEM`, which is of fiat form, and a
- * non-fiat asset of three letters does not exist. A credit takes the `<ORIGIN>_<SYMBOL>` form
- * (`APP_CREDITS`, `XP`, `G3M`). The stores refuse a limit on a fiat form (`limitWriteAsset`).
- * An empty reference (`""`, spaces, `aip://49/`) is refused with a RangeError.
- * Every store applies it before keying, inserting or selecting.
+ * Rule 22 then calls an asset FIAT when the normalised ref is exactly three letters A-Z, whatever its
+ * declaration: `gem`, `GEM` and `aip://49/gem` are all `GEM`, of fiat form, and a non-fiat asset of three
+ * letters does not exist (a credit takes the `<ORIGIN>_<SYMBOL>` form: `APP_CREDITS`, `XP`, `G3M`, `3M`).
+ * The stores refuse a limit on a fiat form (`limitWriteAsset`).
  */
 export function normalizeLimitAsset(asset: string): string {
-  const ref = normalizeRef(asset.trim()).trim()
-  if (ref === "") throw new RangeError(`Invalid account limit asset: ${JSON.stringify(asset)} (empty reference)`)
-  // Rule 22 tests the form AFTER upper-casing: `ıxx` (dotless i) and `ſxx` (long s) become `IXX` and `SXX`,
-  // so they are fiat form too. Testing the form before upper-casing would store them as they are.
-  const upper = normalizeCurrency(ref)
-  return /^[A-Z]{3}$/.test(upper) ? upper : ref
+  const bare = asset.startsWith("aip://49/") ? asset.slice("aip://49/".length) : asset
+  const upper = bare.replace(/[a-z]/g, c => String.fromCharCode(c.charCodeAt(0) - 32))
+  if (!ASSET_FORM.test(upper)) throw new InvalidLimitAssetError(asset)
+  return upper
 }
 
 /**

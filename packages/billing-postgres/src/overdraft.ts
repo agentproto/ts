@@ -32,7 +32,9 @@ export class PostgresOverdraftStore implements BillingOverdraftStore {
 
   /**
    * Joins the transaction of a running `withAccount` unit: `client` is the unit's connection, already
-   * past BEGIN, and `accountId` is the unit's account. Outside a transaction every statement commits
+   * past BEGIN, and `accountId` is the unit's account. The unit's transaction must run in READ COMMITTED,
+   * as `withAccount` of the Postgres storage does: under repeatable read or serializable its snapshot
+   * would predate the account row lock and a read of the limit could be stale. Outside a transaction every statement commits
    * alone and the lock is released at once, so joining means nothing there.
    * A change for another account is refused (A-UNIT clause 2); the transaction, and its lock, end with the unit.
    */
