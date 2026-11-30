@@ -60,7 +60,18 @@
       "type": "object",
       "description": "Fixed configuration, never a live exchange rate: anchor units per one unit of the local currency (EUR: 1.18 means 1 EUR = 1.18 USD when the anchor is USD). Entry rate of a fiat F = anchor.creditsPerUnit x fx[F] (rule 26).",
       "propertyNames": { "$ref": "#/$defs/currency" },
-      "additionalProperties": { "type": "number", "exclusiveMinimum": 0 }
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "number", "exclusiveMinimum": 0 },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source"],
+            "description": "The number is supplied by the host at start-up, under this source id (`defineBillingManifest(def, { fxRates: { <source>: 1.18 } })`). A source with no positive finite value is refused at start-up.",
+            "properties": { "source": { "type": "string", "minLength": 1 } }
+          }
+        ]
+      }
     },
     "spendOrder": {
       "type": "array",

@@ -46,6 +46,12 @@ export interface PaymentFact {
    * owed (rule 4), and no credit is given.
    */
   unsupported?: string
+  /**
+   * The id of the checkout quote (`CheckoutRequest.quoteId`) the rail carried
+   * back. Present: a prepaid payment converts at that quote's frozen ratio.
+   * Absent: a direct payment, converted at the manifest's ratio (compatible).
+   */
+  quote?: string
 }
 
 /**
@@ -187,6 +193,8 @@ export interface CheckoutRequest {
   amountMinor?: number
   currency?: string
   payer?: CheckoutPayer
+  /** Set by `openQuotedCheckout`: the provider carries it to the rail and back into the payment fact (`PaymentFact.quote`). */
+  quoteId?: string
 }
 
 export type CheckoutOutcome =

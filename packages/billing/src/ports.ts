@@ -79,6 +79,42 @@ export interface BillingStateStore {
   deferFact?(paymentMovement: string, fact: DeferredFact): Promise<void>
   /** Optional. Remove and return the facts kept for a payment, in any order. */
   takeDeferred?(paymentMovement: string): Promise<DeferredFact[]>
+  /**
+   * Optional, as a pair. Keep a checkout quote, durably, BEFORE the rail is
+   * called, and read it back by id at confirmation, after any restart. A quote
+   * is immutable: `putQuote` of an id already kept changes nothing. A store
+   * without the pair cannot confirm a quoted payment: the fact is refused and
+   * its money is owed (rule 4), never converted at the current rate.
+   */
+  putQuote?(q: CheckoutQuote): Promise<void>
+  getQuote?(id: string): Promise<CheckoutQuote | null>
+}
+
+/**
+ * The server-side terms of one prepaid checkout, frozen when it is opened. The
+ * confirming payment is converted with `ratio`, never with the rate of the day.
+ */
+export interface CheckoutQuote {
+  /** Opaque, unguessable. Carried to the rail with the checkout and back in the verified fact. */
+  readonly id: string
+  readonly rail: string
+  readonly offerId: string
+  readonly accountId: string
+  readonly conversionId: string
+  /** Fiat currency of the price (upper case). */
+  readonly currency: string
+  /** Price in minor units, or the buyer amount asked for. */
+  readonly amountMinor: number
+  /** Effective ratio: destination major units per source major unit, as derived when the quote was made. */
+  readonly ratio: number
+  /** Source and destination asset identities, with their decimals. */
+  readonly fromAsset: string
+  readonly toAsset: string
+  readonly fromDecimals: number
+  readonly toDecimals: number
+  readonly createdAt: number
+  /** The rail's own reference of the checkout, once the rail answered. */
+  readonly railRef?: string
 }
 
 /** A fact that names a payment: what `deferFact` keeps. */

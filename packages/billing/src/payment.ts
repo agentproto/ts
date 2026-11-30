@@ -26,7 +26,8 @@ import type { StoragePort } from "@agentproto/wallet/ports"
 import type { BillingHandle } from "./define-billing-manifest.js"
 import type { Offer } from "./types.js"
 import { addDuration, convertMinor, fiatPartition, isFiatRef, normalizeCurrency, normalizeRef } from "./model.js"
-import type { BillingDeps, CauseEvent, PeriodRecord } from "./ports.js"
+import type { BillingDeps, CauseEvent, CheckoutQuote, PeriodRecord } from "./ports.js"
+import { quoteMismatch } from "./quote.js"
 import { dropEvents, graceMsOf, periodBounds, dueDrops } from "./periods.js"
 import type { PaymentFact } from "./settlement.js"
 
@@ -60,7 +61,7 @@ export function accountIdFor(manifest: BillingHandle, owner: Record<string, stri
 }
 
 /** Step 1. Pure. */
-export function checkPayment(manifest: BillingHandle, fact: PaymentFact): CheckResult {
+export function checkPayment(manifest: BillingHandle, fact: PaymentFact, quote?: CheckoutQuote | null, accountId?: string): CheckResult {
   // The rail could not tie this money to one offer and one payer: owed, never credited.
   if (typeof fact.unsupported === "string") return { ok: false, reason: `the rail cannot apply this payment: ${fact.unsupported || "unsupported"}` }
   const offer = manifest.derived.offers.get(fact.offerId)
@@ -96,6 +97,14 @@ export function checkPayment(manifest: BillingHandle, fact: PaymentFact): CheckR
     if (!c) return { ok: false, reason: `unknown conversion '${offer.convert}'` }
     if (!c.enabled) return { ok: false, reason: `conversion '${c.id}' is disabled` }
     if (c.rail !== fact.rail) return { ok: false, reason: `conversion '${c.id}' runs on rail '${c.rail}', not '${fact.rail}'` }
+    // A quoted checkout converts at its frozen terms only. A quote the fact names and that is missing or
+    // does not match is refused (rule 4: owed), never converted at the current rate.
+    if (fact.quote !== undefined) {
+      if (!quote) return { ok: false, reason: `checkout quote '${fact.quote}' is not found` }
+      const bad = quote.id !== fact.quote ? `quote '${quote.id}' is not '${fact.quote}'` : quoteMismatch(manifest, fact, accountId ?? quote.accountId, quote)
+      if (bad) return { ok: false, reason: bad }
+      if (quote.amountMinor !== listed) return { ok: false, reason: `amount ${listed} differs from the quoted amount ${quote.amountMinor}` }
+    }
   }
   return { ok: true, offer }
 }
@@ -124,6 +133,7 @@ export function planPayment(
   fact: PaymentFact,
   accountId: string,
   continuesAt?: number,
+  quote?: CheckoutQuote | null,
 ): { check: CheckResult; events: CauseEvent[]; period?: PeriodRecord; access?: { features: string[] } } {
   const m = fact.movement
   const cur = normalizeCurrency(fact.currency)
@@ -144,7 +154,7 @@ export function planPayment(
       origin: "payment",
     },
   ]
-  const check = checkPayment(manifest, fact)
+  const check = checkPayment(manifest, fact, quote, accountId)
   if (!check.ok) return { check, events }
   const offer = check.offer
   const burn = (id: string, amount: number): CauseEvent => ({
@@ -163,7 +173,9 @@ export function planPayment(
   if (offer.price.model === "prepaid-pool") {
     const c = manifest.derived.conversions.get(offer.convert!)!
     const input = manifest.taxBasis === "net" ? fact.amountMinor - fact.taxMinor : fact.amountMinor
-    const out = convertMinor(input, c.ratio, c.fromDecimals, c.toDecimals)
+    // The frozen quote, when the payment names one; the manifest's ratio for a direct payment.
+    const q = fact.quote !== undefined ? quote : undefined
+    const out = q ? convertMinor(input, q.ratio, q.fromDecimals, q.toDecimals) : convertMinor(input, c.ratio, c.fromDecimals, c.toDecimals)
     const part = manifest.derived.partitions.get(c.mintPartition)
     const restriction: Restriction = meet(part?.restriction ?? [], c.edge.addsRestriction ?? [])
     const expiresAt = expiryOf(c.expires, part?.defaultTtlMs, fact.paidAt)
@@ -344,7 +356,9 @@ export async function applyPayment(deps: BillingDeps, fact: PaymentFact): Promis
       const prior = (await deps.state.listPeriods({ accountId, offerId: fact.offerId }))
         .filter(p => p.status !== "closed" && p.id !== fact.movement)
         .sort((a, b) => b.endAt - a.endAt)[0]
-      const plan = planPayment(manifest, fact, accountId, prior && prior.endAt + prior.graceMs > fact.paidAt ? prior.endAt : undefined)
+      // The quote is read from the durable store, not from memory: it must survive a restart.
+      const quote = fact.quote !== undefined && deps.state.getQuote ? await deps.state.getQuote(fact.quote) : null
+      const plan = planPayment(manifest, fact, accountId, prior && prior.endAt + prior.graceMs > fact.paidAt ? prior.endAt : undefined, quote)
       // Nothing more to write once the effect is there, or while the facts stay incomplete.
       const replay = effectDone || (fiat !== undefined && !plan.check.ok)
       const toWrite = fiat ? plan.events.filter(e => e.id !== fiat.id) : plan.events

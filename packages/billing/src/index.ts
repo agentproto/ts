@@ -11,14 +11,14 @@
 export const SPEC_NAME = "billing/v1" as const
 export const SPEC_VERSION = "0.4.0" as const
 
-export { defineBillingManifest, manifestProblems, normalizeManifest, deriveManifest } from "./define-billing-manifest.js"
+export { defineBillingManifest, resolveFx, manifestProblems, normalizeManifest, deriveManifest } from "./define-billing-manifest.js"
 export type { BillingHandle, BillingDerived, DerivedConversion, DefineBillingManifestOptions } from "./define-billing-manifest.js"
 export { billingFrontmatterSchema, type BillingFrontmatter } from "./schema.js"
 export type { BillingDefinition, Offer, Grant, Conversion } from "./types.js"
 export { entryRatio } from "./rate.js"
 export { convertMinor, addDuration, addMonthsUtc, normalizeCurrency, normalizeRef, fiatDeclaration, fiatDecimals } from "./model.js"
 
-export type { CauseEvent, PeriodRecord, PeriodStatus, AccessRecord, BillingStateStore, BillingDeps, DeferredFact } from "./ports.js"
+export type { CauseEvent, PeriodRecord, PeriodStatus, AccessRecord, BillingStateStore, BillingDeps, DeferredFact, CheckoutQuote } from "./ports.js"
 export type {
   SettlementProvider,
   SettlementCapabilities,
@@ -41,6 +41,7 @@ export { defaultRailEnv } from "./settlement.js"
 export { assertRailCapabilities, railCapabilityProblems, railsOfOffer } from "./capabilities.js"
 export { assertReturnUrl } from "./return-url.js"
 
+export { openQuotedCheckout } from "./quote.js"
 export { applyPayment, planPayment, checkPayment, accountIdFor, bonusPercent, traceOf, listOwed } from "./payment.js"
 export type { PaymentOutcome, CheckResult, OwedEntry } from "./payment.js"
 export { applyRefund, applyRefundReversal, applyDispute, planReclaim, takenBackMinor } from "./reclaim.js"

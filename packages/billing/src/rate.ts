@@ -8,5 +8,5 @@ export function entryRatio(def: Pick<BillingDefinition, "anchor" | "fx">, curren
   const anchorCur = normalizeCurrency(def.anchor.currency)
   if (code === anchorCur) return roundRatio(def.anchor.creditsPerUnit)
   const fx = Object.entries(def.fx ?? {}).find(([k]) => normalizeCurrency(k) === code)?.[1]
-  return fx === undefined ? null : roundRatio(def.anchor.creditsPerUnit * fx)
+  return typeof fx !== "number" ? null : roundRatio(def.anchor.creditsPerUnit * fx)
 }

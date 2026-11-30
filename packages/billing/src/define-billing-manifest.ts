@@ -61,6 +61,36 @@ export interface DefineBillingManifestOptions {
   strategies?: readonly string[]
   /** Oracle rates by source id, for the no-arbitrage check. An oracle edge with no entry is skipped. */
   oracleRates?: Readonly<Record<string, number>>
+  /**
+   * Host-supplied fx numbers by source id, for `fx: { EUR: { source: "eur-usd" } }`.
+   * Every source a manifest names MUST have a positive finite value here: the
+   * handle is refused at start-up otherwise. The values are copied and frozen
+   * into the handle; nothing reads them again afterwards.
+   */
+  fxRates?: Readonly<Record<string, number>>
+}
+
+/**
+ * Replace every `{ source }` of `fx` by the host's number. Pure. A source with
+ * no positive finite value is a problem (fail-fast), never a silent default.
+ */
+export function resolveFx(def: BillingDefinition, fxRates: Readonly<Record<string, number>> = {}): { def: BillingDefinition; problems: string[] } {
+  const problems: string[] = []
+  if (!def.fx) return { def, problems }
+  const fx: Record<string, number> = {}
+  for (const [k, v] of Object.entries(def.fx as Record<string, unknown>)) {
+    if (typeof v === "number") {
+      fx[k] = v
+    } else if (v !== null && typeof v === "object" && typeof (v as { source?: unknown }).source === "string") {
+      const source = (v as { source: string }).source
+      const n = Object.prototype.hasOwnProperty.call(fxRates, source) ? fxRates[source] : undefined
+      if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) problems.push(`fx.${k}: source '${source}' has no positive finite rate in fxRates`)
+      else fx[k] = n
+    } else {
+      fx[k] = v as number // left to the shape check
+    }
+  }
+  return { def: { ...def, fx } as BillingDefinition, problems }
 }
 
 /** Rule 22: refs without `aip://49/`, currency codes upper case. Pure, returns a new object. */
@@ -307,7 +337,10 @@ export function deriveManifest(def: BillingDefinition, opts: DefineBillingManife
  * the diagnostic of a malformed file. The cross-reference rules of AIP-74 rule
  * 21 and the arbitrage check of rule 14 then run on the normalised document.
  */
-export function defineBillingManifest(def: BillingDefinition, opts: DefineBillingManifestOptions = {}): BillingHandle {
+export function defineBillingManifest(input: BillingDefinition, opts: DefineBillingManifestOptions = {}): BillingHandle {
+  // Fail-fast on an fx source with no host rate, before anything is derived.
+  const { def, problems: fxProblems } = resolveFx(input, opts.fxRates)
+  if (fxProblems.length > 0) throw new Error(`defineBillingManifest (AIP-74): ${fxProblems.join("; ")}`)
   return createDoctype<BillingDefinition, BillingHandle>({
     aip: 74,
     name: "billingManifest",
@@ -326,7 +359,8 @@ export function defineBillingManifest(def: BillingDefinition, opts: DefineBillin
     },
     build(d) {
       const normalized = normalizeManifest(d)
-      return { ...normalized, derived: deriveManifest(normalized, opts) } as BillingHandle
+      const frozen = normalized.fx ? { ...normalized, fx: Object.freeze({ ...normalized.fx }) } : normalized
+      return { ...frozen, derived: deriveManifest(frozen, opts) } as BillingHandle
     },
   })(def)
 }
