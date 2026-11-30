@@ -1,0 +1,90 @@
+name: Deploy pair page
+
+# The per-daemon pair page (packages/pair-page) is served by a Cloudflare
+# Worker. Merging a fix to main never reached it, because the deploy was a
+# manual `wrangler deploy`: a deployed page can lag the source and pairings
+# then lose their recovery code. This workflow deploys on every push to main
+# that touches the page or what it bundles, then fails if the served bundle
+# does not carry the recovery code.
+#
+# Needs repository secrets CLOUDFLARE_API_TOKEN (Workers Scripts: Edit on the
+# account, Workers Routes: Edit on the zone) and CLOUDFLARE_ACCOUNT_ID.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/pair-page/**"
+      - "packages/pairing/**"
+      - "packages/rendezvous/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/deploy-pair-page.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never cancel a deploy in flight; queue the next one.
+concurrency:
+  group: deploy-pair-page
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and deploy Worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Check secrets
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID" \
+            || { echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID repository secrets are missing"; exit 1; }
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The page imports @agentproto/pairing through its dist/: build the
+      # workspace dependencies first, then the page.
+      - name: Build dependencies
+        run: pnpm --filter "@agentproto/pair-page^..." build
+
+      - name: Test
+        run: pnpm --filter @agentproto/pair-page test
+
+      - name: Build page
+        run: pnpm --filter @agentproto/pair-page build
+
+      - name: Deploy Worker
+        working-directory: packages/pair-page
+        run: npx --yes wrangler@4 deploy
+
+      # Fail the run if the live bundle lacks the recovery code (the symbol is
+      # the IndexedDB database name written by src/lib/recovery.ts). Uses a
+      # throwaway host: any 32-hex label is a valid daemon origin.
+      - name: Smoke test served bundle
+        run: |
+          host="00000000000000000000000000000000.agentproto.cloud"
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o page.html -w '%{http_code}' "https://$host/pair" || true)
+            asset=$(grep -oE '/assets/app-[A-Z0-9]+\.js' page.html | head -1 || true)
+            if [ "$code" = 200 ] && [ -n "$asset" ] \
+              && curl -fsS "https://$host$asset" | grep -q 'agentproto-pair-recovery'; then
+              echo "served $asset carries the recovery code"; exit 0
+            fi
+            echo "attempt $i: status=$code asset=${asset:-none}"; sleep 10
+          done
+          echo "::error::served pair page is missing the recovery code"; exit 1
