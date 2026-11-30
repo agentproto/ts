@@ -86,14 +86,16 @@ export type DebitRule = Rule<DebitContext, DebitDecision> & {
 /**
  * The slice of the account's history a rule asks to see: `sinceMs` bounds how
  * far back (events with `occurredAt > now − sinceMs`), `limit` caps how many
- * of the most recent events reach the rule. Both absent (an empty object):
- * the whole journal, what every rule received before windows existed — the
- * whole is asked for, never assumed.
+ * of the most recent events reach the rule (`0`: none). Both absent (an empty
+ * object): the whole journal, what every rule received before windows existed
+ * — the whole is asked for, never assumed. An invalid window (a negative or
+ * fractional `limit`, a negative `sinceMs`) refuses at construction, with the
+ * other rule problems.
  */
 export interface DebitHistoryWindow {
   /** Only events after `now − sinceMs`. Absent: no time bound. */
   sinceMs?: number
-  /** At most the last `limit` events, in occurrence order. Absent: no count bound. */
+  /** At most the last `limit` events, in occurrence order. Absent: no count bound. `0`: no events. */
   limit?: number
 }
 
@@ -142,7 +144,8 @@ function historyFor(journal: readonly WalletEvent[], window: DebitHistoryWindow 
   const sinceMs = window.sinceMs
   const since = sinceMs !== undefined ? journal.filter(e => e.occurredAt > now - sinceMs) : journal
   const limit = window.limit
-  const capped = limit !== undefined && since.length > limit ? since.slice(-limit) : since
+  // `slice(-0)` would return everything, so the `0` window is empty by hand.
+  const capped = limit === undefined ? since : limit === 0 ? [] : since.slice(-limit)
   return deepFreeze(structuredClone(capped))
 }
 
@@ -154,6 +157,14 @@ const burnId = (key: string, lotId: string) => `${key}:burn:${lotId}`
 export function createDebit(deps: DebitDeps, opts: DebitOptions): DebitEngine {
   const rules = opts.rules ?? []
   const problems = ruleProblems(rules as readonly Rule<never, unknown>[])
+  // A window the engine cannot honour is a caller bug, not a policy: it is
+  // refused with the other rule problems, before any spend runs.
+  for (const r of rules) {
+    const w = r.history
+    if (!w) continue
+    if (w.sinceMs !== undefined && (!Number.isFinite(w.sinceMs) || w.sinceMs < 0)) problems.push(`rule '${r.name}' declares an invalid history window: sinceMs must be a non-negative number`)
+    if (w.limit !== undefined && (!Number.isInteger(w.limit) || w.limit < 0)) problems.push(`rule '${r.name}' declares an invalid history window: limit must be a non-negative integer`)
+  }
   if (problems.length > 0) throw new Error(`invalid debit rules: ${problems.join("; ")}`)
   // Whether any rule asks to see history: the journal is read for the rules
   // only when one does (the whole journal is never the default view).

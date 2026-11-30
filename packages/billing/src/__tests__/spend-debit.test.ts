@@ -285,4 +285,17 @@ describe("debit: the history a rule sees is the window it asks for", () => {
     expect(await s.d.debit({ accountId: "acct", key: "k", amount: 1, shortfall: "absorb" })).toMatchObject({ ok: true })
     expect((await s.storage.loadEvents("acct")).every(e => e.restriction.length === 0)).toBe(true)
   })
+
+  it("a limit of 0 is an empty window, and an invalid window refuses at construction", async () => {
+    let seen = -1
+    const s = await setupWindowed([{ name: "nothing", history: { limit: 0 }, decide: c => { seen = c.history.length; return undefined } }])
+    expect(await s.d.debit({ accountId: "acct", key: "k", amount: 1, shortfall: "absorb" })).toMatchObject({ ok: true, charged: 1 })
+    expect(seen).toBe(0)
+    const clock = new ManualClock(T0)
+    const storage = new InMemoryStorage(clock)
+    await storage.commit("acct", [mint("l1", 1_000)])
+    expect(() => createDebit({ storage, clock }, { asset: ASSET, rules: [{ name: "bad", history: { limit: -3 }, decide: () => undefined }] })).toThrowError(/invalid debit rules: .*limit/)
+    expect(() => createDebit({ storage, clock }, { asset: ASSET, rules: [{ name: "bad", history: { limit: 0.5 }, decide: () => undefined }] })).toThrowError(/invalid debit rules: .*limit/)
+    expect(() => createDebit({ storage, clock }, { asset: ASSET, rules: [{ name: "bad", history: { sinceMs: -1 }, decide: () => undefined }] })).toThrowError(/invalid debit rules: .*sinceMs/)
+  })
 })
