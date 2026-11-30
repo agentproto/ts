@@ -72,8 +72,10 @@ describe("CapsEngine.admit (CAP4)", () => {
     const store = createMemoryCapStore()
     const entry = (credits: number) => ({ key: "same", accountId: "a", categoryId: "llm", at: T0, credits, providerCost: 0 })
     await Promise.all([store.add(entry(1)), store.add(entry(2))])
-    expect((await store.get("same"))?.credits).toBe(1)
-    expect(await store.sum({ measure: "credits", since: 0 })).toBe(1)
+    // one of the two wins (the order in which the digests resume is not guaranteed); exactly one row is counted
+    const credits = (await store.get("same"))!.credits
+    expect([1, 2]).toContain(credits)
+    expect(await store.sum({ measure: "credits", since: 0 })).toBe(credits)
   })
   it("needs a BillingCapStore as the meter", async () => {
     const clock = new ManualClock(T0)
