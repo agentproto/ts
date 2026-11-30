@@ -23,7 +23,7 @@
  * CLI, the daemon's remote install) map failures without parsing messages.
  */
 
-import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { copyFile, cp, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path"
 import { tmpdir } from "node:os"
@@ -309,14 +309,16 @@ export interface PackDenyRules {
   /** Globs over the bundle-relative path (same syntax as `package.exclude`). */
   paths?: string[]
   /** Regular expression sources, matched case-insensitively against the text
-   *  of every text file that would ship, and against catalog metadata. */
+   *  of every text file that would ship, and against catalog metadata. A text
+   *  file over 8 MiB cannot be scanned and is refused (fail closed); binary
+   *  files are skipped. */
   content?: string[]
 }
 
 /** One refused file (or metadata field) and the rule that refused it. */
 export interface PackDenyViolation {
   path: string
-  kind: "path" | "content"
+  kind: "path" | "content" | "unscannable"
   /** The glob or regexp source that matched (never the matched text). */
   rule: string
 }
@@ -350,11 +352,28 @@ export function readDenyRules(raw: unknown): PackDenyRules {
   return { ...(paths !== undefined ? { paths } : {}), ...(content !== undefined ? { content } : {}) }
 }
 
-/** Text of a file when it looks like text (no NUL byte), else undefined. */
-async function readIfText(abs: string, size: number): Promise<string | undefined> {
-  if (size > MAX_SCANNED_BYTES) return undefined
+/** Result of {@link readFileForScan}: a discriminated union, so file content can never be mistaken for a marker. */
+type ScanRead = { kind: "text"; text: string } | { kind: "binary" } | { kind: "too-large" }
+
+/**
+ * Read a file for the content scan: `text` when it looks like text (no NUL
+ * byte in its first 8 KiB), `binary` when it does not, and `too-large` for a
+ * text file over {@link MAX_SCANNED_BYTES}: the caller fails closed on that
+ * one instead of letting an unscanned file through.
+ */
+async function readFileForScan(abs: string, size: number): Promise<ScanRead> {
+  if (size > MAX_SCANNED_BYTES) {
+    const fh = await open(abs, "r")
+    try {
+      const head = Buffer.alloc(8192)
+      const { bytesRead } = await fh.read(head, 0, head.length, 0)
+      return head.subarray(0, bytesRead).includes(0) ? { kind: "binary" } : { kind: "too-large" }
+    } finally {
+      await fh.close()
+    }
+  }
   const buf = await readFile(abs)
-  return buf.subarray(0, 8192).includes(0) ? undefined : buf.toString("utf8")
+  return buf.subarray(0, 8192).includes(0) ? { kind: "binary" } : { kind: "text", text: buf.toString("utf8") }
 }
 
 /**
@@ -370,10 +389,12 @@ export async function findPackDenyViolations(input: {
   deny?: PackDenyRules
   extraText?: Readonly<Record<string, string>>
 }): Promise<PackDenyViolation[]> {
-  const pathRules = [...(input.release ? RELEASE_FORBIDDEN_PATHS : []), ...(input.deny?.paths ?? [])].map((glob) => ({
-    glob,
-    re: globToRegExp(glob),
-  }))
+  // Built-in working-notes names match regardless of case (`task-brief.md`);
+  // the operator's own path globs keep the exact case they were written in.
+  const pathRules = [
+    ...(input.release ? RELEASE_FORBIDDEN_PATHS : []).map((glob) => ({ glob, re: new RegExp(globToRegExp(glob).source, "i") })),
+    ...(input.deny?.paths ?? []).map((glob) => ({ glob, re: globToRegExp(glob) })),
+  ]
   const contentRules = (input.deny?.content ?? []).map((src) => ({ src, re: new RegExp(src, "i") }))
   const out: PackDenyViolation[] = []
   for (const f of input.files) {
@@ -385,8 +406,18 @@ export async function findPackDenyViolations(input: {
     }
     if (contentRules.length === 0) continue
     // The path itself is scanned too: a private name in a file name leaks.
-    const text = (await readIfText(join(input.root, f.path), f.size)) ?? ""
-    const hit = contentRules.find((r) => r.re.test(p) || r.re.test(text))
+    const nameHit = contentRules.find((r) => r.re.test(p))
+    if (nameHit !== undefined) {
+      out.push({ path: p, kind: "content", rule: nameHit.src })
+      continue
+    }
+    const read = await readFileForScan(join(input.root, f.path), f.size)
+    if (read.kind === "binary") continue
+    if (read.kind === "too-large") {
+      out.push({ path: p, kind: "unscannable", rule: `text file over ${MAX_SCANNED_BYTES} bytes` })
+      continue
+    }
+    const hit = contentRules.find((r) => r.re.test(read.text))
     if (hit !== undefined) out.push({ path: p, kind: "content", rule: hit.src })
   }
   for (const [name, text] of Object.entries(input.extraText ?? {})) {
@@ -582,6 +613,9 @@ export async function packApp(input: {
     )
   }
 
+  // Scans the on-disk files, so `.agentproto/APP.md` is read BEFORE `ui.build`
+  // is stripped from the shipped copy: a refused name that only appears in
+  // `ui.build` is refused even though it would not ship. Conservative on purpose.
   assertNoPackDenyViolations(
     await findPackDenyViolations({
       root: appDirAbs,
