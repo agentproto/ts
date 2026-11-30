@@ -100,6 +100,13 @@ class SqliteStorage implements StoragePort {
     return fold(await this.loadEvents(accountId), NOW)
   }
 
+  async loadEventsByKey(accountId: string, key: string): Promise<WalletEvent[]> {
+    // The targeted lookup (A-LOOKUP), through loadEvents so the barrier
+    // marker and the unit's staged writes behave like every other read; this
+    // store keeps no key index, so it filters — same answer at its own cost.
+    return (await this.loadEvents(accountId)).filter(e => e.correlationId === key)
+  }
+
   async commit(accountId: string, events: readonly WalletEvent[]): Promise<void> {
     if (this.staged !== undefined) {
       if (accountId !== this.unitAccount) throw new Error(`unit is for account ${this.unitAccount}`)

@@ -7,7 +7,6 @@
  * parent is an error. There is no cascade: when the payer cannot pay, nobody
  * else does.
  */
-import { fold } from "@agentproto/wallet"
 import type { StoragePort } from "@agentproto/wallet/ports"
 import type { BillingHandle } from "./define-billing-manifest.js"
 import { availableOn, drawOrder, ownedOn } from "./spend/order.js"
@@ -87,6 +86,12 @@ export async function resolvePayerWith(
  * in. The sum is order-independent; the walk pins the shared order anyway, so
  * the affordability check and the draw it authorizes read the journal one way
  * and a per-lot policy layered on the walk sees the same order as the draw.
+ *
+ * The lots come from the store's projection (`loadLots`, maintained in the
+ * transaction of every commit — AIP-74 rule 57), never from a replay of the
+ * whole journal: the check before the call costs the projection's size, not
+ * the journal's. On a store that bounds a large account with a recovery point,
+ * the projection is the same read the fold would produce (fold equality).
  */
 export async function canPay(
   manifest: BillingHandle,
@@ -97,7 +102,7 @@ export async function canPay(
   /** Overrides the manifest's `payer.affordability` for this call. */
   affordability?: "balance" | "spendable",
 ): Promise<boolean> {
-  const lots = fold(await storage.loadEvents(payerId), now)
+  const lots = (await storage.loadLots(payerId))
     .filter(l => l.asset === manifest.primaryAsset)
     .sort(drawOrder)
   const mode = affordability ?? manifest.payer.affordability ?? "balance"
