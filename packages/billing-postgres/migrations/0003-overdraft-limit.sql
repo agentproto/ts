@@ -16,10 +16,12 @@ CREATE TABLE billing.account_limit (
   CHECK ((unlimited AND amount IS NULL) OR (NOT unlimited AND amount IS NOT NULL AND amount >= 0))
 );
 
--- Append only is enforced twice. REVOKE removes the right to rewrite from every role but
--- the owner; the trigger refuses it for the owner too, as a guard against a mistake. It is
--- not a barrier against the owner or a superuser, who can drop the trigger: run the host
--- application as a role that does not own the table.
+-- Append only is enforced at the database, in layers. The real protection is the privileges:
+-- the application role gets SELECT and INSERT on this table only, never UPDATE, DELETE or
+-- TRUNCATE, and does not own it. REVOKE FROM PUBLIC below only neutralises what a role would
+-- inherit through PUBLIC (for example from ALTER DEFAULT PRIVILEGES ... TO PUBLIC). The trigger
+-- is a last guard, refusing a rewrite by a role that holds the privilege, the owner included;
+-- it is not a barrier against the owner or a superuser, who can drop it.
 REVOKE UPDATE, DELETE, TRUNCATE ON billing.account_limit FROM PUBLIC;
 
 CREATE FUNCTION billing.account_limit_append_only() RETURNS trigger LANGUAGE plpgsql AS $$

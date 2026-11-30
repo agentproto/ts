@@ -7,4 +7,6 @@ Postgres storage for AIP-49 wallet and AIP-74 billing.
   - `PostgresOverdraftStore.forPool(pool, options)` runs each change in its own transaction under the account row lock.
   - `PostgresOverdraftStore.forUnit(client, accountId, options)` joins the transaction of a running `withAccount` unit and refuses any other account.
 
-The append-only guard is a trigger plus a `REVOKE` from `PUBLIC`. It protects against mistakes and other roles, not against the table owner: run the application as a role that does not own the tables.
+Append only is kept by privileges first: give the application role `SELECT` and `INSERT` on `account_limit` and never `UPDATE`, `DELETE` or `TRUNCATE`, and do not make it the owner of the tables. Migration 0003 revokes those three from `PUBLIC`, which only neutralises what a role would inherit through `PUBLIC`. A trigger refuses a rewrite by a role that holds the privilege, the owner included, but the owner or a superuser can drop it.
+
+Version 0003 was edited in place before the first publication: a development database that applied an earlier 0003 must be recreated.

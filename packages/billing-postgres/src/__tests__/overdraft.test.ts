@@ -42,7 +42,7 @@ function cases(make: () => Promise<BillingOverdraftStore>) {
     for (const setAt of [1.5, Number.NaN, Infinity, 2 ** 60]) {
       await expect(s.appendAccountLimit("a5", "credits", { limit: 1, setAt, setBy: "t" })).rejects.toThrow(RangeError)
     }
-    for (const setBy of ["", undefined as unknown as string]) {
+    for (const setBy of ["", "  ", undefined as unknown as string]) {
       await expect(s.appendAccountLimit("a5", "credits", { limit: 1, setAt: 1, setBy })).rejects.toThrow(RangeError)
     }
     expect(await s.listAccountLimitHistory("a5", "credits")).toEqual([])
@@ -147,33 +147,60 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
       const inUnit = PostgresOverdraftStore.forUnit(client, "ua", { schema })
       await expect(inUnit.appendAccountLimit("ub", "credits", { limit: 1, setAt: 1, setBy: "t" })).rejects.toThrow(/another account/)
       await expect(inUnit.getAccountLimit("ub", "credits")).rejects.toThrow(/another account/)
+      await expect(inUnit.listAccountLimitHistory("ub", "credits")).rejects.toThrow(/another account/)
       await client.query("ROLLBACK")
     } finally {
       client.release()
     }
   })
 
-  it("another role can insert and read but cannot rewrite, the grants being revoked from PUBLIC", async () => {
-    const role = `${schema}_app`
-    await pool.query(`DROP ROLE IF EXISTS ${role}`)
-    await pool.query(`CREATE ROLE ${role}`)
-    await pool.query(`GRANT USAGE ON SCHEMA ${schema} TO ${role}`)
-    await pool.query(`GRANT SELECT, INSERT ON ${schema}.account_limit, ${schema}.account_row TO ${role}`)
-    await pool.query(`GRANT UPDATE ON ${schema}.account_row TO ${role}`)
-    const client = await pool.connect()
-    try {
-      await client.query(`SET ROLE ${role}`)
-      const s = PostgresOverdraftStore.forUnit(client, "ro", { schema })
-      await s.appendAccountLimit("ro", "credits", { limit: 1, setAt: 1, setBy: "t" })
-      await expect(client.query(`UPDATE ${schema}.account_limit SET amount = 5`)).rejects.toThrow(/permission|autorisation|droit/i)
-      await expect(client.query(`DELETE FROM ${schema}.account_limit`)).rejects.toThrow(/permission|autorisation|droit/i)
-      await expect(client.query(`TRUNCATE ${schema}.account_limit`)).rejects.toThrow(/permission|autorisation|droit/i)
-      await client.query("RESET ROLE")
-    } finally {
-      client.release()
+  it("privileges keep the history append only: without the REVOKE a PUBLIC default grant would let a role reach the trigger", async () => {
+    const fresh = `${schema}_rv`
+    const role = `${schema}_rv_app`
+    await pool.query(`DROP SCHEMA IF EXISTS ${fresh} CASCADE`)
+    await pool.query(`CREATE SCHEMA ${fresh}`)
+    await pool.query(`ALTER DEFAULT PRIVILEGES IN SCHEMA ${fresh} GRANT ALL ON TABLES TO PUBLIC`)
+    await applyMigrations(pool, { schema: fresh })
+    const code = async (client: { query(sql: string): Promise<unknown> }, sql: string) => {
+      try { await client.query(sql) } catch (error) { return (error as { code?: string }).code }
+      return undefined
     }
-    await pool.query(`DROP OWNED BY ${role}`)
-    await pool.query(`DROP ROLE ${role}`)
+    let created = false
+    const client = await pool.connect()
+    let discard = false
+    try {
+      try {
+        await pool.query(`DROP ROLE IF EXISTS ${role}`)
+        await pool.query(`CREATE ROLE ${role}`)
+        created = true
+      } catch (error) {
+        if ((error as { code?: string }).code !== "42501") throw error
+        return // CREATE ROLE refused: cannot play a second role here
+      }
+      await pool.query(`GRANT USAGE ON SCHEMA ${fresh} TO ${role}`)
+      const owner = PostgresOverdraftStore.forPool(pool, { schema: fresh })
+      await owner.appendAccountLimit("rv", "credits", { limit: 1, setAt: 1, setBy: "t" })
+      // The owner reaches the trigger: integrity_constraint_violation.
+      expect(await code(client, `UPDATE ${fresh}.account_limit SET amount = 5`)).toBe("23000")
+      expect(await code(client, `DELETE FROM ${fresh}.account_limit`)).toBe("23000")
+      expect(await code(client, `TRUNCATE ${fresh}.account_limit`)).toBe("23000")
+      // A role with no explicit grant inherits SELECT/INSERT from PUBLIC but not the revoked three.
+      try {
+        await client.query(`SET ROLE ${role}`)
+        expect(await code(client, `UPDATE ${fresh}.account_limit SET amount = 5`)).toBe("42501")
+        expect(await code(client, `DELETE FROM ${fresh}.account_limit`)).toBe("42501")
+        expect(await code(client, `TRUNCATE ${fresh}.account_limit`)).toBe("42501")
+      } finally {
+        await client.query("RESET ROLE").catch(() => { discard = true })
+      }
+    } finally {
+      client.release(discard)
+      if (created) {
+        await pool.query(`DROP OWNED BY ${role}`).catch(() => undefined)
+        await pool.query(`DROP ROLE IF EXISTS ${role}`).catch(() => undefined)
+      }
+      await pool.query(`DROP SCHEMA IF EXISTS ${fresh} CASCADE`)
+    }
   })
 
   it("migrations replay without effect and 2 -> 3 applies only the new one", async () => {

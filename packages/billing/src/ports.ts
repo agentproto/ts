@@ -152,7 +152,7 @@ export function assertAppendAccountLimit(entry: AppendAccountLimit): void {
   if (!Number.isSafeInteger(entry.setAt)) {
     throw new RangeError(`Invalid setAt: ${String(entry.setAt)} (expected a safe integer, ms epoch)`)
   }
-  if (typeof entry.setBy !== "string" || entry.setBy === "") {
+  if (typeof entry.setBy !== "string" || entry.setBy.trim() === "") {
     throw new RangeError("Invalid setBy: an account limit change needs an author")
   }
 }
