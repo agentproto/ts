@@ -83,9 +83,10 @@ export async function resolvePayerWith(
  * same bound the journal enforces on commit, so its headroom counts too.
  *
  * The check runs through the one draw order (`spend/order.ts`): the lots are
- * counted owned first, the overdraft last, exactly the order `debit` and
- * `holds` draw in — the check before the call and the draw it authorizes read
- * the journal one way.
+ * walked owned first, the overdraft last, the order `debit` and `holds` draw
+ * in. The sum is order-independent; the walk pins the shared order anyway, so
+ * the affordability check and the draw it authorizes read the journal one way
+ * and a per-lot policy layered on the walk sees the same order as the draw.
  */
 export async function canPay(
   manifest: BillingHandle,

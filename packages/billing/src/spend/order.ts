@@ -9,6 +9,10 @@
  * this order, and `canPay` (the affordability check `preflight` runs before
  * the call) counts the payer's lots in the same order — one function shared by
  * the check and the draws, not a copy per engine.
+ *
+ * Unlike the wallet's own spend planner (`compareForSpend`), there is no
+ * restricted-first tier here: the spend engines narrow lots through the host's
+ * `lotFilter`, and restriction policy is the host's to apply there.
  */
 import { floorOf, type Lot } from "@agentproto/wallet"
 
@@ -34,7 +38,7 @@ export function availableOn(lot: Lot, now: number): number {
   return Math.max(0, lot.remaining - lot.reserved - floorOf(lot.floor))
 }
 
-/** What the lot counts as owned now, holds included (the `balance` check before the call). */
+/** What the lot counts as owned now, holds included (the `balance` check before the call). A lot already drawn past its floor (a state the journal refuses to write) counts as 0, never as a negative holding. */
 export function ownedOn(lot: Lot, now: number): number {
   if (lot.expiresAt !== undefined && lot.expiresAt <= now) return 0
   return Math.max(0, lot.remaining - floorOf(lot.floor))
