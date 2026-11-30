@@ -78,10 +78,14 @@ export {
   AGENTAPP_FORMAT,
   AgentAppPackError,
   RELEASE_DEFAULT_EXCLUDE,
+  RELEASE_FORBIDDEN_PATHS,
+  readDenyRules,
+  findPackDenyViolations,
+  assertNoPackDenyViolations,
   globToRegExp,
   readPackageRules,
 } from "./pack.js"
-export type { AgentAppManifest, BundleFile, AgentAppPackErrorCode, AppPackageRules } from "./pack.js"
+export type { AgentAppManifest, BundleFile, AgentAppPackErrorCode, AppPackageRules, PackDenyRules, PackDenyViolation } from "./pack.js"
 export { refKey, stripOwner } from "./refs.js"
 export { isSafeRelativeIconPath } from "./ui-install.js"
 export { boundariesError, HOST_READ_PATH_RE, HOST_READS_MAX } from "./boundaries.js"

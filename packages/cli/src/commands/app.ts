@@ -26,12 +26,22 @@
  * daemon's `app_*` tools.
  */
 
-import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
 import matter from "gray-matter"
-import { AgentAppPackError, loadAppHandle, packApp, peekAppUi, unpackApp } from "@agentproto/app"
+import {
+  AgentAppPackError,
+  assertNoPackDenyViolations,
+  findPackDenyViolations,
+  loadAppHandle,
+  packApp,
+  peekAppUi,
+  readDenyRules,
+  unpackApp,
+  type PackDenyRules,
+} from "@agentproto/app"
 import { ensureAppUiBuilt } from "@agentproto/runtime/app-ui-build"
 import { pathExists } from "./skill-install/shared.js"
 import { expandHome } from "./skill-install/pack-resolve.js"
@@ -52,6 +62,7 @@ const USAGE = `agentproto app — package, unpack, install, serve, build, or dev
 
 Usage:
   agentproto app pack <appDir> [--out <path.agentapp>] [--release] [--json]
+                 pack [--deny-file <rules.json>]
                  pack --release --entry [--asset-url <url>] [--publisher <p>]
                                         [--media-base-url <url>]
   agentproto app unpack <file.agentapp> [--dir <outDir>] [--json]
@@ -81,6 +92,14 @@ pack:
   dev/, test(s)/, tests anywhere, root README/CHANGELOG, tooling config,
   *.log, *.map, .env*), fails if the built ui.path is missing, and
   strips \`ui.build\` from the packed APP.md so installs never run it.
+  Refusals: in --release mode a file named like internal working notes
+  (*BRIEF*.md, HANDOFF*.md, WORKLOG*, SCRATCH*, CLAUDE.md, .claude/) fails
+  the pack. --deny-file <rules.json> (or AGENTPROTO_PACK_DENY_FILE) adds
+  your own rules, kept outside the app: {"paths": [globs], "content":
+  [regular expressions]}; a path glob matching a file to ship, or a content
+  pattern (case-insensitive) matching its name or text, fails the pack and
+  lists every offending file. With --entry the catalog metadata is checked
+  against the content patterns too.
   --entry (requires --release) also writes a catalog entry next to the
   bundle: <slug>-<version>.entry.json, a validated AppCatalogEntry with
   tier "bundle" whose source.url defaults to the GitHub Releases asset of
@@ -969,6 +988,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       "asset-url": { type: "string" },
       "media-base-url": { type: "string" },
       publisher: { type: "string" },
+      "deny-file": { type: "string" },
       json: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -987,6 +1007,21 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
   const appDirAbs = resolve(process.cwd(), expandHome(appDir))
   const release = values.release === true
   const withEntry = values.entry === true
+  let deny: PackDenyRules | undefined
+  const denyFile =
+    typeof values["deny-file"] === "string" && values["deny-file"] !== ""
+      ? values["deny-file"]
+      : process.env.AGENTPROTO_PACK_DENY_FILE
+  if (denyFile !== undefined && denyFile !== "") {
+    try {
+      deny = readDenyRules(JSON.parse(await readFile(resolve(process.cwd(), expandHome(denyFile)), "utf8")))
+    } catch (err) {
+      process.stderr.write(
+        `agentproto app pack: cannot use deny rules ${denyFile}: ${err instanceof Error ? err.message : String(err)}\n`,
+      )
+      return 2
+    }
+  }
   if (withEntry && !release) {
     process.stderr.write(
       `agentproto app pack: --entry requires --release (catalog entries describe published release bundles).\n`,
@@ -1081,6 +1116,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       appDir: appDirAbs,
       ...(release ? { release: true } : {}),
       ...(bundleFile !== undefined ? { out: bundleFile } : {}),
+      ...(deny !== undefined ? { deny } : {}),
     })
     if (withEntry) {
       const version = manifest.version
@@ -1108,6 +1144,23 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
         size,
         ...(listing !== undefined ? { listing: listing.fields } : {}),
       })
+      // The entry (description, listing text) is public too: same content rules.
+      if (deny?.content !== undefined && deny.content.length > 0) {
+        try {
+          assertNoPackDenyViolations(
+            await findPackDenyViolations({
+              root: dirname(file),
+              files: [],
+              release,
+              deny: { content: deny.content },
+              extraText: { "catalog entry": JSON.stringify(entry) },
+            }),
+          )
+        } catch (err) {
+          await rm(file, { force: true }) // never leave a refused bundle behind
+          throw err
+        }
+      }
       const entryFile = join(dirname(file), `${catalogSlug(manifest.id)}-${version}.entry.json`)
       await writeFile(entryFile, JSON.stringify(entry, null, 2) + "\n", "utf8")
       // Listing media, laid out as the catalog repo expects them
