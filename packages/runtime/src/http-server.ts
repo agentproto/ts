@@ -6483,18 +6483,19 @@ export async function startHttpServer(
         // GET /approvals/:id, GET /approvals/:id/wait, POST
         // /approvals/:id/consume, GET /approvals/:id/attachments and
         // GET /approvals/:id/attachments/:name (an approval's files), plus two decide routes: web_click
-        // (POST /approvals/:id/decision) and telegram
-        // (POST /approvals/:id/decision/telegram). HTTP callers are
+        // (POST /approvals/:id/decision) and every configured adapter
+        // channel (POST /approvals/:id/decision/:channel). HTTP callers are
         // OPERATOR context, same split as /tasks and /policies. Neither
         // decide route goes through the general `guardBrowserOrigin` gate:
         // web_click enforces its own, stricter Origin check against
         // `approvalsWebOrigins` (a DIFFERENT allowlist than
         // `daemon.allowedOrigins`) plus the per-boot token — applying both
         // gates would reject an origin that's correctly listed in one but
-        // not the other; telegram has no Origin at all (a webhook callback
-        // isn't a browser) and is gated solely by `approvalsTelegramBotSecret`.
+        // not the other; an adapter channel has no Origin at all (a webhook
+        // callback isn't a browser) and is gated solely by that surface's
+        // shared secret in `approvalsAdapterSurfaces`.
         // An approval link (a link-session token on `GET /approvals/:id`, its
-        // attachments pair, or `POST /approvals/:id/decision/telegram`, `app-link-gate.ts`) is
+        // attachments pair, or the link channel's decision route, `app-link-gate.ts`) is
         // served in link mode by the handler, never as the operator; like
         // `link-auth`, the page the link opened may call it same-origin.
         if (
