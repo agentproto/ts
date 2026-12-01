@@ -22,14 +22,14 @@ describe("gemini manifest", () => {
     expect(gemini.name).toBe("gemini")
     expect(gemini.protocol).toBe("acp")
     expect(gemini.bin).toBe("gemini")
-    expect(gemini.bin_args).toEqual(["--experimental-acp"])
+    expect(gemini.bin_args).toEqual(["--acp"])
     // A runtime factory is exported alongside the handle.
     expect(typeof geminiRuntime).toBe("function")
   })
 
   it("installs via the Google Gemini CLI npm package", () => {
     expect(gemini.install).toEqual([
-      { method: "npm", package: "@google/gemini-cli", global: true },
+      { method: "npm", package: "@google/gemini-cli@0.71.1", global: true },
     ])
   })
 

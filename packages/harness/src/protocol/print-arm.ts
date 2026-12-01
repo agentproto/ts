@@ -1051,8 +1051,19 @@ function flushPendingJcodeCall(
 
 /**
  * Mutable per-stream state for the Mastra Code event mapper.
- * Mastra Code sends the FULL accumulated text on each `message_update`,
- * so we track the previous length to emit only the new portion.
+ *
+ * Two wire shapes of `AgentControllerEvent` are accepted:
+ *   - legacy (@mastra/core before the id-addressed protocol, mastracode
+ *     0.39.x): each `message_update` carries the FULL accumulated
+ *     `message`, so we track the previous length to emit only the new
+ *     portion, and `message_end` repeats the final message;
+ *   - current (@mastra/core 1.86, mastracode 0.50.x): `message_start`
+ *     carries the initial message, `message_update` is a compact
+ *     id-addressed delta (`{ id, event: { type: "text-delta", delta } }`,
+ *     or a `reasoning-delta` / whole `part`), and `message_end` is id-only.
+ *     Text is streamed only through `text-delta`; a `part` update re-sends
+ *     a finished text part at span end, so it is never emitted (it would
+ *     duplicate the text).
  *
  * Exported so other Mastra Code protocol arms (e.g. the in-process
  * `proprietary` arm in `@agentproto/adapter-mastracode-inprocess`) can
@@ -1062,10 +1073,14 @@ function flushPendingJcodeCall(
  */
 export interface MastraMapperState {
   lastTextLength: number
+  /** Ids of non-assistant messages (user echoes): their deltas are not
+   *  assistant prose. Optional so a hand-built `{ lastTextLength: 0 }`
+   *  state keeps working. */
+  ignoredMessageIds?: Set<string>
 }
 
 export function createMastraMapperState(): MastraMapperState {
-  return { lastTextLength: 0 }
+  return { lastTextLength: 0, ignoredMessageIds: new Set() }
 }
 
 /**
@@ -1110,7 +1125,31 @@ export function mapMastraEvent(
 ): StreamEvent | null {
   switch (evt.type) {
     // ── Text streaming ──────────────────────────────────────────
+    case "message_start": {
+      // Text is per message: a new message restarts the delta cursor.
+      state.lastTextLength = 0
+      const msg = evt.message as Record<string, unknown> | undefined
+      if (!msg) return null
+      if (msg.role !== "assistant") {
+        if (typeof msg.id === "string") {
+          state.ignoredMessageIds ??= new Set()
+          state.ignoredMessageIds.add(msg.id)
+        }
+        return null
+      }
+      const initial = extractTextFromBlocks(msg.content)
+      state.lastTextLength = initial.length
+      return initial ? { kind: "text-delta", sessionId, text: initial } : null
+    }
+
     case "message_update": {
+      const inner = evt.event as Record<string, unknown> | undefined
+      if (inner !== null && typeof inner === "object" && evt.message === undefined) {
+        if (typeof evt.id === "string" && state.ignoredMessageIds?.has(evt.id)) return null
+        if (inner.type !== "text-delta" || typeof inner.delta !== "string" || !inner.delta) return null
+        state.lastTextLength += inner.delta.length
+        return { kind: "text-delta", sessionId, text: inner.delta }
+      }
       const content = (evt.message as Record<string, unknown>)?.content
       const fullText = extractTextFromBlocks(content)
       if (fullText.length > state.lastTextLength) {

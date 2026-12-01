@@ -90,7 +90,8 @@ export interface ControllerSessionLike {
   model: {
     /** The currently-selected model id ('' when none selected yet). */
     get(): string
-    switch(input: { modelId: string }): Promise<void>
+    /** Positional since @mastra/core 1.86 (`switch(modelId, { thinkingLevel })`). */
+    switch(modelId: string): Promise<void>
   }
   mode: {
     switch(input: { modeId: string }): Promise<void>
@@ -104,14 +105,16 @@ export interface ControllerSessionLike {
 }
 
 /** The slice of an `AgentController` this host drives (structural, as above).
- *  `createSession` keys on (resourceId, scope) — one ACP session maps to one
- *  controller session via a unique scope, with the thread pinned to the ACP
- *  session id so memory recall is scoped exactly as before. */
+ *  `createSession` keys a session on its `id` (which defaults to the
+ *  resourceId since @mastra/core 1.86, and the older `scope` key is gone):
+ *  one ACP session maps to one controller session by passing the ACP session
+ *  id as `id`, with the thread pinned to it too so memory recall is scoped
+ *  exactly as before. */
 export interface ControllerLike {
   init(): Promise<void>
   createSession(opts: {
     resourceId?: string
-    scope?: string
+    id?: string
     threadId?: string
   }): Promise<ControllerSessionLike>
 }
@@ -329,7 +332,7 @@ export class MastraAcpAgent implements AcpAgent {
   }
 
   /**
-   * Resume an existing session: reconnect the controller session (scope +
+   * Resume an existing session: reconnect the controller session (id +
    * thread keyed by the ACP session id — `createSession` resumes an existing
    * Mastra thread with full history) and replay the conversation to the
    * client, as the `session/load` contract requires, via `user_message_chunk`
@@ -578,7 +581,7 @@ export class MastraAcpAgent implements AcpAgent {
     if (params.configId === "model") {
       const modelId = String((params as { value?: unknown }).value ?? "")
       if (modelId) {
-        if (state.session) await state.session.model.switch({ modelId })
+        if (state.session) await state.session.model.switch(modelId)
         else state.pendingModelId = modelId
       }
     }
@@ -748,11 +751,13 @@ export class MastraAcpAgent implements AcpAgent {
     const controller = await this.#ensureController()
     // Thread = ACP session id, resource = the shared agent resource — the same
     // memory layout the raw-stream host used, so recall stays scoped to this
-    // session's history. `scope` keeps concurrent ACP sessions on distinct
-    // controller sessions despite the shared resourceId.
+    // session's history. `id` keeps concurrent ACP sessions on distinct
+    // controller sessions despite the shared resourceId (without it the
+    // session id defaults to the resourceId and every ACP session would share
+    // one controller session).
     const session = await controller.createSession({
       resourceId: this.#resource,
-      scope: acpSessionId,
+      id: acpSessionId,
       threadId: acpSessionId,
     })
     // Mode/model changes can fire outside a prompt turn (idle switches, mode
@@ -807,7 +812,7 @@ export class MastraAcpAgent implements AcpAgent {
     if (state.pendingModelId) {
       const modelId = state.pendingModelId
       state.pendingModelId = null
-      await session.model.switch({ modelId })
+      await session.model.switch(modelId)
     }
     return session
   }

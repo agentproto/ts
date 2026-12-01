@@ -1,18 +1,18 @@
 ---
 name: gemini
 id: gemini
-description: DEPRECATED, replaced by the antigravity adapter (`agy acp`). Google's Gemini CLI in ACP mode (`gemini --experimental-acp`) — an open-source terminal agent driving Gemini models over the Agent Client Protocol via stdio JSON-RPC. Native adapter (over the generic `gemini-cli` catalog entry) so subscription billing-auth — "use my existing Gemini login" — is a verified, money-safe opt-in.
+description: DEPRECATED, replaced by the antigravity adapter (`agy acp`). Google's Gemini CLI in ACP mode (`gemini --acp`) — an open-source terminal agent driving Gemini models over the Agent Client Protocol via stdio JSON-RPC. Native adapter (over the generic `gemini-cli` catalog entry) so subscription billing-auth — "use my existing Gemini login" — is a verified, money-safe opt-in.
 version: 0.1.0
 bin: gemini
-bin_args: ["--experimental-acp"]
+bin_args: ["--acp"]
 install:
   - method: npm
-    package: "@google/gemini-cli"
+    package: "@google/gemini-cli@0.71.1"
     global: true
 version_check:
   cmd: gemini --version
   parse: "(\\d+\\.\\d+\\.\\d+)"
-  range: ">=0.1.0"
+  range: ">=0.71.1"
   timeout_ms: 15000
 auth:
   ref: ./SECRETS.md
@@ -68,7 +68,7 @@ tags: ["gemini", "google", "acp", "agent-runtime", "coding"]
 # Gemini adapter
 
 `@agentproto/adapter-gemini` wraps Google's open-source **Gemini CLI** as an
-AIP-45 agent CLI by spawning it in ACP mode (`gemini --experimental-acp`) and
+AIP-45 agent CLI by spawning it in ACP mode (`gemini --acp`) and
 driving it over stdio JSON-RPC.
 
 ## Why a native adapter (vs the generic `gemini-cli` entry)
@@ -83,12 +83,12 @@ login"** is an explicit, verified, money-safe opt-in.
 ## Install
 
 ```bash
-npm install -g @google/gemini-cli
+npm install -g @google/gemini-cli@0.71.1
 ```
 
-`--experimental-acp` starts ACP mode. Current Gemini CLI builds prefer the
-shorter `--acp`; the experimental spelling is kept as a working alias and
-matches the rest of the ACP catalog.
+`--acp` starts ACP mode. `--experimental-acp` is a deprecated alias in current
+Gemini CLI builds, so the adapter uses `--acp`. The generic `gemini-cli`
+catalog entry still spawns `--experimental-acp` for older unpinned installs.
 
 ## Auth
 

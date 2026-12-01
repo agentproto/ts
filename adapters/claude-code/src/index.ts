@@ -93,11 +93,11 @@ export const claudeCode: AgentCliHandle = defineHarness({
   // still negotiates `initialize` down to v1 for a v1 client. Verified with
   // `agentproto harness check claude-code` (initialize + session/new, no
   // tokens spent) before relying on a real spawn.
-  bin_args: ["-y", "@agentclientprotocol/claude-agent-acp@0.113.0"],
+  bin_args: ["-y", "@agentclientprotocol/claude-agent-acp@0.114.0"],
   install: [
     {
       method: "npm",
-      package: "@agentclientprotocol/claude-agent-acp",
+      package: "@agentclientprotocol/claude-agent-acp@0.114.0",
       global: true,
     },
   ],

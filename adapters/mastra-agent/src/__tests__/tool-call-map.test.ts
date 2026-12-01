@@ -2,25 +2,28 @@ import type { AgentControllerEvent } from "@mastra/core/agent-controller"
 import { describe, expect, it } from "vitest"
 import { createEventMapper, toolCallTitle, toolKindFor } from "../tool-call-map.js"
 
-/** A minimal assistant `MastraDBMessage` for `message_update` events. */
-function assistantMessage(
-  id: string,
-  parts: unknown[],
-): Extract<AgentControllerEvent, { type: "message_update" }>["message"] {
+type StartedMessage = Extract<AgentControllerEvent, { type: "message_start" }>["message"]
+
+/** A minimal `MastraDBMessage` for `message_start` events. */
+function message(id: string, parts: unknown[], role = "assistant"): StartedMessage {
   return {
     id,
-    role: "assistant",
+    role,
     createdAt: new Date(0),
     content: { format: 2, parts },
-  } as Extract<AgentControllerEvent, { type: "message_update" }>["message"]
+  } as StartedMessage
 }
 
-function update(
-  id: string,
-  parts: unknown[],
-): AgentControllerEvent {
-  return { type: "message_update", message: assistantMessage(id, parts) }
-}
+const start = (id: string, parts: unknown[] = [], role = "assistant"): AgentControllerEvent => ({
+  type: "message_start",
+  message: message(id, parts, role),
+})
+
+const textDelta = (id: string, delta: string): AgentControllerEvent => ({
+  type: "message_update",
+  id,
+  event: { type: "text-delta", delta },
+})
 
 describe("toolKindFor", () => {
   it("maps the workspace toolset to ACP kinds", () => {
@@ -52,63 +55,49 @@ describe("toolCallTitle", () => {
   })
 })
 
-describe("createEventMapper — message_update text deltas", () => {
-  it("emits only the new text suffix as an agent_message_chunk", () => {
+describe("createEventMapper: message text deltas (@mastra/core 1.86 id-addressed protocol)", () => {
+  const chunk = (text: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } })
+
+  it("relays each text-delta of an assistant message as an agent_message_chunk", () => {
     const map = createEventMapper()
-    expect(map(update("m1", [{ type: "text", text: "hel" }]))).toEqual({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "hel" },
-    })
-    expect(map(update("m1", [{ type: "text", text: "hello" }]))).toEqual({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "lo" },
-    })
+    expect(map(start("m1", [{ type: "text", text: "" }]))).toBeNull()
+    expect(map(textDelta("m1", "hel"))).toEqual(chunk("hel"))
+    expect(map(textDelta("m1", "lo"))).toEqual(chunk("lo"))
+    expect(map({ type: "message_end", id: "m1" })).toBeNull()
   })
 
-  it("drops an update carrying no new text", () => {
+  it("relays text an assistant message already carries at message_start", () => {
     const map = createEventMapper()
-    expect(map(update("m1", [{ type: "text", text: "hi" }]))).not.toBeNull()
-    // Same accumulated text re-emitted (e.g. on a tool event) → no delta.
-    expect(map(update("m1", [{ type: "text", text: "hi" }]))).toBeNull()
-    expect(map(update("m1", []))).toBeNull()
+    expect(map(start("m1", [{ type: "text", text: "already" }]))).toEqual(chunk("already"))
   })
 
-  it("concatenates text across parts, ignoring non-text parts", () => {
+  it("drops an empty delta, a reasoning delta and a re-sent part (it would duplicate the text)", () => {
     const map = createEventMapper()
-    expect(map(update("m1", [{ type: "text", text: "before " }]))).not.toBeNull()
-    const mixed = [
-      { type: "text", text: "before " },
-      {
-        type: "tool-invocation",
-        toolInvocation: { state: "result", toolCallId: "tc1", toolName: "list_dir", args: {} },
-      },
-      { type: "reasoning", reasoning: "hmm", details: [] },
-      { type: "text", text: "after" },
-    ]
-    expect(map(update("m1", mixed))).toEqual({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "after" },
-    })
+    map(start("m1"))
+    expect(map(textDelta("m1", ""))).toBeNull()
+    expect(map({ type: "message_update", id: "m1", event: { type: "reasoning-delta", index: 0, delta: "hmm" } })).toBeNull()
+    expect(
+      map({
+        type: "message_update",
+        id: "m1",
+        event: { type: "part", index: 0, part: { type: "text", text: "hello" } } as never,
+      }),
+    ).toBeNull()
   })
 
   it("tracks each message id independently", () => {
     const map = createEventMapper()
-    expect(map(update("m1", [{ type: "text", text: "one" }]))).not.toBeNull()
-    expect(map(update("m2", [{ type: "text", text: "two" }]))).toEqual({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "two" },
-    })
+    map(start("m1"))
+    map(start("m2"))
+    expect(map(textDelta("m1", "one"))).toEqual(chunk("one"))
+    expect(map(textDelta("m2", "two"))).toEqual(chunk("two"))
   })
 
-  it("ignores non-assistant messages", () => {
+  it("ignores deltas of non-assistant or unknown messages", () => {
     const map = createEventMapper()
-    const message = {
-      ...assistantMessage("m1", [{ type: "text", text: "user text" }]),
-      role: "user",
-    }
-    expect(
-      map({ type: "message_update", message } as AgentControllerEvent),
-    ).toBeNull()
+    expect(map(start("u1", [{ type: "text", text: "user text" }], "user"))).toBeNull()
+    expect(map(textDelta("u1", "user text"))).toBeNull()
+    expect(map(textDelta("never-started", "x"))).toBeNull()
   })
 })
 
@@ -193,8 +182,8 @@ describe("createEventMapper — events with no ACP surface", () => {
     const ignored: AgentControllerEvent[] = [
       { type: "agent_start" },
       { type: "agent_end", reason: "complete" },
-      { type: "message_start", message: assistantMessage("m1", []) },
-      { type: "message_end", message: assistantMessage("m1", []) },
+      start("m1"),
+      { type: "message_end", id: "m1" },
       { type: "tool_update", toolCallId: "tc1", partialResult: "..." },
       { type: "tool_input_delta", toolCallId: "tc1", argsTextDelta: "{" },
       { type: "usage_update", usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } },

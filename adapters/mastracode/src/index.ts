@@ -66,22 +66,25 @@ export const mastracode: AgentCliHandle = defineHarness({
   name: "mastracode",
   id: "mastracode",
   description:
-    "Mastra Code — terminal-based AI coding agent with persistent threads, tools, modes, and multi-provider model support. Current CLI exposes TUI/headless operation, not ACP; spawned via `npx -y mastracode`.",
+    "Mastra Code — terminal-based AI coding agent with persistent threads, tools, modes, and multi-provider model support. Current CLI exposes TUI/headless operation, not ACP; spawned via a version-pinned `npx -y mastracode@0.50.3`.",
   version: "0.1.0",
   bin: "npx",
-  bin_args: ["-y", "mastracode"],
-  install: [{ method: "npm", package: "mastracode", global: true }],
+  // Pinned like codex/claude-code: an unversioned npx target resolves the
+  // registry latest at session start, so what runs would drift silently and
+  // the weekly pin check could neither move nor smoke-prove it.
+  bin_args: ["-y", "mastracode@0.50.3"],
+  install: [{ method: "npm", package: "mastracode@0.50.3", global: true }],
   version_check: {
     // PRESENCE probe — local (global npm tree), not a registry query.
     cmd: "npm ls -g mastracode --depth=0",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: ">=0.26.0",
+    range: "=0.50.3",
     timeout_ms: 15_000,
   },
-  // `bin_args` runs `npx -y mastracode` with NO `<pkg>@<x.y.z>` pin, so the
-  // pinned-npx rule does not claim it, and `install[]` is the global npm
-  // package — plain npm shape: registry latest, in-place reinstall, and an
-  // exact-version rollback for a failed post-upgrade ACP smoke probe.
+  // `bin_args` pins `mastracode@<x.y.z>`, so `harness outdated` reports the
+  // npx pin (bump it in this file). This upgrade block only moves the global
+  // npm install that `version_check` probes: registry latest, in-place
+  // reinstall, and an exact-version rollback for a failed post-upgrade probe.
   upgrade: {
     latest: { npm: "mastracode" },
     cmd: ["npm", "i", "-g", "mastracode@latest"],

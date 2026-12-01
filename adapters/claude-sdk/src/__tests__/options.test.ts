@@ -261,4 +261,10 @@ describe("mapAcpMcpServers: duplicate server names", () => {
     ])
     expect(Object.keys(mapped).sort()).toEqual(["agentproto", "agentproto-2", "agentproto-3"])
   })
+
+  it("skips an MCP-over-ACP server instead of mounting it as stdio", () => {
+    const acpServer = { type: "acp", name: "tunnelled", serverId: "srv-1" } as McpServer
+    const mapped = mapAcpMcpServers([acpServer, http("agentproto", "http://127.0.0.1:18790/mcp")])
+    expect(Object.keys(mapped)).toEqual(["agentproto"])
+  })
 })

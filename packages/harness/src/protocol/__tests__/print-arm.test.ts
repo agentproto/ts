@@ -235,6 +235,53 @@ describe("createPrintSession — mastracode print config", () => {
     expect(deltas.join("")).toBe("HARNESS OK")
   })
 
+  it("streams the id-addressed delta shape (@mastra/core 1.86, mastracode 0.50): text-delta only, never a user echo, a reasoning delta or a re-sent part", async () => {
+    const session = createPrintSession({
+      bin: "npx",
+      baseArgs: ["-y", "mastracode"],
+      cwd: "/tmp",
+      env: {},
+      printConfig: MASTRACODE_PRINT_CONFIG,
+    })
+
+    const pending = collect(session.send("hello"))
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const textPart = (text: string) => ({ type: "text", text })
+    feed(lastChild!, [
+      { type: "agent_start" },
+      { type: "message_start", message: { id: "u1", role: "user", content: { format: 2, parts: [textPart("hello")] } } },
+      { type: "message_update", id: "u1", event: { type: "text-delta", delta: "hello" } },
+      { type: "message_end", id: "u1" },
+      { type: "message_start", message: { id: "a1", role: "assistant", content: { format: 2, parts: [textPart("")] } } },
+      { type: "message_update", id: "a1", event: { type: "reasoning-delta", index: 0, delta: "thinking" } },
+      { type: "message_update", id: "a1", event: { type: "text-delta", delta: "HARNESS" } },
+      { type: "message_update", id: "a1", event: { type: "text-delta", delta: " OK" } },
+      { type: "message_update", id: "a1", event: { type: "part", index: 1, part: textPart("HARNESS OK") } },
+      { type: "message_end", id: "a1" },
+      { type: "message_start", message: { id: "a2", role: "assistant", content: { format: 2, parts: [] } } },
+      { type: "message_update", id: "a2", event: { type: "text-delta", delta: "!" } },
+      { type: "message_end", id: "a2" },
+      { type: "agent_end", reason: "complete" },
+      {
+        type: "result",
+        status: "completed",
+        text: "HARNESS OK!",
+        finishReason: "complete",
+        threadId: "thread-1",
+        exitCode: 0,
+      },
+    ])
+    finish(lastChild!, 0)
+    const events = await pending
+
+    const deltas = events
+      .filter(e => e.kind === "text-delta")
+      .map(e => (e as { text: string }).text)
+    expect(deltas).toEqual(["HARNESS", " OK", "!"])
+  })
+
   it("threads the mastra tool_start `args` field into the tool-call StreamEvent's arguments", async () => {
     const session = createPrintSession({
       bin: "npx",

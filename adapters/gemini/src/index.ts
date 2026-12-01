@@ -1,11 +1,11 @@
 /**
  * @agentproto/adapter-gemini — AIP-45 adapter for Google's Gemini CLI in ACP
- * mode (`gemini --experimental-acp`).
+ * mode (`gemini --acp`).
  *
  * The Gemini CLI is an open-source terminal agent that speaks the Agent Client
- * Protocol when launched with `--experimental-acp` (aliased to `--acp` on
- * current builds; the experimental spelling still works and matches the wider
- * ACP catalog). Install it with `npm i -g @google/gemini-cli`, then:
+ * Protocol when launched with `--acp` (`--experimental-acp` is a deprecated
+ * alias since the CLI renamed the flag). Install it with
+ * `npm i -g @google/gemini-cli@0.71.1`, then:
  *
  *   import { gemini, geminiRuntime } from "@agentproto/adapter-gemini"
  *   const session = await geminiRuntime().start({
@@ -36,7 +36,7 @@ export const gemini: AgentCliHandle = defineHarness({
   id: "gemini",
   description:
     "DEPRECATED: replaced by the `antigravity` adapter (`agy acp`); Gemini CLI is no longer the supported path to Gemini. " +
-    "Google's Gemini CLI in ACP mode (`gemini --experimental-acp`) — an open-source terminal agent driving Gemini models over the Agent Client Protocol via stdio JSON-RPC. Native adapter (over the generic `gemini-cli` catalog entry) so subscription billing-auth — \"use my existing Gemini login\" — is a verified, money-safe opt-in.",
+    "Google's Gemini CLI in ACP mode (`gemini --acp`) — an open-source terminal agent driving Gemini models over the Agent Client Protocol via stdio JSON-RPC. Native adapter (over the generic `gemini-cli` catalog entry) so subscription billing-auth — \"use my existing Gemini login\" — is a verified, money-safe opt-in.",
   version: "0.1.0",
   deprecated: {
     replacedBy: "antigravity",
@@ -45,21 +45,23 @@ export const gemini: AgentCliHandle = defineHarness({
       "e.g. agent_start({ harness: \"antigravity\", model: \"<slug from `agy models`>\" }).",
   },
   bin: "gemini",
-  // `--experimental-acp` starts ACP mode. Current Gemini CLI (0.45.x) prefers
-  // the shorter `--acp`, but keeps `--experimental-acp` as a working alias, and
-  // it's the spelling the rest of the ACP catalog uses — so keep it for parity.
-  bin_args: ["--experimental-acp"],
+  // `--acp` starts ACP mode. Gemini CLI 0.71.x lists `--experimental-acp` as
+  // "deprecated, use --acp instead", so the adapter uses the supported
+  // spelling: a removed alias would break the spawn on a later pin bump.
+  // Verified on 0.71.1 (2026-12-01): `gemini --acp` answers `initialize` with
+  // protocolVersion 1 and loadSession.
+  bin_args: ["--acp"],
   install: [
     {
       method: "npm",
-      package: "@google/gemini-cli",
+      package: "@google/gemini-cli@0.71.1",
       global: true,
     },
   ],
   version_check: {
     cmd: "gemini --version",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: ">=0.1.0",
+    range: ">=0.71.1",
     timeout_ms: 15_000,
   },
   // `install[]` is the global npm package, so the npm shape is the whole
@@ -133,7 +135,7 @@ export const gemini: AgentCliHandle = defineHarness({
     // The Gemini CLI takes its model as the documented global `-m/--model`
     // flag, composed into argv at spawn time (confirmed present on 0.45.2 via
     // `gemini --help`). It's a global flag, so it applies alongside
-    // `--experimental-acp`; worst case a future ACP build ignores it and the
+    // `--acp`; worst case a future ACP build ignores it and the
     // session falls back to the CLI's default model — never a mis-bill.
     apply: "arg",
     bin_args_template: ["-m", "{model}"],

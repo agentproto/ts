@@ -144,6 +144,12 @@ export function mapAcpMcpServers(
   const out: Record<string, McpServerConfig> = {}
   const seen = new Set<string>()
   for (const server of servers ?? []) {
+    // MCP-over-ACP (`type: "acp"`, experimental in ACP SDK 1.x) is tunnelled
+    // through the ACP connection itself. This host never advertises
+    // `mcpCapabilities.acp`, so a conforming client does not send one, and
+    // the Claude Agent SDK has no transport for it: skip rather than
+    // mis-mount it as stdio.
+    if ("type" in server && server.type === "acp") continue
     let name = server.name
     if (seen.has(name)) {
       let suffix = 2

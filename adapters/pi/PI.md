@@ -6,14 +6,14 @@ version: 0.1.0
 bin: pi
 install:
   - method: npm
-    package: "@earendil-works/pi-coding-agent"
+    package: "@earendil-works/pi-coding-agent@1.7.0"
     global: true
   - method: curl
     url: https://pi.dev/install.sh
 version_check:
   cmd: npm view @earendil-works/pi-coding-agent version
   parse: "(\\d+\\.\\d+\\.\\d+)"
-  range: ">=0.80.0"
+  range: ">=1.7.0"
   timeout_ms: 15000
 auth:
   ref: ./SECRETS.md

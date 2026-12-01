@@ -70,19 +70,20 @@ export const copilotCli: AgentCliHandle = defineHarness({
   // set; `--stdio` is passed explicitly to disambiguate from TCP `--port`).
   bin_args: ["--acp", "--stdio"],
   install: [
-    { method: "npm", package: "@github/copilot", global: true },
+    { method: "npm", package: "@github/copilot@1.0.118", global: true },
     { method: "brew", package: "copilot-cli" },
     { method: "curl", url: "https://gh.io/copilot-install" },
   ],
   version_check: {
     // `copilot --version` / `-v` prints version information. The ACP server
-    // landed in 0.0.397 (2026-01-28); ACP session LOAD — the resume surface
-    // this harness's `native-resume` continuation rides on — landed in 0.0.410
-    // (2026-02-14), so that is the floor. Verified on 1.0.113: the CLI prints
-    // "GitHub Copilot CLI 1.0.113." and the semver grab parses it.
+    // landed in 0.0.397 and ACP session LOAD (the resume surface this
+    // harness's `native-resume` continuation rides on) in 0.0.410. The floor
+    // is the pinned install version, the one the weekly pin check moves and
+    // the smoke proves. Verified on 1.0.118 (2026-12-01): `copilot --acp
+    // --stdio` answers `initialize` with protocolVersion 1 and loadSession.
     cmd: "copilot --version",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: ">=0.0.410",
+    range: ">=1.0.118",
     timeout_ms: 15_000,
   },
   // npm is the first declared install channel, so the npm shape is the

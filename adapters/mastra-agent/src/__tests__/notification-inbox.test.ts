@@ -57,7 +57,10 @@ describe("notification inbox tool over LibSQL", () => {
       source: "agentproto-daemon",
       kind: "turn-end",
       priority: "medium",
-      status: "pending",
+      // Listing marks a returned unread notification as seen (Mastra's inbox
+      // contract since @mastra/core 1.86, so the pending backlog drains as the
+      // agent triages it).
+      status: "seen",
       summary: "Session sess-1 (builder): turn-end",
       dedupeKey: "agentproto-daemon:sess-1:7",
     })

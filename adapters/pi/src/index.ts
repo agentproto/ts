@@ -135,16 +135,23 @@ export const pi: AgentCliHandle = defineHarness({
   // `pi --mode rpc`.
   bin: "pi",
   install: [
-    { method: "npm", package: "@earendil-works/pi-coding-agent", global: true },
+    { method: "npm", package: "@earendil-works/pi-coding-agent@1.7.0", global: true },
     { method: "curl", url: "https://pi.dev/install.sh" },
   ],
   version_check: {
     // PRESENCE probe — local binary check, not a registry query. Covers BOTH
     // install methods: the npm -g package and the curl installer both put an
-    // `pi` executable on PATH, and it runs `--version` fully offline.
+    // `pi` executable on PATH, and it runs `--version` fully offline. The
+    // floor is the pinned npm install. Verified on 1.7.0 (2026-12-01): the
+    // flags client.ts composes (--mode rpc, --model, --session,
+    // --append-system-prompt, --tools, --no-context-files, --no-skills,
+    // --no-extensions, -e) are all present, `get_state` answers over RPC, and
+    // the shipped question, provider-override and MCP-bridge extensions load.
+    // RPC `message_update` is delta-only since 0.84, which is all
+    // pi-events.ts reads.
     cmd: "pi --version",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: ">=0.80.0",
+    range: ">=1.7.0",
     timeout_ms: 15_000,
   },
   // The npm -g package is the declared upgrade channel (the curl installer

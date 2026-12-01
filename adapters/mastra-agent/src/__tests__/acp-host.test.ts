@@ -43,14 +43,25 @@ function fakeConn(
   } as unknown as AgentSideConnection
 }
 
-/** A minimal assistant message for scripted `message_update` events. */
+/** A minimal assistant message for scripted `message_start` events. */
 function assistantMessage(id: string, text: string) {
   return {
     id,
     role: "assistant",
     createdAt: new Date(0),
     content: { format: 2, parts: [{ type: "text", text }] },
-  } as Extract<AgentControllerEvent, { type: "message_update" }>["message"]
+  } as Extract<AgentControllerEvent, { type: "message_start" }>["message"]
+}
+
+/** An assistant message starting with `text` (the @mastra/core 1.86 protocol
+ *  carries the initial message on `message_start`). */
+function started(id: string, text: string): AgentControllerEvent {
+  return { type: "message_start", message: assistantMessage(id, text) }
+}
+
+/** An id-addressed text delta on a started message. */
+function delta(id: string, text: string): AgentControllerEvent {
+  return { type: "message_update", id, event: { type: "text-delta", delta: text } }
 }
 
 interface ScriptedSession extends ControllerSessionLike {
@@ -111,7 +122,7 @@ function scriptedSession(events: AgentControllerEvent[] = []): ScriptedSession {
     },
     model: {
       get: () => session.modelId,
-      switch: async ({ modelId }) => {
+      switch: async (modelId: string) => {
         session.modelId = modelId
         session.modelSwitches.push(modelId)
       },
@@ -146,7 +157,7 @@ describe("MastraAcpAgent — controller event relay", () => {
     const updates: Array<Record<string, unknown>> = []
     const session = scriptedSession([
       { type: "agent_start" },
-      { type: "message_update", message: assistantMessage("m1", "let me run that") },
+      started("m1", "let me run that"),
       {
         type: "tool_start",
         toolCallId: "tc1",
@@ -159,7 +170,7 @@ describe("MastraAcpAgent — controller event relay", () => {
         result: { stdout: "a\nb", exitCode: 0 },
         isError: false,
       },
-      { type: "message_update", message: assistantMessage("m1", "let me run thatdone") },
+      delta("m1", "done"),
       { type: "agent_end", reason: "complete" },
     ])
     const host = new MastraAcpAgent(fakeConn(updates), async () => ({
@@ -189,7 +200,7 @@ describe("MastraAcpAgent — controller event relay", () => {
     expect((updates[3]!.content as { text: string }).text).toBe("done")
   })
 
-  it("creates the controller session keyed to the ACP session (thread + scope)", async () => {
+  it("creates the controller session keyed to the ACP session (session id + thread)", async () => {
     const calls: unknown[] = []
     const session = scriptedSession([{ type: "agent_end", reason: "complete" }])
     const host = new MastraAcpAgent(fakeConn([]), async () => ({
@@ -202,14 +213,14 @@ describe("MastraAcpAgent — controller event relay", () => {
 
     // One controller session per ACP session, created on the first prompt.
     expect(calls).toEqual([
-      { resourceId: "mastra-agent", scope: sessionId, threadId: sessionId },
+      { resourceId: "mastra-agent", id: sessionId, threadId: sessionId },
     ])
   })
 
   it("waits for agent_end when sendMessage returns early on follow-up turns", async () => {
     const updates: Array<Record<string, unknown>> = []
     const session = scriptedSession([
-      { type: "message_update", message: assistantMessage("m1", "hello") },
+      started("m1", "hello"),
       { type: "agent_end", reason: "complete" },
     ])
     // Simulate Mastra's wasActive bug: on the second call, sendMessage
@@ -220,13 +231,13 @@ describe("MastraAcpAgent — controller event relay", () => {
       callCount++
       if (callCount === 1) {
         // First call: normal — events are emitted synchronously.
-        session.emit({ type: "message_update", message: assistantMessage("m1", "first") })
+        session.emit(started("m1", "first"))
         session.emit({ type: "agent_end", reason: "complete" })
       } else {
         // Follow-up: sendMessage returns immediately (wasActive=true path).
         // Events arrive asynchronously shortly after.
         setTimeout(() => {
-          session.emit({ type: "message_update", message: assistantMessage("m2", "second") })
+          session.emit(started("m2", "second"))
           session.emit({ type: "agent_end", reason: "complete" })
         }, 10)
       }
@@ -295,7 +306,7 @@ describe("MastraAcpAgent — controller event relay", () => {
 
   it("reports an aborted run as cancelled", async () => {
     const session = scriptedSession([
-      { type: "message_update", message: assistantMessage("m1", "partial") },
+      started("m1", "partial"),
       { type: "agent_end", reason: "aborted" },
     ])
     const host = new MastraAcpAgent(fakeConn([]), async () => ({
@@ -368,7 +379,7 @@ describe("MastraAcpAgent — session/load (resume)", () => {
     } as never)
 
     expect(calls).toEqual([
-      { resourceId: "mastra-agent", scope: "sess-1", threadId: "sess-1" },
+      { resourceId: "mastra-agent", id: "sess-1", threadId: "sess-1" },
     ])
     expect(updates).toEqual([
       {
@@ -987,7 +998,7 @@ describe("MastraAcpAgent — model + mode switching", () => {
     // Fired outside any prompt turn (e.g. an autonomous mode transition).
     session.emit({ type: "mode_changed", modeId: "build", previousModeId: "plan" })
     session.modelId = "openai/gpt-5"
-    session.emit({ type: "model_changed", modelId: "openai/gpt-5" })
+    session.emit({ type: "model_changed", modelId: "openai/gpt-5", thinkingLevel: undefined })
     await flush()
 
     expect(updates[0]).toEqual({
