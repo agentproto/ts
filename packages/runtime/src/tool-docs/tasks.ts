@@ -1,0 +1,116 @@
+import { defineToolFamilyDoc } from "./types.js"
+
+/**
+ * Sources: `task-tools.ts` (every tool claim), `docs/mcp-tools/task_create.md`
+ * and `task_update.md`, `docs/cli/verbs/task.md` (CLI), `tool-profiles.ts`.
+ */
+export const tasksToolDoc = defineToolFamilyDoc({
+  family: "tasks",
+  title: "Shared task ledger",
+  summary:
+    "Create, list, claim and update tasks on a shared board, with compare-and-set revisions so two agents never take the same task.",
+  whenToUse: [
+    "A supervisor splits work into claimable tasks for its executors.",
+    "An agent claims a task before working on it and reports done, failed or blocked.",
+    "A task must only close when a gate (shell check or judge agent) passes.",
+  ],
+  workflow: [
+    "Call `task_create` (leave `owner` out to make it claimable); the board defaults to your lineage board.",
+    "Call `task_list` and read each task's `rev`; `task_claim` with that `rev` makes you the owner (`in_progress`).",
+    "Work, then `task_update` with the latest `rev` and `status: done` (or `failed`).",
+    "On `{conflict: true, current}`, re-read `current` and retry with its `rev` or pick another task.",
+  ],
+  cliCommands: [
+    {
+      verb: "task",
+      command: "agentproto task list --include-closed",
+      note: "Same ledger from a shell, acting as the operator on the workspace board; `task create|claim|update` mirror the tools.",
+    },
+  ],
+  seeAlso: ["policies", "agent", "ap-tasks"],
+  tools: {
+    task_create: {
+      effect: "write",
+      examples: [
+        {
+          label: "A claimable task",
+          args: { title: "Fix the flaky retry test", description: "See packages/core/src/retry.test.ts" },
+          outcome: "Returns the task with `taskId`, `rev`, `status: pending`, `boardId`.",
+        },
+        {
+          label: "A task that only closes when the tests pass",
+          args: {
+            title: "Add pagination to the list endpoint",
+            owner: "self",
+            verify: { command: "pnpm", args: ["--filter", "@example/api", "test"], timeoutMs: 300000 },
+          },
+          outcome:
+            "A `status: done` report parks as `verifying` until the shell gate exits 0 after your turn ends. A judge gate is `{ judge: { harness, prompt } }`.",
+        },
+      ],
+      returns: "`taskId`, `rev`, `boardId`, `status`.",
+      pitfalls: [
+        "`blockedBy` is informational: nothing schedules off it.",
+        "A shell `verify` command must be an allowlisted command basename.",
+        "`owner: \"self\"` keeps the task; leave `owner` out for anyone to claim it.",
+      ],
+    },
+    task_list: {
+      effect: "read",
+      examples: [
+        {
+          label: "Open tasks on my board",
+          args: { limit: 20 },
+          outcome: "Compact rows (`taskId`, `rev`, `title`, `status`, `owner`, `blockedBy`, `hasVerify`, times) and a `nextCursor`.",
+        },
+        {
+          label: "Failed tasks on a named board",
+          args: { boardId: "tree:sess_0196a1b2", status: "failed", full: true },
+          outcome: "Full records, including the `verification` stamp saying how each was closed.",
+        },
+      ],
+      returns: "Tasks with the `rev` that `task_claim` and `task_update` need; `nextCursor`.",
+      pitfalls: [
+        "Closed tasks (done, failed, cancelled) are hidden unless `includeClosed` or a closed `status` is given.",
+        "Read `verification` verbatim on a done task: a self-report, a gate and a human decision are different evidence.",
+      ],
+    },
+    task_claim: {
+      effect: "write",
+      examples: [
+        {
+          label: "Take a task",
+          args: { taskId: "task_0196a1b2", rev: 3 },
+          outcome: "You become the owner and the task is `in_progress`.",
+        },
+      ],
+      returns: "The updated task, or `{ conflict: true, current }` when someone moved first.",
+      pitfalls: ["It only succeeds on a `pending` task with no owner and a matching `rev`. A conflict is not a claim: do not start the work."],
+    },
+    task_update: {
+      effect: "write",
+      examples: [
+        {
+          label: "Report done",
+          args: { taskId: "task_0196a1b2", rev: 4, status: "done", note: "Merged in #123" },
+          outcome: "With a declared `verify`, returns `verifying: true`; the gate decides after your turn ends.",
+        },
+        {
+          label: "Close off an already-passed policy",
+          args: { taskId: "task_0196a1b2", rev: 4, status: "done", evidence: { policyId: "pol_0196c3d4" } },
+          outcome: "The passed policy stands in for the gate; nothing re-runs.",
+        },
+        {
+          label: "Release a task you cannot finish",
+          args: { taskId: "task_0196a1b2", rev: 4, status: "pending", owner: null },
+          outcome: "Back to claimable.",
+        },
+      ],
+      returns: "The updated task, `verifying: true` while a gate runs, or `{ conflict: true, current }`.",
+      pitfalls: [
+        "The owner sets status and releases itself; only the creator or operator edit fields, reassign, cancel or reopen a done task.",
+        "`status: awaiting_approval` needs non-empty `approvalIds` and waits for a human decision.",
+      ],
+    },
+  },
+})

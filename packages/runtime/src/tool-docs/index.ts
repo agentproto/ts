@@ -6,15 +6,19 @@ import { accountHealthToolDoc } from "./account-health.js"
 import { accountSlotsToolDoc } from "./account-slots.js"
 import { branchGcToolDoc } from "./branch-gc.js"
 import { approvalsToolDoc } from "./approvals.js"
+import { agentToolDoc } from "./agent.js"
 import { desktopToolDoc } from "./desktop.js"
 import { devicesToolDoc } from "./devices.js"
 import { joinTokensToolDoc } from "./join-tokens.js"
+import { messagingToolDoc } from "./messaging.js"
 import { memoryToolDoc } from "./memory.js"
 import { pairingToolDoc } from "./pairing.js"
+import { policiesToolDoc } from "./policies.js"
 import { maintainToolDoc } from "./maintain.js"
 import { prToolDoc } from "./pr.js"
 import { quotaToolDoc } from "./quota.js"
 import { reviewToolDoc } from "./review.js"
+import { tasksToolDoc } from "./tasks.js"
 import { sentinelToolDoc } from "./sentinel.js"
 import type { ToolFamilyDoc } from "./types.js"
 import { worktreeToolDoc } from "./worktree.js"
@@ -36,15 +40,19 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   accountSlotsToolDoc,
   branchGcToolDoc,
   approvalsToolDoc,
+  agentToolDoc,
   desktopToolDoc,
   devicesToolDoc,
   joinTokensToolDoc,
+  messagingToolDoc,
   maintainToolDoc,
   memoryToolDoc,
   pairingToolDoc,
+  policiesToolDoc,
   prToolDoc,
   quotaToolDoc,
   reviewToolDoc,
   sentinelToolDoc,
+  tasksToolDoc,
   worktreeToolDoc,
 ]

@@ -104,9 +104,6 @@
     "permissions": {
       "exception": "no skill presents this verb yet"
     },
-    "policy": {
-      "exception": "no skill presents this verb yet"
-    },
     "preset": {
       "exception": "no skill presents this verb yet"
     },
@@ -131,9 +128,6 @@
     "serve": {
       "skill": "agentproto-llm-endpoint"
     },
-    "sessions": {
-      "skill": "ap-lifecycle"
-    },
     "settings": {
       "exception": "no skill presents this verb yet"
     },
@@ -141,9 +135,6 @@
       "skill": "ap-adapters"
     },
     "steward": {
-      "exception": "no skill presents this verb yet"
-    },
-    "task": {
       "exception": "no skill presents this verb yet"
     },
     "tunnel": {
