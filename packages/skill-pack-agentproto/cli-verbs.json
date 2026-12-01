@@ -20,17 +20,11 @@
     "acp": {
       "exception": "protocol entry point started by editors, not run by an agent"
     },
-    "adapters": {
-      "skill": "ap-adapters"
-    },
     "agent": {
       "skill": "ap-spawn-agent"
     },
     "app": {
       "skill": "ap-apps"
-    },
-    "auth": {
-      "skill": "agentproto-llm-endpoint"
     },
     "brain": {
       "exception": "no skill presents this verb yet"
@@ -51,9 +45,6 @@
       "skill": "ap-run-command"
     },
     "doctor": {
-      "exception": "no skill presents this verb yet"
-    },
-    "harness": {
       "exception": "no skill presents this verb yet"
     },
     "help": {
@@ -83,17 +74,11 @@
     "mcp-bridge": {
       "exception": "stdio bridge started by MCP clients, not run by an agent"
     },
-    "models": {
-      "skill": "ap-models-auth"
-    },
     "onboard": {
       "exception": "interactive first-run wizard for a human"
     },
     "pack": {
       "skill": "agentproto"
-    },
-    "preset": {
-      "exception": "no skill presents this verb yet"
     },
     "presets": {
       "exception": "no skill presents this verb yet"

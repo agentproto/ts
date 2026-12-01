@@ -70,7 +70,7 @@ describe("runHelp", () => {
   })
 
   it("says a real tool has no doc yet, exit 0, no suggestions", async () => {
-    const { out, err, code } = await capture(["adapter_list"])
+    const { out, err, code } = await capture(["telegram_bot_token_status"])
     expect(code).toBe(0)
     expect(err).toBe("")
     expect(out).toContain("has no help doc yet")

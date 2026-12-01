@@ -108,10 +108,10 @@ describe("tool_help MCP tool", () => {
 
   it("says a real tool has no doc yet, without suggestions or an error", async () => {
     const { client, close } = await buildHarness()
-    const result = await client.callTool({ name: "tool_help", arguments: { name: "adapter_list" } })
+    const result = await client.callTool({ name: "tool_help", arguments: { name: "telegram_bot_token_status" } })
     expect(result.isError).toBeFalsy()
     const text = textOf(result)
-    expect(text).toContain("`adapter_list` has no help doc yet")
+    expect(text).toContain("`telegram_bot_token_status` has no help doc yet")
     expect(text).toContain("tools/list")
     expect(text).not.toContain("Close names")
     await close()

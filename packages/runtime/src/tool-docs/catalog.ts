@@ -1,0 +1,86 @@
+import { defineToolFamilyDoc } from "./types.js"
+
+/**
+ * Sources: `agent-tools.ts` (catalog_models, catalog_provider_models),
+ * `catalog-diff-tool.ts` (catalog_diff), `docs/cli/verbs/catalog.md` (CLI).
+ */
+export const catalogToolDoc = defineToolFamilyDoc({
+  family: "catalog",
+  title: "Model catalog: what can be spawned and what it costs",
+  summary:
+    "Browse the vendor, product and route catalog with a per-route runnable flag, list every model one provider offers, and diff the pricing catalog between two calls.",
+  whenToUse: [
+    "Find out which models this host can actually spawn given its auth profiles, before `agent_start`.",
+    "List everything one provider offers, for a model picker.",
+    "See which models appeared, disappeared or changed price since the last check.",
+  ],
+  workflow: [
+    "Call `catalog_models` (optionally with `runnableOnly: true` and a `harness`) to see spawnable routes.",
+    "Use `catalog_provider_models` with an `endpoint` to browse one provider beyond the curated set.",
+    "Pass the chosen `ref` (route-qualified model) to `agent_start`, or pin it in a profile with `auth_profile_set_models`.",
+    "Run `catalog_diff` on a schedule to learn about price and availability changes.",
+  ],
+  cliCommands: [
+    {
+      verb: "models",
+      command: "agentproto models --json",
+      note: "Lists each adapter's models and whether they are runnable. `agentproto catalog build|verify` is unrelated: it builds an app catalog.",
+    },
+  ],
+  seeAlso: ["auth-profile", "harness", "model-list"],
+  tools: {
+    catalog_models: {
+      effect: "read",
+      examples: [
+        {
+          label: "Only the routes this host can run, through one harness",
+          args: { harness: "claude-code", runnableOnly: true },
+          outcome: "Returns `{ routes }`, one row per route with `vendor`, `product`, `route`, `ref`, `runnable`.",
+        },
+        {
+          label: "Full records for one vendor, 25 at a time",
+          args: { vendor: "anthropic", full: true, limit: 25 },
+          outcome: "Returns a page with pricing, `contextWindow`, `maxOutput` and `baseUrl`, plus `nextCursor` when more remain.",
+        },
+      ],
+      returns: "`routes[].ref` (accepted as a model by spawn tools), `runnable`, `eligibleProfiles` and `adapters`.",
+      pitfalls: [
+        "`runnable` depends on the profiles configured on this host, not just on the catalog.",
+        "Rows are compact by default; `full: true` adds pricing and limits. `limit` is capped at 200.",
+        "It needs a catalog lister wired into the daemon; otherwise it returns an error saying it is not enabled.",
+      ],
+    },
+    catalog_provider_models: {
+      effect: "read",
+      examples: [
+        {
+          label: "Everything one provider serves, first page",
+          args: { endpoint: "openrouter", limit: 50 },
+          outcome: "Returns `{ items, nextCursor }` pages of `id`, `kind`, `label`, `route`.",
+        },
+      ],
+      returns: "`models[].id`, `kind`, `label`, `route`; `full: true` adds pricing and `addedAt`.",
+      pitfalls: [
+        "An unknown or empty provider returns an empty list, not an error.",
+        "It ignores host state: a listed model is not necessarily runnable here; use `catalog_models` for that.",
+        "`route` is a synonym of `endpoint` and wins when both are given. Big providers hold thousands of models: page with `limit` and `cursor`.",
+      ],
+    },
+    catalog_diff: {
+      effect: "write",
+      examples: [
+        {
+          label: "What changed since the last call",
+          args: {},
+          outcome: "Returns `{ diff, asOf, previousAsOf? }` where `diff` lists `appeared`, `removed`, `priceChanged`, `freeToPaid` and `paidToFree`.",
+        },
+      ],
+      returns: "`diff` and the `asOf` / `previousAsOf` timestamps.",
+      pitfalls: [
+        "Every call records the current catalog as the new baseline, so two quick calls show the change only once.",
+        "The first call ever reports the whole catalog as `appeared`.",
+        "`refresh` is accepted and ignored.",
+      ],
+    },
+  },
+})
