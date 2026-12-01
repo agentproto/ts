@@ -1,5 +1,21 @@
 # @agentproto/operator
 
+## 1.1.3
+
+### Patch Changes
+
+- 31c4639: Use a generic example name in comments, tests and docs. No behavior change.
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/agent@0.6.3
+  - @agentproto/doctype@0.2.1
+  - @agentproto/identity@0.3.1
+  - @agentproto/manifest@0.3.2
+  - @agentproto/persona@0.2.1
+  - @agentproto/policy@0.3.2
+  - @agentproto/role@0.3.3
+  - @agentproto/skill@0.4.2
+
 ## 1.1.2
 
 ### Patch Changes

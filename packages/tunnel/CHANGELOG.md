@@ -1,5 +1,11 @@
 # @agentproto/tunnel
 
+## 0.2.1
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.2.0
 
 ### Minor Changes

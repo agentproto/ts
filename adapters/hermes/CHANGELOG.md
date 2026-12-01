@@ -1,5 +1,17 @@
 # @agentproto/adapter-hermes
 
+## 0.6.6
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [7b7be14]
+- Updated dependencies [74b5f86]
+- Updated dependencies [d4fc593]
+  - @agentproto/model-catalog@0.17.1
+  - @agentproto/harness@4.4.2
+  - @agentproto/provider-kit@0.7.1
+
 ## 0.6.5
 
 ### Patch Changes

@@ -1,5 +1,17 @@
 # @agentproto/adapter-browser
 
+## 0.9.8
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/adapter-browser-camofox@0.2.11
+  - @agentproto/adapter-browser-chrome@0.8.8
+  - @agentproto/adapter-browser-chromium@0.2.11
+  - @agentproto/browser-process@0.2.2
+  - @agentproto/driver-browser@0.4.6
+
 ## 0.9.7
 
 ### Patch Changes

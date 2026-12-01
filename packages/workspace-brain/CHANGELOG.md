@@ -1,5 +1,18 @@
 # @agentproto/workspace-brain
 
+## 0.7.7
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [6693b03]
+- Updated dependencies [d4fc593]
+  - @agentproto/corpus@1.0.5
+  - @agentproto/adapter-knowledge-files@0.5.7
+  - @agentproto/adapter-knowledge-gbrain-doc@0.3.12
+  - @agentproto/adapter-knowledge-qdrant@0.3.12
+  - @agentproto/knowledge-engine@0.4.6
+
 ## 0.7.6
 
 ### Patch Changes

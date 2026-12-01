@@ -1,5 +1,16 @@
 # @agentproto/eval-reporters
 
+## 0.2.37
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/eval@1.0.7
+  - @agentproto/provider-kit@0.7.1
+  - @agentproto/telemetry@0.2.6
+  - @agentproto/telemetry-langfuse@0.2.35
+
 ## 0.2.36
 
 ### Patch Changes

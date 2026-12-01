@@ -1,5 +1,53 @@
 # @agentproto/cli
 
+## 1.41.0
+
+### Minor Changes
+
+- 87d4515: `agentproto app pack` now refuses to package internal working notes and operator-defined names. In `--release` mode a file named like working notes (`*BRIEF*.md`, `HANDOFF*.md`, `WORKLOG*`, `SCRATCH*`, `CLAUDE.md`, `.claude/`) fails the pack. A new `--deny-file <rules.json>` option (or `AGENTPROTO_PACK_DENY_FILE`) takes `{"paths": [globs], "content": [regular expressions]}`, kept outside the app, and fails the pack when a file to ship matches a path glob or when its name or text matches a content pattern; with `--entry` the catalog metadata is checked against the content patterns too. The error lists every offending file and the rule, never the matched text. `@agentproto/app` exports `readDenyRules`, `findPackDenyViolations`, `assertNoPackDenyViolations`, `RELEASE_FORBIDDEN_PATHS` and the `forbidden-content` / `invalid-deny-rules` error codes.
+- 97be93e: Record installed skills, prune removed ones, add install --status
+- dac447f: Fall back to tool family docs in help and suggest close tool names
+- 70db063: `agentproto pack build` accepts `--manifest <path>` to build from a manifest other than `<dir>/manifest.json` (its `sourceDir` resolves against the manifest's own directory); without it nothing changes. `skill-pack-agentproto` now stages `dist/gen/` before the pack build: tool family markers in a skill are replaced by the generated tool reference, a generated `ap-tool-index` skill lists every family, and the master card's tool count and skills table are generated. `ap-desktop` takes its tool reference from the generated block.
+
+### Patch Changes
+
+- 861d2c5: `agentproto app pack` refusals, review follow-ups: a text file over 8 MiB that cannot be scanned is now refused when content rules are set (fail closed; binary files are still skipped), and the built-in working-notes names match regardless of case (`task-brief.md`). The operator's own path globs keep their exact case. The `app pack --help` text documents the size limit.
+- b1ea1b1: Document the remaining file, browser, panel, daemon status and introspection tools as family docs (fs, browser, panels, daemon-status, introspection). Every daemon tool now has a family doc, so `tool_help` and `agentproto help` drop the unreachable "known tool without a doc" answer.
+- 6693b03: Published source maps no longer carry absolute build paths. Source maps embed the full text of each bundled source file (`sourcesContent`), so absolute local paths written in comments of `@agentproto/runtime` and `@agentproto/corpus` sources ended up inside the `@agentproto/cli` maps. Those comments now use generic placeholder paths. A new `scripts/check-published-paths.mjs` check, run in CI and before `changeset publish`, fails when any published file or source map contains an absolute local path or the build user's name.
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [861d2c5]
+- Updated dependencies [87d4515]
+- Updated dependencies [7b7be14]
+- Updated dependencies [31c4639]
+- Updated dependencies [74b5f86]
+- Updated dependencies [84d8f26]
+- Updated dependencies [d4fc593]
+  - @agentproto/app@2.9.0
+  - @agentproto/model-catalog@0.17.1
+  - @agentproto/apps@0.28.5
+  - @agentproto/harness@4.4.2
+  - @agentproto/secrets@2.3.0
+  - @agentproto/pairing-host@0.5.0
+  - @agentproto/acp@0.16.3
+  - @agentproto/adapter-browser@0.9.8
+  - @agentproto/app-client@0.6.1
+  - @agentproto/auth@2.1.2
+  - @agentproto/driver@0.4.6
+  - @agentproto/inference-endpoint@1.0.10
+  - @agentproto/provider-kit@0.7.1
+  - @agentproto/rendezvous@0.2.6
+  - @agentproto/runtime-profile-standard@0.1.5
+  - @agentproto/sandbox-box@0.2.48
+  - @agentproto/sandbox-computer@0.8.7
+  - @agentproto/sandbox-e2b@0.11.10
+  - @agentproto/sandbox-instabox@0.2.15
+  - @agentproto/sentinel@0.7.2
+  - @agentproto/usage-presets@0.1.2
+  - @agentproto/workflow-loader@0.2.11
+  - @agentproto/workspace@2.0.3
+  - @agentproto/worktree@0.24.2
+  - create-agentproto-app@0.3.13
+
 ## 1.40.1
 
 ### Patch Changes

@@ -1,5 +1,17 @@
 # @agentproto/sandbox
 
+## 1.0.7
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [84d8f26]
+- Updated dependencies [d4fc593]
+  - @agentproto/secrets@2.3.0
+  - @agentproto/doctype@0.2.1
+  - @agentproto/workflow-runtime@0.21.6
+  - @agentproto/worktree@0.24.2
+
 ## 1.0.6
 
 ### Patch Changes

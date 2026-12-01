@@ -1,5 +1,13 @@
 # @agentproto/sandbox-box
 
+## 0.2.48
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/sandbox@1.0.7
+
 ## 0.2.47
 
 ### Patch Changes

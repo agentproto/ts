@@ -1,5 +1,11 @@
 # @agentproto/transcript-fixtures
 
+## 0.5.1
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.5.0
 
 ### Minor Changes

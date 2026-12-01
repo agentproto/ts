@@ -1,5 +1,55 @@
 # @agentproto/skill-pack-agentproto
 
+## 0.11.0
+
+### Minor Changes
+
+- 08accf2: Document the approval tools (`approval_request`, `approval_get`, `approval_wait`,
+  `approval_consume`, `approval_cancel`) as a tool family doc, and add the
+  `ap-approvals` skill that teaches the ask, wait, consume flow.
+- f793e8c: Add the `ap-desktop` skill covering the Claude Desktop and Codex Desktop
+  conversation tools (`desktop_conversation_list` / `_read` / `_create` / `_ask`),
+  and list it in the master map.
+- 608044c: Document the branch-gc, worktree, maintain and pr tool families
+  (`branch_gc*`, `worktree_status`, `worktree_gc*`, `maintain_run`, `pr_open`)
+  and add the `ap-git-hygiene` skill: look before deleting, restore a branch,
+  open a PR, and never merge.
+- bb19e82: Add the `ap-memory` skill and the `memory` tool family doc covering the AIP-72
+  memory tools (`memory_search`, `_list`, `_read`, `_write`, `_supersede`,
+  `_archive`, `_dismiss`): propose versus commit, who may commit, and the
+  revision rules.
+- 7b1a81e: Document the sentinel tool family (`sentinel_watch`, `sentinel_list`,
+  `sentinel_routes`, `sentinel_unwatch`, `sentinel_poll_now`,
+  `list_sentinel_adapters`, `setup_sentinel_provider`) and add the `ap-sentinel`
+  skill: watch a PR or a session, force a check, stop, and set up a provider.
+- 3f9493d: add review tool family doc and the ap-review skill
+- 70db063: `agentproto pack build` accepts `--manifest <path>` to build from a manifest other than `<dir>/manifest.json` (its `sourceDir` resolves against the manifest's own directory); without it nothing changes. `skill-pack-agentproto` now stages `dist/gen/` before the pack build: tool family markers in a skill are replaced by the generated tool reference, a generated `ap-tool-index` skill lists every family, and the master card's tool count and skills table are generated. `ap-desktop` takes its tool reference from the generated block.
+
+### Patch Changes
+
+- b61cd99: Document the account slots, account health and quota tool families and add the generated `ap-accounts` skill (read quota, find an exhausted account, swap or reorder slots, reopen an account).
+- 1b325b8: Document the pairing, devices and join-token tool families and add the generated `ap-devices` skill (pair a client, register a host machine, join a remote machine by token).
+- 45e5612: ap-import-mcp skill: document the optional `allowTools` import-level restriction (exact names or `*` patterns), how re-imports preserve an existing list, and that an empty list allows nothing.
+- dbf7e6c: Remove `LEGACY_UNDOCUMENTED_TOOLS` from `@agentproto/runtime/tool-docs` and the "Not yet documented" section of the `ap-tool-index` skill: every daemon tool now has a family doc, and a test requires it.
+- 6d95ca3: Internal: pure render functions (family block, reference page, tool index, skills table, derived manifest) with unit tests, and a development dependency on `@agentproto/runtime`. No change to the published skills.
+- fcaf8b4: Fix the stale `ap-*` skills and the master card: every tool call is a
+  `{"tool", "args"}` block that matches the real tool surface (`harness` instead
+  of the deprecated `adapter`, real field names for the session, cron, policy,
+  queue and conversation tools), the spawn card lists `presetId`, `workspaceSlug`,
+  `skills`, `bundles` and `keepAlive`, code line-number references are gone, and
+  the hand-written skill counts are removed from the manifest and README.
+- 9556e7c: Fix the stale `pb-*` playbooks: tool calls are `{"tool", "args"}` blocks valid against the real tool surface, `harness` replaces `adapter` in spawn examples, and opaque fields are described in prose.
+- 5866711: Validate skill examples with real zod schemas; export doc check helpers
+- 841f13d: Document the `agent`, `messaging`, `tasks` and `policies` tool families
+  (`agent_*`, `message_*`, `inbox_*`, `task_*`, `policy_*`): examples validated by
+  the real schemas, return fields, pitfalls and the human gate on `policy_ack`.
+  They feed `tool_help` and the `ap-tool-index` reference pages.
+- 3875165: Document the `workflows`, `cron`, `routines`, `commands` and `terminals` tool
+  families (`workflow_*`, `run_*`, `cron_*`, `routine_*`, `command_*`,
+  `terminal_*`): examples validated by the real schemas, return fields, pitfalls
+  and the human gate on a parked workflow approval. They feed `tool_help` and the
+  `ap-tool-index` reference pages.
+
 ## 0.10.6
 
 ### Patch Changes

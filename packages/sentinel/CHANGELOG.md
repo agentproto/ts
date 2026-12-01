@@ -1,5 +1,14 @@
 # @agentproto/sentinel
 
+## 0.7.2
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/delivery@0.3.2
+  - @agentproto/provider-kit@0.7.1
+
 ## 0.7.1
 
 ### Patch Changes

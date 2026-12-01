@@ -1,5 +1,11 @@
 # @agentproto/runtime-profile-standard
 
+## 0.1.5
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.1.4
 
 ### Patch Changes

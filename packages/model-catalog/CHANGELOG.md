@@ -1,5 +1,12 @@
 # @agentproto/model-catalog
 
+## 0.17.1
+
+### Patch Changes
+
+- 7b7be14: Sync generated catalog data from the pinned provider sources.
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.17.0
 
 ### Minor Changes

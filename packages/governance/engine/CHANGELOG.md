@@ -1,5 +1,16 @@
 # @agentproto/governance-engine
 
+## 1.0.6
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/driver@0.4.6
+  - @agentproto/governance@1.0.2
+  - @agentproto/ref@0.2.5
+  - @agentproto/tool@0.8.2
+
 ## 1.0.5
 
 ### Patch Changes

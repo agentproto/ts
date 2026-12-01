@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/reach-telegram",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "@agentproto/reach-telegram - the telegram REACH adapter package: the approval card bridge, the pending-permission bridge and the telegram route entry, behind the ReachAdapter interface. Optional for @agentproto/runtime, loaded only when the daemon's config names it.",
   "keywords": [
     "agentproto",

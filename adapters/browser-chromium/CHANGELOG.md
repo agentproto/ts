@@ -1,5 +1,13 @@
 # @agentproto/adapter-browser-chromium
 
+## 0.2.11
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/driver-browser@0.4.6
+
 ## 0.2.10
 
 ### Patch Changes

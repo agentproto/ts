@@ -1,5 +1,11 @@
 # @agentproto/quota
 
+## 0.4.1
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.4.0
 
 ### Minor Changes

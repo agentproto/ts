@@ -1,5 +1,13 @@
 # @agentproto/product
 
+## 1.0.7
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/ref@0.2.5
+
 ## 1.0.6
 
 ### Patch Changes

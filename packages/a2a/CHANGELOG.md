@@ -1,5 +1,11 @@
 # @agentproto/a2a
 
+## 0.2.3
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.2.2
 
 ### Patch Changes

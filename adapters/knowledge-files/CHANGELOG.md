@@ -1,5 +1,16 @@
 # @agentproto/adapter-knowledge-files
 
+## 0.5.7
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [6693b03]
+- Updated dependencies [d4fc593]
+  - @agentproto/corpus@1.0.5
+  - @agentproto/knowledge-engine@0.4.6
+  - @agentproto/provider-kit@0.7.1
+
 ## 0.5.6
 
 ### Patch Changes

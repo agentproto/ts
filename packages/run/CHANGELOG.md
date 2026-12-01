@@ -1,5 +1,13 @@
 # @agentproto/run
 
+## 0.2.8
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/workflow-runtime@0.21.6
+
 ## 0.2.7
 
 ### Patch Changes

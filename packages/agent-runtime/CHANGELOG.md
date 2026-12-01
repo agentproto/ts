@@ -1,5 +1,14 @@
 # @agentproto/agent-runtime
 
+## 1.0.2
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/cli-exec@0.1.3
+  - @agentproto/telemetry@0.2.6
+
 ## 1.0.1
 
 ### Patch Changes

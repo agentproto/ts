@@ -1,5 +1,12 @@
 # @agentproto/worktree-agent-example
 
+## 0.0.48
+
+### Patch Changes
+
+- Updated dependencies [d4fc593]
+  - @agentproto/worktree@0.24.2
+
 ## 0.0.47
 
 ### Patch Changes

@@ -1,5 +1,17 @@
 # @agentproto/corpus-cli
 
+## 0.11.9
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [6693b03]
+- Updated dependencies [d4fc593]
+  - @agentproto/corpus@1.0.5
+  - @agentproto/batch@0.2.4
+  - @agentproto/cli-exec@0.1.3
+  - @agentproto/corpus-presets@0.2.23
+
 ## 0.11.8
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # @agentproto/corpus-presets
 
+## 0.2.23
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [6693b03]
+- Updated dependencies [d4fc593]
+  - @agentproto/corpus@1.0.5
+
 ## 0.2.22
 
 ### Patch Changes

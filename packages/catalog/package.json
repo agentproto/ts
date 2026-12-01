@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/catalog",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "@agentproto/catalog: a multi-source, tier-aware catalog primitive that composes N CatalogSources (builtin / curated / marketplace / private / collection) into a single deduplicated fetch surface. One impl, every entity family (skills, operators, runtimes, integrations, ...).",
   "keywords": [
     "agentproto",

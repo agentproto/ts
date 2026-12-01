@@ -1,5 +1,14 @@
 # @agentproto/tool
 
+## 0.8.2
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/doctype@0.2.1
+  - @agentproto/manifest@0.3.2
+
 ## 0.8.1
 
 ### Patch Changes

@@ -1,5 +1,16 @@
 # @agentproto/adapter-code-brain-gbrain
 
+## 0.2.20
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/code-brain@0.3.16
+  - @agentproto/driver@0.4.6
+  - @agentproto/provider-kit@0.7.1
+  - @agentproto/tool@0.8.2
+
 ## 0.2.19
 
 ### Patch Changes

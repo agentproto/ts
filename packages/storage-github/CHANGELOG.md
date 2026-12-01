@@ -1,5 +1,13 @@
 # @agentproto/storage-github
 
+## 0.2.5
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/storage@0.4.3
+
 ## 0.2.4
 
 ### Patch Changes

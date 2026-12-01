@@ -1,5 +1,11 @@
 # @agentproto/app-config
 
+## 0.3.4
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.3.3
 
 ### Patch Changes

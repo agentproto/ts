@@ -1,5 +1,16 @@
 # @agentproto/catalog-sync
 
+## 0.10.4
+
+### Patch Changes
+
+- 7b7be14: Sync generated catalog data from the pinned provider sources.
+- 7b7be14: Add an optional `sanitize` hook to `CatalogSource`, applied to the parsed response before a snapshot is written and again when a snapshot is read. The ElevenLabs source uses it to keep only `premade` voices, so account-specific cloned and library voices never land in the committed snapshot.
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [7b7be14]
+- Updated dependencies [d4fc593]
+  - @agentproto/model-catalog@0.17.1
+
 ## 0.10.3
 
 ### Patch Changes

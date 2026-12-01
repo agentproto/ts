@@ -1,5 +1,13 @@
 # @agentproto/workflow-loader
 
+## 0.2.11
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/workflow@0.8.1
+
 ## 0.2.10
 
 ### Patch Changes

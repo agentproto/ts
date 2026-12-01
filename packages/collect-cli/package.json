@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/collect-cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A command-line tool for collecting public posts and articles with provenance: run recipes, resume interrupted runs, inspect runs, export items and rebuild data from stored raw responses.",
   "keywords": [
     "agentproto",

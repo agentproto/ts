@@ -1,5 +1,14 @@
 # @agentproto/extension
 
+## 0.3.3
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/doctype@0.2.1
+  - @agentproto/manifest@0.3.2
+
 ## 0.3.2
 
 ### Patch Changes

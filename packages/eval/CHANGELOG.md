@@ -1,5 +1,16 @@
 # @agentproto/eval
 
+## 1.0.7
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/driver@0.4.6
+  - @agentproto/telemetry@0.2.6
+  - @agentproto/tool@0.8.2
+  - @agentproto/workflow-runtime@0.21.6
+
 ## 1.0.6
 
 ### Patch Changes

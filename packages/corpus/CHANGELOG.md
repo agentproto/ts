@@ -1,5 +1,21 @@
 # @agentproto/corpus
 
+## 1.0.5
+
+### Patch Changes
+
+- 6693b03: Published source maps no longer carry absolute build paths. Source maps embed the full text of each bundled source file (`sourcesContent`), so absolute local paths written in comments of `@agentproto/runtime` and `@agentproto/corpus` sources ended up inside the `@agentproto/cli` maps. Those comments now use generic placeholder paths. A new `scripts/check-published-paths.mjs` check, run in CI and before `changeset publish`, fails when any published file or source map contains an absolute local path or the build user's name.
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [31c4639]
+- Updated dependencies [d4fc593]
+  - @agentproto/operator@1.1.3
+  - @agentproto/collection@0.3.2
+  - @agentproto/knowledge@0.2.1
+  - @agentproto/playbook@0.2.1
+  - @agentproto/registry@0.2.1
+  - @agentproto/routine@1.0.2
+  - @agentproto/workflow@0.8.1
+
 ## 1.0.4
 
 ### Patch Changes

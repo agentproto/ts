@@ -1,5 +1,15 @@
 # @agentproto/llm-endpoint
 
+## 1.0.10
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/auth@2.1.2
+  - @agentproto/batch@0.2.4
+  - @agentproto/providers-store@0.4.11
+
 ## 1.0.9
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @agentproto/connector
 
+## 0.1.29
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [84d8f26]
+- Updated dependencies [d4fc593]
+  - @agentproto/secrets@2.3.0
+  - @agentproto/provider-kit@0.7.1
+
 ## 0.1.28
 
 ### Patch Changes

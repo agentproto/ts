@@ -1,5 +1,15 @@
 # @agentproto/agencies-engine
 
+## 0.1.21
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/agencies@1.0.2
+  - @agentproto/governance@1.0.2
+  - @agentproto/governance-engine@1.0.6
+
 ## 0.1.20
 
 ### Patch Changes

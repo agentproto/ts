@@ -1,5 +1,15 @@
 # @agentproto/voice-gemini
 
+## 0.1.4
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+- Updated dependencies [ec72854]
+- Updated dependencies [d5f83d2]
+  - @agentproto/voice@0.4.0
+
 ## 0.1.3
 
 ### Patch Changes

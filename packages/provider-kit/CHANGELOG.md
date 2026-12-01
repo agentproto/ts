@@ -1,5 +1,11 @@
 # @agentproto/provider-kit
 
+## 0.7.1
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.7.0
 
 ### Minor Changes

@@ -1,5 +1,15 @@
 # @agentproto/plugin-local-browser
 
+## 0.3.13
+
+### Patch Changes
+
+- 5feac1d: Isolate MCP import fixtures from the user registry, back up entries before removal, and require confirmation when an active session mounts a removed import. Run imported stdio servers from their configured or registered workspace directory.
+  The local browser plugin follows the same registry path and backs it up before reducing the import list.
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/browser-profiles@0.2.11
+
 ## 0.3.12
 
 ### Patch Changes

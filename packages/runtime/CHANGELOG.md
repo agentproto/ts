@@ -1,5 +1,168 @@
 # @agentproto/runtime
 
+## 6.10.0
+
+### Minor Changes
+
+- 608044c: Document the branch-gc, worktree, maintain and pr tool families
+  (`branch_gc*`, `worktree_status`, `worktree_gc*`, `maintain_run`, `pr_open`)
+  and add the `ap-git-hygiene` skill: look before deleting, restore a branch,
+  open a PR, and never merge.
+- bb19e82: Add the `ap-memory` skill and the `memory` tool family doc covering the AIP-72
+  memory tools (`memory_search`, `_list`, `_read`, `_write`, `_supersede`,
+  `_archive`, `_dismiss`): propose versus commit, who may commit, and the
+  revision rules.
+- 7b1a81e: Document the sentinel tool family (`sentinel_watch`, `sentinel_list`,
+  `sentinel_routes`, `sentinel_unwatch`, `sentinel_poll_now`,
+  `list_sentinel_adapters`, `setup_sentinel_provider`) and add the `ap-sentinel`
+  skill: watch a PR or a session, force a check, stop, and set up a provider.
+- 97919d1: Serve an installed app's UI page at bounded sub-paths of `/apps/<id>/ui`. An app that renders several views from one page and reads its own location can now be opened at `/apps/<id>/ui/<a>/<b>/...` (at most 4 segments of `[A-Za-z0-9._-]{1,64}`; `.`/`..`, percent-escapes, `assets`, `tool-call`, `external-blob`, `manifest*`, `icon*` and `ui` segments are refused). A sub-path answers with the same page, headers and access control as `/ui`, and the same static-shell exemption from the tunnel bearer (GET only). The injected bridge pins its `tool-call` URL to the app's own route on sub-paths; `/ui` and `/ui/` are unchanged byte for byte.
+- b1a0a76: Approvals: new transition `pending -> cancelled` (AIP-7 reach amendment). The producer of a request cancels its own pending request, optionally naming the replacement with `supersedeBy`, through `engine.cancel`, the `approval_cancel` MCP tool and `POST /approvals/:id/cancel`. A cancel is never a signature and never consumable (`approval_consume` answers `approval_not_approved`); it appends an `approval.cancelled` audit event and emits the event of the same name, and a request that is not pending is refused with `approval_not_pending`. The REACH router closes announced cards with the new outcome `cancelled` (`ReachCloseOutcome`), and the Telegram bridge shows the card as cancelled. Older records read unchanged.
+- 58f0d92: Rich Telegram approval requests (preview presentation "webview", or files the chat does not receive) now open the authenticated approval page through a single Voir button, and the page decides through the same engine; a truncated card keeps Approve/Refuse and adds Voir. With no page configured, the page form fails closed and the full request goes out in successive messages closed by the native Approve/Refuse (announce receipt `approval-page-unavailable`), capped at eight messages with an honest notice for whatever is left out.
+- dac447f: Fall back to tool family docs in help and suggest close tool names
+- 7de42f8: Extract the Telegram reach adapter into `@agentproto/reach-telegram`. The approval card bridge, the pending-permission bridge and the attachments classifier move out of the runtime behind `ReachAdapter` seams (moved, not rewritten), while the runtime keeps only the approvals registry and ids. The engine's open-card state becomes generic per adapter (`putAdapterState`/`getAdapterState`; existing `telegram-card.json` files on disk are still read), and `decideByChannel` + `adapterChannels` replace `decideTelegram`: a decision is taken as a channel the request declared, with the same AIP-7 signature and single consumption, and the engine keeps refusing channels the host has not enabled. A new inbound path (`applyReachAnswer`) applies an adapter's answer to the judge of its subject: an approval is decided by the engine only through a declared surface, a parked permission is resolved by `respondPermission`, and anything unrecognized fails closed and leaves the subject pending. The shared attachment core (reading, resolution, the 50 MB limit) moves to `@agentproto/reach` so the files HTTP route and the adapter use one implementation.
+
+  Note for release notes: on `GET /approvals/:id`, the decision record's `telegramUserId` field is generalized to `actorId` (the verified user id of whoever decided, whatever the surface). The AIP-53 approval-link claim keeps its `telegramUserId` wire name.
+
+- 3408fdd: The MCP Apps approval card renders the one reach preview convention. `approval_card_list` (app-only) now hands each card the preview already parsed by `@agentproto/reach` (`summary`, `sections`, `links`, `attachments` — the same parser the Telegram card and the REACH message use) instead of the raw `preview`; the card page renders that model and no longer parses anything of its own. A rich preview shows its sections, links and attachments on the card; legacy preview shapes are tolerated the way every other surface tolerates them: kept on the record for the approval page, dropped by the card.
+- 617bfd1: A parked tool permission is now a REACH `ask` (`ref` = the permission id, options = the driver's, preview built by the host: tool, session, input). With a `reach.routes.owner` route on, the router sends it down the same route and the same Telegram adapter as an approval, and a tap is applied to the permission judge through `applyReachAnswer`; a surface the host did not declare for permissions (`ReachAnswerJudges.permissions.channels`, now required) decides nothing. Fail closed is unchanged: no ask, no answer, or an unknown option leaves the permission parked until its own timeout, and no AIP-7 signature is involved. `createPermissionTelegramBridge` gains `announce(permissionId, content?)`, `announceOnRequested` and an `answer` hook; without a route the bridge announces on its own as before.
+- b582f50: `bootToolSurface()` is documented as build-script and isolated-test-process only (it swaps process-wide HOME), a missing MCP SDK `_registeredTools` map now fails `validate()` with an explicit "MCP SDK internals changed" error, and the new `diffToolNames()` lets the build compare booted tools with `DAEMON_TOOL_NAMES` (any missing or extra name fails the build).
+- df5ca12: Add `bootToolSurface()` (new `@agentproto/runtime/tool-surface` subpath): boots the full gateway and returns every tool's name, description, input JSON schema and MCP profiles, plus `validate()` to check args against a tool's real zod schema without running it. The build now writes a byte-stable `dist/tool-surface.json` (exported as `@agentproto/runtime/tool-surface.json`) and fails if the gateway does not boot. `GatewayHandle` gains an internal `internalMcpServer()` accessor and the package entry re-exports `registerLlmEndpointTools`.
+- 3f9493d: add review tool family doc and the ap-review skill
+- 0d34d88: Register approval channels and decision surfaces from gateway configuration. Daemon owners can add an installed adapter under `approvals.decisionAdapters` with its package name and bridge secret. The package exports `approvalDecisionAdapter` with a channel, rendering form, proof kind and actor verifier. The gateway serves authenticated decisions at `POST /approvals/:id/decision/:channel` and records the verified actor.
+
+  Telegram approval links enable the webview with an AIP-53 link token. Native Telegram actions and the legacy bridge keep their existing configuration and proofs. App card decisions now require an engine-issued ticket on their configured channel.
+
+  `decideByChannel` replaces the provider-specific engine methods. Existing records retain their original channel ids.
+
+- 5866711: Validate skill examples with real zod schemas; export doc check helpers
+- 18be396: New `@agentproto/runtime/tool-docs` subpath: the format of a tool family doc (pure data, typed on `DaemonToolName`), the first family doc (`desktop`, the four `desktop_conversation_*` tools) and `LEGACY_UNDOCUMENTED_TOOLS`, the list of the other tools that have no doc yet. A test checks that every tool is documented or listed (never both), that every example passes the real zod schema with none of its keys silently stripped, that no deprecated field is used, and that CLI verbs and length bounds hold.
+- 841f13d: Document the `agent`, `messaging`, `tasks` and `policies` tool families
+  (`agent_*`, `message_*`, `inbox_*`, `task_*`, `policy_*`): examples validated by
+  the real schemas, return fields, pitfalls and the human gate on `policy_ack`.
+  They feed `tool_help` and the `ap-tool-index` reference pages.
+- 3875165: Document the `workflows`, `cron`, `routines`, `commands` and `terminals` tool
+  families (`workflow_*`, `run_*`, `cron_*`, `routine_*`, `command_*`,
+  `terminal_*`): examples validated by the real schemas, return fields, pitfalls
+  and the human gate on a parked workflow approval. They feed `tool_help` and the
+  `ap-tool-index` reference pages.
+
+### Patch Changes
+
+- b61cd99: Document the account slots, account health and quota tool families and add the generated `ap-accounts` skill (read quota, find an exhausted account, swap or reorder slots, reopen an account).
+- 08accf2: Document the approval tools (`approval_request`, `approval_get`, `approval_wait`,
+  `approval_consume`, `approval_cancel`) as a tool family doc, and add the
+  `ap-approvals` skill that teaches the ask, wait, consume flow.
+- 1b325b8: Document the pairing, devices and join-token tool families and add the generated `ap-devices` skill (pair a client, register a host machine, join a remote machine by token).
+- 366c5ec: Keep the mount prefix on the app UI bridge call served at a sub-path of `/apps/<id>/ui`. The injected bridge was pinned to the absolute `/apps/<id>/tool-call`, which drops any prefix the browser sees in front of `/apps` (for example a tunnel serving the page under `/d/<fingerprint>/apps/<id>/ui/...`) and made the call fail with 405. It now uses a relative URL sized to the page depth (`../` per sub-path segment, one more with a trailing slash), so it resolves under any prefix. `/ui` and `/ui/` are unchanged byte for byte.
+- 7b7be14: Sync generated catalog data from the pinned provider sources.
+- 44a633a: Attribute a codex session's MCP calls to its daemon session. A stdio bridge dialed by a daemon-spawned codex session stamps the caller as `codex:<thread>`; the daemon now maps that claim to the one session whose `adapterSessionId` is the thread, so node-scoped tools and `message_parent` work. An unknown or ambiguous thread stays an external claim.
+- 6cebdc8: `file_delete`: the tool description now says a directory is deleted recursively with its contents (it said "empty directory"). Behavior is unchanged.
+- ddd99cb: Update the `file_delete` pitfall in the fs family doc now that the tool description is truthful, and fix the `isKnownDaemonTool` doc comment.
+- 31c4639: Use a generic example name in comments, tests and docs. No behavior change.
+- b1ea1b1: Document the remaining file, browser, panel, daemon status and introspection tools as family docs (fs, browser, panels, daemon-status, introspection). Every daemon tool now has a family doc, so `tool_help` and `agentproto help` drop the unreachable "known tool without a doc" answer.
+- f6b14da: Document the session lifecycle tool family and regenerate the corresponding skill reference, moving the documented tools out of the legacy list and removing the now-covered `sessions` CLI-verb mapping.
+- 5feac1d: Isolate MCP import fixtures from the user registry, back up entries before removal, and require confirmation when an active session mounts a removed import. Run imported stdio servers from their configured or registered workspace directory.
+  The local browser plugin follows the same registry path and backs it up before reducing the import list.
+- 2ec4813: Add `@agentproto/reach-signal`, a REACH webhook receiver that relays a tell to Signal through a signal-cli REST API. A Signal route is one `webhook` line in `reach.routes`; the daemon has no Signal code. The receiver reserves each `dedupeKey` before sending, bounds its memory and the request body, validates its secret at construction, and truncates by code point. In the runtime, the approval engine no longer imports or names Telegram: the Telegram surfaces and bridge route now come from a contributor passed to `resolveApprovalSurfaces`, with unchanged behaviour.
+- dbf7e6c: Remove `LEGACY_UNDOCUMENTED_TOOLS` from `@agentproto/runtime/tool-docs` and the "Not yet documented" section of the `ap-tool-index` skill: every daemon tool now has a family doc, and a test requires it.
+- f6b14da: Document the session lifecycle tool family (checkpoint, continue fresh, handoff, migrate, restart, wrap-up, archive, gc and related tools) in the tool docs.
+- ec897c0: Document the session observation, follow, control and artifact tool families in the tool docs.
+- 6693b03: Published source maps no longer carry absolute build paths. Source maps embed the full text of each bundled source file (`sourcesContent`), so absolute local paths written in comments of `@agentproto/runtime` and `@agentproto/corpus` sources ended up inside the `@agentproto/cli` maps. Those comments now use generic placeholder paths. A new `scripts/check-published-paths.mjs` check, run in CI and before `changeset publish`, fails when any published file or source map contains an absolute local path or the build user's name.
+- e4d19b8: Document the bundle, config, permissions, browser instance and provider family tools (family docs feeding `tool_help` and the generated tool index).
+- dfb8d88: Document the auth profile, catalog, harness, model list and preset tool families (family docs feeding `tool_help` and the generated tool index).
+- a7e73ed: Document the sandbox, tunnels, remote, llm-endpoint and decision tool families (32 tools leave the legacy undocumented list).
+- 5a93e5f: Document the channels, reach, conversation and workspace-brain tool families (19 tools leave the legacy undocumented list).
+- 70dbfd3: Document the `app` tool families (app lifecycle, app data and state, app UI bridge) for the generated skill reference, and remove those tools from the undocumented legacy list.
+- 1bd6324: Document the imported MCP, MCP Apps host, imported skill and tool authoring tool families for the generated skill reference, and remove those tools from the undocumented legacy list.
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [861d2c5]
+- Updated dependencies [87d4515]
+- Updated dependencies [b1a0a76]
+- Updated dependencies [5d764ac]
+- Updated dependencies [2245d66]
+- Updated dependencies [9605304]
+- Updated dependencies [2bd50ce]
+- Updated dependencies [1ca1547]
+- Updated dependencies [1ca1547]
+- Updated dependencies [1ca1547]
+- Updated dependencies [279ec60]
+- Updated dependencies [16dacba]
+- Updated dependencies [1f4fe0d]
+- Updated dependencies [b51a500]
+- Updated dependencies [15498cc]
+- Updated dependencies [42097ac]
+- Updated dependencies [7b7be14]
+- Updated dependencies [31c4639]
+- Updated dependencies [74b5f86]
+- Updated dependencies [7de42f8]
+- Updated dependencies [84d8f26]
+- Updated dependencies [74c625f]
+- Updated dependencies [5feac1d]
+- Updated dependencies [617bfd1]
+- Updated dependencies [1fa5e9f]
+- Updated dependencies [5d45a08]
+- Updated dependencies [5810205]
+- Updated dependencies [d4fc593]
+- Updated dependencies [ec72854]
+- Updated dependencies [d5f83d2]
+  - @agentproto/app@2.9.0
+  - @agentproto/reach@0.2.0
+  - @agentproto/reach-telegram@0.2.0
+  - @agentproto/billing@0.4.0
+  - @agentproto/model-catalog@0.17.1
+  - @agentproto/operator@1.1.3
+  - @agentproto/apps@0.28.5
+  - @agentproto/harness@4.4.2
+  - @agentproto/secrets@2.3.0
+  - @agentproto/pairing-host@0.5.0
+  - @agentproto/plugin-local-browser@0.3.13
+  - @agentproto/a2a@0.2.3
+  - @agentproto/acp@0.16.3
+  - @agentproto/adapter-browser@0.9.8
+  - @agentproto/agent@0.6.3
+  - @agentproto/app-client@0.6.1
+  - @agentproto/auth@2.1.2
+  - @agentproto/clerk@0.2.2
+  - @agentproto/cloud-agent@0.2.1
+  - @agentproto/command-sandbox@0.4.1
+  - @agentproto/decision@0.2.1
+  - @agentproto/delivery@0.3.2
+  - @agentproto/delivery-github@0.3.2
+  - @agentproto/driver@0.4.6
+  - @agentproto/driver-browser@0.4.6
+  - @agentproto/driver-http@0.3.2
+  - @agentproto/eval-reporters@0.2.37
+  - @agentproto/governance@1.0.2
+  - @agentproto/governance-engine@1.0.6
+  - @agentproto/inference-endpoint@1.0.10
+  - @agentproto/lifecycle@0.2.1
+  - @agentproto/manifest@0.3.2
+  - @agentproto/mcp-app-host@0.2.1
+  - @agentproto/mcp-server@0.9.2
+  - @agentproto/memory@0.1.3
+  - @agentproto/model-intel@0.4.4
+  - @agentproto/policy@0.3.2
+  - @agentproto/processor@0.3.1
+  - @agentproto/provider-kit@0.7.1
+  - @agentproto/provider-presets@0.7.3
+  - @agentproto/providers-store@0.4.11
+  - @agentproto/quota@0.4.1
+  - @agentproto/review@1.0.3
+  - @agentproto/routine@1.0.2
+  - @agentproto/run@0.2.8
+  - @agentproto/sandbox@1.0.7
+  - @agentproto/sentinel@0.7.2
+  - @agentproto/storage-github@0.2.5
+  - @agentproto/telemetry-langfuse@0.2.35
+  - @agentproto/tool@0.8.2
+  - @agentproto/voice@0.4.0
+  - @agentproto/workflow@0.8.1
+  - @agentproto/workflow-loader@0.2.11
+  - @agentproto/workflow-runtime@0.21.6
+  - @agentproto/workspace@2.0.3
+  - @agentproto/workspace-brain@0.7.7
+
 ## 6.9.0
 
 ### Minor Changes

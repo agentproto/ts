@@ -1,5 +1,16 @@
 # @agentproto/adapter-codex
 
+## 2.2.2
+
+### Patch Changes
+
+- 1a3e72e: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- 74b5f86: Run every harness adapter on the latest upstream release. claude-agent-acp 0.114.0, Copilot CLI 1.0.118, Gemini CLI 0.71.1 (spawned with `--acp`), pi 1.7.0, OpenClaw 2026.11.13, opencode 1.19.6 and mastracode 0.50.3 are now pinned (npx target or npm install) with a matching version_check guard; codex's exact guard is resynced to 2.12.1. In-process adapters move to @mastra/core 1.86.0 (memory 1.41.3, libsql 1.32.0, mastracode 0.50.3) and the ACP SDK 1.9 line. The Mastra event mapper (harness, mastra-controller, mastra-agent) now reads the id-addressed `message_update` deltas of @mastra/core 1.86 and mastracode 0.50, which streamed no text before; mastra-agent keys each controller session on the ACP session id, and mastra-controller no longer closes an aborted run as completed.
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [74b5f86]
+- Updated dependencies [d4fc593]
+  - @agentproto/harness@4.4.2
+
 ## 2.2.1
 
 ### Patch Changes
