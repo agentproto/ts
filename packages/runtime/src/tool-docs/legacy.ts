@@ -8,11 +8,6 @@
 import type { DaemonToolName } from "../daemon-tool-names.generated.js"
 
 export const LEGACY_UNDOCUMENTED_TOOLS: readonly DaemonToolName[] = [
-  "account_health_clear",
-  "account_health_list",
-  "account_slots_list",
-  "account_slots_prefer",
-  "account_slots_swap",
   "activities_list",
   "adapter_install",
   "adapter_list",
@@ -192,7 +187,6 @@ export const LEGACY_UNDOCUMENTED_TOOLS: readonly DaemonToolName[] = [
   "policy_cancel",
   "policy_list",
   "policy_status",
-  "quota_status",
   "reach_send",
   "remote_disable",
   "remote_enable",

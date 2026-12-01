@@ -1,0 +1,66 @@
+import { defineToolFamilyDoc } from "./types.js"
+
+/**
+ * Sources: `account-health-tools.ts` (both tools), `account-health.ts` (states,
+ * backoff), `docs/cli/verbs/accounts.md` (CLI).
+ */
+export const accountHealthToolDoc = defineToolFamilyDoc({
+  family: "account-health",
+  title: "Account health: which accounts are exhausted and until when",
+  summary:
+    "List the daemon's per-account circuit breaker (ok, exhausted, probing) and reopen an account that was topped up early.",
+  whenToUse: [
+    "A spawn was refused because every account of a slot is spent, and you need the return time.",
+    "An account was recharged before its recorded return time and should be usable now.",
+    "Check which accounts the daemon considers closed before a large job.",
+  ],
+  workflow: [
+    "Call `account_health_list`; exhausted accounts come first, soonest `until` first.",
+    "Read `state`, `until`, `untilBasis` and `reason`: an exhausted account returns by itself at `until`.",
+    "If the account was topped up earlier, call `account_health_clear` with its real `profileRef` (taken from the list).",
+  ],
+  cliCommands: [
+    {
+      verb: "accounts",
+      command: "agentproto accounts health",
+      note: "Same as `account_health_list`; `--clear team-primary` is `account_health_clear`.",
+    },
+  ],
+  seeAlso: ["account-slots", "quota", "ap-accounts", "ap-models-auth"],
+  tools: {
+    account_health_list: {
+      effect: "read",
+      examples: [
+        {
+          label: "List every known account",
+          args: {},
+          outcome:
+            "Returns `{ accounts }`: every account with a health entry plus every account listed in a slot; each row has `profileRef`, `state` and, when an entry exists, `until`, `untilBasis`, `reason`, `since`, `strikes`; also `slots` and, for an Anthropic profile, the last stored `quota`.",
+        },
+      ],
+      returns:
+        "`accounts[].state` is `ok`, `exhausted` (closed until `until`) or `probing` (`until` passed, eligible again, the next real turn is the trial). `untilBasis` is `provider`, `probe`, `observed` or `estimated`.",
+      pitfalls: [
+        "`estimated` means nothing said when the account returns: the daemon applies 30 minutes, 2 hours, 6 hours, then 24 hours by strike.",
+        "`quota` is whatever a reader stored earlier and may be old (see `fetchedAt`); no live probe is made here, so use `quota_status` for a fresh figure.",
+        "An account with no entry is reported `ok` even if its real balance is empty; the daemon learns only from failed turns and quota readings.",
+      ],
+    },
+    account_health_clear: {
+      effect: "write",
+      examples: [
+        {
+          label: "Reopen an account that was topped up",
+          args: { profileRef: "team-primary" },
+          outcome:
+            "Returns `{ profileRef: \"team-primary\", cleared: true }`; `cleared: false` means it had no entry.",
+        },
+      ],
+      returns: "`cleared` says whether an entry existed.",
+      pitfalls: [
+        "A `slot:` ref is refused: health is kept per real profile, so name the account (see `account_health_list`).",
+        "Clearing does not recharge anything: if the account is still empty, the next failed turn closes it again with a new strike.",
+      ],
+    },
+  },
+})
