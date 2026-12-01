@@ -111,7 +111,9 @@ export const claudeCode: AgentCliHandle = defineHarness({
     // never report "installed" when nothing is on the machine.
     cmd: "npm ls -g @agentclientprotocol/claude-agent-acp --depth=0",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: ">=0.30.0",
+    // Exact guard on the spawn pin (like codex), so the weekly pin bump moves
+    // it with the pin and a stale global install reads as out of range.
+    range: "=0.114.0",
     timeout_ms: 15_000,
   },
   auth: {

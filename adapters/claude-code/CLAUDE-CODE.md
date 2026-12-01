@@ -10,9 +10,9 @@ install:
     package: "@agentclientprotocol/claude-agent-acp@0.114.0"
     global: true
 version_check:
-  cmd: npm view @agentclientprotocol/claude-agent-acp version
+  cmd: npm ls -g @agentclientprotocol/claude-agent-acp --depth=0
   parse: "(\\d+\\.\\d+\\.\\d+)"
-  range: ">=0.30.0"
+  range: "=0.114.0"
   timeout_ms: 15000
 auth:
   ref: ./SECRETS.md

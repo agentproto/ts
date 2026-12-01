@@ -12,7 +12,7 @@ install:
   - method: curl
     url: https://opencode.ai/install
 version_check:
-  cmd: npm view opencode-ai version
+  cmd: opencode --version
   parse: "(\\d+\\.\\d+\\.\\d+)"
   range: "=1.19.6"
   timeout_ms: 15000
