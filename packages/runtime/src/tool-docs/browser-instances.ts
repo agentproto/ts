@@ -20,7 +20,7 @@ export const browserInstancesToolDoc = defineToolFamilyDoc({
     {
       verb: "browser",
       command: "agentproto browser --help",
-      note: "Browser setup and commands on the CLI. No MCP twin of `list_browsers`.",
+      note: "Browser setup and commands on the CLI. The CLI verb has no MCP counterpart; `list_browsers` is a separate relay to the browser server.",
     },
   ],
   seeAlso: ["ap-import-mcp"],
