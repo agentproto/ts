@@ -529,8 +529,7 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     }
     const recipient = registry.get(toId)
     if (!recipient) return fail("no_such_session", `${tool}: session "${toId}" does not exist.`)
-    // A reply to a message the caller received is admitted whatever the
-    // relation (permissions.ts REPLY_RULE); the context carries the lookup.
+    // A reply to a message the caller received is admitted whatever the\n    // relation (permissions.ts REPLY_RULE) — to the original's attested\n    // sender, or to the reply address that message declared; the context\n    // carries both lookups.
     const policy: PermissionContext =
       self && input.replyTo?.startsWith("msg_")
         ? {
@@ -538,6 +537,10 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
             reply: {
               messageId: input.replyTo,
               originalSenderOf: (id, mid) => registry.findReceivedMessage(id, mid)?.from.sessionId,
+              replyAddressOf: (id, mid) => {
+                const original = registry.findReceivedMessage(id, mid)
+                return original ? (original.replyAddress ?? original.from.declaredSender) : undefined
+              },
             },
           }
         : basePolicy
@@ -551,9 +554,13 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
       : ({ kind: "operator", via: "anonymous-local" } as const)
     const resource = { kind: "session", session: recipient } as const
     const decision = decide(principal, "session.message", resource, policy)
-    /** The message answers one the caller received from this recipient: it never interrupts. */
+    /** The message answers one the caller received — from this recipient, or
+     *  at the reply address that message declared: it never interrupts. */
     const answersReceived =
-      self !== undefined && policy.reply?.originalSenderOf(self.id, policy.reply.messageId) === recipient.id
+      self !== undefined &&
+      policy.reply !== undefined &&
+      (policy.reply.originalSenderOf(self.id, policy.reply.messageId) === recipient.id ||
+        policy.reply.replyAddressOf?.(self.id, policy.reply.messageId) === recipient.id)
     /** The message being answered came from an unverified/anonymous sender: label the reply too. */
     const originalFrom =
       answersReceived && self && input.replyTo ? registry.findReceivedMessage(self.id, input.replyTo)?.from : undefined
@@ -584,7 +591,12 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
       )
     }
     const kind = input.kind ?? "report"
-    const urgency = input.urgency ?? defaultUrgencyForKind(kind)
+    const requestedUrgency = input.urgency ?? defaultUrgencyForKind(kind)
+    // A reply admitted only by `messaging.reply` (to the attested sender or
+    // to the declared reply address) is capped at steer: an interrupt is
+    // never requested, whatever the caller asked.
+    const urgency: MessageUrgency =
+      decision.rule === REPLY_RULE && requestedUrgency === "interrupt" ? "steer" : requestedUrgency
     // `defaults.messaging.anonymousSend: "label"`: an identity-less caller, or
     // a session sender admitted only because its identity is unverified, is
     // delivered with a visible text prefix and capped at steer. "block"
@@ -672,7 +684,11 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
           : {}),
         ...(decision.rule === REPLY_RULE && recipient.kind === "external"
           ? {
-              replyNote: `reply delivered to the external row "${recipient.id}" (its inbox/hook); a shared identity does not record which real session sent the original`,
+              replyNote:
+                self !== undefined &&
+                policy.reply?.replyAddressOf?.(self.id, policy.reply.messageId) === recipient.id
+                  ? `reply delivered to the reply address the original message declared ("${recipient.id}", its inbox/hook); the address is a claim, not proof — the original's attested sender may be a shared identity`
+                  : `reply delivered to the external row "${recipient.id}" (its inbox/hook); a shared identity does not record which real session sent the original`,
             }
           : {}),
         ...(!labelled && r.urgencyApplied !== urgency
@@ -712,7 +728,11 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
       "`defaults.messaging.peerGroups` group as yours. `to: \"label:<label>\"` " +
       "addresses the single LIVE session carrying that operator-assigned label " +
       "(it survives a restart that changes the session id); the same permission " +
-      "rules then apply to the session it resolves to. The daemon attests the sender " +
+      "rules then apply to the session it resolves to. A message you received may " +
+      "carry a declared `reply-address` (e.g. `cc:<id>` from the shared Claude " +
+      "Desktop identity): answer it with `to` set to that address and `replyTo` set " +
+      "to the message id — the reply is admitted for that address only, delivered " +
+      "labelled unverified and capped at steer. The daemon attests the sender " +
       "(you) in the header the recipient sees; you never set it. Not a delegation " +
       "tool: it reaches only neighbours and grants no control. If the recipient is " +
       "blocked in `inbox_wait` it gets the message as that call's result; otherwise " +
@@ -725,7 +745,14 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
           '"parent", the recipient session id, or "label:<label>" (the one live session with that operator label).',
         ),
       ...payloadShape,
-      replyTo: z.string().optional().describe("Id of the message this answers."),
+      replyTo: z
+        .string()
+        .optional()
+        .describe(
+          "Id of the message this answers. A `cc:<id>` or a session id you name here " +
+            "instead becomes your declared reply address (reply-address header) — a claim, " +
+            "not proof, and never used for authorization.",
+        ),
       correlationId: z.string().optional().describe("Thread id (defaults to the first message's id)."),
       declaredSender: z
         .string()
@@ -794,7 +821,9 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
   server.tool(
     "message_reply",
     "Reply to a message you received (by its id): routed back to the original " +
-      "sender, threaded on the same correlationId.",
+      "sender — or, when the original declared a reply address (reply-address / " +
+      "declared-sender, e.g. cc:<id> from the shared Claude Desktop identity), to " +
+      "that address — threaded on the same correlationId.",
     {
       replyTo: z.string().min(1).describe("Id of the message you're answering (msg_…)."),
       ...payloadShape,
@@ -806,13 +835,25 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
       if (!original) {
         return fail("unknown_message", `message_reply: you never received message "${input.replyTo}".`)
       }
-      if (!original.from.sessionId) {
+      // The reply address the original DECLARED (a claim, never proof: a
+      // `cc:<id>` row, or any session id the sender named) is where the sender
+      // said a reply reaches it — for the shared Claude Desktop identity the
+      // attested row is the SHARED inbox, while the declared `cc:` row is the
+      // one chat that wrote. Prefer it when it names a live recipient; else
+      // fall back to the attested sender.
+      const declared = original.replyAddress ?? original.from.declaredSender
+      const declaredRow = declared !== undefined ? registry.get(declared) : undefined
+      const toId =
+        declaredRow && isLiveRecipient(declaredRow)
+          ? declared!
+          : original.from.sessionId
+      if (!toId) {
         return fail(
           "no_reply_route",
           `message_reply: "${input.replyTo}" came from the ${original.from.relation}, not a session — there is no one to route a reply to.`,
         )
       }
-      return send("message_reply", self, original.from.sessionId, {
+      return send("message_reply", self, toId, {
         ...input,
         correlationId: original.correlationId ?? original.id,
       })

@@ -298,10 +298,16 @@ export interface PermissionContext {
    *  message the caller itself received is always admitted (rule
    *  `messaging.reply`), capped at steer. `originalSenderOf` resolves the
    *  attested sender id of message `messageId` in `selfId`'s own inbox or
-   *  ledger; a made-up id or another sender never opens the door. */
+   *  ledger; a made-up id or another sender never opens the door.
+   *  `replyAddressOf` resolves the REPLY ADDRESS that same message declared
+   *  (`replyAddress`, or `from.declaredSender`): a claimed, never proven
+   *  `cc:<id>`/session id. A reply addressed to it is admitted under the
+   *  same rule and the same cap — the address is only a claim, so the
+   *  delivery stays labelled unverified. */
   reply?: {
     messageId: string
     originalSenderOf: (selfId: string, messageId: string) => string | undefined
+    replyAddressOf?: (selfId: string, messageId: string) => string | undefined
   }
   /** cwd to registered workspace slug (undefined when unregistered). */
   workspaceOfCwd?: (cwd: string) => string | undefined
@@ -755,23 +761,28 @@ function decideMessage(
     })
   }
   // A reply to a message the sender itself received, addressed to that
-  // message's attested sender: always possible, whatever the relation and
-  // whether or not the sender is verified. A made-up id, or an original from
-  // someone other than the recipient, does not match. An explicit
-  // `session:message` deny still wins.
-  if (
-    principal.kind === "session" &&
-    ctx.reply &&
-    ctx.reply.originalSenderOf(principal.session.id, ctx.reply.messageId) === recipient.id &&
-    !messageRefusal(evaluation, recipient)
-  ) {
-    return mint({
-      ...base,
-      allow: true,
-      relation: "granted",
-      rule: REPLY_RULE,
-      reason: "the message answers one the sender received from this recipient; delivered capped at steer",
-    })
+  // message's attested sender OR to the reply address that message declared
+  // (`replyAddress` / `from.declaredSender` — a claim, never proof): always
+  // possible, whatever the relation and whether or not the sender is
+  // verified. A made-up id, an original from someone other than the
+  // recipient, or an address another message declared, does not match. An
+  // explicit `session:message` deny still wins.
+  if (principal.kind === "session" && ctx.reply && !messageRefusal(evaluation, recipient)) {
+    const attested =
+      ctx.reply.originalSenderOf(principal.session.id, ctx.reply.messageId) === recipient.id
+    const declared =
+      ctx.reply.replyAddressOf?.(principal.session.id, ctx.reply.messageId) === recipient.id
+    if (attested || declared) {
+      return mint({
+        ...base,
+        allow: true,
+        relation: "granted",
+        rule: REPLY_RULE,
+        reason: attested
+          ? "the message answers one the sender received from this recipient; delivered capped at steer"
+          : "the message answers one the sender received that declared this reply address; the address is a claim, so the reply is delivered capped at steer",
+      })
+    }
   }
   if (refusal && candidates.some(x => x.g.allow)) {
     return mint({ ...base, allow: false, relation: strongest(relations), rule: refusal.rule, reason: refusal.reason })

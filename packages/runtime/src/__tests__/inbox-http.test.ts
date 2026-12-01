@@ -14,6 +14,7 @@ import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionMessage } from "../session-message.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations.js"
@@ -189,6 +190,62 @@ describe("typed-message HTTP routes", () => {
         applied: false,
         outcome: "delivered",
       })
+    } finally {
+      await http.stop()
+      registry.shutdown()
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("admits a reply addressed to the reply address the original declared, and only that", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "inbox-http-reply-address-"))
+    const registry = createSessionsRegistry({ persist: false, transcriptDir: tmp })
+    const brain = registry.spawnAgent({ workspaceSlug: "w", cwd: "/tmp", agentSession: idle("b"), adapterSlug: "fake" })
+    // The shared Claude Desktop identity and the chat's own declared row:
+    // no tree edge, no workspace — only the declared address links them.
+    registry.touchExternal({ id: "claude-desktop", host: "claude-desktop" })
+    registry.touchExternal({ id: "cc:chat-1", host: "claude-desktop" })
+    const original = createSessionMessage({
+      to: brain.id,
+      from: { sessionId: "claude-desktop", relation: "granted", unverified: true, declaredSender: "cc:chat-1" },
+      text: "ping",
+      replyAddress: "cc:chat-1",
+    })
+    await registry.sendMessage(original, { source: "t", origin: "t" })
+    const resolveAgentAdapter: AgentAdapterResolver = async () => ({ startSession: vi.fn(), commandPreview: "x" })
+    const port = await freePort()
+    const http = await startHttpServer({
+      port,
+      auth: { mode: "none" },
+      mcpServerFactory: async () => (await createMcpServer({ specs: [], name: "t", version: "0" })).server,
+      conversations,
+      events: createRuntimeEvents(),
+      heartbeat,
+      sessions: registry,
+      resolveAgentAdapter,
+      meta: { workspace: process.cwd(), registered: [] },
+    })
+    const base = `http://127.0.0.1:${port}`
+    const post = (path: string, body: unknown) =>
+      fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+    try {
+      // Same message, no replyTo: the declared address alone grants nothing.
+      expect(
+        (
+          await post(`/sessions/cc:chat-1/messages?callerSessionId=${brain.id}`, { text: "x" })
+        ).status,
+      ).toBe(403)
+      const r = await post(`/sessions/cc:chat-1/messages?callerSessionId=${brain.id}`, {
+        text: "answer",
+        replyTo: original.id,
+      })
+      expect(r.status).toBe(200)
+      expect(await r.json()).toMatchObject({ relation: "granted" })
+      const inbox = (await (await fetch(`${base}/sessions/cc:chat-1/inbox`)).json()) as {
+        inbox: Array<{ text: string }>
+      }
+      expect(inbox.inbox).toHaveLength(1)
+      expect(inbox.inbox[0]!.text).toBe("[reply to unverified sender: claude-desktop] answer")
     } finally {
       await http.stop()
       registry.shutdown()
