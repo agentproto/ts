@@ -27,7 +27,7 @@ export const sessionFollowsToolDoc = defineToolFamilyDoc({
       note: "Scriptable blocking wait with no 49 s cap; prefer it to looping on `session_monitor` when you have a shell.",
     },
   ],
-  seeAlso: ["session-observe", "ap-wait-fanin", "ap-wait-durable"],
+  seeAlso: ["session-observe", "messaging", "ap-wait-fanin", "ap-wait-durable"],
   tools: {
     session_monitor: {
       effect: "read",

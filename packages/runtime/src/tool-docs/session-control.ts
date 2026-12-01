@@ -32,7 +32,7 @@ export const sessionControlToolDoc = defineToolFamilyDoc({
       note: "Same as `session_set_pinned` with `pinned: true`; `unpin` clears it.",
     },
   ],
-  seeAlso: ["ap-lifecycle", "session-observe", "ap-spawn-agent"],
+  seeAlso: ["session-lifecycle", "ap-lifecycle", "session-observe", "ap-spawn-agent"],
   tools: {
     session_queue_list: {
       effect: "read",

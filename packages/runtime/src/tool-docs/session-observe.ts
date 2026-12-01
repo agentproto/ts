@@ -44,7 +44,7 @@ export const sessionObserveToolDoc = defineToolFamilyDoc({
       note: "Same read path as `session_transcript`.",
     },
   ],
-  seeAlso: ["ap-lifecycle", "session-follows", "session-control", "ap-read-output"],
+  seeAlso: ["session-lifecycle", "ap-lifecycle", "session-follows", "session-control", "ap-read-output"],
   tools: {
     session_list: {
       effect: "read",
