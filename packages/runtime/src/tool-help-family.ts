@@ -57,12 +57,6 @@ export function isKnownDaemonTool(name: string): boolean {
 
 /** Short answer for a name with neither a long doc nor a family doc. */
 export function unknownToolHelpMessage(name: string): string {
-  if (isKnownDaemonTool(name)) {
-    return (
-      `\`${name}\` has no help doc yet; its description and input schema are in tools/list. ` +
-      "The `ap-tool-index` skill lists every tool by family."
-    )
-  }
   const close = suggestToolNames(name)
   return (
     `No help doc for "${name}". ` +

@@ -69,14 +69,6 @@ describe("runHelp", () => {
     expect(list.length).toBeLessThanOrEqual(10)
   })
 
-  it("says a real tool has no doc yet, exit 0, no suggestions", async () => {
-    const { out, err, code } = await capture(["host_load"])
-    expect(code).toBe(0)
-    expect(err).toBe("")
-    expect(out).toContain("has no help doc yet")
-    expect(out).not.toContain("Close names")
-  })
-
   it("--topic selects a section of the family doc", async () => {
     const { out, code } = await capture(["desktop_conversation_create", "--topic", "Examples"])
     expect(code).toBe(0)
