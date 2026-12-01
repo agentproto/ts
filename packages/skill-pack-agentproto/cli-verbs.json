@@ -23,9 +23,6 @@
     "agent": {
       "skill": "ap-spawn-agent"
     },
-    "app": {
-      "skill": "ap-apps"
-    },
     "brain": {
       "exception": "no skill presents this verb yet"
     },
