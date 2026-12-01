@@ -38,8 +38,9 @@ Apply these repo-specific rules to any review, fix, or PR you produce.
 - Touching a tool's code (schema, description, behavior) means re-reading its
   family doc in `packages/runtime/src/tool-docs/`; flag a doc the change made
   stale (tests only catch schema drift, not behavior drift).
-- Never add a name to `LEGACY_UNDOCUMENTED_TOOLS`. The list only shrinks; a new
-  tool needs its family doc in the same PR.
+- A new tool ships with its family doc in the same PR: the partition test in
+  `packages/runtime/src/__tests__/tool-docs.test.ts` fails for a tool no family
+  documents.
 
 ## Review tone
 - Lead with correctness and type-safety findings; nits last and clearly labeled.

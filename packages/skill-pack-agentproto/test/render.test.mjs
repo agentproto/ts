@@ -73,7 +73,6 @@ describe("ap-tool-index", () => {
   const index = renderIndexSkill({
     families: [widgetDoc, gadgetDoc],
     surface,
-    legacy: ["orphan_tool"],
     claims: { widget: "ap-widget" },
   })
 
@@ -84,16 +83,10 @@ describe("ap-tool-index", () => {
     expect(index).not.toMatch(/gadget\.md\)\. Dedicated/)
   })
 
-  it("lists undocumented tools with their first description sentence", () => {
-    expect(index).toContain("## Not yet documented")
-    expect(index).toContain("- `orphan_tool`: Does something old.")
-    expect(index).not.toContain("Has no doc yet")
+  it("ends with a newline and lists no raw tool", () => {
+    expect(index).not.toContain("Not yet documented")
     expect(index).not.toMatch(/- `widget_list`/)
     expect(index.endsWith("\n")).toBe(true)
-  })
-
-  it("rejects a legacy name absent from the surface", () => {
-    expect(() => renderIndexSkill({ families: [], surface, legacy: ["nope"] })).toThrow(/nope/)
   })
 })
 
