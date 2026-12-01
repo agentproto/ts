@@ -9882,7 +9882,8 @@ code { color: #9ad; }
       workspaceOfCwd: createWorkspaceOfCwd(),
     })
     // A reply to a message the sender received is admitted whatever the
-    // relation (permissions.ts REPLY_RULE).
+    // relation (permissions.ts REPLY_RULE) — to the original's attested
+    // sender, or to the reply address that message declared.
     const policy: PermissionContext =
       sender && typeof b.replyTo === "string" && b.replyTo.startsWith("msg_")
         ? {
@@ -9890,6 +9891,10 @@ code { color: #9ad; }
             reply: {
               messageId: b.replyTo,
               originalSenderOf: (sid, mid) => registry.findReceivedMessage(sid, mid)?.from.sessionId,
+              replyAddressOf: (sid, mid) => {
+                const original = registry.findReceivedMessage(sid, mid)
+                return original ? (original.replyAddress ?? original.from.declaredSender) : undefined
+              },
             },
           }
         : basePolicy
@@ -9899,13 +9904,15 @@ code { color: #9ad; }
     const resource = { kind: "session", session: recipient } as const
     const decision = decide(principal, "session.message", resource, policy)
     const relation = decision.relation
-    // The message answers one the sender received from this recipient: its
-    // original sender decides whether the reply is labelled (the replier's
-    // own identity does not — parity with the `message_send` tool).
+    // The message answers one the sender received — from this recipient, or
+    // at the reply address that message declared: its original sender decides
+    // whether the reply is labelled (the replier's own identity does not —
+    // parity with the `message_send` tool).
     const answersReceived =
       sender !== undefined &&
       typeof b.replyTo === "string" &&
-      policy.reply?.originalSenderOf(sender.id, policy.reply.messageId) === recipient.id
+      (policy.reply?.originalSenderOf(sender.id, policy.reply.messageId) === recipient.id ||
+        policy.reply?.replyAddressOf?.(sender.id, policy.reply.messageId) === recipient.id)
     const originalFrom =
       answersReceived && sender && typeof b.replyTo === "string"
         ? registry.findReceivedMessage(sender.id, b.replyTo)?.from
@@ -9930,6 +9937,11 @@ code { color: #9ad; }
       return true
     }
     const interruptDecision = decide(principal, "session.message.interrupt", resource, policy)
+    // A reply admitted only by `messaging.reply` (to the attested sender or
+    // to the declared reply address) is capped at steer: an interrupt is
+    // never requested, whatever the caller asked.
+    const urgency: MessageUrgency | undefined =
+      decision.rule === REPLY_RULE && b.urgency === "interrupt" ? "steer" : (b.urgency as MessageUrgency | undefined)
     let msg
     try {
       msg = createSessionMessage({
@@ -9941,7 +9953,7 @@ code { color: #9ad; }
               : unverifiedSenderPrefix(sender?.label ?? sender?.id) + b.text)
           : b.text,
         ...(b.kind !== undefined ? { kind: b.kind as MessageKind } : {}),
-        ...(b.urgency !== undefined ? { urgency: b.urgency as MessageUrgency } : {}),
+        ...(urgency !== undefined ? { urgency } : {}),
         ...(typeof b.replyTo === "string" ? { replyTo: b.replyTo } : {}),
         ...(typeof b.correlationId === "string" ? { correlationId: b.correlationId } : {}),
         ...(b.data && typeof b.data === "object" ? { data: b.data as Record<string, unknown> } : {}),
@@ -9986,10 +9998,10 @@ code { color: #9ad; }
           decision,
           // A human operator keeps `interrupt`; session senders follow
           // `defaults.messaging.agentInterrupt` (AIP-46: hosts SHOULD NOT grant
-          // it to session senders by default — they get `steer` instead).
-          ...(interruptDecision.allow && !(sender && policy.reply?.originalSenderOf(sender.id, policy.reply.messageId) === recipient.id)
-            ? { allowInterrupt: true }
-            : {}),
+          // it to session senders by default — they get `steer` instead). A
+          // reply — to the attested sender or to the declared reply address —
+          // never carries it either.
+          ...(interruptDecision.allow && !answersReceived ? { allowInterrupt: true } : {}),
         },
         messaging.deliveryApply,
         parent => decide(principal, "session.message", { kind: "session", session: parent } as const, policy),

@@ -74,6 +74,16 @@ export const messagingToolDoc = defineToolFamilyDoc({
           outcome:
             "Resolves to the one live session carrying that operator label; the label survives a restart that changes the session id.",
         },
+        {
+          label: "Answer a message at the reply address it declared",
+          args: {
+            to: "cc:a566c318-da3a-40c1-9128-30a48e8def12",
+            replyTo: "msg_0196a1b2c3d4",
+            text: "Here is the answer.",
+          },
+          outcome:
+            "A received message from an unverified sender may carry a declared reply-address (`cc:<id>`); `message_send` with that address as `to` and the message id as `replyTo` is admitted for that address only, delivered labelled unverified and capped at steer.",
+        },
       ],
       returns: "`messageId`, `delivered`, `queued`, `urgencyApplied` and `relation` (how the pair is connected).",
       pitfalls: [
@@ -89,6 +99,12 @@ export const messagingToolDoc = defineToolFamilyDoc({
           label: "Answer a received message",
           args: { replyTo: "msg_0196a1b2c3d4", text: "Done, see the PR.", kind: "done" },
           outcome: "Routed back to the original sender, on the same thread (`correlationId`).",
+        },
+        {
+          label: "Answer a message that declared a reply address",
+          args: { replyTo: "msg_0196a1b2c3d4", text: "Done, see the PR." },
+          outcome:
+            "When the original carries a declared reply-address (e.g. `cc:<id>` from the shared Claude Desktop identity), the reply routes there — the one chat that wrote — instead of the shared identity's inbox.",
         },
       ],
       returns: "Same shape as `message_send`.",
