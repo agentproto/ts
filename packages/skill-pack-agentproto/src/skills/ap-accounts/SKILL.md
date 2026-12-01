@@ -5,12 +5,12 @@ description: "Manage which subscription accounts agentproto sessions bill: read 
 
 # ap-accounts
 
-## MCP profile: admin and full
+## MCP profile: admin for slots and health, full only for quota
 
-The account tools belong to the daemon's `admin` MCP profile (and `full`). In a
-session narrowed to `core`, `orchestrator` or `apps` they are not in
-`tools/list`. `quota_status` is the one to check first if a connection seems
-to lack all of them.
+`account_slots_*` and `account_health_*` belong to the daemon's `admin` MCP
+profile (and `full`). `quota_status` is `full` only: an `admin` session does
+not see it, and in a session narrowed to `core`, `orchestrator` or `apps` none
+of these tools are in `tools/list`. A "missing" tool is a profile question.
 
 ## Tools
 
@@ -23,7 +23,7 @@ to lack all of them.
 ## Task: read the quota before a big job
 
 1. Find the profile id with `auth_profile_list`, then call `quota_status`
-   with it (or with no `profileRef` for this session's own account).
+   with it (a real id, not a `slot:` ref; or with no `profileRef` for this session's own account).
 2. Compare `windows[].remainingPct` with the size of the job. A window near
    0 with a `resetsAt` soon is worth waiting for; one far away is not.
 3. An error such as `no_reader` or `reader_returned_nothing` means unknown,
@@ -64,8 +64,10 @@ wrap these tools; the generated reference above lists each command with its tool
 - Slots are defined in `~/.agentproto/config.json` under `accountSlots`
   (`agentproto config set accountSlots.claude-primary team-primary`); the tools
   here only list, swap and reorder them.
-- Anything that takes a `profileRef` also takes `slot:<name>`, resolved at the
-  moment of use; health and quota are per real profile, never per slot.
+- Spawn, restart and fallback inputs that take a `profileRef` also take
+  `slot:<name>`, resolved at the moment of use. `quota_status` and
+  `account_health_clear` take a real profile id only (a `slot:` ref is
+  `profile_not_found` or refused); health and quota are per real profile.
 - A rejected key (401 or 403) is a broken account, not an exhausted one; it is
   not moved in silence. Fix the credential with the `ap-models-auth` skill.
 - Swapping without `moveAlive` changes only new spawns, restarts and
