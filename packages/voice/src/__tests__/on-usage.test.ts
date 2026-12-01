@@ -69,6 +69,9 @@ describe("onUsage", () => {
       onUsage: u => void seen.push(u),
     })
     await session.close()
+    // Let the wall clock advance: a second close that re-read usage would
+    // produce a different record than the one delivered.
+    await new Promise(r => setTimeout(r, 5))
     await session.close()
     expect(seen).toHaveLength(1)
     expect(seen[0]!.engine).toBe("realtime")
