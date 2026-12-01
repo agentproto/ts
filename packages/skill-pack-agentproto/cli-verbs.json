@@ -74,16 +74,10 @@
     "presets": {
       "exception": "no skill presents this verb yet"
     },
-    "remote": {
-      "exception": "no skill presents this verb yet"
-    },
     "run": {
       "skill": "ap-adapters"
     },
     "run-swarm": {
-      "exception": "no skill presents this verb yet"
-    },
-    "sandbox": {
       "exception": "no skill presents this verb yet"
     },
     "serve": {
