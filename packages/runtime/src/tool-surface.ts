@@ -13,6 +13,12 @@
  * The runtime build serialises this surface to `dist/tool-surface.json`
  * (`scripts/gen-tool-surface.mjs`).
  *
+ * For build scripts and isolated test processes ONLY: `bootToolSurface()`
+ * mutates process-wide `HOME` / `AGENTPROTO_HOME` and deletes the temp HOME on
+ * `close()`, while runtime modules keep the paths they resolved under it. Do
+ * not call it from a long-lived process (a daemon, a server): run it in its
+ * own process and exit after `close()`.
+ *
  * HOME and AGENTPROTO_HOME are replaced by a temp dir before ANY runtime
  * module is imported (some read `~/.agentproto` at load), so every runtime
  * import in this file is dynamic. Do not add a static runtime import.
@@ -24,6 +30,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+// Plain data, loads no runtime module: safe as a static import.
+import { DAEMON_TOOL_NAMES } from "./daemon-tool-names.generated.js"
 
 export interface ToolSurfaceEntry {
   name: string
@@ -96,6 +104,23 @@ async function listOver(server: unknown): Promise<{ name: string; description?: 
   }
 }
 
+/**
+ * Compare booted tool names with `DAEMON_TOOL_NAMES`: `missing` are names the
+ * list expects that did not boot, `extra` booted names the list lacks.
+ */
+export function diffToolNames(tools: readonly { name: string }[]): { missing: string[]; extra: string[] } {
+  const booted = new Set(tools.map(t => t.name))
+  const expected = new Set<string>(DAEMON_TOOL_NAMES)
+  return {
+    missing: [...expected].filter(n => !booted.has(n)).sort(),
+    extra: [...booted].filter(n => !expected.has(n)).sort(),
+  }
+}
+
+/**
+ * Boot the full tool surface. Build scripts and isolated test processes only:
+ * it swaps process-wide HOME / AGENTPROTO_HOME (see the file header).
+ */
 export async function bootToolSurface(): Promise<ToolSurfaceHandle> {
   const home = await mkdtemp(join(tmpdir(), "tool-surface-"))
   const saved = { HOME: process.env.HOME, AGENTPROTO_HOME: process.env.AGENTPROTO_HOME }
@@ -149,7 +174,7 @@ export async function bootToolSurface(): Promise<ToolSurfaceHandle> {
       runWorktreeGc: noopFn(),
       listSandboxProviders: listFn(),
       resolveSandboxProvider: noopFn(),
-    } as never)
+    })
 
     const main = await gateway.internalMcpServer()
     // The daemon registers the llm-endpoint tools only when
@@ -180,8 +205,12 @@ export async function bootToolSurface(): Promise<ToolSurfaceHandle> {
       tools,
       async validate(tool, args) {
         const server = owner.get(tool)
-        const registered = server?._registeredTools?.[tool]
-        if (!server || !registered) return { ok: false, error: `unknown tool "${tool}"` }
+        if (!server) return { ok: false, error: `unknown tool "${tool}"` }
+        if (typeof server._registeredTools !== "object" || server._registeredTools === null) {
+          return { ok: false, error: "MCP SDK internals changed: no _registeredTools map" }
+        }
+        const registered = server._registeredTools[tool]
+        if (!registered) return { ok: false, error: `unknown tool "${tool}"` }
         if (typeof server.validateToolInput !== "function") {
           return { ok: false, error: "MCP SDK no longer exposes validateToolInput" }
         }
