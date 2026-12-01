@@ -690,3 +690,23 @@ for that.
 
 ### llm:xai
 - Added: grok-4.6-latest, grok-4.7-latest
+
+## 2026-11-30
+
+### llm:openrouter
+- Added: stepfun/step-5, ~moonshotai/kimi-pro-latest
+- Removed: anthropic/claude-sonnet-4.5:batch, inclusionai/ling-3.0-tiny, moondream/moondream3-preview, moondream/moondream3.1-9b-a2b, moonshotai/kimi-k2, nex-agi/nex-n2.5-mini, nex-agi/nex-n2.5-pro, nex-agi/nex-n2.6, nvidia/nemotron-3.5-content-safety, qwen/qwen3-235b-a22b-thinking-2507, z-ai/glm-5.2:batch
+
+### llm:requesty
+- Added: bedrock/claude-haiku-5-5@ap-northeast-1, bedrock/claude-haiku-5-5@ap-northeast-3, bedrock/claude-haiku-5-5@ap-southeast-2, bedrock/claude-haiku-5-5@eu-west-2, bedrock/claude-haiku-5-5@us-east-1, bedrock/claude-haiku-5-5@us-east-2, bedrock/claude-opus-5-5@eu-west-2, bedrock/claude-opus-5-5@us-east-1, bedrock/claude-opus-5-5@us-east-2, bedrock/claude-sonnet-5-5@ap-southeast-2, bedrock/claude-sonnet-5-5@eu-west-2, bedrock/claude-sonnet-5-5@us-east-1, bedrock/claude-sonnet-5-5@us-east-2, bedrock/claude-sonnet-5-5@us-west-2, bedrock/glm-5.3@us-east-1, bedrock/glm-5.3@us-east-2, bedrock/glm-5.3@us-west-2, bedrock/gpt-6-astra@us-east-1, bedrock/gpt-6-astra@us-east-2, bedrock/gpt-6-astra@us-west-2, bedrock/gpt-6-luna@us-east-1, bedrock/gpt-6-luna@us-east-2, bedrock/gpt-6-luna@us-west-2, bedrock/gpt-6-sol@us-east-1, bedrock/gpt-6-sol@us-east-2, bedrock/gpt-6-sol@us-west-2, bedrock/gpt-6.1-sol@us-east-1, bedrock/gpt-6.1-sol@us-east-2, bedrock/gpt-6.1-sol@us-west-2, bedrock/gpt-6.1-terra@us-east-1, bedrock/gpt-6.1-terra@us-east-2, bedrock/gpt-6.1-terra@us-west-2, bedrock/gpt-6.2-astra@us-east-1, bedrock/gpt-6.2-astra@us-east-2, bedrock/gpt-6.2-astra@us-west-2, bedrock/gpt-6.2-sol@us-east-1, bedrock/gpt-6.2-sol@us-east-2, bedrock/gpt-6.2-sol@us-west-2, bedrock/gpt-oss-safeguard-120b@ap-northeast-1, bedrock/gpt-oss-safeguard-120b@ap-south-1, bedrock/gpt-oss-safeguard-120b@ap-southeast-2, bedrock/gpt-oss-safeguard-120b@eu-west-1, bedrock/gpt-oss-safeguard-120b@eu-west-2, bedrock/gpt-oss-safeguard-120b@us-east-1, bedrock/gpt-oss-safeguard-120b@us-east-2, bedrock/kimi-k3.1-pro-highspeed@us-east-1, bedrock/kimi-k3.1-pro-highspeed@us-east-2, bedrock/kimi-k3.1-pro-highspeed@us-west-2, bedrock/kimi-k3@us-east-1, bedrock/kimi-k3@us-east-2, bedrock/kimi-k3@us-west-2
+- Removed: alibaba/qwen-turbo, azure/o4-mini@eastus2, azure/o4-mini@francecentral, azure/o4-mini@germanywestcentral, azure/o4-mini@swedencentral, azure/o4-mini@westeurope, azure/o4-mini@westus3, coding/gemini-2.5-flash@us-east1, deepinfra/ByteDance/Seed-1.8, deepinfra/ByteDance/Seed-2.0-mini, google/gemini-3.1-flash-image, lyceum/deepseek-v4.1-flash, mistral/codestral-latest, mistral/mistral-medium-3-5, nebius/qwen/qwen3-235b-a22b-instruct-2507, runware/gpt-oss-120b
+
+### llm:opencode-go
+- Added: opencode-go/hy4-flash, opencode-go/step-5
+- Removed: opencode-go/hungerg-free, opencode-go/hy4-flash-free, opencode-go/step-5-preview
+
+### llm:huggingface
+- Removed: Qwen/Qwen3-235B-A22B-Thinking-2507, Qwen/Qwen3.8-Flash-Next, deepseek-ai/DeepSeek-V3-0324, moondream/moondream3-preview, moondream/moondream3.1-9B-A2B
+
+### image:openrouter
+- Removed: microsoft/mai-image-2.5, microsoft/mai-image-2.5-pro

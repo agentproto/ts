@@ -53,8 +53,8 @@ export const OPENCODE_GO_ROUTES: Record<string, LLMPricing> = {
     provider: "opencode-go",
   },
   "opencode-go/gemini-4-argon": {
-    inputPer1M: 2,
-    outputPer1M: 10,
+    inputPer1M: 4,
+    outputPer1M: 20,
     cacheReadMultiplier: 0.05,
     addedAt: "2026-10-13",
     vendor: "google",
@@ -102,13 +102,6 @@ export const OPENCODE_GO_ROUTES: Record<string, LLMPricing> = {
     vendor: "x-ai",
     provider: "opencode-go",
   },
-  "opencode-go/hungerg-free": {
-    inputPer1M: 0,
-    outputPer1M: 0,
-    addedAt: "2026-11-24",
-    vendor: "opencode",
-    provider: "opencode-go",
-  },
   "opencode-go/hy3": {
     inputPer1M: 0.14,
     outputPer1M: 0.58,
@@ -125,10 +118,11 @@ export const OPENCODE_GO_ROUTES: Record<string, LLMPricing> = {
     vendor: "tencent",
     provider: "opencode-go",
   },
-  "opencode-go/hy4-flash-free": {
-    inputPer1M: 0,
-    outputPer1M: 0,
-    addedAt: "2026-11-16",
+  "opencode-go/hy4-flash": {
+    inputPer1M: 0.07,
+    outputPer1M: 0.281,
+    cacheReadMultiplier: 0.042857,
+    addedAt: "2026-11-30",
     vendor: "tencent",
     provider: "opencode-go",
   },
@@ -266,11 +260,11 @@ export const OPENCODE_GO_ROUTES: Record<string, LLMPricing> = {
     vendor: "qwen",
     provider: "opencode-go",
   },
-  "opencode-go/step-5-preview": {
+  "opencode-go/step-5": {
     inputPer1M: 1,
     outputPer1M: 2.7,
     cacheReadMultiplier: 0.1,
-    addedAt: "2026-09-16",
+    addedAt: "2026-11-30",
     vendor: "opencode",
     provider: "opencode-go",
   },

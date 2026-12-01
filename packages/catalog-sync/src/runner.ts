@@ -8,6 +8,7 @@ import type {
   GeneratedFiles,
   GeneratorContext,
 } from "./types.js"
+import { sanitizeSource } from "./types.js"
 import { appendChangelog, diffModelIds, type GeneratorChangelogEntry } from "./changelog.js"
 import { todayIso } from "./added-at.js"
 
@@ -132,7 +133,7 @@ export async function runGenerators(
 
         // Offline path (default): reuse the committed snapshot; error if none.
         if (!opts.refresh) {
-          if (existing !== undefined) return JSON.parse(existing)
+          if (existing !== undefined) return sanitizeSource(src, JSON.parse(existing))
           throw new Error(
             `catalog-sync: no committed snapshot for source "${src.id}" ` +
               `(${path}), and --refresh is not set. Run ` +
@@ -151,7 +152,7 @@ export async function runGenerators(
               `catalog-sync: skipping refresh of "${src.id}" — missing env ` +
                 `${missing.join(", ")}; reusing committed snapshot.\n`
             )
-            return JSON.parse(existing)
+            return sanitizeSource(src, JSON.parse(existing))
           }
           throw new Error(
             `catalog-sync: cannot refresh "${src.id}" — missing env ` +
@@ -174,14 +175,14 @@ export async function runGenerators(
               `catalog-sync: skipping refresh of "${src.id}" — fetch ${src.url} ` +
                 `failed: ${res.status} ${res.statusText}; reusing committed snapshot.\n`
             )
-            return JSON.parse(existing)
+            return sanitizeSource(src, JSON.parse(existing))
           }
           throw new Error(
             `catalog-sync: fetch ${src.url} failed: ${res.status} ${res.statusText}`
           )
         }
         const text = await res.text()
-        const parsed: unknown = JSON.parse(text)
+        const parsed: unknown = sanitizeSource(src, JSON.parse(text))
         mkdirSync(dirname(path), { recursive: true })
         writeFileSync(path, `${JSON.stringify(parsed, null, 2)}\n`, "utf8")
         return parsed

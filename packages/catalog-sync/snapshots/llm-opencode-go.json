@@ -91,9 +91,9 @@
           "npm": "@ai-sdk/google"
         },
         "cost": {
-          "input": 2,
-          "output": 10,
-          "cache_read": 0.1
+          "input": 4,
+          "output": 20,
+          "cache_read": 0.2
         }
       },
       "gemini-4-argon-contributor": {
@@ -193,6 +193,7 @@
         "id": "hungerg-free",
         "name": "HungerG Free",
         "release_date": "2026-11-24",
+        "status": "deprecated",
         "cost": {
           "input": 0,
           "output": 0,
@@ -221,11 +222,23 @@
           "cache_read": 0.042
         }
       },
+      "hy4-flash": {
+        "id": "hy4-flash",
+        "name": "Hy4 flash",
+        "family": "hy-flash",
+        "release_date": "2026-11-30",
+        "cost": {
+          "input": 0.07,
+          "output": 0.281,
+          "cache_read": 0.003
+        }
+      },
       "hy4-flash-free": {
         "id": "hy4-flash-free",
         "name": "Hy4 flash Free",
         "family": "hy-flash-free",
         "release_date": "2026-11-16",
+        "status": "deprecated",
         "cost": {
           "input": 0,
           "output": 0,
@@ -535,11 +548,23 @@
           "cache_write": 0
         }
       },
+      "step-5": {
+        "id": "step-5",
+        "name": "Step 5",
+        "family": "step",
+        "release_date": "2026-11-30",
+        "cost": {
+          "input": 1,
+          "output": 2.7,
+          "cache_read": 0.1
+        }
+      },
       "step-5-preview": {
         "id": "step-5-preview",
         "name": "Step 5 Preview",
         "family": "step",
         "release_date": "2026-09-16",
+        "status": "deprecated",
         "cost": {
           "input": 1,
           "output": 2.7,

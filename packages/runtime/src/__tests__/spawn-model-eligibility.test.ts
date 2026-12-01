@@ -207,7 +207,7 @@ describe("suggestModelSlugs — the 'did you mean' matcher for unknown slugs", (
 
   it("suggests the right vendor when the WRONG prefix was used", () => {
     // `moonshot/…` is not a catalog vendor; the openrouter vendor is `moonshotai`.
-    expect(suggestModelSlugs("moonshot/kimi-k2")).toContain("moonshotai/kimi-k2")
+    expect(suggestModelSlugs("moonshot/kimi-k3")).toContain("moonshotai/kimi-k3")
   })
 
   it("returns nothing for a slug that shares no product with any known id", () => {
