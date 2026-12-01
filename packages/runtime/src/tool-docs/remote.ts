@@ -49,6 +49,11 @@ export const remoteToolDoc = defineToolFamilyDoc({
         "Phones do not need this: they pair end to end with `pair_offer`. `phoneLink: true` adds a `phoneUrl` with the bearer in the URL fragment, and Cloudflare can read that traffic.",
         "Only the `quick` provider (an ephemeral URL) exists.",
       ],
+      humanGate: {
+        when: "in gateway mode (no `targetPort`)",
+        action:
+          "The daemon asks nobody to confirm the exposure (the tool is gated only by the /mcp credential). The one-time `bearerToken` is shown once: the person who sets up the remote client must paste `mcpConfigSnippet` into it and store the token, or run `remote_disable` then `remote_enable` again to get a new one.",
+      },
     },
     remote_disable: {
       effect: "write",

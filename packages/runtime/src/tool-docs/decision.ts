@@ -107,6 +107,7 @@ export const decisionToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "At most one harness session, spawned read-only with no MCP servers. The harness's own built-in tools stay available: `toolControls` reports what is configured versus enforced.",
         "The profile validates the adapter and model before any spawn; an unknown identity fails closed, and placement (a sandbox) grants no entitlement.",
+        "If the escalation session asks for human input, nobody answers it here: the result is `wait: \"human-input-required\"` and the policy default applies, so there is no human gate to wait on.",
         "`profile` is `local-free` (default) or `remote-sonnet`; `profileOptions` narrows targets and budgets but cannot change the entitlement. `profileOptions.escalation.adapter` is a deprecated alias of `harness`.",
       ],
     },
