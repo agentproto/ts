@@ -20,9 +20,6 @@
     "acp": {
       "exception": "protocol entry point started by editors, not run by an agent"
     },
-    "agent": {
-      "skill": "ap-spawn-agent"
-    },
     "brain": {
       "exception": "no skill presents this verb yet"
     },
@@ -60,9 +57,6 @@
       "exception": "one-time MCP client setup done by a human"
     },
     "llm": {
-      "exception": "no skill presents this verb yet"
-    },
-    "mcp": {
       "exception": "no skill presents this verb yet"
     },
     "mcp-app": {
