@@ -1,0 +1,382 @@
+import { defineToolFamilyDoc } from "./types.js"
+
+/**
+ * Sources: `app-tools.ts` (install, resync, updates, list, run, status, stop,
+ * apply, unapply, call, uninstall, catalog, link_mint, tool_call, artifact and
+ * skill reads), `app-data.ts` (data and state tools), `app-state.ts` (event
+ * kinds), `app-external.ts`, `app-tunnel-tools.ts`, `app-pull-tools.ts`,
+ * `app-ui-apps.ts` (per-app panel tools), `commands/app.ts` (CLI).
+ *
+ * The per-app panel tools (`app_ui_<slug>`) are NOT documented as a family:
+ * they are generated at request time for each installed app that ships a `ui`
+ * block (`appUiToolId`), so their names are not part of the fixed daemon tool
+ * list and their number depends on what is installed.
+ */
+
+const APP_ID = "@example/code-team"
+
+export const appToolDoc = defineToolFamilyDoc({
+  family: "app",
+  title: "Apps: install, apply and run",
+  summary:
+    "Install an AIP-53 app (a bundle of agents and workflows), keep it current, apply it to a scope, run its agents as sessions, and remove it.",
+  whenToUse: [
+    "Install an app from a local directory, a git repo or a packed `.agentapp` bundle, or browse and update what a catalog offers.",
+    "Run an installed app's agents together or one after another and follow or stop the run.",
+    "Let one installed app call a workflow another app exposes.",
+  ],
+  workflow: [
+    "Install with `app_install` (or pick an entry from `app_catalog` and pass its `source`); the result carries the `appId`.",
+    "Make it available in a scope with `app_apply {appId}`; check what is mounted with `app_list_applied`.",
+    "Start the agents with `app_run {appId}`; the result carries `appRunId`, then poll `app_status {appRunId}` or end it with `app_stop`.",
+    "To remove it: `app_stop` any run, `app_unapply` from every scope, then `app_uninstall`.",
+  ],
+  cliCommands: [
+    {
+      verb: "app",
+      command: "agentproto app install /path/to/app",
+      note: "Installs through the running daemon (`app_install`). `app resync <appId>` is `app_resync`; `app list` lists installed apps.",
+    },
+    {
+      verb: "app",
+      command: "agentproto app pack /path/to/app --out code-team.agentapp",
+      note: "Builds a `.agentapp` bundle that `app_install {file}` accepts. Also `app unpack`, `app init`, `app validate`, `app build`, `app dev` and `app serve`; no MCP tool.",
+    },
+  ],
+  seeAlso: ["ap-apps", "app-data", "app-ui", "mcp-apps", "approvals"],
+  tools: {
+    app_install: {
+      effect: "write",
+      examples: [
+        {
+          label: "Install from an emitted app directory",
+          args: { dir: "/path/to/app" },
+          outcome: "Returns the installed record (`appId`, `version`, `dir`, `dataDir`, `agents`, `workflows`, ...), plus `unmetRequires` when a required app is missing.",
+        },
+        {
+          label: "Install a pinned git commit",
+          args: { url: "https://example.com/team/code-team.git", ref: "main", sha: "0123456789abcdef0123456789abcdef01234567" },
+          outcome: "Clones the repo; the install is refused when the cloned commit is not `sha`. The commit is recorded in `source.sha` for `app_resync`.",
+        },
+        {
+          label: "Install a packed bundle with its digest",
+          args: { url: "https://example.com/code-team.agentapp", sha256: "0000000000000000000000000000000000000000000000000000000000000000" },
+          outcome: "Downloads the bundle and verifies its digest before installing anything.",
+        },
+      ],
+      returns: "`appId` for every other app tool, `dataDir`, and `unmetRequires` (reason `not-installed`, `version-mismatch` or `tool-not-exposed`).",
+      pitfalls: [
+        "Give exactly one source (`dir`, `url` or `file`); any other combination is refused.",
+        "`ref`, `subdir` and `sha` only apply to a git `url`; `sha256` only to a `.agentapp`. A `.agentapp` never runs a UI build, and a git app builds only with `allowBuild: true`.",
+        "A `dir` inside a linked git worktree is refused for an app already installed from a live directory unless `repoint: true`, because the worktree disappears with its branch.",
+        "Every tool id used by a WORKFLOW.md step must be dispatchable by the daemon; missing ones are all reported at once and nothing is installed.",
+      ],
+      aip: [53],
+    },
+    app_resync: {
+      effect: "write",
+      examples: [{ label: "Re-check a remote install", args: { appId: APP_ID }, outcome: "`{changed:false}` when the source has not moved, `{changed:true, from, to}` after a reinstall (the data dir is kept)." }],
+      returns: "`changed`, and `from`/`to` pins after a reinstall.",
+      pitfalls: ["An app installed from a local `dir` has no source to follow and cannot be resynced; reinstall it with `app_install`."],
+    },
+    app_updates: {
+      effect: "read",
+      examples: [
+        { label: "Check every catalog-tracked app", args: {}, outcome: "Returns `{ updates: [{appId, from, to, catalogUrl}], upToDate, notListed, untracked }`; nothing is installed." },
+        { label: "Check one app and bypass the cache", args: { appId: APP_ID, refresh: true }, outcome: "Same shape for that app, refetching the catalog instead of using the 5-minute cache." },
+      ],
+      returns: "`updates[].appId` to pass to `app_resync`; `untracked` lists remote installs not tied to a catalog.",
+    },
+    app_catalog: {
+      effect: "read",
+      examples: [
+        { label: "Browse the catalogs", args: {}, outcome: "Returns entries merged with install status (`installed`, `hasUi`, `hasArtifact`, `hasSkill`); remote entries carry a `source` to pass to `app_install`." },
+        { label: "Refetch remote sources", args: { refresh: true }, outcome: "Bypasses the 5-minute remote cache." },
+      ],
+      returns: "Entries with `appId`, `source`, `catalogUrl` (pass it as `app_install.catalogUrl` so updates follow that catalog), and `installed`.",
+      pitfalls: ["A failing catalog source shows up as a trailing `{ warnings }` block, not as an error, so an empty list can mean an unreachable source."],
+    },
+    app_list: {
+      effect: "read",
+      examples: [
+        { label: "List installed apps", args: {}, outcome: "Compact entries (`appId`, `name`, `version`, `dir`, `dataDir`, agent and workflow ids, latest 20 runs) with `runCount`." },
+        { label: "Full records", args: { full: true, limit: 10 }, outcome: "Complete installed records including `ui`, artifact and skill details." },
+      ],
+      returns: "`appId` and `runs[].appRunId` for `app_status`; `dirMissing: true` flags an install whose directory is gone; `unmetRequires` shows dependencies that do not hold.",
+      pitfalls: ["Only the latest 20 runs are listed per app; read an older run directly with `app_status {appRunId}`."],
+    },
+    app_apply: {
+      effect: "write",
+      examples: [
+        { label: "Apply to the root scope", args: { appId: APP_ID }, outcome: "Returns `{scopeId, appId, appliedAt, agents, workflows}`; re-applying only refreshes the timestamp." },
+        { label: "Install and apply in one call", args: { appId: APP_ID, scopeId: "team-primary", dir: "/path/to/app" }, outcome: "Installs from `dir` first when the app is not installed, then applies it to `team-primary`." },
+      ],
+      returns: "`agents` and `workflows` now active in the scope.",
+      pitfalls: ["Every app named in the app's `requires` must already be applied to the same scope, with a satisfying version, or the call fails."],
+    },
+    app_unapply: {
+      effect: "write",
+      examples: [{ label: "Remove from a scope", args: { appId: APP_ID, scopeId: "team-primary" }, outcome: "Returns the removed mount. `scopeId` defaults to `root`." }],
+      returns: "The removed `{scopeId, appId, appliedAt}`.",
+      pitfalls: ["Refused while another app applied in the same scope requires this one; unapply that one first."],
+    },
+    app_list_applied: {
+      effect: "read",
+      examples: [
+        { label: "Every mount", args: {}, outcome: "Compact entries `{scopeId, appId, appliedAt}` plus slim agent and workflow ids." },
+        { label: "One scope", args: { scopeId: "team-primary" }, outcome: "Only the mounts of that scope." },
+      ],
+      returns: "`scopeId` and `appId` pairs to pass to `app_unapply`.",
+    },
+    app_run: {
+      effect: "external",
+      examples: [
+        { label: "Run every agent at once", args: { appId: APP_ID, prompt: "Review the auth module" }, outcome: "Spawns one session per bundled agent under a new `appRunId`; returns `{appRunId, status, sessions}`." },
+        { label: "Run agents one after another", args: { appId: APP_ID, sequence: ["scout", "tailor"], prompt: "Find roles" }, outcome: "Spawns `scout`, waits until it ends, then `tailor`, all under one `appRunId`; the call returns when the last agent ended." },
+        { label: "Sequence in the background", args: { appId: APP_ID, sequence: ["scout", "tailor"], wait: false }, outcome: "Returns after the first spawn while the rest continues; poll `app_status`." },
+      ],
+      returns: "`appRunId` for `app_status` and `app_stop`, and `sessions[]` with each `sessionId`; failed agents appear under `errors`.",
+      pitfalls: [
+        "`agents` is ignored when `sequence` is set; `wait` only matters for a sequence.",
+        "Sessions run in the app's installed `dir` unless `cwd` is given. `harness` and `model`, when given, override every agent's own choice.",
+        "A sequential run polls each session for a bounded time (about 2 minutes); past that the run moves on, and `app_status` reconciles the real state later.",
+        "`adapter` is a deprecated alias of `harness`; use `harness`.",
+      ],
+      aip: [53],
+    },
+    app_status: {
+      effect: "read",
+      examples: [
+        { label: "Poll a run", args: { appRunId: "run_example" }, outcome: "Slim `{agentId, sessionId, status}` per session plus the app's workflow runs." },
+        { label: "Full descriptors", args: { appRunId: "run_example", full: true }, outcome: "Full session descriptors and workflow step outputs." },
+      ],
+      returns: "Per-session `status` and the run `status`; `sessionId` values feed the session tools.",
+    },
+    app_stop: {
+      effect: "write",
+      examples: [{ label: "Cancel a run", args: { appRunId: "run_example" }, outcome: "Kills every session of the run and marks it `cancelled`; returns `{appRunId, killed, notFound?, status}`." }],
+      returns: "`killed` session ids; `notFound` lists sessions that were already gone.",
+      pitfalls: ["It also stops a background `sequence`: agents not yet spawned never start."],
+    },
+    app_uninstall: {
+      effect: "write",
+      examples: [{ label: "Remove an app", args: { appId: APP_ID }, outcome: "Removes the record and returns `{appId}`." }],
+      returns: "`appId`, and `services` when background services of the app were stopped.",
+      pitfalls: ["Refused while the app is applied to any scope or has a running `app_run`: `app_unapply` and `app_stop` first."],
+    },
+    app_call: {
+      effect: "external",
+      examples: [
+        {
+          label: "Call a workflow a provider exposes",
+          args: { callerAppId: "@example/consumer", appId: APP_ID, workflow: "triage", input: { query: "open issues" } },
+          outcome: "Runs the workflow like `workflow_run_file` and waits; returns `{ok: true, output, runId, durationMs}`.",
+        },
+      ],
+      returns: "`output` of the workflow and its `runId`; failures carry an `errorCode` (`not-declared`, `workflow-not-allowed`, `version-mismatch`, `timeout`, ...).",
+      pitfalls: [
+        "The caller must list the provider in `requires.apps` with the workflow in its allowlist, and the provider must list it in `exposes.workflows`.",
+        "`callerAppId` is a declaration check, not a security boundary: any local process can name any installed caller.",
+        "`timeoutMs` defaults to 60000 and is capped at 300000.",
+      ],
+      aip: [53],
+    },
+  },
+})
+
+export const appDataToolDoc = defineToolFamilyDoc({
+  family: "app-data",
+  title: "App data, state ledger and external reads",
+  summary:
+    "Read and write an installed app's own data files, read its append-only stage ledger, and read files from the extra roots the operator granted it.",
+  whenToUse: [
+    "Store or fetch a JSON or text file that belongs to one app, without knowing where its data directory is.",
+    "Check where an app's pipeline stands (stages, gates, approvals) from its state ledger.",
+    "Read a text file from a folder outside the app that the operator explicitly granted it.",
+  ],
+  workflow: [
+    "Use the `appId` from `app_list`; paths are always relative to the app, never absolute.",
+    "`app_data_list` shows what exists, `app_data_read` and `app_data_write` move one file each.",
+    "`app_state_get` gives the folded snapshot plus recent events; `app_state_list` filters the raw events.",
+    "For files outside the app, `app_external_list` then `app_external_read` with a `root` copied exactly from the app's granted roots.",
+  ],
+  cliCommands: [],
+  seeAlso: ["app", "ap-apps"],
+  tools: {
+    app_data_list: {
+      effect: "read",
+      examples: [
+        { label: "List the data root", args: { appId: APP_ID }, outcome: "Entries `{name, type, size}`; a missing directory returns an empty list, not an error." },
+        { label: "List a subdirectory", args: { appId: APP_ID, dir: "jobs", limit: 20 }, outcome: "One page of at most 20 entries with `nextCursor` when there are more." },
+      ],
+      returns: "Entry names to build `path` for `app_data_read`; `nextCursor` for the next page.",
+      pitfalls: ["Paths that escape the data root or the app source dir are rejected."],
+    },
+    app_data_read: {
+      effect: "read",
+      examples: [
+        { label: "Read a JSON file", args: { appId: APP_ID, path: "state.json" }, outcome: "Returns `{appId, path, exists: true, content}` with `content` already parsed." },
+      ],
+      returns: "`exists` and `content`; a missing file gives `exists: false`, not an error.",
+      pitfalls: ["Non-JSON files come back as raw text. A file only found in the app's source dir (an install made before `dataDir` existed) is still read."],
+    },
+    app_data_write: {
+      effect: "write",
+      examples: [
+        { label: "Write a JSON file", args: { appId: APP_ID, path: "state.json", content: { step: 2 } }, outcome: "Writes pretty-printed JSON atomically (temp file then rename); returns `{appId, path, size}`." },
+        { label: "Write a text file", args: { appId: APP_ID, path: "notes/todo.md", content: { text: "- ship it" } }, outcome: "Writes the raw text, creating `notes/` as needed." },
+      ],
+      returns: "`size` in bytes of what was written.",
+      pitfalls: ["For non-`.json` paths pass `{ text }` or a plain string; for `.json` paths the value is stringified, so do not pre-serialise it."],
+    },
+    app_data_migrate: {
+      effect: "write",
+      examples: [
+        { label: "Import legacy job-app data", args: { appId: APP_ID }, outcome: "Rewrites `ranked-jobs.json` and `dossiers/` into `jobs/`, `rankings/`, `applications/` and `state.json` under the data dir." },
+        { label: "Force a second run", args: { appId: APP_ID, force: true }, outcome: "Runs again even if it already reported `alreadyMigrated`." },
+      ],
+      returns: "A summary of the migration, or `alreadyMigrated`.",
+      pitfalls: ["Only meaningful for the legacy job-app layout; for any other app it has nothing to import."],
+    },
+    app_state_get: {
+      effect: "read",
+      examples: [{ label: "Snapshot and last events", args: { appId: APP_ID, tail: 10 }, outcome: "Returns `{appId, snapshot, events}` with the last 10 events (default 20); a missing ledger gives an empty snapshot." }],
+      returns: "`snapshot` (stage state folded from the events), `events`, and `malformedLines` when the ledger has unreadable lines.",
+    },
+    app_state_list: {
+      effect: "read",
+      examples: [
+        { label: "Gate reports for one stage", args: { appId: APP_ID, stage: "build", kinds: ["gate-report"] }, outcome: "Matching events in append order, with `total` events in the ledger." },
+        { label: "Since a time", args: { appId: APP_ID, since: "2026-01-01T00:00:00.000Z", limit: 50 }, outcome: "Events at or after that instant, at most 50 (default 100)." },
+      ],
+      returns: "`events[]` (`id`, `ts`, `stage`, `item?`, `kind`, `by`, `payload`) and `total`.",
+      pitfalls: ["`kinds` values: `stage-started`, `gate-report`, `approval`, `stage-done`, `blocked`, `note`."],
+    },
+    app_state_append: {
+      effect: "write",
+      examples: [
+        {
+          label: "Record a human approval",
+          args: { appId: APP_ID, event: { stage: "review", kind: "approval", by: "human", payload: { approved: true, who: "reviewer" } } },
+          outcome: "Appends one line to the ledger and returns `{appId, event}` with the daemon-assigned `id` and `ts`.",
+        },
+      ],
+      returns: "The stored `event`.",
+      pitfalls: [
+        "Agents cannot call it: it is stripped from agent sessions and meant for the daemon runner and explicit UI actions.",
+        "The payload is checked per kind: `gate-report` needs `{ok, exitCode}`, `approval` needs `{approved, who}`, `blocked` needs `{reason}`.",
+        "Do not list it in an app's `ui.tools` unless a human approval action genuinely needs it.",
+      ],
+    },
+    app_external_list: {
+      effect: "read",
+      examples: [{ label: "List a granted root", args: { appId: APP_ID, root: "/path/to/granted-root", path: "reports" }, outcome: "Entries `{name, isDirectory, size}` under `reports`, paged like `app_data_list`." }],
+      returns: "Entry names to build `path` for `app_external_read`.",
+      pitfalls: [
+        "`root` must equal, character for character, one of the app's granted `externalReadRoots`; the operator grants extra ones in `apps.readGrants` of the daemon config.",
+        "Read-only: there is no write or delete counterpart.",
+      ],
+    },
+    app_external_read: {
+      effect: "read",
+      examples: [{ label: "Read one file", args: { appId: APP_ID, root: "/path/to/granted-root", path: "reports/summary.json" }, outcome: "The file as UTF-8 text, or parsed for `.json`." }],
+      returns: "The file content.",
+      pitfalls: ["Only `.json .md .txt .csv .url .yaml .yml` and files under about 2 MB; anything else (PDF, image) is refused and must be fetched over `GET /apps/:appId/external-blob?root=&path=`."],
+    },
+  },
+})
+
+export const appUiToolDoc = defineToolFamilyDoc({
+  family: "app-ui",
+  title: "App UI bridge: tools, links, tunnels, exports",
+  summary:
+    "The tools behind an installed app's panel: the allowlisted tool dispatcher, Telegram-gated links, public tunnels, and export of an app's artifact or skill.",
+  whenToUse: [
+    "Call a tool the app lists in `ui.tools`, the way its panel does.",
+    "Give a Telegram user a link to one app panel or session, or expose an app's UI on a public URL.",
+    "Fetch an app's artifact HTML or its skill files so a host agent can install them.",
+  ],
+  workflow: [
+    "The panel itself is mounted as a per-app tool `app_ui_<slug>` (one for each installed app that ships a `ui` block); it is generated, not listed here.",
+    "From a panel or a script, `app_tool_call {appId, tool, args}` runs one allowlisted tool.",
+    "To share a panel: `app_tunnel` for a URL, or `app_link_mint` for a Telegram-gated link to a session.",
+  ],
+  cliCommands: [
+    {
+      verb: "app",
+      command: "agentproto app tunnel /path/to/app",
+      note: "Tunnels an app's UI port; the CLI twin of `app_tunnel`.",
+    },
+  ],
+  seeAlso: ["app", "mcp-apps", "tunnels"],
+  tools: {
+    app_tool_call: {
+      effect: "external",
+      examples: [
+        { label: "Call an allowlisted daemon tool", args: { appId: APP_ID, tool: "session_list", args: {} }, outcome: "Dispatches that tool and returns its result." },
+        { label: "Call an imported MCP tool", args: { appId: APP_ID, tool: "imported:docs/search", args: { query: "pairing" } }, outcome: "Dispatches through the imported MCP server `docs`, like `mcp_imported_call`." },
+      ],
+      returns: "The called tool's own result.",
+      pitfalls: [
+        "`tool` must be in the app's `ui.tools` allowlist; anything else is refused.",
+        "`app_link_mint` can never be called this way, even if listed.",
+        "Under a scoped link token the app's `ui.toolScope` entries are the whole allowlist and pin some arguments.",
+      ],
+    },
+    app_link_mint: {
+      effect: "external",
+      examples: [
+        { label: "Link to one session", args: { appId: APP_ID, sessionId: "sess_example", telegramUserId: "123456789" }, outcome: "Returns `{linkToken, exp, appId, sessionId, telegramUserId}`; openable for 1 hour by default." },
+        { label: "Link scoped by a claim", args: { appId: APP_ID, claims: { approvalId: "a1" }, telegramUserId: "123456789", ttlMs: 600000, sessionTtlMs: 900000 }, outcome: "Pins `$link.approvalId` for the app's tool scope; the link lasts 10 minutes and the session after it 15." },
+      ],
+      returns: "`linkToken` to embed in the link the bot sends, and `exp`.",
+      pitfalls: [
+        "Give a `sessionId`, a non-empty `claims` map, or both.",
+        "The app must declare a non-empty `ui.toolScope`.",
+        "Defaults: link valid 1 hour before auth, resulting session 30 minutes, bot alias `default`.",
+        "The token alone grants nothing; see the human gate.",
+      ],
+      humanGate: {
+        when: "Always: the link is useless until its opener authenticates.",
+        action: "The Telegram user named in `telegramUserId` opens the link in their Telegram Mini App; the daemon verifies their `initData` against the stored bot token. Any other account is refused.",
+      },
+    },
+    app_tunnel: {
+      effect: "external",
+      examples: [
+        { label: "Quick tunnel for an app's UI", args: { dir: "/path/to/app" }, outcome: "Creates a tunnel to the app's `ui.port`; returns `{tunnelId, url, provider, targetPort}`. The `url` is a signed, private link with a TTL." },
+        { label: "Stable hostname and a session deep link", args: { targetPort: 4310, hostname: "app.example.com", session: "sess_example" }, outcome: "Uses the registered named-tunnel credentials; the result adds `sessionLink` (`<url>/s/<sessionId>`)." },
+      ],
+      returns: "`tunnelId` (for `tunnel_list` and `tunnel_delete`), `url`, and `sessionLink` when `session` was given.",
+      pitfalls: [
+        "Give `dir` (read its `ui.port`) or `targetPort`; `targetPort` wins.",
+        "Private by default; `public: true` removes the access guard, so use it only for content that is public.",
+        "`ttl` (`1h`, `24h`, `7d`) is ignored when `public: true`.",
+      ],
+    },
+    app_artifact_get: {
+      effect: "read",
+      examples: [{ label: "Fetch an app's artifact", args: { appId: APP_ID }, outcome: "Returns the artifact HTML for the host agent to publish through its own artifact tool." }],
+      returns: "The artifact HTML; an error when the app has no artifact.",
+      pitfalls: ["The daemon only exposes the content; it never writes the host's manifest."],
+    },
+    app_skill_get: {
+      effect: "read",
+      examples: [{ label: "Fetch an app's skill files", args: { appId: APP_ID }, outcome: "Returns every UTF-8 file of the app's skill folder; binary files are skipped with a warning." }],
+      returns: "The skill files with their contents.",
+      pitfalls: ["Errors when the app has no skill. The daemon never installs the skill itself."],
+    },
+    app_session_tree: {
+      effect: "read",
+      examples: [{ label: "Live sessions only", args: { onlyAlive: true }, outcome: "The nested session tree the live-session panel draws." }],
+      returns: "`{ tree }`.",
+      pitfalls: ["App-only: hidden from the model's tool list. Agents should use `session_tree`."],
+    },
+    app_session_events: {
+      effect: "read",
+      examples: [{ label: "Events after a cursor", args: { sessionId: "sess_example", since: 120, limit: 100 }, outcome: "Events with `seq` greater than 120, at most 100 (default 500), plus the next cursor." }],
+      returns: "`events` and `nextSeq` to pass as the next `since`.",
+      pitfalls: ["App-only: hidden from the model's tool list. For a transcript read `session_transcript`."],
+    },
+  },
+})
