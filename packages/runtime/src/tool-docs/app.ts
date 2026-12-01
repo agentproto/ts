@@ -308,7 +308,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
       note: "Tunnels an app's UI port; the CLI twin of `app_tunnel`.",
     },
   ],
-  seeAlso: ["app", "mcp-apps", "tunnels"],
+  seeAlso: ["app", "mcp-apps", "ap-tunnels"],
   tools: {
     app_tool_call: {
       effect: "external",
