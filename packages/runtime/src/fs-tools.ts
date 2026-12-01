@@ -263,7 +263,7 @@ export function registerFsTools(
 
   server.tool(
     "file_delete",
-    "Delete a file or empty directory in the workspace.",
+    "Delete a file or directory in the workspace. A directory is deleted recursively, with all its contents; a missing path is not an error.",
     { path: z.string().describe("Workspace-relative path.") },
     async ({ path }) => {
       const abs = writeAnchor(path, true)

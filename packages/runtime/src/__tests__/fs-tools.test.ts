@@ -11,7 +11,7 @@
 
 import { HOST_CALLER } from "../caller-scope.js"
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -115,6 +115,24 @@ describe("file_read — encoding", () => {
     expect(Buffer.from(utf8Text, "utf8").subarray(0, 4)).not.toEqual(
       Buffer.from([0x89, 0x50, 0x4e, 0x47]),
     )
+
+    await cleanup()
+  })
+})
+
+describe("file_delete — description and behavior", () => {
+  it("says a directory is deleted recursively, and does so", async () => {
+    const { client, cleanup } = await makeSetup()
+    const { tools } = await client.listTools()
+    const description = tools.find(t => t.name === "file_delete")?.description ?? ""
+    expect(description).toMatch(/recursive/i)
+    expect(description).not.toMatch(/empty directory/i)
+
+    mkdirSync(join(tmp, "dir", "sub"), { recursive: true })
+    writeFileSync(join(tmp, "dir", "sub", "a.txt"), "x", "utf8")
+    const result = await client.callTool({ name: "file_delete", arguments: { path: "dir" } })
+    expect(result.isError).toBeFalsy()
+    expect(existsSync(join(tmp, "dir"))).toBe(false)
 
     await cleanup()
   })
