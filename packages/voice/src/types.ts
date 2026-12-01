@@ -259,6 +259,14 @@ export interface VoiceSession {
   pushText?(text: string): Promise<void>
   refreshTools?(): Promise<void>
   say?(directive: string): Promise<void>
+  /**
+   * Add a conversation item WITHOUT requesting a reply (unlike `pushText`,
+   * which is a user turn the engine answers). For a host that observes the
+   * call and tells the model what just happened. `role` defaults to `"user"`.
+   * Engines whose vendor has no role-tagged item map the role onto the closest
+   * channel the vendor offers; the provider package documents the mapping.
+   */
+  injectContext?(text: string, role?: "user" | "assistant" | "system"): Promise<void>
   getUsage?(): VoiceUsage | undefined
   /** Measured time per processor (cascade engine with processors). */
   getProcessorStats?(): Record<string, ProcessorStats>

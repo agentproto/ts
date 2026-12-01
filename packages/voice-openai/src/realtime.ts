@@ -39,6 +39,47 @@ export interface OpenAIRealtimeConfig extends OpenAITransport {
   voiceId?: string
   /** `VOICE_PROVIDER` value that selects this engine. */
   id?: string
+  /**
+   * Turn detection of the session. Default: `VOICE_DEFAULTS.providers.openai.realtimeVad`
+   * (`server_vad`, threshold 0.5, 700 ms of silence). `semantic_vad` ends a turn on
+   * what was said rather than on silence and takes `eagerness`; it ignores `threshold` and `silenceMs`.
+   * A start call can override it with `provider: { turnDetection }`.
+   */
+  turnDetection?: OpenAITurnDetection
+  /**
+   * Transcription of the user's audio. Default: the `realtimeInputTranscription` model, language from
+   * `VoiceStartOptions.language`. A start call can override it with `provider: { inputTranscription }`.
+   */
+  inputTranscription?: OpenAIInputTranscription
+}
+
+export interface OpenAITurnDetection {
+  type: "server_vad" | "semantic_vad"
+  /** `server_vad`: activation threshold, 0 to 1. */
+  threshold?: number
+  /** `server_vad`: silence that ends the turn, in ms. */
+  silenceMs?: number
+  /** `semantic_vad`: how eagerly the model takes the turn. */
+  eagerness?: "low" | "medium" | "high" | "auto"
+}
+
+export interface OpenAIInputTranscription {
+  model: string
+  /** BCP-47 / ISO-639-1 hint. Falls back to `VoiceStartOptions.language`. */
+  language?: string
+}
+
+/** `turn_detection` of `session.update` for a configuration; the defaults when none is given. */
+export function turnDetectionPayload(td: OpenAITurnDetection | undefined): Record<string, unknown> {
+  const vad = D.realtimeVad.value
+  if (td?.type === "semantic_vad") {
+    return { type: "semantic_vad", ...(td.eagerness ? { eagerness: td.eagerness } : {}) }
+  }
+  return {
+    type: "server_vad",
+    threshold: td?.threshold ?? vad.threshold,
+    silence_duration_ms: td?.silenceMs ?? vad.silenceMs,
+  }
 }
 
 interface ServerEvent {
@@ -113,8 +154,13 @@ export function makeOpenAIRealtime(cfg: OpenAIRealtimeConfig = {}): RealtimeProv
         else pending.push(s)
       }
 
+      // A per-session override rides in the opaque `provider` bag of the start call.
+      const bag = (opts.provider ?? {}) as { turnDetection?: OpenAITurnDetection; inputTranscription?: OpenAIInputTranscription }
+      const turnDetection = bag.turnDetection ?? cfg.turnDetection
+      const inputTranscription = bag.inputTranscription ?? cfg.inputTranscription
+      const transcriptionLanguage = inputTranscription?.language ?? opts.language
+
       const sessionUpdate = () => {
-        const vad = D.realtimeVad.value
         const session: Record<string, unknown> = {
           type: "realtime",
           model: model(),
@@ -122,8 +168,8 @@ export function makeOpenAIRealtime(cfg: OpenAIRealtimeConfig = {}): RealtimeProv
           audio: {
             input: {
               format: { type: "audio/pcm", rate },
-              transcription: { model: D.realtimeInputTranscription.value, ...(opts.language ? { language: opts.language } : {}) },
-              turn_detection: { type: vad.type, threshold: vad.threshold, silence_duration_ms: vad.silenceMs },
+              transcription: { model: inputTranscription?.model ?? D.realtimeInputTranscription.value, ...(transcriptionLanguage ? { language: transcriptionLanguage } : {}) },
+              turn_detection: turnDetectionPayload(turnDetection),
             },
             output: { format: { type: "audio/pcm", rate }, voice: voice() },
           },
@@ -328,6 +374,15 @@ export function makeOpenAIRealtime(cfg: OpenAIRealtimeConfig = {}): RealtimeProv
           if (closed) return
           send({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } })
           send({ type: "response.create" })
+        },
+        async injectContext(text: string, role = "user") {
+          if (closed) return
+          // A conversation item and nothing else: no `response.create`, so the model does not answer.
+          // Assistant items carry `output_text`; the others `input_text`.
+          send({
+            type: "conversation.item.create",
+            item: { type: "message", role, content: [{ type: role === "assistant" ? "output_text" : "input_text", text }] },
+          })
         },
         async refreshTools() {
           if (closed) return
