@@ -17,6 +17,7 @@ import { accountSlotsToolDoc } from "./account-slots.js"
 import { branchGcToolDoc } from "./branch-gc.js"
 import { approvalsToolDoc } from "./approvals.js"
 import { agentToolDoc } from "./agent.js"
+import { appDataToolDoc, appToolDoc, appUiToolDoc } from "./app.js"
 import { desktopToolDoc } from "./desktop.js"
 import { devicesToolDoc } from "./devices.js"
 import { joinTokensToolDoc } from "./join-tokens.js"
@@ -66,6 +67,9 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   permissionsToolDoc,
   providersToolDoc,
   browserInstancesToolDoc,
+  appToolDoc,
+  appDataToolDoc,
+  appUiToolDoc,
   accountHealthToolDoc,
   accountSlotsToolDoc,
   branchGcToolDoc,
