@@ -35,9 +35,6 @@
     "brain": {
       "exception": "no skill presents this verb yet"
     },
-    "browser": {
-      "exception": "no skill presents this verb yet"
-    },
     "catalog": {
       "exception": "no skill presents this verb yet"
     },
@@ -46,9 +43,6 @@
     },
     "chat-tui": {
       "exception": "interactive terminal UI, no agent-facing workflow"
-    },
-    "config": {
-      "exception": "no skill presents this verb yet"
     },
     "conversation": {
       "exception": "no skill presents this verb yet"
@@ -98,16 +92,10 @@
     "pack": {
       "skill": "agentproto"
     },
-    "permissions": {
-      "exception": "no skill presents this verb yet"
-    },
     "preset": {
       "exception": "no skill presents this verb yet"
     },
     "presets": {
-      "exception": "no skill presents this verb yet"
-    },
-    "provider-preset": {
       "exception": "no skill presents this verb yet"
     },
     "remote": {
@@ -132,9 +120,6 @@
       "skill": "ap-adapters"
     },
     "steward": {
-      "exception": "no skill presents this verb yet"
-    },
-    "tunnel": {
       "exception": "no skill presents this verb yet"
     },
     "usage": {
