@@ -1,7 +1,8 @@
 name: Adapter pin smoke
 
 # Proof for an adapter pin change. When a PR changes an npm pin an adapter
-# declares (the weekly chore/adapter-pins-auto PR, or a human bump), every
+# declares, in src/ or as a harness dependency in its package.json (the
+# weekly chore/adapter-pins-auto PR, or a human bump), every
 # changed adapter is spawned for real through the repo's own CLI
 # (`agentproto run <slug>`), asked one question with a fixed answer, and must
 # reply PONG within a timeout.
@@ -20,6 +21,7 @@ on:
   pull_request:
     paths:
       - "adapters/*/src/**"
+      - "adapters/*/package.json"
       - "scripts/adapter-pin-smoke.mjs"
       - ".github/workflows/adapter-pin-smoke.yml"
   workflow_dispatch:

@@ -4,9 +4,13 @@ name: Adapter pin freshness
 #
 #   - Any drift is reported in one tracking issue (the fallback: it is always
 #     kept, whatever happens to the PR below).
-#   - Minor/patch drift of an explicit spawn pin also opens or updates ONE PR
-#     (branch chore/adapter-pins-auto, fixed title) that rewrites the pins.
-#     Major drift is only reported. The PR is not merged here: its
+#   - Minor/patch drift of an explicit spawn pin, or of a harness dependency
+#     pinned in an adapter's package.json (@mastra/*, mastracode, the ACP SDK),
+#     also opens or updates ONE PR (branch chore/adapter-pins-auto, fixed
+#     title) that rewrites the pins, refreshes pnpm-lock.yaml when a
+#     package.json moved, and resyncs any desynced `range: "=x"` guard.
+#     Major drift is only reported, and so are pin lint issues (an unpinned
+#     npx spawn or npm install, a floor below its pin): those need a human. The PR is not merged here: its
 #     `Adapter pin smoke` check (adapter-pin-smoke.yml) spawns each bumped
 #     adapter for real and is the proof the harness still works.
 
@@ -49,8 +53,9 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: 22
-          # Plain node, no pnpm on this runner: without this, setup-node v5 reads
-          # packageManager (pnpm) and fails looking for the pnpm executable.
+          # No pnpm cache: pnpm is only set up (below) when a package.json pin
+          # moved. Without this, setup-node v5 reads packageManager (pnpm) and
+          # fails looking for the pnpm executable.
           package-manager-cache: false
 
       - name: Run checker tests
@@ -67,7 +72,8 @@ jobs:
           const summary = data.summary || {};
           const drifted = summary.drifted || [];
           const unknown = summary.unknown || [];
-          const fresh = summary.fresh === true;
+          const issues = data.issues || [];
+          const fresh = summary.fresh === true && issues.length === 0;
 
           let body = `# Adapter pin freshness\n\n`;
           body += `Run: ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}\n\n`;
@@ -79,14 +85,18 @@ jobs:
           if (data.skipped && data.skipped.length > 0) {
             body += `\nAdapters without an npm pin: ${data.skipped.join(", ")}\n`;
           }
+          if (issues.length > 0) {
+            body += `\n## Pin issues (need a human)\n\nWhat really runs is not pinned, so the weekly bump cannot move it and the smoke job cannot prove it.\n\n| adapter | rule | detail |\n|---|---|---|\n`;
+            for (const issue of issues) body += `| ${issue.adapter} | ${issue.rule} | ${issue.message} |\n`;
+          }
           if (unknown.length > 0) {
             body += `\nIndeterminate: the registry lookup failed for ${unknown.map((row) => `\`${row.package}\``).join(", ")}. A fresh result is not proven while these remain unknown, so an existing issue is left open.\n`;
             console.log(`::warning::Adapter pin lookup failed for ${unknown.map((row) => row.package).join(", ")}; not treating the run as fresh.`);
           }
-          body += `\nMinor/patch drift of an explicit spawn pin is proposed in the PR titled \`chore(adapters): bump adapter pins\` (branch \`chore/adapter-pins-auto\`). Major drift and range-floor-only pins are never bumped automatically. This workflow does not merge.\n`;
+          body += `\nMinor/patch drift of an explicit spawn pin or adapter package.json harness dependency is proposed in the PR titled \`chore(adapters): bump adapter pins\` (branch \`chore/adapter-pins-auto\`). Major drift and the pin issues above are never fixed automatically. This workflow does not merge.\n`;
 
           fs.writeFileSync("/tmp/adapter-pins.md", body);
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `drifted=${drifted.length > 0}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `drifted=${drifted.length > 0 || issues.length > 0}\n`);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `count=${drifted.length}\n`);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `unknown=${unknown.length}\n`);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `fresh=${fresh}\n`);
@@ -95,7 +105,8 @@ jobs:
       - name: Report to step summary
         run: cat /tmp/adapter-pins.md >> "$GITHUB_STEP_SUMMARY"
 
-      # Rewrites explicit spawn pins for minor/patch drift in the working tree
+      # Rewrites explicit spawn pins and adapter package.json harness deps for
+      # minor/patch drift, and resyncs desynced `=` guards, in the working tree
       # (no network: it reads the JSON produced above).
       - name: Bump drifted pins
         id: bump
@@ -105,16 +116,36 @@ jobs:
         run: |
           node scripts/bump-adapter-pins.mjs --report /tmp/adapter-pins.json \
             --plan-out /tmp/adapter-pins-plan.json --body-out /tmp/adapter-pins-pr.md
-          COUNT=$(node -p 'JSON.parse(require("fs").readFileSync("/tmp/adapter-pins-plan.json","utf8")).bumped.length')
+          COUNT=$(node -p 'const p=JSON.parse(require("fs").readFileSync("/tmp/adapter-pins-plan.json","utf8")); p.bumped.length + p.repaired.length')
+          LOCKFILE=$(node -p 'JSON.parse(require("fs").readFileSync("/tmp/adapter-pins-plan.json","utf8")).lockfile === true')
           echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+          echo "lockfile=$LOCKFILE" >> "$GITHUB_OUTPUT"
           cat /tmp/adapter-pins-pr.md >> "$GITHUB_STEP_SUMMARY"
+
+      # A package.json pin moved: package.json and pnpm-lock.yaml must move
+      # together, or the PR's `pnpm install --frozen-lockfile` rejects it. The
+      # lockfile-only install resolves without building anything; the frozen
+      # re-check refuses to push a lockfile CI would reject.
+      - name: Setup pnpm (lockfile refresh)
+        id: pnpm
+        if: ${{ steps.bump.outcome == 'success' && steps.bump.outputs.lockfile == 'true' }}
+        continue-on-error: true
+        uses: pnpm/action-setup@v6
+
+      - name: Refresh pnpm-lock.yaml
+        id: lock
+        if: ${{ steps.bump.outcome == 'success' && steps.bump.outputs.lockfile == 'true' }}
+        continue-on-error: true
+        run: |
+          pnpm install --lockfile-only --ignore-scripts
+          pnpm install --frozen-lockfile --lockfile-only --ignore-scripts
 
       # changeset-check fails a PR that touches a publishable package without a
       # changeset. Written deterministically from the working-tree diff, with a
       # unique name so it diffs as ADDED against main (see the script header).
       - name: Write changeset for the bumped adapters
         # An empty `count` (the bump step died) must not pass: `'' != '0'` is true.
-        if: ${{ steps.bump.outcome == 'success' && steps.bump.outputs.count != '' && steps.bump.outputs.count != '0' }}
+        if: ${{ steps.bump.outcome == 'success' && steps.bump.outputs.count != '' && steps.bump.outputs.count != '0' && (steps.bump.outputs.lockfile != 'true' || steps.lock.outcome == 'success') }}
         run: |
           node scripts/write-catalog-changeset.mjs \
             --out ".changeset/adapter-pins-auto-$(date +%Y-%m-%d)-$(git rev-parse --short HEAD).md" \
@@ -124,8 +155,9 @@ jobs:
       # updates the branch and edits the existing PR, so a weekly run never opens
       # a second one. Failure here must not hide the issue report below.
       - name: Open or update pin PR
-        # Same guard: a half-applied bump is never pushed.
-        if: ${{ steps.bump.outcome == 'success' && steps.bump.outputs.count != '' && steps.bump.outputs.count != '0' }}
+        # Same guard: a half-applied bump (or a package.json bump whose lockfile
+        # did not refresh) is never pushed.
+        if: ${{ steps.bump.outcome == 'success' && steps.bump.outputs.count != '' && steps.bump.outputs.count != '0' && (steps.bump.outputs.lockfile != 'true' || steps.lock.outcome == 'success') }}
         continue-on-error: true
         uses: peter-evans/create-pull-request@v7
         with:

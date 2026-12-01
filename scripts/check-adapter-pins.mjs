@@ -3,9 +3,11 @@
  * List every npm package pin declared by the harness adapters and compare it
  * with the latest stable version on the npm registry.
  *
- * A pin is an explicit version on `install[].package` or the npx target in
- * `bin_args`; adapters that only declare a `version_check.range` use that
- * range's lower bound as the pinned version.
+ * A pin is an explicit version on `install[].package`, the npx target in
+ * `bin_args`, or a harness dependency (`HARNESS_DEP_RE`) in the adapter's
+ * package.json; adapters that only declare a `version_check.range` use that
+ * range's lower bound as the pinned version. `lintAdapterSource` lists what
+ * keeps a pin from being trusted (unpinned npx spawn, desynced `=` guard...).
  *
  * Usage:
  *   node scripts/check-adapter-pins.mjs
@@ -179,11 +181,44 @@ function extractObjects(block) {
   return objects
 }
 
+/** The pin-relevant facts of one adapter source, shared by the parser and the lint. */
+function readAdapterFacts(source) {
+  const bin = source.match(/\bbin:\s*["']([^"']+)["']/)?.[1] ?? null
+  const binArgsBlock = extractAfter(source, "bin_args", "[", "]") ?? ""
+  const binArgs = [...binArgsBlock.matchAll(/["']([^"']+)["']/g)].map((m) => m[1])
+
+  const installs = []
+  for (const object of extractObjects(extractAfter(source, "install", "[", "]"))) {
+    const method = object.match(/\bmethod:\s*["']([^"']+)["']/)?.[1]
+    if (method !== "npm") continue
+    const spec = object.match(/\bpackage:\s*["']([^"']+)["']/)?.[1]
+    if (spec) installs.push(splitPackageSpec(spec))
+  }
+
+  let npxTarget = null
+  if (bin === "npx") {
+    const target = binArgs.find((arg) => !arg.startsWith("-"))
+    if (target) npxTarget = splitPackageSpec(target)
+  }
+
+  const versionCheck = extractAfter(source, "version_check", "{", "}") ?? ""
+  const range = versionCheck.match(/\brange:\s*["']([^"']+)["']/)?.[1] ?? null
+  const cmdMatch = versionCheck.match(/\bcmd:\s*(?:\[([^\]]*)\]|["']([^"']*)["'])/)
+  const cmd = cmdMatch ? (cmdMatch[1] ?? cmdMatch[2] ?? "") : ""
+  const npmView = cmd.match(/\bnpm\s+view\s+([^\s"']+)\s+version/)
+  const npmLs = cmd.match(/\bnpm\s+ls\s+-g\s+([^\s"']+)/)
+  const versionCheckPackage = npmView?.[1] ?? npmLs?.[1] ?? null
+
+  return { bin, npxTarget, installs, range, versionCheckPackage }
+}
+
+const isOwnPackage = (name) => name.startsWith("@agentproto/")
+
 export function parseAdapterSource(source) {
   const candidates = new Map()
 
   function add(name, version, exact = false) {
-    if (!name || name.startsWith("@agentproto/")) return
+    if (!name || isOwnPackage(name)) return
     const current = candidates.get(name)
     if (!current) {
       candidates.set(name, { name, version: version ?? null, exact })
@@ -197,36 +232,11 @@ export function parseAdapterSource(source) {
     }
   }
 
-  const bin = source.match(/\bbin:\s*["']([^"']+)["']/)?.[1] ?? null
-  const binArgsBlock = extractAfter(source, "bin_args", "[", "]") ?? ""
-  const binArgs = [...binArgsBlock.matchAll(/["']([^"']+)["']/g)].map((m) => m[1])
+  const { npxTarget, installs, range, versionCheckPackage } = readAdapterFacts(source)
+  for (const { name, version } of installs) add(name, version, Boolean(version))
+  if (npxTarget) add(npxTarget.name, npxTarget.version, Boolean(npxTarget.version))
 
-  for (const object of extractObjects(extractAfter(source, "install", "[", "]"))) {
-    const method = object.match(/\bmethod:\s*["']([^"']+)["']/)?.[1]
-    if (method !== "npm") continue
-    const spec = object.match(/\bpackage:\s*["']([^"']+)["']/)?.[1]
-    if (!spec) continue
-    const { name, version } = splitPackageSpec(spec)
-    add(name, version, Boolean(version))
-  }
-
-  if (bin === "npx") {
-    const target = binArgs.find((arg) => !arg.startsWith("-"))
-    if (target) {
-      const { name, version } = splitPackageSpec(target)
-      add(name, version, Boolean(version))
-    }
-  }
-
-  const versionCheck = extractAfter(source, "version_check", "{", "}") ?? ""
-  const range = versionCheck.match(/\brange:\s*["']([^"']+)["']/)?.[1]
   const rangeFloor = parseRangeFloor(range)
-  const cmdMatch = versionCheck.match(/\bcmd:\s*(?:\[([^\]]*)\]|["']([^"']*)["'])/)
-  const cmd = cmdMatch ? (cmdMatch[1] ?? cmdMatch[2] ?? "") : ""
-  const npmView = cmd.match(/\bnpm\s+view\s+([^\s"']+)\s+version/)
-  const npmLs = cmd.match(/\bnpm\s+ls\s+-g\s+([^\s"']+)/)
-  const versionCheckPackage = npmView?.[1] ?? npmLs?.[1] ?? null
-
   if (versionCheckPackage) {
     add(splitPackageSpec(versionCheckPackage).name, null, false)
   }
@@ -248,15 +258,114 @@ export function parseAdapterSource(source) {
     .map((candidate) => ({ package: candidate.name, pinned: candidate.version }))
 }
 
+/**
+ * Packages whose version decides which harness actually runs in-process
+ * (Mastra, mastracode, the ACP SDK, the Claude Agent SDK). Their pin lives in
+ * the adapter's package.json, which `pnpm up -r` never moves when exact.
+ */
+export const HARNESS_DEP_RE =
+  /^(?:@mastra\/[\w.-]+|mastracode|@agentclientprotocol\/[\w.-]+|@anthropic-ai\/claude-agent-sdk)$/
+const DEP_SPEC_RE = /^([~^]?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/
+const DEP_FIELDS = ["dependencies", "devDependencies", "optionalDependencies"]
+
+/**
+ * Harness dependency pins of one adapter package.json: an exact version, or a
+ * `^`/`~` range read as its floor. Peers are a compatibility claim, not what
+ * runs, and are never read. Wider ranges (`>=`, `*`, `workspace:`) are skipped.
+ */
+export function parsePackageJsonPins(text) {
+  let pkg
+  try {
+    pkg = JSON.parse(text)
+  } catch {
+    return []
+  }
+  const pins = new Map()
+  for (const field of DEP_FIELDS) {
+    for (const [name, spec] of Object.entries(pkg?.[field] ?? {})) {
+      if (!HARNESS_DEP_RE.test(name) || pins.has(name)) continue
+      const match = DEP_SPEC_RE.exec(String(spec).trim())
+      if (!match) continue
+      pins.set(name, { package: name, pinned: match[2], source: "package.json", spec: match[0] })
+    }
+  }
+  return [...pins.keys()].sort().map((name) => pins.get(name))
+}
+
+/**
+ * All pins of one adapter from its index.ts and package.json text. A
+ * package.json pin is what really runs, so it supersedes a version_check floor
+ * of the same package (mastra-controller declares `>=1.60.0 <2` while it ships
+ * an exact @mastra/core).
+ */
+export function pinsFromSources(indexSource, packageJsonText) {
+  const deps = packageJsonText ? parsePackageJsonPins(packageJsonText) : []
+  const depNames = new Set(deps.map((pin) => pin.package))
+  const fromSource = indexSource
+    ? parseAdapterSource(indexSource).filter((pin) => !depNames.has(pin.package))
+    : []
+  return [...fromSource, ...deps].sort((a, b) => a.package.localeCompare(b.package))
+}
+
+/**
+ * Consistency rules that make a pin trustworthy. Each issue is a reason the
+ * weekly bump could not move (or the smoke could not prove) what really runs.
+ *   npx-unpinned     `npx -y <pkg>` with no version: runs whatever is latest.
+ *   install-unpinned an npm install package with no version.
+ *   install-desync   install pin and npx spawn pin of the same package differ.
+ *   guard-desync     an exact `range: "=x"` guard that is not the pin.
+ *   floor-below-pin  a global CLI whose `>=` floor is below its install pin.
+ */
+export function lintAdapterSource(source) {
+  const { bin, npxTarget, installs, range } = readAdapterFacts(source)
+  const issues = []
+  if (npxTarget && !isOwnPackage(npxTarget.name) && !npxTarget.version) {
+    issues.push({ rule: "npx-unpinned", message: `npx spawns ${npxTarget.name} with no version pin` })
+  }
+  for (const install of installs) {
+    if (isOwnPackage(install.name)) continue
+    if (!install.version) {
+      issues.push({ rule: "install-unpinned", message: `npm install ${install.name} has no version pin` })
+    } else if (npxTarget?.name === install.name && npxTarget.version && npxTarget.version !== install.version) {
+      issues.push({
+        rule: "install-desync",
+        message: `install pins ${install.name}@${install.version} but npx spawns ${npxTarget.version}`,
+      })
+    }
+  }
+  const pinned =
+    (npxTarget?.version ? npxTarget.version : null) ??
+    installs.find((install) => !isOwnPackage(install.name) && install.version)?.version ??
+    null
+  const exact = range ? /^\s*=\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$/.exec(range) : null
+  if (pinned && exact && exact[1] !== pinned) {
+    issues.push({ rule: "guard-desync", message: `version_check.range "=${exact[1]}" does not match the pin ${pinned}` })
+  }
+  const floor = range ? /^\s*>=\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(range) : null
+  if (bin && bin !== "npx" && bin !== "in-process" && pinned && floor && compareSemver(floor[1], pinned) < 0) {
+    issues.push({
+      rule: "floor-below-pin",
+      message: `version_check.range floor ${floor[1]} is below the install pin ${pinned}`,
+    })
+  }
+  return issues
+}
+
+function readIfExists(file) {
+  return existsSync(file) ? readFileSync(file, "utf8") : null
+}
+
 export function collectPins(adaptersDir = DEFAULT_ADAPTERS_DIR) {
   const pins = []
   const skipped = []
+  const issues = []
 
   for (const entry of readdirSync(adaptersDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
-    const file = join(adaptersDir, entry.name, "src", "index.ts")
-    if (!existsSync(file)) continue
-    const parsed = parseAdapterSource(readFileSync(file, "utf8"))
+    const index = readIfExists(join(adaptersDir, entry.name, "src", "index.ts"))
+    if (index === null) continue
+    const parsed = pinsFromSources(index, readIfExists(join(adaptersDir, entry.name, "package.json")))
+    for (const issue of lintAdapterSource(index)) issues.push({ adapter: entry.name, ...issue })
     if (parsed.length === 0) {
       skipped.push(entry.name)
       continue
@@ -266,7 +375,8 @@ export function collectPins(adaptersDir = DEFAULT_ADAPTERS_DIR) {
 
   pins.sort((a, b) => a.adapter.localeCompare(b.adapter) || a.package.localeCompare(b.package))
   skipped.sort()
-  return { pins, skipped }
+  issues.sort((a, b) => a.adapter.localeCompare(b.adapter) || a.rule.localeCompare(b.rule))
+  return { pins, skipped, issues }
 }
 
 async function fetchLatestStable(pkg) {
@@ -331,20 +441,24 @@ async function main() {
   const args = new Set(process.argv.slice(2))
   const asJson = args.has("--json")
   const strict = args.has("--strict")
-  const { pins, skipped } = collectPins()
+  const { pins, skipped, issues } = collectPins()
   const rows = await buildRows(pins)
   const summary = summarizeRows(rows)
 
   if (asJson) {
-    process.stdout.write(`${JSON.stringify({ rows, skipped, summary }, null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify({ rows, skipped, issues, summary }, null, 2)}\n`)
   } else {
     console.log(renderTable(rows))
     if (skipped.length > 0) {
       console.log(`\nNo npm pin: ${skipped.join(", ")}`)
     }
+    if (issues.length > 0) {
+      console.log("\nPin issues:")
+      for (const issue of issues) console.log(`  ${issue.adapter}: [${issue.rule}] ${issue.message}`)
+    }
   }
 
-  if (strict && summary.drifted.length > 0) {
+  if (strict && (summary.drifted.length > 0 || issues.length > 0)) {
     process.exitCode = 1
   }
 }
