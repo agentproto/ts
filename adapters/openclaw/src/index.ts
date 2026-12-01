@@ -41,15 +41,20 @@ export const openclaw: AgentCliHandle = defineHarness({
     { method: "curl", url: "https://openclaw.ai/install.sh" },
     {
       method: "npm",
-      package: "openclaw",
+      package: "openclaw@2026.11.13",
       global: true,
       experimental: true,
     },
   ],
   version_check: {
+    // OpenClaw versions are calendar versions. The floor is the pinned npm
+    // install, the one the weekly pin check moves. Verified on 2026.11.13
+    // (2026-12-01): `openclaw acp --help` still takes --url, --token-file,
+    // --session and --reset-session; the bridge needs a running Gateway
+    // before it answers `initialize`.
     cmd: "openclaw --version",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: ">=0.1.0",
+    range: ">=2026.11.13",
     timeout_ms: 5_000,
   },
   // AIP-29 § Setup — post-install configuration. OpenClaw 2026.x stores

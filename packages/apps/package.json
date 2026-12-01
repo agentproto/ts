@@ -205,7 +205,7 @@
   "devDependencies": {
     "@agentproto/bridge": "workspace:*",
     "@agentproto/tooling": "workspace:*",
-    "@mastra/core": "1.66.0",
+    "@mastra/core": "1.86.0",
     "@types/node": "^25.9.12",
     "jsdom": "^29.1.1",
     "tsup": "^8.5.1",

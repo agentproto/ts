@@ -98,7 +98,7 @@ export const opencode: AgentCliHandle = defineHarness({
   name: "opencode",
   id: "opencode",
   description:
-    "sst/opencode — open-source coding agent with first-party ACP mode. Spawned via `npx -y opencode-ai acp` and driven over stdio JSON-RPC. Multi-provider (Anthropic / OpenAI / OpenRouter / Groq / OpenCode hosted).",
+    "sst/opencode — open-source coding agent with first-party ACP mode. Spawned via a version-pinned `npx -y opencode-ai@1.19.6 acp` and driven over stdio JSON-RPC. Multi-provider (Anthropic / OpenAI / OpenRouter / Groq / OpenCode hosted).",
   version: "0.1.0",
   bin: "npx",
   // `--print-logs --log-level ERROR` makes the ACP server echo its structured
@@ -106,9 +106,12 @@ export const opencode: AgentCliHandle = defineHarness({
   // internal retry loop and `session/prompt` never resolves, leaving the
   // daemon with a silent 0-token busy session. The driver's stderr hook
   // (`parseStderrStreamError`) reads those lines back into a turn error.
-  bin_args: ["-y", "opencode-ai", "acp", "--print-logs", "--log-level", "ERROR"],
+  // The npx target is version-pinned (like codex/claude-code): unpinned, npx
+  // resolves the registry latest at session start, so what runs would drift
+  // silently and the weekly pin check could neither move nor smoke-prove it.
+  bin_args: ["-y", "opencode-ai@1.19.6", "acp", "--print-logs", "--log-level", "ERROR"],
   install: [
-    { method: "npm", package: "opencode-ai", global: true },
+    { method: "npm", package: "opencode-ai@1.19.6", global: true },
     { method: "curl", url: "https://opencode.ai/install" },
   ],
   version_check: {
@@ -117,10 +120,12 @@ export const opencode: AgentCliHandle = defineHarness({
     // `opencode` executable on PATH, and it runs `--version` fully offline.
     cmd: "opencode --version",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: ">=1.0.0",
+    range: "=1.19.6",
     timeout_ms: 15_000,
   },
-  // The npm -g install is the declared upgrade channel; the curl installer
+  // `bin_args` pins `opencode-ai@<x.y.z>`, so `harness outdated` reports the
+  // npx pin (bump it in this file). The npm -g install below is what
+  // `version_check` probes and this upgrade block moves; the curl installer
   // puts the same `opencode` binary on PATH, and `npm i -g opencode-ai@latest`
   // is the documented way to move it forward. Rollback reinstalls the exact
   // version that was in place, so a failed post-upgrade ACP smoke probe can

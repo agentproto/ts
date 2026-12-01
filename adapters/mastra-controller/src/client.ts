@@ -261,7 +261,8 @@ export function createAgentCliClient(
         }
         break
     }
-    // Each message carries its full text so far; restart the delta cursor per message.
+    // Text is per message (legacy full-text updates and current id-addressed
+    // deltas alike); restart the delta cursor per message.
     if (evt.type === "message_start") mapperState = createMastraMapperState()
     const mapped = mapMastraEvent(evt, sid, [], mapperState)
     if (!mapped) return
@@ -619,12 +620,19 @@ export function createAgentCliClient(
       const sid = sessionIdOf(session)
       session.sendMessage({ content: extractPromptText(message) }).then(
         () => {
-          // `agent_end` normally closed the turn already; this covers a run
-          // that settled without one. A run parked on a suspension settles
-          // here too, but its turn waits for the answer.
-          if (current === turn && !parked) {
-            endTurn({ kind: "turn-end", sessionId: sid, reason: "completed" })
-          }
+          // `agent_end` normally closes the turn; this covers a run that
+          // settled without one. @mastra/core 1.86 can resolve sendMessage()
+          // BEFORE it emits `agent_end` (that event waits on async
+          // before-agent-end hooks), so wait for the in-flight run to settle
+          // first: otherwise an aborted or failed run would be closed here as
+          // `completed`. `runSettled` is already resolved when no run started.
+          // A run parked on a suspension settles here too, but its turn waits
+          // for the answer.
+          void runSettled.promise.then(() => {
+            if (current === turn && !parked) {
+              endTurn({ kind: "turn-end", sessionId: sid, reason: "completed" })
+            }
+          })
         },
         (err: unknown) => {
           if (current !== turn) return

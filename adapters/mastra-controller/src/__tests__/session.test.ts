@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { Agent } from "@mastra/core/agent"
-import type { AgentController } from "@mastra/core/agent-controller"
+import type { AgentController, Session } from "@mastra/core/agent-controller"
 import { InMemoryStore } from "@mastra/core/storage"
 import { MastraLanguageModelV2Mock } from "@mastra/core/test-utils/llm-mock"
 import type { AgentCliClient, StreamEvent } from "@agentproto/harness"
@@ -192,9 +192,17 @@ describe("mastra-controller session (research-assistant fixture, stub model)", (
 
   it("a mode switch the controller makes by itself surfaces as mode-changed cause agent", async () => {
     const host = createAgentControllerHost({ resolvers: fixtureResolvers(textModel("ok")) })
-    let controller: AgentController | undefined
+    // Sessions are keyed by their own id since @mastra/core 1.86 (no lookup by
+    // resource any more): capture the one the client creates.
+    let session: Session | undefined
     const createController = host.createController.bind(host)
-    host.createController = async (m, ctx) => (controller = await createController(m, ctx))
+    host.createController = async (m, ctx) => {
+      const controller: AgentController = await createController(m, ctx)
+      controller.onSessionCreated(created => {
+        session = created
+      })
+      return controller
+    }
     const client = createAgentCliClient(mastraController, { host })
     clients.push(client)
     await client.connect({
@@ -206,8 +214,6 @@ describe("mastra-controller session (research-assistant fixture, stub model)", (
     client.onOutOfTurnEvent!(e => notices.push(e))
 
     // What an approved plan does: the session flips to `transitionsTo`.
-    const resourceId = client.sessionId!.slice(0, client.sessionId!.lastIndexOf(":"))
-    const session = await controller!.getSessionByResource(resourceId)
     await session!.mode.switch({ modeId: "execute" })
 
     expect(client.currentModeId).toBe("execute")

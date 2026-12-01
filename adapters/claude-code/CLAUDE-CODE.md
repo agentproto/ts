@@ -4,15 +4,15 @@ id: claude-code
 description: Anthropic's Claude Code wrapped as an ACP agent via @agentclientprotocol/claude-agent-acp. Spawns the wrapper as `npx @agentclientprotocol/claude-agent-acp` and drives Claude Code over stdio JSON-RPC. Use when an operator should run inside Claude Code's agent loop instead of in-process.
 version: 0.1.0
 bin: npx
-bin_args: ["-y", "@agentclientprotocol/claude-agent-acp@0.81.2"]
+bin_args: ["-y", "@agentclientprotocol/claude-agent-acp@0.114.0"]
 install:
   - method: npm
-    package: "@agentclientprotocol/claude-agent-acp"
+    package: "@agentclientprotocol/claude-agent-acp@0.114.0"
     global: true
 version_check:
-  cmd: npm view @agentclientprotocol/claude-agent-acp version
+  cmd: npm ls -g @agentclientprotocol/claude-agent-acp --depth=0
   parse: "(\\d+\\.\\d+\\.\\d+)"
-  range: ">=0.30.0"
+  range: "=0.114.0"
   timeout_ms: 15000
 auth:
   ref: ./SECRETS.md

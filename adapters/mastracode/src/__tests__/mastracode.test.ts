@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest"
-import { mastracode } from "../index.js"
+import { composeSpawn } from "@agentproto/harness"
+import { MASTRACODE_DEFAULT_MODEL, mastracode } from "../index.js"
 
 describe("mastracode adapter manifest", () => {
   it("uses the CLI's real --output jsonl flag, not the nonexistent stream-json format", () => {
@@ -28,5 +29,19 @@ describe("mastracode adapter manifest", () => {
       { external: true, provider: "anthropic" },
       { external: true, provider: "openai" },
     ])
+  })
+
+  it("runs the declared default model when the caller picks none, not mastracode's own OpenAI default", () => {
+    expect(MASTRACODE_DEFAULT_MODEL).toMatch(/^anthropic\//)
+    expect(mastracode.models?.default).toBe(MASTRACODE_DEFAULT_MODEL)
+    const lastModel = (argv: string[]) => argv[argv.lastIndexOf("--model") + 1]
+    expect(lastModel(composeSpawn(mastracode).binArgs)).toBe(MASTRACODE_DEFAULT_MODEL)
+    expect(lastModel(composeSpawn(mastracode, {}).binArgs)).toBe(MASTRACODE_DEFAULT_MODEL)
+  })
+
+  it("lets a chosen model win over the default (composed after it, last --model wins)", () => {
+    const { binArgs } = composeSpawn(mastracode, { options: { model: "openai/gpt-5.6-sol" } })
+    expect(binArgs[binArgs.lastIndexOf("--model") + 1]).toBe("openai/gpt-5.6-sol")
+    expect(binArgs.indexOf("mastracode@0.50.3")).toBe(1)
   })
 })

@@ -12,7 +12,7 @@ install:
 version_check:
   cmd: npm ls -g @agentclientprotocol/codex-acp --depth=0
   parse: "(\\d+\\.\\d+\\.\\d+)"
-  range: "=2.10.0"
+  range: "=2.12.1"
   timeout_ms: 15000
 auth:
   ref: ./SECRETS.md

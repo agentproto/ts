@@ -6,18 +6,23 @@
  *
  * A controller session (`session.subscribe`) emits `AgentControllerEvent`s.
  * We surface three kinds:
- *   - `message_update` → ACP `agent_message_chunk` (assistant prose, as a delta)
+ *   - `message_start` / `message_update` → ACP `agent_message_chunk`
+ *     (assistant prose, as a delta)
  *   - `tool_start`     → ACP `tool_call`        (a tool started, status in_progress)
  *   - `tool_end`       → ACP `tool_call_update` (that tool finished: completed/failed)
- * Everything else (message_start/end, tool_input_*, usage, display state,
+ * Everything else (message_end, tool_input_*, usage, display state,
  * agent_start/end, error, …) has no ACP surface here — `error` and `agent_end`
  * are read by the host to pick the turn's stop reason, not mapped to updates.
  *
- * `message_update` carries the FULL message accumulated so far (Mastra's run
- * engine re-emits the whole `MastraDBMessage` on every text delta), while ACP
- * `agent_message_chunk` is a delta wire. The mapper is therefore a stateful
- * factory: it remembers how much of each message's text it has already
- * relayed and emits only the new suffix. Create one mapper per prompt turn.
+ * Since @mastra/core 1.86 a logical message is one `message_start` (its
+ * initial `MastraDBMessage`), compact id-addressed `message_update` deltas
+ * (`{ id, event: { type: "text-delta", delta } }`, or a `reasoning-delta` /
+ * whole `part`), and an id-only `message_end`. ACP `agent_message_chunk` is a
+ * delta wire too, so text deltas map one to one. The mapper is still a
+ * stateful factory: `message_start` says which ids are assistant messages
+ * (a user or signal message's deltas are not prose), and a `part` update,
+ * which re-sends a finished text part at span end, is never relayed (it
+ * would duplicate the streamed text). Create one mapper per prompt turn.
  *
  * `tool_end` covers BOTH a successful tool result and a failed one (a tool's
  * own `execute` throwing, or the SDK failing to resolve the call) — the old
@@ -103,20 +108,25 @@ export function messageText(message: { content?: { parts?: unknown[] } }): strin
 export function createEventMapper(): (
   event: AgentControllerEvent,
 ) => SessionUpdate | null {
-  // message id → how many chars of its text we have already relayed.
-  const relayed = new Map<string, number>()
+  // Ids of the assistant messages started in this turn.
+  const assistant = new Set<string>()
 
   return (event) => {
     switch (event.type) {
-      case "message_update": {
+      case "message_start": {
         if (event.message.role !== "assistant") return null
+        assistant.add(event.message.id)
+        // Text parts normally start empty and fill through deltas; relay any
+        // text the message already carries.
         const text = messageText(event.message)
-        const seen = relayed.get(event.message.id) ?? 0
-        if (text.length <= seen) return null
-        relayed.set(event.message.id, text.length)
+        return text ? { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } : null
+      }
+      case "message_update": {
+        if (!assistant.has(event.id)) return null
+        if (event.event.type !== "text-delta" || !event.event.delta) return null
         return {
           sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: text.slice(seen) },
+          content: { type: "text", text: event.event.delta },
         }
       }
       case "tool_start": {

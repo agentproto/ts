@@ -7,8 +7,11 @@ import {
   diffPins,
   buildVerdict,
   evaluateReply,
+  freeModelProbeArgs,
   pickFreeModel,
   planFromSources,
+  smokeArgs,
+  summarizeFailure,
   resolveRecipe,
 } from "./adapter-pin-smoke.mjs"
 
@@ -110,4 +113,35 @@ test("planFromSources reads package.json pins on both sides, so only a real dep 
   assert.deepEqual(planFromSources(["ctl", "same"], reader(head), reader(base)), [
     { adapter: "ctl", changes: [{ package: "@mastra/core", from: "1.66.0", to: "1.86.0" }] },
   ])
+})
+
+test("a failed run names its error even when the child stderr dump fills the tail", () => {
+  const out = [
+    "agentproto: Error: claude-agent-acp exited before the first turn (code 1)",
+    "    at start (file:///x/harness.mjs:1:1)",
+    "\u001b[2m── child stderr ──",
+    ...Array.from({ length: 30 }, (_, i) => `[session/create] phase=p${i}`),
+  ].join("\n")
+  const summary = summarizeFailure(out)
+  assert.match(summary.error, /claude-agent-acp exited before the first turn/)
+  assert.ok(summary.tail.split("\n").length <= 40)
+  assert.equal(summarizeFailure("").error, null)
+  // a line merely mentioning "error" inside a timestamped log is still caught, ANSI stripped
+  assert.match(summarizeFailure("\u001b[31m[error] Model x has been deprecated.\u001b[0m\nok").error, /deprecated/)
+})
+
+test("mastracode is smoked on an explicit Anthropic model, never the CLI's own default", () => {
+  assert.deepEqual(smokeArgs("mastracode", RECIPES.mastracode, null).slice(-2)[0], "--model")
+  assert.match(smokeArgs("mastracode", RECIPES.mastracode, null).at(-1), /^anthropic\//)
+  assert.match(smokeArgs("mastracode-inprocess", RECIPES["mastracode-inprocess"], null).at(-1), /^anthropic\//)
+  // a discovered free model wins for the free route
+  assert.deepEqual(smokeArgs("opencode", RECIPES.opencode, "opencode/x").slice(-2), ["--model", "opencode/x"])
+  assert.ok(!smokeArgs("claude-code", RECIPES["claude-code"], null).includes("--model"))
+})
+
+test("opencode free-model discovery probes the PINNED opencode with a refreshed catalog", () => {
+  const source = 'bin: "npx",\nbin_args: ["-y", "opencode-ai@1.19.6", "acp"],\nversion_check: { cmd: "opencode --version", range: "=1.19.6" },'
+  assert.deepEqual(freeModelProbeArgs(source), ["-y", "opencode-ai@1.19.6", "models", "opencode", "--refresh", "--verbose"])
+  // an unpinned adapter is refused: the probe must list what the run will use
+  assert.throws(() => freeModelProbeArgs('bin: "npx",\nbin_args: ["-y", "opencode-ai", "acp"],'), /not pinned/)
 })

@@ -62,26 +62,41 @@ function buildMastracodeModelMenu(): Array<{ id: string; provider: string }> {
   })
 }
 
+/**
+ * The model a spawn runs when the caller picks none. The daemon already
+ * resolves billing for a model-less spawn from `models.default` (an Anthropic
+ * model), but nothing passed it to the CLI, so mastracode fell back to its OWN
+ * built-in default, an OpenAI model (`openai/gpt-5.5` in 0.39, `gpt-5.6-sol`
+ * in 0.50): the turn then failed without OPENAI_API_KEY, or billed a provider
+ * the operator never chose. It rides the base `bin_args`, and a chosen
+ * `model` option is composed AFTER it, so the caller's `--model` wins
+ * (mastracode parses flags with `util.parseArgs`: the last value wins).
+ */
+export const MASTRACODE_DEFAULT_MODEL = `anthropic/${DEFAULT_ANTHROPIC_MODEL}`
+
 export const mastracode: AgentCliHandle = defineHarness({
   name: "mastracode",
   id: "mastracode",
   description:
-    "Mastra Code — terminal-based AI coding agent with persistent threads, tools, modes, and multi-provider model support. Current CLI exposes TUI/headless operation, not ACP; spawned via `npx -y mastracode`.",
+    "Mastra Code — terminal-based AI coding agent with persistent threads, tools, modes, and multi-provider model support. Current CLI exposes TUI/headless operation, not ACP; spawned via a version-pinned `npx -y mastracode@0.50.3`.",
   version: "0.1.0",
   bin: "npx",
-  bin_args: ["-y", "mastracode"],
-  install: [{ method: "npm", package: "mastracode", global: true }],
+  // Pinned like codex/claude-code: an unversioned npx target resolves the
+  // registry latest at session start, so what runs would drift silently and
+  // the weekly pin check could neither move nor smoke-prove it.
+  bin_args: ["-y", "mastracode@0.50.3", "--model", MASTRACODE_DEFAULT_MODEL],
+  install: [{ method: "npm", package: "mastracode@0.50.3", global: true }],
   version_check: {
     // PRESENCE probe — local (global npm tree), not a registry query.
     cmd: "npm ls -g mastracode --depth=0",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: ">=0.26.0",
+    range: "=0.50.3",
     timeout_ms: 15_000,
   },
-  // `bin_args` runs `npx -y mastracode` with NO `<pkg>@<x.y.z>` pin, so the
-  // pinned-npx rule does not claim it, and `install[]` is the global npm
-  // package — plain npm shape: registry latest, in-place reinstall, and an
-  // exact-version rollback for a failed post-upgrade ACP smoke probe.
+  // `bin_args` pins `mastracode@<x.y.z>`, so `harness outdated` reports the
+  // npx pin (bump it in this file). This upgrade block only moves the global
+  // npm install that `version_check` probes: registry latest, in-place
+  // reinstall, and an exact-version rollback for a failed post-upgrade probe.
   upgrade: {
     latest: { npm: "mastracode" },
     cmd: ["npm", "i", "-g", "mastracode@latest"],
@@ -151,7 +166,7 @@ export const mastracode: AgentCliHandle = defineHarness({
   // chosen model — there is nothing independent to select → derived-from-model.
   routeSelection: "derived-from-model",
   models: {
-    default: `anthropic/${DEFAULT_ANTHROPIC_MODEL}`,
+    default: MASTRACODE_DEFAULT_MODEL,
     // Generated from the shared provider catalog so the Configuration Lab /
     // harness picker shows genuinely reachable Anthropic / OpenAI / OpenRouter
     // / Google models. The free-form `model` option still accepts any id.

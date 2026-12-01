@@ -62,7 +62,7 @@
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
-    "@mastra/core": "1.66.0",
+    "@mastra/core": "1.86.0",
     "@types/node": "^25.9.12",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",

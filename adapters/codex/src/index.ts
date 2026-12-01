@@ -55,7 +55,7 @@ export const codex: AgentCliHandle = defineHarness({
     // claude-code's version_check note for the npm-view trap this replaces.
     cmd: "npm ls -g @agentclientprotocol/codex-acp --depth=0",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: "=2.10.0",
+    range: "=2.12.1",
     timeout_ms: 15_000,
   },
   auth: {
