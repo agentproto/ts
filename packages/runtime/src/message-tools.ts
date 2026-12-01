@@ -529,7 +529,10 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     }
     const recipient = registry.get(toId)
     if (!recipient) return fail("no_such_session", `${tool}: session "${toId}" does not exist.`)
-    // A reply to a message the caller received is admitted whatever the\n    // relation (permissions.ts REPLY_RULE) — to the original's attested\n    // sender, or to the reply address that message declared; the context\n    // carries both lookups.
+    // A reply to a message the caller received is admitted whatever the
+    // relation (permissions.ts REPLY_RULE) — to the original's attested
+    // sender, or to the reply address that message declared; the context
+    // carries both lookups.
     const policy: PermissionContext =
       self && input.replyTo?.startsWith("msg_")
         ? {
