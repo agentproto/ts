@@ -17,8 +17,16 @@
  *            this adapter in this environment, or no smoke recipe. Skipped is
  *            never reported as proven.
  *
- * Never pins a model id: the opencode free route discovers a zero-priced
- * model at run time from the installed opencode's own model list.
+ * The opencode free route discovers a zero-priced model at run time from the
+ * PINNED opencode's own model list, refreshed from models.dev (`--refresh`):
+ * the catalog bundled in an opencode release goes stale (a retired free
+ * model stays listed as active), and the refresh also writes the cache the
+ * smoked run then reads, so discovery and run agree on what exists. A recipe
+ * may name an explicit `model` (mastracode: the CLI's own default is an
+ * OpenAI model, and this job only holds an Anthropic key for it).
+ *
+ * On failure the result names the run's first error line, not just its exit
+ * code, and the whole output is printed in a collapsed log group.
  */
 
 import { execFile, spawn } from "node:child_process"
@@ -48,8 +56,45 @@ export const RECIPES = {
   "claude-code": { env: ["ANTHROPIC_API_KEY"] },
   codex: { env: ["OPENAI_API_KEY"] },
   gemini: { env: ["GEMINI_API_KEY", "GOOGLE_API_KEY"] },
-  mastracode: { env: ["ANTHROPIC_API_KEY"] },
-  "mastracode-inprocess": { env: ["ANTHROPIC_API_KEY"] },
+  // Explicit model: mastracode's built-in default is an OpenAI model and the
+  // job only has ANTHROPIC_API_KEY for these two.
+  mastracode: { env: ["ANTHROPIC_API_KEY"], model: "anthropic/claude-sonnet-5-5" },
+  "mastracode-inprocess": { env: ["ANTHROPIC_API_KEY"], model: "anthropic/claude-sonnet-5-5" },
+}
+
+/** `agentproto run` argv for one smoke turn. Pure. */
+export function smokeArgs(adapter, recipe, discoveredModel) {
+  const args = ["run", adapter, "--prompt", PROMPT]
+  const model = discoveredModel ?? recipe?.model ?? null
+  if (model) args.push("--model", model)
+  return args
+}
+
+const ANSI_RE = /\u001b\[[0-9;]*m/g
+const ERROR_LINE_RE = /(\[error\]|\bError:|\berror:|ERR_[A-Z_]+|refusing to|exited with code|not found)/i
+
+/**
+ * What a failed run says about itself: its first error-looking line (ANSI
+ * stripped) and the last 40 lines. A CLI that dumps a long child stderr block
+ * last would otherwise push its own error out of a short tail. Pure.
+ */
+export function summarizeFailure(out) {
+  const lines = String(out ?? "").replace(ANSI_RE, "").split("\n").map((line) => line.trimEnd())
+  const error = lines.find((line) => ERROR_LINE_RE.test(line))?.trim() ?? null
+  const tail = lines.filter((line) => line.trim()).slice(-40).join("\n")
+  return { error, tail }
+}
+
+/**
+ * npx argv that lists opencode's models from the version the adapter pins,
+ * with a refreshed catalog. Throws when the adapter's npx target is unpinned:
+ * the probe must list exactly what the smoked run will spawn. Pure.
+ */
+export function freeModelProbeArgs(opencodeSource) {
+  const pin = parseAdapterSource(opencodeSource).find((p) => p.package === "opencode-ai")
+  const spawn = /["']opencode-ai@(\d+\.\d+\.\d+[^"']*)["']/.exec(opencodeSource)
+  if (!pin || !spawn) throw new Error("opencode adapter npx target is not pinned (expected opencode-ai@<x.y.z>)")
+  return ["-y", `opencode-ai@${spawn[1]}`, "models", "opencode", "--refresh", "--verbose"]
 }
 
 /** Decide whether a recipe can run with the given env. Pure. */
@@ -180,7 +225,8 @@ function runCli(cli, args, { cwd, timeoutMs, env }) {
 }
 
 async function discoverFreeModel() {
-  const { stdout } = await execFileAsync("npx", ["-y", "opencode-ai", "models", "opencode", "--verbose"], {
+  const source = readFileSync(join(ROOT, "adapters", "opencode", "src", "index.ts"), "utf8")
+  const { stdout } = await execFileAsync("npx", freeModelProbeArgs(source), {
     timeout: 120_000,
     maxBuffer: 32 * 1024 * 1024,
   })
@@ -190,7 +236,6 @@ async function discoverFreeModel() {
 async function runSmoke({ adapter, cli, timeoutMs, env }) {
   const decision = resolveRecipe(adapter, env)
   if (decision.action === "skip") return { adapter, status: "skipped", detail: decision.reason }
-  const args = ["run", adapter, "--prompt", PROMPT]
   let model = null
   if (decision.freeRoute) {
     try {
@@ -199,15 +244,17 @@ async function runSmoke({ adapter, cli, timeoutMs, env }) {
       return { adapter, status: "failed", detail: `free model discovery failed: ${error.message}` }
     }
     if (!model) return { adapter, status: "failed", detail: "no zero-priced model found for the free route" }
-    args.push("--model", model)
   }
+  const args = smokeArgs(adapter, RECIPES[adapter], model)
+  model = model ?? RECIPES[adapter]?.model ?? null
   const cwd = mkdtempSync(join(tmpdir(), `pin-smoke-${adapter}-`))
   const { code, out, timedOut } = await runCli(cli, args, { cwd, timeoutMs, env })
-  const tail = out.trim().split("\n").slice(-12).join("\n")
-  if (timedOut) return { adapter, status: "failed", model, detail: `timed out after ${timeoutMs} ms`, tail }
-  if (code !== 0) return { adapter, status: "failed", model, detail: `agentproto run exited ${code}`, tail }
+  const { error, tail } = summarizeFailure(out)
+  const why = error ? `: ${error}` : " (no error line in its output, see the full output group)"
+  if (timedOut) return { adapter, status: "failed", model, detail: `timed out after ${timeoutMs} ms${why}`, tail, output: out }
+  if (code !== 0) return { adapter, status: "failed", model, detail: `agentproto run exited ${code}${why}`, tail, output: out }
   const verdict = evaluateReply(out)
-  return { adapter, status: verdict.ok ? "proven" : "failed", model, detail: verdict.reason, tail }
+  return { adapter, status: verdict.ok ? "proven" : "failed", model, detail: verdict.reason, tail, ...(verdict.ok ? {} : { output: out }) }
 }
 
 function report(result) {
@@ -218,11 +265,16 @@ function report(result) {
     `- result: **${result.status}**${result.status === "skipped" ? " (NOT proven: this adapter was not exercised)" : ""}`,
     `- detail: ${result.detail}`,
   ]
-  if (result.model) lines.push(`- model (discovered at run time): \`${result.model}\``)
+  if (result.model) lines.push(`- model: \`${result.model}\``)
   if (result.status === "failed" && result.tail) lines.push("", "```", result.tail, "```")
   lines.push("")
   const text = lines.join("\n")
   console.log(text)
+  if (result.output) {
+    console.log("::group::Full agentproto run output")
+    console.log(result.output)
+    console.log("::endgroup::")
+  }
   if (result.status === "skipped") {
     console.log(`::warning title=Adapter pin smoke SKIPPED (${result.adapter})::${result.detail}. The bumped pin is NOT proven.`)
   }

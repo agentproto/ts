@@ -4,7 +4,7 @@ id: mastracode
 description: Mastra Code terminal coding agent via its documented headless CLI.
 version: 0.1.0
 bin: npx
-bin_args: ["-y", "mastracode@0.50.3"]
+bin_args: ["-y", "mastracode@0.50.3", "--model", "anthropic/claude-sonnet-5-5"]
 install:
   - method: npm
     package: "mastracode@0.50.3"
