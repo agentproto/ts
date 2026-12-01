@@ -1,5 +1,14 @@
 # @agentproto/sandbox-computer
 
+## 0.8.7
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/computer-api@0.4.2
+  - @agentproto/sandbox@1.0.7
+
 ## 0.8.6
 
 ### Patch Changes

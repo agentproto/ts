@@ -1,5 +1,16 @@
 # @agentproto/pack
 
+## 1.0.3
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/doctype@0.2.1
+  - @agentproto/persona@0.2.1
+  - @agentproto/policy@0.3.2
+  - @agentproto/role@0.3.3
+
 ## 1.0.2
 
 ### Patch Changes

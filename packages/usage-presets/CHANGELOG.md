@@ -1,5 +1,11 @@
 # @agentproto/usage-presets
 
+## 0.1.2
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.1.1
 
 ### Patch Changes

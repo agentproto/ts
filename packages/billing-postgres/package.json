@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/billing-postgres",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Postgres storage for AIP-49 wallet and AIP-74 billing.",
   "license": "Apache-2.0",

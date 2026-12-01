@@ -1,5 +1,13 @@
 # @agentproto/pair-page
 
+## 0.0.23
+
+### Patch Changes
+
+- Updated dependencies [84d8f26]
+- Updated dependencies [d4fc593]
+  - @agentproto/pairing@1.3.0
+
 ## 0.0.22
 
 ### Patch Changes

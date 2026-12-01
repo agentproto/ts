@@ -1,5 +1,29 @@
 # @agentproto/app-kit
 
+## 2.9.0
+
+### Minor Changes
+
+- 87d4515: `agentproto app pack` now refuses to package internal working notes and operator-defined names. In `--release` mode a file named like working notes (`*BRIEF*.md`, `HANDOFF*.md`, `WORKLOG*`, `SCRATCH*`, `CLAUDE.md`, `.claude/`) fails the pack. A new `--deny-file <rules.json>` option (or `AGENTPROTO_PACK_DENY_FILE`) takes `{"paths": [globs], "content": [regular expressions]}`, kept outside the app, and fails the pack when a file to ship matches a path glob or when its name or text matches a content pattern; with `--entry` the catalog metadata is checked against the content patterns too. The error lists every offending file and the rule, never the matched text. `@agentproto/app` exports `readDenyRules`, `findPackDenyViolations`, `assertNoPackDenyViolations`, `RELEASE_FORBIDDEN_PATHS` and the `forbidden-content` / `invalid-deny-rules` error codes.
+
+### Patch Changes
+
+- 861d2c5: `agentproto app pack` refusals, review follow-ups: a text file over 8 MiB that cannot be scanned is now refused when content rules are set (fail closed; binary files are still skipped), and the built-in working-notes names match regardless of case (`task-brief.md`). The operator's own path globs keep their exact case. The `app pack --help` text documents the size limit.
+- 31c4639: Use a generic example name in comments, tests and docs. No behavior change.
+- 74b5f86: Run every harness adapter on the latest upstream release. claude-agent-acp 0.114.0, Copilot CLI 1.0.118, Gemini CLI 0.71.1 (spawned with `--acp`), pi 1.7.0, OpenClaw 2026.11.13, opencode 1.19.6 and mastracode 0.50.3 are now pinned (npx target or npm install) with a matching version_check guard; codex's exact guard is resynced to 2.12.1. In-process adapters move to @mastra/core 1.86.0 (memory 1.41.3, libsql 1.32.0, mastracode 0.50.3) and the ACP SDK 1.9 line. The Mastra event mapper (harness, mastra-controller, mastra-agent) now reads the id-addressed `message_update` deltas of @mastra/core 1.86 and mastracode 0.50, which streamed no text before; mastra-agent keys each controller session on the ACP session id, and mastra-controller no longer closes an aborted run as completed.
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [74b5f86]
+- Updated dependencies [d4fc593]
+  - @agentproto/bridge@0.3.6
+  - @agentproto/agent@0.6.3
+  - @agentproto/driver@0.4.6
+  - @agentproto/driver-cli@0.3.6
+  - @agentproto/driver-http@0.3.2
+  - @agentproto/tool@0.8.2
+  - @agentproto/workflow@0.8.1
+  - @agentproto/workflow-loader@0.2.11
+  - @agentproto/workspace@2.0.3
+
 ## 2.8.1
 
 ### Patch Changes

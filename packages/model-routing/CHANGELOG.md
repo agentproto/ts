@@ -1,5 +1,11 @@
 # @agentproto/model-routing
 
+## 1.0.2
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 1.0.1
 
 ### Patch Changes

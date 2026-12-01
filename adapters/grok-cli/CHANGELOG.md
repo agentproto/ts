@@ -1,5 +1,14 @@
 # @agentproto/adapter-grok-cli
 
+## 0.2.37
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [74b5f86]
+- Updated dependencies [d4fc593]
+  - @agentproto/harness@4.4.2
+
 ## 0.2.36
 
 ### Patch Changes

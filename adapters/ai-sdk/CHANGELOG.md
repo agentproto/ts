@@ -1,5 +1,14 @@
 # @agentproto/adapter-ai-sdk
 
+## 0.1.22
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/driver@0.4.6
+  - @agentproto/tool@0.8.2
+
 ## 0.1.21
 
 ### Patch Changes

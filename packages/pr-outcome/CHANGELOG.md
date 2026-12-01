@@ -1,5 +1,53 @@
 # @agentproto/pr-outcome
 
+## 0.1.18
+
+### Patch Changes
+
+- Updated dependencies [b61cd99]
+- Updated dependencies [08accf2]
+- Updated dependencies [1b325b8]
+- Updated dependencies [608044c]
+- Updated dependencies [bb19e82]
+- Updated dependencies [7b1a81e]
+- Updated dependencies [366c5ec]
+- Updated dependencies [97919d1]
+- Updated dependencies [b1a0a76]
+- Updated dependencies [58f0d92]
+- Updated dependencies [7b7be14]
+- Updated dependencies [44a633a]
+- Updated dependencies [6cebdc8]
+- Updated dependencies [ddd99cb]
+- Updated dependencies [31c4639]
+- Updated dependencies [dac447f]
+- Updated dependencies [7de42f8]
+- Updated dependencies [b1ea1b1]
+- Updated dependencies [3408fdd]
+- Updated dependencies [f6b14da]
+- Updated dependencies [5feac1d]
+- Updated dependencies [2ec4813]
+- Updated dependencies [617bfd1]
+- Updated dependencies [dbf7e6c]
+- Updated dependencies [b582f50]
+- Updated dependencies [df5ca12]
+- Updated dependencies [3f9493d]
+- Updated dependencies [0d34d88]
+- Updated dependencies [f6b14da]
+- Updated dependencies [ec897c0]
+- Updated dependencies [5866711]
+- Updated dependencies [6693b03]
+- Updated dependencies [e4d19b8]
+- Updated dependencies [dfb8d88]
+- Updated dependencies [a7e73ed]
+- Updated dependencies [5a93e5f]
+- Updated dependencies [70dbfd3]
+- Updated dependencies [18be396]
+- Updated dependencies [1bd6324]
+- Updated dependencies [841f13d]
+- Updated dependencies [3875165]
+- Updated dependencies [d4fc593]
+  - @agentproto/runtime@6.10.0
+
 ## 0.1.17
 
 ### Patch Changes

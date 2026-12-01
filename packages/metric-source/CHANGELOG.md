@@ -1,5 +1,17 @@
 # @agentproto/metric-source
 
+## 0.2.2
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/collection@0.3.2
+  - @agentproto/driver@0.4.6
+  - @agentproto/manifest@0.3.2
+  - @agentproto/routine@1.0.2
+  - @agentproto/tool@0.8.2
+
 ## 0.2.1
 
 ### Patch Changes

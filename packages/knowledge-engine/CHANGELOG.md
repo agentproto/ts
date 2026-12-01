@@ -1,5 +1,17 @@
 # @agentproto/knowledge-engine
 
+## 0.4.6
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/driver@0.4.6
+  - @agentproto/driver-cli@0.3.6
+  - @agentproto/driver-http@0.3.2
+  - @agentproto/driver-mcp@0.2.6
+  - @agentproto/tool@0.8.2
+
 ## 0.4.5
 
 ### Patch Changes

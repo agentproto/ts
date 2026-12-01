@@ -1,5 +1,11 @@
 # @agentproto/git-cas
 
+## 0.1.1
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.1.0
 
 ### Minor Changes

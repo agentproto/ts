@@ -1,5 +1,14 @@
 # @agentproto/telemetry-langfuse
 
+## 0.2.35
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/eval@1.0.7
+  - @agentproto/telemetry@0.2.6
+
 ## 0.2.34
 
 ### Patch Changes

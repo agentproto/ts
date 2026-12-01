@@ -1,5 +1,14 @@
 # @agentproto/providers-store
 
+## 0.4.11
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [7b7be14]
+- Updated dependencies [d4fc593]
+  - @agentproto/model-catalog@0.17.1
+
 ## 0.4.10
 
 ### Patch Changes

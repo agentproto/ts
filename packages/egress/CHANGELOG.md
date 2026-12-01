@@ -1,5 +1,14 @@
 # @agentproto/egress
 
+## 0.1.24
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [84d8f26]
+- Updated dependencies [d4fc593]
+  - @agentproto/secrets@2.3.0
+
 ## 0.1.23
 
 ### Patch Changes

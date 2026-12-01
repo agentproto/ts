@@ -1,5 +1,11 @@
 # @agentproto/computer-api
 
+## 0.4.2
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.4.1
 
 ### Patch Changes

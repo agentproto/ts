@@ -1,5 +1,60 @@
 # @agentproto/adapter-mastra-agent
 
+## 0.8.9
+
+### Patch Changes
+
+- 31c4639: Use a generic example name in comments, tests and docs. No behavior change.
+- 74b5f86: Run every harness adapter on the latest upstream release. claude-agent-acp 0.114.0, Copilot CLI 1.0.118, Gemini CLI 0.71.1 (spawned with `--acp`), pi 1.7.0, OpenClaw 2026.11.13, opencode 1.19.6 and mastracode 0.50.3 are now pinned (npx target or npm install) with a matching version_check guard; codex's exact guard is resynced to 2.12.1. In-process adapters move to @mastra/core 1.86.0 (memory 1.41.3, libsql 1.32.0, mastracode 0.50.3) and the ACP SDK 1.9 line. The Mastra event mapper (harness, mastra-controller, mastra-agent) now reads the id-addressed `message_update` deltas of @mastra/core 1.86 and mastracode 0.50, which streamed no text before; mastra-agent keys each controller session on the ACP session id, and mastra-controller no longer closes an aborted run as completed.
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [b61cd99]
+- Updated dependencies [08accf2]
+- Updated dependencies [1b325b8]
+- Updated dependencies [608044c]
+- Updated dependencies [bb19e82]
+- Updated dependencies [7b1a81e]
+- Updated dependencies [366c5ec]
+- Updated dependencies [97919d1]
+- Updated dependencies [b1a0a76]
+- Updated dependencies [58f0d92]
+- Updated dependencies [7b7be14]
+- Updated dependencies [44a633a]
+- Updated dependencies [6cebdc8]
+- Updated dependencies [ddd99cb]
+- Updated dependencies [31c4639]
+- Updated dependencies [74b5f86]
+- Updated dependencies [dac447f]
+- Updated dependencies [7de42f8]
+- Updated dependencies [b1ea1b1]
+- Updated dependencies [3408fdd]
+- Updated dependencies [f6b14da]
+- Updated dependencies [5feac1d]
+- Updated dependencies [2ec4813]
+- Updated dependencies [617bfd1]
+- Updated dependencies [dbf7e6c]
+- Updated dependencies [b582f50]
+- Updated dependencies [df5ca12]
+- Updated dependencies [3f9493d]
+- Updated dependencies [0d34d88]
+- Updated dependencies [f6b14da]
+- Updated dependencies [ec897c0]
+- Updated dependencies [5866711]
+- Updated dependencies [6693b03]
+- Updated dependencies [e4d19b8]
+- Updated dependencies [dfb8d88]
+- Updated dependencies [a7e73ed]
+- Updated dependencies [5a93e5f]
+- Updated dependencies [70dbfd3]
+- Updated dependencies [18be396]
+- Updated dependencies [1bd6324]
+- Updated dependencies [841f13d]
+- Updated dependencies [3875165]
+- Updated dependencies [d4fc593]
+  - @agentproto/runtime@6.10.0
+  - @agentproto/bridge@0.3.6
+  - @agentproto/harness@4.4.2
+  - @agentproto/agent@0.6.3
+
 ## 0.8.8
 
 ### Patch Changes

@@ -1,5 +1,17 @@
 # @agentproto/reach-chat-sdk
 
+## 0.1.1
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [b1a0a76]
+- Updated dependencies [31c4639]
+- Updated dependencies [7de42f8]
+- Updated dependencies [5810205]
+- Updated dependencies [d4fc593]
+  - @agentproto/reach@0.2.0
+
 ## 0.1.0
 
 ### Minor Changes

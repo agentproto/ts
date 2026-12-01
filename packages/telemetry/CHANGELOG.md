@@ -1,5 +1,11 @@
 # @agentproto/telemetry
 
+## 0.2.6
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.2.5
 
 ### Patch Changes

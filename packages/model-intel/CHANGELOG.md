@@ -1,5 +1,13 @@
 # @agentproto/model-intel
 
+## 0.4.4
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/quota@0.4.1
+
 ## 0.4.3
 
 ### Patch Changes

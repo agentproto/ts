@@ -1,5 +1,11 @@
 # @agentproto/cli-exec
 
+## 0.1.3
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.1.2
 
 ### Patch Changes

@@ -1,5 +1,19 @@
 # @agentproto/mcp-server
 
+## 0.9.2
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/agent@0.6.3
+  - @agentproto/doctype@0.2.1
+  - @agentproto/driver@0.4.6
+  - @agentproto/extension@0.3.3
+  - @agentproto/manifest@0.3.2
+  - @agentproto/routine@1.0.2
+  - @agentproto/tool@0.8.2
+
 ## 0.9.1
 
 ### Patch Changes

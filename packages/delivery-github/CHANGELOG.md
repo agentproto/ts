@@ -1,5 +1,13 @@
 # @agentproto/delivery-github
 
+## 0.3.2
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/delivery@0.3.2
+
 ## 0.3.1
 
 ### Patch Changes

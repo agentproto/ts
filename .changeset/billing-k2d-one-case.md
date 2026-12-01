@@ -1,5 +1,0 @@
----
-"@agentproto/billing": minor
----
-
-Asset refs follow AIP-74 rule 22 as amended by agentproto#216: one normalisation (the `aip://49/` prefix in lower case only, ASCII-only upper case, a full match of `^[A-Z0-9][A-Z0-9_]{1,79}$`), any other ref is rejected by the parser. New exported `canonicalAssetRef` and an ASCII-only `normalizeCurrency`; declared refs (assets, primaryAsset, conversions) go through it too, `isFiatRef` is `hasFiatForm`, `entryRatio` no longer folds `uſd` to USD; `hasFiatForm` tests the normalised ASCII ref (`uſd` is not fiat, `3M` is not). `manifestProblems` rejects a limit key or a declared asset that is not a ref, refuses two keys of one asset in two spellings, and the zod `assetRef` / `partitionId` follow the schema. The rule 21 message now reads "an asset of standard X has the fiat form". The account-limit store follows the same rule: `normalizeLimitAsset` calls `canonicalAssetRef` and refuses any other ref with the new `InvalidLimitAssetError` (a `RangeError`, code `INVALID_LIMIT_ASSET`), no trimming; `app_credits`, `APP_CREDITS` and `aip://49/app_credits` are one history.

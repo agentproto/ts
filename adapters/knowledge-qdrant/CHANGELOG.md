@@ -1,5 +1,14 @@
 # @agentproto/adapter-knowledge-qdrant
 
+## 0.3.12
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/knowledge-engine@0.4.6
+  - @agentproto/provider-kit@0.7.1
+
 ## 0.3.11
 
 ### Patch Changes

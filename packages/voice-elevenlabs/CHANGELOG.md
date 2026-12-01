@@ -1,5 +1,15 @@
 # @agentproto/voice-elevenlabs
 
+## 0.2.2
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+- Updated dependencies [ec72854]
+- Updated dependencies [d5f83d2]
+  - @agentproto/voice@0.4.0
+
 ## 0.2.1
 
 ### Patch Changes

@@ -1,5 +1,30 @@
 # @agentproto/billing-stripe
 
+## 0.1.2
+
+### Patch Changes
+
+- 21db58d: `billing-stripe` conformance rules: add SET-24 and SET-25, covering a refund and a dispute that arrive after part of the purchase has been consumed. Both assert the core's reclaim floor takes back only what is left of the payment (never the bonus, never below zero) and that the journal keeps the cause trace with its origin. SET-24 documents that its floor lives in the core (the naive translation names the same refund), and SET-25 additionally covers the dispute's freeze on open, the trace origins, and the late win reinstating only the amount the loss took.
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [5d764ac]
+- Updated dependencies [2245d66]
+- Updated dependencies [9605304]
+- Updated dependencies [2bd50ce]
+- Updated dependencies [1ca1547]
+- Updated dependencies [1ca1547]
+- Updated dependencies [1ca1547]
+- Updated dependencies [279ec60]
+- Updated dependencies [16dacba]
+- Updated dependencies [1f4fe0d]
+- Updated dependencies [b51a500]
+- Updated dependencies [15498cc]
+- Updated dependencies [42097ac]
+- Updated dependencies [74c625f]
+- Updated dependencies [1fa5e9f]
+- Updated dependencies [5d45a08]
+- Updated dependencies [d4fc593]
+  - @agentproto/billing@0.4.0
+
 ## 0.1.1
 
 ### Patch Changes

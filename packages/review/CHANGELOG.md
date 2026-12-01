@@ -1,5 +1,14 @@
 # @agentproto/review
 
+## 1.0.3
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/doctype@0.2.1
+  - @agentproto/workflow@0.8.1
+
 ## 1.0.2
 
 ### Patch Changes

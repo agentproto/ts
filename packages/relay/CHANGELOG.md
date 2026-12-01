@@ -1,5 +1,11 @@
 # @agentproto/relay
 
+## 0.1.10
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.1.9
 
 ### Patch Changes

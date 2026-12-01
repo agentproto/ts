@@ -1,5 +1,16 @@
 # @agentproto/worktree
 
+## 0.24.2
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/driver@0.4.6
+  - @agentproto/session-presets@0.7.3
+  - @agentproto/tool@0.8.2
+  - @agentproto/workflow-runtime@0.21.6
+
 ## 0.24.1
 
 ### Patch Changes

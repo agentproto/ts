@@ -1,0 +1,17 @@
+# @agentproto/reach-signal
+
+## 0.2.0
+
+### Minor Changes
+
+- 2ec4813: Add `@agentproto/reach-signal`, a REACH webhook receiver that relays a tell to Signal through a signal-cli REST API. A Signal route is one `webhook` line in `reach.routes`; the daemon has no Signal code. The receiver reserves each `dedupeKey` before sending, bounds its memory and the request body, validates its secret at construction, and truncates by code point. In the runtime, the approval engine no longer imports or names Telegram: the Telegram surfaces and bridge route now come from a contributor passed to `resolveApprovalSurfaces`, with unchanged behaviour.
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [b1a0a76]
+- Updated dependencies [31c4639]
+- Updated dependencies [7de42f8]
+- Updated dependencies [5810205]
+- Updated dependencies [d4fc593]
+  - @agentproto/reach@0.2.0

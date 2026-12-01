@@ -1,5 +1,15 @@
 # @agentproto/adapter-antigravity
 
+## 1.0.5
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [74b5f86]
+- Updated dependencies [d4fc593]
+  - @agentproto/harness@4.4.2
+  - @agentproto/provider-kit@0.7.1
+
 ## 1.0.4
 
 ### Patch Changes

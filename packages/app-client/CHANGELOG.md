@@ -1,5 +1,11 @@
 # @agentproto/app-client
 
+## 0.6.1
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+
 ## 0.6.0
 
 ### Minor Changes

@@ -1,5 +1,13 @@
 # @agentproto/sandbox-e2b
 
+## 0.11.10
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/sandbox@1.0.7
+
 ## 0.11.9
 
 ### Patch Changes

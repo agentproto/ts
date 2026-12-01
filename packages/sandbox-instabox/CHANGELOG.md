@@ -1,5 +1,13 @@
 # @agentproto/sandbox-instabox
 
+## 0.2.15
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/sandbox@1.0.7
+
 ## 0.2.14
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # @agentproto/role-catalog
 
+## 1.0.2
+
+### Patch Changes
+
+- d4fc593: Weekly dependency refresh (minor-patch).
+- Updated dependencies [d4fc593]
+  - @agentproto/policy@0.3.2
+  - @agentproto/role@0.3.3
+
 ## 1.0.1
 
 ### Patch Changes
