@@ -76,7 +76,7 @@
   "devDependencies": {
     "@agentproto/routine": "workspace:*",
     "@agentproto/tooling": "workspace:*",
-    "@types/node": "^25.9.9",
+    "@types/node": "^25.9.12",
     "@types/semver": "^7.8.0",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",

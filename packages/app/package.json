@@ -52,10 +52,10 @@
   },
   "dependencies": {
     "@agentproto/agent": "workspace:*",
+    "@agentproto/bridge": "workspace:*",
     "@agentproto/driver": "workspace:*",
     "@agentproto/driver-cli": "workspace:*",
     "@agentproto/driver-http": "workspace:*",
-    "@agentproto/bridge": "workspace:*",
     "@agentproto/tool": "workspace:*",
     "@agentproto/workflow": "workspace:*",
     "@agentproto/workflow-loader": "workspace:*",
@@ -68,7 +68,7 @@
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
     "@mastra/core": "1.66.0",
-    "@types/node": "^25.9.9",
+    "@types/node": "^25.9.12",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"

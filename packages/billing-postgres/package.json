@@ -30,8 +30,8 @@
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
-    "@types/node": "^25.9.9",
-    "@types/pg": "^8.11.10",
+    "@types/node": "^25.9.12",
+    "@types/pg": "^8.23.1",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"

@@ -58,15 +58,15 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "^0.21.1",
     "@agentproto/adapter-claude-sdk": "workspace:*",
-    "@agentproto/provider-presets": "workspace:*",
-    "@agentproto/harness": "workspace:*"
+    "@agentproto/harness": "workspace:*",
+    "@agentproto/provider-presets": "workspace:*"
   },
   "optionalDependencies": {
     "node-pty": "^1.1.0"
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
-    "@types/node": "^25.9.9",
+    "@types/node": "^25.9.12",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"
