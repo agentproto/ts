@@ -1,0 +1,141 @@
+import { defineToolFamilyDoc } from "./types.js"
+
+/**
+ * Sources: `message-tools.ts` (every tool claim),
+ * `docs/mcp-tools/message_parent.md`, `agent-tools.ts` (`message_parent`),
+ * `tool-profiles.ts` (profile), `docs/cli/verbs/sessions.md` (CLI).
+ */
+export const messagingToolDoc = defineToolFamilyDoc({
+  family: "messaging",
+  title: "Messages between sessions and the inbox",
+  summary:
+    "Send typed, daemon-attested messages up to a parent, to a neighbour or by label, reply in a thread, and read, wait on or acknowledge your inbox.",
+  whenToUse: [
+    "A child reports a result, question or blocker to the session that spawned it.",
+    "Two sessions of the same workspace or tree exchange a message without driving each other.",
+    "A supervisor blocks until its children have reported, without ending its turn.",
+  ],
+  workflow: [
+    "A child calls `message_parent` (or a peer calls `message_send` with `to`); the daemon attests the sender.",
+    "The recipient reads it as its own turn, or calls `inbox_wait` / `inbox_list` to take it while it works.",
+    "Answer with `message_reply` using the message `id` as `replyTo`; the thread keeps its `correlationId`.",
+    "Call `inbox_ack` for what is handled; a supervisor loops `inbox_wait` until `pendingChildren` is empty.",
+  ],
+  cliCommands: [
+    {
+      verb: "sessions",
+      command: "agentproto sessions message <id-or-name> \"<text>\" --kind notice",
+      note: "A human sends a message to a session; `agentproto sessions inbox <id-or-name> --ack all` reads and acks an inbox.",
+    },
+  ],
+  seeAlso: ["agent", "ap-wait-fanin", "ap-wait-durable"],
+  tools: {
+    message_parent: {
+      effect: "write",
+      examples: [
+        {
+          label: "Report a finished job to the parent",
+          args: { message: "Fixed in PR #123, all tests green.", kind: "done" },
+          outcome: "Delivered to the session that spawned you; no id needed. The result reports the urgency tier actually applied.",
+        },
+        {
+          label: "Raise a blocker",
+          args: { message: "I need the staging credentials to continue.", kind: "blocker" },
+          outcome: "A blocker or question defaults to `steer`: injected into the parent's running turn when its harness supports it.",
+        },
+        {
+          label: "Inbox-only note",
+          args: { message: "Halfway through the migration.", kind: "notice", urgency: "fyi" },
+          outcome: "Lands in the parent's inbox without waking it.",
+        },
+      ],
+      returns: "`urgencyApplied` (the tier actually used) and the relay result, or an error when there is no live parent.",
+      pitfalls: [
+        "`interrupt: true` cancels the parent's turn only when `defaults.messaging.agentInterrupt` is `allow`; otherwise it is delivered as `steer`.",
+        "A dead parent's report goes to its live successor, else the nearest live ancestor, and you are re-parented onto it.",
+      ],
+    },
+    message_send: {
+      effect: "write",
+      examples: [
+        {
+          label: "Message a direct child by session id",
+          args: { to: "sess_0196a1b2", text: "Use the v2 endpoint, not v1.", kind: "notice" },
+          outcome: "Returns `{ ok, messageId, to, relation, delivered, queued, urgencyApplied }`.",
+        },
+        {
+          label: "Address a peer by operator label, with a structured payload",
+          args: {
+            to: "label:reviewer",
+            text: "Please review PR 123.",
+            kind: "question",
+            data: { pr: 123, repo: "owner/name" },
+          },
+          outcome:
+            "Resolves to the one live session carrying that operator label; the label survives a restart that changes the session id.",
+        },
+      ],
+      returns: "`messageId`, `delivered`, `queued`, `urgencyApplied` and `relation` (how the pair is connected).",
+      pitfalls: [
+        "It reaches only the tree (parent, direct children), same-workspace sessions while `defaults.messaging.allowSameWorkspace` is on, or a configured peer group; it grants no control over the recipient.",
+        "Never set the sender: the daemon attests it from your session identity.",
+        "`urgency: interrupt` is downgraded to `steer` unless the operator allows agent interrupts. Check `urgencyApplied`.",
+      ],
+    },
+    message_reply: {
+      effect: "write",
+      examples: [
+        {
+          label: "Answer a received message",
+          args: { replyTo: "msg_0196a1b2c3d4", text: "Done, see the PR.", kind: "done" },
+          outcome: "Routed back to the original sender, on the same thread (`correlationId`).",
+        },
+      ],
+      returns: "Same shape as `message_send`.",
+      pitfalls: ["`replyTo` is the message `id` shown in its header (`msg_...`), not a session id."],
+    },
+    inbox_list: {
+      effect: "read",
+      examples: [
+        {
+          label: "See what the children have sent",
+          args: { from: "children", kind: ["done", "blocker"] },
+          outcome: "Returns `{ messages }`, oldest first; each has `id`, `from`, `kind`, `urgency`, `text`, `data`, `correlationId`.",
+        },
+      ],
+      returns: "`messages[]`.",
+      pitfalls: ["Reading does not ack; the same messages come back until `inbox_ack` or a turn consumes them."],
+    },
+    inbox_ack: {
+      effect: "write",
+      examples: [
+        {
+          label: "Ack handled messages",
+          args: { ids: ["msg_0196a1b2c3d4"] },
+          outcome: "Returns `{ acked }`. A message still waiting to be delivered as a turn is dropped from that queue too.",
+        },
+        {
+          label: "Ack everything after a wake with nothing to do",
+          args: { ids: "all", noop: true },
+          outcome: "The host records the wake as a silent turn instead of mistaking the ack for work.",
+        },
+      ],
+      returns: "`acked`: the ids actually removed.",
+    },
+    inbox_wait: {
+      effect: "write",
+      examples: [
+        {
+          label: "Block until a child reports, up to 30 seconds",
+          args: { from: "children", kind: ["done", "blocker"], timeoutMs: 30000 },
+          outcome: "Returns `{ messages, timedOut, pendingChildren }`; at once when a match is already waiting.",
+        },
+      ],
+      returns: "`messages`, `timedOut`, and `pendingChildren` (children still working): loop until it is empty.",
+      pitfalls: [
+        "`timeoutMs` is 1000 to 49000 (default 25000); on `timedOut: true` call again.",
+        "Returned messages are acked by default (`ack: false` keeps them) and are never also injected as a turn.",
+      ],
+    },
+  },
+})
