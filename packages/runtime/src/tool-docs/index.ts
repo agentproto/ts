@@ -50,6 +50,10 @@ import { llmEndpointToolDoc } from "./llm-endpoint.js"
 import { remoteToolDoc } from "./remote.js"
 import { sandboxToolDoc } from "./sandbox.js"
 import { tunnelsToolDoc } from "./tunnels.js"
+import { channelsToolDoc } from "./channels.js"
+import { reachToolDoc } from "./reach.js"
+import { conversationToolDoc } from "./conversation.js"
+import { workspaceBrainToolDoc } from "./workspace-brain.js"
 import type { ToolFamilyDoc } from "./types.js"
 import { worktreeToolDoc } from "./worktree.js"
 
@@ -66,6 +70,10 @@ export type {
 } from "./types.js"
 
 export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
+  workspaceBrainToolDoc,
+  conversationToolDoc,
+  reachToolDoc,
+  channelsToolDoc,
   tunnelsToolDoc,
   sandboxToolDoc,
   remoteToolDoc,
