@@ -45,7 +45,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
       note: "Same as `session_continue_interrupted` with `dryRun: false`; without `--send` it only lists.",
     },
   ],
-  seeAlso: ["ap-lifecycle", "session-observe", "agents", "branch-gc"],
+  seeAlso: ["ap-lifecycle", "ap-spawn-agent", "ap-read-output", "branch-gc"],
   tools: {
     session_checkpoint: {
       effect: "write",
