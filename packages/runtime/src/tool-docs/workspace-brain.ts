@@ -14,7 +14,7 @@ export const workspaceBrainToolDoc = defineToolFamilyDoc({
   ],
   workflow: [
     "`workspace_brain_status` first: a high `pending` or `staleSources` means answers may be incomplete.",
-    "`workspace_brain_query` with a `query`; hits carry the source session id and a snippet.",
+    "`workspace_brain_query` with a `query`; hits carry the source session id in `metadata.sessionId` and the matching `text`.",
     "`workspace_brain_ingest` to backfill pending sessions, re-ingest one session, or refresh stale sources.",
   ],
   cliCommands: [
@@ -29,10 +29,10 @@ export const workspaceBrainToolDoc = defineToolFamilyDoc({
     workspace_brain_query: {
       effect: "read",
       examples: [
-        { label: "Search the calling session's workspace", args: { query: "worktree gc decision", topK: 5 }, outcome: "Returns `{ workspace, hits }` ranked by BM25, each with source id, score and snippet." },
+        { label: "Search the calling session's workspace", args: { query: "worktree gc decision", topK: 5 }, outcome: "Returns `{ workspace, hits }` ranked by BM25, each with `sourceId`, `chunkId`, `text` (the snippet), `score` and `metadata.sessionId`." },
         { label: "Another workspace", args: { query: "flaky test", workspace: "demo-app" }, outcome: "Same, against that workspace's brain." },
       ],
-      returns: "`hits[]` (source session id in `metadata.sessionId`, score, snippet).",
+      returns: "`hits[]` (`text` is the snippet; `metadata.sessionId` is the source session; also `sourceId`, `chunkId`, `score`).",
       pitfalls: [
         "Keyword (BM25) search, not semantic. `topK` is 1 to 50, default 10.",
         "An unregistered `workspace` slug falls back to `default` instead of failing.",
