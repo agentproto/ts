@@ -53,9 +53,6 @@
     "conversation": {
       "exception": "no skill presents this verb yet"
     },
-    "cron": {
-      "skill": "ap-cron"
-    },
     "daemon": {
       "skill": "ap-run-command"
     },
@@ -142,9 +139,6 @@
     },
     "usage": {
       "skill": "ap-models-auth"
-    },
-    "workflow": {
-      "skill": "agentproto"
     },
     "workspace": {
       "exception": "no skill presents this verb yet"

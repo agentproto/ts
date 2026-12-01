@@ -1,0 +1,77 @@
+import { defineToolFamilyDoc } from "./types.js"
+
+/**
+ * Sources: `orchestration-tools.ts` (`routine_*`), `routine-registrar.ts`
+ * (`reconcile`, `trigger`), `tool-profiles.ts` (profile).
+ */
+export const routinesToolDoc = defineToolFamilyDoc({
+  family: "routines",
+  title: "Routines (ROUTINE.md definitions)",
+  summary:
+    "List the routine definitions under `.routines/`, re-scan them so a new or edited one schedules without a restart, and fire one on demand.",
+  whenToUse: [
+    "Check which routines the daemon knows about and whether they are enabled.",
+    "Apply a newly written or edited `.routines/<id>/ROUTINE.md` without restarting the daemon.",
+    "Test a routine's target now instead of waiting for its schedule.",
+  ],
+  workflow: [
+    "Write or edit `.routines/<id>/ROUTINE.md` in the workspace.",
+    "Call `routine_reconcile`: it registers, updates and removes the matching cron jobs and reports `registered`, `skipped`, `removed` and `errors`.",
+    "Call `routine_list` to confirm the routine, then `routine_trigger` with its `routineId` to test the target.",
+  ],
+  cliCommands: [],
+  seeAlso: ["cron", "workflows", "ap-cron", "ap-reactions"],
+  tools: {
+    routine_list: {
+      effect: "read",
+      examples: [
+        {
+          label: "List the known routines",
+          args: { limit: 20 },
+          outcome: "Rows: `id`, `description`, `version`, `schedule`, `enabled`, `tags`.",
+        },
+        {
+          label: "Include target and retry settings",
+          args: { full: true },
+          outcome: "The complete frontmatter, including `target`, `retry`, `on_failure` and `metadata`.",
+        },
+      ],
+      returns: "Routine definitions known from the last reconcile and `nextCursor`; for run history see `workflow_list` and `activities_list`.",
+      pitfalls: ["Lists definitions, not runs, and a file that failed to parse is absent (it shows in `routine_reconcile`'s `errors`)."],
+      aip: [41],
+    },
+    routine_reconcile: {
+      effect: "write",
+      examples: [
+        {
+          label: "Apply the routine files now",
+          args: {},
+          outcome:
+            "Returns `{ registered, skipped, removed, errors }`: routine ids now scheduled, ids parsed but not scheduled with a reason (disabled, or a non-cron schedule), cron jobs removed, and files that failed.",
+        },
+      ],
+      returns: "`registered`, `skipped[]` (`id`, `reason`), `removed`, `errors[]` (`file`, `error`); for event-schedule routines also `eventBindings` and `reactions` (`active`, `refused`) when the reaction runner is installed.",
+      pitfalls: [
+        "Safe to repeat: nothing changes when the files did not.",
+        "A routine whose job the scheduler refuses (for example an unresolvable harness) lands in `errors` without stopping the rest of the pass.",
+      ],
+      aip: [41],
+    },
+    routine_trigger: {
+      effect: "external",
+      examples: [
+        {
+          label: "Fire a routine's target now",
+          args: { routineId: "nightly-triage" },
+          outcome: "Returns `{ routineId, ok, summary }`.",
+        },
+      ],
+      returns: "`ok` and a `summary` of what the target did.",
+      pitfalls: [
+        "It bypasses the schedule and the `enabled` flag, and works even before the routine was reconciled; the target really runs.",
+        "`routineId` is the directory name under `.routines/`.",
+      ],
+      aip: [41],
+    },
+  },
+})
