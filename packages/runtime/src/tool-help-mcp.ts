@@ -10,7 +10,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import { getToolFamilyHelp, isKnownDaemonTool, unknownToolHelpMessage } from "./tool-help-family.js"
+import { getToolFamilyHelp, unknownToolHelpMessage } from "./tool-help-family.js"
 import { extractHelpSection, getToolHelp } from "./tool-help.js"
 import { profilesExposingTool, type ToolProfileName } from "./tool-profiles.js"
 
@@ -65,7 +65,7 @@ export function registerToolHelpTool(server: McpServer, options: RegisterToolHel
               text: unknownToolHelpMessage(name) + profileNote(name, options.activeProfiles),
             },
           ],
-          isError: !isKnownDaemonTool(name),
+          isError: true,
         }
       }
       if (!topic) {

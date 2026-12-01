@@ -13,7 +13,6 @@ import {
   extractHelpSection,
   getToolFamilyHelp,
   getToolHelp,
-  isKnownDaemonTool,
   unknownToolHelpMessage,
 } from "@agentproto/runtime"
 
@@ -55,9 +54,8 @@ export async function runHelp(argv: readonly string[]): Promise<number> {
       process.stdout.write((section ?? family) + "\n")
       return 0
     }
-    const known = isKnownDaemonTool(name)
-    ;(known ? process.stdout : process.stderr).write(`agentproto help: ${unknownToolHelpMessage(name)}\n`)
-    return known ? 0 : 1
+    process.stderr.write(`agentproto help: ${unknownToolHelpMessage(name)}\n`)
+    return 1
   }
 
   if (!topic) {
