@@ -5,6 +5,7 @@
 import { accountHealthToolDoc } from "./account-health.js"
 import { accountSlotsToolDoc } from "./account-slots.js"
 import { branchGcToolDoc } from "./branch-gc.js"
+import { approvalsToolDoc } from "./approvals.js"
 import { desktopToolDoc } from "./desktop.js"
 import { devicesToolDoc } from "./devices.js"
 import { joinTokensToolDoc } from "./join-tokens.js"
@@ -34,6 +35,7 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   accountHealthToolDoc,
   accountSlotsToolDoc,
   branchGcToolDoc,
+  approvalsToolDoc,
   desktopToolDoc,
   devicesToolDoc,
   joinTokensToolDoc,

@@ -3,6 +3,7 @@
     "account-health",
     "account-slots",
     "branch-gc",
+    "approvals",
     "desktop",
     "devices",
     "join-tokens",
