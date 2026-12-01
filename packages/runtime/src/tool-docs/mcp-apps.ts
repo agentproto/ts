@@ -19,7 +19,7 @@ export const mcpAppsToolDoc = defineToolFamilyDoc({
     "When the iframe calls a tool, forward it with `mcp_app_tool_call`, passing the `originToolCallId` of the card that hosts the iframe.",
   ],
   cliCommands: [],
-  seeAlso: ["mcp-import", "app-ui"],
+  seeAlso: ["mcp-import", "ap-apps"],
   tools: {
     mcp_app_ui_index: {
       effect: "read",

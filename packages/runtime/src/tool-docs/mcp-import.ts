@@ -32,7 +32,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
       note: "Dry run by default: moves header and env secrets of imports into the keychain (`--apply` to do it). No MCP tool.",
     },
   ],
-  seeAlso: ["mcp-apps", "skill-import", "app-ui"],
+  seeAlso: ["mcp-apps", "skill-import", "ap-import-mcp", "ap-apps"],
   tools: {
     mcp_discovered_list: {
       effect: "read",

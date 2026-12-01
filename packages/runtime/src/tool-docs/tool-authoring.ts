@@ -28,7 +28,7 @@ export const toolAuthoringToolDoc = defineToolFamilyDoc({
       note: "Operator-side twin of `create_agent`; `--grant <action>` lets the operator grant freely.",
     },
   ],
-  seeAlso: ["approvals", "app"],
+  seeAlso: ["approvals", "ap-apps"],
   tools: {
     create_tool: {
       effect: "write",
