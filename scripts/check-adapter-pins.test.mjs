@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -7,7 +8,10 @@ import {
   classifyDrift,
   collectPins,
   compareSemver,
+  lintAdapterSource,
   parseAdapterSource,
+  parsePackageJsonPins,
+  pinsFromSources,
   parseRangeFloor,
   splitPackageSpec,
   summarizeRows,
@@ -93,6 +97,10 @@ test("collects fixture adapters and skips non-npm and local-only pins", () => {
     { adapter: "commented", package: "commented-cli", pinned: "4.5.6" },
     { adapter: "exact", package: "@scope/wrapper", pinned: "1.2.3" },
     { adapter: "final", package: "final-cli", pinned: "5.6.7" },
+    { adapter: "inprocess", package: "@agentclientprotocol/sdk", pinned: "0.21.1", source: "package.json", spec: "^0.21.1" },
+    { adapter: "inprocess", package: "@mastra/core", pinned: "1.5.0", source: "package.json", spec: "1.5.0" },
+    { adapter: "inprocess", package: "@mastra/libsql", pinned: "1.2.3", source: "package.json", spec: "~1.2.3" },
+    { adapter: "inprocess", package: "@mastra/memory", pinned: "1.1.0", source: "package.json", spec: "1.1.0" },
     { adapter: "ranged", package: "ranged-cli", pinned: "1.4.0" },
     { adapter: "reordered", package: "reordered-cli", pinned: "3.4.5" },
     { adapter: "robust", package: "robust-cli", pinned: "2.3.4" },
@@ -118,6 +126,10 @@ test("buildRows reports ahead and none from injected registry results", async ()
     "commented-cli": "4.5.6",
     "@scope/wrapper": "1.2.3",
     "final-cli": "5.6.7",
+    "@agentclientprotocol/sdk": "0.21.1",
+    "@mastra/core": "1.5.0",
+    "@mastra/libsql": "1.2.3",
+    "@mastra/memory": "1.1.0",
     "ranged-cli": "1.4.0",
     "reordered-cli": "3.4.5",
     "robust-cli": "2.3.4",
@@ -125,4 +137,84 @@ test("buildRows reports ahead and none from injected registry results", async ()
   const rows = await buildRows(pins, async (pkg) => latest[pkg] ?? null)
   assert.equal(rows.find((row) => row.package === "ahead-cli").drift, "ahead")
   assert.ok(rows.filter((row) => row.package !== "ahead-cli").every((row) => row.drift === "none"))
+})
+
+test("reads harness dependency pins from package.json, not peers or unrelated deps", () => {
+  const pkg = JSON.stringify({
+    dependencies: { "@mastra/core": "1.66.0", mastracode: "0.39.1", "left-pad": "1.3.0", "@agentclientprotocol/sdk": "^0.21.1" },
+    devDependencies: { "@mastra/libsql": "~1.22.5", "@mastra/pg": ">=1.0.0", "@mastra/x": "workspace:*" },
+    peerDependencies: { "@mastra/core": ">=1.60.0 <2" },
+  })
+  assert.deepEqual(parsePackageJsonPins(pkg), [
+    { package: "@agentclientprotocol/sdk", pinned: "0.21.1", source: "package.json", spec: "^0.21.1" },
+    { package: "@mastra/core", pinned: "1.66.0", source: "package.json", spec: "1.66.0" },
+    { package: "@mastra/libsql", pinned: "1.22.5", source: "package.json", spec: "~1.22.5" },
+    { package: "mastracode", pinned: "0.39.1", source: "package.json", spec: "0.39.1" },
+  ])
+  assert.deepEqual(parsePackageJsonPins("not json"), [])
+})
+
+test("a package.json dependency pin supersedes the version_check floor of the same package", () => {
+  const index = 'version_check: { cmd: "npm view @mastra/core version", range: ">=1.60.0 <2" },'
+  const pins = pinsFromSources(index, JSON.stringify({ devDependencies: { "@mastra/core": "1.66.0" } }))
+  assert.deepEqual(pins, [{ package: "@mastra/core", pinned: "1.66.0", source: "package.json", spec: "1.66.0" }])
+  assert.deepEqual(pinsFromSources(index, null), [{ package: "@mastra/core", pinned: "1.60.0" }])
+})
+
+test("lint flags an npx spawn with no version pin", () => {
+  const issues = lintAdapterSource(`
+    bin: "npx",
+    bin_args: ["-y", "opencode-ai", "acp"],
+    install: [{ method: "npm", package: "opencode-ai@1.2.3", global: true }],
+    version_check: { cmd: "opencode --version", range: "=1.2.3" },
+  `)
+  assert.deepEqual(issues.map((issue) => issue.rule), ["npx-unpinned"])
+  assert.match(issues[0].message, /opencode-ai/)
+})
+
+test("lint flags an unpinned npm install package of a harness CLI", () => {
+  const issues = lintAdapterSource(`
+    bin: "gemini",
+    install: [{ method: "npm", package: "@google/gemini-cli", global: true }],
+    version_check: { cmd: "gemini --version", range: ">=0.1.0" },
+  `)
+  assert.deepEqual(issues.map((issue) => issue.rule), ["install-unpinned"])
+})
+
+test("lint flags a version_check floor below the pinned global CLI", () => {
+  const issues = lintAdapterSource(`
+    bin: "gemini",
+    install: [{ method: "npm", package: "@google/gemini-cli@0.71.1", global: true }],
+    version_check: { cmd: "gemini --version", range: ">=0.1.0" },
+  `)
+  assert.deepEqual(issues.map((issue) => issue.rule), ["floor-below-pin"])
+})
+
+test("lint flags an exact guard that disagrees with the spawn pin", () => {
+  const issues = lintAdapterSource(`
+    bin: "npx",
+    bin_args: ["-y", "@agentclientprotocol/codex-acp@2.12.1"],
+    install: [{ method: "npm", package: "@agentclientprotocol/codex-acp@2.12.1", global: true }],
+    version_check: { cmd: "npm ls -g @agentclientprotocol/codex-acp --depth=0", range: "=2.10.0" },
+  `)
+  assert.deepEqual(issues.map((issue) => issue.rule), ["guard-desync"])
+  assert.match(issues[0].message, /=2\.10\.0.*2\.12\.1/)
+})
+
+test("lint flags an install pin that disagrees with the spawn pin", () => {
+  const issues = lintAdapterSource(`
+    bin: "npx",
+    bin_args: ["-y", "pkg@1.1.0"],
+    install: [{ method: "npm", package: "pkg@1.0.0", global: true }],
+    version_check: { cmd: "npm ls -g pkg", range: ">=1.0.0" },
+  `)
+  assert.deepEqual(issues.map((issue) => issue.rule), ["install-desync"])
+})
+
+test("lint is clean on a consistent pin and on in-process or non-npm adapters", () => {
+  const dir = FIXTURES
+  for (const name of ["exact", "ahead", "robust", "commented", "inprocess", "local", "non-npm"]) {
+    const source = readFileSync(join(dir, name, "src", "index.ts"), "utf8")
+    assert.deepEqual(lintAdapterSource(source), [], name)
+  }
 })

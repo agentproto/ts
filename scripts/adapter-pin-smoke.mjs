@@ -27,7 +27,8 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
-import { collectPins, parseAdapterSource } from "./check-adapter-pins.mjs"
+// parseAdapterSource is also used by the opencode free-model probe (#3058).
+import { collectPins, parseAdapterSource, pinsFromSources } from "./check-adapter-pins.mjs"
 
 const execFileAsync = promisify(execFile)
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -114,23 +115,46 @@ export function diffPins(basePins, headPins) {
     .map(([adapter, changes]) => ({ adapter, changes }))
 }
 
-async function planFromGit(baseRef) {
-  const head = collectPins().pins
-  const base = []
-  for (const adapter of new Set(head.map((pin) => pin.adapter))) {
-    let source
-    try {
-      const { stdout } = await execFileAsync("git", ["show", `${baseRef}:adapters/${adapter}/src/index.ts`], {
-        cwd: ROOT,
-        maxBuffer: 16 * 1024 * 1024,
-      })
-      source = stdout
-    } catch {
-      continue
+/**
+ * Plan from two readers `(adapter, "src/index.ts" | "package.json") -> text | null`.
+ * Both sides read package.json as well as index.ts, so a dependency pin that
+ * did not move is not mistaken for a new one. Pure.
+ */
+export function planFromSources(adapters, readHead, readBase) {
+  const collect = (read) => {
+    const pins = []
+    for (const adapter of adapters) {
+      const index = read(adapter, "src/index.ts")
+      if (index === null) continue
+      for (const pin of pinsFromSources(index, read(adapter, "package.json"))) pins.push({ adapter, ...pin })
     }
-    for (const pin of parseAdapterSource(source)) base.push({ adapter, ...pin })
+    return pins
   }
-  return diffPins(base, head)
+  return diffPins(collect(readBase), collect(readHead))
+}
+
+async function planFromGit(baseRef) {
+  const adapters = [...new Set(collectPins().pins.map((pin) => pin.adapter))]
+  const baseFiles = new Map()
+  for (const adapter of adapters) {
+    for (const file of ["src/index.ts", "package.json"]) {
+      try {
+        const { stdout } = await execFileAsync("git", ["show", `${baseRef}:adapters/${adapter}/${file}`], {
+          cwd: ROOT,
+          maxBuffer: 16 * 1024 * 1024,
+        })
+        baseFiles.set(`${adapter}/${file}`, stdout)
+      } catch {
+        // absent on the base side
+      }
+    }
+  }
+  const readHead = (adapter, file) => {
+    const path = join(ROOT, "adapters", adapter, file)
+    return existsSync(path) ? readFileSync(path, "utf8") : null
+  }
+  const readBase = (adapter, file) => baseFiles.get(`${adapter}/${file}`) ?? null
+  return planFromSources(adapters, readHead, readBase)
 }
 
 function runCli(cli, args, { cwd, timeoutMs, env }) {

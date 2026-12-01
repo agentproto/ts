@@ -77,7 +77,7 @@ succeeds, then runs the optional `setup[]` pipeline. The ledger at
 idempotent. Pass `--force` to redo, `--dry-run` to plan, `--skip-setup`
 to install but defer configuration.
 
-Adapter package pins are checked weekly by `scripts/check-adapter-pins.mjs`; the schedule and tracking issue live in [`.github/workflows/adapter-pins.yml`](../../../.github/workflows/adapter-pins.yml).
+Adapter package pins are checked weekly by `scripts/check-adapter-pins.mjs`; the schedule and tracking issue live in [`.github/workflows/adapter-pins.yml`](../../../.github/workflows/adapter-pins.yml). A pin is what really runs: the `<pkg>@<x.y.z>` npx target in `bin_args`, the versioned `install[].package` of a global CLI, or a harness dependency (`@mastra/*`, `mastracode`, `@agentclientprotocol/*`, `@anthropic-ai/claude-agent-sdk`) in the adapter's `package.json`. The checker also lints each adapter: an unpinned npx spawn or npm install, an install pin that differs from the spawn pin, an exact `version_check.range` guard that differs from the pin, and a global CLI floor below its install pin are reported, because the weekly bump cannot move them. `scripts/bump-adapter-pins.mjs` rewrites minor/patch drift (refreshing `pnpm-lock.yaml` when a `package.json` moved) and resyncs desynced `=` guards; majors stay a human migration.
 
 ## Running
 

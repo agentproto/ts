@@ -8,6 +8,7 @@ import {
   buildVerdict,
   evaluateReply,
   pickFreeModel,
+  planFromSources,
   resolveRecipe,
 } from "./adapter-pin-smoke.mjs"
 
@@ -98,4 +99,15 @@ test("the verdict warns loudly when nothing was proven", () => {
   assert.equal(mixed.warning, null)
   assert.deepEqual(mixed.proven, ["opencode"])
   assert.match(mixed.text, /skipped \(NOT proven\): codex/)
+})
+
+test("planFromSources reads package.json pins on both sides, so only a real dep bump is planned", () => {
+  const index = 'bin: "in-process",\nversion_check: { cmd: "npm view @mastra/core version", range: ">=1.60.0 <2" },'
+  const pkg = (core, memory) => JSON.stringify({ dependencies: { "@mastra/core": core, "@mastra/memory": memory } })
+  const base = { "ctl/src/index.ts": index, "ctl/package.json": pkg("1.66.0", "1.30.0"), "same/src/index.ts": index, "same/package.json": pkg("1.66.0", "1.30.0") }
+  const head = { ...base, "ctl/package.json": pkg("1.86.0", "1.30.0") }
+  const reader = (files) => (adapter, file) => files[`${adapter}/${file}`] ?? null
+  assert.deepEqual(planFromSources(["ctl", "same"], reader(head), reader(base)), [
+    { adapter: "ctl", changes: [{ package: "@mastra/core", from: "1.66.0", to: "1.86.0" }] },
+  ])
 })
