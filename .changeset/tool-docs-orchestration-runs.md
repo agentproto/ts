@@ -1,5 +1,6 @@
 ---
 "@agentproto/runtime": minor
+"@agentproto/skill-pack-agentproto": patch
 ---
 
 Document the `workflows`, `cron`, `routines`, `commands` and `terminals` tool
