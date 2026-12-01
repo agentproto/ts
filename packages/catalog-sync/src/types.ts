@@ -24,6 +24,14 @@ export interface CatalogSource {
   headers?: Record<string, string>
   /** JSON request body for POST sources (e.g. MiniMax `get_voice`). */
   body?: unknown
+  /**
+   * Optional filter applied to the parsed response BEFORE the snapshot is
+   * written (live refresh) and again on every snapshot read, so committed
+   * data never depends on the account behind the API key. Use it to drop
+   * account-specific entries (private or cloned items) from sources that
+   * list them next to the public catalog.
+   */
+  sanitize?: (raw: unknown) => unknown
 }
 
 export interface GeneratorContext {
@@ -54,4 +62,12 @@ export interface CatalogGenerator {
 /** Identity helper — lets a generator module declare itself with type inference. */
 export function defineGenerator(g: CatalogGenerator): CatalogGenerator {
   return g
+}
+
+/** Applies a source's optional `sanitize` to a parsed response. */
+export function sanitizeSource(
+  src: Pick<CatalogSource, "sanitize">,
+  raw: unknown
+): unknown {
+  return src.sanitize ? src.sanitize(raw) : raw
 }

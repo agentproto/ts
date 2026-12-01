@@ -22,6 +22,7 @@ import type {
   GeneratedFiles,
   GeneratorContext,
 } from "./types.js"
+import { sanitizeSource } from "./types.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -199,7 +200,7 @@ export async function refreshSources(
         continue
       }
       const text = await res.text()
-      const parsed: unknown = JSON.parse(text)
+      const parsed: unknown = sanitizeSource(source, JSON.parse(text))
       mkdirSync(dirname(snapshotPath(source.id)), { recursive: true })
       writeFileSync(
         snapshotPath(source.id),
@@ -243,7 +244,7 @@ export async function reviewedRefresh(
       async fetchSource(src: CatalogSource): Promise<unknown> {
         const path = snapshotPath(src.id)
         const existing = readIfExists(path)
-        if (existing !== undefined) return JSON.parse(existing)
+        if (existing !== undefined) return sanitizeSource(src, JSON.parse(existing))
         throw new Error(
           `catalog-sync: no committed snapshot for source "${src.id}" (${path}).`
         )
