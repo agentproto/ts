@@ -21,13 +21,7 @@ export const modelListToolDoc = defineToolFamilyDoc({
     "Call `model_list_resolve` to read the ordered ids and the `via` reason for each.",
     "Call `model_roles` to see role to model resolution; change a daemon-level value with `config_set` on `models.<role>`.",
   ],
-  cliCommands: [
-    {
-      verb: "config",
-      command: "agentproto config get models",
-      note: "Reads the daemon `models` layer that `model_roles` reports as `daemon`.",
-    },
-  ],
+  cliCommands: [],
   seeAlso: ["catalog", "config", "auth-profile"],
   tools: {
     model_list_list: {
