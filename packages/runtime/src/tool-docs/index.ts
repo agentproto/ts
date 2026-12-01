@@ -2,6 +2,11 @@
  * Tool family docs. Pure data, exported as `@agentproto/runtime/tool-docs`.
  * A tool is documented here, or listed in `LEGACY_UNDOCUMENTED_TOOLS`, never both.
  */
+import { bundlesToolDoc } from "./bundles.js"
+import { configToolDoc } from "./config.js"
+import { permissionsToolDoc } from "./permissions.js"
+import { providersToolDoc } from "./providers.js"
+import { browserInstancesToolDoc } from "./browser-instances.js"
 import { accountHealthToolDoc } from "./account-health.js"
 import { accountSlotsToolDoc } from "./account-slots.js"
 import { branchGcToolDoc } from "./branch-gc.js"
@@ -42,6 +47,11 @@ export type {
 } from "./types.js"
 
 export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
+  bundlesToolDoc,
+  configToolDoc,
+  permissionsToolDoc,
+  providersToolDoc,
+  browserInstancesToolDoc,
   accountHealthToolDoc,
   accountSlotsToolDoc,
   branchGcToolDoc,

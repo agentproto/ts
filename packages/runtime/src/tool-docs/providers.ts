@@ -1,0 +1,169 @@
+import { defineToolFamilyDoc } from "./types.js"
+
+/**
+ * Sources: `voice-billing-adapters.ts` (voice, billing), `sandbox-adapters.ts`,
+ * `tunnel-adapters.ts`, `eval-reporter-tools.ts`, `preset-tools.ts`
+ * (provider presets), `@agentproto/provider-kit` `family.ts` and
+ * `mcp-tools.ts` (list and setup factories). `list_sentinel_adapters` and
+ * `setup_sentinel_provider` are documented with the sentinel family.
+ */
+export const providersToolDoc = defineToolFamilyDoc({
+  family: "providers",
+  title: "Provider families: voice, billing, sandbox, tunnel, eval reporters, gateway presets",
+  summary:
+    "List the known providers of each family with their readiness, and store the credentials a provider needs, without any tool ever returning a secret.",
+  whenToUse: [
+    "See which voice, billing, sandbox, tunnel or eval-reporter providers exist and which are ready to use.",
+    "Configure one provider's credentials so it becomes ready.",
+    "Find the API key variable that makes an LLM gateway preset ready.",
+  ],
+  workflow: [
+    "Call the family's `list_*` tool and read each entry's `slug` and `status` (`supported`, `available` or `ready`).",
+    "For a provider that is not ready, call the family's `setup_*` tool with its `slug` and the fields it declares.",
+    "Call `list_*` again: the entry should now be `ready`. A refusal comes back as `ok: false` with a `hint`, not as a tool error.",
+  ],
+  cliCommands: [
+    {
+      verb: "provider-preset",
+      command: "agentproto provider-preset list --json",
+      note: "Same as `list_provider_presets`. Presets have no setup tool: set the listed key variable on the host.",
+    },
+    {
+      verb: "tunnel",
+      command: "agentproto tunnel --help",
+      note: "Tunnel commands on the CLI (the tunnel tools are documented with their own skill).",
+    },
+  ],
+  seeAlso: ["sentinel", "auth-profile", "ap-tunnels"],
+  tools: {
+    list_voice_providers: {
+      effect: "read",
+      examples: [{ label: "All voice providers", args: {}, outcome: "Returns an array of entries with `slug`, `name`, `status`, `version`, the stages each implements (`stt`, `tts`, `realtime`) and the API key variable it reads." }],
+      returns: "`slug` and `status` per provider.",
+      pitfalls: ["Credentials are never returned. Voice providers read `<SLUG>_API_KEY` from the host environment."],
+    },
+    setup_voice_provider: {
+      effect: "write",
+      examples: [
+        {
+          label: "Try to configure a provider",
+          args: { slug: "openai", value: "sk-placeholder" },
+          outcome: "Returns `{ ok, slug, hint }`. When the host's store is read-only, `ok` is false and `hint` names the environment variable to set on the host.",
+        },
+      ],
+      returns: "`ok`, `slug` and `hint`; the value is never echoed.",
+      pitfalls: [
+        "Voice credentials live in the host environment, so this tool usually refuses and tells you what to export: setting it is a host operator's job.",
+        "An unknown or non-configurable slug is rejected with the list of valid ones.",
+      ],
+    },
+    list_billing_providers: {
+      effect: "read",
+      examples: [{ label: "All billing providers", args: {}, outcome: "Returns entries with `slug`, `status`, `version`, the secret, webhook and mode variables each reads, and whether it can refund or sync a catalog." }],
+      returns: "`slug` and `status` per provider.",
+      pitfalls: ["Credentials are never returned."],
+    },
+    setup_billing_provider: {
+      effect: "write",
+      examples: [
+        {
+          label: "Try to configure a billing rail",
+          args: { slug: "stripe", value: "sk-placeholder" },
+          outcome: "Returns `{ ok, slug, hint }`; with a read-only store `ok` is false and `hint` names the variables to set (`<RAIL>_SECRET_KEY`, `<RAIL>_WEBHOOK_SECRET`).",
+        },
+      ],
+      returns: "`ok`, `slug` and `hint`; the value is never echoed.",
+      pitfalls: ["Same read-only behavior as `setup_voice_provider`: secrets for settlement rails belong in the host environment."],
+    },
+    list_sandbox_providers: {
+      effect: "read",
+      examples: [{ label: "All sandbox providers", args: {}, outcome: "Returns entries with `slug`, `status`, `version` and capabilities (`networkEgress`, `mounts`, `lifecyclePause`, `readOnly`)." }],
+      returns: "`slug` and `status` per provider.",
+      pitfalls: ["Credentials are never returned."],
+    },
+    setup_sandbox_provider: {
+      effect: "write",
+      examples: [
+        {
+          label: "Store a sandbox provider's key",
+          args: { slug: "e2b", value: "placeholder-key" },
+          outcome: "Returns `{ ok: true, slug, hint }` and writes the credential 0600 under the daemon's home; the value is never echoed.",
+        },
+      ],
+      returns: "`ok`, `slug` and `hint`.",
+      pitfalls: [
+        "The fields it accepts are built when the daemon starts from the configurable providers it can load: with none declared it takes `slug` and `value`, otherwise one string per declared field. Read the live schema.",
+        "Re-running setup keeps stored optional fields you do not resend.",
+      ],
+    },
+    list_tunnel_adapters: {
+      effect: "read",
+      examples: [{ label: "All tunnel providers", args: {}, outcome: "Returns entries with `slug`, `status`, `version` and capabilities (`stableUrl`, `autostart`, `customDomain`, `requiresAuth`, `hasApi`)." }],
+      returns: "`slug` and `status` per provider.",
+      pitfalls: ["Credentials are never returned."],
+    },
+    setup_tunnel_provider: {
+      effect: "write",
+      examples: [
+        {
+          label: "Store an ngrok authtoken",
+          args: {
+            slug: "ngrok",
+            hostname: "",
+            tunnelId: "",
+            credentialsFile: "",
+            zones: "",
+            zoneTokens: "",
+            provisionerUrl: "",
+            apiKey: "",
+            oidcIssuer: "",
+            oidcClientId: "",
+            oidcScopes: "",
+            authToken: "placeholder-authtoken",
+            domain: "",
+          },
+          outcome: "Returns `{ ok: true, slug, hint }`; only the fields the provider declares are stored (0600), none is echoed.",
+        },
+      ],
+      returns: "`ok`, `slug` and `hint`.",
+      pitfalls: [
+        "The schema lists the fields of every tunnel provider and all keys are present: send an empty string for the ones your provider does not use.",
+        "A missing required field of the chosen provider comes back as `ok: false` with `missing required field(s)`.",
+        "`zones` and `zoneTokens` (cloudflare-managed) are JSON text inside a string.",
+      ],
+    },
+    list_eval_reporters: {
+      effect: "read",
+      examples: [{ label: "All eval reporters", args: {}, outcome: "Returns entries such as `langfuse`, `stderr` and `array` with their status; credentials are never returned." }],
+      returns: "`slug` and `status` per reporter.",
+    },
+    setup_eval_reporter: {
+      effect: "write",
+      examples: [
+        {
+          label: "Store Langfuse credentials",
+          args: {
+            slug: "langfuse",
+            publicKey: "pk-placeholder",
+            secretKey: "sk-placeholder",
+            baseUrl: "https://langfuse.example.com",
+            environment: "staging",
+          },
+          outcome: "Returns `{ ok: true, slug, hint }`; the keys are stored 0600 and never echoed.",
+        },
+      ],
+      returns: "`ok`, `slug` and `hint`.",
+      pitfalls: ["`environment` is an optional label but the key must be present: send an empty string to leave it unset."],
+    },
+    list_provider_presets: {
+      effect: "read",
+      examples: [{ label: "Gateway presets", args: {}, outcome: "Returns entries with `slug`, `name`, `status` and `info` (`baseUrl`, `schemaFlavor`, `keyEnv`, `defaultModel?`)." }],
+      returns: "`slug`, `status` and `info.keyEnv`.",
+      pitfalls: [
+        "A preset is `ready` only when its key variable is set in the daemon's own environment, else `available`.",
+        "Presets are static data with no setup tool and no credential store; set the variable on the host.",
+        "Do not confuse them with harness presets (`harness_preset_list`) or user presets (`user_preset_list`).",
+      ],
+    },
+  },
+})
