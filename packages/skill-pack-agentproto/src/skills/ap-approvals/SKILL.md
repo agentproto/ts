@@ -60,9 +60,10 @@ an approved request cannot be edited, and a changed payload fails to consume.
 - `approval_wait` takes `timeoutMs` from 0 to 45,000 (default 45,000). To
   wait longer, call it again. A timed-out call returns the record still
   `pending`.
-- Set `expiresAt` when the action goes stale: a pending request past it turns
-  `expired` the next time anything reads it, and an approved one that expired
-  before use cannot be consumed.
+- Set `expiresAt` when the human may be slow: a request still `pending` past
+  it turns `expired` the next time anything reads it. Expiry only bounds a
+  pending request; once approved, an approval stays consumable until it is
+  consumed, so check yourself that the action is still wanted.
 - Cancel works only on a request you raised and only while it is `pending`.
   It is not a decision, signs nothing, and closes the cards already sent.
 - `title` and `preview` are for display and are not part of the digest. Put

@@ -129,7 +129,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "It succeeds once per approval: a second call returns `approval_already_consumed`, so a retry of the action needs a new request.",
         "Only the requester may consume: the session that raised it, or the operator for an operator-raised request.",
-        "A denied, cancelled or still pending approval is refused as `approval_not_approved`; `approval_expired` is reported when it expired before use.",
+        "A denied, cancelled or still pending approval is refused as `approval_not_approved`; `approval_expired` is reported for a request that lapsed while still pending. An approved request does not expire.",
         "A payload that hashes differently, even by one value, returns `payload_mismatch` and the approval stays approved and unconsumed.",
         "A tool error does not throw to the model: check the `error` field and do not run the action when it is present.",
       ],
