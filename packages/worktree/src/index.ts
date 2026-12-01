@@ -244,6 +244,14 @@ export {
   type DirtyNoWorkProof,
 } from "./dirty-no-work.js"
 export {
+  DEFAULT_GC_IGNORED_ARTIFACTS,
+  isArtifactBasename,
+  listIgnoredEntries,
+  listPreciousIgnoredEntries,
+  preciousIgnoredEntries,
+  resolveGcIgnoredArtifacts,
+} from "./ignored-artifacts.js"
+export {
   BRANCH_GC_SCOPES,
   BRANCH_GC_STATE_DIR,
   BRANCH_TRIAGE_VERDICTS,

@@ -5113,6 +5113,18 @@ export function registerSessionTools(
             "ONLY on these counts as clean). Default `.opencode/package-lock.json`; " +
             "pass [] to disable."
         ),
+      ignoredArtifacts: z
+        .array(z.string())
+        .optional()
+        .describe(
+          "Basenames (and `*.ext` globs) of gitignored entries that are " +
+            "reconstructible build artifacts (node_modules, dist, caches). A " +
+            "worktree holding ignored entries matching NO pattern counts as " +
+            "dirty — it salvages (or holds), never reclaims, so an ignored " +
+            "data directory cannot be deleted with a worktree git reads as " +
+            "clean. Default: the engine's built-in list; pass [] to treat " +
+            "EVERY ignored entry as dirt."
+        ),
       activeMinutes: mcpNumber
         .optional()
         .describe(
@@ -5201,6 +5213,7 @@ export function registerSessionTools(
             // see `livingSessionCwds`'s doc.
             protectedPaths: livingSessionCwds(registry),
             ...(input.noisePaths ? { noisePaths: input.noisePaths } : {}),
+            ...(input.ignoredArtifacts ? { ignoredArtifacts: input.ignoredArtifacts } : {}),
             ...(typeof input.activeMinutes === "number" ? { activeMinutes: input.activeMinutes } : {}),
             ...(expectedPlan ? { expectedPlan } : {}),
             ...(input.reviewedPaths?.length ? { reviewedPaths: input.reviewedPaths } : {}),

@@ -4971,6 +4971,9 @@ export async function startHttpServer(
               ...("noisePaths" in obj && Array.isArray(obj.noisePaths)
                 ? { noisePaths: obj.noisePaths.filter((p): p is string => typeof p === "string") }
                 : {}),
+              ...("ignoredArtifacts" in obj && Array.isArray(obj.ignoredArtifacts)
+                ? { ignoredArtifacts: obj.ignoredArtifacts.filter((p): p is string => typeof p === "string") }
+                : {}),
               ...(activeMinutes !== undefined ? { activeMinutes } : {}),
               ...(expectedPlan ? { expectedPlan } : {}),
               ...("reviewedPaths" in obj && Array.isArray(obj.reviewedPaths)

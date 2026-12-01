@@ -199,6 +199,21 @@ describe("POST /worktrees/gc — HTTP route", () => {
     }
   })
 
+  it("ignoredArtifacts is forwarded, and omitted when absent (engine defaults apply)", async () => {
+    const { runner, seen } = recordingRunner()
+    const http = await start(runner)
+    try {
+      const res = await post(http, { repoRoot: "/repo", ignoredArtifacts: ["node_modules", "*.cache"] })
+      expect(res.status).toBe(200)
+      expect(seen()).toMatchObject({ ignoredArtifacts: ["node_modules", "*.cache"] })
+
+      await post(http, { repoRoot: "/repo" })
+      expect(seen()?.ignoredArtifacts).toBeUndefined()
+    } finally {
+      await http.stop()
+    }
+  })
+
   it("coerces string booleans in the body (apply:'true')", async () => {
     const { runner, seen } = recordingRunner()
     const http = await start(runner)

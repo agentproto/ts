@@ -279,4 +279,48 @@ describe("salvageWorktree", () => {
     expect(manifest.hasPatch).toBe(false)
     expect(manifest.untrackedFiles).toEqual([])
   })
+
+  it("archives caller-named ignored entries under ignored/ and restores them", async () => {
+    const repoRoot = await makeTempRepo()
+    cleanupPaths.push(repoRoot)
+    await writeFile(join(repoRoot, ".gitignore"), "data/\n")
+    await execGit(repoRoot, ["add", ".gitignore"])
+    await execGit(repoRoot, ["commit", "-m", "gitignore"])
+    const salvageRoot = await mkdtemp(join(tmpdir(), "wt-salvage-out-"))
+    cleanupPaths.push(salvageRoot)
+
+    const wtDir = join(repoRoot, "_worktrees", "ignored")
+    await execGit(repoRoot, ["worktree", "add", wtDir, "-b", "wt/ignored"])
+    cleanupPaths.push(wtDir)
+    await mkdir(join(wtDir, "data"), { recursive: true })
+    await writeFile(join(wtDir, "data", "config.json"), "irreplaceable\n")
+    await mkdir(join(wtDir, "data", "nested"), { recursive: true })
+    await writeFile(join(wtDir, "data", "nested", "deep.txt"), "deep\n")
+
+    const headRes = await execGit(wtDir, ["rev-parse", "HEAD"])
+    const { dir, manifest } = await salvageWorktree({
+      repoRoot,
+      repoName: "test-repo",
+      worktreePath: wtDir,
+      branch: "wt/ignored",
+      tipSha: headRes.stdout.trim(),
+      slug: "ignored",
+      salvageRoot,
+      ignoredEntries: ["data/"],
+    })
+
+    expect(manifest.ignoredFiles).toEqual(["data/config.json", "data/nested/deep.txt"])
+    expect(manifest.untrackedFiles).toEqual([])
+    expect(await readFile(join(dir, "ignored", "data", "config.json"), "utf8")).toBe("irreplaceable\n")
+    expect(await readFile(join(dir, "ignored", "data", "nested", "deep.txt"), "utf8")).toBe("deep\n")
+
+    // Restore: the ignored files come back exactly where they were.
+    const fresh = join(salvageRoot, "restored")
+    await mkdir(fresh, { recursive: true })
+    await execGit(fresh, ["init", "-b", "main"])
+    const res = await restoreSalvage(dir, fresh)
+    expect(res.files).toBe(2)
+    expect(await readFile(join(fresh, "data", "config.json"), "utf8")).toBe("irreplaceable\n")
+    expect(await readFile(join(fresh, "data", "nested", "deep.txt"), "utf8")).toBe("deep\n")
+  })
 })
