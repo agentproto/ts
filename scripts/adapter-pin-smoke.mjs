@@ -27,7 +27,8 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
-import { collectPins, pinsFromSources } from "./check-adapter-pins.mjs"
+// parseAdapterSource is also used by the opencode free-model probe (#3058).
+import { collectPins, parseAdapterSource, pinsFromSources } from "./check-adapter-pins.mjs"
 
 const execFileAsync = promisify(execFile)
 const HERE = dirname(fileURLToPath(import.meta.url))
