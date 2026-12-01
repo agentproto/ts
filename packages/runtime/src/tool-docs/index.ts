@@ -2,6 +2,11 @@
  * Tool family docs. Pure data, exported as `@agentproto/runtime/tool-docs`.
  * A tool is documented here, or listed in `LEGACY_UNDOCUMENTED_TOOLS`, never both.
  */
+import { authProfileToolDoc } from "./auth-profile.js"
+import { catalogToolDoc } from "./catalog.js"
+import { harnessToolDoc } from "./harness.js"
+import { modelListToolDoc } from "./model-list.js"
+import { presetsToolDoc } from "./presets.js"
 import { bundlesToolDoc } from "./bundles.js"
 import { configToolDoc } from "./config.js"
 import { permissionsToolDoc } from "./permissions.js"
@@ -47,6 +52,11 @@ export type {
 } from "./types.js"
 
 export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
+  authProfileToolDoc,
+  catalogToolDoc,
+  harnessToolDoc,
+  modelListToolDoc,
+  presetsToolDoc,
   bundlesToolDoc,
   configToolDoc,
   permissionsToolDoc,
