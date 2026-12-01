@@ -45,6 +45,11 @@ import { mcpAppsToolDoc } from "./mcp-apps.js"
 import { mcpImportToolDoc } from "./mcp-import.js"
 import { skillImportToolDoc } from "./skill-import.js"
 import { toolAuthoringToolDoc } from "./tool-authoring.js"
+import { decisionToolDoc } from "./decision.js"
+import { llmEndpointToolDoc } from "./llm-endpoint.js"
+import { remoteToolDoc } from "./remote.js"
+import { sandboxToolDoc } from "./sandbox.js"
+import { tunnelsToolDoc } from "./tunnels.js"
 import type { ToolFamilyDoc } from "./types.js"
 import { worktreeToolDoc } from "./worktree.js"
 
@@ -61,6 +66,11 @@ export type {
 } from "./types.js"
 
 export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
+  tunnelsToolDoc,
+  sandboxToolDoc,
+  remoteToolDoc,
+  llmEndpointToolDoc,
+  decisionToolDoc,
   authProfileToolDoc,
   catalogToolDoc,
   harnessToolDoc,
