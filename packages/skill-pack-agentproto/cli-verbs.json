@@ -32,17 +32,11 @@
     "daemon": {
       "skill": "ap-run-command"
     },
-    "doctor": {
-      "exception": "no skill presents this verb yet"
-    },
     "help": {
       "exception": "prints usage, nothing to teach"
     },
     "hook": {
       "exception": "no skill presents this verb yet"
-    },
-    "host": {
-      "skill": "agentproto"
     },
     "install": {
       "skill": "ap-adapters"
@@ -85,9 +79,6 @@
     },
     "steward": {
       "exception": "no skill presents this verb yet"
-    },
-    "usage": {
-      "skill": "ap-models-auth"
     },
     "workspace": {
       "exception": "no skill presents this verb yet"

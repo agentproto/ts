@@ -18,6 +18,11 @@ import { branchGcToolDoc } from "./branch-gc.js"
 import { approvalsToolDoc } from "./approvals.js"
 import { agentToolDoc } from "./agent.js"
 import { appDataToolDoc, appToolDoc, appUiToolDoc } from "./app.js"
+import { browserToolDoc } from "./browser.js"
+import { daemonStatusToolDoc } from "./daemon-status.js"
+import { fsToolDoc } from "./fs.js"
+import { introspectionToolDoc } from "./introspection.js"
+import { panelsToolDoc } from "./panels.js"
 import { desktopToolDoc } from "./desktop.js"
 import { devicesToolDoc } from "./devices.js"
 import { joinTokensToolDoc } from "./join-tokens.js"
@@ -79,6 +84,11 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   remoteToolDoc,
   llmEndpointToolDoc,
   decisionToolDoc,
+  browserToolDoc,
+  daemonStatusToolDoc,
+  fsToolDoc,
+  introspectionToolDoc,
+  panelsToolDoc,
   authProfileToolDoc,
   catalogToolDoc,
   harnessToolDoc,

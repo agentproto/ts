@@ -1,0 +1,137 @@
+import { defineToolFamilyDoc } from "./types.js"
+
+/**
+ * Sources: `daemon-health-tools.ts` (daemon_health), `session-tools.ts`
+ * (host_load, usage_rollup), `host-load.ts` (report shape),
+ * `orchestration-tools.ts` and `activity-projection.ts` (activities_list),
+ * `usage-rollup.ts` (rollup shape), `docs/cli/verbs/{host,usage,doctor}.md`.
+ */
+export const daemonStatusToolDoc = defineToolFamilyDoc({
+  family: "daemon-status",
+  title: "Daemon and host status",
+  summary:
+    "Check that the daemon is alive and how it is configured, why the host is slow, what the daemon is busy or waiting on, and what the sessions cost.",
+  whenToUse: [
+    "Confirm the daemon still answers and read its boot settings, version and warnings.",
+    "Find out why the machine is slow and which session owns the heavy processes.",
+    "See what is active or blocked right now (turns, gates, workflow steps, PRs, cron runs).",
+    "Estimate spend over a window by profile, model or harness.",
+  ],
+  workflow: [
+    "Call `daemon_health` first: a failed call, not a field, is how an unreachable daemon shows up.",
+    "Call `host_load` when the host is slow; read `warnings` and the `session` tag of each top process.",
+    "Call `activities_list` to see what is `active` or `pending` and what each pending item is `waitingOn`.",
+    "Call `usage_rollup` with a `window` for a local cost estimate.",
+  ],
+  cliCommands: [
+    {
+      verb: "host",
+      command: "agentproto host load --full",
+      note: "Same report as `host_load`; `--fresh` and `--budget <ms>` map to `fresh` and `budgetMs`. `host health` and `host stop-process` have no MCP tool.",
+    },
+    {
+      verb: "usage",
+      command: "agentproto usage rollup --window 7d --profile team-primary",
+      note: "Same as `usage_rollup` (`--profile` is `profileRef`); `--json` prints the raw rollup. The CLI has no `groupBy` or `probe` flag.",
+    },
+    {
+      verb: "doctor",
+      command: "agentproto doctor --only daemon",
+      note: "Read-only install check that includes the daemon's `/health`. No MCP tool.",
+    },
+  ],
+  seeAlso: ["quota", "account-health", "session-lifecycle", "ap-models-auth"],
+  tools: {
+    daemon_health: {
+      effect: "read",
+      examples: [
+        {
+          label: "Probe the daemon",
+          args: {},
+          outcome:
+            "Returns `alive`, `status`, `workspace`, `uptimeMs`, `version`, `build`, the effective boot knobs (`resumeSessionsOnBoot`, `idleReapAfterMs`, `crashDetectIntervalMs`, `turnStallAfterMs`, ...), and `warnings`.",
+        },
+      ],
+      returns:
+        "Besides the settings: `modelCooldowns`, `accountHealth` (closed accounts and when they return), `cron.pausedJobs`, `appRegistryIssues` and `appRegistryRepairs`, and `sandboxSessions` when available.",
+      pitfalls: [
+        "`alive` is always true on a successful return: an unreachable daemon shows up as a failed or timed-out call, never as `alive: false`.",
+        "It is the in-process twin of `GET /health`, with no side effect.",
+        "Numeric knobs read 0 when the matching feature is off.",
+      ],
+    },
+    host_load: {
+      effect: "read",
+      examples: [
+        {
+          label: "Quick report",
+          args: {},
+          outcome:
+            "Returns load average against core count, CPU, memory, swap, disks, the top 10 processes by CPU and by memory (each tagged with its owner), and `warnings`.",
+        },
+        {
+          label: "Full detail on a saturated host",
+          args: { detail: "full", fresh: true, budgetMs: 5000 },
+          outcome: "Adds a per-session rollup and every process, bypasses the cache and gives the memory probe 5 seconds.",
+        },
+      ],
+      returns:
+        "`loadPerCore`, `cpu`, `memory`, `swap`, `disks`, `topByCpu`, `topByMemory`, `warnings`, and `partial` naming probes that failed or timed out; `sessions` and `processes` with `detail: \"full\"`.",
+      pitfalls: [
+        "It is bounded to about 2 seconds: a slow probe is named in `partial` and the rest still ships. `budgetMs` accepts 300 to 60000 (default 1900).",
+        "The answer is cached for about 2 seconds; `fresh: true` resamples.",
+        "A caller limited to a subtree of sessions sees the host metrics but only its own sessions' processes, marked `scoped`.",
+        "Read-only: nothing is stopped and no sudo is needed.",
+      ],
+    },
+    activities_list: {
+      effect: "read",
+      examples: [
+        {
+          label: "What is running or blocked now",
+          args: {},
+          outcome: "Returns `{ activities, counts }` with non-terminal records only; `counts` holds the `active` and `pending` numbers.",
+        },
+        {
+          label: "What one session is waiting on",
+          args: { sessionId: "<session-id>", state: "pending" },
+          outcome: "Returns that session's pending records, each with `waitingOn` naming the blocker.",
+        },
+        {
+          label: "Recent finished PR activity, paged",
+          args: { kind: "pr", includeTerminal: true, limit: 20 },
+          outcome: "Returns `{ items, nextCursor?, total }` including done, failed and cancelled records.",
+        },
+      ],
+      returns: "Each record: `id`, `kind`, `sessionId`, `source`, `title`, `state`, `waitingOn`, `startedAt`, `endedAt`, `staleSince`, `taskId`.",
+      pitfalls: [
+        "States are `active`, `pending`, `done`, `failed`, `cancelled`; kinds are `turn`, `policy`, `gate`, `commit`, `workflow-step`, `pr`, `cron-run`; sources are `supervisor`, `workflow`, `session`, `code-host`, `cron`.",
+        "Passing a terminal `state` implies `includeTerminal`.",
+        "Records are compact by default and the `error` detail only comes with `full: true`; `limit` is capped at 200.",
+        "For live changes subscribe to the `activity:changed` event with `session_events_poll` instead of polling this list.",
+      ],
+    },
+    usage_rollup: {
+      effect: "read",
+      examples: [
+        {
+          label: "Spend over the last 7 days",
+          args: { window: "7d" },
+          outcome: "Returns `total`, `byProfile`, `byModel`, `byHarness`, `sessionsConsidered` and `basis: \"local-estimate\"`.",
+        },
+        {
+          label: "One profile, by model only",
+          args: { window: "5h", profileRef: "team-primary", groupBy: ["model"] },
+          outcome: "Returns `total` and `byModel` for that profile over the last 5 hours.",
+        },
+      ],
+      returns: "Buckets with cost, token counts and `unpricedTokens`; cache and reasoning token counts only when some session reports them.",
+      pitfalls: [
+        "It is a local estimate from per-session usage snapshots, not the provider's bill; tokens of a model with no catalog price are counted in `unpricedTokens`, never as zero cost.",
+        "`window` is `<int><s|m|h|d|w>` such as `30m` or `2w`, or an ISO-8601 duration such as `P7D`; anything else returns an `invalid_window` error.",
+        "`probe: true` makes one small live call per Anthropic OAuth profile to refresh `remaining`, which spends a little of that profile's own rate limit; the default reads the last-seen value only.",
+        "A scoped orchestrator only sees the sessions of its own subtree.",
+      ],
+    },
+  },
+})
