@@ -36,6 +36,10 @@ import { routinesToolDoc } from "./routines.js"
 import { terminalsToolDoc } from "./terminals.js"
 import { workflowsToolDoc } from "./workflows.js"
 import { sessionLifecycleToolDoc } from "./session-lifecycle.js"
+import { sessionArtifactsToolDoc } from "./session-artifacts.js"
+import { sessionControlToolDoc } from "./session-control.js"
+import { sessionFollowsToolDoc } from "./session-follows.js"
+import { sessionObserveToolDoc } from "./session-observe.js"
 import type { ToolFamilyDoc } from "./types.js"
 import { worktreeToolDoc } from "./worktree.js"
 
@@ -78,6 +82,10 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   prToolDoc,
   quotaToolDoc,
   reviewToolDoc,
+  sessionArtifactsToolDoc,
+  sessionControlToolDoc,
+  sessionFollowsToolDoc,
+  sessionObserveToolDoc,
   sessionLifecycleToolDoc,
   sentinelToolDoc,
   tasksToolDoc,

@@ -1,0 +1,301 @@
+import { defineToolFamilyDoc } from "./types.js"
+
+/**
+ * Sources: `session-tools.ts` (every tool), `summarize-session-tool.ts`,
+ * `session-report-service.ts`, `session-labels.ts`, `session-evidence.ts`,
+ * `docs/cli/verbs/sessions.md` (CLI).
+ */
+export const sessionObserveToolDoc = defineToolFamilyDoc({
+  family: "session-observe",
+  title: "Session observation: find, read, measure",
+  summary:
+    "Find sessions, read where one stopped and what it said, and measure context, usage, resources and the session tree, without changing anything.",
+  whenToUse: [
+    "Find a session you remember (by label, id prefix or directory) and see where it stopped.",
+    "Read a session's real conversation, its cost and tokens, or how full its context is.",
+    "See what the fleet is doing: resource use per session, the spawn tree, or a report over the last hours.",
+    "Check what one session can do right now: slash commands, modes, mounted MCP servers, running background tasks.",
+  ],
+  workflow: [
+    "`session_search` (a remembered word) or `session_list` (filters such as `onlyAlive`, `rootOnly`, `updatedSince`) returns compact rows with the session `id`.",
+    "`session_recap` with that id shows the last prompts and the final answer; `session_transcript` returns the whole conversation.",
+    "`session_usage`, `session_context_status` and `session_stats` answer cost, context and machine load; `session_tree` shows who spawned whom.",
+    "Next step on a dead session is in `session-lifecycle` (restart, continue fresh).",
+  ],
+  cliCommands: [
+    {
+      verb: "sessions",
+      command: "agentproto sessions --q checkout --exclude-noise --limit 10",
+      note: "Same as `session_list` with `q`, `excludeNoise` and `limit`.",
+    },
+    {
+      verb: "sessions",
+      command: "agentproto sessions --stats",
+      note: "Same as `session_stats`; `--stats=full` is `detail: \"full\"`.",
+    },
+    {
+      verb: "sessions",
+      command: "agentproto sessions report --since 12h --topN 5",
+      note: "Same as `sessions_report`.",
+    },
+    {
+      verb: "sessions",
+      command: "agentproto sessions export <id-or-name> --json",
+      note: "Same read path as `session_transcript`.",
+    },
+  ],
+  seeAlso: ["session-lifecycle", "ap-lifecycle", "session-follows", "session-control", "ap-read-output"],
+  tools: {
+    session_list: {
+      effect: "read",
+      examples: [
+        {
+          label: "Live sessions that are not review or workflow noise",
+          args: { onlyAlive: true, excludeNoise: true },
+          outcome: "Compact rows, newest activity first, at most 50 per page; `partial` and `nextCursor` appear when more remain.",
+        },
+        {
+          label: "Direct children of one session",
+          args: { parentSessionId: "sess_abc123", limit: 20 },
+          outcome: "Only that session's direct children.",
+        },
+        {
+          label: "Read known sessions by id",
+          args: { ids: ["sess_abc123", "sess_def456"], full: true },
+          outcome: "Full descriptors for exactly those ids.",
+        },
+      ],
+      returns: "Rows with `id`, label, status, cwd and times; the `id` goes to every other session tool. `nextCursor` pages through the rest.",
+      pitfalls: [
+        "Archived sessions and `command` rows are hidden unless `includeArchived` or `includeCommands` is set.",
+        "`status` overrides `onlyAlive`.",
+        "Narrow before reading: the default page is 50 rows.",
+      ],
+    },
+    session_search: {
+      effect: "read",
+      examples: [
+        {
+          label: "Find a session by a word in its label or directory",
+          args: { query: "checkout", limit: 10 },
+          outcome: "Compact rows in the same shape as `session_list`; cold history is searched when no live session matches.",
+        },
+      ],
+      returns: "Hits with `id`; pass it to `session_recap`.",
+      pitfalls: [
+        "`query` is a substring (or an id prefix); an empty query matches everything.",
+        "Default `limit` is 20 (50 for `session_list`).",
+        "Cold hits are terminal records flagged `cold: true`; a scoped orchestrator never sees them.",
+      ],
+    },
+    session_recap: {
+      effect: "read",
+      examples: [
+        {
+          label: "Where did this session stop",
+          args: { id: "sess_abc123", last: 5 },
+          outcome: "The last 5 user prompts with timestamps, the final assistant text, and meta (status, model, adapter, cwd, parent, children, cost, queued prompts).",
+        },
+      ],
+      returns: "Prompts, final text and meta; enough to decide between `session_restart` and `session_continue_fresh`.",
+      pitfalls: ["Takes `id`, not `sessionId`. `last` is 1 to 50, default 8. Reads a bounded tail of the transcript, never the whole file."],
+    },
+    session_transcript: {
+      effect: "read",
+      examples: [
+        {
+          label: "The last 20 messages of a session",
+          args: { sessionId: "sess_abc123", limit: 20 },
+          outcome: "`messages` in chronological order, each with `role`, `text` and `toolCalls` where present.",
+        },
+      ],
+      returns: "`messages`; empty when no transcript exists.",
+      pitfalls: ["Omitting `limit` returns the whole conversation, which can be large."],
+    },
+    session_usage: {
+      effect: "read",
+      examples: [
+        {
+          label: "Cost and tokens of one session",
+          args: { sessionId: "sess_abc123" },
+          outcome: "Model, `costUsd` with its `source`, input and output tokens, context size, `turns`, `toolCalls`, `durationMs`; absent fields are omitted.",
+        },
+        {
+          label: "Including everything it spawned",
+          args: { sessionId: "sess_abc123", includeSubtree: true },
+          outcome: "Returns `{ sessionId, self, subtree, children }` instead.",
+        },
+      ],
+      returns: "`costUsd` and `source` (`adapter`, `computed`, `no-pricing` or `none`).",
+      pitfalls: ["A `no-pricing` source means the model is not in the catalog: cost is left out, not zero."],
+    },
+    session_context_status: {
+      effect: "read",
+      examples: [
+        {
+          label: "How full is the context and what happens next",
+          args: { sessionId: "sess_abc123" },
+          outcome: "Current context percentage, the resolved policy thresholds and the next automatic action (warn, compact, continue-fresh or hard-stop), plus `autoCompactAtTokens` and `autoCompactAboveThreshold`.",
+        },
+      ],
+      returns: "Percentage and next action; use it before `session_compact` or `session_continue_fresh`.",
+    },
+    session_stats: {
+      effect: "read",
+      examples: [
+        {
+          label: "Who is eating the machine",
+          args: {},
+          outcome: "Per live session RSS, %CPU, process count and top commands, sorted by RSS, plus `daemon`, `provisioning`, `orphans`, `totals` and `host` (load, memory).",
+        },
+        {
+          label: "Every process, fresh sample",
+          args: { detail: "full", fresh: true },
+          outcome: "Adds pid, command, RSS, CPU and elapsed time per process.",
+        },
+      ],
+      returns: "`totals` and per-session rows with the `label`.",
+      pitfalls: ["Cached about 3 seconds; `fresh: true` samples again. `orphans` are only reported, never killed. A scoped caller sees only its own sessions."],
+    },
+    sessions_report: {
+      effect: "read",
+      examples: [
+        {
+          label: "The last 12 hours (default)",
+          args: {},
+          outcome: "Counts by harness and model, status and end reasons, durations, tokens, estimated cost, PRs opened, `topByCost`, `topByDuration`, active sessions and `keepAlive` agents.",
+        },
+        {
+          label: "A week, top 10",
+          args: { since: "7d", topN: 10 },
+          outcome: "Same report over 7 days with 10 rows in each top list.",
+        },
+      ],
+      returns: "The aggregate report; the top lists carry session ids.",
+      pitfalls: ["`since` takes an ISO instant or an age such as `30m`, `12h`, `7d`, `2w`. The active-session and `keepAlive` lists ignore the window."],
+    },
+    session_tree: {
+      effect: "read",
+      examples: [
+        {
+          label: "The whole hierarchy of live sessions",
+          args: { onlyAlive: true },
+          outcome: "Nested `tree` of nodes (`id`, `label`, `status`, `depth`, `harness`, `parentSessionId`, `continuedFrom`, `isOrchestrator`) plus a `byOrigin` view.",
+        },
+        {
+          label: "Ancestors of one node, two levels",
+          args: { nodeId: "sess_abc123", direction: "ancestors", depth: 2 },
+          outcome: "Returns `{ ancestors }`, nearest first.",
+        },
+      ],
+      returns: "`tree` (and `byOrigin`), or the single slice named by `direction`.",
+      pitfalls: [
+        "`nodeId` and `direction` must be given together.",
+        "Review and workflow roots are grouped under synthetic nodes with `synthetic: true` and an id starting `reviews:`: not a session, never prompt or kill them.",
+        "A continue-fresh successor is a sibling of its source (`continuedFrom`), not a child.",
+      ],
+    },
+    session_labels: {
+      effect: "read",
+      examples: [
+        {
+          label: "Display names for a set of ids",
+          args: { ids: ["sess_abc123", "sess_def456"] },
+          outcome: "One `{ id, label?, operatorLabel?, adapter?, state? }` per id, in input order; an unknown id gives `{ id }` alone.",
+        },
+      ],
+      returns: "Labels only: the cheapest way to name ids you already have.",
+      pitfalls: ["1 to 100 ids per call."],
+    },
+    summarize_session: {
+      effect: "read",
+      examples: [
+        {
+          label: "One-line status",
+          args: { sessionId: "sess_abc123" },
+          outcome: "A plain sentence plus a coarse state (to handle, working, waiting, finished), derived from the last meaningful output line and recency.",
+        },
+      ],
+      returns: "A sentence and a state; heuristic, no model call.",
+      pitfalls: ["Scans the last `lastN` lines (default 120). For the real conversation use `session_transcript`."],
+    },
+    session_capabilities: {
+      effect: "read",
+      examples: [
+        {
+          label: "What can this session do",
+          args: { sessionId: "sess_abc123" },
+          outcome: "Slash commands, modes and posture, model and effort, mounted MCP servers (name, transport, ref only), resolved skills, permission-hold state and the derived `interception`.",
+        },
+      ],
+      returns: "One object; credentials are never included.",
+      pitfalls: ["`id` is an alias for `sessionId`. `interception` states a declared capability: nothing is installed by reading it."],
+    },
+    session_commands: {
+      effect: "read",
+      examples: [
+        {
+          label: "Slash commands starting with /sk",
+          args: { sessionId: "sess_abc123", name: "/sk" },
+          outcome: "Compact rows (name, description, hint, scope), paged by `limit` (default 50) and `cursor`.",
+        },
+      ],
+      returns: "Rows and `nextCursor`; `full: true` adds the harness's own blobs.",
+      pitfalls: ["The names that `session_command_self` accepts are this list intersected with the harness manifest's self-command allow list."],
+    },
+    session_bg_task_tail: {
+      effect: "read",
+      examples: [
+        {
+          label: "Peek at a running background command",
+          args: { sessionId: "sess_abc123", taskId: "task_1" },
+          outcome: "The task's info (kind, description, status) and the last lines of its output.",
+        },
+      ],
+      returns: "Task info and an output tail.",
+      pitfalls: ["`taskId` comes from `backgroundTasks` on `session_list`. A task that already finished is dropped moments later and the call errors."],
+    },
+    session_evidence: {
+      effect: "read",
+      examples: [
+        {
+          label: "Evidence for a judge",
+          args: { sessionId: "sess_abc123" },
+          outcome: "Label, cwd, adapter, status, keepAlive, awaitingInput, busy, idle minutes, the last ~10 turns (about 3 KB, newest first) and, in a linked worktree, branch, dirty counts, ahead/behind and PR state.",
+        },
+      ],
+      returns: "The object that `session_judge_jev` takes as `evidence`.",
+    },
+    session_judge_jev: {
+      effect: "external",
+      examples: [
+        {
+          label: "Ask the judge about an idle session",
+          args: { sessionId: "sess_abc123", evidence: { label: "docs-lot", status: "running", idleMinutes: 45 } },
+          outcome: "`{ ok: true, verdict, confidence, probabilities, model }` where verdict is one of done, abandoned, blocked, needs-input, active.",
+        },
+      ],
+      returns: "`verdict` and `confidence`; a failure is `{ ok: false, error }` and never a tool error.",
+      pitfalls: [
+        "Needs the `JEV_API_KEY` secret on the daemon; without it the answer is `{ ok: false, noKey: true }`.",
+        "It judges only: nothing is closed. Act on the verdict with `session_wrapup_apply` or `session_mark_completed`.",
+        "The default model is `jev-latest`.",
+      ],
+    },
+    session_screencast_frame: {
+      effect: "read",
+      examples: [
+        {
+          label: "Current frame of a session's browser tab",
+          args: { sessionId: "sess_abc123" },
+          outcome: "One JPEG image.",
+        },
+      ],
+      returns: "An image, same as the screencast HTTP route.",
+      pitfalls: [
+        "A missing tab and an unreachable browser give the same single error message.",
+        "Frames are cached about 800 ms: poll no faster than every 1.5 s. An agent session may only ask for its own id.",
+      ],
+    },
+  },
+})
