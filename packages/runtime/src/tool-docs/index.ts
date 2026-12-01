@@ -11,6 +11,7 @@ import { pairingToolDoc } from "./pairing.js"
 import { maintainToolDoc } from "./maintain.js"
 import { prToolDoc } from "./pr.js"
 import { reviewToolDoc } from "./review.js"
+import { sentinelToolDoc } from "./sentinel.js"
 import type { ToolFamilyDoc } from "./types.js"
 import { worktreeToolDoc } from "./worktree.js"
 
@@ -36,5 +37,6 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   pairingToolDoc,
   prToolDoc,
   reviewToolDoc,
+  sentinelToolDoc,
   worktreeToolDoc,
 ]

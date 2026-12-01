@@ -9,6 +9,7 @@
     "pairing",
     "pr",
     "review",
+    "sentinel",
     "worktree"
   ],
   "verbs": {
@@ -127,9 +128,6 @@
       "exception": "no skill presents this verb yet"
     },
     "sandbox": {
-      "exception": "no skill presents this verb yet"
-    },
-    "sentinel": {
       "exception": "no skill presents this verb yet"
     },
     "serve": {
