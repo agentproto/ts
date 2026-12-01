@@ -1,10 +1,14 @@
 {
   "journeyFamilies": [
+    "branch-gc",
     "desktop",
     "devices",
     "join-tokens",
+    "maintain",
     "pairing",
-    "review"
+    "pr",
+    "review",
+    "worktree"
   ],
   "verbs": {
     "accounts": {
@@ -26,9 +30,6 @@
       "skill": "agentproto-llm-endpoint"
     },
     "brain": {
-      "exception": "no skill presents this verb yet"
-    },
-    "branch": {
       "exception": "no skill presents this verb yet"
     },
     "browser": {
@@ -77,9 +78,6 @@
       "exception": "one-time MCP client setup done by a human"
     },
     "llm": {
-      "exception": "no skill presents this verb yet"
-    },
-    "maintain": {
       "exception": "no skill presents this verb yet"
     },
     "mcp": {
@@ -161,9 +159,6 @@
       "skill": "agentproto"
     },
     "workspace": {
-      "exception": "no skill presents this verb yet"
-    },
-    "worktree": {
       "exception": "no skill presents this verb yet"
     }
   }

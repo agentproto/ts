@@ -2,12 +2,16 @@
  * Tool family docs. Pure data, exported as `@agentproto/runtime/tool-docs`.
  * A tool is documented here, or listed in `LEGACY_UNDOCUMENTED_TOOLS`, never both.
  */
+import { branchGcToolDoc } from "./branch-gc.js"
 import { desktopToolDoc } from "./desktop.js"
 import { devicesToolDoc } from "./devices.js"
 import { joinTokensToolDoc } from "./join-tokens.js"
 import { pairingToolDoc } from "./pairing.js"
+import { maintainToolDoc } from "./maintain.js"
+import { prToolDoc } from "./pr.js"
 import { reviewToolDoc } from "./review.js"
 import type { ToolFamilyDoc } from "./types.js"
+import { worktreeToolDoc } from "./worktree.js"
 
 export { LEGACY_UNDOCUMENTED_TOOLS } from "./legacy.js"
 export { isDeprecatedDescription, missingKeys } from "./check-helpers.js"
@@ -22,9 +26,13 @@ export type {
 } from "./types.js"
 
 export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
+  branchGcToolDoc,
   desktopToolDoc,
   devicesToolDoc,
   joinTokensToolDoc,
+  maintainToolDoc,
   pairingToolDoc,
+  prToolDoc,
   reviewToolDoc,
+  worktreeToolDoc,
 ]
