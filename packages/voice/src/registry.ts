@@ -26,6 +26,7 @@ import { apiKeyName } from "./define.js"
 export const VOICE_CATALOG: AdapterCatalog = [
   { slug: "elevenlabs", name: "ElevenLabs", description: "TTS, Scribe STT and a hosted speech-to-speech agent", packageName: "@agentproto/voice-elevenlabs", hint: "stt · tts · realtime" },
   { slug: "openai", name: "OpenAI", description: "File and streaming STT, TTS and the Realtime API", packageName: "@agentproto/voice-openai", hint: "stt · tts · realtime" },
+  { slug: "openai-live", name: "OpenAI Live", description: "The Live API (gpt-live-1.1) speech-to-speech sessions", packageName: "@agentproto/voice-openai", hint: "realtime" },
   { slug: "assemblyai", name: "AssemblyAI", description: "Streaming and file STT, and TTS", packageName: "@agentproto/voice-assemblyai", hint: "stt · tts" },
   { slug: "groq", name: "Groq", description: "Whisper file STT", packageName: "@agentproto/voice-groq", hint: "stt" },
   { slug: "gemini", name: "Gemini", description: "Gemini Live realtime", packageName: "@agentproto/voice-gemini", hint: "realtime" },
@@ -129,7 +130,9 @@ export function makeVoiceRegistry(opts: VoiceRegistryOptions = {}): VoiceRegistr
       // `load` with no entry, and no package name to import — it does not resolve.
       if (!ctx.entry) return null
       const mod = await ctx.importPackage(ctx.entry.packageName)
-      const candidate = mod.default ?? mod.provider ?? Object.values(mod).find(isVoiceProvider)
+      // A package can ship several providers: prefer the one that carries the requested slug.
+      const named = [mod.default, mod.provider, ...Object.values(mod)].find(c => isVoiceProvider(c) && c.slug === slug)
+      const candidate = named ?? mod.default ?? mod.provider ?? Object.values(mod).find(isVoiceProvider)
       return isVoiceProvider(candidate) ? toVoiceHandle(candidate) : null
     },
     ...(opts.importPackage ? { importPackage: opts.importPackage } : {}),

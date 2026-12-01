@@ -11,11 +11,36 @@ directly over HTTP and WebSocket; no agent framework is imported.
   `Authorization: Bearer`, server VAD, native barge-in, function calling.
   Selected with `VOICE_PROVIDER=openai-realtime`.
 
-`gpt-live-1.1` (Live API, `v1/live/sessions`, published 2026-11-19) is a
-delegation-style voice frontend, not a drop-in Realtime session: its backend
-reasoning is delegated to a Responses model instead of the host hooks, so it
-does not map to the `RealtimeProvider` contract of this kit. Not implemented
-in v1.
+- **Live API** (`gpt-live-1.1`): `wss://api.openai.com/v1/live/sessions`, selected with
+  `VOICE_PROVIDER=openai-live` (`makeOpenAILive`, `createOpenAILiveProvider`, `openaiLive`).
+  Maps to the `RealtimeProvider` contract: PCM16 up and down (16 or 24 kHz, fixed at start),
+  user and assistant transcripts, server-side turn taking and barge-in, usage (the vendor's
+  cumulative billable seconds), `hooks.getSystemPrompt`, `say` (`session.commentary.append`)
+  and `injectContext` (`session.thinking.append`, or `session.instructions.append` for a
+  `system` note). The protocol was checked against the real endpoint once (start, audio up and
+  down, both transcripts, close with usage); `say` and `injectContext` follow the published
+  reference and were not exercised live.
+
+  Left out of the contract, on purpose:
+  - **No turn-end event.** The API sends transcript deltas and audio, not "done". The
+    assistant turn is closed (final transcript, `responseComplete`) after `turnQuietMs` without
+    output (default 1500 ms); that is a heuristic of this provider.
+  - **No cancel event.** `interrupt()` stops emitting the model's audio and reports the cut;
+    it cannot stop the model. Barge-in is the model's own. `interruptOnUserSpeech: true`
+    also reports a barge-in when a user transcript starts during a turn (off by default: the
+    transcript can lag the speech).
+  - **Reasoning delegation and tools.** The Live API hands reasoning to a backend
+    (`delegation`, default `{ type: "client" }`; `{ type: "responses", ... }` runs a Responses
+    model at OpenAI). Its tools and events are not surfaced: `functionCalling` is false,
+    `hooks.getTools` and `hooks.onToolCall` are not used, and there is no `pushText` (a text
+    turn needs a Responses delegation).
+  - `hooks.loadHistory` is not sent.
+
+Realtime turn detection and input transcription are configurable (defaults unchanged):
+`makeOpenAIRealtime({ turnDetection: { type: "semantic_vad", eagerness: "low" },
+inputTranscription: { model: "gpt-4o-transcribe", language: "en" } })`, or per start call with
+`provider: { turnDetection, inputTranscription }`. Both sessions offer `injectContext(text, role?)`
+on the realtime side: a conversation item, no response requested.
 
 The API key is read from `OPENAI_API_KEY` and is never put in a URL or a
 frame. Per-vendor defaults live in `VOICE_DEFAULTS.providers.openai`

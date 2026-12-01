@@ -34,6 +34,9 @@ export async function startRealtime(
     interrupt: () => session.interrupt(),
     ...(session.pushText ? { pushText: (t: string) => session.pushText!(t) } : {}),
     ...(session.refreshTools ? { refreshTools: () => session.refreshTools!() } : {}),
+    ...(session.injectContext
+      ? { injectContext: (t: string, r?: "user" | "assistant" | "system") => session.injectContext!(t, r) }
+      : {}),
     ...(session.say ? { say: (d: string) => session.say!(d) } : {}),
     getUsage: () => finalUsage ?? session.getUsage?.(),
     async close() {

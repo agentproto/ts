@@ -205,8 +205,12 @@ export interface FakeRealtimeSession extends VoiceSession {
   vendorTurn(user: string, assistant: string): void
   /** Drive the vendor side: the user cuts in. */
   vendorBargeIn(): void
+  /** Drive the vendor side: audio of `ms` at the output rate (24 kHz). */
+  vendorAudio(ms: number): void
   readonly closed: boolean
   readonly received: AudioFrame[]
+  /** What `injectContext` was given, in order. */
+  readonly injected: Array<{ text: string; role: "user" | "assistant" | "system" }>
 }
 
 export function makeFakeRealtime(opts: FakeRealtimeOptions = {}): RealtimeProvider & { sessions: FakeRealtimeSession[] } {
@@ -231,6 +235,8 @@ export function makeFakeRealtime(opts: FakeRealtimeOptions = {}): RealtimeProvid
       let seconds = 0
       const started = Date.now()
       const received: AudioFrame[] = []
+      const injected: FakeRealtimeSession["injected"] = []
+      let outSeq = 0
       const usage = (): VoiceUsage => ({
         engine: "realtime",
         wallSeconds: (Date.now() - started) / 1000,
@@ -249,6 +255,9 @@ export function makeFakeRealtime(opts: FakeRealtimeOptions = {}): RealtimeProvid
           opts.timeline?.push("rt:interrupt")
         },
         ...(opts.say === false ? {} : { say: async (_d: string) => {} }),
+        async injectContext(text: string, role = "user") {
+          injected.push({ text, role })
+        },
         getUsage: usage,
         async close() {
           closed = true
@@ -258,6 +267,9 @@ export function makeFakeRealtime(opts: FakeRealtimeOptions = {}): RealtimeProvid
           emit.assistantTranscript(assistant, true)
           emit.responseComplete()
         },
+        vendorAudio(ms) {
+          emit.audio(pcmFrame(ms, 24_000, outSeq++))
+        },
         vendorBargeIn() {
           emit.interrupt()
         },
@@ -265,6 +277,7 @@ export function makeFakeRealtime(opts: FakeRealtimeOptions = {}): RealtimeProvid
           return closed
         },
         received,
+        injected,
       }
       sessions.push(session)
       return session
