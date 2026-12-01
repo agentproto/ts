@@ -19,6 +19,8 @@ export { entryRatio } from "./rate.js"
 export { convertMinor, addDuration, addMonthsUtc, normalizeCurrency, normalizeRef, canonicalAssetRef, hasFiatForm, fiatDeclaration, fiatDecimals } from "./model.js"
 
 export type { CauseEvent, PeriodRecord, PeriodStatus, AccessRecord, BillingStateStore, BillingDeps, DeferredFact, FrozenQuote, QuoteSource, AccountLimit, AccountLimitEntry, AppendAccountLimit, BillingOverdraftStore } from "./ports.js"
+// The commit guard every StoragePort implementation runs before it writes (from @agentproto/wallet).
+export { assertCommitGuard, CommitGuardError, type CommitGuardCode } from "@agentproto/wallet"
 export { assertAccountLimit, assertAppendAccountLimit, normalizeLimitAsset, isFiatFormAsset, limitWriteAsset, FiatAssetLimitError, InvalidLimitAssetError } from "./ports.js"
 export type {
   SettlementProvider,

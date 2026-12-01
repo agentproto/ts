@@ -24,7 +24,7 @@
  */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
-import { assertRepayGuard, fold, floorOf, type Lot, type WalletEvent } from "@agentproto/wallet"
+import { assertCommitGuard, fold, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { StoragePort } from "@agentproto/wallet/ports"
 import { createDebit } from "../spend/index.js"
 import { ManualClock } from "../testing/index.js"
@@ -75,16 +75,7 @@ class SqliteStorage implements StoragePort {
   }
 
   private guard(have: WalletEvent[], events: readonly WalletEvent[]): void {
-    const lotIds = new Set(have.filter(e => e.kind === "mint" || e.kind === "convert_in").map(e => e.lotId))
-    for (const e of events) {
-      if (e.kind !== "mint" && e.kind !== "convert_in") continue
-      if (lotIds.has(e.lotId)) throw new Error(`lot ${e.lotId} already exists`)
-      lotIds.add(e.lotId)
-    }
-    assertRepayGuard(have, events, NOW)
-    for (const lot of fold([...have, ...events], NOW)) {
-      if (lot.remaining - lot.reserved < floorOf(lot.floor)) throw new Error(`overdraw on lot ${lot.id}`)
-    }
+    assertCommitGuard(have, events, NOW)
   }
 
   async loadEvents(accountId: string): Promise<WalletEvent[]> {

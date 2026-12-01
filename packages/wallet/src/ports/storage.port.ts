@@ -2,10 +2,11 @@
  * StoragePort — the journal substrate, injected by the host.
  *
  * The kit is pure: it computes events + lot deltas but never persists them. The
- * host (a Postgres adapter in production, an in-memory one for tests) implements
- * append + projection. `commit` MUST be atomic AND serialized per account — the
- * lattice spend is lot-precise (multi-row), so a lock-free single-column guard
- * is not enough. Read-compute-write as a whole runs inside `withAccount`: one
+ * host implements append + projection over its own persistence, calls
+ * `assertCommitGuard` before every write, and proves the whole port with the
+ * storage contract cases of `@agentproto/billing/contract-tests`. `commit` MUST
+ * be atomic AND serialized per account: the lattice spend is lot-precise
+ * (several lots at once), so a lock-free single-balance guard is not enough. Read-compute-write as a whole runs inside `withAccount`: one
  * unit per account, held across processes, so an engine's in-process queue is an
  * optimization, never the guarantee.
  */
@@ -126,7 +127,7 @@ export interface StoragePort {
    *   host can observe: the payment is applied whole by the replay, or not at
    *   all.
    * - **State writes enlist.** The host's state store, when it shares the
-   *   storage's transaction (a host wires them over one database), MUST write
+   *   storage's transaction (a host wires them over one store), MUST write
    *   into the transaction of the running unit, so subscription periods, the
    *   payment-to-account link and deferred facts commit with the journal or
    *   not at all. A host whose state store cannot enlist keeps the older
@@ -135,8 +136,8 @@ export interface StoragePort {
    *   the same account inside a running unit joins it; for another account it
    *   is refused.
    * - **The mechanism is the adapter's, the serialization is not.** Hold the
-   *   account row for the whole unit (what production adapters do: SELECT ...
-   *   FOR UPDATE inside one transaction), or read the journal's version at
+   *   account for the whole unit (a row lock held inside one transaction,
+   *   for a store that has rows), or read the journal's version at
    *   unit start, hold no lock, and re-run the body when the version moved at
    *   flush. Either way two units on one account never interleave, and one
    *   unit never writes on a stale read.

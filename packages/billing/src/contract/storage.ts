@@ -4,21 +4,21 @@
  *
  *   for (const c of storageContractCases(ctx)) it(c.name, c.run)
  *
- * A host runs these over its real store - the Postgres adapter behind the
- * journal, at two connections, the way two processes share one database - to
- * prove the guarantees the engine leans on but cannot hold itself: the floor
- * guard, the capacity bound on a reserve, the all-or-nothing of a cut write,
- * the stability of a re-read, the survival of every event field, the atomicity
- * of the cap counters and the read-side computation of expiry. The cases are
- * written against the `StoragePort` contract, never against a particular
- * adapter's implementation details.
+ * A host runs these over its own store - whatever persistence backs its
+ * journal, at two connections, the way two processes share one store - to
+ * prove the guarantees the engine leans on but cannot hold itself: the commit
+ * guard (`assertCommitGuard`: an event id once, a lot created once, each event
+ * judged in order), the floor, the capacity bound on a reserve, the
+ * all-or-nothing of a cut write, the stability of a re-read, the survival of
+ * every event field, the atomicity of the cap counters and the read-side
+ * computation of expiry. The cases are written against the `StoragePort`
+ * contract, never against a particular implementation's details.
  *
- * What this suite does not carry: the per-account unit at two connections
- * (STORE-CONC and friends, pinned by the kit's own two-connection and
- * two-process suites), the global sweep (STORE-SWEEP, pinned by
- * `storeContractCases`) and the replay of migrations (clause 9: a migration is
- * played by the host's own migrator, outside this kit - the connector proves
- * it there).
+ * The per-account unit at two connections (STORE-CONC) is its own suite,
+ * `storeConcurrencyContractCases`; the global sweep (STORE-SWEEP) is
+ * `storeContractCases`. Not here: the replay of migrations (clause 9: a
+ * migration is played by the host's own migrator, outside this kit - the host
+ * proves it there).
  */
 import { fold, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { StoragePort } from "@agentproto/wallet/ports"
@@ -245,6 +245,36 @@ export function storageContractCases(ctx: StorageContractContext): ConformanceCa
         const u = (await b.loadLots(ACCT)).find(l => l.id === "U")
         check(u !== undefined, "the unbounded lot vanished")
         if (u) eq(u.remaining, -4990, "the unbounded lot")
+      },
+    },
+    {
+      name: "STORE-EVENT-ONCE an event id writes once: a commit that repeats a stored id, or repeats one inside itself, is refused whole and writes nothing",
+      run: async () => {
+        const { a, b } = ctx.store()
+        await a.commit(ACCT, [ev("mint", 10, "S", { id: "m1" }), ev("burn", 3, "S", { id: "s1" })])
+        await refused(() => a.commit(ACCT, [ev("burn", 3, "S", { id: "s1" })]), b, "a replayed event id")
+        await refused(() => b.commit(ACCT, [ev("burn", 1, "S", { id: "s2" }), ev("burn", 1, "S", { id: "s1" })]), a, "a commit whose second event repeats a stored id")
+        await refused(() => a.commit(ACCT, [ev("burn", 1, "S", { id: "s3" }), ev("burn", 1, "S", { id: "s3" })]), b, "a commit that repeats an id inside itself")
+        const s = (await b.loadLots(ACCT)).find(l => l.id === "S")
+        if (s) eq(s.remaining, 7, "the lot after the refused replays")
+      },
+    },
+    {
+      name: "STORE-GUARD-ORDER the guard judges each event in commit order, not the net of the commit: a burn on a held lot before its release is refused, the other order is accepted",
+      run: async () => {
+        const { a, b } = ctx.store()
+        await a.commit(ACCT, [ev("mint", 100, "S", { id: "m1" }), ev("reserve", 100, "S", { id: "r1", correlationId: "h1" })])
+        // After the burn alone, the lot holds 100 reserved on 0 remaining: the
+        // net of the commit is fine, the state between its two events is not.
+        await refused(
+          () => a.commit(ACCT, [ev("burn", 100, "S", { id: "b1" }), ev("release", 100, "S", { id: "rel1", correlationId: "h1" })]),
+          b,
+          "a burn on a held lot before its release",
+        )
+        await a.commit(ACCT, [ev("release", 100, "S", { id: "rel1", correlationId: "h1" }), ev("burn", 100, "S", { id: "b1" })])
+        const s = (await b.loadLots(ACCT)).find(l => l.id === "S")
+        check(s !== undefined, "the lot vanished")
+        if (s) eq([s.remaining, s.reserved], [0, 0], "the lot after release then burn")
       },
     },
     {

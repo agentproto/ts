@@ -11,7 +11,7 @@
  *     const deps = { manifest, storage: store, clock, state: store }
  */
 import { AsyncLocalStorage } from "node:async_hooks"
-import { assertRepayGuard, fold, spendableBalance, type Lot, type WalletEvent } from "@agentproto/wallet"
+import { assertCommitGuard, fold, spendableBalance, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, StoragePort } from "@agentproto/wallet/ports"
 import type { AccessRecord, BillingStateStore, DeferredFact, PeriodRecord } from "../ports.js"
 
@@ -289,19 +289,8 @@ export class InMemoryTransactionalStore implements StoragePort, BillingStateStor
     return release
   }
 
+  /** The commit guard (`assertCommitGuard`), on the journal the write's own transaction reads. */
   private guard(have: WalletEvent[], events: readonly WalletEvent[]): void {
-    const ids = new Set(have.map(e => e.id))
-    for (const e of events) if (ids.has(e.id)) throw new Error(`duplicate event id ${e.id}`)
-    const lotIds = new Set(have.filter(e => e.kind === "mint" || e.kind === "convert_in").map(e => e.lotId))
-    for (const e of events) {
-      if (e.kind !== "mint" && e.kind !== "convert_in") continue
-      if (lotIds.has(e.lotId)) throw new Error(`lot ${e.lotId} already exists`)
-      lotIds.add(e.lotId)
-    }
-    assertRepayGuard(have, events, this.clock.nowMs())
-    for (const lot of fold([...have, ...events], this.clock.nowMs())) {
-      if (lot.remaining - lot.reserved < (lot.floor === undefined ? 0 : (lot.floor ?? -Infinity))) throw new Error(`overdraw on lot ${lot.id}`)
-      if (lot.reserved < 0) throw new Error(`negative hold on lot ${lot.id}`)
-    }
+    assertCommitGuard(have, events, this.clock.nowMs())
   }
 }

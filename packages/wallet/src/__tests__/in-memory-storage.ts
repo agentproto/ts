@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { Lot, WalletEvent } from "../fold.js"
-import { assertRepayGuard, fold, floorOf, spendableBalance } from "../fold.js"
+import { fold, spendableBalance } from "../fold.js"
+import { assertCommitGuard } from "../commit-guard.js"
 import type { AssetRef } from "../asset.js"
 import type { StoragePort } from "../ports/storage.port.js"
 
@@ -192,18 +193,9 @@ export class InMemoryStorage implements StoragePort {
     }
   }
 
-  /** The storage guard, on the journal the write would produce: the three clauses of `commit`. */
+  /** The storage guard, on the journal the write would produce: the shared `assertCommitGuard`. */
   private guard(have: readonly WalletEvent[], events: readonly WalletEvent[]): void {
-    const lotIds = new Set(have.filter(e => e.kind === "mint" || e.kind === "convert_in").map(e => e.lotId))
-    for (const e of events) {
-      if (e.kind !== "mint" && e.kind !== "convert_in") continue
-      if (lotIds.has(e.lotId)) throw new Error(`lot ${e.lotId} already exists`)
-      lotIds.add(e.lotId)
-    }
-    assertRepayGuard(have, events, this.now)
-    for (const lot of fold([...have, ...events], this.now)) {
-      if (lot.remaining - lot.reserved < floorOf(lot.floor)) throw new Error(`overdraw on lot ${lot.id}`)
-    }
+    assertCommitGuard(have, events, this.now)
   }
 
   private assertInUnit(accountId: string): void {

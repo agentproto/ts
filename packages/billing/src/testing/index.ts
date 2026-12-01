@@ -1,6 +1,6 @@
 export { ManualClock, InMemoryStorage, MemoryStore, InMemoryBillingState, FakeSettlementProvider, type InMemoryStorageOptions, type FakeSettlementProviderOptions } from "./fakes.js"
-export { InMemoryTransactionalStore } from "./transactional.js"
+export { InMemoryTransactionalStore } from "../reference/transactional.js"
 export { billingConformanceCases, type BillingConformanceContext, type ConformanceCase } from "./conformance.js"
 export { billingUsageConformanceCases, type UsageConformanceContext } from "./usage-conformance.js"
-export { MemoryOverdraftStore } from "./overdraft.js"
+export { MemoryOverdraftStore } from "../reference/overdraft.js"
 export { REFERENCE_MANIFEST } from "./reference-manifest.js"

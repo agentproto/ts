@@ -28,8 +28,9 @@ start-up    ->  assertRailEnv, assertRailCapabilities
 | `registry.ts` | The provider registry, mounted with `makeProviderFamily()` of `@agentproto/provider-kit`; builds a package through its `createProvider` when it exports one. |
 | `rails.ts` | Rail variable names, the start-up guard (rule 24), `test` / `live` mode. |
 | `spend/` | The spend primitives: `createPricer` (`price`), `createDebit` (`debit`), `createShadow` (`shadow`), `createPreflight` (`preflight`), `createCaps` (`caps`), `createHolds` (`hold`, `settle`, `release`, `sweep`, and the global `listOpenReservations` / `sweepAll` over the store's open-reservations index). Mechanisms only, with neutral defaults. |
-| `testing/` | In-memory stores (journal, multi-account commit, open-reservations index), `FakeSettlementProvider`, a reference manifest and the framework-free BILL-* cases. |
-| `contract/` | The contract cases a host or a provider package runs in its CI: spend, holds, `settlementProviderContractCases` (SET-*), the store's global sweep (STORE-SWEEP, for a store that keeps the open-reservations index), the storage itself (`storageContractCases`, the STORE-* guarantees of the Storage section, two connections over one store: the mint of 0, the reserve bounded by the capacity, the floor, the cut mid-write, the re-read, the kept origin of every movement, the cap counters, the expiry computed at the read) and the transfers between two accounts (TRANSFER, one operation and the cut between the two writes). |
+| `reference/` | The reference implementation of the storage ports, in memory (`@agentproto/billing/reference`): `InMemoryStorage` over a shared `MemoryStore` (the journal, one instance per connection), `InMemoryTransactionalStore` (journal and state in one transaction), `InMemoryBillingState`, `MemoryOverdraftStore`. Every write runs `assertCommitGuard`. |
+| `testing/` | `ManualClock`, `FakeSettlementProvider`, a reference manifest and the framework-free BILL-* cases. Re-exports the reference stores for older imports. |
+| `contract/` | The contract cases a host or a provider package runs in its CI: spend, holds, `settlementProviderContractCases` (SET-*), the storage itself (`storageContractCases`, the STORE-* guarantees at two connections over one store: the commit guard, the mint of 0, the reserve bounded by the capacity, the floor, the cut mid-write, the re-read, the kept origin of every movement, the cap counters, the expiry computed at the read), the per-account unit (`storeConcurrencyContractCases`, STORE-CONC at two connections, and STORE-CONC-TX for a state that joins the journal's transaction), the state (`billingStateContractCases`), the account-limit log (`overdraftStoreContractCases`), cap admission (`capAdmissionContractCases`), the store's global sweep (`storeContractCases`, STORE-SWEEP, for a store that keeps the open-reservations index) and the transfers between two accounts (TRANSFER). |
 
 No payment provider lives here. A provider is its own package, `@agentproto/billing-<slug>`, that the registry imports by slug (`BILLING_CATALOG` names the expected ones). The Stripe one is [`@agentproto/billing-stripe`](../billing-stripe): webhooks and money facts, checkout, billing portal, refunds and catalog sync, built through `createProvider` with `providerOptions.stripe`. The other entries of the catalog have no package yet.
 
@@ -49,13 +50,48 @@ import { settlementProviderContractCases } from "@agentproto/billing/contract-te
 for (const c of settlementProviderContractCases({ provider, stores, clock, events, secrets, returnUrls, misconfigured, railWrites })) it(c.name, c.run)
 ```
 
+## Storage: implement the ports, run the suite
+
+This package does not store anything and does not say where billing data
+lives. A host implements the ports over its own persistence, whatever it is,
+and proves the implementation with the contract cases:
+
+| Port | What it holds | Suite |
+|---|---|---|
+| `StoragePort` (`@agentproto/wallet/ports`) | The journal and its lot projection | `storageContractCases`, `storeConcurrencyContractCases`, `transferContractCases` (with `commitAcross`), `storeContractCases` (with `listOpenReservations`) |
+| `BillingStateStore` | Periods, accesses, the payment link, deferred facts | `billingStateContractCases`; STORE-CONC-TX when it joins the journal's transaction |
+| `BillingOverdraftStore` | The account-limit log | `overdraftStoreContractCases` |
+| `CapMeter` (`@agentproto/billing/spend`) | The cap counters | STORE-CAP-COUNTER (`caps` in the storage context), `capAdmissionContractCases` |
+
+Before every write (a `commit`, each leg of a `commitAcross`, the flush of a
+unit), call `assertCommitGuard(journal, events, clock.nowMs())`: an event id
+writes once, a lot is created once, the repay guard, and each event in order
+leaves every lot within its floor with no negative hold. It throws a
+`CommitGuardError` whose `code` names the clause. A store that also enforces
+these in its own persistence keeps both; the storage cases check they agree.
+
+```ts
+import { storageContractCases, storeConcurrencyContractCases, billingStateContractCases, overdraftStoreContractCases } from "@agentproto/billing/contract-tests"
+// Two connections to one fresh store per case: two processes of the host would hold the same.
+const store = () => ({ a: myStorage(connA), b: myStorage(connB) })
+for (const c of storageContractCases({ store, clock, asset: "credits", caps })) it(c.name, c.run)
+for (const c of storeConcurrencyContractCases({ store, clock, asset: "credits", transactional: () => myJournalAndState() })) it(c.name, c.run)
+for (const c of billingStateContractCases({ state: () => myState() })) it(c.name, c.run)
+for (const c of overdraftStoreContractCases({ store: () => myLimitLog() })) it(c.name, c.run)
+```
+
+`@agentproto/billing/reference` is the in-memory implementation that passes
+all of it: the specification in code, the wiring to copy (journal and state in
+one transaction is `InMemoryTransactionalStore`), and a usable store for one
+process that needs no durability.
+
 ## One unit per account
 
 Every read-compute-write of the kit — a payment, a refund, a dispute, a debit, a hold, a grant, an include drop, a drain of kept facts — runs inside `StoragePort.withAccount(accountId, unit)`: ONE unit per account, serialized by the store across every connection and every process that share it (AIP-49 amendment, STORE-CONC). The engine's own in-process queue (`serial`) stays, but only as an optimization: it stops at the process boundary, while the unit holds wherever the store lives. A transfer between two accounts is the one read-compute-write left outside the units on purpose: it is A-ATOMIC territory (`transfers.ts`), one `commitAcross` operation on a store that implements it, or two ordered commits whose per-account guard refuses a stale plan as `uncertain` instead of letting it double-spend.
 
 What this buys, concretely: two simultaneous debits on one account both answer (the second draws from a fresh read, never from a stale plan the storage guard must refuse), the same idempotency key played from two processes charges once and replays the second time, and the state writes made inside the unit — the period a payment opens, the payment-to-account link, deferred facts — commit in the SAME transaction as the journal, so a crash between them leaves no payment effect without its period: the unit leaves nothing, and a replay applies the payment whole.
 
-A host provides the unit: hold the account row for the unit's duration in one transaction, or check the journal's version at flush and re-run the unit body when it moved. The lock is the recommendation, and what production adapters do; the wallet's `InMemoryStorage` test adapter implements both mechanisms, the stores this kit ships are lock-only. A single database connection runs one transaction at a time, so the reference adapters run ONE unit at a time per connection and a second unit WAITS for the running one; a pool-backed adapter gives each unit its own connection and the units run in parallel, on every account the pool has a connection for. A host's state store enlists by sharing the storage's transaction; `InMemoryTransactionalStore` in the testing kit is the wiring to copy. The holds answer `uncertain` on a unit that fails: the write may have landed, and `reconcile` tells what the journal proves.
+A host provides the unit: hold a lock on the account for the unit's duration in one transaction, or check the journal's version at flush and re-run the unit body when it moved. The lock is the recommendation; the wallet's own test adapter implements both mechanisms, the reference stores of this kit are lock-only. A connection runs one transaction at a time, so the reference stores run ONE unit at a time per connection and a second unit WAITS for the running one; a store with a pool of connections gives each unit its own and the units run in parallel. A host's state store enlists by sharing the storage's transaction; `InMemoryTransactionalStore` (`@agentproto/billing/reference`) is the wiring to copy. The holds answer `uncertain` on a unit that fails: the write may have landed, and `reconcile` tells what the journal proves.
 
 ## What a call reads
 
