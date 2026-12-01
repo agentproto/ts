@@ -21,6 +21,14 @@
  *      first, removal only after the snapshot is durable (mirrors `worktree
  *      archive`'s CLI verb, PR-C).
  *
+ * On top of the four layers, one classification fix: "clean" to git is not
+ * "empty" — a worktree can hold gitignored files a removal deletes all the
+ * same. `ignoredArtifacts` (default `DEFAULT_GC_IGNORED_ARTIFACTS`,
+ * ignored-artifacts.ts) names the reconstructible ones; every OTHER ignored
+ * entry makes the tree dirty (`preciousIgnored`, status.ts), so the worktree
+ * salvages (archived, then removed only under `salvageDirty`) or holds — it
+ * is never reclaimed as "clean" again.
+ *
  * The main worktree (`repoRoot` itself) is never part of the plan: `git
  * worktree list`'s first entry is always the main checkout, and a repo
  * sitting on an up-to-date default branch is trivially `fresh ∧ clean` —
@@ -57,6 +65,7 @@ import { cleanupWorktreeTool } from "./tools/index.js"
 import { worktreeProvider } from "./provider/index.js"
 import { salvageWorktree } from "./salvage.js"
 import { discardProvenDirt, proveDirtCarriesNoWork, type DirtyNoWorkCase, type DirtyNoWorkProof } from "./dirty-no-work.js"
+import { resolveGcIgnoredArtifacts } from "./ignored-artifacts.js"
 import { sweepWorktreeTrash } from "./fast-remove.js"
 import type { ForgeClient } from "./forge.js"
 import { mapWithConcurrency } from "./concurrency.js"
@@ -505,6 +514,12 @@ async function provenDirtyNoWork(
   detachedInBase: boolean,
 ): Promise<DirtyNoWorkProof | null> {
   if (!options.worktreePath || tree.state !== "dirty") return null
+  // The proof reads `git status` WITHOUT `--ignored` — it can explain
+  // unignored dirt only, never a precious ignored entry (status.ts's
+  // `preciousIgnored`). Anything ignored-but-not-artifact keeps the class
+  // `classify` already gave it: a "no work" proof must not license removing
+  // bytes it never looked at.
+  if (tree.preciousIgnored?.length) return null
   if (liveness.state !== "idle" && liveness.state !== "daemon-unreachable") return null
   const nowMs = options.nowMs ?? Date.now()
   if (typeof tree.newestMtimeMs === "number" && nowMs - tree.newestMtimeMs < RECENT_WRITE_HOLD_WINDOW_MS) return null
@@ -690,6 +705,16 @@ export interface PlanGcInput {
   protectedPaths?: string[]
   /** Noise allowlist (see "noise allowlist" above). Default `DEFAULT_GC_NOISE_PATHS`; `[]` disables it. */
   noisePaths?: readonly string[]
+  /**
+   * Basenames (and `*.ext` globs) of gitignored entries that are
+   * reconstructible build artifacts (`node_modules`, `dist`, `.turbo`, caches
+   * — see `DEFAULT_GC_IGNORED_ARTIFACTS`, `ignored-artifacts.ts`). A
+   * worktree holding ignored entries that match NO pattern is `dirty`
+   * (`preciousIgnored`): it salvages (or holds), never reclaims, so an
+   * ignored data directory cannot be deleted with a "clean" worktree again.
+   * Default: the baseline list; `[]` counts every ignored entry as dirt.
+   */
+  ignoredArtifacts?: readonly string[]
   /**
    * Minutes since the worktree's own git index was last written for the
    * recent-activity guard to hold it (see that section): younger than this
@@ -1050,6 +1075,7 @@ export async function planGc(input: PlanGcInput): Promise<GcPlanEntry[]> {
   const nowMs = input.nowMs ?? Date.now()
   const worktrees = await linkedWorktreesOf(input.repoRoot)
   const noise = resolveGcNoise(input.noisePaths)
+  const ignoredArtifacts = resolveGcIgnoredArtifacts(input.ignoredArtifacts)
   // One registry read for the whole sweep: liveness and provenance each used
   // to re-parse every sessions.json for every worktree.
   const sessionsRegistry = worktrees.length > 1 ? await readSessionsRegistry(input.sessionsPath) : undefined
@@ -1082,6 +1108,7 @@ export async function planGc(input: PlanGcInput): Promise<GcPlanEntry[]> {
         nowMs,
         noisePaths: noise.noisePaths,
         conditionalNoisePaths: noise.conditionalNoisePaths,
+        ignoredArtifacts,
         ...(input.liveSessionCwds ? { liveSessionCwds: input.liveSessionCwds } : {}),
         ...(sessionsRegistry !== undefined ? { sessionsRegistry } : {}),
       })
@@ -1132,6 +1159,12 @@ export interface ApplyGcOptions {
   protectedPaths?: string[]
   /** See `PlanGcInput.noisePaths`. */
   noisePaths?: readonly string[]
+  /**
+   * See `PlanGcInput.ignoredArtifacts` — re-read here at apply time (layer 2)
+   * with the fresh status, so a worktree that grew a precious ignored entry
+   * since the plan is refused (`aborted-reclassified`) rather than removed.
+   */
+  ignoredArtifacts?: readonly string[]
   /**
    * See `PlanGcInput.activeMinutes` — re-read here at apply time (layer 2),
    * immediately before the status re-classification, so a worktree whose
@@ -1254,7 +1287,11 @@ async function reclaimOne(
   }
 }
 
-async function salvageOne(options: ApplyGcOptions, worktree: GitWorktreeRef): Promise<GcApplyOutcome> {
+async function salvageOne(
+  options: ApplyGcOptions,
+  worktree: GitWorktreeRef,
+  preciousIgnored?: string[],
+): Promise<GcApplyOutcome> {
   let salvageDir: string
   try {
     const result = await salvageWorktree({
@@ -1267,6 +1304,7 @@ async function salvageOne(options: ApplyGcOptions, worktree: GitWorktreeRef): Pr
       sessionsPath: options.sessionsPath,
       now: options.now,
       salvageRoot: options.salvageRoot,
+      ...(preciousIgnored?.length ? { ignoredEntries: preciousIgnored } : {}),
     })
     salvageDir = result.dir
   } catch (err) {
@@ -1393,6 +1431,7 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
     sessionsPath: options.sessionsPath,
     now: options.now,
     ...resolveGcNoise(options.noisePaths),
+    ignoredArtifacts: resolveGcIgnoredArtifacts(options.ignoredArtifacts),
     ...(options.liveSessionCwds ? { liveSessionCwds: options.liveSessionCwds } : {}),
   })
   // Re-resolved from scratch — including the dep-bump exemption, not just
@@ -1441,8 +1480,15 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
   if (resolved.class === "reclaim") return reclaimOne(options, fresh, resolved.reclaimReason, status.tree, resolved.dirtyNoWork)
   // The only other class that reaches this point is "salvage" with
   // `options.salvageDirty` true (both earlier guards above already returned
-  // for "hold" and for "salvage" without the flag).
-  return salvageOne(options, fresh)
+  // for "hold" and for "salvage" without the flag). The fresh tree's
+  // precious-ignored entries ride along: the salvage archives them before
+  // anything is discarded (status.ts's `preciousIgnored`, salvage.ts's
+  // `ignoredEntries`).
+  return salvageOne(
+    options,
+    fresh,
+    status.tree.state === "dirty" ? status.tree.preciousIgnored : undefined,
+  )
 }
 
 /**
@@ -1478,6 +1524,7 @@ async function removeReviewedHold(entry: GcPlanEntry, options: ApplyGcOptions, v
     sessionsPath: options.sessionsPath,
     now: options.now,
     ...resolveGcNoise(options.noisePaths),
+    ignoredArtifacts: resolveGcIgnoredArtifacts(options.ignoredArtifacts),
     ...(options.liveSessionCwds ? { liveSessionCwds: options.liveSessionCwds } : {}),
   })
   if (status.tree.state !== "clean") return skip(`tree is ${status.tree.state}`, fresh.branch)
@@ -1571,6 +1618,7 @@ export async function reclaimOneWorktree(
     sessionsPath: options.sessionsPath,
     now: options.now,
     ...resolveGcNoise(options.noisePaths),
+    ignoredArtifacts: resolveGcIgnoredArtifacts(options.ignoredArtifacts),
     ...(options.liveSessionCwds ? { liveSessionCwds: options.liveSessionCwds } : {}),
   })
   const entry = await toPlanEntry(

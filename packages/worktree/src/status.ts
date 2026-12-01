@@ -31,6 +31,7 @@ import {
   type ProvenanceInfo,
   type SessionRef,
 } from "./provenance.js"
+import { listPreciousIgnoredEntries } from "./ignored-artifacts.js"
 import { mapWithConcurrency } from "./concurrency.js"
 
 // ── tree axis ─────────────────────────────────────────────────────────
@@ -67,6 +68,17 @@ export type TreeState =
        * reason to hold a no-commit worktree forever.
        */
       onlyUnder?: string
+      /**
+       * Gitignored entries that are NOT reconstructible artifacts — collapsed
+       * units as `git ls-files --others --ignored --directory` reported them
+       * (trailing slash for directories), e.g. `data/`. Present only when the
+       * caller passed `ignoredArtifacts` (gc does; plain status reads don't)
+       * and such entries exist. They count as untracked dirt: a tree that
+       * reads clean to git can still hold ignored bytes a removal must not
+       * lose (`computeTreeState`'s doc), and their presence moves the tree to
+       * `dirty` — gc then salvages (or holds) instead of reclaiming.
+       */
+      preciousIgnored?: string[]
     }
 
 export interface ComputeTreeStateOptions {
@@ -85,6 +97,18 @@ export interface ComputeTreeStateOptions {
    * worktree-relative path matching as `noisePaths`.
    */
   conditionalNoisePaths?: readonly string[]
+  /**
+   * Basenames (and `*.ext` globs) of gitignored entries that are
+   * reconstructible build artifacts (`node_modules`, `dist`, caches — see
+   * `DEFAULT_GC_IGNORED_ARTIFACTS` in `ignored-artifacts.ts`). When defined,
+   * the tree read ALSO enumerates the worktree's ignored entries: every one
+   * whose basename matches no pattern counts as untracked dirt
+   * (`preciousIgnored`), so gc cannot mistake "clean to git" for "nothing to
+   * lose". `[]` counts every ignored entry as dirt. Omitted ⇒ ignored files
+   * stay invisible, exactly like `git status` (today's behavior for every
+   * non-gc caller).
+   */
+  ignoredArtifacts?: readonly string[]
 }
 
 /** The (current) path of one `status --porcelain=v2` record, `null` for a header/unknown line. */
@@ -109,7 +133,11 @@ function porcelainV2Path(line: string): string | null {
  * `exec.ts`'s `execGit` already anchors against. Gitignored files never
  * appear here (no `--ignored` flag passed), matching git's own non-`--force`
  * `worktree remove` tolerance for them (PLAN.md §0.5) — the two notions of
- * "clean" agree by construction.
+ * "clean" agree by construction. That agreement is exactly what
+ * `ignoredArtifacts` exists to break for gc: a removal DOES delete ignored
+ * bytes with the worktree, so when that option is passed the ignored
+ * entries are enumerated separately (ignored-artifacts.ts) and the ones no
+ * artifact pattern explains count as untracked dirt (`preciousIgnored`).
  */
 export async function computeTreeState(
   repoRoot: string,
@@ -166,6 +194,20 @@ export async function computeTreeState(
       if (xy[1] !== ".") modified++
     }
   }
+  // Gitignored-but-precious entries: invisible to the porcelain read above,
+  // and deleted with the worktree by any removal — so when the caller named
+  // the reconstructible artifacts, everything else ignored counts as dirt.
+  let preciousIgnored: string[] | undefined
+  if (options.ignoredArtifacts !== undefined) {
+    const precious = await listPreciousIgnoredEntries(repoRoot, worktreePath, options.ignoredArtifacts)
+    if (precious.length > 0) {
+      preciousIgnored = precious
+      for (const entry of precious) {
+        dirtyPaths.push(entry)
+        untracked++
+      }
+    }
+  }
   if (modified === 0 && staged === 0 && untracked === 0) return noise.length > 0 ? { state: "clean", noise } : { state: "clean" }
   const onlyUnder = dirtyPaths.length > 0 && dirtyPaths.every((p) => p.startsWith(".plans/")) ? ".plans/" : undefined
   return {
@@ -175,6 +217,7 @@ export async function computeTreeState(
     untracked,
     newestMtimeMs: await newestDirtyMtimeMs(repoRoot, worktreePath),
     ...(onlyUnder ? { onlyUnder } : {}),
+    ...(preciousIgnored ? { preciousIgnored } : {}),
   }
 }
 
@@ -854,6 +897,8 @@ export interface ComputeWorktreeStatusInput {
   noisePaths?: readonly string[]
   /** See `ComputeTreeStateOptions.conditionalNoisePaths`. Default none. */
   conditionalNoisePaths?: readonly string[]
+  /** See `ComputeTreeStateOptions.ignoredArtifacts`. Default: ignored files stay invisible. */
+  ignoredArtifacts?: readonly string[]
   /** See `ComputeLivenessOptions.liveSessionCwds`. */
   liveSessionCwds?: readonly string[]
   /** See `ComputeProvenanceOptions.sessionsRegistry`. */
@@ -866,6 +911,7 @@ export async function computeWorktreeStatus(input: ComputeWorktreeStatusInput): 
     computeTreeState(input.repoRoot, input.worktree.path, {
       ...(input.noisePaths ? { noisePaths: input.noisePaths } : {}),
       ...(input.conditionalNoisePaths ? { conditionalNoisePaths: input.conditionalNoisePaths } : {}),
+      ...(input.ignoredArtifacts !== undefined ? { ignoredArtifacts: input.ignoredArtifacts } : {}),
     }),
     reconcileIntegration({
       repoRoot: input.repoRoot,

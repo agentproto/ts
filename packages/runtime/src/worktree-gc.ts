@@ -191,6 +191,16 @@ export interface WorktreeGcRunInput {
    */
   noisePaths?: string[]
   /**
+   * Basenames (and `*.ext` globs) of gitignored entries that are
+   * reconstructible build artifacts (`node_modules`, `dist`, caches — the
+   * engine's `DEFAULT_GC_IGNORED_ARTIFACTS`). A worktree holding ignored
+   * entries matching NO pattern is dirty to gc — it salvages (or holds),
+   * never reclaims, so an ignored data directory cannot be deleted with a
+   * "clean" worktree. Omitted → the engine's default list; `[]` counts every
+   * ignored entry as dirt.
+   */
+  ignoredArtifacts?: string[]
+  /**
    * Recency window, in minutes, for the engine's recent-activity guard: a
    * worktree whose own git index mtime is younger than this holds (reason
    * `recent-activity`) instead of reclaiming/salvaging, at plan time and

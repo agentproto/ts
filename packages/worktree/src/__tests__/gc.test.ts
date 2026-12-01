@@ -2094,3 +2094,169 @@ describe("gc — a detached HEAD is an anonymous branch: reclaimed only when pro
     expect(plan.find((e) => e.path === wtPath)?.class).toBe("hold")
   })
 })
+
+// ── ignored files that are not artifacts ─────────────────────────────────
+// Git never shows ignored files to `git status`, and a plain `worktree
+// remove` tolerates them — so before the `ignoredArtifacts` axis, a
+// worktree whose only content was an ignored data/ directory read "clean"
+// and was reclaimed with its bytes. Every fixture here drives real git.
+
+describe("gc — gitignored entries that are not artifacts", () => {
+  // A forge-confirmed squash merge (same shape as the salvage block's):
+  // only `merged` licenses salvage, and only the fake forge's PR record
+  // turns the locally-diverged branch into `merged`.
+  async function makeMerged(repo: string, branch: string): Promise<void> {
+    await execGit(repo, ["checkout", "-b", branch])
+    await writeFile(join(repo, "a.txt"), "a\n")
+    await execGit(repo, ["add", "a.txt"])
+    await execGit(repo, ["commit", "-m", "feat commit"])
+    await execGit(repo, ["checkout", "main"])
+    await writeFile(join(repo, "unrelated.txt"), "u\n")
+    await execGit(repo, ["add", "unrelated.txt"])
+    await execGit(repo, ["commit", "-m", "squash commit standing in for the PR merge"])
+  }
+
+  async function makeWorktreeWithIgnoredData(repo: string, branch: string, name: string): Promise<string> {
+    const wtPath = join(repo, "..", `${name}-${Math.random().toString(36).slice(2)}`)
+    cleanupPaths.push(wtPath)
+    await addWorktree(repo, wtPath, [], branch)
+    await mkdir(join(wtPath, "data"), { recursive: true })
+    await writeFile(join(wtPath, "data", "config.json"), "irreplaceable\n")
+    return wtPath
+  }
+
+  it("a merged worktree holding an ignored data/ directory is salvage, never reclaim, and is skipped without --salvage-dirty", async () => {
+    const repo = await makeRepo()
+    cleanupPaths.push(repo)
+    await writeFile(join(repo, ".gitignore"), "data/\n")
+    await execGit(repo, ["add", ".gitignore"])
+    await execGit(repo, ["commit", "-m", "gitignore"])
+    await makeMerged(repo, "feat/ignored-data")
+    const tip = await headSha(repo, "feat/ignored-data")
+    const wtPath = await makeWorktreeWithIgnoredData(repo, "feat/ignored-data", "igndata")
+
+    const forge = new FakeForgeClient([pr({ number: 601, headRefOid: tip, headRefName: "feat/ignored-data" })])
+    const memo = new InMemoryVerdictMemoStore()
+    const plan = await planGc({ repoRoot: repo, repoName: "test-repo", forge, memo, defaultBranchRef: "main", now: FROZEN_NOW })
+    const entry = plan.find((e) => e.path === wtPath)
+    expect(entry?.tree).toMatchObject({ state: "dirty", preciousIgnored: ["data/"] })
+    expect(entry?.class).toBe("salvage")
+
+    const outcomes = await applyGc(plan, {
+      repoRoot: repo,
+      repoName: "test-repo",
+      forge,
+      memo,
+      defaultBranchRef: "main",
+      salvageDirty: false,
+      now: FROZEN_NOW,
+    })
+    const outcome = outcomes.find((o) => o.path === wtPath)
+    expect(outcome?.result).toBe("skipped-dirty")
+    expect(await readFile(join(wtPath, "data", "config.json"), "utf8")).toBe("irreplaceable\n")
+  })
+
+  it("with --salvage-dirty the ignored data/ is archived before the worktree is removed", async () => {
+    const repo = await makeRepo()
+    cleanupPaths.push(repo)
+    await writeFile(join(repo, ".gitignore"), "data/\n")
+    await execGit(repo, ["add", ".gitignore"])
+    await execGit(repo, ["commit", "-m", "gitignore"])
+    await makeMerged(repo, "feat/ignored-data-2")
+    const tip = await headSha(repo, "feat/ignored-data-2")
+    const wtPath = await makeWorktreeWithIgnoredData(repo, "feat/ignored-data-2", "igndata2")
+
+    const salvageRoot = await mkdtemp(join(tmpdir(), "wt-gc-ign-salvage-"))
+    cleanupPaths.push(salvageRoot)
+    const forge = new FakeForgeClient([pr({ number: 602, headRefOid: tip, headRefName: "feat/ignored-data-2" })])
+    const memo = new InMemoryVerdictMemoStore()
+    const plan = await planGc({ repoRoot: repo, repoName: "test-repo", forge, memo, defaultBranchRef: "main", now: FROZEN_NOW })
+    const outcomes = await applyGc(plan, {
+      repoRoot: repo,
+      repoName: "test-repo",
+      forge,
+      memo,
+      defaultBranchRef: "main",
+      salvageDirty: true,
+      salvageRoot,
+      now: FROZEN_NOW,
+    })
+    const outcome = outcomes.find((o) => o.path === wtPath) as Extract<GcApplyOutcome, { result: "salvaged" }>
+    expect(outcome?.result).toBe("salvaged")
+    const manifest = JSON.parse(await readFile(join(outcome.salvageDir, "MANIFEST.json"), "utf8"))
+    expect(manifest.ignoredFiles).toEqual(["data/config.json"])
+    expect(await readFile(join(outcome.salvageDir, "ignored", "data", "config.json"), "utf8")).toBe("irreplaceable\n")
+    const wtList = await execGit(repo, ["worktree", "list", "--porcelain"])
+    expect(wtList.stdout).not.toContain(wtPath)
+  })
+
+  it("ignored node_modules stays clean under the default patterns but counts as dirt with ignoredArtifacts: []", async () => {
+    const repo = await makeRepo()
+    cleanupPaths.push(repo)
+    await writeFile(join(repo, ".gitignore"), "node_modules\n")
+    await execGit(repo, ["add", ".gitignore"])
+    await execGit(repo, ["commit", "-m", "gitignore"])
+    await makeMerged(repo, "feat/ignored-nm")
+    const tip = await headSha(repo, "feat/ignored-nm")
+    const wtPath = join(repo, "..", `ignnm-${Math.random().toString(36).slice(2)}`)
+    cleanupPaths.push(wtPath)
+    await addWorktree(repo, wtPath, [], "feat/ignored-nm")
+    await mkdir(join(wtPath, "node_modules"), { recursive: true })
+    await writeFile(join(wtPath, "node_modules", "dep.js"), "module.exports = 1\n")
+
+    const forge = new FakeForgeClient([pr({ number: 603, headRefOid: tip, headRefName: "feat/ignored-nm" })])
+    const memo = new InMemoryVerdictMemoStore()
+    const defaults = await planGc({ repoRoot: repo, repoName: "test-repo", forge, memo, defaultBranchRef: "main", now: FROZEN_NOW })
+    expect(defaults.find((e) => e.path === wtPath)?.class).toBe("reclaim")
+
+    const strict = await planGc({ repoRoot: repo, repoName: "test-repo", forge, memo, defaultBranchRef: "main", now: FROZEN_NOW, ignoredArtifacts: [] })
+    const strictEntry = strict.find((e) => e.path === wtPath)
+    expect(strictEntry?.tree).toMatchObject({ state: "dirty", preciousIgnored: ["node_modules/"] })
+    expect(strictEntry?.class).toBe("salvage")
+  })
+
+  it("an emptied checkout holding an ignored data/ stays salvage — a no-work proof never sees ignored files", async () => {
+    const repo = await makeRepo()
+    cleanupPaths.push(repo)
+    // The ignore rule lives in `.git/info/exclude`, not a tracked .gitignore:
+    // this fixture deletes EVERY tracked file below, which would also delete
+    // the tracked rule and un-ignore data/ mid-test.
+    await writeFile(join(repo, ".git", "info", "exclude"), "data/\n")
+    await makeMerged(repo, "feat/emptied-ignored")
+    const tip = await headSha(repo, "feat/emptied-ignored")
+    const wtPath = await makeWorktreeWithIgnoredData(repo, "feat/emptied-ignored", "ignempty")
+    // Every HEAD file deleted from the working tree — the exact shape
+    // `proveDirtCarriesNoWork` explains as `emptied-checkout` when it cannot
+    // see the ignored data/ next to it.
+    for (const tracked of ["README.md", "a.txt"]) {
+      await rm(join(wtPath, tracked), { force: true })
+    }
+
+    const forge = new FakeForgeClient([pr({ number: 604, headRefOid: tip, headRefName: "feat/emptied-ignored" })])
+    const memo = new InMemoryVerdictMemoStore()
+    const plan = await planGc({ repoRoot: repo, repoName: "test-repo", forge, memo, defaultBranchRef: "main", now: FROZEN_NOW })
+    const entry = plan.find((e) => e.path === wtPath)
+    expect(entry?.class).toBe("salvage")
+    expect(entry?.reclaimReason).toBeUndefined()
+  })
+
+  it("a fresh worktree holding an ignored data/ directory holds", async () => {
+    const repo = await makeRepo()
+    cleanupPaths.push(repo)
+    await writeFile(join(repo, ".gitignore"), "data/\n")
+    await execGit(repo, ["add", ".gitignore"])
+    await execGit(repo, ["commit", "-m", "gitignore"])
+    const wtPath = join(repo, "..", `ignfresh-${Math.random().toString(36).slice(2)}`)
+    cleanupPaths.push(wtPath)
+    await addWorktree(repo, wtPath, ["-b", "wt/fresh-ignored-data"], "main")
+    await mkdir(join(wtPath, "data"), { recursive: true })
+    await writeFile(join(wtPath, "data", "config.json"), "irreplaceable\n")
+
+    const forge = new UnreachableForgeClient("must not be called")
+    const memo = new InMemoryVerdictMemoStore()
+    const plan = await planGc({ repoRoot: repo, repoName: "test-repo", forge, memo, defaultBranchRef: "main", now: FROZEN_NOW })
+    const entry = plan.find((e) => e.path === wtPath)
+    expect(entry?.tree).toMatchObject({ state: "dirty" })
+    expect(entry?.class).toBe("hold")
+  })
+})

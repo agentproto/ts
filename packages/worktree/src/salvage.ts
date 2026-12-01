@@ -36,6 +36,13 @@ export interface SalvageManifest {
   symlinks?: Array<{ path: string; target: string }>
   /** Untracked entries that cannot be byte-copied (socket, fifo, device): listed, not archived, so one of them cannot block the whole salvage. */
   skippedEntries?: Array<{ path: string; kind: string }>
+  /**
+   * Gitignored entries the caller named as too valuable to lose (gc's
+   * `preciousIgnored` — collapsed units, a directory may stand for a whole
+   * tree). Archived under `ignored/` exactly like `untrackedFiles`. Absent
+   * in older manifests and when the caller named none.
+   */
+  ignoredFiles?: string[]
   /** Whether `changes.patch` has any content (tracked-file changes existed). */
   hasPatch: boolean
   provenance: ProvenanceInfo
@@ -59,6 +66,16 @@ export interface SalvageWorktreeInput {
   now?: () => string
   /** Override for `~/.agentproto/worktree-salvage` — tests use a temp dir. */
   salvageRoot?: string
+  /**
+   * Gitignored entries to archive as well (gc's `preciousIgnored` — the
+   * ignored paths that are NOT reconstructible artifacts). `listUntrackedFiles`
+   * deliberately skips ignored files, so the caller names them here; a
+   * directory entry (collapsed unit, trailing slash) archives recursively via
+   * `archiveEntry`, exactly like a nested repo. Absent ⇒ ignored files are
+   * not archived (today's behavior, kept for non-gc callers of
+   * `worktree archive`).
+   */
+  ignoredEntries?: readonly string[]
 }
 
 export interface SalvageResult {
@@ -154,11 +171,12 @@ export async function salvageWorktree(input: SalvageWorktreeInput): Promise<Salv
     await writeFileSynced(join(dir, "changes.patch"), patch)
 
     const untrackedFiles: string[] = []
+    const ignoredFiles: string[] = []
     const symlinks: Array<{ path: string; target: string }> = []
     const skippedEntries: Array<{ path: string; kind: string }> = []
-    const archiveEntry = async (relPath: string, top: boolean): Promise<void> => {
+    const archiveEntry = async (relPath: string, top: boolean, subdir: string, collect: (relPath: string) => void): Promise<void> => {
       const src = join(input.worktreePath, relPath)
-      const dest = join(dir, "untracked", relPath)
+      const dest = join(dir, subdir, relPath)
       let st
       try {
         st = await lstat(src)
@@ -178,16 +196,27 @@ export async function salvageWorktree(input: SalvageWorktreeInput): Promise<Salv
         await mkdir(dirname(dest), { recursive: true })
         await copyFile(src, dest)
         await fsyncFile(dest)
-        untrackedFiles.push(relPath)
+        collect(relPath)
       } else if (st.isDirectory()) {
-        // e.g. an untracked nested git repo, which git lists as a single `dir/` entry.
+        // e.g. an untracked nested git repo, or a collapsed ignored unit.
         await mkdir(dest, { recursive: true })
-        for (const name of (await readdir(src)).sort()) await archiveEntry(`${relPath}/${name}`, false)
+        for (const name of (await readdir(src)).sort()) await archiveEntry(`${relPath}/${name}`, false, subdir, collect)
       } else {
         skippedEntries.push({ path: relPath, kind: entryKind(st) })
       }
     }
-    for (const entry of untrackedEntries) await archiveEntry(entry.replace(/\/+$/, ""), true)
+    for (const entry of untrackedEntries) await archiveEntry(entry.replace(/\/+$/, ""), true, "untracked", (p) => untrackedFiles.push(p))
+    // Ignored-but-precious entries: byte-copied under `ignored/` (not
+    // `untracked/`) so a manifest's two classes stay distinguishable on
+    // disk; a collapsed directory entry archives its whole subtree via the
+    // same recursion, and every FILE lands in `ignoredFiles` individually —
+    // the same shape `untrackedFiles` has, so restore is symmetric.
+    // fsynced like everything else — this is the durability barrier for
+    // bytes git never tracked at all.
+    const ignoredEntries = input.ignoredEntries ?? []
+    for (const entry of ignoredEntries) {
+      await archiveEntry(entry.replace(/\/+$/, ""), true, "ignored", (p) => ignoredFiles.push(p))
+    }
 
     const manifest: SalvageManifest = {
       repo: input.repoName,
@@ -197,6 +226,7 @@ export async function salvageWorktree(input: SalvageWorktreeInput): Promise<Salv
       untrackedFiles,
       ...(symlinks.length ? { symlinks } : {}),
       ...(skippedEntries.length ? { skippedEntries } : {}),
+      ...(ignoredFiles.length ? { ignoredFiles } : {}),
       hasPatch: patch.length > 0,
       provenance,
       ...(input.branchDecision ? { branchDecision: input.branchDecision } : {}),
@@ -234,16 +264,18 @@ export async function restoreSalvage(
   const exists = (p: string) => lstat(p).then(() => true, () => false)
   let files = 0
   let links = 0
-  for (const relPath of manifest.untrackedFiles) {
+  const copyBack = async (relPath: string, subdir: string): Promise<void> => {
     const dest = join(targetPath, relPath)
     if (await exists(dest)) {
       skipped.push(relPath)
-      continue
+      return
     }
     await mkdir(dirname(dest), { recursive: true })
-    await copyFile(join(salvageDir, "untracked", relPath), dest, constants.COPYFILE_EXCL)
+    await copyFile(join(salvageDir, subdir, relPath), dest, constants.COPYFILE_EXCL)
     files++
   }
+  for (const relPath of manifest.untrackedFiles) await copyBack(relPath, "untracked")
+  for (const relPath of manifest.ignoredFiles ?? []) await copyBack(relPath, "ignored")
   for (const link of manifest.symlinks ?? []) {
     const dest = join(targetPath, link.path)
     if (await exists(dest)) {

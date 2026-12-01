@@ -118,6 +118,7 @@ Usage:
                                      [--keep-branch] [--force] [--json]
   agentproto worktree gc      [--repo <dir>] [--apply] [--salvage-dirty]
                                      [--include-detached] [--noise <path,...>]
+                                     [--ignored-artifacts <name,...>]
                                      [--active-minutes <n>] [--concurrency <n>] [--json]
   agentproto worktree --help
 
@@ -185,6 +186,12 @@ Usage:
             package.json changed; pass --noise "" to disable, or --noise
             pnpm-lock.yaml to treat it as noise unconditionally): a worktree
             dirty only on those counts as clean.
+            --ignored-artifacts lists the basenames (and *.ext globs) of
+            GITIGNORED entries that are reconstructible build artifacts
+            (default: node_modules, dist, build, .turbo, caches — the engine's
+            built-in list). A worktree holding ignored entries matching NO
+            pattern counts as dirty — it salvages (or holds) instead of being
+            reclaimed as clean; pass "" to treat every ignored entry as dirt.
             A worktree with a live session (the daemon's session registry: any
             alive session whose cwd is the worktree or under it) is never
             reclaimed, and neither is one with a file written within
@@ -724,6 +731,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     includeDetached,
     protectedPaths,
     noisePaths,
+    ignoredArtifacts,
     activeMinutes,
     expectedPlan,
     reviewedPaths,
@@ -759,6 +767,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
             protectedPaths,
             liveSessionCwds: protectedPaths,
             ...(noisePaths ? { noisePaths } : {}),
+            ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
             ...(activeMinutes !== undefined ? { activeMinutes } : {}),
           })
 
@@ -777,6 +786,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
       protectedPaths,
       liveSessionCwds: protectedPaths,
       ...(noisePaths ? { noisePaths } : {}),
+      ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
       ...(activeMinutes !== undefined ? { activeMinutes } : {}),
       // Same store and repo key `branch_gc` reads its verdicts from.
       ...(reviewedPaths?.length ? { reviewed: { paths: reviewedPaths, verdicts: new FileBranchVerdictStore() } } : {}),
@@ -1393,6 +1403,7 @@ async function runGc(args: readonly string[]): Promise<number> {
       "salvage-dirty": { type: "boolean" },
       "include-detached": { type: "boolean" },
       noise: { type: "string" },
+      "ignored-artifacts": { type: "string" },
       "active-minutes": { type: "string" },
       concurrency: { type: "string" },
       json: { type: "boolean" },
@@ -1409,6 +1420,10 @@ async function runGc(args: readonly string[]): Promise<number> {
   }
   const noisePaths =
     values.noise === undefined ? undefined : values.noise.split(",").map((p) => p.trim()).filter(Boolean)
+  const ignoredArtifacts =
+    values["ignored-artifacts"] === undefined
+      ? undefined
+      : values["ignored-artifacts"].split(",").map((p) => p.trim()).filter(Boolean)
   let activeMinutes: number | undefined
   if (values["active-minutes"] !== undefined) {
     const parsed = Number(values["active-minutes"])
@@ -1453,6 +1468,7 @@ async function runGc(args: readonly string[]): Promise<number> {
     ...(concurrency !== undefined ? { concurrency } : {}),
     ...(liveSessionCwds ? { liveSessionCwds, protectedPaths: liveSessionCwds } : {}),
     ...(noisePaths ? { noisePaths } : {}),
+    ...(ignoredArtifacts !== undefined ? { ignoredArtifacts } : {}),
     ...(activeMinutes !== undefined ? { activeMinutes } : {}),
   })
 
@@ -1471,6 +1487,7 @@ async function runGc(args: readonly string[]): Promise<number> {
     salvageDirty,
     ...(liveSessionCwds ? { liveSessionCwds, protectedPaths: liveSessionCwds } : {}),
     ...(noisePaths ? { noisePaths } : {}),
+    ...(ignoredArtifacts !== undefined ? { ignoredArtifacts } : {}),
     ...(activeMinutes !== undefined ? { activeMinutes } : {}),
   })
   printGcOutcomes(outcomes, Boolean(values.json))
