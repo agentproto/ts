@@ -14,6 +14,11 @@ export {
 } from "./selection.js"
 export { startRealtime } from "./realtime.js"
 export {
+  createLogicalTurnEnd,
+  type LogicalTurnEndOptions,
+  type LogicalTurnEndHandle,
+} from "./logical-turn-end.js"
+export {
   startCascade,
   ttsModeFromEnv,
   ttsTransportFromEnv,

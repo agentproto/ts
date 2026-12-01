@@ -1,5 +1,6 @@
 export * from "./fakes.js"
 export * from "./conformance.js"
 export * from "./recorded.js"
+export * from "./duplex.js"
 export { voiceBillingGateConformanceCases, type VoiceGateConformanceContext, type VoiceGateConformanceCase } from "./billing-gate-conformance.js"
 export * from "./processor-contract.js"

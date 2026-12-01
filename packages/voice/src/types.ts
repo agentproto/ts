@@ -244,6 +244,8 @@ export interface VoiceSessionCapabilities {
   functionCalling: boolean
   say: boolean
   languages: readonly string[]
+  /** What actually ran, when the provider declares duplex capabilities. */
+  duplex?: RealtimeDuplexCapabilities
 }
 
 export type VoiceEngineId = "realtime" | "cascade"
@@ -286,6 +288,72 @@ export interface RealtimeCapabilities {
   languages: readonly string[]
   inputSampleRates: readonly number[]
   outputSampleRate: number
+  /** Duplex descriptor, when the provider declares one. Pure data. */
+  duplex?: RealtimeDuplexCapabilities
+}
+
+// ── Duplex capabilities (declarative) ───────────────────────────────
+
+/**
+ * How the vendor takes turns: `full` listens while it speaks, `vadTurns`
+ * detects turns server-side with barge-in cancellation, `pipeline` is an
+ * orchestrated STT-LLM-TTS chain.
+ */
+export type DuplexMode = "full" | "vadTurns" | "pipeline"
+
+/** One audio format the vendor accepts or produces, e.g. `audio/pcm` 24 kHz. */
+export interface RealtimeDuplexAudioFormat {
+  /** A mime type, such as `audio/pcm` or `audio/pcmu`. */
+  encoding: string
+  sampleRate: number
+}
+
+/**
+ * A transport the vendor offers. The known names are listed; a provider may
+ * report others (the field is open, the kit does not interpret it).
+ */
+export type RealtimeDuplexTransport = "websocket" | "webrtc" | "sip" | "udp" | (string & {})
+
+/**
+ * How a realtime provider behaves in duplex, declared by the provider
+ * package. STRICTLY declarative: the kit runs no logic based on it. It is
+ * data for hosts that need to know what to expect (a UI that shows who can
+ * be barged in on, a billing layer that needs the transcript source, a
+ * picker between providers) and for the duplex comparison harness.
+ * `VoiceSessionCapabilities.duplex` carries what actually ran.
+ */
+export interface RealtimeDuplexCapabilities {
+  /** The conversation model (`DuplexMode`). */
+  duplexMode: DuplexMode
+  /** The model hears the user while it speaks. */
+  listensWhileSpeaking: boolean
+  /** A user interjection counts for turn-taking (`false`: ignored, the behaviour of trained full-duplex models). */
+  userInterjectionsTakeTurn: boolean
+  /** The model can produce backchannels or interjections while the user speaks. */
+  modelInterjections: boolean
+  /** Who cuts an assistant turn: the app stops local playback / the server emits an interruption event / the model stops itself in the stream. */
+  interruption: "client" | "server" | "inModel"
+  /** The server cancels the in-flight reply (a `response.canceled`-style event). */
+  serverCancel: boolean
+  /** Turn end is a vendor event (`native`) or the kit's silence heuristic (`logical`, `createLogicalTurnEnd`). */
+  turnEnd: "native" | "logical"
+  /** User transcription comes from the vendor (`native`) or an external STT the host wires in. */
+  transcription: "native" | "external"
+  /** `injectContext` is available. */
+  contextInjection: boolean
+  tools: "native" | "delegated" | "none"
+  /** Pure data (BCP-47); no kit logic attaches to it. */
+  languages: readonly string[]
+  /** Input and output audio formats; consistent with `inputSampleRates`/`outputSampleRate`. */
+  audio: {
+    input: readonly RealtimeDuplexAudioFormat[]
+    output: readonly RealtimeDuplexAudioFormat[]
+  }
+  /** Transports the vendor offers. */
+  transport: readonly RealtimeDuplexTransport[]
+  voices: { catalog: boolean; cloning: boolean }
+  /** Where speech is detected: the model itself, the server, the client, or a custom VAD the host wires in. */
+  vad: "model" | "server" | "client" | "custom"
 }
 
 export interface RealtimeProvider {
