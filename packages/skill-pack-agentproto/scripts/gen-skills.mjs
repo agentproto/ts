@@ -78,7 +78,7 @@ async function listMarkdown(dir) {
  * Pure staging: returns `{ files: Map<relPath, content>, manifest }`-like data
  * written by `generate`. Kept separate from disk reads where possible.
  */
-export async function generate({ packageDir, surface, families, legacy, log = () => {} }) {
+export async function generate({ packageDir, surface, families, log = () => {} }) {
   const srcSkills = join(packageDir, "src", "skills")
   const genDir = join(packageDir, "dist", "gen")
   const outSkills = join(genDir, "skills")
@@ -122,7 +122,7 @@ export async function generate({ packageDir, surface, families, legacy, log = ()
   // 2. The index skill and its reference pages.
   const indexDir = join(outSkills, INDEX)
   await mkdir(join(indexDir, "reference"), { recursive: true })
-  await writeFile(join(indexDir, "SKILL.md"), renderIndexSkill({ families, surface, legacy, claims }))
+  await writeFile(join(indexDir, "SKILL.md"), renderIndexSkill({ families, claims }))
   for (const doc of families) {
     await writeFile(join(indexDir, "reference", `${doc.family}.md`), renderReferencePage(doc, surface))
   }
@@ -178,7 +178,6 @@ async function main() {
     packageDir,
     surface,
     families: docs.TOOL_FAMILY_DOCS,
-    legacy: docs.LEGACY_UNDOCUMENTED_TOOLS,
     log: (m) => process.stdout.write(`${m}\n`),
   })
 }

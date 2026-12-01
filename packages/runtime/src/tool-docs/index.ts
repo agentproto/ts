@@ -1,6 +1,6 @@
 /**
  * Tool family docs. Pure data, exported as `@agentproto/runtime/tool-docs`.
- * A tool is documented here, or listed in `LEGACY_UNDOCUMENTED_TOOLS`, never both.
+ * Every daemon tool is documented in exactly one family.
  */
 import { authProfileToolDoc } from "./auth-profile.js"
 import { catalogToolDoc } from "./catalog.js"
@@ -62,7 +62,6 @@ import { workspaceBrainToolDoc } from "./workspace-brain.js"
 import type { ToolFamilyDoc } from "./types.js"
 import { worktreeToolDoc } from "./worktree.js"
 
-export { LEGACY_UNDOCUMENTED_TOOLS } from "./legacy.js"
 export { isDeprecatedDescription, missingKeys } from "./check-helpers.js"
 export { defineToolFamilyDoc } from "./types.js"
 export type {

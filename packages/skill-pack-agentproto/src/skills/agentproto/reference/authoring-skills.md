@@ -108,7 +108,7 @@ The staging step (`scripts/gen-skills.mjs`) replaces that line with the family
 block and writes `dist/gen/`. It also:
 
 - writes the `ap-tool-index` skill with one `reference/<family>.md` page per
-  family and a "Not yet documented" list for tools without a doc;
+  family;
 - fills the tool count and the skills table of the master card from the markers
   `<!-- gen:tool-count -->` and `<!-- gen:skills-table -->`;
 - writes the derived `dist/gen/manifest.json`, which

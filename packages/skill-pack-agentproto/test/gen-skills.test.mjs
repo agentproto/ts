@@ -19,7 +19,7 @@ function skill(name, body, description = `The ${name} skill. Second sentence.`) 
 }
 const read = (...p) => readFileSync(join(dir, "dist", "gen", ...p), "utf8")
 const run = () =>
-  generate({ packageDir: dir, surface, families: [widgetDoc, gadgetDoc], legacy: ["orphan_tool"] })
+  generate({ packageDir: dir, surface, families: [widgetDoc, gadgetDoc] })
 
 beforeEach(() => {
   writeFileSync(join(dir, "manifest.json"), JSON.stringify({ name: "p", description: "d", skills: ["zeta"] }))
@@ -37,7 +37,7 @@ describe("gen-skills", () => {
     expect(zeta).not.toContain("<!--")
     expect(claims).toEqual({ widget: "zeta" })
     expect(read("skills", "ap-tool-index", "SKILL.md")).toContain("Dedicated skill: `zeta`")
-    expect(read("skills", "ap-tool-index", "SKILL.md")).toContain("`orphan_tool`")
+    expect(read("skills", "ap-tool-index", "SKILL.md")).not.toContain("Not yet documented")
     expect(existsSync(join(dir, "dist", "gen", "skills", "ap-tool-index", "reference", "gadget.md"))).toBe(true)
     expect(read("skills", "agentproto", "SKILL.md")).toContain("| `alpha` | The alpha skill. |")
     expect(manifest.skills).toEqual(["zeta", "agentproto", "alpha", "ap-tool-index"])

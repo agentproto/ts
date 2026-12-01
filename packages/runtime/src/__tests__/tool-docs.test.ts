@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
 import { bootToolSurface, type ToolSurfaceHandle } from "../tool-surface.js"
-import { isDeprecatedDescription, LEGACY_UNDOCUMENTED_TOOLS, missingKeys, TOOL_FAMILY_DOCS } from "../tool-docs/index.js"
+import { isDeprecatedDescription, missingKeys, TOOL_FAMILY_DOCS } from "../tool-docs/index.js"
 import type { ToolFamilyDoc } from "../tool-docs/types.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -52,30 +52,19 @@ function deprecatedFields(args: unknown, schema: unknown, path = ""): string[] {
 
 describe("tool docs: partition", () => {
   const documented = TOOL_FAMILY_DOCS.flatMap(d => Object.keys(d.tools))
-  const legacy = [...LEGACY_UNDOCUMENTED_TOOLS]
   const known = new Set<string>(DAEMON_TOOL_NAMES)
 
-  it("lists no unknown tool name", () => {
-    expect([...documented, ...legacy].filter(n => !known.has(n))).toEqual([])
+  it("documents no unknown tool name", () => {
+    expect(documented.filter(n => !known.has(n))).toEqual([])
   })
 
-  it("never documents a tool twice or lists it twice", () => {
+  it("never documents a tool twice", () => {
     expect(documented.filter((n, i) => documented.indexOf(n) !== i)).toEqual([])
-    expect(legacy.filter((n, i) => legacy.indexOf(n) !== i)).toEqual([])
   })
 
-  it("puts every daemon tool in exactly one place (doc xor legacy)", () => {
+  it("documents every daemon tool", () => {
     const inDoc = new Set(documented)
-    const inLegacy = new Set(legacy)
-    expect(DAEMON_TOOL_NAMES.filter(n => inDoc.has(n) && inLegacy.has(n)), "in both").toEqual([])
-    expect(DAEMON_TOOL_NAMES.filter(n => !inDoc.has(n) && !inLegacy.has(n)), "in neither").toEqual([])
-  })
-
-  it("keeps the legacy list sorted, one entry per line (the CI guard parses it that way)", () => {
-    expect(legacy).toEqual([...legacy].sort())
-    const text = readFileSync(resolve(here, "../tool-docs/legacy.ts"), "utf8")
-    const lines = text.split("\n").filter(l => /^\s+"[a-z0-9_]+",$/.test(l))
-    expect(lines.length).toBe(legacy.length)
+    expect(DAEMON_TOOL_NAMES.filter(n => !inDoc.has(n)), "without a family doc").toEqual([])
   })
 
   it("declares distinct, non-empty family ids", () => {

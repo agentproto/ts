@@ -796,13 +796,6 @@ jobs:
       - name: Run provenance-footer check tests
         run: node --test scripts/check-provenance-footer.test.mjs
 
-      # LEGACY_UNDOCUMENTED_TOOLS may only shrink: fail when a name is added
-      # relative to main. Skips while the file does not exist.
-      - name: Check the legacy undocumented-tools list only shrinks
-        run: |
-          node --test scripts/check-tool-docs-legacy.test.mjs
-          node scripts/check-tool-docs-legacy.mjs --base origin/main
-
       - name: Check scratch docs, AI-attribution trailers, and provenance footer
         # Pass PR_TITLE via env, not inline `${{ … }}` interpolation — see the
         # changeset-check step above for why (shell injection via backticks).

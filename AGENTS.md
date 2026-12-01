@@ -264,9 +264,8 @@ gate when you genuinely want CI to write it.
 **Tool family docs (`packages/runtime/src/tool-docs/`).** Two review rules:
 touching a tool's code (its schema, description or behavior) means re-reading
 its family doc and fixing it if it went stale (the tests catch a schema drift,
-not a behavior change); and never add a name to `LEGACY_UNDOCUMENTED_TOOLS`:
-the list only shrinks, a new tool ships with its family doc
-(`scripts/check-tool-docs-legacy.mjs` refuses an added line).
+not a behavior change); and a new tool ships with its family doc: the
+partition test in `tool-docs.test.ts` fails for a tool no family documents.
 
 **Don't stamp `[agentflow-reviewed]`** in a commit message, and don't run
 `review:ai --stamp` locally, unless a human explicitly told you to. That
