@@ -68,7 +68,7 @@ export const commandsToolDoc = defineToolFamilyDoc({
           outcome: "The most recent invocations spawned with that cwd, each with its `sessionId`.",
         },
       ],
-      returns: "One result, or a list of `{ sessionId, ... }` results (default 50, max 500).",
+      returns: "With `sessionId`: `{ entry }`. Without: `{ entries }`, a list of `{ sessionId, ... }` results (default 50, max 500) with no cursor.",
       pitfalls: ["`cwd` and `lastN` are ignored when a `sessionId` is given."],
     },
   },

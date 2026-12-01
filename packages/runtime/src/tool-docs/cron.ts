@@ -111,7 +111,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         {
           label: "All jobs, compact",
           args: { limit: 20 },
-          outcome: "Rows: `id`, `label`, `schedule`, `active`, `nextRunAt`, `lastRunAt`, `lastOk`, `health` (outcome, `consecutiveFailures`, `pausedReason`).",
+          outcome: "Rows: `id`, `label`, `schedule`, `recurring`, `active`, `notify`, `finished`, `nextRunAt`, `lastRunAt`, `lastOk`, `health` (outcome, `consecutiveFailures`, `pausedReason`), and the lifetime guards `ownedBy`, `expiresAt`, `createdBy`.",
         },
       ],
       returns: "Rows and `nextCursor`; the action and `lastResult` need `full: true`.",
