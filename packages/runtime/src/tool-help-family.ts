@@ -50,7 +50,7 @@ export function suggestToolNames(name: string, limit = MAX_TOOL_SUGGESTIONS): st
     .map(entry => entry.tool)
 }
 
-/** True when `name` is a real daemon tool (so a missing doc is not a wrong name). */
+/** True when `name` is a real daemon tool name. Public helper; the help paths no longer call it, since every tool has a family doc. */
 export function isKnownDaemonTool(name: string): boolean {
   return (DAEMON_TOOL_NAMES as readonly string[]).includes(name)
 }

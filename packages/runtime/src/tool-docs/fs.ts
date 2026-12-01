@@ -119,7 +119,7 @@ export const fsToolDoc = defineToolFamilyDoc({
       ],
       returns: "The text `ok`, also when the path did not exist.",
       pitfalls: [
-        "The description says \"file or empty directory\" but the removal is recursive and forced: a directory is deleted with everything in it, and a missing path is not an error.",
+        "A directory is deleted recursively, with everything in it, and a missing path is not an error.",
         "There is no trash and no confirmation: check the path with `directory_list` first.",
       ],
     },
