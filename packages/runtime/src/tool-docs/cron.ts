@@ -1,0 +1,143 @@
+import { defineToolFamilyDoc } from "./types.js"
+
+/**
+ * Sources: `orchestration-tools.ts` (every `cron_*` claim and the action
+ * schema), `docs/cli/verbs/cron.md` (CLI), `tool-profiles.ts` (profile).
+ */
+export const cronToolDoc = defineToolFamilyDoc({
+  family: "cron",
+  title: "Scheduled jobs (cron)",
+  summary:
+    "Schedule a command, a new agent, a session re-prompt or a daemon tool on a 5-field cron expression, then pause, test, inspect and remove the job.",
+  whenToUse: [
+    "Run a check or a script on a schedule, or once at a given time.",
+    "Wake a long-lived session with a periodic check-in prompt.",
+    "Find out why a scheduled job stopped producing results.",
+  ],
+  workflow: [
+    "Call `cron_create` with `schedule` and one `action`; keep the `jobId` and read `nextRunAt`.",
+    "Test it with `cron_run` (fires now, bypassing the schedule) and read the result.",
+    "Watch `cron_list` (`health`, `lastOk`) and `cron_runs` for the fire history.",
+    "Change it with `cron_update` (set `active: false` to pause) or remove it with `cron_delete`.",
+  ],
+  cliCommands: [
+    {
+      verb: "cron",
+      command: "agentproto cron add --schedule \"0 9 * * 1-5\" --command pnpm --args test --label weekday-tests",
+      note: "Same jobs from a shell: `cron add|list|remove|run`.",
+    },
+  ],
+  seeAlso: ["routines", "commands", "ap-cron"],
+  tools: {
+    cron_create: {
+      effect: "external",
+      examples: [
+        {
+          label: "Weekday command at 09:00, quiet unless it fails",
+          args: {
+            schedule: "0 9 * * 1-5",
+            label: "weekday-tests",
+            action: { kind: "command", command: "pnpm", args: ["test"], cwd: "/path/to/repo", timeoutMs: 300000 },
+            notify: "onFailure",
+          },
+          outcome: "Returns `{ jobId, ..., nextRunAt }`. Followers are woken only by a non-zero exit.",
+        },
+        {
+          label: "Spawn a fresh agent every night",
+          args: {
+            schedule: "0 2 * * *",
+            timezone: "Europe/Paris",
+            label: "nightly-triage",
+            action: { kind: "agent", harness: "claude-code", cwd: "/path/to/repo", prompt: "Triage the open issues and summarise them." },
+          },
+          outcome: "Each fire spawns a new session; `agent` takes the `agent_start` fields (not `wait`).",
+        },
+        {
+          label: "Re-prompt a running session by label, once",
+          args: {
+            schedule: "30 14 1 12 *",
+            recurring: false,
+            action: { kind: "prompt-session", agent: "supervisor", prompt: "Check in: status of the migration?" },
+          },
+          outcome:
+            "The label is resolved to the live session carrying it when the job fires, so it survives a relaunch under a new id. After one fire the job deactivates.",
+        },
+        {
+          label: "Call a daemon tool on a schedule",
+          args: { schedule: "0 3 * * 0", action: { kind: "tool", tool: "worktree_gc", inputs: {} } },
+          outcome: "Calls the tool in-process each fire.",
+        },
+      ],
+      returns: "`jobId` and `nextRunAt`.",
+      pitfalls: [
+        "The job is persistent: it survives daemon restarts, and fires missed during downtime are not backfilled.",
+        "`schedule` is in local time unless `timezone` is set. A session-created job is owned by that session and expires after 7 days unless `expiresAt` is set; an operator job never expires.",
+        "A `command` action must be allowlisted (`.agentproto/allowed-commands.json`). A `tool` action may not be a `cron_*` or `create_*` / `delete_*` tool.",
+        "A job is paused after `maxConsecutiveFailures` non-productive runs (default 2); resume it with `cron_update { active: true }`.",
+        "A `prompt-session` action needs exactly one of `sessionId` and `agent`.",
+      ],
+    },
+    cron_update: {
+      effect: "write",
+      examples: [
+        {
+          label: "Pause a job",
+          args: { jobId: "cron_0196a1b2", active: false },
+          outcome: "Returns the updated job; it stops firing until resumed.",
+        },
+        {
+          label: "Change the schedule and clear the expiry",
+          args: { jobId: "cron_0196a1b2", schedule: "0 8 * * 1-5", expiresAt: null },
+          outcome: "`null` clears the expiry: the job never expires.",
+        },
+      ],
+      returns: "The updated job record.",
+      pitfalls: ["`label`, `timezone` and `notify` accept `null` to clear them."],
+    },
+    cron_delete: {
+      effect: "write",
+      examples: [
+        {
+          label: "Remove a job",
+          args: { jobId: "cron_0196a1b2" },
+          outcome: "Returns `{ ok: true, jobId }`.",
+        },
+      ],
+      returns: "`ok` and `jobId`; an unknown id is an error.",
+    },
+    cron_list: {
+      effect: "read",
+      examples: [
+        {
+          label: "All jobs, compact",
+          args: { limit: 20 },
+          outcome: "Rows: `id`, `label`, `schedule`, `active`, `nextRunAt`, `lastRunAt`, `lastOk`, `health` (outcome, `consecutiveFailures`, `pausedReason`).",
+        },
+      ],
+      returns: "Rows and `nextCursor`; the action and `lastResult` need `full: true`.",
+    },
+    cron_run: {
+      effect: "external",
+      examples: [
+        {
+          label: "Fire a job now to test it",
+          args: { jobId: "cron_0196a1b2" },
+          outcome: "Runs the action immediately, bypassing the schedule, and returns `{ jobId, result }`.",
+        },
+      ],
+      returns: "`result`: the job's last result.",
+      pitfalls: ["It really runs the action: a `command` or `agent` job does its work."],
+    },
+    cron_runs: {
+      effect: "read",
+      examples: [
+        {
+          label: "Fire history of one job",
+          args: { jobId: "cron_0196a1b2", limit: 10 },
+          outcome: "Newest first, with a `nextCursor` for the next page.",
+        },
+      ],
+      returns: "Run records and `nextCursor`.",
+    },
+  },
+})

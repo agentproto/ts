@@ -16,6 +16,11 @@ import { prToolDoc } from "./pr.js"
 import { quotaToolDoc } from "./quota.js"
 import { reviewToolDoc } from "./review.js"
 import { sentinelToolDoc } from "./sentinel.js"
+import { commandsToolDoc } from "./commands.js"
+import { cronToolDoc } from "./cron.js"
+import { routinesToolDoc } from "./routines.js"
+import { terminalsToolDoc } from "./terminals.js"
+import { workflowsToolDoc } from "./workflows.js"
 import type { ToolFamilyDoc } from "./types.js"
 import { worktreeToolDoc } from "./worktree.js"
 
@@ -47,4 +52,9 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   reviewToolDoc,
   sentinelToolDoc,
   worktreeToolDoc,
+  workflowsToolDoc,
+  cronToolDoc,
+  routinesToolDoc,
+  commandsToolDoc,
+  terminalsToolDoc,
 ]
