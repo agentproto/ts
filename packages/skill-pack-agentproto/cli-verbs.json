@@ -1,5 +1,7 @@
 {
   "journeyFamilies": [
+    "account-health",
+    "account-slots",
     "branch-gc",
     "desktop",
     "devices",
@@ -7,13 +9,11 @@
     "maintain",
     "pairing",
     "pr",
+    "quota",
     "review",
     "worktree"
   ],
   "verbs": {
-    "accounts": {
-      "exception": "no skill presents this verb yet"
-    },
     "acp": {
       "exception": "protocol entry point started by editors, not run by an agent"
     },
@@ -111,9 +111,6 @@
       "exception": "no skill presents this verb yet"
     },
     "provider-preset": {
-      "exception": "no skill presents this verb yet"
-    },
-    "quota": {
       "exception": "no skill presents this verb yet"
     },
     "remote": {
