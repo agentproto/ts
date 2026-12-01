@@ -41,6 +41,10 @@ import { sessionArtifactsToolDoc } from "./session-artifacts.js"
 import { sessionControlToolDoc } from "./session-control.js"
 import { sessionFollowsToolDoc } from "./session-follows.js"
 import { sessionObserveToolDoc } from "./session-observe.js"
+import { mcpAppsToolDoc } from "./mcp-apps.js"
+import { mcpImportToolDoc } from "./mcp-import.js"
+import { skillImportToolDoc } from "./skill-import.js"
+import { toolAuthoringToolDoc } from "./tool-authoring.js"
 import type { ToolFamilyDoc } from "./types.js"
 import { worktreeToolDoc } from "./worktree.js"
 
@@ -70,6 +74,10 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   appToolDoc,
   appDataToolDoc,
   appUiToolDoc,
+  mcpAppsToolDoc,
+  mcpImportToolDoc,
+  skillImportToolDoc,
+  toolAuthoringToolDoc,
   accountHealthToolDoc,
   accountSlotsToolDoc,
   branchGcToolDoc,
