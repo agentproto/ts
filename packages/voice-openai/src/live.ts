@@ -109,7 +109,10 @@ export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
     },
 
     async start(opts: VoiceStartOptions): Promise<VoiceSession> {
-      const apiKey = resolveApiKey(cfg)
+      // The canonical variable of this provider first, then the shared OpenAI one.
+      const apiKey = resolveApiKey({
+        apiKey: cfg.apiKey ?? (() => process.env.OPENAI_LIVE_API_KEY || process.env.OPENAI_API_KEY),
+      })
       const socketFactory = cfg.socket ?? nodeSocketFactory
       const { emit, hooks } = opts
       const url = `${cfg.wsBaseUrl ?? DEFAULT_WS_BASE_URL}/v1/live/sessions`
@@ -245,7 +248,8 @@ export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
               emit.interrupt()
             }
             userText += delta
-            emit.userTranscript(userText, false)
+            // Partials are deltas, like the other realtime providers; the final carries the whole utterance.
+            emit.userTranscript(delta, false)
             armQuiet()
             break
           }

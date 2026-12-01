@@ -137,7 +137,7 @@ describe("OpenAI Live provider", () => {
     sock.server.say({ type: "session.output_transcript.delta", delta: " noon." })
     expect(spy.ev.filter(e => e[0] !== "audio")).toEqual([
       ["user", "Hello", false],
-      ["user", "Hello, what time", false],
+      ["user", ", what time", false],
       // the user's utterance is final once the assistant starts to answer
       ["user", "Hello, what time", true],
       ["assistant", "It is", false],
@@ -251,13 +251,35 @@ describe("OpenAI Live provider", () => {
     expect(spy.names()).not.toContain("audio")
   })
 
+  it("reads OPENAI_LIVE_API_KEY first, then OPENAI_API_KEY", async () => {
+    const saved = { l: process.env.OPENAI_LIVE_API_KEY, o: process.env.OPENAI_API_KEY }
+    try {
+      process.env.OPENAI_API_KEY = "shared-key"
+      delete process.env.OPENAI_LIVE_API_KEY
+      for (const [live, want] of [[undefined, "shared-key"], ["live-key", "live-key"]] as const) {
+        if (live) process.env.OPENAI_LIVE_API_KEY = live
+        const sock = scriptedSocket()
+        await makeOpenAILive({ socket: sock.factory }).start({ emit: spyEmit().emit, hooks: {} })
+        expect(sock.headers[0]).toEqual({ Authorization: `Bearer ${want}` })
+      }
+    } finally {
+      for (const [k, v] of [["OPENAI_LIVE_API_KEY", saved.l], ["OPENAI_API_KEY", saved.o]] as const) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+  })
+
   it("refuses to start without a key, naming the variable", async () => {
     const saved = process.env.OPENAI_API_KEY
+    const savedLive = process.env.OPENAI_LIVE_API_KEY
     delete process.env.OPENAI_API_KEY
+    delete process.env.OPENAI_LIVE_API_KEY
     try {
       await expect(makeOpenAILive().start({ emit: spyEmit().emit, hooks: {} })).rejects.toThrow(/OPENAI_API_KEY/)
     } finally {
       if (saved !== undefined) process.env.OPENAI_API_KEY = saved
+      if (savedLive !== undefined) process.env.OPENAI_LIVE_API_KEY = savedLive
     }
   })
 })
