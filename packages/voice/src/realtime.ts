@@ -27,6 +27,23 @@ export async function startRealtime(
   }
   let finalUsage: VoiceUsage | undefined
   let delivered = false
+  let closing: Promise<void> | undefined
+  const doClose = async (): Promise<void> => {
+    try {
+      finalUsage = session.getUsage?.()
+    } catch {
+      // usage is best effort at close
+    }
+    try {
+      await session.close()
+    } finally {
+      finalUsage = session.getUsage?.() ?? finalUsage
+      if (!delivered) {
+        delivered = true
+        await deliverUsage(opts.onUsage, finalUsage)
+      }
+    }
+  }
   return {
     ...session,
     pushAudio: frame => session.pushAudio(frame),
@@ -39,21 +56,11 @@ export async function startRealtime(
       : {}),
     ...(session.say ? { say: (d: string) => session.say!(d) } : {}),
     getUsage: () => finalUsage ?? session.getUsage?.(),
-    async close() {
-      try {
-        finalUsage = session.getUsage?.()
-      } catch {
-        // usage is best effort at close
-      }
-      try {
-        await session.close()
-      } finally {
-        finalUsage = session.getUsage?.() ?? finalUsage
-        if (!delivered) {
-          delivered = true
-          await deliverUsage(opts.onUsage, finalUsage)
-        }
-      }
+    // Idempotent: later closes reuse the first one, so the delivered final
+    // record stays what `getUsage()` returns and the provider closes once.
+    close() {
+      closing ??= doClose()
+      return closing
     },
   }
 }
