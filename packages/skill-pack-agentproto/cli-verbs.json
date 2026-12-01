@@ -20,9 +20,6 @@
     "acp": {
       "exception": "protocol entry point started by editors, not run by an agent"
     },
-    "brain": {
-      "exception": "no skill presents this verb yet"
-    },
     "catalog": {
       "exception": "no skill presents this verb yet"
     },
@@ -31,9 +28,6 @@
     },
     "chat-tui": {
       "exception": "interactive terminal UI, no agent-facing workflow"
-    },
-    "conversation": {
-      "exception": "no skill presents this verb yet"
     },
     "daemon": {
       "skill": "ap-run-command"
