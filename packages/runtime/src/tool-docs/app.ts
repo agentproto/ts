@@ -43,7 +43,7 @@ export const appToolDoc = defineToolFamilyDoc({
       note: "Builds a `.agentapp` bundle that `app_install {file}` accepts. Also `app unpack`, `app init`, `app validate`, `app build`, `app dev` and `app serve`; no MCP tool.",
     },
   ],
-  seeAlso: ["ap-apps", "app-data", "app-ui", "mcp-apps", "approvals"],
+  seeAlso: ["ap-apps", "app-data", "app-ui", "ap-import-mcp", "approvals"],
   tools: {
     app_install: {
       effect: "write",
@@ -308,7 +308,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
       note: "Tunnels an app's UI port; the CLI twin of `app_tunnel`.",
     },
   ],
-  seeAlso: ["app", "mcp-apps", "ap-tunnels"],
+  seeAlso: ["app", "ap-import-mcp", "ap-tunnels"],
   tools: {
     app_tool_call: {
       effect: "external",
