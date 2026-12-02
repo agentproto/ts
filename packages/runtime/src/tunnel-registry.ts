@@ -285,10 +285,12 @@ export class TunnelRegistry {
     targetHost: string,
     targetPort: number,
     access: "public" | "private",
+    exceptId?: string,
   ): void {
     if (!hostname) return
     const wanted = normalizeHostname(hostname)
     for (const { desc } of this.tunnels.values()) {
+      if (desc.id === exceptId) continue
       if (desc.status !== "starting" && desc.status !== "active") continue
       const served = [...(desc.hostnames ?? []), ...(desc.hostname ? [desc.hostname] : [])].map(normalizeHostname)
       if (!served.includes(wanted)) continue
@@ -446,6 +448,7 @@ export class TunnelRegistry {
       desc.hostnameRequest !== request ||
       desc.root !== root
     if (live && !changed) return { ...desc }
+    this.assertHostnameNotSplit(request, targetHost, input.targetPort, access, desc.id)
     if (live) await this.stop(desc.id)
 
     desc.targetPort = input.targetPort
@@ -512,6 +515,19 @@ export class TunnelRegistry {
     // not come back unguarded if bearer mode was turned off since.
     try {
       this.assertGatewayNotExposed(desc)
+    } catch (err) {
+      desc.status = "error"
+      desc.lastError = err instanceof Error ? err.message : String(err)
+      this.schedulePersist()
+      throw err
+    }
+    // A tunnel restored at boot (or restarted) must not take back a hostname
+    // another live tunnel owns for a different target in the meantime.
+    try {
+      const access = desc.access ?? "private"
+      for (const hostname of [...(desc.hostnames ?? []), ...(desc.hostname ? [desc.hostname] : [])]) {
+        this.assertHostnameNotSplit(hostname, desc.targetHost, desc.targetPort, access, desc.id)
+      }
     } catch (err) {
       desc.status = "error"
       desc.lastError = err instanceof Error ? err.message : String(err)
@@ -762,6 +778,7 @@ export class TunnelRegistry {
     if (current.includes(hostname)) {
       throw new Error(`tunnel "${idOrName}" already routes ${hostname}`)
     }
+    this.assertHostnameNotSplit(hostname, entry.desc.targetHost, entry.desc.targetPort, entry.desc.access ?? "private", entry.desc.id)
     const prov = await this.providerFor(entry, "addHostname")
     await prov.addHostname!(identityOf(entry.desc), hostname)
     const desc = entry.desc
