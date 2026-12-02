@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
+import { fileURLToPath } from "node:url"
 import { createRunEventLog, readRunEvents } from "../run-event-log.js"
 
 describe("run event log: namespaced types (AIP-58 section 5)", () => {
@@ -45,5 +46,23 @@ describe("run event log: namespaced types (AIP-58 section 5)", () => {
     const again = createRunEventLog("r4", root)
     expect(again.append({ type: "run.started" }).seq).toBe(2)
     expect(again.list().map(e => e.type)).toEqual(["vendor-x:thing.done", "run.started"])
+  })
+
+  it("drives the vendored V9 vector: valid types are stored in seq order, invalid ones refused", () => {
+    const vector = JSON.parse(
+      readFileSync(
+        join(
+          fileURLToPath(new URL(".", import.meta.url)),
+          "../../../../specs/resources/aip-58/draft/vectors/v9-namespaced-events.json",
+        ),
+        "utf8",
+      ),
+    ) as { events: Array<{ type: string; valid: boolean }> }
+    const log = createRunEventLog("v9", root)
+    for (const e of vector.events) {
+      if (e.valid) log.append({ type: e.type })
+      else expect(() => log.append({ type: e.type }), e.type).toThrow()
+    }
+    expect(log.list().map(e => e.type)).toEqual(vector.events.filter(e => e.valid).map(e => e.type))
   })
 })
