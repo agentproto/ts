@@ -98,6 +98,10 @@ export const autoAllowPermissionHandler: AcpPermissionHandler = ({
  */
 const PLAN_MODE_EXIT_TOOL_CALL_KIND = "switch_mode"
 
+/** ACP `ToolKind`s with no side effect: the only requests a plan-mode session
+ *  may have approved. */
+const PLAN_MODE_READ_ONLY_KINDS: ReadonlySet<string> = new Set(["read", "search", "fetch", "think"])
+
 /**
  * Permission handler for a session spawned with `mode: "plan"`.
  *
@@ -111,8 +115,10 @@ const PLAN_MODE_EXIT_TOOL_CALL_KIND = "switch_mode"
  * override that makes `mode: "plan"` take effect in the first place;
  * this closes it.
  *
- * Behaves exactly like `autoAllowPermissionHandler` for every other
- * request. For the plan-mode-exit request specifically, it selects the
+ * Only requests of a read-only kind (read, search, fetch, think) are
+ * approved like `autoAllowPermissionHandler` does; a write, command or
+ * unknown-kind request is rejected too, because Claude Code still asks for
+ * those in plan mode. For the plan-mode-exit request specifically, it selects the
  * offered `reject_once` option ("No, keep planning") so the wrapper
  * denies the exit with a clean, structured outcome — the tool call
  * fails, the agent stays in plan mode and can keep reasoning or tell
@@ -132,13 +138,20 @@ export const planModePermissionHandler: AcpPermissionHandler = params => {
   if (!options || options.length === 0) {
     return { outcome: { outcome: "cancelled" } }
   }
-  if (toolCall?.kind === PLAN_MODE_EXIT_TOOL_CALL_KIND) {
-    const keepPlanning = options.find(o => o.kind === "reject_once")
-    return keepPlanning
-      ? { outcome: { outcome: "selected", optionId: keepPlanning.optionId } }
-      : { outcome: { outcome: "cancelled" } }
+  const kind = toolCall?.kind
+  // Plan means no side effects. Claude Code still asks for permission on a
+  // Write/Edit/Bash in plan mode (the plan-mode prompt tells the model not to,
+  // it does not deny the tool), so auto-approving those requests is what let a
+  // `plan` session write a file (#3084). Only requests for read-only kinds are
+  // approved; the plan-exit request (`switch_mode`) and every mutating or
+  // unknown kind is rejected so the agent stays in plan.
+  if (typeof kind === "string" && PLAN_MODE_READ_ONLY_KINDS.has(kind)) {
+    return autoAllowPermissionHandler(params)
   }
-  return autoAllowPermissionHandler(params)
+  const reject = options.find(o => o.kind === "reject_once") ?? options.find(o => o.kind === "reject_always")
+  return reject
+    ? { outcome: { outcome: "selected", optionId: reject.optionId } }
+    : { outcome: { outcome: "cancelled" } }
 }
 
 /** Picks the safe default permission handler for a requested AIP-45

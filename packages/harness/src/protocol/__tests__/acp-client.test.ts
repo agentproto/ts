@@ -245,11 +245,25 @@ describe("planModePermissionHandler", () => {
     expect(outcome).toEqual({ outcome: { outcome: "cancelled" } })
   })
 
-  it("still auto-approves an ordinary tool permission request", async () => {
+  it("rejects an ordinary write approval so a plan session cannot write (#3084)", async () => {
     const outcome = await planModePermissionHandler(ordinaryWriteApproval)
-    expect(outcome).toEqual({
-      outcome: { outcome: "selected", optionId: "allow_always" },
+    expect(outcome).toEqual({ outcome: { outcome: "selected", optionId: "reject" } })
+  })
+
+  it.each(["execute", "delete", "move", "other"])("rejects a %s approval", async kind => {
+    const outcome = await planModePermissionHandler({
+      ...ordinaryWriteApproval,
+      toolCall: { toolCallId: "t3", kind },
     })
+    expect(outcome).toEqual({ outcome: { outcome: "selected", optionId: "reject" } })
+  })
+
+  it.each(["read", "search", "fetch", "think"])("still approves a %s request", async kind => {
+    const outcome = await planModePermissionHandler({
+      ...ordinaryWriteApproval,
+      toolCall: { toolCallId: "t4", kind },
+    })
+    expect(outcome).toEqual({ outcome: { outcome: "selected", optionId: "allow_always" } })
   })
 
   it("returns cancelled when no options are offered at all", async () => {
@@ -278,7 +292,7 @@ describe("AcpProtocolArm.connect — permission handler selection by requestedMo
     expect(outcome).toEqual({ outcome: { outcome: "selected", optionId: "plan" } })
   })
 
-  it("still auto-approves ordinary tool permission requests when requestedMode is 'plan'", async () => {
+  it("rejects ordinary write approvals when requestedMode is 'plan'", async () => {
     const arm = createAcpProtocolArm({
       child: fakeChild(),
       cwd: "/work",
@@ -287,9 +301,7 @@ describe("AcpProtocolArm.connect — permission handler selection by requestedMo
     await arm.connect({ ...baseConnect, cwd: "/work" })
 
     const outcome = await capturedRequestPermission()(ordinaryWriteApproval)
-    expect(outcome).toEqual({
-      outcome: { outcome: "selected", optionId: "allow_always" },
-    })
+    expect(outcome).toEqual({ outcome: { outcome: "selected", optionId: "reject" } })
   })
 
   it("does not guard the escalation when no mode was requested — today's default-mode behavior is unchanged", async () => {
