@@ -19,6 +19,7 @@
 
 import { execFileSync } from "node:child_process"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { uptime as osUptime } from "node:os"
 import { join } from "node:path"
 import { killTrackedChildTreesSync } from "@agentproto/harness"
 
@@ -103,6 +104,28 @@ export interface DaemonProcessRecord {
   pid: number
   /** Its process-group id; orphaned children keep it after it dies. */
   pgid: number
+  /**
+   * Boot time of the machine that wrote the record, in epoch ms, rounded to
+   * the minute. Optional so a record written by an older daemon is still
+   * readable (and then deliberately NOT reaped: see `reapOrphanedProcessGroup`).
+   */
+  bootTimeMs?: number
+}
+
+/**
+ * This machine's boot time in epoch ms, rounded to the minute.
+ *
+ * Derived from `Date.now() - uptime()` rather than a platform-specific
+ * syscall so it works the same on every host. Rounding absorbs the tiny
+ * drift between two reads in the same boot while still separating a genuine
+ * reboot by far more than a minute. Returns 0 when `uptime()` is unusable.
+ */
+export function resolveBootTimeMs(
+  now: number = Date.now(),
+  uptimeSeconds: number = osUptime(),
+): number {
+  if (!Number.isFinite(uptimeSeconds) || uptimeSeconds < 0) return 0
+  return Math.round((now - uptimeSeconds * 1000) / 60_000) * 60_000
 }
 
 export interface ProcessGroupRow {
@@ -123,9 +146,14 @@ export function writeDaemonProcessRecord(
 ): void {
   try {
     mkdirSync(stateDir, { recursive: true })
+    const complete: DaemonProcessRecord = {
+      pid: record.pid,
+      pgid: record.pgid,
+      bootTimeMs: record.bootTimeMs ?? resolveBootTimeMs(),
+    }
     writeFileSync(
       daemonProcessRecordPath(stateDir, port),
-      JSON.stringify(record, null, 2) + "\n",
+      JSON.stringify(complete, null, 2) + "\n",
       { encoding: "utf8", mode: 0o600 },
     )
   } catch {
@@ -148,7 +176,14 @@ export function readDaemonProcessRecord(
       Number.isInteger(parsed.pgid) &&
       parsed.pgid > 0
     ) {
-      return { pid: parsed.pid, pgid: parsed.pgid }
+      return {
+        pid: parsed.pid,
+        pgid: parsed.pgid,
+        ...(typeof parsed.bootTimeMs === "number" &&
+        Number.isFinite(parsed.bootTimeMs)
+          ? { bootTimeMs: parsed.bootTimeMs }
+          : {}),
+      }
     }
   } catch {
     // missing or malformed , nothing to reap
@@ -181,6 +216,8 @@ export interface ReapOptions {
   currentPid?: number
   /** The running daemon's pgid; a matching previous group is never reaped. */
   currentPgid?: number
+  /** This boot's time in epoch ms (rounded to the minute), injectable for tests. */
+  currentBootTimeMs?: number
   /** One line per reaped pid. Default `process.stderr`. */
   log?: (line: string) => void
 }
@@ -203,7 +240,23 @@ export function reapOrphanedProcessGroup(
   const isAlive = opts.isAlive ?? defaultIsAlive
   const currentPid = opts.currentPid ?? process.pid
   const currentPgid = opts.currentPgid ?? resolveProcessGroupId(currentPid)
+  const currentBootTimeMs = opts.currentBootTimeMs ?? resolveBootTimeMs()
   const log = opts.log ?? ((line: string) => process.stderr.write(`${line}\n`))
+
+  // A pid/pgid recorded before a reboot can name an unrelated group whose
+  // members now happen to have ppid 1. Only reap when the record provably
+  // comes from the CURRENT boot; a missing boot time is treated the same as
+  // a mismatch and skipped, never guessed.
+  if (record.bootTimeMs === undefined) {
+    log("[runtime] skipping orphan reap: previous daemon record has no boot time")
+    return []
+  }
+  if (record.bootTimeMs !== currentBootTimeMs) {
+    log(
+      `[runtime] skipping orphan reap: recorded boot time ${record.bootTimeMs} differs from the current boot ${currentBootTimeMs}`,
+    )
+    return []
+  }
 
   // A live recorded daemon means any matching group members are not orphans.
   if (record.pid !== currentPid && isAlive(record.pid)) return []

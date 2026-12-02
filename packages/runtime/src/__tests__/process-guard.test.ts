@@ -75,6 +75,7 @@ describe("createCrashGuardHandlers", () => {
 })
 
 describe("reapOrphanedProcessGroup", () => {
+  const BOOT = 1_700_000_040_000
   const rows: ProcessGroupRow[] = [
     { pid: 501, ppid: 1, pgid: 900 }, // match: orphan in the recorded group
     { pid: 502, ppid: 1, pgid: 901 }, // another group
@@ -86,12 +87,13 @@ describe("reapOrphanedProcessGroup", () => {
   it("kills only orphans of the recorded group", () => {
     const killed: Array<[number, NodeJS.Signals]> = []
     const reaped = reapOrphanedProcessGroup(
-      { pid: 400, pgid: 900 },
+      { pid: 400, pgid: 900, bootTimeMs: BOOT },
       {
         listProcesses: () => rows,
         isAlive: pid => pid !== 400 && pid !== 505,
         currentPid: 504,
         currentPgid: 902,
+        currentBootTimeMs: BOOT,
         kill: (pid, signal) => {
           killed.push([pid, signal])
           return true
@@ -107,12 +109,13 @@ describe("reapOrphanedProcessGroup", () => {
   it("does nothing while the recorded daemon is still alive", () => {
     const kill = vi.fn(() => true)
     const reaped = reapOrphanedProcessGroup(
-      { pid: 400, pgid: 900 },
+      { pid: 400, pgid: 900, bootTimeMs: BOOT },
       {
         listProcesses: () => rows,
         isAlive: () => true,
         currentPid: 504,
         currentPgid: 902,
+        currentBootTimeMs: BOOT,
         kill,
         log: () => {},
       },
@@ -124,17 +127,62 @@ describe("reapOrphanedProcessGroup", () => {
   it("refuses to reap when the recorded group is the running daemon's group", () => {
     const kill = vi.fn(() => true)
     const reaped = reapOrphanedProcessGroup(
-      { pid: 400, pgid: 900 },
+      { pid: 400, pgid: 900, bootTimeMs: BOOT },
       {
         listProcesses: () => rows,
         isAlive: pid => pid !== 400 && pid !== 505,
         currentPid: 504,
         currentPgid: 900,
+        currentBootTimeMs: BOOT,
         kill,
         log: () => {},
       },
     )
     expect(reaped).toEqual([])
     expect(kill).not.toHaveBeenCalled()
+  })
+
+  it("does not reap a record from a different boot, even in the same group", () => {
+    const kill = vi.fn(() => true)
+    const log = vi.fn()
+    const reaped = reapOrphanedProcessGroup(
+      { pid: 400, pgid: 900, bootTimeMs: BOOT },
+      {
+        listProcesses: () => rows,
+        isAlive: pid => pid !== 400 && pid !== 505,
+        currentPid: 504,
+        currentPgid: 902,
+        // One minute later than the record: the machine rebooted, so the
+        // recorded group may name unrelated processes whose old leader died.
+        currentBootTimeMs: BOOT + 60_000,
+        kill,
+        log,
+      },
+    )
+    expect(reaped).toEqual([])
+    expect(kill).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledOnce()
+    expect(String(log.mock.calls[0]?.[0])).toContain("differs from the current boot")
+  })
+
+  it("does not reap a record with no boot time", () => {
+    const kill = vi.fn(() => true)
+    const log = vi.fn()
+    const reaped = reapOrphanedProcessGroup(
+      { pid: 400, pgid: 900 },
+      {
+        listProcesses: () => rows,
+        isAlive: pid => pid !== 400 && pid !== 505,
+        currentPid: 504,
+        currentPgid: 902,
+        currentBootTimeMs: BOOT,
+        kill,
+        log,
+      },
+    )
+    expect(reaped).toEqual([])
+    expect(kill).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledOnce()
+    expect(String(log.mock.calls[0]?.[0])).toContain("has no boot time")
   })
 })

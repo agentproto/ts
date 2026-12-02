@@ -6897,6 +6897,7 @@ export {
   writeDaemonProcessRecord,
   readDaemonProcessRecord,
   resolveProcessGroupId,
+  resolveBootTimeMs,
   reapOrphanedProcessGroup,
   type CrashGuardHandlers,
   type CrashGuardOptions,
