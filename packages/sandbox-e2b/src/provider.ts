@@ -178,6 +178,19 @@ interface E2bSandboxConfig {
    *  `sandbox.commands.run`. Runs on EVERY boot/connect, even when the health
    *  probe finds the daemon already autostarted — entries must be idempotent. */
   setupCommands?: string[]
+  /** Host files written into a FRESH box before the boot install and the
+   *  setup commands, e.g. a tarball bundle of a local build that a setup
+   *  command then installs (the harness conformance suite ships the PR's own
+   *  CLI and adapters this way). `from` is a path on the daemon host and must
+   *  resolve inside `AGENTPROTO_SANDBOX_UPLOAD_ROOT` (an env var on the daemon
+   *  process); without that env var every upload is refused, so a sandbox
+   *  spec can never read arbitrary host files into a box. `to` is an absolute
+   *  path in the box. Not re-run on `connect()`. */
+  uploads?: Array<{ from: string; to: string }>
+  /** Stop any daemon already serving in the box (a template autostart)
+   *  before the setup commands, so the daemon this provider starts runs the
+   *  CLI the setup commands installed. Default false. */
+  restartDaemon?: boolean
   /** Swap file (MiB) enabled on a FRESH boot, before the daemon starts.
    *  Default {@link DEFAULT_SWAP_MB}; `0` disables. Best-effort: a box that
    *  cannot enable swap still boots. Not re-run on `connect()` (a resumed box
@@ -206,6 +219,54 @@ interface E2bSandboxConfig {
   workspaceSlug?: string
 }
 
+function readUploads(value: unknown): Array<{ from: string; to: string }> | undefined {
+  if (!Array.isArray(value)) return undefined
+  const uploads = value.filter(
+    (u): u is { from: string; to: string } =>
+      u !== null &&
+      typeof u === "object" &&
+      typeof (u as { from?: unknown }).from === "string" &&
+      typeof (u as { to?: unknown }).to === "string",
+  )
+  return uploads.length > 0 ? uploads : undefined
+}
+
+/** Upload read timeout per file (a bundle of local tarballs is tens of MB). */
+const UPLOAD_TIMEOUT_MS = 300_000
+
+/**
+ * Write `config.uploads` into the box. Every host path must resolve (real
+ * path, symlinks followed) inside `AGENTPROTO_SANDBOX_UPLOAD_ROOT`.
+ */
+async function uploadFiles(sandbox: Sandbox, uploads: Array<{ from: string; to: string }>): Promise<void> {
+  const rootEnv = process.env.AGENTPROTO_SANDBOX_UPLOAD_ROOT?.trim()
+  if (!rootEnv) {
+    throw new Error(
+      "e2b: config.uploads refused: AGENTPROTO_SANDBOX_UPLOAD_ROOT is not set on the daemon, so no host file may be read into a box",
+    )
+  }
+  const { readFile, realpath } = await import("node:fs/promises")
+  const { isAbsolute, relative, resolve } = await import("node:path")
+  const root = await realpath(resolve(rootEnv))
+  for (const upload of uploads) {
+    let from: string
+    try {
+      from = await realpath(resolve(upload.from))
+    } catch {
+      from = resolve(upload.from)
+    }
+    const rel = relative(root, from)
+    if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+      throw new Error(`e2b: config.uploads refused: ${upload.from} is outside AGENTPROTO_SANDBOX_UPLOAD_ROOT`)
+    }
+    if (!isAbsolute(upload.to)) throw new Error(`e2b: config.uploads: box path must be absolute, got ${upload.to}`)
+    const data = await readFile(from)
+    const copy = new Uint8Array(data.byteLength)
+    copy.set(data)
+    await sandbox.files.write(upload.to, copy.buffer, { requestTimeoutMs: UPLOAD_TIMEOUT_MS })
+  }
+}
+
 function readE2bConfig(spec: SandboxSpec): E2bSandboxConfig {
   const config = (spec.config ?? {}) as Record<string, unknown>
   return {
@@ -230,6 +291,8 @@ function readE2bConfig(spec: SandboxSpec): E2bSandboxConfig {
     setupCommands: Array.isArray(config.setupCommands)
       ? config.setupCommands.filter((c): c is string => typeof c === "string" && c.length > 0)
       : undefined,
+    uploads: readUploads(config.uploads),
+    restartDaemon: config.restartDaemon === true ? true : undefined,
     swapMb:
       typeof config.swapMb === "number" && Number.isFinite(config.swapMb) && config.swapMb >= 0
         ? Math.floor(config.swapMb)
@@ -585,7 +648,12 @@ async function ensureDaemonHealthy(
   const daemonReadyTimeoutMs = config.daemonReadyTimeoutMs ?? DAEMON_READY_TIMEOUT_MS
   const pollIntervalMs = config.pollIntervalMs ?? POLL_INTERVAL_MS
 
-  const alreadyUp = await probeHealth(healthUrl, healthProbeTimeoutMs, pollIntervalMs)
+  if (config.restartDaemon) {
+    // A template autostart would keep serving the CLI it was baked with; stop
+    // it so the daemon started below runs what the setup commands install.
+    await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
+  }
+  const alreadyUp = config.restartDaemon ? false : await probeHealth(healthUrl, healthProbeTimeoutMs, pollIntervalMs)
 
   if (!alreadyUp && updateCli) {
     // One `npm i -g` for the CLI update AND any caller-declared extras
@@ -957,6 +1025,7 @@ export const e2bSandboxProvider: SandboxProvider = {
     // only owner of that cleanup — `ensureDaemonHealthy` never kills.
     try {
       const host = sandbox.getHost(port)
+      if (config.uploads) await uploadFiles(sandbox, config.uploads)
       await enableSwap(sandbox, config.swapMb ?? DEFAULT_SWAP_MB)
       // Size Node builds to this box and ship it BOTH ways: a profile.d file
       // (covers every login-shell command run from here on, bash tool
