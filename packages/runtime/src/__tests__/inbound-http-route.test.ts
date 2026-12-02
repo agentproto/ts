@@ -417,6 +417,28 @@ describe("POST /inbound/:slug — provider-agnostic push ingress", () => {
       { token: TOKEN, endpointStore: store, routeInboundMessage },
     )
   })
+  it("journals an unsigned request on the public entry as 401 with cause and origin", async () => {
+    const journal = createInboundJournal({ persist: false })
+    const store = createInboundEndpointStore({ persist: false })
+    store.upsert({ slug: "open", provider: "generic", alias: "g", insecure: true })
+    store.upsert({ slug: "signed", provider: "generic", alias: "g", secret: "s3cret" })
+    const routeInboundMessage = vi.fn(async () => ({ action: "routed" as const, sessionId: "s1" }))
+    await withServer(
+      async base => {
+        const headers = { "content-type": "application/json", "x-forwarded-for": "203.0.113.9", "x-github-delivery": "pub-1" }
+        const body = JSON.stringify({ source: "a", contact_ref: "u", text: "hi" })
+        expect((await fetch(`${base}/inbound/open`, { method: "POST", headers, body })).status).toBe(401)
+        expect((await fetch(`${base}/inbound/signed`, { method: "POST", headers: { ...headers, "x-github-delivery": "pub-2" }, body })).status).toBe(401)
+      },
+      { endpointStore: store, routeInboundMessage, inboundJournal: journal },
+    )
+    const lines = journal.list()
+    expect(lines.map(l => [l.id, l.route, l.status, l.cause, l.origin])).toEqual([
+      ["pub-1", "/inbound/open", 401, "signature_required", "caller"],
+      ["pub-2", "/inbound/signed", 401, "bad_signature", "caller"],
+    ])
+    expect(routeInboundMessage).not.toHaveBeenCalled()
+  })
   it("401s an unsigned endpoint on the public entry, signed one still routes", async () => {
     const store = createInboundEndpointStore({ persist: false })
     store.upsert({ slug: "open", provider: "generic", alias: "g", insecure: true })
@@ -471,7 +493,7 @@ describe("inbound journal + persisted dedup", () => {
     await withTmp(async dir => {
       const journal = createInboundJournal({ filePath: join(dir, "j.jsonl") })
       const store = createInboundEndpointStore({ persist: false })
-      store.upsert({ slug: "ok", provider: "generic", alias: "g", mode: "route-or-spawn" })
+      store.upsert({ slug: "ok", provider: "generic", alias: "g", mode: "route-or-spawn", insecure: true })
       store.upsert({ slug: "signed", provider: "generic", alias: "g", secret: "s3cret", mode: "route-or-spawn" })
       let boom = false
       const routeInboundMessage = vi.fn(async () => {
@@ -510,7 +532,7 @@ describe("inbound journal + persisted dedup", () => {
       const routeInboundMessage = vi.fn(async () => ({ action: "routed" as const, sessionId: "s1" }))
       const run = async (): Promise<unknown> => {
         const store = createInboundEndpointStore({ filePath })
-        store.upsert({ slug: "ok", provider: "generic", alias: "g", mode: "route-or-spawn" })
+        store.upsert({ slug: "ok", provider: "generic", alias: "g", mode: "route-or-spawn", insecure: true })
         let out: unknown
         await withServer(
           async base => {
