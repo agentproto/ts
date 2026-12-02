@@ -573,7 +573,13 @@ export class McpProxyRegistry {
         this.toolTimeoutResolver?.(handle.entry?.alias ?? alias, toolName) ?? handle.entry?.callTimeoutMs
       const result = await withCallHeaders(callHeaders, () =>
         callTimeoutMs !== undefined
-          ? client.callTool(params, undefined, { timeout: callTimeoutMs })
+          ? client.callTool(params, undefined, {
+              timeout: callTimeoutMs,
+              // The timeout counts time WITHOUT progress (AIP-53 call timeout): a progress
+              // notification restarts it. The SDK only honours that with a progress callback.
+              resetTimeoutOnProgress: true,
+              onprogress: () => {},
+            })
           : client.callTool(params),
       )
       // The SDK surfaces an unknown tool as an `isError` result rather than
