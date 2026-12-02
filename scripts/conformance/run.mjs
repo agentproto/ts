@@ -129,6 +129,37 @@ async function opencodeFreeModels(env, pin) {
   return freeLadder(stdout)
 }
 
+/**
+ * Fresh, empty mastracode app data dir for a run. mastracode reads its
+ * credentials from `<appDataDir>/auth.json` and its provider resolver PREFERS
+ * a stored claude-max OAuth login over ANTHROPIC_API_KEY, so a box or machine
+ * with an exhausted subscription login never reaches the API key. Pointing
+ * MASTRA_APP_DATA_DIR here (no auth.json) forces the API-key path. A literal
+ * /tmp path, because the same value has to be valid inside an e2b box too.
+ */
+export function mastracodeAppDataDir(runId) {
+  return `/tmp/agentproto-mastracode-conformance-${runId}`
+}
+
+/**
+ * The mastracode lane: Anthropic Haiku over the API key. `auth` is explicit,
+ * like claude-code, so the key is injected deterministically instead of
+ * relying on ambient env; `passthrough` carries it (and the fresh app data
+ * dir) into an e2b box. Without the fresh dir, a stored claude-max login
+ * takes precedence and the turn fails on an exhausted pool.
+ */
+export function mastracodeLane(anthropic) {
+  if (!anthropic) return { adapter: "mastracode", skip: "no credential: ANTHROPIC_API_KEY is not set" }
+  return {
+    adapter: "mastracode",
+    model: "anthropic/claude-haiku-5-5",
+    altModel: "anthropic/claude-haiku-4-5",
+    auth: { mode: "api-key", apiKey: anthropic },
+    badAuth: { auth: { mode: "api-key", apiKey: BAD_ANTHROPIC_KEY } },
+    passthrough: ["ANTHROPIC_API_KEY", "MASTRA_APP_DATA_DIR"],
+  }
+}
+
 /** Lane = how this adapter is driven in this run, or why it cannot run. */
 async function buildLane(slug, env) {
   const anthropic = env.ANTHROPIC_API_KEY
@@ -160,14 +191,7 @@ async function buildLane(slug, env) {
         passthrough: ["ANTHROPIC_API_KEY"],
       }
     case "mastracode":
-      if (!anthropic) return { adapter: slug, skip: "no credential: ANTHROPIC_API_KEY is not set" }
-      return {
-        adapter: slug,
-        model: "anthropic/claude-haiku-5-5",
-        altModel: "anthropic/claude-haiku-4-5",
-        badAuth: { auth: { mode: "api-key", apiKey: BAD_ANTHROPIC_KEY } },
-        passthrough: ["ANTHROPIC_API_KEY"],
-      }
+      return mastracodeLane(anthropic)
     default:
       return { adapter: slug, skip: `no conformance lane for ${slug} yet (delivery step 4)` }
   }
@@ -347,6 +371,9 @@ async function main() {
     PATH: process.env.PATH,
     npm_config_cache: npmCache,
     npm_config_update_notifier: "false",
+    // Fresh per run, so a stored claude-max OAuth login (auth.json) can never
+    // shadow the API key mastracodeLane injects. Created by mastracode itself.
+    MASTRA_APP_DATA_DIR: mastracodeAppDataDir(runId),
     ...(process.env.ANTHROPIC_API_KEY ? { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY } : {}),
   }
   const prefix = join(home, ".npm-global")
