@@ -1670,7 +1670,10 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       if (!feedKey) continue
       // A poll-only watcher may be the first on a repo that never had a feed
       // record (nothing was ever delivered): the poller must see the feed.
-      opts.feeds?.ensure(feedKey)
+      // Gated on the watcher being poll-only: an ensured subscription-less
+      // feed would read as fallback-active and prompt an unnecessary
+      // snapshot for a push provider's feed.
+      if (provider?.capabilities.push !== true) opts.feeds?.ensure(feedKey)
       const group = groups.get(feedKey)
       if (group) {
         group.ids.push(sentinel.id)

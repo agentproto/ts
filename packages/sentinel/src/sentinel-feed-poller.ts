@@ -13,8 +13,9 @@
  *
  *  - a global ceiling per source identity (all feeds of `github` together):
  *    120 fallback polls per rolling hour (the plan's proposed value, kept —
- *    to be revisited after a week of E1 measurements). Feeds with live
- *    subscribers are polled first;
+ *    to be revisited after a week of E1 measurements). A feed whose every
+ *    subscriber is dead is never polled — a snapshot delivered to nobody
+ *    would spend the budget for nothing;
  *  - the `#3079` backoff, kept: 15 minutes after a rate limit, an
  *    exponential retry otherwise (30 s base, 5 min cap).
  *
@@ -105,8 +106,8 @@ export interface FeedPollerOptions {
   /** Hand the snapshot's events to one watcher (the runtime's delivery
    *  pipeline — the matcher filters, the dedup drops the already-seen). */
   deliver(sentinelId: string, events: readonly SentinelEvent[]): Promise<unknown>
-  /** A subscriber counts as live (feeds with live subscribers poll first).
-   *  Default: all are. */
+  /** A subscriber counts as live (a feed whose every subscriber is dead is
+   *  never polled). Default: all are. */
   subscriberAlive?(sentinelId: string): boolean
   nowMs?: () => number
   /** Minimum gap between two polls of one feed. Default 60 s. */
@@ -121,8 +122,9 @@ export interface FeedPollerOptions {
 }
 
 export interface FeedPoller {
-  /** Poll every feed whose fallback is due, live-subscriber feeds first,
-   *  under the per-feed floor and the global hourly cap. */
+  /** Poll every feed whose fallback is due, under the per-feed floor and the
+   *  global hourly cap. Feeds whose every subscriber is dead are never
+   *  polled. */
   tick(input?: FeedPollerTickInput): Promise<FeedPollResult[]>
   /** Ask one feed for a snapshot now — still under the floor, the cap and the
    *  backoff (what `sentinel_poll_now` goes through). */
@@ -244,9 +246,8 @@ export function createFeedPoller(opts: FeedPollerOptions): FeedPoller {
     async tick(input) {
       // Only feeds somebody live is waiting on poll: a feed whose every
       // subscriber is dead would spend the global budget delivering to
-      // nobody. Candidates are already live-subscriber feeds; a host-level
-      // `fallbackActive` override (poll-only watchers on the feed) wins over
-      // the default gate.
+      // nobody. A host-level `fallbackActive` override (poll-only watchers
+      // on the feed) wins over the default gate.
       const active = (f: FeedRecord): boolean => input?.fallbackActive?.(f) ?? feedFallbackActive(f)
       const candidates = opts.feeds.list().filter(f => active(f) && watchersOf(f, input).some(id => alive(id)))
       const out: FeedPollResult[] = []
