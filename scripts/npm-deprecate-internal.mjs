@@ -14,9 +14,9 @@
  * A package whose `latest` version is already deprecated is skipped, so a
  * second run only does what is left.
  *
- * Deprecate, never unpublish: old CLIs, pinned installs (agentik-studio,
- * Bureau <= 0.4.1) keep installing the published versions; they only print the
- * message. `npm deprecate "<name>@*"` covers every published version.
+ * Deprecate, never unpublish: old CLIs and pinned installs in other repos
+ * (Bureau <= 0.4.1, for one) keep installing the published versions; they only
+ * print the message. `npm deprecate "<name>@*"` covers every published version.
  *
  * Usage:
  *   node scripts/npm-deprecate-internal.mjs                  # dry run: print the plan
