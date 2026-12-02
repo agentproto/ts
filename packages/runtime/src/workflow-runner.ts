@@ -35,13 +35,13 @@ import { createHash, randomUUID } from "node:crypto"
 import { homedir } from "node:os"
 import { join, dirname, basename, isAbsolute, resolve as resolvePath } from "node:path"
 import { existsSync, cpSync, rmSync } from "node:fs"
-import { buildAgentStep, runWorkflow, validateWorkflowInput, applyWorkflowInputDefaults, validateAgainstJsonSchema, StepOutcomeError, MissingArtifactError } from "@agentproto/workflow-runtime"
+import { buildAgentStep, runWorkflow, validateWorkflowInput, applyWorkflowInputDefaults, validateAgainstJsonSchema, StepOutcomeError, MissingArtifactError, SUSPEND_TIMED_OUT } from "@agentproto/workflow-runtime"
 import type { AgentSandboxRef, ApprovalDecision, ArtifactEntry, Bindings, GateReportEvent, RuntimeWorkflow } from "@agentproto/workflow-runtime"
 import type { StepCache } from "@agentproto/workflow-runtime"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import type { WorkflowHandle } from "@agentproto/workflow"
 import type { SessionsRegistry } from "./sessions.js"
-import type { SessionEventBus } from "./session-event-bus.js"
+import type { SessionEvent, SessionEventBus } from "./session-event-bus.js"
 import { createSessionMessage } from "./session-message.js"
 import type { AgentAdapterResolver } from "./http-server.js"
 import type { SandboxProviderResolver } from "./sandbox-adapters.js"
@@ -1535,6 +1535,8 @@ async function executeRunWorkflow(
             stepId: req.stepId,
             on: [...req.on],
             since,
+            ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+            ...(req.onTimeout !== undefined ? { onTimeout: req.onTimeout } : {}),
           }
           persist?.()
           sessionEvents.emit({
@@ -1550,7 +1552,14 @@ async function executeRunWorkflow(
           const onAbort = (): void => {
             finish(undefined)
           }
+          let settled = false
+          let timer: ReturnType<typeof setTimeout> | undefined
+          let unsubscribeEvents: (() => void) | undefined
           const finish = (payload: unknown): void => {
+            if (settled) return
+            settled = true
+            if (timer !== undefined) clearTimeout(timer)
+            unsubscribeEvents?.()
             signal.removeEventListener("abort", onAbort)
             state.pendingSuspend = undefined
             if (state.run.awaitingSuspend?.stepId === req.stepId) {
@@ -1571,6 +1580,15 @@ async function executeRunWorkflow(
           }
           signal.addEventListener("abort", onAbort, { once: true })
           state.pendingSuspend = { stepId: req.stepId, resolve: finish }
+          // AIP-15: resume only on an event matching `resume.on`.
+          unsubscribeEvents = sessionEvents.onAny((ev) => {
+            const matched = matchResumeOn(ev, req.on)
+            if (matched) finish({ eventName: matched.eventName, eventPayload: matched.eventPayload })
+          })
+          if (req.timeoutMs !== undefined) {
+            timer = setTimeout(() => finish(SUSPEND_TIMED_OUT), req.timeoutMs)
+            timer.unref?.()
+          }
         }),
 
       // AIP-58 §3(a) — an agent-backed step's session called
@@ -2072,6 +2090,21 @@ async function executeRunWorkflow(
   fireNotifyUrl(state.run)
 }
 
+/**
+ * AIP-15 `resume.on`: an event matches when its bus `type` is named in `on`.
+ * Matching is by event name only (no run or session correlation), so every run
+ * waiting on the same name resumes on the same event. `eventPayload` is the
+ * event's `data` when it has one, else the event without its `type` and `ts`.
+ */
+function matchResumeOn(
+  ev: SessionEvent,
+  on: readonly string[],
+): { eventName: string; eventPayload: unknown } | undefined {
+  if (!on.includes(ev.type)) return undefined
+  const { type: _type, ts: _ts, ...rest } = ev as SessionEvent & { ts?: unknown; data?: unknown }
+  return { eventName: ev.type, eventPayload: "data" in rest && rest.data !== undefined ? rest.data : rest }
+}
+
 export function createWorkflowRunner(opts: {
   registry: SessionsRegistry
   sessionEvents: SessionEventBus
@@ -2537,11 +2570,12 @@ export function createWorkflowRunner(opts: {
   // exactly once), but the run's execution can't resume and it is marked
   // failed with a clear reason — never a silent loss, never a pre-restart
   // failure.
+  const reloadedSuspendUnsubscribers: Array<() => void> = []
   const reRegisterReloadedSuspends = (): void => {
     for (const state of runs.values()) {
       const as = state.run.awaitingSuspend
       if (state.run.status !== "awaiting-input" || !as) continue
-      const resolveAfterRestart = (_payload: unknown): void => {
+      const resolveAfterRestart = (_payload: unknown, reason?: string): void => {
         if (state.pendingSuspend?.stepId !== as.stepId) return
         state.pendingSuspend = undefined
         ensureFull(state)
@@ -2549,7 +2583,7 @@ export function createWorkflowRunner(opts: {
         run.awaitingSuspend = undefined
         run.status = "failed"
         run.error =
-          "suspend resolved after daemon restart — the run's execution could not resume"
+          reason ?? "suspend resolved after daemon restart — the run's execution could not resume"
         run.endedAt = run.endedAt ?? new Date().toISOString()
         markDirty(state)
         sessionEvents.emit({
@@ -2560,6 +2594,34 @@ export function createWorkflowRunner(opts: {
         })
       }
       state.pendingSuspend = { stepId: as.stepId, resolve: resolveAfterRestart }
+      // R4b (replay after a restart) is not implemented: a matching event
+      // settles the run failed, the same as a manual resume does. The
+      // `timeout_ms` deadline (since + timeoutMs) is re-armed with the time
+      // left; it fails the run too, since `on_timeout: continue` cannot run.
+      // Diverges from the in-process path (run-workflow.ts, SUSPEND_TIMED_OUT):
+      // see the restart limit in tool-docs/workflows.ts.
+      if (as.timeoutMs !== undefined) {
+        const left = Math.max(0, Date.parse(as.since) + as.timeoutMs - Date.now())
+        const t = setTimeout(
+          () => resolveAfterRestart(undefined, `suspend timed out after ${as.timeoutMs}ms (daemon restarted while waiting)`),
+          left,
+        )
+        t.unref?.()
+        reloadedSuspendUnsubscribers.push(() => clearTimeout(t))
+      }
+      if (as.on && as.on.length > 0) {
+        const unsubscribe = sessionEvents.onAny((ev) => {
+          if (state.pendingSuspend?.stepId !== as.stepId) {
+            unsubscribe()
+            return
+          }
+          if (matchResumeOn(ev, as.on ?? [])) {
+            unsubscribe()
+            resolveAfterRestart(undefined)
+          }
+        })
+        reloadedSuspendUnsubscribers.push(unsubscribe)
+      }
     }
   }
   reRegisterReloadedSuspends()
@@ -2979,6 +3041,7 @@ export function createWorkflowRunner(opts: {
           }
         }
         for (const unsubscribe of unsubscribers) unsubscribe()
+        for (const unsubscribe of reloadedSuspendUnsubscribers) unsubscribe()
         if (onExit) process.removeListener("exit", onExit)
         // Queue whatever is still dirty BEFORE closing the enqueue gate, so it
         // lands in the chain we await below.

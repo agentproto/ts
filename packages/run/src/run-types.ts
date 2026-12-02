@@ -139,6 +139,10 @@ export interface WorkflowRun {
     stepId: string
     since: string
     on?: string[]
+    /** The suspend step's `timeout_ms` / `on_timeout`; the deadline is
+     *  `since + timeoutMs`, re-armed after a restart. */
+    timeoutMs?: number
+    onTimeout?: string
     reason?: "input-required"
     prompt?: string
     schema?: Record<string, unknown>

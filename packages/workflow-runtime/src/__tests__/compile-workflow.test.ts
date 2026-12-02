@@ -1947,3 +1947,44 @@ describe("compileWorkflow — declarative gate step (AIP-15 P3)", () => {
     expect(() => compileWorkflow(handle, { tools, candidates })).toThrow(/non-empty 'command'/)
   })
 })
+
+describe("compileWorkflow suspend step (AIP-15 resume.on)", () => {
+  it("keeps on, timeout_ms and on_timeout", () => {
+    const wf = defineWorkflow({
+      name: "Wait",
+      id: "wait",
+      description: "Wait for an event.",
+      version: "0.1.0",
+      inputs: {},
+      outputs: {},
+      steps: [
+        {
+          id: "w",
+          kind: "suspend",
+          resume: { on: ["a.b"], timeout_ms: 5000, on_timeout: "fail" },
+        },
+      ],
+    } as never)
+    const compiled = compileWorkflow(wf, { tools: {}, candidates: [] })
+    expect(compiled.steps[0]).toMatchObject({
+      kind: "suspend",
+      id: "w",
+      on: ["a.b"],
+      timeoutMs: 5000,
+      onTimeout: "fail",
+    })
+  })
+
+  it("rejects an unknown on_timeout value", () => {
+    const wf = defineWorkflow({
+      name: "Wait",
+      id: "wait",
+      description: "Wait for an event.",
+      version: "0.1.0",
+      inputs: {},
+      outputs: {},
+      steps: [{ id: "w", kind: "suspend", resume: { on: ["a"], on_timeout: "fial" } }],
+    } as never)
+    expect(() => compileWorkflow(wf, { tools: {}, candidates: [] })).toThrow(/on_timeout/)
+  })
+})
