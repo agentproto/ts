@@ -415,6 +415,10 @@ describe("TunnelRegistry", () => {
     await expect(
       reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1" }),
     ).resolves.toMatchObject({ status: "active" })
+    // same hostname and target but another access mode: the guard would be skipped for part of the traffic
+    await expect(
+      reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1", public: true }),
+    ).rejects.toThrow(/already served by active tunnel/)
   })
 
   it("restoreOnBoot relaunches a ghosted autostart named tunnel", async () => {

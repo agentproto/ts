@@ -276,19 +276,26 @@ export class TunnelRegistry {
    * balanced by the edge across both connectors: roughly every other request
    * lands on the wrong service (webhook deliveries answered 403 by a link
    * guard, 502 by a stopped app). Refuse it up front and name the tunnel in
-   * the way. Same hostname AND same target is a harmless replica.
+   * the way. Same hostname, same target AND same access is a harmless replica;
+   * a guarded and an unguarded connector on one hostname would let about half
+   * of the requests skip the link guard.
    */
-  private assertHostnameNotSplit(hostname: string | undefined, targetHost: string, targetPort: number): void {
+  private assertHostnameNotSplit(
+    hostname: string | undefined,
+    targetHost: string,
+    targetPort: number,
+    access: "public" | "private",
+  ): void {
     if (!hostname) return
     const wanted = normalizeHostname(hostname)
     for (const { desc } of this.tunnels.values()) {
       if (desc.status !== "starting" && desc.status !== "active") continue
       const served = [...(desc.hostnames ?? []), ...(desc.hostname ? [desc.hostname] : [])].map(normalizeHostname)
       if (!served.includes(wanted)) continue
-      if (desc.targetPort === targetPort && desc.targetHost === targetHost) continue
+      if (desc.targetPort === targetPort && desc.targetHost === targetHost && desc.access === access) continue
       throw new Error(
         `hostname "${wanted}" is already served by active tunnel ${desc.id} on ${desc.targetHost}:${desc.targetPort}; ` +
-          `a second tunnel on ${targetHost}:${targetPort} would split its traffic between two services. ` +
+          `a second tunnel on ${targetHost}:${targetPort} (${access}) would split its traffic between two services. ` +
           "Stop the other tunnel or use a different hostname.",
       )
     }
@@ -327,7 +334,7 @@ export class TunnelRegistry {
     }
     const root = rootRequestOf(provider, input.root)
 
-    this.assertHostnameNotSplit(hostname, targetHost, input.targetPort)
+    this.assertHostnameNotSplit(hostname, targetHost, input.targetPort, input.public ? "public" : "private")
 
     this.assertGatewayNotExposed({
       access: input.public ? "public" : "private",
