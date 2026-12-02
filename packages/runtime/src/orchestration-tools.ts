@@ -2877,13 +2877,14 @@ export function registerOrchestrationTools(
       alias: e.alias,
       mode: e.mode,
       enabled: e.enabled,
+      ...(e.insecure ? { insecure: true } : {}),
     })
     registerBuiltinTool<EndpointListInput, EndpointFull[]>(server, {
       id: "inbound_endpoint_list",
       description: "List all provider-agnostic inbound push endpoints. Secrets are never emitted. " +
           "COMPACT BY DEFAULT: each entry is a slim projection (slug/provider/alias/" +
-          "mode/enabled); pass `full: true` (or `compact: false`) for the sanitized " +
-          "record including source/createdTs/lastSeenTs/has_secret.",
+          "mode/enabled, plus `insecure` when set); pass `full: true` (or `compact: false`) for the sanitized " +
+          "record including source/createdTs/lastSeenTs/has_secret/insecure.",
       inputSchema: endpointListSchema,
       handler: async () => endpointStore.list().map(projectEndpointFull),
       transformers: [
