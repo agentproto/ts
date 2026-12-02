@@ -52,6 +52,21 @@ describe("legacy sentinel-webhooks.json migration", () => {
     expect(reloaded.get("github:example-org/repo-one")?.subscription?.secret).toBe("a".repeat(64))
   })
 
+  it("persists lastHealthyAt, lastIngressAt and lastGap across a reload", () => {
+    const file = join(tmp(), "sentinel-feeds.json")
+    const first = createFeedRegistry({ filePath: file })
+    first.put({
+      ...first.ensure("github:o/r"),
+      lastHealthyAt: "2026-01-01T00:00:00.000Z",
+      lastIngressAt: "2026-01-01T00:01:00.000Z",
+      lastGap: { from: "2026-01-01T00:00:00.000Z", to: "2026-01-01T00:20:00.000Z", at: "2026-01-01T01:00:00.000Z" },
+    })
+    const again = createFeedRegistry({ filePath: file }).get("github:o/r")
+    expect(again?.lastHealthyAt).toBe("2026-01-01T00:00:00.000Z")
+    expect(again?.lastIngressAt).toBe("2026-01-01T00:01:00.000Z")
+    expect(again?.lastGap?.to).toBe("2026-01-01T00:20:00.000Z")
+  })
+
   it("is visible through the webhook hook store view with the same record shape as before", () => {
     const dir = tmp()
     const legacy = join(dir, "sentinel-webhooks.json")

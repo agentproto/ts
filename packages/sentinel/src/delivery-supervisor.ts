@@ -130,7 +130,17 @@ export interface DeliverySupervisorOptions {
   internalErrorThreshold?: number
   /** Quiet period without any delivery before `ping()` is used. Default 2 min. */
   pingQuietMs?: number
+  /** While this returns true for a feed the check is skipped (and `lastCheckAt`
+   *  is not advanced): redelivering into an address known to be down would only
+   *  burn the attempt budget. The catch-up after the outage covers the window. */
+  hold?(feed: FeedRecord): boolean
   log?: (line: string) => void
+}
+
+export interface CheckOptions {
+  /** Look back to at least this time (ms epoch), whatever `lastCheckAt` says.
+   *  Still clamped to the source's retention. */
+  sinceMs?: number
 }
 
 export interface FailureRate {
@@ -166,7 +176,7 @@ export interface FeedHealthView {
 export interface CheckResult {
   feedKey: string
   /** `skipped` for `poll-only` or an unknown feed, `error` when the source could not be listed. */
-  outcome: "checked" | "skipped" | "error"
+  outcome: "checked" | "skipped" | "held" | "error"
   state?: FeedState
   anomalous?: boolean
   listed?: number
@@ -178,7 +188,7 @@ export interface CheckResult {
 
 export interface DeliverySupervisor {
   /** Run one check of one feed now. */
-  check(feedKey: string): Promise<CheckResult>
+  check(feedKey: string, options?: CheckOptions): Promise<CheckResult>
   /** Check every feed that is due. */
   tick(): Promise<CheckResult[]>
   /** Move a feed to `degraded` at once (ownership or tunnel lost for certain). */
@@ -288,7 +298,13 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
     const fresh = opts.feeds.get(key)
     if (!fresh) return undefined
     const changed = fresh.state !== state
-    const next: FeedRecord = { ...fresh, ...patch, state, stateSince: changed ? new Date(nowMs()).toISOString() : fresh.stateSince }
+    const next: FeedRecord = {
+      ...fresh,
+      ...patch,
+      ...(state === "healthy" ? { lastHealthyAt: new Date(nowMs()).toISOString() } : {}),
+      state,
+      stateSince: changed ? new Date(nowMs()).toISOString() : fresh.stateSince,
+    }
     opts.feeds.put(next)
     return next
   }
@@ -413,7 +429,7 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
     return { records, pages }
   }
 
-  async function checkHealth(feed: FeedRecord, caps: SourceFeedCapabilities): Promise<CheckResult> {
+  async function checkHealth(feed: FeedRecord, caps: SourceFeedCapabilities, options?: CheckOptions): Promise<CheckResult> {
     const m = memOf(feed.key)
     const now = nowMs()
     const last = feed.lastCheckAt ? Date.parse(feed.lastCheckAt) : now - lookback
@@ -422,6 +438,7 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
     for (const [id, at] of m.given) if (now - at >= HOUR_MS) m.given.delete(id)
     let since = last - margin
     for (const p of m.pending.values()) since = Math.min(since, p.at - margin)
+    if (options?.sinceMs !== undefined) since = Math.min(since, options.sinceMs)
     if (caps.retentionMs !== undefined) since = Math.max(since, now - caps.retentionMs)
 
     let listed: { records: SourceDeliveryRecord[]; pages: number }
@@ -555,12 +572,13 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
     return { feedKey: feed.key, outcome: "checked", state: after, anomalous, pinged }
   }
 
-  async function check(feedKey: string): Promise<CheckResult> {
+  async function check(feedKey: string, options?: CheckOptions): Promise<CheckResult> {
     return opts.feeds.withLock(feedKey, async () => {
       const feed = opts.feeds.get(feedKey)
       if (!feed || feed.state === "poll-only") return { feedKey, outcome: "skipped" as const }
+      if (opts.hold?.(feed)) return { feedKey, outcome: "held" as const }
       const caps = await opts.adapter(feed)
-      return caps?.deliveryHealth ? checkHealth(feed, caps) : checkSilence(feed, caps)
+      return caps?.deliveryHealth ? checkHealth(feed, caps, options) : checkSilence(feed, caps)
     })
   }
 
