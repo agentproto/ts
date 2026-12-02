@@ -24,7 +24,6 @@
  */
 
 import { randomBytes } from "node:crypto"
-import { execFile } from "node:child_process"
 
 import type { GhRunner } from "../local-types.js"
 import { sentinelPlatform } from "../platform.js"
@@ -53,21 +52,7 @@ const ACCEPTED_SCOPES: readonly string[] = ["admin:repo_hook", "write:repo_hook"
  *  assignable. */
 export type WebhookGhRunner = (args: readonly string[], opts?: { input?: string }) => Promise<string>
 
-export const execGhWebhook: WebhookGhRunner = (args, opts) =>
-  new Promise((resolvePromise, reject) => {
-    const child = execFile("gh", [...args], { maxBuffer: 16 * 1024 * 1024, timeout: 30_000 }, (err, stdout, stderr) => {
-      if (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-          reject(new (sentinelPlatform().github.PrLookupError)("gh_unavailable", "the GitHub CLI (`gh`) is not installed or not on the daemon's PATH"))
-          return
-        }
-        reject(new (sentinelPlatform().github.PrLookupError)("gh_failed", `gh ${args.join(" ")} failed: ${String(stderr || err.message).trim()}`))
-        return
-      }
-      resolvePromise(stdout)
-    })
-    if (opts?.input !== undefined) child.stdin?.end(opts.input)
-  })
+export const execGhWebhook: WebhookGhRunner = (args, opts) => sentinelPlatform().github.ghRunner("sentinel:webhook")(args, opts)
 
 /** Provider setup problem with an actionable message (no public URL, token
  *  scope, no repo admin). Surfaces as `provider_create_failed`. */

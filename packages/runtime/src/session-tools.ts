@@ -99,6 +99,7 @@ import { computeCapabilitiesInventory } from "./capabilities-inventory.js"
 import { projectSessionUsage } from "./usage.js"
 import { rollupSessionSubtree } from "./usage-subtree.js"
 import { parseWindow, rollupUsage } from "./usage-rollup.js"
+import { sharedEgressMeter } from "./egress-meter.js"
 import { buildSessionReportFromRegistry } from "./session-report-service.js"
 import {
   computeContextContinuityStatus,
@@ -3542,6 +3543,16 @@ export function registerSessionTools(
             "value; that call consumes a sliver of that profile's OWN " +
             "rate-limit budget and never blocks or fails the rollup.",
         ),
+      githubEgress: z
+        .boolean()
+        .optional()
+        .describe(
+          "Also return `githubEgress`: the daemon's own GitHub CLI calls over " +
+            "the same window — `total`, `byBucket`, `top` callers per bucket, and " +
+            "per bucket the share the daemon did NOT make (`unattributed`: other " +
+            "holders of the token, from the 5-minute `gh api rate_limit` " +
+            "reconciliation). Counts only; no argument values.",
+        ),
     },
     async input => {
       const parsed = parseWindow(input.window)
@@ -3596,6 +3607,9 @@ export function registerSessionTools(
           ...(want.has("model") ? { byModel: rollupWithCredits.byModel } : {}),
           ...(want.has("harness") ? { byHarness: rollupWithCredits.byHarness } : {}),
         }
+      }
+      if (input.githubEgress) {
+        result = { ...(result as object), githubEgress: sharedEgressMeter().report("github", parsed.ms) }
       }
       return {
         content: [{ type: "text", text: JSON.stringify(result) }],

@@ -21,7 +21,7 @@ export const daemonStatusToolDoc = defineToolFamilyDoc({
     "Call `daemon_health` first: a failed call, not a field, is how an unreachable daemon shows up.",
     "Call `host_load` when the host is slow; read `warnings` and the `session` tag of each top process.",
     "Call `activities_list` to see what is `active` or `pending` and what each pending item is `waitingOn`.",
-    "Call `usage_rollup` with a `window` for a local cost estimate.",
+    "Call `usage_rollup` with a `window` for a local cost estimate; add `githubEgress: true` to see which daemon callers spent GitHub API calls and what share was not the daemon's.",
   ],
   cliCommands: [
     {
@@ -32,7 +32,7 @@ export const daemonStatusToolDoc = defineToolFamilyDoc({
     {
       verb: "usage",
       command: "agentproto usage rollup --window 7d --profile team-primary",
-      note: "Same as `usage_rollup` (`--profile` is `profileRef`); `--json` prints the raw rollup. The CLI has no `groupBy` or `probe` flag.",
+      note: "Same as `usage_rollup` (`--profile` is `profileRef`); `--json` prints the raw rollup. The CLI has no `groupBy`, `probe` or `githubEgress` flag.",
     },
     {
       verb: "doctor",
@@ -124,6 +124,11 @@ export const daemonStatusToolDoc = defineToolFamilyDoc({
           args: { window: "5h", profileRef: "team-primary", groupBy: ["model"] },
           outcome: "Returns `total` and `byModel` for that profile over the last 5 hours.",
         },
+        {
+          label: "Who spends GitHub API calls",
+          args: { window: "1h", githubEgress: true },
+          outcome: "Adds `githubEgress`: `total`, `byBucket`, `top` callers per bucket and, per bucket, the `unattributed` share the daemon did not make.",
+        },
       ],
       returns: "Buckets with cost, token counts and `unpricedTokens`; cache and reasoning token counts only when some session reports them.",
       pitfalls: [
@@ -131,6 +136,7 @@ export const daemonStatusToolDoc = defineToolFamilyDoc({
         "`window` is `<int><s|m|h|d|w>` such as `30m` or `2w`, or an ISO-8601 duration such as `P7D`; anything else returns an `invalid_window` error.",
         "`probe: true` makes one small live call per Anthropic OAuth profile to refresh `remaining`, which spends a little of that profile's own rate limit; the default reads the last-seen value only.",
         "A scoped orchestrator only sees the sessions of its own subtree.",
+        "`githubEgress` counts the daemon's own GitHub CLI calls since it started; `unattributed` is only filled after the first 5-minute `gh api rate_limit` reconciliation and is the part of the provider's consumption the daemon did not make.",
       ],
     },
   },

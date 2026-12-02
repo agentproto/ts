@@ -335,3 +335,4 @@ export {
   type SandboxCheckpointGcApplyResult,
   type CheckpointSafetyVerdict,
 } from "./checkpoint-gc.js"
+export { setGhExecutor, type GhExecutor } from "./gh-exec.js"

@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process"
+import { runGh } from "@agentproto/runtime"
 import type { GhCheck, GhComment, GhCommit, GhPull, GhReview } from "./types.js"
 
 /** Transport over GitHub data; the collector only sees this interface. */
@@ -101,13 +101,10 @@ export class GhCliFetcher implements GhFetcher {
   }
 }
 
-function defaultRun(args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile("gh", args, { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
-      if (err) reject(err)
-      else resolve(stdout)
-    })
-  })
+async function defaultRun(args: string[]): Promise<string> {
+  const r = await runGh(args, { caller: "pr-outcome", maxBuffer: 64 * 1024 * 1024, timeoutMs: 120_000 })
+  if (r.errorMessage !== undefined) throw new Error(r.errorMessage)
+  return r.stdout
 }
 
 /** Raw `gh` call that returns stdout even when `gh` exits non-zero (a 304 does). */

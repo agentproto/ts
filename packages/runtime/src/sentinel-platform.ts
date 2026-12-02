@@ -10,7 +10,8 @@
  */
 
 import { configureSentinelPlatform } from "@agentproto/sentinel"
-import { execGh, fetchPrStatus, prRef, parsePrUrl, PrLookupError } from "./review-pr.js"
+import { createGhRunner } from "./gh-runner.js"
+import { execGh, ghErrorMapper, fetchPrStatus, prRef, parsePrUrl, PrLookupError } from "./review-pr.js"
 import { sharedAdapterDiscovery, sharedProviderProbe } from "./provider-probes.js"
 import { loadImportedMcps } from "./mcp-imports.js"
 import { writeFileDurable, writeFileDurableSync, appendLineDurableSync } from "./durable-file.js"
@@ -25,7 +26,7 @@ import { DELIBERATE_END_REASONS } from "./session-end-reason.js"
 import { normalizeExpiresAt, isExpiresAtReached } from "./expires-at.js"
 
 configureSentinelPlatform({
-  github: { execGh, fetchPrStatus, prRef, parsePrUrl, PrLookupError },
+  github: { execGh, ghRunner: (caller: string) => createGhRunner(caller, ghErrorMapper), fetchPrStatus, prRef, parsePrUrl, PrLookupError },
   discovery: {
     discover: () => sharedAdapterDiscovery.discover(),
     probe: specifier => sharedProviderProbe.probe(specifier),

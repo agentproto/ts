@@ -650,7 +650,7 @@ export interface LocalGhProviderOptions {
 }
 
 export function localGhSentinelProvider(opts?: LocalGhProviderOptions): SentinelProviderHandle {
-  const gh = opts?.gh ?? sentinelPlatform().github.execGh
+  const gh = opts?.gh ?? sentinelPlatform().github.ghRunner("sentinel:fallback")
   const nowMs = opts?.nowMs ?? Date.now
   const backoffBaseMs = opts?.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS
   const backoffCapMs = opts?.backoffCapMs ?? DEFAULT_BACKOFF_CAP_MS
