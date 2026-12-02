@@ -241,6 +241,7 @@ import { continueAgentSessionFresh } from "./session-continue-fresh.js"
 import { cloudMetaOf } from "@agentproto/cloud-agent"
 import { createTransmitterBindingStore } from "./transmitter-bindings.js"
 import { createInboundEndpointStore, isUnsignedLegacyEndpoint } from "./inbound-endpoints.js"
+import { createInboundJournal } from "./inbound-journal.js"
 import { routeInboundMessage } from "./inbound-router.js"
 import { createSentinelStore } from "@agentproto/sentinel"
 import { createSentinelRuntime } from "@agentproto/sentinel"
@@ -434,6 +435,12 @@ export {
   type InboundEndpointStore,
   type InboundEndpointStoreOptions,
 } from "./inbound-endpoints.js"
+export {
+  createInboundJournal,
+  type InboundJournal,
+  type InboundJournalEntry,
+  type InboundJournalWindow,
+} from "./inbound-journal.js"
 export {
   normalizeInbound,
   verifyInboundSignature,
@@ -4205,6 +4212,7 @@ export async function createGateway(
       )
     }
   }
+  const inboundJournal = createInboundJournal({ persist })
   const telegramBotCreds = makeTelegramBotCredsStore()
 
   // Adapts SessionsRegistry to InboundRouterDeps' liveness/restart
@@ -5849,6 +5857,7 @@ export async function createGateway(
     // this, every slug 404s as "unknown_inbound_endpoint" regardless of
     // what's registered, since the http layer never saw the store at all.
     endpointStore: inboundEndpointStore,
+    inboundJournal,
     ...(permissionTelegram || approvalTelegram
       ? {
           permissionCallbacks: {

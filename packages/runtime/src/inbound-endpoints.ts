@@ -5,14 +5,14 @@
  * sync flush), mirroring the cursor-store pattern in inbound-watcher.ts and
  * the transmitter-binding store in transmitter-bindings.ts.
  *
- * Deduplication (`markSeen`) is intentionally in-memory only: a bounded FIFO
- * per slug (cap 500 ids) with a global cap (~5000). A daemon restart re-accepting
- * one redelivery is acceptable; an unbounded map is not.
+ * Deduplication (`markSeen`) is a bounded FIFO per slug (cap 500 ids) with a
+ * global cap (~5000), persisted to `<file>.seen.jsonl` so a daemon restart
+ * does not re-accept a redelivered id.
  */
 
 import { resolve, dirname } from "node:path"
 import { homedir } from "node:os"
-import { readFileSync, mkdirSync, writeFileSync, chmodSync, promises as fsp } from "node:fs"
+import { readFileSync, mkdirSync, writeFileSync, appendFileSync, renameSync, chmodSync, promises as fsp } from "node:fs"
 import type { InboundProvider } from "./inbound-adapters.js"
 import type { InboundRouteMode } from "./inbound-router.js"
 
@@ -148,10 +148,71 @@ export function createInboundEndpointStore(
 
   const endpoints = load()
 
-  // Bounded FIFO of provider message ids per slug. Not persisted — a restart
-  // re-accepting one redelivery is acceptable (provider retry semantics).
+  // Bounded FIFO of provider message ids per slug.
   const seen = new Map<string, string[]>()
   let totalSeen = 0
+
+  // Persisted alongside the endpoints (append-only JSONL, 0600) so a restart
+  // does not re-accept a redelivered id. Compacted on load to the FIFO caps.
+  const seenPath = `${filePath}.seen.jsonl`
+  const loadSeen = (): void => {
+    if (!persist) return
+    let raw: string
+    try {
+      raw = readFileSync(seenPath, "utf8")
+    } catch {
+      return
+    }
+    for (const line of raw.split("\n")) {
+      if (!line) continue
+      try {
+        const [slug, id] = JSON.parse(line) as [string, string]
+        if (typeof slug === "string" && typeof id === "string") addSeen(slug, id)
+      } catch {
+        // torn line
+      }
+    }
+    writeSeenFile()
+  }
+  let appendsSinceCompact = 0
+  // tmp + rename: a crash mid-write cannot truncate the persisted ids.
+  const writeSeenFile = (): void => {
+    if (!persist) return
+    try {
+      const lines: string[] = []
+      for (const [slug, bucket] of seen) for (const id of bucket) lines.push(JSON.stringify([slug, id]))
+      mkdirSync(dirname(filePath), { recursive: true })
+      const tmp = `${seenPath}.tmp`
+      writeFileSync(tmp, lines.length ? lines.join("\n") + "\n" : "", { mode: 0o600 })
+      renameSync(tmp, seenPath)
+      chmodSync(seenPath, 0o600)
+      appendsSinceCompact = 0
+    } catch {
+      // best-effort
+    }
+  }
+  const addSeen = (slug: string, providerMessageId: string): boolean => {
+    const bucket = seen.get(slug) ?? []
+    if (bucket.includes(providerMessageId)) return false
+    bucket.push(providerMessageId)
+    if (bucket.length > SEEN_PER_SLUG_CAP) {
+      bucket.shift()
+      totalSeen--
+    }
+    seen.set(slug, bucket)
+    totalSeen++
+    if (totalSeen > SEEN_GLOBAL_CAP) {
+      for (const [, otherBucket] of seen) {
+        if (otherBucket.length > 0) {
+          otherBucket.shift()
+          totalSeen--
+        }
+        if (totalSeen <= SEEN_GLOBAL_CAP) break
+      }
+    }
+    return true
+  }
+  loadSeen()
 
   // ── Persistence (mirrors transmitter-bindings.ts) ───────────────────
 
@@ -244,10 +305,14 @@ export function createInboundEndpointStore(
 
     remove(slug: string): boolean {
       const existed = endpoints.delete(slug)
-      if (existed) {
+      // Always forget the slug's seen ids, on disk too, so a re-created slug
+      // does not inherit stale duplicates after a restart.
+      if (seen.has(slug)) {
+        totalSeen -= seen.get(slug)?.length ?? 0
         seen.delete(slug)
-        schedulePersist()
+        writeSeenFile()
       }
+      if (existed) schedulePersist()
       return existed
     },
 
@@ -256,28 +321,19 @@ export function createInboundEndpointStore(
     },
 
     markSeen(slug: string, providerMessageId: string): boolean {
-      const bucket = seen.get(slug) ?? []
-      if (bucket.includes(providerMessageId)) return false
-
-      bucket.push(providerMessageId)
-      if (bucket.length > SEEN_PER_SLUG_CAP) {
-        bucket.shift()
-        totalSeen--
-      }
-      seen.set(slug, bucket)
-      totalSeen++
-
-      // Global cap: if we exceed it, prune the oldest bucket aggressively.
-      if (totalSeen > SEEN_GLOBAL_CAP) {
-        for (const [otherSlug, otherBucket] of seen) {
-          if (otherBucket.length > 0) {
-            otherBucket.shift()
-            totalSeen--
-          }
-          if (totalSeen <= SEEN_GLOBAL_CAP) break
+      if (!addSeen(slug, providerMessageId)) return false
+      if (persist) {
+        try {
+          mkdirSync(dirname(filePath), { recursive: true })
+          appendFileSync(seenPath, JSON.stringify([slug, providerMessageId]) + "\n", { mode: 0o600 })
+          // Keep the file bounded like the in-memory FIFO.
+          if (++appendsSinceCompact >= SEEN_GLOBAL_CAP) writeSeenFile()
+        } catch (err) {
+          console.warn(
+            `[inbound-endpoints] seen-id persist failed: ${err instanceof Error ? err.message : String(err)}`,
+          )
         }
       }
-
       return true
     },
 

@@ -289,6 +289,7 @@ import { computeCapabilitiesInventory } from "./capabilities-inventory.js"
 import type { InboundMessage, InboundRouteMode } from "./inbound-router.js"
 import { normalizeInbound, verifyInboundSignature, type InboundProvider } from "./inbound-adapters.js"
 import type { InboundEndpoint, InboundEndpointStore } from "./inbound-endpoints.js"
+import { deliveryIdFromHeaders, originForStatus, type InboundJournal } from "./inbound-journal.js"
 import {
   setLiveBrowserInstance,
   getLiveBrowserInstance,
@@ -1788,6 +1789,10 @@ export interface RuntimeHttpServerOptions {
    *  `POST /inbound/:slug` endpoints with per-slug signature verification. Without it,
    *  only the legacy `POST /inbound` bearer-gated native route is available. */
   endpointStore?: InboundEndpointStore
+  /** Optional — when wired, every `/inbound/*` request is journaled (status,
+   *  cause, origin, latency) and `GET /inbound-journal` publishes the window it
+   *  covers. */
+  inboundJournal?: InboundJournal
   /** Static fields surfaced via `/health`. */
   meta: {
     workspace: string
@@ -4252,13 +4257,40 @@ export async function startHttpServer(
 
         if (path === "/inbound" && req.method === "POST") {
           // Legacy native path — bearer-gated, unchanged.
-          await handleNativeInbound(req, res, { routeInboundMessage: opts.routeInboundMessage, endpointStore: opts.endpointStore, checkSessionsToken, rejectUnauthorizedSession, isPublicRequest: r => !isLoopback(r) })
+          await journaledInbound(opts.inboundJournal, req, res, "/inbound", () =>
+            handleNativeInbound(req, res, { routeInboundMessage: opts.routeInboundMessage, endpointStore: opts.endpointStore, checkSessionsToken, rejectUnauthorizedSession, isPublicRequest: r => !isLoopback(r) }),
+          )
+          return
+        }
+
+        if (path === "/inbound-journal" && req.method === "GET") {
+          const journalGate = checkSessionsToken(req)
+          if (journalGate !== "ok") {
+            rejectUnauthorizedSession(req, res, journalGate)
+            return
+          }
+          if (!opts.inboundJournal) {
+            res.writeHead(404, { "content-type": "application/json" })
+            res.end(JSON.stringify({ error: "inbound_journal_not_enabled" }))
+            return
+          }
+          const q = new URL(req.url ?? "", "http://x").searchParams
+          const id = q.get("id")
+          const body: Record<string, unknown> = { window: opts.inboundJournal.window() }
+          if (id) {
+            const at = Number(q.get("at") ?? Date.now())
+            const found = opts.inboundJournal.classify(id, Number.isFinite(at) ? at : Date.now())
+            body.delivery = { id, class: found.class, ...(found.entry ? { entry: found.entry } : {}) }
+          }
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify(body))
           return
         }
 
         const inboundSlugMatch = path.match(/^\/inbound\/([^/]+)$/)
         if (inboundSlugMatch && req.method === "POST") {
-          await handleProviderInbound(req, res, decodeURIComponent(inboundSlugMatch[1] ?? ""), {
+          await journaledInbound(opts.inboundJournal, req, res, `/inbound/${inboundSlugMatch[1] ?? ""}`, trace =>
+          handleProviderInbound(req, res, decodeURIComponent(inboundSlugMatch[1] ?? ""), {
             ...(opts.sentinels?.runtime
               ? {
                   sentinelInbound: (hookKey, inbound) =>
@@ -4275,7 +4307,9 @@ export async function startHttpServer(
             checkSessionsToken,
             rejectUnauthorizedSession,
             isPublicRequest: r => !isLoopback(r),
+            trace,
           })
+          )
           return
         }
 
@@ -14433,6 +14467,67 @@ async function handleRoutineDefs(
 }
 
 
+interface InboundTrace {
+  deliveryId?: string
+}
+
+/** Runs an inbound handler and journals the outcome. The cause is read from the
+ *  response's own JSON `error`/`action` code (never the body text); a throw is
+ *  answered 500 here and journaled with its message as the cause. */
+async function journaledInbound(
+  journal: InboundJournal | undefined,
+  req: IncomingMessage,
+  res: ServerResponse,
+  route: string,
+  run: (trace: InboundTrace) => Promise<void>,
+): Promise<void> {
+  const trace: InboundTrace = {}
+  if (!journal) {
+    await run(trace)
+    return
+  }
+  const startedAt = Date.now()
+  let cause = "ok"
+  const origEnd = res.end.bind(res) as (...a: unknown[]) => ServerResponse
+  ;(res as { end: unknown }).end = (...args: unknown[]): ServerResponse => {
+    const chunk = args[0]
+    if (typeof chunk === "string" || Buffer.isBuffer(chunk)) {
+      try {
+        const parsed = JSON.parse(chunk.toString()) as { error?: unknown; action?: unknown }
+        if (typeof parsed.error === "string") cause = parsed.error
+        else if (typeof parsed.action === "string") cause = parsed.action
+      } catch {
+        // non-JSON body: keep the default cause
+      }
+    }
+    return origEnd(...args)
+  }
+  let thrown: string | undefined
+  try {
+    await run(trace)
+  } catch (err) {
+    thrown = err instanceof Error ? err.message : String(err)
+    if (!res.headersSent) {
+      res.writeHead(500, { "content-type": "application/json" })
+      res.end(JSON.stringify({ error: "inbound_handler_failed" }))
+    } else if (!res.writableEnded) {
+      res.end()
+    }
+  }
+  const status = res.statusCode
+  journal.record({
+    ts: startedAt,
+    route,
+    ...(trace.deliveryId ?? deliveryIdFromHeaders(req.headers)
+      ? { id: trace.deliveryId ?? deliveryIdFromHeaders(req.headers) }
+      : {}),
+    status,
+    cause: thrown !== undefined ? `handler_exception: ${thrown.slice(0, 200)}` : cause,
+    origin: originForStatus(status),
+    latencyMs: Date.now() - startedAt,
+  })
+}
+
 interface InboundHandlerDeps {
   sentinelInbound?: (
     hookKey: string,
@@ -14441,6 +14536,8 @@ interface InboundHandlerDeps {
   routeInboundMessage?: RuntimeHttpServerOptions["routeInboundMessage"]
   permissionCallbacks?: RuntimeHttpServerOptions["permissionCallbacks"]
   endpointStore?: InboundEndpointStore
+  /** Filled by the handler so the journal line carries the delivery id. */
+  trace?: InboundTrace
   checkSessionsToken: (req: IncomingMessage) => "ok" | "missing" | "bad"
   rejectUnauthorizedSession: (req: IncomingMessage, res: ServerResponse, reason: "missing" | "bad") => void
   /** True when the request reached the daemon through the public entry. */
@@ -14721,6 +14818,7 @@ async function handleProviderInbound(
   }
 
   if (normalized.providerMessageId) {
+    if (deps.trace && !deps.trace.deliveryId) deps.trace.deliveryId = normalized.providerMessageId
     if (!deps.endpointStore.markSeen(slug, normalized.providerMessageId)) {
       res.writeHead(200, { "content-type": "application/json" })
       res.end(JSON.stringify({ action: "duplicate" }))
