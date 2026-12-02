@@ -70,6 +70,12 @@ import {
 
 import { discoverDaemon, httpGetJson } from "./_daemon-helpers.js"
 import { renderServiceTarget } from "../registry/install-source.js"
+import {
+  extractPlistNodeBinary,
+  extractUnitExecBinary,
+  guardDaemonNode,
+  guardInstalledServiceNode,
+} from "../node-version-guard.js"
 
 const LABEL = "sh.agentproto"
 /** launchd job label — exported for read-only probes (`agentproto doctor`). */
@@ -294,6 +300,30 @@ function paths(home: string = homedir()): Paths {
   }
 }
 
+/** Injectable Node-version guard: returns a non-zero exit code to stop, or
+ *  null to proceed. Defaults read the installed service definition. */
+export type NodeGuardFn = () => number | null | Promise<number | null>
+
+/** Check the Node binary the installed launchd plist will run. */
+async function guardInstalledLaunchdNode(): Promise<number | null> {
+  try {
+    const xml = await fs.readFile(launchdPlistPath(), "utf8")
+    return await guardInstalledServiceNode({ definition: xml, kind: "plist", platform: "darwin" })
+  } catch {
+    return null
+  }
+}
+
+/** Check the Node binary the installed systemd unit will run. */
+async function guardInstalledSystemdNode(home: string = homedir()): Promise<number | null> {
+  try {
+    const unit = await fs.readFile(systemdUnitPath(home), "utf8")
+    return await guardInstalledServiceNode({ definition: unit, kind: "unit", platform: "linux" })
+  } catch {
+    return null
+  }
+}
+
 /** Builds the `serve` argv from `daemon.*` config keys — shared between the
  *  one-time `install` snapshot and the PATH self-heal on `start`/`restart`,
  *  which re-derives the same argv rather than parsing it back out of the
@@ -321,6 +351,8 @@ async function runInstall(args: readonly string[]): Promise<number> {
     strict: true,
     options: { "dry-run": { type: "boolean" } },
   })
+  const nodeRefusal = guardDaemonNode({ platform: "darwin" })
+  if (nodeRefusal !== null) return nodeRefusal
   const cfg = await loadConfig()
   const p = paths()
   const argv = buildServeArgv(cfg)
@@ -810,12 +842,28 @@ interface RefreshPlistPathOpts {
  */
 export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Promise<boolean> {
   if (opts.currentXml === null) return false
+
+  // Keep the Node binary the service is already installed with. `install` is
+  // the deliberate way to repoint it; a PATH self-heal must not silently
+  // swap the daemon onto whatever `node` this CLI happens to resolve.
+  const installedNode = extractPlistNodeBinary(opts.currentXml)
+  if (installedNode && installedNode !== process.execPath) {
+    process.stdout.write(
+      `agentproto daemon: the service runs Node ${installedNode}, keeping it; current Node is ` +
+        `${process.execPath} (run \`agentproto daemon install\` to switch).\n`,
+    )
+  }
+
   const currentPath = extractPlistPathValue(opts.currentXml)
   if (!pathNeedsRefresh(currentPath, opts.freshPath)) return false
+  const fullArgv =
+    installedNode && installedNode !== opts.fullArgv[0]
+      ? [installedNode, ...opts.fullArgv.slice(1)]
+      : opts.fullArgv
 
   const plist = renderPlist({
     label: LABEL,
-    fullArgv: opts.fullArgv,
+    fullArgv,
     logPath: opts.logPath,
     path: opts.freshPath,
   })
@@ -876,7 +924,10 @@ export async function runStart(
   health: HealthFetchFn = fetchHealth,
   probeAttempts = 20,
   syncPath: PathSyncFn = selfHealDaemonPath,
+  guardNode: NodeGuardFn = guardInstalledLaunchdNode,
 ): Promise<number> {
+  const nodeRefusal = await guardNode()
+  if (nodeRefusal !== null) return nodeRefusal
   await syncPath(run).catch(() => false)
   const target = `gui/${process.getuid?.() ?? 0}/${LABEL}`
   const out = await run(["kickstart", target])
@@ -904,7 +955,10 @@ export async function runRestart(
   syncPath: PathSyncFn = selfHealDaemonPath,
   reattachPollMs = 500,
   reattachWaitMs = REATTACH_WAIT_DEFAULT_MS,
+  guardNode: NodeGuardFn = guardInstalledLaunchdNode,
 ): Promise<number> {
+  const nodeRefusal = await guardNode()
+  if (nodeRefusal !== null) return nodeRefusal
   await syncPath(run).catch(() => false)
   const target = `gui/${process.getuid?.() ?? 0}/${LABEL}`
   // Read BEFORE the kickstart — the old daemon can't answer afterwards.
@@ -1424,6 +1478,8 @@ export interface WinDeps {
   releaseDelayMs?: number
   /** Single `/health` pass for `status`. */
   probeHealth?: WinHealthProbeFn
+  /** Node-version guard; defaults to the current process Node. */
+  guardNode?: NodeGuardFn
 }
 
 /** Write the Startup-folder shim that calls the existing `.cmd` launcher.
@@ -1546,6 +1602,8 @@ export async function runWinInstall(
     strict: true,
     options: { "dry-run": { type: "boolean" } },
   })
+  const nodeRefusal = await (deps.guardNode ?? (() => guardDaemonNode({ platform: "win32" })))()
+  if (nodeRefusal !== null) return nodeRefusal
   const cfg = await loadConfig()
   const p = paths(home)
   const scriptPath = schtasksTaskScriptPath(home)
@@ -1743,6 +1801,8 @@ export async function runWinStart(
   deps: WinDeps = {},
 ): Promise<number> {
   const home = deps.home ?? homedir()
+  const nodeRefusal = await (deps.guardNode ?? (() => guardDaemonNode({ platform: "win32" })))()
+  if (nodeRefusal !== null) return nodeRefusal
   if ((await detectWinDaemonMode(home, deps.appData)) === "startup-fallback") {
     return startDetachedWinDaemon(
       { ...deps, home },
@@ -1775,6 +1835,8 @@ export async function runWinRestart(
   deps: WinDeps = {},
 ): Promise<number> {
   const home = deps.home ?? homedir()
+  const nodeRefusal = await (deps.guardNode ?? (() => guardDaemonNode({ platform: "win32" })))()
+  if (nodeRefusal !== null) return nodeRefusal
   if ((await detectWinDaemonMode(home, deps.appData)) === "startup-fallback") {
     const stopCode = await stopDetachedWinDaemon({ ...deps, home, health: deps.health ?? health })
     if (stopCode !== 0) return stopCode
@@ -2212,6 +2274,8 @@ export interface LinuxDeps {
   kill?: (pid: number, signal: NodeJS.Signals) => void
   /** Is this pid alive? (`kill(pid, 0)` by default.) */
   isAlive?: (pid: number) => boolean
+  /** Node-version guard; defaults to the installed unit's binary. */
+  guardNode?: NodeGuardFn
 }
 
 /** What `status` shows for the `/health` probe. */
@@ -2327,10 +2391,27 @@ export async function refreshUnitPathIfNeeded(opts: {
   writeFile?: (path: string, data: string) => Promise<void>
 }): Promise<boolean> {
   if (opts.currentUnit === null) return false
+
+  // Keep the Node binary the service is already installed with. `install` is
+  // the deliberate way to repoint it; a PATH self-heal must not silently
+  // swap the daemon onto whatever `node` this CLI happens to resolve.
+  const installedNode = extractUnitExecBinary(opts.currentUnit)
+  if (installedNode && installedNode !== process.execPath) {
+    process.stdout.write(
+      `agentproto daemon: the service runs Node ${installedNode}, keeping it; current Node is ` +
+        `${process.execPath} (run \`agentproto daemon install\` to switch).\n`,
+    )
+  }
+
   const currentPath = extractUnitPathValue(opts.currentUnit)
   if (!pathNeedsRefresh(currentPath, opts.freshPath)) return false
+  const fullArgv =
+    installedNode && installedNode !== opts.fullArgv[0]
+      ? [installedNode, ...opts.fullArgv.slice(1)]
+      : opts.fullArgv
+
   const unit = renderSystemdUnit({
-    fullArgv: opts.fullArgv,
+    fullArgv,
     logPath: opts.logPath,
     path: opts.freshPath,
     home: opts.home,
@@ -2474,6 +2555,8 @@ export async function runLinuxInstall(
     strict: true,
     options: { "dry-run": { type: "boolean" } },
   })
+  const nodeRefusal = await (deps.guardNode ?? (() => guardDaemonNode({ platform: "linux" })))()
+  if (nodeRefusal !== null) return nodeRefusal
   const home = deps.home ?? homedir()
   const exec = deps.exec ?? execCommand
   const systemctl = deps.systemctl ?? systemctlUser
@@ -2599,6 +2682,8 @@ export async function runLinuxStart(
   probeAttempts = 20,
 ): Promise<number> {
   const home = deps.home ?? homedir()
+  const nodeRefusal = await (deps.guardNode ?? (() => guardInstalledSystemdNode(home)))()
+  if (nodeRefusal !== null) return nodeRefusal
   const exec = deps.exec ?? execCommand
   const systemctl = deps.systemctl ?? systemctlUser
   const health = deps.health ?? fetchHealth
@@ -2628,6 +2713,8 @@ export async function runLinuxRestart(
   reattachWaitMs = REATTACH_WAIT_DEFAULT_MS,
 ): Promise<number> {
   const home = deps.home ?? homedir()
+  const nodeRefusal = await (deps.guardNode ?? (() => guardInstalledSystemdNode(home)))()
+  if (nodeRefusal !== null) return nodeRefusal
   const exec = deps.exec ?? execCommand
   const systemctl = deps.systemctl ?? systemctlUser
   const health = deps.health ?? fetchHealth

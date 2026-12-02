@@ -7,6 +7,7 @@ import { constants } from "node:fs"
 import { join } from "node:path"
 import { compareVersions } from "@agentproto/runtime/release-check"
 import type { OnboardingStep, StepCheck, StepContext } from "../types.js"
+import { findKnownBadNodeVersion, KNOWN_BAD_NODE_FIX } from "../../node-version-guard.js"
 import { pathExists, tildify } from "./_util.js"
 
 /** `engines.node` of `@agentproto/cli`. */
@@ -37,6 +38,20 @@ function checkNode(ctx: StepContext): StepCheck {
         fix: `install Node.js 20.9 or newer (Node 22 LTS is the known-good choice: https://nodejs.org)`,
         data,
       }
+}
+
+function checkKnownBadNode(ctx: StepContext): StepCheck | null {
+  const version = ctx.nodeVersion.replace(/^v/, "")
+  const release = findKnownBadNodeVersion(version, ctx.platform)
+  if (!release) return null
+  return {
+    id: "preflight.node-known-bad",
+    title: "Node.js",
+    status: "broken",
+    detail: `v${version} is known to crash the daemon: ${release.reason}`,
+    fix: KNOWN_BAD_NODE_FIX,
+    data: { version, reason: release.reason },
+  }
 }
 
 function checkPlatform(ctx: StepContext): StepCheck {
@@ -137,13 +152,17 @@ export const preflightStep: OnboardingStep = {
   required: true,
   async detect(ctx) {
     const checks = [checkNode(ctx), checkPlatform(ctx), await checkCliVersion(ctx), await checkHomeDir(ctx), await checkTerminalSessions(ctx)]
+    const knownBad = checkKnownBadNode(ctx)
+    if (knownBad) checks.push(knownBad)
     const source = checkCliSource(ctx)
     if (source) checks.push(source)
     return checks
   },
   stopIf(checks) {
     const blocker = checks.find(
-      (c) => (c.id === "preflight.node" || c.id === "preflight.home") && c.status === "broken",
+      (c) =>
+        (c.id === "preflight.node" || c.id === "preflight.node-known-bad" || c.id === "preflight.home") &&
+        c.status === "broken",
     )
     return blocker ? `${blocker.title}: ${blocker.detail ?? "broken"}${blocker.fix ? ` — ${blocker.fix}` : ""}` : null
   },
