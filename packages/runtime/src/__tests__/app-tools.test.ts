@@ -361,6 +361,9 @@ describe("app_* verbs", () => {
     const explicitStore = await mkdtemp(join(tmpdir(), "app-tools-store-"))
     try {
       await soloApp("@test/data-hinted", { dir: "store" }).emit(hintedDir)
+      // A `data` block needs a readable dictionary for a NEW install (AIP-53).
+      await mkdir(join(hintedDir, ".agentproto"), { recursive: true })
+      await writeFile(join(hintedDir, ".agentproto", "DATA.md"), "---\nentries: []\n---\n", "utf8")
       record = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir: hintedDir } }))
       expect(record.dataDir).toBe(planDir("@test/data-hinted"))
       expect(record.dataDir).not.toBe(join(hintedDir, "store"))

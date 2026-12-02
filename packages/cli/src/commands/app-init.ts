@@ -29,7 +29,7 @@ import { parseArgs } from "node:util"
 
 import matter from "gray-matter"
 import { scaffoldApp } from "create-agentproto-app/scaffold"
-import { loadAppHandle } from "@agentproto/app"
+import { DEFAULT_DATA_DICTIONARY_PATH, loadAppHandle, parseDataDictionary } from "@agentproto/app"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { DAEMON_TOOL_NAMES } from "@agentproto/runtime/daemon-tool-names"
 
@@ -168,6 +168,10 @@ interface AppFrontmatterDigest {
   readonly uiTools: readonly string[] | undefined
   readonly dataDir: string | undefined
   readonly dataConfig: { readonly example: string; readonly file: string } | undefined
+  /** True when the app declares a `data` block at all. */
+  readonly dataDeclared: boolean
+  /** The DATA.md path the block points at (default `.agentproto/DATA.md`). */
+  readonly dataDictionary: string | undefined
   readonly verifyCommand: string | undefined
 }
 
@@ -213,6 +217,14 @@ async function readFrontmatter(
   let dataDir: string | undefined
   let dataConfig: { readonly example: string; readonly file: string } | undefined
   const declaredData = data.data
+  const dataDeclared = declaredData !== undefined
+  const dataDictionary = dataDeclared
+    ? isRecord(declaredData) &&
+      typeof declaredData.dictionary === "string" &&
+      declaredData.dictionary.trim() !== ""
+      ? declaredData.dictionary
+      : DEFAULT_DATA_DICTIONARY_PATH
+    : undefined
   if (isRecord(declaredData)) {
     dataDir = asString(declaredData.dir)
     const rawConfig = declaredData.config
@@ -227,7 +239,7 @@ async function readFrontmatter(
   const verify = data.verify
   if (isRecord(verify)) verifyCommand = asString(verify.command)
 
-  return { workflows, uiTools, dataDir, dataConfig, verifyCommand }
+  return { workflows, uiTools, dataDir, dataConfig, dataDeclared, dataDictionary, verifyCommand }
 }
 
 /**
@@ -377,15 +389,28 @@ export async function collectAppFindings(appDir: string): Promise<{
       }
     }
 
-    // 4. A declared data dir must carry its DATA.md key dictionary.
-    if (fm.dataDir !== undefined) {
-      const dataMd = join(appDir, fm.dataDir, "DATA.md")
+    // 4. A declared `data` block must carry its readable DATA.md dictionary
+    //    — the same rule a NEW install applies. The dictionary path is
+    //    `data.dictionary`, defaulting to `.agentproto/DATA.md`.
+    if (fm.dataDeclared && fm.dataDictionary !== undefined) {
+      const dataMd = isAbsolute(fm.dataDictionary)
+        ? fm.dataDictionary
+        : join(appDir, fm.dataDictionary)
       if (!(await pathExists(dataMd))) {
         findings.push({
           scope: "data",
           level: "error",
-          message: `data.dir '${fm.dataDir}' is declared but ${dataMd} is missing.`,
+          message: `a 'data' block is declared but its dictionary '${fm.dataDictionary}' is missing.`,
         })
+      } else {
+        const parsed = parseDataDictionary(await readFile(dataMd, "utf8"))
+        if (!parsed.ok) {
+          findings.push({
+            scope: "data",
+            level: "error",
+            message: `dictionary '${fm.dataDictionary}' is not readable: ${parsed.error}`,
+          })
+        }
       }
     }
 

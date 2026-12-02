@@ -56,6 +56,13 @@ async function emitConfigApp(
       },
     ],
   }).emit(appDir)
+  // A `data` block needs a readable dictionary for a NEW install (AIP-53).
+  await mkdir(join(appDir, ".agentproto"), { recursive: true })
+  await writeFile(
+    join(appDir, ".agentproto", "DATA.md"),
+    "---\nentries:\n  - { path: config.json, durability: durable }\n---\n",
+    "utf8",
+  )
   if (opts.example !== false) {
     await writeFile(join(appDir, "config.example.json"), EXAMPLE_JSON, "utf8")
   }

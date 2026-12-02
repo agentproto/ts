@@ -90,6 +90,25 @@ export type { AgentAppManifest, BundleFile, AgentAppPackErrorCode, AppPackageRul
 export { refKey, stripOwner } from "./refs.js"
 export { isSafeRelativeIconPath } from "./ui-install.js"
 export { boundariesError, HOST_READ_PATH_RE, HOST_READS_MAX } from "./boundaries.js"
+export {
+  DEFAULT_DATA_DICTIONARY_PATH,
+  APP_DATA_DURABILITIES,
+  APP_DATA_ENFORCEMENTS,
+  dataDefinitionError,
+  dataDictionaryPath,
+  dataEnforcement,
+  parseDataDictionary,
+  normalizeDataEntryPath,
+  dataTopLevelName,
+  dataDictionaryEntryFor,
+} from "./data-definition.js"
+export type {
+  AppDataDurability,
+  AppDataEnforcement,
+  AppDataEntry,
+  AppDataDictionary,
+  ParseDataDictionaryResult,
+} from "./data-definition.js"
 export { versionSatisfies } from "./version-range.js"
 export type {
   AppDefinition,

@@ -131,7 +131,7 @@ describe("agentproto app init", () => {
       readFile(join(target, "scripts", "verify.mjs"), "utf8"),
     ).resolves.toBeTruthy()
     await expect(
-      readFile(join(target, "data", "DATA.md"), "utf8"),
+      readFile(join(target, ".agentproto", "DATA.md"), "utf8"),
     ).resolves.toBeTruthy()
     await expect(
       readFile(join(target, "tests", "gate.test.mjs"), "utf8"),
@@ -214,6 +214,25 @@ describe("agentproto app validate", () => {
     const report = parseReport(stdout)
     expect(report.ok).toBe(true)
     expect(report.findings).toEqual([])
+  })
+
+  it("fails when a data block's DATA.md has no readable entries header", async () => {
+    const appDir = await scaffoldTrame("bad-dictionary-app")
+    await writeFile(
+      join(appDir, ".agentproto", "DATA.md"),
+      "# no frontmatter entries here\n",
+      "utf8",
+    )
+    const { code, stdout } = await captureJson(() =>
+      runAppValidate([appDir, "--json"]),
+    )
+    expect(code).toBe(1)
+    const report = parseReport(stdout)
+    expect(
+      report.findings.some(
+        (f) => f.level === "error" && f.scope === "data" && f.message.includes("not readable"),
+      ),
+    ).toBe(true)
   })
 
   it("fails with the loader message when a workflow has an unknown step kind", async () => {
@@ -407,9 +426,9 @@ describe("agentproto app validate", () => {
     ).toBe(true)
   })
 
-  it("fails when a declared data dir has no DATA.md", async () => {
+  it("fails when a data block's DATA.md dictionary is missing", async () => {
     const appDir = await scaffoldTrame("no-data-md")
-    await rm(join(appDir, "data", "DATA.md"))
+    await rm(join(appDir, ".agentproto", "DATA.md"))
 
     const { code, stdout } = await captureJson(() =>
       runAppValidate([appDir, "--json"]),
@@ -417,7 +436,12 @@ describe("agentproto app validate", () => {
     expect(code).toBe(1)
     const report = parseReport(stdout)
     expect(
-      report.findings.some((f) => f.scope === "data"),
+      report.findings.some(
+        (f) =>
+          f.level === "error" &&
+          f.scope === "data" &&
+          f.message.includes(".agentproto/DATA.md"),
+      ),
     ).toBe(true)
   })
 
