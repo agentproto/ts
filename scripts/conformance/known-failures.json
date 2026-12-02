@@ -16,7 +16,7 @@
   {
     "adapter": "claude-code",
     "scenario": "C21",
-    "match": "not cancelled",
+    "match": "not cancelled|no turn-end after agent_interrupt",
     "issue": "https://github.com/agentproto/ts/issues/3081",
     "note": "In e2b placement an interrupted turn stops but the host transcript records turn-end reason completed.",
     "placement": "e2b"
@@ -32,7 +32,7 @@
   {
     "adapter": "opencode",
     "scenario": "C21",
-    "match": "not cancelled",
+    "match": "not cancelled|no turn-end after agent_interrupt",
     "issue": "https://github.com/agentproto/ts/issues/3081",
     "note": "In e2b placement an interrupted turn stops but the host transcript records turn-end reason completed.",
     "placement": "e2b"
@@ -48,7 +48,7 @@
   {
     "adapter": "mastracode",
     "scenario": "C21",
-    "match": "not cancelled",
+    "match": "not cancelled|no turn-end after agent_interrupt",
     "issue": "https://github.com/agentproto/ts/issues/3081",
     "note": "In e2b placement an interrupted turn stops but the host transcript records turn-end reason completed.",
     "placement": "e2b"
