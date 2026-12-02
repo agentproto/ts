@@ -405,6 +405,18 @@ describe("TunnelRegistry", () => {
     expect(desc.status).toBe("active")
   })
 
+  it("refuses a second live tunnel on a hostname already served for another target", async () => {
+    const { reg } = makeRegistry(tmp)
+    const first = await reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1" })
+    await expect(
+      reg.create({ targetPort: 8788, provider: "named", hostname: "Hooks.Example.com", tunnelId: "t1" }),
+    ).rejects.toThrow(new RegExp(`already served by active tunnel ${first.id}`))
+    // same hostname, same target: a replica, allowed
+    await expect(
+      reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1" }),
+    ).resolves.toMatchObject({ status: "active" })
+  })
+
   it("restoreOnBoot relaunches a ghosted autostart named tunnel", async () => {
     const persistPath = join(tmp, "tunnels.json")
     writeFileSync(

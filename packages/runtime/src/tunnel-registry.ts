@@ -271,6 +271,29 @@ export class TunnelRegistry {
     this.loadFromDisk()
   }
 
+  /**
+   * A hostname served by two live tunnels with different targets is load
+   * balanced by the edge across both connectors: roughly every other request
+   * lands on the wrong service (webhook deliveries answered 403 by a link
+   * guard, 502 by a stopped app). Refuse it up front and name the tunnel in
+   * the way. Same hostname AND same target is a harmless replica.
+   */
+  private assertHostnameNotSplit(hostname: string | undefined, targetHost: string, targetPort: number): void {
+    if (!hostname) return
+    const wanted = normalizeHostname(hostname)
+    for (const { desc } of this.tunnels.values()) {
+      if (desc.status !== "starting" && desc.status !== "active") continue
+      const served = [...(desc.hostnames ?? []), ...(desc.hostname ? [desc.hostname] : [])].map(normalizeHostname)
+      if (!served.includes(wanted)) continue
+      if (desc.targetPort === targetPort && desc.targetHost === targetHost) continue
+      throw new Error(
+        `hostname "${wanted}" is already served by active tunnel ${desc.id} on ${desc.targetHost}:${desc.targetPort}; ` +
+          `a second tunnel on ${targetHost}:${targetPort} would split its traffic between two services. ` +
+          "Stop the other tunnel or use a different hostname.",
+      )
+    }
+  }
+
   async create(input: CreateTunnelInput): Promise<TunnelDescriptor> {
     const id = randomUUID()
     const provider = input.provider ?? "quick"
@@ -303,6 +326,8 @@ export class TunnelRegistry {
       hostname = normalizeHostname(hostname)
     }
     const root = rootRequestOf(provider, input.root)
+
+    this.assertHostnameNotSplit(hostname, targetHost, input.targetPort)
 
     this.assertGatewayNotExposed({
       access: input.public ? "public" : "private",
