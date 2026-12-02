@@ -108,6 +108,8 @@ describe("certain conflict from connectors()", () => {
     expect(h.edge.hits.reduce((a, b) => a + b, 0)).toBe(0) // certain proof: no probe needed
 
     d.connectors = [{ id: "a" }]
+    expect((await d.guard.refresh()).state).toBe("conflict") // the provider is asked again only after its interval
+    h.clock.advance(300_000)
     expect((await d.guard.refresh()).state).toBe("proven")
   })
 })
@@ -276,6 +278,38 @@ describe("guard cost and refresh triggers", () => {
       await guard.refresh()
     }
     expect(calls).toBe(2) // 5 minutes of ticks = one more call, not fifteen
+  })
+
+  it("an address that never proves does not hammer connectors() either, and a conflict it found stands between asks", async () => {
+    const clock = { t: 0 }
+    let calls = 0
+    let list = [{ id: "a" }, { id: "b" }]
+    const identity = { instanceId: "ing_test", probeKey: "k" }
+    const guard = createIngressGuard({
+      identity,
+      designated: () => ({ origin: "https://hooks.example.com" }),
+      probe: async () => {
+        throw new Error("unreachable") // never proves
+      },
+      connectors: async () => (calls++, list),
+      now: () => clock.t,
+    })
+    expect((await guard.refresh()).state).toBe("conflict")
+    for (let i = 0; i < 14; i++) {
+      clock.t += 20_000
+      expect((await guard.refresh()).state).toBe("conflict") // still standing, no call
+    }
+    expect(calls).toBe(1)
+
+    list = [{ id: "a" }]
+    clock.t += 300_000
+    expect((await guard.refresh()).state).toBe("unproven") // asked again, conflict gone, probes still fail
+    expect(calls).toBe(2)
+    for (let i = 0; i < 10; i++) {
+      clock.t += 20_000
+      await guard.refresh()
+    }
+    expect(calls).toBe(2) // 200 s of unproven ticks: no further call
   })
 
   it("`config_set ingress.*` and tunnel changes re-check the address (debounced); other keys do not", async () => {

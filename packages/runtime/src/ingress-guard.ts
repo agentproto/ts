@@ -148,8 +148,8 @@ export interface IngressGuardOptions {
   /** Probes of a burst. Default {@link PROBE_BURST}. */
   burst?: number
   /** `connectors()` is a provider API call (rate limited, billed to the
-   *  operator's token): it runs on every burst (start, new address, after a
-   *  conflict) and otherwise at most this often. Default 5 minutes. */
+   *  operator's token): it runs for a new address and otherwise at most this
+   *  often, whatever the state. Default 5 minutes. */
   connectorsEveryMs?: number
   /** Called when the verdict (state or origin) changes. */
   onChange?: (status: IngressStatus) => void
@@ -183,6 +183,8 @@ export function createIngressGuard(opts: IngressGuardOptions): IngressGuard {
   const connectorsEveryMs = opts.connectorsEveryMs ?? 300_000
   const now = opts.now ?? Date.now
   let connectorsAt: number | undefined
+  let connectorsFor: string | undefined
+  let connectorsConflict: string | undefined
   const nonce = opts.nonce ?? (() => randomBytes(12).toString("base64url"))
   const log = opts.log ?? (() => {})
   let current: IngressStatus = { state: "unready", reason: "no public address designated yet" }
@@ -224,22 +226,26 @@ export function createIngressGuard(opts: IngressGuardOptions): IngressGuard {
     if (!d.origin) return set({ state: "unready", reason: d.reason ?? "no public address designated" })
     const origin = d.origin
 
-    // Certain proof first: the provider's own view of the edge. The steady
-    // state is covered by the probes; this is only re-asked now and then.
-    if (opts.connectors && (count > 1 || connectorsAt === undefined || now() - connectorsAt >= connectorsEveryMs)) {
-      connectorsAt = now()
-      try {
-        const list = await opts.connectors()
-        if (list && list.length > 1) {
-          return set({
-            state: "conflict",
-            origin,
-            reason: `${list.length} connectors are registered on ${origin} (${list.map(c => c.originIp ?? c.id).join(", ")}): the edge splits its traffic between them`,
-          })
+    // Certain proof first: the provider's own view of the edge. The probes
+    // carry the bursts; this provider API call is re-asked for a new address
+    // and otherwise at most every `connectorsEveryMs`, proven or not. Between
+    // two asks a conflict it found stays standing (probes cannot clear it).
+    if (opts.connectors) {
+      const due = connectorsFor !== origin || connectorsAt === undefined || now() - connectorsAt >= connectorsEveryMs
+      if (due) {
+        connectorsFor = origin
+        connectorsAt = now()
+        connectorsConflict = undefined
+        try {
+          const list = await opts.connectors()
+          if (list && list.length > 1) {
+            connectorsConflict = `${list.length} connectors are registered on ${origin} (${list.map(c => c.originIp ?? c.id).join(", ")}): the edge splits its traffic between them`
+          }
+        } catch (err) {
+          log(`[ingress] connectors() failed: ${err instanceof Error ? err.message : String(err)}`)
         }
-      } catch (err) {
-        log(`[ingress] connectors() failed: ${err instanceof Error ? err.message : String(err)}`)
       }
+      if (connectorsConflict) return set({ state: "conflict", origin, reason: connectorsConflict })
     }
 
     const outcomes: Outcome[] = []
