@@ -44,7 +44,7 @@ import {
   type PairWorkerRequest,
   type PairWorkerStatus,
 } from "./lib/pair"
-import { proxyRoute } from "./lib/route"
+import { proxyRoute, scopePrefix } from "./lib/route"
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -55,7 +55,9 @@ const OFFLINE_GRACE_MS = 8_000
 
 const scope = new URL(self.registration.scope).pathname // "/d/<id>/"
 const id = scope.split("/")[2] ?? ""
-const prefix = scope.slice(0, -1) // "/d/<id>"
+// One source for the prefix rule (src/lib/route.ts): the registration scope
+// is `pairingScope(id)` by construction, so this is the same "/d/<id>".
+const prefix = scopePrefix(id)
 const mode = pageMode(self.location.hostname)
 
 // On a daemon origin this only ever yields that daemon's credential (§5.8).
@@ -234,7 +236,9 @@ self.addEventListener("fetch", event => {
   if (url.origin !== self.location.origin) return
   // A WebSocket upgrade cannot be answered through the tunnel's HTTP fetch
   // (the client speaks http_request/response frames only): leave it to the
-  // network, exactly as before.
+  // network, exactly as before. Today's engines don't even dispatch a fetch
+  // event for a WS handshake — the guard is future-proofing in case one ever
+  // starts surfacing them to a controlled page.
   if ((event.request.mode as string) === "websocket") return
   const route = proxyRoute(url.pathname, id, mode)
   if (url.pathname === scope && event.request.mode === "navigate") {

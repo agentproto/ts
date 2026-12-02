@@ -62,6 +62,13 @@ function isNetworkRoute(pathname: string): boolean {
   return /^\/icon-[0-9]+\.(?:png|svg)$/.test(pathname) || pathname === "/icon.svg"
 }
 
+// `/` is deliberately NOT in the excluded set: on a daemon origin a
+// root-absolute request to it maps to the daemon's own root (the daemon UI),
+// exactly as the same request does on a direct origin — even though the edge
+// Worker serves the pair-page document there. Top-level navigations to `/`
+// are not controlled by this worker anyway (their navigation scope is the
+// origin root); only a controlled page's fetch reaches this decision.
+
 /** Decide how the pairing service worker answers one same-origin request.
  *  `id` is the pairing (daemon fingerprint) the worker is registered for;
  *  `mode` the origin's page mode (§5.8). */
