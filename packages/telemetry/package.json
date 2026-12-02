@@ -15,7 +15,8 @@
   "homepage": "https://agentik.net/docs",
   "repository": {
     "type": "git",
-    "url": "https://github.com/agentproto/ts"
+    "url": "https://github.com/agentproto/ts",
+    "directory": "packages/telemetry"
   },
   "bugs": {
     "url": "https://github.com/agentproto/ts/issues"
