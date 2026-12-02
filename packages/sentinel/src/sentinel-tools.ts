@@ -13,6 +13,11 @@
  * `provider` is never second-guessed (and never silently falls back — a
  * not-ready `webhook` fails `create` with its setup error).
  *
+ * Idempotent per (subject, target session): a watch request for a subject the
+ * session already watches through a live sentinel joins that sentinel
+ * (`reused: true`) instead of creating a second one that would deliver every
+ * event twice. See `mergeIntoExisting` for the merge rules.
+ *
  * `createSentinelWatch`/`cancelSentinelWatch`/`sentinelView` are exported so
  * `http-server.ts`'s `POST/GET/DELETE /sentinels` routes (the daemon-HTTP
  * surface `agentproto sentinel` talks to) share the exact same
@@ -26,6 +31,7 @@ import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
 import type { MessageUrgency } from "./local-types.js"
+import type { FeedHealthView } from "./delivery-supervisor.js"
 import { sentinelPlatform } from "./platform.js"
 import { GITHUB_DEFAULT_PR_TYPES } from "./sentinel-github-normalize.js"
 import { autoSelectProviderSlug } from "./sentinel-provider-select.js"
@@ -96,8 +102,130 @@ export interface SentinelWatchDeps {
 }
 
 export type SentinelWatchResult =
-  | { ok: true; sentinel: Sentinel }
+  /** `reused: true` when an active sentinel already watched this subject for
+   *  this session: the request was merged into it, nothing new was created. */
+  | { ok: true; sentinel: Sentinel; reused?: true }
   | { ok: false; error: string; message: string }
+
+/** Statuses whose watch is still live, so a new request can join it. */
+const REUSABLE_STATUSES: ReadonlySet<SentinelStatus> = new Set(["active", "orphaned"])
+
+const URGENCY_ORDER: readonly MessageUrgency[] = ["fyi", "next-turn", "steer", "interrupt"]
+
+function higherUrgency(a: MessageUrgency, b: MessageUrgency): MessageUrgency {
+  return URGENCY_ORDER.indexOf(b) > URGENCY_ORDER.indexOf(a) ? b : a
+}
+
+/** The live session-target sentinel already watching exactly `subject` for
+ *  `sessionId` (one clause, same subject), oldest first. With an explicit
+ *  `provider`, only a sentinel on that provider counts: asking for another
+ *  backend on purpose is not a duplicate request. */
+function findCoveringWatch(
+  store: SentinelStore,
+  subject: string,
+  sessionId: string,
+  provider: string | undefined,
+): Sentinel | undefined {
+  return store
+    .list()
+    .filter(
+      s =>
+        REUSABLE_STATUSES.has(s.status) &&
+        s.spec.target.kind === "session" &&
+        s.spec.target.sessionId === sessionId &&
+        s.spec.match.length === 1 &&
+        s.spec.match[0]!.subject === subject &&
+        (provider === undefined || s.provider === provider),
+    )
+    .sort((a, b) => a.createdTs - b.createdTs)[0]
+}
+
+/** Union of two type lists, where `undefined` means the provider's defaults.
+ *  Returns `null` when the union cannot be computed without narrowing (the
+ *  defaults are unknown). */
+function unionTypes(
+  existing: readonly string[] | undefined,
+  requested: readonly string[] | undefined,
+  defaults: readonly string[] | undefined,
+): string[] | undefined | null {
+  const a = existing && existing.length > 0 ? existing : undefined
+  const b = requested && requested.length > 0 ? requested : undefined
+  if (!a && !b) return undefined
+  const left = a ?? defaults
+  const right = b ?? defaults
+  if (!left || !right) return null
+  return [...new Set([...left, ...right])]
+}
+
+/** Serialises watch requests per (store, subject, session), so two concurrent
+ *  `sentinel_watch` calls for the same pair cannot both pass the "already
+ *  covered" check before either sentinel is stored. */
+const watchLocks = new WeakMap<SentinelStore, Map<string, Promise<unknown>>>()
+
+async function withWatchLock<T>(store: SentinelStore, key: string, fn: () => Promise<T>): Promise<T> {
+  let locks = watchLocks.get(store)
+  if (!locks) {
+    locks = new Map()
+    watchLocks.set(store, locks)
+  }
+  const previous = locks.get(key) ?? Promise.resolve()
+  const run = previous.then(fn, fn)
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  locks.set(key, settled)
+  try {
+    return await run
+  } finally {
+    if (locks.get(key) === settled) locks.delete(key)
+  }
+}
+
+/** Joins a watch request into the sentinel that already covers it: types are
+ *  unioned, the more eager urgency and the longer lifetime win, an explicit
+ *  `batchMs`/`expiresAt` replaces the old one. Returns null when the request
+ *  cannot be merged without losing something it asked for (types the backend
+ *  filters remotely), so the caller creates a separate sentinel instead. */
+async function mergeIntoExisting(
+  deps: SentinelWatchDeps,
+  existing: Sentinel,
+  input: { types: string[] | undefined; until: SentinelUntil; explicitUntil: boolean; urgency?: MessageUrgency; batchMs?: number; expiresAt?: string },
+): Promise<Sentinel | null> {
+  const target = existing.spec.target
+  if (target.kind !== "session") return null
+  const clause = existing.spec.match[0]!
+  const needsDefaults = !(clause.types && clause.types.length > 0) || !(input.types && input.types.length > 0)
+  const provider = needsDefaults ? await deps.resolveProvider(existing.provider) : null
+  const merged = unionTypes(clause.types, input.types, provider?.defaultTypes(clause.subject))
+  const sameTypes = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean =>
+    (a ?? []).length === (b ?? []).length && (a ?? []).every(t => (b ?? []).includes(t))
+  let types = clause.types
+  if (merged === null) {
+    // Defaults unknown: keep the existing (default) types rather than narrow.
+  } else if (!sameTypes(merged, clause.types)) {
+    // A backend that subscribes remotely per type (agentpush) would not start
+    // sending the new types just because the record lists them.
+    if (existing.provider === "agentpush") return null
+    types = merged
+  }
+
+  const until: SentinelUntil =
+    input.explicitUntil && input.until.kind === "never" ? { kind: "never" } : existing.spec.until
+  const urgency = input.urgency ? higherUrgency(target.urgency, input.urgency) : target.urgency
+  const batchMs = input.batchMs !== undefined ? input.batchMs : target.batchMs
+  const updated = deps.store.update(existing.id, {
+    spec: {
+      ...existing.spec,
+      match: [{ ...clause, ...(types !== undefined ? { types } : {}) }],
+      until,
+      target: { ...target, urgency, ...(batchMs !== undefined ? { batchMs } : {}) },
+    },
+    ...(existing.status === "orphaned" ? { status: "active" as const } : {}),
+    ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+  })
+  return updated ?? null
+}
 
 function resolveUntil(input: "subject_terminal" | "never" | undefined, defaultsToTerminal: boolean): SentinelUntil {
   if (input === "never") return { kind: "never" }
@@ -154,6 +282,33 @@ export async function createSentinelWatch(
   if (!deps.isSessionAlive(sessionId)) {
     return { ok: false, error: "session_not_alive", message: `session "${sessionId}" is not alive` }
   }
+
+  // Idempotent per (subject, target session): a second watch on a subject the
+  // session already watches joins the existing sentinel instead of creating
+  // a twin that would deliver every event a second time.
+  return withWatchLock(deps.store, `${subject}\u0000${sessionId}`, async () => {
+    const existing = findCoveringWatch(deps.store, subject, sessionId, input.provider)
+    if (existing) {
+      const merged = await mergeIntoExisting(deps, existing, {
+        types,
+        until,
+        explicitUntil: input.until !== undefined,
+        ...(input.urgency ? { urgency: input.urgency } : {}),
+        ...(input.batchMs !== undefined ? { batchMs: input.batchMs } : {}),
+        ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+      })
+      if (merged) return { ok: true as const, sentinel: merged, reused: true as const }
+    }
+    return createNewWatch(deps, input, { subject, types, until, sessionId, sessionSubject })
+  })
+}
+
+async function createNewWatch(
+  deps: SentinelWatchDeps,
+  input: SentinelWatchInput,
+  resolved: { subject: string; types: string[] | undefined; until: SentinelUntil; sessionId: string; sessionSubject: boolean },
+): Promise<SentinelWatchResult> {
+  const { subject, types, until, sessionId, sessionSubject } = resolved
 
   // A `session:<id>` subject always resolves to the `session` provider when
   // no explicit `provider` is given — `autoSelectProviderSlug` only knows
@@ -350,6 +505,9 @@ export interface RegisterSentinelToolsOptions {
   activeIntervalMs?: number
   /** Per-sentinel webhook delivery health (the runtime's outbox). */
   deliveryStatus?: (sentinelId: string) => SentinelDeliveryStatus | undefined
+  /** Health of each push feed (state, failure rates), returned next to the
+   *  sentinels by `sentinel_list`. */
+  feedHealth?: () => readonly FeedHealthView[]
   /** Shadow signal routing: stamps `sentinel_watch` decisions and backs
    *  `sentinel_routes`. Absent: no stamp, and `sentinel_routes` shows the
    *  builtin table only. */
@@ -392,6 +550,8 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
       "auto-expire on exit; prefer `session_follow` for a broad selector " +
       "(`all`/`cwdPrefix`) with coalesced digests across many sessions. " +
       "`sessionId` (the DELIVERY target) defaults to the calling session — " +
+      "watching a subject that session already watches returns the existing " +
+      "sentinel (`reused: true`, types unioned) instead of a duplicate. " +
       "distinct from the `<id>` inside a `session:<id>` subject (the WATCHED " +
       "session). `provider` picks the backend: `local-gh` (poll every ~15-60s " +
       "over the host's authenticated `gh` CLI, zero infra), `webhook` " +
@@ -429,7 +589,7 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
         input,
       )
       return result.ok
-        ? ok({ sentinel: sentinelView(result.sentinel) })
+        ? ok({ sentinel: sentinelView(result.sentinel), ...(result.reused ? { reused: true } : {}) })
         : fail(result.error, `sentinel_watch: ${result.message}`)
     },
   )
@@ -439,7 +599,11 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
     "List every sentinel this daemon is tracking, with status, match " +
       "clauses, target, and event counters (webhook targets also report `deliveryStatus`). Credentials are never returned.",
     {},
-    async () => ok({ sentinels: store.list().map(s => sentinelViewWithDelivery(s, opts.deliveryStatus?.(s.id))) }),
+    async () =>
+      ok({
+        sentinels: store.list().map(s => sentinelViewWithDelivery(s, opts.deliveryStatus?.(s.id))),
+        ...(opts.feedHealth ? { feeds: opts.feedHealth() } : {}),
+      }),
   )
 
   server.tool(

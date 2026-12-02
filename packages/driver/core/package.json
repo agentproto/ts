@@ -15,7 +15,8 @@
   "homepage": "https://agentproto.sh/docs/aip-30",
   "repository": {
     "type": "git",
-    "url": "https://github.com/agentproto/ts"
+    "url": "https://github.com/agentproto/ts",
+    "directory": "packages/driver/core"
   },
   "bugs": {
     "url": "https://github.com/agentproto/ts/issues"

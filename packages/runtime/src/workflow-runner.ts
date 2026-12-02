@@ -173,6 +173,12 @@ export interface WorkflowRunner {
    *  asynchronous and dirty-run-only; await this where a test or a shutdown
    *  path needs durability. */
   flush(): Promise<void>
+  /** `flush()`, then wait for every resident run's app-ledger append queue
+   *  (`apps/<app>/data/state`) to drain. A run's terminal status can be
+   *  visible while its last ledger append is still in flight (persist first,
+   *  ledger after): a caller about to remove an app's data dir (a shutdown
+   *  path, a test cleanup) awaits this instead of racing that append. */
+  flushAppLedgers(): Promise<void>
   /** Stop this runner and drain persistence: clears its trailing-flush and
    *  lease-heartbeat timers, unsubscribes its bus listeners, removes its
    *  process-exit drain, awaits every queued write, and removes lease
@@ -393,6 +399,20 @@ interface RunState {
    *  suspend: enough to approve/reject, NOT the full record. Anything that
    *  mutates the run first re-reads the full one (`ensureFull`). */
   envelope?: boolean
+  /**
+   * Drains this run's app-ledger append queue (`createLedgerAppender`). Set
+   * only while a run attached to an installed app is executing. The ledger
+   * is a SEPARATE async chain from the run-file write chain, so a run that
+   * is still IN FLIGHT (not yet terminal) can still have a `stage-done`
+   * append on the wire, and so can a run that just turned terminal (the
+   * terminal transition is persisted before the last drain).
+   * `flushAppLedgers()` awaits every resident run's `ledgerFlush` so a caller
+   * that wants a clean barrier (a shutdown path removing an app's data dir)
+   * can get one instead of racing a late `mkdir`/`open` into that dir.
+   * Cleared once the run's execution ends (or, for a post-restart approval
+   * append, once that append lands).
+   */
+  ledgerFlush?: () => Promise<void>
 }
 
 // ── Translation: WorkflowStage[] → RuntimeWorkflow ──────────────────
@@ -964,12 +984,9 @@ function loadStore(args: {
       // F44b: whether the run was ALREADY terminal on disk (e.g. `cancelled` —
       // see `finalizeStuckSteps`'s doc) or just corrected to `failed` above,
       // its steps must not be left `running`/`pending`.
-      if (finalizeStuckSteps(full)) {
-        createRunEventLog(full.runId, runsRoot).append({
-          type: "run.steps-finalized",
-          data: { code: "host-interrupted", status: full.status },
-        })
-      }
+      // No event is appended for the step correction: it is not a type of the
+      // AIP-58 closed set, and the persisted run file carries the result.
+      finalizeStuckSteps(full)
       try {
         writeFileAtomicSync(file, dir, serializeRunFile(full))
       } catch {
@@ -1371,7 +1388,20 @@ const clipForRun = (state: RunState, text: string): string =>
 
 // ── Background execution ─────────────────────────────────────────────
 
-async function executeRunWorkflow(
+/**
+ * Run one workflow execution and, whatever happens, stop advertising its
+ * ledger drain afterwards: a stale `ledgerFlush` (an early throw before the
+ * final drain) would keep `flushAppLedgers()` awaiting a finished run.
+ */
+async function executeRunWorkflow(...args: Parameters<typeof executeRunWorkflowBody>): Promise<void> {
+  try {
+    await executeRunWorkflowBody(...args)
+  } finally {
+    args[0].ledgerFlush = undefined
+  }
+}
+
+async function executeRunWorkflowBody(
   state: RunState,
   runtimeWf: RuntimeWorkflow,
   agents: SessionsRegistryAgentHost,
@@ -1424,6 +1454,11 @@ async function executeRunWorkflow(
     ? createLedgerAppender(ledgerApp, state.run.appRunId, state.run.runId, state.run.item)
     : undefined
   const ledgerAppend = ledger?.append.bind(ledger)
+  // Expose the ledger drain on the run state so `flush()` can wait it out:
+  // the ledger is a separate async chain from the run files, so a caller
+  // that wants "no app-ledger write is in flight" (a shutdown path, a test
+  // cleanup) must be able to wait for it explicitly.
+  if (ledger) state.ledgerFlush = ledger.flush
   // Steps that started but never completed — the blocked-event candidates
   // when the run throws (step failed / gate retries exhausted / aborted).
   const runningSteps = new Set<string>()
@@ -2085,6 +2120,7 @@ async function executeRunWorkflow(
   persist?.()
 
   // Drain the ledger append queue so the persisted record reflects it too.
+  // Until it lands, `flushAppLedgers()` waits on it through `ledgerFlush`.
   if (ledger) await ledger.flush()
 
   fireNotifyUrl(state.run)
@@ -2543,11 +2579,19 @@ export function createWorkflowRunner(opts: {
                 runId: run.runId,
               },
             })
-            void ledger.flush().catch((err: unknown) => {
-              console.warn(
-                `[workflow-runner] post-restart approval ledger append failed for run ${run.runId}: ${err instanceof Error ? err.message : String(err)}`,
-              )
-            })
+            // Registered like an executing run's drain, so `flushAppLedgers()`
+            // also waits for this append (the run is already terminal here).
+            const drain = ledger.flush
+            state.ledgerFlush = drain
+            void drain()
+              .catch((err: unknown) => {
+                console.warn(
+                  `[workflow-runner] post-restart approval ledger append failed for run ${run.runId}: ${err instanceof Error ? err.message : String(err)}`,
+                )
+              })
+              .finally(() => {
+                if (state.ledgerFlush === drain) state.ledgerFlush = undefined
+              })
           }
         }
       }
@@ -3025,6 +3069,16 @@ export function createWorkflowRunner(opts: {
     flush: async () => {
       flushDirty()
       await writeChain
+    },
+
+    flushAppLedgers: async () => {
+      flushDirty()
+      await writeChain
+      // Snapshot first: a finishing run clears its `ledgerFlush`.
+      const drains = Array.from(runs.values(), s => s.ledgerFlush).filter(
+        (f): f is () => Promise<void> => f !== undefined,
+      )
+      await Promise.all(drains.map(f => f()))
     },
 
     dispose: () => {

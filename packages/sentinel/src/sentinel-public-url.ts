@@ -2,13 +2,18 @@
  * Where a push sentinel provider (the `webhook` provider) tells GitHub to
  * call back: the daemon's PUBLIC origin.
  *
- * Resolution order:
+ * The address is DESIGNATED, never guessed (AIP-73): resolution order is
  *   1. `AGENTPROTO_PUBLIC_URL` (then `AGENTPROTO_PUBLIC_HTTP_ORIGIN`) — the
  *      operator pinned it, so it counts as stable.
- *   2. An active tunnel forwarding to this daemon's port, with `stable`
- *      taken from the tunnel provider's declared `stableUrl` capability (a
- *      cloudflare quick tunnel gets a fresh hostname per start, so it is
- *      usable but not stable).
+ *   2. `ingress.publicUrl` from the daemon config (also stable).
+ *   3. The active tunnel(s) with role `ingress` forwarding to this daemon's
+ *      port; when no tunnel carries the role, the active tunnels to the port
+ *      are the candidates. `stable` comes from the tunnel provider's declared
+ *      `stableUrl` capability (a cloudflare quick tunnel gets a fresh hostname
+ *      per start, so it is usable but not stable).
+ * Several distinct candidates are an ambiguity, not a choice: the resolver
+ * returns nothing and {@link SentinelPublicUrlResolver.problem} says why, so
+ * readiness is "not ready" with the reason instead of picking the first one.
  *
  * No tunnel registry access here — the daemon injects a lookup via
  * {@link setSentinelPublicUrlSource}, keeping this module free of the
@@ -20,10 +25,15 @@ export interface SentinelPublicUrl {
   url: string
   /** Survives daemon/tunnel restarts. Only stable URLs are auto-selected. */
   stable: boolean
-  source: "env" | "tunnel"
+  source: "env" | "config" | "tunnel"
 }
 
-export type SentinelPublicUrlResolver = () => SentinelPublicUrl | undefined
+export interface SentinelPublicUrlResolver {
+  (): SentinelPublicUrl | undefined
+  /** Why the last resolution found no address worth using when that is not
+   *  simply "nothing configured" (several candidate addresses). */
+  problem?(): string | undefined
+}
 
 /** A tunnel as far as URL resolution cares. */
 export interface PublicUrlTunnel {
@@ -31,6 +41,8 @@ export interface PublicUrlTunnel {
   targetPort: number
   publicUrl: string
   status: string
+  /** `ingress` marks the tunnel as the designated address of the push entry. */
+  role?: string
 }
 
 function normalizeOrigin(value: string | undefined): string | undefined {
@@ -53,26 +65,42 @@ export function publicUrlFromEnv(env: NodeJS.ProcessEnv = process.env): Sentinel
   return url ? { url, stable: true, source: "env" } : undefined
 }
 
-/** Build a resolver over a live tunnel list (step 2 after env). */
+/** Build a resolver over the designated address sources (env, config, tunnels). */
 export function makePublicUrlResolver(opts: {
   port: number
   listTunnels: () => readonly PublicUrlTunnel[]
   isStableProvider: (provider: string) => boolean
+  /** `ingress.publicUrl` from the daemon config. */
+  configuredUrl?: () => string | undefined
   env?: NodeJS.ProcessEnv
 }): SentinelPublicUrlResolver {
-  return () => {
+  let problem: string | undefined
+  const resolve: SentinelPublicUrlResolver = () => {
+    problem = undefined
     const fromEnv = publicUrlFromEnv(opts.env)
     if (fromEnv) return fromEnv
+    const fromConfig = normalizeOrigin(opts.configuredUrl?.())
+    if (fromConfig) return { url: fromConfig, stable: true, source: "config" }
     const active = opts
       .listTunnels()
       .filter(t => t.status === "active" && t.targetPort === opts.port)
-      .map(t => ({ url: normalizeOrigin(t.publicUrl), provider: t.provider }))
-      .filter((t): t is { url: string; provider: string } => t.url !== undefined)
-    if (active.length === 0) return undefined
-    const stable = active.find(t => opts.isStableProvider(t.provider))
-    const pick = stable ?? active[0]!
-    return { url: pick.url, stable: stable !== undefined, source: "tunnel" }
+      .map(t => ({ url: normalizeOrigin(t.publicUrl), provider: t.provider, role: t.role }))
+      .filter((t): t is { url: string; provider: string; role: string | undefined } => t.url !== undefined)
+    const designated = active.filter(t => t.role === "ingress")
+    const candidates = designated.length > 0 ? designated : active
+    const urls = [...new Set(candidates.map(t => t.url))]
+    if (urls.length === 0) return undefined
+    if (urls.length > 1) {
+      problem =
+        `several public addresses reach this daemon (${urls.join(", ")}): designate one with ` +
+        "`ingress.publicUrl` in the config, or give exactly one tunnel the role `ingress`"
+      return undefined
+    }
+    const pick = candidates.find(t => t.url === urls[0] && opts.isStableProvider(t.provider)) ?? candidates.find(t => t.url === urls[0])!
+    return { url: pick.url, stable: opts.isStableProvider(pick.provider), source: "tunnel" }
   }
+  resolve.problem = () => problem
+  return resolve
 }
 
 let configured: SentinelPublicUrlResolver | undefined
@@ -85,4 +113,10 @@ export function setSentinelPublicUrlSource(resolver: SentinelPublicUrlResolver |
 
 export function resolveSentinelPublicUrl(): SentinelPublicUrl | undefined {
   return (configured ?? (() => publicUrlFromEnv()))()
+}
+
+/** Why no address resolved, when the reason is an ambiguity. Read right after a
+ *  failed {@link resolveSentinelPublicUrl}. */
+export function sentinelPublicUrlProblem(): string | undefined {
+  return configured?.problem?.()
 }

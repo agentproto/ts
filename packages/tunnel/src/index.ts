@@ -22,6 +22,7 @@ export type {
   TunnelAuthMode,
   TunnelCapabilities,
   TunnelConfig,
+  TunnelConnector,
   TunnelHealth,
   TunnelHealthHost,
   TunnelHealthState,

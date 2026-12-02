@@ -40,6 +40,7 @@ import type {
   ProviderStartOptions,
   ProviderStartResult,
   RemoteProvider,
+  TunnelConnector,
   TunnelHealth,
   TunnelIdentity,
   TunnelProviderHandle,
@@ -239,6 +240,10 @@ export function cloudflareManagedTunnelProvider(
         hostnames = hostnames.filter(x => x !== h)
         runner.setHostnames(hostnames)
       }
+    },
+
+    async connectors(tunnel: TunnelIdentity): Promise<TunnelConnector[]> {
+      return engine().connectors({ key: tunnel.key, hostnames: tunnel.hostnames })
     },
 
     health: () => runner?.health() ?? null,

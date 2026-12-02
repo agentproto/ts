@@ -24,6 +24,7 @@
 
 import { createHash } from "node:crypto"
 import { hostname } from "node:os"
+import { runGh } from "./gh-runner.js"
 import { checkpointBranchOf, checkpointRefPrefixForSession } from "./sandbox-delivery.js"
 import { isFooterSkipped, resolveFooterSkipRepos } from "./pr-provenance-skip.js"
 import {
@@ -198,7 +199,7 @@ export async function stampPrProvenance(input: StampPrInput): Promise<StampOutco
  * session: same-session attribution is always safe, whether the existing
  * footer is a prior daemon stamp or the `gh` PATH shim's own thin one
  * (gh-provenance-shim.ts — session id + adapter + model + host + cwd only,
- * NEVER cost/tokens/auth-profile, since a bare `gh` subprocess can't know
+ * NEVER cost/tokens, since a bare `gh` subprocess can't know
  * any of that). Before this, an own-footer body other than "not yet stamped"
  * fell all the way through to the final no-op return with no
  * `recordOpenedPr` call at all — so a PR opened via the shim (every PR a
@@ -370,7 +371,7 @@ export async function stampFooterOnPr(input: {
 
     if (ownFooter || (alreadyStamped && input.refresh === true)) {
       // Own-footer: upgrade whenever the fresh render carries a genuinely
-      // new signal (cost/auth-profile/tokens) — covers both a first-seen
+      // new signal (cost/tokens) — covers both a first-seen
       // shim stamp learning cost immediately, and any later refresh pass.
       // A footer naming a DIFFERENT session only ever reaches here via an
       // explicit `refresh: true` call (defensive — the reconciler's own
@@ -491,14 +492,6 @@ async function checkpointTrailerIds(
 
 /** Real `gh` runner — spawns `gh` with the given argv, capturing stdout. */
 export const defaultGhRunner: GhRunner = async (args, cwd) => {
-  const { spawn } = await import("node:child_process")
-  return await new Promise(resolve => {
-    let stdout = ""
-    const child = spawn("gh", [...args], { cwd, shell: false })
-    child.stdout?.on("data", (d: Buffer) => {
-      stdout += d.toString("utf8")
-    })
-    child.on("error", () => resolve({ exitCode: 1, stdout }))
-    child.on("close", code => resolve({ exitCode: code ?? 1, stdout }))
-  })
+  const r = await runGh(args, { caller: "pr-provenance", ...(cwd ? { cwd } : {}) })
+  return { exitCode: r.errorCode ? 1 : r.exitCode, stdout: r.stdout }
 }

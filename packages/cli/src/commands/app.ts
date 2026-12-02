@@ -80,6 +80,7 @@ Usage:
   agentproto app dev <appDir> [--port <n>] [--json] [-- <viteArgs...>]
   agentproto app init <template> [dir]
   agentproto app validate [dir] [--json]
+  agentproto app data init-root <path>
 
 pack:
   Walk <appDir> (must contain .agentproto/APP.md), write manifest.json and a
@@ -120,6 +121,20 @@ unpack:
   Extract a .agentapp, verify format agentapp/v1 and the sha256 aggregate,
   and restore the app folder (without manifest.json). Without --dir,
   restores into <id>-<version> in the current directory.
+
+data:
+  Operator verbs around the apps' durable data roots (AIP-53 markers).
+  init-root <path> marks <path> as a data root: it writes
+  .agentproto-data-root.json (a fresh random root id) there, creating the
+  directory when missing. Idempotent: an existing marker is kept, never
+  overwritten. The daemon never creates the root marker itself - a data
+  root without one is not a data root yet, and an app whose data resolves
+  on an unmarked (or foreign-marked) root is refused with
+  APP_DATA_UNAVAILABLE until the operator runs this on the root (or any
+  parent of it - a shared folder or a whole volume works too). Point the
+  daemon at the root with apps.dataRoot / apps.stateRoot /
+  apps.dataDirs.<appId> in the config, then restart it. No daemon needed
+  to run this command.
 
 install:
   Install an app. <appDir> registers the app in ~/.agentproto/apps.json
@@ -255,6 +270,9 @@ export async function runApp(args: readonly string[]): Promise<number> {
   }
   if (subVerb === "validate") {
     return runAppValidate(args.filter((a) => a !== subVerb))
+  }
+  if (subVerb === "data") {
+    return runAppData(args.filter((a) => a !== subVerb))
   }
 
   process.stderr.write(
@@ -416,6 +434,69 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
       `  data dir: ${result.record.dataDir}\n`,
   )
   return 0
+}
+
+/** `agentproto app data init-root <path>`: the operator command that marks
+ * a data root: write `.agentproto-data-root.json` (a fresh random id) at
+ * `<path>`, creating the directory when missing. Idempotent: a root that
+ * already carries a marker keeps it (never overwritten) and reports it.
+ * This is the ONLY writer of the root marker (the daemon never creates
+ * one by itself), so an app whose data root is not initialized refuses to
+ * run (APP_DATA_UNAVAILABLE) until this command has marked it (or a parent
+ * of it: the root of a data dir is the nearest marker-bearing ancestor).
+ * No daemon needed: a pure local file operation. */
+export async function runAppDataInitRoot(args: readonly string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: { help: { type: "boolean", short: "h" } },
+  })
+  if (values.help) {
+    process.stdout.write(`${USAGE}\n`)
+    return 0
+  }
+  const pathArg = positionals[0]
+  if (pathArg === undefined || pathArg.trim() === "") {
+    process.stderr.write(`agentproto app data init-root: <path> is required.\n${USAGE}\n`)
+    return 2
+  }
+  const { initDataRoot } = await import("@agentproto/runtime/app-data-markers")
+  const result = initDataRoot(resolve(process.cwd(), expandHome(pathArg)))
+  if (!result.ok) {
+    process.stderr.write(`agentproto app data init-root: ${result.error}\n`)
+    return 1
+  }
+  const markerPath = join(result.rootDir, ".agentproto-data-root.json")
+  if (result.created) {
+    process.stdout.write(
+      `agentproto: initialized data root ${result.rootDir}\n` +
+        `  marker: ${markerPath}\n` +
+        `  root id: ${result.marker.id}\n` +
+        `Point the daemon at it with apps.dataRoot in the config (apps.dataDirs.<appId> for one app,\n` +
+        `apps.stateRoot for the state root), then restart the daemon.\n`,
+    )
+  } else {
+    process.stdout.write(
+      `agentproto: ${result.rootDir} is already an initialized data root (marker kept, not overwritten)\n` +
+        `  marker: ${markerPath}\n` +
+        `  root id: ${result.marker.id}\n`,
+    )
+  }
+  return 0
+}
+
+/** Dispatcher for `agentproto app data ...`: the operator verbs around the
+ * apps' data roots. */
+export async function runAppData(args: readonly string[]): Promise<number> {
+  const subVerb = args.find((a) => !a.startsWith("-"))
+  if (subVerb === "init-root") {
+    return runAppDataInitRoot(args.filter((a) => a !== subVerb))
+  }
+  process.stderr.write(
+    `agentproto app data: unknown sub-command${subVerb ? ` '${subVerb}'` : ""}.\n` +
+      `Known: agentproto app data init-root <path>\n${USAGE}\n`,
+  )
+  return 2
 }
 
 /** `agentproto app list` — print every registered app id→dir mapping,

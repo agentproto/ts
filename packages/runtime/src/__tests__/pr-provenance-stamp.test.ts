@@ -23,7 +23,7 @@ const EXECUTOR: FooterSession = {
   harness: "claude-code",
   model: "opus-4.8",
   auth: { mode: "subscription" },
-  accessProfile: { profileRef: "prof_1", label: "Jeremy Max" },
+  accessProfile: { profileRef: "prof_1", label: "example-profile" },
   parentSessionId: "sess_super",
 }
 
@@ -77,7 +77,8 @@ describe("stampPrProvenance", () => {
     const newBody = editCall[4] as string
     expect(newBody.startsWith("Original body.")).toBe(true)
     expect(newBody).toContain(MARKER)
-    expect(newBody).toContain("auth-profile `Jeremy Max`")
+    expect(newBody).not.toContain("auth-profile")
+    expect(newBody).not.toContain("example-profile")
     expect(newBody).toContain("supervisor `sess_super`")
 
     // Recorded against the executor session.
@@ -398,7 +399,7 @@ describe("stampFooterOnPr — prose marker mention", () => {
 
 describe("stampFooterOnPr — recognizing the gh PATH shim's own-session footer", () => {
   // gh-provenance-shim.ts's inlined buildFooter() — session id + adapter +
-  // model + host + cwd ONLY, never auth-profile/cost/tokens (a bare `gh`
+  // model + host + cwd ONLY, never cost/tokens (a bare `gh`
   // subprocess can't know any of that). Same shape a prior daemon stamp with
   // no known signals yet would also render, so recognizing it doesn't need
   // to distinguish "shim" from "us, earlier" — both are equally safe to
@@ -406,7 +407,7 @@ describe("stampFooterOnPr — recognizing the gh PATH shim's own-session footer"
   const shimFooterFor = (sessionId: string) =>
     `Original body.\n\n---\n<sub>🤖 **${MARKER}** — PR · session \`${sessionId}\` · claude-code · model \`opus-4.8\` · host \`h\` · cwd \`/wt\`</sub>`
 
-  it("records it and upgrades it once recognized as OUR OWN session (auth-profile is a signal the shim could never render)", async () => {
+  it("records it and upgrades it once recognized as OUR OWN session (cost is a signal the shim could never render)", async () => {
     const reg = fakeRegistry([EXECUTOR, SUPER])
     const calls: Array<readonly string[]> = []
     const run: GhRunner = vi.fn(async args => {
@@ -417,7 +418,7 @@ describe("stampFooterOnPr — recognizing the gh PATH shim's own-session footer"
 
     const outcome = await stampFooterOnPr({
       registry: reg,
-      session: EXECUTOR,
+      session: { ...EXECUTOR, costUsd: 0.5 },
       supervisor: SUPER,
       prNumber: 601,
       prUrl: PR_URL,
@@ -427,7 +428,7 @@ describe("stampFooterOnPr — recognizing the gh PATH shim's own-session footer"
 
     expect(outcome).toMatchObject({ stamped: true, alreadyStamped: true, refreshed: true })
     const editCall = calls.find(c => c[1] === "edit")!
-    expect(editCall[4] as string).toContain("auth-profile `Jeremy Max`")
+    expect(editCall[4] as string).not.toContain("example-profile")
     expect(editCall[4] as string).toContain("supervisor `sess_super`")
     // Recorded exactly once, even though the body was already stamped — the
     // BUG this closes: before, an own-footer body other than "not yet
@@ -463,7 +464,7 @@ describe("stampFooterOnPr — recognizing the gh PATH shim's own-session footer"
     const reg = fakeRegistry([EXECUTOR, SUPER])
     const fullBody =
       `Original body.\n\n---\n<sub>🤖 **${MARKER}** — PR · session \`sess_exec\` · claude-code / subscription · ` +
-      "auth-profile `Jeremy Max` · model `opus-4.8` · supervisor `sess_super` · 100 in / 200 out · $0.5000 · " +
+      "model `opus-4.8` · supervisor `sess_super` · 100 in / 200 out · $0.5000 · " +
       "host `h` · cwd `/wt`</sub>"
     const run: GhRunner = vi.fn(async args =>
       args[1] === "view" ? { exitCode: 0, stdout: fullBody } : { exitCode: 0, stdout: "" },
@@ -542,7 +543,7 @@ describe("stampFooterOnPr : archived authors", () => {
     startedAt: "2026-07-21T09:00:00.000Z",
     harness: "codex",
     model: "free-model",
-    accessProfile: { profileRef: "prof_2", label: "Wallet 2" },
+    accessProfile: { profileRef: "prof_2", label: "example-wallet" },
     costUsd: 0.0031,
     sandboxDeliveryTarget: { branch: "wt/box-work" },
   }
@@ -563,7 +564,7 @@ describe("stampFooterOnPr : archived authors", () => {
     expect(gh.edits[0]).toContain("Authored by `sess_archived`")
     // Rich, not id-only: the descriptor was available all along.
     expect(gh.edits[0]).toContain("model `free-model`")
-    expect(gh.edits[0]).toContain("auth-profile `Wallet 2`")
+    expect(gh.edits[0]).not.toContain("example-wallet")
     expect(gh.edits[0]).toContain("$0.0031")
   })
 
@@ -583,7 +584,7 @@ describe("stampFooterOnPr : archived authors", () => {
       run: gh.run,
     })
     expect(outcome).toMatchObject({ stamped: true })
-    expect(gh.edits[0]).toContain("Authored by `sess_archived` (codex · auth-profile `Wallet 2` · model `free-model` · $0.0031)")
+    expect(gh.edits[0]).toContain("Authored by `sess_archived` (codex · model `free-model` · $0.0031)")
   })
 })
 
@@ -594,7 +595,7 @@ describe("stampFooterOnPr : the opener survives a refresh", () => {
     // opener on the way (the refresh caller only knows the session).
     const posted =
       `Original body.\n\n---\n<sub>🤖 **${MARKER}** — PR · session \`sess_exec\` · claude-code / subscription · ` +
-      "auth-profile `Jeremy Max` · model `opus-4.8` · supervisor `sess_super` · Authored by `sess_box1` (codex) · " +
+      "model `opus-4.8` · supervisor `sess_super` · Authored by `sess_box1` (codex) · " +
       "Opened by `sess_orch` · host `h` · cwd `/wt`</sub>"
     const gh = stampGh({ prBody: posted, headRefName: "wt/box-work" })
     const author: FooterSession = {
@@ -627,7 +628,7 @@ describe("stampFooterOnPr : an own footer that gains authorship is re-rendered",
   it("replaces a footer that has the cost but no authors with one that credits them", async () => {
     const posted =
       `Original body.\n\n---\n<sub>🤖 **${MARKER}** — PR · session \`sess_exec\` · claude-code / subscription · ` +
-      "auth-profile `Jeremy Max` · model `opus-4.8` · supervisor `sess_super` · 100 in / 200 out · $0.5000 · " +
+      "model `opus-4.8` · supervisor `sess_super` · 100 in / 200 out · $0.5000 · " +
       "host `h` · cwd `/wt`</sub>"
     const gh = stampGh({ prBody: posted, headRefName: "wt/box-work" })
     const author: FooterSession = {

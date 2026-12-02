@@ -19,10 +19,10 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises"
 import { existsSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { createServer } from "node:net"
 import type { AddressInfo } from "node:net"
 
@@ -38,6 +38,20 @@ async function freePort(): Promise<number> {
       srv.close(() => resolve(port))
     })
   })
+}
+
+/** Every file under `root` with its mtime, keyed by relative path. */
+async function snapshotTree(root: string): Promise<Record<string, number>> {
+  const out: Record<string, number> = {}
+  const walk = async (dir: string): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) await walk(path)
+      else out[relative(root, path)] = (await stat(path)).mtimeMs
+    }
+  }
+  await walk(root)
+  return out
 }
 
 const fakeAgent = (): AgentSessionLike => ({
@@ -69,8 +83,10 @@ describe("createGateway — sessions persistence is opt-outable", () => {
     for (const gw of gateways.splice(0)) await gw.stop().catch(() => {})
     if (prevHome === undefined) delete process.env.HOME
     else process.env.HOME = prevHome
-    await rm(home, { recursive: true, force: true })
-    for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+    // The gateways are stopped above, and stop() waits for everything it
+    // started; the retries are only a backstop against a stray writer.
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
 
   async function bootGateway(persist: boolean): Promise<{
@@ -92,6 +108,24 @@ describe("createGateway — sessions persistence is opt-outable", () => {
     gateways.push(gateway)
     return { gateway, persistPath }
   }
+
+  it("nothing writes under HOME once stop() has resolved", async () => {
+    const { gateway } = await bootGateway(true)
+    gateway.sessions.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: fakeAgent(),
+      adapterSlug: "fake-cli",
+    })
+    await gateway.stop()
+
+    const atStop = await snapshotTree(home)
+    // Boot-time background work (the runtime.json / daemon registry write,
+    // the first `gh api rate_limit` reconcile) used to land ~100 ms after
+    // stop() resolved, racing the cleanup that removes this directory.
+    await new Promise(resolve => setTimeout(resolve, 500))
+    expect(await snapshotTree(home)).toEqual(atStop)
+  })
 
   it("persist: false — a spawned session is never written to the sessions file", async () => {
     const { gateway, persistPath } = await bootGateway(false)

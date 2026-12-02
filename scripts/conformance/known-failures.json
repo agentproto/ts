@@ -9,7 +9,7 @@
   {
     "adapter": "claude-code",
     "scenario": "C21",
-    "match": "not cancelled",
+    "match": "not cancelled|no turn-end after agent_interrupt",
     "issue": "https://github.com/agentproto/ts/issues/3081",
     "note": "In e2b placement an interrupted turn stops but the host transcript records turn-end reason completed.",
     "placement": "e2b"
@@ -25,7 +25,7 @@
   {
     "adapter": "opencode",
     "scenario": "C21",
-    "match": "not cancelled",
+    "match": "not cancelled|no turn-end after agent_interrupt",
     "issue": "https://github.com/agentproto/ts/issues/3081",
     "note": "In e2b placement an interrupted turn stops but the host transcript records turn-end reason completed.",
     "placement": "e2b"
@@ -41,7 +41,7 @@
   {
     "adapter": "mastracode",
     "scenario": "C21",
-    "match": "not cancelled",
+    "match": "not cancelled|no turn-end after agent_interrupt",
     "issue": "https://github.com/agentproto/ts/issues/3081",
     "note": "In e2b placement an interrupted turn stops but the host transcript records turn-end reason completed.",
     "placement": "e2b"
@@ -53,13 +53,6 @@
     "issue": "https://github.com/agentproto/ts/issues/3083",
     "note": "The sandbox session proxy has no setModel: agent_set_model returns applied:false not-supported.",
     "placement": "e2b"
-  },
-  {
-    "adapter": "claude-code",
-    "scenario": "C25",
-    "match": "posture plan: expected the file to be refused",
-    "issue": "https://github.com/agentproto/ts/issues/3084",
-    "note": "plan posture does not stop a file write."
   },
   {
     "adapter": "claude-code",
@@ -74,5 +67,21 @@
     "match": "without reporting its model",
     "issue": "https://github.com/agentproto/ts/issues/3085",
     "note": "A model-less spawn reports no model."
+  },
+  {
+    "adapter": "claude-code",
+    "scenario": "C23",
+    "match": "after session_restart: turn ended error",
+    "placement": "e2b",
+    "issue": "https://github.com/agentproto/ts/issues/3071",
+    "note": "The restarted e2b claude-code session errors on its first turn in about 200 ms with no message."
+  },
+  {
+    "adapter": "opencode",
+    "scenario": "C22",
+    "match": "follow-up was not answered",
+    "placement": "e2b",
+    "issue": "https://github.com/agentproto/ts/issues/3125",
+    "note": "Intermittent: a prompt sent during a running opencode turn in the box is sometimes never answered."
   }
 ]

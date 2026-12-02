@@ -58,8 +58,145 @@ export function reviewRoute(b, role) {
   return b.steps?.modelRoles?.routes?.[role] || undefined
 }
 /** Small model for a residual of 3 files or fewer, large otherwise. */
+function reviewRoleOfCount(residualFileCount) {
+  return (residualFileCount ?? 0) <= 3 ? ROLE_REVIEW_SMALL : ROLE_REVIEW_LARGE
+}
 function reviewRole(b) {
-  return (b.item?.residualFileCount ?? 0) <= 3 ? ROLE_REVIEW_SMALL : ROLE_REVIEW_LARGE
+  return reviewRoleOfCount(b.item?.residualFileCount)
+}
+
+/** The run is marked `failed` when MORE than this share of the reviewer turns
+ *  it started ended with an empty turn (`maxEmptyTurnShare`). The turns of the
+ *  2026-11-16 nightly run failed 28 of 28 and the run still ended `done`. */
+export const DEFAULT_MAX_EMPTY_TURN_SHARE = 0.5
+
+/** A rejected reviewer turn that produced nothing: the adapter's own text is
+ *  "empty turn, commonly an auth failure or an invalid model id". */
+export function isEmptyTurnError(error) {
+  return /\bempty turn\b/i.test(String(error ?? ""))
+}
+
+/** Where the probe turn runs: it reads nothing, so any existing directory. */
+const PROBE_CWD = tmpdir()
+const PROBE_PROMPT = "Pre-flight check of the review model. Reply with the single word OK. Do not call any tool."
+
+/** One probe target per model role the queue will use: `{ role, model,
+ *  adapter, profile, route, cwd }`. Empty when there is nothing to review or
+ *  `probeReviewer` is false. */
+export function reviewProbeTargets(b) {
+  if (b.input?.probeReviewer === false) return []
+  const roles = new Set((b.steps?.reviewCandidatesPlanned ?? []).map(c => reviewRoleOfCount(c.residualFileCount)))
+  return [ROLE_REVIEW_SMALL, ROLE_REVIEW_LARGE]
+    .filter(role => roles.has(role))
+    .map(role => ({
+      role,
+      model: reviewModel(b, role) ?? null,
+      adapter: reviewAdapter(b, role) ?? null,
+      profile: b.steps?.modelRoles?.profiles?.[role] ?? null,
+      route: reviewRoute(b, role) ?? null,
+      cwd: PROBE_CWD,
+    }))
+}
+
+/** How the pre-flight probe went: `{ failed, failures: [{ role, model, adapter, profile, error }] }`. */
+export function reviewProbeHealth(b) {
+  const targets = b.steps?.reviewProbeTargets ?? []
+  const results = Array.isArray(b.steps?.reviewProbe?.results) ? b.steps.reviewProbe.results : []
+  const failures = []
+  for (const r of results) {
+    if (r?.status !== "rejected") continue
+    const t = targets[r.index] ?? {}
+    failures.push({ role: t.role ?? "?", model: t.model ?? null, adapter: t.adapter ?? null, profile: t.profile ?? null, error: String(r.error ?? "") })
+  }
+  return { failed: failures.length > 0, failures }
+}
+
+/** The candidates the review map runs on: none once the probe failed (the
+ *  run aborts early instead of burning one failing turn per candidate). */
+export function reviewCandidatesToRun(b) {
+  return b.steps?.reviewProbeHealth?.failed === true ? [] : (b.steps?.reviewCandidatesPlanned ?? [])
+}
+
+/** Is the run healthy? Fails it (`failed: true`) when the probe failed or when
+ *  more than `maxEmptyTurnShare` (default 0.5) of the reviewer turns that were
+ *  started ended with an empty turn. Names the model role, model, adapter and
+ *  billing profile behind each failing turn so the fix is "re-auth this
+ *  profile", not "read 28 stack traces". */
+export function computeRunHealth(b) {
+  const threshold =
+    typeof b.input?.maxEmptyTurnShare === "number" && b.input.maxEmptyTurnShare >= 0 && b.input.maxEmptyTurnShare <= 1
+      ? b.input.maxEmptyTurnShare
+      : DEFAULT_MAX_EMPTY_TURN_SHARE
+  const candidates = b.steps?.reviewCandidates ?? []
+  const results = Array.isArray(b.steps?.review?.results) ? b.steps.review.results : []
+  const byRole = new Map()
+  let started = 0
+  let empty = 0
+  for (const r of results) {
+    if (r?.status === "skipped") continue
+    started++
+    const role = reviewRoleOfCount(candidates[r.index]?.residualFileCount)
+    const slot = byRole.get(role) ?? { role, started: 0, empty: 0 }
+    slot.started++
+    if (r?.status === "rejected" && isEmptyTurnError(r.error)) {
+      empty++
+      slot.empty++
+    }
+    byRole.set(role, slot)
+  }
+  const roles = [...byRole.values()]
+    .filter(x => x.empty > 0)
+    .map(x => ({
+      ...x,
+      model: reviewModel(b, x.role) ?? null,
+      adapter: reviewAdapter(b, x.role) ?? null,
+      profile: b.steps?.modelRoles?.profiles?.[x.role] ?? null,
+    }))
+  const probe = b.steps?.reviewProbeHealth ?? { failed: false, failures: [] }
+  const share = started > 0 ? empty / started : 0
+  const emptyTurnsFailed = started > 0 && share > threshold
+  return {
+    failed: probe.failed === true || emptyTurnsFailed,
+    probeFailed: probe.failed === true,
+    probeFailures: probe.failures ?? [],
+    emptyTurnsFailed,
+    started,
+    empty,
+    share,
+    threshold,
+    roles,
+    summary: runHealthSummary({ probeFailed: probe.failed === true, probeFailures: probe.failures ?? [], emptyTurnsFailed, empty, started, roles }),
+  }
+}
+
+/** One line for the failed run's error: which role/model/profile, how many turns. */
+function runHealthSummary(h) {
+  const parts = []
+  if (h.probeFailed) parts.push(`pre-flight probe failed for ${h.probeFailures.map(f => `${f.role} (${describeModel(f)})`).join("; ")}`)
+  if (h.emptyTurnsFailed) parts.push(`${h.empty} of ${h.started} reviewer turns empty: ${h.roles.map(r => `${r.role} (${describeModel(r)})`).join("; ")}`)
+  return parts.join(" | ")
+}
+
+const describeModel = x =>
+  `model ${x.model ?? "(agent default)"}, adapter ${x.adapter ?? "(agent default)"}, profile ${x.profile ?? "(ambient credential)"}`
+
+/** The loud report header of a failed run (no lines for a healthy one). */
+export function runHealthLines(health) {
+  if (!health?.failed) return []
+  const lines = ["**RUN FAILED: the reviewer could not run, so this report is NOT a success.**"]
+  if (health.probeFailed) {
+    lines.push("- pre-flight probe failed; no candidate was reviewed (aborted early). Fix the credential or model, then re-run:")
+    for (const f of health.probeFailures) lines.push(`  - role \`${f.role}\`: ${describeModel(f)}: ${f.error.length > 300 ? `${f.error.slice(0, 300)}…` : f.error}`)
+  }
+  if (health.emptyTurnsFailed) {
+    lines.push(
+      `- ${health.empty} of ${health.started} reviewer turns ended with an empty turn (${Math.round(health.share * 100)}%, limit ${Math.round(health.threshold * 100)}%): ` +
+        "commonly an auth failure or an invalid model id. By model role:",
+    )
+    for (const r of health.roles) lines.push(`  - role \`${r.role}\`: ${r.empty} of ${r.started} turns empty - ${describeModel(r)}`)
+  }
+  lines.push("")
+  return lines
 }
 /** Reviews per run — 500+ candidates in one run is hours of agent turns;
  *  daily runs walk the backlog instead (a reviewed tip is skipped next time). */
@@ -131,10 +268,15 @@ const REVIEW_PROMPT =
   "do not infer one. git cherry counts commits with no patch-equivalent on base (a `+` line of `git cherry " +
   "<base> <tip>`); when it says unavailable, run that read-only command yourself. " +
   "Keep triage.reason (and gate.reason) to ONE line: the maintain report prints it verbatim next to the PR state. " +
+  "When your verdict is salvage, also pass triage.prTitle: the one-line title (imperative, under 100 chars) of the PR that " +
+  "would land the work worth keeping; the maintain report lists the tip as a PR candidate under that title. " +
   "When your verdict is superseded because a merged PR landed this work, also pass landedIn: [{ pr, commit? }] " +
   "(the PR number(s), and the commit on base when you know it) and cite `#<pr>` in gate.reason: `branch_gc`'s " +
   "verified-pr pass checks that PR with the forge and lets the tip past the line guard when every file with " +
-  "uncovered lines is explained by it, a moved/deleted path, or a consumed changeset. Never cite a PR you did not check." +
+  "uncovered lines is explained by it, a moved/deleted path, or a consumed changeset. Never cite a PR you did not check. " +
+  "A superseded verdict with no landedIn can never pass that guard, so look for the PR before you record it: " +
+  "`git log <base> --grep '(#' -- <path>` on the residual files shows the squash commit and its PR number, " +
+  "and the PR number is also in the squash commit subject." +
   "{{#item.worktree}}\n\nThis branch is checked out in the linked worktree {{item.worktree}} — " +
   "idle (no live session), clean tree, no open PR — which is the only reason branch gc held it. " +
   "Your verdict decides whether that worktree (and the branch) can be removed: agree only when " +
@@ -478,6 +620,116 @@ export function needsUncitedRereview(e, plan) {
   return typeof e.lineCoverage?.pct === "number" && e.lineCoverage.pct < min
 }
 
+/** A `salvage` verdict older than this many days is reported as `stale-salvage`
+ *  (`salvageStaleDays`): nobody acted on it. */
+export const DEFAULT_SALVAGE_STALE_DAYS = 14
+/** A `salvage` verdict is re-reviewed once base gained more than this many
+ *  commits since it was recorded (`salvageRereviewMoved`): verdicts are keyed
+ *  by tip sha only, so otherwise a verdict made against an old base is never
+ *  checked again. */
+export const DEFAULT_SALVAGE_REREVIEW_MOVED = 100
+
+/** What the reviewer of a salvage re-review is told, after "This is a RE-REVIEW." */
+export function rereviewSalvageWhy(baseMoved) {
+  return (
+    `This tip's stored verdict is salvage, but base gained ${baseMoved} commits since it was recorded. ` +
+    "Check again what base already has: record superseded or obsolete (with landedIn when a merged PR landed it) " +
+    "when the work is no longer missing, else keep salvage and name what is still unlanded. " +
+    "For salvage also give triage.prTitle: the one-line title of the PR that would land the work worth keeping. " +
+    "Your verdict replaces the stored one."
+  )
+}
+
+/** The salvage re-review reason for plan entry `e`, or null: a stored
+ *  `salvage` verdict whose base moved more than `moved` commits since it was
+ *  recorded (`verdict.baseMoved`, stamped by branch_gc). An engine that does
+ *  not report `baseMoved` never qualifies. */
+export function salvageRereviewReason(e, moved = DEFAULT_SALVAGE_REREVIEW_MOVED) {
+  const v = e?.verdict
+  if (!v || v.triage !== "salvage" || v.operator) return null
+  return typeof v.baseMoved === "number" && v.baseMoved > moved ? rereviewSalvageWhy(v.baseMoved) : null
+}
+
+const DAY_MS = 86_400_000
+
+/** `clean` / `conflict` / `unknown`: whether the tip merges into base, from
+ *  the plan's own `git merge-tree --write-tree` run (`mergedTree` is null and
+ *  `conflicts` true when it conflicts). */
+export function mergeStatusOf(e) {
+  if (e?.conflicts === true) return "conflict"
+  if (e?.conflicts === false && typeof e.mergedTree === "string" && e.mergedTree) return "clean"
+  return "unknown"
+}
+
+/** The next action for every distinct tip whose stored verdict is `salvage`,
+ *  one item per tip sha (a local branch and its remote twin are one):
+ *  `pr-candidate` (the verdict is fresh: open a PR with the reviewer's title)
+ *  or `stale-salvage` (older than `staleDays`: nobody acted on it). Report
+ *  only: nothing here opens a PR or deletes. Clean merges come first, then
+ *  the newest verdicts. `entries` are branch_gc plan entries. */
+export function buildSalvageFollowUp(entries, opts = {}) {
+  const nowMs = opts.nowMs ?? Date.now()
+  const staleDays = typeof opts.staleDays === "number" && opts.staleDays >= 0 ? opts.staleDays : DEFAULT_SALVAGE_STALE_DAYS
+  const bySha = new Map()
+  for (const e of Array.isArray(entries) ? entries : []) {
+    const v = e?.verdict
+    if (!v || v.triage !== "salvage" || typeof e.sha !== "string") continue
+    const seen = bySha.get(e.sha)
+    if (seen) {
+      seen.refs.push(e.ref)
+      continue
+    }
+    const recorded = Date.parse(v.recordedAt ?? "")
+    const verdictAgeDays = Number.isNaN(recorded) ? null : Math.max(0, Math.floor((nowMs - recorded) / DAY_MS))
+    const firstLine = t => String(t ?? "").split("\n").map(l => l.trim()).find(l => l.length > 0)
+    bySha.set(e.sha, {
+      name: e.name,
+      sha: e.sha,
+      refs: [e.ref],
+      // No recording date (an older engine) cannot prove freshness: stale.
+      action: verdictAgeDays !== null && verdictAgeDays <= staleDays ? "pr-candidate" : "stale-salvage",
+      verdictAgeDays,
+      merge: mergeStatusOf(e),
+      baseMoved: typeof v.baseMoved === "number" ? v.baseMoved : null,
+      title: firstLine(v.prTitle) ?? firstLine(v.salvage) ?? firstLine(e.subject) ?? e.name,
+      titleFromReviewer: Boolean(firstLine(v.prTitle)),
+    })
+  }
+  const rank = { clean: 0, unknown: 1, conflict: 2 }
+  return [...bySha.values()].sort(
+    (a, b) => rank[a.merge] - rank[b.merge] || (a.verdictAgeDays ?? Infinity) - (b.verdictAgeDays ?? Infinity) || a.name.localeCompare(b.name),
+  )
+}
+
+/** Report lines for {@link buildSalvageFollowUp}'s items (none when empty). */
+export function salvageFollowUpLines(items, opts = {}) {
+  if (items.length === 0) return []
+  const staleDays = opts.staleDays ?? DEFAULT_SALVAGE_STALE_DAYS
+  const candidates = items.filter(i => i.action === "pr-candidate")
+  const stale = items.filter(i => i.action === "stale-salvage")
+  const lines = ["", `## Salvage follow-up (${items.length})`]
+  lines.push(
+    "Report only: nothing here opens a PR or deletes a branch. A `salvage` verdict ends in one of two next actions: " +
+      `\`pr-candidate\` (verdict at most ${staleDays}d old: open a PR with the proposed title) or \`stale-salvage\` (older: re-review, open the PR or drop the work). ` +
+      "Merge status is `git merge-tree --write-tree` of the tip against base.",
+  )
+  const row = i =>
+    `- \`${i.name}\` - ${i.merge}${i.baseMoved !== null ? ` - base +${i.baseMoved} commits since the verdict` : ""}` +
+    `${i.verdictAgeDays !== null ? ` - verdict ${i.verdictAgeDays}d old` : " - verdict undated"} - ` +
+    `${i.titleFromReviewer ? "proposed title" : "title (no reviewer proposal)"}: ${i.title}`
+  if (candidates.length > 0) {
+    lines.push(`- **pr-candidate (${candidates.length})**:`)
+    for (const i of candidates.slice(0, REPORT_LIST_CAP)) lines.push(`  ${row(i)}`)
+    if (candidates.length > REPORT_LIST_CAP) lines.push(moreLine("  ", candidates.length, "the run output's `salvage`"))
+  }
+  if (stale.length > 0) {
+    lines.push(`- **stale-salvage (${stale.length})**:`)
+    for (const i of stale.slice(0, REPORT_LIST_CAP)) lines.push(`  ${row(i)}`)
+    if (stale.length > REPORT_LIST_CAP) lines.push(moreLine("  ", stale.length, "the run output's `salvage`"))
+  }
+  return lines
+}
+
 /** One `review`-class branch_gc plan entry per BRANCH NAME — a local branch
  *  and its remote twin share one review instead of costing the reviewer two
  *  turns, whether they share a tip (grouped by sha, as before) or DIVERGED
@@ -513,9 +765,26 @@ export function buildReviewQueue(branchGcPlanResult, worktreeGcPlanResult, opts 
   const heldWorktrees = opts.reviewHeldWorktrees === false ? new Map() : reviewableWorktrees(worktreeGcPlanResult)
   const reviewable = e => e.class === "review" || heldWorktreeOf(e, heldWorktrees) !== null
   // Per tip sha: a local ref and its remote twin share one verdict.
-  const rereviewShas = new Set(
-    opts.rereviewUncited === false ? [] : entries.filter(e => reviewable(e) && needsUncitedRereview(e, plan)).map(e => e.sha),
-  )
+  // sha → the reviewer's instructions. A salvage verdict whose base moved a lot
+  // comes first in the lookup, so the two reasons never collide on one tip.
+  const rereviewWhy = new Map()
+  const rereviewKind = new Map()
+  for (const e of entries) {
+    if (!reviewable(e) || rereviewWhy.has(e.sha)) continue
+    if (opts.rereviewSalvage !== false) {
+      const why = salvageRereviewReason(e, opts.salvageRereviewMoved)
+      if (why) {
+        rereviewWhy.set(e.sha, why)
+        rereviewKind.set(e.sha, "salvage")
+        continue
+      }
+    }
+    if (opts.rereviewUncited !== false && needsUncitedRereview(e, plan)) {
+      rereviewWhy.set(e.sha, REREVIEW_UNCITED_WHY)
+      rereviewKind.set(e.sha, "uncited")
+    }
+  }
+  const rereviewShas = new Set(rereviewWhy.keys())
   const bySha = new Map()
   const dates = new Map()
   for (const e of entries) {
@@ -565,7 +834,7 @@ export function buildReviewQueue(branchGcPlanResult, worktreeGcPlanResult, opts 
       lineCoverage: e.lineCoverage ?? null,
       refs: [e.ref],
       ...(heldPath ? { worktree: heldPath } : {}),
-      ...(rereview ? { rereview: REREVIEW_UNCITED_WHY } : {}),
+      ...(rereview ? { rereview: rereviewWhy.get(e.sha), rereviewKind: rereviewKind.get(e.sha) } : {}),
     })
   }
   // Merge candidates whose refs share one branch NAME: `foo` and `origin/foo`
@@ -951,6 +1220,7 @@ export function buildReport(b) {
   const lines = []
   lines.push(`# Repo maintenance — ${plan?.repoName ?? plan?.repoRoot ?? "unknown repo"}`)
   lines.push("")
+  lines.push(...runHealthLines(b.steps.runHealth))
   lines.push(`Base \`${plan?.base ?? "?"}\` @ \`${(plan?.baseSha ?? "").slice(0, 10)}\`${plan?.anchor ? ` (anchor \`${plan.anchor.slice(0, 10)}\`)` : ""}`)
   lines.push("")
   lines.push("## Worktrees")
@@ -1006,12 +1276,25 @@ export function buildReport(b) {
       (backlog > 0 ? `, not reviewed this run (${backlog}) — raise \`maxReviews\` or let the next run take them` : "") +
       (reviewQueue.alreadyReviewed > 0 ? `; ${reviewQueue.alreadyReviewed} tip(s) already carry a verdict from an earlier run` : ""),
   )
-  if (rereviewQueued > 0) {
+  const queuedOf = kind => reviewQueue.queue.filter(c => c.rereviewKind === kind).length
+  const uncitedQueued = queuedOf("uncited")
+  const salvageQueued = queuedOf("salvage")
+  const rereviewedOf = kind => rereviewed.filter(c => c.rereviewKind === kind)
+  if (uncitedQueued > 0) {
+    const done = rereviewedOf("uncited")
     lines.push(
-      `- re-reviewed ${rereviewed.length} of ${rereviewQueued} tip(s) whose stored superseded verdict agreed but cites no PR, ` +
+      `- re-reviewed ${done.length} of ${uncitedQueued} tip(s) whose stored superseded verdict agreed but cites no PR, ` +
         `under the ${plan?.minLineCoverage ?? DEFAULT_MIN_LINE_COVERAGE}% line guard: only the verified-pr pass can reclaim them and it needs a cited merged PR, ` +
         "so each reviewer was asked to cite it in `landedIn` or change the verdict (once per tip; unreviewed tips go first)" +
-        (rereviewed.length > 0 ? `: ${formatNameList(rereviewed.map(c => c.name))}` : ""),
+        (done.length > 0 ? `: ${formatNameList(done.map(c => c.name))}` : ""),
+    )
+  }
+  if (salvageQueued > 0) {
+    const done = rereviewedOf("salvage")
+    lines.push(
+      `- re-reviewed ${done.length} of ${salvageQueued} salvage tip(s) whose base gained more than ${b.input?.salvageRereviewMoved ?? DEFAULT_SALVAGE_REREVIEW_MOVED} commits since the verdict ` +
+        "(once per tip; unreviewed tips go first)" +
+        (done.length > 0 ? `: ${formatNameList(done.map(c => c.name))}` : ""),
     )
   }
   lines.push(
@@ -1036,8 +1319,12 @@ export function buildReport(b) {
   }
   const salvage = verdicts.filter(v => v.triage === "salvage")
   if (salvage.length > 0) {
-    lines.push(`- **salvage — needs a human**: ${formatNameList(salvage.map(v => v.name), REPORT_LIST_CAP, "the run output's `verdictRecords`")}`)
+    lines.push(`- **salvage: next action in "Salvage follow-up"**: ${formatNameList(salvage.map(v => v.name), REPORT_LIST_CAP, "the run output's `verdictRecords`")}`)
   }
+  const salvageItems = buildSalvageFollowUp(b.steps.branchGcVerify?.plan?.entries, {
+    nowMs: b.input?.nowMs,
+    staleDays: b.input?.salvageStaleDays,
+  })
   const heldVerdicts = b.input?.reviewHeldWorktrees === false ? [] : heldWorktreeVerdicts(b.steps.branchGcVerify, wtPlan)
   // Held worktrees get their line in their own section below.
   const heldNames = new Set(heldVerdicts.map(v => v.name))
@@ -1046,6 +1333,10 @@ export function buildReport(b) {
     lines.push("- verdict reasons (one line per verdict: branch, PR state, git cherry, reviewer's reason):")
     for (const v of branchVerdicts.slice(0, REPORT_LIST_CAP)) lines.push(`  ${verdictLine(v, records.get(v.sha))}`)
     if (branchVerdicts.length > REPORT_LIST_CAP) lines.push(moreLine("  ", branchVerdicts.length, "the run output's `verdictRecords`"))
+  }
+  if (salvageItems.length > 0) {
+    const nStale = salvageItems.filter(i => i.action === "stale-salvage").length
+    lines.push(`- salvage verdicts: ${salvageItems.length - nStale} pr-candidate, ${nStale} stale-salvage (see "Salvage follow-up")`)
   }
   if (gaps.length > 0) {
     lines.push(`- **${gaps.length} branch(es) with no recorded verdict** (after a same-session re-prompt and a large-model retry; full list in the run output's \`gaps\`): ${formatNameList(gaps.map(g => g.name))}`)
@@ -1069,6 +1360,7 @@ export function buildReport(b) {
     }
     if (heldVerdicts.length > REPORT_LIST_CAP) lines.push(moreLine("", heldVerdicts.length, "the run output's `verdictRecords`"))
   }
+  lines.push(...salvageFollowUpLines(salvageItems, { staleDays: b.input?.salvageStaleDays }))
   lines.push("")
   lines.push("## Apply")
   if (!applyMerged) {
@@ -1234,6 +1526,11 @@ export default {
     reviewModelLarge: { type: "string", description: `Model for a review candidate with residualFileCount > 3, and the retry reviewer. Default: the \`${ROLE_REVIEW_LARGE}\` model role (repo agentproto.json \`models\` > daemon config \`models\` > built-in).` },
     maxReviews: { type: "number", description: `Most review candidates to review this run — newest tip first, then the larger residual. The rest are reported as not reviewed this run; tips with a stored verdict are not reviewed again (except the one-time \`rereviewUncited\` re-reviews, which count against this cap and come after every unreviewed tip), so daily runs walk the backlog. Default ${DEFAULT_MAX_REVIEWS}.`, default: DEFAULT_MAX_REVIEWS },
     rereviewUncited: { type: "boolean", description: "Re-review, once per tip, a tip whose stored verdict says superseded (triage and gate), agreed, cites no PR (no `landedIn`, no `#N` in gate.reason/evidence) and sits under branch_gc's line-coverage guard: the verified-pr pass cannot reclaim it without a cited PR. The reviewer is asked to find and cite the merged PR that landed the work, or change the verdict. Re-reviews count against `maxReviews` and are queued after every unreviewed tip (newest first). A tip whose stored verdict already replaced an earlier one (`revision` in the store) is never picked, so a re-review that again cites no PR is not repeated. Off when `requireOperatorBelowGuard` is true. Default true.", default: true },
+    maxEmptyTurnShare: { type: "number", description: `Mark the run \`failed\` (not \`done\`) when more than this share (0..1) of the reviewer turns it started end with an empty turn, commonly an auth failure or an invalid model id. The report then names the model role, model, adapter and profile. Default ${DEFAULT_MAX_EMPTY_TURN_SHARE}.`, default: DEFAULT_MAX_EMPTY_TURN_SHARE },
+    probeReviewer: { type: "boolean", description: "Before the review fan-out, run one cheap probe turn on each review model role the queue needs (same model, adapter and profile as the real turns). A failing probe aborts the run early, as failed, without reviewing anything. Default true.", default: true },
+    rereviewSalvage: { type: "boolean", description: `Re-review, once per tip, a tip whose stored verdict is salvage when base gained more than \`salvageRereviewMoved\` commits since the verdict was recorded (verdicts are keyed by sha only, so a verdict on an old base is otherwise never checked). Counts against \`maxReviews\`, after every unreviewed tip. Default true.`, default: true },
+    salvageRereviewMoved: { type: "number", description: `Base commits since a salvage verdict that trigger its re-review. Default ${DEFAULT_SALVAGE_REREVIEW_MOVED}.`, default: DEFAULT_SALVAGE_REREVIEW_MOVED },
+    salvageStaleDays: { type: "number", description: `A salvage verdict older than this many days is reported as \`stale-salvage\`, a newer one as \`pr-candidate\` (with the reviewer's proposed PR title and clean/conflict merge status). Report only: no PR is opened, nothing is deleted. Default ${DEFAULT_SALVAGE_STALE_DAYS}.`, default: DEFAULT_SALVAGE_STALE_DAYS },
     reviewHeldWorktrees: { type: "boolean", description: `Also review branches held only because they're checked out in an idle, clean linked worktree with no open PR (tip ≥ ${HELD_WORKTREE_MIN_AGE_DAYS}d old). When the reviewer agreed, the worktree (never its branch) goes: with \`applyMerged\` + \`applyReviewed\`, worktree_gc removes it after re-checking it (same tip, clean, idle, no open PR, agreeing stored verdict) and the report gives each outcome; otherwise the report prints \`agentproto worktree rm <path> --keep-branch\`. Either way the branch is then judged by branch_gc's line-coverage guard. Default true.`, default: true },
     notify: {
       type: "object",
@@ -1297,15 +1594,56 @@ export default {
           reviewHeldWorktrees: b.input?.reviewHeldWorktrees !== false,
           // A cited PR only helps through the verified-pr pass: off with it.
           rereviewUncited: b.input?.rereviewUncited !== false && b.input?.requireOperatorBelowGuard !== true,
+          rereviewSalvage: b.input?.rereviewSalvage !== false,
+          salvageRereviewMoved: b.input?.salvageRereviewMoved,
         }),
     },
     {
-      id: "reviewCandidates",
+      id: "reviewCandidatesPlanned",
       kind: "transform",
       compute: b =>
         (b.steps.reviewQueue?.queue ?? [])
           .slice(0, reviewCap(b.input))
           .map(c => ({ ...c, reviewWorktree: reviewWorktreePath(b.steps.branchGcPlan?.plan?.repoName, c.sha) })),
+    },
+    {
+      id: "reviewProbeTargets",
+      kind: "transform",
+      compute: b => reviewProbeTargets(b),
+    },
+    {
+      // Pre-flight: one trivial turn per model role the queue will use, on the
+      // same model/adapter/profile as the real turns. Tolerant: the verdict is
+      // read by `reviewProbeHealth`, which names the role.
+      id: "reviewProbe",
+      kind: "map",
+      over: "$steps.reviewProbeTargets",
+      parallelism: 1,
+      onError: "collect",
+      steps: [
+        {
+          id: "reviewProbeTurn",
+          kind: "agent",
+          agent: { ref: REVIEWER_REF },
+          cwd: "$item.cwd",
+          prompt: PROBE_PROMPT,
+          model: b => b.item?.model || undefined,
+          adapter: b => b.item?.adapter || undefined,
+          access: b => (b.item?.profile ? { profileRef: b.item.profile } : undefined),
+          route: b => b.item?.route || undefined,
+        },
+      ],
+    },
+    {
+      id: "reviewProbeHealth",
+      kind: "transform",
+      compute: b => reviewProbeHealth(b),
+    },
+    {
+      // The candidates the review map runs: none when the probe failed.
+      id: "reviewCandidates",
+      kind: "transform",
+      compute: b => reviewCandidatesToRun(b),
     },
     {
       id: "reviewWorktreePaths",
@@ -1401,6 +1739,17 @@ export default {
       inputs: { repoRoot: "$input.repoRoot", workspaceSlug: "$input.workspaceSlug", apply: false, includeReviewed: false, full: true },
     },
     {
+      // Report-only next action for every salvage verdict (after review, so
+      // verdicts recorded or replaced this run count).
+      id: "salvageFollowUp",
+      kind: "transform",
+      compute: b =>
+        buildSalvageFollowUp(b.steps.branchGcVerify?.plan?.entries, {
+          nowMs: b.input?.nowMs,
+          staleDays: b.input?.salvageStaleDays,
+        }),
+    },
+    {
       id: "gaps",
       kind: "transform",
       compute: b => computeReviewGaps(b.steps.reviewCandidates, b.steps.branchGcVerify, b.steps.review),
@@ -1485,6 +1834,12 @@ export default {
       },
     },
     {
+      // Probe + share of empty reviewer turns: decides whether the run is `failed`.
+      id: "runHealth",
+      kind: "transform",
+      compute: b => computeRunHealth(b),
+    },
+    {
       id: "report",
       kind: "transform",
       compute: b => buildReport(b),
@@ -1547,7 +1902,8 @@ export default {
         const byClass = b.steps.branchGcPlan?.summary?.byClass ?? {}
         const hasReclaimable = Object.values(byClass).some(c => (c?.reclaim ?? 0) > 0)
         const hasReviewCandidates = (b.steps.reviewCandidates ?? []).length > 0
-        return hasReclaimable || hasReviewCandidates
+        // A failed run is always worth an alert (its report says FAILED).
+        return hasReclaimable || hasReviewCandidates || b.steps.runHealth?.failed === true
       },
     },
     {
@@ -1615,6 +1971,31 @@ export default {
         return `${base}\n\nnotify skipped: ${notifySkipReason(first.error)}`
       },
     },
+    {
+      // The run ends `failed`, not `done`, when the reviewer could not run:
+      // the alert above already went out (its report starts with RUN FAILED).
+      id: "maybeFail",
+      kind: "branch",
+      branches: [{ when: "$steps.runHealth.failed", next: "failRun" }],
+      default: "runHealthy",
+      join: "runSettled",
+    },
+    {
+      id: "failRun",
+      kind: "gate",
+      command: "sh",
+      args: ["-c", 'printf "%s\\n" "repo-maintenance maintain FAILED: $0" >&2; exit 1', "$steps.runHealth.summary"],
+    },
+    {
+      id: "runHealthy",
+      kind: "gate",
+      command: "true",
+    },
+    {
+      id: "runSettled",
+      kind: "transform",
+      compute: b => b.steps.reportFinal,
+    },
   ],
   // Always runs — success, failure or cancel: no review worktree outlives the run.
   finally: [
@@ -1628,6 +2009,8 @@ export default {
   result: {
     report: "$steps.reportFinal",
     gaps: "$steps.gaps",
+    runHealth: "$steps.runHealth",
+    salvage: "$steps.salvageFollowUp",
     review: "$steps.review",
     verdictRecords: "$steps.verdictRecords",
     applyMerged: "$input.applyMerged",

@@ -341,11 +341,12 @@
           "properties": {
             "on": {
               "type": "array",
-              "items": { "type": "string" },
-              "minItems": 1
+              "items": { "type": "string", "not": { "const": "timeout" } },
+              "minItems": 1,
+              "description": "Event names, matched by string equality (conformance rule 8). `timeout` is reserved."
             },
-            "timeout_ms": { "type": "integer", "minimum": 1 },
-            "on_timeout": { "type": "string" }
+            "timeout_ms": { "type": "integer", "minimum": 1, "description": "Deadline after the run suspends. Absent: wait without limit." },
+            "on_timeout": { "type": "string", "description": "`cancel` (default when timeout_ms is set), `continue`, or an existing step id (checked at registration)." }
           }
         }
       }

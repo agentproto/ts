@@ -1049,7 +1049,12 @@ export function createAgentCliRuntime(
         definition,
         child,
         cwd,
-        config?.mode,
+        // The canonical posture is resolved to `permissionMode` above; a
+        // `plan` posture must pick the plan-aware permission handler exactly
+        // like the legacy `config.mode: "plan"` does. Without this the arm
+        // fell back to auto-allow, which approved Claude Code's
+        // plan-exit request and let the session write despite `plan`.
+        permissionMode === "plan" ? "plan" : config?.mode,
         opts?.permissionHold ?? false,
       )
       arm._stderrTail = () => stderrBuf.join("\n")

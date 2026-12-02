@@ -50,9 +50,46 @@ describe("sentinel public URL", () => {
   ]
   const isStable = (p: string): boolean => p === "cloudflare-named"
 
-  it("prefers a stable tunnel forwarding to THIS daemon's port, ignoring other ports and dead tunnels", () => {
+  it("several candidate tunnels to THIS daemon's port are an ambiguity, not a pick (other ports and dead tunnels ignored)", () => {
     const resolve = makePublicUrlResolver({ port: 7777, listTunnels: () => tunnels, isStableProvider: isStable, env: {} })
+    expect(resolve()).toBeUndefined()
+    expect(resolve.problem?.()).toMatch(/quick\.trycloudflare\.com.*named\.example\.com|named\.example\.com.*quick\.trycloudflare\.com/)
+    expect(resolve.problem?.()).toMatch(/ingress/)
+  })
+
+  it("the tunnel with role `ingress` is THE address, whatever else is up", () => {
+    const marked = tunnels.map(t => (t.publicUrl.includes("named") ? { ...t, role: "ingress" } : t))
+    const resolve = makePublicUrlResolver({ port: 7777, listTunnels: () => marked, isStableProvider: isStable, env: {} })
     expect(resolve()).toEqual({ url: "https://named.example.com", stable: true, source: "tunnel" })
+    expect(resolve.problem?.()).toBeUndefined()
+  })
+
+  it("two tunnels both marked `ingress` on different hostnames are still ambiguous; replicas on one hostname are not", () => {
+    const both = tunnels.slice(0, 2).map(t => ({ ...t, role: "ingress" }))
+    const ambiguous = makePublicUrlResolver({ port: 7777, listTunnels: () => both, isStableProvider: isStable, env: {} })
+    expect(ambiguous()).toBeUndefined()
+    const replicas = both.map(t => ({ ...t, publicUrl: "https://same.example.com" }))
+    const one = makePublicUrlResolver({ port: 7777, listTunnels: () => replicas, isStableProvider: isStable, env: {} })
+    expect(one()?.url).toBe("https://same.example.com")
+  })
+
+  it("`ingress.publicUrl` designates the address ahead of tunnels; the env still beats it", () => {
+    const resolve = makePublicUrlResolver({
+      port: 7777,
+      listTunnels: () => tunnels,
+      isStableProvider: isStable,
+      configuredUrl: () => "https://configured.example.com/",
+      env: {},
+    })
+    expect(resolve()).toEqual({ url: "https://configured.example.com", stable: true, source: "config" })
+    const pinned = makePublicUrlResolver({
+      port: 7777,
+      listTunnels: () => tunnels,
+      isStableProvider: isStable,
+      configuredUrl: () => "https://configured.example.com",
+      env: { AGENTPROTO_PUBLIC_URL: "https://env.example.com" },
+    })
+    expect(pinned()?.url).toBe("https://env.example.com")
   })
 
   it("an only-unstable tunnel is usable but not stable", () => {

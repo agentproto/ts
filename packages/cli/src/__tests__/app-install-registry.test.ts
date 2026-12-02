@@ -15,10 +15,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { mkdtemp, rm, readFile, mkdir, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir, homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { execFileSync } from "node:child_process"
 
 let home: string
+let stderrText: string
 const originalHome = process.env.HOME
 
 async function closedPort(): Promise<number> {
@@ -38,8 +39,18 @@ beforeEach(async () => {
   await mkdir(join(home, ".agentproto"), { recursive: true })
   await writeFile(join(home, ".agentproto", "config.json"), JSON.stringify({ daemon: { port: await closedPort() } }))
   vi.resetModules()
+  // The AIP-53 forbidden-locations control refuses data dirs under the
+  // platform's temp tree — the package setup narrows it, and resetModules
+  // may have re-evaluated the runtime module that holds the narrowed state,
+  // so re-apply it (a refusal test sets the roots it wants refused).
+  const { setDataLocationTempRoots } = await import("@agentproto/runtime/app-data-location")
+  setDataLocationTempRoots([])
+  stderrText = ""
   vi.spyOn(process.stdout, "write").mockImplementation(() => true)
-  vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+  vi.spyOn(process.stderr, "write").mockImplementation((text: string | Uint8Array) => {
+    stderrText += typeof text === "string" ? text : Buffer.from(text).toString()
+    return true
+  })
 })
 
 afterEach(async () => {
@@ -128,8 +139,27 @@ describe("app install <dir> without a daemon", () => {
     const apps = await readApps()
     expect(apps).toHaveLength(1)
     expect(apps[0]!["dataDir"]).toBe(join(home, "big", "d-data"))
-    expect(await install(dir, "--data-dir", "out")).toBe(0)
-    expect((await readApps())[0]!["dataDir"]).toBe(resolve(dir, "out"))
+    // A relative --data-dir resolves against the app dir, which puts it
+    // inside the app's code dir — a forbidden location since AIP-53's
+    // location control. Refused, with the violated rule named, and the
+    // previously recorded data dir kept.
+    expect(await install(dir, "--data-dir", "out")).toBe(1)
+    expect(stderrText).toContain("forbidden location")
+    expect(stderrText).toContain("app's code dir")
+    expect((await readApps())[0]!["dataDir"]).toBe(join(home, "big", "d-data"))
+  })
+
+  it("refuses --data-dir under /tmp with the violated rule named", async () => {
+    const dir = await writeApp("tmp-refused", "store")
+    expect(await install(dir)).toBe(0)
+    // Restore the platform's default temp roots for this one install: the
+    // suite otherwise narrows them (its whole $HOME is under os.tmpdir()).
+    const { setDataLocationTempRoots } = await import("@agentproto/runtime/app-data-location")
+    setDataLocationTempRoots(undefined)
+    expect(await install(dir, "--data-dir", "/tmp/agp-cli-refused-data")).toBe(1)
+    expect(stderrText).toContain("forbidden location")
+    expect(stderrText).toContain("temporary directory")
+    expect((await readApps())[0]!["dataDir"]).toBe(join(home, ".agentproto", "app-data", encodeURIComponent("@t/tmp-refused")))
   })
 
   it("an app that fails to load exits 1 and writes nothing", async () => {

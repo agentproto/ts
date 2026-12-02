@@ -74,7 +74,7 @@ export const branchGcToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "Dry run: `summary` (counts per kind and class, `distinct` branch names), entries with `class` (`reclaim`, `review`, `hold`), `reclaimReason` or `holdReason`, `lineCoverage.pct`. Apply: `status`, `applySummary`, `restoreLog`. A background reply carries `jobId`.",
+        "Dry run: `summary` (counts per kind and class, `distinct` branch names), entries with `class` (`reclaim`, `review`, `hold`), `reclaimReason` or `holdReason`, `lineCoverage.pct`. Apply: `status`, `applySummary`, `restoreLog` and `bundle` (the verified `git bundle` of the unmerged tips an `includeReviewed` apply deleted, `null` when none). A background reply carries `jobId`.",
       pitfalls: [
         "`apply: true` without `scopes` is an error: a plan defaults to all three kinds, an apply never does.",
         "The default is to block until the gc ends; `wait: false`, or a `waitMs` that runs out, returns a `jobId` and the run keeps going.",

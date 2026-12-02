@@ -4,6 +4,7 @@
 agentproto app install <appDir|url|file.agentapp|appId> [--ref <ref>] [--subdir <path>] [--data-dir <path>] [--repoint]
 agentproto app resync <appId>
 agentproto app list
+agentproto app data init-root <path>
 agentproto app tunnel <dir> [--session <id>] [--hostname <fqdn>] [--name <name>] [--public] [--json]
 agentproto app catalog [--refresh] [--json]
 agentproto app uninstall <appId> [--json]
@@ -67,7 +68,7 @@ error naming the path, same as before this existed.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--data-dir <path>` | see below | Where the app's durable data — everything `app_data_read` / `app_data_write` / `app_data_list` touch — lives. Absolute, `~`-relative, or relative to `<appDir>`. This is what keeps multi-GB generated output out of the app's source tree. |
+| `--data-dir <path>` | see below | Where the app's durable data — everything `app_data_read` / `app_data_write` / `app_data_list` touch — lives. Absolute, `~`-relative, or relative to `<appDir>` (a path that lands inside the app's code dir is a forbidden location — see below). This is what keeps multi-GB generated output out of the app's source tree. |
 
 The registered **data dir** is resolved by the AIP-53 data plan, in order:
 `--data-dir` → the operator's `apps.dataDirs.<appId>` config key → the
@@ -80,6 +81,57 @@ longer places data — it only names the app's legacy data location inside
 its code dir. Local and remote installs share the same default; only an
 explicit `--data-dir` or the config keys override it.
 
+Whatever level produced it, the resolved dir goes through the AIP-53
+**forbidden-locations** control, after symbolic links are resolved: a dir
+inside the app's code dir (a reinstall replaces that tree), inside a git
+working tree (a `.git` file or directory at an ancestor), or inside a
+temporary directory (`/tmp`, `/var/folders`, `os.tmpdir()`) is refused,
+with the violated rule named in the error. The same control re-checks
+every configured root and every `apps.dataDirs` entry when the daemon
+loads its config, and audits existing installs: an app recorded in a
+forbidden location is not broken — it keeps running, flagged
+`data-location-unsafe` in `app_list` and `daemon_health`, until its data
+is relocated.
+
+The data dir (and the state root, separately) is also guarded by AIP-53
+**data markers**. The root of a data dir is its nearest ancestor that
+carries `.agentproto-data-root.json` (the folder itself counts). An app
+first initialized under a marked root records the root's id, and its data
+dir carries `.agentproto-app-data.json`; a reinstall never touches either
+marker. Since the daemon never writes the root marker itself, a data root
+is marked by the operator with
+[`agentproto app data init-root <path>`](#data-init-root-path) (the data
+root, the state root, or any parent of them). From there the availability
+guard applies:
+
+- An app whose data root carries no marker (or a marker naming another
+  root) is refused `APP_DATA_UNAVAILABLE` by `app_run`, `app_call`,
+  `app_tool_call`, every `app_data_*` / `app_state_*` tool and service
+  startup; the error names the expected marker and its path, and nothing
+  is created on the way. Install is only downgraded to an immediate
+  `data-unavailable` issue in `registryProblems` naming `init-root` (the
+  app runs, its data tools refuse).
+- An initialized app whose data dir (or its marker) is gone is refused
+  `APP_DATA_MISSING`: a data dir is never silently recreated, because a
+  recreated dir would silently read as "empty" and get overwritten.
+- A data dir whose marker names a different root, or that exists with
+  files but no marker, is refused `APP_DATA_CONFLICT` and never adopted
+  or overwritten; at install the conflict is fatal (nothing is
+  installed). Reads included: a never-initialized app never serves a
+  directory that already holds foreign data.
+- A reinstall onto the same data dir keeps the recorded root id. A
+  reinstall onto a DIFFERENT data dir (or state dir) is a relocation:
+  the stale root id is dropped and the new dir is first-initialized -
+  adopted when its marker names this app under the new root, refused on
+  foreign data - instead of stranding the app behind the old root id.
+- An app whose recorded data dir still sits under its code dir (a
+  pre-data-plan layout) is exempt: it keeps the legacy behavior, no
+  guard, no markers.
+- The daemon audits all of this at boot and periodically: the issues show
+  up as `data-unavailable` / `data-missing` in `app_list`'s
+  `registryProblems`, and when a root's marker comes back the app's
+  background services are re-ensured.
+
 How paths resolve against it (the daemon's rule, `packages/runtime/src/app-data.ts`):
 
 1. An app-relative path resolves under the data dir.
@@ -87,10 +139,13 @@ How paths resolve against it (the daemon's rule, `packages/runtime/src/app-data.
    before the field existed) a leading `data/` is the legacy spelling from
    when the plane was anchored at `<appDir>` and is dropped —
    `data/trips/x.json` and `trips/x.json` name the same file.
-3. If a path (or its top-level folder) does not exist under the data dir but
-   does under `<appDir>`, it resolves there — files written by a pre-data-dir
-   install keep working, and `app_data_list` merges both views. Move the
-   folder into the data dir and the fallback stops applying.
+3. While the recorded data dir sits under the app's code dir (the
+   pre-data-plan layout above), a path (or its top-level folder) that does
+   not exist under the data dir but does under `<appDir>` resolves there:
+   files written by a pre-data-dir install keep working, and
+   `app_data_list` merges both views. Once the data lives outside the
+   code dir the fallback is cut: no read or write resolves under the
+   code dir any more, and the availability guard owns the data dir.
 
 #### Installing from a git URL or a `.agentapp`
 
@@ -140,6 +195,29 @@ Print every registered app as `id -> dir`, each followed by its data dir
 default, like the daemon). With nothing
 installed it prints `No apps installed. Browse: agentproto app store  (or:
 agentproto app catalog)`.
+
+### `data init-root <path>`
+
+The operator command that marks a data root: it writes
+`.agentproto-data-root.json` (a fresh random root id) at `<path>`, creating
+the directory when missing. Absolute or `~`-relative; no daemon needed,
+a pure local file operation.
+
+Idempotent: a root that already carries a marker keeps it (never
+overwritten) and reports it. This is the ONLY writer of the root marker:
+the daemon never creates one by itself, so a data root without one is not
+a data root yet, and an app whose data resolves on an unmarked (or
+foreign-marked) root is refused with `APP_DATA_UNAVAILABLE` until this
+command has marked the root (or any parent of it: a shared folder or a
+whole volume works too).
+
+Point the daemon at the root with `apps.dataRoot` (or
+`apps.stateRoot` for the state root, `apps.dataDirs.<appId>` for one app)
+in the config, then restart it:
+
+```bash
+agentproto app data init-root /Volumes/app-data
+```
 
 ### `catalog [--refresh] [--json]`
 

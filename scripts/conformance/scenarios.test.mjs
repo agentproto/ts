@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { closure } from "./bundle.mjs"
 import { OPENCODE_FREE_LADDER, freeLadder } from "./run.mjs"
-import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, sameModel, summarizeTurn, turnFailure } from "./scenarios.mjs"
+import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, summarizeTurn, turnFailure } from "./scenarios.mjs"
 
 const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
 
@@ -98,4 +98,20 @@ test("C12: a model-less refusal about another provider is the silent vendor defa
   const mastracodeBefore = "Could not find API key process.env.OPENAI_API_KEY for model id openai/gpt-5.6-sol"
   assert.equal(refusalForOtherProvider(mastracodeBefore, "anthropic/claude-sonnet-5-5"), "openai")
   assert.equal(refusalForOtherProvider("Could not find API key ANTHROPIC_API_KEY for anthropic/claude-sonnet-5-5", "anthropic/claude-sonnet-5-5"), null)
+})
+
+test("posture evidence lists tool calls, permission requests and the session mode, capped", () => {
+  const records = [
+    ...Array.from({ length: 12 }, (_, i) => ({ kind: "tool-call", toolCallId: `t${i}`, toolName: i === 0 ? "Write" : "Read" })),
+    { kind: "tool-result", toolCallId: "t0", isError: false },
+    { kind: "agent-prompt", toolCallId: "t0", options: [{ kind: "allow_once" }, { kind: "reject_once" }] },
+    { kind: "notice", text: "mode changed" },
+  ]
+  const e = postureEvidence(records, { posture: "plan", mode: "plan" }, { postureEnforcement: "spawn-config" })
+  assert.equal(e.toolCalls.length, 10)
+  assert.deepEqual(e.toolCalls[0], { name: "Write", status: "ok" })
+  assert.deepEqual(e.permissionRequests[0].options, ["allow_once", "reject_once"])
+  assert.deepEqual(e.notices, ["mode changed"])
+  assert.equal(e.session.posture, "plan")
+  assert.equal(e.session.postureEnforcement, "spawn-config")
 })

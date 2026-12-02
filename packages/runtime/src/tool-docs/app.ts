@@ -69,6 +69,7 @@ export const appToolDoc = defineToolFamilyDoc({
         "Give exactly one source (`dir`, `url` or `file`); any other combination is refused.",
         "`ref`, `subdir` and `sha` only apply to a git `url`; `sha256` only to a `.agentapp`. A `.agentapp` never runs a UI build, and a git app builds only with `allowBuild: true`.",
         "A `dir` inside a linked git worktree is refused for an app already installed from a live directory unless `repoint: true`, because the worktree disappears with its branch.",
+        "Whatever level of the data plan produced it, a `dataDir` inside a forbidden location is refused with the violated rule named: inside the app's code dir (a reinstall replaces that tree), inside a git working tree, or inside a temporary directory. An install recorded in a forbidden location before the control is not broken: it keeps running, flagged `data-location-unsafe` in `registryProblems` until it is relocated. Data markers: a first install into a MARKED root records the root's id on the app and writes `.agentproto-app-data.json` into its data dir; a reinstall onto the same data dir keeps both. A reinstall onto a DIFFERENT data dir is a relocation: the stale root id is dropped and the new dir is first-initialized (a dir whose marker names this app under the new root is adopted, an empty one created, a foreign or non-empty markerless one refused with `APP_DATA_CONFLICT` and nothing installed). A data dir whose marker names a different root (or that holds files with no marker) is refused with `APP_DATA_CONFLICT`; an UNMARKED root only downgrades the install to an immediate `data-unavailable` registry issue naming `agentproto app data init-root` (the app runs, its data tools refuse with `APP_DATA_UNAVAILABLE` until the root is marked).",
         "Every tool id used by a WORKFLOW.md step must be dispatchable by the daemon; missing ones are all reported at once and nothing is installed.",
       ],
       aip: [53],
@@ -102,7 +103,7 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "List installed apps", args: {}, outcome: "Compact entries (`appId`, `name`, `version`, `dir`, `dataDir`, agent and workflow ids, latest 20 runs) with `runCount`." },
         { label: "Full records", args: { full: true, limit: 10 }, outcome: "Complete installed records including `ui`, artifact and skill details." },
       ],
-      returns: "`appId` and `runs[].appRunId` for `app_status`; `dirMissing: true` flags an install whose directory is gone; `unmetRequires` shows dependencies that do not hold.",
+      returns: "`appId` and `runs[].appRunId` for `app_status`; `dirMissing: true` flags an install whose directory is gone; `unmetRequires` shows dependencies that do not hold; `registryProblems` carries registry issues: an install whose data dir sits in a forbidden location (under its code dir, in a git working tree, in a temp dir) shows a `data-location-unsafe` alert there, an app whose data root lost its marker (or whose initialized data dir or its marker is gone) shows `data-unavailable` / `data-missing`.",
       pitfalls: ["Only the latest 20 runs are listed per app; read an older run directly with `app_status {appRunId}`."],
     },
     app_apply: {
@@ -141,6 +142,7 @@ export const appToolDoc = defineToolFamilyDoc({
         "Sessions run in the app's installed `dir` unless `cwd` is given. `harness` and `model`, when given, override every agent's own choice.",
         "A sequential run polls each session for a bounded time (about 2 minutes); past that the run moves on, and `app_status` reconciles the real state later.",
         "`adapter` is a deprecated alias of `harness`; use `harness`.",
+        "An app whose data root carries no marker (or a foreign one) is refused with `APP_DATA_UNAVAILABLE`; an initialized app whose data dir or its marker is gone is refused with `APP_DATA_MISSING`. Both name the expected marker and its path, and nothing is created on the way.",
       ],
       aip: [53],
     },
@@ -173,11 +175,12 @@ export const appToolDoc = defineToolFamilyDoc({
           outcome: "Runs the workflow like `workflow_run_file` and waits; returns `{ok: true, output, runId, durationMs}`.",
         },
       ],
-      returns: "`output` of the workflow and its `runId`; failures carry an `errorCode` (`not-declared`, `workflow-not-allowed`, `version-mismatch`, `timeout`, ...).",
+      returns: "`output` of the workflow and its `runId`; failures carry an `errorCode` (`not-declared`, `workflow-not-allowed`, `version-mismatch`, `timeout`, `data-unavailable`, `data-missing`, ...).",
       pitfalls: [
         "The caller must list the provider in `requires.apps` with the workflow in its allowlist, and the provider must list it in `exposes.workflows`.",
         "`callerAppId` is a declaration check, not a security boundary: any local process can name any installed caller.",
         "`timeoutMs` defaults to 60000 and is capped at 300000.",
+        "The provider's data root must carry its marker: `data-unavailable` (no marker or a foreign one) and `data-missing` (initialized data dir or its marker gone) refuse the call before the workflow starts.",
       ],
       aip: [53],
     },
@@ -188,7 +191,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
   family: "app-data",
   title: "App data, state ledger and external reads",
   summary:
-    "Read and write an installed app's own data files, read its append-only stage ledger, and read files from the extra roots the operator granted it.",
+    "Read and write an installed app's own data files, read its append-only stage ledger, and read files from the extra roots the operator granted it. Every read and write runs behind the AIP-53 availability guard: the app's data root (and the state root) must carry the marker the host initialized it under.",
   whenToUse: [
     "Store or fetch a JSON or text file that belongs to one app, without knowing where its data directory is.",
     "Check where an app's pipeline stands (stages, gates, approvals) from its state ledger.",
@@ -199,8 +202,15 @@ export const appDataToolDoc = defineToolFamilyDoc({
     "`app_data_list` shows what exists, `app_data_read` and `app_data_write` move one file each.",
     "`app_state_get` gives the folded snapshot plus recent events; `app_state_list` filters the raw events.",
     "For files outside the app, `app_external_list` then `app_external_read` with a `root` copied exactly from the app's granted roots.",
+    "A refusal naming `APP_DATA_UNAVAILABLE`, `APP_DATA_MISSING` or `APP_DATA_CONFLICT` is the availability guard: the app's data root carries no marker (or a foreign one), or an initialized app's data dir or its marker is gone. Nothing is created or recreated; the operator initializes the root with `agentproto app data init-root <path>` (the data root, the state root, or any parent of them) or restores the data.",
   ],
-  cliCommands: [],
+  cliCommands: [
+    {
+      verb: "app",
+      command: "agentproto app data init-root /volumes/app-data",
+      note: "The ONE operator command that marks a data root: writes `.agentproto-data-root.json` (a fresh root id) at the path, idempotent, never overwritten by a re-run. The daemon never creates the root marker itself.",
+    },
+  ],
   seeAlso: ["app", "ap-apps"],
   tools: {
     app_data_list: {
@@ -210,7 +220,10 @@ export const appDataToolDoc = defineToolFamilyDoc({
         { label: "List a subdirectory", args: { appId: APP_ID, dir: "jobs", limit: 20 }, outcome: "One page of at most 20 entries with `nextCursor` when there are more." },
       ],
       returns: "Entry names to build `path` for `app_data_read`; `nextCursor` for the next page.",
-      pitfalls: ["Paths that escape the data root or the app source dir are rejected."],
+      pitfalls: [
+        "Paths that escape the data root or the app source dir are rejected.",
+        "The marker files `.agentproto-data-root.json` / `.agentproto-app-data.json` are listed, not hidden (an operator can see that a root is marked), but cannot be read or written through the plane.",
+      ],
     },
     app_data_read: {
       effect: "read",
@@ -218,7 +231,12 @@ export const appDataToolDoc = defineToolFamilyDoc({
         { label: "Read a JSON file", args: { appId: APP_ID, path: "state.json" }, outcome: "Returns `{appId, path, exists: true, content}` with `content` already parsed." },
       ],
       returns: "`exists` and `content`; a missing file gives `exists: false`, not an error.",
-      pitfalls: ["Non-JSON files come back as raw text. A file only found in the app's source dir (an install made before `dataDir` existed) is still read."],
+      pitfalls: [
+        "Non-JSON files come back as raw text.",
+        "The legacy source-dir fallback only applies while the app's recorded data dir still sits under its code dir (a pre-data-plan install); for every app whose data lives outside it, no read resolves under the code dir any more.",
+        "An unavailable data root (no marker, or a marker naming another root) is refused with `APP_DATA_UNAVAILABLE` before anything is read or created.",
+        "A never-initialized app reading a dir that already holds foreign data (a marker naming another app or root, an unreadable marker, or files without one) is refused with `APP_DATA_CONFLICT` instead of serving it.",
+      ],
     },
     app_data_write: {
       effect: "write",
@@ -227,7 +245,10 @@ export const appDataToolDoc = defineToolFamilyDoc({
         { label: "Write a text file", args: { appId: APP_ID, path: "notes/todo.md", content: { text: "- ship it" } }, outcome: "Writes the raw text, creating `notes/` as needed." },
       ],
       returns: "`size` in bytes of what was written.",
-      pitfalls: ["For non-`.json` paths pass `{ text }` or a plain string; for `.json` paths the value is stringified, so do not pre-serialise it."],
+      pitfalls: [
+        "For non-`.json` paths pass `{ text }` or a plain string; for `.json` paths the value is stringified, so do not pre-serialise it.",
+        "Writing is what first-initializes an app's data dir when its root is marked: the dir is created, `.agentproto-app-data.json` written into it and the root id recorded on the install. An unmarked root is refused with `APP_DATA_UNAVAILABLE`; a data dir that exists with files but no marker is refused with `APP_DATA_CONFLICT` and never overwritten.",
+      ],
     },
     app_data_migrate: {
       effect: "write",
@@ -236,12 +257,13 @@ export const appDataToolDoc = defineToolFamilyDoc({
         { label: "Force a second run", args: { appId: APP_ID, force: true }, outcome: "Runs again even if it already reported `alreadyMigrated`." },
       ],
       returns: "A summary of the migration, or `alreadyMigrated`.",
-      pitfalls: ["Only meaningful for the legacy job-app layout; for any other app it has nothing to import."],
+      pitfalls: ["Only meaningful for the legacy job-app layout; for any other app it has nothing to import.", "Runs behind the availability guard like every other write."],
     },
     app_state_get: {
       effect: "read",
       examples: [{ label: "Snapshot and last events", args: { appId: APP_ID, tail: 10 }, outcome: "Returns `{appId, snapshot, events}` with the last 10 events (default 20); a missing ledger gives an empty snapshot." }],
       returns: "`snapshot` (stage state folded from the events), `events`, and `malformedLines` when the ledger has unreadable lines.",
+      pitfalls: ["The state ledger lives under the app's state root, guarded like the data root: an unmarked (or foreign-marked) state root refuses with `APP_DATA_UNAVAILABLE`."],
     },
     app_state_list: {
       effect: "read",
@@ -266,6 +288,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
         "Agents cannot call it: it is stripped from agent sessions and meant for the daemon runner and explicit UI actions.",
         "The payload is checked per kind: `gate-report` needs `{ok, exitCode}`, `approval` needs `{approved, who}`, `blocked` needs `{reason}`.",
         "Do not list it in an app's `ui.tools` unless a human approval action genuinely needs it.",
+        "Runs behind the state-root availability guard; like `app_data_write`, a first append can initialize the app's state root when it is marked.",
       ],
     },
     app_external_list: {

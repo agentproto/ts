@@ -12,6 +12,7 @@ import { EventEmitter } from "node:events"
 import type { AgentPromptAnswers, AgentPromptField } from "@agentproto/acp"
 
 import type { ActivityRecord } from "./activity-projection.js"
+import type { AppEventUrgency } from "@agentproto/app"
 import type { SessionConfig } from "./session-config.js"
 import type { TaskStatus } from "./task-ledger.js"
 import type { SessionEndReason } from "./session-end-reason.js"
@@ -76,6 +77,7 @@ export type SessionEventType =
   | "approval:expired"
   | "approval:cancelled"
   | "reach:undelivered"
+  | "app:event"
 
 /**
  * Fixed severity vocabulary for a judge-gate finding (WP-D). Deliberately
@@ -1386,6 +1388,22 @@ export interface ReachUndeliveredEvent {
   ts: string
 }
 
+/**
+ * An event an installed app declared in APP.md `events:` and its imported MCP
+ * server emitted. Addressed as `app:<appId>/<name>` by `resume.on` and reactions.
+ */
+export interface AppEvent {
+  type: "app:event"
+  appId: string
+  name: string
+  /** The emitter's `eventId` (AIP-76 envelope); the router refuses an event without one. */
+  eventId: string
+  /** The declaring app's `urgency` for this event (default `next-turn`). */
+  urgency: AppEventUrgency
+  data: unknown
+  ts: string
+}
+
 export type SessionEvent =
   | SessionTurnEndEvent
   | SessionAwaitingInputEvent
@@ -1447,6 +1465,7 @@ export type SessionEvent =
   | ApprovalExpiredEvent
   | ApprovalCancelledEvent
   | ReachUndeliveredEvent
+  | AppEvent
 
 export interface SessionEventBus {
   emit(ev: SessionEvent): void

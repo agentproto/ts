@@ -107,6 +107,10 @@ async function runToEnd(runner: ReturnType<typeof createWorkflowRunner>, runId: 
     await new Promise(r => setTimeout(r, 10))
     s = runner.status(runId)
   }
+  // A terminal run can still have its last app-ledger append in flight
+  // (terminal status is persisted before the ledger drain): wait for it, or
+  // afterEach's rmSync races its mkdir into data/state (ENOTEMPTY).
+  await runner.flushAppLedgers()
   return s
 }
 
