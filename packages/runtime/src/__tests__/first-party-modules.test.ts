@@ -15,6 +15,7 @@ import { makeFakeStt } from "@agentproto/voice/testing"
 
 import {
   firstPartyModuleNames,
+  guardedLoader,
   hasFirstPartyModule,
   importProviderModule,
   registerFirstPartyModules,
@@ -104,5 +105,37 @@ describe("one registry across bundled copies of this module", () => {
     other.registerFirstPartyModules({ "@agentproto/sandbox-registered-elsewhere": async () => ({ from: "copy-2" }) })
     expect(hasFirstPartyModule("@agentproto/sandbox-registered-elsewhere")).toBe(true)
     await expect(importProviderModule("@agentproto/sandbox-registered-elsewhere")).resolves.toEqual({ from: "copy-2" })
+  })
+})
+
+describe("guardedLoader (optional dependencies)", () => {
+  it("rejects with ERR_MODULE_NOT_FOUND and never imports when the package does not resolve", async () => {
+    let imported = false
+    const load = guardedLoader("@agentproto/sandbox-optional-absent", async () => {
+      imported = true
+      return {}
+    }, () => false)
+    await expect(load()).rejects.toMatchObject({ code: "ERR_MODULE_NOT_FOUND" })
+    expect(imported).toBe(false)
+  })
+
+  it("imports when the package resolves", async () => {
+    const load = guardedLoader("@agentproto/sandbox-optional-present", async () => ({ ok: true }), () => true)
+    await expect(load()).resolves.toEqual({ ok: true })
+  })
+
+  it("the probe cache turns a guarded miss into 'not installed' (null)", async () => {
+    registerFirstPartyModules({
+      "@agentproto/sandbox-guarded-miss": guardedLoader("@agentproto/sandbox-guarded-miss", async () => ({}), () => false),
+    })
+    await expect(createProviderProbeCache().probe("@agentproto/sandbox-guarded-miss")).resolves.toBeNull()
+  })
+
+  it("a host's plain registration replaces the runtime's guarded one", async () => {
+    registerFirstPartyModules({
+      "@agentproto/sandbox-replaced": guardedLoader("@agentproto/sandbox-replaced", async () => ({ from: "guarded" }), () => false),
+    })
+    registerFirstPartyModules({ "@agentproto/sandbox-replaced": async () => ({ from: "host" }) })
+    await expect(importProviderModule("@agentproto/sandbox-replaced")).resolves.toEqual({ from: "host" })
   })
 })

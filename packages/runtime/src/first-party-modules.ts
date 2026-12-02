@@ -20,6 +20,12 @@
  * Behavior while the providers are still installed packages: identical. A
  * literal import of an installed (external) package resolves exactly like
  * the dynamic one.
+ *
+ * A registered name skips the probe cache's sync preflight (a bundled package
+ * has nothing to resolve). A package that may be genuinely absent, such as
+ * an optional dependency whose install failed, registers through
+ * {@link guardedLoader}, which runs that preflight itself, so a missing
+ * package still never reaches Node's async ESM loader.
  */
 
 import type { ProviderModule } from "./provider-probes.js"
@@ -59,6 +65,47 @@ export function registerFirstPartyModules(
   for (const [name, load] of Object.entries(map)) loaders.set(name, load)
 }
 
+/**
+ * Synchronous "can this specifier resolve from here?", with the same resolver
+ * base and `import` conditions a dynamic `import()` from this module uses.
+ * Only `ERR_MODULE_NOT_FOUND` means missing; no `import.meta.resolve` (module
+ * runners that rewrite `import.meta`) or any other error means "let the
+ * import decide". Mirrors `missingSyncDefault` in provider-probes.ts, which
+ * imports this module, so it cannot be imported back here.
+ */
+export function resolvesSync(specifier: string): boolean {
+  const meta = import.meta as ImportMeta & { resolve?: (s: string) => string }
+  if (typeof meta.resolve !== "function") return true
+  try {
+    meta.resolve(specifier)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND"
+  }
+}
+
+/**
+ * A static loader for a package that may not be installed (an optional
+ * dependency): it rejects without importing when `specifier` does not
+ * resolve, so a missing package never enters the async ESM loader. Not for a
+ * package bundled into the host, which never resolves by name: the host
+ * registers that one with a plain loader, replacing this one.
+ */
+export function guardedLoader(
+  specifier: string,
+  load: FirstPartyModuleLoader,
+  resolves: (specifier: string) => boolean = resolvesSync,
+): FirstPartyModuleLoader {
+  return () => {
+    if (!resolves(specifier)) {
+      const err = new Error(`Cannot find package '${specifier}'`) as NodeJS.ErrnoException
+      err.code = "ERR_MODULE_NOT_FOUND"
+      return Promise.reject(err)
+    }
+    return load()
+  }
+}
+
 /** Whether `specifier` has a registered static loader. */
 export function hasFirstPartyModule(specifier: string): boolean {
   return registry().has(specifier)
@@ -79,10 +126,16 @@ export function importProviderModule(specifier: string): Promise<ProviderModule>
   return import(/* @vite-ignore */ specifier) as Promise<ProviderModule>
 }
 
-// Providers this package itself depends on (package.json `dependencies`).
+// Providers this package depends on. Both are `optionalDependencies`, so
+// they may be absent: guarded. A host that bundles or hard-depends on them
+// (the CLI) registers them again with plain loaders.
 registerFirstPartyModules({
-  "@agentproto/sandbox-computer": () =>
-    import("@agentproto/sandbox-computer") as unknown as Promise<ProviderModule>,
-  "@agentproto/sandbox-e2b": () =>
-    import("@agentproto/sandbox-e2b") as unknown as Promise<ProviderModule>,
+  "@agentproto/sandbox-computer": guardedLoader(
+    "@agentproto/sandbox-computer",
+    () => import("@agentproto/sandbox-computer") as unknown as Promise<ProviderModule>,
+  ),
+  "@agentproto/sandbox-e2b": guardedLoader(
+    "@agentproto/sandbox-e2b",
+    () => import("@agentproto/sandbox-e2b") as unknown as Promise<ProviderModule>,
+  ),
 })

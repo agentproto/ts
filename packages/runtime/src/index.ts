@@ -86,6 +86,7 @@ export {
 export { createWorkspaceOfCwd } from "./workspace-binding.js"
 export {
   firstPartyModuleNames,
+  guardedLoader,
   hasFirstPartyModule,
   importProviderModule,
   registerFirstPartyModules,

@@ -28,7 +28,7 @@ export interface ToolErrorPayload {
  * built against one copy (an app or harness bundling `@agentproto/tool`, or
  * the SDK) is still recognised by the daemon, which bundles its own copy.
  */
-export const TOOL_ERROR_BRAND: unique symbol = Symbol.for("agentproto.tool.ToolError") as never
+export const TOOL_ERROR_BRAND: unique symbol = Symbol.for("agentproto.tool.ToolError")
 
 /**
  * Is `value` a {@link ToolError}, from this copy of the module or any other?
@@ -83,6 +83,11 @@ export class ToolError extends Error {
 /**
  * Wrap an unknown thrown value into a {@link ToolError}. Used by adapters
  * to normalise non-ToolError throws into the standard envelope.
+ *
+ * A ToolError from another copy of this module (see {@link isToolError}) is
+ * returned as-is: it has `code` and `message`, but not necessarily this
+ * copy's methods (`toJSON`) or `retryable` / `cause`. Read its fields, as
+ * {@link toToolResult} does, rather than call its methods.
  */
 export function toToolError(thrown: unknown): ToolError {
   if (isToolError(thrown)) return thrown
