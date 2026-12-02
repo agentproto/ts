@@ -202,13 +202,18 @@ export const appDataToolDoc = defineToolFamilyDoc({
     "`app_data_list` shows what exists, `app_data_read` and `app_data_write` move one file each.",
     "`app_state_get` gives the folded snapshot plus recent events; `app_state_list` filters the raw events.",
     "For files outside the app, `app_external_list` then `app_external_read` with a `root` copied exactly from the app's granted roots.",
-    "A refusal naming `APP_DATA_UNAVAILABLE`, `APP_DATA_MISSING` or `APP_DATA_CONFLICT` is the availability guard: the app's data root carries no marker (or a foreign one), or an initialized app's data dir or its marker is gone. Nothing is created or recreated; the operator initializes the root with `agentproto app data init-root <path>` (the data root, the state root, or any parent of them) or restores the data.",
+    "A refusal naming `APP_DATA_UNAVAILABLE`, `APP_DATA_MISSING` or `APP_DATA_CONFLICT` is the availability guard: the app's data root carries no marker (or a foreign one), or an initialized app's data dir or its marker is gone. Nothing is created or recreated; the operator initializes the root with `agentproto app data init-root <path>` (the data root, the state root, or any parent of them) or restores the data. `app_data_relocate` moves the whole dir (copy, never move) and `app_data_purge` deletes a retired one - the only deleting verb of the plane.",
   ],
   cliCommands: [
     {
       verb: "app",
       command: "agentproto app data init-root /volumes/app-data",
       note: "The ONE operator command that marks a data root: writes `.agentproto-data-root.json` (a fresh root id) at the path, idempotent, never overwritten by a re-run. The daemon never creates the root marker itself.",
+    },
+    {
+      verb: "app",
+      command: "agentproto app data relocate <appId> --to /volumes/app-data/<id>",
+      note: "`agentproto app data relocate <appId>` is `app_data_relocate`; also `--rollback [--discard-new]`, and `agentproto app data purge <path> [--yes]` is `app_data_purge`.",
     },
   ],
   seeAlso: ["app", "ap-apps"],
@@ -258,6 +263,31 @@ export const appDataToolDoc = defineToolFamilyDoc({
       ],
       returns: "A summary of the migration, or `alreadyMigrated`.",
       pitfalls: ["Only meaningful for the legacy job-app layout; for any other app it has nothing to import.", "Runs behind the availability guard like every other write."],
+    },
+    app_data_relocate: {
+      effect: "write",
+      examples: [
+        { label: "Relocate to an explicit dir", args: { appId: APP_ID, to: "/volumes/app-data/code-team" }, outcome: "Copies the data dir there, verifies it byte for byte, switches the record once, renames the source `<source>.migrated-<date>` (kept intact); returns the new `dataDir`, `previousDataDir` and `retiredDataDir`." },
+        { label: "Roll back", args: { appId: APP_ID, rollback: true }, outcome: "Switches the record back to `previousDataDir` - refused, naming the added/changed files, if the target received a write since the switch; `discardNew: true` abandons them." },
+      ],
+      returns: "The relocation report (`dataDir`, `previousDataDir`, `retiredDataDir`, `stateDir` moves, file counts), or the rollback result (`dataDir`, `displacedDataDir`, `discarded`).",
+      pitfalls: [
+        "A copy, never a move: the source stays readable until `app_data_purge` removes it; a failed copy loses nothing and switches nothing.",
+        "Refuses a busy app (running service, live run, agent session), a target whose data root is not initialized, and takes a per-app lock: a second relocation of the same app - or a second daemon - is refused, not merged.",
+        "An escaping symbolic link in the source (it resolves outside the tree) blocks the whole relocation, every link named; `-wal`/`-shm` SQLite sidecars travel as ordinary files.",
+        "Without `to`, the target is the configuration-named location (`apps.dataDirs.<appId>`, else `<root>/<encoded id>`).",
+      ],
+    },
+    app_data_purge: {
+      effect: "write",
+      examples: [
+        { label: "Delete a retired dir", args: { path: "/volumes/app-data/code-team.migrated-20261202T1015", confirm: true }, outcome: "Deletes the retired dir permanently and clears the relocation journal entry." },
+      ],
+      returns: "`{path, deleted}` - `deleted: false` for a path that already does not exist.",
+      pitfalls: [
+        "The only verb of this plane that deletes data, and only a RETIRED dir: it refuses an installed app's active data or state dir and a busy app.",
+        "`confirm: true` is required; with a backup root configured, an unverifiable backup freshness refuses the purge (nothing is deleted).",
+      ],
     },
     app_state_get: {
       effect: "read",

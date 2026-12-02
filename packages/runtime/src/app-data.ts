@@ -94,6 +94,7 @@ import {
   writeAppDataMarker,
 } from "./app-data-markers.js"
 import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "./caller-scope.js"
+import { isAppRelocating } from "./app-data-relocating.js"
 import {
   APP_STATE_APPEND_TOOL_NAME,
   APP_STATE_DIR,
@@ -243,6 +244,19 @@ export async function assertAppDataAvailable(
   opts: AssertAppDataAvailableOptions,
 ): Promise<void> {
   const plane: AppDataPlane = opts.plane ?? "data"
+  // A relocation in flight copies the source and then re-checks its manifest:
+  // any write landing mid-copy makes both the manifest and the SQLite copy
+  // lie. Refuse every write for the whole operation (AIP-53 Relocation step
+  // 1), whatever the plane's layout — including a pre-amendment dir under the
+  // code dir, which the early return below would otherwise let through.
+  if (opts.mode === "write" && isAppRelocating(app.appId)) {
+    throw new AppDataAvailabilityError(
+      "APP_DATA_UNAVAILABLE",
+      `app "${app.appId}" is being relocated: writes are refused while its data dir is copied and ` +
+        "verified, so neither the source manifest nor the copy can change mid-flight. Retry once the " +
+        "relocation finishes.",
+    )
+  }
   const target = appDataPlaneDir(app, plane)
   if (atOrUnder(target, resolve(app.dir))) return
   const root = findDataRootOf(target)

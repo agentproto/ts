@@ -81,6 +81,8 @@ Usage:
   agentproto app init <template> [dir]
   agentproto app validate [dir] [--json]
   agentproto app data init-root <path>
+  agentproto app data relocate <appId> [--to <path>] [--rollback] [--discard-new]
+  agentproto app data purge <path> [--yes]
 
 pack:
   Walk <appDir> (must contain .agentproto/APP.md), write manifest.json and a
@@ -135,6 +137,24 @@ data:
   daemon at the root with apps.dataRoot / apps.stateRoot /
   apps.dataDirs.<appId> in the config, then restart it. No daemon needed
   to run this command.
+  relocate <appId> [--to <path>] copies the app's data dir to its new
+  location (--to, else the configured location) and switches the record in
+  one atomic write, then renames the source <source>.migrated-<date>,
+  left intact - a copy, never a move. Refuses a busy app (running service,
+  live run, agent session), takes a per-app lock (a second relocation, or
+  a second daemon, is refused, not merged), verifies the copy byte for
+  byte against the source manifest and re-checks the source, discarding
+  the target and switching nothing on any mismatch. The target's data
+  root must already be initialized. The state dir moves with it. The
+  source stays readable until purge. --rollback switches the record back
+  to the previous location - refused once the target has received a write
+  since the switch (it names the added/changed files), unless
+  --discard-new abandons them knowingly. Executed by the daemon, which
+  owns the registry and the liveness: start it first.
+  purge <path> deletes a RETIRED data dir (a <source>.migrated-<date>, or
+  one an uninstall left behind) - the only verb here that deletes data.
+  It refuses an active data/state dir, a busy app, and deletes only with
+  --yes.
 
 install:
   Install an app. <appDir> registers the app in ~/.agentproto/apps.json
@@ -492,11 +512,72 @@ export async function runAppData(args: readonly string[]): Promise<number> {
   if (subVerb === "init-root") {
     return runAppDataInitRoot(args.filter((a) => a !== subVerb))
   }
+  if (subVerb === "relocate") {
+    return runAppDataRelocate(args.filter((a) => a !== subVerb))
+  }
+  if (subVerb === "purge") {
+    return runAppDataPurge(args.filter((a) => a !== subVerb))
+  }
   process.stderr.write(
     `agentproto app data: unknown sub-command${subVerb ? ` '${subVerb}'` : ""}.\n` +
-      `Known: agentproto app data init-root <path>\n${USAGE}\n`,
+      `Known: agentproto app data init-root <path> | relocate <appId> | purge <path>\n${USAGE}\n`,
   )
   return 2
+}
+
+/** `agentproto app data relocate <appId> [--to <path>] [--rollback] [--discard-new]`:
+ *  copy the app's durable data dir to its new location and switch the record
+ *  in one atomic write, or roll that back. Executed by the daemon
+ *  (`app_data_relocate`), which owns the registry and the busy-app liveness. */
+export async function runAppDataRelocate(args: readonly string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: {
+      help: { type: "boolean", short: "h" },
+      to: { type: "string" },
+      rollback: { type: "boolean" },
+      "discard-new": { type: "boolean" },
+    },
+  })
+  if (values.help) {
+    process.stdout.write(`${USAGE}\n`)
+    return 0
+  }
+  const appId = positionals[0]
+  if (!appId) {
+    process.stderr.write(`agentproto app data relocate: <appId> is required.\n${USAGE}\n`)
+    return 2
+  }
+  return callDaemonAppTool("data relocate", "app_data_relocate", {
+    appId,
+    ...(values.to ? { to: values.to } : {}),
+    ...(values.rollback === true ? { rollback: true } : {}),
+    ...(values["discard-new"] === true ? { discardNew: true } : {}),
+  })
+}
+
+/** `agentproto app data purge <path> [--yes]`: delete a retired data dir
+ *  (the only verb here that deletes). Requires explicit confirmation. */
+export async function runAppDataPurge(args: readonly string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: { help: { type: "boolean", short: "h" }, yes: { type: "boolean" } },
+  })
+  if (values.help) {
+    process.stdout.write(`${USAGE}\n`)
+    return 0
+  }
+  const pathArg = positionals[0]
+  if (!pathArg) {
+    process.stderr.write(`agentproto app data purge: <path> is required.\n${USAGE}\n`)
+    return 2
+  }
+  return callDaemonAppTool("data purge", "app_data_purge", {
+    path: pathArg,
+    ...(values.yes === true ? { confirm: true } : {}),
+  })
 }
 
 /** `agentproto app list` — print every registered app id→dir mapping,

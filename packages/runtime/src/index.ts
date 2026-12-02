@@ -144,6 +144,7 @@ import {
   SANDBOX_GONE_DEFAULT_RESTART_POLICY,
   SESSION_ID_ENV,
   WORKSPACE_SLUG_ENV,
+  APP_AGENT_META_KEY,
   SessionRetiredError,
   type SessionsRegistry,
   type SessionDescriptor,
@@ -313,6 +314,7 @@ import {
 } from "./app-tools.js"
 import { createAppServiceStore, type AppServiceStore } from "./app-services.js"
 import { appDataDir, auditAppDataAvailability, registerAppDataTools } from "./app-data.js"
+import { registerAppDataRelocateTools } from "./app-data-relocate.js"
 import { APP_STATE_APPEND_TOOL_NAME } from "./app-state.js"
 import { registerAppExternalTools } from "./app-external.js"
 import { createAppRegistry } from "./app-registry.js"
@@ -5340,6 +5342,32 @@ export async function createGateway(
     // App-scoped durable data plane (app-data.ts) — app_data_read/write/list/
     // migrate, anchored to each installed app's own dir with traversal guard.
     registerAppDataTools(server, { appRegistry, callerScope, ...(boundary ? { ownAppId: boundary.appId } : {}) })
+    // AIP-53 Relocation: data relocate / rollback / purge. Liveness is wired
+    // to the live daemon (services, runs, sessions) so a busy app is refused.
+    registerAppDataRelocateTools(server, {
+      appRegistry,
+      liveness: {
+        hasLiveService: appId =>
+          appServiceStore.listForApp(appId).some(o => {
+            if (o.pid !== undefined) {
+              try {
+                process.kill(o.pid, 0)
+                return true
+              } catch (err) {
+                if ((err as NodeJS.ErrnoException).code === "EPERM") return true
+              }
+            }
+            return sessions
+              .list()
+              .some(s => s.id === o.sessionId && (s.status === "running" || s.status === "starting"))
+          }),
+        hasLiveRun: appId => appRegistry.listRuns().some(r => r.appId === appId && r.status === "running"),
+        hasLiveSession: appId =>
+          sessions
+            .list()
+            .some(s => (s.status === "running" || s.status === "starting") && s.meta?.[APP_AGENT_META_KEY] === appId),
+      },
+    })
     // Read-only external filesystem plane (app-external.ts) —
     // app_external_list/app_external_read, anchored to each installed app's
     // opted-in InstalledApp.externalReadRoots (never the app's own sandbox
