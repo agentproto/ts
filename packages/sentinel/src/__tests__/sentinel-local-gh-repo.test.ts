@@ -112,7 +112,7 @@ async function step(
 
 describe("local-gh repo scope", () => {
   it("accepts a bare repo subject only with until:never, and defaults to verdict-level types", async () => {
-    const provider = localGhSentinelProvider({ gh: fakeGh([]) })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh([]) })
     await expect(provider.create(repoSpec({ kind: "subject_terminal" }), DELIVERY)).rejects.toThrow(/until "never"/)
     const handle = await provider.create(repoSpec(), DELIVERY)
     expect(handle.state).toEqual({ repo: REPO })
@@ -131,7 +131,7 @@ describe("local-gh repo scope", () => {
   it("the baseline poll is silent and costs one gh call", async () => {
     const calls: string[][] = []
     const prs = [pr(1), pr(2, { state: "MERGED" }), pr(3, { checks: [{ name: "ci", conclusion: "success" }] })]
-    const provider = localGhSentinelProvider({ gh: fakeGh(prs, calls), nowMs: () => Date.parse("2026-10-05T12:00:00Z") })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh(prs, calls), nowMs: () => Date.parse("2026-10-05T12:00:00Z") })
     const handle = await provider.create(repoSpec(), DELIVERY)
     const first = await step(provider, handle)
     expect(first.types).toEqual([])
@@ -143,7 +143,7 @@ describe("local-gh repo scope", () => {
   it("reports a new PR, draft -> ready, the CI verdict once per head, a review, and the merge", async () => {
     let now = Date.parse("2026-10-05T12:00:00Z")
     const prs: FakePr[] = [pr(1, { createdAt: "2026-10-01T00:00:00Z" })]
-    const provider = localGhSentinelProvider({ gh: fakeGh(prs), nowMs: () => now })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh(prs), nowMs: () => now })
     let handle = await provider.create(repoSpec(), DELIVERY)
     handle = (await step(provider, handle)).handle
 
@@ -212,7 +212,7 @@ describe("local-gh repo scope", () => {
   it("does not announce PRs that predate the watch, even when they fall out of the stored set", async () => {
     let now = Date.parse("2026-10-05T12:00:00Z")
     const prs: FakePr[] = [pr(1, { createdAt: "2026-09-01T00:00:00Z" })]
-    const provider = localGhSentinelProvider({ gh: fakeGh(prs), nowMs: () => now })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh(prs), nowMs: () => now })
     let handle = await provider.create(repoSpec(), DELIVERY)
     handle = (await step(provider, handle)).handle
     now += 60_000
@@ -223,7 +223,7 @@ describe("local-gh repo scope", () => {
   it("a PR opened and merged between two ticks yields opened + closed", async () => {
     let now = Date.parse("2026-10-05T12:00:00Z")
     const prs: FakePr[] = []
-    const provider = localGhSentinelProvider({ gh: fakeGh(prs), nowMs: () => now })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh(prs), nowMs: () => now })
     let handle = await provider.create(repoSpec(), DELIVERY)
     handle = (await step(provider, handle)).handle
     now += 60_000
@@ -238,6 +238,7 @@ describe("local-gh repo scope", () => {
     let fail = false
     const inner = fakeGh(prs)
     const provider = localGhSentinelProvider({
+      minPollIntervalMs: 0,
       gh: async args => {
         if (fail) throw new Error("rate limited")
         return inner(args)
@@ -251,7 +252,7 @@ describe("local-gh repo scope", () => {
     handle = (await step(provider, handle)).handle
     expect(await provider.status!(handle)).toMatchObject({ ok: false })
     fail = false
-    now += 10 * 60_000
+    now += 16 * 60_000
     prs.push(pr(2, { createdAt: "2026-10-05T12:05:00Z" }))
     expect((await step(provider, handle)).types).toEqual(["github.pull_request.opened#2"])
   })
@@ -261,7 +262,7 @@ describe("repo-scope watch through SentinelRuntime", () => {
   it("delivers each PR's events to the watcher and stays active after merges", async () => {
     let now = Date.parse("2026-10-05T12:00:00Z")
     const prs: FakePr[] = []
-    const provider = localGhSentinelProvider({ gh: fakeGh(prs), nowMs: () => now })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh(prs), nowMs: () => now })
     const store = createSentinelStore({ persist: false })
     const handle = await provider.create(repoSpec(), DELIVERY)
     const sentinel = store.create({ provider: LOCAL_GH_SLUG, handle, spec: repoSpec() })

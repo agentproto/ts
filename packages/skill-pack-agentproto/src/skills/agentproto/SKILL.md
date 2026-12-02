@@ -81,6 +81,22 @@ refused, read the error text, find the rule here, apply the conduct.
   creator, or have the child claim it. On a `conflict` answer, re-read the
   returned record and retry with its `rev`.
 
+**Waiting on GitHub: events, not loops** (`sentinel-autolink.ts`, `sentinel-providers/webhook.ts`)
+- Rule: never write a `gh run list`, `gh run view` or `gh pr checks` loop with a
+  `sleep` under five minutes. Each iteration spends the shared GitHub API quota
+  (5000 calls per hour for the whole token, all sessions together) and a few
+  loops exhaust it, which blocks every PR and every CI run of the account.
+- Conduct: a PR opened by your session is already watched (auto-link): the CI,
+  review and close events reach your inbox at the next turn, so end your turn
+  and wait. For a run with no PR (release, push to the default branch) call
+  `sentinel_watch` with `subject: "github:<owner>/<repo>*"` and the types
+  `github.workflow_run.completed` and `github.check_suite.completed`. Missing an
+  event: `sentinel_poll_now`, then `sentinel_list`; do not poll `gh` yourself.
+- If the push route is down (`sentinel_list` shows `lastError`, or the hook
+  deliveries on GitHub answer 4xx or 5xx), report it to the supervisor; a
+  fallback check is one call every five minutes at most, with
+  `If-None-Match` (ETag) on REST reads, and a stop on `HTTP 403` or `429`.
+
 **Driving a session** (`session-owner.ts`, `checkSessionOwnerGate`)
 - Rule: `agent_prompt`, `agent_kill`, `agent_interrupt`, `session_restart`
   accept only the target's owner (the session that spawned it), one of its

@@ -68,7 +68,7 @@ function watchSpec(): SentinelSpec {
 
 describe("localGhSentinelProvider", () => {
   it("rejects create() for a non-PR-shaped subject", async () => {
-    const provider = localGhSentinelProvider({ gh: makeFakeGh({ number: 1, state: "open", merged: false, headSha: "s", reviews: [], checks: [] }) })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh({ number: 1, state: "open", merged: false, headSha: "s", reviews: [], checks: [] }) })
     await expect(
       provider.create(
         { match: singleMatch("linear:ACME-1"), until: { kind: "never" }, target: { kind: "session", sessionId: "s1", urgency: "next-turn" } },
@@ -78,7 +78,7 @@ describe("localGhSentinelProvider", () => {
   })
 
   it("rejects create() with more than one match clause", async () => {
-    const provider = localGhSentinelProvider({ gh: makeFakeGh({ number: 1, state: "open", merged: false, headSha: "s", reviews: [], checks: [] }) })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh({ number: 1, state: "open", merged: false, headSha: "s", reviews: [], checks: [] }) })
     await expect(
       provider.create(
         {
@@ -91,9 +91,51 @@ describe("localGhSentinelProvider", () => {
     ).rejects.toThrow(/exactly one match clause/)
   })
 
+  it("does not call gh again before the minimum poll interval, then polls", async () => {
+    const state: FakeGhState = { number: 42, state: "open", merged: false, headSha: "sha1", reviews: [], checks: [] }
+    let calls = 0
+    const inner = makeFakeGh(state)
+    let now = 1_000
+    const provider = localGhSentinelProvider({
+      gh: async args => {
+        calls++
+        return inner(args)
+      },
+      nowMs: () => now,
+    })
+    const handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
+    const first = await provider.poll!(handle, 50)
+    const afterFirst = calls
+    now += 60_000
+    const second = await provider.poll!({ ...handle, cursor: first.cursor } as typeof handle, 50)
+    expect(calls).toBe(afterFirst)
+    now += 300_000
+    await provider.poll!({ ...handle, cursor: second.cursor } as typeof handle, 50)
+    expect(calls).toBeGreaterThan(afterFirst)
+  })
+
+  it("waits out a GitHub rate limit for 15 minutes instead of retrying in 30 s", async () => {
+    let now = 1_000
+    let calls = 0
+    const provider = localGhSentinelProvider({
+      minPollIntervalMs: 0,
+      gh: async () => {
+        calls++
+        throw new Error("gh: HTTP 403: API rate limit exceeded")
+      },
+      nowMs: () => now,
+    })
+    const handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
+    const first = await provider.poll!(handle, 50)
+    const afterFirst = calls
+    now += 600_000
+    await provider.poll!({ ...handle, cursor: first.cursor } as typeof handle, 50)
+    expect(calls).toBe(afterFirst)
+  })
+
   it("first poll establishes a baseline with zero emitted events", async () => {
     const state: FakeGhState = { number: 42, state: "open", merged: false, headSha: "sha1", reviews: [], checks: [] }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     const handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
 
     const result = await provider.poll!(handle, 50)
@@ -110,7 +152,7 @@ describe("localGhSentinelProvider", () => {
       reviews: [],
       checks: [{ name: "lint", conclusion: null }],
     }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
 
     const baseline = await provider.poll!(handle, 50)
@@ -128,7 +170,7 @@ describe("localGhSentinelProvider", () => {
 
   it("a new review produces one pull_request_review.submitted event", async () => {
     const state: FakeGhState = { number: 42, state: "open", merged: false, headSha: "sha1", reviews: [], checks: [] }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const baseline = await provider.poll!(handle, 50)
     handle = { ...handle, cursor: baseline.cursor }
@@ -142,7 +184,7 @@ describe("localGhSentinelProvider", () => {
 
   it("review state is normalised to lowercase so it matches the webhook provider", async () => {
     const state: FakeGhState = { number: 42, state: "open", merged: false, headSha: "sha1", reviews: [], checks: [] }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const baseline = await provider.poll!(handle, 50)
     handle = { ...handle, cursor: baseline.cursor }
@@ -154,7 +196,7 @@ describe("localGhSentinelProvider", () => {
 
   it("merged -> a terminal pull_request.closed event", async () => {
     const state: FakeGhState = { number: 42, state: "open", merged: false, headSha: "sha1", reviews: [], checks: [] }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const baseline = await provider.poll!(handle, 50)
     handle = { ...handle, cursor: baseline.cursor }
@@ -170,7 +212,7 @@ describe("localGhSentinelProvider", () => {
 
   it("a PR already merged on the baseline poll still emits its terminal closed event, once", async () => {
     const state: FakeGhState = { number: 42, state: "closed", merged: true, headSha: "sha1", reviews: [], checks: [] }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
 
     const first = await provider.poll!(handle, 50)
@@ -186,7 +228,7 @@ describe("localGhSentinelProvider", () => {
 
   it("heals a cursor written before closedEmitted existed whose snapshot is already closed", async () => {
     const state: FakeGhState = { number: 42, state: "closed", merged: true, headSha: "sha1", reviews: [], checks: [] }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     const created = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const legacy = {
       ...created,
@@ -204,7 +246,7 @@ describe("localGhSentinelProvider", () => {
 
   it("a reopened PR can emit a fresh closed event after a late one", async () => {
     const state: FakeGhState = { number: 42, state: "closed", merged: false, headSha: "sha1", reviews: [], checks: [] }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const late = await provider.poll!(handle, 50)
     expect(late.events).toHaveLength(1)
@@ -228,7 +270,7 @@ describe("localGhSentinelProvider", () => {
       reviews: [],
       checks: [{ name: "lint", conclusion: null }],
     }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const baseline = await provider.poll!(handle, 50)
     handle = { ...handle, cursor: baseline.cursor }
@@ -268,7 +310,7 @@ describe("localGhSentinelProvider", () => {
       reviews: [],
       checks: [{ name: "lint", conclusion: "success" }],
     }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const baseline = await provider.poll!(handle, 50)
     handle = { ...handle, cursor: baseline.cursor }
@@ -297,7 +339,7 @@ describe("localGhSentinelProvider", () => {
         { name: "build", conclusion: null },
       ],
     }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const baseline = await provider.poll!(handle, 50)
     expect(baseline.events).toEqual([])
@@ -343,7 +385,7 @@ describe("localGhSentinelProvider", () => {
         { name: "build", conclusion: null },
       ],
     }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const baseline = await provider.poll!(handle, 50)
     handle = { ...handle, cursor: baseline.cursor }
@@ -386,7 +428,7 @@ describe("localGhSentinelProvider", () => {
       reviews: [],
       checks: [{ name: "lint", conclusion: null }],
     }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const baseline = await provider.poll!(handle, 50)
     handle = { ...handle, cursor: baseline.cursor }
@@ -414,7 +456,7 @@ describe("localGhSentinelProvider", () => {
   it("reopen then close within one watch emits two distinct closed events", async () => {
     const state: FakeGhState = { number: 42, state: "open", merged: false, headSha: "sha1", reviews: [], checks: [] }
     let fetchedAt = 1_000
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => fetchedAt })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => fetchedAt })
     let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const baseline = await provider.poll!(handle, 50)
     handle = { ...handle, cursor: baseline.cursor }
@@ -447,7 +489,7 @@ describe("localGhSentinelProvider", () => {
       throw new Error("network blip")
     }
     let now = 1_000
-    const provider = localGhSentinelProvider({ gh: failingGh, nowMs: () => now, backoffBaseMs: 1_000, backoffCapMs: 4_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: failingGh, nowMs: () => now, backoffBaseMs: 1_000, backoffCapMs: 4_000 })
     let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
 
     const first = await provider.poll!(handle, 50)
@@ -507,7 +549,7 @@ describe("local-gh through SentinelRuntime", () => {
       reviews: [],
       checks: [{ name: "lint", conclusion: null }],
     }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     const store = createSentinelStore({ persist: false })
     const handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const sentinel = store.create({ provider: LOCAL_GH_SLUG, handle, spec: watchSpec() })
@@ -547,7 +589,7 @@ describe("local-gh through SentinelRuntime", () => {
 
   it("a sentinel created after the PR already merged still delivers it and expires", async () => {
     const state: FakeGhState = { number: 42, state: "closed", merged: true, headSha: "sha1", reviews: [], checks: [] }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     const store = createSentinelStore({ persist: false })
     const handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const sentinel = store.create({ provider: LOCAL_GH_SLUG, handle, spec: watchSpec() })
@@ -568,7 +610,7 @@ describe("local-gh through SentinelRuntime", () => {
 
   it("a dead, unresumable target session parks the event without crashing the poll loop", async () => {
     const state: FakeGhState = { number: 42, state: "open", merged: false, headSha: "sha1", reviews: [], checks: [] }
-    const provider = localGhSentinelProvider({ gh: makeFakeGh(state), nowMs: () => 1_000 })
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
     const store = createSentinelStore({ persist: false })
     const handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     store.create({ provider: LOCAL_GH_SLUG, handle, spec: watchSpec() })
