@@ -77,8 +77,9 @@ export interface ContinuityResult {
 export interface FeedContinuity {
   /** A verified request just reached this feed's ingress. */
   noteIngress(feedKey: string): void
-  /** Evaluate every feed that has subscribers (boot, tunnel change, proof change). */
-  evaluate(): Promise<ContinuityResult[]>
+  /** Evaluate every feed that has subscribers (boot, tunnel change, proof change). At `boot`
+   *  a feed that looks healthy on paper is caught up too: the daemon may have been down. */
+  evaluate(options?: { boot?: boolean }): Promise<ContinuityResult[]>
   /** Recover one feed's history now. */
   catchUp(feedKey: string): Promise<ContinuityResult>
   /** Whether a feed's push address is known to be down (feeds the supervisor's `hold`). */
@@ -169,7 +170,7 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
     return { feedKey, action: "caught-up", ...(redelivered !== undefined ? { redelivered } : {}), ...(gap ? { gap } : {}) }
   }
 
-  async function evaluateFeed(feed: FeedRecord, prepare: () => Promise<void>): Promise<ContinuityResult> {
+  async function evaluateFeed(feed: FeedRecord, prepare: () => Promise<void>, boot: boolean): Promise<ContinuityResult> {
     const key = feed.key
     if (!opts.hasAddress()) {
       caughtUpFor.delete(key)
@@ -191,7 +192,7 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
     let current = feed
     if (current.state === "poll-only") current = setState(key, "degraded") ?? current
     const needsRecovery = current.state === "degraded" || current.state === "recovering" || current.state === "suspect"
-    if (!needsRecovery) return { feedKey: key, action: "unchanged" }
+    if (!needsRecovery && !(boot && hadPush(current))) return { feedKey: key, action: "unchanged" }
     if (opts.addressProven && !opts.addressProven()) return { feedKey: key, action: "waiting" }
 
     // Proof first, then re-point, then history.
@@ -220,7 +221,7 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
       lastWrite.set(feedKey, now)
       opts.feeds.put({ ...feed, lastIngressAt: iso(now) })
     },
-    async evaluate() {
+    async evaluate(options) {
       const out: ContinuityResult[] = []
       // Attach and re-point are global: once per evaluation, however many feeds recover.
       let prepared: Promise<void> | undefined
@@ -235,7 +236,7 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
         })())
       for (const feed of opts.feeds.list()) {
         if (feed.subscribers.length === 0) continue
-        out.push(await evaluateFeed(feed, prepare))
+        out.push(await evaluateFeed(feed, prepare, options?.boot === true))
       }
       return out
     },

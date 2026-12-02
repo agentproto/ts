@@ -2707,6 +2707,8 @@ export async function createGateway(
   // reach this daemon alone (connectors() when the provider has it, else the
   // in-band probe), and re-pointed without a restart when the address changes.
   // Off when persistence is off (tests): no identity file, no timers.
+  // Bound once supervision is wired below (the guard is built first).
+  let continuityEvaluate: (() => Promise<unknown>) | undefined
   const ingressIdentity = persist ? loadIngressIdentity() : undefined
   const ingressProbe = ingressIdentity ? createProbeResponder({ identity: ingressIdentity }) : undefined
   const ingressGuard = ingressIdentity
@@ -2733,6 +2735,7 @@ export async function createGateway(
             at: new Date().toISOString(),
             line: `[ingress] ${status.state}${status.origin ? ` ${status.origin}` : ""}${status.reason ? ` — ${status.reason}` : ""}`,
           })
+          void continuityEvaluate?.()
           if (status.state !== "proven") return
           void resolveSentinelProviderResolved("webhook")
             .then(provider => (provider as { repointAll?: () => Promise<unknown> } | null)?.repointAll?.())
@@ -4411,6 +4414,17 @@ export async function createGateway(
   // Delivery supervision of push feeds (AIP-60 feeds, AIP-76). Opt-in
   // (`daemon.deliverySupervision.enabled`): a check makes real GitHub calls.
   const deliverySupervision = wireDeliverySupervision({
+    hasAddress: () => publicUrlResolver() !== undefined,
+    ...(ingressGuard ? { addressProven: () => ingressGuard.status().state === "proven" } : {}),
+    // A push sentinel whose attach was tolerated without an address picks its hook up again.
+    resumeAttach: () => sentinelRuntime.reattach(),
+    // Events a snapshot recovered go to the sentinels watching that repository, as replayed.
+    deliverReplayed: async (feed, events) => {
+      for (const sentinel of sentinelStore.list()) {
+        const watches = sentinel.spec.match.some(c => c.subject === feed.key || c.subject.startsWith(`${feed.key}#`) || c.subject.startsWith(`${feed.key}*`))
+        if (watches) await sentinelRuntime.deliverPushed(sentinel.id, events)
+      }
+    },
     ...(daemonConfig.daemon?.deliverySupervision ? { config: daemonConfig.daemon.deliverySupervision } : {}),
     feeds: getSharedFeedRegistry(),
     journal: inboundJournal,
@@ -4421,6 +4435,18 @@ export async function createGateway(
       })
     },
   })
+
+  // Continuity of the push feeds: the tunnel registry publishes its changes, an
+  // address that drops moves the feeds to `degraded` at once, one that returns is
+  // proven, re-pointed and caught up; the boot pass recovers what a stop missed.
+  let continuityTimer: ReturnType<typeof setTimeout> | undefined
+  const unsubscribeTunnels = tunnels.onChange(() => {
+    if (continuityTimer) clearTimeout(continuityTimer)
+    continuityTimer = setTimeout(() => void deliverySupervision.evaluate(), 500)
+    continuityTimer.unref?.()
+  })
+  continuityEvaluate = () => deliverySupervision.evaluate()
+  void deliverySupervision.evaluate({ boot: true })
 
   // A session that registers may be the target of events parked while it was
   // unreachable; redeliver them once (the runtime's tick covers retargets).
@@ -6002,6 +6028,7 @@ export async function createGateway(
     // what's registered, since the http layer never saw the store at all.
     endpointStore: inboundEndpointStore,
     inboundJournal,
+    onSentinelIngress: hookKey => deliverySupervision.noteIngress(hookKey),
     ...(ingressProbe ? { ingressProbe } : {}),
     ...(permissionTelegram || approvalTelegram
       ? {
@@ -6632,6 +6659,8 @@ export async function createGateway(
       sentinelRuntime.stop()
       ingressGuard?.stop()
       deliverySupervision.stop()
+      unsubscribeTunnels()
+      if (continuityTimer) clearTimeout(continuityTimer)
       void pollLeases.stop()
       sentinelStore.flushSync()
       // Stop the reaction runner and persist its receipts; a `running` row

@@ -8,6 +8,11 @@
 
 import {
   createDeliverySupervisor,
+  createFeedContinuity,
+  type ContinuityResult,
+  type FeedGap,
+  type FeedContinuity,
+  type SentinelEvent,
   createIngressAlertRouter,
   type DeliverySupervisor,
   type FeedRecord,
@@ -31,6 +36,12 @@ export interface DeliverySupervisionWiring {
   supervisor: DeliverySupervisor
   health(): DeliverySupervisionHealth
   feedHealth(): FeedHealthView[]
+  /** A verified request reached the feed behind this hook key (persists `lastIngressAt`). */
+  noteIngress(hookKey: string): void
+  /** Re-evaluate every feed against the current address (boot, tunnel change, proof change).
+   *  Concurrent calls collapse into one run plus one trailing run. A no-op unless enabled. */
+  evaluate(options?: { boot?: boolean }): Promise<ContinuityResult[]>
+  readonly continuity: FeedContinuity
   start(): void
   stop(): void
   /** True while the periodic check is scheduled. */
@@ -45,6 +56,14 @@ export interface DeliverySupervisionWiringOptions {
   resolveProvider: (slug: string) => Promise<SentinelProviderHandle | null>
   /** Deliver a notice to the alert session. */
   sendToSession?: (sessionId: string, text: string) => Promise<void> | void
+  /** Is a public address designated right now? Absent = assume yes. */
+  hasAddress?: () => boolean
+  /** Does that address provably reach this daemon? Absent = assume yes. */
+  addressProven?: () => boolean
+  /** Re-attach sentinels whose attach was tolerated without an address. */
+  resumeAttach?: () => Promise<unknown>
+  /** Hand events recovered by a snapshot to the feed's subscribers. */
+  deliverReplayed?: (feed: FeedRecord, events: readonly SentinelEvent[]) => Promise<void> | void
   nowMs?: () => number
   log?: (line: string) => void
 }
@@ -68,8 +87,12 @@ export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions):
       if (recent.length > MAX_RECENT_ALERTS) recent.shift()
     },
   })
+  const hasAddress = opts.hasAddress ?? (() => true)
+  // Held while the address is down: redelivering into it only burns the attempt budget.
+  let continuityRef: FeedContinuity | undefined
   const supervisor = createDeliverySupervisor({
     feeds: opts.feeds,
+    hold: feed => continuityRef?.isHeld(feed) ?? false,
     // Only GitHub feeds have a supervised adapter today.
     // Only a feed with a hook subscription is the webhook provider's: a
     // subscription-less github feed (poller) has no delivery history to read.
@@ -95,6 +118,62 @@ export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions):
     ...(opts.nowMs ? { nowMs: opts.nowMs } : {}),
     ...(opts.log ? { log: opts.log } : {}),
   })
+  const webhookAdapter = async (feed: FeedRecord) =>
+    feed.source === "github" && feed.subscription ? ((await opts.resolveProvider("webhook")) ?? undefined) : undefined
+  const continuity = createFeedContinuity({
+    feeds: opts.feeds,
+    supervisor,
+    adapter: webhookAdapter,
+    // The poller is the one able to snapshot a repository scope.
+    snapshotAdapter: async feed => (feed.source === "github" ? ((await opts.resolveProvider("local-gh")) ?? undefined) : undefined),
+    hasAddress,
+    ...(opts.addressProven ? { addressProven: opts.addressProven } : {}),
+    repoint: async () => {
+      const provider = (await opts.resolveProvider("webhook")) as { repointAll?: () => Promise<unknown> } | null
+      await provider?.repointAll?.()
+    },
+    ...(opts.resumeAttach ? { resumeAttach: opts.resumeAttach } : {}),
+    ...(opts.deliverReplayed ? { deliverReplayed: opts.deliverReplayed } : {}),
+    notifyGap: (feed, gap: FeedGap) => {
+      const text = `[ingress.gap] ${feed.key}: history from ${gap.from} to ${gap.to} could not be recovered from the source${gap.retentionMs !== undefined ? ` (it keeps ${Math.round(gap.retentionMs / 3_600_000)} h)` : ""}; ${gap.snapshotEvents} event(s) recovered from a snapshot`
+      onAlert({ kind: "ingress.gap", feedKey: feed.key, at: new Date((opts.nowMs ?? Date.now)()).toISOString(), state: feed.state, reason: text })
+    },
+    ...(opts.nowMs ? { nowMs: opts.nowMs } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+  })
+  continuityRef = continuity
+  let evaluating: Promise<ContinuityResult[]> | undefined
+  let again = false
+  // A boot evaluation that had to wait for the address proof is replayed as a boot
+  // evaluation once it can proceed (a feed healthy on paper is caught up then).
+  let bootPending = false
+  const evaluate = (options?: { boot?: boolean }): Promise<ContinuityResult[]> => {
+    if (!enabled) return Promise.resolve([])
+    if (options?.boot) bootPending = true
+    if (evaluating) {
+      again = true
+      return evaluating
+    }
+    const asBoot = bootPending
+    evaluating = continuity
+      .evaluate({ boot: asBoot })
+      .then(results => {
+        if (asBoot && !results.some(r => r.action === "waiting")) bootPending = false
+        return results
+      })
+      .catch(err => {
+        opts.log?.(`[feed-continuity] evaluation failed: ${err instanceof Error ? err.message : String(err)}`)
+        return [] as ContinuityResult[]
+      })
+      .finally(() => {
+        evaluating = undefined
+        if (again) {
+          again = false
+          void evaluate()
+        }
+      })
+    return evaluating
+  }
   const feedHealth = (): FeedHealthView[] =>
     opts.feeds.list().map(f => {
       const supervision = supervisor.status(f.key)
@@ -108,6 +187,12 @@ export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions):
     })
   return {
     supervisor,
+    continuity,
+    evaluate,
+    noteIngress: hookKey => {
+      const feed = opts.feeds.getByRouteKey(hookKey)
+      if (feed) continuity.noteIngress(feed.key)
+    },
     feedHealth,
     health: () => ({ enabled, feeds: feedHealth(), recentAlerts: [...recent] }),
     start: () => {

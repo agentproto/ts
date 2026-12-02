@@ -13,12 +13,14 @@ const REPO = "o/r"
 const FEED = `github:${REPO}`
 const MIN = 60_000
 
-function wire(harness: PushHarness, extra: { enabled?: boolean; sent?: string[]; alertSessionId?: string } = {}) {
+function wire(harness: PushHarness, extra: { enabled?: boolean; sent?: string[]; alertSessionId?: string; address?: { up: boolean }; attaches?: { n: number } } = {}) {
   const d = harness.daemon
   return wireDeliverySupervision({
     config: { enabled: extra.enabled ?? true, ...(extra.alertSessionId ? { alertSessionId: extra.alertSessionId } : {}) },
     feeds: d.hooks.feeds,
     journal: d.journal,
+    ...(extra.address ? { hasAddress: () => extra.address!.up } : {}),
+    ...(extra.attaches ? { resumeAttach: async () => void extra.attaches!.n++ } : {}),
     resolveProvider: async slug => (slug === "webhook" ? d.provider : null),
     nowMs: () => harness.clock.now(),
     sendToSession: (id, text) => void extra.sent?.push(`${id}:${text}`),
@@ -124,5 +126,51 @@ describe("delivery supervision wiring", () => {
     expect(on.isRunning()).toBe(true)
     on.supervisor.stop()
     expect(on.isRunning()).toBe(false)
+  })
+
+  it("persists lastIngressAt from a verified request's hook key", async () => {
+    h = await createPushHarness()
+    await h.subscribe(`github:${REPO}*`)
+    const w = wire(h)
+    expect(h.daemon.hooks.feeds.get(FEED)?.lastIngressAt).toBeUndefined()
+    w.noteIngress(h.hookFor(REPO).key)
+    expect(h.daemon.hooks.feeds.get(FEED)?.lastIngressAt).toBe(new Date(h.clock.now()).toISOString())
+    w.noteIngress("unknown-key") // no feed: ignored
+  })
+
+  it("evaluates on a tunnel change: degraded at once, held, then caught up when the address returns", async () => {
+    h = await createPushHarness()
+    await h.subscribe(`github:${REPO}*`)
+    const address = { up: true }
+    const attaches = { n: 0 }
+    const w = wire(h, { address, attaches })
+    await w.supervisor.check(FEED)
+    h.clock.advance(MIN)
+    await w.supervisor.check(FEED)
+    expect(h.daemon.hooks.feeds.get(FEED)?.state).toBe("healthy")
+
+    address.up = false
+    h.edge.cut()
+    await w.evaluate()
+    expect(h.daemon.hooks.feeds.get(FEED)?.state).toBe("degraded")
+    expect(w.health().recentAlerts.map(a => a.kind)).toEqual(["ingress.degraded"])
+    h.clock.advance(MIN)
+    await h.github.emit(REPO, "pull_request", prMergedPayload(REPO, 1))
+    expect(await w.supervisor.check(FEED)).toMatchObject({ outcome: "held" })
+
+    address.up = true
+    h.edge.restore()
+    await w.evaluate()
+    expect(attaches.n).toBe(1)
+    expect(h.session.inbox).toHaveLength(1)
+    expect(h.daemon.hooks.feeds.get(FEED)?.state).toBe("recovering")
+  })
+
+  it("does nothing when disabled", async () => {
+    h = await createPushHarness()
+    await h.subscribe(`github:${REPO}*`)
+    const w = wire(h, { enabled: false, address: { up: false } })
+    expect(await w.evaluate()).toEqual([])
+    expect(h.daemon.hooks.feeds.get(FEED)?.state).not.toBe("degraded")
   })
 })
