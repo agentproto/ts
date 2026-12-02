@@ -57,7 +57,7 @@ instance) run in this mode.
 document prologue is read: doctype, comments, `<html>`, a leading `<head>`). Safe, but such views cannot run. `mountMcpApp` logs
 "view in restricted mode" and reports `mode: "restricted"`.
 
-In both modes the `allow` attribute comes from `permissions`, and the CSP
+In both modes the `allow` attribute comes from `permissions` (the spec keys, plus `bluetooth`, `hid`, `gamepad` and `fullscreen` when the view declares them as empty objects), and the CSP
 defaults to `'none'` for connect, frame and (restricted) base-uri.
 
 Capabilities are advertised only when a handler exists: `openLinks`,

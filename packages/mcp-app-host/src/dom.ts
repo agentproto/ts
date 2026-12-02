@@ -242,6 +242,24 @@ export function toResourcePermissions(
   return out
 }
 
+/** Browser features a view may ask for beyond the spec's four (`camera`,
+ *  `microphone`, `geolocation`, `clipboardWrite`): a view that talks to a
+ *  Bluetooth or HID device, reads a gamepad or goes fullscreen is blocked by the
+ *  default Permissions Policy of a sandboxed iframe until the host delegates the
+ *  feature. Same rule as the spec's keys: an (empty) object under the name in
+ *  `_meta.ui.permissions` asks for it, nothing is delegated otherwise. */
+const DEVICE_PERMISSION_KEYS = ["bluetooth", "hid", "gamepad", "fullscreen"] as const
+
+/** The `allow` attribute for a view: the spec's permissions, then the device ones it declared. */
+export function buildViewAllow(permissions: Record<string, unknown> | undefined): string {
+  const parts = [buildAllowAttribute(toResourcePermissions(permissions))].filter(Boolean)
+  for (const key of DEVICE_PERMISSION_KEYS) {
+    const value = permissions?.[key]
+    if (typeof value === "object" && value !== null) parts.push(key)
+  }
+  return parts.join("; ")
+}
+
 export interface MountMcpAppOptions extends McpAppHostOptions {
   container: HTMLElement
   ui: Pick<McpAppUi, "html" | "csp" | "permissions" | "prefersBorder">
@@ -302,7 +320,7 @@ export async function mountMcpApp(opts: MountMcpAppOptions): Promise<MountedMcpA
   iframe.setAttribute("sandbox", view ? MCP_APP_SANDBOX_ORIGIN : MCP_APP_SANDBOX)
   // The view's URL is a capability: never let it ride in a Referer.
   iframe.referrerPolicy = "no-referrer"
-  const allow = buildAllowAttribute(toResourcePermissions(ui.permissions))
+  const allow = buildViewAllow(ui.permissions)
   if (allow) iframe.setAttribute("allow", allow)
   iframe.style.display = "block"
   iframe.style.width = "100%"
