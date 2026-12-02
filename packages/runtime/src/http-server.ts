@@ -1793,6 +1793,9 @@ export interface RuntimeHttpServerOptions {
    *  `POST /inbound/:slug` endpoints with per-slug signature verification. Without it,
    *  only the legacy `POST /inbound` bearer-gated native route is available. */
   endpointStore?: InboundEndpointStore
+  /** Optional — called with the hook key after a verified `/inbound/sentinel-<hookKey>`
+   *  request was answered 2xx (persists the feed's last-ingress time). */
+  onSentinelIngress?: (hookKey: string) => void
   /** Optional — when wired, every `/inbound/*` request is journaled (status,
    *  cause, origin, latency) and `GET /inbound-journal` publishes the window it
    *  covers. */
@@ -4331,6 +4334,10 @@ export async function startHttpServer(
                       store: opts.sentinels!.store,
                       runtime: opts.sentinels!.runtime!,
                       resolveProvider: opts.sentinels!.resolveProvider,
+                    }).then(result => {
+                      // A verified request reached the feed: keep its last-ingress time.
+                      if (result && result.status >= 200 && result.status < 300) opts.onSentinelIngress?.(hookKey)
+                      return result
                     }),
                 }
               : {}),
