@@ -148,6 +148,40 @@ describe("opencode console reauth adapter", () => {
     }
   })
 
+  it("lists only the profiles whose org the re-logged-in parent owns", async () => {
+    const dbPath = await makeDb([A, B], B.id)
+    const adapter = adapterFor(dbPath, consoleFetch({ [A.token]: ["org_a"], [B.token]: ["org_b"] }))
+    const target = { source: "opencode-console", profile: profileFor("org_a") }
+    const before = await adapter.inspect(target)
+    const profiles = [profileFor("org_a", "ws-a"), profileFor("org_b", "ws-b"), profileFor("org_c", "ws-c")]
+    const ids = await adapter.affectedProfiles!({ target, before, profiles })
+    expect(ids).toEqual(["ws-a"])
+  })
+
+  it("restores opencode's own active account and org after a login moved them", async () => {
+    const dbPath = await makeDb([A, B], B.id)
+    const adapter = adapterFor(dbPath, consoleFetch({ [A.token]: ["org_a"], [B.token]: ["org_b"] }))
+    const target = { source: "opencode-console", profile: profileFor("org_a") }
+    const before = await adapter.inspect(target)
+    expect(before).toMatchObject({ activeAccountId: B.id, activeSubaccountId: "org_active" })
+
+    // `opencode console login` replaced A's session and made A (and its org) active.
+    await simulateLogin(dbPath, [{ ...A, token: "st_FAKE_A_0002", expiry: NOW + 48 * HOUR }], A.id)
+    const moved = await open(dbPath)
+    moved.prepare("UPDATE account_state SET active_org_id = ? WHERE id = 1").run("org_a")
+    moved.close()
+
+    const lines = await adapter.restore!({ target, before })
+    expect([lines].flat().join("\n")).toMatch(/restored/)
+
+    const db = await open(dbPath, true)
+    expect(db.prepare("SELECT active_account_id, active_org_id FROM account_state").get()).toEqual({
+      active_account_id: B.id,
+      active_org_id: "org_active",
+    })
+    db.close()
+  })
+
   describe("verify", () => {
     const target = { source: "opencode-console", profile: profileFor("org_a") }
 
