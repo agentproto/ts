@@ -1,6 +1,5 @@
 ---
 "@agentproto/voice-qwen": minor
-"@agentproto/voice": minor
 ---
 
-Add the Qwen voice provider for @agentproto/voice: qwen-realtime (speech-to-speech with qwen-audio-3.1-realtime-flash), with a duplex capability descriptor; register it in the voice catalog
+Add qwen-live to @agentproto/voice-qwen: full-duplex sessions with qwen-audio-3.1-live (logical turn end, delegated tools, input mute), with a duplex capability descriptor
