@@ -6,7 +6,13 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest"
-import { createDeliverySupervisor, type IngressAlert } from "@agentproto/sentinel"
+import {
+  createDeliverySupervisor,
+  createFeedContinuity,
+  type FeedGap,
+  type IngressAlert,
+  type SentinelEvent,
+} from "@agentproto/sentinel"
 
 import { createPushHarness, type PushHarness } from "./support/push-harness.js"
 
@@ -157,7 +163,62 @@ describe("T10 — generic signed webhook as a second source", () => {
     expect(g.expectedCadenceMs).toBeUndefined()
   })
 
-  // Needs the outage-gap entry of the catch-up step: a known cut records a gap
-  // for a source that cannot catch up, instead of inventing events.
-  it.todo("a known outage leaves a gap on the generic feed (depends on the catch-up step)")
+  it("a known outage leaves an explicit gap on a source that cannot catch up, and invents nothing", async () => {
+    h = await createPushHarness({ genericCadenceMs: 30 * MIN })
+    const d = h.daemon
+    await h.subscribeGeneric("orders")
+    const alerts: IngressAlert[] = []
+    const gaps: FeedGap[] = []
+    const replayed: SentinelEvent[] = []
+    const net = { address: true }
+    const supervisor = createDeliverySupervisor({
+      feeds: d.hooks.feeds,
+      adapter: () => d.generic,
+      journal: d.journal,
+      lastIngressAt: feed => d.generic.lastIngressAt(feed),
+      onAlert: a => alerts.push(a),
+      nowMs: () => h!.clock.now(),
+      hold: feed => !net.address && !!feed.subscription,
+    })
+    const continuity = createFeedContinuity({
+      feeds: d.hooks.feeds,
+      supervisor,
+      adapter: () => d.generic,
+      hasAddress: () => net.address,
+      deliverReplayed: (_f, events) => void replayed.push(...events),
+      notifyGap: (_f, gap) => void gaps.push(gap),
+      nowMs: () => h!.clock.now(),
+    })
+
+    await h.emitGeneric("orders", { id: "d-1" })
+    continuity.noteIngress(KEY)
+    h.clock.advance(MIN)
+    expect(await supervisor.check(KEY)).toMatchObject({ state: "healthy" })
+    const inboxBefore = h.session.inbox.length
+
+    // The address goes away: degraded at once, one alert; the emitter's requests go nowhere.
+    net.address = false
+    h.edge.cut()
+    expect((await continuity.evaluate()).map(r => r.action)).toEqual(["degraded"])
+    expect(alerts.map(a => a.kind)).toEqual(["ingress.degraded"])
+    h.clock.advance(5 * MIN)
+    expect((await h.emitGeneric("orders", { id: "d-lost" })).status).toBe(0)
+
+    // The address comes back: the gap is explicit, nothing is replayed or invented.
+    net.address = true
+    h.edge.restore()
+    const [res] = await continuity.evaluate()
+    expect(res).toMatchObject({ action: "caught-up", gap: { feedKey: KEY, snapshotEvents: 0 } })
+    expect(gaps).toHaveLength(1)
+    expect(Date.parse(gaps[0]!.to) - Date.parse(gaps[0]!.from)).toBeGreaterThanOrEqual(5 * MIN)
+    expect(d.hooks.feeds.get(KEY)?.lastGap).toMatchObject({ from: gaps[0]!.from, to: gaps[0]!.to })
+    expect(replayed).toHaveLength(0)
+    expect(h.session.inbox).toHaveLength(inboxBefore)
+    expect(d.hooks.feeds.get(KEY)?.state).toBe("recovering")
+
+    // Live traffic resumes and the feed returns to healthy.
+    await h.emitGeneric("orders", { id: "d-2" })
+    expect(await supervisor.check(KEY)).toMatchObject({ state: "healthy" })
+    expect(alerts.map(a => a.kind)).toEqual(["ingress.degraded", "ingress.recovered"])
+  })
 })

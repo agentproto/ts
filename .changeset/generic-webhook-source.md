@@ -9,3 +9,5 @@ The `list_sentinel_adapters` tool doc lists the new provider.
 The provider points the emitter at the daemon's public address (refreshed on attach), and an optional expected cadence is read from `AGENTPROTO_GENERIC_WEBHOOK_CADENCE_MS`.
 
 A generic `hook:<name>` feed with a subscription is now supervised by the daemon wiring (silence detector, no source call).
+
+A source with neither delivery history nor catch-up now gets an explicit feed gap after a known outage (nothing is replayed or invented).
