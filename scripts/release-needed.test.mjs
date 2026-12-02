@@ -56,3 +56,20 @@ test('a failing check never skips the release: both checks continue on error and
   assert.match(wf, /id: unpublished\n[\s\S]*?continue-on-error: true\n/)
   assert.match(wf, /id: decide\n        if: \$\{\{ always\(\) \}\}\n/)
 })
+
+test('a version-mode push skips the build, and every build uses the turbo remote cache', async () => {
+  const { readFileSync } = await import('node:fs')
+  const wf = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8')
+  // The gate exports its pending-changeset answer to the release job.
+  assert.match(wf, /\n      changesets: \$\{\{ steps\.changesets\.outputs\.pending \}\}\n/)
+  // The main build is skipped only on an explicit "a changeset is pending" (an
+  // empty answer, i.e. a failed check, still builds), unless a backfill is forced.
+  assert.match(wf, /- name: Build all packages\n        id: build\n        if: \$\{\{ needs\.gate\.outputs\.changesets != 'true' \|\| inputs\.force_post_release_steps == true \}\}\n/)
+  // Anything that publishes or packages after a skipped build builds first.
+  assert.match(wf, /id: build-deferred\n        if: \$\{\{ !cancelled\(\) && steps\.unpublished\.outputs\.pending == 'true' && steps\.build\.outcome == 'skipped' \}\}\n[\s\S]*?- name: Publish versions the changesets action skipped\n/)
+  assert.match(wf, /- name: Build all packages \(deferred, post-release steps\)\n        if: always\(\) && steps\.build\.outcome == 'skipped'[^\n]*\n[\s\S]*?- name: Package \+ publish VS Code extension\n/)
+  // No cold build: every `pnpm build` step carries the turbo remote cache env.
+  const builds = wf.split('\n      - name: ').filter((step) => /\n        run: (\|\n\s+)?pnpm build\n/.test(step))
+  assert.equal(builds.length, 3)
+  for (const step of builds) assert.match(step, /TURBO_API: https:\/\/turbo-cache\.agentik\.net\n/, step.split('\n')[0])
+})

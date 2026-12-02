@@ -51,6 +51,9 @@ jobs:
       contents: read
     outputs:
       run: ${{ steps.decide.outputs.run }}
+      # "true" when a changeset is pending, i.e. this push only (re)opens the
+      # Version Packages PR: the release job then skips its build.
+      changesets: ${{ steps.changesets.outputs.pending }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -122,12 +125,27 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # A pending changeset means changesets/action below only runs
+      # `changeset version` and updates the Version Packages PR: nothing is
+      # published, nothing needs dist/. That is almost every push, and the
+      # cold build cost ~6 min each time. Build only when this run may
+      # publish (no pending changeset, gate unsure, or a forced backfill).
+      # The turbo remote cache is the one CI fills, so unchanged packages
+      # are cache hits. If a version-mode run still has to publish (missed
+      # versions, reconciled tags), the deferred build steps below build then.
       - name: Build all packages
+        id: build
+        if: ${{ needs.gate.outputs.changesets != 'true' || inputs.force_post_release_steps == true }}
         run: pnpm build
+        env:
+          TURBO_API: https://turbo-cache.agentik.net
+          TURBO_TEAM: agentproto-ts
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
 
       # Last gate before `changeset publish`: no published file (source map
       # contents included) may carry an absolute local path or a user name.
       - name: Check published files for local absolute paths
+        if: ${{ steps.build.outcome == 'success' }}
         run: node scripts/check-published-paths.mjs
 
       # changesets/action does one of two things depending on state:
@@ -246,6 +264,18 @@ jobs:
           git checkout --force --detach "$GITHUB_SHA"
           node scripts/list-unpublished-packages.mjs
 
+      # Version mode skipped the build above; publishing needs dist/.
+      - name: Build all packages (deferred, missed versions to publish)
+        id: build-deferred
+        if: ${{ !cancelled() && steps.unpublished.outputs.pending == 'true' && steps.build.outcome == 'skipped' }}
+        run: |
+          pnpm build
+          node scripts/check-published-paths.mjs
+        env:
+          TURBO_API: https://turbo-cache.agentik.net
+          TURBO_TEAM: agentproto-ts
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+
       - name: Publish versions the changesets action skipped
         id: publish-missed
         if: ${{ !cancelled() && steps.unpublished.outputs.pending == 'true' }}
@@ -291,6 +321,16 @@ jobs:
       # packages/vscode hasn't changed since the last such release, so a
       # release batch that doesn't touch the extension doesn't produce a
       # duplicate, identical vsix.
+      # The post-release steps below package the VS Code extension and attach
+      # built skill-pack zips: build first if this run has not built yet.
+      - name: Build all packages (deferred, post-release steps)
+        if: always() && steps.build.outcome == 'skipped' && steps.build-deferred.outcome != 'success' && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        run: pnpm build
+        env:
+          TURBO_API: https://turbo-cache.agentik.net
+          TURBO_TEAM: agentproto-ts
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+
       - name: Package + publish VS Code extension
         if: always() && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
         env:
