@@ -22,6 +22,13 @@
  * A snapshot CI verdict summarises several suites, so an event may return
  * several keys; it is a duplicate only when every one is already known.
  *
+ * A push `check_suite` of GitHub Actions does not say which workflow it ran,
+ * so it keeps a `-` workflow segment and has no twin among the snapshot's
+ * suites (its `workflow_run` sibling does). The workflow stays in the key on
+ * purpose: dropping it would merge two workflows that settle with the same
+ * conclusion on one commit and lose one verdict, whereas a missed twin only
+ * duplicates.
+ *
  * Where a twin cannot be recognised (comments, which the snapshot never
  * produces; a reopened PR, whose push payload has no previous `closed_at`) the
  * result is `undefined` and the event is delivered, deduplicated by id only:

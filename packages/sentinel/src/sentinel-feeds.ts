@@ -266,7 +266,7 @@ export function createFeedRegistry(opts: FeedRegistryOptions = {}): FeedRegistry
       return undefined
     },
     put(record) {
-      feeds.set(record.key, record)
+      feeds.set(record.key, prune(record))
       flush()
     },
     remove(key) {

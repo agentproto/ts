@@ -1324,8 +1324,10 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
 
       if (!eventMatchesSpec(current, event, provider)) {
         // Filtered out, not a delivery attempt — still mark it seen so it's
-        // never reconsidered on a later tick.
-        markSeenNatural(current.id, provider, event)
+        // never reconsidered on a later tick. Only the exact id: a filtered
+        // event never reached the subscriber, so it must not stand for the
+        // fact (a sibling event type sharing the key could still match).
+        store.markSeen(current.id, event.id)
         continue
       }
 
