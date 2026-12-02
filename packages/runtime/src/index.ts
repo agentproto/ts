@@ -247,7 +247,8 @@ import { routeInboundMessage } from "./inbound-router.js"
 import { createSentinelStore } from "@agentproto/sentinel"
 import { createSentinelRuntime, getSharedFeedRegistry } from "@agentproto/sentinel"
 import { resolveSentinelProvider, configureSessionSentinelProvider } from "@agentproto/sentinel"
-import { makePublicUrlResolver, setSentinelPublicUrlSource } from "@agentproto/sentinel"
+import { makePublicUrlResolver, setSentinelIngress, setSentinelPublicUrlSource } from "@agentproto/sentinel"
+import { bindIngressRefresh, createIngressGuard, createProbeResponder, loadIngressIdentity } from "./ingress-guard.js"
 import { builtinProviderCapabilities } from "./remote-providers/registry.js"
 import { LOCAL_GH_SLUG } from "@agentproto/sentinel"
 import { AGENTPUSH_SLUG } from "@agentproto/sentinel"
@@ -2685,15 +2686,69 @@ export async function createGateway(
   })
 
   // Public origin GitHub calls back into for the `webhook` sentinel provider:
-  // AGENTPROTO_PUBLIC_URL, else an active tunnel to this daemon's port
-  // (stable only when the tunnel provider declares `stableUrl`).
-  setSentinelPublicUrlSource(
-    makePublicUrlResolver({
-      port,
-      listTunnels: () => tunnels.list(),
-      isStableProvider: provider => builtinProviderCapabilities(provider)?.stableUrl === true,
-    }),
-  )
+  // AGENTPROTO_PUBLIC_URL, else `ingress.publicUrl` from the config, else THE
+  // active tunnel to this daemon's port (the one with role `ingress`; several
+  // candidates are an ambiguity, not a pick). Stable only when the tunnel
+  // provider declares `stableUrl`.
+  let ingressConfigUrl: string | undefined
+  const readIngressConfig = async (): Promise<void> => {
+    ingressConfigUrl = (await loadConfig().catch(() => undefined))?.ingress?.publicUrl
+  }
+  const publicUrlResolver = makePublicUrlResolver({
+    port,
+    listTunnels: () => tunnels.list(),
+    isStableProvider: provider => builtinProviderCapabilities(provider)?.stableUrl === true,
+    configuredUrl: () => ingressConfigUrl,
+  })
+  setSentinelPublicUrlSource(publicUrlResolver)
+
+  // Ownership of that address: a hook is only pointed at an address proven to
+  // reach this daemon alone (connectors() when the provider has it, else the
+  // in-band probe), and re-pointed without a restart when the address changes.
+  // Off when persistence is off (tests): no identity file, no timers.
+  const ingressIdentity = persist ? loadIngressIdentity() : undefined
+  const ingressProbe = ingressIdentity ? createProbeResponder({ identity: ingressIdentity }) : undefined
+  const ingressGuard = ingressIdentity
+    ? createIngressGuard({
+        identity: ingressIdentity,
+        designated: () => {
+          const pub = publicUrlResolver()
+          return pub ? { origin: pub.url } : { reason: publicUrlResolver.problem?.() ?? "no public address designated" }
+        },
+        probe: async url => {
+          const res = await fetch(url, { headers: { connection: "close" }, signal: AbortSignal.timeout(5_000) })
+          return { status: res.status, body: await res.text() }
+        },
+        connectors: async () => {
+          const origin = publicUrlResolver()?.url
+          const tunnel = origin
+            ? tunnels.list().find(t => t.status === "active" && t.targetPort === port && t.publicUrl.replace(/\/+$/, "") === origin)
+            : undefined
+          return tunnel ? tunnels.connectors(tunnel.id) : undefined
+        },
+        onChange: status => {
+          events.emit({
+            type: "remote-log",
+            at: new Date().toISOString(),
+            line: `[ingress] ${status.state}${status.origin ? ` ${status.origin}` : ""}${status.reason ? ` — ${status.reason}` : ""}`,
+          })
+          if (status.state !== "proven") return
+          void resolveSentinelProviderResolved("webhook")
+            .then(provider => (provider as { repointAll?: () => Promise<unknown> } | null)?.repointAll?.())
+            .catch(() => {})
+        },
+      })
+    : undefined
+  if (ingressGuard) {
+    setSentinelIngress(() => ingressGuard)
+    bindIngressRefresh({
+      tunnels,
+      events,
+      refresh: () => readIngressConfig().then(() => ingressGuard.refresh()),
+    })
+    void readIngressConfig().then(() => ingressGuard.refresh()).catch(() => {})
+    ingressGuard.start()
+  }
 
   // Single-sidecar registry for the @agentproto/inference-endpoint proxy — gated
   // behind `opts.llmEndpoint` (default false). When off, no registry is
@@ -5927,6 +5982,7 @@ export async function createGateway(
     // what's registered, since the http layer never saw the store at all.
     endpointStore: inboundEndpointStore,
     inboundJournal,
+    ...(ingressProbe ? { ingressProbe } : {}),
     ...(permissionTelegram || approvalTelegram
       ? {
           permissionCallbacks: {
@@ -6553,6 +6609,7 @@ export async function createGateway(
       // down — same ordering reason as inboundWatcher above (delivery reads
       // `sessions`).
       sentinelRuntime.stop()
+      ingressGuard?.stop()
       void pollLeases.stop()
       sentinelStore.flushSync()
       // Stop the reaction runner and persist its receipts; a `running` row

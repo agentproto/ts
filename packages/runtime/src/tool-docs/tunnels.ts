@@ -55,7 +55,7 @@ export const tunnelsToolDoc = defineToolFamilyDoc({
       ],
       returns: "`id` and `name` (accepted by the other tunnel tools), `url`, `publicUrl`, `access`, `expiresAt`, `status`.",
       pitfalls: [
-        "`cloudflare-named` requires `hostname` and `tunnelId`; `cloudflare-managed` requires `hostname`; `root` is for `cloudflare-provisioned` only.",
+        "`cloudflare-named` requires `hostname` and `tunnelId`; `cloudflare-managed` requires `hostname`; `root` is for `cloudflare-provisioned` only. `role: \"ingress\"` marks the one tunnel webhooks are pointed at; two connectors on one hostname are a conflict, not load balancing.",
         "`ttl` is clamped to 1 minute to 30 days and ignored with `public: true`.",
         "A relaunched quick tunnel gets a new URL, so `autostart` is only useful for stable-hostname providers.",
         "`public: true` exposes the target to anyone who finds the URL. Use it only for content that is meant to be public.",

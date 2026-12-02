@@ -137,7 +137,7 @@ export {
   execGhWebhook,
   webhookSentinelProvider,
 } from "./sentinel-providers/webhook.js"
-export type { WebhookGhRunner, WebhookProviderOptions } from "./sentinel-providers/webhook.js"
+export type { RepointResult, WebhookGhRunner, WebhookProviderOptions, WebhookSentinelProvider } from "./sentinel-providers/webhook.js"
 export {
   SESSION_SLUG,
   SESSION_DEFAULT_TYPES,
@@ -167,8 +167,11 @@ export {
   makePublicUrlResolver,
   publicUrlFromEnv,
   resolveSentinelPublicUrl,
+  sentinelPublicUrlProblem,
   setSentinelPublicUrlSource,
 } from "./sentinel-public-url.js"
+export { getSentinelIngress, setSentinelIngress } from "./sentinel-ingress.js"
+export type { IngressState, IngressStatus, IngressView, OriginLiveness } from "./sentinel-ingress.js"
 export type {
   PublicUrlTunnel,
   SentinelPublicUrl,

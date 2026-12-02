@@ -1114,8 +1114,19 @@ export interface AppsConfig {
   [unknown: string]: unknown
 }
 
+/** The daemon's public push entry (webhooks are pointed at it). */
+export interface IngressConfig {
+  /** Public origin that reaches this daemon alone, e.g. `https://hooks.example.com`.
+   *  Designates the address; `AGENTPROTO_PUBLIC_URL` still wins. Without it (and
+   *  without a tunnel with role `ingress`) several candidate tunnels make push
+   *  readiness "not ready" instead of guessing. */
+  publicUrl?: string
+  [unknown: string]: unknown
+}
+
 export interface AgentprotoConfig {
   version?: number
+  ingress?: IngressConfig
   daemon?: DaemonConfig
   tunnel?: TunnelConfig
   features?: FeaturesConfig
