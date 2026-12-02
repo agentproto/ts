@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { importMountsForToolFilters, mountImports } from "../session-spawn.js"
+import { importFiltersSkipReason, importMountsForToolFilters, mountImports, narrowImportMountRef } from "../session-spawn.js"
 import type { ImportedMcpsConfig } from "../mcp-imports.js"
 
 const imported = (entries: Array<[string, string]>): ImportedMcpsConfig => ({
@@ -103,5 +103,41 @@ describe("importMountsForToolFilters", () => {
     expect(r.mounts).toEqual([])
     expect(r.warnings).toHaveLength(1)
     expect(r.warnings[0]).toContain('"ghost"')
+  })
+})
+
+describe("a bundle and a manifest filter on the same import", () => {
+  const ref = "http://127.0.0.1:1/mcp/imported/a%3A1?callerSessionId=s1"
+  const base = { mcpMountUrl: "http://127.0.0.1:1/mcp", sessionId: "s1", imported: imported([["a:1", "Alpha"]]) }
+
+  it("narrows to the intersection of allow lists and the union of deny lists", () => {
+    const bundleRef = `${ref}&allowTools=read%2Clist_*&denyTools=drop`
+    const out = narrowImportMountRef(bundleRef, { allowTools: ["read", "list_all", "write"], denyTools: ["wipe"] })
+    const q = new URL(out!).searchParams
+    expect(q.get("allowTools")?.split(",").sort()).toEqual(["list_all", "read"])
+    expect(q.get("denyTools")?.split(",").sort()).toEqual(["drop", "wipe"])
+    expect(q.get("callerSessionId")).toBe("s1")
+  })
+
+  it("keeps the only allow list there is, and drops the mount when nothing is in common", () => {
+    expect(new URL(narrowImportMountRef(ref, { allowTools: ["a"] })!).searchParams.get("allowTools")).toBe("a")
+    expect(narrowImportMountRef(`${ref}&allowTools=x`, { allowTools: ["y"] })).toBeNull()
+  })
+
+  it("importMountsForToolFilters narrows an already mounted import instead of mounting it twice", () => {
+    const existing = [{ name: "alpha", transport: "http" as const, ref: `${ref}&allowTools=read%2Cwrite` }]
+    const r = importMountsForToolFilters({ Alpha: { allowTools: ["read"] } }, { ...base, existing })
+    expect(r.mounts).toEqual([])
+    expect(r.warnings).toEqual([])
+    expect(new URL(r.narrowed.alpha!).searchParams.get("allowTools")).toBe("read")
+  })
+})
+
+describe("importFiltersSkipReason", () => {
+  it("names why the filters cannot be mounted, and is silent when they can", () => {
+    expect(importFiltersSkipReason({ cloudResolved: true, sandbox: undefined, daemonMcpUrl: "u" })).toMatch(/cloud/)
+    expect(importFiltersSkipReason({ cloudResolved: false, sandbox: "e2b", daemonMcpUrl: "u" })).toMatch(/sandbox/)
+    expect(importFiltersSkipReason({ cloudResolved: false, sandbox: undefined, daemonMcpUrl: undefined })).toMatch(/no \/mcp URL/)
+    expect(importFiltersSkipReason({ cloudResolved: false, sandbox: undefined, daemonMcpUrl: "u" })).toBeUndefined()
   })
 })

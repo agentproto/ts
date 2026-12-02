@@ -438,6 +438,7 @@ import {
 import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "./pr-provenance-skip.js"
 import { prefixPrompt } from "./agent-projection.js"
 import { stripOwner } from "@agentproto/app"
+import { matchesAnyToolPattern } from "./tool-name-pattern.js"
 import { loadAgentManifestDefaults, resolveAgentManifestPath } from "./spawn-agent-manifest.js"
 import { resolveAgentRef } from "./agent-ref.js"
 import { parseAgentClerkHook, type ClerkHookConfig } from "@agentproto/clerk"
@@ -1822,25 +1823,93 @@ export function mountImports(
 }
 
 /**
+ * Why a manifest's imported-server tool filters cannot be mounted on this
+ * spawn, or undefined when they can.
+ */
+export function importFiltersSkipReason(ctx: {
+  cloudResolved: boolean
+  sandbox: unknown
+  daemonMcpUrl: string | undefined
+}): string | undefined {
+  if (ctx.cloudResolved) return "a managed cloud agent takes no MCP mounts."
+  if (ctx.sandbox !== undefined) return "a sandbox spawn cannot reach this daemon's loopback /mcp."
+  if (!ctx.daemonMcpUrl) return "the daemon has no /mcp URL configured."
+  return undefined
+}
+
+const csv = (v: string | null): string[] => (v ?? "").split(",").map(x => x.trim()).filter(Boolean)
+
+/**
+ * The mount ref of an import that is already mounted (by a bundle), narrowed by
+ * a manifest filter: a tool must pass BOTH. Deny lists are unioned; allow lists
+ * are intersected (a name or pattern of one that the other admits). Returns
+ * `null` when the two allow lists admit nothing in common: nothing to mount.
+ */
+export function narrowImportMountRef(
+  ref: string,
+  filter: { allowTools?: string[]; denyTools?: string[] },
+): string | null {
+  const q = ref.indexOf("?")
+  const base = q === -1 ? ref : ref.slice(0, q)
+  const params = new URLSearchParams(q === -1 ? "" : ref.slice(q + 1))
+  const oldAllow = params.has("allowTools") ? csv(params.get("allowTools")) : undefined
+  const deny = [...new Set([...csv(params.get("denyTools")), ...(filter.denyTools ?? [])])]
+  let allow: string[] | undefined
+  if (oldAllow !== undefined && filter.allowTools !== undefined) {
+    const a = new Set(oldAllow)
+    const b = new Set(filter.allowTools)
+    allow = [
+      ...new Set([
+        ...oldAllow.filter(x => matchesAnyToolPattern(b, x)),
+        ...filter.allowTools.filter(x => matchesAnyToolPattern(a, x)),
+      ]),
+    ]
+    if (allow.length === 0) return null
+  } else {
+    allow = oldAllow ?? filter.allowTools
+  }
+  params.delete("allowTools")
+  params.delete("denyTools")
+  if (allow?.length) params.set("allowTools", allow.join(","))
+  if (deny.length) params.set("denyTools", deny.join(","))
+  const qs = params.toString()
+  return qs ? `${base}?${qs}` : base
+}
+
+/**
  * Mounts for the non-daemon servers an agent manifest filters (AIP-42 tool
  * items `{ kind: mcp, server, allow?, deny? }`). `server` names an imported MCP
  * by alias or id; the mount carries the filter as `allowTools` / `denyTools`,
  * which the imported-MCP mount enforces (deny wins), so the agent sees only the
  * tools its manifest admits. A server whose filter admits nothing (`allow: []`)
  * is not mounted at all. A name matching no import is skipped with a warning.
+ *
+ * An import already mounted in `existing` (for example by a bundle) is not
+ * mounted twice: `narrowed` gives its new ref, the intersection of both filters
+ * (a tool must pass both), or `null` to drop the mount when nothing is common.
  */
 export function importMountsForToolFilters(
   servers: Readonly<Record<string, { allowTools?: string[]; denyTools?: string[] }>>,
   ctx: Omit<MountImportsContext, "bundleId" | "toolFilters">,
-): { mounts: AcpMcpServer[]; warnings: string[] } {
+): { mounts: AcpMcpServer[]; narrowed: Record<string, string | null>; warnings: string[] } {
   const ids: string[] = []
   const toolFilters: Record<string, { allow?: string[]; deny?: string[] }> = {}
+  const narrowed: Record<string, string | null> = {}
   const warnings: string[] = []
   for (const [server, f] of Object.entries(servers)) {
     if (server === "agentproto") continue
     const entry = ctx.imported.imports.find(e => e.alias === server || e.id === server)
     if (!entry) {
       warnings.push(`agent_start: manifest tool filter names MCP server "${server}", which is not imported - skipped.`)
+      continue
+    }
+    const mountPath = `/imported/${encodeURIComponent(entry.id)}`
+    const already = ctx.existing.find(
+      e => e.transport === "http" && e.ref?.split(/[?#]/, 1)[0]?.endsWith(mountPath),
+    )
+    if (already?.ref !== undefined) {
+      narrowed[already.name] = narrowImportMountRef(already.ref, f)
+      if (f.allowTools?.length === 0) narrowed[already.name] = null
       continue
     }
     if (f.allowTools?.length === 0) continue
@@ -1851,7 +1920,7 @@ export function importMountsForToolFilters(
     }
   }
   const mounted = mountImports(ids, { ...ctx, bundleId: "agent manifest", toolFilters })
-  return { mounts: mounted.mounts, warnings: [...warnings, ...mounted.warnings] }
+  return { mounts: mounted.mounts, narrowed, warnings: [...warnings, ...mounted.warnings] }
 }
 
 /** Strip ANSI escapes and drop the ACP framing/marker noise (`── … ──`
@@ -3859,6 +3928,9 @@ async function spawnAgentSessionOnce(
       ...(input.options === undefined && d.options !== undefined ? { options: d.options } : {}),
       ...(input.skills === undefined && d.skills !== undefined ? { skills: d.skills } : {}),
       ...(input.allowTools === undefined && d.tools !== undefined ? { allowTools: d.tools } : {}),
+      ...(input.importToolFilters === undefined && d.importToolFilters !== undefined
+        ? { importToolFilters: d.importToolFilters }
+        : {}),
       // The manifest's AGENT-level clerk hook (`metadata.hooks.clerk`),
       // unless the caller stated one explicitly - the explicit
       // `agent_start.hooks.clerk` option wins.
@@ -4672,31 +4744,6 @@ async function spawnAgentSessionOnce(
       }),
     ]
   }
-  const importToolFilters = Object.entries(input.importToolFilters ?? {}).filter(([k]) => k !== "agentproto")
-  if (importToolFilters.length > 0) {
-    if (cloudResolved || input.sandbox !== undefined || !daemonMcpUrl) {
-      spawnWarnings.push(
-        "agent_start: the manifest's MCP server tool filters were not applied - " +
-          (cloudResolved
-            ? "a managed cloud agent takes no MCP mounts."
-            : input.sandbox !== undefined
-              ? "a sandbox spawn cannot reach this daemon's loopback /mcp."
-              : "the daemon has no /mcp URL configured."),
-      )
-    } else {
-      const importedForFilters: ImportedMcpsConfig = deps.loadImportedMcpsConfig
-        ? await deps.loadImportedMcpsConfig()
-        : await loadImportedMcps()
-      const filtered = importMountsForToolFilters(Object.fromEntries(importToolFilters), {
-        mcpMountUrl: daemonMcpUrl,
-        sessionId: mintedSessionId,
-        imported: importedForFilters,
-        existing: mcpServers ?? [],
-      })
-      spawnWarnings.push(...filtered.warnings)
-      if (filtered.mounts.length > 0) mcpServers = [...(mcpServers ?? []), ...filtered.mounts]
-    }
-  }
   let bindOrchestratorLifecycle:
     | ((sessionId: string) => () => void)
     | undefined
@@ -4849,6 +4896,35 @@ async function spawnAgentSessionOnce(
           ]
         }
       }
+    }
+  }
+  // The manifest's own filters on imported servers go AFTER the bundles, so an
+  // import both mount is narrowed to what passes both filters.
+  const importToolFilters = Object.entries(input.importToolFilters ?? {}).filter(([k]) => k !== "agentproto")
+  if (importToolFilters.length > 0) {
+    const skip = importFiltersSkipReason({ cloudResolved: Boolean(cloudResolved), sandbox: input.sandbox, daemonMcpUrl })
+    if (skip !== undefined || !daemonMcpUrl) {
+      spawnWarnings.push(`agent_start: the manifest's MCP server tool filters were not applied - ${skip}`)
+    } else {
+      const importedForFilters: ImportedMcpsConfig = deps.loadImportedMcpsConfig
+        ? await deps.loadImportedMcpsConfig()
+        : await loadImportedMcps()
+      const filtered = importMountsForToolFilters(Object.fromEntries(importToolFilters), {
+        mcpMountUrl: daemonMcpUrl,
+        sessionId: mintedSessionId,
+        imported: importedForFilters,
+        existing: mcpServers ?? [],
+      })
+      // An import a bundle already mounted: both filters apply (a tool must pass both).
+      if (Object.keys(filtered.narrowed).length > 0) {
+        mcpServers = (mcpServers ?? []).flatMap(m => {
+          if (!(m.name in filtered.narrowed)) return [m]
+          const ref = filtered.narrowed[m.name]
+          return ref === null ? [] : [{ ...m, ref }]
+        })
+      }
+      spawnWarnings.push(...filtered.warnings)
+      if (filtered.mounts.length > 0) mcpServers = [...(mcpServers ?? []), ...filtered.mounts]
     }
   }
   // Explicit any-harness daemon opt-in (`agent_start.daemonMount` / config
