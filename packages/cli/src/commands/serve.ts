@@ -484,12 +484,8 @@ export async function runServe(args: readonly string[]): Promise<number> {
         log: line => process.stderr.write(`${color.dim}${line}${color.reset}\n`),
       })
     }
-    writeDaemonProcessRecord(agentprotoHome, opts.port, {
-      pid: process.pid,
-      pgid: resolveProcessGroupId(process.pid),
-    })
   } catch {
-    // best-effort, a reap/record failure must never stop the daemon starting
+    // best-effort, a reap failure must never stop the daemon starting
   }
 
   // ── provider keys ──
@@ -1149,6 +1145,15 @@ export async function runServe(args: readonly string[]): Promise<number> {
     return 1
   }
   gateway = bootOutcome.gateway
+
+  // Now that this process actually owns the port, record its identity for the
+  // next start's reap. Written AFTER the idempotent boot so a redundant
+  // `serve` that defers to an incumbent never overwrites the live daemon's
+  // record (that would lose the group a later crash needs reaped).
+  writeDaemonProcessRecord(agentprotoHome, opts.port, {
+    pid: process.pid,
+    pgid: resolveProcessGroupId(process.pid),
+  })
 
   // The capability set this daemon announces in its tunnel hello: the MCP
   // doctypes it serves PLUS the agent adapters installed on this machine.
