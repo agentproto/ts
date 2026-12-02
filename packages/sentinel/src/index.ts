@@ -95,8 +95,23 @@ export type {
   SourceCatchUp,
   SourceDeliveryHealth,
   SourceDeliveryRecord,
+  SourceRedeliverResult,
   SourceFeedCapabilities,
 } from "./sentinel-providers/types.js"
+
+export { createDeliverySupervisor, createIngressAlertRouter, formatIngressAlert } from "./delivery-supervisor.js"
+export type {
+  CheckResult,
+  DeliverySupervisor,
+  DeliverySupervisorOptions,
+  FailureRate,
+  FeedSupervisionStatus,
+  IngressAlert,
+  IngressAlertKind,
+  IngressAlertRoute,
+  IngressAlertRouterDeps,
+  IngressJournalView,
+} from "./delivery-supervisor.js"
 
 export { LOCAL_GH_SLUG, localGhSentinelProvider } from "./sentinel-providers/local-gh.js"
 export type { LocalGhProviderOptions } from "./sentinel-providers/local-gh.js"
