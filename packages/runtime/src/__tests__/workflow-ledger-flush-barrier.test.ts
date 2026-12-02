@@ -3,17 +3,17 @@
  * `app-boundary-workflow.test.ts` ENOTEMPTY on `apps/<app>/data/state`).
  *
  * The runner's app-ledger appends are a SEPARATE async chain from the run
- * files: `executeRunWorkflow` flips `run.status` to its terminal value
- * BEFORE draining that chain, so a caller that observes a terminal status
- * (a test cleanup, a shutdown path) can still be racing the last
- * `mkdir`/`open` into the app's `data/state` dir, which is exactly the
- * intermittent `ENOTEMPTY` on `rmSync` of that dir.
+ * files, and by design (#2259) a run's terminal status is set and persisted
+ * BEFORE that chain is drained, and `flush()` never waits on it. A caller
+ * that observes a terminal status (a test cleanup, a shutdown path) can
+ * therefore still be racing the last `mkdir`/`open` into the app's
+ * `data/state` dir, which is exactly the intermittent `ENOTEMPTY` on
+ * `rmSync` of that dir. `flushAppLedgers()` is the barrier such a caller
+ * awaits.
  *
- * This test is DETERMINISTIC: the ledger write is held behind a gate, so
- * the in-flight append provably outlives the terminal status. Without the
- * barrier (`runner.flush()` draining the resident runs' ledger queues) the
- * `flush()` promise resolves while the write is still pending; with it,
- * `flush()` cannot resolve until the write has landed.
+ * These tests are DETERMINISTIC: the ledger write is held behind a gate, so
+ * the in-flight append provably outlives the terminal status, and
+ * `flushAppLedgers()` must not resolve until it has landed.
  */
 
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -29,11 +29,8 @@ import { createWorkflowRunner } from "../workflow-runner.js"
 
 /** The gate: every ledger append parks here until the test releases it. */
 const gate = vi.hoisted(() => {
-  let release!: () => void
-  const promise = new Promise<void>(r => {
-    release = r
-  })
-  return { promise, release, started: 0, finished: 0 }
+  const g = { promise: Promise.resolve(), release: () => {}, started: 0, finished: 0 }
+  return g
 })
 
 vi.mock("../app-state.js", async importOriginal => {
@@ -63,6 +60,9 @@ beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "ledger-flush-barrier-"))
   gate.started = 0
   gate.finished = 0
+  gate.promise = new Promise<void>(r => {
+    gate.release = r
+  })
 })
 afterEach(() => {
   rmSync(tmp, { recursive: true, force: true })
@@ -97,7 +97,8 @@ steps:
   return path
 }
 
-function fixture() {
+/** `hang`: the step's agent turn never ends on its own. */
+function fixture(opts: { hang?: boolean } = {}) {
   const bus = createSessionEventBus()
   const startSession = vi.fn(async () => ({
     sessionId: "adapter_1",
@@ -127,6 +128,7 @@ function fixture() {
       return descriptors.get(id)!
     }),
     sendPrompt: vi.fn(async (sessionId: string) => {
+      if (opts.hang) return
       bus.emit({ type: "session:turn-end", sessionId, awaitingInput: false, ts: "t" })
     }),
     get: vi.fn((id: string) => descriptors.get(id)),
@@ -136,75 +138,91 @@ function fixture() {
   return { bus, registry, resolveAgentAdapter }
 }
 
-describe("workflow runner: app-ledger write barrier", () => {
-  it("flush() does not resolve while an app-ledger append is still in flight", async () => {
-    const { bus, registry, resolveAgentAdapter } = fixture()
-    const appDir = join(tmp, "apps", "yt")
-    const path = writeApp(appDir, "transcribe")
-    const appRegistry = createAppRegistry()
-    appRegistry.upsertApp({
-      appId: "@test/yt",
-      dir: appDir,
-      dataDir: join(appDir, "data"),
-      agents: [],
-      workflows: [{ id: "transcribe", path }],
-      unvalidatedAgentTools: [],
-    })
-    const runner = createWorkflowRunner({
-      registry,
-      sessionEvents: bus,
-      resolveAgentAdapter,
-      compileWorkflow: handle => compileWorkflow(handle, { tools: {}, candidates: [] }),
-      appRegistry,
-      persist: true,
-      persistPath: join(tmp, "runs.json"),
-      runsRoot: join(tmp, "runs"),
-    })
+function appRunner(fx: ReturnType<typeof fixture>) {
+  const appDir = join(tmp, "apps", "yt")
+  const path = writeApp(appDir, "transcribe")
+  const appRegistry = createAppRegistry()
+  appRegistry.upsertApp({
+    appId: "@test/yt",
+    dir: appDir,
+    dataDir: join(appDir, "data"),
+    agents: [],
+    workflows: [{ id: "transcribe", path }],
+    unvalidatedAgentTools: [],
+  })
+  const runner = createWorkflowRunner({
+    registry: fx.registry,
+    sessionEvents: fx.bus,
+    resolveAgentAdapter: fx.resolveAgentAdapter,
+    compileWorkflow: handle => compileWorkflow(handle, { tools: {}, candidates: [] }),
+    appRegistry,
+    persist: true,
+    persistPath: join(tmp, "runs.json"),
+    runsRoot: join(tmp, "runs"),
+  })
+  return { runner, appDir, path }
+}
 
+const terminal = new Set(["done", "failed", "cancelled"])
+
+async function waitTerminal(runner: ReturnType<typeof createWorkflowRunner>, runId: string) {
+  let s = runner.status(runId)
+  for (let i = 0; i < 300 && s && !terminal.has(s.status); i++) {
+    await new Promise(r => setTimeout(r, 10))
+    s = runner.status(runId)
+  }
+  return s
+}
+
+/** Resolves to true when `p` settles within `ms`. */
+async function settlesWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
+  let settled = false
+  void p.then(() => {
+    settled = true
+  })
+  await new Promise(r => setTimeout(r, ms))
+  return settled
+}
+
+describe("workflow runner: app-ledger write barrier", () => {
+  it("flushAppLedgers() does not resolve while a done run's app-ledger append is still in flight", async () => {
+    const { runner, appDir, path } = appRunner(fixture())
     const run = await runner.startFromFile({ path })
 
-    // The run must NOT report a terminal status while the ledger append is
-    // still in flight: that gap is exactly what let a cleanup `rmSync` of
-    // the app's `data/state` dir race the append's `mkdir`/`open`
-    // (ENOTEMPTY). The barrier is in the runner, not in the test.
-    const terminal = new Set(["done", "failed", "cancelled"])
-    let s = runner.status(run.runId)
-    for (let i = 0; i < 300 && s && !terminal.has(s.status); i++) {
-      await new Promise(r => setTimeout(r, 10))
-      s = runner.status(run.runId)
-      if (gate.started > 0 && gate.finished === 0) break
-    }
+    // The run reaches `done` while its ledger append is held (#2259 order:
+    // terminal status first, ledger drain after), and `flush()` resolves.
+    const done = await waitTerminal(runner, run.runId)
+    expect(done?.status).toBe("done")
     expect(gate.started).toBeGreaterThan(0)
     expect(gate.finished).toBe(0)
-    expect(terminal.has(s?.status ?? "")).toBe(false)
+    await runner.flush()
 
-    // The barrier: `flush()` must NOT resolve while the append is pending.
-    let flushResolved = false
-    const flushed = runner.flush().then(() => {
-      flushResolved = true
-    })
-    await new Promise(r => setTimeout(r, 50))
-    expect(flushResolved).toBe(false)
+    // The barrier: `flushAppLedgers()` must NOT resolve while it is pending.
+    const flushed = runner.flushAppLedgers()
+    expect(await settlesWithin(flushed, 50)).toBe(false)
 
-    // Release the write: the run then goes terminal, the barrier lets the
-    // append through, and the app's ledger dir is created exactly once,
-    // before any cleanup can race it.
     gate.release()
     await flushed
-    expect(flushResolved).toBe(true)
-    expect(gate.finished).toBeGreaterThan(0)
+    expect(gate.finished).toBe(gate.started)
     expect(existsSync(join(appDir, "data", "state"))).toBe(true)
-
-    let done = runner.status(run.runId)
-    for (let i = 0; i < 300 && done && !terminal.has(done.status); i++) {
-      await new Promise(r => setTimeout(r, 10))
-      done = runner.status(run.runId)
-    }
-    expect(done?.status).toBe("done")
-    // Let the terminal run-file write land too before removing its dir.
-    await runner.flush()
 
     // Cleanup is now safe: no pending write can recreate the dir under it.
     expect(() => rmSync(tmp, { recursive: true, force: true })).not.toThrow()
+  })
+
+  it("flushAppLedgers() also waits for a cancelled run's in-flight app-ledger append", async () => {
+    const { runner, path } = appRunner(fixture({ hang: true }))
+    const run = await runner.startFromFile({ path })
+    for (let i = 0; i < 300 && gate.started === 0; i++) await new Promise(r => setTimeout(r, 10))
+    expect(gate.started).toBeGreaterThan(0)
+
+    runner.cancel(run.runId)
+    expect(runner.status(run.runId)?.status).toBe("cancelled")
+
+    const flushed = runner.flushAppLedgers()
+    expect(await settlesWithin(flushed, 50)).toBe(false)
+    gate.release()
+    await flushed
+    expect(gate.finished).toBe(gate.started)
   })
 })

@@ -173,6 +173,12 @@ export interface WorkflowRunner {
    *  asynchronous and dirty-run-only; await this where a test or a shutdown
    *  path needs durability. */
   flush(): Promise<void>
+  /** `flush()`, then wait for every resident run's app-ledger append queue
+   *  (`apps/<app>/data/state`) to drain. A run's terminal status can be
+   *  visible while its last ledger append is still in flight (persist first,
+   *  ledger after): a caller about to remove an app's data dir (a shutdown
+   *  path, a test cleanup) awaits this instead of racing that append. */
+  flushAppLedgers(): Promise<void>
   /** Stop this runner and drain persistence: clears its trailing-flush and
    *  lease-heartbeat timers, unsubscribes its bus listeners, removes its
    *  process-exit drain, awaits every queued write, and removes lease
@@ -398,10 +404,13 @@ interface RunState {
    * only while a run attached to an installed app is executing. The ledger
    * is a SEPARATE async chain from the run-file write chain, so a run that
    * is still IN FLIGHT (not yet terminal) can still have a `stage-done`
-   * append on the wire. `flush()` awaits every resident run's `ledgerFlush`
-   * so a caller that wants a clean barrier (a shutdown path removing an
-   * app's data dir) can get one instead of racing a late `mkdir`/`open`
-   * into that dir. Cleared once the run's own drain completes.
+   * append on the wire, and so can a run that just turned terminal (the
+   * terminal transition is persisted before the last drain).
+   * `flushAppLedgers()` awaits every resident run's `ledgerFlush` so a caller
+   * that wants a clean barrier (a shutdown path removing an app's data dir)
+   * can get one instead of racing a late `mkdir`/`open` into that dir.
+   * Cleared once the run's execution ends (or, for a post-restart approval
+   * append, once that append lands).
    */
   ledgerFlush?: () => Promise<void>
 }
@@ -1382,7 +1391,20 @@ const clipForRun = (state: RunState, text: string): string =>
 
 // ── Background execution ─────────────────────────────────────────────
 
-async function executeRunWorkflow(
+/**
+ * Run one workflow execution and, whatever happens, stop advertising its
+ * ledger drain afterwards: a stale `ledgerFlush` (an early throw before the
+ * final drain) would keep `flushAppLedgers()` awaiting a finished run.
+ */
+async function executeRunWorkflow(...args: Parameters<typeof executeRunWorkflowBody>): Promise<void> {
+  try {
+    await executeRunWorkflowBody(...args)
+  } finally {
+    args[0].ledgerFlush = undefined
+  }
+}
+
+async function executeRunWorkflowBody(
   state: RunState,
   runtimeWf: RuntimeWorkflow,
   agents: SessionsRegistryAgentHost,
@@ -1916,15 +1938,6 @@ async function executeRunWorkflow(
         }
       }
     }
-    // BARRIER: the app-ledger appends are a SEPARATE async chain from the
-    // run file, and the run must not be *considered finished* (terminal
-    // status visible to callers) while one of them is still in flight: a
-    // caller that tears the app's data dir down on terminal status would
-    // otherwise race the append's `mkdir`/`open` into it (the flaky
-    // ENOTEMPTY on `rmSync` of `apps/<app>/data/state`). Drain the queue
-    // HERE, before the terminal status is published, so "terminal" always
-    // means "this run's ledger writes have landed".
-    if (ledger) await ledger.flush()
     state.run.status = "done"
     state.run.endedAt = new Date().toISOString()
     if (runOutput !== undefined) state.run.output = boundForRun(state, runOutput, RUN_OUTPUT_REF, "run")
@@ -1941,10 +1954,6 @@ async function executeRunWorkflow(
         payload: { reason: blockedReason, runId: state.run.runId },
       })
     }
-    // BARRIER (failure / cancel path), same rule as the success path: the
-    // terminal status below must not become visible while an app-ledger
-    // append is still in flight.
-    if (ledger) await ledger.flush()
     if (signal.aborted) {
       // `run.cancelled` is emitted by `cancel()` itself (the only caller
       // that ever aborts `signal`) — not here, to avoid a duplicate event.
@@ -2095,14 +2104,9 @@ async function executeRunWorkflow(
   // window where `flush()` resolved with the lease sidecar still present.
   persist?.()
 
-  // Drain the ledger append queue one last time before the run is retired,
-  // so no app-ledger write for this run is left in flight (the terminal
-  // status above was only set after the barrier drain, so this one only
-  // catches appends made after it).
-  if (ledger) {
-    await ledger.flush()
-    state.ledgerFlush = undefined
-  }
+  // Drain the ledger append queue so the persisted record reflects it too.
+  // Until it lands, `flushAppLedgers()` waits on it through `ledgerFlush`.
+  if (ledger) await ledger.flush()
 
   fireNotifyUrl(state.run)
 }
@@ -2545,11 +2549,19 @@ export function createWorkflowRunner(opts: {
                 runId: run.runId,
               },
             })
-            void ledger.flush().catch((err: unknown) => {
-              console.warn(
-                `[workflow-runner] post-restart approval ledger append failed for run ${run.runId}: ${err instanceof Error ? err.message : String(err)}`,
-              )
-            })
+            // Registered like an executing run's drain, so `flushAppLedgers()`
+            // also waits for this append (the run is already terminal here).
+            const drain = ledger.flush
+            state.ledgerFlush = drain
+            void drain()
+              .catch((err: unknown) => {
+                console.warn(
+                  `[workflow-runner] post-restart approval ledger append failed for run ${run.runId}: ${err instanceof Error ? err.message : String(err)}`,
+                )
+              })
+              .finally(() => {
+                if (state.ledgerFlush === drain) state.ledgerFlush = undefined
+              })
           }
         }
       }
@@ -2998,17 +3010,16 @@ export function createWorkflowRunner(opts: {
     flush: async () => {
       flushDirty()
       await writeChain
-      // The app-ledger append queue is a SEPARATE async chain from the run
-      // files, so a run that is still in flight can still have an app-ledger
-      // append on the wire. A caller that treats `flush()` as "nothing of
-      // this daemon's writes is in flight" (a shutdown path removing an
-      // app's data dir) must also drain it. Await every resident run's
-      // ledger drain to make `flush()` a complete barrier. Snapshot first: a
-      // concurrent `executeRunWorkflow` clears `ledgerFlush` when it finishes.
-      const ledgerDrains = Array.from(runs.values(), s => s.ledgerFlush).filter(
+    },
+
+    flushAppLedgers: async () => {
+      flushDirty()
+      await writeChain
+      // Snapshot first: a finishing run clears its `ledgerFlush`.
+      const drains = Array.from(runs.values(), s => s.ledgerFlush).filter(
         (f): f is () => Promise<void> => f !== undefined,
       )
-      await Promise.all(ledgerDrains.map(f => f()))
+      await Promise.all(drains.map(f => f()))
     },
 
     dispose: () => {
