@@ -19,6 +19,7 @@ import { copyFile, lstat, mkdir, open, readdir, readFile, readlink, rm, symlink,
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { execArgv } from "./exec.js"
+import { listPreciousIgnoredEntries } from "./ignored-artifacts.js"
 import type { BranchDeletionDecision } from "./branch-deletion.js"
 import { computeProvenance, type ProvenanceInfo } from "./provenance.js"
 
@@ -72,10 +73,19 @@ export interface SalvageWorktreeInput {
    * deliberately skips ignored files, so the caller names them here; a
    * directory entry (collapsed unit, trailing slash) archives recursively via
    * `archiveEntry`, exactly like a nested repo. Absent ⇒ ignored files are
-   * not archived (today's behavior, kept for non-gc callers of
-   * `worktree archive`).
+   * not archived by name (see `ignoredArtifacts` for the archive-time
+   * re-listing).
    */
   ignoredEntries?: readonly string[]
+  /**
+   * Artifact patterns (gc's `ignoredArtifacts`) for an archive-TIME re-listing
+   * of the worktree's ignored entries: every ignored entry matching no
+   * pattern found at the moment of the archive is archived TOO (union with
+   * `ignoredEntries`), so a precious ignored file created after the plan's
+   * status read still lands in the archive rather than being discarded with
+   * the removal. Absent ⇒ only the caller's `ignoredEntries` are archived.
+   */
+  ignoredArtifacts?: readonly string[]
 }
 
 export interface SalvageResult {
@@ -213,9 +223,30 @@ export async function salvageWorktree(input: SalvageWorktreeInput): Promise<Salv
     // the same shape `untrackedFiles` has, so restore is symmetric.
     // fsynced like everything else — this is the durability barrier for
     // bytes git never tracked at all.
-    const ignoredEntries = input.ignoredEntries ?? []
+    //
+    // The list is re-derived at archive time when patterns are given: the
+    // worktree may have grown a precious ignored entry since the caller's
+    // status read (an ignored write rewrites neither HEAD nor the index, so
+    // nothing else would catch it), and the union — caller's entries plus
+    // the fresh listing, deduplicated — is what must be durable before the
+    // force-removal that follows.
+    const ignoredEntries = [...(input.ignoredEntries ?? [])]
+    if (input.ignoredArtifacts) {
+      // A failed re-list keeps the caller's entries (still archived below) —
+      // it must not lose what was already known.
+      const fresh = await listPreciousIgnoredEntries(
+        input.repoRoot,
+        input.worktreePath,
+        input.ignoredArtifacts,
+      ).catch(() => [] as string[])
+      for (const entry of fresh) if (!ignoredEntries.includes(entry)) ignoredEntries.push(entry)
+    }
     for (const entry of ignoredEntries) {
-      await archiveEntry(entry.replace(/\/+$/, ""), true, "ignored", (p) => ignoredFiles.push(p))
+      await archiveEntry(entry.replace(/\/+$/, ""), true, "ignored", (p) => {
+        // A collapsed unit and a freshly-listed file inside it archive the
+        // same bytes — record each file once.
+        if (!ignoredFiles.includes(p)) ignoredFiles.push(p)
+      })
     }
 
     const manifest: SalvageManifest = {

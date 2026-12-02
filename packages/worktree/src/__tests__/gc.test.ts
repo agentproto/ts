@@ -2122,6 +2122,15 @@ describe("gc — gitignored entries that are not artifacts", () => {
     await addWorktree(repo, wtPath, [], branch)
     await mkdir(join(wtPath, "data"), { recursive: true })
     await writeFile(join(wtPath, "data", "config.json"), "irreplaceable\n")
+    // The ignored file's mtime feeds the tree's recency signal too: backdate
+    // it like the suite backdates every other fixture write, so the fixtures
+    // model the IDLE worktree their assertion is about (the fresh-write case
+    // has its own test below).
+    const longAgo = new Date(Date.now() - 60 * 60 * 1000)
+    await utimes(join(wtPath, "data", "config.json"), longAgo, longAgo)
+    // The DIRECTORY mtime counts too (a fresh dir mtime means a file was
+    // recently created inside it): backdate it like the file.
+    await utimes(join(wtPath, "data"), longAgo, longAgo)
     return wtPath
   }
 
@@ -2203,6 +2212,11 @@ describe("gc — gitignored entries that are not artifacts", () => {
     await addWorktree(repo, wtPath, [], "feat/ignored-nm")
     await mkdir(join(wtPath, "node_modules"), { recursive: true })
     await writeFile(join(wtPath, "node_modules", "dep.js"), "module.exports = 1\n")
+    // The strict pass (`ignoredArtifacts: []`) walks these for recency —
+    // backdate them so the fixture models the idle worktree.
+    const nmLongAgo = new Date(Date.now() - 60 * 60 * 1000)
+    await utimes(join(wtPath, "node_modules", "dep.js"), nmLongAgo, nmLongAgo)
+    await utimes(join(wtPath, "node_modules"), nmLongAgo, nmLongAgo)
 
     const forge = new FakeForgeClient([pr({ number: 603, headRefOid: tip, headRefName: "feat/ignored-nm" })])
     const memo = new InMemoryVerdictMemoStore()
@@ -2251,6 +2265,11 @@ describe("gc — gitignored entries that are not artifacts", () => {
     await addWorktree(repo, wtPath, ["-b", "wt/fresh-ignored-data"], "main")
     await mkdir(join(wtPath, "data"), { recursive: true })
     await writeFile(join(wtPath, "data", "config.json"), "irreplaceable\n")
+    const longAgo = new Date(Date.now() - 60 * 60 * 1000)
+    await utimes(join(wtPath, "data", "config.json"), longAgo, longAgo)
+    // The DIRECTORY mtime counts too (a fresh dir mtime means a file was
+    // recently created inside it): backdate it like the file.
+    await utimes(join(wtPath, "data"), longAgo, longAgo)
 
     const forge = new UnreachableForgeClient("must not be called")
     const memo = new InMemoryVerdictMemoStore()
@@ -2258,5 +2277,40 @@ describe("gc — gitignored entries that are not artifacts", () => {
     const entry = plan.find((e) => e.path === wtPath)
     expect(entry?.tree).toMatchObject({ state: "dirty" })
     expect(entry?.class).toBe("hold")
+  })
+
+  it("a MERGED worktree whose ignored data was just written holds, not salvages", async () => {
+    const repo = await makeRepo()
+    cleanupPaths.push(repo)
+    await writeFile(join(repo, ".gitignore"), "data/\n")
+    await execGit(repo, ["add", ".gitignore"])
+    await execGit(repo, ["commit", "-m", "gitignore"])
+    await makeMerged(repo, "feat/ignored-fresh-write")
+    const tip = await headSha(repo, "feat/ignored-fresh-write")
+    const wtPath = join(repo, "..", `ignfresh2-${Math.random().toString(36).slice(2)}`)
+    cleanupPaths.push(wtPath)
+    await addWorktree(repo, wtPath, [], "feat/ignored-fresh-write")
+    await mkdir(join(wtPath, "data"), { recursive: true })
+    await writeFile(join(wtPath, "data", "config.json"), "written moments ago\n") // NOT backdated
+
+    const forge = new FakeForgeClient([pr({ number: 605, headRefOid: tip, headRefName: "feat/ignored-fresh-write" })])
+    const memo = new InMemoryVerdictMemoStore()
+    // No `nowMs` override: the recency comparison runs against the real
+    // clock, exactly like a daemon sweep.
+    const plan = await planGc({ repoRoot: repo, repoName: "test-repo", forge, memo, defaultBranchRef: "main" })
+    const entry = plan.find((e) => e.path === wtPath)
+    expect(entry?.class).toBe("hold")
+
+    const outcomes = await applyGc(plan, {
+      repoRoot: repo,
+      repoName: "test-repo",
+      forge,
+      memo,
+      defaultBranchRef: "main",
+      salvageDirty: true,
+    })
+    const outcome = outcomes.find((o) => o.path === wtPath)
+    expect(outcome?.result).toBe("held")
+    expect(await readFile(join(wtPath, "data", "config.json"), "utf8")).toBe("written moments ago\n")
   })
 })

@@ -5122,8 +5122,9 @@ export function registerSessionTools(
             "worktree holding ignored entries matching NO pattern counts as " +
             "dirty — it salvages (or holds), never reclaims, so an ignored " +
             "data directory cannot be deleted with a worktree git reads as " +
-            "clean. Default: the engine's built-in list; pass [] to treat " +
-            "EVERY ignored entry as dirt."
+            "clean. Default: the engine's built-in list; an explicit list " +
+            "REPLACES it (pass the defaults plus yours to extend); `[]` " +
+            "treats EVERY ignored entry as dirt."
         ),
       activeMinutes: mcpNumber
         .optional()

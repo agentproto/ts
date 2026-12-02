@@ -96,7 +96,7 @@ export const worktreeToolDoc = defineToolFamilyDoc({
         "The plan (entries with `class` and reason) or, for an apply, the per-entry outcomes; a background reply carries `jobId`.",
       pitfalls: [
         "A `hold` worktree (open PR, live session, git index written in the last 60 minutes) is never touched, with or without flags.",
-        "Gitignored entries no `ignoredArtifacts` pattern explains count as dirt: the worktree salvages (archived, then removed only when `salvageDirty` is also true) or holds — never reclaimed as clean. Pass `ignoredArtifacts` to widen the reconstructible set (node_modules, dist, caches); `[]` treats every ignored entry as dirt.",
+        "Gitignored entries no `ignoredArtifacts` pattern explains count as dirt: the worktree salvages (archived, then removed only when `salvageDirty` is also true) or holds — never reclaimed as clean. An explicit `ignoredArtifacts` list REPLACES the default one (node_modules, dist, caches — pass the defaults plus yours to extend); `[]` treats every ignored entry as dirt.",
         "This call waits 25 seconds (`waitMs`) and then falls back to a background job; the run continues either way.",
         "`expectedPlan` entries need `path`, `branch`, `head` and `class`; copy them from the dry run rather than writing them.",
         "`reviewedPaths` removes a `hold` worktree but keeps its branch, and only for a clean, idle, no-open-PR tree whose branch tip has an agreeing stored verdict.",
