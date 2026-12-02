@@ -13,7 +13,13 @@
  * Secrets: this map holds process memory only. Nothing here is written to
  * disk, to the session descriptor or to any log; the descriptor keeps its
  * existing mode-only `auth` echo. The cost is that a daemon restart forgets
- * the entry, after which a restart falls back to the previous re-derivation.
+ * the entry. A restart without a record then sends the box no explicit auth
+ * when the spawn did not resolve auth on the host (see session-restart-core),
+ * so the box resolves its own ambient credential.
+ *
+ * Lifetime: the record is dropped when the session is forgotten for good
+ * (`retireRow(..., "forgotten")` in sessions.ts). It is kept while the session
+ * is merely exited, killed or archived, because restart needs it then.
  */
 import type { DefaultsAdapterAuthConfig } from "./spawn-defaults.js"
 
@@ -33,8 +39,7 @@ export function getSandboxSpawnAuth(sessionId: string): SandboxSpawnAuthRecord |
 }
 
 /** Carry the record to the restarted session's id and drop the dead one's. */
-export function moveSandboxSpawnAuth(fromId: string, toId: string): void {
-  const rec = records.get(fromId)
+export function moveSandboxSpawnAuth(fromId: string, toId: string, rec: SandboxSpawnAuthRecord | undefined = records.get(fromId)): void {
   if (!rec) return
   records.set(toId, rec)
   if (fromId !== toId) records.delete(fromId)

@@ -1520,6 +1520,7 @@ describe("restartAgentSession keeps the spawn's auth on a sandboxed session (#30
    *  the pre-fix restart re-derived an api-key mode from the echo. */
   async function setupAuth(
     spawnAuth: { auth?: import("../spawn-defaults.js").DefaultsAdapterAuthConfig } | "none-recorded",
+    withEcho = true,
   ) {
     receivedStarts.length = 0
     box = await bootReconnectableBox(receivedStarts, { boxAuth: true })
@@ -1534,13 +1535,17 @@ describe("restartAgentSession keeps the spawn's auth on a sandboxed session (#30
       remote: true,
       sandboxId: "sbx_prev_auth",
       sandboxTeardown: "pause",
-      auth: {
-        mode: "api-key",
-        fingerprint: "api-key · sk-…OLD1",
-        provider: "anthropic",
-        credentialSource: "explicit-config",
-        setEnv: "ANTHROPIC_API_KEY",
-      },
+      ...(withEcho
+        ? {
+            auth: {
+              mode: "api-key" as const,
+              fingerprint: "api-key · sk-…OLD1",
+              provider: "anthropic",
+              credentialSource: "explicit-config" as const,
+              setEnv: "ANTHROPIC_API_KEY",
+            },
+          }
+        : {}),
     })
     registry.kill(prev.id)
     if (spawnAuth !== "none-recorded") recordSandboxSpawnAuth(prev.id, spawnAuth.auth)
@@ -1581,5 +1586,21 @@ describe("restartAgentSession keeps the spawn's auth on a sandboxed session (#30
     // Never persisted on the restarted descriptor: only the echo.
     expect(JSON.stringify(registry.get(result.desc.id))).not.toContain("sk-test-spawn-key-1234")
     forgetSandboxSpawnAuth(result.desc.id)
+  })
+
+  it("no record (daemon restarted) and a box-resolved spawn: sends no explicit auth to the box", async () => {
+    // No host `auth` echo = the host never resolved auth at spawn.
+    const { prev, resolver, providerResolver } = await setupAuth("none-recorded", false)
+    await restartAgentSession(registry, resolver, prev, { resolveSandboxProvider: providerResolver })
+    expect(receivedStarts).toHaveLength(1)
+    expect(receivedStarts[0]?.auth).toMatchObject({ explicit: false })
+    expect(receivedStarts[0]?.auth).not.toHaveProperty("credential")
+  })
+
+  it("forgetting the session drops its record; killing it keeps it", async () => {
+    const { prev } = await setupAuth({ auth: { mode: "api-key", apiKey: "sk-test-spawn-key-1234" } })
+    expect(getSandboxSpawnAuth(prev.id)).toBeDefined()
+    expect(registry.forgetSession(prev.id)).toBe("forgotten")
+    expect(getSandboxSpawnAuth(prev.id)).toBeUndefined()
   })
 })

@@ -1370,7 +1370,14 @@ async function restartAgentSessionOnce(
   // the credential to begin with (#3071). Not used when the restart names a
   // new access profile.
   const carriedSpawnAuth =
-    sandboxId !== undefined && accessOverrideRef === undefined ? getSandboxSpawnAuth(prev.id) : undefined
+    sandboxId !== undefined && accessOverrideRef === undefined
+      ? (getSandboxSpawnAuth(prev.id) ??
+        // No record (daemon restarted). The host descriptor carries an `auth`
+        // echo or an access profile only when the HOST resolved auth at spawn;
+        // otherwise the box resolved it, so send no explicit auth and let the
+        // box resolve its own ambient credential, as an auth-less spawn does.
+        (prev.auth === undefined && prev.accessProfile === undefined ? {} : undefined))
+      : undefined
   if (accessOverrideRef !== undefined) {
     // ── access override: switch billing to a NAMED profile (R1 money bug) ──
     // This is the whole point of the money-safety fix: a restart requesting a
@@ -2649,7 +2656,7 @@ async function restartAgentSessionOnce(
     },
   ): SessionDescriptor => {
     const { agentSession, deliveryTarget } = box
-    if (carriedSpawnAuth) moveSandboxSpawnAuth(prev.id, restartedSessionId)
+    if (carriedSpawnAuth) moveSandboxSpawnAuth(prev.id, restartedSessionId, carriedSpawnAuth)
     const boxPreflight = box.preflight ?? prev.preflight
     const desc = registry.spawnAgent({
       id: restartedSessionId,
