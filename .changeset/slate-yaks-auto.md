@@ -1,4 +1,5 @@
 ---
+"@agentproto/run": minor
 "@agentproto/runtime": minor
 "@agentproto/workflow-runtime": minor
 ---
