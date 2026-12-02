@@ -436,6 +436,8 @@ import {
   loadProvenanceWrapGh,
   ensureGhShimDir,
   buildGhShimEnv,
+  resolveGhCount,
+  defaultGhCountLogPath,
 } from "./gh-provenance-shim.js"
 import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "./pr-provenance-skip.js"
 import { prefixPrompt } from "./agent-projection.js"
@@ -6120,10 +6122,13 @@ async function spawnAgentSessionOnce(
       let ghProvenanceEnv: Record<string, string> = {}
       try {
         const wrapGh = await (resolveProvenanceWrapGh ?? loadProvenanceWrapGh)()
-        if (wrapGh) {
+        // Opt-in `gh` call counting (AGENTPROTO_GH_COUNT), independent of
+        // provenance: the shim journals one line per call and changes nothing.
+        const countGh = resolveGhCount()
+        if (wrapGh || countGh) {
           const shimDir = await ensureGhShimDir()
-          const skipRepos = await (resolveFooterSkipRepos ?? loadFooterSkipRepos)()
-          const ownerOrgs = await (resolveFooterOwnerOrgs ?? loadFooterOwnerOrgs)()
+          const skipRepos = wrapGh ? await (resolveFooterSkipRepos ?? loadFooterSkipRepos)() : []
+          const ownerOrgs = wrapGh ? await (resolveFooterOwnerOrgs ?? loadFooterOwnerOrgs)() : []
           ghProvenanceEnv = buildGhShimEnv({
             shimDir,
             basePath: process.env.PATH ?? "",
@@ -6133,6 +6138,8 @@ async function spawnAgentSessionOnce(
               : {}),
             ...(skipRepos.length > 0 ? { skipRepos } : {}),
             ...(ownerOrgs.length > 0 ? { ownerOrgs } : {}),
+            ...(countGh ? { countLog: defaultGhCountLogPath() } : {}),
+            ...(wrapGh ? {} : { provenance: false }),
           })
         }
       } catch {

@@ -47,6 +47,7 @@ import { delimiter, join, resolve } from "node:path"
 import { homedir } from "node:os"
 
 import { MARKER } from "./pr-provenance.js"
+import { GH_BUCKET_TABLE } from "./gh-buckets.js"
 import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./sessions.js"
 
 /** Env override for the opt-in policy — highest precedence, ahead of the
@@ -79,6 +80,25 @@ export const GH_PROVENANCE_SKIP_REPOS_ENV = "AGENTPROTO_GH_PROVENANCE_SKIP_REPOS
  *  footer names the host, a local path and a session id, so the shim stamps
  *  (and restores) it only for these owners, never for a third party's repo. */
 export const GH_PROVENANCE_OWNERS_ENV = "AGENTPROTO_GH_PROVENANCE_OWNERS"
+
+/** Env switch (read in the daemon's own env) for the counting mode: when
+ *  truthy, spawned sessions get the shim on PATH and every `gh` call is
+ *  journaled. Independent of `provenance.wrapGh`. OFF by default. */
+export const GH_COUNT_ENV = "AGENTPROTO_GH_COUNT"
+
+/** Env var the shim reads for the journal path; its presence turns counting on
+ *  inside the shim. */
+export const GH_COUNT_LOG_ENV = "AGENTPROTO_GH_COUNT_LOG"
+
+/** Default journal: one JSON object per line, appended by every shimmed `gh`. */
+export function defaultGhCountLogPath(): string {
+  return join(homedir(), ".agentproto", "gh-calls.jsonl")
+}
+
+/** Resolve the counting opt-in from the env. Never throws; default OFF. */
+export function resolveGhCount(env: NodeJS.ProcessEnv = process.env): boolean {
+  return parseWrapGh(env[GH_COUNT_ENV]) === true
+}
 
 /** Parse a raw string into a boolean opt-in, or `undefined` when it isn't a
  *  recognised truthy/falsy token (so a lower-precedence source can decide). */
@@ -149,6 +169,11 @@ export interface GhShimEnvInput {
    *  under these owners get a footer from the shim. */
   ownerOrgs?: readonly string[]
   sep?: string
+  /** Journal path: turns on the counting mode in the shim. */
+  countLog?: string
+  /** `false` = counting only: the shim passes every call through untouched
+   *  (no footer, no side reads). Defaults to true. */
+  provenance?: boolean
 }
 
 /**
@@ -160,8 +185,9 @@ export interface GhShimEnvInput {
 export function buildGhShimEnv(input: GhShimEnvInput): Record<string, string> {
   const env: Record<string, string> = {
     PATH: assembleShimPath(input.shimDir, input.basePath, input.sep),
-    [GH_PROVENANCE_ENABLE_ENV]: "1",
+    [GH_PROVENANCE_ENABLE_ENV]: input.provenance === false ? "0" : "1",
   }
+  if (input.countLog) env[GH_COUNT_LOG_ENV] = input.countLog
   if (input.adapter) env[GH_PROVENANCE_ADAPTER_ENV] = input.adapter
   if (input.model) env[GH_PROVENANCE_MODEL_ENV] = input.model
   if (input.skipRepos && input.skipRepos.length > 0) {
@@ -210,6 +236,12 @@ const ADAPTER_ENV = ${JSON.stringify(GH_PROVENANCE_ADAPTER_ENV)}
 const MODEL_ENV = ${JSON.stringify(GH_PROVENANCE_MODEL_ENV)}
 const SKIP_REPOS_ENV = ${JSON.stringify(GH_PROVENANCE_SKIP_REPOS_ENV)}
 const OWNERS_ENV = ${JSON.stringify(GH_PROVENANCE_OWNERS_ENV)}
+const ENABLE_ENV = ${JSON.stringify(GH_PROVENANCE_ENABLE_ENV)}
+const COUNT_LOG_ENV = ${JSON.stringify(GH_COUNT_LOG_ENV)}
+const BUCKET_TABLE = ${JSON.stringify(GH_BUCKET_TABLE)}
+// Provenance stamping is on unless the daemon installed the shim for counting
+// only ("0"). Absent keeps the historical behaviour.
+const PROVENANCE_ON = process.env[ENABLE_ENV] !== "0"
 
 // Repos (lowercased) that opted out of footers, read on every invocation so a
 // respawned session (or an injected value) is always current.
@@ -252,6 +284,93 @@ const PR_ENDPOINT_RE = /^\\/?repos\\/[^\\/\\s]+\\/[^\\/\\s]+\\/(pulls|issues)\\/
 // print, and never hang the agent's command.
 const SIDE_OPTS = { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30000 }
 
+
+// --- counting mode (opt-in, FAIL-OPEN) ---------------------------------------
+// One JSON line per gh call: session id, sub-command, endpoint TEMPLATE (never
+// the raw path), bucket, exit code, duration. Never an argument value, a body
+// or a token. Every failure here is swallowed: the real gh already ran (or is
+// about to) with the original args, stdio and exit code.
+const OPTS_WITH_VALUE = ["-R", "--repo", "-C", "--hostname", "-H", "--header"]
+const ENDPOINT_WORDS = ["repos", "orgs", "users", "user", "graphql", "rate_limit", "search", "notifications",
+  "pulls", "issues", "actions", "runs", "jobs", "attempts", "logs", "artifacts", "workflows", "commits", "check-runs",
+  "check-suites", "comments", "hooks", "deliveries", "branches", "git", "refs", "contents", "statuses", "status",
+  "files", "reviews", "labels", "dispatches", "merge", "deployments", "releases", "tags", "compare", "code",
+  "repositories", "commit", "pull", "installation", "app", "events", "timeline", "requested_reviewers", "rerun",
+  "cancel", "pending_deployments", "approve", "reactions", "assignees", "milestones", "teams", "members"]
+function classify(argv) {
+  const words = []
+  for (let i = 0; i < argv.length && words.length < 2; i++) {
+    const a = argv[i]
+    if (a.startsWith("-")) { if (OPTS_WITH_VALUE.indexOf(a) >= 0) i++; continue }
+    words.push(a)
+  }
+  if (words[0] === "api" && words[1]) {
+    const p = words[1].replace(/^\\/+/, "").split("?")[0]
+    const key = "api " + p.split("/")[0]
+    if (BUCKET_TABLE[key]) return { command: key, bucket: BUCKET_TABLE[key], words: words }
+    return { command: "api", bucket: BUCKET_TABLE["api"] || "unknown", words: words }
+  }
+  const two = words.slice(0, 2).join(" ")
+  if (BUCKET_TABLE[two]) return { command: two, bucket: BUCKET_TABLE[two], words: words }
+  if (words[0] && BUCKET_TABLE[words[0]]) return { command: words[0], bucket: BUCKET_TABLE[words[0]], words: words }
+  return { command: two || "(none)", bucket: "unknown", words: words }
+}
+// repos/acme/widgets/pulls/42/files -> repos/{owner}/{repo}/pulls/{n}/files.
+// Only known path words survive; anything else (names, shas, tokens) is {x}.
+function endpointTemplate(raw) {
+  if (/^[a-z]+:\\/\\//i.test(raw)) return "(url)"
+  const segs = raw.replace(/^\\/+/, "").split("?")[0].split("/").filter(Boolean)
+  const out = []
+  for (let i = 0; i < segs.length && i < 12; i++) {
+    const g = segs[i]
+    if (i === 0 && g === "repos") { out.push("repos", "{owner}", "{repo}"); i += 2; continue }
+    if (i === 0 && (g === "orgs" || g === "users")) { out.push(g, "{name}"); i += 1; continue }
+    if (/^[0-9]+$/.test(g)) out.push("{n}")
+    else if (ENDPOINT_WORDS.indexOf(g) >= 0) out.push(g)
+    else out.push("{x}")
+  }
+  return out.join("/")
+}
+// First positional after \`api\`, skipping the flags that take a value.
+const API_VALUE_FLAGS = ["-X", "--method", "-f", "-F", "--field", "--raw-field", "-q", "--jq", "-t", "--template",
+  "--input", "--cache", "-H", "--header", "--hostname", "-R", "--repo"]
+function apiEndpointArg(argv) {
+  let seenApi = false
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (!seenApi) { if (!a.startsWith("-")) { if (a !== "api") return null; seenApi = true } else if (OPTS_WITH_VALUE.indexOf(a) >= 0) i++; continue }
+    if (a.startsWith("-")) { if (API_VALUE_FLAGS.indexOf(a) >= 0) i++; continue }
+    return a
+  }
+  return null
+}
+function callRecord(argv, status, ms, side) {
+  const c = classify(argv)
+  const rec = { t: new Date().toISOString(), session: process.env[SESSION_ID_ENV] || null, command: c.command, bucket: c.bucket }
+  if (c.words[0] === "api") {
+    const ep = apiEndpointArg(argv)
+    if (ep) rec.endpoint = endpointTemplate(ep)
+  }
+  rec.exit = typeof status === "number" ? status : null
+  rec.ms = ms
+  if (side) rec.side = true
+  return rec
+}
+function journal(argv, status, ms, side) {
+  try {
+    const file = process.env[COUNT_LOG_ENV]
+    if (!file) return
+    require("node:fs").appendFileSync(file, JSON.stringify(callRecord(argv, status, ms, side)) + "\\n")
+  } catch { /* fail-open: a journal problem never touches the gh call */ }
+}
+// The one place gh is spawned. \`side\` marks the extra calls provenance makes.
+function sp(argv, opts, side) {
+  const t0 = Date.now()
+  const result = spawnSync(realGh, argv, opts)
+  journal(argv, result && typeof result.status === "number" ? result.status : null, Date.now() - t0, side)
+  return result
+}
+
 const args = process.argv.slice(2)
 const shimDir = __dirname
 
@@ -281,9 +400,9 @@ if (!realGh) {
 // footer it already had). Everything else passes straight through to the real
 // gh, exit code and all.
 const positionals = args.filter(a => !a.startsWith("-"))
-const isPrCreate = positionals[0] === "pr" && positionals[1] === "create"
+const isPrCreate = PROVENANCE_ON && positionals[0] === "pr" && positionals[1] === "create"
 let rewrite = null
-try { rewrite = isPrCreate ? null : bodyRewriteTarget(args) } catch { rewrite = null }
+try { rewrite = (isPrCreate || !PROVENANCE_ON) ? null : bodyRewriteTarget(args) } catch { rewrite = null }
 
 function exitFrom(result) {
   if (result.error) {
@@ -299,7 +418,7 @@ if (rewrite) {
   // COSMETIC like the create path: no failure here may touch the exit code.
   let kept = null
   try { kept = readFooter(rewrite) } catch { kept = null }
-  const edit = spawnSync(realGh, args, { stdio: "inherit" })
+  const edit = sp(args, { stdio: "inherit" }, false)
   const editExit = exitFrom(edit)
   try {
     if (editExit === 0 && kept && !repoIsSkipped(kept.repo)) restoreFooter(kept)
@@ -308,13 +427,13 @@ if (rewrite) {
 }
 
 if (!isPrCreate) {
-  const passthrough = spawnSync(realGh, args, { stdio: "inherit" })
+  const passthrough = sp(args, { stdio: "inherit" }, false)
   process.exit(exitFrom(passthrough))
 }
 
 // Targeted: run the real create, capture stdout while echoing it through so
 // the user still sees gh's own output (it prints the PR URL there).
-const run = spawnSync(realGh, args, { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] })
+const run = sp(args, { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] }, false)
 const stdout = run.stdout || ""
 if (stdout) process.stdout.write(stdout)
 const exitCode = exitFrom(run)
@@ -365,7 +484,7 @@ function buildFooter() {
 function stampFooter(parsed) {
   // Read the current body via the real gh; append the footer once (idempotent
   // by MARKER, so a retry never stacks a second one).
-  const view = spawnSync(realGh, ["pr", "view", parsed.url, "--json", "body", "-q", ".body"], { encoding: "utf8" })
+  const view = sp(["pr", "view", parsed.url, "--json", "body", "-q", ".body"], { encoding: "utf8" }, true)
   if (view.status !== 0) return
   let body = typeof view.stdout === "string" ? view.stdout : ""
   if (body.endsWith("\\n")) body = body.slice(0, -1)
@@ -376,7 +495,7 @@ function stampFooter(parsed) {
   const apiArgs = ["api"]
   if (parsed.host && parsed.host !== "github.com") apiArgs.push("--hostname", parsed.host)
   apiArgs.push(apiPath, "-X", "PATCH", "-f", "body=" + newBody)
-  spawnSync(realGh, apiArgs, { stdio: "ignore" })
+  sp(apiArgs, { stdio: "ignore" }, true)
 }
 
 // --- body rewrite: keep the footer (mirrors pr-provenance.ts's hasProvenanceFooter) ---
@@ -448,7 +567,7 @@ function readFooter(target) {
     if (target.selector !== null) viewArgs.push(target.selector)
     if (target.repo) viewArgs.push("-R", target.repo)
     viewArgs.push("--json", "url,body")
-    const view = spawnSync(realGh, viewArgs, SIDE_OPTS)
+    const view = sp(viewArgs, SIDE_OPTS, true)
     if (view.status !== 0) return null
     const pr = JSON.parse(view.stdout)
     const loc = parsePrUrl(String(pr.url || ""))
@@ -466,14 +585,14 @@ function readFooter(target) {
     // \`repos/{owner}/{repo}/...\` is gh's "current repo" placeholder form: resolve
     // it to the real owner/name so the ownership test sees the actual repo.
     if (repo.indexOf("{") >= 0) {
-      const cur = spawnSync(realGh, ["repo", "view", "--json", "owner,name"], SIDE_OPTS)
+      const cur = sp(["repo", "view", "--json", "owner,name"], SIDE_OPTS, true)
       try {
         const r = JSON.parse(cur.stdout)
         repo = cur.status === 0 && r.owner && r.name ? repoKey(r.owner.login || r.owner, r.name) : ""
       } catch { repo = "" }
     }
     host = target.hostname ? ["--hostname", target.hostname] : []
-    const get = spawnSync(realGh, ["api", ...host, apiPath], SIDE_OPTS)
+    const get = sp(["api", ...host, apiPath], SIDE_OPTS, true)
     if (get.status !== 0) return null
     body = JSON.parse(get.stdout).body
   }
@@ -484,13 +603,13 @@ function readFooter(target) {
 // After a successful rewrite: if the new body lost the footer, append that
 // exact footer back (the shape buildFooter emits) with one PATCH.
 function restoreFooter(kept) {
-  const get = spawnSync(realGh, ["api", ...kept.host, kept.apiPath], SIDE_OPTS)
+  const get = sp(["api", ...kept.host, kept.apiPath], SIDE_OPTS, true)
   if (get.status !== 0) return
   const raw = JSON.parse(get.stdout).body
   const body = typeof raw === "string" ? raw : ""
   if (FOOTER_RE.test(body)) return
   const newBody = body.replace(/\\n+$/, "") + "\\n\\n---\\n" + kept.footer
-  spawnSync(realGh, ["api", ...kept.host, kept.apiPath, "-X", "PATCH", "-f", "body=" + newBody], { ...SIDE_OPTS, stdio: "ignore" })
+  sp(["api", ...kept.host, kept.apiPath, "-X", "PATCH", "-f", "body=" + newBody], { ...SIDE_OPTS, stdio: "ignore" }, true)
 }
 `
 }
