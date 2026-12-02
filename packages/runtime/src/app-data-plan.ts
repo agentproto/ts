@@ -113,6 +113,15 @@ export function configuredAppDataDir(appId: string): string | undefined {
   return configuredDataDirs?.[appId]
 }
 
+/** Every configured per-app override (`apps.dataDirs`), already
+ *  `~`-expanded and absolute — a copy, so a caller cannot mutate the plan.
+ *  Empty when the config sets none. The config-load audit re-checks each
+ *  entry against the forbidden-locations control
+ *  (app-data-location.ts). */
+export function configuredAppDataDirs(): Record<string, string> {
+  return { ...(configuredDataDirs ?? {}) }
+}
+
 /** The configured state root (`apps.stateRoot`), `~`-expanded and absolute.
  *  Undefined when the config sets none — callers then default to
  *  `<daemon dir>/app-state` next to `apps.json`. */

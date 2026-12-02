@@ -67,7 +67,7 @@ error naming the path, same as before this existed.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--data-dir <path>` | see below | Where the app's durable data — everything `app_data_read` / `app_data_write` / `app_data_list` touch — lives. Absolute, `~`-relative, or relative to `<appDir>`. This is what keeps multi-GB generated output out of the app's source tree. |
+| `--data-dir <path>` | see below | Where the app's durable data — everything `app_data_read` / `app_data_write` / `app_data_list` touch — lives. Absolute, `~`-relative, or relative to `<appDir>` (a path that lands inside the app's code dir is a forbidden location — see below). This is what keeps multi-GB generated output out of the app's source tree. |
 
 The registered **data dir** is resolved by the AIP-53 data plan, in order:
 `--data-dir` → the operator's `apps.dataDirs.<appId>` config key → the
@@ -79,6 +79,18 @@ follows the same precedence. The APP.md `data.dir` frontmatter hint no
 longer places data — it only names the app's legacy data location inside
 its code dir. Local and remote installs share the same default; only an
 explicit `--data-dir` or the config keys override it.
+
+Whatever level produced it, the resolved dir goes through the AIP-53
+**forbidden-locations** control, after symbolic links are resolved: a dir
+inside the app's code dir (a reinstall replaces that tree), inside a git
+working tree (a `.git` file or directory at an ancestor), or inside a
+temporary directory (`/tmp`, `/var/folders`, `os.tmpdir()`) is refused,
+with the violated rule named in the error. The same control re-checks
+every configured root and every `apps.dataDirs` entry when the daemon
+loads its config, and audits existing installs: an app recorded in a
+forbidden location is not broken — it keeps running, flagged
+`data-location-unsafe` in `app_list` and `daemon_health`, until its data
+is relocated.
 
 How paths resolve against it (the daemon's rule, `packages/runtime/src/app-data.ts`):
 

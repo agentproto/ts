@@ -227,9 +227,20 @@ interface AppRegistryState {
  *  later removed), so its agents and workflows cannot load until it is
  *  reinstalled from a live checkout. A `dir-missing` record the daemon
  *  healed on its own is no longer an issue; the repair is reported apart,
- *  as an {@link AppRegistryRepair}. */
+ *  as an {@link AppRegistryRepair}. `data-location-unsafe` is reported by the
+ *  config-load audit (`auditAppDataLocations`, app-data-location.ts): the
+ *  app's recorded `dataDir`/`stateDir` (or a configured root / `apps.dataDirs`
+ *  entry, `appId` null then) sits in an AIP-53 forbidden location — under the
+ *  app's code dir, inside a git working tree or inside a temporary
+ *  directory. It never blocks anything: the app keeps running, with the
+ *  alert, until a relocation moves it out. Only a SUCCESSFUL reinstall
+ *  clears it: the install-time control re-runs on the recorded path too,
+ *  so a bare reinstall of a pre-control install is itself refused — the
+ *  record and its alert stand until the data is relocated or an explicit
+ *  clean `dataDir` is given. In that kind `dir` carries the offending
+ *  data/state path, not the code dir. */
 export interface AppRegistryIssue {
-  readonly kind: "dropped" | "incomplete" | "dir-missing"
+  readonly kind: "dropped" | "incomplete" | "dir-missing" | "data-location-unsafe"
   readonly appId: string | null
   readonly dir: string | null
   readonly problems: readonly string[]
@@ -252,6 +263,11 @@ export interface AppRegistry {
   /** Records that loaded partial or malformed, plus installed apps whose
    *  `dir` is gone (see {@link AppRegistryIssue}). */
   listIssues(): AppRegistryIssue[]
+  /** Replace the whole `data-location-unsafe` issue set with the findings of
+   *  the config-load audit (`auditAppDataLocations`, app-data-location.ts)
+   *  — idempotent across re-runs of the audit. Per-app entries are cleared
+   *  by `upsertApp`/`removeApp` like every other issue kind. */
+  setDataLocationIssues(issues: readonly Omit<AppRegistryIssue, "kind">[]): void
   /** Insert or, keyed by `appId`, fully replace an installed-app record. */
   upsertApp(
     input: Omit<InstalledApp, "installedAt" | "updatedAt">,
@@ -449,12 +465,21 @@ export function createAppRegistry(opts?: {
     if (shouldPersist) saveState(state, persistPath)
   }
 
+  // The `data-location-unsafe` set the config-load audit owns, kept apart
+  // from the load-time `issues` so the audit can replace it wholesale on
+  // each re-run without touching dropped/incomplete records.
+  const dataLocationIssues: AppRegistryIssue[] = []
+
   return {
     listIssues() {
       const dirMissing: AppRegistryIssue[] = state.apps
         .filter(a => !existsSync(a.dir))
         .map(a => ({ kind: "dir-missing", appId: a.appId, dir: a.dir, problems: [`dir no longer exists: ${a.dir}`] }))
-      return [...issues.map(i => ({ ...i })), ...dirMissing]
+      return [...issues.map(i => ({ ...i })), ...dataLocationIssues.map(i => ({ ...i })), ...dirMissing]
+    },
+    setDataLocationIssues(reported) {
+      dataLocationIssues.splice(0)
+      dataLocationIssues.push(...reported.map(i => ({ ...i, kind: "data-location-unsafe" as const })))
     },
     upsertApp(input) {
       const now = new Date().toISOString()
@@ -473,6 +498,9 @@ export function createAppRegistry(opts?: {
       else state.apps[idx] = record
       for (let i = issues.length - 1; i >= 0; i--) {
         if (issues[i]!.appId === input.appId) issues.splice(i, 1)
+      }
+      for (let i = dataLocationIssues.length - 1; i >= 0; i--) {
+        if (dataLocationIssues[i]!.appId === input.appId) dataLocationIssues.splice(i, 1)
       }
       persist()
       return record
@@ -495,6 +523,9 @@ export function createAppRegistry(opts?: {
       const [removed] = state.apps.splice(idx, 1)
       for (let i = issues.length - 1; i >= 0; i--) {
         if (issues[i]!.appId === appId) issues.splice(i, 1)
+      }
+      for (let i = dataLocationIssues.length - 1; i >= 0; i--) {
+        if (dataLocationIssues[i]!.appId === appId) dataLocationIssues.splice(i, 1)
       }
       persist()
       return removed

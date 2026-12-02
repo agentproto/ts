@@ -69,6 +69,7 @@ export const appToolDoc = defineToolFamilyDoc({
         "Give exactly one source (`dir`, `url` or `file`); any other combination is refused.",
         "`ref`, `subdir` and `sha` only apply to a git `url`; `sha256` only to a `.agentapp`. A `.agentapp` never runs a UI build, and a git app builds only with `allowBuild: true`.",
         "A `dir` inside a linked git worktree is refused for an app already installed from a live directory unless `repoint: true`, because the worktree disappears with its branch.",
+        "Whatever level of the data plan produced it, a `dataDir` inside a forbidden location is refused with the violated rule named: inside the app's code dir (a reinstall replaces that tree), inside a git working tree, or inside a temporary directory. An install recorded in a forbidden location before the control is not broken: it keeps running, flagged `data-location-unsafe` in `registryProblems` until it is relocated.",
         "Every tool id used by a WORKFLOW.md step must be dispatchable by the daemon; missing ones are all reported at once and nothing is installed.",
       ],
       aip: [53],
@@ -102,7 +103,7 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "List installed apps", args: {}, outcome: "Compact entries (`appId`, `name`, `version`, `dir`, `dataDir`, agent and workflow ids, latest 20 runs) with `runCount`." },
         { label: "Full records", args: { full: true, limit: 10 }, outcome: "Complete installed records including `ui`, artifact and skill details." },
       ],
-      returns: "`appId` and `runs[].appRunId` for `app_status`; `dirMissing: true` flags an install whose directory is gone; `unmetRequires` shows dependencies that do not hold.",
+      returns: "`appId` and `runs[].appRunId` for `app_status`; `dirMissing: true` flags an install whose directory is gone; `unmetRequires` shows dependencies that do not hold; `registryProblems` carries registry issues — an install whose data dir sits in a forbidden location (under its code dir, in a git working tree, in a temp dir) shows a `data-location-unsafe` alert there and keeps running until relocated.",
       pitfalls: ["Only the latest 20 runs are listed per app; read an older run directly with `app_status {appRunId}`."],
     },
     app_apply: {

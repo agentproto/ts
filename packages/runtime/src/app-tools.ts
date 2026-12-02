@@ -81,6 +81,7 @@ import type { AgentAdapterResolver } from "./http-server.js"
 import type { WorkflowRunner } from "./workflow-runner.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./app-registry.js"
 import { appDataPlanDir, configuredAppDataDir } from "./app-data-plan.js"
+import { checkDataLocation } from "./app-data-location.js"
 import { mintAppLinkToken, validateGenericLinkClaims } from "./app-link-token.js"
 import { DAEMON_TOOL_NAMES } from "./daemon-tool-names.generated.js"
 import {
@@ -1702,7 +1703,11 @@ export interface PerformInstallOptions {
  * hint no longer places data — it names the legacy location inside the
  * code dir for a future relocation, nothing else. Always absolute. A path
  * that exists but is not a directory is rejected; a missing one is fine —
- * `app_data_write` creates it lazily.
+ * `app_data_write` creates it lazily. Whatever level produced it, the
+ * resolved dir then goes through the AIP-53 forbidden-locations control
+ * (`checkDataLocation`): inside the app's code dir, inside a git working
+ * tree or inside a temporary directory is refused, with the violated rule
+ * named in the error.
  */
 export async function resolveInstallDataDir(input: {
   appId: string
@@ -1721,6 +1726,8 @@ export async function resolveInstallDataDir(input: {
   } catch {
     // Missing is fine — created on first write.
   }
+  const location = await checkDataLocation(dataDir, { appDir: input.dir })
+  if (!location.ok) return { ok: false, error: location.message }
   return { ok: true, dataDir }
 }
 

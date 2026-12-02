@@ -1270,6 +1270,7 @@ import { registerQuotaStatusTool } from "./quota-status-tool.js"
 import { registerMemoryTools, resolveMemoryCaller } from "./memory-tools.js"
 import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory-stores.js"
 import { setAppDataPlan, configuredAppStateRoot } from "./app-data-plan.js"
+import { auditAppDataLocations } from "./app-data-location.js"
 import { respawnMemoryProjection } from "./memory-digest.js"
 import { buildRouteAwareLaunchConfig } from "./launch-config.js"
 import { registerToolHelpTool } from "./tool-help-mcp.js"
@@ -3772,6 +3773,16 @@ export async function createGateway(
     persist,
     ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
   })
+
+  // AIP-53 forbidden locations, config-load half: re-check the effective
+  // data root, the configured state root and every `apps.dataDirs` entry,
+  // and audit every installed app's recorded data/state dirs — once here,
+  // never per start. A finding never blocks: it lands in the registry as a
+  // `data-location-unsafe` issue (app_list's registryProblems,
+  // daemon_health's appRegistryIssues) and the app keeps running with the
+  // alert until a relocation moves it out; the install-time control
+  // (resolveInstallDataDir) refuses new placements.
+  await auditAppDataLocations(appRegistry)
 
   // ONE service-owner store per gateway (TS-18). `registerAppTools` upserts
   // owners on install/reinstall and the boot re-ensure reads + replaces them;
