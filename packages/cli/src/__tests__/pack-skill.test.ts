@@ -9,7 +9,7 @@
  *    not rebuild. Tests use os.tmpdir() so they never touch the real `.skills/`.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
@@ -19,6 +19,12 @@ import { fileURLToPath } from "node:url"
 import { dirname } from "node:path"
 
 import { bumpSemver } from "../commands/pack.js"
+
+// Every integration test spawns the built CLI once or twice (each spawn capped
+// at 15 s by spawnSync below). On a loaded CI runner one spawn has taken 5-8 s,
+// so vitest's 5 s default timed these out while the CLI was working fine (main
+// run 46777291325, shard 5). Give the file room for two capped spawns.
+vi.setConfig({ testTimeout: 30_000 })
 
 // ── repo root ────────────────────────────────────────────────────────────
 
@@ -275,7 +281,7 @@ describe("agentproto pack skill (resync vs bump)", () => {
     await rm(tmp, { recursive: true, force: true }).catch(() => {})
   })
 
-  it("same-version resync overwrites existing pack directory", { timeout: 20_000 }, async () => {
+  it("same-version resync overwrites existing pack directory", async () => {
     const { manifestPath, outDir, packName } = await createFixture(tmp)
 
     // First generation
@@ -309,7 +315,7 @@ describe("agentproto pack skill (resync vs bump)", () => {
     expect(versionDirs.length).toBe(1)
   })
 
-  it("--bump patch creates a new version directory, old stays", { timeout: 20_000 }, async () => {
+  it("--bump patch creates a new version directory, old stays", async () => {
     const { manifestPath, outDir, packName } = await createFixture(tmp)
 
     // Generate version 1.0.0
