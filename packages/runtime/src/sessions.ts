@@ -12170,6 +12170,17 @@ export function createSessionsRegistry(opts?: {
           const tagged = tagLimitErrorWithWallet(evt.error.message, rt.desc.accessProfile)
           if (tagged !== evt.error.message) evt = { ...evt, error: { ...evt.error, message: tagged } }
         }
+        // An interrupted turn must read `cancelled` even when the adapter — or a
+        // sandbox proxy relaying the box's own record — reports `completed` for
+        // the turn the interrupt cut short. The proxy already flips this when
+        // the box confirms the turn was busy, but a box that answers the
+        // interrupt request after its turn-end is already queued can report
+        // `wasBusy: false`; the host knows it interrupted a live turn (it only
+        // sets `interruptRequested` for one), so it is the reliable place to
+        // enforce the contract. See #3081.
+        if (evt.kind === "turn-end" && evt.reason === "completed" && rt.interruptRequested) {
+          evt = { ...evt, reason: "cancelled" }
+        }
         transcriptWriter.recordEvent(rt.desc.id, evt)
         projectEvent(rt, evt)
         if (switchCandidate && !switchLearned && isModelSwitchAcknowledgement(evt)) {
