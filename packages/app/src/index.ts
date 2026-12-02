@@ -67,7 +67,7 @@ export {
   DEFAULT_SERVICE_IDLE_STOP_MS,
   DEFAULT_SERVICE_START_TIMEOUT_MS,
 } from "./manifest-fields.js"
-export { appConfigExampleName, DEFAULT_APP_CONFIG_FILE } from "./app-config.js"
+export { isSafeAppRelativePath, APP_RELATIVE_FILE_PATTERN } from "./app-config.js"
 export type { ServiceListResult } from "./manifest-fields.js"
 export {
   packApp,
@@ -114,6 +114,7 @@ export type {
   AppDevLaunchConfig,
   AppBoundariesDefinition,
   AppDataDefinition,
+  AppConfigDefinition,
   AppDevDefinition,
   AppRoutineDecl,
   AppEventDecl,

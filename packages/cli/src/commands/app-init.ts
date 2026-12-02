@@ -29,7 +29,7 @@ import { parseArgs } from "node:util"
 
 import matter from "gray-matter"
 import { scaffoldApp } from "create-agentproto-app/scaffold"
-import { appConfigExampleName, loadAppHandle } from "@agentproto/app"
+import { loadAppHandle } from "@agentproto/app"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { DAEMON_TOOL_NAMES } from "@agentproto/runtime/daemon-tool-names"
 
@@ -167,7 +167,7 @@ interface AppFrontmatterDigest {
   readonly workflows: ReadonlyArray<{ readonly id: string; readonly path: string }>
   readonly uiTools: readonly string[] | undefined
   readonly dataDir: string | undefined
-  readonly dataConfig: string | undefined
+  readonly dataConfig: { readonly example: string; readonly file: string } | undefined
   readonly verifyCommand: string | undefined
 }
 
@@ -211,11 +211,16 @@ async function readFrontmatter(
   }
 
   let dataDir: string | undefined
-  let dataConfig: string | undefined
+  let dataConfig: { readonly example: string; readonly file: string } | undefined
   const declaredData = data.data
   if (isRecord(declaredData)) {
     dataDir = asString(declaredData.dir)
-    dataConfig = asString(declaredData.config)
+    const rawConfig = declaredData.config
+    if (isRecord(rawConfig)) {
+      const example = asString(rawConfig.example)
+      const file = asString(rawConfig.file)
+      if (example !== undefined && file !== undefined) dataConfig = { example, file }
+    }
   }
 
   let verifyCommand: string | undefined
@@ -388,30 +393,29 @@ export async function collectAppFindings(appDir: string): Promise<{
     // the code dir, and the REAL config must NOT sit in the code dir unless
     // git ignores it (it belongs in the data dir).
     if (fm.dataConfig !== undefined) {
-      const configFile = fm.dataConfig
-      const exampleName = appConfigExampleName(configFile)
-      const examplePath = join(appDir, exampleName)
+      const { example, file } = fm.dataConfig
+      const examplePath = join(appDir, example)
       if (!(await pathExists(examplePath))) {
         findings.push({
           scope: "data.config",
           level: "error",
           message:
-            `data.config '${configFile}' is declared but its example ${examplePath} is missing. ` +
-            `Ship ${exampleName} in the app's code dir.`,
+            `data.config.example '${example}' is declared but ${examplePath} is missing. ` +
+            `Ship the example in the app's code dir.`,
         })
       }
-      const realPath = join(appDir, configFile)
+      const realPath = join(appDir, file)
       if (
         (await pathExists(realPath)) &&
-        !(await isGitIgnored(appDir, configFile))
+        !(await isGitIgnored(appDir, file))
       ) {
         findings.push({
           scope: "data.config",
           level: "error",
           message:
-            `data.config '${configFile}' exists in the app's code dir (${realPath}) and is not git-ignored. ` +
-            `The real config belongs in the data dir; only the example (${exampleName}) belongs in code. ` +
-            `Move it out or add '${configFile}' to .gitignore.`,
+            `data.config.file '${file}' exists in the app's code dir (${realPath}) and is not git-ignored. ` +
+            `The real config belongs in the data dir; only the example (${example}) belongs in code. ` +
+            `Move it out or add '${file}' to .gitignore.`,
         })
       }
     }

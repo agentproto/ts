@@ -28,7 +28,7 @@ import matter from "gray-matter"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
-import { appConfigExampleName, exposedToolName, loadAppHandle, loadAppBundledTools, parseExposedTools, peekAppUi, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
+import { exposedToolName, loadAppHandle, loadAppBundledTools, parseExposedTools, peekAppUi, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
 import { isAppConfigPending, seedAppConfigExample } from "./app-config.js"
 import { ensureAppUiBuilt } from "./app-ui-build.js"
 import { gatewayToolRefusal } from "./tool-deny-gate.js"
@@ -1882,14 +1882,13 @@ export async function performInstall(
   // install with a clear message when the example is missing.
   const dataConfig = handle.data?.config
   if (dataConfig !== undefined) {
-    const exampleName = appConfigExampleName(dataConfig)
-    const examplePath = join(dir, exampleName)
+    const examplePath = join(dir, dataConfig.example)
     if (!existsSync(examplePath)) {
       return {
         ok: false,
         error:
-          `app_install: data.config "${dataConfig}" is declared but its example "${examplePath}" is missing. ` +
-          `Ship ${exampleName} in the app's code dir (the real ${dataConfig} belongs in the data dir, never in code).`,
+          `app_install: data.config.example "${dataConfig.example}" is declared but "${examplePath}" is missing. ` +
+          `Ship the example in the app's code dir (the real data.config.file "${dataConfig.file}" belongs in the data dir, never in code).`,
       }
     }
   }
@@ -2145,7 +2144,7 @@ export async function performInstall(
       seedAppConfigExample({
         dir,
         dataDir: appDataPlaneDir(record, "data"),
-        configFile: dataConfig,
+        config: dataConfig,
       })
     }
   }
@@ -3243,7 +3242,7 @@ export function registerAppTools(
     ...(app.dirMissing ? { dirMissing: true } : {}),
     ...(app.operatorReadGrants ? { operatorReadGrants: app.operatorReadGrants } : {}),
     ...(app.registryProblems ? { registryProblems: app.registryProblems } : {}),
-    ...(app.dataConfig !== undefined ? { configFile: app.dataConfig } : {}),
+    ...(app.dataConfig !== undefined ? { configFile: app.dataConfig.file } : {}),
     ...(app.configPending ? { configPending: true } : {}),
     ...(app.unmetRequires ? { unmetRequires: app.unmetRequires } : {}),
     agents: app.agents.map(a => a.id),

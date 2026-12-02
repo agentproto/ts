@@ -37,9 +37,9 @@ const EXAMPLE_JSON = JSON.stringify({ example: true }, null, 2) + "\n"
 
 async function emitConfigApp(
   appDir: string,
-  opts: { config?: string; example?: boolean } = {},
+  opts: { example?: boolean } = {},
 ): Promise<void> {
-  const config = opts.config ?? "config.json"
+  const config = { example: "config.example.json", file: "config.json" }
   await defineApp({
     id: "@t/config-app",
     name: "Config App",
@@ -79,7 +79,10 @@ describe("app config helpers", () => {
     const appDir = join(root, "app")
     await emitConfigApp(appDir)
     const dataDir = join(root, "data")
-    const app = { dataConfig: "config.json", dir: appDir }
+    const app = {
+      dataConfig: { example: "config.example.json", file: "config.json" },
+      dir: appDir,
+    }
 
     expect(isAppConfigPending(app, dataDir)).toBe(true)
 
@@ -93,16 +96,42 @@ describe("app config helpers", () => {
     expect(isAppConfigPending({ dataConfig: undefined, dir: appDir }, dataDir)).toBe(false)
   })
 
+  it("rejects an unsafe data.config path (absolute or ..)", () => {
+    const agent = defineAgent({
+      schema: "agent/v1",
+      id: "worker",
+      description: "A worker agent.",
+      model: "claude-sonnet-5",
+    })
+    expect(() =>
+      defineApp({
+        id: "@t/unsafe-config",
+        name: "Unsafe",
+        data: { dir: "data", config: { example: "../escape.json", file: "config.json" } },
+        agents: [{ agent, body: "You do the thing." }],
+      }),
+    ).toThrow(/data\.config/)
+    expect(() =>
+      defineApp({
+        id: "@t/unsafe-config",
+        name: "Unsafe",
+        data: { dir: "data", config: { example: "config.example.json", file: "/etc/passwd" } },
+        agents: [{ agent, body: "You do the thing." }],
+      }),
+    ).toThrow(/data\.config/)
+  })
+
   it("seeds the example without overwriting an existing real file", async () => {
     const appDir = join(root, "app")
     await emitConfigApp(appDir)
     const dataDir = join(root, "data")
 
-    expect(seedAppConfigExample({ dir: appDir, dataDir, configFile: "config.json" })).toBe(true)
+    const config = { example: "config.example.json", file: "config.json" }
+    expect(seedAppConfigExample({ dir: appDir, dataDir, config })).toBe(true)
     expect(await readFile(join(dataDir, "config.json"), "utf8")).toBe(EXAMPLE_JSON)
 
     await writeFile(join(dataDir, "config.json"), '{"mine":1}', "utf8")
-    expect(seedAppConfigExample({ dir: appDir, dataDir, configFile: "config.json" })).toBe(false)
+    expect(seedAppConfigExample({ dir: appDir, dataDir, config })).toBe(false)
     expect(await readFile(join(dataDir, "config.json"), "utf8")).toBe('{"mine":1}')
   })
 })
@@ -133,7 +162,10 @@ describe("install", () => {
     expect(res.ok).toBe(true)
     if (!res.ok) return
 
-    expect(res.record.dataConfig).toBe("config.json")
+    expect(res.record.dataConfig).toEqual({
+      example: "config.example.json",
+      file: "config.json",
+    })
     const dataDir = res.record.dataDir
     expect(dataDir).toBeDefined()
     const realPath = join(dataDir!, "config.json")

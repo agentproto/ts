@@ -56,6 +56,7 @@ import type {
 import { defineApp } from "./define-app.js"
 import { boundariesError } from "./boundaries.js"
 import { AppLoadError } from "./errors.js"
+import { isSafeAppRelativePath } from "./app-config.js"
 import { loadAppBundledTools } from "./load-app-tools.js"
 import { normalizeManifestFields } from "./manifest-fields.js"
 
@@ -295,12 +296,26 @@ function parseAppFrontmatter(data: Record<string, unknown>, appPath: string): Ap
     if (
       typeof d !== "object" ||
       d === null ||
-      (d.dir !== undefined && (typeof d.dir !== "string" || d.dir.trim() === "")) ||
-      (d.config !== undefined && (typeof d.config !== "string" || d.config.trim() === ""))
+      (d.dir !== undefined && (typeof d.dir !== "string" || d.dir.trim() === ""))
     ) {
       throw new AppLoadError(
-        `'${appPath}': frontmatter 'data' must be an object whose optional 'dir' and 'config' are non-empty strings.`,
+        `'${appPath}': frontmatter 'data' must be an object whose optional 'dir' is a non-empty string.`,
       )
+    }
+    if (d.config !== undefined) {
+      const c = d.config as { example?: unknown; file?: unknown } | null
+      if (
+        typeof c !== "object" ||
+        c === null ||
+        typeof c.example !== "string" ||
+        !isSafeAppRelativePath(c.example) ||
+        typeof c.file !== "string" ||
+        !isSafeAppRelativePath(c.file)
+      ) {
+        throw new AppLoadError(
+          `'${appPath}': frontmatter 'data.config' must be an object '{ example, file }' whose 'example' (code dir) and 'file' (data dir) are app-relative paths (no absolute path, no '..').`,
+        )
+      }
     }
   }
   if (data.externalReadRoots !== undefined) {

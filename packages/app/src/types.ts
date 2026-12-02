@@ -569,15 +569,21 @@ export type AppSetupStep =
 export interface AppDataDefinition {
   readonly dir?: string
   /**
-   * Name of the app's configuration file, RELATIVE to the data dir
-   * (`"config.json"` by default when omitted). The EXAMPLE that ships in
-   * the app's code dir is derived from this name by inserting `.example`
-   * before the extension (`config.json` -> `config.example.json`, see
-   * {@link appConfigExampleName}). Only the example belongs in code and in
-   * git; the real file is resolved in the DATA dir, seeded from the example
-   * on first initialization and never committed.
+   * The config file pair (canonical AIP-53 shape): `example` is the EXAMPLE
+   * tracked in the app's code dir, `file` is the REAL config resolved in the
+   * data dir, seeded from the example on first initialization and never
+   * committed. Both are app-relative paths (no absolute path, no `..`).
+   * Only the example belongs in code and in git.
    */
-  readonly config?: string
+  readonly config?: AppConfigDefinition
+}
+
+/** The `data.config` pair (see {@link AppDataDefinition.config}). */
+export interface AppConfigDefinition {
+  /** The config example file, tracked in the code dir (app-relative). */
+  readonly example: string
+  /** The real config file (app-relative), resolved in the data dir. */
+  readonly file: string
 }
 
 /** Where an app may run. Semantics only — nothing schedules on it yet. */

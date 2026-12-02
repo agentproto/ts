@@ -1,26 +1,22 @@
 /**
- * App config filename helpers for the `data.config` declaration (AIP-53).
+ * Helpers for the `data.config` declaration (AIP-53), the
+ * "example followed, real config ignored" rule.
  *
- * The rule is "example followed, real config ignored": the app ships a
- * committed EXAMPLE in its code dir (`config.example.json`) and reads the
- * REAL config from its data dir (`<dataDir>/config.json`). This module owns
- * the one naming convention both the install path (seeds the example) and
- * `app validate` (forbids a real config in code) must agree on.
+ * `data.config` is the `{ example, file }` pair the canonical APP schema
+ * defines: `example` is tracked in the app's code dir, `file` is the real
+ * config resolved in the data dir (seeded from the example on first
+ * initialization, never committed). Both must be app-relative paths: no
+ * absolute path and no `..` segment, exactly the schema's pattern, so a
+ * resolver can never escape the code or data root.
  */
 
-/** The config filename assumed when `data.config` is absent. */
-export const DEFAULT_APP_CONFIG_FILE = "config.json" as const
+/** The canonical AIP-53 `data.config.example` / `.file` pattern: relative,
+ *  non-empty, no leading slash, no `..` path segment, no trailing space. */
+export const APP_RELATIVE_FILE_PATTERN =
+  /^(?![\\/])(?!(?:.*[/\\])?\.\.(?:[/\\]|$)).+\S$/;
 
-/**
- * Derive the example filename from a config filename by inserting `.example`
- * before its final extension: `config.json` -> `config.example.json`,
- * `settings.prod.json` -> `settings.prod.example.json`. A name with no
- * extension (or a dotfile, whose only dot starts the basename) gets
- * `.example` appended: `config` -> `config.example`.
- */
-export function appConfigExampleName(configFile: string): string {
-  const slash = Math.max(configFile.lastIndexOf("/"), configFile.lastIndexOf("\\"))
-  const dot = configFile.lastIndexOf(".")
-  if (dot <= slash + 1) return `${configFile}.example`
-  return `${configFile.slice(0, dot)}.example${configFile.slice(dot)}`
+/** Whether `value` is a safe app-relative file path (see
+ *  {@link APP_RELATIVE_FILE_PATTERN}). */
+export function isSafeAppRelativePath(value: string): boolean {
+  return APP_RELATIVE_FILE_PATTERN.test(value);
 }
