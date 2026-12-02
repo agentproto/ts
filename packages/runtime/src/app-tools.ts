@@ -21,14 +21,14 @@
 
 import { getDeviceAccessStore } from "./device-access.js"
 import { existsSync } from "node:fs"
-import { readFile, readdir, stat } from "node:fs/promises"
+import { cp, mkdir, readFile, readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import matter from "gray-matter"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
-import { exposedToolName, loadAppHandle, loadAppBundledTools, parseExposedTools, peekAppUi, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
+import { dataDictionaryPath, exposedToolName, loadAppHandle, loadAppBundledTools, parseDataDictionary, parseExposedTools, peekAppUi, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
 import { isAppConfigPending, seedAppConfigExample } from "./app-config.js"
 import { ensureAppUiBuilt } from "./app-ui-build.js"
 import { gatewayToolRefusal } from "./tool-deny-gate.js"
@@ -1827,6 +1827,8 @@ export async function performInstall(
       services?: AppServiceInstallReport
       /** `requires.apps` entries that do not hold yet; each grants nothing until it does. */
       unmetRequires?: UnmetRequirement[]
+      /** Non-fatal install alerts (e.g. an existing app whose DATA.md is not readable yet). */
+      warnings?: string[]
     }
   | { ok: false; error: string }
 > {
@@ -1926,6 +1928,41 @@ export async function performInstall(
   }
 
   const installed = appRegistry.getApp(handle.id)
+
+  // AIP-53 data dictionary: an app that declares a `data` block must ship a
+  // readable DATA.md. A NEW install is refused when it does not; an app that
+  // is ALREADY installed keeps its installation and only gets an alert
+  // (`warn`), because the dictionary rollout must not brick existing apps
+  // whose DATA.md has not been written yet (re-run them into compliance by
+  // writing the file and reinstalling). No `data` block = no requirement.
+  const installWarnings: string[] = []
+  if (handle.data !== undefined) {
+    const dictionaryRel = dataDictionaryPath(handle.data)
+    let dictionaryProblem: string | undefined
+    try {
+      const dictionarySource = await readFile(join(dir, dictionaryRel), "utf8")
+      const parsed = parseDataDictionary(dictionarySource)
+      if (!parsed.ok) dictionaryProblem = parsed.error
+    } catch {
+      dictionaryProblem = `${dictionaryRel} is missing or unreadable`
+    }
+    if (dictionaryProblem !== undefined) {
+      if (installed === undefined) {
+        return {
+          ok: false,
+          error:
+            `app_install: this app declares a 'data' block but its data dictionary '${dictionaryRel}' ` +
+            `is not readable (${dictionaryProblem}). Ship a readable DATA.md, or remove the 'data' block.`,
+        }
+      }
+      const warning =
+        `data dictionary '${dictionaryRel}' is not readable (${dictionaryProblem}); ` +
+        "keeping the existing installation and leaving writes unchecked until it is written."
+      installWarnings.push(warning)
+      console.warn(`app_install: ${handle.id}: ${warning}`)
+    }
+  }
+
   if (
     installed !== undefined &&
     opts?.allowWorktreeRepoint !== true &&
@@ -2111,6 +2148,7 @@ export async function performInstall(
   // failing obscurely on the first install". A record already initialized
   // (a reinstall) keeps its `dataRootId` and is not re-initialized here;
   // the per-call guard owns its data from there on.
+  let dataRootAvailable = true
   if (record.dataRootId === undefined) {
     let dataReady = false
     try {
@@ -2124,6 +2162,7 @@ export async function performInstall(
         // init-root command) so `app_list` reports the app as
         // data-unavailable right away instead of waiting for the boot/next
         // sweep audit pass. The next audit re-reports it wholesale.
+        dataRootAvailable = false
         appRegistry.addDataAvailabilityIssue({
           kind: "data-unavailable",
           appId: record.appId,
@@ -2146,6 +2185,23 @@ export async function performInstall(
         dataDir: appDataPlaneDir(record, "data"),
         config: dataConfig,
       })
+    }
+  }
+
+  // AIP-53 `data.seed`: at first initialization (the marker was just written,
+  // or the app was already initialized) copy the seed folder into the data
+  // dir. The copy never overwrites an existing path, so replaying it after a
+  // purge or a reinstall tops up only what is missing. An unavailable root
+  // skips it; the first guarded write on that root later has no seed copy,
+  // but the install stays alert-visible (data-unavailable) until then.
+  if (handle.data?.seed !== undefined && dataRootAvailable && dataDirResult.dataDir !== undefined) {
+    try {
+      await copySeedIntoDataDir(join(dir, handle.data.seed), dataDirResult.dataDir)
+    } catch (err) {
+      installWarnings.push(
+        `seed '${handle.data.seed}' could not be copied into the data dir: ${err instanceof Error ? err.message : String(err)}`,
+      )
+      console.warn(`app_install: ${handle.id}: seed copy failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -2180,7 +2236,23 @@ export async function performInstall(
     record,
     ...(services !== undefined ? { services } : {}),
     ...(unmet.length > 0 ? { unmetRequires: unmet } : {}),
+    ...(installWarnings.length > 0 ? { warnings: installWarnings } : {}),
   }
+}
+
+/** Copy a seed folder into the app's data dir, never overwriting an existing
+ *  path. A missing seed source is a no-op (an app may declare a seed it
+ *  ships later); the copy is replayed on every install without clobbering. */
+async function copySeedIntoDataDir(sourceDir: string, dataDir: string): Promise<void> {
+  let sourceExists = false
+  try {
+    sourceExists = (await stat(sourceDir)).isDirectory()
+  } catch {
+    sourceExists = false
+  }
+  if (!sourceExists) return
+  await mkdir(dataDir, { recursive: true })
+  await cp(sourceDir, dataDir, { recursive: true, force: false, errorOnExist: false })
 }
 
 /** What an install reports about the app's services: spawn failures and,
@@ -2210,6 +2282,7 @@ function installPayload(result: {
   record: object
   services?: AppServiceInstallReport
   unmetRequires?: UnmetRequirement[]
+  warnings?: string[]
   importBinding?: { bound: string[]; warnings: string[] }
 }): object {
   return {
@@ -2219,6 +2292,7 @@ function installPayload(result: {
       : {}),
     ...(result.services !== undefined ? { services: result.services } : {}),
     ...(result.unmetRequires !== undefined ? { unmetRequires: result.unmetRequires } : {}),
+    ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
   }
 }
 

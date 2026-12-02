@@ -107,6 +107,15 @@ import {
 import type { AppStateEvent } from "./app-state.js"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
+import matter from "gray-matter"
+import {
+  DEFAULT_DATA_DICTIONARY_PATH,
+  dataDictionaryEntryFor,
+  dataTopLevelName,
+  parseDataDictionary,
+  type AppDataDictionary,
+  type AppDataEnforcement,
+} from "@agentproto/app"
 
 type McpTextResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean }
 
@@ -763,6 +772,41 @@ async function readDossierJobId(dossierDir: string): Promise<string | undefined>
   return typeof jobId === "string" && jobId.length > 0 ? jobId : undefined
 }
 
+/** The data-dictionary policy in force for an installed app (AIP-53). Read
+ *  from the app's own code dir at call time so an edited DATA.md takes
+ *  effect without a reinstall. A missing/unreadable APP.md or DATA.md is not
+ *  an error here: it simply means no enforcement (an app installed before
+ *  its dictionary was written keeps working, with the install-time alert). */
+export interface AppDataPolicy {
+  readonly enforce: AppDataEnforcement
+  readonly dictionary?: AppDataDictionary
+}
+
+export async function readAppDataPolicy(app: Pick<InstalledApp, "dir">): Promise<AppDataPolicy> {
+  try {
+    const source = await readFile(join(app.dir, ".agentproto", "APP.md"), "utf8")
+    const frontmatter = matter(source).data as { data?: unknown }
+    const raw = frontmatter.data
+    if (raw === undefined || raw === null) return { enforce: "warn" }
+    const data = raw as { dictionary?: unknown; enforce?: unknown }
+    const enforce: AppDataEnforcement = data.enforce === "strict" ? "strict" : "warn"
+    const dictionaryPath =
+      typeof data.dictionary === "string" && data.dictionary.trim() !== ""
+        ? data.dictionary
+        : DEFAULT_DATA_DICTIONARY_PATH
+    let dictionarySource: string
+    try {
+      dictionarySource = await readFile(join(app.dir, dictionaryPath), "utf8")
+    } catch {
+      return { enforce }
+    }
+    const parsed = parseDataDictionary(dictionarySource)
+    return parsed.ok ? { enforce, dictionary: parsed.dictionary } : { enforce }
+  } catch {
+    return { enforce: "warn" }
+  }
+}
+
 export interface RegisterAppDataToolsOptions {
   appRegistry: AppRegistry
   /** Whose node scope decides which installed apps exist. Missing or refused: every tool refuses. */
@@ -825,6 +869,15 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
         await guard(installed, "data", "read")
         assertNotReservedMarkerPath(input.path)
         const roots = await resolveAppDataRoots(installed)
+        const policy = await readAppDataPolicy(installed)
+        const declaredPath = roots.defaultLayout ? collapseLegacyDataPrefix(input.path) : input.path
+        const entry = dataDictionaryEntryFor(policy.dictionary, declaredPath)
+        if (entry?.durability === "secret") {
+          return errorResult(
+            `app_data_read: '${input.path}' is under the data-dictionary secret entry '${entry.path}' ` +
+              `(APP_DATA_SECRET) — secret entries are never returned to an agent.`,
+          )
+        }
         target = (await locateAppDataPath(roots, input.path)).target
       } catch (err) {
         return errorResult(`app_data_read: ${err instanceof Error ? err.message : String(err)}`)
@@ -866,10 +919,27 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
       const installed = visibleApp(input.appId)
       if (!installed) return errorResult(`app_data_write: no installed app "${input.appId}".`)
       let target: string
+      let warning: string | undefined
       try {
         await guard(installed, "data", "write")
         assertNotReservedMarkerPath(input.path)
         const roots = await resolveAppDataRoots(installed, { ensureDataDir: true })
+        const policy = await readAppDataPolicy(installed)
+        if (policy.dictionary !== undefined) {
+          const declaredPath = roots.defaultLayout ? collapseLegacyDataPrefix(input.path) : input.path
+          const entry = dataDictionaryEntryFor(policy.dictionary, declaredPath)
+          if (entry === undefined) {
+            const top = dataTopLevelName(declaredPath)
+            const message =
+              `'${input.path}' is not declared in the app's data dictionary ` +
+              `(top-level entry '${top}' is missing from DATA.md).`
+            if (policy.enforce === "strict") {
+              return errorResult(`app_data_write: ${message} 'strict' enforcement refuses it (APP_DATA_UNDECLARED).`)
+            }
+            warning = `${message} 'warn' enforcement allows it.`
+            console.warn(`app_data_write: ${input.appId}: ${warning}`)
+          }
+        }
         target = (await locateAppDataPath(roots, input.path)).target
       } catch (err) {
         return errorResult(`app_data_write: ${err instanceof Error ? err.message : String(err)}`)
@@ -892,7 +962,12 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
       }
       try {
         await atomicWrite(target, payload)
-        return textResult({ appId: input.appId, path: input.path, size: Buffer.byteLength(payload, "utf8") })
+        return textResult({
+          appId: input.appId,
+          path: input.path,
+          size: Buffer.byteLength(payload, "utf8"),
+          ...(warning !== undefined ? { warning } : {}),
+        })
       } catch (err) {
         return errorResult(`app_data_write: ${err instanceof Error ? err.message : String(err)}`)
       }

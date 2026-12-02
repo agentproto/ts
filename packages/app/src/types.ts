@@ -18,6 +18,7 @@
 
 import type { AgentHandle } from "@agentproto/agent"
 import type { WorkflowHandle } from "@agentproto/workflow"
+import type { AppDataEnforcement } from "./data-definition.js"
 import type { WorkspaceHandle, WorkspaceDefinition } from "@agentproto/workspace"
 import type { BuildMastraAgentResult, BuildMastraAgentOptions } from "@agentproto/bridge"
 import type { ToolHandle } from "@agentproto/tool"
@@ -567,7 +568,14 @@ export type AppSetupStep =
  * that dir, exposed through an `app_data_query` tool.
  */
 export interface AppDataDefinition {
+  /** Legacy data location inside the code dir, relative to the app dir
+   *  (typically `data`). Names where a pre-amendment install put its data and
+   *  is the source a relocation copies from; it never places data. */
   readonly dir?: string
+  /** Path of the data dictionary (DATA.md) in the code dir, relative to the
+   *  app dir. Default `.agentproto/DATA.md`, kept in the code dir so it stays
+   *  versioned with the app. */
+  readonly dictionary?: string
   /**
    * The config file pair (canonical AIP-53 shape): `example` is the EXAMPLE
    * tracked in the app's code dir, `file` is the REAL config resolved in the
@@ -576,6 +584,14 @@ export interface AppDataDefinition {
    * Only the example belongs in code and in git.
    */
   readonly config?: AppConfigDefinition
+  /** Folder in the code dir whose content is copied into the data dir at
+   *  first initialization (a starting corpus the app could not regenerate).
+   *  The copy is replayed without overwriting an existing path. */
+  readonly seed?: string
+  /** How strictly writes are checked against the dictionary: `warn` (the
+   *  default) logs an undeclared top-level entry, `strict` refuses it.
+   *  Chosen per app. */
+  readonly enforce?: AppDataEnforcement
 }
 
 /** The `data.config` pair (see {@link AppDataDefinition.config}). */
@@ -585,6 +601,8 @@ export interface AppConfigDefinition {
   /** The real config file (app-relative), resolved in the data dir. */
   readonly file: string
 }
+
+
 
 /** Where an app may run. Semantics only — nothing schedules on it yet. */
 export type AppPlacement = "local" | "box" | "any" | "split"

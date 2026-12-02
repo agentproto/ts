@@ -241,6 +241,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
         "The legacy source-dir fallback only applies while the app's recorded data dir still sits under its code dir (a pre-data-plan install); for every app whose data lives outside it, no read resolves under the code dir any more.",
         "An unavailable data root (no marker, or a marker naming another root) is refused with `APP_DATA_UNAVAILABLE` before anything is read or created.",
         "A never-initialized app reading a dir that already holds foreign data (a marker naming another app or root, an unreadable marker, or files without one) is refused with `APP_DATA_CONFLICT` instead of serving it.",
+        "A path under a `secret` entry of the app's DATA.md dictionary is refused with `APP_DATA_SECRET`: secret entries (typically the app's own credential) are never returned to an agent.",
       ],
     },
     app_data_write: {
@@ -253,6 +254,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "For non-`.json` paths pass `{ text }` or a plain string; for `.json` paths the value is stringified, so do not pre-serialise it.",
         "Writing is what first-initializes an app's data dir when its root is marked: the dir is created, `.agentproto-app-data.json` written into it and the root id recorded on the install. An unmarked root is refused with `APP_DATA_UNAVAILABLE`; a data dir that exists with files but no marker is refused with `APP_DATA_CONFLICT` and never overwritten.",
+        "A write whose top-level entry is not declared in the app's DATA.md is logged and allowed under `enforce: warn` (the default; the result carries a `warning`), and refused with `APP_DATA_UNDECLARED` under `enforce: strict`.",
       ],
     },
     app_data_migrate: {
