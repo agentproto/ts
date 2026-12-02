@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { closure } from "./bundle.mjs"
-import { OPENCODE_FREE_LADDER, freeLadder } from "./run.mjs"
+import { OPENCODE_FREE_LADDER, freeLadder, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
 import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, summarizeTurn, turnFailure } from "./scenarios.mjs"
 
 const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
@@ -54,6 +54,18 @@ test("the free lane only ever picks free models the pinned opencode lists, in la
   assert.deepEqual(freeLadder(listing), ["opencode/big-pickle", "opencode/deepseek-v4.1-flash-free"])
   assert.equal(OPENCODE_FREE_LADDER[0], "opencode/flint-40b-free")
   assert.deepEqual(freeLadder(block("opencode/paid-model", 3)), [])
+})
+
+test("mastracode lane bills through the API key, never a stored claude-max login", () => {
+  const lane = mastracodeLane("sk-test")
+  assert.deepEqual(lane.auth, { mode: "api-key", apiKey: "sk-test" })
+  assert.ok(lane.passthrough.includes("ANTHROPIC_API_KEY"))
+  // A stored OAuth login in auth.json outranks ANTHROPIC_API_KEY inside
+  // mastracode, so the lane must also point it at a fresh app data dir.
+  assert.ok(lane.passthrough.includes("MASTRA_APP_DATA_DIR"))
+  assert.equal(mastracodeAppDataDir("abc"), "/tmp/agentproto-mastracode-conformance-abc")
+  assert.notEqual(mastracodeAppDataDir("abc"), mastracodeAppDataDir("def"))
+  assert.equal(mastracodeLane("").skip, "no credential: ANTHROPIC_API_KEY is not set")
 })
 
 test("handshake: the command pipes initialize into the pinned spawn, parse and diff work", () => {
