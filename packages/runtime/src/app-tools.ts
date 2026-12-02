@@ -1977,6 +1977,7 @@ export async function performInstall(
       ? { exposes: handle.exposes }
       : {}),
     ...(handle.access ? { access: handle.access } : {}),
+    ...(handle.events && handle.events.length > 0 ? { events: handle.events } : {}),
     ...(ui ? { ui } : {}),
     ...(artifact ? { artifact } : {}),
     ...(skill ? { skill } : {}),

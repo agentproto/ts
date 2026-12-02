@@ -224,6 +224,7 @@ import { exposedToolGrantsFor, resolveExposedToolsMode } from "./exposed-tools-p
 import { spawningCallerContext } from "./spawning-caller-context.js"
 import type { AnonymousMessageApprovalDetail } from "./message-tools.js"
 import { resolveTaskDefaults } from "./task-defaults.js"
+import { createAppEventRouter } from "./app-events.js"
 import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcript-writer.js"
 import { readLastAssistantTextSync } from "./session-outcome.js"
 import { backfillSessionIndexesAsync } from "./session-index.js"
@@ -950,6 +951,7 @@ export {
   sortNewestActivityFirst,
   type SessionListFilterInput,
 } from "./session-list-filters.js"
+export { createAppEventRouter, APP_EVENT_NOTIFICATION_METHOD } from "./app-events.js"
 export { defaultTranscriptBaseDir, sessionEventsPath, sessionTranscriptDir, setDefaultSessionsBaseDir } from "./transcript-writer.js"
 export {
   INDEX_DEFAULT_LIMIT,
@@ -4143,6 +4145,14 @@ export async function createGateway(
   })
   // Per-call human approval for imported tools named by a `hold` rule in
   // `.agentproto/hooks.json` (e.g. agentpush `send_message`). No rule, no change.
+  // App events: an imported server that belongs to an installed app may emit
+  // the events that app declared; accepted ones land on the session bus.
+  const appEventRouter = createAppEventRouter({
+    declared: appId => appRegistry.getApp(appId)?.events,
+    publish: ev => sessionEvents.emit(ev),
+  })
+  mcpProxy.setAppEventSink((appId, params) => void appEventRouter.accept(appId, params))
+  void mcpProxy.connectAppImports().catch(() => {})
   mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine }))
   // Bureau recipe writes gated at `approve` (CONTRACT.md W3): the imported
   // result becomes a daemon approval, and the human's decision is relayed
