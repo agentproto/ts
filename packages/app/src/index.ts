@@ -114,6 +114,7 @@ export type {
   AppBoundariesDefinition,
   AppDataDefinition,
   AppDevDefinition,
+  AppRoutineDecl,
   AppEventDecl,
   AppEventUrgency,
   AppService,

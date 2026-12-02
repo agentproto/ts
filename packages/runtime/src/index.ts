@@ -3704,6 +3704,28 @@ export async function createGateway(
     workspace,
     cronScheduler,
     dispatchTool,
+    appRoutines: () =>
+      appRegistry.listApps().flatMap(app =>
+        (app.routines ?? []).map(r => ({
+          appId: app.appId,
+          id: r.id,
+          file: r.path,
+          appDir: app.dir,
+          workflows: app.workflows,
+        })),
+      ),
+    appRoutineEnabled: hostId => {
+      const at = hostId.lastIndexOf("/")
+      return appRegistry.getApp(hostId.slice(0, at))?.routineState?.[hostId.slice(at + 1)]?.enabled === true
+    },
+    persistAppRoutineEnabled: (hostId, enabled) => {
+      const at = hostId.lastIndexOf("/")
+      const app = appRegistry.getApp(hostId.slice(0, at))
+      const id = hostId.slice(at + 1)
+      if (!app?.routines?.some(r => r.id === id)) return false
+      appRegistry.upsertApp({ ...app, routineState: { ...(app.routineState ?? {}), [id]: { enabled } } })
+      return true
+    },
     onReconciled: async () => {
       invalidateInternalToolServer()
       await agentOnScanner.rescan()
@@ -5130,7 +5152,10 @@ export async function createGateway(
       registry: sessions,
       listRegisteredToolIds,
       appRegistry,
-      onAppsChanged: invalidateInternalToolServer,
+      onAppsChanged: () => {
+        invalidateInternalToolServer()
+        void routineRegistrar.reconcile().catch(() => {})
+      },
       dispatchTool,
       callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId),
       daemonWorkspace: workspace,

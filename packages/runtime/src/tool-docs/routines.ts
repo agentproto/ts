@@ -17,7 +17,7 @@ export const routinesToolDoc = defineToolFamilyDoc({
   workflow: [
     "Write or edit `.routines/<id>/ROUTINE.md` in the workspace.",
     "Call `routine_reconcile`: it registers, updates and removes the matching cron jobs and reports `registered`, `skipped`, `removed` and `errors`.",
-    "Call `routine_list` to confirm the routine, then `routine_trigger` with its `routineId` to test the target.",
+    "Call `routine_list` to confirm the routine (an app's routines are listed as `<appId>/<id>` and start disabled: turn one on with `routine_set_enabled`), then `routine_trigger` with its `routineId` to test the target.",
   ],
   cliCommands: [],
   seeAlso: ["cron", "workflows", "ap-cron", "ap-reactions"],
@@ -56,6 +56,28 @@ export const routinesToolDoc = defineToolFamilyDoc({
         "A routine whose job the scheduler refuses (for example an unresolvable harness) lands in `errors` without stopping the rest of the pass.",
       ],
       aip: [41],
+    },
+    routine_set_enabled: {
+      effect: "write",
+      examples: [
+        {
+          label: "Turn on an app's nightly routine",
+          args: { ref: "@acme/batch-runner/nightly", enabled: true },
+          outcome: "Persists the choice with the installed app and reconciles: returns `{ ref, enabled, registered, skipped, removed, errors }` with its cron job now registered.",
+        },
+        {
+          label: "Turn it off again",
+          args: { ref: "@acme/batch-runner/nightly", enabled: false },
+          outcome: "Its cron job is removed; the routine stays listed.",
+        },
+      ],
+      returns: "The reconcile report, plus `ref` and `enabled`.",
+      pitfalls: [
+        "Only routines an installed app declares in APP.md `routines:`; a workspace routine is switched with its own `enabled` field. An unknown `ref` is an error.",
+        "An app's routines always start disabled; the choice lives with the installed app, so it survives restarts and is gone after an uninstall.",
+        "Only cron-scheduled app routines register; an event-scheduled one stays inactive for now.",
+      ],
+      aip: [41, 53],
     },
     routine_trigger: {
       effect: "external",

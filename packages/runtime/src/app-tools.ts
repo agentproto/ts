@@ -1977,6 +1977,16 @@ export async function performInstall(
       ? { exposes: handle.exposes }
       : {}),
     ...(handle.access ? { access: handle.access } : {}),
+    ...(() => {
+      const prev = appRegistry.getApp(handle.id)?.routineState
+      const keep = Object.fromEntries(
+        Object.entries(prev ?? {}).filter(([id]) => handle.routines?.some(r => r.id === id)),
+      )
+      return Object.keys(keep).length > 0 ? { routineState: keep } : {}
+    })(),
+    ...(handle.routines && handle.routines.length > 0
+      ? { routines: handle.routines.map(r => ({ id: r.id, path: resolveRef(dir, r.path) })) }
+      : {}),
     ...(handle.events && handle.events.length > 0 ? { events: handle.events } : {}),
     ...(ui ? { ui } : {}),
     ...(artifact ? { artifact } : {}),

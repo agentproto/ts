@@ -83,6 +83,12 @@ export interface InstalledApp {
   readonly exposes?: AppExposes
   /** The app's `access` statement (AIP-53): `remote: false` keeps it off paired devices. */
   readonly access?: { readonly remote?: boolean }
+  /** Routines the app declared in APP.md `routines:` (`path` absolute). The routine
+   *  registrar registers them, disabled, under this app (host id `<appId>/<id>`). */
+  readonly routines?: readonly InstalledAppRef[]
+  /** What a person chose for each app routine (by entry id). Absent = disabled. Lives with
+   *  the record, so it goes away with the app and survives restarts. */
+  readonly routineState?: Readonly<Record<string, { readonly enabled: boolean }>>
   /** Events the app declared in APP.md `events:` (what its imported MCP server may emit). */
   readonly events?: readonly AppEventDecl[]
   readonly ui?: {
