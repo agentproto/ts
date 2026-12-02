@@ -7,17 +7,19 @@
  * about the cause, so we refuse to boot on a known-bad version and print
  * the reason plus the fix.
  *
- * Keep the table small and explicit. Add one entry per broken range; the
- * match is `major` (required), `minor` and `patch` (each optional, omitted
- * means "any"). `platforms` scopes an entry to the OSes it breaks on.
+ * Keep the table small and explicit. Add one entry per broken range; `from`
+ * is the first broken version (inclusive) and `to` the first fixed version
+ * (exclusive; omit it for "every later release"). `platforms` scopes an
+ * entry to the OSes it breaks on.
  */
 
 import { spawn } from "node:child_process"
 
 export interface KnownBadNodeRelease {
-  major: number
-  minor?: number
-  patch?: number
+  /** First broken version, inclusive (`24.21.0`). */
+  from: string
+  /** First fixed version, exclusive (`24.23.0`); omitted means all later. */
+  to?: string
   platforms: readonly NodeJS.Platform[]
   reason: string
 }
@@ -31,8 +33,8 @@ export const KNOWN_BAD_NODE_FIX =
 
 export const KNOWN_BAD_NODE_RELEASES: readonly KnownBadNodeRelease[] = [
   {
-    major: 24,
-    minor: 21,
+    from: "24.21.0",
+    to: "24.23.0",
     platforms: ["darwin", "linux"],
     reason:
       "the bundled undici calls socket.setTypeOfService unguarded, which throws an uncaught EINVAL on this platform (fixed in Node 24.23.0)",
@@ -58,6 +60,12 @@ export function parseNodeVersion(raw: string): ParsedNodeVersion | null {
   return { major, minor, patch }
 }
 
+function compareParsedVersions(a: ParsedNodeVersion, b: ParsedNodeVersion): number {
+  if (a.major !== b.major) return a.major - b.major
+  if (a.minor !== b.minor) return a.minor - b.minor
+  return a.patch - b.patch
+}
+
 /** The matching known-bad entry for `raw`, or `null` when the version is fine. */
 export function findKnownBadNodeVersion(
   raw: string,
@@ -67,9 +75,12 @@ export function findKnownBadNodeVersion(
   if (!version) return null
   for (const release of KNOWN_BAD_NODE_RELEASES) {
     if (!release.platforms.includes(platform)) continue
-    if (version.major !== release.major) continue
-    if (release.minor !== undefined && version.minor !== release.minor) continue
-    if (release.patch !== undefined && version.patch !== release.patch) continue
+    const from = parseNodeVersion(release.from)
+    if (!from || compareParsedVersions(version, from) < 0) continue
+    if (release.to !== undefined) {
+      const to = parseNodeVersion(release.to)
+      if (to && compareParsedVersions(version, to) >= 0) continue
+    }
     return release
   }
   return null

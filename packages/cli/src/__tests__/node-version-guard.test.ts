@@ -18,7 +18,6 @@ import {
   runLinuxInstall,
   runLinuxStart,
   runStart,
-  runWinInstall,
 } from "../commands/daemon.js"
 import { preflightStep } from "../onboarding/steps/preflight.js"
 import { createFakeContext } from "../onboarding/__fixtures__/fake-context.js"
@@ -27,14 +26,16 @@ const BAD = "24.21.0"
 const GOOD = "24.23.0"
 
 describe("findKnownBadNodeVersion", () => {
-  it("matches the whole 24.21.x range on darwin and linux", () => {
-    expect(findKnownBadNodeVersion("v24.21.0", "darwin")?.major).toBe(24)
-    expect(findKnownBadNodeVersion("24.21.3", "linux")?.major).toBe(24)
+  it("matches the whole >=24.21.0 <24.23.0 range on darwin and linux", () => {
+    expect(findKnownBadNodeVersion("v24.21.0", "darwin")?.from).toBe("24.21.0")
+    expect(findKnownBadNodeVersion("24.21.3", "linux")?.from).toBe("24.21.0")
+    expect(findKnownBadNodeVersion("24.22.0", "darwin")?.from).toBe("24.21.0")
+    expect(findKnownBadNodeVersion("24.22.9", "linux")?.from).toBe("24.21.0")
   })
 
-  it("does not match another 24 minor or the fixed 24.23.0", () => {
-    expect(findKnownBadNodeVersion("24.22.0", "darwin")).toBeNull()
+  it("does not match the first fixed release or anything before the range", () => {
     expect(findKnownBadNodeVersion("24.23.0", "darwin")).toBeNull()
+    expect(findKnownBadNodeVersion("24.20.9", "darwin")).toBeNull()
     expect(findKnownBadNodeVersion(BAD, "win32")).toBeNull()
   })
 })
@@ -158,6 +159,7 @@ describe("PATH self-heal keeps the installed Node binary", () => {
       logPath: "/tmp/log",
       freshPath: "/usr/bin:/bin",
       run,
+      write: () => undefined,
       writeFile: async (path, data) => {
         writes.push({ path, data })
       },
@@ -183,6 +185,7 @@ describe("PATH self-heal keeps the installed Node binary", () => {
       home: "/home/u",
       freshPath: "/usr/bin:/bin",
       run,
+      write: () => undefined,
       writeFile: async (path, data) => {
         writes.push({ path, data })
       },
@@ -190,6 +193,31 @@ describe("PATH self-heal keeps the installed Node binary", () => {
     const rewritten = writes[0]?.data ?? ""
     expect(rewritten).toContain("/old/node")
     expect(rewritten).not.toContain("/current/node")
+  })
+})
+
+describe("PATH self-heal mismatch notice", () => {
+  it("routes the one-line notice through the injectable sink", async () => {
+    const lines: string[] = []
+    const run = async () => ({ code: 0, stdout: "", stderr: "" })
+    await refreshPlistPathIfNeeded({
+      plistPath: "/home/u/Library/LaunchAgents/sh.agentproto.plist",
+      currentXml: renderPlist({
+        label: "sh.agentproto",
+        fullArgv: ["/old/node", "/path/cli.mjs", "serve"],
+        logPath: "/tmp/log",
+        path: "/usr/bin",
+      }),
+      fullArgv: ["/current/node", "/path/cli.mjs", "serve"],
+      logPath: "/tmp/log",
+      freshPath: "/usr/bin:/bin",
+      run,
+      write: text => lines.push(text),
+      writeFile: async () => undefined,
+    })
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain("/old/node")
+    expect(lines[0]).toContain("agentproto daemon install")
   })
 })
 
@@ -206,16 +234,6 @@ describe("daemon install refuses a known-bad Node before writing anything", () =
       exec: async () => ({ code: 1, stdout: "", stderr: "" }),
       guardNode: () => 1,
     })
-    expect(code).toBe(1)
-    expect(calls).toEqual([])
-  })
-
-  it("windows install stops on the guard and never calls schtasks", async () => {
-    const calls: string[][] = []
-    const code = await runWinInstall([], async (args: string[]) => {
-      calls.push([...args])
-      return { code: 0, stdout: "", stderr: "" }
-    }, "/tmp/no-such-home", { guardNode: () => 1 })
     expect(code).toBe(1)
     expect(calls).toEqual([])
   })
@@ -261,6 +279,7 @@ describe("onboarding preflight", () => {
     const checks = await preflightStep.detect(createFakeContext({ nodeVersion: `v${BAD}` }))
     const bad = checks.find(c => c.id === "preflight.node-known-bad")
     expect(bad?.status).toBe("broken")
+    expect(bad?.title).toBe("Node.js known issue")
     expect(bad?.fix).toBe(KNOWN_BAD_NODE_FIX)
     expect(preflightStep.stopIf?.(checks)).toContain("24.21.0")
   })

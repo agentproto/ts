@@ -831,6 +831,8 @@ interface RefreshPlistPathOpts {
   freshPath: string
   run: LaunchctlFn
   writeFile?: (path: string, data: string) => Promise<void>
+  /** Sink for the one-line Node mismatch notice; defaults to stdout. */
+  write?: (text: string) => void
 }
 
 /**
@@ -848,7 +850,8 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
   // swap the daemon onto whatever `node` this CLI happens to resolve.
   const installedNode = extractPlistNodeBinary(opts.currentXml)
   if (installedNode && installedNode !== process.execPath) {
-    process.stdout.write(
+    const write = opts.write ?? ((text: string) => process.stdout.write(text))
+    write(
       `agentproto daemon: the service runs Node ${installedNode}, keeping it; current Node is ` +
         `${process.execPath} (run \`agentproto daemon install\` to switch).\n`,
     )
@@ -1478,8 +1481,6 @@ export interface WinDeps {
   releaseDelayMs?: number
   /** Single `/health` pass for `status`. */
   probeHealth?: WinHealthProbeFn
-  /** Node-version guard; defaults to the current process Node. */
-  guardNode?: NodeGuardFn
 }
 
 /** Write the Startup-folder shim that calls the existing `.cmd` launcher.
@@ -1602,8 +1603,6 @@ export async function runWinInstall(
     strict: true,
     options: { "dry-run": { type: "boolean" } },
   })
-  const nodeRefusal = await (deps.guardNode ?? (() => guardDaemonNode({ platform: "win32" })))()
-  if (nodeRefusal !== null) return nodeRefusal
   const cfg = await loadConfig()
   const p = paths(home)
   const scriptPath = schtasksTaskScriptPath(home)
@@ -1801,8 +1800,6 @@ export async function runWinStart(
   deps: WinDeps = {},
 ): Promise<number> {
   const home = deps.home ?? homedir()
-  const nodeRefusal = await (deps.guardNode ?? (() => guardDaemonNode({ platform: "win32" })))()
-  if (nodeRefusal !== null) return nodeRefusal
   if ((await detectWinDaemonMode(home, deps.appData)) === "startup-fallback") {
     return startDetachedWinDaemon(
       { ...deps, home },
@@ -1835,8 +1832,6 @@ export async function runWinRestart(
   deps: WinDeps = {},
 ): Promise<number> {
   const home = deps.home ?? homedir()
-  const nodeRefusal = await (deps.guardNode ?? (() => guardDaemonNode({ platform: "win32" })))()
-  if (nodeRefusal !== null) return nodeRefusal
   if ((await detectWinDaemonMode(home, deps.appData)) === "startup-fallback") {
     const stopCode = await stopDetachedWinDaemon({ ...deps, home, health: deps.health ?? health })
     if (stopCode !== 0) return stopCode
@@ -2389,6 +2384,8 @@ export async function refreshUnitPathIfNeeded(opts: {
   freshPath: string
   run: SystemdFn
   writeFile?: (path: string, data: string) => Promise<void>
+  /** Sink for the one-line Node mismatch notice; defaults to stdout. */
+  write?: (text: string) => void
 }): Promise<boolean> {
   if (opts.currentUnit === null) return false
 
@@ -2397,7 +2394,8 @@ export async function refreshUnitPathIfNeeded(opts: {
   // swap the daemon onto whatever `node` this CLI happens to resolve.
   const installedNode = extractUnitExecBinary(opts.currentUnit)
   if (installedNode && installedNode !== process.execPath) {
-    process.stdout.write(
+    const write = opts.write ?? ((text: string) => process.stdout.write(text))
+    write(
       `agentproto daemon: the service runs Node ${installedNode}, keeping it; current Node is ` +
         `${process.execPath} (run \`agentproto daemon install\` to switch).\n`,
     )

@@ -46,7 +46,7 @@ function checkKnownBadNode(ctx: StepContext): StepCheck | null {
   if (!release) return null
   return {
     id: "preflight.node-known-bad",
-    title: "Node.js",
+    title: "Node.js known issue",
     status: "broken",
     detail: `v${version} is known to crash the daemon: ${release.reason}`,
     fix: KNOWN_BAD_NODE_FIX,
