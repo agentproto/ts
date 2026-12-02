@@ -98,6 +98,9 @@ export interface AgentManifestSpawnDefaults {
   readonly skills?: string[]
   /** Gateway allowlist (`?allowTools=`). */
   readonly tools?: string[]
+  /** Filters on the manifest's non-daemon MCP servers, mounted on the matching
+   *  imports at spawn (`importMountsForToolFilters`). */
+  readonly importToolFilters?: Record<string, { allowTools?: string[]; denyTools?: string[] }>
   /** The manifest's AGENT level of the AIP-68 clerk hook: its `metadata.hooks.clerk`
    *  config, enabled by an `on: {turn-end: session:clerk-pass}` entry. Undefined
    *  when the manifest states neither - the less specific levels (workspace,
@@ -157,6 +160,10 @@ export async function loadAgentManifestDefaults(
     { path, handle: loaded.handle, body: loaded.body, ...(model !== undefined ? { model } : {}) },
     caps,
     opts.modelOverride,
+    { importFiltersApplied: true },
+  )
+  const importToolFilters = Object.fromEntries(
+    Object.entries(projected.servers ?? {}).filter(([server]) => server !== "agentproto"),
   )
   return {
     ok: true,
@@ -169,6 +176,7 @@ export async function loadAgentManifestDefaults(
       ...(projected.systemPrompt !== undefined ? { systemPrompt: projected.systemPrompt } : {}),
       ...(projected.skills !== undefined ? { skills: projected.skills } : {}),
       ...(projected.tools !== undefined ? { tools: projected.tools } : {}),
+      ...(Object.keys(importToolFilters).length > 0 ? { importToolFilters } : {}),
       ...(manifestHooks !== undefined ? { hooks: manifestHooks } : {}),
       ...(memory !== undefined ? { memory } : {}),
       ...(denyGrants.length > 0 ? { toolDenyGrants: denyGrants } : {}),

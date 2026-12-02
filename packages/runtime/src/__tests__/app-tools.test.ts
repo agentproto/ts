@@ -1473,6 +1473,59 @@ describe("app_run: the AGENT.md reaches every harness (AIP-42 projection)", () =
     for (let i = 0; i < 50 && !check(); i++) await new Promise(r => setTimeout(r, 10))
   }
 
+  it("app_run mounts an imported server with the manifest's allow and deny, next to the scoped gateway", async () => {
+    const home = await mkdtemp(join(tmpdir(), "app-run-imports-"))
+    const prevHome = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = home
+    try {
+      const { saveImportedMcps } = await import("../mcp-imports.js")
+      await saveImportedMcps({
+        version: 1,
+        imports: [
+          {
+            id: "manual:docs",
+            alias: "docs",
+            addedAt: "2026-01-01T00:00:00.000Z",
+            snapshot: { id: "manual:docs", source: "manual", scope: "global", name: "docs", type: "http", url: "http://127.0.0.1:1/mcp" },
+          } as never,
+        ],
+      })
+      await defineApp({
+        id: "@test/filter-app",
+        name: "Filter",
+        agents: [
+          {
+            agent: defineAgent({
+              schema: "agent/v1",
+              id: "reader",
+              description: "Reads docs.",
+              model: "opencode-go/kimi-k2",
+              metadata: { adapter: "opencode" },
+              tools: ["file_read", { kind: "mcp", server: "docs", allow: ["search"], deny: ["delete"] }] as never,
+            }),
+            body: "You read docs.",
+          },
+        ],
+      }).emit(dir)
+      const startSession = fakeStartSession()
+      const resolveAgentAdapter: AgentAdapterResolver = withInstallCheck(async slug =>
+        slug === "opencode" ? { startSession, commandPreview: "mock-opencode" } : null)
+      const { client } = await setup({ resolveAgentAdapter, startSession, daemonMcpUrl: DAEMON_MCP })
+      await client.callTool({ name: "app_install", arguments: { dir } })
+      const ran = parseToolJson(await client.callTool({ name: "app_run", arguments: { appId: "@test/filter-app" } }))
+      expect(ran.errors).toBeUndefined()
+      const mounts = (startSession.mock.calls[0]![0] as { mcpServers?: { name: string; ref: string }[] }).mcpServers ?? []
+      expect(mounts.find(m => m.name === "agentproto")?.ref).toContain("allowTools=file_read")
+      expect(mounts.find(m => m.name === "docs")?.ref).toMatch(
+        /\/imported\/manual%3Adocs\?callerSessionId=.*&allowTools=search&denyTools=delete$/,
+      )
+    } finally {
+      if (prevHome === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prevHome
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it("an opencode-like harness gets skills, the gateway tool scope and the boundaries (prefix + warning)", async () => {
     await emitScoutApp("opencode")
     const prompts: unknown[] = []

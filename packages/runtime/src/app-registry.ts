@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
 import { join, dirname } from "node:path"
 import { mkdirSync, readFileSync, existsSync, writeFileSync, renameSync } from "node:fs"
-import type { AppExposes, AppRequirement, OpenAIAppUiExtension } from "@agentproto/app"
+import type { AppEventDecl, AppExposes, AppRequirement, OpenAIAppUiExtension } from "@agentproto/app"
 
 /** A ref pair as materialized by `@agentproto/app`'s `emit` — an
  *  agent/workflow id plus the absolute path to its manifest on disk. */
@@ -89,6 +89,8 @@ export interface InstalledApp {
   /** What a person chose for each app routine (by entry id). Absent = disabled. Lives with
    *  the record, so it goes away with the app and survives restarts. */
   readonly routineState?: Readonly<Record<string, { readonly enabled: boolean }>>
+  /** Events the app declared in APP.md `events:` (what its imported MCP server may emit). */
+  readonly events?: readonly AppEventDecl[]
   readonly ui?: {
     readonly path: string
     readonly title?: string

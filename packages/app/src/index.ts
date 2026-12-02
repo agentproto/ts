@@ -115,6 +115,8 @@ export type {
   AppDataDefinition,
   AppDevDefinition,
   AppRoutineDecl,
+  AppEventDecl,
+  AppEventUrgency,
   AppService,
   AppServiceExpose,
   AppServiceActivation,

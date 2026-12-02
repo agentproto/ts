@@ -446,6 +446,18 @@ describe("TunnelRegistry", () => {
     expect(reg.get(first.id)?.lastError).toMatch(/already served by active tunnel/)
   })
 
+  it("restoreOnBoot with two conflicting autostart tunnels: the first starts, the second errors naming the first", async () => {
+    const { reg } = makeRegistry(tmp)
+    const a = await reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1", autostart: true, name: "webhooks" })
+    await reg.stop(a.id)
+    const b = await reg.create({ targetPort: 8788, provider: "named", hostname: "hooks.example.com", tunnelId: "t1", autostart: true, name: "legacy" })
+    await reg.stop(b.id)
+    await reg.restoreOnBoot()
+    expect(reg.get(a.id)).toMatchObject({ status: "active" })
+    expect(reg.get(b.id)).toMatchObject({ status: "error" })
+    expect(reg.get(b.id)?.lastError).toMatch(/\("webhooks"\)/)
+  })
+
   it("restoreOnBoot relaunches a ghosted autostart named tunnel", async () => {
     const persistPath = join(tmp, "tunnels.json")
     writeFileSync(
