@@ -31,7 +31,12 @@
  * concurrent identical decisions share one computation.
  */
 
-import type { DecisionPolicy, DecisionWhen } from "./decision-policy.js"
+import type { DecisionPolicy } from "./decision-policy.js"
+import type { Judge, JudgeAnswer } from "./judge.js"
+import { runDecision, type Rung } from "./ladder.js"
+import { evaluateWhen, getAtPath } from "./when.js"
+
+export { evaluateWhen }
 import { decisionPolicyHash, hashStable, stableStringify } from "./decision-policy.js"
 
 // ── deps (injected — the primitive stays free of network/config coupling) ─
@@ -181,15 +186,6 @@ export function deniedEvidenceClass(
   return null
 }
 
-function getAtPath(root: unknown, path: string): unknown {
-  let cur: unknown = root
-  for (const seg of path.split(".")) {
-    if (cur === null || typeof cur !== "object") return undefined
-    cur = (cur as Record<string, unknown>)[seg]
-  }
-  return cur
-}
-
 const STRING_VALUE_CAP = 200
 
 /** Project `evidence` into the tier-1 classifier state: field allowlist (or
@@ -322,26 +318,6 @@ export function buildEscalationPacket(
 }
 
 // ── rule evaluation ───────────────────────────────────────────────────────
-
-export function evaluateWhen(when: DecisionWhen, evidence: Record<string, unknown>): boolean {
-  if ("allOf" in when) return when.allOf.every(w => evaluateWhen(w, evidence))
-  if ("anyOf" in when) return when.anyOf.some(w => evaluateWhen(w, evidence))
-  if ("not" in when) return !evaluateWhen(when.not, evidence)
-  // Leaf: a missing field never satisfies a positive comparison. `neq` is
-  // also false on a missing field — absence is not a difference.
-  const value = getAtPath(evidence, when.field)
-  if (value === undefined) return false
-  if ("eq" in when) return value === when.eq
-  if ("neq" in when) return value !== when.neq
-  if ("gte" in when) return typeof value === "number" && Number.isFinite(value) && value >= when.gte
-  if ("lte" in when) return typeof value === "number" && Number.isFinite(value) && value <= when.lte
-  if ("contains" in when) {
-    if (Array.isArray(value)) return value.includes(when.contains)
-    if (typeof value === "string" && typeof when.contains === "string") return value.includes(when.contains)
-    return false
-  }
-  return false
-}
 
 // ── cache ─────────────────────────────────────────────────────────────────
 
@@ -509,102 +485,170 @@ async function decideOnce(
     })
   }
 
-  // ── 2. one bounded classifier call for the ambiguous remainder ─────────
+  // ── 2-4. the remainder runs on the ladder (ladder.ts) ───────────────────
+  // The legacy stages become rungs: the classifier, then at most one
+  // escalation, then the policy default as the ladder's fallback. Each rung's
+  // judge keeps the legacy acceptance checks (probability, margin, closed
+  // set, completeness) and records into `escalationHistory`; the ladder owns
+  // the walk, the traces and the fallback. No deadline (`Infinity`): the
+  // legacy `decide()` never had one, a harness escalation may take minutes.
   let classifierSuggestion: string | undefined
   let uncertainty = "no classifier configured"
-  let classifierModel: string | undefined
-  let sawClassifier = false
-
-  if (policy.classifier.kind !== "none" && deps.classify) {
-    sawClassifier = true
-    const question: JevChoiceQuestion = {
-      type: "choice",
-      instructions:
-        policy.classifier.instructions ??
-        `Choose exactly one of: ${policy.choices.join(", ")}. When evidence is thin or ambiguous, choose "${policy.defaultChoice}".`,
-      criteria: policy.criteria,
-    }
-    let outcome: ClassifierOutcome
-    try {
-      outcome = await deps.classify({ state, question })
-    } catch (e) {
-      outcome = { ok: false, error: e instanceof Error ? e.message : String(e) }
-    }
-    if (!outcome.ok) {
-      uncertainty = `classifier failed — ${outcome.error}`
-      escalationHistory.push({ stage: "classifier", ok: false, error: outcome.error })
-    } else if (!policy.choices.includes(outcome.choice)) {
-      uncertainty = `classifier returned undeclared choice "${outcome.choice}"`
-      escalationHistory.push({ stage: "classifier", ok: false, suggestion: outcome.choice, error: uncertainty })
-    } else {
-      classifierSuggestion = outcome.choice
-      classifierModel = outcome.model
-      const confidence = usableConfidence(outcome.choice, outcome.probabilities, outcome.confidence)
-      const margin = marginOverAllowed(policy, outcome.probabilities)
-      if (confidence === null) {
-        uncertainty = "classifier gave no usable probability for the chosen option"
-        escalationHistory.push({ stage: "classifier", ok: false, suggestion: outcome.choice, error: uncertainty })
-      } else if (policy.evidence.requireCompleteForClassifier && incomplete) {
-        uncertainty = truncated
-          ? "evidence truncated — classifier score not trusted to downgrade coverage"
-          : "evidence incomplete — classifier score not trusted to downgrade coverage"
-        escalationHistory.push({ stage: "classifier", ok: false, suggestion: outcome.choice, error: uncertainty })
-      } else if (confidence < policy.classifier.minProbability) {
-        uncertainty = `classifier confidence ${confidence} < ${policy.classifier.minProbability}`
-        escalationHistory.push({ stage: "classifier", ok: false, suggestion: outcome.choice, error: uncertainty })
-      } else if (margin !== null && margin < policy.classifier.minMargin) {
-        uncertainty = `classifier top-two margin ${margin.toFixed(2)} < ${policy.classifier.minMargin}`
-        escalationHistory.push({ stage: "classifier", ok: false, suggestion: outcome.choice, error: uncertainty })
-      } else {
-        escalationHistory.push({ stage: "classifier", ok: true, suggestion: outcome.choice })
-        const extra: Partial<DecisionOutcome> = {
-          reason: confidence < 1 || (margin !== null && margin < 1) ? "classifier accepted within thresholds" : undefined,
-          ...(Object.keys(outcome.probabilities).length > 0 ? { probabilities: outcome.probabilities } : {}),
-          confidence,
-          ...(margin !== null ? { margin } : {}),
-          ...(classifierModel !== undefined ? { classifierModel } : {}),
-        }
-        return finishFloorClamp(outcome.choice, "classifier", extra)
-      }
-    }
-  } else if (!sawClassifier) {
+  let accepted: Partial<DecisionOutcome> = {}
+  const sawClassifier = policy.classifier.kind !== "none" && deps.classify !== undefined
+  if (!sawClassifier) {
     uncertainty = policy.classifier.kind === "none" ? "classifier disabled by policy" : "no classifier backend available"
   }
+  const options = Object.fromEntries(policy.choices.map(c => [c, policy.criteria[c] ?? c]))
+  const abstained = (reason: "unavailable" | "invalid-output" | "below-threshold", detail: string): JudgeAnswer => ({
+    status: "abstained",
+    reason,
+    detail,
+    latencyMs: 0,
+  })
+  const answeredWith = (choice: string, calibration: "native" | "self-reported"): JudgeAnswer => ({
+    status: "answered",
+    probabilities: Object.fromEntries(policy.choices.map(c => [c, c === choice ? 1 : 0])),
+    calibration,
+    latencyMs: 0,
+  })
 
-  // ── 3. exactly one escalation on uncertainty ─────────────────
-  if (policy.escalation.enabled && policy.escalation.limit >= 1 && deps.escalate) {
-    const { packet } = buildEscalationPacket(policy, evidence, {
-      uncertainty,
-      ...(classifierSuggestion !== undefined ? { classifierSuggestion } : {}),
-    })
-    let esc: EscalationOutcome
-    try {
-      esc = await deps.escalate({ packet })
-    } catch (e) {
-      esc = { ok: false, error: e instanceof Error ? e.message : String(e) }
-    }
-    if (!esc.ok) {
-      uncertainty = `${uncertainty}; escalation failed — ${esc.error}`
-      escalationHistory.push({ stage: "escalation", ok: false, error: esc.error })
-    } else if (!policy.choices.includes(esc.choice)) {
-      uncertainty = `${uncertainty}; escalation returned undeclared choice "${esc.choice}"`
-      escalationHistory.push({ stage: "escalation", ok: false, suggestion: esc.choice, error: uncertainty })
-    } else {
-      // Self-reported confidence is not calibrated — never thresholded.
-      escalationHistory.push({ stage: "escalation", ok: true, suggestion: esc.choice })
-      const refs = [...evidenceRefsOf(evidence), ...(esc.evidenceRefs ?? [])]
-      return finishFloorClamp(esc.choice, "escalation", {
-        reason: `escalated once — ${uncertainty}`,
-        evidenceRefs: [...new Set(refs)],
-      })
-    }
-  } else if (!policy.escalation.enabled || policy.escalation.limit < 1) {
-    uncertainty = `${uncertainty}; escalation disabled by policy`
-  } else {
-    uncertainty = `${uncertainty}; no escalation backend available`
+  const classifierJudge: Judge = {
+    id: "classifier",
+    kind: "typed",
+    forms: ["choice"],
+    exposure: "local",
+    async answer(): Promise<JudgeAnswer> {
+      const question: JevChoiceQuestion = {
+        type: "choice",
+        instructions:
+          policy.classifier.instructions ??
+          `Choose exactly one of: ${policy.choices.join(", ")}. When evidence is thin or ambiguous, choose "${policy.defaultChoice}".`,
+        criteria: policy.criteria,
+      }
+      let outcome: ClassifierOutcome
+      try {
+        outcome = await deps.classify!({ state, question })
+      } catch (e) {
+        outcome = { ok: false, error: e instanceof Error ? e.message : String(e) }
+      }
+      if (!outcome.ok) {
+        uncertainty = `classifier failed — ${outcome.error}`
+        escalationHistory.push({ stage: "classifier", ok: false, error: outcome.error })
+        return abstained("unavailable", uncertainty)
+      }
+      if (!policy.choices.includes(outcome.choice)) {
+        uncertainty = `classifier returned undeclared choice "${outcome.choice}"`
+        escalationHistory.push({ stage: "classifier", ok: false, suggestion: outcome.choice, error: uncertainty })
+        return abstained("invalid-output", uncertainty)
+      }
+      classifierSuggestion = outcome.choice
+      const confidence = usableConfidence(outcome.choice, outcome.probabilities, outcome.confidence)
+      const margin = marginOverAllowed(policy, outcome.probabilities)
+      const reject = (msg: string): JudgeAnswer => {
+        uncertainty = msg
+        escalationHistory.push({ stage: "classifier", ok: false, suggestion: outcome.choice, error: uncertainty })
+        return abstained("below-threshold", uncertainty)
+      }
+      if (confidence === null) return reject("classifier gave no usable probability for the chosen option")
+      if (policy.evidence.requireCompleteForClassifier && incomplete) {
+        return reject(
+          truncated
+            ? "evidence truncated — classifier score not trusted to downgrade coverage"
+            : "evidence incomplete — classifier score not trusted to downgrade coverage",
+        )
+      }
+      if (confidence < policy.classifier.minProbability) {
+        return reject(`classifier confidence ${confidence} < ${policy.classifier.minProbability}`)
+      }
+      if (margin !== null && margin < policy.classifier.minMargin) {
+        return reject(`classifier top-two margin ${margin.toFixed(2)} < ${policy.classifier.minMargin}`)
+      }
+      escalationHistory.push({ stage: "classifier", ok: true, suggestion: outcome.choice })
+      accepted = {
+        reason: confidence < 1 || (margin !== null && margin < 1) ? "classifier accepted within thresholds" : undefined,
+        ...(Object.keys(outcome.probabilities).length > 0 ? { probabilities: outcome.probabilities } : {}),
+        confidence,
+        ...(margin !== null ? { margin } : {}),
+        ...(outcome.model !== undefined ? { classifierModel: outcome.model } : {}),
+      }
+      return answeredWith(outcome.choice, "native")
+    },
   }
 
-  // ── 4. conservative default (never below a matched floor) ──────────────
+  const escalationJudge: Judge = {
+    id: "escalation",
+    kind: "llm",
+    forms: ["choice"],
+    exposure: "local",
+    async answer(): Promise<JudgeAnswer> {
+      const { packet } = buildEscalationPacket(policy, evidence, {
+        uncertainty,
+        ...(classifierSuggestion !== undefined ? { classifierSuggestion } : {}),
+      })
+      let esc: EscalationOutcome
+      try {
+        esc = await deps.escalate!({ packet })
+      } catch (e) {
+        esc = { ok: false, error: e instanceof Error ? e.message : String(e) }
+      }
+      if (!esc.ok) {
+        uncertainty = `${uncertainty}; escalation failed — ${esc.error}`
+        escalationHistory.push({ stage: "escalation", ok: false, error: esc.error })
+        return abstained("unavailable", esc.error)
+      }
+      if (!policy.choices.includes(esc.choice)) {
+        uncertainty = `${uncertainty}; escalation returned undeclared choice "${esc.choice}"`
+        escalationHistory.push({ stage: "escalation", ok: false, suggestion: esc.choice, error: uncertainty })
+        return abstained("invalid-output", uncertainty)
+      }
+      // Self-reported confidence is not calibrated — never thresholded.
+      escalationHistory.push({ stage: "escalation", ok: true, suggestion: esc.choice })
+      escalationRefs = esc.evidenceRefs ?? []
+      return answeredWith(esc.choice, "self-reported")
+    },
+  }
+  let escalationRefs: readonly string[] = []
+
+  const rungs: Rung[] = []
+  if (sawClassifier) rungs.push({ name: "classifier", judge: "classifier", timeoutMs: Number.POSITIVE_INFINITY })
+  const escalationOn = policy.escalation.enabled && policy.escalation.limit >= 1 && deps.escalate !== undefined
+  if (escalationOn) {
+    rungs.push({ name: "escalation", judge: "escalation", timeoutMs: Number.POSITIVE_INFINITY, allowSelfReported: true })
+  }
+
+  const ladder = await runDecision(
+    {
+      id: policy.name ?? "decision",
+      version: policy.version ?? "0",
+      question: { form: "choice", instructions: "legacy decide()", options },
+      rungs,
+      minConfidence: 1,
+      fallback: policy.defaultChoice,
+      record: { sample: 0 },
+    },
+    evidence,
+    { resolveJudge: id => (id === "classifier" ? classifierJudge : id === "escalation" ? escalationJudge : undefined) },
+  )
+
+  if (ladder.decidedBy === "classifier") {
+    return finishFloorClamp(ladder.result!.value, "classifier", accepted)
+  }
+  if (ladder.decidedBy === "escalation") {
+    const refs = [...evidenceRefsOf(evidence), ...escalationRefs]
+    return finishFloorClamp(ladder.result!.value, "escalation", {
+      reason: `escalated once — ${uncertainty}`,
+      evidenceRefs: [...new Set(refs)],
+    })
+  }
+  if (!escalationOn) {
+    uncertainty =
+      !policy.escalation.enabled || policy.escalation.limit < 1
+        ? `${uncertainty}; escalation disabled by policy`
+        : `${uncertainty}; no escalation backend available`
+  }
+
+  // ── conservative default (never below a matched floor) ──────────────────
   return finishFloorClamp(policy.defaultChoice, "default", {
     reason: uncertainty,
     status: "fallback",
