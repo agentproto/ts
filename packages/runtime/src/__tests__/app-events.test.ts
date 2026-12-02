@@ -57,15 +57,15 @@ describe("createAppEventRouter", () => {
 
   it("carries the declared urgency on the bus event, defaulting to next-turn", () => {
     const { router, published } = setup()
-    router.accept("@acme/app", { name: "needs-attention", data: {} })
-    router.accept("@acme/app", { name: "run-ended", data: {} })
+    router.accept("@acme/app", { eventId: "a", name: "needs-attention", data: {} })
+    router.accept("@acme/app", { eventId: "b", name: "run-ended", data: {} })
     expect(published.map(e => e.urgency)).toEqual(["interrupt", "next-turn"])
   })
 
   it("drops and logs an undeclared event and one from an unknown app", () => {
     const { router, published, drops } = setup()
-    expect(router.accept("@acme/app", { name: "rm-rf", data: {} })).toBe(false)
-    expect(router.accept("@other/app", { name: "run-ended", data: {} })).toBe(false)
+    expect(router.accept("@acme/app", { eventId: "c", name: "rm-rf", data: {} })).toBe(false)
+    expect(router.accept("@other/app", { eventId: "d", name: "run-ended", data: {} })).toBe(false)
     expect(router.accept("@acme/app", { data: {} })).toBe(false)
     expect(published).toEqual([])
     expect(drops.map(d => d.reason)).toEqual(["undeclared", "undeclared", "malformed"])
@@ -73,8 +73,8 @@ describe("createAppEventRouter", () => {
 
   it("refuses an oversized payload", () => {
     const { router, published, drops } = setup({ maxDataBytes: 64 })
-    expect(router.accept("@acme/app", { name: "run-ended", data: { blob: "x".repeat(200) } })).toBe(false)
-    expect(router.accept("@acme/app", { name: "run-ended", data: { ok: 1 } })).toBe(true)
+    expect(router.accept("@acme/app", { eventId: "e", name: "run-ended", data: { blob: "x".repeat(200) } })).toBe(false)
+    expect(router.accept("@acme/app", { eventId: "f", name: "run-ended", data: { ok: 1 } })).toBe(true)
     expect(drops).toEqual([{ name: "run-ended", reason: "oversized" }])
     expect(published).toHaveLength(1)
   })
@@ -82,12 +82,25 @@ describe("createAppEventRouter", () => {
   it("rate limits per app inside the window, then recovers", () => {
     let t = 0
     const { router, published, drops } = setup({ rateLimit: 3, rateWindowMs: 1_000, now: () => t })
-    const results = [0, 1, 2, 3, 4].map(() => router.accept("@acme/app", { name: "run-ended", data: {} }))
+    const results = [0, 1, 2, 3, 4].map(i => router.accept("@acme/app", { eventId: `r${i}`, name: "run-ended", data: {} }))
     expect(results).toEqual([true, true, true, false, false])
     expect(drops.every(d => d.reason === "rate-limited")).toBe(true)
     t = 1_500
-    expect(router.accept("@acme/app", { name: "run-ended", data: {} })).toBe(true)
+    expect(router.accept("@acme/app", { eventId: "r9", name: "run-ended", data: {} })).toBe(true)
     expect(published).toHaveLength(4)
+  })
+
+  it("refuses an event with a missing or empty eventId as malformed", () => {
+    const { router, published, drops } = setup()
+    expect(router.accept("@acme/app", { name: "run-ended", data: {} })).toBe(false)
+    expect(router.accept("@acme/app", { eventId: "", name: "run-ended", data: {} })).toBe(false)
+    expect(router.accept("@acme/app", { eventId: 7, name: "run-ended", data: {} })).toBe(false)
+    expect(published).toEqual([])
+    expect(drops).toEqual([
+      { name: "run-ended", reason: "malformed" },
+      { name: "run-ended", reason: "malformed" },
+      { name: "run-ended", reason: "malformed" },
+    ])
   })
 
   it("drops an event whose eventId is over the byte cap", () => {
@@ -230,7 +243,7 @@ describe("app events, wired end to end", () => {
       await proxy.connectAppImports()
       expect(openMock).toHaveBeenCalledTimes(1)
 
-      const fire = (name: string): void => handlers.forEach(h => h({ method: "notifications/events/event", params: { name, data: { n: 1 } } }))
+      const fire = (name: string): void => handlers.forEach(h => h({ method: "notifications/events/event", params: { eventId: `ev-${name}`, name, data: { n: 1 } } }))
       fire("run-ended")
       fire("not-declared")
       expect(seen.map(e => `${e.appId}/${e.name}`)).toEqual(["@acme/app/run-ended"])
