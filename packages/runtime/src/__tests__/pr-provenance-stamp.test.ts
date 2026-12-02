@@ -23,7 +23,7 @@ const EXECUTOR: FooterSession = {
   harness: "claude-code",
   model: "opus-4.8",
   auth: { mode: "subscription" },
-  accessProfile: { profileRef: "prof_1", label: "Jeremy Max" },
+  accessProfile: { profileRef: "prof_1", label: "Profile Label A" },
   parentSessionId: "sess_super",
 }
 
@@ -77,7 +77,7 @@ describe("stampPrProvenance", () => {
     const newBody = editCall[4] as string
     expect(newBody.startsWith("Original body.")).toBe(true)
     expect(newBody).toContain(MARKER)
-    expect(newBody).not.toContain("Jeremy Max")
+    expect(newBody).not.toContain("Profile Label A")
     expect(newBody).not.toContain("auth-profile")
     expect(newBody).toContain("supervisor `sess_super`")
 
@@ -428,7 +428,7 @@ describe("stampFooterOnPr — recognizing the gh PATH shim's own-session footer"
 
     expect(outcome).toMatchObject({ stamped: true, alreadyStamped: true, refreshed: true })
     const editCall = calls.find(c => c[1] === "edit")!
-    expect(editCall[4] as string).not.toContain("Jeremy Max")
+    expect(editCall[4] as string).not.toContain("Profile Label A")
     expect(editCall[4] as string).not.toContain("auth-profile")
     expect(editCall[4] as string).toContain("supervisor `sess_super`")
     // Recorded exactly once, even though the body was already stamped — the
@@ -544,7 +544,7 @@ describe("stampFooterOnPr : archived authors", () => {
     startedAt: "2026-07-21T09:00:00.000Z",
     harness: "codex",
     model: "free-model",
-    accessProfile: { profileRef: "prof_2", label: "Wallet 2" },
+    accessProfile: { profileRef: "prof_2", label: "Profile Label B" },
     costUsd: 0.0031,
     sandboxDeliveryTarget: { branch: "wt/box-work" },
   }
@@ -565,7 +565,7 @@ describe("stampFooterOnPr : archived authors", () => {
     expect(gh.edits[0]).toContain("Authored by `sess_archived`")
     // Rich, not id-only: the descriptor was available all along.
     expect(gh.edits[0]).toContain("model `free-model`")
-    expect(gh.edits[0]).not.toContain("Wallet 2")
+    expect(gh.edits[0]).not.toContain("Profile Label B")
     expect(gh.edits[0]).toContain("$0.0031")
   })
 

@@ -128,13 +128,13 @@ describe("buildFooter — daemon-lane additions", () => {
         model: "opus-4.8",
         source: "daemon",
         // A caller smuggling the private label in must not reach the footer.
-        ...({ authProfile: "Jeremy Max" } as object),
+        ...({ authProfile: "Profile Label A" } as object),
       },
       authMode: "subscription",
       kind: "PR",
     })
     expect(footer).toContain("claude-code / subscription · model `opus-4.8`")
-    expect(footer).not.toContain("Jeremy Max")
+    expect(footer).not.toContain("Profile Label A")
     expect(footer).not.toContain("auth-profile")
   })
 
@@ -176,7 +176,7 @@ describe("sessionFooterProvenance", () => {
     tokensIn: 100,
     tokensOut: 200,
     auth: { mode: "subscription" },
-    accessProfile: { profileRef: "prof_1", label: "Jeremy Max" },
+    accessProfile: { profileRef: "prof_1", label: "Profile Label A" },
   }
 
   it("maps executor + supervisor onto the footer prov shape (identity, not secret)", () => {
@@ -213,7 +213,7 @@ describe("sessionFooterProvenance", () => {
     const footer = buildSessionPrFooter(session, { supervisor: { id: "sess_super" }, host: "build-box" })
     expect(footer).toContain("session `sess_exec` (`open-pr`)")
     expect(footer).toContain("claude-code / subscription")
-    expect(footer).not.toContain("Jeremy Max")
+    expect(footer).not.toContain("Profile Label A")
     expect(footer).not.toContain("auth-profile")
     expect(footer).toContain("supervisor `sess_super`")
     expect(footer).not.toContain("legacy fallback")
