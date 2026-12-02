@@ -5651,7 +5651,6 @@ export async function createGateway(
   // marked `status:"error"` on its own record, never blocks daemon boot.
   try {
     await sentinelRuntime.start()
-    deliverySupervision.start()
   } catch (err) {
     events.emit({
       type: "heartbeat-error",
@@ -5660,6 +5659,9 @@ export async function createGateway(
       error: `sentinel runtime start failed: ${err instanceof Error ? err.message : String(err)}`,
     })
   }
+  // Independent of the sentinel runtime start above: a failure there must not
+  // leave supervision off. A no-op unless `daemon.deliverySupervision.enabled`.
+  deliverySupervision.start()
 
   // ── boot ─────────────────────────────────────────────────────────
   if (opts.boot !== false) {

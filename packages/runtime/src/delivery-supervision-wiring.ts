@@ -76,6 +76,10 @@ export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions):
     adapter: async (feed: FeedRecord) =>
       feed.source === "github" && feed.subscription ? ((await opts.resolveProvider("webhook")) ?? undefined) : undefined,
     journal: opts.journal,
+    // Feeds the silence detector, which only runs for a source without
+    // `deliveryHealth` (not the webhook provider wired here). A last success
+    // older than the scanned window reads as undefined: revisit the bound when
+    // such an adapter is wired.
     lastIngressAt: feed => {
       const routeKey = feed.subscription?.routeKey
       if (!routeKey) return undefined
