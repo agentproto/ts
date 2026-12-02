@@ -34,7 +34,8 @@ import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { chmod, copyFile, mkdir, readdir, readlink, realpath, rm, stat, symlink } from "node:fs/promises"
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { homedir } from "node:os"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AppRegistry, InstalledApp } from "./app-registry.js"
@@ -48,7 +49,14 @@ import {
   isDefaultAppStateRootPlan,
 } from "./app-data-plan.js"
 import { appDataDir, dataDirUnderCodeDir } from "./app-data.js"
-import { APP_DATA_ROOT_MARKER_FILE, findDataRootOf, writeAppDataMarker } from "./app-data-markers.js"
+import {
+  APP_DATA_ROOT_MARKER_FILE,
+  appMarkerFileExists,
+  findDataRootOf,
+  readAppDataMarkerAt,
+  readDataRootMarkerAt,
+  writeAppDataMarker,
+} from "./app-data-markers.js"
 import { checkDataLocation } from "./app-data-location.js"
 import { clearAppRelocating, markAppRelocating } from "./app-data-relocating.js"
 
@@ -271,8 +279,12 @@ async function targetIsUsable(dir: string): Promise<{ ok: true } | { ok: false; 
       }
     }
     return { ok: true }
-  } catch {
-    return { ok: true }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { ok: true }
+    return {
+      ok: false,
+      reason: `cannot inspect "${dir}": ${err instanceof Error ? err.message : String(err)}.`,
+    }
   }
 }
 
@@ -398,8 +410,9 @@ function writeJournal(appRegistry: AppRegistry, journal: RelocationJournal): voi
 
 export interface ResolveRelocationTargetInput {
   app: InstalledApp
-  /** `--to`: the app's new data directory itself. `~` expanded; a relative
-   *  path resolves against the current working directory. */
+  /** `--to`: the app's new data directory itself. `~` is expanded; a plain
+   *  relative path resolves against the daemon's cwd — the CLI resolves it
+   *  against the operator's cwd first and sends an absolute path. */
   to?: string
 }
 
@@ -461,6 +474,9 @@ export interface RelocateReport {
    *  operator knows what stays behind; included in the copy only when they
    *  are declared in the app's DATA.md dictionary. */
   legacyFallbackDirs: string[]
+  /** Set when the record switched but a follow-up step (the source rename)
+   *  failed; the relocation itself succeeded. */
+  warning?: string
 }
 
 export type RelocateResult =
@@ -666,17 +682,11 @@ export async function relocateAppData(deps: RelocationDeps, input: RelocateInput
     }
 
     // 6. Switch the record in one atomic write, keeping the rollback anchors.
+    //    The journal entry is written FIRST so a crash in the switch window
+    //    still leaves the rollback anchor reachable; it is removed again if
+    //    the switch itself cannot be applied.
     const retiredDataDir = uniqueRetiredPath(fromDataDir, date)
-    appRegistry.applyDataRelocation(app.appId, {
-      dataDir: target,
-      previousDataDir: fromDataDir,
-      dataRootId: targetRoot.marker.id,
-      ...(toStateDir !== undefined ? { stateDir: toStateDir } : {}),
-      ...(fromStateDir !== undefined ? { previousStateDir: fromStateDir } : {}),
-      ...(toStateRootId !== undefined ? { stateRootId: toStateRootId } : {}),
-    })
-
-    journal.relocations[app.appId] = {
+    const entry: RelocationJournalEntry = {
       appId: app.appId,
       fromDataDir,
       toDataDir: target,
@@ -691,21 +701,41 @@ export async function relocateAppData(deps: RelocationDeps, input: RelocateInput
       ...(toStateRootId !== undefined ? { toStateRootId } : {}),
       switchedAt: new Date().toISOString(),
     }
+    journal.relocations[app.appId] = entry
     writeJournal(appRegistry, journal)
+    const switched = appRegistry.applyDataRelocation(app.appId, {
+      dataDir: target,
+      previousDataDir: fromDataDir,
+      dataRootId: targetRoot.marker.id,
+      ...(toStateDir !== undefined ? { stateDir: toStateDir } : {}),
+      ...(fromStateDir !== undefined ? { previousStateDir: fromStateDir } : {}),
+      ...(toStateRootId !== undefined ? { stateRootId: toStateRootId } : {}),
+    })
+    if (switched === undefined) {
+      // The record vanished between the busy check and the switch (an
+      // uninstall raced us). Nothing is renamed; drop the intent journal.
+      delete journal.relocations[app.appId]
+      writeJournal(appRegistry, journal)
+      return {
+        ok: false,
+        error:
+          `app "${app.appId}" is no longer installed; the record was not switched and the source is untouched.`,
+      }
+    }
 
-    // 7. Retire the source, do not delete it.
+    // 7. Retire the source, do not delete it. A failed rename leaves the
+    //    verified copy live and the source in place: report success plus the
+    //    warning rather than calling a switched relocation a failure.
+    let warning: string | undefined
     try {
       renameSync(fromDataDir, retiredDataDir)
       journal.relocations[app.appId]!.retiredDataDir = retiredDataDir
     } catch (err) {
-      // The switch already happened and the verified copy is the data now; a
-      // failed rename leaves the source where it was, which is safe.
       journal.relocations[app.appId]!.retiredDataDir = undefined
       writeJournal(appRegistry, journal)
-      throw new RelocationError(
+      warning =
         `the record switched to "${target}", but renaming the source to "${retiredDataDir}" failed: ` +
-          `${err instanceof Error ? err.message : String(err)}. The source is still at "${fromDataDir}".`,
-      )
+        `${err instanceof Error ? err.message : String(err)}. The source is still at "${fromDataDir}".`
     }
     if (fromStateDir !== undefined && existsSync(fromStateDir)) {
       try {
@@ -732,6 +762,7 @@ export async function relocateAppData(deps: RelocationDeps, input: RelocateInput
         totalBytes: sourceManifest.totalBytes,
         symlinkCount: sourceManifest.entries.filter(e => e.type === "symlink").length,
         legacyFallbackDirs: legacyFallbackDirs(app, fromDataDir),
+        ...(warning !== undefined ? { warning } : {}),
       },
     }
   } catch (err) {
@@ -818,17 +849,35 @@ export async function rollbackAppData(deps: RelocationDeps, input: RollbackInput
     }
   }
 
-  const lock = acquireRelocationLock(appRegistry, app.appId)
+  let lock: RelocationLock
+  try {
+    lock = acquireRelocationLock(appRegistry, app.appId)
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
   markAppRelocating(app.appId)
   try {
     // Compare the live target with the manifest captured at the switch: any
-    // added, changed or removed path is a write since then.
+    // added, changed or removed path is a write since then. The state side is
+    // checked symmetrically when the relocation moved it.
     let diff = { added: [] as string[], removed: [] as string[], changed: [] as string[] }
     if (existsSync(entry.toDataDir)) {
       const scan = await manifestDir(entry.toDataDir)
       diff = compareManifests(entry.targetManifest, scan.manifest)
     } else {
       diff = { added: [], removed: entry.targetManifest.entries.map(e => e.path), changed: [] }
+    }
+    if (entry.toStateDir !== undefined && entry.targetStateManifest !== undefined) {
+      const stateDiff =
+        existsSync(entry.toStateDir)
+          ? compareManifests(entry.targetStateManifest, (await manifestDir(entry.toStateDir)).manifest)
+          : { added: [], removed: entry.targetStateManifest.entries.map(e => e.path), changed: [] }
+      const prefix = (paths: string[]) => paths.map(path => `state:${path}`)
+      diff = {
+        added: [...diff.added, ...prefix(stateDiff.added)],
+        removed: [...diff.removed, ...prefix(stateDiff.removed)],
+        changed: [...diff.changed, ...prefix(stateDiff.changed)],
+      }
     }
     const dirty = diff.added.length > 0 || diff.changed.length > 0 || diff.removed.length > 0
     if (dirty && input.discardNew !== true) {
@@ -916,9 +965,22 @@ export async function purgeAppData(deps: PurgeDeps, input: PurgeInput): Promise<
     return { ok: true, path: target, deleted: false }
   }
 
-  // Never delete an installed app's ACTIVE data or state dir.
+  // Sanity: never the filesystem root or the operator's home.
+  if (target === "/" || target === homedir() || dirname(target) === target) {
+    return { ok: false, error: `refusing to purge "${target}": it is a filesystem root or the home directory.` }
+  }
+  // Never delete a data or state ROOT (its marker, and every app under it).
+  if (readDataRootMarkerAt(target) !== undefined) {
+    return {
+      ok: false,
+      error: `"${target}" carries a data-root marker; purge refuses a root, only a retired app dir is deletable.`,
+    }
+  }
+  // Never delete an installed app's ACTIVE data or state dir, nor an ancestor
+  // of one (a root, the home folder, a configured parent).
   for (const app of appRegistry.listApps()) {
-    if (resolve(appDataDir(app)) === target) {
+    const active = resolve(appDataDir(app))
+    if (active === target) {
       return {
         ok: false,
         error: `"${target}" is the active data dir of installed app "${app.appId}"; purge only removes retired dirs.`,
@@ -930,13 +992,43 @@ export async function purgeAppData(deps: PurgeDeps, input: PurgeInput): Promise<
         error: `"${target}" is the active state dir of installed app "${app.appId}"; purge only removes retired dirs.`,
       }
     }
+    if (isInside(target, active)) {
+      return {
+        ok: false,
+        error: `"${target}" contains installed app "${app.appId}"'s data dir; purge only removes a retired dir.`,
+      }
+    }
   }
 
-  // A busy app may still be reading the retired dir; refuse.
+  // A busy app may still be reading the retired dir; refuse. The owner lookup
+  // covers both the retired data and the retired state dir.
   const journal = readJournal(appRegistry)
   const owner = Object.values(journal.relocations).find(
-    e => e.retiredDataDir !== undefined && resolve(e.retiredDataDir) === target,
+    e =>
+      (e.retiredDataDir !== undefined && resolve(e.retiredDataDir) === target) ||
+      (e.retiredStateDir !== undefined && resolve(e.retiredStateDir) === target),
   )
+
+  // Only a RETIRED dir is deletable: a journal-registered retired dir, a name
+  // carrying the retirement stamp, or a data dir an uninstall left behind (an
+  // app marker naming an app that is no longer installed, under an initialized
+  // root). Anything else is refused before the confirmation prompt.
+  const retiredName = /\.(?:migrated|rolled-back)-[0-9A-Za-z-]+$/.test(basename(target))
+  const leftover = (() => {
+    const marker = appMarkerFileExists(target) ? readAppDataMarkerAt(target) : undefined
+    if (marker === undefined) return false
+    if (appRegistry.getApp(marker.appId) !== undefined) return false
+    return findDataRootOf(dirname(target)) !== undefined
+  })()
+  if (owner === undefined && !retiredName && !leftover) {
+    return {
+      ok: false,
+      error:
+        `"${target}" is not a retired app data dir: purge only deletes a '<name>.migrated-<date>' / ` +
+        "'<name>.rolled-back-<date>' dir, a dir recorded as retired by a relocation, or an uninstall " +
+        "leftover (an app marker for an app that is no longer installed, under an initialized root).",
+    }
+  }
   if (owner !== undefined) {
     if (anyLive(deps.liveness, "hasLiveService", owner.appId) || anyLive(deps.liveness, "hasLiveRun", owner.appId) || anyLive(deps.liveness, "hasLiveSession", owner.appId)) {
       return { ok: false, error: `app "${owner.appId}" is busy; stop it before purging its retired data.` }

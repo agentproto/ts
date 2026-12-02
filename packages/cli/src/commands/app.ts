@@ -549,9 +549,17 @@ export async function runAppDataRelocate(args: readonly string[]): Promise<numbe
     process.stderr.write(`agentproto app data relocate: <appId> is required.\n${USAGE}\n`)
     return 2
   }
+  // The daemon resolves a relative path against its OWN cwd, so resolve it
+  // against the operator's here; `~` is left for the daemon to expand.
+  const to =
+    values.to === undefined
+      ? undefined
+      : values.to.startsWith("~") || resolve(values.to) === values.to
+        ? values.to
+        : resolve(process.cwd(), values.to)
   return callDaemonAppTool("data relocate", "app_data_relocate", {
     appId,
-    ...(values.to ? { to: values.to } : {}),
+    ...(to !== undefined ? { to } : {}),
     ...(values.rollback === true ? { rollback: true } : {}),
     ...(values["discard-new"] === true ? { discardNew: true } : {}),
   })

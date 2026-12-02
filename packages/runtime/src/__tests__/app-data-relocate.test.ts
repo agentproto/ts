@@ -271,6 +271,23 @@ describe("rollbackAppData", () => {
     expect(discarded.discarded).toBe(true)
   })
 
+  it("returns an error (does not throw) when another relocation holds the lock", async () => {
+    const { deps, sourceDataDir } = await setupApp()
+    const target = await targetUnder("lock-rb")
+    expect((await relocateAppData(deps, { appId: APP_ID, to: target })).ok).toBe(true)
+    const held = acquireRelocationLock(appRegistry, APP_ID)
+    try {
+      const result = await rollbackAppData(deps, { appId: APP_ID })
+      expect(result.ok).toBe(false)
+      if (result.ok) return
+      expect(result.error).toContain("already running")
+      expect(appRegistry.getApp(APP_ID)!.dataDir).toBe(target)
+    } finally {
+      held.release()
+    }
+    expect(sourceDataDir).toBeDefined()
+  })
+
   it("refuses an app with no recorded relocation", async () => {
     await setupApp()
     expect((await rollbackAppData({ appRegistry }, { appId: APP_ID })).ok).toBe(false)
@@ -308,6 +325,28 @@ describe("purgeAppData", () => {
     // The source path recorded before the rename still resolves the dir the
     // copy was taken from, so the operator can trace the relocation.
     expect(sourceDataDir).toBeDefined()
+  })
+
+  it("refuses to delete an arbitrary dir that is not a retired one", async () => {
+    await setupApp()
+    const arbitrary = join(root, "not-retired")
+    await mkdir(arbitrary, { recursive: true })
+    await writeFile(join(arbitrary, "keep.json"), "{}", "utf8")
+    const refused = await purgeAppData({ appRegistry }, { path: arbitrary, confirm: true })
+    expect(refused.ok).toBe(false)
+    if (refused.ok) return
+    expect(refused.error).toContain("not a retired app data dir")
+    expect(existsSync(join(arbitrary, "keep.json"))).toBe(true)
+  })
+
+  it("refuses to purge a data root", async () => {
+    await setupApp()
+    const target = await targetUnder("root-guard")
+    const rootDir = join(root, "root-guard")
+    const refused = await purgeAppData({ appRegistry }, { path: rootDir, confirm: true })
+    expect(refused.ok).toBe(false)
+    expect(existsSync(join(rootDir, ".agentproto-data-root.json"))).toBe(true)
+    expect(target).toBeDefined()
   })
 
   it("a path that does not exist reports deleted: false, not an error", async () => {
