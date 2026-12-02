@@ -21,6 +21,21 @@ import { mcpServerMountsOverrideSchema } from "./agent-start-schema.js"
 import type { ReviewRunner } from "./review-runner.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
+
+/** `callTimeoutMs` of `mcp_import`: same bounds as the REST route, out of range is rejected (not clamped). */
+export const callTimeoutMsSchema = z
+  .number()
+  .int()
+  .min(MIN_CALL_TIMEOUT_MS)
+  .max(MAX_CALL_TIMEOUT_MS)
+  .nullable()
+  .optional()
+  .describe(
+    `Optional per-call timeout for this import's tool calls, in ms (integer, ${MIN_CALL_TIMEOUT_MS}..${MAX_CALL_TIMEOUT_MS}; ` +
+      "out of range is rejected). Default: the MCP SDK's 60 s. A " +
+      "re-import without this field keeps the existing value; `null` " +
+      "clears it back to the default."
+  )
 import type {
   QueuedPromptView,
   SessionDescriptor,
@@ -72,6 +87,8 @@ import {
   addImportWithSecrets,
   removeImport,
   sessionsUsingMcpImport,
+  MIN_CALL_TIMEOUT_MS,
+  MAX_CALL_TIMEOUT_MS,
   type ImportedMcpEntry,
 } from "./mcp-imports.js"
 import {
@@ -3854,6 +3871,7 @@ export function registerSessionTools(
             "`mcp_imported_call`): other tools are hidden and refused. A " +
             "re-import without this field keeps the existing list."
         ),
+      callTimeoutMs: callTimeoutMsSchema,
     },
     async input => {
       try {
@@ -3877,6 +3895,7 @@ export function registerSessionTools(
             snapshot,
             ...(input.alias ? { alias: input.alias } : {}),
             ...(input.allowTools ? { allowTools: input.allowTools } : {}),
+            ...(input.callTimeoutMs !== undefined ? { callTimeoutMs: input.callTimeoutMs } : {}),
           },
           getMcpCredentialDeps()
         )
