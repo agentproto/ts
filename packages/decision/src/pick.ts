@@ -17,6 +17,7 @@ const p = (probs: Probabilities, key: string): number => {
 
 /** argmax over `keys` in order; the first option wins a tie. */
 export function pickChoice(keys: readonly string[], probs: Probabilities): Pick {
+  if (keys.length === 0) throw new RangeError("pickChoice: no options")
   let best = keys[0]!
   for (const k of keys) if (p(probs, k) > p(probs, best)) best = k
   return { value: best, confidence: p(probs, best) }
@@ -30,6 +31,7 @@ export function pickOrdinal(
   minConfidence: number,
   mode: "conservative" | "argmax" = "conservative",
 ): Pick {
+  if (levels.length === 0) throw new RangeError("pickOrdinal: no levels")
   if (mode === "argmax") return pickChoice(levels, probs)
   let cum = 0
   for (const level of levels) {

@@ -513,6 +513,7 @@ async function decideOnce(
     latencyMs: 0,
   })
 
+  let escalationRefs: readonly string[] = []
   const classifierJudge: Judge = {
     id: "classifier",
     kind: "typed",
@@ -608,8 +609,6 @@ async function decideOnce(
       return answeredWith(esc.choice, "self-reported")
     },
   }
-  let escalationRefs: readonly string[] = []
-
   const rungs: Rung[] = []
   if (sawClassifier) rungs.push({ name: "classifier", judge: "classifier", timeoutMs: Number.POSITIVE_INFINITY })
   const escalationOn = policy.escalation.enabled && policy.escalation.limit >= 1 && deps.escalate !== undefined

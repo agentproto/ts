@@ -133,13 +133,22 @@ function oneHot(keys: readonly string[], value: string): Probabilities {
   return Object.fromEntries(keys.map(k => [k, k === value ? 1 : 0]))
 }
 
+/** randomUUID throws outside secure browser contexts (plain http): fall back. */
+function defaultId(): string {
+  try {
+    return globalThis.crypto.randomUUID()
+  } catch {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  }
+}
+
 export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunDecisionDeps): Promise<Decision> {
   const now = deps.now ?? Date.now
   const hasher = deps.hasher ?? fnv1aHasher
   const q = spec.question
   const keys = optionKeys(q)
   const ordinal = q.form === "ordinal"
-  const decisionId = deps.newId?.() ?? `${spec.id}:${globalThis.crypto.randomUUID()}`
+  const decisionId = deps.newId?.() ?? `${spec.id}:${defaultId()}`
   const evidence: Record<string, unknown> =
     input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {}
   const idx = (k: string): number => keys.indexOf(k)
