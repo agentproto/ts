@@ -224,10 +224,35 @@ describe("Qwen Live provider", () => {
     sock.server.say({ type: "session.input_transcript.delta", delta: "again" })
     sock.server.say({ type: "session.output_audio.delta", delta: b64(480) })
     expect(spy.names().filter(n => n === "audio")).toHaveLength(2)
-    // an idle interrupt is silent
-    const idle = await start()
+    // an idle interrupt is silent and does not suppress the next reply
+    const idle = await start({ turnQuietMs: 500 })
     await idle.session.interrupt()
     expect(idle.spy.names()).toEqual([])
+    idle.sock.server.say({ type: "session.output_audio.delta", delta: b64(480) })
+    expect(idle.spy.names()).toEqual(["audio"])
+    await vi.advanceTimersByTimeAsync(600)
+    expect(idle.spy.names()).toEqual(["audio", "assistant", "complete"])
+  })
+
+  it("interrupt() keeps dropping while the model is still speaking, past the first quiet window", async () => {
+    const { sock, spy, session } = await start({ turnQuietMs: 500 })
+    sock.server.say({ type: "session.output_audio.delta", delta: b64(480) })
+    await session.interrupt()
+    expect(spy.names()).toEqual(["audio", "interrupt"])
+    // dropped output re-arms the window: 400 ms in, more output still arrives dropped
+    sock.server.say({ type: "session.output_transcript.delta", delta: "still" })
+    await vi.advanceTimersByTimeAsync(400)
+    sock.server.say({ type: "session.output_audio.delta", delta: b64(480) })
+    await vi.advanceTimersByTimeAsync(400)
+    // t=800: the first window (500 ms) has passed but the re-armed one has not
+    sock.server.say({ type: "session.output_audio.delta", delta: b64(480) })
+    expect(spy.names()).toEqual(["audio", "interrupt"])
+    // after genuine silence the drop lifts and the model speaks again
+    await vi.advanceTimersByTimeAsync(600)
+    sock.server.say({ type: "session.output_audio.delta", delta: b64(480) })
+    expect(spy.names().filter(n => n === "audio")).toHaveLength(2)
+    // the cut turn never completed
+    expect(spy.names()).not.toContain("complete")
   })
 
   it("muteInput and unmuteInput send the input-mute events, and nothing else", async () => {
@@ -434,12 +459,25 @@ describe("Qwen Live provider declaration and selection", () => {
     expect(rt).toMatchObject({ engine: "realtime", realtime: "qwen-realtime" })
   })
 
-  it("the session carries the same duplex descriptor as the provider", async () => {
+  it("the session carries the provider's duplex descriptor by default, and the server_vad one when turnDetection is server_vad", async () => {
     const registry = makeVoiceRegistry({ env: {}, providers: [createQwenLiveProvider({ apiKey: KEY }) as never] } as never)
     const provider = await registry.realtime("qwen-live")
     const session = await provider.start({ emit: spyEmit().emit, hooks: {} })
     expect(session.capabilities.duplex).toEqual(provider.capabilities.duplex)
     expect(session.capabilities.duplex).toBe(provider.capabilities.duplex)
     await session.close()
+
+    const sock = scriptedSocket()
+    const vadSession = await makeQwenLive({ apiKey: KEY, socket: sock.factory, turnDetection: "server_vad" }).start({ emit: spyEmit().emit, hooks: {} })
+    sock.server.open()
+    expect(sock.sent[0]).toMatchObject({ type: "session.update", session: { turn_detection: { type: "server_vad" } } })
+    expect(vadSession.capabilities.duplex).toEqual({
+      ...makeQwenLive().capabilities.duplex,
+      duplexMode: "vadTurns",
+      listensWhileSpeaking: false,
+      userInterjectionsTakeTurn: true,
+      vad: "server",
+    })
+    await vadSession.close()
   })
 })

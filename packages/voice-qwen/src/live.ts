@@ -51,8 +51,9 @@
  *     model output (the window is armed by `session.output_audio.delta` and
  *     `session.output_transcript.delta`; user transcripts re-arm it too, so
  *     an unanswered utterance still finalizes at the silence), and
- *     `interrupt()` drops the output locally and reports the cut — the
- *     server is never asked to cancel (`serverCancel: false`).
+ *     `interrupt()` drops the output locally and reports the cut until the
+ *     turn goes quiet or the user speaks again (an idle interrupt is a
+ *     no-op) — the server is never asked to cancel (`serverCancel: false`).
  *   - `turn_detection: { type: "duplex" }` (the default) is full duplex: the
  *     foreground model keeps listening while it speaks, filters user
  *     interjections itself (they do not take the turn) and handles barge-in
@@ -236,6 +237,15 @@ export function makeQwenLive(cfg: QwenLiveConfig = {}): QwenLiveProvider {
       const { emit, hooks } = opts
       const url = qwenLiveUrl(LIVE_SERVICE_MODEL, cfg)
       const meter = makeUsageMeter("realtime")
+      const turnDetection = cfg.turnDetection ?? "duplex"
+      // The session descriptor reports what actually ran: `server_vad`
+      // moves turn detection to the server (VAD turns, the model does not
+      // listen while it speaks and a user interjection takes the turn);
+      // the default `duplex` is the full-duplex foreground model.
+      const sessionDuplex: RealtimeDuplexCapabilities =
+        turnDetection === "server_vad"
+          ? { ...duplex, duplexMode: "vadTurns", listensWhileSpeaking: false, userInterjectionsTakeTurn: true, vad: "server" }
+          : duplex
 
       let systemPrompt: string | undefined
       try {
@@ -325,7 +335,7 @@ export function makeQwenLive(cfg: QwenLiveConfig = {}): QwenLiveProvider {
               model: foreground(),
               ...(systemPrompt ? { instructions: systemPrompt } : {}),
               voice: opts.voiceId ?? cfg.voiceId ?? DEFAULT_LIVE_VOICE,
-              turn_detection: { type: cfg.turnDetection ?? "duplex" },
+              turn_detection: { type: turnDetection },
               delegation: cfg.delegation ?? { type: "client" },
               ...(tools && tools.length > 0 ? { tools: toolsPayload(tools) } : {}),
               input_audio_format: INPUT_AUDIO_FORMAT,
@@ -356,7 +366,12 @@ export function makeQwenLive(cfg: QwenLiveConfig = {}): QwenLiveProvider {
             break
           }
           case "session.output_audio.delta": {
-            if (dropping) break
+            if (dropping) {
+              // Dropped output still proves the model is speaking: re-arm
+              // the window so the drop only lifts after genuine silence.
+              turnEnd.activity()
+              break
+            }
             const delta = str(ev.delta)
             if (!delta) break
             openAssistantTurn()
@@ -373,7 +388,11 @@ export function makeQwenLive(cfg: QwenLiveConfig = {}): QwenLiveProvider {
             break
           }
           case "session.output_transcript.delta": {
-            if (dropping) break
+            if (dropping) {
+              // Same as dropped audio: the model is still speaking.
+              turnEnd.activity()
+              break
+            }
             const delta = str(ev.delta)
             if (!delta) break
             openAssistantTurn()
@@ -464,7 +483,7 @@ export function makeQwenLive(cfg: QwenLiveConfig = {}): QwenLiveProvider {
 
       const session: QwenLiveSession = {
         engine: "realtime",
-        capabilities: { serverVad: true, interruption: true, functionCalling: true, say: true, languages: [], duplex },
+        capabilities: { serverVad: true, interruption: true, functionCalling: true, say: true, languages: [], duplex: sessionDuplex },
         pushAudio(frame: AudioFrame) {
           if (closed) return
           send({ type: "session.input_audio.append", audio: Buffer.from(frame.pcm16).toString("base64") })
@@ -477,11 +496,11 @@ export function makeQwenLive(cfg: QwenLiveConfig = {}): QwenLiveProvider {
           if (closed) return
           // No documented event cancels the model's in-flight speech for
           // this service: stop emitting it and report the cut. The server is
-          // never asked to cancel.
-          if (assistantOpen) {
-            endAssistantTurn(true)
-            emit.interrupt()
-          }
+          // never asked to cancel. An idle interrupt (no assistant turn
+          // open) is a no-op: it must not drop the next reply.
+          if (!assistantOpen) return
+          endAssistantTurn(true)
+          emit.interrupt()
           dropping = true
           // The cut turn is closed above and must not complete at the next
           // quiet period; a fresh window still finalizes the user's

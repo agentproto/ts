@@ -151,9 +151,12 @@ delegated to a backend (`delegation`, `{ type: "client" }` by default, or
   `session.output_transcript.delta` arm the window — then emits the final
   `assistantTranscript` and `emit.responseComplete`.
 - **`interrupt()`**: no cancellation event is documented either. The output is
-  dropped locally (nothing the model still says reaches the host) and the cut
-  is reported as `emit.interrupt`; the server is never asked to cancel
-  (`serverCancel: false`). A user transcript lifts the drop.
+  dropped locally (nothing the model still says reaches the host — dropped
+  output keeps the quiet window armed, so the drop only lifts after genuine
+  silence) and the cut is reported as `emit.interrupt`; the server is never
+  asked to cancel (`serverCancel: false`). A user transcript lifts the drop.
+  An interrupt with no assistant turn open is a no-op: it does not drop the
+  next reply.
 - **Function calling (frontend)**: a `function_call` item in `session.event`
   → `emit.toolCallStart` / `emit.toolCallEnd` with `hooks.onToolCall`, then
   the result goes back as a `session.item.create` `function_call_output`
@@ -185,7 +188,10 @@ them), `modelInterjections: false` (not documented), `interruption:
 (background tasks run on the delegation backend), `languages: []` (the Live
 pages do not list them), PCM16 16 kHz in / 24 kHz out, `transport:
 ["websocket"]`, `voices: { catalog: true, cloning: false }` (cloning is not
-documented for the Live service), `vad: "model"`.
+documented for the Live service), `vad: "model"`. With
+`turnDetection: "server_vad"` the session instead reports what actually ran:
+`duplexMode: "vadTurns"`, `listensWhileSpeaking: false`,
+`userInterjectionsTakeTurn: true`, `vad: "server"` (the rest unchanged).
 
 ### Left out of the contract, on purpose
 
