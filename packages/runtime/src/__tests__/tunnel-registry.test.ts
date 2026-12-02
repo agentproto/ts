@@ -415,6 +415,11 @@ describe("TunnelRegistry", () => {
     await expect(
       reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1" }),
     ).resolves.toMatchObject({ status: "active" })
+    // a legacy descriptor without `access` is private: a private replica is not a conflict
+    for (const entry of (reg as unknown as { tunnels: Map<string, { desc: TunnelDescriptor }> }).tunnels.values()) delete entry.desc.access
+    await expect(
+      reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1" }),
+    ).resolves.toMatchObject({ status: "active" })
     // same hostname and target but another access mode: the guard would be skipped for part of the traffic
     await expect(
       reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1", public: true }),

@@ -292,7 +292,7 @@ export class TunnelRegistry {
       if (desc.status !== "starting" && desc.status !== "active") continue
       const served = [...(desc.hostnames ?? []), ...(desc.hostname ? [desc.hostname] : [])].map(normalizeHostname)
       if (!served.includes(wanted)) continue
-      if (desc.targetPort === targetPort && desc.targetHost === targetHost && desc.access === access) continue
+      if (desc.targetPort === targetPort && desc.targetHost === targetHost && (desc.access ?? "private") === access) continue
       throw new Error(
         `hostname "${wanted}" is already served by active tunnel ${desc.id} on ${desc.targetHost}:${desc.targetPort}; ` +
           `a second tunnel on ${targetHost}:${targetPort} (${access}) would split its traffic between two services. ` +
