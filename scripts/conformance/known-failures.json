@@ -88,5 +88,13 @@
     "match": "without reporting its model",
     "issue": "https://github.com/agentproto/ts/issues/3085",
     "note": "A model-less spawn reports no model."
+  },
+  {
+    "adapter": "claude-code",
+    "scenario": "C23",
+    "match": "after session_restart: turn ended error",
+    "placement": "e2b",
+    "issue": "https://github.com/agentproto/ts/issues/3071",
+    "note": "The restarted e2b claude-code session errors on its first turn in about 200 ms with no message."
   }
 ]
