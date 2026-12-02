@@ -40,6 +40,7 @@ import { dirname, join } from "node:path"
 import { parseDuration } from "./heartbeat.js"
 import {
   appDataPlanRoot,
+  configuredAppDataDirs,
   configuredAppStateRoot,
   defaultAppStateRoot,
 } from "./app-data-plan.js"
@@ -129,8 +130,12 @@ function defaultRunner(): AppBackupRunner {
     })
 }
 
+function daemonHome(): string {
+  return process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto")
+}
+
 function defaultStatePath(): string {
-  return join(homedir(), ".agentproto", "app-backup-state.json")
+  return join(daemonHome(), "app-backup-state.json")
 }
 
 let plan: AppBackupPlan | undefined
@@ -140,14 +145,20 @@ let clock: () => number = () => Date.now()
 let statePath: () => string = defaultStatePath
 let runner: AppBackupRunner = defaultRunner()
 let stateLoaded = false
-let timer: ReturnType<typeof setInterval> | undefined
+let timer: ReturnType<typeof setTimeout> | undefined
 let running = false
 
 function asDuration(raw: unknown): number | undefined {
-  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return Math.floor(raw)
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    // Reject a value that would floor to 0ms: a zero-frequency scheduler
+    // would back up in a tight loop.
+    const ms = Math.floor(raw)
+    if (ms <= 0) return undefined
+    return ms
+  }
   if (typeof raw === "string") {
     const parsed = parseDuration(raw)
-    if (parsed !== null) return parsed
+    if (parsed !== null && parsed > 0) return parsed
   }
   return undefined
 }
@@ -220,10 +231,16 @@ export function setAppBackupPlan(apps: unknown): void {
 }
 
 function environment(): NodeJS.ProcessEnv {
+  const dirs = configuredAppDataDirs()
   return {
     ...process.env,
-    AGENTPROTO_DIR: join(homedir(), ".agentproto"),
+    AGENTPROTO_DIR: daemonHome(),
     AGENTPROTO_APP_DATA_DIR: appDataPlanRoot(),
+    // Per-app data-dir overrides, serialized so a backup tool can reach app
+    // data that lives outside the plan root.
+    ...(Object.keys(dirs).length > 0
+      ? { AGENTPROTO_APP_DATA_DIRS: JSON.stringify(dirs) }
+      : {}),
     AGENTPROTO_APP_STATE_DIR: configuredAppStateRoot() ?? defaultAppStateRoot(),
   }
 }
@@ -271,11 +288,21 @@ async function tick(): Promise<void> {
 /** Start the cadence loop. No-op when no backup is configured. The immediate
  *  tick only runs the command when the last success is already older than
  *  `frequency`, so a restart does not force a redundant backup. */
+/** The cadence loop: a chained setTimeout, not setInterval — a delay above
+ *  2^31-1 ms (~24.8 days, e.g. "30d") makes setInterval clamp to 1ms, which
+ *  would run the backup in a tight loop. */
 export function startAppBackupScheduler(): void {
   stopAppBackupScheduler()
   if (!plan) return
+  const tickAndReschedule = (): void => {
+    void tick().finally(() => {
+      if (timer === undefined || !plan) return
+      timer = setTimeout(tickAndReschedule, Math.min(plan.frequencyMs, 2 ** 31 - 1))
+      timer.unref?.()
+    })
+  }
   void tick()
-  timer = setInterval(() => void tick(), plan.frequencyMs)
+  timer = setTimeout(tickAndReschedule, Math.min(plan.frequencyMs, 2 ** 31 - 1))
   timer.unref?.()
 }
 

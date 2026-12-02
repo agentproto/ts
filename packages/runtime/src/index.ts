@@ -6200,6 +6200,7 @@ export async function createGateway(
       ingressHealth: () => deliverySupervision.health(),
       modelCooldowns: () => modelCooldowns.list(),
       sandboxSessions: () => sessions.sandboxSessionStats(),
+      appBackup: () => appBackupStatus(),
     },
     cronScheduler,
     routineRegistrar,

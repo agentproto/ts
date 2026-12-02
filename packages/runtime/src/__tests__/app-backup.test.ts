@@ -60,6 +60,12 @@ describe("app backup hook", () => {
       expect((parseAppBackupPlan(["x"] as never) as { issue?: string }).issue).toContain("object")
     })
 
+    it("rejects a sub-millisecond number that would floor to a 0ms tight loop", () => {
+      expect((parseAppBackupPlan({ command: "tar", frequency: 0.5, maxAge: "1d" }) as { issue?: string }).issue).toContain("frequency")
+      expect((parseAppBackupPlan({ command: "tar", frequency: 1_000, maxAge: 0.5 }) as { issue?: string }).issue).toContain("maxAge")
+      expect((parseAppBackupPlan({ command: "tar", frequency: 0, maxAge: "1d" }) as { issue?: string }).issue).toContain("frequency")
+    })
+
     it("absent / null is unconfigured, no issue", () => {
       expect(parseAppBackupPlan(undefined)).toBeUndefined()
       expect(parseAppBackupPlan(null)).toBeUndefined()
@@ -79,8 +85,9 @@ describe("app backup hook", () => {
   })
 
   describe("runAppBackupNow + state", () => {
-    it("passes the data roots in the environment", async () => {
-      setAppDataPlan({ dataRoot: "/data-root", stateRoot: "/state-root" })
+    it("passes the data roots in the environment, including per-app overrides and AGENTPROTO_HOME", async () => {
+      setAppDataPlan({ dataRoot: "/data-root", stateRoot: "/state-root", dataDirs: { "@a/one": "/data/one" } })
+      process.env.AGENTPROTO_HOME = "/isolated-home"
       setAppBackupPlan({ backup: { command: "tar", frequency: "30m", maxAge: "1d" } })
       let seen: NodeJS.ProcessEnv | undefined
       setAppBackupRunner(async (_cmd, env) => {
@@ -88,8 +95,25 @@ describe("app backup hook", () => {
       })
       expect(await runAppBackupNow()).toBe(true)
       expect(seen?.AGENTPROTO_APP_DATA_DIR).toBe("/data-root")
+      expect(seen?.AGENTPROTO_APP_DATA_DIRS).toBe(JSON.stringify({ "@a/one": "/data/one" }))
       expect(seen?.AGENTPROTO_APP_STATE_DIR).toBe("/state-root")
+      expect(seen?.AGENTPROTO_DIR).toBe("/isolated-home")
+      delete process.env.AGENTPROTO_HOME
+    })
+
+    it("without AGENTPROTO_HOME the state path and AGENTPROTO_DIR fall back to ~/.agentproto", async () => {
+      const prev = process.env.AGENTPROTO_HOME
+      delete process.env.AGENTPROTO_HOME
+      setAppBackupPlan({ backup: { command: "tar", frequency: "30m", maxAge: "1d" } })
+      let seen: NodeJS.ProcessEnv | undefined
+      setAppBackupRunner(async (_cmd, env) => {
+        seen = env
+      })
+      await runAppBackupNow()
       expect(seen?.AGENTPROTO_DIR).toBe(join(process.env.HOME ?? "", ".agentproto"))
+      const persisted = JSON.parse(await readFile(statePath, "utf8")) as { lastSuccessAt: string | null }
+      expect(persisted.lastSuccessAt).not.toBeNull()
+      if (prev !== undefined) process.env.AGENTPROTO_HOME = prev
     })
 
     it("records the last success, persists it, and a failed run records attempt + error without clobbering success", async () => {
@@ -188,6 +212,24 @@ describe("app backup hook", () => {
       startAppBackupScheduler()
       await new Promise(resolve => setTimeout(resolve, 25))
       expect(runs).toBe(1)
+    })
+
+    it("a frequency above the Node timer maximum (e.g. 30d) does not collapse into a tight loop", async () => {
+      setAppBackupPlan({ backup: { command: "tar", frequency: "30d", maxAge: "60d" } })
+      let runs = 0
+      setAppBackupRunner(async () => {
+        runs += 1
+      })
+      startAppBackupScheduler()
+      // The immediate tick runs once (never succeeded), then the chained
+      // timeout must be parked at the clamp ceiling — not firing every ms.
+      await new Promise<void>(resolve => {
+        const poll = () => (runs > 0 ? resolve() : setTimeout(poll, 5))
+        poll()
+      })
+      await new Promise(resolve => setTimeout(resolve, 50))
+      expect(runs).toBe(1)
+      stopAppBackupScheduler()
     })
 
     it("the daemon-health projection survives a restart through the persisted state", async () => {
