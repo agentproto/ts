@@ -115,7 +115,7 @@ describe("app-data tools", () => {
     const answers: unknown[][] = []
     for (const callerScope of [HOST_CALLER, session()]) {
       const appRegistry = createAppRegistry()
-      appRegistry.upsertApp({ appId: "@me/todo", dir: join(ground, "apps", "todo"), agents: [], workflows: [], unvalidatedAgentTools: [] })
+      appRegistry.upsertApp({ appId: "@me/todo", dir: join(ground, "apps", "todo"), dataDir: join(ground, "apps", "todo", "data"), agents: [], workflows: [], unvalidatedAgentTools: [] })
       const server = new McpServer({ name: "app-data", version: "0" })
       registerAppDataTools(server, { appRegistry, callerScope, scopes } as never)
       const h = await connect(server)

@@ -1257,6 +1257,7 @@ import { registerCatalogDiffTool } from "./catalog-diff-tool.js"
 import { registerQuotaStatusTool } from "./quota-status-tool.js"
 import { registerMemoryTools, resolveMemoryCaller } from "./memory-tools.js"
 import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory-stores.js"
+import { setAppDataPlan, configuredAppStateRoot } from "./app-data-plan.js"
 import { respawnMemoryProjection } from "./memory-digest.js"
 import { buildRouteAwareLaunchConfig } from "./launch-config.js"
 import { registerToolHelpTool } from "./tool-help-mcp.js"
@@ -2859,6 +2860,12 @@ export async function createGateway(
   // the memory_* tools and the spawn digest. Unset leaves
   // `~/.agentproto/memory`.
   setDefaultMemoryRoot(daemonConfig.memory?.root)
+  // AIP-53 data plan from config (`apps.dataRoot` / `apps.stateRoot` /
+  // `apps.dataDirs`), read by app-data.ts's `appDataDir` and
+  // `resolveInstallDataDir`. Restart-class, operator-only keys — captured
+  // once here, never re-read at call time. Unset leaves the
+  // `AGENTPROTO_APP_DATA_ROOT` env var, then `<daemon dir>/app-data`.
+  setAppDataPlan(daemonConfig.apps)
   const lfCreds = await makeEvalReporterCredsStore().read("langfuse").catch(() => null)
   const langfuseTracer = lfCreds
     ? langfuseSessionTracer({
@@ -3743,7 +3750,11 @@ export async function createGateway(
   // `agent.ref` resolves against every app this daemon has installed (WP-B4).
   // Declared here (not inside `registerAppTools`) purely so both consumers
   // share the one instance — same persistence defaults as before this WP.
-  const appRegistry = createAppRegistry({ persist })
+  const appStateRoot = configuredAppStateRoot()
+  const appRegistry = createAppRegistry({
+    persist,
+    ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
+  })
 
   // ONE service-owner store per gateway (TS-18). `registerAppTools` upserts
   // owners on install/reinstall and the boot re-ensure reads + replaces them;

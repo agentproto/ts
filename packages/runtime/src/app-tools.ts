@@ -79,7 +79,8 @@ import { APP_SERVICE_PUBLIC_URL_ENV, isExposedService, type AppServiceExposer, t
 import type { SessionsRegistry } from "./sessions.js"
 import type { AgentAdapterResolver } from "./http-server.js"
 import type { WorkflowRunner } from "./workflow-runner.js"
-import { createAppRegistry, APP_DATA_ROOT_SUBDIR, defaultRemoteAppDataDir, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./app-registry.js"
+import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./app-registry.js"
+import { appDataPlanDir, configuredAppDataDir } from "./app-data-plan.js"
 import { mintAppLinkToken, validateGenericLinkClaims } from "./app-link-token.js"
 import { DAEMON_TOOL_NAMES } from "./daemon-tool-names.generated.js"
 import {
@@ -103,7 +104,7 @@ import {
   swapInStaged,
   type StagedApp,
 } from "./app-remote-install.js"
-import { appDataDir, DEFAULT_APP_DATA_SUBDIR } from "./app-data.js"
+import { appDataDir } from "./app-data.js"
 import { reconcileAppRunStatus } from "./app-run-liveness.js"
 import { compactWorkflowRunStatus } from "./orchestration-tools.js"
 import { appStateLedgerExists, appStateSnapshot } from "./app-state.js"
@@ -1636,8 +1637,8 @@ async function normalizeExternalReadRoots(
 
 export interface PerformInstallOptions {
   /** Explicit data root for the `app_data_*` plane. Absolute or `~`-relative;
-   *  a relative path is taken relative to the app dir (like the APP.md
-   *  `data.dir` hint). Wins over every other source. */
+   *  a relative path is taken relative to the app dir. Wins over every other
+   *  source (level 1 of the AIP-53 data plan). */
   readonly dataDir?: string
   /** Provenance recorded on the installed-app record (remote installs). */
   readonly source?: AppSource
@@ -1649,10 +1650,6 @@ export interface PerformInstallOptions {
    *  `ui.build` is dropped from the persisted record so no later request
    *  (`GET /apps/:id/ui`, the MCP panel cache) runs it either. */
   readonly allowUiBuild?: boolean
-  /** Last-resort data root when no explicit, previous or APP.md-hinted
-   *  `dataDir` applies — remote installs pass `<state dir>/app-data/<id>` so
-   *  data never lands in their replaceable code dir. Absent = `<dir>/data`. */
-  readonly defaultDataDir?: (appId: string) => string
   /** Catalog this remote install comes from (`app_install {catalogUrl}`):
    *  recorded as `source.catalogId = {url, appId}` so `app_updates` /
    *  `app_resync` follow that catalog's entry. Ignored for a local source. */
@@ -1694,28 +1691,28 @@ export interface PerformInstallOptions {
 }
 
 /**
- * Resolve the data root persisted on the `InstalledApp` record (see
- * `InstalledApp.dataDir`). Precedence: explicit `opts.dataDir` > the
- * previously persisted `dataDir` of the same appId (so a bare re-install
- * never silently moves an app's data) > the APP.md `data.dir` hint > the caller's
- * `fallback` (remote installs: `<state dir>/app-data/<id>`) > `<dir>/data`.
- * Always absolute. A path that exists but is not a directory
- * is rejected; a missing one is fine — `app_data_write` creates it lazily.
+ * Resolve the data dir persisted on the `InstalledApp` record (see
+ * `InstalledApp.dataDir`), by the AIP-53 data plan's precedence, strongest
+ * first: an explicit install argument > the operator's
+ * `apps.dataDirs.<appId>` config key > the previously persisted `dataDir`
+ * of the same appId (so a bare re-install never silently moves an app's
+ * data) > the global data root (`apps.dataRoot`, else
+ * `AGENTPROTO_APP_DATA_ROOT`, else `<daemon dir>/app-data`), the app's
+ * own directory being `<root>/<encoded appId>`. The APP.md `data.dir`
+ * hint no longer places data — it names the legacy location inside the
+ * code dir for a future relocation, nothing else. Always absolute. A path
+ * that exists but is not a directory is rejected; a missing one is fine —
+ * `app_data_write` creates it lazily.
  */
 export async function resolveInstallDataDir(input: {
+  appId: string
   dir: string
   explicit?: string
   previous?: string
-  hint?: string
-  fallback?: string
 }): Promise<{ ok: true; dataDir: string } | { ok: false; error: string }> {
-  const raw = input.explicit ?? input.previous ?? input.hint
+  const raw = input.explicit ?? configuredAppDataDir(input.appId) ?? input.previous
   const dataDir =
-    raw !== undefined
-      ? resolve(input.dir, expandHome(raw))
-      : input.fallback !== undefined
-        ? resolve(input.fallback)
-        : resolve(input.dir, DEFAULT_APP_DATA_SUBDIR)
+    raw !== undefined ? resolve(input.dir, expandHome(raw)) : appDataPlanDir(input.appId)
   try {
     const st = await stat(dataDir)
     if (!st.isDirectory()) {
@@ -1946,13 +1943,12 @@ export async function performInstall(
   }
 
   const dataDirResult = await resolveInstallDataDir({
+    appId: handle.id,
     dir,
     ...(opts?.dataDir !== undefined ? { explicit: opts.dataDir } : {}),
     ...(appRegistry.getApp(handle.id)?.dataDir !== undefined
       ? { previous: appRegistry.getApp(handle.id)!.dataDir }
       : {}),
-    ...(handle.data?.dir !== undefined ? { hint: handle.data.dir } : {}),
-    ...(opts?.defaultDataDir !== undefined ? { fallback: opts.defaultDataDir(handle.id) } : {}),
   })
   if (!dataDirResult.ok) return { ok: false, error: `app_install: ${dataDirResult.error}` }
 
@@ -2114,11 +2110,12 @@ function isInside(path: string, root: string): boolean {
  * leaves the `dir-missing` issue exactly as it was. Returns the app ids
  * re-pointed.
  *
- * A `dataDir` at or under the dead dir lost its contents with
- * it, so it is resolved afresh as on a first install from the new dir (the
- * APP.md `data.dir` hint, else `<to>/data`; never the app root itself, even
- * when the old dataDir was `<from>`). A `dataDir` outside the dead dir is
- * kept.
+ * A record's `dataDir` is NEVER rewritten here, even when it pointed at
+ * or under the dead dir: the data path is not the code path's to reset, and
+ * a fresh dir under the new code dir is not "recovered" data — it is a
+ * silent data loss dressed up as a repair. `performInstall` keeps the
+ * previously persisted `dataDir` (level 3 of the data plan), and whether
+ * that data is gone is a separate concern (the AIP-53 availability guard).
  */
 export async function repairWorktreeMissingApps(
   appRegistry: AppRegistry,
@@ -2152,7 +2149,7 @@ export async function repairWorktreeMissingApps(
     let top = from
     while (!existsSync(dirname(top)) && dirname(top) !== top) top = dirname(top)
     const rel = relative(top, from)
-    const matches: { dir: string; dataHint: string | undefined }[] = []
+    const matches: string[] = []
     for (const root of mainRoots) {
       if (from === root || isInside(from, root)) continue
       const candidate = join(root, rel)
@@ -2163,22 +2160,14 @@ export async function repairWorktreeMissingApps(
       } catch {
         continue
       }
-      if (handle.id === appId) matches.push({ dir: candidate, dataHint: handle.data?.dir })
+      if (handle.id === appId) matches.push(candidate)
     }
     if (matches.length !== 1) continue
-    const { dir: to, dataHint } = matches[0]!
-    // A dataDir at or under the dead dir went with it: there is no data left
-    // to keep a relation to, so it resolves as on a first install from `to`
-    // (the APP.md `data.dir` hint, else `<to>/data`). A dataDir elsewhere is
-    // live data and is kept (`performInstall` prefers the previous one).
-    const prevData = appRegistry.getApp(appId)?.dataDir
-    const dataDir =
-      prevData !== undefined && (resolve(prevData) === from || isInside(resolve(prevData), from))
-        ? (dataHint ?? DEFAULT_APP_DATA_SUBDIR)
-        : undefined
+    const to = matches[0]!
+    // The record's dataDir is kept exactly as it was, even when it pointed
+    // at or under the dead dir — re-installing never rewrites the data path.
     const result = await performInstall(to, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
       skipDaemonChecks: true,
-      ...(dataDir !== undefined ? { dataDir } : {}),
       ...(opts?.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
     }).catch(() => ({ ok: false as const }))
     if (!result.ok || result.record.appId !== appId) continue
@@ -2606,8 +2595,6 @@ export function registerAppTools(
         source: staged.source,
         // Only a git source may build, and only with explicit consent.
         allowUiBuild: staged.source.kind === "git" && allowBuild === true,
-        defaultDataDir: (appId: string) =>
-          defaultRemoteAppDataDir(join(dirname(appsDir), APP_DATA_ROOT_SUBDIR), appId),
         ...(catalogUrl !== undefined ? { catalogUrl } : {}),
         ensureServices,
       })
@@ -2694,9 +2681,10 @@ export function registerAppTools(
         .optional()
         .describe(
           "Where the app's durable data (`app_data_*`) lives. Absolute or `~`-relative; a " +
-            "relative path is taken relative to `dir`. Defaults to the previously installed " +
-            "dataDir, else the APP.md `data.dir` hint, else `<dir>/data` (local dir install) or " +
-            "`<daemon state dir>/app-data/<appId>` (git / .agentapp install).",
+            "relative path is taken relative to `dir`. Wins over every other source. The default " +
+            "chain: the operator's `apps.dataDirs.<appId>` config key, else the previously " +
+            "installed dataDir, else `<data root>/<encoded appId>` — the data root being " +
+            "`apps.dataRoot`, else $AGENTPROTO_APP_DATA_ROOT, else `<daemon state dir>/app-data`.",
         ),
     },
     async rawInput => {

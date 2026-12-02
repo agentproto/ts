@@ -2,8 +2,11 @@
  * `agentproto app install <dir>` with no daemon: runs the daemon's own
  * `performInstall` in-process and persists the FULL record to
  * ~/.agentproto/apps.json (a bare `{appId, dir, dataDir}` made the next
- * daemon throw inside every workflow run). `dataDir` follows explicit >
- * previous > APP.md hint > `<dir>/data`. HOME points at a temp dir and the
+ * daemon throw inside every workflow run). `dataDir` follows the AIP-53
+ * data plan: explicit > `apps.dataDirs.<id>` > previous > the data root
+ * (`apps.dataRoot`, else $AGENTPROTO_APP_DATA_ROOT, else
+ * `<daemon dir>/app-data/<encoded id>`); the APP.md `data.dir` hint no
+ * longer places data. HOME points at a temp dir and the
  * configured daemon port at a closed one, so neither the real registry nor a
  * live daemon is ever touched.
  */
@@ -97,7 +100,7 @@ describe("app install <dir> without a daemon", () => {
     expect(rec).toMatchObject({
       appId: "@t/a",
       dir,
-      dataDir: resolve(dir, "data"),
+      dataDir: join(home, ".agentproto", "app-data", encodeURIComponent("@t/a")),
       version: "0.1.0",
       agents: [{ id: "worker" }],
       workflows: [{ id: "do-thing" }],
@@ -105,15 +108,17 @@ describe("app install <dir> without a daemon", () => {
     })
     expect(typeof rec!["installedAt"]).toBe("string")
     const { listInstalledApps } = await import("../app-serve.js")
-    expect(listInstalledApps()).toEqual([{ appId: "@t/a", dir, dataDir: resolve(dir, "data") }])
+    expect(listInstalledApps()).toEqual([
+      { appId: "@t/a", dir, dataDir: join(home, ".agentproto", "app-data", encodeURIComponent("@t/a")) },
+    ])
   })
 
-  it("honors the APP.md hint (relative to the app dir), then keeps it across a bare re-install", async () => {
+  it("ignores the APP.md data.dir hint (it no longer places data), records the plan default, and a bare re-install keeps it", async () => {
     const dir = await writeApp("c", "store")
     expect(await install(dir)).toBe(0)
-    expect((await readApps())[0]!["dataDir"]).toBe(resolve(dir, "store"))
+    expect((await readApps())[0]!["dataDir"]).toBe(join(home, ".agentproto", "app-data", encodeURIComponent("@t/c")))
     expect(await install(dir)).toBe(0)
-    expect((await readApps())[0]!["dataDir"]).toBe(resolve(dir, "store"))
+    expect((await readApps())[0]!["dataDir"]).toBe(join(home, ".agentproto", "app-data", encodeURIComponent("@t/c")))
   })
 
   it("an explicit --data-dir wins, `~` expands, and re-install keeps one record", async () => {
@@ -134,10 +139,12 @@ describe("app install <dir> without a daemon", () => {
     await expect(readFile(join(home, ".agentproto", "apps.json"), "utf8")).rejects.toThrow()
   })
 
-  it("listInstalledApps backfills <dir>/data for entries written before the field existed", async () => {
+  it("listInstalledApps resolves pre-field entries through the data plan, like the daemon", async () => {
     await writeFile(join(home, ".agentproto", "apps.json"), JSON.stringify({ apps: [{ appId: "@t/old", dir: "/tmp/app-old" }] }))
     const { listInstalledApps } = await import("../app-serve.js")
-    expect(listInstalledApps()).toEqual([{ appId: "@t/old", dir: "/tmp/app-old", dataDir: resolve("/tmp/app-old", "data") }])
+    expect(listInstalledApps()).toEqual([
+      { appId: "@t/old", dir: "/tmp/app-old", dataDir: join(home, ".agentproto", "app-data", encodeURIComponent("@t/old")) },
+    ])
   })
 })
 

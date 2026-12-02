@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import { execFileSync } from "node:child_process"
 import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
@@ -190,8 +190,9 @@ describe("self-heal: dir-missing record from a removed linked worktree", () => {
     const app = reg.getApp("@t/fx")!
     expect(app.dir).toBe(join(mainRepo, APP_REL))
     expect(app.workflows.map(w => w.path)).toEqual([join(mainRepo, APP_REL, ".agentproto/workflows/maintain/WORKFLOW.md")])
-    // The default dataDir lived under the dead dir: resolved afresh under the new one.
-    expect(app.dataDir).toBe(join(mainRepo, APP_REL, "data"))
+    // The dataDir the install resolved by the data plan is kept exactly as
+    // recorded — a repair re-points the code dir, never the data path.
+    expect(app.dataDir).toBe(join(homedir(), ".agentproto", "app-data", encodeURIComponent("@t/fx")))
     // Healed: no issue left, the repair reported apart.
     expect(reg.listIssues()).toEqual([])
     expect(reg.listRepairs()).toEqual([
@@ -204,21 +205,23 @@ describe("self-heal: dir-missing record from a removed linked worktree", () => {
     expect(reg.listRepairs()[0]!.from).toBe("/elsewhere")
   })
 
-  it("a dataDir equal to the dead app dir resolves afresh to <to>/data, not the app root", async () => {
+  it("keeps a dataDir equal to the dead app dir as recorded — the repair never rewrites the data path", async () => {
     await emitApp("@t/fx", join(mainRepo, APP_REL))
     const dead = await breakIntoRemovedWorktree()
     reg.upsertApp({ ...reg.getApp("@t/fx")!, dataDir: dead })
     await writeWorkspaces([mainRepo])
     expect(await repairWorktreeMissingApps(reg, async () => [], undefined, { workspacesConfigPath })).toEqual(["@t/fx"])
-    expect(reg.getApp("@t/fx")!.dataDir).toBe(join(mainRepo, APP_REL, "data"))
+    expect(reg.getApp("@t/fx")!.dataDir).toBe(dead)
   })
 
-  it("a dataDir under the dead dir follows the main copy's APP.md data.dir hint", async () => {
+  it("keeps a dataDir under the dead dir as recorded — the APP.md data.dir hint no longer places data", async () => {
     await emitApp("@t/fx", join(mainRepo, APP_REL), "store")
-    await breakIntoRemovedWorktree()
+    const dead = await breakIntoRemovedWorktree()
+    const underDead = join(dead, "store")
+    reg.upsertApp({ ...reg.getApp("@t/fx")!, dataDir: underDead })
     await writeWorkspaces([mainRepo])
     expect(await repairWorktreeMissingApps(reg, async () => [], undefined, { workspacesConfigPath })).toEqual(["@t/fx"])
-    expect(reg.getApp("@t/fx")!.dataDir).toBe(join(mainRepo, APP_REL, "store"))
+    expect(reg.getApp("@t/fx")!.dataDir).toBe(underDead)
   })
 
   it("a dataDir outside the dead dir is live data and is kept", async () => {
