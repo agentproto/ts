@@ -77,7 +77,9 @@ describe("runGh abort", () => {
     const ac = new AbortController()
     const p = runGh(["api", "x"], { caller: "t", meter: new EgressMeter(), signal: ac.signal })
     setTimeout(() => ac.abort(), 100)
+    const t0 = Date.now()
     const r = await p
-    expect(r.errorMessage).toBeDefined()
+    expect(r.errorCode).toBe("ABORT_ERR")
+    expect(Date.now() - t0).toBeLessThan(3000)
   })
 })
