@@ -437,7 +437,7 @@ describe("footerIsRicherThan", () => {
     expect(footerIsRicherThan(same, same)).toBe(false)
   })
 
-  it("a footer that only reformats without adding cost/auth-profile/tokens is not richer", () => {
+  it("a footer that only reformats without adding cost/tokens is not richer", () => {
     const fresh = render({ sessionId: "sess_exec", adapter: "opencode", model: "openrouter/z-ai/glm-5.3-flash", host: "different-host", cwd: "e2b-template-baked" })
     expect(footerIsRicherThan(fresh, thinShimFooter("sess_exec"))).toBe(false)
   })

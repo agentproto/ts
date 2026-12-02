@@ -391,7 +391,7 @@ function authorDetailsRicher(candidate: string, existing: string): boolean {
  * Used to decide whether replacing an already-posted footer with a fresh
  * daemon render is a genuine UPGRADE rather than a no-op re-render: the `gh`
  * PATH shim's thin footer (gh-provenance-shim.ts) can only ever render
- * session/adapter/model/host/cwd — never cost, auth-profile, or tokens, since
+ * session/adapter/model/host/cwd — never cost or tokens, since
  * those aren't known to a bare `gh` subprocess — so a shim-stamped body
  * always has ROOM for this kind of upgrade once the daemon knows more.
  *

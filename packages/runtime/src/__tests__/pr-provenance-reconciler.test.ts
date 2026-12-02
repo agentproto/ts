@@ -277,7 +277,7 @@ describe("createPrProvenanceReconciler", () => {
 
     // First turn-end: Lane B (branch resolution) finds the shim-stamped PR.
     // Recognized as OUR OWN session → recorded — but no cost known yet and
-    // this fixture carries no auth-profile either, so genuinely nothing to
+    // this fixture carries no tokens either, so genuinely nothing to
     // upgrade.
     bus.emit(turnEnd("sess_exec"))
     await flush()

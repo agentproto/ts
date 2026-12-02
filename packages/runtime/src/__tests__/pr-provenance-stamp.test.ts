@@ -399,7 +399,7 @@ describe("stampFooterOnPr — prose marker mention", () => {
 
 describe("stampFooterOnPr — recognizing the gh PATH shim's own-session footer", () => {
   // gh-provenance-shim.ts's inlined buildFooter() — session id + adapter +
-  // model + host + cwd ONLY, never auth-profile/cost/tokens (a bare `gh`
+  // model + host + cwd ONLY, never cost/tokens (a bare `gh`
   // subprocess can't know any of that). Same shape a prior daemon stamp with
   // no known signals yet would also render, so recognizing it doesn't need
   // to distinguish "shim" from "us, earlier" — both are equally safe to
