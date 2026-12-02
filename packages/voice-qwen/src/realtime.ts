@@ -103,6 +103,8 @@ export interface QwenRealtimeConfig extends QwenTransport {
 /** `turn_detection` of `session.update` for a configuration. */
 export function turnDetectionPayload(td: QwenTurnDetection | undefined): Record<string, unknown> {
   if (!td) return { type: "smart_turn_v2" }
+  // `threshold` and `silence_duration_ms` are documented for server_vad only.
+  if (td.type !== "server_vad") return { type: td.type }
   return {
     type: td.type,
     ...(td.threshold !== undefined ? { threshold: td.threshold } : {}),
@@ -422,9 +424,10 @@ export function makeQwenRealtime(cfg: QwenRealtimeConfig = {}): RealtimeProvider
           send({ type: "response.create" })
         },
         async interrupt() {
-          if (closed) return
+          if (closed || !responseActive) return
           // The server cancels the in-flight reply and answers with a
           // `response.done status: "cancelled"`, which reports the interrupt.
+          // Idle interrupt is a no-op: the API errors when no inference runs.
           send({ type: "response.cancel" })
         },
         async injectContext(text: string, role = "user") {
