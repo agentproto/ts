@@ -26,7 +26,7 @@ function setup(over: { secret?: string; alias?: string; handled?: boolean } = {}
     provider: "telegram",
     alias: over.alias ?? "default",
     mode: "route-or-spawn",
-    ...("secret" in over ? (over.secret ? { secret: over.secret } : {}) : { secret: SECRET }),
+    ...("secret" in over ? (over.secret ? { secret: over.secret } : { insecure: true }) : { secret: SECRET }),
   })
   const handleUpdate = vi.fn(async (u: unknown) => ({
     handled: over.handled ?? Boolean((u as { callback_query?: unknown }).callback_query),

@@ -263,12 +263,14 @@ describe("POST /inbound/:slug — provider-agnostic push ingress", () => {
   it("404s for unknown or disabled slug", async () => {
     const store = createInboundEndpointStore({ persist: false })
     store.upsert({
+      insecure: true,
       slug: "enabled",
       provider: "generic",
       alias: "g",
       mode: "route-or-spawn",
     })
     store.upsert({
+      insecure: true,
       slug: "disabled",
       provider: "generic",
       alias: "g",
@@ -298,6 +300,7 @@ describe("POST /inbound/:slug — provider-agnostic push ingress", () => {
   it("routes a generic message and deduplicates by id", async () => {
     const store = createInboundEndpointStore({ persist: false })
     store.upsert({
+      insecure: true,
       slug: "hook",
       provider: "generic",
       alias: "g",
@@ -352,6 +355,7 @@ describe("POST /inbound/:slug — provider-agnostic push ingress", () => {
   it("returns an agentpush challenge without routing", async () => {
     const store = createInboundEndpointStore({ persist: false })
     store.upsert({
+      insecure: true,
       slug: "ap-hook",
       provider: "agentpush",
       alias: "ap",
@@ -377,6 +381,7 @@ describe("POST /inbound/:slug — provider-agnostic push ingress", () => {
     const TOKEN = "test-secret-token"
     const store = createInboundEndpointStore({ persist: false })
     store.upsert({
+      insecure: true,
       slug: "hook",
       provider: "generic",
       alias: "g",
@@ -406,6 +411,33 @@ describe("POST /inbound/:slug — provider-agnostic push ingress", () => {
       { token: TOKEN, endpointStore: store, routeInboundMessage },
     )
   })
+  it("401s an unsigned endpoint on the public entry, signed one still routes", async () => {
+    const store = createInboundEndpointStore({ persist: false })
+    store.upsert({ slug: "open", provider: "generic", alias: "g", insecure: true })
+    store.upsert({ slug: "signed", provider: "generic", alias: "g", secret: "s3cret" })
+    const routeInboundMessage = vi.fn(async () => ({ action: "routed" as const, sessionId: "s1" }))
+    await withServer(
+      async base => {
+        const body = JSON.stringify({ source: "a", contact_ref: "u", text: "hi" })
+        const publicHeaders = { "content-type": "application/json", "x-forwarded-for": "203.0.113.9" }
+        const open = await fetch(`${base}/inbound/open`, { method: "POST", headers: publicHeaders, body })
+        expect(open.status).toBe(401)
+        expect((await open.json()) as { error: string }).toEqual({ error: "signature_required" })
+        const unsigned = await fetch(`${base}/inbound/signed`, { method: "POST", headers: publicHeaders, body })
+        expect(unsigned.status).toBe(401)
+        expect(routeInboundMessage).not.toHaveBeenCalled()
+        // Loopback (no proxy header) still serves the explicit insecure endpoint.
+        const local = await fetch(`${base}/inbound/open`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        })
+        expect(local.status).toBe(200)
+      },
+      { endpointStore: store, routeInboundMessage },
+    )
+  })
+
 })
 
 // ── tiny stubs (mirror workspaces-http-routes.test.ts) ──

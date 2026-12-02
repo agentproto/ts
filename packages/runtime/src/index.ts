@@ -232,7 +232,7 @@ import {
 import { continueAgentSessionFresh } from "./session-continue-fresh.js"
 import { cloudMetaOf } from "@agentproto/cloud-agent"
 import { createTransmitterBindingStore } from "./transmitter-bindings.js"
-import { createInboundEndpointStore } from "./inbound-endpoints.js"
+import { createInboundEndpointStore, isUnsignedLegacyEndpoint } from "./inbound-endpoints.js"
 import { routeInboundMessage } from "./inbound-router.js"
 import { createSentinelStore } from "@agentproto/sentinel"
 import { createSentinelRuntime } from "@agentproto/sentinel"
@@ -4167,6 +4167,19 @@ export async function createGateway(
   const inboundEndpointStore = createInboundEndpointStore({
     persist,
   })
+  // Signature is mandatory for signed dialects: endpoints created before that
+  // rule (no secret, no explicit `insecure`) stay off the public entry until a
+  // secret is set. List them once at boot.
+  {
+    const unsigned = inboundEndpointStore.list().filter(isUnsignedLegacyEndpoint)
+    if (unsigned.length > 0) {
+      console.warn(
+        `[inbound-endpoints] ${unsigned.length} endpoint(s) have no secret and are disabled ` +
+          `on the public entry until one is set (inbound_endpoint_create with a secret): ` +
+          unsigned.map(e => e.slug).join(", "),
+      )
+    }
+  }
   const telegramBotCreds = makeTelegramBotCredsStore()
 
   // Adapts SessionsRegistry to InboundRouterDeps' liveness/restart
@@ -5018,6 +5031,8 @@ export async function createGateway(
       mcpProxy,
       bindingStore: transmitterBindings,
       endpointStore: inboundEndpointStore,
+      isPublicEntry: () =>
+        tunnels.list().some(t => t.status === "active" || t.status === "starting"),
       telegramCreds: telegramBotCreds,
       ...(callerSessionId ? { callerSessionId } : {}),
       ...(credentialSessionId ? { credentialSessionId } : {}),
