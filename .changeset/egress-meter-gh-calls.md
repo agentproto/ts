@@ -2,7 +2,6 @@
 "@agentproto/runtime": minor
 "@agentproto/sentinel": minor
 "@agentproto/worktree": minor
-"@agentproto/pr-outcome": patch
 "@agentproto/cli": patch
 ---
 
