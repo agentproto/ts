@@ -876,6 +876,7 @@ describe("branch gc — verdict store", () => {
       reviewer: "test",
       gateVerdict: "superseded",
       citedPrs: [],
+      recordedAt: expect.any(String),
     })
 
     // The input cannot set the stamp; only the store's prior record does.
