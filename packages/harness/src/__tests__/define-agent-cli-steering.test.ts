@@ -112,8 +112,8 @@ describe("AgentCliRuntimeSession — steering passthrough", () => {
     armSteer = vi.fn(async () => "steered" as const)
     armSteeringSupported = true
     await createAgentCliRuntime(baseDef).start({ cwd: "/tmp" })
-    const arg = vi.mocked(createAcpProtocolArm).mock.calls.at(-1)?.[0] as Record<string, unknown>
-    expect(arg.concurrentPromptSteering).toBeUndefined()
+    const arg = vi.mocked(createAcpProtocolArm).mock.calls.at(-1)?.[0]
+    expect(arg?.concurrentPromptSteering).toBeUndefined()
   })
 
   it("omits both for an arm without steer", async () => {
