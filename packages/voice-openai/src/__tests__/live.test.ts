@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { VOICE_DEFAULTS, makeVoiceRegistry, resolveVoiceSelection, type VoiceEmit, type VoiceSocket, type VoiceSocketFactory } from "@agentproto/voice"
-import { makeFakeRealtime, sessionConformanceCases } from "@agentproto/voice/testing"
-import { createOpenAILiveProvider, makeOpenAILive, makeOpenAIRealtime, openaiLive } from "../index.js"
+import { compareDuplex, createDuplexSockets, makeFakeRealtime, sessionConformanceCases, type DuplexScenario } from "@agentproto/voice/testing"
+import { createOpenAILiveProvider, makeOpenAILive, makeOpenAIRealtime, openaiLive, type OpenAILiveSession } from "../index.js"
 
 const D = VOICE_DEFAULTS.providers.openai
 const KEY = "test-key-not-a-secret"
@@ -78,7 +78,28 @@ describe("OpenAI Live provider", () => {
   it("declares what it maps and what it does not", () => {
     const c = makeOpenAILive().capabilities
     expect(c).toMatchObject({ id: "openai-live", serverVad: true, interruption: true, functionCalling: false, say: true, refreshTools: false, inputSampleRates: [24_000], outputSampleRate: 24_000 })
+    expect(c.duplex).toEqual({
+      duplexMode: "full",
+      listensWhileSpeaking: true,
+      userInterjectionsTakeTurn: false,
+      modelInterjections: true,
+      interruption: "inModel",
+      serverCancel: false,
+      turnEnd: "logical",
+      transcription: "native",
+      contextInjection: true,
+      tools: "delegated",
+      languages: [],
+      audio: { input: [{ encoding: "audio/pcm", sampleRate: 24_000 }], output: [{ encoding: "audio/pcm", sampleRate: 24_000 }] },
+      transport: ["websocket"],
+      voices: { catalog: true, cloning: false },
+      vad: "model",
+    })
     expect(makeOpenAILive({ sampleRate: 16_000 }).capabilities.outputSampleRate).toBe(16_000)
+    expect(makeOpenAILive({ sampleRate: 16_000 }).capabilities.duplex?.audio).toEqual({
+      input: [{ encoding: "audio/pcm", sampleRate: 16_000 }],
+      output: [{ encoding: "audio/pcm", sampleRate: 16_000 }],
+    })
   })
 
   it("connects to /v1/live/sessions with a bearer key and no query, and starts the session from the defaults", async () => {
@@ -236,6 +257,43 @@ describe("OpenAI Live provider", () => {
     expect(session.pushText).toBeUndefined()
     expect(session.refreshTools).toBeUndefined()
     expect(session.capabilities.functionCalling).toBe(false)
+    // what actually ran carries the same duplex descriptor
+    expect(session.capabilities.duplex).toEqual(makeOpenAILive().capabilities.duplex)
+  })
+
+  it("muteInput and unmuteInput send the input-mute events, and nothing else", async () => {
+    const { sock, session } = await start()
+    sock.server.say({ type: "session.started" })
+    const live = session as OpenAILiveSession
+    await live.muteInput()
+    await live.unmuteInput()
+    expect(sock.sent.slice(1)).toEqual([{ type: "session.input_audio.mute" }, { type: "session.input_audio.unmute" }])
+    // the mute is input-only: no response is requested, no other event rides along
+    expect(sock.types()).not.toContain("response.create")
+  })
+
+  it("replays through the duplex comparison harness: measured turn-take and interrupt", async () => {
+    const sockets = createDuplexSockets()
+    const provider = makeOpenAILive({ apiKey: KEY, socket: sockets.factory, turnQuietMs: 200, closeTimeoutMs: 100 })
+    const scenario: DuplexScenario = {
+      name: "live takes the turn, then the host interrupts",
+      steps: [
+        { at: 0, type: "userAudio", ms: 600 },
+        { at: 400, type: "serverEvent", data: JSON.stringify({ type: "session.started" }) },
+        { at: 1000, type: "serverEvent", data: JSON.stringify({ type: "session.output_audio.delta", delta: b64(480) }) },
+        { at: 1100, type: "interrupt" },
+      ],
+      settleMs: 300,
+    }
+    const run = compareDuplex([provider], scenario, { sockets: { "openai-live": sockets } })
+    await vi.advanceTimersByTimeAsync(2500)
+    const [result] = await run
+    // scripted end of user speech at 600, first assistant output at 1000
+    expect(result!.turnTakeLatencyMs).toBe(400)
+    // the interrupt was reported and the model's output stopped after it (dropped locally)
+    expect(result!.interruptEmitted).toBe(true)
+    expect(result!.interruptReactionMs).toBe(0)
+    expect(result!.audioAfterInterrupt).toBe(0)
   })
 
   it("surfaces vendor errors and bad frames, and ignores events outside the contract", async () => {
