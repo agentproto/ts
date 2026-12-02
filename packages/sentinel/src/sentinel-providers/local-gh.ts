@@ -63,9 +63,9 @@ export const LOCAL_GH_SLUG = "local-gh"
 const DEFAULT_BACKOFF_BASE_MS = 30_000
 const DEFAULT_BACKOFF_CAP_MS = 300_000
 /** `local-gh` is the slow fallback for when push (the `webhook` provider) is
- *  not available: one successful poll per sentinel every 5 minutes at most,
+ *  not available: one successful poll per sentinel every minute at most,
  *  whatever tick rate the runtime runs at. */
-const DEFAULT_MIN_POLL_INTERVAL_MS = 300_000
+const DEFAULT_MIN_POLL_INTERVAL_MS = 60_000
 /** A primary or secondary rate limit does not clear in 30 s: wait it out. */
 const RATE_LIMIT_BACKOFF_MS = 900_000
 
@@ -645,7 +645,7 @@ export interface LocalGhProviderOptions {
   nowMs?: () => number
   backoffBaseMs?: number
   backoffCapMs?: number
-  /** Minimum gap between two successful polls of one sentinel. Default 5 min. */
+  /** Minimum gap between two successful polls of one sentinel. Default 1 min. */
   minPollIntervalMs?: number
 }
 

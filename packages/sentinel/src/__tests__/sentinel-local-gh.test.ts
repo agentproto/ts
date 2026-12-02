@@ -106,10 +106,10 @@ describe("localGhSentinelProvider", () => {
     const handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
     const first = await provider.poll!(handle, 50)
     const afterFirst = calls
-    now += 60_000
+    now += 30_000
     const second = await provider.poll!({ ...handle, cursor: first.cursor } as typeof handle, 50)
     expect(calls).toBe(afterFirst)
-    now += 300_000
+    now += 60_000
     await provider.poll!({ ...handle, cursor: second.cursor } as typeof handle, 50)
     expect(calls).toBeGreaterThan(afterFirst)
   })
