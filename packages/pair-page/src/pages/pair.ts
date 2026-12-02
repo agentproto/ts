@@ -12,14 +12,16 @@ import {
   pairFromOffer,
   TunnelClientError,
   type PairCredential,
-  type PendingPairing,
+  type PendingPairingRecord,
 } from "@agentproto/pairing"
 import { daemonOrigin } from "../lib/host"
 import { isOutdatedPairingError, statusPath } from "../lib/pair"
+import { selectResumablePending } from "../lib/pending"
 import {
   currentMode,
   forgetPairing,
   pairStore,
+  pendingStore,
   postToWorker,
   recoveryStore,
   registerPairingWorker,
@@ -136,7 +138,29 @@ export function startPairPage(root: HTMLElement): void {
     return
   }
 
+  /** Delete every stale pending record reported by the selector. */
+  const dropExpired = async (records: PendingPairingRecord[]): Promise<void> => {
+    for (const record of records) await pendingStore().delete(record.id).catch(() => {})
+  }
+
+  /** The pending pairing to resume after a reload, if any (see selectResumablePending). */
+  const resumablePending = async (): Promise<PendingPairingRecord | undefined> => {
+    const records = await pendingStore().list().catch(() => [])
+    const { resume, expired } = selectResumablePending(records, mode, Date.now())
+    await dropExpired(expired)
+    return resume
+  }
+
   const loadHome = async (): Promise<void> => {
+    // A handshake that was waiting for confirmation when this page was
+    // reloaded/closed: resume it instead of showing "not paired". The
+    // credential was persisted as a pending record, so nothing is lost.
+    const pending = await resumablePending()
+    if (pending) {
+      show(waitingView(pending))
+      await waitForApproval(pending)
+      return
+    }
     const pairings = await pairStore().list()
     const launch = new URLSearchParams(window.location.search).get("launch") === "1"
     // Home-screen launch with a single daemon: straight to it.
@@ -186,24 +210,25 @@ export function startPairPage(root: HTMLElement): void {
     )
   }
 
-  const waitingView = (pending: PendingPairing): HTMLElement => {
-    const daemon = pending.daemon
+  const waitingView = (record: PendingPairingRecord): HTMLElement => {
+    const daemon = record.credential
     return shell(
       { eyebrow: "waiting for confirmation", title: `Approve this phone on ${daemon.name}`, tone: "warn" },
       p("On the computer, compare this code with the one the daemon shows:"),
-      h("div", { class: "fingerprint" }, code(pending.code)),
+      h("div", { class: "fingerprint" }, code(record.code)),
       p("Daemon:"),
       fingerprint(daemon.fingerprint),
       p(
         "Then confirm on the computer with ",
-        code(`agentproto pair confirm ${pending.code}`),
-        ". Nothing is saved on this phone until then.",
+        code(`agentproto pair confirm ${record.code}`),
+        ". Nothing is saved on this phone until then. This page can be reloaded or reopened; it will keep waiting.",
       ),
     )
   }
 
-  const waitForApproval = async (pending: PendingPairing, expiresAt: Date): Promise<void> => {
-    const credential = await pending.credential()
+  const waitForApproval = async (record: PendingPairingRecord): Promise<void> => {
+    const credential = record.credential
+    const expiresAt = new Date(record.expiresAt)
     const client = connect(credential, {
       handshakeTimeoutMs: 5_000,
       reconnectMinMs: 500,
@@ -230,11 +255,14 @@ export function startPairPage(root: HTMLElement): void {
           await new Promise(resolve => setTimeout(resolve, 1_000))
         }
       }
+      // The daemon opened a reconnect channel: the pairing is confirmed. Only
+      // now is it promoted from the pending store to a real credential.
       await putVerified(pairStore(), credential)
       // The recovery secret, in its redundant homes (cookie + IndexedDB). A
       // failure here only costs the QR-less recovery, never the pairing.
-      if (pending.recovery) await recoveryStore().put(pending.recovery).catch(() => {})
+      if (record.recovery) await recoveryStore().put(record.recovery).catch(() => {})
       client.close()
+      await pendingStore().delete(credential.id).catch(() => {})
       const reg = await registerPairingWorker(credential.id)
       // A worker already running for this daemon (a re-pair after a revoke
       // or an outdated pairing) still holds the old credential's client.
@@ -242,6 +270,9 @@ export function startPairPage(root: HTMLElement): void {
       window.location.replace(statusPath(credential.id))
     } catch (err) {
       client.close()
+      // The attempt is dead (expired, revoked, outdated, or the credential was
+      // not kept): drop its pending record so a reload does not resume it.
+      await pendingStore().delete(credential.id).catch(() => {})
       show(errorView(err))
     }
   }
@@ -284,8 +315,26 @@ export function startPairPage(root: HTMLElement): void {
         show(wrongAddressView(mode.fingerprint, pending.daemon.fingerprint, offer))
         return
       }
-      show(waitingView(pending))
-      await waitForApproval(pending, info.expiresAt)
+      // Build the credential NOW (the pair root is what the handshake derived)
+      // and persist it as a pending record BEFORE waiting, so a reload, a
+      // discarded tab or a killed webview during the confirmation window can
+      // resume instead of losing the half-made pairing. This grants nothing:
+      // the daemon refuses every request on it until it is confirmed.
+      const credential = await pending.credential()
+      const record: PendingPairingRecord = {
+        id: credential.id,
+        credential,
+        expiresAt: info.expiresAt.toISOString(),
+        code: pending.code,
+        clientFingerprint: pending.clientFingerprint,
+        ...(pending.recovery ? { recovery: pending.recovery } : {}),
+        createdAt: new Date().toISOString(),
+      }
+      // Best-effort: failing to persist only costs the reload resume, never
+      // the pairing while this page stays open.
+      await pendingStore().put(record).catch(() => {})
+      show(waitingView(record))
+      await waitForApproval(record)
     } catch (err) {
       show(errorView(err))
     }
