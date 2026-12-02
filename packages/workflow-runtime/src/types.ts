@@ -259,7 +259,12 @@ export interface SuspendStep {
   kind: "suspend"
   id: string
   on: readonly string[]
+  /** Give up waiting after this many ms (AIP-15 `resume.timeout_ms`). */
   timeoutMs?: number
+  /** What a timeout does (AIP-15 `resume.on_timeout`): `fail` (default) fails
+   *  the step; any other value lets the run continue with a `timedOut` marker
+   *  bound under the step id. */
+  onTimeout?: string
 }
 
 /** Run an ordered list of steps as one unit; its output is the last step's. */
@@ -802,7 +807,16 @@ export interface ApprovalRequest {
 export interface ResumeRequest {
   stepId: string
   on: readonly string[]
+  /** The step's `timeout_ms`; the host owns the timer. On expiry it resolves
+   *  with {@link SUSPEND_TIMED_OUT}. */
+  timeoutMs?: number
+  /** The step's `on_timeout`. */
+  onTimeout?: string
 }
+
+/** Resolve a {@link RunWorkflowArgs.resume} hook with this when the step's
+ *  `timeout_ms` elapsed before a matching event arrived. */
+export const SUSPEND_TIMED_OUT: unique symbol = Symbol.for("agentproto.workflow.suspend-timed-out") as never
 
 /**
  * AIP-58 §3(a) explicit signal, recorded by the host when the step's own

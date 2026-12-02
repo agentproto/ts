@@ -14,6 +14,7 @@ import { defineTool } from "@agentproto/tool"
 import { defineDriver, implementTool } from "@agentproto/driver"
 import {
   runWorkflow,
+  SUSPEND_TIMED_OUT,
   WorkflowSuspendedError,
   WorkflowCancelledError,
   type RuntimeWorkflow,
@@ -3141,4 +3142,44 @@ describe("runWorkflow — finally", () => {
     expect(started).toEqual([])
   })
 
+})
+
+describe("runWorkflow suspend step timeout (AIP-15)", () => {
+  it("passes timeoutMs and onTimeout to the resume hook", async () => {
+    const wf: RuntimeWorkflow = {
+      id: "susp-timeout",
+      steps: [{ kind: "suspend", id: "wait", on: ["x"], timeoutMs: 1234, onTimeout: "fail" }],
+      output: (b) => b.steps.wait,
+    }
+    const seen: unknown[] = []
+    await runWorkflow({
+      workflow: wf,
+      resume: (req) => {
+        seen.push(req)
+        return "ok"
+      },
+    })
+    expect(seen).toEqual([{ stepId: "wait", on: ["x"], timeoutMs: 1234, onTimeout: "fail" }])
+  })
+
+  it("a timed-out wait fails the step by default and with on_timeout: fail", async () => {
+    for (const onTimeout of [undefined, "fail"]) {
+      const wf: RuntimeWorkflow = {
+        id: "susp-fail",
+        steps: [{ kind: "suspend", id: "wait", on: ["x"], timeoutMs: 10, ...(onTimeout ? { onTimeout } : {}) }],
+        output: (b) => b.steps.wait,
+      }
+      await expect(runWorkflow({ workflow: wf, resume: () => SUSPEND_TIMED_OUT })).rejects.toThrow(/timed out/)
+    }
+  })
+
+  it("a timed-out wait with another on_timeout binds a timedOut marker and continues", async () => {
+    const wf: RuntimeWorkflow = {
+      id: "susp-cont",
+      steps: [{ kind: "suspend", id: "wait", on: ["x"], timeoutMs: 10, onTimeout: "continue" }],
+      output: (b) => b.steps.wait,
+    }
+    const r = await runWorkflow({ workflow: wf, resume: () => SUSPEND_TIMED_OUT })
+    expect(r.output).toEqual({ timedOut: true, onTimeout: "continue" })
+  })
 })
