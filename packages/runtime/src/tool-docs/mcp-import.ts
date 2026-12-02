@@ -55,6 +55,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
         "The id must come from a fresh `mcp_discovered_list`; an unknown id is refused.",
         "Re-importing without `allowTools` keeps the existing list; the pooled connection is dropped so the next read reconnects.",
         "`allowTools` accepts exact names or `*` patterns.",
+        "`callTimeoutMs` raises or lowers that import's per-call timeout (1000 to 3600000 ms, default 60 s); a re-import without it keeps the existing value.",
       ],
     },
     mcp_imported_list: {

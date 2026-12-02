@@ -5639,6 +5639,7 @@ export async function startHttpServer(
           const body = (await readJsonBody(req)) as {
             sourceMcpId?: string
             alias?: string
+            callTimeoutMs?: number
           } | null
           if (!body || typeof body.sourceMcpId !== "string") {
             res.writeHead(400, { "content-type": "application/json" })
@@ -5663,6 +5664,7 @@ export async function startHttpServer(
             {
               snapshot,
               ...(body.alias ? { alias: body.alias } : {}),
+              ...(typeof body.callTimeoutMs === "number" ? { callTimeoutMs: body.callTimeoutMs } : {}),
             },
             getMcpCredentialDeps()
           )

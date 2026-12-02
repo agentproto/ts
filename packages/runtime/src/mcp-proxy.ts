@@ -527,7 +527,7 @@ export class McpProxyRegistry {
             resolved && typeof resolved === "object"
               ? (resolved as Record<string, unknown>)
               : {},
-        }),
+        }, undefined, handle.entry.callTimeoutMs !== undefined ? { timeout: handle.entry.callTimeoutMs } : undefined),
       )
       // The SDK surfaces an unknown tool as an `isError` result rather than
       // a thrown error; either way, drop the cache so the next read re-lists.

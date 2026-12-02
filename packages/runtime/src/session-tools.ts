@@ -3839,6 +3839,15 @@ export function registerSessionTools(
             "`mcp_imported_call`): other tools are hidden and refused. A " +
             "re-import without this field keeps the existing list."
         ),
+      callTimeoutMs: z
+        .number()
+        .int()
+        .optional()
+        .describe(
+          "Optional per-call timeout for this import's tool calls, in ms " +
+            "(clamped to 1000..3600000). Default: the MCP SDK's 60 s. A " +
+            "re-import without this field keeps the existing value."
+        ),
     },
     async input => {
       try {
@@ -3862,6 +3871,7 @@ export function registerSessionTools(
             snapshot,
             ...(input.alias ? { alias: input.alias } : {}),
             ...(input.allowTools ? { allowTools: input.allowTools } : {}),
+            ...(input.callTimeoutMs !== undefined ? { callTimeoutMs: input.callTimeoutMs } : {}),
           },
           getMcpCredentialDeps()
         )
