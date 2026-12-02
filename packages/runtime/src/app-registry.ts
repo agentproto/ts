@@ -7,7 +7,7 @@
 
 import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
-import { join, dirname } from "node:path"
+import { join, dirname, resolve } from "node:path"
 import { mkdirSync, readFileSync, existsSync, writeFileSync, renameSync } from "node:fs"
 import type { AppEventDecl, AppExposes, AppRequirement, OpenAIAppUiExtension } from "@agentproto/app"
 
@@ -80,6 +80,14 @@ export interface InstalledApp {
    *  guarded state-ledger write (the state dir carries no app marker, so
    *  its root identity is the only thing to compare at the next guard). */
   readonly stateRootId?: string
+  /** The data dir a completed relocation moved the app OUT OF (AIP-53
+   *  Relocation): recorded on the switch, together with {@link dataDir},
+   *  and the target of `--rollback` until it is cleared by a rollback or a
+   *  later relocation. Absent when the app never moved. */
+  readonly previousDataDir?: string
+  /** Same as {@link previousDataDir}, for the state dir (one relocation
+   *  moves the pair together). */
+  readonly previousStateDir?: string
   readonly version?: string
   readonly name?: string
   readonly description?: string
@@ -342,6 +350,34 @@ export interface AppRegistry {
     appId: string,
     ids: { dataRootId?: string; stateRootId?: string },
   ): InstalledApp | undefined
+  /** Switch an installed app's data (and state) dir to a relocated location
+   *  in ONE atomic persist (AIP-53 Relocation, step 6): sets `dataDir` /
+   *  `stateDir` and the `previousDataDir` / `previousStateDir` rollback
+   *  anchors, plus the new root identities when the plane moved. Returns
+   *  the updated record, or undefined when no such app is installed. */
+  applyDataRelocation(
+    appId: string,
+    next: {
+      dataDir: string
+      previousDataDir: string
+      dataRootId?: string
+      stateDir?: string
+      previousStateDir?: string
+      stateRootId?: string
+    },
+  ): InstalledApp | undefined
+  /** Undo a relocation (`--rollback`): switch the record back to
+   *  `previousDataDir` / `previousStateDir`, restore the recorded root ids
+   *  the relocation captured, and clear the rollback anchors. Returns the
+   *  updated record, or undefined when no relocation is recorded. */
+  revertDataRelocation(
+    appId: string,
+    ids: { dataRootId?: string | null; stateRootId?: string | null },
+  ): InstalledApp | undefined
+  /** The registry's own `apps.json` path, when it persists — the directory
+   *  the relocation lock and its journal live next to. Undefined on a
+   *  non-persisting (test) registry. */
+  persistPath(): string | undefined
   /** Insert or, keyed by `appId`, fully replace an installed-app record. */
   upsertApp(
     input: Omit<InstalledApp, "installedAt" | "updatedAt">,
@@ -589,6 +625,57 @@ export function createAppRegistry(opts?: {
       state.apps[idx] = record
       persist()
       return record
+    },
+    applyDataRelocation(appId, next) {
+      const idx = state.apps.findIndex(a => a.appId === appId)
+      if (idx === -1) return undefined
+      const prev = state.apps[idx]!
+      const stateMoved = next.stateDir !== undefined && resolve(next.stateDir) !== resolve(prev.stateDir ?? next.stateDir)
+      const base: Record<string, unknown> = { ...prev }
+      delete base["dataRootId"]
+      // A state root id only becomes stale when the state plane actually
+      // moved; a data-only relocation must not forget it.
+      if (stateMoved) delete base["stateRootId"]
+      delete base["previousDataDir"]
+      delete base["previousStateDir"]
+      const record: InstalledApp = {
+        ...(base as unknown as InstalledApp),
+        dataDir: next.dataDir,
+        previousDataDir: next.previousDataDir,
+        ...(next.dataRootId !== undefined ? { dataRootId: next.dataRootId } : {}),
+        ...(next.stateDir !== undefined ? { stateDir: next.stateDir } : {}),
+        ...(next.previousStateDir !== undefined ? { previousStateDir: next.previousStateDir } : {}),
+        ...(next.stateRootId !== undefined ? { stateRootId: next.stateRootId } : {}),
+        updatedAt: new Date().toISOString(),
+      }
+      state.apps[idx] = record
+      persist()
+      return record
+    },
+    revertDataRelocation(appId, ids) {
+      const idx = state.apps.findIndex(a => a.appId === appId)
+      if (idx === -1) return undefined
+      const prev = state.apps[idx]!
+      if (prev.previousDataDir === undefined) return undefined
+      const base: Record<string, unknown> = { ...prev }
+      delete base["dataRootId"]
+      delete base["stateRootId"]
+      delete base["previousDataDir"]
+      delete base["previousStateDir"]
+      const record: InstalledApp = {
+        ...(base as unknown as InstalledApp),
+        dataDir: prev.previousDataDir,
+        ...(prev.previousStateDir !== undefined ? { stateDir: prev.previousStateDir } : {}),
+        ...(ids.dataRootId !== undefined && ids.dataRootId !== null ? { dataRootId: ids.dataRootId } : {}),
+        ...(ids.stateRootId !== undefined && ids.stateRootId !== null ? { stateRootId: ids.stateRootId } : {}),
+        updatedAt: new Date().toISOString(),
+      }
+      state.apps[idx] = record
+      persist()
+      return record
+    },
+    persistPath() {
+      return shouldPersist ? persistPath : undefined
     },
     upsertApp(input) {
       const now = new Date().toISOString()
