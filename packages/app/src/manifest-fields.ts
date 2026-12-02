@@ -598,7 +598,7 @@ function setupCheck(raw: unknown, path: string, fail: Fail): AppSetupCheck {
  */
 export const APP_ROUTINE_ID_RE = /^[a-z][a-z0-9-]*$/
 
-/** Validate AIP-53 `routines[]`: non-empty, strict `{ id, path }`, unique ids, a
+/** Validate the `routines[]` field (AIP-41 routines, declared per AIP-53): non-empty, strict `{ id, path }`, unique ids, a
  *  relative `path` with no `..` segment that ends in `ROUTINE.md`. No I/O. */
 function routineList(v: unknown, key: string, fail: Fail): readonly AppRoutineDecl[] | undefined {
   if (v === undefined) return undefined

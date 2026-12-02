@@ -690,6 +690,14 @@ export interface AppBoundariesDefinition {
   readonly hostReads?: readonly string[]
 }
 
+/** One routine an app brings: an AIP-41 ROUTINE.md the host registers, disabled, under the app (declared by AIP-53 `routines[]` in APP.md). */
+export interface AppRoutineDecl {
+  /** `^[a-z][a-z0-9-]*$`, unique within the app; the file's own `id` must equal it. */
+  readonly id: string
+  /** Relative to the app dir, no `..` segment, ends in `ROUTINE.md`. */
+  readonly path: string
+}
+
 /**
  * Input to `defineApp`. Each `agents[]` entry is an already-validated
  * `AgentHandle` (bare, no body) or an `AgentEntry` (handle + body).
@@ -699,14 +707,6 @@ export interface AppBoundariesDefinition {
  * with neither agents nor a `ui` block has nothing to do and `defineApp`
  * rejects it.
  */
-/** One routine an app brings (AIP-53 `routines[]`): an AIP-41 ROUTINE.md the host registers, disabled, under the app. */
-export interface AppRoutineDecl {
-  /** `^[a-z][a-z0-9-]*$`, unique within the app; the file's own `id` must equal it. */
-  readonly id: string
-  /** Relative to the app dir, no `..` segment, ends in `ROUTINE.md`. */
-  readonly path: string
-}
-
 export interface AppDefinition {
   readonly agents?: readonly (AgentEntry | AgentHandle)[]
   readonly workflows?: readonly WorkflowHandle[]
@@ -783,7 +783,7 @@ export interface AppDefinition {
    * non-empty with unique kebab-case names when present.
    */
   readonly services?: readonly AppService[]
-  /** AIP-41 routines the app brings (see {@link AppRoutineDecl}). */
+  /** AIP-41 routines the app brings, declared by the AIP-53 `routines[]` field (see {@link AppRoutineDecl}). */
   readonly routines?: readonly AppRoutineDecl[]
   /**
    * Ordered, idempotent post-install configuration pipeline (AIP-53
