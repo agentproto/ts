@@ -157,6 +157,10 @@ describe("an app UI", () => {
     appRegistry.upsertApp({
       appId: "@x/a",
       dir: dirA,
+      // Keep the fixture's explicit under-code dataDir: without it the
+      // record resolves to the data plan's root, which the AIP-53
+      // availability guard requires to be initialized.
+      dataDir: join(dirA, "data"),
       agents: [],
       workflows: [],
       unvalidatedAgentTools: [],

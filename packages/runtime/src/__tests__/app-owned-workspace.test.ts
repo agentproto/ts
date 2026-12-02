@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { realpathSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -19,6 +19,7 @@ import { defineAgent } from "@agentproto/agent"
 import { registerAppTools } from "../app-tools.js"
 import { createAppRegistry } from "../app-registry.js"
 import { boundaryFromMeta } from "../app-boundary.js"
+import { initDataRoot } from "../app-data-markers.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { appWorkspaceSlug } from "../app-workspace.js"
@@ -69,6 +70,10 @@ function parseToolJson(result: unknown): any {
 const isError = (r: unknown): boolean => (r as { isError?: boolean }).isError === true
 
 async function setup(opts: { daemonWorkspace?: string } = {}) {
+  // AIP-53 markers: the apps these tests install and run resolve their
+  // data dir on the data plan's default root; initialize it (as an
+  // operator does once per host) so the availability guard serves them.
+  initDataRoot(join(homedir(), ".agentproto", "app-data"))
   const registry = createSessionsRegistry({ persist: false })
   const startSession = vi.fn(async (_o: Record<string, unknown>) => ({
     sessionId: "adapter_owned_ws",

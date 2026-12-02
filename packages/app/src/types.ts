@@ -646,6 +646,9 @@ export interface AppExposedTool {
   readonly mcpName?: string
   /** `access: approve` only: the argument carrying the approval nonce. */
   readonly approvalArg?: string
+  /** `imported:` ids only: per-call timeout (without progress), 1000 to 3600000 ms.
+   *  Wins over the import's `callTimeoutMs`. */
+  readonly timeoutMs?: number
 }
 
 /** A2A-visible surfaces. Ids must exist in the app's agents / workflows. */

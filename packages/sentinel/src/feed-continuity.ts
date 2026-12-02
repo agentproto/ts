@@ -13,7 +13,9 @@
  *    the history since the last healthy moment is recovered. A source that
  *    reports its deliveries gets them asked for again (events come back marked
  *    `replayed`); a stretch older than the source's retention is covered by a
- *    snapshot and an explicit gap, never by invented history.
+ *    snapshot and an explicit gap, never by invented history. A source with
+ *    neither delivery history nor catch-up gets the explicit gap for the whole
+ *    stretch.
  *
  * `lastHealthyAt` and `lastIngressAt` are persisted on the feed so a restart
  * knows where to resume from.
@@ -168,6 +170,17 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
       opts.feeds.put(updated)
       if (res.events.length > 0) await opts.deliverReplayed?.(updated, res.events)
       if (gap) await opts.notifyGap?.(updated, gap)
+    } else if (caps && (feed.lastHealthyAt || feed.lastIngressAt)) {
+      // A source with no delivery history and no catch-up (a plain signed
+      // webhook): the stretch since the last healthy moment cannot be recovered
+      // and nothing is invented. The gap is recorded and announced, as such. Only
+      // when the feed had a verified moment to lose: a feed that never received
+      // anything (first address of a poll-only feed) has no gap.
+      gap = { feedKey, from: iso(since), to: iso(now), ...(retention !== undefined ? { retentionMs: retention } : {}), snapshotEvents: 0 }
+      const fresh = opts.feeds.get(feedKey) ?? feed
+      const updated: FeedRecord = { ...fresh, lastGap: { from: gap.from, to: gap.to, at: iso(now) } }
+      opts.feeds.put(updated)
+      await opts.notifyGap?.(updated, gap)
     }
 
     // History is recovered: hand over to the supervisor's clean checks, which

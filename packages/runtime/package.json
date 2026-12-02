@@ -190,6 +190,11 @@
       "import": "./dist/app-data-location.mjs",
       "default": "./dist/app-data-location.mjs"
     },
+    "./app-data-markers": {
+      "types": "./dist/app-data-markers.d.ts",
+      "import": "./dist/app-data-markers.mjs",
+      "default": "./dist/app-data-markers.mjs"
+    },
     "./app-ui-build": {
       "types": "./dist/app-ui-build.d.ts",
       "import": "./dist/app-ui-build.mjs",

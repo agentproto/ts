@@ -225,6 +225,7 @@ import { exposedToolGrantsFor, resolveExposedToolsMode } from "./exposed-tools-p
 import { spawningCallerContext } from "./spawning-caller-context.js"
 import type { AnonymousMessageApprovalDetail } from "./message-tools.js"
 import { resolveTaskDefaults } from "./task-defaults.js"
+import { appToolTimeoutResolver } from "./app-tool-timeout.js"
 import { createAppEventRouter } from "./app-events.js"
 import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcript-writer.js"
 import { readLastAssistantTextSync } from "./session-outcome.js"
@@ -301,6 +302,8 @@ import { resolveMcpServer } from "./mcp-app-resolve.js"
 import { registerMcpAppHostTools } from "./mcp-app-host-tools.js"
 import { registerOrchestrationTools } from "./orchestration-tools.js"
 import {
+  buildAppServiceEnsurer,
+  createAppDataAvailabilitySweep,
   registerAppTools,
   reensureInstalledAppServicesOnBoot,
   resolveAgentRefsForWorkflow,
@@ -308,7 +311,7 @@ import {
   performInstall,
 } from "./app-tools.js"
 import { createAppServiceStore, type AppServiceStore } from "./app-services.js"
-import { appDataDir, registerAppDataTools } from "./app-data.js"
+import { appDataDir, auditAppDataAvailability, registerAppDataTools } from "./app-data.js"
 import { APP_STATE_APPEND_TOOL_NAME } from "./app-state.js"
 import { registerAppExternalTools } from "./app-external.js"
 import { createAppRegistry } from "./app-registry.js"
@@ -337,7 +340,7 @@ import { createEventRing } from "./event-ring.js"
 import { createWebhookNotifier } from "./webhook-notifier.js"
 import { createImportedCallGuard } from "./imported-call-gate.js"
 import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
-import { IMPORTED_MCPS_PATH, loadImportedMcps } from "./mcp-imports.js"
+import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps, withImportsLock } from "./mcp-imports.js"
 import { resolveImportConnection } from "./mcp-import-resolve.js"
 import { sessionHoldsApproval } from "./approvals/session-hold.js"
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
@@ -3877,6 +3880,17 @@ export async function createGateway(
   // (resolveInstallDataDir) refuses new placements.
   await auditAppDataLocations(appRegistry)
 
+  // AIP-53 availability audit (the markers amendment): run the per-call
+  // guard's checks in read mode for every installed app, both planes, and
+  // report each refusal as a `data-unavailable` / `data-missing` registry
+  // issue - a data root with no marker (or a foreign one) is the honest
+  // "the app is unavailable", never a silently recreated empty tree. Like
+  // the location audit this never blocks: the per-call guard is the
+  // refusal, this is the report that names `agentproto app data
+  // init-root`. The periodic sweep below re-runs it so the report follows
+  // the volume when it walks away or comes back.
+  await auditAppDataAvailability(appRegistry)
+
   // ONE service-owner store per gateway (TS-18). `registerAppTools` upserts
   // owners on install/reinstall and the boot re-ensure reads + replaces them;
   // two separate stores meant the boot pass saw none of the persisted records
@@ -3884,6 +3898,25 @@ export async function createGateway(
   // `app-services.json`. `persist` is the RESOLVED switch, so the default
   // store is the same persisted file/instance `registerAppTools` used.
   const appServiceStore = opts.appServiceStore ?? createAppServiceStore({ persist })
+
+  // AIP-53 availability sweep: periodically re-run the availability audit
+  // (keeping `app_list`/`daemon_health` in step with a volume that walks
+  // away or comes back) and re-ensure the services of an app whose root
+  // just became available again - the ones the boot re-ensure could not
+  // spawn while the root was unavailable. The boot pass below re-ensures
+  // everything once at start; this sweep owns the transitions after that.
+  const appDataAvailabilitySweep = createAppDataAvailabilitySweep({
+    appRegistry,
+    ensureServices: buildAppServiceEnsurer({
+      registry: sessions,
+      serviceStore: appServiceStore,
+      appRegistry,
+      exposer: appServiceExposer,
+      ...(opts.resolveAgentAdapter ? { resolveAgentAdapter: opts.resolveAgentAdapter } : {}),
+      ...(daemonMcpUrl !== undefined ? { daemonMcpUrl } : {}),
+    }),
+  })
+  appDataAvailabilitySweep.start()
 
   // BOOTSTRAP P7a/P7b closures — the device mirror + id resolution all
   // route through (BUG-1637's two-halves fix):
@@ -4262,6 +4295,9 @@ export async function createGateway(
     resolveImport: resolveAip59Target,
   })
   mcpProxy.setResultHook(call => bureauApprovals.handleToolResult(call))
+  // An installed app may set a call timeout on a tool of an import it exposes; when
+  // several apps do, the longest wins (the safe side for a long job).
+  mcpProxy.setToolTimeoutResolver(appToolTimeoutResolver(appRegistry))
 
   // MCP Apps host (mcp-apps-host.ts) — the daemon fetches app UIs for a
   // session's chat. Its own config-keyed client pool: a harness alias is
@@ -5273,8 +5309,10 @@ export async function createGateway(
       registry: sessions,
       listRegisteredToolIds,
       appRegistry,
+      importStore: { load: () => loadImportedMcps(), save: config => saveImportedMcps(config), lock: withImportsLock },
       onAppsChanged: () => {
         invalidateInternalToolServer()
+        void mcpProxy.connectAppImports().catch(() => {})
         // An app's events and bundled `on:` maps follow install and uninstall.
         // Reconcile re-reads routines too (their onReconciled rescans and refreshes the wiring).
         void routineRegistrar.reconcile().catch(() => {})
@@ -6631,6 +6669,9 @@ export async function createGateway(
       // before stop() resolves, or it keeps writing under $HOME afterwards.
       await Promise.all([stopGhReconciler(), runtimeMetaWrite])
       heartbeat.stop()
+      // Stop the AIP-53 availability sweep before anything else tears down
+      // state its tick reads (the registry, the service store).
+      appDataAvailabilitySweep.stop()
       // Provider-box sessions are DETACHED, not killed, by a daemon stop: close
       // the host's connection, keep the box + its agent running, persist the
       // re-attach record, and ask each box to outlive the restart gap. Must
