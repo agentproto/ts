@@ -84,6 +84,13 @@ export {
   type ResolvedModelRole,
 } from "./model-roles.js"
 export { createWorkspaceOfCwd } from "./workspace-binding.js"
+export {
+  firstPartyModuleNames,
+  hasFirstPartyModule,
+  importProviderModule,
+  registerFirstPartyModules,
+  type FirstPartyModuleLoader,
+} from "./first-party-modules.js"
 export { loadWorkspaceModelRoles, type ModelRolesInput, type ModelRolesOutput } from "./model-roles-tools.js"
 export { registerMaintainRunTools, runMaintainRun, resolveRepoMaintenanceApp, type MaintainRunDeps, type MaintainRunInput, type MaintainRunResult } from "./maintain-run-tool.js"
 import { registerHarnessPresetTools } from "./harness-preset-tools.js"
