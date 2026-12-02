@@ -1970,6 +1970,9 @@ export async function performInstall(
       ? { exposes: handle.exposes }
       : {}),
     ...(handle.access ? { access: handle.access } : {}),
+    ...(handle.routines && handle.routines.length > 0
+      ? { routines: handle.routines.map(r => ({ id: r.id, path: resolveRef(dir, r.path) })) }
+      : {}),
     ...(ui ? { ui } : {}),
     ...(artifact ? { artifact } : {}),
     ...(skill ? { skill } : {}),

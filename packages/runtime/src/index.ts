@@ -3684,6 +3684,16 @@ export async function createGateway(
     workspace,
     cronScheduler,
     dispatchTool,
+    appRoutines: () =>
+      appRegistry.listApps().flatMap(app =>
+        (app.routines ?? []).map(r => ({
+          appId: app.appId,
+          id: r.id,
+          file: r.path,
+          appDir: app.dir,
+          workflows: app.workflows,
+        })),
+      ),
     onReconciled: async () => {
       invalidateInternalToolServer()
       await agentOnScanner.rescan()
@@ -5063,7 +5073,10 @@ export async function createGateway(
       registry: sessions,
       listRegisteredToolIds,
       appRegistry,
-      onAppsChanged: invalidateInternalToolServer,
+      onAppsChanged: () => {
+        invalidateInternalToolServer()
+        void routineRegistrar.reconcile().catch(() => {})
+      },
       dispatchTool,
       callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId),
       daemonWorkspace: workspace,

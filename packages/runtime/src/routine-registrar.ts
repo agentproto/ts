@@ -20,7 +20,7 @@
  */
 
 import { readdirSync, readFileSync, existsSync } from "node:fs"
-import { isAbsolute, join, resolve } from "node:path"
+import { dirname, isAbsolute, join, resolve } from "node:path"
 import { parseRoutineManifest, type RoutineFrontmatter } from "@agentproto/routine"
 import type { CronScheduler, CronAction } from "./cron-scheduler.js"
 import { toAgentStartCall } from "./agent-start-schema.js"
@@ -58,6 +58,32 @@ export interface RoutineTargetOptions {
    * one. Omit to lower the target verbatim (the pre-workspace behaviour).
    */
   workspaceRoot?: string
+  /** The routine's own folder: a `ref` starting with `./` or `../` is a path to a
+   *  WORKFLOW.md relative to it (AIP-41 target resolution). */
+  routineDir?: string
+  /** Workflows the owning app bundles: a bare `ref` id names one of them. Absent
+   *  for a workspace routine. */
+  bundledWorkflows?: readonly { id: string; path: string }[]
+}
+
+/** AIP-41 "Target resolution": a bundled workflow id, then a relative path, else a
+ *  registry address (not resolvable here). Never "unsupported": the typed error. */
+function resolveWorkflowRef(ref: string, opts: RoutineTargetOptions, routineId?: string): string {
+  const name = routineId ? `routine '${routineId}'` : "routine"
+  if (ref.startsWith("./") || ref.startsWith("../")) {
+    if (!opts.routineDir) {
+      throw new Error(`routine_ref_unresolvable: ${name} ref '${ref}' is relative but the routine's folder is unknown.`)
+    }
+    return resolve(opts.routineDir, ref)
+  }
+  if (opts.bundledWorkflows && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(ref)) {
+    const bundled = opts.bundledWorkflows.find(b => b.id === ref)
+    if (!bundled) {
+      throw new Error(`routine_ref_unresolvable: ${name} ref '${ref}' is not a workflow the app bundles.`)
+    }
+    return bundled.path
+  }
+  throw new Error(`routine_ref_unresolvable: ${name} ref '${ref}' cannot be resolved by this host (no registry).`)
 }
 
 export function routineTargetToToolCall(
@@ -78,11 +104,14 @@ export function routineTargetToToolCall(
   }
   if ("workflow" in target) {
     const w = target.workflow
-    const file = typeof w === "string" ? w : w.file
+    let file = typeof w === "string" ? w : w.file
+    if (!file && typeof w !== "string" && w.ref !== undefined) {
+      file = resolveWorkflowRef(w.ref, opts, routineId)
+    }
     if (!file) {
       throw new Error(
-        "target.workflow: only the 'file' form (or a bare string, treated as a file path) is " +
-          "dispatchable by this runtime — 'ref'/'inline' forms have no saved-workflow registry to resolve against.",
+        "target.workflow: only the 'file' and 'ref' forms (or a bare string, treated as a file path) are " +
+          "dispatchable by this runtime - an 'inline' workflow has no saved-workflow registry to resolve against.",
       )
     }
     const inputs = (target.inputs as Record<string, unknown> | undefined) ?? undefined
@@ -125,9 +154,22 @@ function isScheduleCron(schedule: unknown): schedule is ScheduleCronShape {
   )
 }
 
+/** A routine an installed app brings (APP.md `routines:`), the second routine source after a workspace's `.routines/`. */
+export interface AppRoutineSource {
+  appId: string
+  /** The entry's `id`; the ROUTINE.md's own `id` must equal it. */
+  id: string
+  file: string
+  appDir: string
+  /** Workflows the app bundles: a bare workflow `ref` resolves to one of them. */
+  workflows: readonly { id: string; path: string }[]
+}
+
 interface ParsedRoutine {
   file: string
   frontmatter: RoutineFrontmatter
+  /** Set for an app-owned routine; `frontmatter.id` is then the host id `<appId>/<id>`. */
+  app?: AppRoutineSource
 }
 
 export interface ReconcileResult {
@@ -185,6 +227,12 @@ export function createRoutineRegistrar(opts: {
   workspace: string
   cronScheduler: CronScheduler
   dispatchTool: (name: string, inputs: Record<string, unknown>) => Promise<unknown>
+  /** Routines installed apps bring. Read on every pass, so an install or an
+   *  uninstall followed by `reconcile()` registers or removes them. */
+  appRoutines?: () => readonly AppRoutineSource[]
+  /** Whether a person turned an app routine on (host id `<appId>/<id>`).
+   *  App routines register disabled whatever their file says; absent = never on. */
+  appRoutineEnabled?: (hostId: string) => boolean
   /** Called last on every reconcile; its return value is attached as `reactions`. */
   onReconciled?: (
     result: ReconcileResult,
@@ -211,8 +259,25 @@ export function createRoutineRegistrar(opts: {
         errors.push({ file, error: err instanceof Error ? err.message : String(err) })
       }
     }
+    for (const app of opts.appRoutines?.() ?? []) {
+      const hostId = `${app.appId}/${app.id}`
+      try {
+        const manifest = parseRoutineManifest(readFileSync(app.file, "utf8"))
+        if (manifest.frontmatter.id !== app.id) {
+          throw new Error(`routine file id '${manifest.frontmatter.id}' must equal the APP.md entry id '${app.id}'`)
+        }
+        parsed.push({ file: app.file, frontmatter: { ...manifest.frontmatter, id: hostId }, app })
+      } catch (err) {
+        errors.push({ file: app.file, error: `app routine '${hostId}': ${err instanceof Error ? err.message : String(err)}` })
+      }
+    }
     return { parsed, errors }
   }
+
+  const targetOptions = (p: ParsedRoutine): RoutineTargetOptions =>
+    p.app
+      ? { workspaceRoot: p.app.appDir, routineDir: dirname(p.file), bundledWorkflows: p.app.workflows }
+      : { workspaceRoot: workspace, routineDir: dirname(p.file) }
 
   return {
     async reconcile() {
@@ -234,10 +299,13 @@ export function createRoutineRegistrar(opts: {
 
       const desiredIds = new Set<string>()
 
-      for (const { file, frontmatter } of parsed) {
+      for (const entry of parsed) {
+        const { file, frontmatter } = entry
         const id = frontmatter.id
-        if (!frontmatter.enabled) {
-          skipped.push({ id, reason: "enabled: false" })
+        // An app routine registers disabled whatever its file says: a person turns it on.
+        const enabled = entry.app ? opts.appRoutineEnabled?.(id) === true : frontmatter.enabled
+        if (!enabled) {
+          skipped.push({ id, reason: entry.app ? "app routine, registered disabled" : "enabled: false" })
           continue
         }
         if (
@@ -276,7 +344,7 @@ export function createRoutineRegistrar(opts: {
 
         let call: RoutineDispatchTool
         try {
-          call = routineTargetToToolCall(frontmatter.target, id, { workspaceRoot: workspace })
+          call = routineTargetToToolCall(frontmatter.target, id, targetOptions(entry))
         } catch (err) {
           skipped.push({ id, reason: err instanceof Error ? err.message : String(err) })
           continue
@@ -360,7 +428,7 @@ export function createRoutineRegistrar(opts: {
             : `routine '${routineId}' not found under ${routinesDir}`,
         )
       }
-      const call = routineTargetToToolCall(found.frontmatter.target, routineId, { workspaceRoot: workspace })
+      const call = routineTargetToToolCall(found.frontmatter.target, routineId, targetOptions(found))
       const result = await dispatchTool(call.tool, call.inputs)
       const r = result as { content?: Array<{ text?: string }>; isError?: boolean } | undefined
       const text = (r?.content ?? []).map(c => c.text ?? "").join("\n").trim()

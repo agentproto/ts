@@ -699,6 +699,14 @@ export interface AppBoundariesDefinition {
  * with neither agents nor a `ui` block has nothing to do and `defineApp`
  * rejects it.
  */
+/** One routine an app brings (AIP-53 `routines[]`): an AIP-41 ROUTINE.md the host registers, disabled, under the app. */
+export interface AppRoutineDecl {
+  /** `^[a-z][a-z0-9-]*$`, unique within the app; the file's own `id` must equal it. */
+  readonly id: string
+  /** Relative to the app dir, no `..` segment, ends in `ROUTINE.md`. */
+  readonly path: string
+}
+
 export interface AppDefinition {
   readonly agents?: readonly (AgentEntry | AgentHandle)[]
   readonly workflows?: readonly WorkflowHandle[]
@@ -775,6 +783,8 @@ export interface AppDefinition {
    * non-empty with unique kebab-case names when present.
    */
   readonly services?: readonly AppService[]
+  /** AIP-41 routines the app brings (see {@link AppRoutineDecl}). */
+  readonly routines?: readonly AppRoutineDecl[]
   /**
    * Ordered, idempotent post-install configuration pipeline (AIP-53
    * `setup[]`): the values only the user can supply and the one-time
@@ -899,6 +909,8 @@ export interface AppHandle {
    *  supervised service process per entry, carried verbatim. NOT executed by
    *  app — the host runs each `entry` at install time (later work item). */
   readonly services?: readonly AppService[]
+  /** Declared app routines (see {@link AppDefinition.routines}). */
+  readonly routines?: readonly AppRoutineDecl[]
   /** AIP-53 `setup[]` (see {@link AppDefinition.setup}): validated,
    *  frozen, carried verbatim. Absent when the app declares no setup. */
   readonly setup?: readonly AppSetupStep[]

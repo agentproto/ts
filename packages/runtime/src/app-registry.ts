@@ -83,6 +83,9 @@ export interface InstalledApp {
   readonly exposes?: AppExposes
   /** The app's `access` statement (AIP-53): `remote: false` keeps it off paired devices. */
   readonly access?: { readonly remote?: boolean }
+  /** Routines the app declared in APP.md `routines:` (`path` absolute). The routine
+   *  registrar registers them, disabled, under this app (host id `<appId>/<id>`). */
+  readonly routines?: readonly InstalledAppRef[]
   readonly ui?: {
     readonly path: string
     readonly title?: string

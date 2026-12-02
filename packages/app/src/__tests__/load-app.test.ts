@@ -960,3 +960,36 @@ describe("loadAppHandle — ui.extensions.openai v1 contract", () => {
     })
   })
 })
+
+describe("loadAppHandle - routines (app-owned ROUTINE.md files)", () => {
+  const soloAgent = () =>
+    defineAgent({ schema: "agent/v1", id: "solo", description: "Solo agent.", model: "claude-sonnet-5" })
+
+  it("round-trips routines through emit -> loadAppHandle and rejects bad declarations at load", async () => {
+    const d = await mkdtemp(join(tmpdir(), "app-kit-load-routines-"))
+    try {
+      const { appPath } = await defineApp({
+        agents: [{ agent: soloAgent(), body: "Solo." }],
+        routines: [{ id: "nightly", path: ".agentproto/routines/nightly/ROUTINE.md" }],
+      }).emit(d)
+      expect((await loadAppHandle(d)).routines).toEqual([
+        { id: "nightly", path: ".agentproto/routines/nightly/ROUTINE.md" },
+      ])
+      const parsed = matter(await readFile(appPath, "utf8"))
+      const rewrite = (routines: unknown): Promise<void> =>
+        writeFile(appPath, matter.stringify(parsed.content, { ...parsed.data, routines }), "utf8")
+      await rewrite([])
+      await expect(loadAppHandle(d)).rejects.toThrow(/non-empty array/)
+      await rewrite([{ id: "a", path: "../ROUTINE.md" }])
+      await expect(loadAppHandle(d)).rejects.toThrow(/routines\[0\]\.path/)
+      await rewrite([{ id: "a", path: "a/routine.md" }])
+      await expect(loadAppHandle(d)).rejects.toThrow(/routines\[0\]\.path/)
+      await rewrite([{ id: "a", path: "a/ROUTINE.md" }, { id: "a", path: "b/ROUTINE.md" }])
+      await expect(loadAppHandle(d)).rejects.toThrow(/two routines with id 'a'/)
+      await rewrite([{ id: "a", path: "a/ROUTINE.md", enabled: true }])
+      await expect(loadAppHandle(d)).rejects.toThrow(/routines\[0\]\.enabled/)
+    } finally {
+      await rm(d, { recursive: true, force: true })
+    }
+  })
+})
