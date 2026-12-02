@@ -1,5 +1,5 @@
 /**
- * The AIP-65 ladder (POC part): `runDecision(spec, input, deps)` walks an
+ * The AIP-65 ladder (first step): `runDecision(spec, input, deps)` walks an
  * ordered list of rungs, each a judge that answers or abstains, under a
  * per-rung deadline, and returns a `Decision` with a trace of every rung.
  *
@@ -10,10 +10,10 @@
  * answers after it, is recorded as `unavailable` and the ladder moves on. A
  * judge that throws is an abstention too.
  *
- * Supported in this POC: `choice` and `ordinal` questions, rung modes `decide`
+ * Supported so far: `choice` and `ordinal` questions, rung modes `decide`
  * and `bound`, the floor (`set` / `min`), `fallback`, exposure limits,
  * calibration (`self-reported` abstains unless allowed), sampled records.
- * Not yet (R6b): `verify` rungs (traced as skipped), the `probability` form
+ * Not yet: `verify` rungs (traced as skipped), the `probability` form
  * (see `pickProbability`), circuit breaker, budgets, projections, human rungs.
  *
  * Browser-safe: no `node:` import.
