@@ -49,7 +49,11 @@ export const BUILTIN_SENTINEL_PROVIDERS: Record<string, SentinelProviderFactory>
   [LOCAL_GH_SLUG]: () => localGhSentinelProvider(),
   [WEBHOOK_SLUG]: () => webhookSentinelProvider(),
   [AGENTPUSH_SLUG]: creds => agentpushSentinelProvider({ creds }),
-  [GENERIC_WEBHOOK_SLUG]: () => genericWebhookSentinelProvider(),
+  [GENERIC_WEBHOOK_SLUG]: () => {
+    // Declared rhythm of the emitters, optional: AGENTPROTO_GENERIC_WEBHOOK_CADENCE_MS.
+    const cadence = Number(process.env.AGENTPROTO_GENERIC_WEBHOOK_CADENCE_MS)
+    return genericWebhookSentinelProvider(Number.isFinite(cadence) && cadence > 0 ? { expectedCadenceMs: cadence } : {})
+  },
 }
 
 /** The canonical built-in slugs, in catalog order. `session` is included

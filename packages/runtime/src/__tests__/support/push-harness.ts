@@ -606,7 +606,7 @@ async function startPushDaemon(
   const session = createSessionDouble()
   const generic = genericWebhookSentinelProvider({
     feeds: hooks.feeds,
-    origin: publicOrigin,
+    publicUrl: () => (state.address ? { url: state.address, stable: true, source: "env" } : undefined),
     ...(o.genericCadenceMs ? { expectedCadenceMs: o.genericCadenceMs } : {}),
   })
   const resolveProvider = async (slug: string) => (slug === "webhook" ? provider : slug === GENERIC_WEBHOOK_SLUG ? generic : null)

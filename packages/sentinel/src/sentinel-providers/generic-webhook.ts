@@ -35,6 +35,7 @@
 import { randomBytes } from "node:crypto"
 
 import { sentinelPlatform } from "../platform.js"
+import { resolveSentinelPublicUrl, type SentinelPublicUrl } from "../sentinel-public-url.js"
 import { getSharedFeedRegistry, type FeedRecord, type FeedRegistry } from "../sentinel-feeds.js"
 import {
   type DeliveryPreference,
@@ -67,9 +68,10 @@ export interface GenericWebhookProviderOptions {
   /** Minimum rhythm the emitter is declared to keep, in ms. Absent = the feed
    *  stays `unverified`. */
   expectedCadenceMs?: number
-  /** Public origin the route is served on, only used to tell the operator where
-   *  to point the emitter (`handle.state.url`). */
-  origin?: string
+  /** The daemon's public address (the designated entry, like the `webhook`
+   *  provider). Default: the shared resolver. Only used to tell the operator where
+   *  to point the emitter (`handle.state.url`) and refreshed by `attach`. */
+  publicUrl?: () => SentinelPublicUrl | undefined
   nowMs?: () => number
 }
 
@@ -78,8 +80,6 @@ export interface GenericWebhookSentinelProvider extends SentinelProviderHandle {
    *  `createDeliverySupervisor({ lastIngressAt })`). In memory: after a restart
    *  the supervisor falls back to the time the feed was first watched. */
   lastIngressAt(feed: Pick<FeedRecord, "key">): number | undefined
-  /** Public origin the emitter must be pointed at changed: the next `create` refreshes the stored one. */
-  setOrigin(origin: string): void
 }
 
 function headerValue(headers: Record<string, string | string[] | undefined>, name: string): string | undefined {
@@ -93,7 +93,7 @@ export function genericWebhookSentinelProvider(opts: GenericWebhookProviderOptio
   const nowMs = opts.nowMs ?? Date.now
   const feeds = (): FeedRegistry => opts.feeds ?? getSharedFeedRegistry()
   const lastIngress = new Map<string, number>()
-  let origin = opts.origin
+  const currentOrigin = (): string | undefined => (opts.publicUrl ?? resolveSentinelPublicUrl)()?.url
 
   const routeKeyOf = (handle: SentinelHandle): string | undefined => {
     const k = handle.state?.hookKey
@@ -147,8 +147,9 @@ export function genericWebhookSentinelProvider(opts: GenericWebhookProviderOptio
           routeKey: randomBytes(16).toString("hex"),
           hookId: 0,
           secret: randomBytes(32).toString("hex"),
-          origin: origin ?? "",
+          origin: currentOrigin() ?? "",
         }
+        const origin = currentOrigin()
         if (origin && sub.origin !== origin) sub.origin = origin
         const subscribers = ctx?.sentinelId && !feed.subscribers.includes(ctx.sentinelId) ? [...feed.subscribers, ctx.sentinelId] : feed.subscribers
         reg.put({ ...feed, subscription: sub, subscribers })
@@ -159,8 +160,19 @@ export function genericWebhookSentinelProvider(opts: GenericWebhookProviderOptio
       })
     },
 
+    /** After a restart or an address change: point the stored origin and the
+     *  instructions URL at the current public address. */
     async attach(handle: SentinelHandle): Promise<SentinelHandle> {
-      return handle
+      const origin = currentOrigin()
+      const feedKey = typeof handle.state?.feedKey === "string" ? handle.state.feedKey : undefined
+      if (!origin || !feedKey) return handle
+      const reg = feeds()
+      return reg.withLock(feedKey, async () => {
+        const feed = reg.get(feedKey)
+        if (!feed?.subscription) return handle
+        if (feed.subscription.origin !== origin) reg.put({ ...feed, subscription: { ...feed.subscription, origin } })
+        return { ...handle, state: { ...handle.state, url: `${origin}/inbound/sentinel-${feed.subscription.routeKey}` } }
+      })
     },
 
     async cancel(handle: SentinelHandle): Promise<void> {
@@ -241,8 +253,5 @@ export function genericWebhookSentinelProvider(opts: GenericWebhookProviderOptio
     },
 
     lastIngressAt: feed => lastIngress.get(feed.key),
-    setOrigin(next) {
-      origin = next
-    },
   }
 }

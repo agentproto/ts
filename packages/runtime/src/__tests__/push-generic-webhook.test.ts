@@ -127,15 +127,24 @@ describe("T10 — generic signed webhook as a second source", () => {
     expect(h.daemon.store.get(b.id)?.eventCount).toBe(1)
   })
 
-  it("keeps the instructions URL on the current public origin", async () => {
+  it("points the feed at the daemon's current public address, on create and after it changes", async () => {
     h = await createPushHarness()
     const first = await h.subscribeGeneric("orders")
     expect(first.handle.state?.url).toContain("https://hooks.example.com/inbound/sentinel-")
-    h.daemon.generic.setOrigin("https://hooks2.example.com")
-    const second = await h.subscribeGeneric("orders")
-    expect(second.handle.state?.url).toContain("https://hooks2.example.com/inbound/sentinel-")
+
+    h.daemon.setAddress("https://hooks2.example.com")
+    const moved = await h.daemon.generic.attach(first.handle, { mode: "push" })
+    expect(moved.state?.url).toContain("https://hooks2.example.com/inbound/sentinel-")
+    expect(moved.state?.hookKey).toBe(first.handle.state?.hookKey)
     expect(h.daemon.hooks.feeds.get("hook:orders")?.subscription?.origin).toBe("https://hooks2.example.com")
-    expect(second.handle.state?.hookKey).toBe(first.handle.state?.hookKey)
+  })
+
+  it("reports distinct events, not a sum across sentinels, when a feed fans out", async () => {
+    h = await createPushHarness()
+    await h.subscribeGeneric("orders", 0, "sess_a")
+    await h.subscribeGeneric("orders", 0, "sess_b")
+    const res = await h.emitGeneric("orders", { id: "d-1" })
+    expect(res.body).toMatchObject({ ok: true, events: 1, sentinels: 2 })
   })
 
   it("declares no delivery history, redelivery or catch-up: nothing is simulated", async () => {

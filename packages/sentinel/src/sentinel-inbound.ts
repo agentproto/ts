@@ -84,16 +84,14 @@ async function handleProviderOwnedInbound(
   if (accepted.every(a => a.events.length === 0)) return { status: 200, body: { ok: true, action: "ignored", events: 0 } }
   let delivered = 0
   let failed = false
-  let events = 0
   for (const a of accepted) {
     if (a.events.length === 0) continue
-    events += a.events.length
     const result = await deps.runtime.deliverPushed(a.sentinel.id, a.events)
     delivered += result.delivered
     if (result.failed) failed = true
   }
   if (failed) return { status: 500, body: { error: "delivery_failed" } }
-  return { status: 200, body: { ok: true, events, sentinels: accepted.length, delivered } }
+  return { status: 200, body: { ok: true, events: Math.max(...accepted.map(a => a.events.length)), sentinels: accepted.length, delivered } }
 }
 
 /** `null` = `hookKey` is not a known sentinel hook (the caller answers a
