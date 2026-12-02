@@ -5,7 +5,7 @@
  * pass never prunes them and an app pass never prunes the workspace's.
  */
 
-import { describe, it, expect, afterEach } from "vitest"
+import { describe, it, expect, afterEach, vi } from "vitest"
 import { join } from "node:path"
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -136,6 +136,52 @@ describe("app routines in the routine registrar", () => {
     })
   })
 
+  it("setAppRoutineEnabled schedules and unschedules the cron job, and the choice survives other passes", async () => {
+    const f = appFixture()
+    const cron = makeFakeCronScheduler()
+    const state = new Map<string, boolean>()
+    const registrar = createRoutineRegistrar({
+      workspace: f.workspace,
+      cronScheduler: cron,
+      dispatchTool: async () => ({}),
+      appRoutines: () => [f.source],
+      appRoutineEnabled: id => state.get(id) === true,
+      persistAppRoutineEnabled: (id, on) => (state.set(id, on), true),
+    })
+    await registrar.reconcile()
+    expect(cron.list()).toEqual([])
+    await registrar.setAppRoutineEnabled("@acme/batch-runner/nightly", true)
+    expect(cron.list().map(j => j.label)).toEqual(["routine:@acme/batch-runner/nightly"])
+    await registrar.reconcile()
+    await registrar.reconcile()
+    expect(cron.list()).toHaveLength(1)
+    await registrar.setAppRoutineEnabled("@acme/batch-runner/nightly", false)
+    expect(cron.list()).toEqual([])
+    await expect(registrar.setAppRoutineEnabled("@acme/other/x", true)).rejects.toThrow(/not found/)
+  })
+
+  it("an event-scheduled app routine stays inactive and warns once", async () => {
+    const f = appFixture({
+      routineYaml: ["schema: routine/v1", "id: nightly", "description: t", "schedule:", "  kind: event", "  on: agentproto:session-completed", "target:", "  tool: worktree_gc"].join("\n"),
+    })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const registrar = createRoutineRegistrar({
+        workspace: f.workspace,
+        cronScheduler: makeFakeCronScheduler(),
+        dispatchTool: async () => ({}),
+        appRoutines: () => [f.source],
+        appRoutineEnabled: () => true,
+      })
+      const r = await registrar.reconcile()
+      await registrar.reconcile()
+      expect(r.skipped[0]?.reason).toMatch(/event schedule is not registered yet/)
+      expect(warn.mock.calls.filter(c => String(c[0]).includes("event schedule"))).toHaveLength(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it("removes the app's jobs when the app goes away, and leaves the workspace's alone", async () => {
     const f = appFixture()
     const cron = makeFakeCronScheduler()
@@ -219,5 +265,30 @@ describe("APP.md routines reach the installed record", () => {
     expect(registry.getApp("@acme/batch-runner")?.routines).toEqual([
       { id: "nightly", path: join(dir, ".agentproto/routines/nightly/ROUTINE.md") },
     ])
+  })
+})
+
+describe("app routine state lives with the installed app record", () => {
+  it("survives a reinstall of the same app, and is dropped for a routine the app no longer declares", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "app-routines-state-"))
+    roots.push(dir)
+    const emit = (ids: string[]) =>
+      defineApp({
+        id: "@acme/batch-runner",
+        agents: [{ agent: defineAgent({ schema: "agent/v1", id: "solo", description: "Solo.", model: "claude-sonnet-5" }), body: "Solo." }],
+        routines: ids.map(id => ({ id, path: `.agentproto/routines/${id}/ROUTINE.md` })),
+      }).emit(dir)
+    const adapter = async () => ({
+      startSession: async () => ({ sessionId: "x", send: async function* () {}, cancel: async () => {}, close: async () => {} }),
+      commandPreview: "mock",
+    })
+    const registry = createAppRegistry()
+    await emit(["nightly", "weekly"])
+    await performInstall(dir, registry, async () => [], adapter)
+    const rec = registry.getApp("@acme/batch-runner")!
+    registry.upsertApp({ ...rec, routineState: { nightly: { enabled: true }, weekly: { enabled: true } } })
+    await emit(["nightly"])
+    await performInstall(dir, registry, async () => [], adapter)
+    expect(registry.getApp("@acme/batch-runner")?.routineState).toEqual({ nightly: { enabled: true } })
   })
 })

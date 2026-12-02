@@ -201,6 +201,12 @@ export interface RoutineRegistrar {
    * does not require `reconcile()` to have run first.
    */
   trigger(routineId: string): Promise<{ ok: boolean; summary: string }>
+  /**
+   * Turn an app routine on or off (`ref` is the host id `<appId>/<id>`): persists the choice
+   * through `persistAppRoutineEnabled`, then reconciles so the cron job appears or goes away.
+   * Throws `routine '<ref>' not found` for anything that is not a routine of an installed app.
+   */
+  setAppRoutineEnabled(ref: string, enabled: boolean): Promise<ReconcileResult>
   /** Routine frontmatters known from the last `reconcile()` (parse errors excluded). */
   list(): RoutineFrontmatter[]
   /** Event bindings resolved by the last `reconcile()` (empty before the first call). */
@@ -233,6 +239,9 @@ export function createRoutineRegistrar(opts: {
   /** Whether a person turned an app routine on (host id `<appId>/<id>`).
    *  App routines register disabled whatever their file says; absent = never on. */
   appRoutineEnabled?: (hostId: string) => boolean
+  /** Persist a person's choice for an app routine (host id `<appId>/<id>`); false when the host
+   *  does not know that routine. Backs `setAppRoutineEnabled`. */
+  persistAppRoutineEnabled?: (hostId: string, enabled: boolean) => boolean
   /** Called last on every reconcile; its return value is attached as `reactions`. */
   onReconciled?: (
     result: ReconcileResult,
@@ -244,6 +253,7 @@ export function createRoutineRegistrar(opts: {
   const { workspace, cronScheduler, dispatchTool } = opts
   const routinesDir = join(workspace, ".routines")
 
+  const warnedEventApp = new Set<string>()
   let lastParsed: ParsedRoutine[] = []
   let lastEventBindings: ResolvedEventBinding[] = []
 
@@ -302,6 +312,14 @@ export function createRoutineRegistrar(opts: {
       for (const entry of parsed) {
         const { file, frontmatter } = entry
         const id = frontmatter.id
+        if (entry.app && (frontmatter.schedule as { kind?: unknown } | undefined)?.kind === "event") {
+          if (!warnedEventApp.has(id)) {
+            warnedEventApp.add(id)
+            console.warn(`[routine-registrar] app routine '${id}' has an event schedule; app routines only register cron schedules for now, so it stays inactive.`)
+          }
+          skipped.push({ id, reason: "app routine with an event schedule is not registered yet (cron only)" })
+          continue
+        }
         // An app routine registers disabled whatever its file says: a person turns it on.
         const enabled = entry.app ? opts.appRoutineEnabled?.(id) === true : frontmatter.enabled
         if (!enabled) {
@@ -414,6 +432,14 @@ export function createRoutineRegistrar(opts: {
         }
       }
       return result
+    },
+
+    async setAppRoutineEnabled(ref, enabled) {
+      const known = (opts.appRoutines?.() ?? []).some(a => `${a.appId}/${a.id}` === ref)
+      if (!known || !opts.persistAppRoutineEnabled?.(ref, enabled)) {
+        throw new Error(`routine '${ref}' not found: only a routine an installed app declares can be switched`)
+      }
+      return this.reconcile()
     },
 
     async trigger(routineId) {

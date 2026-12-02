@@ -86,6 +86,9 @@ export interface InstalledApp {
   /** Routines the app declared in APP.md `routines:` (`path` absolute). The routine
    *  registrar registers them, disabled, under this app (host id `<appId>/<id>`). */
   readonly routines?: readonly InstalledAppRef[]
+  /** What a person chose for each app routine (by entry id). Absent = disabled. Lives with
+   *  the record, so it goes away with the app and survives restarts. */
+  readonly routineState?: Readonly<Record<string, { readonly enabled: boolean }>>
   readonly ui?: {
     readonly path: string
     readonly title?: string

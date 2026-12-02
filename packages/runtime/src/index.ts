@@ -3694,6 +3694,18 @@ export async function createGateway(
           workflows: app.workflows,
         })),
       ),
+    appRoutineEnabled: hostId => {
+      const at = hostId.lastIndexOf("/")
+      return appRegistry.getApp(hostId.slice(0, at))?.routineState?.[hostId.slice(at + 1)]?.enabled === true
+    },
+    persistAppRoutineEnabled: (hostId, enabled) => {
+      const at = hostId.lastIndexOf("/")
+      const app = appRegistry.getApp(hostId.slice(0, at))
+      const id = hostId.slice(at + 1)
+      if (!app?.routines?.some(r => r.id === id)) return false
+      appRegistry.upsertApp({ ...app, routineState: { ...(app.routineState ?? {}), [id]: { enabled } } })
+      return true
+    },
     onReconciled: async () => {
       invalidateInternalToolServer()
       await agentOnScanner.rescan()
