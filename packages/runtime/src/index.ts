@@ -4459,6 +4459,11 @@ export async function createGateway(
   const sentinelRuntime = createSentinelRuntime({
     store: sentinelStore,
     feeds: getSharedFeedRegistry(),
+    // The feeds' shared fallback poller (AIP-60 feeds, plan §E7): one
+    // snapshot per feed per minute while the push cannot carry the events,
+    // served to every watcher of the feed's scope. `local-gh` is the one
+    // able to snapshot a repository scope.
+    feedPoller: { snapshotProviderSlug: LOCAL_GH_SLUG },
     apply: () => deliveryApply.current,
     registry: { sendMessage: sessions.sendMessage },
     resolveProvider: resolveSentinelProviderResolved,

@@ -58,6 +58,10 @@ export interface FeedRecord {
   subscribers: string[]
   /** Catch-up cursor: how far the source's history has been reconciled. */
   cursor?: string
+  /** Snapshot cursor of the shared fallback poller (kept apart from the
+   *  catch-up cursor: a catch-up must diff from the pre-outage baseline, not
+   *  from the last fallback poll). */
+  pollCursor?: string
   /** ISO time of the last health check. */
   lastCheckAt?: string
   /** ISO time the feed was last seen `healthy` (catch-up starts from here after an outage). */
@@ -203,6 +207,7 @@ function sanitizeFeed(raw: unknown): FeedRecord | undefined {
     stateSince: typeof r.stateSince === "string" ? r.stateSince : new Date(0).toISOString(),
     subscribers: Array.isArray(r.subscribers) ? r.subscribers.filter((s): s is string => typeof s === "string") : [],
     ...(typeof r.cursor === "string" ? { cursor: r.cursor } : {}),
+    ...(typeof r.pollCursor === "string" ? { pollCursor: r.pollCursor } : {}),
     ...(typeof r.lastCheckAt === "string" ? { lastCheckAt: r.lastCheckAt } : {}),
     ...(typeof r.lastHealthyAt === "string" ? { lastHealthyAt: r.lastHealthyAt } : {}),
     ...(typeof r.lastIngressAt === "string" ? { lastIngressAt: r.lastIngressAt } : {}),

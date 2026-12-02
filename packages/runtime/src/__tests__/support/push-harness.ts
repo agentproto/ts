@@ -95,7 +95,10 @@ import {
   singleMatch,
   GENERIC_WEBHOOK_SLUG,
   webhookSentinelProvider,
+  localGhSentinelProvider,
+  LOCAL_GH_SLUG,
   type GenericWebhookSentinelProvider,
+  type SentinelProviderHandle,
   type Sentinel,
   type SentinelRuntimeRegistry,
   type SentinelSpec,
@@ -552,6 +555,9 @@ export interface PushDaemon {
   provider: ReturnType<typeof webhookSentinelProvider>
   /** The generic signed-webhook provider, sharing this daemon's feed registry. */
   generic: GenericWebhookSentinelProvider
+  /** The `local-gh` provider, when the harness wired the feeds' shared
+   *  fallback poller (`fallback: true`). */
+  localGh: ReturnType<typeof localGhSentinelProvider> | undefined
   session: SessionDouble
   journal: InboundJournal
   /** Delivery supervision wired the way the daemon wires it (`/health` exposes it as `ingress`). */
@@ -573,7 +579,7 @@ async function startPushDaemon(
   github: FakeGitHub,
   edge: FakeEdge,
   publicOrigin: string,
-  o: { gated: boolean; probeLimits?: ProbeLimits; supervision?: boolean; genericCadenceMs?: number },
+  o: { gated: boolean; probeLimits?: ProbeLimits; supervision?: boolean; genericCadenceMs?: number; fallback?: boolean },
 ): Promise<PushDaemon> {
   const hooks = createWebhookHookStore({ persist: false })
   const identity: IngressIdentity = { instanceId: `ing_${randomUUID().slice(0, 8)}`, probeKey: randomUUID() }
@@ -601,6 +607,11 @@ async function startPushDaemon(
     ...(o.gated ? { ingress: () => guard } : { ingress: () => undefined }),
   })
   state.provider = provider
+  // The feeds' shared fallback poller snapshots a repository scope through
+  // `local-gh`, driven by the same fake `gh` the rest of the harness uses.
+  const localGh = o.fallback
+    ? localGhSentinelProvider({ gh: github.gh, nowMs: () => Date.now(), minPollIntervalMs: 0 })
+    : undefined
   const probeResponder = createProbeResponder({ identity, ...(o.probeLimits ? { limits: o.probeLimits } : {}) })
   const store = createSentinelStore({ persist: false })
   const session = createSessionDouble()
@@ -609,7 +620,8 @@ async function startPushDaemon(
     publicUrl: () => (state.address ? { url: state.address, stable: true, source: "env" } : undefined),
     ...(o.genericCadenceMs ? { expectedCadenceMs: o.genericCadenceMs } : {}),
   })
-  const resolveProvider = async (slug: string) => (slug === "webhook" ? provider : slug === GENERIC_WEBHOOK_SLUG ? generic : null)
+  const resolveProvider = async (slug: string): Promise<SentinelProviderHandle | null> =>
+    slug === "webhook" ? provider : slug === GENERIC_WEBHOOK_SLUG ? generic : o.fallback && localGh ? localGh : null
   const runtime = createSentinelRuntime({
     store,
     registry: session.registry,
@@ -618,6 +630,9 @@ async function startPushDaemon(
     isSessionAlive: () => true,
     restartSession: async id => id,
     log: () => {},
+    // The feeds' shared fallback poller (AIP-60 feeds, plan §E7): one
+    // snapshot per feed per minute while the push cannot carry the events.
+    ...(o.fallback ? { feedPoller: { snapshotProviderSlug: LOCAL_GH_SLUG } } : {}),
   })
   const journal = createInboundJournal({ persist: false, nowMs: () => Date.now() })
   const supervision = wireDeliverySupervision({
@@ -649,6 +664,7 @@ async function startPushDaemon(
     hooks,
     provider,
     generic,
+    localGh,
     session,
     journal,
     supervision,
@@ -690,6 +706,10 @@ export interface PushHarnessOptions {
   startClock?: number
   /** Enable delivery supervision on the daemons (default off, as in the daemon). */
   supervision?: boolean
+  /** Wire the feeds' shared fallback poller (AIP-60 feeds, plan §E7):
+   *  `local-gh` becomes resolvable and the runtime polls a feed's scope once
+   *  per minute while its push cannot carry the events. */
+  fallback?: boolean
 }
 
 export interface PushHarness {
@@ -736,6 +756,7 @@ export async function createPushHarness(opts: PushHarnessOptions = {}): Promise<
         await startPushDaemon(github, edge, `https://${opts.hostnames?.[i] ?? hostname}`, {
           gated: opts.ingress === true,
           supervision: opts.supervision === true,
+          fallback: opts.fallback === true,
           ...(opts.probeLimits ? { probeLimits: opts.probeLimits } : {}),
           ...(opts.genericCadenceMs ? { genericCadenceMs: opts.genericCadenceMs } : {}),
         }),

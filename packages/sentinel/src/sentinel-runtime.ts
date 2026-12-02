@@ -80,7 +80,8 @@ import {
 import type { DeliveryReplay } from "./platform.js"
 import { coalesceKeyFor } from "./sentinel-coalesce.js"
 import { createDeliveryDedupe } from "./sentinel-delivery-dedupe.js"
-import type { FeedRegistry } from "./sentinel-feeds.js"
+import type { FeedRecord, FeedRegistry } from "./sentinel-feeds.js"
+import { createFeedPoller, feedFallbackActive, type FeedPoller, type FeedSnapshotAdapter } from "./sentinel-feed-poller.js"
 import { isStaleCiEvent, trackHead } from "./sentinel-head-tracker.js"
 import {
   RecentKeys,
@@ -284,6 +285,22 @@ export interface SentinelRuntimeOptions {
   /** Feed registry holding the natural-key dedup window (AIP-60, feeds).
    *  Absent = no natural-key dedup: events are deduplicated by id only. */
   feeds?: FeedRegistry
+  /** The shared fallback poller of a feed (AIP-60 feeds, plan §E7). When set
+   *  (with `feeds`), the watchers of one feed are served by ONE snapshot
+   *  poll per feed per minute — never a poll per sentinel — and only while
+   *  the feed's push cannot carry the events (`degraded`/`recovering`/
+   *  `poll-only`, or no push subscription). `snapshotProviderSlug` names the
+   *  provider able to snapshot a feed's scope (GitHub: `local-gh`); a source
+   *  with no snapshot is skipped, never simulated. Absent: sentinels poll
+   *  individually, as before. */
+  feedPoller?: {
+    snapshotProviderSlug?: string
+    /** Overrides the slug-based adapter (tests, or a source with a snapshot
+     *  of its own). */
+    snapshotAdapter?(feed: FeedRecord): FeedSnapshotAdapter | undefined | Promise<FeedSnapshotAdapter | undefined>
+    minIntervalMs?: number
+    hourlyCapPerSource?: number
+  }
   /** The daemon `delivery.apply` switch, read fresh per event. Absent or
    *  empty ⇒ the sentinel's classified decision is only observed (today's
    *  behaviour); an enabled type has its level APPLIED to the target
@@ -313,8 +330,13 @@ export interface SentinelRuntime {
    *  its subscription up once the address is back. */
   reattach(): Promise<void>
   /** Force one poll tick across every poll-capable, pollable sentinel —
-   *  used by tests and (later) `sentinel_poll_now`. */
+   *  used by tests and (later) `sentinel_poll_now`. With a feed poller
+   *  wired, the tick also runs the feeds' shared fallback (≤ 1 snapshot per
+   *  feed per minute, floor respected). */
   pollOnce(): Promise<void>
+  /** The shared fallback poller of the feeds (AIP-60 feeds), when wired.
+   *  `sentinel_poll_now` reaches a feed through it. */
+  readonly feedPoller?: FeedPoller
   /** Deliver every pending per-target batch now. Windows normally flush on
    *  their own timer; this is the explicit drain used by tests and shutdown. */
   flushBatches(): Promise<void>
@@ -348,6 +370,34 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
   /** One event id reaches one target session once, across every sentinel
    *  (see `sentinel-delivery-dedupe.ts`). */
   const deliveryDedupe = createDeliveryDedupe({ nowMs })
+
+  // ── Shared fallback poller of the feeds (AIP-60 feeds, plan §E7) ────
+
+  const feedPoller: FeedPoller | undefined =
+    opts.feedPoller && opts.feeds
+      ? createFeedPoller({
+          feeds: opts.feeds,
+          snapshotAdapter: async feed => {
+            const o = opts.feedPoller!
+            if (o.snapshotAdapter) return o.snapshotAdapter(feed)
+            const slug = o.snapshotProviderSlug
+            if (!slug || feed.source !== "github") return undefined
+            const provider = await opts.resolveProvider(slug)
+            if (!provider?.snapshotPoll) return undefined
+            return { snapshotPoll: provider.snapshotPoll }
+          },
+          deliver: (sentinelId, events) => deliverPushed(sentinelId, events),
+          subscriberAlive: id => {
+            const s = store.get(id)
+            return !!s && POLLABLE_STATUSES.has(s.status)
+          },
+          ...(opts.nowMs ? { nowMs: opts.nowMs } : {}),
+          ...(opts.feedPoller.minIntervalMs !== undefined ? { minIntervalMs: opts.feedPoller.minIntervalMs } : {}),
+          ...(opts.feedPoller.hourlyCapPerSource !== undefined ? { hourlyCapPerSource: opts.feedPoller.hourlyCapPerSource } : {}),
+          log: line => log(line),
+        })
+      : undefined
+
   /** Event ids held in an open batch window, so a second poll tick never
    *  re-enqueues the same envelope before its flush finished. */
   const pendingBatchKeys = new Set<string>()
@@ -1605,6 +1655,36 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     return delivered.length
   }
 
+  /** The pollable sentinels grouped by the feed their provider scopes them
+   *  to. A sentinel whose provider declares a `feedKey` is owned by the
+   *  feed's shared fallback poller from the tick on — never polled per
+   *  sentinel again (AIP-60 feeds, plan §E7). `anyPollOnly` says whether any
+   *  watcher's provider cannot push (`local-gh`): those watchers can only
+   *  ever be served by a poll, so the feed is fallback-active for them even
+   *  when its push is healthy. */
+  async function collectFeedWatchers(pollable: readonly Sentinel[]): Promise<Map<string, { ids: string[]; anyPollOnly: boolean }>> {
+    const groups = new Map<string, { ids: string[]; anyPollOnly: boolean }>()
+    for (const sentinel of pollable) {
+      const provider = await opts.resolveProvider(sentinel.provider)
+      const feedKey = provider?.feedKey?.(sentinel.spec)
+      if (!feedKey) continue
+      // A poll-only watcher may be the first on a repo that never had a feed
+      // record (nothing was ever delivered): the poller must see the feed.
+      // Gated on the watcher being poll-only: an ensured subscription-less
+      // feed would read as fallback-active and prompt an unnecessary
+      // snapshot for a push provider's feed.
+      if (provider?.capabilities.push !== true) opts.feeds?.ensure(feedKey)
+      const group = groups.get(feedKey)
+      if (group) {
+        group.ids.push(sentinel.id)
+        group.anyPollOnly = group.anyPollOnly || provider?.capabilities.push !== true
+      } else {
+        groups.set(feedKey, { ids: [sentinel.id], anyPollOnly: provider?.capabilities.push !== true })
+      }
+    }
+    return groups
+  }
+
   async function pollOnce(): Promise<void> {
     if (inFlight) return
     inFlight = true
@@ -1616,7 +1696,31 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       outbox.sweep()
       await replayParked().catch(err => log(`[sentinel-runtime] parked replay failed: ${describeError(err)}`))
       const pollable = store.list().filter(s => POLLABLE_STATUSES.has(s.status))
+      // Feed-level fallback first: ONE snapshot per feed serves every watcher
+      // of that feed's scope, filtered per sentinel downstream. A feed the
+      // poller owns is never polled per sentinel, whichever outcome the
+      // poller had (polled, deferred at the floor, or errored into backoff).
+      let feedOwned: Set<string> | undefined
+      if (feedPoller) {
+        try {
+          const groups = await collectFeedWatchers(pollable)
+          if (groups.size > 0) {
+            feedOwned = new Set()
+            for (const ids of groups.values()) for (const id of ids.ids) feedOwned.add(id)
+            await feedPoller.tick({
+              subscribersOf: feed => groups.get(feed.key)?.ids ?? [],
+              fallbackActive: feed => feedFallbackActive(feed) || (groups.get(feed.key)?.anyPollOnly ?? false),
+            })
+          }
+        } catch (err) {
+          // A poller failure (grouping, ensure, tick) must not starve the
+          // sentinels: per-sentinel polling keeps running this tick.
+          feedOwned = undefined
+          log(`[sentinel-runtime] feed poller tick failed: ${describeError(err)}`)
+        }
+      }
       for (const sentinel of pollable) {
+        if (feedOwned?.has(sentinel.id)) continue
         await pollSentinel(sentinel)
       }
     } finally {
@@ -1726,6 +1830,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       pendingBatchKeys.clear()
     },
     pollOnce,
+    ...(feedPoller ? { feedPoller } : {}),
     async flushBatches(): Promise<void> {
       await batcher.flush()
     },
