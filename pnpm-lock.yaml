@@ -4698,6 +4698,118 @@ importers:
         specifier: '>=3.2.6 <4'
         version: 3.2.7(@types/debug@4.1.13)(@types/node@25.9.12)(happy-dom@21.0.4(bufferutil@4.2.0))(jiti@2.7.0)(jsdom@29.1.1)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/sdk:
+    dependencies:
+      '@agentclientprotocol/sdk':
+        specifier: ^1.9.0
+        version: 1.9.0(zod@4.6.7)
+      '@mastra/core':
+        specifier: '>=1.0.0'
+        version: 1.86.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.0.178(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+      '@modelcontextprotocol/sdk':
+        specifier: '>=1.31.0 <2'
+        version: 1.32.2(zod@4.6.7)
+      '@tanstack/react-query':
+        specifier: '>=5.0.0'
+        version: 5.108.4(@types/react@19.3.3)(react@19.3.1)
+      ajv:
+        specifier: ^8.20.0
+        version: 8.20.0
+      ajv-formats:
+        specifier: ^3.0.1
+        version: 3.0.1(ajv@8.20.0)
+      gray-matter:
+        specifier: ^4.0.3
+        version: 4.0.3
+      react:
+        specifier: '>=18.0.0'
+        version: 19.3.1
+      ws:
+        specifier: '>=8.21.0 <9'
+        version: 8.23.1(bufferutil@4.2.0)
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@agentproto/acp':
+        specifier: workspace:*
+        version: link:../acp
+      '@agentproto/adapter-mastra':
+        specifier: workspace:*
+        version: link:../../adapters/mastra
+      '@agentproto/agent':
+        specifier: workspace:*
+        version: link:../agent
+      '@agentproto/agent-runtime':
+        specifier: workspace:*
+        version: link:../agent-runtime
+      '@agentproto/app':
+        specifier: workspace:*
+        version: link:../app
+      '@agentproto/app-client':
+        specifier: workspace:*
+        version: link:../app-client
+      '@agentproto/browser-process':
+        specifier: workspace:*
+        version: link:../browser-process
+      '@agentproto/browser-profiles':
+        specifier: workspace:*
+        version: link:../browser-profiles
+      '@agentproto/cli':
+        specifier: workspace:*
+        version: link:../cli
+      '@agentproto/driver':
+        specifier: workspace:*
+        version: link:../driver/core
+      '@agentproto/driver-browser':
+        specifier: workspace:*
+        version: link:../driver/browser
+      '@agentproto/harness':
+        specifier: workspace:*
+        version: link:../harness
+      '@agentproto/pairing-host':
+        specifier: workspace:*
+        version: link:../pairing-host
+      '@agentproto/provider-kit':
+        specifier: workspace:*
+        version: link:../provider-kit
+      '@agentproto/secrets':
+        specifier: workspace:*
+        version: link:../secrets
+      '@agentproto/tool':
+        specifier: workspace:*
+        version: link:../tool
+      '@agentproto/tooling':
+        specifier: workspace:*
+        version: link:../tooling
+      '@agentproto/workflow':
+        specifier: workspace:*
+        version: link:../workflow
+      '@agentproto/workflow-runtime':
+        specifier: workspace:*
+        version: link:../workflow-runtime
+      '@types/node':
+        specifier: ^25.9.12
+        version: 25.9.12
+      rollup:
+        specifier: 4.69.1
+        version: 4.69.1
+      rollup-plugin-dts:
+        specifier: ^6
+        version: 6.5.1(rollup@4.69.1)(typescript@5.9.3)
+      tsup:
+        specifier: ^8.5.1
+        version: 8.5.1(jiti@2.7.0)(postcss@8.5.34)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: '>=3.2.6 <4'
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@25.9.12)(happy-dom@21.0.4(bufferutil@4.2.0))(jiti@2.7.0)(jsdom@29.1.1)(tsx@4.23.15)(yaml@2.9.1)
+
   packages/secrets:
     dependencies:
       '@agentproto/auth':
@@ -6186,6 +6298,10 @@ packages:
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
     engines: {node: '>=6.9.0'}
 
+  '@babel/code-frame@8.0.6':
+    resolution: {integrity: sha512-uMHhvmDmwFiLuiozaoRYTZHqMFuu3fem/X9JY78lohAuLoh8LSGGC8JqUzo2cVuBsBxkjMZNk56CE7ock8Xxkw==}
+    engines: {node: ^22.18.0 || >=24.11.0}
+
   '@babel/compat-data@7.29.7':
     resolution: {integrity: sha512-locTkQyKvwIEgBzVrn8693ebc97F2U8ZHjbXwDXJ5Fn2TCpNwTlKcaKLkdHop5c/icOFE7qt7Q9JC5hnKNa6Gg==}
     engines: {node: '>=6.9.0'}
@@ -6227,6 +6343,10 @@ packages:
   '@babel/helper-validator-identifier@7.29.7':
     resolution: {integrity: sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg==}
     engines: {node: '>=6.9.0'}
+
+  '@babel/helper-validator-identifier@8.0.6':
+    resolution: {integrity: sha512-HYx0YmuchRxRSpnjvcNffnPS8DCauKNmnumIuHG3jnQAVewRA7kfJGwF13ayEpSZs7s4R/oBH4eppuXcAQd5JQ==}
+    engines: {node: ^22.18.0 || >=24.11.0}
 
   '@babel/helper-validator-option@7.29.7':
     resolution: {integrity: sha512-N9ZErrD+yW5geCDtBqnOoxmR8+tNKiGuxKlDpuJxfsqpa2dFcexaziGAE/qoHLiDDreVNMupxGmSoNlyvsA3gw==}
@@ -9081,6 +9201,9 @@ packages:
   js-tiktoken@1.0.21:
     resolution: {integrity: sha512-biOj/6M5qdgx5TKjDnFT1ymSpM5tbd3ylwDtrQvFQSu0Z7bBYko2dF+W/aUkXUPuk6IVpRxk/3Q2sHOzGlS36g==}
 
+  js-tokens@10.0.2:
+    resolution: {integrity: sha512-DXL98F5NsFBwDz7kcb4UUlrg9ePDgBCPjK4inUYi5gahxsTrKNW8Oh6F3WAuh7hntbP41EL/DkUYccRsDfLQLQ==}
+
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
 
@@ -9948,6 +10071,17 @@ packages:
   reusify@1.1.0:
     resolution: {integrity: sha512-g6QUff04oZpHs0eG5p83rFLhHeV00ug/Yf9nZM6fLeUrPguBTkTQOdpAWWspMh55TZfVQDPaN3NQJfbVRAxdIw==}
     engines: {iojs: '>=1.0.0', node: '>=0.10.0'}
+
+  rollup-plugin-dts@6.5.1:
+    resolution: {integrity: sha512-jODTXp3H7MK/Ur/ErtsrQ0G1GvaCmc3du+y5pNrdBMf6d7HlL2Nd/N6TkEr+f75CkUj01zEoEd7y2elH0eHi1Q==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@typescript/typescript6': ^6
+      rollup: ^3 || ^4
+      typescript: ^4.5 || ^5 || ^6 || ^7
+    peerDependenciesMeta:
+      '@typescript/typescript6':
+        optional: true
 
   rollup@4.69.1:
     resolution: {integrity: sha512-vWe2JWir6FmmYA78Af6xZABpkYGvuKcgy6gZuOxa7PXNayPQ/lJqkqUgeiZelX8q2Djgu5XKP0qk77y0WXn2JQ==}
@@ -11226,6 +11360,12 @@ snapshots:
       js-tokens: 4.0.0
       picocolors: 1.1.1
 
+  '@babel/code-frame@8.0.6':
+    dependencies:
+      '@babel/helper-validator-identifier': 8.0.6
+      js-tokens: 10.0.2
+    optional: true
+
   '@babel/compat-data@7.29.7': {}
 
   '@babel/core@7.29.16':
@@ -11287,6 +11427,9 @@ snapshots:
   '@babel/helper-string-parser@7.29.15': {}
 
   '@babel/helper-validator-identifier@7.29.7': {}
+
+  '@babel/helper-validator-identifier@8.0.6':
+    optional: true
 
   '@babel/helper-validator-option@7.29.7': {}
 
@@ -14210,6 +14353,9 @@ snapshots:
     dependencies:
       base64-js: 1.5.1
 
+  js-tokens@10.0.2:
+    optional: true
+
   js-tokens@4.0.0: {}
 
   js-tokens@9.0.1: {}
@@ -15280,6 +15426,17 @@ snapshots:
   retry@0.13.1: {}
 
   reusify@1.1.0: {}
+
+  rollup-plugin-dts@6.5.1(rollup@4.69.1)(typescript@5.9.3):
+    dependencies:
+      '@jridgewell/remapping': 2.3.5
+      '@jridgewell/sourcemap-codec': 1.6.0
+      convert-source-map: 2.0.0
+      magic-string: 0.30.21
+      rollup: 4.69.1
+      typescript: 5.9.3
+    optionalDependencies:
+      '@babel/code-frame': 8.0.6
 
   rollup@4.69.1:
     dependencies:

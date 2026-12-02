@@ -1,0 +1,162 @@
+{
+  "name": "@agentproto/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "@agentproto/sdk: one package to build on agentproto. Tools, drivers, apps, agents, workflows, harnesses, plugins and app UIs, one subpath each.",
+  "keywords": [
+    "agentproto",
+    "sdk",
+    "defineTool",
+    "defineDriver",
+    "defineApp",
+    "defineHarness",
+    "open-standard",
+    "agentic"
+  ],
+  "homepage": "https://agentproto.sh",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/agentproto/ts",
+    "directory": "packages/sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/agentproto/ts/issues"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./tool": {
+      "types": "./dist/tool.d.ts",
+      "import": "./dist/tool.mjs",
+      "default": "./dist/tool.mjs"
+    },
+    "./driver": {
+      "types": "./dist/driver.d.ts",
+      "import": "./dist/driver.mjs",
+      "default": "./dist/driver.mjs"
+    },
+    "./app": {
+      "types": "./dist/app.d.ts",
+      "import": "./dist/app.mjs",
+      "default": "./dist/app.mjs"
+    },
+    "./agent": {
+      "types": "./dist/agent.d.ts",
+      "import": "./dist/agent.mjs",
+      "default": "./dist/agent.mjs"
+    },
+    "./workflow": {
+      "types": "./dist/workflow.d.ts",
+      "import": "./dist/workflow.mjs",
+      "default": "./dist/workflow.mjs"
+    },
+    "./adapter": {
+      "types": "./dist/adapter.d.ts",
+      "import": "./dist/adapter.mjs",
+      "default": "./dist/adapter.mjs"
+    },
+    "./plugin": {
+      "types": "./dist/plugin.d.ts",
+      "import": "./dist/plugin.mjs",
+      "default": "./dist/plugin.mjs"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.mjs",
+      "default": "./dist/client.mjs"
+    },
+    "./client/react": {
+      "types": "./dist/client/react.d.ts",
+      "import": "./dist/client/react.mjs",
+      "default": "./dist/client/react.mjs"
+    },
+    "./mastra": {
+      "types": "./dist/mastra.d.ts",
+      "import": "./dist/mastra.mjs",
+      "default": "./dist/mastra.mjs"
+    },
+    "./embed/browser": {
+      "types": "./dist/embed/browser.d.ts",
+      "import": "./dist/embed/browser.mjs",
+      "default": "./dist/embed/browser.mjs"
+    },
+    "./embed/workflow": {
+      "types": "./dist/embed/workflow.d.ts",
+      "import": "./dist/embed/workflow.mjs",
+      "default": "./dist/embed/workflow.mjs"
+    },
+    "./embed/pairing": {
+      "types": "./dist/embed/pairing.d.ts",
+      "import": "./dist/embed/pairing.mjs",
+      "default": "./dist/embed/pairing.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "dev": "tsup --watch",
+    "build": "tsup && node scripts/build-dts.mjs && node scripts/check-dist.mjs",
+    "clean": "rm -rf dist",
+    "check-types": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^1.9.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "gray-matter": "^4.0.3",
+    "ws": "^8.23.1",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@mastra/core": ">=1.0.0",
+    "@tanstack/react-query": ">=5.0.0",
+    "react": ">=18.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@mastra/core": {
+      "optional": true
+    },
+    "@tanstack/react-query": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@agentproto/acp": "workspace:*",
+    "@agentproto/adapter-mastra": "workspace:*",
+    "@agentproto/agent": "workspace:*",
+    "@agentproto/agent-runtime": "workspace:*",
+    "@agentproto/app": "workspace:*",
+    "@agentproto/app-client": "workspace:*",
+    "@agentproto/browser-process": "workspace:*",
+    "@agentproto/browser-profiles": "workspace:*",
+    "@agentproto/cli": "workspace:*",
+    "@agentproto/driver": "workspace:*",
+    "@agentproto/driver-browser": "workspace:*",
+    "@agentproto/harness": "workspace:*",
+    "@agentproto/pairing-host": "workspace:*",
+    "@agentproto/provider-kit": "workspace:*",
+    "@agentproto/secrets": "workspace:*",
+    "@agentproto/tool": "workspace:*",
+    "@agentproto/tooling": "workspace:*",
+    "@agentproto/workflow": "workspace:*",
+    "@agentproto/workflow-runtime": "workspace:*",
+    "@types/node": "^25.9.12",
+    "rollup": "4.69.1",
+    "rollup-plugin-dts": "^6",
+    "tsup": "^8.5.1",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
+}
