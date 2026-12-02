@@ -269,13 +269,14 @@ jobs:
         if: ${{ steps.unpublished.outputs.pending == 'true' }}
         run: pnpm install --frozen-lockfile
 
+      # No turbo remote cache here, on purpose: what this job builds goes to
+      # npm. Every same-repo PR job holds TURBO_TOKEN and can write the cache,
+      # so a cached dist/ could carry code no review saw. A cold build costs
+      # about 6 to 8 min (371 to 466 s measured) and only runs when this push
+      # publishes something.
       - name: Build all packages
         if: ${{ steps.unpublished.outputs.pending == 'true' }}
         run: pnpm build
-        env:
-          TURBO_API: https://turbo-cache.agentik.net
-          TURBO_TEAM: agentproto-ts
-          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
 
       # Last gate before `changeset publish`: no published file (source map
       # contents included) may carry an absolute local path or a user name.
@@ -412,14 +413,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # The VS Code extension and the skill-pack zips are built artifacts.
-      # The turbo remote cache is the one the publish job just filled.
+      # The VS Code extension and the skill-pack zips are built artifacts,
+      # shipped to users like the npm packages: built without the turbo
+      # remote cache for the same reason as in the publish job.
       - name: Build all packages
         run: pnpm build
-        env:
-          TURBO_API: https://turbo-cache.agentik.net
-          TURBO_TEAM: agentproto-ts
-          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
 
       # packages/vscode also gets a dev-build VSIX on every push that touches
       # it (.github/workflows/vscode-release.yml) — that one rides the
