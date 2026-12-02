@@ -80,6 +80,7 @@ import {
 import type { DeliveryReplay } from "./platform.js"
 import { coalesceKeyFor } from "./sentinel-coalesce.js"
 import { createDeliveryDedupe } from "./sentinel-delivery-dedupe.js"
+import type { FeedRegistry } from "./sentinel-feeds.js"
 import { isStaleCiEvent, trackHead } from "./sentinel-head-tracker.js"
 import {
   RecentKeys,
@@ -280,6 +281,9 @@ export interface SentinelRuntimeOptions {
   /** Cancel-tombstone file (tests). Same default/persistence rule as
    *  `quarantinePath`: `~/.agentproto/sentinel-cancel-tombstones.json`. */
   cancelTombstonePath?: string
+  /** Feed registry holding the natural-key dedup window (AIP-60, feeds).
+   *  Absent = no natural-key dedup: events are deduplicated by id only. */
+  feeds?: FeedRegistry
   /** The daemon `delivery.apply` switch, read fresh per event. Absent or
    *  empty ⇒ the sentinel's classified decision is only observed (today's
    *  behaviour); an enabled type has its level APPLIED to the target
@@ -346,6 +350,49 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
 
   let timer: ReturnType<typeof setTimeout> | null = null
   let inFlight = false
+
+  // ── Natural-key dedup (AIP-60, feeds) ───────────────────────────────
+
+  /** The feed and natural keys of an event, when its provider declares both
+   *  capabilities and a registry is wired. */
+  function naturalOf(
+    sentinel: Sentinel,
+    provider: SentinelProviderHandle,
+    event: SentinelEvent,
+  ): { feed: string; keys: readonly string[] } | undefined {
+    if (!opts.feeds || !provider.feedKey || !provider.naturalKey) return undefined
+    try {
+      const feed = provider.feedKey(sentinel.spec)
+      const keys = feed ? provider.naturalKey(event) : undefined
+      return feed && keys && keys.length > 0 ? { feed, keys } : undefined
+    } catch (err) {
+      log(`[sentinel-runtime] natural key failed for ${sentinel.id}: ${describeError(err)}`)
+      return undefined
+    }
+  }
+
+  /** First of the three dedup checks (before the per-sentinel `seen` and the
+   *  journal): the fact is a duplicate when every one of its keys was already
+   *  offered to this sentinel, whichever path (push, poll, catch-up) brought it. */
+  function isNaturalDuplicate(sentinel: Sentinel, provider: SentinelProviderHandle, event: SentinelEvent): boolean {
+    const natural = naturalOf(sentinel, provider, event)
+    return !!natural && natural.keys.every(k => opts.feeds!.hasNatural(natural.feed, k, sentinel.id))
+  }
+
+  /** `store.markSeen` plus the natural-key window, at the moment the event is
+   *  settled (delivered, filtered, or dropped as noise) and never before. */
+  function markSeenNatural(sentinelId: string, provider: SentinelProviderHandle, event: SentinelEvent): void {
+    store.markSeen(sentinelId, event.id)
+    const sentinel = store.get(sentinelId)
+    const natural = sentinel ? naturalOf(sentinel, provider, event) : undefined
+    if (!natural) return
+    try {
+      opts.feeds!.ensure(natural.feed)
+      for (const k of natural.keys) opts.feeds!.markNatural(natural.feed, k, [sentinelId])
+    } catch (err) {
+      log(`[sentinel-runtime] natural window write failed for ${sentinelId}: ${describeError(err)}`)
+    }
+  }
 
   // ── Parking (dead, unresumable session) ─────────────────────────────
 
@@ -971,7 +1018,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     pendingBatchKeys.delete(batchKey(prepared.sentinel.id, prepared.event.id))
     const current = store.get(prepared.sentinel.id)
     if (!current) return
-    store.markSeen(current.id, prepared.event.id)
+    markSeenNatural(current.id, prepared.provider, prepared.event)
     const updated = store.update(current.id, {
       eventCount: current.eventCount + 1,
       lastEventTs: nowMs(),
@@ -1243,6 +1290,12 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         break
       }
 
+      if (isNaturalDuplicate(current, provider, incoming)) {
+        // Same fact already delivered through another path: drop it, and
+        // remember its id so the exact-id guard answers next time.
+        store.markSeen(current.id, incoming.id)
+        continue
+      }
       if (store.isSeen(current.id, incoming.id)) continue
       if (pendingBatchKeys.has(batchKey(current.id, incoming.id))) {
         // Still waiting on its flush: not delivered yet, so the poll must not ack it.
@@ -1265,14 +1318,14 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         // Post-merge/close noise (a check_suite failing after the merge):
         // journal it, never wake or resume anything for it.
         parkEvent(current, event, `subject ${event.subject} already closed`, false)
-        store.markSeen(current.id, event.id)
+        markSeenNatural(current.id, provider, event)
         continue
       }
 
       if (!eventMatchesSpec(current, event, provider)) {
         // Filtered out, not a delivery attempt — still mark it seen so it's
         // never reconsidered on a later tick.
-        store.markSeen(current.id, event.id)
+        markSeenNatural(current.id, provider, event)
         continue
       }
 
@@ -1345,7 +1398,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         haltedOnError = true
         break
       }
-      store.markSeen(current.id, event.id)
+      markSeenNatural(current.id, provider, event)
       delivered++
 
       const updated = store.update(current.id, {
