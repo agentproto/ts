@@ -40,7 +40,8 @@ jobs:
     name: Increment guard
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
-    timeout-minutes: 5
+    # Covers prior-build-status.mjs's 15 min wait for an in-flight build.
+    timeout-minutes: 20
     outputs:
       skip_build: ${{ steps.decide.outputs.skip_build }}
     steps:
@@ -109,9 +110,13 @@ jobs:
               else
                 echo "Increment is 100% chore (changesets/docs):"
                 while IFS= read -r f; do printf '  %s\n' "$f"; done <<< "$CHANGED"
-                echo "Checking whether $BEFORE_SHA already has a green 'Build + test' check-run…"
-                LAST_CONCLUSION=$(gh api --paginate "repos/${{ github.repository }}/commits/$BEFORE_SHA/check-runs" \
-                  | jq -r -s '[.[].check_runs[]] | map(select(.name == "Build + test")) | sort_by(.started_at) | last | .conclusion // "none"')
+                # A changeset-only follow-up usually lands while the code
+                # commit's build is still running: wait for that build (up to
+                # 15 min) instead of starting a second full one. Prints the
+                # build's conclusion, `none`, `in_progress` (wait ran out) or
+                # `unknown` (API trouble); only `success` skips.
+                echo "Checking whether $BEFORE_SHA has (or is about to have) a green 'Build + test' check-run…"
+                LAST_CONCLUSION=$(node scripts/prior-build-status.mjs --sha "$BEFORE_SHA" --wait-seconds 900)
                 if [ "$LAST_CONCLUSION" = "success" ]; then
                   echo "Prior commit $BEFORE_SHA already has a green Build + test — skipping the rebuild."
                   skip=true
@@ -249,6 +254,11 @@ jobs:
       # would silently stop being tested.
       - name: Run ci-test-shards tests
         run: node --test scripts/ci-test-shards.test.mjs
+
+      # Guards the increment guard's prior-build lookup (waits for an
+      # in-flight build instead of rebuilding for a changeset-only commit).
+      - name: Run prior-build-status tests
+        run: node --test scripts/prior-build-status.test.mjs
 
       # Guards scripts/gate.mjs: the machine-wide lock and the --affected
       # narrowing that keep local gates from saturating the host.
