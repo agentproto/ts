@@ -1,0 +1,63 @@
+name: PR provenance footer
+
+# Every PR opened under the shared `agentiknet` account must carry the
+# rendered agentproto provenance footer: that account's `author` field is the
+# same on every one of our PRs, so it can never say WHICH agent or role opened
+# this one; the footer (session id, branch authors, adapter/model) is the only
+# thing that can. A PR missing it was opened by a tool that never ran through
+# agentproto (e.g. a bare `gh pr create`); the daemon's `provenance.wrapGh`
+# shim (gh-provenance-shim.ts) stamps it for every session it spawns. A human
+# opening a PR under their own login is unaffected.
+#
+# Every stamping lane edits the footer in AFTER `gh pr create`, so `opened`
+# often sees a footer-less body (agentproto/ts#2541, #2542). This used to be
+# handled by polling the PR body for up to 10 minutes inside ci.yml's hygiene
+# job, holding a runner the whole time (670 runner-minutes in 14 days). Here
+# the check runs once per event instead, and also on `edited`: the stamping
+# edit re-runs it, and that newer run is the one the PR shows. A red run on
+# `opened` that turns green on the stamping edit is the expected sequence.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-provenance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  footer:
+    name: Provenance footer
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >
+      github.event.pull_request.user.login == 'agentiknet' &&
+      !startsWith(github.event.pull_request.title, 'chore(release):')
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Run provenance-footer check tests
+        run: node --test scripts/check-provenance-footer.test.mjs
+
+      # The body comes from the event payload (env, never inline `${{ }}`
+      # interpolation into the script): on `edited` it is the new body.
+      - name: Check the provenance footer
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PROVENANCE_GRACE_SECONDS: '0'
+        run: |
+          if ! node scripts/check-provenance-footer.mjs; then
+            echo "::error::This PR was opened under the shared 'agentiknet' account but carries no agentproto provenance footer."
+            echo "If a stamping lane adds it, this check re-runs on that edit. Otherwise let agentproto's gh-provenance shim stamp it (provenance.wrapGh), or add a rendered '@agentproto-bot' footer naming the session/role by hand."
+            exit 1
+          fi

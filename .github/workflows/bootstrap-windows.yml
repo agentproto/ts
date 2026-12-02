@@ -1,0 +1,38 @@
+name: Bootstrap installer (Windows)
+
+# Guards scripts/bootstrap/install.ps1 on a real Windows PowerShell 5.1 under
+# a Restricted ExecutionPolicy (the stock Windows default): the installer must
+# allow-list node-pty for npm 11, call only the .cmd shims, and print the
+# policy guidance. It used to run inside ci.yml on every PR and every push
+# (~1,160 Windows runs in 14 days) although it reads nothing outside
+# scripts/bootstrap/; it now runs only when that directory changes.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/bootstrap/**"
+      - ".github/workflows/bootstrap-windows.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/bootstrap/**"
+      - ".github/workflows/bootstrap-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bootstrap-windows:
+    name: Bootstrap installer (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run install.ps1 tests (Restricted + Bypass)
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/bootstrap/install.test.ps1

@@ -677,37 +677,44 @@ jobs:
             exit 1
           fi
 
-  # Guards scripts/bootstrap/install.ps1 on a real Windows PowerShell 5.1 under
-  # a Restricted ExecutionPolicy (the stock Windows default): the installer
-  # must allow-list node-pty for npm 11, call only the .cmd shims, and print
-  # the policy guidance. Standalone (not part of "Build + test"): it needs a
-  # Windows runner and touches nothing else in the repo.
-  bootstrap-windows:
-    name: Bootstrap installer (Windows)
-    runs-on: windows-latest
-    timeout-minutes: 10
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run install.ps1 tests (Restricted + Bypass)
-        shell: powershell
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/bootstrap/install.test.ps1
-
-  # On PRs: verify a changeset was added. Quick git-only check that
-  # runs in parallel with build-and-test to give fast feedback.
-  # If the changeset is missing, pr-review will generate one after
-  # build-and-test passes — its commit re-triggers CI, making this pass.
-  changeset-check:
-    name: Changeset present?
+  # On PRs: the quick deterministic checks, folded into ONE job so a PR run
+  # holds one runner for them instead of three (the repo hits its 20
+  # concurrent-job cap at busy hours). Every check step runs even when an
+  # earlier one failed, so one run reports every problem:
+  #   - a changeset is present, and names every changed publishable package
+  #     (if it is missing, pr-review generates one after build-and-test
+  #     passes; its commit re-triggers CI, making this pass);
+  #   - hygiene: no per-worktree scratch docs in the tree, no AI-attribution
+  #     trailers in commits or the PR body. The provenance footer check lives
+  #     in pr-provenance.yml, which also runs on `edited`;
+  #   - conformance tests for the auto-merge decision logic
+  #     (scripts/agentflow/merge-gate.mjs) and the maintainer helpers: the
+  #     test that would have caught the 2026-07-15 incident (draft + APPROVED
+  #     + var=true must hold, not arm).
+  pr-checks:
+    name: PR checks
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
+      # No pnpm install here on purpose: every check below uses only node
+      # built-ins. setup-node@v5 defaults package-manager-cache to true and
+      # auto-detects the root package.json's `packageManager: pnpm@…` field —
+      # without this override it tries to prime a pnpm cache via a pnpm binary
+      # this job never installs, and fails.
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+
       - name: Check for changeset
+        if: ${{ !cancelled() }}
         # Pass the PR title via env, NOT inline `${{ … }}` interpolation into the
         # script body — a title containing backticks / $( ) would otherwise be
         # executed by the shell (command injection; e.g. a title with
@@ -756,6 +763,7 @@ jobs:
           echo "✓ Changeset present: $ADDED"
 
       - name: Every changed package is bumped (coverage)
+        if: ${{ !cancelled() }}
         # The presence check above only verifies that *a* changeset exists.
         # This verifies that EVERY changed publishable package is named in one —
         # the gap that stranded @agentproto/auth (changed by #470 but not
@@ -775,34 +783,13 @@ jobs:
           fi
           node scripts/check-changeset-coverage.mjs origin/main
 
-  # On PRs: enforce three conventions that used to rely on remembering to say
-  # them in every prompt — no per-worktree scratch docs land in the repo, no
-  # AI-attribution trailers ride into commits or PR bodies, and PRs under the
-  # shared `agentiknet` account carry a provenance footer. Fast,
-  # pure-git/shell, runs in parallel with build-and-test.
-  hygiene-check:
-    name: Hygiene checks
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-    # The provenance check may poll the PR body for up to
-    # PROVENANCE_GRACE_SECONDS (default 600, scripts/check-provenance-footer.mjs).
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Run provenance-footer check tests
-        run: node --test scripts/check-provenance-footer.test.mjs
-
-      - name: Check scratch docs, AI-attribution trailers, and provenance footer
+      - name: Check scratch docs and AI-attribution trailers
+        if: ${{ !cancelled() }}
         # Pass PR_TITLE via env, not inline `${{ … }}` interpolation — see the
         # changeset-check step above for why (shell injection via backticks).
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TITLE="$PR_TITLE"
@@ -856,75 +843,20 @@ jobs:
             FAIL=1
           fi
 
-          # 3. Every PR pushed under the shared `agentiknet` account must carry
-          # the agentproto provenance footer — that account's `author` field is
-          # identical on every one of our PRs, so it can never say WHICH agent
-          # or role opened this one; the footer (session id, branch authors,
-          # adapter/model) is the only thing that can. A PR missing it under
-          # this account means it was opened by a tool that never ran through
-          # agentproto at all (e.g. a bare `gh pr create` from a Claude Desktop
-          # or Codex session outside any agentproto session) — the daemon's
-          # `provenance.wrapGh` PATH shim (gh-provenance-shim.ts) stamps this
-          # automatically for every session it spawns, so this only fires for
-          # work that bypassed it. A human opening a PR under their own GitHub
-          # login is unaffected — the author field already identifies them.
-          #
-          # Every stamping lane edits the footer in AFTER `gh pr create`, so
-          # `opened` always sees a footer-less body and this job (which does
-          # not run on `edited`) went red on PRs stamped minutes later
-          # (agentproto/ts#2541, #2542). The script polls the PR body for a
-          # bounded grace period and fails only if the footer never shows up.
-          # No point waiting when the job is already failing: check once.
-          if [ "$PR_AUTHOR" = "agentiknet" ]; then
-            GRACE="${PROVENANCE_GRACE_SECONDS:-600}"
-            if [ "$FAIL" -ne 0 ]; then GRACE=0; fi
-            if ! PR_BODY="$PR_BODY" PROVENANCE_GRACE_SECONDS="$GRACE" node scripts/check-provenance-footer.mjs; then
-              echo "::error::This PR was opened under the shared 'agentiknet' account but carries no agentproto provenance footer (waited ${GRACE}s for one to be stamped)."
-              echo "The author field can't tell us which agent/role opened it without one. Either let agentproto's gh-provenance shim stamp it (provenance.wrapGh), or add a rendered '@agentproto-bot' footer naming the session/role by hand."
-              FAIL=1
-            fi
-          fi
-
           if [ "$FAIL" -ne 0 ]; then
             exit 1
           fi
-          if [ "$PR_AUTHOR" = "agentiknet" ]; then
-            echo "✓ No scratch docs, no AI-attribution trailers, provenance footer present."
-          else
-            echo "✓ No scratch docs, no AI-attribution trailers (provenance check skipped — not the shared 'agentiknet' account)."
-          fi
-
-  # On PRs: conformance tests for the auto-merge decision logic
-  # (scripts/agentflow/merge-gate.mjs) — no workspace deps, so this runs
-  # standalone without a full pnpm install. This is the test that would have
-  # caught the 2026-07-15 incident: draft+APPROVED+var=true must hold, not arm.
-  merge-gate-test:
-    name: Merge-gate conformance tests
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      # No pnpm install here on purpose: merge-gate.mjs and its test use only
-      # node:child_process/node:fs/node:test, zero workspace deps. setup-node@v5
-      # defaults package-manager-cache to true and auto-detects the root
-      # package.json's `packageManager: pnpm@…` field regardless — without this
-      # override it tries to prime a pnpm cache via a pnpm binary this job never
-      # installs (see the sibling `Setup pnpm` step in build-and-test) and fails.
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          package-manager-cache: false
+          echo "✓ No scratch docs, no AI-attribution trailers."
 
       - name: Run merge-gate conformance tests
+        if: ${{ !cancelled() }}
         run: node --test scripts/agentflow/merge-gate.test.mjs
 
       # Guards the maintainer gatekeeper's pure helpers (glob guardrail, arg
       # parsing, base-policy extraction, prompt build) — the standalone --pr /
       # --all modes and the deterministic escalate path ship untested otherwise.
       - name: Run maintainer tests
+        if: ${{ !cancelled() }}
         run: node --test scripts/maintainer.test.mjs
 
   # On PR open: fill an empty description from the diff (never clobbers a

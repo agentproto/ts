@@ -89,8 +89,8 @@ Do not use `[skip ci]` — the push must re-trigger CI to re-review.
 The branch ruleset (`id: 16835849`, "No Delete Main") requires the **"Agentic review"** check
 to pass before any PR can be merged into `main`.
 
-**Note:** `changeset-check` ("Changeset present?") and `hygiene-check` ("Hygiene checks") are
-*not* in that ruleset's `required_status_checks` today — a failing run shows as a red check on
+**Note:** `pr-checks` ("PR checks": changeset presence and coverage, hygiene, merge-gate tests)
+and `pr-provenance.yml` ("Provenance footer") are *not* in that ruleset's `required_status_checks` today — a failing run shows as a red check on
 the PR, but the ruleset only hard-blocks on "Agentic review". To make either (or both) of
 these actually block merge, an admin has to add their context names to the ruleset (see the
 `gh api` example below).
@@ -205,7 +205,7 @@ EOF
 **Impact:** every PR targeting `main` must have a passing "Agentic review" check before
 it can be merged — including human-authored PRs.
 
-**Optional — also hard-block on `changeset-check` / `hygiene-check`:** add their context
+**Optional — also hard-block on `pr-checks` / the provenance footer:** add their context
 names to the same `required_status_checks` array, e.g.:
 
 ```bash
@@ -221,8 +221,8 @@ gh api repos/agentproto/ts/rulesets/16835849 \
       "parameters": {
         "required_status_checks": [
           { "context": "Agentic review", "integration_id": null },
-          { "context": "Changeset present?", "integration_id": null },
-          { "context": "Hygiene checks", "integration_id": null }
+          { "context": "PR checks", "integration_id": null },
+          { "context": "Provenance footer", "integration_id": null }
         ],
         "strict_required_status_checks_policy": false
       }
