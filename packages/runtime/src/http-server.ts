@@ -14431,6 +14431,8 @@ async function handleCron(
  * /routine-defs routes:
  *   POST /routine-defs/:id/trigger → fire an AIP-41 routine's target
  *   immediately, bypassing its schedule (mirrors POST /cron/:id/run).
+ *   POST /routine-defs/:ref/enabled {enabled} → turn an installed app's routine on or off
+ *   (`routine_set_enabled`; `:ref` is the URL-encoded `<appId>/<id>`).
  *   POST /routine-defs/reconcile → re-scan `.routines/*` and
  *   register/update/remove live cron jobs to match (the boot-time pass,
  *   callable on demand — see `routine_reconcile` in orchestration-tools.ts).
@@ -14456,6 +14458,23 @@ async function handleRoutineDefs(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       json(500, { error: "reconcile_failed", message: msg })
+    }
+    return true
+  }
+
+  const enabledMatch = path.match(/^\/routine-defs\/([^/]+)\/enabled$/)
+  if (enabledMatch && req.method === "POST") {
+    const ref = decodeURIComponent(enabledMatch[1] ?? "")
+    const body = (await readJsonBody(req)) as { enabled?: unknown } | null
+    if (typeof body?.enabled !== "boolean") {
+      json(400, { error: "invalid_enabled", message: "body must be { enabled: boolean }" })
+      return true
+    }
+    try {
+      json(200, { ref, enabled: body.enabled, ...(await registrar.setAppRoutineEnabled(ref, body.enabled)) })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      json(msg.includes("not found") ? 404 : 500, { error: "set_enabled_failed", message: msg })
     }
     return true
   }

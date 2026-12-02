@@ -1977,6 +1977,16 @@ export async function performInstall(
       ? { exposes: handle.exposes }
       : {}),
     ...(handle.access ? { access: handle.access } : {}),
+    ...(() => {
+      const prev = appRegistry.getApp(handle.id)?.routineState
+      const keep = Object.fromEntries(
+        Object.entries(prev ?? {}).filter(([id]) => handle.routines?.some(r => r.id === id)),
+      )
+      return Object.keys(keep).length > 0 ? { routineState: keep } : {}
+    })(),
+    ...(handle.routines && handle.routines.length > 0
+      ? { routines: handle.routines.map(r => ({ id: r.id, path: resolveRef(dir, r.path) })) }
+      : {}),
     ...(handle.events && handle.events.length > 0 ? { events: handle.events } : {}),
     ...(ui ? { ui } : {}),
     ...(artifact ? { artifact } : {}),
@@ -3229,12 +3239,15 @@ export function registerAppTools(
           runHarness = harnessSlug
         }
 
-        const projected = projectAgentToSpawn(loaded, await capsFor(adapterSlug), model)
+        const projected = projectAgentToSpawn(loaded, await capsFor(adapterSlug), model, { importFiltersApplied: true })
         const spawnModel = projected.model
         // Only the PREFIX rides the prompt (no-channel adapter); a channel
         // adapter's text goes through `appendSystemPrompt` instead, so it
         // never duplicates here.
         const spawnPrompt = prefixPrompt(projected.instructions, input.prompt)
+        const importFilters = Object.fromEntries(
+          Object.entries(projected.servers ?? {}).filter(([server]) => server !== "agentproto"),
+        )
         const result = await spawnAgentSession(
           {
             registry,
@@ -3258,6 +3271,7 @@ export function registerAppTools(
             ...(projected.options ? { options: projected.options } : {}),
             ...(projected.skills ? { skills: projected.skills } : {}),
             ...(projected.tools ? { allowTools: projected.tools } : {}),
+            ...(Object.keys(importFilters).length > 0 ? { importToolFilters: importFilters } : {}),
             ...(projected.systemPrompt !== undefined
               ? { appendSystemPrompt: projected.systemPrompt }
               : {}),

@@ -38,6 +38,77 @@ export interface SentinelEvent extends Envelope {
   readonly consumerref?: string
   /** Monotonic sequence, when the provider assigns one. */
   readonly seq?: number
+  /** `true` when the event came from a catch-up (a redelivery, a snapshot
+   *  diff after an outage) rather than the live push path (AIP-60, feeds:
+   *  natural key and `replayed`). A replayed event is a record of the past:
+   *  it is delivered with its original time, never resumes a dead session,
+   *  and replayed events of one sentinel travel as a single notice. */
+  readonly replayed?: boolean
+}
+
+// ── Feed capabilities (AIP-60, feeds: source adapter capabilities) ───────
+
+/** One delivery as a source reports it (`deliveryHealth`). */
+export interface SourceDeliveryRecord {
+  /** The source's own delivery id. */
+  id: string
+  /** ISO time the source attempted it. */
+  at: string
+  /** HTTP status the receiver answered, 0 when it never answered. */
+  status: number
+  /** True when this attempt was itself a redelivery. */
+  redelivery?: boolean
+}
+
+/** What a source adapter reports about what it sent since a point in time. */
+export interface SourceDeliveryHealth {
+  deliveries: SourceDeliveryRecord[]
+  /** Continue from here for the next page; absent on the last one. */
+  nextCursor?: string
+}
+
+/** Result of a catch-up: events to deliver as `replayed`, the cursor to
+ *  persist, and whether the source could not cover the whole gap. */
+export interface SourceCatchUp {
+  events: SentinelEvent[]
+  cursor: string
+  /** The cursor was older than the source's retention: history is missing. */
+  gap?: boolean
+}
+
+/**
+ * Optional capabilities of a source adapter (AIP-60, feeds). Every member is
+ * optional and a missing one is never simulated: a provider that declares none
+ * behaves exactly as it did before feeds existed. These are NOT new members of
+ * the provider contract proper (`create`/`attach`/`poll`/`parseInbound` keep
+ * their meaning); they are extra, independent hooks a feed consults.
+ */
+export interface SourceFeedCapabilities {
+  /** The feed key an adapter's sentinel belongs to (`github:owner/repo`), from
+   *  its spec. Absent, or `undefined` for a spec it cannot scope, means the
+   *  sentinel is not part of any feed. */
+  feedKey?(spec: SentinelSpec): string | undefined
+  /** "Same fact" key shared by the push and the poll path, derived from state
+   *  that exists on both sides, never from an event timestamp or a transport
+   *  id. `undefined` = the event has no natural twin: it is deduplicated by its
+   *  `id` only. */
+  naturalKey?(event: SentinelEvent): string | undefined
+  /** How long the source keeps its history, in ms. Bounds the age of the
+   *  persisted natural-key window from below. */
+  retentionMs?: number
+  /** Minimum expected rhythm of the source in ms (silence detector). */
+  expectedCadenceMs?: number
+  /** What the source says it sent since `sinceCursor`, with statuses. */
+  deliveryHealth?(feedKey: string, sinceCursor?: string): Promise<SourceDeliveryHealth>
+  /** Ask the source to send these deliveries again. */
+  redeliver?(feedKey: string, deliveryIds: readonly string[]): Promise<void>
+  /** What happened since `cursor`; events are marked `replayed`. */
+  catchUp?(feedKey: string, cursor: string | undefined): Promise<SourceCatchUp>
+  /** One call returning the scope's current state as events (snapshot form of
+   *  `poll`), for the shared fallback poller. */
+  snapshotPoll?(feedKey: string, cursor: string | undefined): Promise<SourceCatchUp>
+  /** End-to-end test, source to daemon. */
+  ping?(feedKey: string): Promise<void>
 }
 
 // ── Sentinel spec (AIP-60 §2 — the primitive, defined in sentinel-store.ts) ──
@@ -236,7 +307,7 @@ export interface SentinelProviderReadiness {
  * sandbox provider families (`AdapterHandle` gives slug/name/version/
  * description/requiresSetup/check).
  */
-export interface SentinelProviderHandle extends AdapterHandle {
+export interface SentinelProviderHandle extends AdapterHandle, SourceFeedCapabilities {
   readonly capabilities: SentinelProviderCapabilities
   /** Credential fields this provider accepts via `setup_sentinel_provider`.
    *  Omit (or empty) when the provider needs no credentials. */

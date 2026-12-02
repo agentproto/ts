@@ -230,3 +230,38 @@ describe("AGENT `on: {turn-end: session:clerk-pass}` enables the clerk", () => {
     expect(disabled).toEqual({ enabled: false })
   })
 })
+
+describe("loadAgentManifestDefaults - imported server tool filters", () => {
+  it("carries a manifest's filters on non-daemon servers as importToolFilters, with no 'not applied' warning", async () => {
+    const root = await mktmp()
+    const dir = join(root, ".agents", "reader")
+    await mkdir(dir, { recursive: true })
+    const path = join(dir, "AGENT.md")
+    await writeFile(
+      path,
+      [
+        "---",
+        "schema: agent/v1",
+        "id: reader",
+        "description: Reads docs",
+        "model: test-model",
+        "tools:",
+        "  - read_file",
+        "  - { kind: mcp, server: docs, allow: [search], deny: [delete] }",
+        "  - { kind: mcp, server: wiki }",
+        "---",
+        "",
+        "You read docs.",
+      ].join("\n") + "\n",
+      "utf8",
+    )
+    const out = await loadAgentManifestDefaults(path, { adapter: "opencode" })
+    expect(out.ok).toBe(true)
+    if (!out.ok) return
+    expect(out.defaults.importToolFilters).toEqual({
+      docs: { allowTools: ["search"], denyTools: ["delete"] },
+      wiki: {},
+    })
+    expect(out.defaults.warnings.join("\n")).not.toMatch(/not applied/)
+  })
+})
