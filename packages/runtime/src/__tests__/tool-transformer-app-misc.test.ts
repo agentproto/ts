@@ -444,6 +444,10 @@ describe("app_data_list (paginated transformer)", () => {
     appRegistry.upsertApp({
       appId: APP_ID,
       dir,
+      // Explicit under-code dataDir: without one the record resolves to the
+      // data plan's root, which the AIP-53 availability guard requires to
+      // be initialized (app-data-markers).
+      dataDir: join(dir, "data"),
       agents: [],
       workflows: [],
       unvalidatedAgentTools: [],

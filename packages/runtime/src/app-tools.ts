@@ -106,6 +106,8 @@ import {
   type StagedApp,
 } from "./app-remote-install.js"
 import { appDataDir } from "./app-data.js"
+import { assertAppDataAvailable, auditAppDataAvailability } from "./app-data.js"
+import { AppDataAvailabilityError } from "./app-data-markers.js"
 import { reconcileAppRunStatus } from "./app-run-liveness.js"
 import { compactWorkflowRunStatus } from "./orchestration-tools.js"
 import { appStateLedgerExists, appStateSnapshot } from "./app-state.js"
@@ -1030,6 +1032,19 @@ export async function performAppToolCall(
   linkClaims?: Readonly<Record<string, string>>,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
   const installed = appRegistry.getApp(input.appId)
+  // AIP-53 availability guard: the UI bridge is the app acting for the user,
+  // and its allowlisted tools may write (an `app_data_*` call, a bundled
+  // TOOL.md driver with the data dir in its env), so the app's roots must be
+  // the ones the host knows before anything is dispatched - an unavailable
+  // app refuses every bridge call and creates nothing. A builtin panel has
+  // no registry record and no data plane; its twin below never runs this.
+  if (installed !== undefined) {
+    try {
+      await assertAppStartable(appRegistry, installed)
+    } catch (err) {
+      return errorResult(`app_tool_call: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
   const exposedEntry = installed?.exposes?.tools?.find(t => t.id === input.tool)
   if (
     installed &&
@@ -1220,6 +1235,8 @@ export async function performBuiltinPanelToolCall(
  *   3. workflow ∈ the caller's declared `workflows` for that dependency
  *                                      → `workflow-not-allowed`
  *   4. provider app installed           → `provider-not-installed`
+ *   4b. provider's data/state roots are the ones the host knows
+ *                                      → `data-unavailable` (AIP-53 markers)
  *   5. workflow ∈ provider `exposes.workflows` → `workflow-not-exposed`
  *   6. provider's installed version satisfies the declared `version` range,
  *      when both are present         → `version-mismatch`
@@ -1234,6 +1251,7 @@ export type AppCallErrorCode =
   | "not-declared"
   | "workflow-not-allowed"
   | "provider-not-installed"
+  | "data-unavailable"
   | "workflow-not-exposed"
   | "version-mismatch"
   | "workflow-failed"
@@ -1309,6 +1327,19 @@ export async function performAppCall(
       ok: false,
       errorCode: "provider-not-installed",
       error: `app_call: provider app "${input.appId}" is not installed.`,
+    }
+  }
+  // 4b. AIP-53 availability guard: the workflow runs on the provider, so
+  // the provider's data root and state root must be the ones the host
+  // knows - a start through an unavailable root is refused and creates
+  // nothing (APP_DATA_UNAVAILABLE / APP_DATA_MISSING / APP_DATA_CONFLICT).
+  try {
+    await assertAppStartable(appRegistry, provider)
+  } catch (err) {
+    return {
+      ok: false,
+      errorCode: "data-unavailable",
+      error: `app_call: ${err instanceof Error ? err.message : String(err)}`,
     }
   }
   // 5. The provider must expose the workflow.
@@ -1634,6 +1665,19 @@ async function normalizeExternalReadRoots(
     normalized.push(abs)
   }
   return { ok: true, roots: normalized }
+}
+
+/** The availability guard (app-data.ts) across BOTH planes, as every
+ *  start/write entry point in this file runs it: `app_run`, `app_call`
+ *  (the provider), `app_tool_call` (the MCP verb and the HTTP UI twin share
+ *  `performAppToolCall`) and the service-owner ensurer. Write mode: a
+ *  never-initialized app is first-initialized when its root is available,
+ *  so by the time anything runs the marker scheme's facts are recorded; a
+ *  refusal carries `APP_DATA_UNAVAILABLE` / `APP_DATA_MISSING` /
+ *  `APP_DATA_CONFLICT` in the message and names the expected marker. */
+async function assertAppStartable(appRegistry: AppRegistry, app: InstalledApp): Promise<void> {
+  await assertAppDataAvailable(appRegistry, app, { plane: "data", mode: "write" })
+  await assertAppDataAvailable(appRegistry, app, { plane: "state", mode: "write" })
 }
 
 export interface PerformInstallOptions {
@@ -1994,6 +2038,34 @@ export async function performInstall(
       : {}),
   })
 
+  // AIP-53 markers: first-initialize the app's data dir at install time,
+  // best-effort. The record was never initialized and its root is available:
+  // the dir is created and the app marker (`.agentproto-app-data.json`)
+  // written now, so installing is the moment the app's data identity is
+  // established (the guard's lazy path still covers a root that was
+  // unavailable here). A suspect dir (a foreign or unreadable marker, a
+  // non-empty dir without one) is a CONFLICT and REFUSES the install:
+  // nothing is overwritten, adopted or repaired. An unavailable root is NOT
+  // fatal - the install succeeds and the app is reported as
+  // data-unavailable (the audit's issue names `agentproto app data
+  // init-root`) until the operator initializes the root; the spec's
+  // "reports it in its diagnostics naming the init-root command, instead of
+  // failing obscurely on the first install". A record already initialized
+  // (a reinstall) keeps its `dataRootId` and is not re-initialized here;
+  // the per-call guard owns its data from there on.
+  if (record.dataRootId === undefined) {
+    try {
+      await assertAppDataAvailable(appRegistry, record, { plane: "data", mode: "write" })
+    } catch (err) {
+      if (err instanceof AppDataAvailabilityError) {
+        if (err.code === "APP_DATA_CONFLICT") return { ok: false, error: `app_install: ${err.message}` }
+        // UNAVAILABLE: non-fatal - reported, never blocking the install.
+      } else {
+        throw err
+      }
+    }
+  }
+
   await registerAppWorkspace({
     appId: record.appId,
     dir,
@@ -2202,6 +2274,12 @@ export interface AppServiceBootReensureResult {
 export interface AppServiceEnsurerDeps {
   registry: SessionsRegistry
   serviceStore: AppServiceStore
+  /** The installed-app registry: the availability guard's record side
+   *  (first-initialization writes `dataRootId`/`stateRootId` on the
+   *  record). A service start is a start under the AIP-53 markers scheme:
+   *  the app's roots must be the ones the host knows, or no owner is
+   *  spawned and the refusal is reported as the service's error. */
+  appRegistry: AppRegistry
   /** Unused by the deterministic process spawn (kept for interface
    *  compatibility with other call sites). */
   resolveAgentAdapter?: AgentAdapterResolver
@@ -2354,6 +2432,14 @@ export function buildAppServiceEnsurer(
   }
 
   return async ({ app, dir, services, force }) => {
+    // AIP-53 availability guard: a service start is a start, so it runs
+    // behind the same guard as app_run - the app's data root and state root
+    // (the service log lives under the state dir) must be the ones the host
+    // knows, or no owner is spawned and nothing is created on the root. The
+    // callers report the throw their own way (an install warns, the boot
+    // re-ensure collects it per app, the periodic sweep retries when the
+    // root comes back).
+    await assertAppStartable(deps.appRegistry, app)
     const workspaceSlug = await ensureAppWorkspace({
       appId: app.appId,
       dir,
@@ -2466,6 +2552,87 @@ export async function reensureInstalledAppServicesOnBoot(
   return { apps, spawned, errors }
 }
 
+/** Default period of the availability sweep (see
+ *  {@link createAppDataAvailabilitySweep}). */
+export const APP_DATA_AVAILABILITY_SWEEP_INTERVAL_MS = 30_000
+
+/** The periodic AIP-53 availability sweep: re-run the audit (so
+ *  `app_list`/`daemon_health` report a root that walked away, or stopped
+ *  reporting one that came back) and, for an app whose root JUST came back,
+ *  re-ensure its service owners - the ones the boot re-ensure or the last
+ *  install could not spawn because the root was unavailable. Services do
+ *  not restart on their own after a `data-unavailable` refusal; this sweep
+ *  is what relaunches them when the volume returns. */
+export interface AppDataAvailabilitySweep {
+  /** One pass: audit every app (both planes), then re-ensure services of
+   *  the apps whose availability transitioned back. Returns the app ids
+   *  whose services were re-ensured. */
+  tick(): Promise<{ reensured: readonly string[] }>
+  /** Arm the periodic timer (no-op when already armed). */
+  start(): void
+  /** Stop the periodic timer (no-op when not armed). `tick` stays callable. */
+  stop(): void
+}
+
+export function createAppDataAvailabilitySweep(deps: {
+  appRegistry: AppRegistry
+  ensureServices: NonNullable<PerformInstallOptions["ensureServices"]>
+  intervalMs?: number
+}): AppDataAvailabilitySweep {
+  let timer: ReturnType<typeof setInterval> | null = null
+  let unavailable = new Set<string>()
+  const tick = async (): Promise<{ reensured: readonly string[] }> => {
+    await auditAppDataAvailability(deps.appRegistry)
+    const nowUnavailable = new Set(
+      deps.appRegistry
+        .listIssues()
+        .filter(i => i.appId !== null && (i.kind === "data-unavailable" || i.kind === "data-missing"))
+        .map(i => i.appId!),
+    )
+    const reensured: string[] = []
+    for (const appId of unavailable) {
+      if (nowUnavailable.has(appId)) continue
+      const app = deps.appRegistry.getApp(appId)
+      if (app === undefined) continue
+      let services: readonly AppService[]
+      try {
+        services = parseAppServices((await readAppRefs(app.dir)).services).services
+      } catch {
+        continue // dir gone or unreadable - dir-missing already reports it
+      }
+      if (services.length === 0) continue
+      try {
+        await deps.ensureServices({ app, dir: app.dir, services })
+        reensured.push(appId)
+      } catch (err) {
+        console.warn(
+          `[app-data] re-ensuring the services of "${appId}" after its root came back failed: ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
+    unavailable = nowUnavailable
+    return { reensured }
+  }
+  return {
+    tick,
+    start() {
+      if (timer !== null) return
+      timer = setInterval(() => {
+        void tick().catch(err => {
+          console.warn(`[app-data] availability sweep failed: ${err instanceof Error ? err.message : String(err)}`)
+        })
+      }, deps.intervalMs ?? APP_DATA_AVAILABILITY_SWEEP_INTERVAL_MS)
+    },
+    stop() {
+      if (timer !== null) {
+        clearInterval(timer)
+        timer = null
+      }
+    },
+  }
+}
+
 export function registerAppTools(
   server: McpServer,
   opts: RegisterAppToolsOptions,
@@ -2518,6 +2685,7 @@ export function registerAppTools(
   const ensureServices: NonNullable<PerformInstallOptions["ensureServices"]> = buildAppServiceEnsurer({
     registry,
     serviceStore,
+    appRegistry,
     ...(resolveAgentAdapter ? { resolveAgentAdapter } : {}),
     ...(opts.daemonMcpUrl !== undefined ? { daemonMcpUrl: opts.daemonMcpUrl } : {}),
     ...(opts.serviceAdapter !== undefined ? { serviceAdapter: opts.serviceAdapter } : {}),
@@ -3097,7 +3265,16 @@ export function registerAppTools(
       if (!resolveAgentAdapter) return notEnabled("app_run")
       const installed = appRegistry.getApp(input.appId)
       if (!installed) {
-        return errorResult(`app_run: no installed app "${input.appId}" — call app_install first.`)
+        return errorResult(`app_run: no installed app "${input.appId}" - call app_install first.`)
+      }
+      // AIP-53 availability guard: a run is a start (sessions spawn, gates
+      // append to the state ledger), so the app's data root and state root
+      // must be the ones the host knows - nothing is created on an
+      // unavailable or unknown root.
+      try {
+        await assertAppStartable(appRegistry, installed)
+      } catch (err) {
+        return errorResult(`app_run: ${err instanceof Error ? err.message : String(err)}`)
       }
 
       if (input.scopeId) {
@@ -3838,9 +4015,11 @@ export function registerAppTools(
       "and the call awaits its result under a bounded timeout. " +
       "TRUST MODEL: the daemon is local-trust — `callerAppId` is a declaration check, NOT a security " +
       "boundary; any local process can name any installed caller, and apps are not isolated from " +
-      "each other. Errors carry a distinct errorCode (caller-not-installed / not-declared / " +
-      "workflow-not-allowed / provider-not-installed / workflow-not-exposed / version-mismatch / " +
-      "workflow-failed / timeout).",
+      "each other. The AIP-53 availability guard applies to the provider: its data and state roots " +
+      "must carry the markers the host knows, or the call is refused (`data-unavailable`) and " +
+      "nothing is created. Errors carry a distinct errorCode (caller-not-installed / not-declared / " +
+      "workflow-not-allowed / provider-not-installed / data-unavailable / workflow-not-exposed / " +
+      "version-mismatch / workflow-failed / timeout).",
     {
       callerAppId: z.string().describe("The installed consumer app making the call."),
       appId: z.string().describe("The provider app id — must be in the caller's requires.apps."),
