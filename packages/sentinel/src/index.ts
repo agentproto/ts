@@ -99,6 +99,7 @@ export type {
   SourceFeedCapabilities,
 } from "./sentinel-providers/types.js"
 
+export { createFeedContinuity, type ContinuityAction, type ContinuityResult, type FeedContinuity, type FeedContinuityOptions, type FeedGap } from "./feed-continuity.js"
 export { createDeliverySupervisor, createIngressAlertRouter, formatIngressAlert } from "./delivery-supervisor.js"
 export type {
   CheckResult,

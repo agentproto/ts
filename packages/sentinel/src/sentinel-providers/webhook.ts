@@ -393,6 +393,25 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Webh
     }
   }
 
+  // Deliveries asked for again by the source on our request. The redelivered
+  // POST carries the same guid, so the push path recognises it and marks the
+  // event `replayed` (a record of the past, never a reason to resume a session).
+  const refGuids = new Map<string, string>()
+  const replayGuids = new Map<string, number>()
+  const REPLAY_TTL_MS = 3_600_000
+  const rememberRef = (ref: string, guid: string): void => {
+    refGuids.set(ref, guid)
+    if (refGuids.size > 5000) refGuids.delete(refGuids.keys().next().value as string)
+  }
+
+  /** Record a guid as asked for again; expired entries are dropped on insert and the map is capped. */
+  const markReplay = (guid: string): void => {
+    const at = now().getTime()
+    for (const [g, t] of replayGuids) if (at - t >= REPLAY_TTL_MS) replayGuids.delete(g)
+    replayGuids.set(guid, at)
+    if (replayGuids.size > 5000) replayGuids.delete(replayGuids.keys().next().value as string)
+  }
+
   function hookOfFeed(feedKey: string): { repo: string; hookId: number } {
     const repo = feedKey.startsWith("github:") ? feedKey.slice("github:".length) : ""
     const rec = repo ? hooks().getByRepo(repo) : undefined
@@ -425,6 +444,10 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Webh
       return {
         deliveries: rows
           .filter(r => typeof r.guid === "string" && typeof r.id === "number")
+          .map(r => {
+            rememberRef(String(r.id), r.guid!)
+            return r
+          })
           .map(r => ({
             id: r.guid!,
             ref: String(r.id),
@@ -439,9 +462,14 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Webh
       const { repo, hookId } = hookOfFeed(feedKey)
       const failed: string[] = []
       for (const ref of refs) {
+        // Marked before the POST: the redelivered request can reach the inbound
+        // route before the POST itself returns.
+        const guid = refGuids.get(ref)
+        if (guid) markReplay(guid)
         try {
           await gh(["api", "-X", "POST", "-H", "Accept: application/vnd.github+json", `repos/${repo}/hooks/${hookId}/deliveries/${ref}/attempts`])
         } catch {
+          if (guid) replayGuids.delete(guid)
           failed.push(ref)
         }
       }
@@ -654,7 +682,11 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Webh
         source: "//agentproto.local/sentinel/webhook",
         time: now().toISOString(),
       })
-      if (normalized.ok) return { ok: true, events: [normalized.event] }
+      if (normalized.ok) {
+        const askedAt = replayGuids.get(deliveryId)
+        const replayed = askedAt !== undefined && now().getTime() - askedAt < REPLAY_TTL_MS
+        return { ok: true, events: [replayed ? { ...normalized.event, replayed: true } : normalized.event] }
+      }
       // An event type we don't watch is ack-and-drop, not an error (GitHub
       // would otherwise show a red delivery for every unsupported event).
       if (normalized.reason.startsWith("unsupported_event:")) return { ok: true, events: [] }

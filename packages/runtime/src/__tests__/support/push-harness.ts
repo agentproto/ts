@@ -38,7 +38,7 @@
  *                     daemon.guard: its IngressGuard (probes go through the fake edge; a `proven`
  *                     verdict re-points the held hooks); daemon.connectors: set a fake `connectors()`;
  *                     daemon.identity / probeUrl(nonce): its probe identity and endpoint.
- *   .session          `daemon.session` — inbox collector (`inbox: string[]`, `failNext(n)`)
+ *   .session          `daemon.session` — inbox collector (`inbox: string[]`, `messages` with their data, `failNext(n)`)
  *   .subscribe(subject, daemonIdx = 0, until?)
  *                     create a webhook-provider sentinel on `subject` ("github:o/r#12");
  *                     creates the repo hook on the fake GitHub through the real provider.
@@ -508,15 +508,19 @@ function redact(h: FakeHook): FakeHook {
 
 export interface SessionDouble {
   readonly inbox: string[]
+  /** The full messages behind `inbox` (data included, e.g. the `replayed` flag). */
+  readonly messages: SessionMessage[]
   readonly registry: SentinelRuntimeRegistry
   failNext(n?: number): void
 }
 
 export function createSessionDouble(): SessionDouble {
   const inbox: string[] = []
+  const messages: SessionMessage[] = []
   let failures = 0
   return {
     inbox,
+    messages,
     failNext: (n = 1) => {
       failures = n
     },
@@ -527,6 +531,7 @@ export function createSessionDouble(): SessionDouble {
           throw new Error("session unavailable")
         }
         inbox.push(msg.text)
+        messages.push(msg)
         return { messageId: `m${inbox.length}`, delivered: { via: "turn" }, queued: false, urgencyApplied: "next-turn" }
       },
     },

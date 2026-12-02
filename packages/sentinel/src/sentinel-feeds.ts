@@ -60,6 +60,12 @@ export interface FeedRecord {
   cursor?: string
   /** ISO time of the last health check. */
   lastCheckAt?: string
+  /** ISO time the feed was last seen `healthy` (catch-up starts from here after an outage). */
+  lastHealthyAt?: string
+  /** ISO time a verified request last reached this feed's ingress. */
+  lastIngressAt?: string
+  /** The last stretch of history the source could not give back (older than its retention). */
+  lastGap?: { from: string; to: string; at: string }
   /** Identity of the daemon that owns the push ingress for this feed. */
   ingressOwner?: string
   /** Set while the hook is held by another live ingress (or the address is
@@ -198,6 +204,11 @@ function sanitizeFeed(raw: unknown): FeedRecord | undefined {
     subscribers: Array.isArray(r.subscribers) ? r.subscribers.filter((s): s is string => typeof s === "string") : [],
     ...(typeof r.cursor === "string" ? { cursor: r.cursor } : {}),
     ...(typeof r.lastCheckAt === "string" ? { lastCheckAt: r.lastCheckAt } : {}),
+    ...(typeof r.lastHealthyAt === "string" ? { lastHealthyAt: r.lastHealthyAt } : {}),
+    ...(typeof r.lastIngressAt === "string" ? { lastIngressAt: r.lastIngressAt } : {}),
+    ...(r.lastGap && typeof r.lastGap.from === "string" && typeof r.lastGap.to === "string" && typeof r.lastGap.at === "string"
+      ? { lastGap: { from: r.lastGap.from, to: r.lastGap.to, at: r.lastGap.at } }
+      : {}),
     ...(typeof r.ingressOwner === "string" ? { ingressOwner: r.ingressOwner } : {}),
     ...(typeof r.ingressConflict === "string" ? { ingressConflict: r.ingressConflict } : {}),
     ...(subscription ? { subscription } : {}),
