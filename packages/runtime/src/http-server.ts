@@ -6832,7 +6832,6 @@ export async function startHttpServer(
               uiAppId,
               opts.appRegistry,
               [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])],
-              uiMatch.subpath.length > 0,
             )
             return
           }
@@ -14944,8 +14943,8 @@ export function requestHttpBaseUrl(req: IncomingMessage): string {
  *  (builtin-apps.ts), so this route would otherwise 404 every one of them.
  *  Either way, the standalone REST bridge is injected so
  *  `window.McpApp.connect()` works with no host iframe (callTool POSTs to
- *  the sibling `./tool-call` route — `./` resolves against the document
- *  URL, so the appId segment carries over whichever spelling it used).
+ *  `/apps/:appId/tool-call` via a relative URL that preserves the appId
+ *  spelling and any tunnel prefix in the document URL).
  *
  *  Default posture is `frame-ancestors 'self' <frameAncestors>` (defaulting
  *  to `vscode-webview:` and `vscode-file:` — see `DEFAULT_FRAME_ANCESTORS`):
@@ -14980,7 +14979,6 @@ async function handleAppUiPage(
   appId: string,
   appRegistry: AppRegistry,
   frameAncestors: readonly string[],
-  isSubpath = false,
 ): Promise<void> {
   const app = appRegistry.getApp(appId)
   // `?sessionId=` — only consulted by the live-session builtin
@@ -15058,6 +15056,8 @@ async function handleAppUiPage(
   // The frame-header decision rides in the etag's variant suffix: a 304 only
   // revalidates a stored copy whose frame headers were decided the same way.
   const variant = embedGranted ? "embed" : undefined
+  const reqPath = (req.url ?? "").split("?")[0] ?? ""
+  const bridgeTarget = appUiBridgeTarget(reqPath)
   let rep: EncodedRepresentation
   try {
     if (app?.ui) {
@@ -15065,9 +15065,7 @@ async function handleAppUiPage(
       const st = await stat(uiPath)
       // Installable UI: tags depend on the request's path prefix and on the
       // app's icon list, so they ride in the cache key.
-      const reqPath = (req.url ?? "").split("?")[0] ?? ""
       const base = appBasePath(reqPath)
-      const bridgeTarget = isSubpath ? appUiBridgeTarget(reqPath) : undefined
       const { icons, served } = base ? await servedInstallIcons(app) : { icons: [], served: [] }
       rep = await appUiRepresentations.get(
         `page\0${uiPath}\0${baseUrl}\0${variant ?? ""}\0${base ?? ""}\0${bridgeTarget ?? ""}\0${JSON.stringify(app.ui.install ?? null)}\0${JSON.stringify(icons)}\0${served.join()}`,
@@ -15080,7 +15078,6 @@ async function handleAppUiPage(
       )
     } else {
       const html = builtin!.html
-      const bridgeTarget = isSubpath ? appUiBridgeTarget((req.url ?? "").split("?")[0] ?? "") : undefined
       // `sessionIdParam` folds into the key (not just the `stamp`, which
       // already self-corrects on a mismatch) so concurrent requests for
       // different pinned sessions land in distinct LRU slots instead of
@@ -15257,11 +15254,9 @@ function appUiPageRepresentation(
   bridgeTarget?: string,
 ): EncodedRepresentation {
   let html = injectStandaloneAppBridge(raw, baseUrl)
-  // A page served below `/ui/<...>` would resolve `./tool-call` under the
-  // sub-path, so the bridge's call is re-pointed at the app's own route with a
-  // RELATIVE url sized to the page depth: it keeps any mount prefix the
-  // browser sees (an absolute url would drop it). `/ui` itself keeps
-  // `./tool-call`, byte for byte.
+  // `/ui/` and deeper pages need one or more `../` hops to reach the
+  // app's own route. The relative target preserves the browser's mount prefix.
+  // `/ui` without a trailing slash uses the bridge's default `./tool-call`.
   if (bridgeTarget !== undefined) {
     const target = JSON.stringify(bridgeTarget)
     html = html.replace('fetch("./tool-call"', () => `fetch(${target}`)

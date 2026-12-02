@@ -66,7 +66,7 @@ export function parseAppUiPagePath(path: string): AppUiPagePath | undefined {
 }
 
 /**
- * Relative URL from a sub-path page to the app's own `tool-call` route
+ * Relative URL from an app UI page to its own `tool-call` route
  * (`/apps/<id>/tool-call`). It is relative, never absolute, so that any mount
  * prefix the browser sees in front of `/apps/...` (a reverse proxy or tunnel
  * that serves the app under `/<prefix>/apps/<id>/...`) is kept when the
@@ -74,17 +74,20 @@ export function parseAppUiPagePath(path: string): AppUiPagePath | undefined {
  * the browser drops the last path segment (the document), so a page without a
  * trailing slash needs one hop per sub-path segment (`/ui/a/b` is in
  * `/ui/a/`, two hops reach `/apps/<id>/`) and a page with a trailing slash
- * needs one more.
+ * needs one more, including the root `/ui/` page.
  *
  * Known limits (the target is resolved by the browser, not the server): a page
  * that rewrites its address bar (adds or drops the trailing slash) before the
  * first call, or that sets its own `<base href>`, resolves the target against
  * that URL instead, and lands one or more levels off. Such a page must call
- * the app route itself, or avoid `<base>`. Returns undefined for `/ui` itself and for any non-page path.
+ * the app route itself, or avoid `<base>`.
+ *
+ * `/ui` without a trailing slash uses the bridge default `./tool-call`.
+ * This function returns undefined for that form and for non-page paths.
  */
 export function appUiBridgeTarget(path: string): string | undefined {
   const parsed = parseAppUiPagePath(path)
-  if (!parsed || parsed.subpath.length === 0) return undefined
+  if (!parsed) return undefined
   const hops = parsed.subpath.length + (path.endsWith("/") ? 1 : 0)
-  return `${"../".repeat(hops)}tool-call`
+  return hops === 0 ? undefined : `${"../".repeat(hops)}tool-call`
 }

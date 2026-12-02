@@ -39,9 +39,9 @@ describe("appUiBridgeTarget", () => {
     }
   })
 
-  it("is undefined for /ui and non-page paths", () => {
+  it("uses the default for /ui and moves up one level for /ui/", () => {
     expect(appUiBridgeTarget("/apps/my-app/ui")).toBeUndefined()
-    expect(appUiBridgeTarget("/apps/my-app/ui/")).toBeUndefined()
+    expect(appUiBridgeTarget("/apps/my-app/ui/")).toBe("../tool-call")
     expect(appUiBridgeTarget("/apps/my-app/tool-call")).toBeUndefined()
   })
 })
@@ -177,7 +177,7 @@ describe("app UI sub-paths over HTTP", () => {
 
   const UI = `/apps/${APP}/ui`
 
-  it("serves the same page, headers and cache validators as /ui", async () => {
+  it("keeps the page and headers while caching the trailing-slash bridge separately", async () => {
     await withServer({ mode: "none" }, async port => {
       const base = await raw(port, "GET", UI)
       expect(base.status).toBe(200)
@@ -197,18 +197,21 @@ describe("app UI sub-paths over HTTP", () => {
         expect(sub.body).not.toContain(`fetch("/apps/${APP}/tool-call"`)
         expect(sub.body).toMatch(/fetch\("(\.\.\/)+tool-call"/)
       }
-      // /ui/ is unchanged too.
-      expect((await raw(port, "GET", `${UI}/`)).body).toBe(base.body)
+      // /ui/ has a different bridge URL and must have its own cache entry.
+      const trailing = await raw(port, "GET", `${UI}/`)
+      expect(trailing.status).toBe(200)
+      expect(trailing.body).toContain('fetch("../tool-call"')
+      expect(trailing.headers.etag).not.toBe(base.headers.etag)
+      expect((await raw(port, "GET", UI)).headers.etag).toBe(base.headers.etag)
     })
   })
 
   it("resolves the bridge call under any mount prefix", async () => {
     await withServer({ mode: "none" }, async port => {
-      {
-        const app = APP
-        for (const sub of ["a/b", "i/inst-1/view", "a/b/c/d", "x/y/z"]) {
+      for (const app of [APP, encodeURIComponent(APP)]) {
+        for (const sub of ["", "/a/b", "/i/inst-1/view", "/a/b/c/d", "/x/y/z"]) {
           for (const slash of ["", "/"]) {
-            const path = `/apps/${app}/ui/${sub}${slash}`
+            const path = `/apps/${app}/ui${sub}${slash}`
             const body = (await raw(port, "GET", path)).body
             const m = /fetch\("([^"]*tool-call)"/.exec(body)
             expect(m, path).not.toBeNull()
@@ -228,6 +231,9 @@ describe("app UI sub-paths over HTTP", () => {
       const id = encodeURIComponent(workBoardApp.id!)
       const base = (await raw(port, "GET", `/apps/${id}/ui`)).body
       expect(base).toContain('fetch("./tool-call"')
+      const trailing = await raw(port, "GET", `/apps/${id}/ui/`)
+      expect(trailing.status).toBe(200)
+      expect(trailing.body).toContain('fetch("../tool-call"')
       const sub = await raw(port, "GET", `/apps/${id}/ui/i/inst-1/view`)
       expect(sub.status).toBe(200)
       expect(sub.body).toContain('fetch("../../../tool-call"')
