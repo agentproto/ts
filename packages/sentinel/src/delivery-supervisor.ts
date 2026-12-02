@@ -192,8 +192,14 @@ interface Group {
 
 interface Pending {
   ref: string
+  /** Redeliveries the source accepted. */
   attempts: number
+  /** Redeliveries the source refused (counted apart: they cost no budget). */
+  refused: number
+  /** First attempt time of the delivery (keeps it inside the listing window). */
   at: number
+  /** Last time this entry was touched, for expiry. */
+  touched: number
 }
 
 interface Mem {
@@ -206,7 +212,10 @@ interface Mem {
   internal: number[]
   internalSeen: Set<string>
   pending: Map<string, Pending>
-  given: Set<string>
+  /** Deliveries given up, id → time. Expires after an hour. */
+  given: Map<string, number>
+  /** First time this feed was watched, stable across state changes (silence anchor). */
+  watchedSince: number
   last20: FailureRate
   lastHour: FailureRate
 }
@@ -244,7 +253,8 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
         internal: [],
         internalSeen: new Set(),
         pending: new Map(),
-        given: new Set(),
+        given: new Map(),
+        watchedSince: nowMs(),
         last20: EMPTY_RATE,
         lastHour: EMPTY_RATE,
       }
@@ -396,6 +406,9 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
     const m = memOf(feed.key)
     const now = nowMs()
     const last = feed.lastCheckAt ? Date.parse(feed.lastCheckAt) : now - lookback
+    // Expire stale bookkeeping like the other one-hour windows.
+    for (const [id, p] of m.pending) if (now - p.touched >= HOUR_MS) m.pending.delete(id)
+    for (const [id, at] of m.given) if (now - at >= HOUR_MS) m.given.delete(id)
     let since = last - margin
     for (const p of m.pending.values()) since = Math.min(since, p.at - margin)
     if (caps.retentionMs !== undefined) since = Math.max(since, now - caps.retentionMs)
@@ -445,8 +458,8 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
     const wanted: Group[] = []
     for (const g of bad) {
       const p = m.pending.get(g.id)
-      if ((p?.attempts ?? 0) >= maxAttempts) {
-        m.given.add(g.id)
+      if ((p?.attempts ?? 0) >= maxAttempts || (p?.refused ?? 0) >= maxAttempts) {
+        m.given.set(g.id, now)
         m.pending.delete(g.id)
         continue
       }
@@ -457,16 +470,28 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
     const batch = caps.redeliver ? wanted.slice(0, budget) : []
     let redelivered = 0
     if (batch.length > 0) {
+      let failed: Set<string> | undefined
       try {
-        await caps.redeliver!(feed.key, batch.map(g => g.ref))
+        const res = await caps.redeliver!(feed.key, batch.map(g => g.ref))
+        failed = new Set(res?.failed ?? [])
       } catch (err) {
+        // The whole call failed: nothing was accepted, nothing is charged.
         log(`[delivery-supervisor] ${feed.key}: redelivery failed: ${err instanceof Error ? err.message : String(err)}`)
       }
-      redelivered = batch.length
-      for (let i = 0; i < batch.length; i++) m.redeliveries.push(now)
       for (const g of batch) {
         const p = m.pending.get(g.id)
-        m.pending.set(g.id, { ref: g.ref, attempts: (p?.attempts ?? 0) + 1, at: g.firstAtMs })
+        const refused = failed === undefined || failed.has(g.ref)
+        if (!refused) {
+          redelivered++
+          m.redeliveries.push(now)
+        }
+        m.pending.set(g.id, {
+          ref: g.ref,
+          attempts: (p?.attempts ?? 0) + (refused ? 0 : 1),
+          refused: (p?.refused ?? 0) + (refused ? 1 : 0),
+          at: g.firstAtMs,
+          touched: now,
+        })
       }
     }
 
@@ -501,7 +526,7 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
       if (feed.state !== "unverified") setState(feed.key, "unverified", { lastCheckAt: new Date(now).toISOString() })
       return { feedKey: feed.key, outcome: "checked", state: "unverified", anomalous: false }
     }
-    const lastIn = opts.lastIngressAt?.(feed) ?? Date.parse(feed.stateSince)
+    const lastIn = opts.lastIngressAt?.(feed) ?? m.watchedSince
     const anomalous = now - lastIn > cadence
     const before = feed.state
     const after = step(before, anomalous, m)
@@ -570,7 +595,7 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
         lastHour: m.lastHour,
         redeliveredLastHour: m.redeliveries.filter(t => now - t < HOUR_MS).length,
         internalErrorsLastHour: m.internal.filter(t => now - t < HOUR_MS).length,
-        unrecovered: m.given.size,
+        unrecovered: [...m.given.values()].filter(at => now - at < HOUR_MS).length,
       }
     },
     start(periodMs = MIN_MS) {

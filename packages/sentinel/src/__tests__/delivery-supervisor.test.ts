@@ -192,6 +192,86 @@ describe("delivery supervisor", () => {
   })
 })
 
+describe("redelivery accounting and bookkeeping", () => {
+  const failing = (n: number): SourceDeliveryRecord[] =>
+    Array.from({ length: n }, (_, i) => ({ id: `d${i}`, ref: String(i), at: new Date(Date.UTC(2026, 0, 1)).toISOString(), status: 502 }))
+
+  it("a rejected redeliver call counts nothing and spends no budget", async () => {
+    const t = setup({
+      state: "healthy",
+      journal: { classify: () => ({ class: "absent" }) },
+      caps: {
+        async deliveryHealth() {
+          return { deliveries: failing(3) }
+        },
+        async redeliver() {
+          throw new Error("HTTP 502")
+        },
+      },
+    })
+    t.advance(MIN)
+    expect(await t.supervisor.check(KEY)).toMatchObject({ redelivered: 0 })
+    expect(t.supervisor.status(KEY)?.redeliveredLastHour).toBe(0)
+  })
+
+  it("only accepted refs are counted; refused ones are not charged and are eventually given up", async () => {
+    const t = setup({
+      state: "healthy",
+      journal: { classify: () => ({ class: "absent" }) },
+      caps: {
+        async deliveryHealth() {
+          return { deliveries: failing(3) }
+        },
+        async redeliver() {
+          return { failed: ["1", "2"] }
+        },
+      },
+    })
+    t.advance(MIN)
+    expect(await t.supervisor.check(KEY)).toMatchObject({ redelivered: 1 })
+    expect(t.supervisor.status(KEY)?.redeliveredLastHour).toBe(1)
+    for (let i = 0; i < 4; i++) {
+      t.advance(MIN)
+      await t.supervisor.check(KEY)
+    }
+    // "1" and "2" were refused three times and are given up; "0" was accepted three times.
+    expect(t.supervisor.status(KEY)?.unrecovered).toBe(3)
+    expect(t.supervisor.status(KEY)?.redeliveredLastHour).toBe(3)
+  })
+
+  it("forgets given-up deliveries after an hour", async () => {
+    const t = setup({
+      state: "healthy",
+      journal: { classify: () => ({ class: "absent" }) },
+      caps: {
+        async deliveryHealth() {
+          return { deliveries: failing(1) }
+        },
+        async redeliver() {},
+      },
+    })
+    for (let i = 0; i < 5; i++) {
+      t.advance(MIN)
+      await t.supervisor.check(KEY)
+    }
+    expect(t.supervisor.status(KEY)?.unrecovered).toBe(1)
+    t.advance(61 * MIN)
+    expect(t.supervisor.status(KEY)?.unrecovered).toBe(0)
+  })
+
+  it("silence escalates to degraded without a lastIngressAt hook (anchor survives state changes)", async () => {
+    const t = setup({ state: "healthy", caps: { expectedCadenceMs: 5 * MIN } })
+    await t.supervisor.check(KEY) // starts watching
+    const seen: FeedState[] = []
+    for (let i = 0; i < 5; i++) {
+      t.advance(3 * MIN)
+      seen.push((await t.supervisor.check(KEY)).state!)
+    }
+    expect(seen).toEqual(["healthy", "suspect", "degraded", "degraded", "degraded"])
+    expect(t.alerts.map(a => a.kind)).toEqual(["ingress.degraded"])
+  })
+})
+
 describe("ingress alert router", () => {
   const alert: IngressAlert = { kind: "ingress.degraded", feedKey: KEY, at: "t", state: "degraded", reason: "r" }
 
