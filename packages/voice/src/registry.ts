@@ -31,6 +31,7 @@ export const VOICE_CATALOG: AdapterCatalog = [
   { slug: "groq", name: "Groq", description: "Whisper file STT", packageName: "@agentproto/voice-groq", hint: "stt" },
   { slug: "gemini", name: "Gemini", description: "Gemini Live realtime", packageName: "@agentproto/voice-gemini", hint: "realtime" },
   { slug: "qwen", name: "Qwen", description: "Qwen Realtime speech-to-speech (qwen-audio-3.1-realtime-flash)", packageName: "@agentproto/voice-qwen", hint: "realtime" },
+  { slug: "qwen-live", name: "Qwen Live", description: "Qwen Live full-duplex sessions (qwen-audio-3.1-live)", packageName: "@agentproto/voice-qwen", hint: "realtime" },
 ]
 
 /** Safe descriptor of a provider. Never carries a credential value. */
