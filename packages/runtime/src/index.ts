@@ -203,7 +203,7 @@ import { createRotationTargetCheck } from "./turn-retry-eligibility.js"
 import { migrateSandboxSession } from "./session-migrate.js"
 import { createCheckpointSources } from "./checkpoint-extract.js"
 import { sweepAppRuns } from "./app-run-liveness.js"
-import { wireDeliverySupervision } from "./delivery-supervision-wiring.js"
+import { deliverToFeedWatchers, wireDeliverySupervision } from "./delivery-supervision-wiring.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
 import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./session-message.js"
@@ -3939,11 +3939,14 @@ export async function createGateway(
   // Restore the remote-mode bearer gate BEFORE relaunching autostart
   // tunnels (see the note at `tunnels` above). Skipped when persistence is
   // off (tests). A failed restore must not block the tunnel relaunch.
+  // Settles once the autostart tunnels were relaunched: the boot pass of the feed
+  // continuity waits for it, or a restored address would read as a lost one.
+  let tunnelsRestored: Promise<unknown> = Promise.resolve()
   if (persist) {
     // A configured static bearer already protects the gateway (the guard
     // above counts it) and must keep winning: don't shadow it with a
     // stale remote hash.
-    void (opts.auth?.mode === "bearer" ? Promise.resolve(false) : remote.restore())
+    tunnelsRestored = (opts.auth?.mode === "bearer" ? Promise.resolve(false) : remote.restore())
       .catch(() => false)
       .then(() => tunnels.restoreOnBoot())
       .catch(() => {
@@ -4415,16 +4418,12 @@ export async function createGateway(
   // (`daemon.deliverySupervision.enabled`): a check makes real GitHub calls.
   const deliverySupervision = wireDeliverySupervision({
     hasAddress: () => publicUrlResolver() !== undefined,
+    noAddressReason: () => publicUrlResolver.problem?.(),
     ...(ingressGuard ? { addressProven: () => ingressGuard.status().state === "proven" } : {}),
     // A push sentinel whose attach was tolerated without an address picks its hook up again.
     resumeAttach: () => sentinelRuntime.reattach(),
     // Events a snapshot recovered go to the sentinels watching that repository, as replayed.
-    deliverReplayed: async (feed, events) => {
-      for (const sentinel of sentinelStore.list()) {
-        const watches = sentinel.spec.match.some(c => c.subject === feed.key || c.subject.startsWith(`${feed.key}#`) || c.subject.startsWith(`${feed.key}*`))
-        if (watches) await sentinelRuntime.deliverPushed(sentinel.id, events)
-      }
-    },
+    deliverReplayed: (feed, events) => deliverToFeedWatchers(sentinelStore.list(), sentinelRuntime, feed, events),
     ...(daemonConfig.daemon?.deliverySupervision ? { config: daemonConfig.daemon.deliverySupervision } : {}),
     feeds: getSharedFeedRegistry(),
     journal: inboundJournal,
@@ -4446,7 +4445,11 @@ export async function createGateway(
     continuityTimer.unref?.()
   })
   continuityEvaluate = () => deliverySupervision.evaluate()
-  void deliverySupervision.evaluate({ boot: true })
+  void tunnelsRestored.then(() => deliverySupervision.evaluate({ boot: true }))
+  // A machine that really has no address is degraded (or shown poll-only) by this
+  // later, non-boot pass; the boot pass never reads an address still being restored as lost.
+  const bootGrace = setTimeout(() => void deliverySupervision.evaluate(), 60_000)
+  bootGrace.unref?.()
 
   // A session that registers may be the target of events parked while it was
   // unreachable; redeliver them once (the runtime's tick covers retargets).
@@ -6661,6 +6664,7 @@ export async function createGateway(
       deliverySupervision.stop()
       unsubscribeTunnels()
       if (continuityTimer) clearTimeout(continuityTimer)
+      clearTimeout(bootGrace)
       void pollLeases.stop()
       sentinelStore.flushSync()
       // Stop the reaction runner and persist its receipts; a `running` row

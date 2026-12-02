@@ -44,6 +44,8 @@ export interface FeedContinuityOptions {
   adapter(feed: FeedRecord): SourceFeedCapabilities | undefined | Promise<SourceFeedCapabilities | undefined>
   /** The adapter able to snapshot the feed's scope (the poller's). */
   snapshotAdapter?(feed: FeedRecord): SourceFeedCapabilities | undefined | Promise<SourceFeedCapabilities | undefined>
+  /** Why there is no address when it is more than "none designated" (several candidates). */
+  noAddressReason?(): string | undefined
   /** Is a public address designated right now (pinned URL, config, or an active tunnel)? */
   hasAddress(): boolean
   /** Does the designated address provably reach this daemon? Absent = assume yes. */
@@ -69,6 +71,8 @@ export type ContinuityAction = "poll-only" | "degraded" | "caught-up" | "waiting
 export interface ContinuityResult {
   feedKey: string
   action: ContinuityAction
+  /** For `waiting`: what the feed waits for. */
+  reason?: "no-address" | "unproven"
   /** `redelivered` count of the catch-up check, when one ran. */
   redelivered?: number
   gap?: FeedGap
@@ -175,9 +179,11 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
     if (!opts.hasAddress()) {
       caughtUpFor.delete(key)
       if (hadPush(feed)) {
+        // At boot the tunnels may still be coming back: not a lost address yet.
+        if (boot) return { feedKey: key, action: "waiting", reason: "no-address" }
         // The address was ours and is gone: certain, so no waiting for a check.
         if (feed.state === "degraded" || feed.state === "poll-only") return { feedKey: key, action: "unchanged" }
-        opts.supervisor.degradeNow(key, "the designated public address is gone (tunnel down or removed)")
+        opts.supervisor.degradeNow(key, opts.noAddressReason?.() ?? "the designated public address is gone (tunnel down or removed)")
         return { feedKey: key, action: "degraded" }
       }
       // Nothing to push to, nothing to lose: shown as it is, never alerted.
@@ -193,7 +199,7 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
     if (current.state === "poll-only") current = setState(key, "degraded") ?? current
     const needsRecovery = current.state === "degraded" || current.state === "recovering" || current.state === "suspect"
     if (!needsRecovery && !(boot && hadPush(current))) return { feedKey: key, action: "unchanged" }
-    if (opts.addressProven && !opts.addressProven()) return { feedKey: key, action: "waiting" }
+    if (opts.addressProven && !opts.addressProven()) return { feedKey: key, action: "waiting", reason: "unproven" }
 
     // Proof first, then re-point, then history.
     const stamp = `${current.state}@${current.stateSince}`

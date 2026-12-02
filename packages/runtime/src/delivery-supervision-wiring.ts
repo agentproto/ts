@@ -58,6 +58,8 @@ export interface DeliverySupervisionWiringOptions {
   sendToSession?: (sessionId: string, text: string) => Promise<void> | void
   /** Is a public address designated right now? Absent = assume yes. */
   hasAddress?: () => boolean
+  /** Why no address resolved when it is an ambiguity, not an absence. */
+  noAddressReason?: () => string | undefined
   /** Does that address provably reach this daemon? Absent = assume yes. */
   addressProven?: () => boolean
   /** Re-attach sentinels whose attach was tolerated without an address. */
@@ -127,6 +129,7 @@ export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions):
     // The poller is the one able to snapshot a repository scope.
     snapshotAdapter: async feed => (feed.source === "github" ? ((await opts.resolveProvider("local-gh")) ?? undefined) : undefined),
     hasAddress,
+    ...(opts.noAddressReason ? { noAddressReason: opts.noAddressReason } : {}),
     ...(opts.addressProven ? { addressProven: opts.addressProven } : {}),
     repoint: async () => {
       const provider = (await opts.resolveProvider("webhook")) as { repointAll?: () => Promise<unknown> } | null
@@ -158,10 +161,12 @@ export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions):
     evaluating = continuity
       .evaluate({ boot: asBoot })
       .then(results => {
-        if (asBoot && !results.some(r => r.action === "waiting")) bootPending = false
+        if (asBoot && !results.some(r => r.action === "waiting" && r.reason === "unproven")) bootPending = false
         return results
       })
       .catch(err => {
+        // A failed pass must not leave every later evaluation in boot mode.
+        bootPending = false
         opts.log?.(`[feed-continuity] evaluation failed: ${err instanceof Error ? err.message : String(err)}`)
         return [] as ContinuityResult[]
       })
@@ -203,5 +208,20 @@ export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions):
       supervisor.stop()
     },
     isRunning: () => supervisor.isRunning(),
+  }
+}
+
+/** Hand events recovered for a feed to the sentinels watching its scope (as the
+ *  events come: already marked `replayed`); the runtime's own matching decides
+ *  what each one receives. */
+export async function deliverToFeedWatchers(
+  sentinels: readonly { id: string; spec: { match: readonly { subject: string }[] } }[],
+  runtime: { deliverPushed(sentinelId: string, events: readonly SentinelEvent[]): Promise<unknown> },
+  feed: FeedRecord,
+  events: readonly SentinelEvent[],
+): Promise<void> {
+  for (const sentinel of sentinels) {
+    const watches = sentinel.spec.match.some(c => c.subject === feed.key || c.subject.startsWith(`${feed.key}#`) || c.subject.startsWith(`${feed.key}*`))
+    if (watches) await runtime.deliverPushed(sentinel.id, events)
   }
 }
