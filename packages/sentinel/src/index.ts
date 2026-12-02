@@ -92,6 +92,10 @@ export type {
   SentinelSpec,
   SentinelTarget,
   SentinelUntil,
+  SourceCatchUp,
+  SourceDeliveryHealth,
+  SourceDeliveryRecord,
+  SourceFeedCapabilities,
 } from "./sentinel-providers/types.js"
 
 export { LOCAL_GH_SLUG, localGhSentinelProvider } from "./sentinel-providers/local-gh.js"
@@ -297,6 +301,23 @@ export type {
   CreateFakeSentinelProviderOptions,
   FakeSentinelProvider,
 } from "./sentinel-providers/fake.js"
+
+export {
+  FEEDS_FILE_PATH,
+  LEGACY_HOOKS_FILE_PATH,
+  createFeedRegistry,
+  getSharedFeedRegistry,
+  githubFeedKey,
+  migrateLegacyHooks,
+} from "./sentinel-feeds.js"
+export type {
+  FeedRecord,
+  FeedRegistry,
+  FeedRegistryOptions,
+  FeedState,
+  FeedSubscription,
+  SeenNaturalEntry,
+} from "./sentinel-feeds.js"
 
 export {
   WEBHOOK_HOOKS_FILE_PATH,
