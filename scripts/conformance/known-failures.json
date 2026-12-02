@@ -96,5 +96,13 @@
     "placement": "e2b",
     "issue": "https://github.com/agentproto/ts/issues/3071",
     "note": "The restarted e2b claude-code session errors on its first turn in about 200 ms with no message."
+  },
+  {
+    "adapter": "opencode",
+    "scenario": "C22",
+    "match": "follow-up was not answered",
+    "placement": "e2b",
+    "issue": "https://github.com/agentproto/ts/issues/3125",
+    "note": "Intermittent: a prompt sent during a running opencode turn in the box is sometimes never answered."
   }
 ]
