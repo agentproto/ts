@@ -156,7 +156,11 @@ const RFC3339_RE = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{
 
 /** Strict RFC 3339 date-time (the schema's `format: date-time`). */
 function isIsoDate(v: unknown): v is string {
-  return typeof v === "string" && RFC3339_RE.test(v) && !Number.isNaN(Date.parse(v))
+  if (typeof v !== "string" || !RFC3339_RE.test(v) || Number.isNaN(Date.parse(v))) return false
+  // Reject calendar dates that Date.parse rolls over (e.g. February 30).
+  const [y, m, d] = v.slice(0, 10).split("-").map(Number) as [number, number, number]
+  const probe = new Date(Date.UTC(y, m - 1, d))
+  return probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d
 }
 
 function nonEmpty(v: unknown): v is string {

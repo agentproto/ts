@@ -181,7 +181,7 @@ describe("validateRunRecord", () => {
     const r = root()
     const rec = await createRunRecord(r, { ...base, runId: "run-a" })
     expect(() => validateRunRecord({ ...rec, rootRunId: "other" })).toThrow(/rootRunId/)
-    for (const bad of ["2026", "Jan 1 2026", "2026-01-01"]) {
+    for (const bad of ["2026", "Jan 1 2026", "2026-01-01", "2026-02-30T00:00:00Z"]) {
       expect(() => validateRunRecord({ ...rec, createdAt: bad })).toThrow(/createdAt/)
     }
     expect(() => validateRunRecord({ ...rec, createdAt: "2026-01-01T00:00:00.000Z" })).not.toThrow()
