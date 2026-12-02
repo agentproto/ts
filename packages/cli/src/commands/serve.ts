@@ -124,7 +124,9 @@ import {
   type HostRegistry,
   type JoinTokenRegistry,
   createTerminalUsageReaders,
+  runGh,
 } from "@agentproto/runtime"
+import { setGhExecutor } from "@agentproto/worktree"
 import { CatalogProviderSchema, type CatalogProvider } from "@agentproto/model-catalog"
 import { loadOrCreateIdentity } from "@agentproto/secrets/identity"
 import { buildDaemonTunnelServerOptions, pairingPublicBase } from "../util/tunnel-serve.js"
@@ -230,6 +232,20 @@ export async function runServe(args: readonly string[]): Promise<number> {
     process.stdout.write(SERVE_USAGE)
     return 0
   }
+  // Worktree forge calls (`gh` via GhCliForgeClient) are the daemon's GitHub
+  // egress too: route them through the labelled, counted runner.
+  setGhExecutor(async (args, cwd, opts) => {
+    const r = await runGh(args, {
+      caller: "worktree:forge",
+      cwd,
+      timeoutMs: 120_000,
+      ...(opts?.env ? { env: opts.env } : {}),
+      ...(opts?.stdin !== undefined ? { input: opts.stdin } : {}),
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+    })
+    if (r.errorCode) throw new Error(r.errorMessage ?? r.errorCode)
+    return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr }
+  })
   // Daemon.log correlation — when our output is redirected into
   // `~/.agentproto/daemon.log` (launchd / the Windows launcher / a terminal
   // pipe), prefix every line with its ISO-8601 write moment so logs

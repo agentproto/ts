@@ -408,6 +408,9 @@ configureSentinelPlatform({
     execGh: async () => {
       throw new Error("sentinel test gh runner is not configured")
     },
+    ghRunner: () => async () => {
+      throw new Error("sentinel test gh runner is not configured")
+    },
     prRef: (repo, number) => ({ provider: "github", repo, number, url: `https://github.com/${repo}/pull/${number}` }),
     fetchPrStatus: fakeFetchPrStatus,
     parsePrUrl: (url) => {

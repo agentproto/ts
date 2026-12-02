@@ -680,6 +680,9 @@ export {
   parsePrUrl,
   prHeadSha,
 } from "./review-pr.js"
+export { EgressMeter, sharedEgressMeter, type EgressEvent, type EgressReport } from "./egress-meter.js"
+export { classifyGhArgs, GH_BUCKET_TABLE, GH_SUBCOMMANDS_USED, type GhBucket } from "./gh-buckets.js"
+export { runGh, createGhRunner, reconcileGhRateLimit, startGhReconciler, type RunGhOptions, type RunGhResult } from "./gh-runner.js"
 export type { GhRunner, PrLookupErrorCode } from "./review-pr.js"
 export { createDaemonReviewerHost, resolveReviewerPreset } from "./review-reviewer-host.js"
 export type { DaemonReviewerHostDeps } from "./review-reviewer-host.js"
@@ -1303,6 +1306,7 @@ import { registerPresetTools } from "./preset-tools.js"
 import { createWorkspaceFs, type WorkspaceFs } from "./workspace-fs.js"
 import { DELEGATION_TOOL_NAMES } from "./role.js"
 
+import { startGhReconciler } from "./gh-runner.js"
 import "./sentinel-platform.js"
 
 export type { ConversationStore, ConversationMeta, ConversationTurn } from "./conversations.js"
@@ -5740,6 +5744,10 @@ export async function createGateway(
     })
   }
 
+  // Every 5 min: `gh api rate_limit` (free) reconciled with the egress meter.
+  // Skipped when tests/embedders opt out via AGENTPROTO_NO_EGRESS_RECONCILE.
+  const stopGhReconciler = process.env.AGENTPROTO_NO_EGRESS_RECONCILE ? () => undefined : startGhReconciler()
+
   const http = await startHttpServer({
     port,
     bind: opts.bind,
@@ -6438,6 +6446,7 @@ export async function createGateway(
       }
     },
     async stop() {
+      stopGhReconciler()
       heartbeat.stop()
       // Provider-box sessions are DETACHED, not killed, by a daemon stop: close
       // the host's connection, keep the box + its agent running, persist the
