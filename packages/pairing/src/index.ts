@@ -33,6 +33,14 @@ export {
   type PairCredential,
 } from "./credential.js"
 export {
+  createIndexedDbPendingPairingStore,
+  createMemoryPendingPairingStore,
+  isPendingPairingRecord,
+  type IndexedDbPendingPairingStoreOptions,
+  type PendingPairingRecord,
+  type PendingPairingStore,
+} from "./pending.js"
+export {
   recoverPairing,
   generateRecoverySecret,
   combineRecoveryStores,
