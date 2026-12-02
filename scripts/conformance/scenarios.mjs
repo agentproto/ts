@@ -720,7 +720,14 @@ export async function c23Resume(ctx) {
   ctx.shared.main = { ...s, id }
   const t = await promptTurn(ctx, id, "What was the code word I asked you to remember? Reply with only the code word.")
   const evidence = { secret: ctx.shared.secret, reply: t.text.trim().slice(0, 120) }
-  if (turnFailure(t)) return fail(`after session_restart: ${turnFailure(t)}`, evidence)
+  if (turnFailure(t)) {
+    // The turn's own records may carry no message: keep what the restarted
+    // session printed so the cell says why.
+    const out = await ctx.daemon.call("agent_output", { sessionId: id, lastN: 40 }).catch((err) => String(err?.message ?? err))
+    evidence.output = String(typeof out === "string" ? out : (out?.output ?? JSON.stringify(out))).slice(-1500)
+    const detail = firstErrorLine(evidence.output.split("\n").filter((l) => /error|fail|denied|invalid|credential|auth/i.test(l)).join("\n"))
+    return fail(`after session_restart: ${turnFailure(t)}${detail ? ` (${detail})` : ""}`, evidence)
+  }
   if (!t.text.includes(ctx.shared.secret)) return fail(`after session_restart the conversation was lost: "${t.text.trim().slice(0, 120)}"`, evidence)
   return pass(evidence)
 }

@@ -2,9 +2,9 @@
   {
     "adapter": "opencode",
     "scenario": "C12",
-    "match": "model-less spawn never ended its turn",
+    "match": "model-less spawn (never ended its turn|completed a turn without reporting its model)",
     "issue": "https://github.com/agentproto/ts/issues/3063",
-    "note": "A model-less opencode spawn runs opencode's own default model (the daemon reports and bills models.default) and loops through compaction without a turn-end."
+    "note": "A model-less opencode spawn runs opencode's own default model instead of the declared default: it either loops without a turn-end or completes without reporting the model."
   },
   {
     "adapter": "opencode",
