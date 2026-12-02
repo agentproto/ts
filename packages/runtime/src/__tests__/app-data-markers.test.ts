@@ -649,6 +649,128 @@ describe("legacy default root (the daemon's own, no marker) keeps a pre-A4 insta
   })
 })
 
+describe("recorded data/state dirs outside the plan are served legacy (pre-plan installs)", () => {
+  let planRoot: string
+  let appDir: string
+  let h: Awaited<ReturnType<typeof harness>>
+
+  beforeEach(async () => {
+    planRoot = await mkdtemp(join(tmpdir(), "recorded-plan-"))
+    appDir = await mkdtemp(join(tmpdir(), "recorded-app-"))
+    h = await harness({ root: planRoot, appDir })
+  })
+  afterEach(async () => {
+    await rm(planRoot, { recursive: true, force: true })
+    await rm(appDir, { recursive: true, force: true })
+  })
+
+  function record(over: Partial<InstalledApp>): InstalledApp {
+    const now = new Date().toISOString()
+    return {
+      appId: APP_ID,
+      dir: appDir,
+      agents: [],
+      workflows: [],
+      unvalidatedAgentTools: [],
+      installedAt: now,
+      updatedAt: now,
+      ...over,
+    }
+  }
+
+  it("(a) serves a recorded dataDir outside the plan with no marker, and writes into it", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "recorded-data-outside-"))
+    try {
+      h.appRegistry.upsertApp(record({ dataDir }))
+      const app = h.appRegistry.getApp(APP_ID)!
+      await expect(assertAppDataAvailable(h.appRegistry, app, { plane: "data", mode: "read" })).resolves.toBeUndefined()
+      const write = await h.client.callTool({
+        name: "app_data_write",
+        arguments: { appId: APP_ID, path: "x.json", content: { ok: true } },
+      })
+      expect(isError(write)).toBe(false)
+      expect(existsSync(join(dataDir, "x.json"))).toBe(true)
+      const read = parseToolJson(await h.client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "x.json" } }))
+      expect(read.content).toEqual({ ok: true })
+    } finally {
+      await rm(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it("(b) still refuses a recorded dataDir UNDER a configured apps.dataRoot with no marker", async () => {
+    const configuredRoot = await mkdtemp(join(tmpdir(), "recorded-dataroot-"))
+    try {
+      setAppDataPlan({ dataRoot: configuredRoot })
+      const dataDir = join(configuredRoot, "recorded")
+      await mkdir(dataDir, { recursive: true })
+      h.appRegistry.upsertApp(record({ dataDir }))
+      const app = h.appRegistry.getApp(APP_ID)!
+      await expect(assertAppDataAvailable(h.appRegistry, app, { plane: "data", mode: "read" })).rejects.toThrow(
+        "APP_DATA_UNAVAILABLE",
+      )
+      const read = await h.client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "x.json" } })
+      expect(isError(read)).toBe(true)
+      expect(parseToolJson(read).error).toContain("APP_DATA_UNAVAILABLE")
+    } finally {
+      await rm(configuredRoot, { recursive: true, force: true })
+    }
+  })
+
+  it("(c) still refuses a recorded dataDir that IS a configured apps.dataDirs entry, with no marker", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "recorded-datadirs-"))
+    try {
+      setAppDataPlan({ dataDirs: { [APP_ID]: dataDir } })
+      h.appRegistry.upsertApp(record({ dataDir }))
+      const app = h.appRegistry.getApp(APP_ID)!
+      await expect(assertAppDataAvailable(h.appRegistry, app, { plane: "data", mode: "read" })).rejects.toThrow(
+        "APP_DATA_UNAVAILABLE",
+      )
+    } finally {
+      await rm(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it("(d) still refuses a legacy outside-plan dataDir whose marker names another app", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "recorded-foreign-"))
+    try {
+      await writeFile(
+        join(dataDir, APP_DATA_MARKER_FILE),
+        JSON.stringify({ appId: "@t/other-app", rootId: "some-root", createdAt: "2026-12-01T00:00:00.000Z" }),
+        "utf8",
+      )
+      h.appRegistry.upsertApp(record({ dataDir }))
+      const app = h.appRegistry.getApp(APP_ID)!
+      await expect(assertAppDataAvailable(h.appRegistry, app, { plane: "data", mode: "read" })).rejects.toThrow(
+        "APP_DATA_CONFLICT",
+      )
+    } finally {
+      await rm(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it("(e) serves a recorded stateDir outside the effective state root, refuses one under apps.stateRoot", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "recorded-state-outside-"))
+    const configuredStateRoot = await mkdtemp(join(tmpdir(), "recorded-state-root-"))
+    try {
+      h.appRegistry.upsertApp(record({ stateDir: outside }))
+      const served = h.appRegistry.getApp(APP_ID)!
+      await expect(assertAppDataAvailable(h.appRegistry, served, { plane: "state", mode: "read" })).resolves.toBeUndefined()
+
+      setAppDataPlan({ stateRoot: configuredStateRoot })
+      const inside = join(configuredStateRoot, "state")
+      await mkdir(inside, { recursive: true })
+      h.appRegistry.upsertApp(record({ stateDir: inside }))
+      const refused = h.appRegistry.getApp(APP_ID)!
+      await expect(assertAppDataAvailable(h.appRegistry, refused, { plane: "state", mode: "read" })).rejects.toThrow(
+        "APP_DATA_UNAVAILABLE",
+      )
+    } finally {
+      await rm(outside, { recursive: true, force: true })
+      await rm(configuredStateRoot, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("read mode of a never-initialized app (a root that came back with foreign data)", () => {
   let root: string
   let appDir: string
@@ -945,6 +1067,10 @@ describe("the state root is guarded on its own", () => {
     const appDir = await mkdtemp(join(tmpdir(), "state-app-"))
     try {
       initDataRoot(root)
+      // The state root is plan-managed here (apps.stateRoot): an unmarked
+      // state dir under it is still refused. A recorded state dir OUTSIDE
+      // every plan root is the legacy case served elsewhere in this file.
+      setAppDataPlan({ stateRoot })
       const appRegistry = createAppRegistry()
       const registry = createSessionsRegistry({ sessionEvents: createSessionEventBus(), persist: false })
       const server = new McpServer({ name: "state-guard-test", version: "0.0.0" })

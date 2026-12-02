@@ -72,7 +72,9 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AppRegistry, AppRegistryIssue, InstalledApp } from "./app-registry.js"
 import {
   appDataPlanDir,
+  appDataPlanRoot,
   configuredAppDataDir,
+  configuredAppStateRoot,
   defaultAppDataRoot,
   defaultAppStateRoot,
   isDefaultAppDataRootPlan,
@@ -223,6 +225,13 @@ export interface AssertAppDataAvailableOptions {
  * configured root, a per-app `apps.dataDirs` entry, or any recorded root id
  * keeps the strict marker requirement.
  *
+ * A RECORDED `dataDir` / `stateDir` that lies outside every plan-managed
+ * root is exempt the same way (an `app_install --data-dir` outside the
+ * plan, a pre-plan install): no root marker is required for it, while a
+ * recorded root id, a configured `apps.dataDirs.<appId>` entry, a dir under
+ * the effective plan root, and any foreign/unreadable app marker keep their
+ * existing refusals.
+ *
  * A plane whose dir sits under the app's code dir (a pre-amendment install,
  * pending relocation) is exempt: the marker scheme governs plan-owned dirs
  * only, and that layout keeps its legacy fallback (`locateAppDataPath`
@@ -244,7 +253,9 @@ export async function assertAppDataAvailable(
     // narrow: only a never-initialized plane (no recorded root id), only the
     // daemon's own default root, and only while the operator has not moved
     // that root elsewhere via config.
-    if (!isLegacyDefaultRoot(app, plane, target)) throw unavailableNoMarkerError(app.appId, target, plane)
+    if (!isLegacyDefaultRoot(app, plane, target) && !isRecordedLegacyDir(app, plane, target)) {
+      throw unavailableNoMarkerError(app.appId, target, plane)
+    }
     // Legacy mode drops only the ROOT-marker requirement. An app dir that is
     // still suspect (a foreign or unreadable app marker) stays a CONFLICT on
     // both reads and writes; a dir with files and no marker is served (and a
@@ -308,6 +319,33 @@ function isLegacyDefaultRoot(app: InstalledApp, plane: AppDataPlane, target: str
   if (app.stateRootId !== undefined) return false
   if (!isDefaultAppStateRootPlan()) return false
   return atOrUnder(target, defaultAppStateRoot())
+}
+
+/** True when a marker-less `target` is a RECORDED data/state dir that lies
+ *  outside every plan-managed root and may be served in legacy mode - the
+ *  same "existing installs keep working" promise, for a dir the operator
+ *  (or a pre-plan install) pointed elsewhere: a `dataDir` / `stateDir`
+ *  recorded on the app that sits outside the plan's effective root. This is
+ *  what a `app_install --data-dir` (or a pre-A2 install kept outside the
+ *  plan, e.g. a directory under the user's home) relies on. It stays narrow:
+ *  the plane was
+ *  never initialized (a recorded root id still refuses, since its marker
+ *  vanished), a configured `apps.dataDirs.<appId>` entry keeps the marker
+ *  requirement (that dir IS plan-managed), and a recorded dir UNDER the
+ *  effective plan root is not legacy - it is plan-managed and must carry the
+ *  marker. State mirrors data on the effective state root
+ *  (`apps.stateRoot` else the daemon's default). */
+function isRecordedLegacyDir(app: InstalledApp, plane: AppDataPlane, target: string): boolean {
+  if (plane === "data") {
+    if (app.dataDir === undefined) return false
+    if (app.dataRootId !== undefined) return false
+    if (configuredAppDataDir(app.appId) !== undefined) return false
+    return !atOrUnder(target, appDataPlanRoot())
+  }
+  if (app.stateDir === undefined) return false
+  if (app.stateRootId !== undefined) return false
+  const effectiveStateRoot = configuredAppStateRoot() ?? defaultAppStateRoot()
+  return !atOrUnder(target, effectiveStateRoot)
 }
 
 /** Whether `dir` exists and is a directory (the guard's own probe - the
