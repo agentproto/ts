@@ -2193,6 +2193,20 @@ async function restartAgentSessionOnce(
               }
             : {}),
       })
+      // Loud, not a session that cannot run: a box answer with no session id,
+      // or a session already ended, means no adapter is running in the box.
+      if (
+        typeof remoteDesc.id !== "string" ||
+        remoteDesc.id.length === 0 ||
+        remoteDesc.status === "error" ||
+        remoteDesc.status === "exited" ||
+        remoteDesc.status === "killed"
+      ) {
+        throw new Error(
+          `the box's agent_start returned no running session (id "${String(remoteDesc.id ?? "")}", ` +
+            `status "${String(remoteDesc.status ?? "unknown")}")`,
+        )
+      }
       remoteSessionId = remoteDesc.id
       boxSpawnEnforcedPostures = boxSpawnEnforcedPosturesOf(remoteDesc)
       // The box reports `resumeVia` only when its own adapter actually
