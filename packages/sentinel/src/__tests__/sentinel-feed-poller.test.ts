@@ -253,4 +253,43 @@ describe("feed fallback poller", () => {
     expect(poller.isDue(feed, ["sen_a"])).toBe(false)
     expect(poller.isDue(feed, [])).toBe(false)
   })
+
+  it("a host gate override serves poll-only watchers on a feed whose push is healthy", async () => {
+    const feeds = feedsOf({
+      key: "github:o/r",
+      source: "github",
+      scope: "o/r",
+      state: "healthy",
+      subscription: { routeKey: "k", hookId: 1, secret: "s", origin: "https://hooks.example.com" },
+    })
+    const { poller, calls } = rig({ feeds, snapshot: async (_k, cursor) => ({ events: [], cursor: cursor ?? "c" }) })
+    const feed = feeds.get("github:o/r")!
+    expect(poller.isDue(feed, ["sen_local"], true)).toBe(true)
+    await poller.tick({
+      subscribersOf: () => ["sen_local"],
+      fallbackActive: feed => feedFallbackActive(feed) || true,
+    })
+    expect(calls.snapshots).toHaveLength(1)
+  })
+
+  it("a watcher's failed delivery holds the cursor: the events are re-offered next tick", async () => {
+    const feeds = feedsOf({ key: "github:o/r", source: "github", scope: "o/r", state: "degraded" })
+    let fail = true
+    const poller = createFeedPoller({
+      feeds,
+      snapshotAdapter: () => ({ snapshotPoll: async (_k, cursor) => ({ events: [evt("e1")], cursor: cursor ? `${cursor}+` : "c1" }) }),
+      deliver: async () => (fail ? { failed: true } : undefined),
+      ...clock,
+    })
+    const first = await poller.tick({ subscribersOf: () => ["sen_a"] })
+    expect(first[0]).toMatchObject({ action: "polled", reason: "delivery-failed" })
+    // The baseline was NOT persisted: the next poll re-offers the same event.
+    expect(feeds.get("github:o/r")?.pollCursor).toBeUndefined()
+    now += MIN
+    fail = false
+    await poller.tick({ subscribersOf: () => ["sen_a"] })
+    // The retry re-offered the same event (the cursor had not advanced) and
+    // this time the baseline is persisted.
+    expect(feeds.get("github:o/r")?.pollCursor).toBe("c1")
+  })
 })

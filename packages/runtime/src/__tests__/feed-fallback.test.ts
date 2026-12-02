@@ -99,6 +99,19 @@ const degrade = (harness: PushHarness): void => {
   feeds.put({ ...feed, state: "degraded", stateSince: new Date(harness.clock.now()).toISOString() })
 }
 
+/** A `local-gh` sentinel of its own session — the poll-only watcher. */
+async function subscribeLocalGh(harness: PushHarness, sessionId: string, subject: string): Promise<Sentinel> {
+  const d = harness.daemon
+  const spec: SentinelSpec = {
+    match: singleMatch(subject),
+    until: { kind: "never" },
+    target: { kind: "session", sessionId, urgency: "next-turn" },
+    provider: LOCAL_GH_SLUG,
+  }
+  const handle = await d.localGh!.create(spec, deliveryPreferenceFor(d.localGh!, 15_000))
+  return d.store.create({ spec, provider: LOCAL_GH_SLUG, handle })
+}
+
 describe("feed fallback poller (push harness)", () => {
   it("T5 — 10 sentinels of 10 sessions, feed degraded 10 min: at most 10 gh calls for all of them", async () => {
     h = await createPushHarness({ fallback: true })
@@ -167,6 +180,32 @@ describe("feed fallback poller (push harness)", () => {
     }
     expect(h.github.calls.graphql).toBe(atHealthy)
     expect(h.daemon.runtime.feedPoller?.stats().lastHourByFeed[FEED] ?? 0).toBeLessThanOrEqual(10)
+  })
+
+  it("a pure local-gh sentinel is served by the poller even with no feed record and a healthy webhook feed", async () => {
+    h = await createPushHarness({ fallback: true })
+    installRepoSnapshot(h)
+
+    // Case 1 — no feed record at all (nothing was ever delivered): the
+    // poller still polls, the sentinel is not starved behind a chicken-and-egg.
+    await subscribeLocalGh(h, "sess_poller", `github:${REPO}`)
+    const before0 = h.github.calls.graphql
+    await h.daemon.runtime.pollOnce()
+    expect(h.github.calls.graphql - before0).toBe(1)
+
+    // Case 2 — the repo also has a healthy webhook feed with a subscription:
+    // the push serves the webhook sentinels, but the poll-only local-gh
+    // watcher can only ever be served by a poll, so the feed is
+    // fallback-active for it.
+    await h.subscribe(`github:${REPO}*`)
+    const feeds = h.daemon.hooks.feeds
+    feeds.put({ ...feeds.get(FEED)!, state: "healthy", stateSince: new Date(h.clock.now()).toISOString() })
+    await subscribeLocalGh(h, "sess_poller2", `github:${REPO}#12`)
+    h.clock.advance(MIN)
+    const before = h.github.calls.graphql
+    await h.daemon.runtime.pollOnce()
+    // ONE shared snapshot for the feed this tick — not one per sentinel.
+    expect(h.github.calls.graphql - before).toBe(1)
   })
 
   it("the fallback poller's gh calls are charged to the EgressMeter (E1: caller sentinel:fallback)", async () => {

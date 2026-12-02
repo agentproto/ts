@@ -81,7 +81,7 @@ import type { DeliveryReplay } from "./platform.js"
 import { coalesceKeyFor } from "./sentinel-coalesce.js"
 import { createDeliveryDedupe } from "./sentinel-delivery-dedupe.js"
 import type { FeedRecord, FeedRegistry } from "./sentinel-feeds.js"
-import { createFeedPoller, type FeedPoller, type FeedSnapshotAdapter } from "./sentinel-feed-poller.js"
+import { createFeedPoller, feedFallbackActive, type FeedPoller, type FeedSnapshotAdapter } from "./sentinel-feed-poller.js"
 import { isStaleCiEvent, trackHead } from "./sentinel-head-tracker.js"
 import {
   RecentKeys,
@@ -1658,16 +1658,26 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
   /** The pollable sentinels grouped by the feed their provider scopes them
    *  to. A sentinel whose provider declares a `feedKey` is owned by the
    *  feed's shared fallback poller from the tick on — never polled per
-   *  sentinel again (AIP-60 feeds, plan §E7). */
-  async function collectFeedWatchers(pollable: readonly Sentinel[]): Promise<Map<string, string[]>> {
-    const groups = new Map<string, string[]>()
+   *  sentinel again (AIP-60 feeds, plan §E7). `anyPollOnly` says whether any
+   *  watcher's provider cannot push (`local-gh`): those watchers can only
+   *  ever be served by a poll, so the feed is fallback-active for them even
+   *  when its push is healthy. */
+  async function collectFeedWatchers(pollable: readonly Sentinel[]): Promise<Map<string, { ids: string[]; anyPollOnly: boolean }>> {
+    const groups = new Map<string, { ids: string[]; anyPollOnly: boolean }>()
     for (const sentinel of pollable) {
       const provider = await opts.resolveProvider(sentinel.provider)
       const feedKey = provider?.feedKey?.(sentinel.spec)
       if (!feedKey) continue
-      const list = groups.get(feedKey)
-      if (list) list.push(sentinel.id)
-      else groups.set(feedKey, [sentinel.id])
+      // A poll-only watcher may be the first on a repo that never had a feed
+      // record (nothing was ever delivered): the poller must see the feed.
+      opts.feeds?.ensure(feedKey)
+      const group = groups.get(feedKey)
+      if (group) {
+        group.ids.push(sentinel.id)
+        group.anyPollOnly = group.anyPollOnly || provider?.capabilities.push !== true
+      } else {
+        groups.set(feedKey, { ids: [sentinel.id], anyPollOnly: provider?.capabilities.push !== true })
+      }
     }
     return groups
   }
@@ -1691,9 +1701,19 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       if (feedPoller) {
         const groups = await collectFeedWatchers(pollable)
         if (groups.size > 0) {
-          await feedPoller.tick({ subscribersOf: feed => groups.get(feed.key) ?? [] })
           feedOwned = new Set()
-          for (const ids of groups.values()) for (const id of ids) feedOwned.add(id)
+          for (const ids of groups.values()) for (const id of ids.ids) feedOwned.add(id)
+          try {
+            await feedPoller.tick({
+              subscribersOf: feed => groups.get(feed.key)?.ids ?? [],
+              fallbackActive: feed => feedFallbackActive(feed) || (groups.get(feed.key)?.anyPollOnly ?? false),
+            })
+          } catch (err) {
+            // A poller failure must not starve the sentinels: per-sentinel
+            // polling keeps running this tick.
+            feedOwned.clear()
+            log(`[sentinel-runtime] feed poller tick failed: ${describeError(err)}`)
+          }
         }
       }
       for (const sentinel of pollable) {

@@ -61,7 +61,17 @@ export interface FeedSnapshotAdapter {
 export interface FeedPollResult {
   feedKey: string
   action: "polled" | "deferred" | "skipped" | "error"
-  reason?: "floor" | "hourly-cap" | "rate-limit" | "push-is-the-path" | "no-subscriber" | "no-adapter" | "unknown-feed"
+  reason?:
+    | "floor"
+    | "hourly-cap"
+    | "rate-limit"
+    | "push-is-the-path"
+    | "no-subscriber"
+    | "no-adapter"
+    | "unknown-feed"
+    /** The snapshot ran, but at least one watcher's delivery failed: the
+     *  cursor was held, the events are re-offered next tick. */
+    | "delivery-failed"
   /** Snapshot events returned (a polled feed). */
   events?: number
   /** Watchers the snapshot was handed to. */
@@ -72,6 +82,11 @@ export interface FeedPollResult {
 export interface FeedPollerTickInput {
   /** Watchers of a feed. Default: the feed record's own `subscribers`. */
   subscribersOf?(feed: FeedRecord): readonly string[]
+  /** Whether this feed's fallback may act now — the gate. Default
+   *  `feedFallbackActive(feed)`; a host whose feed also carries poll-only
+   *  watchers (a provider without push, e.g. `local-gh` on a feed that has a
+   *  healthy webhook subscription) overrides it to true. */
+  fallbackActive?(feed: FeedRecord): boolean
 }
 
 export interface FeedPollerStats {
@@ -113,7 +128,7 @@ export interface FeedPoller {
    *  backoff (what `sentinel_poll_now` goes through). */
   pollNow(feedKey: string, input?: FeedPollerTickInput): Promise<FeedPollResult>
   /** Whether a feed is due right now (without polling it). */
-  isDue(feed: FeedRecord, watchers?: readonly string[]): boolean
+  isDue(feed: FeedRecord, watchers?: readonly string[], active?: boolean): boolean
   stats(): FeedPollerStats
 }
 
@@ -158,8 +173,8 @@ export function createFeedPoller(opts: FeedPollerOptions): FeedPoller {
     }
   }
 
-  function isDue(feed: FeedRecord, watchers?: readonly string[]): boolean {
-    if (!feedFallbackActive(feed)) return false
+  function isDue(feed: FeedRecord, watchers?: readonly string[], active?: boolean): boolean {
+    if (!(active ?? feedFallbackActive(feed))) return false
     const subs = watchers ?? feed.subscribers
     if (subs.length === 0) return false
     if (nowMs() < stateOf(feed.key).nextPollAtMs) return false
@@ -167,30 +182,43 @@ export function createFeedPoller(opts: FeedPollerOptions): FeedPoller {
     return true
   }
 
-  async function pollFeed(feed: FeedRecord, watchers: readonly string[]): Promise<FeedPollResult> {
-    if (!feedFallbackActive(feed)) return { feedKey: feed.key, action: "skipped", reason: "push-is-the-path" }
+  async function pollFeed(feed: FeedRecord, watchers: readonly string[], active: boolean): Promise<FeedPollResult> {
+    if (!active) return { feedKey: feed.key, action: "skipped", reason: "push-is-the-path" }
     if (watchers.length === 0) return { feedKey: feed.key, action: "skipped", reason: "no-subscriber" }
     const state = stateOf(feed.key)
     const started = nowMs()
     if (started < state.nextPollAtMs) return { feedKey: feed.key, action: "deferred", reason: state.rateLimited ? "rate-limit" : "floor" }
     if (rolling(pollsBySource, feed.source) >= cap) return { feedKey: feed.key, action: "deferred", reason: "hourly-cap" }
-    const adapter = await opts.snapshotAdapter(feed)
+    let adapter: FeedSnapshotAdapter | undefined
+    try {
+      adapter = await opts.snapshotAdapter(feed)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      log(`[feed-poller] ${feed.key}: snapshot adapter failed to resolve: ${message}`)
+      return { feedKey: feed.key, action: "error", error: message }
+    }
     if (!adapter?.snapshotPoll) return { feedKey: feed.key, action: "skipped", reason: "no-adapter" }
     // First poll of this feed in this process: resume the persisted baseline.
     const cursor = state.cursor ?? opts.feeds.get(feed.key)?.pollCursor
 
     try {
       const res = await adapter.snapshotPoll(feed.key, cursor)
-      states.set(feed.key, { cursor: res.cursor, nextPollAtMs: started + minInterval, failures: 0 })
-      recordPoll(feed)
-      const fresh = opts.feeds.get(feed.key)
-      if (fresh) opts.feeds.put({ ...fresh, pollCursor: res.cursor })
-      let delivered = 0
-      for (const id of watchers) {
-        await opts.deliver(id, res.events)
-        delivered++
+      // A watcher whose delivery failed must be re-offered the events: the
+      // cursor stays where it was (at-least-once, like the poll/ack path);
+      // the dedup drops what was already delivered to the others.
+      const results = []
+      for (const id of watchers) results.push(await opts.deliver(id, res.events))
+      const anyFailed = results.some(r => (r as { failed?: boolean } | undefined)?.failed === true)
+      if (!anyFailed) {
+        states.set(feed.key, { cursor: res.cursor, nextPollAtMs: started + minInterval, failures: 0 })
+        recordPoll(feed)
+        const fresh = opts.feeds.get(feed.key)
+        if (fresh) opts.feeds.put({ ...fresh, pollCursor: res.cursor })
+      } else {
+        states.set(feed.key, { ...(cursor !== undefined ? { cursor } : {}), nextPollAtMs: started + minInterval, failures: state.failures })
+        log(`[feed-poller] ${feed.key}: a watcher's delivery failed — cursor held, events re-offered next tick`)
       }
-      return { feedKey: feed.key, action: "polled", events: res.events.length, delivered }
+      return { feedKey: feed.key, action: "polled", events: res.events.length, delivered: results.length, ...(anyFailed ? { reason: "delivery-failed" as const } : {}) }
     } catch (err) {
       const failures = state.failures + 1
       const message = err instanceof Error ? err.message : String(err)
@@ -214,23 +242,23 @@ export function createFeedPoller(opts: FeedPollerOptions): FeedPoller {
     async tick(input) {
       // Only feeds somebody live is waiting on poll: a feed whose every
       // subscriber is dead would spend the global budget delivering to
-      // nobody. Feeds with live subscribers are polled first, so when the
-      // cap bites within a tick, the feeds actually being waited on win.
-      const candidates = opts.feeds.list().filter(f => feedFallbackActive(f) && watchersOf(f, input).some(id => alive(id)))
-      const hasLive = (f: FeedRecord): boolean => watchersOf(f, input).some(id => alive(id))
-      const ordered = [...candidates.filter(hasLive), ...candidates.filter(f => !hasLive(f))]
+      // nobody. Candidates are already live-subscriber feeds; a host-level
+      // `fallbackActive` override (poll-only watchers on the feed) wins over
+      // the default gate.
+      const active = (f: FeedRecord): boolean => input?.fallbackActive?.(f) ?? feedFallbackActive(f)
+      const candidates = opts.feeds.list().filter(f => active(f) && watchersOf(f, input).some(id => alive(id)))
       const out: FeedPollResult[] = []
-      for (const feed of ordered) out.push(await pollFeed(feed, watchersOf(feed, input)))
+      for (const feed of candidates) out.push(await pollFeed(feed, watchersOf(feed, input), active(feed)))
       return out
     },
 
     async pollNow(feedKey, input) {
       const feed = opts.feeds.get(feedKey)
       if (!feed) return { feedKey, action: "skipped", reason: "unknown-feed" }
-      return pollFeed(feed, watchersOf(feed, input))
+      return pollFeed(feed, watchersOf(feed, input), input?.fallbackActive?.(feed) ?? feedFallbackActive(feed))
     },
 
-    isDue: (feed, watchers) => isDue(feed, watchers),
+    isDue: (feed, watchers, active) => isDue(feed, watchers, active),
 
     stats() {
       const bySource: Record<string, number> = {}
