@@ -394,6 +394,9 @@ for (const row of rows) {
     endedReason: row.endedReason ?? null,
     error: row.error ?? row.lastError ?? null,
     startedAt: row.startedAt ?? null,
+    resumedFrom: row.resumedFrom ?? null,
+    continuedFrom: row.continuedFrom ?? null,
+    continuedTo: row.continuedTo ?? null,
     tail: text.split(String.fromCharCode(10)).filter((l) => l.trim()).slice(-15).join(String.fromCharCode(10)).slice(-1500),
     mcpServers: (caps?.mcpServers ?? []).map((m) => ({ name: m.name, status: m.status, toolCount: m.toolCount, ref: m.ref })),
     output: text.split(String.fromCharCode(10)).filter((l) => /mcp/i.test(l)).slice(-20).join(String.fromCharCode(10)).slice(-3000),
@@ -745,9 +748,23 @@ export async function c23Resume(ctx) {
       // status, error and the last output lines, so the cell shows the box side.
       try {
         const rows = await boxDaemonSessions(ctx)
-        evidence.boxSessions = rows
-          .slice(-3)
-          .map((r) => ({ id: r.id, label: r.label, adapter: r.adapter, status: r.status, endedReason: r.endedReason, error: r.error, startedAt: r.startedAt, tail: r.tail }))
+        // EVERY box session labelled "-main-" (the original and its restarted
+        // row, whatever their startedAt), kept under about 3 kB.
+        const main = rows.filter((r) => String(r.label ?? "").includes("-main-"))
+        const perTail = Math.max(200, Math.floor(2200 / Math.max(1, main.length)))
+        evidence.boxSessions = main.map((r) => ({
+          id: r.id,
+          label: r.label,
+          status: r.status,
+          endedReason: r.endedReason,
+          error: r.error,
+          startedAt: r.startedAt,
+          resumedFrom: r.resumedFrom,
+          continuedFrom: r.continuedFrom,
+          continuedTo: r.continuedTo,
+          tail: String(r.tail ?? "").slice(-perTail),
+        }))
+        if (main.length === 0) evidence.boxSessionLabels = rows.map((r) => r.label)
       } catch (err) {
         evidence.boxSessionsError = String(err?.message ?? err)
       }
