@@ -381,6 +381,21 @@ export interface FeaturesConfig {
  */
 export type WorktreeIsolationMode = "always" | "on-request" | "never"
 
+/**
+ * What to do with a spawn that lands in the PRIMARY checkout of a git repo
+ * (the clone a human works in, not a linked worktree) when the caller made no
+ * explicit `worktree` request and did not pass `allowSharedCwd`
+ * (`worktrees.sharedCheckout`):
+ *   - `"allow"`   — spawn in place, say nothing (the pre-guard behaviour).
+ *   - `"warn"`    — spawn in place and return a warning. The default.
+ *   - `"isolate"` — at depth 0, provision a worktree for the spawn
+ *                   automatically (daemon-minted, so reclaimed on exit when
+ *                   clean). Nested spawns cannot provision; they get the warning.
+ *   - `"reject"`  — refuse the spawn, loudly, pointing at `worktree: true` /
+ *                   `allowSharedCwd: true`.
+ */
+export type SharedCheckoutPolicy = "allow" | "warn" | "isolate" | "reject"
+
 export interface WorktreesConfig {
   /**
    * Absolute path new worktrees are created under. Layout:
@@ -411,6 +426,14 @@ export interface WorktreesConfig {
    * asked (see `worktree-isolation.ts`).
    */
   isolation?: WorktreeIsolationMode
+  /**
+   * Policy for a spawn that would start in the primary checkout of a git repo
+   * with no `worktree` request and no `allowSharedCwd`. Resolution:
+   * `AGENTPROTO_WORKTREES_SHARED_CHECKOUT` env > this field > `"warn"`.
+   * See {@link SharedCheckoutPolicy}. Ignored when `worktrees.isolation` is
+   * `"never"` or `"always"` (those already decide), and for sandbox spawns.
+   */
+  sharedCheckout?: SharedCheckoutPolicy
   /**
    * Max worktree provisionings running their HEAVY phases (`cloneGlobs`,
    * `depsCmd`, `copyGlobs`, the `worktree.setup` hooks) at once, daemon-wide.

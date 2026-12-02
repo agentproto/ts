@@ -1459,6 +1459,10 @@ export { registerLlmEndpointTools } from "./llm-endpoint-tools.js"
 export type { EnableInput, EnableResult, RemoteStatus } from "./remote-controller.js"
 export {
   decideWorktreeIsolation,
+  loadSharedCheckoutPolicy,
+  parseSharedCheckoutPolicy,
+  WORKTREE_SHARED_CHECKOUT_ENV,
+  DEFAULT_SHARED_CHECKOUT_POLICY,
   loadWorktreeIsolation,
   normalizeWorktreeField,
   parseWorktreeIsolationMode,

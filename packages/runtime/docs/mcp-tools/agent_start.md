@@ -236,12 +236,13 @@ it, filterable by `group: <session id>`.
 
 ## allowSharedCwd
 
-Acknowledge that this nested spawn WILL run in place inside its parent's
-working tree even when that tree has uncommitted changes and isn't an
-isolated worktree — silencing the shared-dirty-cwd warning agent_start
-otherwise returns in `warnings`. Only relevant for a delegated (depth > 0)
-spawn with no `worktree` and no `sandbox`; ignored otherwise. Default false
-= warn.
+Acknowledge that this spawn WILL run in place in a shared working tree.
+Two cases: a nested (depth > 0) spawn in its parent's dirty, non-worktree
+tree (silences the shared-dirty-cwd warning), and any spawn whose `cwd` is
+the primary checkout of a git repo (disables the `worktrees.sharedCheckout`
+guard: warn by default, or auto-isolate / reject when the daemon is
+configured so). Ignored when `worktree` is passed or for a `sandbox` spawn.
+Default false.
 
 ## keepAlive
 
