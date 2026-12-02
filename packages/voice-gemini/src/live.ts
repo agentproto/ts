@@ -19,6 +19,8 @@
  *             `serverContent.{input,output}Transcription {text, finished}`,
  *             `serverContent.interrupted`, `serverContent.turnComplete`,
  *             `toolCall.functionCalls`, `setupComplete`, `usageMetadata`.
+ *             `toolCallCancellation` also arrives and is deliberately not
+ *             mapped: the kit has no event for a cancelled tool call.
  *
  * Interruption: the Live API has no client-side "cancel the response" frame;
  * the kit's `interrupt()` cuts the playback client-side (one `interrupt`
@@ -33,6 +35,7 @@
 import {
   VOICE_DEFAULTS,
   type AudioFrame,
+  type RealtimeDuplexCapabilities,
   type RealtimeProvider,
   type VoiceSession,
   type VoiceSocket,
@@ -81,6 +84,40 @@ export function makeGeminiLive(cfg: GeminiLiveConfig = {}): RealtimeProvider {
   const voice = () => cfg.voiceId ?? D.voice.value
   const rate = D.sampleRate.value
 
+  // Declarative duplex descriptor, pure data for hosts and the comparison
+  // harness (the kit runs no logic on it). The Live API takes VAD turns: a
+  // user interjection cancels the in-flight generation ("the ongoing
+  // generation is canceled and discarded"), so the model does not listen
+  // while it speaks, and every user interjection takes the turn. The cut is
+  // the server's (`serverContent.interrupted`, the VAD cancel), the turn
+  // ends on the native `serverContent.turnComplete`, and transcription,
+  // tools (`toolCall.functionCalls`) and context injection (`clientContent`
+  // turns) are all native wire features. `vad: "server"` names the API's
+  // `realtimeInputConfig.automaticActivityDetection`; a host can run its own
+  // VAD instead and drive turns with `realtimeInput.activityStart`/`End`
+  // (this provider's `commit()` sends `activityEnd`). `languages` is data
+  // only: the API documents 70+ languages (French included), no fixed list.
+  const duplex: RealtimeDuplexCapabilities = {
+    duplexMode: "vadTurns",
+    listensWhileSpeaking: false,
+    userInterjectionsTakeTurn: true,
+    modelInterjections: false,
+    interruption: "server",
+    serverCancel: true,
+    turnEnd: "native",
+    transcription: "native",
+    contextInjection: true,
+    tools: "native",
+    languages: [],
+    audio: {
+      input: [{ encoding: "audio/pcm", sampleRate: 16_000 }],
+      output: [{ encoding: "audio/pcm", sampleRate: rate }],
+    },
+    transport: ["websocket"],
+    voices: { catalog: true, cloning: false },
+    vad: "server",
+  }
+
   return {
     slug: "gemini",
     capabilities: {
@@ -95,6 +132,7 @@ export function makeGeminiLive(cfg: GeminiLiveConfig = {}): RealtimeProvider {
       // forwarded as sent, so no other rate is declared as accepted input.
       inputSampleRates: [16_000],
       outputSampleRate: rate,
+      duplex,
     },
 
     async start(opts: VoiceStartOptions): Promise<VoiceSession> {
@@ -349,6 +387,7 @@ export function makeGeminiLive(cfg: GeminiLiveConfig = {}): RealtimeProvider {
           functionCalling: true,
           say: false,
           languages: [],
+          duplex,
         },
         pushAudio(frame: AudioFrame) {
           if (closed) return
@@ -370,6 +409,19 @@ export function makeGeminiLive(cfg: GeminiLiveConfig = {}): RealtimeProvider {
         async pushText(text) {
           if (closed) return
           send({ clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } })
+        },
+        async injectContext(text, role = "user") {
+          if (closed) return
+          // A `clientContent` turn with `turnComplete: false` adds context
+          // without asking for a reply. The wire has no system turn: `system`
+          // lands on the closest channel, a user turn; `assistant` is the
+          // wire's `model` role.
+          send({
+            clientContent: {
+              turns: [{ role: role === "assistant" ? "model" : "user", parts: [{ text }] }],
+              turnComplete: false,
+            },
+          })
         },
         async refreshTools() {
           if (closed) return
