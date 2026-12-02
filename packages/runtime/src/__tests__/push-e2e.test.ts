@@ -96,7 +96,7 @@ describe("push e2e harness", () => {
     await h.github.gh(["api", "-X", "POST", `repos/o/r/hooks/${hook.hookId}/pings`])
     expect(h.github.deliveries("o/r")[0]!.event).toBe("ping")
 
-    const rl = JSON.parse(await h.github.gh(["api", "rate_limit"])) as { resources: { graphql: { remaining: number } } }
+    const rl = JSON.parse(await h.github.gh(["api", "rate_limit"])) as { resources: { core: { remaining: number }; graphql: { remaining: number } } }
     expect(rl.resources.graphql.remaining).toBe(5000)
     expect(rl.resources.core.remaining).toBeLessThan(5000) // REST calls above spent core, not graphql
     await h.github.gh(["api", "graphql", "-f", "query=q"])
