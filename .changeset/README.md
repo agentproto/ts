@@ -39,6 +39,21 @@ is a deliberate step: the Release job flags names npm has never seen
 (`list-unpublished-packages.mjs --new-names`), and the first version may have
 to be staged and approved on npmjs.com.
 
+## npm-side steps (maintainer, 2FA)
+
+Two scripts prepare the npm actions CI cannot or must not do. Both are dry runs
+unless given `--apply`, and both take `--otp <code>`:
+
+- `node scripts/npm-trust-setup.mjs`: configures trusted publishing (OIDC) for
+  every public package on npm (`npm trust github <pkg> --repo agentproto/ts
+  --file release.yml --allow-publish`). Names not on npm yet are skipped until
+  their first version exists. It also warns about a `repository` field that an
+  OIDC publish would reject.
+- `node scripts/npm-deprecate-internal.mjs`: deprecates (never unpublishes)
+  the packages that went private, and the `@agentproto/adapter-<slug>` names
+  whose harness is now `@agentproto/harness-<slug>`. A second run only does
+  what is left. `--skip` keeps out packages an outside consumer still installs.
+
 ## Secrets required
 
 | Secret | Where | Notes |
