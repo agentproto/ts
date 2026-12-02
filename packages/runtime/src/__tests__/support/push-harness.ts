@@ -1,0 +1,650 @@
+/**
+ * Push-ingress end-to-end harness (shared test support, no network).
+ *
+ * Wires a fake GitHub and a fake edge to the REAL daemon HTTP server
+ * (`startHttpServer`), the real webhook sentinel provider / store / runtime,
+ * and a session double that collects the inbox. Everything runs on 127.0.0.1
+ * and in-process; nothing leaves the machine.
+ *
+ *   FakeGitHub ──hook POST──▶ FakeEdge ──▶ real daemon HTTP server ──▶ sentinel runtime ──▶ SessionDouble.inbox
+ *        ▲                                       │ journal (GET /inbound-journal)
+ *        └── `gh` runner (hooks, deliveries, pings, graphql, rate_limit) ◀── webhook provider
+ *
+ * ── API ────────────────────────────────────────────────────────────────────
+ *
+ * `createPushHarness(opts?)` → `PushHarness` (always `await h.stop()` in a `finally`).
+ *   opts.daemons      number of daemons behind the edge (default 1; each has its own
+ *                     store/runtime/inbox/journal — enables "several targets on one address")
+ *   opts.sessionId    session the first subscription targets (default "sess_1")
+ *   opts.hostname     public hostname of the edge (default "hooks.example.com")
+ *   opts.failSend     make the session double throw (see `session.failNext`)
+ *   opts.startClock   epoch ms the driven clock starts at (default 2026-01-01T00:00:00Z)
+ *
+ * PushHarness
+ *   .clock            driven clock: `now()`, `advance(ms)`. Fakes ONLY `Date` (timers and
+ *                     sockets stay real), so the journal, the provider and the server all
+ *                     see the same driven time. `stop()` restores it.
+ *   .github           FakeGitHub (below)
+ *   .edge             FakeEdge (below)
+ *   .daemons[]        PushDaemon: `{ port, baseUrl, store, runtime, hooks, provider, session,
+ *                     journal, journalUrl(), stop() }`
+ *   .daemon           `daemons[0]`
+ *   .session          `daemon.session` — inbox collector (`inbox: string[]`, `failNext(n)`)
+ *   .subscribe(subject, daemonIdx = 0, until?)
+ *                     create a webhook-provider sentinel on `subject` ("github:o/r#12");
+ *                     creates the repo hook on the fake GitHub through the real provider.
+ *   .hookFor(repo)    the hook record the provider persisted ({ key, secret, hookId, ... })
+ *   .journal(daemonIdx = 0)  GET /inbound-journal on that daemon (parsed JSON)
+ *
+ * FakeGitHub (also usable standalone as a `WebhookGhRunner` via `.gh`)
+ *   .gh               the `gh` runner handed to the provider; understands
+ *                     api repos/:r/hooks (GET list, POST, GET/PATCH/DELETE :id),
+ *                     hooks/:id/deliveries (list), deliveries/:did/attempts (redeliver),
+ *                     hooks/:id/pings, rate_limit, graphql, user, auth status.
+ *   .emit(repo, event, payload, { guid?, hookId? })
+ *                     build, sign (HMAC of the hook's secret) and POST a delivery to the
+ *                     hook's configured URL through the edge; records it in `deliveries`
+ *                     (status_code 0 when the edge is down) and returns the record.
+ *   .redeliver(guid)  what GitHub does on a redelivery: same guid, `redelivery: true`.
+ *   .ping(repo)       emit a `ping` delivery.
+ *   .deliveries(repo) delivery records, newest first (the shape GitHub's API returns).
+ *   .hooks            repo → hook rows (`config.url` etc.); `.setHookUrl(repo, url)` repoints it.
+ *   .calls            { graphql, rateLimit, hookApi, deliveryApi, total, log: string[] }
+ *   .rateLimit        { limit, remaining, resetAtMs } — graphql calls cost 1 each
+ *   .graphql          settable handler `(query, vars) => unknown` (default `{ data: {} }`)
+ *   .failApi(pattern, status, times?)  make matching `gh api` calls fail with an HTTP error
+ *
+ * FakeEdge — one public hostname fanned out to N targets
+ *   .route(hostname, targetBaseUrls[])  (the harness does this for you)
+ *   .setWeights([..]) deterministic split between targets (default: round-robin)
+ *   .down(i) / .up(i) mark one target unreachable / back; .cut() / .restore() the whole edge
+ *   .forward(url, { body, headers })  → { status, body } (status 0 + `error` on cut / unreachable)
+ *   .hits             per-target request counts
+ *
+ * Session double (`daemon.session`): satisfies the sentinel runtime registry;
+ *   `inbox` collects delivered texts; `failNext(n)` makes the next n sends throw
+ *   (the daemon then answers 5xx and journals the cause).
+ *
+ * Reuse: later steps add capabilities to the fakes (e.g. more GitHub endpoints) here, in
+ * this one file — don't fork a second copy in a test.
+ */
+
+import "../../sentinel-platform.js"
+
+import { createHmac, randomUUID } from "node:crypto"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+import { vi } from "vitest"
+import { createMcpServer } from "@agentproto/mcp-server"
+import {
+  createSentinelRuntime,
+  createSentinelStore,
+  createWebhookHookStore,
+  deliveryPreferenceFor,
+  singleMatch,
+  webhookSentinelProvider,
+  type Sentinel,
+  type SentinelRuntimeRegistry,
+  type SentinelSpec,
+  type SentinelStore,
+  type WebhookGhRunner,
+} from "@agentproto/sentinel"
+
+import { startHttpServer } from "../../http-server.js"
+import { createRuntimeEvents } from "../../events.js"
+import type { ConversationStore } from "../../conversations.js"
+import type { HeartbeatRunner } from "../../heartbeat.js"
+import { createInboundJournal, type InboundJournal } from "../../inbound-journal.js"
+import type { SessionMessage } from "../../session-message.js"
+import type { SendMessageResult } from "../../sessions.js"
+
+// ── Driven clock ───────────────────────────────────────────────────────────
+
+export interface DrivenClock {
+  now(): number
+  advance(ms: number): void
+  restore(): void
+}
+
+export function createDrivenClock(startMs = Date.UTC(2026, 0, 1)): DrivenClock {
+  vi.useFakeTimers({ toFake: ["Date"], now: startMs })
+  return {
+    now: () => Date.now(),
+    advance: ms => {
+      vi.setSystemTime(Date.now() + ms)
+    },
+    restore: () => {
+      vi.useRealTimers()
+    },
+  }
+}
+
+// ── Fake edge ──────────────────────────────────────────────────────────────
+
+export interface ForwardResult {
+  status: number
+  body: unknown
+  error?: string
+}
+
+export interface FakeEdge {
+  route(hostname: string, targets: readonly string[]): void
+  setWeights(weights: readonly number[]): void
+  down(targetIndex: number): void
+  up(targetIndex: number): void
+  cut(): void
+  restore(): void
+  forward(url: string, req: { body: string; headers: Record<string, string> }): Promise<ForwardResult>
+  readonly hits: number[]
+}
+
+export function createFakeEdge(): FakeEdge {
+  const routes = new Map<string, string[]>()
+  const downTargets = new Set<number>()
+  let weights: number[] | undefined
+  let cut = false
+  let cursor = 0
+  const hits: number[] = []
+
+  const pick = (n: number): number => {
+    if (weights) {
+      const total = weights.reduce((a, b) => a + b, 0)
+      let r = cursor++ % total
+      for (let i = 0; i < weights.length; i++) {
+        if (r < weights[i]!) return i
+        r -= weights[i]!
+      }
+    }
+    return cursor++ % n
+  }
+
+  return {
+    route: (hostname, targets) => {
+      routes.set(hostname, [...targets])
+      for (let i = hits.length; i < targets.length; i++) hits[i] = 0
+    },
+    setWeights: w => {
+      weights = [...w]
+    },
+    down: i => void downTargets.add(i),
+    up: i => void downTargets.delete(i),
+    cut: () => {
+      cut = true
+    },
+    restore: () => {
+      cut = false
+    },
+    hits,
+    async forward(url, req) {
+      const u = new URL(url)
+      const targets = routes.get(u.hostname)
+      if (cut || !targets || targets.length === 0) return { status: 0, body: null, error: cut ? "edge_down" : "no_route" }
+      const i = pick(targets.length)
+      if (downTargets.has(i)) return { status: 0, body: null, error: "target_down" }
+      hits[i] = (hits[i] ?? 0) + 1
+      try {
+        const res = await fetch(`${targets[i]}${u.pathname}${u.search}`, { method: "POST", headers: req.headers, body: req.body })
+        const text = await res.text()
+        let body: unknown = text
+        try {
+          body = JSON.parse(text)
+        } catch {
+          // keep text
+        }
+        return { status: res.status, body }
+      } catch (err) {
+        return { status: 0, body: null, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  }
+}
+
+// ── Fake GitHub ────────────────────────────────────────────────────────────
+
+export interface FakeDelivery {
+  id: number
+  guid: string
+  delivered_at: string
+  redelivery: boolean
+  duration: number
+  status: string
+  status_code: number
+  event: string
+  action: string | null
+  /** Not part of GitHub's list shape — kept so a redelivery can resend the same payload. */
+  repo: string
+  hookId: number
+  payload: string
+  /** The daemon's response body (for assertions). */
+  response: unknown
+}
+
+interface FakeHook {
+  id: number
+  name: "web"
+  active: boolean
+  events: string[]
+  config: { url: string; content_type: string; secret: string; insecure_ssl: string }
+}
+
+class GhHttpError extends Error {
+  constructor(readonly httpStatus: number, message?: string) {
+    super(`gh: ${message ?? "error"} (HTTP ${httpStatus})`)
+  }
+}
+
+export interface FakeGitHub {
+  readonly gh: WebhookGhRunner
+  emit(repo: string, event: string, payload: Record<string, unknown>, opts?: { guid?: string; hookId?: number }): Promise<FakeDelivery>
+  redeliver(guid: string): Promise<FakeDelivery>
+  ping(repo: string): Promise<FakeDelivery>
+  deliveries(repo: string): FakeDelivery[]
+  hooks(repo: string): FakeHook[]
+  setHookUrl(repo: string, url: string): void
+  deleteHook(repo: string): void
+  readonly calls: { graphql: number; rateLimit: number; hookApi: number; deliveryApi: number; total: number; log: string[] }
+  readonly rateLimit: { limit: number; remaining: number; resetAtMs: number }
+  graphql: (query: string, vars: Record<string, string>) => unknown
+  failApi(pattern: RegExp, status: number, times?: number): void
+}
+
+export function createFakeGitHub(edge: FakeEdge, clock: { now(): number } = { now: Date.now }): FakeGitHub {
+  const hooksByRepo = new Map<string, FakeHook[]>()
+  const deliveriesByRepo = new Map<string, FakeDelivery[]>()
+  let nextHookId = 1000
+  let nextDeliveryId = 1
+  const failures: { pattern: RegExp; status: number; times: number }[] = []
+  const calls = { graphql: 0, rateLimit: 0, hookApi: 0, deliveryApi: 0, total: 0, log: [] as string[] }
+  const rateLimit = { limit: 5000, remaining: 5000, resetAtMs: clock.now() + 3_600_000 }
+
+  const hookOf = (repo: string, id?: number): FakeHook | undefined => {
+    const list = hooksByRepo.get(repo) ?? []
+    return id === undefined ? list[0] : list.find(h => h.id === id)
+  }
+
+  async function send(repo: string, hook: FakeHook, event: string, payload: string, guid: string, redelivery: boolean, action: string | null): Promise<FakeDelivery> {
+    const sig = `sha256=${createHmac("sha256", hook.config.secret).update(payload).digest("hex")}`
+    const started = Date.now()
+    const res = await edge.forward(hook.config.url, {
+      body: payload,
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": event,
+        "x-github-delivery": guid,
+        "x-github-hook-id": String(hook.id),
+        "x-hub-signature-256": sig,
+        "user-agent": "GitHub-Hookshot/fake",
+      },
+    })
+    const rec: FakeDelivery = {
+      id: nextDeliveryId++,
+      guid,
+      delivered_at: new Date(clock.now()).toISOString(),
+      redelivery,
+      duration: Date.now() - started,
+      status: res.status >= 200 && res.status < 300 ? "OK" : res.status === 0 ? "Failed to connect" : `Invalid HTTP Response: ${res.status}`,
+      status_code: res.status,
+      event,
+      action,
+      repo,
+      hookId: hook.id,
+      payload,
+      response: res.body,
+    }
+    const list = deliveriesByRepo.get(repo) ?? []
+    list.unshift(rec)
+    deliveriesByRepo.set(repo, list)
+    return rec
+  }
+
+  const emit: FakeGitHub["emit"] = async (repo, event, payload, opts) => {
+    const hook = hookOf(repo, opts?.hookId)
+    if (!hook) throw new Error(`fake github: no hook on ${repo}`)
+    const action = typeof payload.action === "string" ? payload.action : null
+    return send(repo, hook, event, JSON.stringify(payload), opts?.guid ?? randomUUID(), false, action)
+  }
+
+  const findDelivery = (guid: string): FakeDelivery | undefined => {
+    for (const list of deliveriesByRepo.values()) {
+      const d = list.find(x => x.guid === guid)
+      if (d) return d
+    }
+    return undefined
+  }
+
+  const redeliverRec = async (d: FakeDelivery): Promise<FakeDelivery> => {
+    const hook = hookOf(d.repo, d.hookId)
+    if (!hook) throw new GhHttpError(404, "hook gone")
+    return send(d.repo, hook, d.event, d.payload, d.guid, true, d.action)
+  }
+
+  const gh: WebhookGhRunner = async (args, opts) => {
+    calls.total++
+    const a = [...args]
+    calls.log.push(a.join(" "))
+    if (a[0] === "auth" && a[1] === "status") return "Logged in"
+    if (a[0] !== "api") throw new Error(`fake gh: unsupported command ${a[0]}`)
+    let method = "GET"
+    let endpoint: string | undefined
+    for (let i = 1; i < a.length; i++) {
+      const x = a[i]!
+      if (x === "-X") method = a[++i]!
+      else if (x === "-H" || x === "--input" || x === "-f" || x === "-F" || x === "--jq" || x === "-q") i++
+      else if (!x.startsWith("-") && endpoint === undefined) endpoint = x
+    }
+    if (endpoint === undefined) throw new Error("fake gh: no endpoint")
+    for (const f of failures) {
+      if (f.times > 0 && f.pattern.test(`${method} ${endpoint}`)) {
+        f.times--
+        throw new GhHttpError(f.status)
+      }
+    }
+    if (endpoint === "user") return `HTTP/2 200\nx-ratelimit-remaining: ${rateLimit.remaining}\n\n{"login":"fake"}`
+    if (endpoint === "rate_limit") {
+      calls.rateLimit++
+      const r = { limit: rateLimit.limit, remaining: rateLimit.remaining, reset: Math.floor(rateLimit.resetAtMs / 1000), used: rateLimit.limit - rateLimit.remaining }
+      return JSON.stringify({ resources: { core: r, graphql: r }, rate: r })
+    }
+    if (endpoint === "graphql") {
+      calls.graphql++
+      if (rateLimit.remaining <= 0) throw new GhHttpError(403, "API rate limit exceeded")
+      rateLimit.remaining--
+      const vars: Record<string, string> = {}
+      let query = ""
+      for (let i = 1; i < a.length; i++) {
+        if (a[i] === "-f" || a[i] === "-F") {
+          const [k, ...rest] = a[++i]!.split("=")
+          if (k === "query") query = rest.join("=")
+          else vars[k!] = rest.join("=")
+        }
+      }
+      return JSON.stringify(fake.graphql(query, vars))
+    }
+    const m = endpoint.match(/^repos\/([^/]+\/[^/]+)\/hooks(?:\/(\d+))?(?:\/(deliveries|pings))?(?:\/(\d+))?(?:\/(attempts))?$/)
+    if (!m) throw new GhHttpError(404, `fake gh: unrouted ${method} ${endpoint}`)
+    const [, repo, idStr, sub, did, attempts] = m as unknown as [string, string, string | undefined, "deliveries" | "pings" | undefined, string | undefined, string | undefined]
+    calls.hookApi++
+    if (!idStr) {
+      if (method === "POST") {
+        const body = JSON.parse(opts?.input ?? "{}") as Partial<FakeHook>
+        const hook: FakeHook = {
+          id: nextHookId++,
+          name: "web",
+          active: body.active ?? true,
+          events: body.events ?? [],
+          config: { url: "", content_type: "json", secret: "", insecure_ssl: "0", ...(body.config ?? {}) },
+        }
+        hooksByRepo.set(repo, [...(hooksByRepo.get(repo) ?? []), hook])
+        return JSON.stringify(redact(hook))
+      }
+      return JSON.stringify((hooksByRepo.get(repo) ?? []).map(redact))
+    }
+    const hook = hookOf(repo, Number(idStr))
+    if (!hook) throw new GhHttpError(404, "Not Found")
+    if (!sub) {
+      if (method === "DELETE") {
+        hooksByRepo.set(repo, (hooksByRepo.get(repo) ?? []).filter(h => h.id !== hook.id))
+        return ""
+      }
+      if (method === "PATCH") {
+        const body = JSON.parse(opts?.input ?? "{}") as Partial<FakeHook>
+        if (body.config) hook.config = { ...hook.config, ...body.config }
+        if (body.events) hook.events = body.events
+        if (body.active !== undefined) hook.active = body.active
+      }
+      return JSON.stringify(redact(hook))
+    }
+    if (sub === "pings") {
+      calls.deliveryApi++
+      await send(repo, hook, "ping", JSON.stringify({ zen: "Keep it logically awesome.", hook_id: hook.id }), randomUUID(), false, null)
+      return ""
+    }
+    // deliveries
+    calls.deliveryApi++
+    if (!did) {
+      return JSON.stringify((deliveriesByRepo.get(repo) ?? []).filter(d => d.hookId === hook.id).map(({ payload: _p, response: _r, repo: _repo, hookId: _h, ...row }) => row))
+    }
+    const target = (deliveriesByRepo.get(repo) ?? []).find(d => d.id === Number(did))
+    if (!target) throw new GhHttpError(404, "Not Found")
+    if (attempts && method === "POST") {
+      await redeliverRec(target)
+      return "{}"
+    }
+    return JSON.stringify(target)
+  }
+
+  const fake: FakeGitHub = {
+    gh,
+    emit,
+    redeliver: async guid => {
+      const d = findDelivery(guid)
+      if (!d) throw new Error(`fake github: unknown delivery ${guid}`)
+      return redeliverRec(d)
+    },
+    ping: async repo => {
+      const hook = hookOf(repo)
+      if (!hook) throw new Error(`fake github: no hook on ${repo}`)
+      return send(repo, hook, "ping", JSON.stringify({ zen: "Keep it logically awesome.", hook_id: hook.id }), randomUUID(), false, null)
+    },
+    deliveries: repo => [...(deliveriesByRepo.get(repo) ?? [])],
+    hooks: repo => [...(hooksByRepo.get(repo) ?? [])],
+    setHookUrl: (repo, url) => {
+      const h = hookOf(repo)
+      if (!h) throw new Error(`fake github: no hook on ${repo}`)
+      h.config.url = url
+    },
+    deleteHook: repo => {
+      hooksByRepo.set(repo, [])
+    },
+    calls,
+    rateLimit,
+    graphql: () => ({ data: {} }),
+    failApi: (pattern, status, times = 1) => {
+      failures.push({ pattern, status, times })
+    },
+  }
+  return fake
+}
+
+function redact(h: FakeHook): FakeHook {
+  return { ...h, config: { ...h.config, secret: "********" } }
+}
+
+// ── Session double ─────────────────────────────────────────────────────────
+
+export interface SessionDouble {
+  readonly inbox: string[]
+  readonly registry: SentinelRuntimeRegistry
+  failNext(n?: number): void
+}
+
+export function createSessionDouble(): SessionDouble {
+  const inbox: string[] = []
+  let failures = 0
+  return {
+    inbox,
+    failNext: (n = 1) => {
+      failures = n
+    },
+    registry: {
+      async sendMessage(msg: SessionMessage): Promise<SendMessageResult> {
+        if (failures > 0) {
+          failures--
+          throw new Error("session unavailable")
+        }
+        inbox.push(msg.text)
+        return { messageId: `m${inbox.length}`, delivered: { via: "turn" }, queued: false, urgencyApplied: "next-turn" }
+      },
+    },
+  }
+}
+
+// ── Daemon (real HTTP server) ──────────────────────────────────────────────
+
+export interface PushDaemon {
+  port: number
+  baseUrl: string
+  store: SentinelStore
+  runtime: ReturnType<typeof createSentinelRuntime>
+  hooks: ReturnType<typeof createWebhookHookStore>
+  provider: ReturnType<typeof webhookSentinelProvider>
+  session: SessionDouble
+  journal: InboundJournal
+  journalUrl(query?: string): string
+  stop(): Promise<void>
+}
+
+async function startPushDaemon(github: FakeGitHub, publicOrigin: string): Promise<PushDaemon> {
+  const hooks = createWebhookHookStore({ persist: false })
+  const provider = webhookSentinelProvider({
+    gh: github.gh,
+    hooks,
+    publicUrl: () => ({ url: publicOrigin, stable: true, source: "env" }),
+  })
+  const store = createSentinelStore({ persist: false })
+  const session = createSessionDouble()
+  const resolveProvider = async (slug: string) => (slug === "webhook" ? provider : null)
+  const runtime = createSentinelRuntime({
+    store,
+    registry: session.registry,
+    resolveProvider,
+    isSessionAlive: () => true,
+    restartSession: async id => id,
+    log: () => {},
+  })
+  const journal = createInboundJournal({ persist: false, nowMs: () => Date.now() })
+  const port = await freePort()
+  const http = await startHttpServer({
+    port,
+    auth: { mode: "none" },
+    sentinels: { store, resolveProvider, isSessionAlive: () => true, runtime },
+    inboundJournal: journal,
+    mcpServerFactory: async () => (await createMcpServer({ specs: [], name: "main", version: "0" })).server,
+    conversations: noopConversations(),
+    events: createRuntimeEvents(),
+    heartbeat: noopHeartbeat(),
+    meta: { workspace: process.cwd(), registered: [] },
+  })
+  const baseUrl = `http://127.0.0.1:${port}`
+  return {
+    port,
+    baseUrl,
+    store,
+    runtime,
+    hooks,
+    provider,
+    session,
+    journal,
+    journalUrl: q => `${baseUrl}/inbound-journal${q ? `?${q}` : ""}`,
+    stop: () => http.stop(),
+  }
+}
+
+// ── Harness ────────────────────────────────────────────────────────────────
+
+export interface PushHarnessOptions {
+  daemons?: number
+  sessionId?: string
+  hostname?: string
+  startClock?: number
+}
+
+export interface PushHarness {
+  clock: DrivenClock
+  github: FakeGitHub
+  edge: FakeEdge
+  daemons: PushDaemon[]
+  daemon: PushDaemon
+  session: SessionDouble
+  subscribe(subject: string, daemonIdx?: number, until?: SentinelSpec["until"]): Promise<Sentinel>
+  hookFor(repo: string, daemonIdx?: number): ReturnType<PushDaemon["hooks"]["getByRepo"]>
+  journal(daemonIdx?: number): Promise<{ window: { coversSince: number; entries: number }; delivery?: { id: string; class: string } }>
+  stop(): Promise<void>
+}
+
+export async function createPushHarness(opts: PushHarnessOptions = {}): Promise<PushHarness> {
+  const clock = createDrivenClock(opts.startClock)
+  const hostname = opts.hostname ?? "hooks.example.com"
+  const edge = createFakeEdge()
+  const github = createFakeGitHub(edge, clock)
+  const daemons: PushDaemon[] = []
+  try {
+    for (let i = 0; i < (opts.daemons ?? 1); i++) daemons.push(await startPushDaemon(github, `https://${hostname}`))
+  } catch (err) {
+    clock.restore()
+    await Promise.all(daemons.map(d => d.stop()))
+    throw err
+  }
+  edge.route(hostname, daemons.map(d => d.baseUrl))
+  const sessionId = opts.sessionId ?? "sess_1"
+
+  return {
+    clock,
+    github,
+    edge,
+    daemons,
+    daemon: daemons[0]!,
+    session: daemons[0]!.session,
+    async subscribe(subject, daemonIdx = 0, until = { kind: "never" }) {
+      const d = daemons[daemonIdx]!
+      const spec: SentinelSpec = {
+        match: singleMatch(subject),
+        until,
+        target: { kind: "session", sessionId, urgency: "next-turn" },
+        provider: "webhook",
+      }
+      const handle = await d.provider.create(spec, deliveryPreferenceFor(d.provider, 15_000))
+      return d.store.create({ spec, provider: "webhook", handle })
+    },
+    hookFor: (repo, daemonIdx = 0) => daemons[daemonIdx]!.hooks.getByRepo(repo),
+    async journal(daemonIdx = 0) {
+      return (await fetch(daemons[daemonIdx]!.journalUrl())).json() as never
+    },
+    async stop() {
+      clock.restore()
+      await Promise.all(daemons.map(d => d.stop()))
+    },
+  }
+}
+
+// ── helpers ────────────────────────────────────────────────────────────────
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer()
+    srv.once("error", reject)
+    srv.listen(0, "127.0.0.1", () => {
+      const port = (srv.address() as AddressInfo).port
+      srv.close(() => resolve(port))
+    })
+  })
+}
+
+function noopConversations(): ConversationStore {
+  return {
+    async open() {},
+    async appendTurn() {},
+    async read() {
+      return { meta: {} as never, turns: [] }
+    },
+    async list() {
+      return []
+    },
+    pathFor: (id: string) => id,
+  }
+}
+
+function noopHeartbeat(): HeartbeatRunner {
+  return { start() {}, stop() {}, async fireNow() {} }
+}
+
+/** A merged-PR payload for `repo` / `number` (the T1 nominal event). */
+export function prMergedPayload(repo: string, number: number, by = "alice"): Record<string, unknown> {
+  return {
+    action: "closed",
+    number,
+    pull_request: { number, title: "t", html_url: `https://github.com/${repo}/pull/${number}`, merged: true, head: { sha: "s1" } },
+    repository: { full_name: repo },
+    sender: { login: by },
+  }
+}
