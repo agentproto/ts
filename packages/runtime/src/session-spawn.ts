@@ -59,6 +59,7 @@ import {
   workspaceRemotePort,
 } from "./workspaces-config.js"
 import { loadConfig } from "./config.js"
+import { recordSandboxSpawnAuth } from "./sandbox-spawn-auth.js"
 import { resolveWorktreeIdentity } from "./worktree-identity.js"
 import type { OrchestratorScope } from "./orchestrator-gateway.js"
 import type { WebhookNotifier } from "./webhook-notifier.js"
@@ -6916,6 +6917,10 @@ async function spawnAgentSessionOnce(
         })
       }
       agentSession = booted.agentSession
+      // Remember (in memory only) what auth the box was handed, so a restart
+      // re-sends exactly that, or nothing (#3071). A host-resolved spec is
+      // re-resolved by the restart itself, so only the raw/none case is kept.
+      if (!authSpec) recordSandboxSpawnAuth(mintedSessionId, input.auth)
       commandPreview = booted.commandPreview
       sandboxId = booted.sandboxId
       sandboxProvider = booted.provider

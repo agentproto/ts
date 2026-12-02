@@ -123,6 +123,7 @@ import { preCompactCommandFor } from "./native-hooks-defaults.js"
 import { permissionAllowFor } from "./permission-grants.js"
 import { revokeSessionTokens } from "./session-credentials.js"
 import { mintRemoteParentForBox, revokeParentRelayGrant } from "./parent-relay.js"
+import { getSandboxSpawnAuth, moveSandboxSpawnAuth } from "./sandbox-spawn-auth.js"
 import { sandboxConfigForReattach } from "./sandbox-session-holder.js"
 import { recordSandboxBoot, recordSessionDetach } from "./sandbox-ledger.js"
 import { createBoxLoginRefresher, type BoxLoginRefreshOutcome } from "./box-login-bridge.js"
@@ -1363,6 +1364,13 @@ async function restartAgentSessionOnce(
   let authSpec: ResolvedAuthSpec | undefined
   let authEcho: AuthEcho | undefined
   let accessProfileEcho: SessionAccessProfileEcho | undefined = prev.accessProfile
+  // A sandbox session spawned WITHOUT a host-resolved auth spec keeps the exact
+  // auth it was spawned with (or none): re-deriving a mode from the descriptor
+  // echo invents an api-key mode the spawn never had, and the host never held
+  // the credential to begin with (#3071). Not used when the restart names a
+  // new access profile.
+  const carriedSpawnAuth =
+    sandboxId !== undefined && accessOverrideRef === undefined ? getSandboxSpawnAuth(prev.id) : undefined
   if (accessOverrideRef !== undefined) {
     // ── access override: switch billing to a NAMED profile (R1 money bug) ──
     // This is the whole point of the money-safety fix: a restart requesting a
@@ -1452,7 +1460,7 @@ async function restartAgentSessionOnce(
       method: profile.method,
       ...(subaccount ? { subaccount: subaccount.pin } : {}),
     }
-  } else if (resolved?.authDescriptor) {
+  } else if (resolved?.authDescriptor && carriedSpawnAuth === undefined) {
     // Base mode path (no explicit `access` override): re-resolve billing-auth.
     // When the prior session was pinned to a named profile, pass its profileRef
     // so `resolveResumeAuth` re-reads the CURRENT credential from the keychain
@@ -2166,13 +2174,17 @@ async function restartAgentSessionOnce(
         ...(sandboxMcpServers ? { mcpServers: toBoxMcpServerMounts(sandboxMcpServers) } : {}),
         // BOX-LOGIN BRIDGE: stamp `loginFile` ONLY on a copy that actually
         // landed — the stamp is what tells the box's verify the file exists.
-        ...(authSpec
-          ? {
-              auth: boxLoginUpload
-                ? { ...sandboxAuthForBox(authSpec, authEcho), loginFile: true }
-                : sandboxAuthForBox(authSpec, authEcho),
-            }
-          : {}),
+        ...(carriedSpawnAuth
+          ? carriedSpawnAuth.auth
+            ? { auth: carriedSpawnAuth.auth }
+            : {}
+          : authSpec
+            ? {
+                auth: boxLoginUpload
+                  ? { ...sandboxAuthForBox(authSpec, authEcho), loginFile: true }
+                  : sandboxAuthForBox(authSpec, authEcho),
+              }
+            : {}),
       })
       remoteSessionId = remoteDesc.id
       boxSpawnEnforcedPostures = boxSpawnEnforcedPosturesOf(remoteDesc)
@@ -2454,7 +2466,13 @@ async function restartAgentSessionOnce(
       ...(effEffort ? { effort: effEffort } : {}),
       ...(prev.label ? { label: prev.label } : {}),
       ...(bootPreflightFor(rung)?.length ? { preflight: bootPreflightFor(rung) } : {}),
-      ...(authSpec ? { auth: sandboxAuthForBox(authSpec, authEcho), authSpec } : {}),
+      ...(carriedSpawnAuth
+        ? carriedSpawnAuth.auth
+          ? { auth: carriedSpawnAuth.auth }
+          : {}
+        : authSpec
+          ? { auth: sandboxAuthForBox(authSpec, authEcho), authSpec }
+          : {}),
       // The saved conversation store is extracted into the box before the
       // adapter starts, and its id is the box `agent_start`'s resume target.
       ...(adapterStoreArchive ? { adapterStoreRestore: { restoreFrom: adapterStoreArchive } } : {}),
@@ -2631,6 +2649,7 @@ async function restartAgentSessionOnce(
     },
   ): SessionDescriptor => {
     const { agentSession, deliveryTarget } = box
+    if (carriedSpawnAuth) moveSandboxSpawnAuth(prev.id, restartedSessionId)
     const boxPreflight = box.preflight ?? prev.preflight
     const desc = registry.spawnAgent({
       id: restartedSessionId,

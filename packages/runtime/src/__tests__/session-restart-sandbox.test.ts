@@ -37,6 +37,7 @@ import {
 import { clearParentRelayGrants, relayTokenForSession, resolveParentRelayGrant } from "../parent-relay.js"
 import { readSandboxLedger, recordSandboxBoot } from "../sandbox-ledger.js"
 import { defaultPreflightRegistry } from "../sandbox-preflight.js"
+import { forgetSandboxSpawnAuth, getSandboxSpawnAuth, recordSandboxSpawnAuth } from "../sandbox-spawn-auth.js"
 
 const wsConfigState = vi.hoisted(() => ({
   value: { version: 1, workspaces: [] } as import("../workspaces-config.js").WorkspacesConfig,
@@ -104,7 +105,7 @@ function makeFakeCliResolver(): AgentAdapterResolver {
  *  fresh, so the host sees a blank answer and flags the fallback. */
 async function bootReconnectableBox(
   receivedStarts: Array<Record<string, unknown>>,
-  opts: { rejectResumeIds?: boolean } = {},
+  opts: { rejectResumeIds?: boolean; boxAuth?: boolean } = {},
 ): Promise<{
   provider: SandboxProvider
   gateway: GatewayHandle
@@ -125,8 +126,16 @@ async function bootReconnectableBox(
       if (slug !== "fake-cli") return null
       return {
         commandPreview: "fake-cli (box test double)",
+        // An adapter that declares billing auth, like opencode/claude-code:
+        // the box resolves the spec and the driver fails an engaged spec that
+        // has no credential (`missing_auth_credential`).
+        ...(opts.boxAuth ? { authDescriptor: { provider: "anthropic" as const, authEnforce: "when-configured" as const } } : {}),
         async startSession(args): Promise<AgentSessionLike> {
           receivedStarts.push(args as Record<string, unknown>)
+          const spec = (args as { auth?: { explicit?: boolean; enforce?: string; credential?: string } }).auth
+          if (opts.boxAuth && spec && (spec.explicit || spec.enforce === "always") && !spec.credential) {
+            throw new Error("missing_auth_credential at opts.auth.credential")
+          }
           if (opts.rejectResumeIds && args.resumeSessionId) {
             // The ACP-level rejection shape (RESUME_ID_REJECTED_RE) — same
             // "Resource not found" the local restart tests use.
@@ -1488,5 +1497,89 @@ describe("restartAgentSession on a sandboxed session", () => {
         expect(boots.count).toBe(0)
       })
     })
+  })
+})
+
+// #3071 - a restarted sandbox session keeps the exact auth semantics of its
+// spawn: the host must not re-derive an auth mode from the descriptor echo
+// (the host never held the credential, the box did).
+describe("restartAgentSession keeps the spawn's auth on a sandboxed session (#3071)", () => {
+  const receivedStarts: Array<Record<string, unknown>> = []
+  let box: Awaited<ReturnType<typeof bootReconnectableBox>>
+  let registry: SessionsRegistry
+  let hostWorkspace: string
+
+  afterEach(async () => {
+    registry.shutdown()
+    await box.gateway.stop()
+    await rm(hostWorkspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+    await rm(box.workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+  })
+
+  /** A host adapter that declares billing auth (as opencode/claude-code do), so
+   *  the pre-fix restart re-derived an api-key mode from the echo. */
+  async function setupAuth(
+    spawnAuth: { auth?: import("../spawn-defaults.js").DefaultsAdapterAuthConfig } | "none-recorded",
+  ) {
+    receivedStarts.length = 0
+    box = await bootReconnectableBox(receivedStarts, { boxAuth: true })
+    hostWorkspace = await mkdtemp(join(tmpdir(), "agentproto-sbx-restart-auth-"))
+    registry = createSessionsRegistry({ persist: false, transcriptDir: join(hostWorkspace, "transcripts") })
+    const prev = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/home/user",
+      agentSession: fakeAgentSession("box"),
+      adapterSlug: "fake-cli",
+      commandPreview: "sandbox:fake → fake-cli",
+      remote: true,
+      sandboxId: "sbx_prev_auth",
+      sandboxTeardown: "pause",
+      auth: {
+        mode: "api-key",
+        fingerprint: "api-key · sk-…OLD1",
+        provider: "anthropic",
+        credentialSource: "explicit-config",
+        setEnv: "ANTHROPIC_API_KEY",
+      },
+    })
+    registry.kill(prev.id)
+    if (spawnAuth !== "none-recorded") recordSandboxSpawnAuth(prev.id, spawnAuth.auth)
+    const { providerResolver } = makeResolver(box)
+    const resolver: AgentAdapterResolver = async slug =>
+      slug === "fake-cli"
+        ? {
+            commandPreview: "fake-cli (host test double)",
+            authDescriptor: { provider: "anthropic", authEnforce: "always" },
+            async startSession(): Promise<AgentSessionLike> {
+              throw new Error("LOCAL SPAWN MUST NOT HAPPEN for a sandbox session restart")
+            },
+          }
+        : null
+    return { prev, resolver, providerResolver }
+  }
+
+  it("a spawn with no credential restarts with no auth: no api-key mode is invented", async () => {
+    const { prev, resolver, providerResolver } = await setupAuth({})
+    const result = await restartAgentSession(registry, resolver, prev, { resolveSandboxProvider: providerResolver })
+    expect(receivedStarts).toHaveLength(1)
+    // The box resolved its own ambient (non-explicit) spec, as for the spawn.
+    expect(receivedStarts[0]?.auth).toMatchObject({ explicit: false })
+    expect(receivedStarts[0]?.auth).not.toHaveProperty("credential")
+    // The record follows the session to its new id; the dead id's is dropped.
+    expect(getSandboxSpawnAuth(result.desc.id)).toEqual({})
+    expect(getSandboxSpawnAuth(prev.id)).toBeUndefined()
+    forgetSandboxSpawnAuth(result.desc.id)
+  })
+
+  it("a spawn with an api key re-sends that key to the box on restart", async () => {
+    const { prev, resolver, providerResolver } = await setupAuth({
+      auth: { mode: "api-key", apiKey: "sk-test-spawn-key-1234" },
+    })
+    const result = await restartAgentSession(registry, resolver, prev, { resolveSandboxProvider: providerResolver })
+    expect(receivedStarts).toHaveLength(1)
+    expect(JSON.stringify(receivedStarts[0]?.auth ?? null)).toContain("sk-test-spawn-key-1234")
+    // Never persisted on the restarted descriptor: only the echo.
+    expect(JSON.stringify(registry.get(result.desc.id)?.desc ?? result.desc)).not.toContain("sk-test-spawn-key-1234")
+    forgetSandboxSpawnAuth(result.desc.id)
   })
 })
