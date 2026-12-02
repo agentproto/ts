@@ -405,7 +405,7 @@ async function main() {
   result.totalCostUsd = Object.values(result.adapters).reduce((sum, a) => sum + (a.costUsd ?? 0), 0)
   const knownPath = join(REPO_ROOT, "scripts", "conformance", "known-failures.json")
   const known = existsSync(knownPath) ? readKnownFailures(JSON.parse(readFileSync(knownPath, "utf8"))) : []
-  result.cells = applyKnownFailures(result.cells, known)
+  result.cells = applyKnownFailures(result.cells, known, result.placement)
   result.staleKnownFailures = known
     .filter((k) => result.cells.some((c) => c.adapter === k.adapter && c.scenario === k.scenario && c.status === "pass"))
     .map((k) => ({ adapter: k.adapter, scenario: k.scenario, issue: k.issue }))

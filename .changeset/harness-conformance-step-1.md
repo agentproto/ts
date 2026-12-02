@@ -1,7 +1,6 @@
 ---
 "@agentproto/sandbox-e2b": minor
 "@agentproto/runtime": patch
-"@agentproto/cli": patch
 "@agentproto/adapter-opencode": patch
 ---
 

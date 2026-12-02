@@ -716,6 +716,7 @@ export async function c23Resume(ctx) {
   if (restarted?.error) return fail(typeof restarted.error === "string" ? restarted.error : JSON.stringify(restarted))
   // session_restart returns the NEW session (the old id is superseded).
   const id = restarted?.id ?? restarted?.sessionId ?? s.id
+  if (id !== s.id) ctx.sessions.push(id)
   ctx.shared.main = { ...s, id }
   const t = await promptTurn(ctx, id, "What was the code word I asked you to remember? Reply with only the code word.")
   const evidence = { secret: ctx.shared.secret, reply: t.text.trim().slice(0, 120) }

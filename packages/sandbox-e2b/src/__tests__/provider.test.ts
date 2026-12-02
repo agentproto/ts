@@ -405,6 +405,16 @@ describe("e2bSandboxProvider.boot", () => {
       expect(sandbox.kill).toHaveBeenCalled()
     })
 
+    it("rejects a malformed upload entry instead of dropping it silently", async () => {
+      const write = vi.fn()
+      sandboxCreateMock.mockResolvedValue(fakeSandbox({ files: { write } }))
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await expect(
+        e2bSandboxProvider.boot({ provider: "e2b", config: { uploads: [{ from: `${root}/bundle.tar`, too: "/tmp/x" }] } }, { env: {} }),
+      ).rejects.toThrow(/config\.uploads\[0\] needs string "from" and "to"/)
+      expect(write).not.toHaveBeenCalled()
+    })
+
     it("refuses every upload when the daemon has no AGENTPROTO_SANDBOX_UPLOAD_ROOT", async () => {
       vi.stubEnv("AGENTPROTO_SANDBOX_UPLOAD_ROOT", "")
       const write = vi.fn()

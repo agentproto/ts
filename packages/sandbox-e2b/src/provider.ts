@@ -220,14 +220,16 @@ interface E2bSandboxConfig {
 }
 
 function readUploads(value: unknown): Array<{ from: string; to: string }> | undefined {
-  if (!Array.isArray(value)) return undefined
-  const uploads = value.filter(
-    (u): u is { from: string; to: string } =>
-      u !== null &&
-      typeof u === "object" &&
-      typeof (u as { from?: unknown }).from === "string" &&
-      typeof (u as { to?: unknown }).to === "string",
-  )
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) throw new Error("e2b: config.uploads must be an array of { from, to }")
+  const uploads = value.map((u, i) => {
+    const from = (u as { from?: unknown } | null)?.from
+    const to = (u as { to?: unknown } | null)?.to
+    if (typeof from !== "string" || typeof to !== "string" || from === "" || to === "") {
+      throw new Error(`e2b: config.uploads[${i}] needs string "from" and "to" paths`)
+    }
+    return { from, to }
+  })
   return uploads.length > 0 ? uploads : undefined
 }
 

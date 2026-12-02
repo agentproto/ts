@@ -340,9 +340,9 @@ export function readKnownFailures(entries) {
 }
 
 /** Stamp `knownIssue` on the fail cells a known failure covers. Pure. */
-export function applyKnownFailures(cells, known) {
+export function applyKnownFailures(cells, known, placement) {
   return cells.map((c) => {
-    const hit = known.find((k) => k.adapter === c.adapter && k.scenario === c.scenario && c.status === "fail" && k.re.test(c.error ?? ""))
+    const hit = known.find((k) => (!k.placement || k.placement === placement) && k.adapter === c.adapter && k.scenario === c.scenario && c.status === "fail" && k.re.test(c.error ?? ""))
     return hit ? { ...c, knownIssue: hit.issue } : c
   })
 }

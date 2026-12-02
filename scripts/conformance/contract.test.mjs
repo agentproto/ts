@@ -169,3 +169,10 @@ test("a known failure stays fail in the matrix but does not fail the gate; an en
   const md = renderMatrix({ contractVersion: 1, placement: "e2b", startedAt: "", cells: [cells[0]], gate: gateVerdict([cells[0]]) })
   assert.match(md, /\*\*FAIL\*\* \(known: 1\)/)
 })
+
+test("a known failure scoped to a placement does not absorb the same error elsewhere", () => {
+  const known = readKnownFailures([{ adapter: "opencode", scenario: "C24", match: "was not applied", placement: "e2b", issue: "https://github.com/agentproto/ts/issues/1" }])
+  const cell = makeCell({ adapter: "opencode", scenario: "C24", status: "fail", error: "agent_set_model x was not applied: not-supported" })
+  assert.equal(applyKnownFailures([cell], known, "e2b")[0].knownIssue, "https://github.com/agentproto/ts/issues/1")
+  assert.equal(applyKnownFailures([cell], known, "local")[0].knownIssue, undefined)
+})

@@ -112,7 +112,8 @@ jobs:
   conformance:
     name: Conformance (e2b)
     needs: plan
-    if: needs.plan.outputs.adapters != ''
+    # Secrets are not exposed to fork PRs: the suite cannot boot a box there.
+    if: needs.plan.outputs.adapters != '' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -172,7 +173,9 @@ jobs:
           ADAPTERS: ${{ needs.plan.outputs.adapters }}
           RESULT: ${{ needs.conformance.result }}
           PLAN: ${{ needs.plan.result }}
+          SAME_REPO: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           if [ "$PLAN" != "success" ]; then echo "plan failed"; exit 1; fi
           if [ -z "$ADAPTERS" ]; then echo "no conformance lane affected"; exit 0; fi
+          if [ "$RESULT" = "skipped" ] && [ "$SAME_REPO" != "true" ]; then echo "fork PR: no secrets, conformance not run"; exit 0; fi
           if [ "$RESULT" != "success" ]; then echo "conformance: $RESULT"; exit 1; fi
