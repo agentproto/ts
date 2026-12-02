@@ -48,6 +48,8 @@ export type IngressAlertKind =
   | "ingress.recovered"
   | "ingress.ownership_lost"
   | "ingress.internal_errors"
+  /** History the source could not give back after an outage (retention exceeded). */
+  | "ingress.gap"
 
 export interface IngressAlert {
   kind: IngressAlertKind

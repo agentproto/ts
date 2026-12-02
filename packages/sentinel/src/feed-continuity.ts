@@ -46,6 +46,11 @@ export interface FeedContinuityOptions {
   adapter(feed: FeedRecord): SourceFeedCapabilities | undefined | Promise<SourceFeedCapabilities | undefined>
   /** The adapter able to snapshot the feed's scope (the poller's). */
   snapshotAdapter?(feed: FeedRecord): SourceFeedCapabilities | undefined | Promise<SourceFeedCapabilities | undefined>
+  /** True while the daemon is still relaunching its autostart tunnels: a missing
+   *  address is then not a lost one, whatever evaluation asks. */
+  restoring?(): boolean
+  /** Why there is no address when it is more than "none designated" (several candidates). */
+  noAddressReason?(): string | undefined
   /** Is a public address designated right now (pinned URL, config, or an active tunnel)? */
   hasAddress(): boolean
   /** Does the designated address provably reach this daemon? Absent = assume yes. */
@@ -71,6 +76,8 @@ export type ContinuityAction = "poll-only" | "degraded" | "caught-up" | "waiting
 export interface ContinuityResult {
   feedKey: string
   action: ContinuityAction
+  /** For `waiting`: what the feed waits for. */
+  reason?: "no-address" | "unproven"
   /** `redelivered` count of the catch-up check, when one ran. */
   redelivered?: number
   gap?: FeedGap
@@ -79,8 +86,9 @@ export interface ContinuityResult {
 export interface FeedContinuity {
   /** A verified request just reached this feed's ingress. */
   noteIngress(feedKey: string): void
-  /** Evaluate every feed that has subscribers (boot, tunnel change, proof change). */
-  evaluate(): Promise<ContinuityResult[]>
+  /** Evaluate every feed that has subscribers (boot, tunnel change, proof change). At `boot`
+   *  a feed that looks healthy on paper is caught up too: the daemon may have been down. */
+  evaluate(options?: { boot?: boolean }): Promise<ContinuityResult[]>
   /** Recover one feed's history now. */
   catchUp(feedKey: string): Promise<ContinuityResult>
   /** Whether a feed's push address is known to be down (feeds the supervisor's `hold`). */
@@ -182,14 +190,22 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
     return { feedKey, action: "caught-up", ...(redelivered !== undefined ? { redelivered } : {}), ...(gap ? { gap } : {}) }
   }
 
-  async function evaluateFeed(feed: FeedRecord, prepare: () => Promise<void>): Promise<ContinuityResult> {
+  async function evaluateFeed(feed: FeedRecord, prepare: () => Promise<void>, boot: boolean): Promise<ContinuityResult> {
     const key = feed.key
     if (!opts.hasAddress()) {
       caughtUpFor.delete(key)
+      // A late address after a boot pass that found none is a fresh (non-boot)
+      // evaluation, not a boot: the feed then follows its normal supervision, which
+      // redelivers what the source lists as failed or absent since the last check.
+      // The boot-only catch-up exists for a daemon that was itself stopped, which a
+      // later trigger cannot tell apart from a tunnel that only came up late.
       if (hadPush(feed)) {
+        // At boot, or while the autostart tunnels are still being relaunched, the address
+        // may simply not be back yet: not a lost address.
+        if (boot || opts.restoring?.()) return { feedKey: key, action: "waiting", reason: "no-address" }
         // The address was ours and is gone: certain, so no waiting for a check.
         if (feed.state === "degraded" || feed.state === "poll-only") return { feedKey: key, action: "unchanged" }
-        opts.supervisor.degradeNow(key, "the designated public address is gone (tunnel down or removed)")
+        opts.supervisor.degradeNow(key, opts.noAddressReason?.() ?? "the designated public address is gone (tunnel down or removed)")
         return { feedKey: key, action: "degraded" }
       }
       // Nothing to push to, nothing to lose: shown as it is, never alerted.
@@ -204,8 +220,8 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
     let current = feed
     if (current.state === "poll-only") current = setState(key, "degraded") ?? current
     const needsRecovery = current.state === "degraded" || current.state === "recovering" || current.state === "suspect"
-    if (!needsRecovery) return { feedKey: key, action: "unchanged" }
-    if (opts.addressProven && !opts.addressProven()) return { feedKey: key, action: "waiting" }
+    if (!needsRecovery && !(boot && hadPush(current))) return { feedKey: key, action: "unchanged" }
+    if (opts.addressProven && !opts.addressProven()) return { feedKey: key, action: "waiting", reason: "unproven" }
 
     // Proof first, then re-point, then history.
     const stamp = `${current.state}@${current.stateSince}`
@@ -233,7 +249,7 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
       lastWrite.set(feedKey, now)
       opts.feeds.put({ ...feed, lastIngressAt: iso(now) })
     },
-    async evaluate() {
+    async evaluate(options) {
       const out: ContinuityResult[] = []
       // Attach and re-point are global: once per evaluation, however many feeds recover.
       let prepared: Promise<void> | undefined
@@ -248,7 +264,7 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
         })())
       for (const feed of opts.feeds.list()) {
         if (feed.subscribers.length === 0) continue
-        out.push(await evaluateFeed(feed, prepare))
+        out.push(await evaluateFeed(feed, prepare, options?.boot === true))
       }
       return out
     },

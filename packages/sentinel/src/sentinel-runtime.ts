@@ -308,6 +308,10 @@ export interface SentinelRuntime {
    *  covers boot and out-of-band retargets; a failed replay is retried).
    *  Resolves to the number redelivered. */
   replayParked(sessionId?: string): Promise<number>
+  /** Re-attach every pollable sentinel to its provider (what `start` does at
+   *  boot): a push sentinel whose attach was tolerated without an address picks
+   *  its subscription up once the address is back. */
+  reattach(): Promise<void>
   /** Force one poll tick across every poll-capable, pollable sentinel —
    *  used by tests and (later) `sentinel_poll_now`. */
   pollOnce(): Promise<void>
@@ -1702,6 +1706,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
   }
 
   return {
+    reattach: reattachAll,
     async start(): Promise<void> {
       await reattachAll()
       // Startup duties (plan §4 W-B tasks 2c + 3): flip anything already

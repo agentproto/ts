@@ -632,6 +632,7 @@ async function startPushDaemon(
     auth: { mode: "none" },
     sentinels: { store, resolveProvider, isSessionAlive: () => true, runtime },
     inboundJournal: journal,
+    onSentinelIngress: hookKey => supervision.noteIngress(hookKey),
     ingressProbe: probeResponder,
     mcpServerFactory: async () => (await createMcpServer({ specs: [], name: "main", version: "0" })).server,
     conversations: noopConversations(),

@@ -64,4 +64,22 @@ describe("feed continuity", () => {
     expect("retentionMs" in gaps[0]!).toBe(false)
     expect(feeds.get("github:o/a")?.cursor).toBe("c2")
   })
+
+  it("at boot a feed that looks healthy is caught up too; a later evaluation is not", async () => {
+    const feeds = feedsWith("github:o/a")
+    feeds.put({ ...feeds.get("github:o/a")!, state: "healthy" })
+    const check = vi.fn(async (feedKey: string) => ({ feedKey, outcome: "checked" as const }))
+    const continuity = createFeedContinuity({
+      feeds,
+      supervisor: { check, degradeNow: () => {} },
+      adapter: () => ({ deliveryHealth: async () => ({ deliveries: [] }) }),
+      hasAddress: () => true,
+      nowMs: () => NOW,
+    })
+    expect((await continuity.evaluate()).map(r => r.action)).toEqual(["unchanged"])
+    expect(check).not.toHaveBeenCalled()
+    expect((await continuity.evaluate({ boot: true })).map(r => r.action)).toEqual(["caught-up"])
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(feeds.get("github:o/a")?.state).toBe("healthy")
+  })
 })

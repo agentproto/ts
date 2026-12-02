@@ -203,7 +203,7 @@ import { createRotationTargetCheck } from "./turn-retry-eligibility.js"
 import { migrateSandboxSession } from "./session-migrate.js"
 import { createCheckpointSources } from "./checkpoint-extract.js"
 import { sweepAppRuns } from "./app-run-liveness.js"
-import { wireDeliverySupervision } from "./delivery-supervision-wiring.js"
+import { deliverToFeedWatchers, wireDeliverySupervision } from "./delivery-supervision-wiring.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
 import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./session-message.js"
@@ -2710,6 +2710,8 @@ export async function createGateway(
   // reach this daemon alone (connectors() when the provider has it, else the
   // in-band probe), and re-pointed without a restart when the address changes.
   // Off when persistence is off (tests): no identity file, no timers.
+  // Bound once supervision is wired below (the guard is built first).
+  let continuityEvaluate: (() => Promise<unknown>) | undefined
   const ingressIdentity = persist ? loadIngressIdentity() : undefined
   const ingressProbe = ingressIdentity ? createProbeResponder({ identity: ingressIdentity }) : undefined
   const ingressGuard = ingressIdentity
@@ -2736,6 +2738,7 @@ export async function createGateway(
             at: new Date().toISOString(),
             line: `[ingress] ${status.state}${status.origin ? ` ${status.origin}` : ""}${status.reason ? ` — ${status.reason}` : ""}`,
           })
+          void continuityEvaluate?.()
           if (status.state !== "proven") return
           void resolveSentinelProviderResolved("webhook")
             .then(provider => (provider as { repointAll?: () => Promise<unknown> } | null)?.repointAll?.())
@@ -3969,15 +3972,23 @@ export async function createGateway(
   // Restore the remote-mode bearer gate BEFORE relaunching autostart
   // tunnels (see the note at `tunnels` above). Skipped when persistence is
   // off (tests). A failed restore must not block the tunnel relaunch.
+  // Settles once the autostart tunnels were relaunched: the boot pass of the feed
+  // continuity waits for it, or a restored address would read as a lost one.
+  let tunnelsRestored: Promise<unknown> = Promise.resolve()
+  let tunnelsRestoring = false
   if (persist) {
+    tunnelsRestoring = true
     // A configured static bearer already protects the gateway (the guard
     // above counts it) and must keep winning: don't shadow it with a
     // stale remote hash.
-    void (opts.auth?.mode === "bearer" ? Promise.resolve(false) : remote.restore())
+    tunnelsRestored = (opts.auth?.mode === "bearer" ? Promise.resolve(false) : remote.restore())
       .catch(() => false)
       .then(() => tunnels.restoreOnBoot())
       .catch(() => {
         // restoreOnBoot already logs per-tunnel failures via onLog.
+      })
+      .finally(() => {
+        tunnelsRestoring = false
       })
   }
 
@@ -4447,6 +4458,14 @@ export async function createGateway(
   // Delivery supervision of push feeds (AIP-60 feeds, AIP-76). Opt-in
   // (`daemon.deliverySupervision.enabled`): a check makes real GitHub calls.
   const deliverySupervision = wireDeliverySupervision({
+    hasAddress: () => publicUrlResolver() !== undefined,
+    restoring: () => tunnelsRestoring,
+    noAddressReason: () => publicUrlResolver.problem?.(),
+    ...(ingressGuard ? { addressProven: () => ingressGuard.status().state === "proven" } : {}),
+    // A push sentinel whose attach was tolerated without an address picks its hook up again.
+    resumeAttach: () => sentinelRuntime.reattach(),
+    // Events a snapshot recovered go to the sentinels watching that repository, as replayed.
+    deliverReplayed: (feed, events) => deliverToFeedWatchers(sentinelStore.list(), sentinelRuntime, feed, events),
     ...(daemonConfig.daemon?.deliverySupervision ? { config: daemonConfig.daemon.deliverySupervision } : {}),
     feeds: getSharedFeedRegistry(),
     journal: inboundJournal,
@@ -4456,6 +4475,26 @@ export async function createGateway(
         source: "ingress-alert",
       })
     },
+  })
+
+  // Continuity of the push feeds: the tunnel registry publishes its changes, an
+  // address that drops moves the feeds to `degraded` at once, one that returns is
+  // proven, re-pointed and caught up; the boot pass recovers what a stop missed.
+  let continuityTimer: ReturnType<typeof setTimeout> | undefined
+  const unsubscribeTunnels = tunnels.onChange(() => {
+    if (continuityTimer) clearTimeout(continuityTimer)
+    continuityTimer = setTimeout(() => void deliverySupervision.evaluate(), 500)
+    continuityTimer.unref?.()
+  })
+  continuityEvaluate = () => deliverySupervision.evaluate()
+  void tunnelsRestored.then(() => deliverySupervision.evaluate({ boot: true }))
+  // A machine that really has no address is degraded (or shown poll-only) by this
+  // later, non-boot pass; the boot pass never reads an address still being restored as lost.
+  // The grace starts once the restore settled, so a slow tunnel start is not read as a lost address.
+  let bootGrace: ReturnType<typeof setTimeout> | undefined
+  void tunnelsRestored.then(() => {
+    bootGrace = setTimeout(() => void deliverySupervision.evaluate(), 60_000)
+    bootGrace.unref?.()
   })
 
   // A session that registers may be the target of events parked while it was
@@ -6040,6 +6079,7 @@ export async function createGateway(
     // what's registered, since the http layer never saw the store at all.
     endpointStore: inboundEndpointStore,
     inboundJournal,
+    onSentinelIngress: hookKey => deliverySupervision.noteIngress(hookKey),
     ...(ingressProbe ? { ingressProbe } : {}),
     ...(permissionTelegram || approvalTelegram
       ? {
@@ -6673,6 +6713,9 @@ export async function createGateway(
       sentinelRuntime.stop()
       ingressGuard?.stop()
       deliverySupervision.stop()
+      unsubscribeTunnels()
+      if (continuityTimer) clearTimeout(continuityTimer)
+      if (bootGrace) clearTimeout(bootGrace)
       void pollLeases.stop()
       sentinelStore.flushSync()
       // Stop the reaction runner and persist its receipts; a `running` row
