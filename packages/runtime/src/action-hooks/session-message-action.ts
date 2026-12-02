@@ -45,7 +45,7 @@ export function createSessionMessageAction(opts: SessionMessageActionOptions): A
         return { ok: false, error: "session:message needs inputs.to (a session id)" }
       }
       const urgency = effectiveEventUrgency(event.urgency, input.inputs?.urgency)
-      const header = `app event app:${event.appId}/${event.name}${event.eventId ? ` (${event.eventId})` : ""} at ${event.ts}`
+      const header = `app event app:${event.appId}/${event.name} (${event.eventId}) at ${event.ts}`
       const body = event.data === undefined ? "" : `\n${JSON.stringify(event.data)}`
       try {
         const result = await opts.dispatchTool("message_send", {
