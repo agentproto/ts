@@ -17,6 +17,9 @@
  * flags as positionals — see commit history for the bug this caused).
  */
 
+// Side effect: register static loaders for first-party providers before any
+// command touches a provider registry.
+import "./first-party-modules.js"
 import { runAuth } from "./commands/auth.js"
 import { runConfig } from "./commands/config.js"
 import { runInstall } from "./commands/install.js"
