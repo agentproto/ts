@@ -632,7 +632,17 @@ export async function c20Memory(ctx) {
 const LONG_PROMPT = "Count from 1 to 300 in digits, one number per line. Output only the numbers."
 
 export async function c21Interrupt(ctx) {
-  const s = await mainSession(ctx)
+  // Its own session: an interrupt that wedges the harness must fail C21,
+  // not every T2 cell that runs after it on the shared session.
+  const s = await startSession(ctx, { label: "interrupt" })
+  try {
+    return await interruptOn(ctx, s)
+  } finally {
+    await ctx.daemon.call("agent_kill", { sessionId: s.id }).catch(() => {})
+  }
+}
+
+async function interruptOn(ctx, s) {
   let interruptedAt = null
   const turn = await promptTurn(ctx, s.id, LONG_PROMPT, {
     timeoutMs: 180_000,
@@ -702,8 +712,12 @@ export async function c22Steering(ctx) {
 export async function c23Resume(ctx) {
   const s = await mainSession(ctx)
   if (!ctx.shared.memoryOk) return { status: "skipped", reason: "needs C20's code word, which was not established" }
-  await ctx.daemon.call("session_restart", { sessionId: s.id }, { timeoutMs: 600_000 })
-  const t = await promptTurn(ctx, s.id, "What was the code word I asked you to remember? Reply with only the code word.")
+  const restarted = await ctx.daemon.call("session_restart", { sessionId: s.id }, { timeoutMs: 600_000 })
+  if (restarted?.error) return fail(typeof restarted.error === "string" ? restarted.error : JSON.stringify(restarted))
+  // session_restart returns the NEW session (the old id is superseded).
+  const id = restarted?.id ?? restarted?.sessionId ?? s.id
+  ctx.shared.main = { ...s, id }
+  const t = await promptTurn(ctx, id, "What was the code word I asked you to remember? Reply with only the code word.")
   const evidence = { secret: ctx.shared.secret, reply: t.text.trim().slice(0, 120) }
   if (turnFailure(t)) return fail(`after session_restart: ${turnFailure(t)}`, evidence)
   if (!t.text.includes(ctx.shared.secret)) return fail(`after session_restart the conversation was lost: "${t.text.trim().slice(0, 120)}"`, evidence)
@@ -713,7 +727,8 @@ export async function c23Resume(ctx) {
 export async function c24ModelSwitch(ctx) {
   if (!ctx.lane.altModel) return { status: "skipped", reason: "no second model on this lane to switch to" }
   const s = await mainSession(ctx)
-  await ctx.daemon.call("agent_set_model", { sessionId: s.id, model: ctx.lane.altModel })
+  const set = await ctx.daemon.call("agent_set_model", { sessionId: s.id, model: ctx.lane.altModel })
+  if (set?.applied === false) return fail(`agent_set_model ${ctx.lane.altModel} was not applied: ${set.reason ?? "no reason given"}`, { from: ctx.lane.model, to: ctx.lane.altModel, result: set })
   const t = await promptTurn(ctx, s.id, "Reply with only the word SWITCHED.")
   const evidence = { from: ctx.lane.model, to: ctx.lane.altModel, ran: t.reportedModel }
   if (turnFailure(t)) return fail(`after agent_set_model: ${turnFailure(t)}`, evidence)

@@ -12,5 +12,75 @@
     "match": "missing_auth_credential",
     "issue": "https://github.com/agentproto/ts/issues/3071",
     "note": "session_restart of a credential-less (free model) sandbox session re-derives an explicit auth mode and the box's agent_start fails fast; the box is torn down."
+  },
+  {
+    "adapter": "claude-code",
+    "scenario": "C21",
+    "match": "not cancelled",
+    "issue": "https://github.com/agentproto/ts/issues/3081",
+    "note": "In e2b placement an interrupted turn stops but the host transcript records turn-end reason completed."
+  },
+  {
+    "adapter": "claude-code",
+    "scenario": "C24",
+    "match": "was not applied",
+    "issue": "https://github.com/agentproto/ts/issues/3083",
+    "note": "The sandbox session proxy has no setModel: agent_set_model returns applied:false not-supported."
+  },
+  {
+    "adapter": "opencode",
+    "scenario": "C21",
+    "match": "not cancelled",
+    "issue": "https://github.com/agentproto/ts/issues/3081",
+    "note": "In e2b placement an interrupted turn stops but the host transcript records turn-end reason completed."
+  },
+  {
+    "adapter": "opencode",
+    "scenario": "C24",
+    "match": "was not applied",
+    "issue": "https://github.com/agentproto/ts/issues/3083",
+    "note": "The sandbox session proxy has no setModel: agent_set_model returns applied:false not-supported."
+  },
+  {
+    "adapter": "mastracode",
+    "scenario": "C21",
+    "match": "not cancelled",
+    "issue": "https://github.com/agentproto/ts/issues/3081",
+    "note": "In e2b placement an interrupted turn stops but the host transcript records turn-end reason completed."
+  },
+  {
+    "adapter": "mastracode",
+    "scenario": "C24",
+    "match": "was not applied",
+    "issue": "https://github.com/agentproto/ts/issues/3083",
+    "note": "The sandbox session proxy has no setModel: agent_set_model returns applied:false not-supported."
+  },
+  {
+    "adapter": "mastracode",
+    "scenario": "C23",
+    "match": "no mastracode login found",
+    "issue": "https://github.com/agentproto/ts/issues/3071",
+    "note": "session_restart in the box drops the spawn's api-key auth."
+  },
+  {
+    "adapter": "claude-code",
+    "scenario": "C25",
+    "match": "posture plan: expected the file to be refused",
+    "issue": "https://github.com/agentproto/ts/issues/3084",
+    "note": "plan posture does not stop a file write."
+  },
+  {
+    "adapter": "claude-code",
+    "scenario": "C12",
+    "match": "not the declared default",
+    "issue": "https://github.com/agentproto/ts/issues/3085",
+    "note": "A model-less spawn runs claude-opus-5-5, not the declared default."
+  },
+  {
+    "adapter": "mastracode",
+    "scenario": "C12",
+    "match": "without reporting its model",
+    "issue": "https://github.com/agentproto/ts/issues/3085",
+    "note": "A model-less spawn reports no model."
   }
 ]
