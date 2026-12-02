@@ -4448,8 +4448,12 @@ export async function createGateway(
   void tunnelsRestored.then(() => deliverySupervision.evaluate({ boot: true }))
   // A machine that really has no address is degraded (or shown poll-only) by this
   // later, non-boot pass; the boot pass never reads an address still being restored as lost.
-  const bootGrace = setTimeout(() => void deliverySupervision.evaluate(), 60_000)
-  bootGrace.unref?.()
+  // The grace starts once the restore settled, so a slow tunnel start is not read as a lost address.
+  let bootGrace: ReturnType<typeof setTimeout> | undefined
+  void tunnelsRestored.then(() => {
+    bootGrace = setTimeout(() => void deliverySupervision.evaluate(), 60_000)
+    bootGrace.unref?.()
+  })
 
   // A session that registers may be the target of events parked while it was
   // unreachable; redeliver them once (the runtime's tick covers retargets).
@@ -6664,7 +6668,7 @@ export async function createGateway(
       deliverySupervision.stop()
       unsubscribeTunnels()
       if (continuityTimer) clearTimeout(continuityTimer)
-      clearTimeout(bootGrace)
+      if (bootGrace) clearTimeout(bootGrace)
       void pollLeases.stop()
       sentinelStore.flushSync()
       // Stop the reaction runner and persist its receipts; a `running` row
