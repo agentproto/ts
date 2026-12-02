@@ -68,6 +68,7 @@ import { installDaemonLogTimestamps } from "./_log-timestamps.js"
 import { reconcileReactionsAtBoot } from "./serve-boot-reactions.js"
 import { resolveServeFrameAncestors } from "./serve-frame-ancestors.js"
 import { systemPromptCapsFor } from "./system-prompt-caps.js"
+import { guardDaemonNode } from "../node-version-guard.js"
 import { loadConfig } from "@agentproto/runtime/config"
 import {
   loadWorkspacesConfig,
@@ -232,6 +233,8 @@ export async function runServe(args: readonly string[]): Promise<number> {
     process.stdout.write(SERVE_USAGE)
     return 0
   }
+  const nodeRefusal = guardDaemonNode()
+  if (nodeRefusal !== null) return nodeRefusal
   // Worktree forge calls (`gh` via GhCliForgeClient) are the daemon's GitHub
   // egress too: route them through the labelled, counted runner.
   setGhExecutor(async (args, cwd, opts) => {
