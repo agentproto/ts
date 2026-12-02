@@ -12,7 +12,8 @@
  *
  * ── API ────────────────────────────────────────────────────────────────────
  *
- * `createPushHarness(opts?)` → `PushHarness` (always `await h.stop()` in a `finally`).
+ * `createPushHarness(opts?)` → `PushHarness`. `stop()` is idempotent; an `afterEach` registered by this
+ *   module stops any harness a test left open (so the fake `Date` cannot leak), but still stop it yourself.
  *   opts.daemons      number of daemons behind the edge (default 1; each has its own
  *                     store/runtime/inbox/journal — enables "several targets on one address")
  *   opts.sessionId    session the first subscription targets (default "sess_1")
@@ -50,7 +51,8 @@
  *   .deliveries(repo) delivery records, newest first (the shape GitHub's API returns).
  *   .hooks            repo → hook rows (`config.url` etc.); `.setHookUrl(repo, url)` repoints it.
  *   .calls            { graphql, rateLimit, hookApi, deliveryApi, total, log: string[] }
- *   .rateLimit        { limit, remaining, resetAtMs } — graphql calls cost 1 each
+ *   .rateLimit        independent counters `{ core, graphql }`, each `{ limit, remaining, resetAtMs }`;
+ *                     a graphql call costs 1 graphql, any other REST call (except rate_limit) costs 1 core
  *   .graphql          settable handler `(query, vars) => unknown` (default `{ data: {} }`)
  *   .failApi(pattern, status, times?)  make matching `gh api` calls fail with an HTTP error
  *
@@ -74,7 +76,7 @@ import "../../sentinel-platform.js"
 import { createHmac, randomUUID } from "node:crypto"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { vi } from "vitest"
+import { afterEach, vi } from "vitest"
 import { createMcpServer } from "@agentproto/mcp-server"
 import {
   createSentinelRuntime,
@@ -233,6 +235,12 @@ class GhHttpError extends Error {
   }
 }
 
+export interface RateBucket {
+  limit: number
+  remaining: number
+  resetAtMs: number
+}
+
 export interface FakeGitHub {
   readonly gh: WebhookGhRunner
   emit(repo: string, event: string, payload: Record<string, unknown>, opts?: { guid?: string; hookId?: number }): Promise<FakeDelivery>
@@ -243,7 +251,7 @@ export interface FakeGitHub {
   setHookUrl(repo: string, url: string): void
   deleteHook(repo: string): void
   readonly calls: { graphql: number; rateLimit: number; hookApi: number; deliveryApi: number; total: number; log: string[] }
-  readonly rateLimit: { limit: number; remaining: number; resetAtMs: number }
+  readonly rateLimit: { core: RateBucket; graphql: RateBucket }
   graphql: (query: string, vars: Record<string, string>) => unknown
   failApi(pattern: RegExp, status: number, times?: number): void
 }
@@ -255,7 +263,9 @@ export function createFakeGitHub(edge: FakeEdge, clock: { now(): number } = { no
   let nextDeliveryId = 1
   const failures: { pattern: RegExp; status: number; times: number }[] = []
   const calls = { graphql: 0, rateLimit: 0, hookApi: 0, deliveryApi: 0, total: 0, log: [] as string[] }
-  const rateLimit = { limit: 5000, remaining: 5000, resetAtMs: clock.now() + 3_600_000 }
+  const bucket = (): RateBucket => ({ limit: 5000, remaining: 5000, resetAtMs: clock.now() + 3_600_000 })
+  const rateLimit = { core: bucket(), graphql: bucket() }
+  const toWire = (b: RateBucket) => ({ limit: b.limit, remaining: b.remaining, reset: Math.floor(b.resetAtMs / 1000), used: b.limit - b.remaining })
 
   const hookOf = (repo: string, id?: number): FakeHook | undefined => {
     const list = hooksByRepo.get(repo) ?? []
@@ -339,16 +349,16 @@ export function createFakeGitHub(edge: FakeEdge, clock: { now(): number } = { no
         throw new GhHttpError(f.status)
       }
     }
-    if (endpoint === "user") return `HTTP/2 200\nx-ratelimit-remaining: ${rateLimit.remaining}\n\n{"login":"fake"}`
     if (endpoint === "rate_limit") {
       calls.rateLimit++
-      const r = { limit: rateLimit.limit, remaining: rateLimit.remaining, reset: Math.floor(rateLimit.resetAtMs / 1000), used: rateLimit.limit - rateLimit.remaining }
-      return JSON.stringify({ resources: { core: r, graphql: r }, rate: r })
+      return JSON.stringify({ resources: { core: toWire(rateLimit.core), graphql: toWire(rateLimit.graphql) }, rate: toWire(rateLimit.core) })
     }
+    if (endpoint !== "graphql") rateLimit.core.remaining = Math.max(0, rateLimit.core.remaining - 1)
+    if (endpoint === "user") return `HTTP/2 200\nx-ratelimit-remaining: ${rateLimit.core.remaining}\n\n{"login":"fake"}`
     if (endpoint === "graphql") {
       calls.graphql++
-      if (rateLimit.remaining <= 0) throw new GhHttpError(403, "API rate limit exceeded")
-      rateLimit.remaining--
+      if (rateLimit.graphql.remaining <= 0) throw new GhHttpError(403, "API rate limit exceeded")
+      rateLimit.graphql.remaining--
       const vars: Record<string, string> = {}
       let query = ""
       for (let i = 1; i < a.length; i++) {
@@ -562,7 +572,15 @@ export interface PushHarness {
   stop(): Promise<void>
 }
 
+/** Harnesses not yet stopped; the `afterEach` below stops any a test forgot, so a
+ *  leaked fake `Date` can never reach a sibling test. */
+const openHarnesses = new Set<PushHarness>()
+afterEach(async () => {
+  for (const h of [...openHarnesses]) await h.stop()
+})
+
 export async function createPushHarness(opts: PushHarnessOptions = {}): Promise<PushHarness> {
+  if ((opts.daemons ?? 1) < 1) throw new Error("createPushHarness: `daemons` must be >= 1")
   const clock = createDrivenClock(opts.startClock)
   const hostname = opts.hostname ?? "hooks.example.com"
   const edge = createFakeEdge()
@@ -578,7 +596,8 @@ export async function createPushHarness(opts: PushHarnessOptions = {}): Promise<
   edge.route(hostname, daemons.map(d => d.baseUrl))
   const sessionId = opts.sessionId ?? "sess_1"
 
-  return {
+  let stopped = false
+  const harness: PushHarness = {
     clock,
     github,
     edge,
@@ -601,10 +620,15 @@ export async function createPushHarness(opts: PushHarnessOptions = {}): Promise<
       return (await fetch(daemons[daemonIdx]!.journalUrl())).json() as never
     },
     async stop() {
+      if (stopped) return
+      stopped = true
+      openHarnesses.delete(harness)
       clock.restore()
       await Promise.all(daemons.map(d => d.stop()))
     },
   }
+  openHarnesses.add(harness)
+  return harness
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────

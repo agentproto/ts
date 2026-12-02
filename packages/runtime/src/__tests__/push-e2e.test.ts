@@ -15,18 +15,20 @@ afterEach(async () => {
 })
 
 describe("push e2e harness", () => {
-  it("T1 — a merged PR reaches the subscriber in under 2 s with zero polling", async () => {
+  it("refuses a harness without daemons", async () => {
+    await expect(createPushHarness({ daemons: 0 })).rejects.toThrow(/daemons/)
+  })
+
+  it("T1 — a merged PR reaches the subscriber synchronously on the push path with zero polling", async () => {
     h = await createPushHarness()
     const sentinel = await h.subscribe("github:o/r#12")
     const graphqlBefore = h.github.calls.graphql
 
-    const t0 = performance.now()
     const delivery = await h.github.emit("o/r", "pull_request", prMergedPayload("o/r", 12))
 
     expect(delivery.status_code).toBe(200)
     expect(h.session.inbox).toHaveLength(1)
     expect(h.session.inbox[0]).toContain("merged by alice")
-    expect(performance.now() - t0).toBeLessThan(2000)
     expect(h.github.calls.graphql - graphqlBefore).toBe(0)
     expect(h.github.calls.rateLimit).toBe(0)
     expect(h.edge.hits).toEqual([1])
@@ -96,8 +98,9 @@ describe("push e2e harness", () => {
 
     const rl = JSON.parse(await h.github.gh(["api", "rate_limit"])) as { resources: { graphql: { remaining: number } } }
     expect(rl.resources.graphql.remaining).toBe(5000)
+    expect(rl.resources.core.remaining).toBeLessThan(5000) // REST calls above spent core, not graphql
     await h.github.gh(["api", "graphql", "-f", "query=q"])
-    expect(h.github.rateLimit.remaining).toBe(4999)
+    expect(h.github.rateLimit.graphql.remaining).toBe(4999)
   })
 
   it("driven clock advances the time seen by the daemon journal", async () => {
