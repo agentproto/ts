@@ -79,9 +79,10 @@ describe("startGhReconciler stop", () => {
     fakeGh(`sleep 1; touch '${marker}'`)
     const stop = startGhReconciler({ meter: new EgressMeter() })
     await new Promise(resolve => setTimeout(resolve, 100))
-    const t0 = Date.now()
     await stop()
-    expect(Date.now() - t0).toBeLessThan(900)
+    // No wall-clock bound on stop() itself (it would flake on a loaded
+    // runner): the marker is the assertion. Without the abort the fake `gh`
+    // finishes its sleep and writes it; with it, the child is killed first.
     await new Promise(resolve => setTimeout(resolve, 1500))
     expect(existsSync(marker)).toBe(false)
   })

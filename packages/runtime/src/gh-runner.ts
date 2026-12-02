@@ -130,7 +130,9 @@ export async function reconcileGhRateLimit(
 /** Start the 5-minute reconciliation loop. Returns a stop function that
  *  clears the loop, aborts a `gh` call still in flight and resolves once that
  *  child has exited: a `gh` process outliving its daemon keeps writing under
- *  `$HOME` (its own state files) after the caller thinks everything stopped. */
+ *  `$HOME` (its own state files) after the caller thinks everything stopped.
+ *  The abort normally ends the child at once; one that ignores it is still
+ *  bounded by the call's 15 s timeout, so stop() can take that long at worst. */
 export function startGhReconciler(
   opts: { intervalMs?: number; meter?: EgressMeter } = {},
 ): () => Promise<void> {
