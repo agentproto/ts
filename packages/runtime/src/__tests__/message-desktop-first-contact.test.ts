@@ -96,9 +96,11 @@ describe("first message to a Claude Desktop conversation", () => {
     registry.touchExternal({ id: "cc:ws-chat", host: "claude-desktop", workspaceSlug: "ws-a" })
     const brain = spawn(registry, "ws-a", "brain")
     const child = spawn(registry, "ws-a", "child", brain.id)
-    const r = await send(registry, child.id, { to: "cc:ws-chat", text: "hello" })
-    // Admitted by the ordinary same-workspace relation or by the new rule.
+    const r = await send(registry, child.id, { to: "cc:ws-chat", text: "hello", urgency: "interrupt" })
+    expect(r.body.urgencyApplied).toBe("steer")
+    // Admitted by the ordinary same-workspace relation, yet still flagged and capped.
     expect(r.isError).toBe(false)
+    expect(r.body.recipientUnverified).toBe(true)
     const other = spawn(registry, "ws-b", "other", brain.id)
     expect((await send(registry, other.id, { to: "cc:ws-chat", text: "hello" })).isError).toBe(true)
   })

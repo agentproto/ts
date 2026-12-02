@@ -872,7 +872,9 @@ function decideInterrupt(principal: Principal, recipient: MessageTreeNode | unde
       })
     }
   }
-  if (principal.kind === "session" && recipient && decideMessage(principal, recipient, ctx).rule === EXTERNAL_INBOUND_RULE) {
+  if (principal.kind === "session" && recipient && isDesktopConversationRow(recipient)) {
+    // Whatever relation admitted the pair (same workspace included): the
+    // recipient identity is claimed, so a session sender never interrupts it.
     return mint({
       ...base,
       allow: false,

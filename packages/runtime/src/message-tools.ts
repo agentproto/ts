@@ -29,7 +29,7 @@ import { sendMessageWithDeadRecipientRoute } from "./message-dead-route.js"
 import { buildMessagingPermissionContext } from "./messaging-context.js"
 import type { OrchestratorScope } from "./orchestrator-gateway.js"
 import { SessionRetiredError, retiredErrorWire, type SessionDescriptor, type SessionsRegistry } from "./sessions.js"
-import { ANONYMOUS_SEND_RULE, EXTERNAL_INBOUND_RULE, REPLY_RULE, decide, type PermissionContext } from "./permissions.js"
+import { ANONYMOUS_SEND_RULE, REPLY_RULE, decide, isDesktopConversationRow, type PermissionContext } from "./permissions.js"
 import { isExternalInboxOpen, isRetired } from "./session-retirement.js"
 import { warnPeerUnverified } from "./workspace-binding.js"
 import {
@@ -599,7 +599,8 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     // to the declared reply address) is capped at steer: an interrupt is
     // never requested, whatever the caller asked.
     const urgency: MessageUrgency =
-      (decision.rule === REPLY_RULE || decision.rule === EXTERNAL_INBOUND_RULE) && requestedUrgency === "interrupt"
+      (decision.rule === REPLY_RULE || (self !== undefined && isDesktopConversationRow(recipient))) &&
+      requestedUrgency === "interrupt"
         ? "steer"
         : requestedUrgency
     // `defaults.messaging.anonymousSend: "label"`: an identity-less caller, or
@@ -687,7 +688,7 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
               }`,
             }
           : {}),
-        ...(decision.rule === EXTERNAL_INBOUND_RULE
+        ...(self !== undefined && isDesktopConversationRow(recipient)
           ? {
               recipientUnverified: true,
               recipientNote: `"${recipient.id}" is a Claude Desktop conversation with a claimed, unverified identity; the message is capped at steer and is read when the chat calls inbox_list / inbox_wait (a shared claude-desktop row is read by every Desktop window)`,

@@ -134,7 +134,7 @@ import type { AllowlistEntry } from "./command-allowlist.js"
 import { spawnAdmissionReport } from "./action-hooks/spawn-admission-counters.js"
 import {
   ANONYMOUS_SEND_RULE,
-  EXTERNAL_INBOUND_RULE,
+  isDesktopConversationRow,
   REPLY_RULE,
   decide,
   type PermissionContext,
@@ -9946,7 +9946,8 @@ code { color: #9ad; }
     // to the declared reply address) is capped at steer: an interrupt is
     // never requested, whatever the caller asked.
     const urgency: MessageUrgency | undefined =
-      (decision.rule === REPLY_RULE || decision.rule === EXTERNAL_INBOUND_RULE) && b.urgency === "interrupt"
+      (decision.rule === REPLY_RULE || (sender !== undefined && isDesktopConversationRow(recipient))) &&
+      b.urgency === "interrupt"
         ? "steer"
         : (b.urgency as MessageUrgency | undefined)
     let msg
@@ -10026,7 +10027,7 @@ code { color: #9ad; }
             ? { replyToUnverified: true }
             : { unverified: true }
           : {}),
-        ...(decision.rule === EXTERNAL_INBOUND_RULE ? { recipientUnverified: true } : {}),
+        ...(sender !== undefined && isDesktopConversationRow(recipient) ? { recipientUnverified: true } : {}),
       })
     } catch (err) {
       writeLedger("dropped")
