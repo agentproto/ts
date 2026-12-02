@@ -41,6 +41,7 @@ import {
   TunnelStartAbortedError,
   type RemoteProvider,
   type TunnelHealth,
+  type TunnelConnector,
   type TunnelIdentity,
 } from "./remote-providers/types.js"
 import { createLinkGuard, parseTtlMs, type LinkGuard } from "./remote-providers/link-guard.js"
@@ -99,6 +100,13 @@ export interface TunnelDescriptor {
    * Unset while stopped and for providers that don't monitor themselves.
    */
   health?: TunnelHealth
+  /**
+   * `ingress` designates this tunnel as the public address of the daemon's
+   * push entry: webhooks are pointed at it, and only at it. With no tunnel
+   * carrying the role, the active tunnels to the daemon's port are the
+   * candidates, and several of them is an ambiguity (readiness says so).
+   */
+  role?: "ingress"
   // ── access guard fields (see link-guard.ts) ──────────────────────
   /**
    * `"private"` (default, including on descriptors persisted before this
@@ -178,6 +186,8 @@ function appendToken(url: string, token: string): string {
 
 export interface CreateTunnelInput {
   targetPort: number
+  /** See `TunnelDescriptor.role`. */
+  role?: "ingress"
   provider?: TunnelProvider
   name?: string
   label?: string
@@ -256,6 +266,7 @@ export class TunnelRegistry {
     | undefined
   private readonly gatewayGuard: TunnelRegistryOptions["gatewayGuard"]
   private persistTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly changeListeners = new Set<() => void>()
   private closed = false
   /** Per-key in-flight chain for `ensureKeyed`: two concurrent ensures of the
    *  same key must never both miss and create two tunnels. */
@@ -369,6 +380,7 @@ export class TunnelRegistry {
       ...(input.name ? { name: input.name } : {}),
       ...(input.label ? { label: input.label } : {}),
       ...(input.autostart ? { autostart: true } : {}),
+      ...(input.role ? { role: input.role } : {}),
       ...(hostname ? { hostname } : {}),
       ...(hostname && HOSTNAME_LIST_SLUGS.has(normalizeProviderSlug(provider))
         ? { hostnames: [hostname] }
@@ -990,7 +1002,37 @@ export class TunnelRegistry {
     return undefined
   }
 
+  /**
+   * Be told after every change to the tunnel set or a tunnel's state
+   * (start, stop, error, hostnames, role). Listeners run synchronously and
+   * must be cheap and non-throwing; returns the unsubscribe.
+   */
+  onChange(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => {
+      this.changeListeners.delete(listener)
+    }
+  }
+
+  /**
+   * The connectors the provider's edge has for this tunnel, or `undefined`
+   * when its provider cannot tell (no `connectors()`), or the tunnel is
+   * unknown. Throws when the provider's API call fails.
+   */
+  async connectors(idOrName: string): Promise<TunnelConnector[] | undefined> {
+    const entry = this.findEntryByIdOrName(idOrName)
+    if (!entry?.provider.connectors) return undefined
+    return entry.provider.connectors(identityOf(entry.desc))
+  }
+
   private schedulePersist(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener()
+      } catch {
+        // a listener must never break a registry mutation
+      }
+    }
     if (this.persistTimer !== null) return
     this.persistTimer = setTimeout(() => {
       this.persistTimer = null

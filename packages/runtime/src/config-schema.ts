@@ -44,6 +44,7 @@ import type {
   TerminalPreset,
   TitlerConfig,
   TunnelConfig,
+  IngressConfig,
   WorktreesConfig,
   MaintainConfig,
   MaintainNotifyConfig,
@@ -711,6 +712,10 @@ const modelRoleValueSchema = z.union([
     .passthrough(),
 ])
 
+const ingressConfigSchema: z.ZodType<IngressConfig> = z
+  .object({ publicUrl: z.string().min(1).optional() })
+  .passthrough()
+
 const profileConfigSchema: z.ZodType<ProfileConfig> = z
   .object({
     daemon: daemonConfigSchema.optional(),
@@ -796,6 +801,7 @@ export const agentprotoConfigSchema = z
     version: z.number().optional(),
     mcp: mcpConfigSchema.optional(),
     daemon: daemonConfigSchema.optional(),
+    ingress: ingressConfigSchema.optional(),
     tunnel: tunnelConfigSchema.optional(),
     features: featuresConfigSchema.optional(),
     pairing: pairingConfigSchema.optional(),
@@ -861,6 +867,7 @@ type AssertTrue<_T extends true> = void
 type ConfigTopLevelKey =
   | "version"
   | "daemon"
+  | "ingress"
   | "mcp"
   | "tunnel"
   | "features"
@@ -1879,6 +1886,18 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
   },
 
   // ── remote (tunnel + pairing) ──
+  {
+    path: "ingress.publicUrl",
+    schema: str,
+    apply: "hot",
+    writable: true,
+    section: "daemon",
+    label: "Public push address",
+    help:
+      "Public origin (for example https://hooks.example.com) that reaches this daemon alone and receives webhooks. " +
+      "Designates the address instead of letting the daemon pick a tunnel; AGENTPROTO_PUBLIC_URL still wins. " +
+      "Use a hostname dedicated to webhooks: a hostname also served by another connector is reported as a conflict.",
+  },
   {
     path: "tunnel.host",
     schema: str,

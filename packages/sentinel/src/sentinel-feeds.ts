@@ -62,6 +62,9 @@ export interface FeedRecord {
   lastCheckAt?: string
   /** Identity of the daemon that owns the push ingress for this feed. */
   ingressOwner?: string
+  /** Set while the hook is held by another live ingress (or the address is
+   *  shared): why this daemon left the subscription alone. Cleared on repair. */
+  ingressConflict?: string
   subscription?: FeedSubscription
   /** Persisted dedup window, natural key → entry. Bounded by count and age. */
   seenNatural: Record<string, SeenNaturalEntry>
@@ -195,6 +198,7 @@ function sanitizeFeed(raw: unknown): FeedRecord | undefined {
     ...(typeof r.cursor === "string" ? { cursor: r.cursor } : {}),
     ...(typeof r.lastCheckAt === "string" ? { lastCheckAt: r.lastCheckAt } : {}),
     ...(typeof r.ingressOwner === "string" ? { ingressOwner: r.ingressOwner } : {}),
+    ...(typeof r.ingressConflict === "string" ? { ingressConflict: r.ingressConflict } : {}),
     ...(subscription ? { subscription } : {}),
     seenNatural: sanitizeNatural(r.seenNatural),
     createdAt: typeof r.createdAt === "string" ? r.createdAt : new Date(0).toISOString(),

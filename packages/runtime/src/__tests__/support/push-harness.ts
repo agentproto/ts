@@ -19,6 +19,10 @@
  *   opts.sessionId    session the first subscription targets (default "sess_1")
  *   opts.hostname     public hostname of the edge (default "hooks.example.com")
  *   opts.failSend     make the session double throw (see `session.failNext`)
+ *   opts.hostnames    one public hostname per daemon (default: all share `hostname`)
+ *   opts.ingress      gate each provider on its ingress guard (proof before attach, hook
+ *                     ownership). Default false: providers behave as before the guard.
+ *   opts.probeLimits  rate limits of the daemons' ingress-probe endpoint
  *   opts.startClock   epoch ms the driven clock starts at (default 2026-01-01T00:00:00Z)
  *
  * PushHarness
@@ -30,6 +34,10 @@
  *   .daemons[]        PushDaemon: `{ port, baseUrl, store, runtime, hooks, provider, session,
  *                     journal, journalUrl(), stop() }`
  *   .daemon           `daemons[0]`
+ *                     daemon.address / setAddress(origin|undefined): its designated public address;
+ *                     daemon.guard: its IngressGuard (probes go through the fake edge; a `proven`
+ *                     verdict re-points the held hooks); daemon.connectors: set a fake `connectors()`;
+ *                     daemon.identity / probeUrl(nonce): its probe identity and endpoint.
  *   .session          `daemon.session` — inbox collector (`inbox: string[]`, `failNext(n)`)
  *   .subscribe(subject, daemonIdx = 0, until?)
  *                     create a webhook-provider sentinel on `subject` ("github:o/r#12");
@@ -60,7 +68,7 @@
  *   .route(hostname, targetBaseUrls[])  (the harness does this for you)
  *   .setWeights([..]) deterministic split between targets (default: round-robin)
  *   .down(i) / .up(i) mark one target unreachable / back; .cut() / .restore() the whole edge
- *   .forward(url, { body, headers })  → { status, body } (status 0 + `error` on cut / unreachable)
+ *   .forward(url, { body, headers, method? })  → { status, body } (status 0 + `error` on cut / unreachable)
  *   .hits             per-target request counts
  *
  * Session double (`daemon.session`): satisfies the sentinel runtime registry;
@@ -97,6 +105,15 @@ import { createRuntimeEvents } from "../../events.js"
 import type { ConversationStore } from "../../conversations.js"
 import type { HeartbeatRunner } from "../../heartbeat.js"
 import { createInboundJournal, type InboundJournal } from "../../inbound-journal.js"
+import {
+  createIngressGuard,
+  createProbeResponder,
+  type IngressGuard,
+  type IngressIdentity,
+  type ProbeLimits,
+  type ProbeResponder,
+} from "../../ingress-guard.js"
+import type { TunnelConnector } from "../../remote-providers/types.js"
 import type { SessionMessage } from "../../session-message.js"
 import type { SendMessageResult } from "../../sessions.js"
 
@@ -136,7 +153,7 @@ export interface FakeEdge {
   up(targetIndex: number): void
   cut(): void
   restore(): void
-  forward(url: string, req: { body: string; headers: Record<string, string> }): Promise<ForwardResult>
+  forward(url: string, req: { body?: string; headers?: Record<string, string>; method?: "GET" | "POST" }): Promise<ForwardResult>
   readonly hits: number[]
 }
 
@@ -185,7 +202,12 @@ export function createFakeEdge(): FakeEdge {
       if (downTargets.has(i)) return { status: 0, body: null, error: "target_down" }
       hits[i] = (hits[i] ?? 0) + 1
       try {
-        const res = await fetch(`${targets[i]}${u.pathname}${u.search}`, { method: "POST", headers: req.headers, body: req.body })
+        const get = req.method === "GET"
+        const res = await fetch(`${targets[i]}${u.pathname}${u.search}`, {
+          method: get ? "GET" : "POST",
+          ...(req.headers ? { headers: req.headers } : {}),
+          ...(get ? {} : { body: req.body ?? "" }),
+        })
         const text = await res.text()
         let body: unknown = text
         try {
@@ -501,16 +523,51 @@ export interface PushDaemon {
   session: SessionDouble
   journal: InboundJournal
   journalUrl(query?: string): string
+  identity: IngressIdentity
+  guard: IngressGuard
+  probeResponder: ProbeResponder
+  /** Designated public origin, or undefined. */
+  address: string | undefined
+  setAddress(origin: string | undefined): void
+  /** What the guard's `connectors()` returns (undefined = provider cannot tell). */
+  connectors: TunnelConnector[] | undefined
+  probeUrl(nonce: string): string
   stop(): Promise<void>
 }
 
-async function startPushDaemon(github: FakeGitHub, publicOrigin: string): Promise<PushDaemon> {
+async function startPushDaemon(
+  github: FakeGitHub,
+  edge: FakeEdge,
+  publicOrigin: string,
+  o: { gated: boolean; probeLimits?: ProbeLimits },
+): Promise<PushDaemon> {
   const hooks = createWebhookHookStore({ persist: false })
+  const identity: IngressIdentity = { instanceId: `ing_${randomUUID().slice(0, 8)}`, probeKey: randomUUID() }
+  const state: { address: string | undefined; connectors: TunnelConnector[] | undefined; provider?: ReturnType<typeof webhookSentinelProvider> } = {
+    address: publicOrigin,
+    connectors: undefined,
+  }
+  const guard = createIngressGuard({
+    identity,
+    designated: () => (state.address ? { origin: state.address } : { reason: "no public address designated" }),
+    probe: async url => {
+      const r = await edge.forward(url, { method: "GET" })
+      if (r.status === 0) throw new Error(r.error ?? "edge_unreachable")
+      return { status: r.status, body: typeof r.body === "string" ? r.body : JSON.stringify(r.body) }
+    },
+    connectors: async () => state.connectors,
+    onChange: status => {
+      if (status.state === "proven") void state.provider?.repointAll().catch(() => {})
+    },
+  })
   const provider = webhookSentinelProvider({
     gh: github.gh,
     hooks,
-    publicUrl: () => ({ url: publicOrigin, stable: true, source: "env" }),
+    publicUrl: () => (state.address ? { url: state.address, stable: true, source: "env" } : undefined),
+    ...(o.gated ? { ingress: () => guard } : { ingress: () => undefined }),
   })
+  state.provider = provider
+  const probeResponder = createProbeResponder({ identity, ...(o.probeLimits ? { limits: o.probeLimits } : {}) })
   const store = createSentinelStore({ persist: false })
   const session = createSessionDouble()
   const resolveProvider = async (slug: string) => (slug === "webhook" ? provider : null)
@@ -530,6 +587,7 @@ async function startPushDaemon(github: FakeGitHub, publicOrigin: string): Promis
     auth: { mode: "none" },
     sentinels: { store, resolveProvider, isSessionAlive: () => true, runtime },
     inboundJournal: journal,
+    ingressProbe: probeResponder,
     mcpServerFactory: async () => (await createMcpServer({ specs: [], name: "main", version: "0" })).server,
     conversations: noopConversations(),
     events: createRuntimeEvents(),
@@ -547,6 +605,22 @@ async function startPushDaemon(github: FakeGitHub, publicOrigin: string): Promis
     session,
     journal,
     journalUrl: q => `${baseUrl}/inbound-journal${q ? `?${q}` : ""}`,
+    identity,
+    guard,
+    probeResponder,
+    get address() {
+      return state.address
+    },
+    setAddress: origin => {
+      state.address = origin
+    },
+    get connectors() {
+      return state.connectors
+    },
+    set connectors(v) {
+      state.connectors = v
+    },
+    probeUrl: nonce => `${baseUrl}/.well-known/agentproto/ingress-probe?nonce=${encodeURIComponent(nonce)}`,
     stop: () => http.stop(),
   }
 }
@@ -555,6 +629,9 @@ async function startPushDaemon(github: FakeGitHub, publicOrigin: string): Promis
 
 export interface PushHarnessOptions {
   daemons?: number
+  hostnames?: string[]
+  ingress?: boolean
+  probeLimits?: ProbeLimits
   sessionId?: string
   hostname?: string
   startClock?: number
@@ -588,12 +665,20 @@ export async function createPushHarness(opts: PushHarnessOptions = {}): Promise<
   const github = createFakeGitHub(edge, clock)
   const daemons: PushDaemon[] = []
   try {
-    for (let i = 0; i < (opts.daemons ?? 1); i++) daemons.push(await startPushDaemon(github, `https://${hostname}`))
+    for (let i = 0; i < (opts.daemons ?? 1); i++) {
+      daemons.push(
+        await startPushDaemon(github, edge, `https://${opts.hostnames?.[i] ?? hostname}`, {
+          gated: opts.ingress === true,
+          ...(opts.probeLimits ? { probeLimits: opts.probeLimits } : {}),
+        }),
+      )
+    }
   } catch (err) {
     clock.restore()
     await Promise.all(daemons.map(d => d.stop()))
     throw err
   }
+  if (opts.hostnames) opts.hostnames.forEach((h, i) => edge.route(h, [daemons[i]!.baseUrl]))
   edge.route(hostname, daemons.map(d => d.baseUrl))
   const sessionId = opts.sessionId ?? "sess_1"
 

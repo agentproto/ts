@@ -289,6 +289,7 @@ import { computeCapabilitiesInventory } from "./capabilities-inventory.js"
 import type { InboundMessage, InboundRouteMode } from "./inbound-router.js"
 import { normalizeInbound, verifyInboundSignature, type InboundProvider } from "./inbound-adapters.js"
 import type { InboundEndpoint, InboundEndpointStore } from "./inbound-endpoints.js"
+import { INGRESS_PROBE_PATH, type ProbeResponder } from "./ingress-guard.js"
 import { deliveryIdFromHeaders, originForStatus, type InboundJournal } from "./inbound-journal.js"
 import {
   setLiveBrowserInstance,
@@ -1796,6 +1797,10 @@ export interface RuntimeHttpServerOptions {
    *  cause, origin, latency) and `GET /inbound-journal` publishes the window it
    *  covers. */
   inboundJournal?: InboundJournal
+  /** Answers `GET /.well-known/agentproto/ingress-probe?nonce=` (unauthenticated,
+   *  rate limited): the in-band proof that the public address reaches THIS
+   *  daemon. Absent = the route does not exist. */
+  ingressProbe?: ProbeResponder
   /** Static fields surfaced via `/health`. */
   meta: {
     workspace: string
@@ -4263,6 +4268,28 @@ export async function startHttpServer(
           await journaledInbound(opts.inboundJournal, req, res, "/inbound", () =>
             handleNativeInbound(req, res, { routeInboundMessage: opts.routeInboundMessage, endpointStore: opts.endpointStore, checkSessionsToken, rejectUnauthorizedSession, isPublicRequest: r => !isLoopback(r) }),
           )
+          return
+        }
+
+        if (path === INGRESS_PROBE_PATH && req.method === "GET") {
+          if (!opts.ingressProbe) {
+            res.writeHead(404, { "content-type": "application/json" })
+            res.end(JSON.stringify({ error: "not_found" }))
+            return
+          }
+          // Behind a tunnel every request arrives from loopback: the client is
+          // then whoever the edge says it is (the global limit backs this up
+          // against a spoofed header).
+          const fwd = (req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"]) as string | undefined
+          const client = isLoopback(req) && fwd ? fwd.split(",")[0]!.trim() : (req.socket.remoteAddress ?? "unknown")
+          const nonce = new URL(req.url ?? "", "http://x").searchParams.get("nonce")
+          const reply = opts.ingressProbe.handle(client, nonce)
+          res.writeHead(reply.status, {
+            "content-type": "application/json",
+            "cache-control": "no-store",
+            ...(reply.retryAfter ? { "retry-after": String(reply.retryAfter) } : {}),
+          })
+          res.end(JSON.stringify(reply.body))
           return
         }
 
@@ -11954,6 +11981,7 @@ async function handleTunnels(
         ...(typeof b.label === "string" ? { label: b.label } : {}),
         ...(typeof b.targetHost === "string" ? { targetHost: b.targetHost } : {}),
         ...(b.autostart === true ? { autostart: true } : {}),
+        ...(b.role === "ingress" ? { role: "ingress" as const } : {}),
         ...(typeof b.hostname === "string" ? { hostname: b.hostname } : {}),
         ...(typeof b.root === "string" ? { root: b.root } : {}),
         ...(typeof b.tunnelId === "string" ? { tunnelId: b.tunnelId } : {}),
