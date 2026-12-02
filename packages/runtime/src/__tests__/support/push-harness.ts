@@ -518,6 +518,7 @@ async function startPushDaemon(github: FakeGitHub, publicOrigin: string): Promis
     store,
     registry: session.registry,
     resolveProvider,
+    feeds: hooks.feeds,
     isSessionAlive: () => true,
     restartSession: async id => id,
     log: () => {},
@@ -566,7 +567,7 @@ export interface PushHarness {
   daemons: PushDaemon[]
   daemon: PushDaemon
   session: SessionDouble
-  subscribe(subject: string, daemonIdx?: number, until?: SentinelSpec["until"]): Promise<Sentinel>
+  subscribe(subject: string, daemonIdx?: number, until?: SentinelSpec["until"], types?: string[]): Promise<Sentinel>
   hookFor(repo: string, daemonIdx?: number): ReturnType<PushDaemon["hooks"]["getByRepo"]>
   journal(daemonIdx?: number): Promise<{ window: { coversSince: number; entries: number }; delivery?: { id: string; class: string } }>
   stop(): Promise<void>
@@ -604,10 +605,10 @@ export async function createPushHarness(opts: PushHarnessOptions = {}): Promise<
     daemons,
     daemon: daemons[0]!,
     session: daemons[0]!.session,
-    async subscribe(subject, daemonIdx = 0, until = { kind: "never" }) {
+    async subscribe(subject, daemonIdx = 0, until = { kind: "never" }, types) {
       const d = daemons[daemonIdx]!
       const spec: SentinelSpec = {
-        match: singleMatch(subject),
+        match: singleMatch(subject, types),
         until,
         target: { kind: "session", sessionId, urgency: "next-turn" },
         provider: "webhook",

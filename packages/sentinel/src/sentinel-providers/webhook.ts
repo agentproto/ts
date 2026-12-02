@@ -28,6 +28,7 @@ import { randomBytes } from "node:crypto"
 import type { GhRunner } from "../local-types.js"
 import { sentinelPlatform } from "../platform.js"
 import { GITHUB_DEFAULT_PR_TYPES, normalizeGithubEvent } from "../sentinel-github-normalize.js"
+import { githubFeedCapabilities } from "../sentinel-natural-key.js"
 import { resolveSentinelPublicUrl, type SentinelPublicUrl } from "../sentinel-public-url.js"
 import { getSharedWebhookHookStore, type WebhookHookRecord, type WebhookHookStore } from "./webhook-hooks.js"
 import type {
@@ -256,6 +257,7 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
       "Push-based PR/repo watcher over a GitHub repository webhook — near-real-time, one shared hook per repo. " +
       "Needs a public daemon URL (named tunnel or AGENTPROTO_PUBLIC_URL) and a gh token with admin:repo_hook.",
     requiresSetup: false,
+    ...githubFeedCapabilities,
     capabilities: {
       subjects: ["github"],
       push: true,

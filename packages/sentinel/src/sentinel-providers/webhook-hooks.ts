@@ -126,7 +126,14 @@ export function createWebhookHookStore(opts: WebhookHookStoreOptions = {}): Webh
         createdAt: existing?.createdAt ?? record.createdAt,
       })
     },
-    remove: repo => feeds.remove(githubFeedKey(repo)),
+    remove(repo) {
+      const feed = feeds.get(githubFeedKey(repo))
+      if (!feed) return
+      // The dedup window outlives the hook: pollers of the same repo still use it.
+      if (Object.keys(feed.seenNatural).length === 0) return feeds.remove(feed.key)
+      const { subscription: _released, ...rest } = feed
+      feeds.put({ ...rest, subscribers: [] })
+    },
     list: () => feeds.list().flatMap(f => toRecord(f) ?? []),
     withRepoLock: (repo, fn) => feeds.withLock(githubFeedKey(repo), fn),
   }

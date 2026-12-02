@@ -91,8 +91,10 @@ export interface SourceFeedCapabilities {
   /** "Same fact" key shared by the push and the poll path, derived from state
    *  that exists on both sides, never from an event timestamp or a transport
    *  id. `undefined` = the event has no natural twin: it is deduplicated by its
-   *  `id` only. */
-  naturalKey?(event: SentinelEvent): string | undefined
+   *  `id` only. An event that summarises several facts (a CI verdict over
+   *  several suites) returns one key per fact and is a duplicate only when
+   *  every one is already known. */
+  naturalKey?(event: SentinelEvent): readonly string[] | undefined
   /** How long the source keeps its history, in ms. Bounds the age of the
    *  persisted natural-key window from below. */
   retentionMs?: number

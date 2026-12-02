@@ -245,7 +245,7 @@ import { createInboundEndpointStore, isUnsignedLegacyEndpoint } from "./inbound-
 import { createInboundJournal } from "./inbound-journal.js"
 import { routeInboundMessage } from "./inbound-router.js"
 import { createSentinelStore } from "@agentproto/sentinel"
-import { createSentinelRuntime } from "@agentproto/sentinel"
+import { createSentinelRuntime, getSharedFeedRegistry } from "@agentproto/sentinel"
 import { resolveSentinelProvider, configureSessionSentinelProvider } from "@agentproto/sentinel"
 import { makePublicUrlResolver, setSentinelPublicUrlSource } from "@agentproto/sentinel"
 import { builtinProviderCapabilities } from "./remote-providers/registry.js"
@@ -4331,6 +4331,7 @@ export async function createGateway(
   void refreshDeliveryApply()
   const sentinelRuntime = createSentinelRuntime({
     store: sentinelStore,
+    feeds: getSharedFeedRegistry(),
     apply: () => deliveryApply.current,
     registry: { sendMessage: sessions.sendMessage },
     resolveProvider: resolveSentinelProviderResolved,

@@ -77,6 +77,9 @@ export interface FeedRegistry {
   /** Serialize async read-modify-write sequences per feed (source API calls
    *  sit in the middle, so a bare sync map is not enough). */
   withLock<T>(key: string, fn: () => Promise<T>): Promise<T>
+  /** Get the feed, creating an empty one (no subscription) when a sentinel of a
+   *  provider with no hook, such as a poller, is the first to settle a fact. */
+  ensure(key: string): FeedRecord
   /** `true` when `naturalKey` was already recorded for `sentinelId` on this
    *  feed and has not aged out. */
   hasNatural(feedKey: string, naturalKey: string, sentinelId: string): boolean
@@ -263,7 +266,7 @@ export function createFeedRegistry(opts: FeedRegistryOptions = {}): FeedRegistry
       return undefined
     },
     put(record) {
-      feeds.set(record.key, record)
+      feeds.set(record.key, prune(record))
       flush()
     },
     remove(key) {
@@ -279,6 +282,25 @@ export function createFeedRegistry(opts: FeedRegistryOptions = {}): FeedRegistry
         if (locks.get(key) === tail) locks.delete(key)
       })
       return run
+    },
+    ensure(key) {
+      const existing = feeds.get(key)
+      if (existing) return existing
+      const sep = key.indexOf(":")
+      const now = new Date(nowMs()).toISOString()
+      const created: FeedRecord = {
+        key,
+        source: sep > 0 ? key.slice(0, sep) : key,
+        scope: sep > 0 ? key.slice(sep + 1) : "",
+        state: "unverified",
+        stateSince: now,
+        subscribers: [],
+        seenNatural: {},
+        createdAt: now,
+      }
+      feeds.set(key, created)
+      flush()
+      return created
     },
     hasNatural(feedKey, naturalKey, sentinelId) {
       const entry = feeds.get(feedKey)?.seenNatural[naturalKey]
