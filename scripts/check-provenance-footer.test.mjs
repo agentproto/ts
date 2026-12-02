@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { spawnSync, execFileSync } from "node:child_process"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -88,14 +88,16 @@ test("grace 0 checks the initial body once", async () => {
   assert.equal(fetches, 0)
 })
 
-// ── The real ci.yml step, end to end ──────────────────────────────────────
+// ── The real pr-provenance.yml step, end to end ───────────────────────────
 
-/** The `run: |` script of the Hygiene job's footer step, dedented. */
-function hygieneStepScript() {
-  const ci = readFileSync(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8")
-  const start = ci.indexOf("- name: Check scratch docs, AI-attribution trailers, and provenance footer")
-  assert.ok(start >= 0, "hygiene footer step not found in ci.yml")
-  const lines = ci.slice(start).split("\n")
+const workflow = (name) => readFileSync(path.join(repoRoot, ".github", "workflows", name), "utf8")
+
+/** The `run: |` script of pr-provenance.yml's footer step, dedented. */
+function footerStepScript() {
+  const wf = workflow("pr-provenance.yml")
+  const start = wf.indexOf("- name: Check the provenance footer")
+  assert.ok(start >= 0, "footer step not found in pr-provenance.yml")
+  const lines = wf.slice(start).split("\n")
   const runAt = lines.findIndex((l) => /^\s+run: \|\s*$/.test(l))
   const indent = lines[runAt].match(/^\s*/)[0].length + 2
   const body = []
@@ -106,62 +108,35 @@ function hygieneStepScript() {
   return body.join("\n")
 }
 
-/**
- * Run the step in a scratch git repo (`origin/main..HEAD` clean, no scratch
- * docs) with a fake `gh` that serves the PR body: footer-less for the first
- * `stampedAfter` calls, stamped afterwards (never, when `stampedAfter` is
- * Infinity).
- */
-function runHygieneStep(t, { stampedAfter, graceSeconds }) {
-  const dir = mkdtempSync(path.join(tmpdir(), "hygiene-footer-"))
+/** Run the step with the body the event payload carries, as the workflow does. */
+function runFooterStep(t, body) {
+  const dir = mkdtempSync(path.join(tmpdir(), "pr-provenance-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "ignore" })
-  git("init", "-q")
-  git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base")
-  git("update-ref", "refs/remotes/origin/main", "HEAD")
   symlinkSync(path.join(repoRoot, "scripts"), path.join(dir, "scripts"))
-
-  const bin = path.join(dir, ".bin")
-  mkdirSync(bin)
-  const counter = path.join(dir, ".gh-calls")
-  writeFileSync(counter, "0")
-  writeFileSync(
-    path.join(bin, "gh"),
-    `#!/usr/bin/env node
-const fs = require("node:fs")
-const n = Number(fs.readFileSync(${JSON.stringify(counter)}, "utf8")) + 1
-fs.writeFileSync(${JSON.stringify(counter)}, String(n))
-const stamped = n > ${Number.isFinite(stampedAfter) ? stampedAfter : "Infinity"}
-process.stdout.write("PR body" + (stamped ? ${JSON.stringify(FOOTER)} : "") + "\\n")
-`,
-  )
-  chmodSync(path.join(bin, "gh"), 0o755)
-
-  const res = spawnSync("bash", ["-e", "-c", hygieneStepScript()], {
+  const res = spawnSync("bash", ["-e", "-c", footerStepScript()], {
     cwd: dir,
     encoding: "utf8",
-    env: {
-      ...process.env,
-      PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-      PR_TITLE: "fix: something",
-      PR_NUMBER: "42",
-      PR_AUTHOR: "agentiknet",
-      GH_TOKEN: "x",
-      PROVENANCE_GRACE_SECONDS: String(graceSeconds),
-      PROVENANCE_POLL_SECONDS: "0.05",
-    },
+    env: { ...process.env, PR_BODY: body, PROVENANCE_GRACE_SECONDS: "0" },
   })
   return { status: res.status, output: `${res.stdout}${res.stderr}` }
 }
 
-test("ci.yml hygiene step passes when the footer is stamped after opened", (t) => {
-  const r = runHygieneStep(t, { stampedAfter: 2, graceSeconds: 30 })
+test("pr-provenance.yml passes a stamped body", (t) => {
+  const r = runFooterStep(t, "PR body" + FOOTER)
   assert.equal(r.status, 0, r.output)
-  assert.match(r.output, /provenance footer present/)
 })
 
-test("ci.yml hygiene step still fails when the footer never arrives", (t) => {
-  const r = runHygieneStep(t, { stampedAfter: Infinity, graceSeconds: 0.3 })
+test("pr-provenance.yml fails a footer-less body, once, without polling", (t) => {
+  const r = runFooterStep(t, "PR body")
   assert.equal(r.status, 1, r.output)
   assert.match(r.output, /carries no agentproto provenance footer/)
+})
+
+test("the footer check re-runs on `edited` (the stamping edit), and ci.yml no longer polls for it", () => {
+  const wf = workflow("pr-provenance.yml")
+  assert.match(wf, /types: \[opened, edited, reopened, ready_for_review\]/)
+  assert.match(wf, /PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/)
+  assert.match(wf, /PROVENANCE_GRACE_SECONDS: '0'/)
+  // The runner-holding poll is gone from ci.yml.
+  assert.doesNotMatch(workflow("ci.yml"), /PROVENANCE_GRACE_SECONDS|check-provenance-footer\.mjs/)
 })

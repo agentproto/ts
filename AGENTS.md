@@ -274,9 +274,10 @@ marker makes the cloud reviewer skip its pass entirely
 ran and read a local review, not something to reach for on your own.
 
 **No AI attribution in commits or PR bodies.** No `Co-Authored-By: Claude
-...`, no `Generated with ...`, no equivalent trailer. `hygiene-check`
-enforces this on every PR (`.github/workflows/ci.yml:369-437`, pattern at
-`:396`) and fails the check if one rides in.
+...`, no `Generated with ...`, no equivalent trailer. The `pr-checks`
+job in `.github/workflows/ci.yml` (step "Check scratch docs and
+AI-attribution trailers") enforces this on every PR and fails the check if one
+rides in.
 
 **Spec change = edit the JSON draft first, then regen.** For scaffolded
 doctypes (e.g. `packages/sandbox`), the source of truth is
@@ -348,7 +349,7 @@ real surface, not a placeholder for something else.
   `scripts/agentflow/**`) is escalated outright, precisely because that
   machinery can't be trusted to judge changes to itself
   (`SELF_MODIFICATION_RE`, `scripts/agentflow/merge-gate.mjs:49-51,85-92`,
-  conformance-tested by the merge-gate-test job, `ci.yml:443-471`).
+  conformance-tested by the `pr-checks` job in `ci.yml`).
   You don't need to build risk-scoping; it's there.
 
 - **Chaining, fan-in, and long-poll.** A policy's `next` field chains a
