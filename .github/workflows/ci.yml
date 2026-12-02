@@ -462,7 +462,7 @@ jobs:
       # Guards the pr-review / review-gate split (the reviewer never polls the
       # build; "Agentic review" waits for it through `needs`).
       - name: Run review-gate workflow tests
-        run: node --test scripts/review-gate-workflow.test.mjs
+        run: node --test scripts/review-gate-workflow.test.mjs scripts/review-status-workflow.test.mjs
 
       - name: Run pr-review entry tests
         run: node --test .github/agentproto-workflows/pr-review/entry.test.mjs .github/agentproto-workflows/pr-review-supervised/entry.test.mjs .github/agentproto-workflows/pr-review-supervised/default-inputs.test.mjs .github/agentproto-workflows/lib/sandbox-agent.test.mjs .github/actions/agentproto-run/crash-signals.test.mjs .github/actions/agentproto-run/credential-rotation.test.mjs scripts/lib/tools.test.mjs scripts/workflow-env.test.mjs
@@ -2903,6 +2903,29 @@ jobs:
           if [ -n "$CAS_ACTUAL" ]; then
             echo "superseded=${CAS_ACTUAL:0:7}" >> "$GITHUB_OUTPUT"
           fi
+
+          # `neutral` is a check-run conclusion, not a commit-status state: the
+          # statuses API only takes error|failure|pending|success and answered
+          # 422 "State is not included in the list" (83 failed runs in 14
+          # days, the status never landed). Map it to what the merge gate
+          # should see on the commit this job stamps:
+          #   build red, review fine  → failure (that commit must not merge)
+          #   head moved elsewhere    → pending (the stamped commit is no
+          #                             longer the PR head; the mover's run
+          #                             owns the new one)
+          status="$state"
+          note=""
+          if [ "$state" = "neutral" ]; then
+            if [ "$BUILD_OK" = "false" ]; then
+              status=failure
+              note="Build + test is red"
+            else
+              status=pending
+              note="head moved; the new head's run decides"
+            fi
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "status_note=$note" >> "$GITHUB_OUTPUT"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -2919,13 +2942,25 @@ jobs:
       - name: Post explicit statuses on PR HEAD
         if: needs.pr-review.outputs.prstate__skip != 'true'
         run: |
-          SHA="${{ steps.finalhead.outputs.sha }}"
-          [ -n "$SHA" ] || SHA="${{ needs.pr-review.outputs.headsha__sha }}"
-          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          DESCRIPTION="decision=${{ steps.gate.outputs.decision }} blocking=${{ steps.gate.outputs.blocking }}"
-          if [ -n "${{ steps.gate.outputs.superseded }}" ]; then
-            DESCRIPTION="superseded by ${{ steps.gate.outputs.superseded }}"
+          SHA="$FINAL_HEAD"
+          [ -n "$SHA" ] || SHA="$REVIEWED_SHA"
+          RUN_URL="$SERVER_URL/$REPO/actions/runs/$RUN_ID"
+          DESCRIPTION="decision=$DECISION blocking=$BLOCKING"
+          if [ -n "$SUPERSEDED" ]; then
+            DESCRIPTION="superseded by $SUPERSEDED"
           fi
+          if [ -n "$STATUS_NOTE" ]; then
+            DESCRIPTION="$STATUS_NOTE; $DESCRIPTION"
+          fi
+          # Only the four states the statuses API accepts ever reach it.
+          case "$STATUS" in
+            success|failure|pending|error) ;;
+            *)
+              echo "::warning::gate status '$STATUS' is not a commit-status state; posting error."
+              DESCRIPTION="unexpected gate status '$STATUS'; $DESCRIPTION"
+              STATUS=error
+              ;;
+          esac
           # A transient GitHub 5xx on either POST used to fail the step outright,
           # which reds an already-APPROVED review and — worse — leaves the PR
           # half-statused (first context posted, second never), so the merge gate
@@ -2935,7 +2970,7 @@ jobs:
           post_status() {
             local context="$1" state="$2" description="$3" attempt out
             for attempt in 1 2 3; do
-              if out=$(gh api "repos/${{ github.repository }}/statuses/$SHA" \
+              if out=$(gh api "repos/$REPO/statuses/$SHA" \
                   -f context="$context" \
                   -f state="$state" \
                   -f target_url="$RUN_URL" \
@@ -2951,9 +2986,7 @@ jobs:
             return 1
           }
           rc=0
-          post_status "Agentic review" \
-            "${{ steps.gate.outputs.state }}" \
-            "$DESCRIPTION" || rc=1
+          post_status "Agentic review" "$STATUS" "$DESCRIPTION" || rc=1
           # Mirror "Changeset present?" so the merge gate stays green after a
           # [skip ci] changeset commit (which suppresses the changeset-check job).
           post_status "Changeset present?" "success" "written by agentic reviewer" || rc=1
@@ -2964,13 +2997,32 @@ jobs:
           # job's `statuses: write` permission. The App token would 403 unless
           # the App is granted "Commit statuses: write".
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          RUN_ID: ${{ github.run_id }}
+          FINAL_HEAD: ${{ steps.finalhead.outputs.sha }}
+          REVIEWED_SHA: ${{ needs.pr-review.outputs.headsha__sha }}
+          STATUS: ${{ steps.gate.outputs.status }}
+          STATUS_NOTE: ${{ steps.gate.outputs.status_note }}
+          DECISION: ${{ steps.gate.outputs.decision }}
+          BLOCKING: ${{ steps.gate.outputs.blocking }}
+          SUPERSEDED: ${{ steps.gate.outputs.superseded }}
 
+      # The job's own check run is also named "Agentic review": keep it the
+      # same colour as the status posted above, so neither can read green
+      # while the other is red.
       - name: Gate — fail run if blocking changes requested
         if: |
           needs.pr-review.outputs.prstate__skip != 'true' &&
-          steps.gate.outputs.state == 'failure'
+          steps.gate.outputs.status == 'failure'
+        env:
+          STATUS_NOTE: ${{ steps.gate.outputs.status_note }}
         run: |
-          echo "::error::Agentic reviewer requested changes (blocking mode) — merge blocked until fixes or admin force-merge."
+          if [ -n "$STATUS_NOTE" ]; then
+            echo "::error::$STATUS_NOTE: the review stands, but this commit must not merge."
+          else
+            echo "::error::Agentic reviewer requested changes (blocking mode) — merge blocked until fixes or admin force-merge."
+          fi
           exit 1
 
   # On PRs: if pr-review posted CHANGES_REQUESTED, apply the fixes automatically.
