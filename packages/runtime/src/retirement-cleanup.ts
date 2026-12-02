@@ -25,7 +25,9 @@ import type { SessionsRegistry } from "./sessions.js"
 /** Another sentinel already watches one of `subjects` for `targetId`? Every
  * status but `error` counts: an `expired` watch means the target already had
  * (and finished) its own watch of that subject, so a second sentinel moved
- * onto it is a duplicate, not a rescue. */
+ * onto it is a duplicate, not a rescue. `paused` counts on purpose too: the
+ * target chose to silence that subject, and moving a live twin onto it would
+ * undo that choice. */
 function hasWatchFor(
   store: SentinelStore,
   sentinelId: string,

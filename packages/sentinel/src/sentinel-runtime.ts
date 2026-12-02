@@ -575,7 +575,13 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       ? { ...msg, to: parentId, text: `${oneShot.textPrefix}${msg.text}` }
       : { ...msg, to: parentId }
     // Another sentinel already handed the parent this very event: re-target
-    // the watch, but never send the parent a second copy.
+    // the watch, but never send the parent a second copy. The re-point still
+    // happens on purpose: `hasLiveWatchFor` above found no exact-subject twin
+    // on the parent, so the copy came from a differently scoped sentinel (a
+    // wildcard or multi-subject one) that need not match this sentinel's
+    // later events. Leaving the target on the dead child would re-run this
+    // dead-session path on every event; per-event dedupe keeps any overlap
+    // down to one copy.
     const firstCopy = deliveryDedupe.claim(parentId, event.id, sentinel.id)
     if (firstCopy) {
       try {
