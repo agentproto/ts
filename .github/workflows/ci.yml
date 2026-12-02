@@ -588,13 +588,16 @@ jobs:
           # --concurrency=4 matches pnpm -r's default workspace concurrency:
           # turbo's default of 10, times VITEST_MAX_WORKERS, oversubscribes the
           # 4-vCPU runner and trips vitest's per-test timeouts.
-          # --no-sort: everything is built already and test suites do not
-          # depend on each other, so the topological order only made the
-          # heaviest packages (cli, vscode, worktree) start 90-130 s late.
+          # Keep pnpm -r's topological order (no --no-sort): it runs the heavy
+          # top-of-graph packages (cli, vscode, worktree) last, when the other
+          # suites are done and they have the runner to themselves. With
+          # --no-sort, cli ran alongside the rest, took 287 s instead of 142 s
+          # and its process-spawning pack-skill tests hit vitest's 5 s timeout
+          # (main run 46777291325).
           if [ "${{ github.event_name == 'pull_request' && vars.CI_AFFECTED_ONLY != 'false' }}" = "true" ]; then
             pnpm exec turbo run test --affected --concurrency=4 $FILTERS ${VSHARD:+-- $VSHARD}
           else
-            pnpm -r --no-sort $FILTERS test ${VSHARD:+$VSHARD}
+            pnpm -r $FILTERS test ${VSHARD:+$VSHARD}
           fi
         env:
           TURBO_API: https://turbo-cache.agentik.net
