@@ -232,10 +232,18 @@ jobs:
           node --test scripts/check-published-paths.test.mjs
           node scripts/check-published-paths.mjs
 
+      # Push events type-check every package through turbo, so a package whose
+      # inputs and dependency hashes already passed on the PR is a remote-cache
+      # hit instead of a fresh tsc. CI_AFFECTED_ONLY=false still falls back to
+      # plain `pnpm check-types` (no turbo, no cache) as the kill switch.
+      # --concurrency=4 like pnpm -r: more tsc processes than vCPUs only add
+      # memory pressure.
       - name: Type-check all packages
         run: |
           if [ "${{ github.event_name == 'pull_request' && vars.CI_AFFECTED_ONLY != 'false' }}" = "true" ]; then
-            pnpm exec turbo run check-types --affected --filter="./packages/**" --filter="./adapters/**"
+            pnpm exec turbo run check-types --affected --concurrency=4 --filter="./packages/**" --filter="./adapters/**"
+          elif [ "${{ vars.CI_AFFECTED_ONLY != 'false' }}" = "true" ]; then
+            pnpm exec turbo run check-types --concurrency=4 --filter="./packages/**" --filter="./adapters/**"
           else
             pnpm check-types
           fi
@@ -562,10 +570,16 @@ jobs:
           # A runtime slice adds vitest's own `--shard=k/n` (SPLIT in the
           # script); empty for every other shard.
           VSHARD=$(node scripts/ci-test-shards.mjs --shard ${{ matrix.shard }} --of 5 --vitest-shard)
+          # --concurrency=4 matches pnpm -r's default workspace concurrency:
+          # turbo's default of 10, times VITEST_MAX_WORKERS, oversubscribes the
+          # 4-vCPU runner and trips vitest's per-test timeouts.
+          # --no-sort: everything is built already and test suites do not
+          # depend on each other, so the topological order only made the
+          # heaviest packages (cli, vscode, worktree) start 90-130 s late.
           if [ "${{ github.event_name == 'pull_request' && vars.CI_AFFECTED_ONLY != 'false' }}" = "true" ]; then
-            pnpm exec turbo run test --affected $FILTERS ${VSHARD:+-- $VSHARD}
+            pnpm exec turbo run test --affected --concurrency=4 $FILTERS ${VSHARD:+-- $VSHARD}
           else
-            pnpm -r $FILTERS test ${VSHARD:+$VSHARD}
+            pnpm -r --no-sort $FILTERS test ${VSHARD:+$VSHARD}
           fi
         env:
           TURBO_API: https://turbo-cache.agentik.net
