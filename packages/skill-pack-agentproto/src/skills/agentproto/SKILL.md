@@ -91,11 +91,13 @@ refused, read the error text, find the rule here, apply the conduct.
   and wait. For a run with no PR (release, push to the default branch) call
   `sentinel_watch` with `subject: "github:<owner>/<repo>*"` and the types
   `github.workflow_run.completed` and `github.check_suite.completed`. Missing an
-  event: `sentinel_poll_now`, then `sentinel_list`; do not poll `gh` yourself.
+  event: `sentinel_list` (read `eventCount` and `lastError`), then
+  `sentinel_poll_now` (the `local-gh` fallback keeps its own 5 minute floor, so it
+  may do nothing); do not poll `gh` yourself.
 - If the push route is down (`sentinel_list` shows `lastError`, or the hook
   deliveries on GitHub answer 4xx or 5xx), report it to the supervisor; a
-  fallback check is one call every five minutes at most, with
-  `If-None-Match` (ETag) on REST reads, and a stop on `HTTP 403` or `429`.
+  fallback check is one call every five minutes at most, and stops on a
+  rate limit (`HTTP 429`, or a 403 that says so).
 
 **Driving a session** (`session-owner.ts`, `checkSessionOwnerGate`)
 - Rule: `agent_prompt`, `agent_kill`, `agent_interrupt`, `session_restart`

@@ -504,9 +504,11 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
 
   server.tool(
     "sentinel_poll_now",
-    "Force an immediate poll tick across every poll-capable sentinel " +
+    "Run an immediate poll tick across every poll-capable sentinel " +
       "(there is no per-sentinel targeted poll yet — `id`, when given, only " +
-      "selects what's echoed back in the result, not what gets polled).",
+      "selects what's echoed back in the result, not what gets polled). " +
+      "A provider keeps its own poll floor: `local-gh` makes no `gh` call " +
+      "until 5 minutes after its last successful poll, or 15 minutes after a rate limit.",
     { id: z.string().optional().describe("Echo this sentinel's post-poll state in the result.") },
     async ({ id }: { id?: string }) => {
       if (id && !store.get(id)) return fail("not_found", `sentinel_poll_now: no sentinel "${id}"`)

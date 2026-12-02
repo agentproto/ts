@@ -92,7 +92,7 @@ test("etag run: second identical request is a 304 served from the cache", async 
   assert.deepEqual(sent[1], ["api", "-i", "-H", 'If-None-Match: W/"a"', path])
 })
 
-test("etag run: a multi-page answer is never cached and goes through the plain paginated call", async () => {
+test("etag run: a multi-page answer is never cached, probed once, then goes straight to the plain paginated call", async () => {
   let rawCalls = 0
   const plain: string[][] = []
   const raw: RawRun = async () => {
@@ -106,6 +106,6 @@ test("etag run: a multi-page answer is never cached and goes through the plain p
   const args = ["api", "--paginate", "--slurp", "repos/o/r/pulls?per_page=100"]
   assert.equal(await run(args), "[[1],[2]]")
   assert.equal(await run(args), "[[1],[2]]")
-  assert.equal(rawCalls, 2)
+  assert.equal(rawCalls, 1)
   assert.deepEqual(plain, [args, args])
 })

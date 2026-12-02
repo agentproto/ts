@@ -13,6 +13,8 @@ import { collect, GhCliFetcher } from "@agentproto/pr-outcome"
 const { outcomes, skipped } = await collect(new GhCliFetcher(), "owner/repo", { limit: 50 })
 ```
 
+Single-page REST reads are revalidated with `If-None-Match` and an unchanged answer (HTTP 304) is served from an in-memory cache without spending rate limit: keep one `GhCliFetcher` alive across `collect()` calls to benefit, a fresh instance starts with an empty cache. Multi-page answers are never cached.
+
 Needs an authenticated `gh` CLI. `GhCliFetcher` uses `gh api --paginate --slurp` (gh >= 2.50). It reads the whole closed-PR listing before `limit` applies, so use a small repo or a custom `GhFetcher` for very large histories.
 
 ## Notes

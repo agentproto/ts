@@ -70,7 +70,7 @@ const DEFAULT_MIN_POLL_INTERVAL_MS = 300_000
 const RATE_LIMIT_BACKOFF_MS = 900_000
 
 const isRateLimited = (err: unknown): boolean =>
-  /HTTP (403|429)|rate limit|secondary rate|abuse detection/i.test(err instanceof Error ? err.message : String(err))
+  /HTTP 429|rate limit|secondary rate|abuse detection/i.test(err instanceof Error ? err.message : String(err))
 
 function failureBackoffMs(err: unknown, failures: number, baseMs: number, capMs: number): number {
   const exponential = Math.min(baseMs * 2 ** (failures - 1), capMs)
@@ -672,7 +672,7 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
       needsPublicUrl: false,
       // Uses the host's ambient `gh` auth, not a sentinel-managed credential.
       requiresAuth: false,
-      typicalLatencyMs: 30_000,
+      typicalLatencyMs: DEFAULT_MIN_POLL_INTERVAL_MS,
     },
 
     async check(): Promise<boolean> {
