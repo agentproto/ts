@@ -504,6 +504,9 @@ export interface RegisterSentinelToolsOptions {
   activeIntervalMs?: number
   /** Per-sentinel webhook delivery health (the runtime's outbox). */
   deliveryStatus?: (sentinelId: string) => SentinelDeliveryStatus | undefined
+  /** Health of each push feed (state, failure rates), returned next to the
+   *  sentinels by `sentinel_list`. */
+  feedHealth?: () => readonly unknown[]
   /** Shadow signal routing: stamps `sentinel_watch` decisions and backs
    *  `sentinel_routes`. Absent: no stamp, and `sentinel_routes` shows the
    *  builtin table only. */
@@ -595,7 +598,11 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
     "List every sentinel this daemon is tracking, with status, match " +
       "clauses, target, and event counters (webhook targets also report `deliveryStatus`). Credentials are never returned.",
     {},
-    async () => ok({ sentinels: store.list().map(s => sentinelViewWithDelivery(s, opts.deliveryStatus?.(s.id))) }),
+    async () =>
+      ok({
+        sentinels: store.list().map(s => sentinelViewWithDelivery(s, opts.deliveryStatus?.(s.id))),
+        ...(opts.feedHealth ? { feeds: opts.feedHealth() } : {}),
+      }),
   )
 
   server.tool(

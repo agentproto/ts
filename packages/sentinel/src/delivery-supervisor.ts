@@ -104,7 +104,7 @@ const HOUR_MS = 3_600_000
 export interface DeliverySupervisorOptions {
   feeds: FeedRegistry
   /** The adapter capabilities for a feed (`undefined` = none known). */
-  adapter(feed: FeedRecord): SourceFeedCapabilities | undefined
+  adapter(feed: FeedRecord): SourceFeedCapabilities | undefined | Promise<SourceFeedCapabilities | undefined>
   journal: IngressJournalView
   /** Last time a verified request reached this feed (silence detector). */
   lastIngressAt?(feed: FeedRecord): number | undefined
@@ -548,7 +548,7 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
     return opts.feeds.withLock(feedKey, async () => {
       const feed = opts.feeds.get(feedKey)
       if (!feed || feed.state === "poll-only") return { feedKey, outcome: "skipped" as const }
-      const caps = opts.adapter(feed)
+      const caps = await opts.adapter(feed)
       return caps?.deliveryHealth ? checkHealth(feed, caps) : checkSilence(feed, caps)
     })
   }

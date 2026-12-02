@@ -41,6 +41,16 @@ import { validateConfig } from "./config-schema.js"
 export const CONFIG_VERSION = 1 as const
 
 export interface DaemonConfig {
+  /** Delivery supervision of push feeds (AIP-60 feeds): periodic check of the
+   *  source's delivery history, bounded redelivery, ingress alerts. Off by
+   *  default: it makes real GitHub calls (one listing per hook every 5 min,
+   *  plus redeliveries). */
+  deliverySupervision?: {
+    enabled?: boolean
+    /** Session that receives the ingress alerts. Absent: events and
+     *  `daemon_health` only. */
+    alertSessionId?: string
+  }
   /** Absolute path to the workspace the daemon binds to at boot. */
   workspace?: string
   /** HTTP port. Default 18790. */

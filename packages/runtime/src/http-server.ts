@@ -1870,6 +1870,8 @@ export interface RuntimeHttpServerOptions {
     /** Self-heals the app registry applied. Kept in sync with the
      *  `daemon_health` MCP tool's `appRegistryRepairs`. */
     appRegistryRepairs?: () => readonly { kind: string; appId: string; from: string; to: string; at: string }[]
+    /** Push-feed delivery supervision; kept in sync with `daemon_health`'s `ingress`. */
+    ingressHealth?: () => unknown
   }
 }
 
@@ -3500,6 +3502,7 @@ export async function startHttpServer(
         appRegistryIssues: opts.meta.appRegistryIssues?.() ?? [],
         appRegistryRepairs: opts.meta.appRegistryRepairs?.() ?? [],
         modelCooldowns: opts.meta.modelCooldowns?.() ?? [],
+        ...(opts.meta.ingressHealth ? { ingress: opts.meta.ingressHealth() } : {}),
         ...(opts.meta.sandboxSessions ? { sandboxSessions: opts.meta.sandboxSessions() } : {}),
       }),
     )
