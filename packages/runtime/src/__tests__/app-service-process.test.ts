@@ -29,7 +29,7 @@ import {
   assessRecordedServicePid,
   cleanupLegacyServicePidFile,
 } from "../app-service-process.js"
-import { SESSION_ID_ENV, APP_ID_ENV, createSessionsRegistry } from "../sessions.js"
+import { SESSION_ID_ENV, APP_ID_ENV, APP_DATA_DIR_ENV, createSessionsRegistry } from "../sessions.js"
 import type { SessionsRegistry } from "../sessions.js"
 import type { AppService } from "@agentproto/app"
 
@@ -71,6 +71,7 @@ function startFixture(opts?: {
   logFile?: string
   dir?: string
   env?: Record<string, string>
+  appDataDir?: string
   singleAttempt?: Parameters<typeof startAppServiceProcess>[0]["singleAttempt"]
 }): { fx: Fixture; start: () => ReturnType<typeof startAppServiceProcess> } {
   const registry = createSessionsRegistry({ persist: false })
@@ -93,6 +94,7 @@ function startFixture(opts?: {
       ...(opts?.policy ? { restart: opts.policy } : {}),
       ...(opts?.logFile !== undefined ? { logFile: opts.logFile } : {}),
       ...(opts?.env !== undefined ? { env: opts.env } : {}),
+      ...(opts?.appDataDir !== undefined ? { appDataDir: opts.appDataDir } : {}),
       ...(opts?.singleAttempt !== undefined ? { singleAttempt: opts.singleAttempt } : {}),
       spawnChild: (_spec, o) => {
         void _spec
@@ -192,6 +194,36 @@ describe("startAppServiceProcess — deterministic managed process in the regist
     const desc = fx.registry.get(res.handle.sessionId)
     expect(desc?.status).toBe("exited")
     expect(desc?.exitCode).toBe(7)
+  })
+
+  it("stamps AGENTPROTO_APP_DATA_DIR beside the identity vars (AIP-53 data plan), shadowing the ambient env", () => {
+    const dataDir = "/data-root/%40test%2Fproc-app"
+    const ambient = process.env.AGENTPROTO_APP_DATA_DIR
+    process.env.AGENTPROTO_APP_DATA_DIR = "/ambient/wrong-root"
+    try {
+      const { fx, start } = startFixture({ appDataDir: dataDir })
+      const res = start()
+      if (!res.ok) throw new Error(res.error)
+      expect(fx.spawnEnvs[0]?.[APP_DATA_DIR_ENV]).toBe(dataDir)
+      expect(fx.spawnEnvs[0]?.[SESSION_ID_ENV]).toBe(res.handle.sessionId)
+      expect(fx.spawnEnvs[0]?.[APP_ID_ENV]).toBe(APP_ID)
+    } finally {
+      if (ambient === undefined) delete process.env.AGENTPROTO_APP_DATA_DIR
+      else process.env.AGENTPROTO_APP_DATA_DIR = ambient
+    }
+  })
+
+  it("sets no AGENTPROTO_APP_DATA_DIR when no data dir was handed over", () => {
+    const ambient = process.env.AGENTPROTO_APP_DATA_DIR
+    delete process.env.AGENTPROTO_APP_DATA_DIR
+    try {
+      const { fx, start } = startFixture()
+      const res = start()
+      if (!res.ok) throw new Error(res.error)
+      expect(APP_DATA_DIR_ENV in (fx.spawnEnvs[0] ?? {})).toBe(false)
+    } finally {
+      if (ambient !== undefined) process.env.AGENTPROTO_APP_DATA_DIR = ambient
+    }
   })
 })
 

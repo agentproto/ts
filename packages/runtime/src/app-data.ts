@@ -70,7 +70,16 @@ import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep 
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AppRegistry, AppRegistryIssue, InstalledApp } from "./app-registry.js"
-import { appDataPlanDir } from "./app-data-plan.js"
+import {
+  appDataPlanDir,
+  appDataPlanRoot,
+  configuredAppDataDir,
+  configuredAppStateRoot,
+  defaultAppDataRoot,
+  defaultAppStateRoot,
+  isDefaultAppDataRootPlan,
+  isDefaultAppStateRootPlan,
+} from "./app-data-plan.js"
 import {
   APP_DATA_MARKER_FILE,
   APP_DATA_ROOT_MARKER_FILE,
@@ -85,6 +94,7 @@ import {
   writeAppDataMarker,
 } from "./app-data-markers.js"
 import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "./caller-scope.js"
+import { isAppRelocating } from "./app-data-relocating.js"
 import {
   APP_STATE_APPEND_TOOL_NAME,
   APP_STATE_DIR,
@@ -97,6 +107,15 @@ import {
 import type { AppStateEvent } from "./app-state.js"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
+import matter from "gray-matter"
+import {
+  DEFAULT_DATA_DICTIONARY_PATH,
+  dataDictionaryEntryFor,
+  dataTopLevelName,
+  parseDataDictionary,
+  type AppDataDictionary,
+  type AppDataEnforcement,
+} from "@agentproto/app"
 
 type McpTextResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean }
 
@@ -199,14 +218,29 @@ export interface AssertAppDataAvailableOptions {
  *   initialized app whose data vanished is an incident to report, not an
  *   empty folder to recreate.
  * - `APP_DATA_CONFLICT` - the data dir exists but its marker is unreadable
- *   or names a different app or root, or a first initialization finds a
- *   non-empty directory without a matching marker. Nothing is overwritten,
- *   adopted or repaired.
+ *   or names a different app or root. Nothing is overwritten, adopted or
+ *   repaired. (A non-empty dir with NO marker file at all is the pre-A4
+ *   install, adopted on the first write - see below.)
  *
  * A never-initialized app has no recorded root id yet: the guard only
  * checks that the root is initialized (a marker exists and parses, whatever
  * its `id`), and a `write`-mode call completes the first initialization
  * under it - recording that id, which the comparison applies from then on.
+ *
+ * The daemon's OWN default root on its internal disk (`~/.agentproto/app-data`
+ * for data, `~/.agentproto/app-state` for state) is exempt from the root
+ * marker for a never-initialized plane, and only while the operator has not
+ * configured that root elsewhere: an install that predates the marker scheme
+ * keeps being served instead of failing with `APP_DATA_UNAVAILABLE`. A
+ * configured root, a per-app `apps.dataDirs` entry, or any recorded root id
+ * keeps the strict marker requirement.
+ *
+ * A RECORDED `dataDir` / `stateDir` that lies outside every plan-managed
+ * root is exempt the same way (an `app_install --data-dir` outside the
+ * plan, a pre-plan install): no root marker is required for it, while a
+ * recorded root id, a configured `apps.dataDirs.<appId>` entry, a dir under
+ * the effective plan root, and any foreign/unreadable app marker keep their
+ * existing refusals.
  *
  * A plane whose dir sits under the app's code dir (a pre-amendment install,
  * pending relocation) is exempt: the marker scheme governs plan-owned dirs
@@ -219,10 +253,39 @@ export async function assertAppDataAvailable(
   opts: AssertAppDataAvailableOptions,
 ): Promise<void> {
   const plane: AppDataPlane = opts.plane ?? "data"
+  // A relocation in flight copies the source and then re-checks its manifest:
+  // any write landing mid-copy makes both the manifest and the SQLite copy
+  // lie. Refuse every write for the whole operation (AIP-53 Relocation step
+  // 1), whatever the plane's layout — including a pre-amendment dir under the
+  // code dir, which the early return below would otherwise let through.
+  if (opts.mode === "write" && isAppRelocating(app.appId)) {
+    throw new AppDataAvailabilityError(
+      "APP_DATA_UNAVAILABLE",
+      `app "${app.appId}" is being relocated: writes are refused while its data dir is copied and ` +
+        "verified, so neither the source manifest nor the copy can change mid-flight. Retry once the " +
+        "relocation finishes.",
+    )
+  }
   const target = appDataPlaneDir(app, plane)
   if (atOrUnder(target, resolve(app.dir))) return
   const root = findDataRootOf(target)
-  if (root === undefined) throw unavailableNoMarkerError(app.appId, target, plane)
+  if (root === undefined) {
+    // The default root the daemon owns on its internal disk may be served
+    // WITHOUT a root marker for an install that predates the scheme (AIP-53
+    // amendment: existing installs keep working). This is deliberately
+    // narrow: only a never-initialized plane (no recorded root id), only the
+    // daemon's own default root, and only while the operator has not moved
+    // that root elsewhere via config.
+    if (!isLegacyDefaultRoot(app, plane, target) && !isRecordedLegacyDir(app, plane, target)) {
+      throw unavailableNoMarkerError(app.appId, target, plane)
+    }
+    // Legacy mode drops only the ROOT-marker requirement. An app dir that is
+    // still suspect (a foreign or unreadable app marker) stays a CONFLICT on
+    // both reads and writes; a dir with files and no marker is served (and a
+    // later write adopts it where a root id exists).
+    if (plane === "data") await assertNoForeignDataDir(app, target, undefined)
+    return
+  }
 
   if (plane === "data") {
     if (app.dataRootId !== undefined) {
@@ -261,6 +324,53 @@ export async function assertAppDataAvailable(
   if (opts.mode === "write") appRegistry.markAppDataInitialized(app.appId, { stateRootId: root.marker.id })
 }
 
+/** True when a marker-less `target` is the daemon's own default root and may
+ *  be served in legacy mode: the plane was never initialized (no recorded
+ *  root id - an initialized plane whose marker vanished is still refused),
+ *  the effective root is the built-in default rather than an operator
+ *  configuration, and `target` really sits under that default root. A
+ *  configured `apps.dataDirs.<appId>` or `apps.stateRoot`, or a non-default
+ *  `apps.dataRoot` / `AGENTPROTO_APP_DATA_ROOT`, keeps the marker
+ *  requirement: there, an absent marker is still a refusal. */
+function isLegacyDefaultRoot(app: InstalledApp, plane: AppDataPlane, target: string): boolean {
+  if (plane === "data") {
+    if (app.dataRootId !== undefined) return false
+    if (!isDefaultAppDataRootPlan()) return false
+    if (configuredAppDataDir(app.appId) !== undefined) return false
+    return atOrUnder(target, defaultAppDataRoot())
+  }
+  if (app.stateRootId !== undefined) return false
+  if (!isDefaultAppStateRootPlan()) return false
+  return atOrUnder(target, defaultAppStateRoot())
+}
+
+/** True when a marker-less `target` is a RECORDED data/state dir that lies
+ *  outside every plan-managed root and may be served in legacy mode - the
+ *  same "existing installs keep working" promise, for a dir the operator
+ *  (or a pre-plan install) pointed elsewhere: a `dataDir` / `stateDir`
+ *  recorded on the app that sits outside the plan's effective root. This is
+ *  what a `app_install --data-dir` (or a pre-A2 install kept outside the
+ *  plan, e.g. a directory under the user's home) relies on. It stays narrow:
+ *  the plane was
+ *  never initialized (a recorded root id still refuses, since its marker
+ *  vanished), a configured `apps.dataDirs.<appId>` entry keeps the marker
+ *  requirement (that dir IS plan-managed), and a recorded dir UNDER the
+ *  effective plan root is not legacy - it is plan-managed and must carry the
+ *  marker. State mirrors data on the effective state root
+ *  (`apps.stateRoot` else the daemon's default). */
+function isRecordedLegacyDir(app: InstalledApp, plane: AppDataPlane, target: string): boolean {
+  if (plane === "data") {
+    if (app.dataDir === undefined) return false
+    if (app.dataRootId !== undefined) return false
+    if (configuredAppDataDir(app.appId) !== undefined) return false
+    return !atOrUnder(target, appDataPlanRoot())
+  }
+  if (app.stateDir === undefined) return false
+  if (app.stateRootId !== undefined) return false
+  const effectiveStateRoot = configuredAppStateRoot() ?? defaultAppStateRoot()
+  return !atOrUnder(target, effectiveStateRoot)
+}
+
 /** Whether `dir` exists and is a directory (the guard's own probe - the
  *  marker read already tells a missing dir from a missing marker file). */
 function directoryExists(dir: string): boolean {
@@ -272,56 +382,48 @@ function directoryExists(dir: string): boolean {
 }
 
 /** A read of a NEVER-initialized app's data plane still refuses a suspect
- *  data dir (APP_DATA_CONFLICT), the same one a first initialization
- *  refuses: the app was never initialized, so anything already in the dir
- *  is somebody else's data. A missing or empty dir reads as empty (the
- *  app's honest state), a marker naming this app under this root is the
- *  app's own data a later write adopts, but an unreadable or foreign
- *  marker, or a non-empty dir without one, is the exact silent mix-up the
- *  markers exist to turn into a refusal - serving another app's files as
- *  this one's would be the mix-up succeeding. */
+ *  data dir (APP_DATA_CONFLICT): an unreadable or foreign marker is the exact
+ *  silent mix-up the markers exist to turn into a refusal - serving another
+ *  app's files as this one's would be the mix-up succeeding. Two cases are
+ *  served instead of refused, both because they are the pre-A4 install the
+ *  amendment must keep working: a marker naming this app under this root is
+ *  the app's own data a later write adopts, and a non-empty dir with no
+ *  marker file at all is adopted on the first write. A missing or empty dir
+ *  reads as empty (the app's honest state). `rootId` is undefined on the
+ *  marker-less legacy default root, where no root identity exists to compare. */
 async function assertNoForeignDataDir(
   app: InstalledApp,
   dataDir: string,
-  rootId: string,
+  rootId: string | undefined,
 ): Promise<void> {
   if (!directoryExists(dataDir)) return
   const marker = readAppDataMarkerAt(dataDir)
   if (marker !== undefined) {
-    if (marker.appId === app.appId && marker.rootId === rootId) return
+    if (marker.appId === app.appId && (rootId === undefined || marker.rootId === rootId)) return
     throw conflictMarkerError(
       app.appId,
       dataDir,
       marker.appId !== app.appId
         ? `names app "${marker.appId}", not this app`
-        : `names root "${marker.rootId}", not the root it sits on ("${rootId}")`,
+        : `names root "${marker.rootId}", not the root it sits on ("${rootId ?? "?"}")`,
     )
   }
   if (appMarkerFileExists(dataDir)) {
     throw conflictMarkerError(app.appId, dataDir, "exists but cannot be read (it does not parse)")
   }
-  let entries: string[]
-  try {
-    entries = await readdir(dataDir)
-  } catch {
-    return
-  }
-  if (entries.length > 0) {
-    throw conflictMarkerError(
-      app.appId,
-      dataDir,
-      `is missing while the directory is not empty (${entries.length} entr${entries.length === 1 ? "y" : "ies"})`,
-    )
-  }
+  // A non-empty directory without a marker file is the pre-A4 install: it is
+  // adopted on the first write, so reads serve it rather than refusing.
 }
 
 /** A first initialization (write-mode guard on a never-initialized app):
  *  a missing or empty directory is initialized normally; a directory whose
  *  marker names this app AND this root is ADOPTED (the data survived an
  *  uninstall or a lost record - the record simply re-marks the app as
- *  initialized under that root); anything else is refused with
- *  `APP_DATA_CONFLICT` and left untouched. A host never initializes over
- *  existing data. */
+ *  initialized under that root); a directory with data but NO marker file at
+ *  all is the pre-A4 install and is ADOPTED too (the app marker is written
+ *  and the root id recorded, leaving its files in place). Anything suspect -
+ *  an unreadable marker, a marker naming another app or another root - is
+ *  refused with `APP_DATA_CONFLICT` and left untouched. */
 async function initializeAppData(
   appRegistry: AppRegistry,
   app: InstalledApp,
@@ -342,14 +444,11 @@ async function initializeAppData(
         : `names root "${existingMarker.rootId}", not the root it sits on ("${root.marker.id}")`,
     )
   }
-  let entries: string[]
-  try {
-    entries = await readdir(dataDir)
-  } catch {
-    entries = []
-  }
-  if (entries.length > 0) {
-    throw conflictMarkerError(app.appId, dataDir, `is missing while the directory is not empty (${entries.length} entr${entries.length === 1 ? "y" : "ies"})`)
+  // No parseable marker. A marker FILE that does not parse is still suspect
+  // (refused); the absence of any marker file over existing files is the
+  // pre-A4 install and is adopted below.
+  if (appMarkerFileExists(dataDir)) {
+    throw conflictMarkerError(app.appId, dataDir, "exists but cannot be read (it does not parse)")
   }
   await mkdir(dataDir, { recursive: true })
   writeAppDataMarker(dataDir, app.appId, root.marker.id)
@@ -673,6 +772,41 @@ async function readDossierJobId(dossierDir: string): Promise<string | undefined>
   return typeof jobId === "string" && jobId.length > 0 ? jobId : undefined
 }
 
+/** The data-dictionary policy in force for an installed app (AIP-53). Read
+ *  from the app's own code dir at call time so an edited DATA.md takes
+ *  effect without a reinstall. A missing/unreadable APP.md or DATA.md is not
+ *  an error here: it simply means no enforcement (an app installed before
+ *  its dictionary was written keeps working, with the install-time alert). */
+export interface AppDataPolicy {
+  readonly enforce: AppDataEnforcement
+  readonly dictionary?: AppDataDictionary
+}
+
+export async function readAppDataPolicy(app: Pick<InstalledApp, "dir">): Promise<AppDataPolicy> {
+  try {
+    const source = await readFile(join(app.dir, ".agentproto", "APP.md"), "utf8")
+    const frontmatter = matter(source).data as { data?: unknown }
+    const raw = frontmatter.data
+    if (raw === undefined || raw === null) return { enforce: "warn" }
+    const data = raw as { dictionary?: unknown; enforce?: unknown }
+    const enforce: AppDataEnforcement = data.enforce === "strict" ? "strict" : "warn"
+    const dictionaryPath =
+      typeof data.dictionary === "string" && data.dictionary.trim() !== ""
+        ? data.dictionary
+        : DEFAULT_DATA_DICTIONARY_PATH
+    let dictionarySource: string
+    try {
+      dictionarySource = await readFile(join(app.dir, dictionaryPath), "utf8")
+    } catch {
+      return { enforce }
+    }
+    const parsed = parseDataDictionary(dictionarySource)
+    return parsed.ok ? { enforce, dictionary: parsed.dictionary } : { enforce }
+  } catch {
+    return { enforce: "warn" }
+  }
+}
+
 export interface RegisterAppDataToolsOptions {
   appRegistry: AppRegistry
   /** Whose node scope decides which installed apps exist. Missing or refused: every tool refuses. */
@@ -721,9 +855,11 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
       "Path traversal outside either root is rejected, and so is a path onto " +
       "the reserved marker files (.agentproto-data-root.json / " +
       ".agentproto-app-data.json). An app whose data root is not the one the " +
-      "host knows (marker absent or naming another root) is refused with " +
-      "APP_DATA_UNAVAILABLE; an initialized app whose data dir or marker is " +
-      "gone with APP_DATA_MISSING; a suspect dir with APP_DATA_CONFLICT.",
+      "host knows (a marker naming another root) is refused with " +
+      "APP_DATA_UNAVAILABLE (the daemon's own default root may be served " +
+      "unmarked for a pre-existing install); an initialized app whose data " +
+      "dir or marker is gone with APP_DATA_MISSING; a suspect dir with " +
+      "APP_DATA_CONFLICT.",
     { appId: z.string(), path: z.string().describe("App-relative path under the app's data dir.") },
     async input => {
       const installed = visibleApp(input.appId)
@@ -733,6 +869,15 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
         await guard(installed, "data", "read")
         assertNotReservedMarkerPath(input.path)
         const roots = await resolveAppDataRoots(installed)
+        const policy = await readAppDataPolicy(installed)
+        const declaredPath = roots.defaultLayout ? collapseLegacyDataPrefix(input.path) : input.path
+        const entry = dataDictionaryEntryFor(policy.dictionary, declaredPath)
+        if (entry?.durability === "secret") {
+          return errorResult(
+            `app_data_read: '${input.path}' is under the data-dictionary secret entry '${entry.path}' ` +
+              `(APP_DATA_SECRET) — secret entries are never returned to an agent.`,
+          )
+        }
         target = (await locateAppDataPath(roots, input.path)).target
       } catch (err) {
         return errorResult(`app_data_read: ${err instanceof Error ? err.message : String(err)}`)
@@ -762,7 +907,8 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
       "updated in place. Path traversal outside either root is rejected, and " +
       "so is a path onto the reserved marker files. The first write on a " +
       "never-initialized app initializes its data dir (app marker written, " +
-      "root recorded); an unavailable or unknown data root is refused with " +
+      "root recorded), adopting a pre-A4 dir that holds data but no marker; " +
+      "an unavailable or unknown data root is refused with " +
       "APP_DATA_UNAVAILABLE and nothing is created on it.",
     {
       appId: z.string(),
@@ -773,10 +919,27 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
       const installed = visibleApp(input.appId)
       if (!installed) return errorResult(`app_data_write: no installed app "${input.appId}".`)
       let target: string
+      let warning: string | undefined
       try {
         await guard(installed, "data", "write")
         assertNotReservedMarkerPath(input.path)
         const roots = await resolveAppDataRoots(installed, { ensureDataDir: true })
+        const policy = await readAppDataPolicy(installed)
+        if (policy.dictionary !== undefined) {
+          const declaredPath = roots.defaultLayout ? collapseLegacyDataPrefix(input.path) : input.path
+          const entry = dataDictionaryEntryFor(policy.dictionary, declaredPath)
+          if (entry === undefined) {
+            const top = dataTopLevelName(declaredPath)
+            const message =
+              `'${input.path}' is not declared in the app's data dictionary ` +
+              `(top-level entry '${top}' is missing from DATA.md).`
+            if (policy.enforce === "strict") {
+              return errorResult(`app_data_write: ${message} 'strict' enforcement refuses it (APP_DATA_UNDECLARED).`)
+            }
+            warning = `${message} 'warn' enforcement allows it.`
+            console.warn(`app_data_write: ${input.appId}: ${warning}`)
+          }
+        }
         target = (await locateAppDataPath(roots, input.path)).target
       } catch (err) {
         return errorResult(`app_data_write: ${err instanceof Error ? err.message : String(err)}`)
@@ -799,7 +962,12 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
       }
       try {
         await atomicWrite(target, payload)
-        return textResult({ appId: input.appId, path: input.path, size: Buffer.byteLength(payload, "utf8") })
+        return textResult({
+          appId: input.appId,
+          path: input.path,
+          size: Buffer.byteLength(payload, "utf8"),
+          ...(warning !== undefined ? { warning } : {}),
+        })
       } catch (err) {
         return errorResult(`app_data_write: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -836,6 +1004,18 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
       try {
         await guard(installed, "data", "read")
         const roots = await resolveAppDataRoots(installed)
+        // `secret` entries are not returned to an agent. Listing the PARENT
+        // still shows the entry's name (it ships in DATA.md), but listing the
+        // secret subtree itself would enumerate its contents: refuse it.
+        const policy = await readAppDataPolicy(installed)
+        const declaredDir = roots.defaultLayout ? collapseLegacyDataPrefix(relDir) : relDir
+        const secretEntry = dataDictionaryEntryFor(policy.dictionary, declaredDir)
+        if (secretEntry?.durability === "secret") {
+          return errorResult(
+            `app_data_list: '${relDir}' is the data-dictionary secret entry '${secretEntry.path}' ` +
+              `(APP_DATA_SECRET) — a secret subtree is never listed for an agent.`,
+          )
+        }
         const located = await locateAppDataPath(roots, relDir)
         const isRoot = located.target === roots.dataRoot || located.target === roots.legacyRoot
         dirs.push(located.target)
@@ -980,9 +1160,10 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
       "including the per-kind payload (gate-report needs `{ok, exitCode}`, " +
       "approval needs `{approved, who}`, blocked needs `{reason}`); `id` and " +
       "`ts` are daemon-assigned. Writes are single-line O_APPEND appends — " +
-      "concurrent appends never interleave. An unavailable state root (no " +
-      "root marker, or a foreign one) is refused with APP_DATA_UNAVAILABLE " +
-      "and nothing is created on it. This is the daemon-owned state " +
+      "concurrent appends never interleave. An unavailable state root (a " +
+      "foreign root marker; the daemon's own default state root may be " +
+      "served unmarked for a pre-existing install) is refused with " +
+      "APP_DATA_UNAVAILABLE and nothing is created on it. This is the daemon-owned state " +
       "plane: agents cannot call it (stripped from agent sessions at the " +
       "gateway), it is for the daemon runner and explicit UI actions — do " +
       "NOT list it in an app's `ui.tools` unless a human approval action " +

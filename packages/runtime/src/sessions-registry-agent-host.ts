@@ -8,7 +8,7 @@
  * delegate to the workflow-runtime's step-walker.
  */
 
-import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, SessionNotAliveError, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "./sessions.js"
+import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, SessionNotAliveError, WORKSPACE_SLUG_ENV, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, type SessionsRegistry } from "./sessions.js"
 import type { SessionEventBus } from "./session-event-bus.js"
 import type { AgentAdapterResolver } from "./http-server.js"
 import { AgentSessionLostError } from "@agentproto/workflow-runtime"
@@ -217,6 +217,13 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
        * confine its file/command tools. Omitted ⇒ unchanged behaviour.
        */
       boundary?: AppBoundary
+      /** The installed app's RESOLVED data dir (`appDataDir(app)`,
+       *  app-data.ts) - set for a run owned by an installed app, stamped as
+       *  `AGENTPROTO_APP_DATA_DIR` on every step session this host spawns
+       *  (the sandbox branch refuses an app-boundaried spawn, so the host
+       *  branch is the only one that carries one). Omitted ⇒ no data dir in
+       *  the step sessions' env. */
+      appDataDir?: string
       /** Imported-skills registry reader for session-skill delivery
        *  (test seam). Omitted ⇒ `~/.agentproto/imported-skills.json`. */
       loadImportedSkills?: () => Promise<ImportedSkillsConfig>
@@ -592,6 +599,11 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       env: {
         [SESSION_ID_ENV]: stepSessionId,
         [WORKSPACE_SLUG_ENV]: workspaceSlug,
+        // The owning app's resolved data dir (AIP-53 data plan): a step
+        // session of an app-owned run never falls back to a hard-coded
+        // `<appDir>/data`. Beside the identity vars, so the ambient
+        // environment can never shadow it.
+        ...(this.opts?.appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: this.opts.appDataDir } : {}),
       },
       ...(harnessOptions !== undefined ? { options: harnessOptions } : {}),
       ...(harness?.model !== undefined ? { model: harness.model } : {}),
@@ -624,6 +636,9 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
                   }
                 : {}),
               ...(boundary ? boundaryMeta(boundary) : {}),
+              ...(this.opts?.appDataDir !== undefined
+                ? { [APP_DATA_DIR_META_KEY]: this.opts.appDataDir }
+                : {}),
             },
           }
         : {}),

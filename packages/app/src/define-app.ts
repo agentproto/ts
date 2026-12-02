@@ -20,6 +20,7 @@
 
 import { isAbsolute } from "node:path"
 import { normalizeUiInstall } from "./ui-install.js"
+import { isSafeAppRelativePath } from "./app-config.js"
 import { defineWorkspace } from "@agentproto/workspace"
 import type { AgentHandle, AnyRef } from "@agentproto/agent"
 import type { BuildMastraAgentResult } from "@agentproto/bridge"
@@ -44,6 +45,7 @@ import { refKey } from "./refs.js"
 import { boundariesError } from "./boundaries.js"
 import { emitApp } from "./emit.js"
 import { normalizeManifestFields } from "./manifest-fields.js"
+import { dataDefinitionError } from "./data-definition.js"
 import { validateExposedToolsAgainstBundle } from "./exposed-tools.js"
 
 export class AppDefinitionError extends Error {
@@ -78,8 +80,24 @@ export function defineApp(def: AppDefinition): AppHandle {
   if (def.dev !== undefined && (!Array.isArray(def.dev.launch) || def.dev.launch.length === 0)) {
     throw new AppDefinitionError("`dev.launch` must be a non-empty array when `dev` is present.")
   }
-  if (def.data !== undefined && def.data.dir !== undefined && (typeof def.data.dir !== "string" || def.data.dir.trim() === "")) {
-    throw new AppDefinitionError("`data.dir` must be a non-empty string when present.")
+  if (def.data !== undefined) {
+    const err = dataDefinitionError(def.data)
+    if (err !== undefined) throw new AppDefinitionError(err)
+  }
+  if (def.data !== undefined && def.data.config !== undefined) {
+    const config = def.data.config as { example?: unknown; file?: unknown } | null
+    const bad =
+      typeof config !== "object" ||
+      config === null ||
+      typeof config.example !== "string" ||
+      !isSafeAppRelativePath(config.example) ||
+      typeof config.file !== "string" ||
+      !isSafeAppRelativePath(config.file)
+    if (bad) {
+      throw new AppDefinitionError(
+        "`data.config` must be an object `{ example, file }` whose `example` (code dir) and `file` (data dir) are app-relative paths (no absolute path, no `..`).",
+      )
+    }
   }
 if (def.artifact !== undefined && (typeof def.artifact.path !== "string" || def.artifact.path.trim() === "")) {
     throw new AppDefinitionError("`artifact.path` must be a non-empty string when `artifact` is present.")
@@ -267,7 +285,12 @@ if (def.artifact !== undefined && (typeof def.artifact.path !== "string" || def.
     ? (Object.freeze(fields.setup.map(s => freezeDeep(s))) as readonly AppSetupStep[])
     : undefined
   const externalReadRoots = def.externalReadRoots ? Object.freeze([...def.externalReadRoots]) : undefined
-  const data = def.data ? Object.freeze({ ...def.data }) : undefined
+  const data = def.data
+    ? (Object.freeze({
+        ...def.data,
+        ...(def.data.config ? { config: Object.freeze({ ...def.data.config }) } : {}),
+      }) as typeof def.data)
+    : undefined
   if (def.boundaries !== undefined) {
     const err = boundariesError(def.boundaries)
     if (err !== undefined) throw new AppDefinitionError(err)

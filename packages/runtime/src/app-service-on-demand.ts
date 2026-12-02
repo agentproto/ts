@@ -101,6 +101,9 @@ export interface StartOnDemandServiceDeps {
   /** Extra env for every start, on top of the daemon's (e.g. the exposed
    *  `AGENTPROTO_PUBLIC_URL`). `PORT` is always set by the host. */
   env?: Record<string, string>
+  /** The app's RESOLVED data dir, stamped as `AGENTPROTO_APP_DATA_DIR` on
+   *  every start (see `StartAppServiceProcessDeps.appDataDir`). */
+  appDataDir?: string
   logFile?: string
   /** Backoff of the start circuit breaker (see the module doc). */
   restart?: Partial<AppServiceRestartPolicy>
@@ -318,6 +321,7 @@ export async function startOnDemandService(deps: StartOnDemandServiceDeps): Prom
         ...(deps.label !== undefined ? { label: deps.label } : {}),
         ...(deps.workspaceSlug !== undefined ? { workspaceSlug: deps.workspaceSlug } : {}),
         env: { ...(deps.env ?? {}), PORT: String(port) },
+        ...(deps.appDataDir !== undefined ? { appDataDir: deps.appDataDir } : {}),
         ...(deps.logFile !== undefined ? { logFile: deps.logFile } : {}),
         ...(deps.onError !== undefined ? { onError: deps.onError } : {}),
         singleAttempt: {

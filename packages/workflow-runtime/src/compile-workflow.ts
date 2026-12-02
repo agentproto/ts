@@ -60,6 +60,12 @@ export interface CompileWorkflowOptions {
    *  `agent.ref` with this unset, or naming a ref this map doesn't have,
    *  fails compilation — never the runtime. */
   agentRefs?: ReadonlyMap<string, AgentRefResolution> | Record<string, AgentRefResolution>
+  /** Non-secret host environment stamped on EVERY compiled `tool` step
+   *  (its `hostEnv`, delivered to the driver through `runTool` - e.g. the
+   *  owning installed app's resolved data dir as `AGENTPROTO_APP_DATA_DIR`,
+   *  AIP-53 data plan). Omitted ⇒ tool steps compile without a `hostEnv`,
+   *  exactly as before. */
+  hostEnv?: Record<string, string>
 }
 
 export class WorkflowCompileError extends Error {
@@ -969,6 +975,7 @@ function compileStep(step: any, ctx: Ctx): RunStep {
         context: opts.contextFor
           ? (b) => opts.contextFor!(toolId, b)
           : undefined,
+        ...(opts.hostEnv ? { hostEnv: opts.hostEnv } : {}),
         ...(step.cacheable ? { cacheable: true } : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       }

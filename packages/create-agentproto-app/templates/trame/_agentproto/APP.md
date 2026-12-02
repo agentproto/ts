@@ -14,7 +14,16 @@ workflows:
   - id: __APP_SLUG__-flow
     path: .agentproto/workflows/__APP_SLUG__-flow/WORKFLOW.md
 data:
+  # Legacy data location inside the code dir; it never places data itself.
   dir: data
+  # The data dictionary (AIP-53), versioned with the app. This is also the
+  # default path, so the key is optional; it is spelled out here to show it.
+  dictionary: .agentproto/DATA.md
+  # warn (default) logs an undeclared top-level write; strict refuses it.
+  enforce: warn
+  config:
+    example: config.example.json
+    file: config.json
 ui:
   path: .agentproto/ui/index.html
   title: __APP_NAME__
@@ -38,5 +47,5 @@ verify:
 __APP_NAME__ — a minimal AIP app trame. Replace the agent, the workflow
 steps, the gate, and this prose to make it yours. Keep the shape: every
 mechanical check lives in `gates/*.mjs` behind a workflow gate step, the
-durable keys are documented in `data/DATA.md`, and `scripts/verify.mjs`
+durable keys are documented in `.agentproto/DATA.md`, and `scripts/verify.mjs`
 stays the one umbrella that runs every gate.

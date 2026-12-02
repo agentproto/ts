@@ -198,6 +198,37 @@ export interface AcpClientOptions {
    */
   turnIdleTimeoutMs?: number
   /**
+   * Opt-in mid-turn steering for harnesses that do NOT implement the ACP
+   * `_session/steering` extension but DO fold a user message that arrives
+   * during a running turn into that turn at its next step (opencode's ACP
+   * server does: a second `session/prompt` persists a user message and the
+   * running loop re-reads messages between steps, so it is picked up before
+   * the turn ends).
+   *
+   * When true, `AcpClientSession.steeringSupported` reports true even when the
+   * agent never advertised `_meta.steering.supported`, and `steer()` sends a
+   * CONCURRENT `session/prompt` instead of refusing. The server keeps a
+   * joined prompt open until the turn ends, so it is not awaited to
+   * completion: `steer()` waits only a short ack window, returning
+   * `"unsupported"` if the RPC is REJECTED within it (invalid params, a
+   * server that refuses a concurrent prompt, a closed connection) so the
+   * caller falls back to the queue. A rejection that arrives after the ack
+   * window is logged and the steer is lost (the prompt had already left); the
+   * injected prompt's session/updates flow into the in-flight turn's iterator
+   * already.
+   *
+   * Residual race: the host-turn gate is checked just before dispatch, so if
+   * the in-flight turn ends in the window between that check and the server
+   * receiving the prompt, the server starts a new (detached) turn instead of
+   * folding it in. Narrow, and the same content is still delivered; document
+   * it rather than claim it cannot happen.
+   *
+   * Off by default: an agent that cannot fold a mid-turn message must keep
+   * reporting `"unsupported"` rather than silently dropping the steer. Wired
+   * from the harness `capabilities.steeringViaConcurrentPrompt`.
+   */
+  concurrentPromptSteering?: boolean
+  /**
    * Orphaned-prompt recovery (default {@link DEFAULT_ORPHANED_PROMPT_TIMEOUT_MS};
    * `0` disables). A prompt sent while the agent is mid-way through an
    * AUTONOMOUS cycle (Claude Code's task-notification wake) can be folded
@@ -235,6 +266,17 @@ export interface AcpClientOptions {
 }
 
 export const DEFAULT_ORPHANED_PROMPT_TIMEOUT_MS = 60_000
+
+/**
+ * How long a concurrent-prompt steer waits for a fast rejection before it
+ * reports the steer as delivered. A joined prompt is normally held open until
+ * the turn ends, so it cannot be awaited; but a REJECTION (invalid params, a
+ * server that refuses a concurrent prompt, a closed connection) settles in a
+ * few ms. The short window lets `steer()` fall back to the queue instead of
+ * claiming delivery for a steer that never landed. See the
+ * `concurrentPromptSteering` option.
+ */
+const CONCURRENT_STEER_ACK_MS = 200
 
 /** Result origins claude-agent-acp routes to its autonomous lane
  *  (`AUTONOMOUS_RESULT_ORIGINS` in its acp-agent.js). */
@@ -296,8 +338,10 @@ export interface AcpClient {
    *  `agentCapabilities`) — where extension capabilities such as
    *  `steering.supported` are advertised. `undefined` when absent. */
   readonly initMeta: Record<string, unknown> | undefined
-  /** True when the agent advertised `_meta.steering.supported` at
-   *  initialize — i.e. it accepts `_session/steering`. */
+  /** True when this client can steer a running turn. That is the case when
+   *  the agent advertised `_meta.steering.supported` at initialize (it
+   *  accepts `_session/steering`), OR when `concurrentPromptSteering` was
+   *  opted in and a concurrent `session/prompt` folds into the running turn. */
   readonly steeringSupported: boolean
   newSession(params: {
     cwd: string
@@ -500,16 +544,24 @@ export interface AcpClientSession {
    * out-of-turn event is dropped, as before.
    */
   onOutOfTurnEvent(listener: (event: StreamEvent) => void): () => void
-  /** Whether this session's agent accepts `_session/steering` (see
+  /** Whether this session can steer a running turn — either via
+   *  `_session/steering` or the opted-in concurrent-prompt path (see
    *  `AcpClient.steeringSupported`). */
   readonly steeringSupported: boolean
   /**
-   * Steer the turn in flight: inject `content` into it (ACP steering
-   * extension, `_session/steering`) instead of queueing a new prompt.
-   * Always sends `idleBehavior:"promptRequired"`, and never sends at all
-   * unless OUR `prompt()` is in flight — so it can't start a detached turn
-   * the host never sees, or fold into an agent's autonomous cycle. Never
-   * throws; see {@link SteerOutcome}.
+   * Steer the turn in flight: inject `content` into it instead of queueing a
+   * new prompt. Uses the ACP `_session/steering` extension when the agent
+   * advertises it, else — when `concurrentPromptSteering` is opted in — a
+   * concurrent `session/prompt` the server folds into the running turn.
+   * Never sends at all unless OUR `prompt()` is in flight, so it can't start
+   * a detached turn the host never sees or fold into an agent's autonomous
+   * cycle. Never throws; see {@link SteerOutcome}.
+   *
+   * LOSSY ON LATE REJECTION for the concurrent-prompt path: the RPC stays
+   * open until the joined turn ends, so only a short ack window is awaited. A
+   * rejection inside it returns `"unsupported"` (the caller can queue it); a
+   * rejection after it is logged and the steer is lost, with no further
+   * signal. The `_session/steering` path is fully synchronous and not lossy.
    */
   steer(content: unknown): Promise<SteerOutcome>
   close(): Promise<void>
@@ -636,7 +688,14 @@ export async function createAcpClient(
   } as never)
 
   const initMeta = (initResponse as { _meta?: Record<string, unknown> | null })._meta ?? undefined
-  const steeringSupported = isSteeringAdvertised(initMeta)
+  // Distinguish the two ways a session can steer: the `_session/steering`
+  // extension (advertised) and a concurrent `session/prompt` (explicitly
+  // opted in — see `concurrentPromptSteering`). The host gates on the
+  // EFFECTIVE flag, so an opted-in harness must report true even though it
+  // never advertised the extension.
+  const steeringAdvertised = isSteeringAdvertised(initMeta)
+  const concurrentPromptSteering = options.concurrentPromptSteering === true
+  const steeringSupported = steeringAdvertised || concurrentPromptSteering
 
   // Apply the operator's model/effort/mode over the freshly-created session's
   // config options. Shared by newSession AND loadSession: loadSession used to
@@ -788,6 +847,8 @@ export async function createAcpClient(
         cancelPermissionsForSession,
         modelApplyRejection,
         steeringSupported,
+        steeringAdvertised,
+        concurrentPromptSteering,
       )
     },
     async loadSession(params) {
@@ -843,6 +904,8 @@ export async function createAcpClient(
         cancelPermissionsForSession,
         modelApplyRejection,
         steeringSupported,
+        steeringAdvertised,
+        concurrentPromptSteering,
       )
     },
     respondPermission,
@@ -923,6 +986,8 @@ function buildSession(
   cancelPermissionsForSession: (sessionId: string) => void,
   modelApplyRejection?: { requested: string; reason: string },
   steeringSupported = false,
+  steeringAdvertised = false,
+  concurrentPromptSteering = false,
 ): AcpClientSession {
   return {
     sessionId,
@@ -1105,39 +1170,86 @@ function buildSession(
       if (!state.active) return "promptRequired"
       const prompt = toContentBlocks(content)
       if (!prompt.length) return "unsupported"
-      try {
-        const res = (await connection.extMethod(ACP_STEER_METHOD, {
-          sessionId,
-          prompt,
-          _meta: { steering: { idleBehavior: "promptRequired" } },
-        })) as { outcome?: unknown }
-        onActivity?.()
-        switch (res?.outcome) {
-          case "injected":
-            return "steered"
-          case "promptRequired":
-            return "promptRequired"
-          case "startedNewTurn":
-            // The agent ignored the opt-in and started a detached turn — the
-            // content WAS delivered, so report it (a caller must not re-send).
-            console.warn(
-              `[acp] session ${sessionId}: steering ignored idleBehavior:"promptRequired" ` +
-                `and started a new turn`,
-            )
-            return "steered"
-          default:
-            console.warn(
-              `[acp] session ${sessionId}: unexpected steering outcome ${JSON.stringify(res?.outcome)}`,
-            )
-            return "unsupported"
+
+      // Preferred: the ACP `_session/steering` extension when the agent
+      // advertises it.
+      if (steeringAdvertised) {
+        try {
+          const res = (await connection.extMethod(ACP_STEER_METHOD, {
+            sessionId,
+            prompt,
+            _meta: { steering: { idleBehavior: "promptRequired" } },
+          })) as { outcome?: unknown }
+          onActivity?.()
+          switch (res?.outcome) {
+            case "injected":
+              return "steered"
+            case "promptRequired":
+              return "promptRequired"
+            case "startedNewTurn":
+              // The agent ignored the opt-in and started a detached turn — the
+              // content WAS delivered, so report it (a caller must not re-send).
+              console.warn(
+                `[acp] session ${sessionId}: steering ignored idleBehavior:"promptRequired" ` +
+                  `and started a new turn`,
+              )
+              return "steered"
+            default:
+              console.warn(
+                `[acp] session ${sessionId}: unexpected steering outcome ${JSON.stringify(res?.outcome)}`,
+              )
+              return "unsupported"
+          }
+        } catch (err) {
+          console.warn(
+            `[acp] session ${sessionId}: ${ACP_STEER_METHOD} rejected — ` +
+              (err instanceof Error ? err.message : String(err)),
+          )
+          return "unsupported"
         }
-      } catch (err) {
-        console.warn(
-          `[acp] session ${sessionId}: ${ACP_STEER_METHOD} rejected — ` +
-            (err instanceof Error ? err.message : String(err)),
-        )
-        return "unsupported"
       }
+
+      // Opt-in fallback: no `_session/steering`, but the server folds a
+      // mid-turn user message into the running loop (opencode). A CONCURRENT
+      // `session/prompt` IS the steer. The server keeps this RPC open until
+      // the joined turn ends, so it cannot be awaited to completion, but a
+      // REJECTION lands fast: wait the short ack window so a refused steer
+      // falls back to the queue instead of being reported delivered. Its
+      // session/updates land in this turn's iterator via `deliver`
+      // (state.active is true).
+      if (concurrentPromptSteering) {
+        const sent = connection.prompt({ sessionId, prompt } as never)
+        onActivity?.()
+        const ack = await new Promise<"ok" | "rejected" | "timeout">(resolve => {
+          const timer = setTimeout(() => resolve("timeout"), CONCURRENT_STEER_ACK_MS)
+          void sent.then(
+            () => {
+              clearTimeout(timer)
+              resolve("ok")
+            },
+            () => {
+              clearTimeout(timer)
+              resolve("rejected")
+            },
+          )
+        })
+        if (ack === "rejected") {
+          // Already reported to the caller as not delivered; nothing was
+          // queued by us, so it can retry through the normal queue path.
+          return "unsupported"
+        }
+        // A rejection after the ack window is lossy (the prompt left, the
+        // caller already believes it was delivered). Log it, do not rethrow.
+        void sent.catch((err: unknown) => {
+          console.warn(
+            `[acp] session ${sessionId}: concurrent-prompt steer rejected after the ack window — ` +
+              (err instanceof Error ? err.message : String(err)),
+          )
+        })
+        return "steered"
+      }
+
+      return "unsupported"
     },
     async setConfigOption(requestedConfigId, value) {
       // `effort` is the harness-neutral name (what `setEffort` passes);

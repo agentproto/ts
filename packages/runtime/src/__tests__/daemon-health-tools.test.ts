@@ -119,6 +119,18 @@ describe("daemon_health", () => {
     await h.close()
   })
 
+  it("reports the app-data backup freshness when the hook is wired, and omits it when not", async () => {
+    const bare = await buildHarness(workspace, [], startedAt)
+    expect(JSON.parse(textOf(await bare.client.callTool({ name: "daemon_health", arguments: {} }))).appBackup).toBeUndefined()
+    await bare.close()
+
+    const status = { configured: true, stale: true, lastSuccessAt: null, lastAttemptAt: null, lastError: null, maxAgeMs: 3_600_000, frequencyMs: 1_800_000 }
+    const h = await buildHarness(workspace, [], startedAt, false, false, 0, { appBackup: () => status })
+    const body = JSON.parse(textOf(await h.client.callTool({ name: "daemon_health", arguments: {} })))
+    expect(body.appBackup).toEqual(status)
+    await h.close()
+  })
+
   it("reports app-registry self-heals apart from issues, so a healed registry has no issues", async () => {
     const repairs = [{ kind: "dir-repointed", appId: "@t/fx", from: "/wt/fx", to: "/main/fx", at: "2026-11-01T00:00:00.000Z" }]
     const h = await buildHarness(workspace, [], startedAt, false, false, 0, {

@@ -59,7 +59,7 @@ test('a failing check never skips the release: both checks continue on error and
   assert.match(wf, /id: decide\n        if: \$\{\{ always\(\) \}\}\n/)
 })
 
-test('only a run with something to publish builds, and every build uses the turbo remote cache', async () => {
+test('only a run with something to publish builds, and no build uses the turbo remote cache', async () => {
   const { readFileSync } = await import('node:fs')
   const wf = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8')
   // The gate exports its pending-changeset answer to the version job.
@@ -69,8 +69,9 @@ test('only a run with something to publish builds, and every build uses the turb
   assert.match(wf, /- name: Build all packages\n        if: \$\{\{ steps\.unpublished\.outputs\.pending == 'true' \}\}\n/)
   // The post-release job builds before packaging the VS Code extension.
   assert.match(wf, /\n  post-release:\n[\s\S]*?- name: Build all packages\n[\s\S]*?- name: Package \+ publish VS Code extension\n/)
-  // No cold build: every `pnpm build` step carries the turbo remote cache env.
+  // What ships is built cold: no `pnpm build` step may carry the turbo
+  // remote cache env, since a same-repo PR job can write that cache.
   const builds = wf.split('\n      - name: ').filter((step) => /\n        run: (\|\n\s+)?pnpm build\n/.test(step))
   assert.equal(builds.length, 2)
-  for (const step of builds) assert.match(step, /TURBO_API: https:\/\/turbo-cache\.agentik\.net\n/, step.split('\n')[0])
+  for (const step of builds) assert.doesNotMatch(step, /TURBO_(?:API|TEAM|TOKEN):/, step.split('\n')[0])
 })

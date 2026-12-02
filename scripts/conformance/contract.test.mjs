@@ -176,3 +176,13 @@ test("a known failure scoped to a placement does not absorb the same error elsew
   assert.equal(applyKnownFailures([cell], known, "e2b")[0].knownIssue, "https://github.com/agentproto/ts/issues/1")
   assert.equal(applyKnownFailures([cell], known, "local")[0].knownIssue, undefined)
 })
+
+test("the committed known-failures.json covers the mastracode exit-code-1 lanes without touching other adapters", () => {
+  const known = readKnownFailures(JSON.parse(readFileSync(new URL("./known-failures.json", import.meta.url), "utf8")))
+  for (const scenario of ["C10", "C11", "C12", "C14", "C20", "C22"]) {
+    const cell = makeCell({ adapter: "mastracode", scenario, status: "fail", error: "mastracode exited with code 1" })
+    assert.equal(applyKnownFailures([cell], known, "e2b")[0].knownIssue, "https://github.com/agentproto/ts/issues/3155", `${scenario} should be known`)
+    const other = makeCell({ adapter: "claude-code", scenario, status: "fail", error: "mastracode exited with code 1" })
+    assert.equal(applyKnownFailures([other], known, "e2b")[0].knownIssue, undefined, `${scenario} must not absorb another adapter`)
+  }
+})

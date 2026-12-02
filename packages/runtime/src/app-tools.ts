@@ -21,14 +21,15 @@
 
 import { getDeviceAccessStore } from "./device-access.js"
 import { existsSync } from "node:fs"
-import { readFile, readdir, stat } from "node:fs/promises"
+import { cp, mkdir, readFile, readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import matter from "gray-matter"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
-import { exposedToolName, loadAppHandle, loadAppBundledTools, parseExposedTools, peekAppUi, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
+import { dataDictionaryPath, exposedToolName, loadAppHandle, loadAppBundledTools, parseDataDictionary, parseExposedTools, peekAppUi, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
+import { isAppConfigPending, seedAppConfigExample } from "./app-config.js"
 import { ensureAppUiBuilt } from "./app-ui-build.js"
 import { gatewayToolRefusal } from "./tool-deny-gate.js"
 import type { ToolLists } from "./tool-subset.js"
@@ -78,6 +79,7 @@ import {
 } from "./app-services.js"
 import { APP_SERVICE_PUBLIC_URL_ENV, isExposedService, type AppServiceExposer, type AppServiceExposure } from "./app-service-expose.js"
 import type { SessionsRegistry } from "./sessions.js"
+import { APP_DATA_DIR_ENV } from "./sessions.js"
 import type { AgentAdapterResolver } from "./http-server.js"
 import type { WorkflowRunner } from "./workflow-runner.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./app-registry.js"
@@ -498,6 +500,29 @@ export async function resolveAppToolsForWorkflow(
   const toolsById: Record<string, ToolHandle> = {}
   for (const tool of tools) toolsById[tool.id] = tool
   return { tools: toolsById, candidates: drivers }
+}
+
+/**
+ * The owning app's resolved data dir as `runTool`'s `hostEnv` for a
+ * workflow's `kind:"tool"` steps (AIP-53 data plan): the daemon's
+ * `compileWorkflow` closure passes this so every driver a tool step
+ * dispatches receives `AGENTPROTO_APP_DATA_DIR` (a CLI driver delivers it
+ * only when its `sandbox.env.pass` declares the name - the same contract
+ * `app_tool_call`'s bundled tools use, see `runBundledAppTool`). The owner
+ * resolves exactly like `resolveAppToolsForWorkflow`'s: a known
+ * WORKFLOW.md path first (its app root), else the workflow-id registry
+ * lookup. Returns undefined when no installed app owns the workflow - a
+ * plain `workflow_run_file` outside any app compiles without a hostEnv,
+ * exactly as before.
+ */
+export function resolveWorkflowToolHostEnv(
+  appRegistry: AppRegistry,
+  workflowId: string,
+  workflowMdPath?: string,
+): Record<string, string> | undefined {
+  const app = resolveOwningApp(appRegistry, workflowId, workflowMdPath)
+  if (!app) return undefined
+  return { [APP_DATA_DIR_ENV]: appDataDir(app) }
 }
 
 /** One AGENT.md read for both adapter selection ({@link
@@ -1802,6 +1827,8 @@ export async function performInstall(
       services?: AppServiceInstallReport
       /** `requires.apps` entries that do not hold yet; each grants nothing until it does. */
       unmetRequires?: UnmetRequirement[]
+      /** Non-fatal install alerts (e.g. an existing app whose DATA.md is not readable yet). */
+      warnings?: string[]
     }
   | { ok: false; error: string }
 > {
@@ -1852,6 +1879,22 @@ export async function performInstall(
     return { ok: false, error: "the app has no `id` — set one in defineApp()/APP.md frontmatter to install it." }
   }
 
+  // AIP-53 `data.config`: the EXAMPLE belongs in code and must exist there;
+  // the REAL file is resolved in the data dir (seeded below). Refuse the
+  // install with a clear message when the example is missing.
+  const dataConfig = handle.data?.config
+  if (dataConfig !== undefined) {
+    const examplePath = join(dir, dataConfig.example)
+    if (!existsSync(examplePath)) {
+      return {
+        ok: false,
+        error:
+          `app_install: data.config.example "${dataConfig.example}" is declared but "${examplePath}" is missing. ` +
+          `Ship the example in the app's code dir (the real data.config.file "${dataConfig.file}" belongs in the data dir, never in code).`,
+      }
+    }
+  }
+
   // AIP-53 Requirements rule 1: every requires.apps[].tools name must be
   // exposed by its provider when that provider is installed.
   const unexposed = unexposedRequiredTools(appRegistry, handle.appRequirements)
@@ -1885,6 +1928,41 @@ export async function performInstall(
   }
 
   const installed = appRegistry.getApp(handle.id)
+
+  // AIP-53 data dictionary: an app that declares a `data` block must ship a
+  // readable DATA.md. A NEW install is refused when it does not; an app that
+  // is ALREADY installed keeps its installation and only gets an alert
+  // (`warn`), because the dictionary rollout must not brick existing apps
+  // whose DATA.md has not been written yet (re-run them into compliance by
+  // writing the file and reinstalling). No `data` block = no requirement.
+  const installWarnings: string[] = []
+  if (handle.data !== undefined) {
+    const dictionaryRel = dataDictionaryPath(handle.data)
+    let dictionaryProblem: string | undefined
+    try {
+      const dictionarySource = await readFile(join(dir, dictionaryRel), "utf8")
+      const parsed = parseDataDictionary(dictionarySource)
+      if (!parsed.ok) dictionaryProblem = parsed.error
+    } catch {
+      dictionaryProblem = `${dictionaryRel} is missing or unreadable`
+    }
+    if (dictionaryProblem !== undefined) {
+      if (installed === undefined) {
+        return {
+          ok: false,
+          error:
+            `app_install: this app declares a 'data' block but its data dictionary '${dictionaryRel}' ` +
+            `is not readable (${dictionaryProblem}). Ship a readable DATA.md, or remove the 'data' block.`,
+        }
+      }
+      const warning =
+        `data dictionary '${dictionaryRel}' is not readable (${dictionaryProblem}); ` +
+        "keeping the existing installation and leaving writes unchecked until it is written."
+      installWarnings.push(warning)
+      console.warn(`app_install: ${handle.id}: ${warning}`)
+    }
+  }
+
   if (
     installed !== undefined &&
     opts?.allowWorktreeRepoint !== true &&
@@ -2011,6 +2089,7 @@ export async function performInstall(
     appId: handle.id,
     dir,
     dataDir: dataDirResult.dataDir,
+    ...(dataConfig !== undefined ? { dataConfig } : {}),
     ...(handle.version ? { version: handle.version } : {}),
     ...(handle.name ? { name: handle.name } : {}),
     ...(handle.description ? { description: handle.description } : {}),
@@ -2058,9 +2137,10 @@ export async function performInstall(
   // the dir is created and the app marker (`.agentproto-app-data.json`)
   // written now, so installing is the moment the app's data identity is
   // established (the guard's lazy path still covers a root that was
-  // unavailable here). A suspect dir (a foreign or unreadable marker, a
-  // non-empty dir without one) is a CONFLICT and REFUSES the install:
-  // nothing is overwritten, adopted or repaired. An unavailable root is NOT
+  // unavailable here). A first initialization ADOPTS a non-empty dir with no
+  // marker file (the pre-A4 install); a suspect dir (a foreign or unreadable
+  // marker) is a CONFLICT and REFUSES the install: nothing is overwritten.
+  // An unavailable root is NOT
   // fatal - the install succeeds and the app is reported as
   // data-unavailable (the audit's issue names `agentproto app data
   // init-root`) until the operator initializes the root; the spec's
@@ -2068,9 +2148,12 @@ export async function performInstall(
   // failing obscurely on the first install". A record already initialized
   // (a reinstall) keeps its `dataRootId` and is not re-initialized here;
   // the per-call guard owns its data from there on.
+  let dataRootAvailable = true
   if (record.dataRootId === undefined) {
+    let dataReady = false
     try {
       await assertAppDataAvailable(appRegistry, record, { plane: "data", mode: "write" })
+      dataReady = true
     } catch (err) {
       if (err instanceof AppDataAvailabilityError) {
         if (err.code === "APP_DATA_CONFLICT") return { ok: false, error: `app_install: ${err.message}` }
@@ -2079,6 +2162,7 @@ export async function performInstall(
         // init-root command) so `app_list` reports the app as
         // data-unavailable right away instead of waiting for the boot/next
         // sweep audit pass. The next audit re-reports it wholesale.
+        dataRootAvailable = false
         appRegistry.addDataAvailabilityIssue({
           kind: "data-unavailable",
           appId: record.appId,
@@ -2088,6 +2172,36 @@ export async function performInstall(
       } else {
         throw err
       }
+    }
+
+    // First initialization: seed the REAL config in the data dir from the
+    // example in code, without overwriting an existing file. Best-effort;
+    // an unavailable root already reported above leaves the file missing
+    // and the app shows up as "config not filled" in app_list, but never
+    // fails to start.
+    if (dataReady && dataConfig !== undefined) {
+      seedAppConfigExample({
+        dir,
+        dataDir: appDataPlaneDir(record, "data"),
+        config: dataConfig,
+      })
+    }
+  }
+
+  // AIP-53 `data.seed`: at first initialization (the marker was just written,
+  // or the app was already initialized) copy the seed folder into the data
+  // dir. The copy never overwrites an existing path, so replaying it after a
+  // purge or a reinstall tops up only what is missing. An unavailable root
+  // skips it; the first guarded write on that root later has no seed copy,
+  // but the install stays alert-visible (data-unavailable) until then.
+  if (handle.data?.seed !== undefined && dataRootAvailable && dataDirResult.dataDir !== undefined) {
+    try {
+      await copySeedIntoDataDir(join(dir, handle.data.seed), dataDirResult.dataDir)
+    } catch (err) {
+      installWarnings.push(
+        `seed '${handle.data.seed}' could not be copied into the data dir: ${err instanceof Error ? err.message : String(err)}`,
+      )
+      console.warn(`app_install: ${handle.id}: seed copy failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -2122,7 +2236,23 @@ export async function performInstall(
     record,
     ...(services !== undefined ? { services } : {}),
     ...(unmet.length > 0 ? { unmetRequires: unmet } : {}),
+    ...(installWarnings.length > 0 ? { warnings: installWarnings } : {}),
   }
+}
+
+/** Copy a seed folder into the app's data dir, never overwriting an existing
+ *  path. A missing seed source is a no-op (an app may declare a seed it
+ *  ships later); the copy is replayed on every install without clobbering. */
+async function copySeedIntoDataDir(sourceDir: string, dataDir: string): Promise<void> {
+  let sourceExists = false
+  try {
+    sourceExists = (await stat(sourceDir)).isDirectory()
+  } catch {
+    sourceExists = false
+  }
+  if (!sourceExists) return
+  await mkdir(dataDir, { recursive: true })
+  await cp(sourceDir, dataDir, { recursive: true, force: false, errorOnExist: false })
 }
 
 /** What an install reports about the app's services: spawn failures and,
@@ -2152,6 +2282,7 @@ function installPayload(result: {
   record: object
   services?: AppServiceInstallReport
   unmetRequires?: UnmetRequirement[]
+  warnings?: string[]
   importBinding?: { bound: string[]; warnings: string[] }
 }): object {
   return {
@@ -2161,6 +2292,7 @@ function installPayload(result: {
       : {}),
     ...(result.services !== undefined ? { services: result.services } : {}),
     ...(result.unmetRequires !== undefined ? { unmetRequires: result.unmetRequires } : {}),
+    ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
   }
 }
 
@@ -2389,6 +2521,7 @@ export function buildAppServiceEnsurer(
     service: AppService
     workspaceSlug?: string
     env?: Record<string, string>
+    appDataDir?: string
     stateDir: string
   }): Promise<SpawnServiceOwnerResult> => {
     // Upgrade path: reap a service child orphaned by the previous
@@ -2430,6 +2563,7 @@ export function buildAppServiceEnsurer(
         service: input.service,
         ...(input.workspaceSlug !== undefined ? { workspaceSlug: input.workspaceSlug } : {}),
         ...(input.env !== undefined ? { env: input.env } : {}),
+        ...(input.appDataDir !== undefined ? { appDataDir: input.appDataDir } : {}),
         logFile: appServiceLogPath(input.stateDir, input.service.name),
         onProcessChange: info => {
           if (info !== undefined) lastSessionId = info.sessionId
@@ -2446,6 +2580,7 @@ export function buildAppServiceEnsurer(
       service: input.service,
       ...(input.workspaceSlug !== undefined ? { workspaceSlug: input.workspaceSlug } : {}),
       ...(input.env !== undefined ? { env: input.env } : {}),
+      ...(input.appDataDir !== undefined ? { appDataDir: input.appDataDir } : {}),
       logFile: appServiceLogPath(input.stateDir, input.service.name),
       onRespawn: (_attempt, info) => recordOwner(info),
     })
@@ -2477,11 +2612,16 @@ export function buildAppServiceEnsurer(
     const stateDir = app.stateDir ?? app.dataDir ?? dir
     const spawnOwner: SpawnServiceOwner =
       deps.spawnServiceOwner ?? (input => defaultSpawnServiceOwner({ ...input, stateDir }))
+    // The app's RESOLVED data dir (AIP-53 data plan): every service process
+    // the ensurer spawns gets it as AGENTPROTO_APP_DATA_DIR - the same path
+    // the `app_data_*` plane resolves against, never a hard-coded `<dir>/data`.
+    const dataDir = appDataDir(app)
     const spawn = (service: AppService, extra?: { env?: Record<string, string> }): Promise<SpawnServiceOwnerResult> =>
       spawnOwner({
         appId: app.appId,
         dir,
         service,
+        appDataDir: dataDir,
         ...(workspaceSlug !== undefined ? { workspaceSlug } : {}),
         ...(extra?.env !== undefined ? { env: extra.env } : {}),
       })
@@ -3151,6 +3291,7 @@ export function registerAppTools(
       dirMissing: boolean
       operatorReadGrants?: string[]
       registryProblems?: string[]
+      configPending?: boolean
       unmetRequires?: UnmetRequirement[]
       runCount: number
       runs: {
@@ -3175,6 +3316,8 @@ export function registerAppTools(
     ...(app.dirMissing ? { dirMissing: true } : {}),
     ...(app.operatorReadGrants ? { operatorReadGrants: app.operatorReadGrants } : {}),
     ...(app.registryProblems ? { registryProblems: app.registryProblems } : {}),
+    ...(app.dataConfig !== undefined ? { configFile: app.dataConfig.file } : {}),
+    ...(app.configPending ? { configPending: true } : {}),
     ...(app.unmetRequires ? { unmetRequires: app.unmetRequires } : {}),
     agents: app.agents.map(a => a.id),
     workflows: app.workflows.map(w => w.id),
@@ -3186,7 +3329,7 @@ export function registerAppTools(
   const appListSchema = z.object({})
   type AppListInput = z.infer<typeof appListSchema>
 
-  registerBuiltinTool<AppListInput, (InstalledApp & { dataDir: string; dirMissing: boolean; operatorReadGrants?: string[]; registryProblems?: string[] })[]>(server, {
+  registerBuiltinTool<AppListInput, (InstalledApp & { dataDir: string; dirMissing: boolean; operatorReadGrants?: string[]; registryProblems?: string[]; configPending?: boolean; configFile?: string })[]>(server, {
     id: "app_list",
     description: "List installed apps, each with a summary of its app_run history. " +
       "COMPACT BY DEFAULT: each entry keeps appId/name/version/description/" +
@@ -3201,7 +3344,9 @@ export function registerAppTools(
       "`operatorReadGrants` lists the extra READ-ONLY paths the operator granted " +
       "this app in `apps.readGrants` of the daemon config (absent when none). " +
       "`unmetRequires` lists the `requires.apps` entries that do not hold right now " +
-      "(absent when every dependency holds).",
+      "(absent when every dependency holds). `configPending: true` (with `configFile`) " +
+      "flags an app whose declared `data.config` is still missing or untouched from its " +
+      "shipped example (config not filled); it never blocks the app.",
     inputSchema: appListSchema,
     handler: async () => {
       const runs = appRegistry.listRuns()
@@ -3217,6 +3362,11 @@ export function registerAppTools(
         ...(issues.some(i => i.appId === app.appId)
           ? { registryProblems: issues.filter(i => i.appId === app.appId).flatMap(i => [...i.problems]) }
           : {}),
+        // "Example followed, real config ignored": the app declares a config
+        // and its data-dir copy is still missing or untouched from the
+        // shipped example. Never blocks the app; it is a nudge for the
+        // operator to fill it in.
+        ...(isAppConfigPending(app, appDataDir(app)) ? { configPending: true } : {}),
         // A completed self-heal, not a problem: reported apart.
         ...(repairs.has(app.appId) ? { registryRepair: repairs.get(app.appId) } : {}),
         ...unmetRequiresField(appRegistry, app),
@@ -3501,6 +3651,11 @@ export function registerAppTools(
             ...(projected.warnings.length > 0 ? { harnessWarnings: projected.warnings } : {}),
             ...(input.access ? { access: input.access } : {}),
             appId: app.appId,
+            // The app's RESOLVED data dir (AIP-53 data plan): forwarded to the
+            // child as AGENTPROTO_APP_DATA_DIR - the same path the app_data_*
+            // plane resolves against, so an agent session never falls back to
+            // a hard-coded `<dir>/data`.
+            appDataDir: appDataDir(app),
             label: `app:${app.appId}:${agentId}`,
           },
         )

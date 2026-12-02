@@ -95,6 +95,7 @@ import {
 import { SessionsRegistryAgentHost } from "./sessions-registry-agent-host.js"
 import { appendAppStateEvent } from "./app-state.js"
 import type { AppStateEventInput } from "./app-state.js"
+import { appDataDir } from "./app-data.js"
 import type { AppRegistry, InstalledApp } from "./app-registry.js"
 import { loadWorkspacesConfig, getActiveWorkspace } from "./workspaces-config.js"
 import { buildAppBoundary, isPathWithin, type AppBoundary } from "./app-boundary.js"
@@ -2262,6 +2263,18 @@ export function createWorkflowRunner(opts: {
     })
   }
 
+  // The owning app's RESOLVED data dir for a run's step sessions (AIP-53
+  // data plan): stamped as AGENTPROTO_APP_DATA_DIR on every agent-step
+  // session the run spawns - the same path the `app_data_*` plane resolves
+  // against, never a hard-coded `<appDir>/data`. Same conditions as
+  // `boundaryForRun`: only a run an installed app owns gets one.
+  const appDataDirForRun = (run: WorkflowRun): string | undefined => {
+    if (run.appId === undefined || opts.appRegistry === undefined) return undefined
+    const app = opts.appRegistry.getApp(run.appId)
+    if (!app) return undefined
+    return appDataDir(app)
+  }
+
   // ── Persistence: one file per run, dirty-only, asynchronous ─────────
   //
   // `<persistPath minus .json>/<runId>.jsonl` (see workflow-run-store.ts).
@@ -2808,6 +2821,7 @@ export function createWorkflowRunner(opts: {
         ? forceCacheableWorkflow(translateStages(input.stages, input.workflowId))
         : translateStages(input.stages, input.workflowId)
       const boundary = boundaryForRun(run)
+      const runAppDataDir = appDataDirForRun(run)
       const agents: SessionsRegistryAgentHost = new SessionsRegistryAgentHost(
         registry,
         sessionEvents,
@@ -2838,6 +2852,7 @@ export function createWorkflowRunner(opts: {
             : {}),
           ...(opts.daemonMcpUrl ? { daemonMcpUrl: opts.daemonMcpUrl } : {}),
           ...(boundary ? { boundary } : {}),
+          ...(runAppDataDir !== undefined ? { appDataDir: runAppDataDir } : {}),
         },
       )
       state.agents = agents
@@ -2987,6 +3002,7 @@ export function createWorkflowRunner(opts: {
       eventLog?.append({ type: "run.started", data: {} })
 
       const boundary = boundaryForRun(run)
+      const runAppDataDir = appDataDirForRun(run)
       const agents: SessionsRegistryAgentHost = new SessionsRegistryAgentHost(
         registry,
         sessionEvents,
@@ -3016,6 +3032,7 @@ export function createWorkflowRunner(opts: {
             : {}),
           ...(opts.daemonMcpUrl ? { daemonMcpUrl: opts.daemonMcpUrl } : {}),
           ...(boundary ? { boundary } : {}),
+          ...(runAppDataDir !== undefined ? { appDataDir: runAppDataDir } : {}),
         },
       )
       state.agents = agents
@@ -3426,6 +3443,7 @@ export function createWorkflowRunner(opts: {
       eventLog?.append({ type: "run.started", data: {} })
 
       const boundary = boundaryForRun(run)
+      const runAppDataDir = appDataDirForRun(run)
       const agents: SessionsRegistryAgentHost = new SessionsRegistryAgentHost(
         registry,
         sessionEvents,
@@ -3455,6 +3473,7 @@ export function createWorkflowRunner(opts: {
             : {}),
           ...(opts.daemonMcpUrl ? { daemonMcpUrl: opts.daemonMcpUrl } : {}),
           ...(boundary ? { boundary } : {}),
+          ...(runAppDataDir !== undefined ? { appDataDir: runAppDataDir } : {}),
         },
       )
       state.agents = agents

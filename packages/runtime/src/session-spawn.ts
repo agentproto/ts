@@ -12,7 +12,7 @@ import { existsSync } from "node:fs"
 import { loadAdapterSpawnSandboxConfig, type SandboxMode } from "@agentproto/command-sandbox"
 import { adapterProviderField, effectiveAdapterProvider } from "./model-wire.js"
 import { trackWorktreeProvision } from "./process-stats.js"
-import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, PARENT_SESSION_ID_ENV, APP_ID_ENV, APP_AGENT_META_KEY, CALLER_SESSION_ID_HEADER, type AgentSessionLike, type SessionsRegistry, type SessionDescriptor, type RestartPolicy } from "./sessions.js"
+import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, PARENT_SESSION_ID_ENV, APP_ID_ENV, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, CALLER_SESSION_ID_HEADER, type AgentSessionLike, type SessionsRegistry, type SessionDescriptor, type RestartPolicy } from "./sessions.js"
 import {
   CLOUD_SESSION_META_FILE_ENV,
   CloudSpawnError,
@@ -2262,6 +2262,15 @@ export interface SpawnAgentSessionInput {
    *  the model driving the session has no way to know its own appId unless
    *  told. Absent on a spawn made outside `app_run`. */
   appId?: string
+  /** The installed app's RESOLVED data dir (`appDataDir(app)`, app-data.ts),
+   *  forwarded to the child process as `APP_DATA_DIR_ENV` - the same
+   *  absolute path the `app_data_*` plane resolves against, so a session of
+   *  the app never falls back to a hard-coded `<appDir>/data` (AIP-53 data
+   *  plan; `app_run` sets it, the availability guard has already run).
+   *  Recorded on the descriptor as `APP_DATA_DIR_META_KEY` so a restart or a
+   *  continue-fresh re-asserts it on the respawned child. Absent on a spawn
+   *  made outside `app_run`. */
+  appDataDir?: string
   /** AIP-42 manifest by logical id: resolve `<cwd>/.agents/<agentId>/AGENT.md`
    *  and apply its prompt/persona/model/skills/tools as spawn DEFAULTS (a
    *  caller-supplied field always wins). The by-id twin of `agentPath`; when
@@ -6334,6 +6343,10 @@ async function spawnAgentSessionOnce(
         // `app_run` spawn, so a daemon-tool proxy the child builds can
         // auto-fill `appId` into an `app_*` call that omits one.
         ...(input.appId ? { [APP_ID_ENV]: input.appId } : {}),
+        // The app's resolved data dir (APP_DATA_DIR_ENV's doc, sessions.ts) -
+        // set only for an `app_run` spawn, beside the identity vars so it can
+        // never be shadowed by the ambient environment.
+        ...(input.appDataDir ? { [APP_DATA_DIR_ENV]: input.appDataDir } : {}),
         // AIP-66 cloud (cloud-vendors.ts): tell the cloud relay where to
         // write the learned vendor session id — a path inside the SAME
         // isolated config dir the adapter was handed, never a credential.
@@ -6490,6 +6503,10 @@ async function spawnAgentSessionOnce(
       ...(appBoundary ? boundaryMeta(appBoundary) : {}),
       // The app whose own agent this is (`app_run`): its requires.apps tool grants apply.
       ...(input.appId ? { [APP_AGENT_META_KEY]: input.appId } : {}),
+      // The app data dir this spawn was handed (`app_run`): a restart or a
+      // continue-fresh re-asserts APP_DATA_DIR_ENV from it (the meta twin of
+      // the env var, never caller-supplied).
+      ...(input.appDataDir ? { [APP_DATA_DIR_META_KEY]: input.appDataDir } : {}),
       ...(cloudMeta ? { cloud: encodeCloudSessionMeta(cloudMeta) } : {}),
       // The caller's OWN AIP-42 manifest identity (see the capture
       // above). Trusted because the daemon resolved it at spawn; the

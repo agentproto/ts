@@ -147,6 +147,8 @@ import {
   PARENT_SESSION_ID_ENV,
   APP_ID_ENV,
   APP_AGENT_META_KEY,
+  APP_DATA_DIR_ENV,
+  APP_DATA_DIR_META_KEY,
   type SessionsRegistry,
 } from "../sessions.js"
 import { cdContractLine } from "../agents-md.js"
@@ -253,6 +255,39 @@ describe("spawnAgentSession", () => {
 
     await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp" })
     expect(startSession.mock.calls[1]?.[0]?.env?.[APP_ID_ENV]).toBeUndefined()
+  })
+
+  it("injects AGENTPROTO_APP_DATA_DIR only when `appDataDir` is set, stamps meta.appDataDir, and a child does not inherit it (AIP-53 data plan)", async () => {
+    const startSession = vi.fn(async (_opts: { env?: Record<string, string> }) => fakeAgentSession())
+    const { deps } = baseDeps({ resolveAgentAdapter: makeResolver(startSession) })
+    const dataDir = "/data-root/%40acme%2Fcrm-app"
+
+    const app = await spawnAgentSession(deps, {
+      adapter: "mock",
+      cwd: "/tmp",
+      appId: "@acme/crm-app",
+      appDataDir: dataDir,
+    })
+    expect(app.ok).toBe(true)
+    if (!app.ok) throw new Error("expected spawn")
+    expect(startSession.mock.calls[0]?.[0]?.env?.[APP_DATA_DIR_ENV]).toBe(dataDir)
+    expect(app.descriptor.meta?.[APP_DATA_DIR_META_KEY]).toBe(dataDir)
+
+    // A spawn that names no app data dir carries neither the env var nor the
+    // meta - never an ambient AGENTPROTO_APP_DATA_DIR leaking in.
+    await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp" })
+    expect(startSession.mock.calls[1]?.[0]?.env?.[APP_DATA_DIR_ENV]).toBeUndefined()
+
+    // A child of the app session inherits the boundary, never the data dir.
+    const child = await spawnAgentSession(deps, {
+      adapter: "mock",
+      cwd: "/tmp",
+      parentSessionId: app.descriptor.id,
+    })
+    expect(child.ok).toBe(true)
+    if (!child.ok) throw new Error("expected spawn")
+    expect(child.descriptor.meta?.[APP_DATA_DIR_META_KEY]).toBeUndefined()
+    expect(startSession.mock.calls[2]?.[0]?.env?.[APP_DATA_DIR_ENV]).toBeUndefined()
   })
 
   it("stamps meta.appAgent from an app_run `appId` only, and a child of that session does not inherit it", async () => {

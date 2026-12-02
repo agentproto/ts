@@ -34,6 +34,7 @@ import {
 import { EXTENSION_ID } from "@modelcontextprotocol/ext-apps/server"
 import type { DiscoveredMcp } from "./mcp-discovery.js"
 import { createDaemonOAuthProvider, type McpOAuthConfig, type McpOAuthSecretIO } from "./mcp-oauth.js"
+import { registerChildPid, unregisterChildPid } from "@agentproto/harness"
 
 /** The connection-relevant slice of a server config — what a transport
  *  needs, nothing about where it was found. `DiscoveredMcp` (and so an
@@ -198,6 +199,16 @@ export async function openMcpClient(
       const stderrText = stderrBuf.join("").trim()
       const msg = err instanceof Error ? err.message : String(err)
       throw new Error(stderrText ? `${msg}\nstderr: ${stderrText.slice(-600)}` : msg)
+    }
+    // Track the spawned server process so a daemon crash takes it down too
+    // (see `child-registry.ts`); drop it on close so a reused pid is never
+    // signalled.
+    const pid = transport.pid
+    registerChildPid(pid)
+    const previousOnClose = client.onclose
+    client.onclose = () => {
+      unregisterChildPid(pid)
+      previousOnClose?.()
     }
     return client
   }

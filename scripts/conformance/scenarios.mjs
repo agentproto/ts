@@ -77,7 +77,16 @@ export function summarizeTurn(records) {
   const errors = records.filter((r) => r.kind === "error")
   const usage = records.filter((r) => r.kind === "usage_update" || r.kind === "usage_snapshot")
   const models = usage.map((r) => r.model).filter(Boolean)
-  const errorText = errors.map((e) => e.error?.message ?? e.message ?? JSON.stringify(e.error ?? e)).join("\n")
+  // A protocol arm reports its CLI's own stderr alongside the exit message
+  // (print-arm.ts attaches it as error.data.stderr); put it first so
+  // firstErrorLine surfaces the real cause instead of "exited with code 1".
+  const errorText = errors
+    .map((e) => {
+      const message = e.error?.message ?? e.message ?? JSON.stringify(e.error ?? e)
+      const stderr = typeof e.error?.data?.stderr === "string" ? e.error.data.stderr : ""
+      return stderr ? `${stderr}\n${message}` : message
+    })
+    .join("\n")
   return {
     text: deltas.map((d) => d.text ?? "").join(""),
     deltaCount: deltas.length,

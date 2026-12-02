@@ -29,6 +29,7 @@ import { join } from "node:path"
 import type { SandboxMode } from "@agentproto/command-sandbox"
 import { toFileBasedMcpServers } from "../mcp-servers.js"
 import { terminateChildTree } from "../process-tree.js"
+import { registerChildPid, unregisterChildPid } from "../child-registry.js"
 import { windowsBatchShellOption } from "../win32-spawn.js"
 import { wrapAgentCliSpawn } from "../command-sandbox-wrap.js"
 import type {
@@ -197,6 +198,10 @@ export function createPrintSession(
         ...windowsBatchShellOption(execBin),
       })
       activeChild = child
+      // Same synchronous-teardown tracking as the ACP arm: a per-turn print
+      // child must die with the daemon too, never survive it as an orphan.
+      registerChildPid(child.pid)
+      child.once("exit", () => unregisterChildPid(child.pid))
 
       // Attached synchronously, before any `await`/generator suspension
       // below, so a spawn failure (bad binary, PATH miss) is never left

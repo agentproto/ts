@@ -144,6 +144,7 @@ import {
   SANDBOX_GONE_DEFAULT_RESTART_POLICY,
   SESSION_ID_ENV,
   WORKSPACE_SLUG_ENV,
+  APP_AGENT_META_KEY,
   SessionRetiredError,
   type SessionsRegistry,
   type SessionDescriptor,
@@ -308,10 +309,12 @@ import {
   reensureInstalledAppServicesOnBoot,
   resolveAgentRefsForWorkflow,
   resolveAppToolsForWorkflow,
+  resolveWorkflowToolHostEnv,
   performInstall,
 } from "./app-tools.js"
 import { createAppServiceStore, type AppServiceStore } from "./app-services.js"
 import { appDataDir, auditAppDataAvailability, registerAppDataTools } from "./app-data.js"
+import { registerAppDataRelocateTools } from "./app-data-relocate.js"
 import { APP_STATE_APPEND_TOOL_NAME } from "./app-state.js"
 import { registerAppExternalTools } from "./app-external.js"
 import { createAppRegistry } from "./app-registry.js"
@@ -1280,6 +1283,12 @@ import { registerMemoryTools, resolveMemoryCaller } from "./memory-tools.js"
 import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory-stores.js"
 import { setAppDataPlan, configuredAppStateRoot } from "./app-data-plan.js"
 import { auditAppDataLocations } from "./app-data-location.js"
+import {
+  appBackupStatus,
+  setAppBackupPlan,
+  startAppBackupScheduler,
+  stopAppBackupScheduler,
+} from "./app-backup.js"
 import { respawnMemoryProjection } from "./memory-digest.js"
 import { buildRouteAwareLaunchConfig } from "./launch-config.js"
 import { registerToolHelpTool } from "./tool-help-mcp.js"
@@ -2950,6 +2959,14 @@ export async function createGateway(
   // once here, never re-read at call time. Unset leaves the
   // `AGENTPROTO_APP_DATA_ROOT` env var, then `<daemon dir>/app-data`.
   setAppDataPlan(daemonConfig.apps)
+  // AIP-53 backup hook (`apps.backup`): capture the operator's command,
+  // cadence and max age once here, then start the cadence loop. Restart-class
+  // and operator-only, exactly like the data plan above: `config_set` never
+  // writes it, and a change takes effect on the next daemon start. Reads the
+  // remembered last success from ~/.agentproto so `appBackup.stale` survives
+  // a restart.
+  setAppBackupPlan(daemonConfig.apps)
+  startAppBackupScheduler()
   const lfCreds = await makeEvalReporterCredsStore().read("langfuse").catch(() => null)
   const langfuseTracer = lfCreds
     ? langfuseSessionTracer({
@@ -4053,8 +4070,15 @@ export async function createGateway(
                 `[workflow ${handle.id}] app-bundled tool '${toolId}' overrides the daemon tool of the same id`,
               ),
           })
+          // AIP-53 data plan: a workflow an installed app owns runs its tool
+          // steps with the app's RESOLVED data dir in the driver's hostEnv
+          // (AGENTPROTO_APP_DATA_DIR) - the same path the app_data_* plane
+          // resolves against. A workflow no installed app owns compiles
+          // without one, exactly as before.
+          const toolHostEnv = resolveWorkflowToolHostEnv(appRegistry, handle.id, workflowMdPath)
           return compileWorkflow(handle, {
             ...merged,
+            ...(toolHostEnv !== undefined ? { hostEnv: toolHostEnv } : {}),
             agentRefs: await resolveAgentRefsForWorkflow(
               appRegistry,
               handle.id,
@@ -4435,6 +4459,11 @@ export async function createGateway(
   const sentinelRuntime = createSentinelRuntime({
     store: sentinelStore,
     feeds: getSharedFeedRegistry(),
+    // The feeds' shared fallback poller (AIP-60 feeds, plan §E7): one
+    // snapshot per feed per minute while the push cannot carry the events,
+    // served to every watcher of the feed's scope. `local-gh` is the one
+    // able to snapshot a repository scope.
+    feedPoller: { snapshotProviderSlug: LOCAL_GH_SLUG },
     apply: () => deliveryApply.current,
     registry: { sendMessage: sessions.sendMessage },
     resolveProvider: resolveSentinelProviderResolved,
@@ -4919,6 +4948,7 @@ export async function createGateway(
       appRegistryIssues: () => appRegistry.listIssues(),
       appRegistryRepairs: () => appRegistry.listRepairs(),
       ingressHealth: () => deliverySupervision.health(),
+      appBackup: () => appBackupStatus(),
       modelCooldowns: () => modelCooldowns.list(),
       accountHealth: () => summarizeAccountHealth(),
       pausedCronJobs: () =>
@@ -5332,6 +5362,32 @@ export async function createGateway(
     // App-scoped durable data plane (app-data.ts) — app_data_read/write/list/
     // migrate, anchored to each installed app's own dir with traversal guard.
     registerAppDataTools(server, { appRegistry, callerScope, ...(boundary ? { ownAppId: boundary.appId } : {}) })
+    // AIP-53 Relocation: data relocate / rollback / purge. Liveness is wired
+    // to the live daemon (services, runs, sessions) so a busy app is refused.
+    registerAppDataRelocateTools(server, {
+      appRegistry,
+      liveness: {
+        hasLiveService: appId =>
+          appServiceStore.listForApp(appId).some(o => {
+            if (o.pid !== undefined) {
+              try {
+                process.kill(o.pid, 0)
+                return true
+              } catch (err) {
+                if ((err as NodeJS.ErrnoException).code === "EPERM") return true
+              }
+            }
+            return sessions
+              .list()
+              .some(s => s.id === o.sessionId && (s.status === "running" || s.status === "starting"))
+          }),
+        hasLiveRun: appId => appRegistry.listRuns().some(r => r.appId === appId && r.status === "running"),
+        hasLiveSession: appId =>
+          sessions
+            .list()
+            .some(s => (s.status === "running" || s.status === "starting") && s.meta?.[APP_AGENT_META_KEY] === appId),
+      },
+    })
     // Read-only external filesystem plane (app-external.ts) —
     // app_external_list/app_external_read, anchored to each installed app's
     // opted-in InstalledApp.externalReadRoots (never the app's own sandbox
@@ -6177,6 +6233,7 @@ export async function createGateway(
       ingressHealth: () => deliverySupervision.health(),
       modelCooldowns: () => modelCooldowns.list(),
       sandboxSessions: () => sessions.sandboxSessionStats(),
+      appBackup: () => appBackupStatus(),
     },
     cronScheduler,
     routineRegistrar,
@@ -6741,6 +6798,8 @@ export async function createGateway(
       inboundEndpointStore.flushSync()
       // Stop the cron scheduler tick loop before sessions shut down.
       cronScheduler.shutdown()
+      // Stop the app-backup interval tick before shutdown.
+      stopAppBackupScheduler()
       // Flush completion-policy state before sessions shut down so
       // policies referencing live sessions are persisted with their
       // current status (not "killed" sessions).
@@ -6878,3 +6937,24 @@ export {
   type AccountUntilBasis,
 } from "./account-health.js"
 export { listAccountHealthRows, summarizeAccountHealth, type AccountHealthRow } from "./account-health-tools.js"
+// ── Daemon process survival net ──────────────────────────────────────────────
+// The uncaught-exception guard, the synchronous child teardown it invokes, and
+// the startup reap of a previous instance's orphans. See `process-guard.ts`.
+export {
+  createCrashGuardHandlers,
+  installProcessCrashGuard,
+  isBenignSocketOptionError,
+  daemonProcessRecordPath,
+  writeDaemonProcessRecord,
+  unlinkDaemonProcessRecord,
+  readDaemonProcessRecord,
+  resolveProcessGroupId,
+  resolveBootTimeMs,
+  reapOrphanedProcessGroup,
+  type CrashGuardHandlers,
+  type CrashGuardOptions,
+  type DaemonProcessRecord,
+  type WriteDaemonProcessRecordOptions,
+  type ProcessGroupRow,
+  type ReapOptions,
+} from "./process-guard.js"

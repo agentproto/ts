@@ -766,6 +766,14 @@ const appsConfigSchema = z
     dataRoot: z.string().optional(),
     stateRoot: z.string().optional(),
     dataDirs: z.record(z.string(), z.string()).optional(),
+    backup: z
+      .object({
+        command: z.string().min(1),
+        frequency: z.union([z.string().min(1), z.number().positive()]),
+        maxAge: z.union([z.string().min(1), z.number().positive()]),
+      })
+      .passthrough()
+      .optional(),
   })
   .passthrough()
 
@@ -3121,6 +3129,29 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
       "An entry under the app's code dir, inside a git working tree or inside a temporary directory is flagged " +
       "as a data-location-unsafe issue at every config load, and an install that resolves its data dir from " +
       "it is refused.",
+    default: "",
+  },
+
+  {
+    path: "apps.backup",
+    schema: z
+      .object({
+        command: z.string().min(1),
+        frequency: z.union([z.string().min(1), z.number().positive()]),
+        maxAge: z.union([z.string().min(1), z.number().positive()]),
+      })
+      .passthrough(),
+    apply: "restart",
+    writable: false,
+    section: "advanced",
+    label: "App data backup hook",
+    help:
+      "Operator-provided backup command for installed-app data (AIP-53). The daemon runs `command` every " +
+      "`frequency` (a duration like `6h` or milliseconds) with the data roots in its environment " +
+      "(AGENTPROTO_APP_DATA_DIR, AGENTPROTO_APP_STATE_DIR, AGENTPROTO_DIR), records the last success, and " +
+      "reports `appBackup.stale` in daemon_health once the last success is older than `maxAge` (same duration " +
+      "format). The runtime picks neither the tool nor the destination. Operator-only: hand-edit this file, " +
+      "then restart the daemon; config_set never writes it.",
     default: "",
   },
 

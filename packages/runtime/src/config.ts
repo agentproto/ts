@@ -1121,6 +1121,17 @@ export interface AppsConfig {
    *  itself. Hand-edit only, applied on restart; `config_set` never
    *  writes it. */
   dataDirs?: Record<string, string>
+  /** AIP-53 backup hook. An operator-provided shell command the daemon runs
+   *  on a cadence with the data roots in its environment; `frequency` and
+   *  `maxAge` accept a duration (`"30m"`, `"6h"`, `"1d"`) or milliseconds.
+   *  The daemon records the last success and reports `appBackup.stale`; it
+   *  never picks the tool or the destination. Hand-edit only, applied on
+   *  restart; `config_set` never writes it. */
+  backup?: {
+    command: string
+    frequency: string | number
+    maxAge: string | number
+  }
   [unknown: string]: unknown
 }
 

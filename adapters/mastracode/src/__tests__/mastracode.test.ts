@@ -42,6 +42,6 @@ describe("mastracode adapter manifest", () => {
   it("lets a chosen model win over the default (composed after it, last --model wins)", () => {
     const { binArgs } = composeSpawn(mastracode, { options: { model: "openai/gpt-5.6-sol" } })
     expect(binArgs[binArgs.lastIndexOf("--model") + 1]).toBe("openai/gpt-5.6-sol")
-    expect(binArgs.indexOf("mastracode@0.50.3")).toBe(1)
+    expect(binArgs.indexOf("mastracode@0.51.0")).toBe(1)
   })
 })

@@ -18,6 +18,14 @@ that provider packages such as `@agentproto/voice-openai` depend on.
   `startCascade(opts)` (`src/realtime.ts`, `src/cascade/`).
 - The `VOICE_PROVIDER` / `VOICE_STT_PROVIDER` / `VOICE_TTS_PROVIDER` /
   `VOICE_ID` priority rule (`src/selection.ts`).
+- Turn-taking bricks for hosts with no native turn-end event: a semantic
+  turn end (`createSemanticTurnEnd`, `describeUtterance`, language tables), a
+  reply hold (`createReplyHold`) that keeps the reply back until the verdict
+  commits, and the original silence window (`createLogicalTurnEnd`).
+- Listening-cue bricks: `createListeningController` (a murmur at a breath of
+  the speaker, never over a figure or an open sentence), `createNativeMurmurFilter`
+  for full-duplex engines that murmur by themselves, and the shared cadence
+  limiter (`createCueLimiter`).
 - One defaults file, `src/defaults.ts`, every value with its origin.
 - `@agentproto/voice/text`: pure spoken-text normalization for any TTS path
   (`src/text/`). `toSpokenText(text, locale?, { stripLabels? })` strips
@@ -146,6 +154,94 @@ turnEnd.close()
 ```
 
 Pure `setTimeout`/`clearTimeout`, so it stays deterministic under fake timers.
+
+### Semantic turn end
+
+Silence alone ends a turn too early when the speaker pauses to think. The
+semantic turn end decides on what was said and how it was said: a link word
+("... and"), a hesitation sound or a comma means more is coming; an explicit
+"that's all" ends the turn at once. Languages are data
+(`TURN_END_LANGUAGES`: French and English today; an unknown language keeps the
+structural signals only).
+
+```ts
+import { createSemanticTurnEnd } from "@agentproto/voice"
+
+const turnEnd = createSemanticTurnEnd({ lang: "en", openMs: 4500 })
+// on every final transcript of the speaker:
+const v = turnEnd.verdict({ text, silenceMs })
+if (v.action === "commit") emit.responseComplete()
+// the speaker went on after a pause: let the estimator learn its length
+turnEnd.noteResume(pauseMs)
+// once a turn is committed
+turnEnd.noteTurnEnd(pausedInsideTurn)
+```
+
+`verdict()` returns `{ action: "wait" | "commit", reason, holdMs, waitMs,
+description }`. Delays are tuned by text (`explicitEndMs`, `closedMs`,
+`completeMs`, `shortOpenMs`, `openMs`, `noTextMs`, `maxWaitMs`, `shortWords`,
+`learnedShortMs`, `cleanTurnsToLearn`, `adaptiveFactor`); an ambiguous end
+never waits less than the longest pause the speaker already resumed after.
+`engineEnded: true` lets the engine's own detector confirm a closed sentence
+without shortening an open one. `describeUtterance(text, { lang })` exposes
+the per-text signal on its own.
+
+`resolveSemanticTurnEnd(spec, { lang, where })` validates a stored `turnEnd`
+spec (`{ mode, vadMs, lang, ...tuning }`) and returns the estimator and reply
+hold settings, or `null` when the engine's VAD keeps the turn. A bad key or
+value throws `VoiceConfigError`.
+
+### Reply hold
+
+The engine's VAD may start answering on a short silence; the reply hold keeps
+the audio frames back, unheard, until the semantic estimator commits. If the
+speaker goes on, the held reply is dropped. Frames are opaque, so any audio
+frame type works.
+
+```ts
+import { createReplyHold, createSemanticTurnEnd } from "@agentproto/voice"
+
+const hold = createReplyHold<Uint8Array>({ estimator: createSemanticTurnEnd({ lang: "en" }) })
+// the speaker: voiced audio and final transcripts, with the host clock
+hold.onSpeakerFrame(true, now)
+hold.onSpeakerTranscript(text, now)
+// the model's reply frames: play what push() returns now, keep the rest
+for (const frame of replyFrames) for (const play of hold.push(frame, now)) play(play)
+// on a timer
+const released = hold.tick(now)
+if (released) released.frames.forEach(play)
+// barge-in / a follow-up that needs longer
+hold.onInterrupt()
+hold.defer(untilMs, now)
+```
+
+### Listening cues
+
+A listener murmurs a short "mm-hm" while the speaker is still talking. The
+cue waits for a breath of a speaker who has run long enough, never lands on a
+figure, a result marker or a sentence still open on a link word, and is
+played low. It is not a turn: it never reaches the model and never starts one.
+
+```ts
+import { normalizeListeningCues, createListeningController } from "@agentproto/voice"
+
+const options = normalizeListeningCues(true, { enabled: true }, "listeningCues")
+const listener = createListeningController({ options: options!, lang: "en" })
+listener.voice(frameMs, now) // the speaker's voiced frame
+const cue = listener.tick(now, { endVerdict: "wait" })
+if (cue?.cue) play(synth(cue.cue), options!.volume)
+listener.answerDone() // the counterpart took a full turn
+```
+
+`normalizeListeningCues` returns `null` when off and validates the spec
+(breath window, minimum speech, cadence floor of 15 s, at most four per
+minute, volume, and per-language phrases of at most
+`MAX_BACKCHANNEL_WORDS`). A bad value throws `VoiceConfigError`.
+`decideListeningCue` is the pure decision; `createNativeMurmurFilter` is the
+frame filter for a full-duplex engine that murmurs by itself;
+`applyGain`/`trimSilence` scale and trim a cue clip. The shared
+`createCueLimiter` enforces at most N per minute, a minimum gap, and no
+immediate repeat; time is always passed in.
 
 ### The duplex comparison harness
 
