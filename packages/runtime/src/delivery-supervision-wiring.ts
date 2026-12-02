@@ -11,21 +11,15 @@ import {
   createIngressAlertRouter,
   type DeliverySupervisor,
   type FeedRecord,
+  type FeedHealthView,
   type FeedRegistry,
-  type FeedSupervisionStatus,
   type IngressAlert,
   type SentinelProviderHandle,
 } from "@agentproto/sentinel"
 
 import type { InboundJournal } from "./inbound-journal.js"
 
-export interface FeedHealthView {
-  feedKey: string
-  state: string
-  stateSince: string
-  lastCheckAt?: string
-  supervision?: FeedSupervisionStatus
-}
+export type { FeedHealthView }
 
 export interface DeliverySupervisionHealth {
   enabled: boolean
@@ -39,6 +33,8 @@ export interface DeliverySupervisionWiring {
   feedHealth(): FeedHealthView[]
   start(): void
   stop(): void
+  /** True while the periodic check is scheduled. */
+  isRunning(): boolean
 }
 
 export interface DeliverySupervisionWiringOptions {
@@ -54,9 +50,11 @@ export interface DeliverySupervisionWiringOptions {
 }
 
 const MAX_RECENT_ALERTS = 20
+const JOURNAL_SCAN_LIMIT = 5000
 
 export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions): DeliverySupervisionWiring {
   const recent: IngressAlert[] = []
+  let running = false
   const route =
     opts.alertSessionId && opts.sendToSession
       ? ({ kind: "session", sessionId: opts.alertSessionId } as const)
@@ -72,13 +70,17 @@ export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions):
   const supervisor = createDeliverySupervisor({
     feeds: opts.feeds,
     // Only GitHub feeds have a supervised adapter today.
-    adapter: async (feed: FeedRecord) => (feed.source === "github" ? ((await opts.resolveProvider("webhook")) ?? undefined) : undefined),
+    // Only a feed with a hook subscription is the webhook provider's: a
+    // subscription-less github feed (poller) has no delivery history to read.
+    adapter: async (feed: FeedRecord) =>
+      feed.source === "github" && feed.subscription ? ((await opts.resolveProvider("webhook")) ?? undefined) : undefined,
     journal: opts.journal,
     lastIngressAt: feed => {
       const routeKey = feed.subscription?.routeKey
       if (!routeKey) return undefined
+      // Newest first, bounded: a quiet feed must not cost a scan of the whole journal.
       const list = opts.journal.list()
-      for (let i = list.length - 1; i >= 0; i--) {
+      for (let i = list.length - 1; i >= Math.max(0, list.length - JOURNAL_SCAN_LIMIT); i--) {
         const e = list[i]!
         if (e.status >= 200 && e.status < 300 && e.route.includes(routeKey)) return e.ts
       }
@@ -104,8 +106,14 @@ export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions):
     feedHealth,
     health: () => ({ enabled: opts.enabled, feeds: feedHealth(), recentAlerts: [...recent] }),
     start: () => {
-      if (opts.enabled) supervisor.start()
+      if (!opts.enabled) return
+      supervisor.start()
+      running = true
     },
-    stop: () => supervisor.stop(),
+    stop: () => {
+      supervisor.stop()
+      running = false
+    },
+    isRunning: () => running,
   }
 }

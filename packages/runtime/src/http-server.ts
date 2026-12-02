@@ -1871,7 +1871,7 @@ export interface RuntimeHttpServerOptions {
      *  `daemon_health` MCP tool's `appRegistryRepairs`. */
     appRegistryRepairs?: () => readonly { kind: string; appId: string; from: string; to: string; at: string }[]
     /** Push-feed delivery supervision; kept in sync with `daemon_health`'s `ingress`. */
-    ingressHealth?: () => unknown
+    ingressHealth?: () => import("./delivery-supervision-wiring.js").DeliverySupervisionHealth
   }
 }
 

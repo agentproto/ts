@@ -13,6 +13,7 @@
  * a thrown/failed tool call, not as a `false` field in the response.
  */
 
+import type { DeliverySupervisionHealth } from "./delivery-supervision-wiring.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { ModelCooldownEntry } from "./model-cooldowns.js"
 import type { SandboxSessionStats } from "./sessions.js"
@@ -107,7 +108,7 @@ export interface RegisterDaemonHealthToolsOptions {
   appRegistryRepairs?: () => readonly { kind: string; appId: string; from: string; to: string; at: string }[]
   /** Push-feed delivery supervision (state per feed, failure rates, recent
    *  ingress alerts). Surfaced as `ingress`. */
-  ingressHealth?: () => unknown
+  ingressHealth?: () => DeliverySupervisionHealth
 }
 
 function text(value: string | object): {

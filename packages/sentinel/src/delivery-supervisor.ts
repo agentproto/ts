@@ -154,6 +154,15 @@ export interface FeedSupervisionStatus {
   unrecovered: number
 }
 
+/** One feed as `daemon_health` and `sentinel_list` show it. */
+export interface FeedHealthView {
+  feedKey: string
+  state: FeedState
+  stateSince: string
+  lastCheckAt?: string
+  supervision?: FeedSupervisionStatus
+}
+
 export interface CheckResult {
   feedKey: string
   /** `skipped` for `poll-only` or an unknown feed, `error` when the source could not be listed. */

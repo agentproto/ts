@@ -76,4 +76,37 @@ describe("delivery supervision wiring", () => {
     expect(sent).toEqual([])
     expect(w.health().recentAlerts).toHaveLength(1)
   })
+
+  it("daemon level: enabled starts and stops the tick, and /health exposes ingress", async () => {
+    h = await createPushHarness({ supervision: true })
+    await h.subscribe(`github:${REPO}*`)
+    const w = h.daemon.supervision
+    expect(w.isRunning()).toBe(false)
+    w.start()
+    expect(w.isRunning()).toBe(true)
+    const health = (await (await fetch(`${h.daemon.baseUrl}/health`)).json()) as { ingress?: { enabled: boolean; feeds: { feedKey: string; state: string }[] } }
+    expect(health.ingress?.enabled).toBe(true)
+    expect(health.ingress?.feeds.map(f => f.feedKey)).toEqual([FEED])
+    w.stop()
+    expect(w.isRunning()).toBe(false)
+  })
+
+  it("daemon level: disabled never starts the tick, and /health still reports it as off", async () => {
+    h = await createPushHarness()
+    await h.subscribe(`github:${REPO}*`)
+    h.daemon.supervision.start()
+    expect(h.daemon.supervision.isRunning()).toBe(false)
+    const health = (await (await fetch(`${h.daemon.baseUrl}/health`)).json()) as { ingress?: { enabled: boolean } }
+    expect(health.ingress?.enabled).toBe(false)
+  })
+
+  it("only a feed with a hook subscription is supervised through the webhook provider", async () => {
+    h = await createPushHarness()
+    const d = h.daemon
+    d.hooks.feeds.ensure("github:p/poller")
+    const w = wire(h)
+    const before = h.github.calls.total
+    expect(await w.supervisor.check("github:p/poller")).toMatchObject({ outcome: "checked", state: "unverified" })
+    expect(h.github.calls.total).toBe(before)
+  })
 })

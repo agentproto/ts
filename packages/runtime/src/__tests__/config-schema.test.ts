@@ -119,6 +119,20 @@ describe("agentprotoConfigSchema", () => {
   })
 })
 
+describe("daemon.deliverySupervision", () => {
+  it("is a registered, writable key", () => {
+    expect(findConfigKey("daemon.deliverySupervision.enabled")).toMatchObject({ writable: true, default: false })
+    expect(findConfigKey("daemon.deliverySupervision.alertSessionId")?.writable).toBe(true)
+  })
+
+  it("refuses a non-boolean enabled and accepts a boolean", () => {
+    const bad = validateConfig({ daemon: { deliverySupervision: { enabled: "yes" } } })
+    expect(bad.ok).toBe(false)
+    expect(bad.issues.some(i => i.startsWith("daemon.deliverySupervision.enabled"))).toBe(true)
+    expect(validateConfig({ daemon: { deliverySupervision: { enabled: true, alertSessionId: "sess_1" } } }).ok).toBe(true)
+  })
+})
+
 describe("validateConfig", () => {
   it("reports ok:true with no issues for a valid config", () => {
     expect(validateConfig({ daemon: { port: 18790 } })).toEqual({ ok: true, issues: [] })

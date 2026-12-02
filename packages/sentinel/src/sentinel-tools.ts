@@ -31,6 +31,7 @@ import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
 import type { MessageUrgency } from "./local-types.js"
+import type { FeedHealthView } from "./delivery-supervisor.js"
 import { sentinelPlatform } from "./platform.js"
 import { GITHUB_DEFAULT_PR_TYPES } from "./sentinel-github-normalize.js"
 import { autoSelectProviderSlug } from "./sentinel-provider-select.js"
@@ -506,7 +507,7 @@ export interface RegisterSentinelToolsOptions {
   deliveryStatus?: (sentinelId: string) => SentinelDeliveryStatus | undefined
   /** Health of each push feed (state, failure rates), returned next to the
    *  sentinels by `sentinel_list`. */
-  feedHealth?: () => readonly unknown[]
+  feedHealth?: () => readonly FeedHealthView[]
   /** Shadow signal routing: stamps `sentinel_watch` decisions and backs
    *  `sentinel_routes`. Absent: no stamp, and `sentinel_routes` shows the
    *  builtin table only. */

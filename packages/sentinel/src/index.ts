@@ -105,6 +105,7 @@ export type {
   DeliverySupervisor,
   DeliverySupervisorOptions,
   FailureRate,
+  FeedHealthView,
   FeedSupervisionStatus,
   IngressAlert,
   IngressAlertKind,
