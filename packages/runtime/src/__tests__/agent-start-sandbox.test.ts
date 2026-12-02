@@ -567,6 +567,10 @@ describe("agent_start sandbox - restart of an api-key spawn reaches the same box
         adapter: "fake-cli",
         cwd: workspace,
         sandbox: "fake",
+        // A labelled spawn is what the box daemon's implicit dedupe keys on: the
+        // restart (same label, no prompt) used to be answered with the prior,
+        // killed box row.
+        label: "conf-fake-main-1",
         auth: { mode: "api-key", apiKey: "sk-test-restart-key-9999" },
       })
       expect(spawned.ok).toBe(true)
@@ -581,6 +585,9 @@ describe("agent_start sandbox - restart of an api-key spawn reaches the same box
       // The restart's agent_start reached the same box host, with the key.
       expect(connectCalls).toEqual(["sbx_fake_1"])
       expect(receivedStarts).toHaveLength(2)
+      // A NEW box session, not the killed prior row handed back.
+      expect(restarted.desc.sandboxRemoteSessionId).toBeDefined()
+      expect(restarted.desc.sandboxRemoteSessionId).not.toBe(prev.sandboxRemoteSessionId)
       expect(JSON.stringify(receivedStarts[1]?.auth ?? null)).toContain("sk-test-restart-key-9999")
       expect(box.gateway.sessions.list().filter(r => r.status === "running")).not.toHaveLength(0)
 

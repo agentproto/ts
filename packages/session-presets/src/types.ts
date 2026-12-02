@@ -95,6 +95,12 @@ export interface StartAgentArgs {
    *  conversation id. Omitted for a fresh spawn. The answer rides the
    *  returned descriptor's `resumeVia`. */
   resumeSessionId?: string
+  /** `false` opts this `agent_start` out of the daemon's implicit
+   *  dedup-by-`label` (a repeat label + prompt within ~2 min returns the
+   *  EARLIER session). The box re-attach path sets it: a restart is a new
+   *  session by definition and must never be answered with the killed row
+   *  it replaces. */
+  dedupe?: boolean
   mcpServers?: McpServerMount[]
   orchestrator?: OrchestratorOption
   notifyUrl?: string

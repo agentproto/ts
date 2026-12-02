@@ -2162,6 +2162,10 @@ async function restartAgentSessionOnce(
         adapter: adapterSlug,
         ...(remoteParent ? { remoteParent } : {}),
         ...(boxResumeId ? { resumeSessionId: boxResumeId } : {}),
+        // The restart is a NEW box session: opt out of the box daemon's
+        // implicit dedup-by-label, which would otherwise answer it with the
+        // earlier (killed) row of the same label + prompt.
+        dedupe: false,
         ...(cwd ? { cwd } : {}),
         ...(effModel ? { model: effModel } : {}),
         ...(effRoute?.gateway
