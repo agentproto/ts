@@ -137,15 +137,24 @@ export async function promptTurn(ctx, sessionId, prompt, { timeoutMs = 240_000, 
   // The first live frame is the earliest point a user sees text (transcript
   // records are debounced), so interrupt/steer scenarios trigger on it.
   let fired = false
+  let callbackError = null
+  // The callback also runs from a live-frame listener nobody awaits: a throw
+  // there (an interrupt that never settles) must fail the cell, not crash the
+  // whole run with an unhandled rejection.
   const fire = async () => {
     if (fired || !onFirstDelta) return
     fired = true
-    await onFirstDelta()
+    try {
+      await onFirstDelta()
+    } catch (err) {
+      callbackError = err
+    }
   }
   const live = liveFrames || onFirstDelta ? watchLiveFrames(ctx, sessionId, { onFrame: () => void fire() }) : null
   await ctx.daemon.call("agent_prompt", { sessionId, prompt })
   const turn = await waitTurns(ctx, sessionId, before, { timeoutMs, settleTurns, onFirstDelta: fire })
   if (live) turn.liveFrames = await live.stop()
+  if (callbackError) turn.callbackError = firstErrorLine(String(callbackError?.message ?? callbackError))
   return turn
 }
 
@@ -653,6 +662,7 @@ async function interruptOn(ctx, s) {
   })
   const evidence = { turnEnds: turn.turnEnds, interruptedAfterFirstDelta: interruptedAt !== null }
   if (interruptedAt === null) return fail(turnFailure(turn) ?? "the turn streamed no text to interrupt", evidence)
+  if (turn.callbackError) return fail(`agent_interrupt failed, the turn was not cancelled: ${turn.callbackError}`, evidence)
   if (turn.timedOut) return fail("no turn-end after agent_interrupt", evidence)
   const reason = turn.turnEnds.at(-1)
   evidence.stoppedInMs = turn.records.find((r) => r.kind === "turn-end") ? Date.parse(turn.records.find((r) => r.kind === "turn-end").ts) - interruptedAt : null

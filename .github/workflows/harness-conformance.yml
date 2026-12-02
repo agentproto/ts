@@ -17,22 +17,19 @@ name: Harness conformance
 # as an artifact. Mark "Harness conformance / gate" required in the branch
 # protection to make it a merge requirement.
 
+# No workflow-level `paths` filter: "Harness conformance / gate" is meant to
+# be a REQUIRED check, and a required check whose workflow never starts stays
+# pending forever. The `plan` job decides the scope instead
+# (scripts/conformance/scope.mjs): out of scope, `gate` reports success with
+# a "not in scope" summary; in scope, it runs the matrix. In scope = a harness
+# pin moved, a lane adapter changed, harness integration code changed (ACP,
+# harness runtime, sandbox providers, the runtime session/turn code the suite
+# exercises, the suite, this workflow), the `conformance` label, or a manual
+# dispatch. A label event re-plans the PR (any newer run's `gate` replaces the
+# older one on the head commit, so it must carry the real verdict).
 on:
   pull_request:
-    paths:
-      - "adapters/claude-code/**"
-      - "adapters/opencode/**"
-      - "adapters/mastracode/**"
-      - "adapters/*/package.json"
-      - "packages/acp/**"
-      - "packages/harness/**"
-      - "packages/sandbox-e2b/**"
-      - "packages/runtime/src/session-spawn.ts"
-      - "packages/runtime/src/sandbox-*.ts"
-      - "scripts/conformance/**"
-      - "scripts/adapter-pin-smoke.mjs"
-      - "scripts/check-adapter-pins.mjs"
-      - ".github/workflows/harness-conformance.yml"
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
     inputs:
       adapters:
@@ -57,6 +54,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      in_scope: ${{ steps.plan.outputs.in_scope }}
+      reason: ${{ steps.plan.outputs.reason }}
       adapters: ${{ steps.plan.outputs.adapters }}
       bumped: ${{ steps.plan.outputs.bumped }}
     steps:
@@ -70,7 +69,7 @@ jobs:
           package-manager-cache: false
 
       - name: Conformance unit tests
-        run: node --test scripts/conformance/contract.test.mjs scripts/conformance/scenarios.test.mjs scripts/adapter-pin-smoke.test.mjs
+        run: node --test scripts/conformance/contract.test.mjs scripts/conformance/scenarios.test.mjs scripts/conformance/scope.test.mjs scripts/adapter-pin-smoke.test.mjs
 
       - name: Plan
         id: plan
@@ -78,42 +77,42 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref || 'main' }}
           MANUAL: ${{ inputs.adapters }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
-          LANES="claude-code,opencode,mastracode"
           if [ "$EVENT" = "workflow_dispatch" ]; then
-            echo "adapters=$MANUAL" >> "$GITHUB_OUTPUT"
-            echo "bumped=" >> "$GITHUB_OUTPUT"
+            {
+              echo "in_scope=true"
+              echo "reason=manual dispatch"
+              echo "adapters=$MANUAL"
+              echo "bumped="
+            } >> "$GITHUB_OUTPUT"
+            printf '## Harness conformance plan\n\n- in scope: manual dispatch\n- adapters: %s\n' "$MANUAL" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           # Pin planner (#3057): adapters whose spawn/install/package.json pin moved.
           node scripts/adapter-pin-smoke.mjs plan --base "origin/$BASE_REF" > /tmp/plan.json
           BUMPED=$(node -e '
-            const lanes = process.argv[1].split(",")
             const plan = JSON.parse(require("fs").readFileSync("/tmp/plan.json", "utf8"))
-            console.log(plan.include.map((r) => r.adapter).filter((a) => lanes.includes(a)).join(","))
-          ' "$LANES")
-          # Integration code shared by every lane runs all of them; an adapter's
-          # own directory runs that adapter.
-          CHANGED=$(git diff --name-only "origin/$BASE_REF"...HEAD)
-          if echo "$CHANGED" | grep -qE '^(packages/(acp|harness|sandbox-e2b|runtime)/|scripts/conformance/|scripts/(adapter-pin-smoke|check-adapter-pins)\.mjs|\.github/workflows/harness-conformance\.yml)'; then
-            ADAPTERS="$LANES"
-          else
-            ADAPTERS=$(node -e '
-              const changed = process.argv[1].split("\n")
-              const lanes = process.argv[2].split(",")
-              const bumped = process.argv[3].split(",").filter(Boolean)
-              console.log(lanes.filter((a) => bumped.includes(a) || changed.some((f) => f.startsWith(`adapters/${a}/`))).join(","))
-            ' "$CHANGED" "$LANES" "$BUMPED")
-          fi
-          echo "adapters=$ADAPTERS" >> "$GITHUB_OUTPUT"
-          echo "bumped=$BUMPED" >> "$GITHUB_OUTPUT"
-          printf '## Harness conformance plan\n\n- adapters: %s\n- bumped (must pass at least one scenario): %s\n' "${ADAPTERS:-none}" "${BUMPED:-none}" >> "$GITHUB_STEP_SUMMARY"
+            console.log(plan.include.map((r) => r.adapter).join(","))
+          ')
+          git diff --name-only "origin/$BASE_REF"...HEAD > /tmp/changed.txt
+          node scripts/conformance/scope.mjs --changed /tmp/changed.txt --bumped "$BUMPED" --labels "$LABELS" > /tmp/scope.json
+          node -e '
+            const s = JSON.parse(require("fs").readFileSync("/tmp/scope.json", "utf8"))
+            const bumped = process.argv[1].split(",").filter((a) => s.adapters.includes(a))
+            const out = [`in_scope=${s.inScope}`, `reason=${s.reason}`, `adapters=${s.adapters.join(",")}`, `bumped=${bumped.join(",")}`]
+            require("fs").appendFileSync(process.env.GITHUB_OUTPUT, out.join("\n") + "\n")
+            const md = s.inScope
+              ? `## Harness conformance plan\n\n- in scope: ${s.reason}\n- adapters: ${s.adapters.join(", ")}\n- bumped (must pass at least one scenario): ${bumped.join(", ") || "none"}\n`
+              : `## Harness conformance: not in scope\n\n${s.reason}. The gate passes without running the matrix. Add the \`conformance\` label to run it anyway.\n`
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, md)
+          ' "$BUMPED"
 
   conformance:
     name: Conformance (e2b)
     needs: plan
     # Secrets are not exposed to fork PRs: the suite cannot boot a box there.
-    if: needs.plan.outputs.adapters != '' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: needs.plan.outputs.in_scope == 'true' && needs.plan.outputs.adapters != '' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -170,12 +169,19 @@ jobs:
     steps:
       - name: Verdict
         env:
+          IN_SCOPE: ${{ needs.plan.outputs.in_scope }}
+          REASON: ${{ needs.plan.outputs.reason }}
           ADAPTERS: ${{ needs.plan.outputs.adapters }}
           RESULT: ${{ needs.conformance.result }}
           PLAN: ${{ needs.plan.result }}
           SAME_REPO: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           if [ "$PLAN" != "success" ]; then echo "plan failed"; exit 1; fi
-          if [ -z "$ADAPTERS" ]; then echo "no conformance lane affected"; exit 0; fi
+          if [ "$IN_SCOPE" != "true" ]; then
+            echo "not in scope: $REASON"
+            printf '## Harness conformance gate: not in scope\n\n%s. Passed without running the matrix.\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -z "$ADAPTERS" ]; then echo "no conformance lane selected"; exit 1; fi
           if [ "$RESULT" = "skipped" ] && [ "$SAME_REPO" != "true" ]; then echo "fork PR: no secrets, conformance not run"; exit 0; fi
           if [ "$RESULT" != "success" ]; then echo "conformance: $RESULT"; exit 1; fi
