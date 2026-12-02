@@ -1843,11 +1843,21 @@ const csv = (v: string | null): string[] => (v ?? "").split(",").map(x => x.trim
  * The mount ref of an import that is already mounted (by a bundle), narrowed by
  * a manifest filter: a tool must pass BOTH. Deny lists are unioned; allow lists
  * are intersected (a name or pattern of one that the other admits). Returns
- * `null` when the two allow lists admit nothing in common: nothing to mount.
+ * `null` when the two allow lists provably admit nothing in common: nothing to
+ * mount.
+ *
+ * Two wildcard patterns (`*_all` and `list_*`) cannot be intersected by name:
+ * neither pattern matches the other as a string, yet `list_all` passes both.
+ * When the naive intersection is empty and BOTH lists hold a wildcard, the
+ * mount is not dropped. The ref carries a single `allowTools` list (the mount
+ * cannot AND two), so the manifest's own list is kept (the agent's narrower
+ * ask), the bundle's `denyTools` still apply, and `onWarn` is told that the
+ * bundle's allow list is not enforced on this import for this spawn.
  */
 export function narrowImportMountRef(
   ref: string,
   filter: { allowTools?: string[]; denyTools?: string[] },
+  onWarn?: (message: string) => void,
 ): string | null {
   const q = ref.indexOf("?")
   const base = q === -1 ? ref : ref.slice(0, q)
@@ -1864,7 +1874,15 @@ export function narrowImportMountRef(
         ...filter.allowTools.filter(x => matchesAnyToolPattern(a, x)),
       ]),
     ]
-    if (allow.length === 0) return null
+    if (allow.length === 0) {
+      const wild = (l: readonly string[]): boolean => l.some(x => x.includes("*"))
+      if (!(wild(oldAllow) && wild(filter.allowTools))) return null
+      allow = filter.allowTools
+      onWarn?.(
+        `agent_start: allowTools of a bundle (${oldAllow.join(",")}) and of the agent manifest (${filter.allowTools.join(",")}) ` +
+          "are both wildcard patterns with no provable overlap; keeping the manifest's list for this import (the bundle's allow list is not enforced on it).",
+      )
+    }
   } else {
     allow = oldAllow ?? filter.allowTools
   }
@@ -1908,7 +1926,7 @@ export function importMountsForToolFilters(
       e => e.transport === "http" && e.ref?.split(/[?#]/, 1)[0]?.endsWith(mountPath),
     )
     if (already?.ref !== undefined) {
-      narrowed[already.name] = narrowImportMountRef(already.ref, f)
+      narrowed[already.name] = narrowImportMountRef(already.ref, f, m => warnings.push(m))
       if (f.allowTools?.length === 0) narrowed[already.name] = null
       continue
     }

@@ -124,6 +124,25 @@ describe("a bundle and a manifest filter on the same import", () => {
     expect(narrowImportMountRef(`${ref}&allowTools=x`, { allowTools: ["y"] })).toBeNull()
   })
 
+  it("two wildcard lists with no name in common keep the mount: the manifest's list, a warning, the bundle's deny", () => {
+    const warnings: string[] = []
+    const out = narrowImportMountRef(`${ref}&allowTools=*_all&denyTools=drop`, { allowTools: ["list_*"] }, m => warnings.push(m))
+    const q = new URL(out!).searchParams
+    expect(q.get("allowTools")).toBe("list_*") // admits list_all
+    expect(q.get("denyTools")).toBe("drop")
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain("*_all")
+    // an exact list against a pattern is still decidable: nothing in common drops the mount
+    expect(narrowImportMountRef(`${ref}&allowTools=x`, { allowTools: ["list_*"] })).toBeNull()
+  })
+
+  it("importMountsForToolFilters surfaces that warning", () => {
+    const existing = [{ name: "alpha", transport: "http" as const, ref: `${ref}&allowTools=*_all` }]
+    const r = importMountsForToolFilters({ Alpha: { allowTools: ["list_*"] } }, { ...base, existing })
+    expect(r.narrowed.alpha).toContain("allowTools=list_*")
+    expect(r.warnings.some(w => w.includes("wildcard"))).toBe(true)
+  })
+
   it("importMountsForToolFilters narrows an already mounted import instead of mounting it twice", () => {
     const existing = [{ name: "alpha", transport: "http" as const, ref: `${ref}&allowTools=read%2Cwrite` }]
     const r = importMountsForToolFilters({ Alpha: { allowTools: ["read"] } }, { ...base, existing })

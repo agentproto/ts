@@ -49,7 +49,9 @@ function hashText(text: string): string {
 /**
  * Fingerprint the two parts of a manifest projection that a hot refresh
  * cares about. The MODEL is deliberately excluded — see this module's
- * top-of-file comment.
+ * top-of-file comment. Tool filters on non-daemon servers (`servers`, the
+ * imported-MCP `allowTools`/`denyTools`) are not hashed: like stdio tools they
+ * are fixed at spawn and never reported as `toolsChanged`.
  */
 export function fingerprintAgentRole(
   defaults: Pick<AgentManifestSpawnDefaults, "instructions" | "systemPrompt" | "tools">,
