@@ -42,6 +42,10 @@ export interface DuplexScenario {
    * Default 500. Must cover the fake's own scripted behaviour.
    */
   settleMs?: number
+  /**
+   * Metrics are computed from the LAST `userAudio` and LAST `interrupt` step:
+   * a scenario measures one turn-take and one interruption. Use one of each.
+   */
 }
 
 // ── Fake socket factory ─────────────────────────────────────────────
@@ -116,13 +120,16 @@ export interface DuplexEventRecord {
 
 export interface DuplexRunResult {
   provider: string
-  /** End of the last scripted user speech → first assistant output at or after it. Absent if either never happened. */
+  /**
+   * End of the scripted user speech → first assistant output at or after it. Absent if
+   * either never happened. Last `userAudio` step wins when the scenario has several.
+   */
   turnTakeLatencyMs?: number
   /** The interrupt event was emitted after the trigger. */
   interruptEmitted: boolean
-  /** Trigger → interrupt event. Absent when no trigger ran or none was emitted. */
+  /** Trigger → interrupt event. Absent when no trigger ran or none was emitted. Last `interrupt` step wins when the scenario has several. */
   interruptReactionMs?: number
-  /** Assistant audio events after the interrupt (after the trigger when none was emitted). Absent when no trigger ran; 0 = the output stopped. */
+  /** Assistant audio events at or after the interrupt (at or after the trigger when none was emitted). Absent when no trigger ran; 0 = the output stopped. */
   audioAfterInterrupt?: number
   /** Every recorded session emit, in order. */
   events: DuplexEventRecord[]
@@ -193,7 +200,7 @@ export async function runDuplexScenario(
   if (interruptAtMs !== undefined) {
     const interruptEvent = events.find(e => e.kind === "interrupt" && e.at >= interruptAtMs)
     const after = interruptEvent ? interruptEvent.at : interruptAtMs
-    audioAfterInterrupt = events.filter(e => e.kind === "audio" && e.at > after).length
+    audioAfterInterrupt = events.filter(e => e.kind === "audio" && e.at >= after).length
     if (interruptEvent) {
       interruptEmitted = true
       interruptReactionMs = interruptEvent.at - interruptAtMs

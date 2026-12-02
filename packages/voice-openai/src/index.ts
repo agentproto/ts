@@ -8,7 +8,7 @@ import type { OpenAITransport } from "./transport.js"
 export { makeOpenAIStt, wavFromPcm16, type OpenAISttConfig } from "./stt.js"
 export { makeOpenAITts, type OpenAITtsConfig } from "./tts.js"
 export { makeOpenAIRealtime, type OpenAIRealtimeConfig, type OpenAITurnDetection, type OpenAIInputTranscription } from "./realtime.js"
-export { makeOpenAILive, type OpenAILiveConfig, type OpenAILiveSession } from "./live.js"
+export { makeOpenAILive, type OpenAILiveConfig, type OpenAILiveSession, type OpenAILiveProvider } from "./live.js"
 export { nodeSocketFactory, type OpenAITransport } from "./transport.js"
 
 export interface OpenAIProviderConfig extends OpenAITransport {

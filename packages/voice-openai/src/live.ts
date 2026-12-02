@@ -101,6 +101,11 @@ export interface OpenAILiveSession extends VoiceSession {
   unmuteInput(): Promise<void>
 }
 
+/** `makeOpenAILive`'s provider: same contract, but `start()` returns the richer session. */
+export interface OpenAILiveProvider extends RealtimeProvider {
+  start(opts: VoiceStartOptions): Promise<OpenAILiveSession>
+}
+
 interface ServerEvent {
   type: string
   [key: string]: unknown
@@ -108,7 +113,7 @@ interface ServerEvent {
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined)
 
-export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
+export function makeOpenAILive(cfg: OpenAILiveConfig = {}): OpenAILiveProvider {
   const model = () => cfg.modelId ?? D.liveModel.value
   const rate = cfg.sampleRate ?? D.liveSampleRate.value
   const quietMs = cfg.turnQuietMs ?? 1500
@@ -154,7 +159,7 @@ export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
       duplex,
     },
 
-    async start(opts: VoiceStartOptions): Promise<VoiceSession> {
+    async start(opts: VoiceStartOptions): Promise<OpenAILiveSession> {
       // The canonical variable of this provider first, then the shared OpenAI one.
       const apiKey = resolveApiKey({
         apiKey: cfg.apiKey ?? (() => process.env.OPENAI_LIVE_API_KEY || process.env.OPENAI_API_KEY),
@@ -344,9 +349,8 @@ export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
             emit.interrupt()
           }
           dropping = true
-          // The cut turn must not complete at the next quiet period; a fresh
-          // window still finalizes the user's utterance at the silence.
-          turnEnd.cancel()
+          // The cut turn is closed above and must not complete at the next quiet
+          // period; a fresh window still finalizes the user's utterance at the silence.
           turnEnd.activity()
         },
         async muteInput() {
