@@ -985,6 +985,10 @@ describe("orchestration list pagination — minimal page-walks (PR-7)", () => {
     const local = await listClient({ endpointStore, isPublicEntry: () => false })
     await local.callTool({ name: "inbound_endpoint_create", arguments: args })
     expect(endpointStore.get("x")?.insecure).toBe(true)
+    const list = JSON.parse(
+      contentText(await local.callTool({ name: "inbound_endpoint_list", arguments: {} })),
+    ) as { endpoints: Array<{ slug: string; insecure?: boolean }> }
+    expect(list.endpoints.find(e => e.slug === "x")?.insecure).toBe(true)
   })
 
   it("inbound_endpoint_list: page-walk covers exactly the unpaginated list", async () => {
