@@ -119,20 +119,23 @@ describe("buildFooter — format parity with the runner lanes", () => {
 })
 
 describe("buildFooter — daemon-lane additions", () => {
-  it("renders the bound auth-profile identity after the engine, before the model", () => {
+  it("never renders an auth-profile label (private name)", () => {
     const footer = buildFooter({
       prov: {
         sessionId: "sess_d1",
         label: "daemon-run",
         adapter: "claude-code",
-        authProfile: "Jeremy Max",
         model: "opus-4.8",
         source: "daemon",
+        // A caller smuggling the private label in must not reach the footer.
+        ...({ authProfile: "Jeremy Max" } as object),
       },
       authMode: "subscription",
       kind: "PR",
     })
-    expect(footer).toContain("claude-code / subscription · auth-profile `Jeremy Max` · model `opus-4.8`")
+    expect(footer).toContain("claude-code / subscription · model `opus-4.8`")
+    expect(footer).not.toContain("Jeremy Max")
+    expect(footer).not.toContain("auth-profile")
   })
 
   it("renders the supervisor and, for source=daemon, host/cwd (no run link)", () => {
@@ -186,7 +189,6 @@ describe("sessionFooterProvenance", () => {
       label: "open-pr",
       adapter: "claude-code",
       model: "opus-4.8",
-      authProfile: "Jeremy Max",
       parentSessionId: "sess_super",
       source: "daemon",
       host: "build-box",
@@ -199,19 +201,20 @@ describe("sessionFooterProvenance", () => {
     expect(authMode).toBe("subscription")
   })
 
-  it("prefers the profile label, falls back to its ref, never leaks a credential", () => {
+  it("never carries the profile label or ref into the provenance", () => {
     const { prov } = sessionFooterProvenance(
-      { ...session, accessProfile: { profileRef: "prof_only" } },
+      { ...session, accessProfile: { profileRef: "prof_only", label: "Private Label" } },
       {},
     )
-    expect(prov.authProfile).toBe("prof_only")
+    expect(JSON.stringify(prov)).not.toMatch(/prof_only|Private Label/)
   })
 
   it("buildSessionPrFooter renders a full daemon footer end to end", () => {
     const footer = buildSessionPrFooter(session, { supervisor: { id: "sess_super" }, host: "build-box" })
     expect(footer).toContain("session `sess_exec` (`open-pr`)")
     expect(footer).toContain("claude-code / subscription")
-    expect(footer).toContain("auth-profile `Jeremy Max`")
+    expect(footer).not.toContain("Jeremy Max")
+    expect(footer).not.toContain("auth-profile")
     expect(footer).toContain("supervisor `sess_super`")
     expect(footer).not.toContain("legacy fallback")
   })
@@ -421,17 +424,12 @@ describe("footerIsRicherThan", () => {
     expect(footerIsRicherThan(fresh, thinShimFooter("sess_exec"))).toBe(true)
   })
 
-  it("an auth-profile gain alone counts as richer, even with no cost yet", () => {
-    const fresh = render({ sessionId: "sess_exec", adapter: "claude-code", authProfile: "Jeremy Max", host: "h", cwd: "/x" })
-    expect(footerIsRicherThan(fresh, thinShimFooter("sess_exec"))).toBe(true)
-  })
-
   it("re-rendering the identical thin footer is NOT richer (no-op guard)", () => {
     const same = thinShimFooter("sess_exec")
     expect(footerIsRicherThan(same, same)).toBe(false)
   })
 
-  it("a footer that only reformats without adding cost/auth-profile/tokens is not richer", () => {
+  it("a footer that only reformats without adding cost/tokens is not richer", () => {
     const fresh = render({ sessionId: "sess_exec", adapter: "opencode", model: "openrouter/z-ai/glm-5.3-flash", host: "different-host", cwd: "e2b-template-baked" })
     expect(footerIsRicherThan(fresh, thinShimFooter("sess_exec"))).toBe(false)
   })
@@ -443,7 +441,6 @@ describe("buildFooter — authorship (Authored by / Opened by)", () => {
       sessionId: "sess_box1",
       adapter: "codex",
       model: "free-model",
-      authProfile: "openrouter-free",
       sandboxProvider: "e2b",
       costUsd: 0.0031,
     },
@@ -476,7 +473,7 @@ describe("buildFooter — authorship (Authored by / Opened by)", () => {
       },
       kind: "PR",
     })
-    expect(footer).toContain("Authored by `sess_box1` (codex · auth-profile `openrouter-free` · model `free-model` · e2b · $0.0031)")
+    expect(footer).toContain("Authored by `sess_box1` (codex · model `free-model` · e2b · $0.0031)")
     expect(footer).toContain("Authored by `sess_box2` (opencode · computer · $0.0125)")
     expect(footer).toContain("Opened by `sess_orchestrator`")
   })
