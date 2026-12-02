@@ -1,10 +1,33 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { VOICE_DEFAULTS, type VoiceEmit, type VoiceSession } from "@agentproto/voice"
-import { sessionConformanceCases } from "@agentproto/voice/testing"
+import { compareDuplex, createDuplexSockets, sessionConformanceCases, type DuplexScenario } from "@agentproto/voice/testing"
 import geminiDefault, { createGeminiProvider, makeGeminiLive, resolveGeminiKey } from "../index.js"
 
 const D = VOICE_DEFAULTS.providers.gemini
 const KEY = "test-key-not-a-secret"
+
+// The declared duplex descriptor, exactly as live.ts builds it from the
+// defaults: the same object rides the provider and the session.
+const DUPLEX = {
+  duplexMode: "vadTurns",
+  listensWhileSpeaking: false,
+  userInterjectionsTakeTurn: true,
+  modelInterjections: false,
+  interruption: "server",
+  serverCancel: true,
+  turnEnd: "native",
+  transcription: "native",
+  contextInjection: true,
+  tools: "native",
+  languages: [],
+  audio: {
+    input: [{ encoding: "audio/pcm", sampleRate: 16_000 }],
+    output: [{ encoding: "audio/pcm", sampleRate: D.sampleRate.value }],
+  },
+  transport: ["websocket"],
+  voices: { catalog: true, cloning: false },
+  vad: "server",
+}
 
 // Why this package has no recorded fixture: the only Google API key on this
 // machine answers 403 PERMISSION_DENIED ("issues with your billing account",
@@ -69,7 +92,16 @@ describe("provider declaration", () => {
     // Gemini Live input is 16 kHz PCM and frames are forwarded as sent: no
     // other rate is declared as accepted input.
     expect(p.capabilities.realtime?.inputSampleRates).toEqual([16_000])
+    expect(p.capabilities.realtime?.duplex).toEqual(DUPLEX)
     expect(geminiDefault.slug).toBe("gemini")
+  })
+  it("declares the same duplex descriptor on the provider and on the session it starts", async () => {
+    expect(makeGeminiLive().capabilities.duplex).toEqual(DUPLEX)
+    const s = sockets()
+    const session = await makeGeminiLive({ apiKey: KEY, socket: s.factory }).start({ emit: noopEmit(), hooks: {} })
+    await tick()
+    expect(session.capabilities.duplex).toEqual(DUPLEX) // what actually ran
+    await session.close()
   })
   it("reads GEMINI_API_KEY first, then GOOGLE_API_KEY, refusing with a named variable", () => {
     const savedGem = process.env.GEMINI_API_KEY
@@ -111,7 +143,7 @@ describe("Gemini Live, scripted protocol frames", () => {
     const session = await makeGeminiLive({ apiKey: KEY, socket: s.factory }).start({ emit: emitSpy().emit, hooks: {} })
     await tick()
     expect(session.engine).toBe("realtime")
-    expect(session.capabilities).toEqual({ serverVad: false, interruption: true, functionCalling: true, say: false, languages: [] })
+    expect(session.capabilities).toEqual({ serverVad: false, interruption: true, functionCalling: true, say: false, languages: [], duplex: DUPLEX })
     expect(s.sockets[0]!.url).toContain("BidiGenerateContent")
     expect(s.sockets[0]!.url).toContain(`key=${KEY}`)
     expect(s.sockets[0]!.sent).toHaveLength(1)
@@ -178,6 +210,22 @@ describe("Gemini Live, scripted protocol frames", () => {
     expect(s.sockets[0]!.sent.some(m => JSON.stringify(m) === JSON.stringify({ realtimeInput: { activityEnd: {} } }))).toBe(true)
     await session.pushText!("Bonjour")
     expect(s.sockets[0]!.sent.some(m => JSON.stringify(m) === JSON.stringify({ clientContent: { turns: [{ role: "user", parts: [{ text: "Bonjour" }] }], turnComplete: true } }))).toBe(true)
+  })
+
+  it("injectContext sends a clientContent turn with no reply requested, mapping the roles", async () => {
+    const s = sockets()
+    const session = await makeGeminiLive({ apiKey: KEY, socket: s.factory }).start({ emit: emitSpy().emit, hooks: {} })
+    await tick()
+    await session.injectContext!("a note for the model")
+    await session.injectContext!("the assistant had said hi", "assistant")
+    await session.injectContext!("a system note", "system")
+    expect(s.sentFrames()).toContainEqual({ clientContent: { turns: [{ role: "user", parts: [{ text: "a note for the model" }] }], turnComplete: false } })
+    expect(s.sentFrames()).toContainEqual({ clientContent: { turns: [{ role: "model", parts: [{ text: "the assistant had said hi" }] }], turnComplete: false } })
+    // The wire has no system turn: `system` lands on the closest channel.
+    expect(s.sentFrames()).toContainEqual({ clientContent: { turns: [{ role: "user", parts: [{ text: "a system note" }] }], turnComplete: false } })
+    // Context only: nothing asks for a reply.
+    expect(s.sentFrames().some(m => JSON.stringify(m).includes('"turnComplete":true'))).toBe(false)
+    await session.close()
   })
 
   it("buffers frames sent before the socket is open, setup first once it opens", async () => {
@@ -508,5 +556,33 @@ describe("Gemini Live, scripted protocol frames", () => {
       },
     }
     for (const c of sessionConformanceCases(harness)) await c.run()
+  })
+
+  it("replays through the duplex comparison harness: measured turn-take and interrupt", async () => {
+    vi.useFakeTimers()
+    try {
+      const sockets = createDuplexSockets()
+      const provider = makeGeminiLive({ apiKey: KEY, socket: sockets.factory })
+      const scenario: DuplexScenario = {
+        name: "live takes the turn, then the host interrupts",
+        steps: [
+          { at: 0, type: "userAudio", ms: 600 },
+          { at: 1000, type: "serverEvent", data: JSON.stringify({ serverContent: { modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(320).toString("base64") } }] } } }) },
+          { at: 1100, type: "interrupt" },
+        ],
+        settleMs: 300,
+      }
+      const run = compareDuplex([provider], scenario, { sockets: { gemini: sockets } })
+      await vi.advanceTimersByTimeAsync(2500)
+      const [result] = await run
+      // Scripted end of user speech at 600, first assistant audio at 1000.
+      expect(result!.turnTakeLatencyMs).toBe(400)
+      // The interrupt was reported at once and the turn's audio stopped.
+      expect(result!.interruptEmitted).toBe(true)
+      expect(result!.interruptReactionMs).toBe(0)
+      expect(result!.audioAfterInterrupt).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
