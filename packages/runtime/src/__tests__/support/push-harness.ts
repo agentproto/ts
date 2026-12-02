@@ -91,8 +91,11 @@ import {
   createSentinelStore,
   createWebhookHookStore,
   deliveryPreferenceFor,
+  genericWebhookSentinelProvider,
   singleMatch,
+  GENERIC_WEBHOOK_SLUG,
   webhookSentinelProvider,
+  type GenericWebhookSentinelProvider,
   type Sentinel,
   type SentinelRuntimeRegistry,
   type SentinelSpec,
@@ -547,6 +550,8 @@ export interface PushDaemon {
   runtime: ReturnType<typeof createSentinelRuntime>
   hooks: ReturnType<typeof createWebhookHookStore>
   provider: ReturnType<typeof webhookSentinelProvider>
+  /** The generic signed-webhook provider, sharing this daemon's feed registry. */
+  generic: GenericWebhookSentinelProvider
   session: SessionDouble
   journal: InboundJournal
   /** Delivery supervision wired the way the daemon wires it (`/health` exposes it as `ingress`). */
@@ -568,7 +573,7 @@ async function startPushDaemon(
   github: FakeGitHub,
   edge: FakeEdge,
   publicOrigin: string,
-  o: { gated: boolean; probeLimits?: ProbeLimits; supervision?: boolean },
+  o: { gated: boolean; probeLimits?: ProbeLimits; supervision?: boolean; genericCadenceMs?: number },
 ): Promise<PushDaemon> {
   const hooks = createWebhookHookStore({ persist: false })
   const identity: IngressIdentity = { instanceId: `ing_${randomUUID().slice(0, 8)}`, probeKey: randomUUID() }
@@ -599,7 +604,12 @@ async function startPushDaemon(
   const probeResponder = createProbeResponder({ identity, ...(o.probeLimits ? { limits: o.probeLimits } : {}) })
   const store = createSentinelStore({ persist: false })
   const session = createSessionDouble()
-  const resolveProvider = async (slug: string) => (slug === "webhook" ? provider : null)
+  const generic = genericWebhookSentinelProvider({
+    feeds: hooks.feeds,
+    origin: publicOrigin,
+    ...(o.genericCadenceMs ? { expectedCadenceMs: o.genericCadenceMs } : {}),
+  })
+  const resolveProvider = async (slug: string) => (slug === "webhook" ? provider : slug === GENERIC_WEBHOOK_SLUG ? generic : null)
   const runtime = createSentinelRuntime({
     store,
     registry: session.registry,
@@ -637,6 +647,7 @@ async function startPushDaemon(
     runtime,
     hooks,
     provider,
+    generic,
     session,
     journal,
     supervision,
@@ -671,6 +682,8 @@ export interface PushHarnessOptions {
   hostnames?: string[]
   ingress?: boolean
   probeLimits?: ProbeLimits
+  /** Declared cadence of the generic webhook feeds (absent = no cadence). */
+  genericCadenceMs?: number
   sessionId?: string
   hostname?: string
   startClock?: number
@@ -686,6 +699,17 @@ export interface PushHarness {
   daemon: PushDaemon
   session: SessionDouble
   subscribe(subject: string, daemonIdx?: number, until?: SentinelSpec["until"], types?: string[]): Promise<Sentinel>
+  /** Subscribe a sentinel to the generic signed-webhook feed `hook:<name>`. */
+  subscribeGeneric(name: string, daemonIdx?: number): Promise<Sentinel>
+  /** Route key and secret of the generic feed `hook:<name>`. */
+  genericHook(name: string, daemonIdx?: number): { routeKey: string; secret: string } | undefined
+  /** POST one delivery of the generic feed through the edge. `sign: false` omits the signature;
+   *  `secret` overrides the signing secret. */
+  emitGeneric(
+    name: string,
+    delivery: { id?: string; type?: string; body?: Record<string, unknown>; sign?: boolean; secret?: string },
+    daemonIdx?: number,
+  ): Promise<ForwardResult>
   hookFor(repo: string, daemonIdx?: number): ReturnType<PushDaemon["hooks"]["getByRepo"]>
   journal(daemonIdx?: number): Promise<{ window: { coversSince: number; entries: number }; delivery?: { id: string; class: string } }>
   stop(): Promise<void>
@@ -712,6 +736,7 @@ export async function createPushHarness(opts: PushHarnessOptions = {}): Promise<
           gated: opts.ingress === true,
           supervision: opts.supervision === true,
           ...(opts.probeLimits ? { probeLimits: opts.probeLimits } : {}),
+          ...(opts.genericCadenceMs ? { genericCadenceMs: opts.genericCadenceMs } : {}),
         }),
       )
     }
@@ -742,6 +767,36 @@ export async function createPushHarness(opts: PushHarnessOptions = {}): Promise<
       }
       const handle = await d.provider.create(spec, deliveryPreferenceFor(d.provider, 15_000))
       return d.store.create({ spec, provider: "webhook", handle })
+    },
+    async subscribeGeneric(name, daemonIdx = 0) {
+      const d = daemons[daemonIdx]!
+      const spec: SentinelSpec = {
+        match: singleMatch(`hook:${name}`),
+        until: { kind: "never" },
+        target: { kind: "session", sessionId, urgency: "next-turn" },
+        provider: GENERIC_WEBHOOK_SLUG,
+      }
+      const sentinelId = `sen_${randomUUID().slice(0, 8)}`
+      const handle = await d.generic.create(spec, { mode: "push" }, { sentinelId })
+      return d.store.create({ spec, provider: GENERIC_WEBHOOK_SLUG, handle })
+    },
+    genericHook(name, daemonIdx = 0) {
+      const sub = daemons[daemonIdx]!.hooks.feeds.get(`hook:${name}`)?.subscription
+      return sub ? { routeKey: sub.routeKey, secret: sub.secret } : undefined
+    },
+    async emitGeneric(name, delivery, daemonIdx = 0) {
+      const hook = harness.genericHook(name, daemonIdx)
+      if (!hook) throw new Error(`no generic feed hook:${name}`)
+      const body = JSON.stringify(delivery.body ?? { ref: "1" })
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        "x-delivery-id": delivery.id ?? randomUUID(),
+        "x-event-type": delivery.type ?? "item.created",
+      }
+      if (delivery.sign !== false) {
+        headers["x-hub-signature-256"] = `sha256=${createHmac("sha256", delivery.secret ?? hook.secret).update(body).digest("hex")}`
+      }
+      return edge.forward(`https://${opts.hostnames?.[daemonIdx] ?? hostname}/inbound/sentinel-${hook.routeKey}`, { body, headers })
     },
     hookFor: (repo, daemonIdx = 0) => daemons[daemonIdx]!.hooks.getByRepo(repo),
     async journal(daemonIdx = 0) {
