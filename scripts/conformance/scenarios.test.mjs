@@ -42,6 +42,15 @@ test("a turn summary reads the transcript records a user sees", () => {
   assert.equal(turnFailure({ ...errored, timedOut: false }), "Internal error: OpenCode service failure")
 })
 
+test("a print arm's own stderr leads the error text, not the bare exit code", () => {
+  const s = summarizeTurn([
+    { kind: "error", error: { message: "mastracode exited with code 1", data: { stderr: "ProviderAuthRequiredError: Not logged in to Anthropic." } } },
+    { kind: "turn-end", reason: "error" },
+  ])
+  assert.match(s.errors, /^ProviderAuthRequiredError: Not logged in to Anthropic\./)
+  assert.equal(turnFailure({ ...s, timedOut: false }), s.errors)
+})
+
 test("model ids compare across provider prefixes and routes", () => {
   assert.equal(sameModel("anthropic/claude-haiku-5-5", "claude-haiku-5-5"), true)
   assert.equal(sameModel("opencode/big-pickle", "opencode/flint-40b-free"), false)
