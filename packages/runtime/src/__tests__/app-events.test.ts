@@ -5,8 +5,8 @@
  * `McpProxyRegistry` with a fake upstream client.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync } from "node:fs"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AppEventDecl } from "@agentproto/app"
@@ -101,9 +101,18 @@ describe("createAppEventRouter", () => {
 })
 
 describe("McpProxyRegistry app events", () => {
+  let prevHome: string | undefined
+  let home: string
   beforeEach(() => {
-    process.env.AGENTPROTO_HOME = mkdtempSync(join(tmpdir(), "app-events-"))
+    prevHome = process.env.AGENTPROTO_HOME
+    home = mkdtempSync(join(tmpdir(), "app-events-"))
+    process.env.AGENTPROTO_HOME = home
     openMock.mockReset()
+  })
+  afterEach(() => {
+    if (prevHome === undefined) delete process.env.AGENTPROTO_HOME
+    else process.env.AGENTPROTO_HOME = prevHome
+    rmSync(home, { recursive: true, force: true })
   })
 
   async function connect(
@@ -165,7 +174,9 @@ describe("McpProxyRegistry app events", () => {
 describe("app events, wired end to end", () => {
   it("APP.md events reach the installed record, and a server notification reaches the bus through the same wiring the gateway uses", async () => {
     const dir = await mkdtemp(join(tmpdir(), "app-events-int-"))
-    process.env.AGENTPROTO_HOME = mkdtempSync(join(tmpdir(), "app-events-home-"))
+    const prevHome = process.env.AGENTPROTO_HOME
+    const home = mkdtempSync(join(tmpdir(), "app-events-home-"))
+    process.env.AGENTPROTO_HOME = home
     openMock.mockReset()
     try {
       await defineApp({
@@ -217,6 +228,9 @@ describe("app events, wired end to end", () => {
       fire("not-declared")
       expect(seen.map(e => `${e.appId}/${e.name}`)).toEqual(["@acme/app/run-ended"])
     } finally {
+      if (prevHome === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prevHome
+      await rm(home, { recursive: true, force: true })
       await rm(dir, { recursive: true, force: true })
     }
   })
