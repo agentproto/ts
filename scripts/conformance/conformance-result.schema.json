@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentproto.dev/schemas/harness-conformance-result.json",
+  "title": "Harness conformance result",
+  "description": "conformance-result.json written by scripts/conformance/run.mjs. Semantics (statuses, gate, capability gating) are defined in scripts/conformance/contract.mjs.",
+  "type": "object",
+  "required": ["contractVersion", "placement", "startedAt", "cells", "gate"],
+  "properties": {
+    "contractVersion": { "const": 1 },
+    "placement": { "enum": ["local", "e2b", "computer"] },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "finishedAt": { "type": "string", "format": "date-time" },
+    "commit": { "type": "string", "description": "Commit of the runner (host side)." },
+    "bundle": {
+      "description": "BUNDLE.json of the PR build shipped into the box (sandbox placements).",
+      "type": "object",
+      "properties": {
+        "commit": { "type": "string" },
+        "dirty": { "type": "boolean" },
+        "packages": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "boxes": {
+      "description": "Per adapter: what the box actually ran, read back from inside the box.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "sandboxId": { "type": ["string", "null"] },
+          "cliVersion": { "type": ["string", "null"] },
+          "bundleCommit": { "type": ["string", "null"] },
+          "harnessVersion": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "adapters": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "capabilities": { "type": "object", "description": "manifestCapabilities() of the adapter." },
+          "model": { "type": ["string", "null"] },
+          "altModel": { "type": ["string", "null"] },
+          "handshake": { "type": ["object", "null"], "description": "ACP initialize result (C02), input of the capability diff." },
+          "capabilityDiff": { "type": ["object", "null"], "description": "Handshake diff against the base pin, when one is given." }
+        }
+      }
+    },
+    "cells": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["adapter", "scenario", "status"],
+        "properties": {
+          "adapter": { "type": "string" },
+          "scenario": { "type": "string", "pattern": "^C[0-9]{2}$" },
+          "status": { "enum": ["pass", "fail", "n/a", "skipped"] },
+          "reason": { "type": ["string", "null"], "description": "Required for n/a and skipped." },
+          "error": { "type": ["string", "null"], "description": "First error line. Required for fail." },
+          "probe": { "type": ["string", "null"], "description": "\"undeclared but works\" when an n/a scenario passed in probe mode." },
+          "flaky": { "type": "boolean", "description": "A pass on the one retry allowed after a known transient harness error." },
+          "flakyError": { "type": ["string", "null"], "description": "First attempt's error of a flaky pass." },
+          "knownIssue": { "type": "string", "description": "Tracking issue of a known failure (known-failures.json): reported, not gated." },
+          "evidence": { "type": "object" },
+          "durationMs": { "type": "number" },
+          "costUsd": { "type": ["number", "null"] }
+        },
+        "allOf": [
+          { "if": { "properties": { "status": { "const": "fail" } } }, "then": { "required": ["error"], "properties": { "error": { "type": "string", "minLength": 1 } } } },
+          { "if": { "properties": { "status": { "enum": ["n/a", "skipped"] } } }, "then": { "required": ["reason"], "properties": { "reason": { "type": "string", "minLength": 1 } } } }
+        ]
+      }
+    },
+    "gate": {
+      "type": "object",
+      "required": ["ok", "reasons"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "reasons": { "type": "array", "items": { "type": "string" } },
+        "bumped": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "totalCostUsd": { "type": "number" }
+  }
+}

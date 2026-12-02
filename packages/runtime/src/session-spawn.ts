@@ -6752,6 +6752,12 @@ async function spawnAgentSessionOnce(
         resolveSandboxProvider,
         adapter: input.adapter,
         sessionHolder: mintedSessionId,
+        // AIP-36 shared-box refcount: the box ledger and the session proxy
+        // count THIS session as attached by its id. Without it (a spawn with
+        // no git workspace and no tar workspace, e.g. a plain cwd) every
+        // close was a solo teardown and killed a box other sessions still
+        // used. Delivery stays gated on a workspace plan, as before.
+        sessionId: mintedSessionId,
         spawnWorkspaceSlug: resolvedSlug,
         signal: bootAbort.signal,
         checkpointConfig,
@@ -6813,7 +6819,6 @@ async function spawnAgentSessionOnce(
         ...(sandboxTarWorkspace
           ? {
               tarWorkspace: sandboxTarWorkspace,
-              sessionId: mintedSessionId,
               onNotice: (text: string) => registry.recordNotice(mintedSessionId, text),
             }
           : {}),
@@ -6832,7 +6837,6 @@ async function spawnAgentSessionOnce(
                     resumeBranch
                       ? { worktree: { slug: resumeBranch.slice(SANDBOX_BRANCH_PREFIX.length) } }
                       : {}),
-              sessionId: mintedSessionId,
               onDelivery: (record: SandboxDeliveryRecord) => {
                 registry.recordSandboxDelivery(mintedSessionId, record, formatDeliveryNotice(record))
               },

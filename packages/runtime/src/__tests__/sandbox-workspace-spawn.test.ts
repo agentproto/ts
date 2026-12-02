@@ -427,6 +427,48 @@ describe("agent_start sandbox — workspace remote checkout + delivery", () => {
     })
   })
 
+  describe("AIP-36 shared box: no workspace (a plain cwd spawn)", () => {
+    let ledgerFile: string
+
+    beforeEach(() => {
+      ledgerFile = join(tmpdir(), `agentproto-spawn-shared-nows-${process.pid}.json`)
+      vi.stubEnv("AGENTPROTO_SANDBOX_LEDGER", ledgerFile)
+    })
+
+    afterEach(() => {
+      vi.unstubAllEnvs()
+      rmSync(ledgerFile, { force: true })
+    })
+
+    it("killing an attached session detaches it without stopping the box the other session still uses", async () => {
+      const first = await spawnAgentSession(makeDeps(), { adapter: "fake-cli", sandbox: "fake", cwd: hostDir })
+      expect(first.ok).toBe(true)
+      if (!first.ok) return
+      const attach = await spawnAgentSession(makeDeps(), {
+        adapter: "fake-cli",
+        sandbox: { provider: "fake", config: {}, reuse: "sbx_fake_ws" } as unknown as SandboxSpecInput,
+        cwd: hostDir,
+      })
+      expect(attach.ok).toBe(true)
+      if (!attach.ok) return
+      const ledger = readFileSyncSync(ledgerFile).toString()
+      expect(ledger).toContain(first.descriptor.id)
+      expect(ledger).toContain(attach.descriptor.id)
+
+      // Killing the attacher must leave the box running for the first session.
+      registry.kill(attach.descriptor.id)
+      await vi.waitFor(() =>
+        expect(readSandboxLedger(ledgerFile).some(e => (e.attachedSessions ?? []).includes(attach.descriptor.id))).toBe(false),
+      )
+      expect(stopSpy).not.toHaveBeenCalled()
+      expect(pauseSpy).not.toHaveBeenCalled()
+
+      // The last session's close tears the box down, exactly once.
+      registry.kill(first.descriptor.id)
+      await vi.waitFor(() => expect(stopSpy).toHaveBeenCalledTimes(1))
+    })
+  })
+
   describe("turn-end safety net", () => {
     const HAND_SHA = "d".repeat(40)
 
