@@ -7,7 +7,7 @@
 import { HOST_CALLER } from "../caller-scope.js"
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import { mkdtemp, mkdir, rm, readFile, writeFile, symlink } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -40,7 +40,9 @@ async function setup(dir: string, dataDir?: string) {
   appRegistry.upsertApp({
     appId: APP_ID,
     dir,
-    ...(dataDir !== undefined ? { dataDir } : {}),
+    // This file exercises the default layout's plane mechanics (collapse,
+    // legacy fallback); the data-plan resolution has its own test file.
+    ...(dataDir !== undefined ? { dataDir } : { dataDir: join(dir, "data") }),
     agents: [],
     workflows: [],
     unvalidatedAgentTools: [],
@@ -366,9 +368,12 @@ describe("collapseLegacyDataPrefix", () => {
 })
 
 describe("appDataDir", () => {
-  it("is the persisted dataDir, else <dir>/data", () => {
-    expect(appDataDir({ dir: "/apps/a" })).toBe(join("/apps/a", "data"))
-    expect(appDataDir({ dir: "/apps/a", dataDir: "/big/a-data" })).toBe("/big/a-data")
+  it("is the persisted dataDir, else the data plan's <root>/<encoded id> — never <dir>/data", () => {
+    expect(appDataDir({ appId: "a", dir: "/apps/a", dataDir: "/big/a-data" })).toBe("/big/a-data")
+    // A record without a dataDir resolves by the data plan, outside the code dir.
+    expect(appDataDir({ appId: "@sc/ope", dir: "/apps/a" })).toBe(
+      join(homedir(), ".agentproto", "app-data", encodeURIComponent("@sc/ope")),
+    )
   })
 })
 

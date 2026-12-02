@@ -152,7 +152,7 @@ export type AppStateEventInput = z.infer<typeof appStateEventInputSchema>
 export const APP_STATE_DIR = "state"
 export const APP_STATE_EVENTS_FILE = "events.jsonl"
 
-type LedgerApp = Pick<InstalledApp, "dir" | "dataDir" | "stateDir">
+type LedgerApp = Pick<InstalledApp, "appId" | "dir" | "dataDir" | "stateDir">
 
 /** Absolute path of an installed app's ledger: `<stateDir>/events.jsonl`,
  *  else `<dataDir>/state/events.jsonl`. Always derived from the registry

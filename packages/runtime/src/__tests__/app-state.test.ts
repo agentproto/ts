@@ -46,6 +46,10 @@ async function setup(dir: string, opts?: { deny?: ReadonlySet<string> }) {
   appRegistry.upsertApp({
     appId: APP_ID,
     dir,
+    // Explicit dataDir so the registry record and the returned `app` object
+    // agree on the ledger location — with no dataDir the record now
+    // resolves by the data plan (app-data-plan.test.ts), not `<dir>/data`.
+    dataDir: join(dir, "data"),
     agents: [],
     workflows: [],
     unvalidatedAgentTools: [],
@@ -57,7 +61,7 @@ async function setup(dir: string, opts?: { deny?: ReadonlySet<string> }) {
   await server.connect(serverTransport)
   const client = new Client({ name: "app-state-test-client", version: "0.0.0" })
   await client.connect(clientTransport)
-  return { client, app: { dir, dataDir: join(dir, "data") } }
+  return { client, app: { appId: "@test/state-app", dir, dataDir: join(dir, "data") } }
 }
 
 let dir: string
@@ -86,7 +90,7 @@ describe("ulid", () => {
 
 describe("appendAppStateEvent", () => {
   it("appends one JSONL line and daemon-assigns id/ts", async () => {
-    const app = { dir, dataDir: join(dir, "data") }
+    const app = { appId: "@test/state-app", dir, dataDir: join(dir, "data") }
     const stored = await appendAppStateEvent(app, stageStarted("draft"))
     expect(stored).toMatchObject({ stage: "draft", kind: "stage-started", by: "runner" })
     expect(stored.id).toMatch(/^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{26}$/)
@@ -99,7 +103,7 @@ describe("appendAppStateEvent", () => {
   })
 
   it("rejects invalid payloads per kind", async () => {
-    const app = { dir, dataDir: join(dir, "data") }
+    const app = { appId: "@test/state-app", dir, dataDir: join(dir, "data") }
     await expect(
       appendAppStateEvent(app, { stage: "s", kind: "gate-report", by: "runner", payload: { ok: true } }),
     ).rejects.toBeInstanceOf(AppAppStateError) // missing exitCode
@@ -123,7 +127,7 @@ describe("appendAppStateEvent", () => {
   })
 
   it("keeps two interleaved appends as two intact lines", async () => {
-    const app = { dir, dataDir: join(dir, "data") }
+    const app = { appId: "@test/state-app", dir, dataDir: join(dir, "data") }
     const [a, b] = await Promise.all([
       appendAppStateEvent(app, stageStarted("one")),
       appendAppStateEvent(app, stageStarted("two")),
@@ -178,7 +182,7 @@ describe("foldAppStateEvents", () => {
 
 describe("readAppStateEvents tolerance", () => {
   it("skips malformed lines and counts them", async () => {
-    const app = { dir, dataDir: join(dir, "data") }
+    const app = { appId: "@test/state-app", dir, dataDir: join(dir, "data") }
     await appendAppStateEvent(app, stageStarted("s"))
     const path = appStateEventsPath(app)
     const raw = await readFile(path, "utf8")
@@ -193,7 +197,7 @@ describe("readAppStateEvents tolerance", () => {
 describe("ledger location (stateDir)", () => {
   it("a stateDir app writes the ledger there, never under the app's source dir", async () => {
     const stateDir = join(dir, "daemon-state", "app-state", "x")
-    const app = { dir: join(dir, "src-app"), stateDir }
+    const app = { appId: "@test/state-app", dir: join(dir, "src-app"), stateDir }
     await appendAppStateEvent(app, stageStarted("s"))
     expect(appStateEventsPath(app)).toBe(join(stateDir, "events.jsonl"))
     expect(await readFile(join(stateDir, "events.jsonl"), "utf8")).toContain("stage-started")
@@ -204,11 +208,12 @@ describe("ledger location (stateDir)", () => {
 
   it("reads a legacy <dataDir>/state ledger until the first append moves it into stateDir", async () => {
     const srcDir = join(dir, "src-app")
-    await appendAppStateEvent({ dir: srcDir }, stageStarted("old"))
-    const legacy = legacyAppStateEventsPath({ dir: srcDir })
+    // A pre-data-plan record: its dataDir was recorded under the code dir.
+    await appendAppStateEvent({ appId: "@test/legacy", dir: srcDir, dataDir: join(srcDir, "data") }, stageStarted("old"))
+    const legacy = legacyAppStateEventsPath({ appId: "@test/legacy", dir: srcDir, dataDir: join(srcDir, "data") })
     expect(legacy).toBe(join(srcDir, "data", "state", "events.jsonl"))
 
-    const app = { dir: srcDir, stateDir: join(dir, "daemon-state", "x") }
+    const app = { appId: "@test/legacy", dir: srcDir, dataDir: join(srcDir, "data"), stateDir: join(dir, "daemon-state", "x") }
     expect(await appStateLedgerExists(app)).toBe(true)
     expect((await readAppStateEvents(app)).events.map(e => e.stage)).toEqual(["old"])
 

@@ -1074,6 +1074,20 @@ export interface AppsConfig {
   /** appId -> absolute paths outside the app folder the app may READ
    *  (never write). Validated by `app-read-grants.ts`; hand-edit only. */
   readGrants?: Record<string, string[]>
+  /** Global root for installed apps' durable data. Each app's dir is
+   *  `<dataRoot>/<encoded appId>`. Fallback chain when unset:
+   *  `AGENTPROTO_APP_DATA_ROOT`, else `<daemon dir>/app-data`. Hand-edit
+   *  only, applied on restart; `config_set` never writes it. */
+  dataRoot?: string
+  /** Root for installed apps' state ledgers (`<stateRoot>/<encoded appId>`).
+   *  Default `<daemon dir>/app-state`. Hand-edit only, applied on restart;
+   *  `config_set` never writes it. */
+  stateRoot?: string
+  /** appId -> data dir override for one installed app. Beats the app's
+   *  recorded data dir at install time; never moves existing data by
+   *  itself. Hand-edit only, applied on restart; `config_set` never
+   *  writes it. */
+  dataDirs?: Record<string, string>
   [unknown: string]: unknown
 }
 

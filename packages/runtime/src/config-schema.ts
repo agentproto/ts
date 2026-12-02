@@ -754,6 +754,9 @@ const terminalPresetSchema: z.ZodType<TerminalPreset> = z
 const appsConfigSchema = z
   .object({
     readGrants: z.record(z.string(), z.array(z.string())).optional(),
+    dataRoot: z.string().optional(),
+    stateRoot: z.string().optional(),
+    dataDirs: z.record(z.string(), z.string()).optional(),
   })
   .passthrough()
 
@@ -3017,6 +3020,48 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
       "Refused: /, $HOME, ~/.ssh, ~/.aws, ~/.config, keychains, .env files; secret files inside a granted tree are masked. " +
       "Each accepted or rejected entry is logged at boot and shown by app_list.",
     default: [],
+  },
+
+  {
+    path: "apps.dataRoot",
+    schema: str,
+    apply: "restart",
+    writable: false,
+    section: "advanced",
+    label: "App data root",
+    help:
+      "Global root for installed apps' durable data; each app's dir is <dataRoot>/<encoded appId>. " +
+      "Fallbacks: AGENTPROTO_APP_DATA_ROOT, else <daemon dir>/app-data. " +
+      "Operator-only: hand-edit this file, then restart the daemon; config_set never writes it. " +
+      "Changing it never moves existing data: apps with a recorded data dir keep it.",
+    default: "",
+  },
+
+  {
+    path: "apps.stateRoot",
+    schema: str,
+    apply: "restart",
+    writable: false,
+    section: "advanced",
+    label: "App state root",
+    help:
+      "Root for installed apps' state ledgers (<stateRoot>/<encoded appId>). Default <daemon dir>/app-state. " +
+      "Operator-only: hand-edit this file, then restart the daemon; config_set never writes it.",
+    default: "",
+  },
+
+  {
+    path: "apps.dataDirs.*",
+    schema: str,
+    apply: "restart",
+    writable: false,
+    section: "advanced",
+    label: "App data dir override",
+    help:
+      "Per-app data dir override (appId -> absolute path), applied at install time ahead of the app's recorded " +
+      "data dir and the global data root. Operator-only: hand-edit this file, then restart the daemon; " +
+      "config_set never writes it, and an app manifest can never set it.",
+    default: "",
   },
 
   // ── daemon-adjacent (no dedicated UI section yet — features toggles) ──

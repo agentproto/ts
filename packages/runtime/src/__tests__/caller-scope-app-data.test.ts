@@ -34,7 +34,10 @@ async function harness(callerScope: CallerScope | undefined) {
     [CRM, join(fx.company.acme, "apps", "crm")],
   ]
   for (const [appId, dir] of dirs) {
-    appRegistry.upsertApp({ appId, dir, agents: [], workflows: [], unvalidatedAgentTools: [] })
+    // Explicit dataDir: these records emulate the pre-data-plan layout
+    // (data under the code dir); without one the data plane now resolves
+    // by the data plan (app-data-plan.test.ts), outside this fixture.
+    appRegistry.upsertApp({ appId, dir, dataDir: join(dir, "data"), agents: [], workflows: [], unvalidatedAgentTools: [] })
   }
   const server = new McpServer({ name: "app-data-test-server", version: "0.0.0" })
   registerAppDataTools(server, { appRegistry, callerScope, scopes: fx.scopes } as never)

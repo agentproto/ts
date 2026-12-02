@@ -42,10 +42,11 @@ export interface InstalledApp {
   readonly source?: AppSource
   /** Absolute root of the app's durable data (the `app_data_*` plane).
    *  Resolved once at install time by `performInstall` — explicit
-   *  `app_install {dataDir}` > the record's previous `dataDir` > the APP.md
-   *  `data.dir` hint (relative to `dir`) > `<dir>/data`. Absent only on
+   *  `app_install {dataDir}` > the operator's `apps.dataDirs.<appId>` >
+   *  the record's previous `dataDir` > the data plan's
+   *  `<data root>/<encoded appId>` (app-data-plan.ts). Absent only on
    *  records written before the field existed; `appDataDir()` in
-   *  app-data.ts falls back to `<dir>/data` for those. Keeping it distinct
+   *  app-data.ts resolves those by the same data plan. Keeping it distinct
    *  from `dir` is what lets multi-GB generated output live outside the
    *  app's source tree. */
   readonly dataDir?: string
@@ -408,6 +409,12 @@ function saveState(state: AppRegistryState, persistPath: string): void {
 export function createAppRegistry(opts?: {
   persistPath?: string
   persist?: boolean
+  /** Root for every app's state ledger (`<stateRoot>/<encoded appId>`) —
+   *  the daemon passes its configured `apps.stateRoot`, defaulting to
+   *  `<daemon dir>/app-state` next to `apps.json`. Absent on a
+   *  non-persisting (test) registry: `stateDir` stays unset so ledgers
+   *  keep falling back under the app's dataDir. */
+  stateRoot?: string
 }): AppRegistry {
   const persistPath = opts?.persistPath ?? DEFAULT_PERSIST_PATH()
   const shouldPersist = opts?.persist ?? opts?.persistPath !== undefined
@@ -416,7 +423,7 @@ export function createAppRegistry(opts?: {
     : { apps: [], runs: [], applied: [] }
   // Only a persisting registry owns an on-disk state root; a test registry
   // leaves `stateDir` unset so its ledgers stay under the app's dataDir.
-  const stateRoot = shouldPersist ? join(dirname(persistPath), APP_STATE_ROOT_SUBDIR) : undefined
+  const stateRoot = opts?.stateRoot ?? (shouldPersist ? join(dirname(persistPath), APP_STATE_ROOT_SUBDIR) : undefined)
   const issues: AppRegistryIssue[] = []
   const repairs = new Map<string, AppRegistryRepair>()
   const loadedApps: InstalledApp[] = []

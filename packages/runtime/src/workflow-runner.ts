@@ -1316,7 +1316,7 @@ function findStepKind(steps: readonly RuntimeStep[], id: string): string | undef
  * warning and never fails the run.
  */
 function createLedgerAppender(
-  app: Pick<InstalledApp, "dir" | "dataDir" | "stateDir">,
+  app: Pick<InstalledApp, "appId" | "dir" | "dataDir" | "stateDir">,
   appRunId: string | undefined,
   runId: string,
   item: string | undefined,
