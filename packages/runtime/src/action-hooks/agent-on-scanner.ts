@@ -147,7 +147,7 @@ export function createAgentOnScanner(opts: {
         }
 
         // Agents bundled in installed apps: binding source `app/<appId>/<agentId>/<index>`.
-        // The app's declared names are the only app events a binding may use.
+        // AIP-71 does not let an app's agent bind to another app's events: only the host list and its own app's declared names are registered for it.
         for (const app of apps) {
           for (const ref of app.agents) {
             let handle
@@ -165,7 +165,10 @@ export function createAgentOnScanner(opts: {
             if (!hasEntries(handle.on)) continue
             const agentId = stripOwner(handle.id)
             try {
-              bindings.push(...resolveAgentOnBindings(agentId, handle.on, { hostEvents, appId: app.appId }))
+              bindings.push(...resolveAgentOnBindings(agentId, handle.on, {
+                  hostEvents: hostEventRegistrations([app]),
+                  appId: app.appId,
+                }))
             } catch (err) {
               errors.push({ agentId: `app/${app.appId}/${agentId}`, error: messageOf(err) })
             }

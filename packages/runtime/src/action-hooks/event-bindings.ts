@@ -213,7 +213,6 @@ export function resolveAgentOnBindings(
 ): ResolvedEventBinding[] {
   validateAgentId(agentId)
   const reactions = parseAgentHookMap(on, { hostEvents: opts.hostEvents ?? HOST_EVENT_REGISTRATIONS })
-  let appIndex = 0
   const nextIndexByEvent = new Map<string, number>()
   const bindings: ResolvedEventBinding[] = []
   for (const reaction of reactions) {
@@ -226,8 +225,8 @@ export function resolveAgentOnBindings(
         : { action: reaction.action.action, inputs: reaction.action.inputs }
     const appId = opts.appId
     bindings.push({
-      // An app-bundled agent is its own binding source: `app/<appId>/<agentId>/<index>` (AIP-71).
-      bindingId: appId !== undefined ? `app/${appId}/${agentId}/${appIndex++}` : `${agentId}/on/${canonical}/${index}`,
+      // Ids follow AIP-71 (the index is per event, so an unrelated `on:` entry never shifts them). An app-bundled agent is its own binding source: `app/<appId>/<agentId>/<index>` (AIP-71).
+      bindingId: appId !== undefined ? `app/${appId}/${agentId}/${canonical}/${index}` : `${agentId}/on/${canonical}/${index}`,
       event: reaction.event,
       target,
       source:

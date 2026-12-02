@@ -9,6 +9,8 @@ import { join } from "node:path"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 
+import { createRoutineRegistrar } from "../routine-registrar.js"
+import type { CronScheduler } from "../cron-scheduler.js"
 import { createAppEventRouter } from "../app-events.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import {
@@ -53,6 +55,25 @@ function writeBundledAgent(on: string[]): ScannedApp {
   return { appId: "@acme/app", events: DECLARED, agents: [{ id: "reviewer", path }] }
 }
 
+function writeRoutineOn(ws: string, id: string, on: string): void {
+  const dir = join(ws, ".routines", id)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    join(dir, "ROUTINE.md"),
+    ["---", "schema: routine/v1", `id: ${id}`, "description: test", "schedule:", "  kind: event", `  on: ${on}`, "target:", "  tool: notify", "---"].join("\n"),
+  )
+}
+
+const noCron = {
+  create: async () => {
+    throw new Error("unused")
+  },
+  list: () => [],
+  get: () => undefined,
+  rearmSessionTarget: () => [],
+  shutdown() {},
+} as unknown as CronScheduler
+
 const ON = ["on:", `  "${EVENT}":`, "    action: session:message", "    inputs:", "      to: sess-1"]
 
 async function waitFor(predicate: () => boolean, timeoutMs = 3_000): Promise<void> {
@@ -76,7 +97,7 @@ describe("app event registrations", () => {
   it("accepts an app event in an on map only when an app declares it", () => {
     const hostEvents = hostEventRegistrations([{ appId: "@acme/app", events: DECLARED }])
     const bindings = resolveAgentOnBindings("reviewer", { [EVENT]: "session:message" }, { hostEvents, appId: "@acme/app" })
-    expect(bindings.map(b => b.bindingId)).toEqual(["app/@acme/app/reviewer/0"])
+    expect(bindings.map(b => b.bindingId)).toEqual(["app/@acme/app/reviewer/app:@acme/app/run-ended/0"])
     expect(() => resolveAgentOnBindings("reviewer", { "app:@acme/app/nope": "session:message" }, { hostEvents })).toThrow(
       /host-specific/,
     )
@@ -127,7 +148,7 @@ describe("app-bundled agent scanner", () => {
     const scanner = createAgentOnScanner({ workspace: tmp("ws-"), apps: () => [app], log: () => {} })
     const result = await scanner.rescan()
     expect(result.errors).toEqual([])
-    expect(result.bindings.map(b => b.bindingId)).toEqual(["app/@acme/app/reviewer/0"])
+    expect(result.bindings.map(b => b.bindingId)).toEqual(["app/@acme/app/reviewer/app:@acme/app/run-ended/0"])
     // the app is uninstalled: its bindings go away
     const gone = createAgentOnScanner({ workspace: tmp("ws-"), apps: () => [], log: () => {} })
     expect((await gone.rescan()).bindings).toEqual([])
@@ -173,7 +194,7 @@ describe("app event reactions end to end", () => {
       log: () => {},
     })
     await scanner.rescan()
-    expect(wiring.refresh().active).toEqual(["app/@acme/app/reviewer/0"])
+    expect(wiring.refresh().active).toEqual(["app/@acme/app/reviewer/app:@acme/app/run-ended/0"])
     runner.start()
 
     const drops: string[] = []
@@ -197,9 +218,94 @@ describe("app event reactions end to end", () => {
       expect(String(calls[0]!.inputs.text)).toContain('{"score":3}')
       expect(drops).toEqual(["duplicate", "undeclared"])
       const keys = store.rows().map(r => r.receiptKey)
-      expect(keys).toEqual(["host/app:@acme%2Fapp%2Frun-ended/e1/app/@acme/app/reviewer/0"])
+      expect(keys).toEqual(["host/app:@acme%2Fapp%2Frun-ended/e1/app/@acme/app/reviewer/app:@acme/app/run-ended/0"])
     } finally {
       runner.stop()
     }
+  })
+})
+
+describe("review follow-ups", () => {
+  it("refuses an app agent binding to an event another app declares", async () => {
+    const appA = writeBundledAgent(["on:", '  "app:@acme/other/ping": session:message'])
+    const appB: ScannedApp = { appId: "@acme/other", events: [{ name: "ping" }], agents: [] }
+    const scanner = createAgentOnScanner({ workspace: tmp("ws-"), apps: () => [appA, appB], log: () => {} })
+    const result = await scanner.rescan()
+    expect(result.bindings).toEqual([])
+    expect(result.errors).toHaveLength(1)
+  })
+
+  it("keeps binding ids stable when unrelated on entries are reordered", async () => {
+    const a = writeBundledAgent(["on:", `  "${EVENT}": session:message`, '  "app:@acme/app/needs-attention": session:message'])
+    const b = writeBundledAgent(["on:", '  "app:@acme/app/needs-attention": session:message', `  "${EVENT}": session:message`])
+    const ids = async (app: ScannedApp) =>
+      (await createAgentOnScanner({ workspace: tmp("ws-"), apps: () => [app], log: () => {} }).rescan()).bindings
+        .map(x => x.bindingId)
+        .sort()
+    expect(await ids(a)).toEqual(await ids(b))
+  })
+
+  it("does not redeliver an eventId after an unrelated on entry is reordered", async () => {
+    const store = createReactionReceiptStore({ filePath: join(tmp("receipts-"), "r.json"), debounceMs: 60_000, log: () => {} })
+    const calls: string[] = []
+    const boot = async (app: ScannedApp) => {
+      const bus = createSessionEventBus()
+      const dispatchTool = async (name: string) => {
+        calls.push(name)
+        return { content: [{ text: "sent" }] }
+      }
+      const runner = createReactionRunner({ bus, store, bindings: [], log: () => {} })
+      const scanner = createAgentOnScanner({ workspace: tmp("ws-"), apps: () => [app], log: () => {} })
+      const wiring = createReactionWiring({
+        runner,
+        builtin: [],
+        eventBindings: () => [],
+        agentBindings: () => scanner.current(),
+        conversion: {
+          registry: createActionRegistry([createSessionMessageAction({ dispatchTool })]),
+          dispatchTool,
+          getSessionFacts: () => undefined,
+          workspaceRoot: "/tmp",
+          declaredAppEvents: () => new Set([EVENT, "app:@acme/app/needs-attention"]),
+        },
+        log: () => {},
+      })
+      await scanner.rescan()
+      wiring.refresh()
+      runner.start()
+      bus.emit({ type: "app:event", appId: "@acme/app", name: "run-ended", eventId: "e1", urgency: "next-turn", data: {}, ts: "t" })
+      await new Promise(resolve => setTimeout(resolve, 60))
+      runner.stop()
+    }
+    const to = ["    action: session:message", "    inputs:", "      to: sess-1"]
+    await boot(writeBundledAgent(["on:", `  "${EVENT}":`, ...to, '  "app:@acme/app/needs-attention": session:message']))
+    await boot(writeBundledAgent(["on:", '  "app:@acme/app/needs-attention": session:message', `  "${EVENT}":`, ...to]))
+    expect(calls).toHaveLength(1)
+  })
+
+  it("keeps an eventId with a slash or whitespace instead of dropping the event", () => {
+    const support = appEventSupport(EVENT)
+    const base = { type: "app:event" as const, appId: "@acme/app", name: "run-ended", urgency: "next-turn" as const, data: {}, ts: "t" }
+    const id = support.occurrenceIdOf({ ...base, eventId: "run/1 a" })
+    expect(id).toBe("run%2F1%20a")
+    expect(id).not.toMatch(/[/\s]/)
+  })
+
+  it("a routine waiting on an app event is accepted once the app is installed and the registrar reconciles", async () => {
+    const ws = tmp("ws-")
+    writeRoutineOn(ws, "wait-run-ended", EVENT)
+    let apps: Array<{ appId: string; events: Array<{ name: string }> }> = []
+    const registrar = createRoutineRegistrar({
+      workspace: ws,
+      hostEvents: () => hostEventRegistrations(apps),
+      cronScheduler: noCron,
+      dispatchTool: async () => ({}),
+    })
+    const before = await registrar.reconcile()
+    expect(before.eventBindings ?? []).toHaveLength(0)
+    expect(before.errors.length + before.skipped.length).toBeGreaterThan(0)
+    apps = [{ appId: "@acme/app", events: DECLARED }]
+    const after = await registrar.reconcile()
+    expect((after.eventBindings ?? []).map(b => b.bindingId)).toEqual(["routine:wait-run-ended"])
   })
 })

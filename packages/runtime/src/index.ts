@@ -5143,7 +5143,8 @@ export async function createGateway(
       onAppsChanged: () => {
         invalidateInternalToolServer()
         // An app's events and bundled `on:` maps follow install and uninstall.
-        void agentOnScanner.rescan().then(() => reactionWiring.refresh()).catch(() => {})
+        // Reconcile re-reads routines too (their onReconciled rescans and refreshes the wiring).
+        void routineRegistrar.reconcile().catch(() => {})
       },
       dispatchTool,
       callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId),
