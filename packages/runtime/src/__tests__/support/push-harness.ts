@@ -134,6 +134,8 @@ export interface FakeEdge {
   setWeights(weights: readonly number[]): void
   down(targetIndex: number): void
   up(targetIndex: number): void
+  /** Make one target answer `status` (e.g. 403/502) without reaching a daemon; `null` clears it. */
+  fault(targetIndex: number, status: number | null): void
   cut(): void
   restore(): void
   forward(url: string, req: { body: string; headers: Record<string, string> }): Promise<ForwardResult>
@@ -143,6 +145,7 @@ export interface FakeEdge {
 export function createFakeEdge(): FakeEdge {
   const routes = new Map<string, string[]>()
   const downTargets = new Set<number>()
+  const faults = new Map<number, number>()
   let weights: number[] | undefined
   let cut = false
   let cursor = 0
@@ -170,6 +173,7 @@ export function createFakeEdge(): FakeEdge {
     },
     down: i => void downTargets.add(i),
     up: i => void downTargets.delete(i),
+    fault: (i, status) => void (status === null ? faults.delete(i) : faults.set(i, status)),
     cut: () => {
       cut = true
     },
@@ -184,6 +188,8 @@ export function createFakeEdge(): FakeEdge {
       const i = pick(targets.length)
       if (downTargets.has(i)) return { status: 0, body: null, error: "target_down" }
       hits[i] = (hits[i] ?? 0) + 1
+      const faulted = faults.get(i)
+      if (faulted !== undefined) return { status: faulted, body: null }
       try {
         const res = await fetch(`${targets[i]}${u.pathname}${u.search}`, { method: "POST", headers: req.headers, body: req.body })
         const text = await res.text()
@@ -250,7 +256,7 @@ export interface FakeGitHub {
   hooks(repo: string): FakeHook[]
   setHookUrl(repo: string, url: string): void
   deleteHook(repo: string): void
-  readonly calls: { graphql: number; rateLimit: number; hookApi: number; deliveryApi: number; total: number; log: string[] }
+  readonly calls: { graphql: number; rateLimit: number; hookApi: number; deliveryApi: number; redeliveryPosts: number; listings: number; total: number; log: string[] }
   readonly rateLimit: { core: RateBucket; graphql: RateBucket }
   graphql: (query: string, vars: Record<string, string>) => unknown
   failApi(pattern: RegExp, status: number, times?: number): void
@@ -262,7 +268,7 @@ export function createFakeGitHub(edge: FakeEdge, clock: { now(): number } = { no
   let nextHookId = 1000
   let nextDeliveryId = 1
   const failures: { pattern: RegExp; status: number; times: number }[] = []
-  const calls = { graphql: 0, rateLimit: 0, hookApi: 0, deliveryApi: 0, total: 0, log: [] as string[] }
+  const calls = { graphql: 0, rateLimit: 0, hookApi: 0, deliveryApi: 0, redeliveryPosts: 0, listings: 0, total: 0, log: [] as string[] }
   const bucket = (): RateBucket => ({ limit: 5000, remaining: 5000, resetAtMs: clock.now() + 3_600_000 })
   const rateLimit = { core: bucket(), graphql: bucket() }
   const toWire = (b: RateBucket) => ({ limit: b.limit, remaining: b.remaining, reset: Math.floor(b.resetAtMs / 1000), used: b.limit - b.remaining })
@@ -343,6 +349,10 @@ export function createFakeGitHub(edge: FakeEdge, clock: { now(): number } = { no
       else if (!x.startsWith("-") && endpoint === undefined) endpoint = x
     }
     if (endpoint === undefined) throw new Error("fake gh: no endpoint")
+    const withHeaders = a.includes("-i") || a.includes("--include")
+    const qIdx = endpoint.indexOf("?")
+    const query = new URLSearchParams(qIdx >= 0 ? endpoint.slice(qIdx + 1) : "")
+    if (qIdx >= 0) endpoint = endpoint.slice(0, qIdx)
     for (const f of failures) {
       if (f.times > 0 && f.pattern.test(`${method} ${endpoint}`)) {
         f.times--
@@ -412,11 +422,22 @@ export function createFakeGitHub(edge: FakeEdge, clock: { now(): number } = { no
     // deliveries
     calls.deliveryApi++
     if (!did) {
-      return JSON.stringify((deliveriesByRepo.get(repo) ?? []).filter(d => d.hookId === hook.id).map(({ payload: _p, response: _r, repo: _repo, hookId: _h, ...row }) => row))
+      calls.listings++
+      // Newest first; the cursor is "v1_<id of the last row of the previous page>".
+      const perPage = Number(query.get("per_page") ?? 30)
+      const after = query.get("cursor") ? Number(query.get("cursor")!.slice(3)) : Infinity
+      const all = (deliveriesByRepo.get(repo) ?? []).filter(d => d.hookId === hook.id && d.id < after)
+      const page = all.slice(0, perPage)
+      const body = JSON.stringify(page.map(({ payload: _p, response: _r, repo: _repo, hookId: _h, ...row }) => row))
+      if (!withHeaders) return body
+      const more = all.length > perPage
+      const link = more ? `link: <https://api.github.com/repositories/1/hooks/${hook.id}/deliveries?per_page=${perPage}&cursor=v1_${page[page.length - 1]!.id}>; rel="next"\n` : ""
+      return `HTTP/2 200\n${link}\n${body}`
     }
     const target = (deliveriesByRepo.get(repo) ?? []).find(d => d.id === Number(did))
     if (!target) throw new GhHttpError(404, "Not Found")
     if (attempts && method === "POST") {
+      calls.redeliveryPosts++
       await redeliverRec(target)
       return "{}"
     }

@@ -38,6 +38,8 @@ import type {
   SentinelProviderHandle,
   SentinelProviderReadiness,
   SentinelSpec,
+  SourceDeliveryHealth,
+  SourceRedeliverResult,
 } from "./types.js"
 
 export const WEBHOOK_SLUG = "webhook"
@@ -131,6 +133,28 @@ function handleState(handle: SentinelHandle): { repo?: string; hookKey?: string;
     ...(typeof s.hookKey === "string" ? { hookKey: s.hookKey } : {}),
     ...(typeof s.holder === "string" ? { holder: s.holder } : {}),
   }
+}
+
+/** Split `gh api -i` output (status line, headers, blank line, body). Output
+ *  without a status line is a bare body. */
+function splitHttpResponse(out: string): { headers: string; body: string } {
+  if (!/^HTTP\//.test(out)) return { headers: "", body: out }
+  const m = /\r?\n\r?\n/.exec(out)
+  return m ? { headers: out.slice(0, m.index), body: out.slice(m.index + m[0].length) } : { headers: out, body: "" }
+}
+
+/** `cursor` of the `rel="next"` link, when the listing has another page. */
+function nextCursorOf(headers: string): string | undefined {
+  for (const line of headers.split(/\r?\n/)) {
+    if (!/^link:/i.test(line)) continue
+    for (const part of line.slice(5).split(",")) {
+      if (!/rel="next"/.test(part)) continue
+      const url = /<([^>]+)>/.exec(part)?.[1]
+      const cursor = url ? /[?&]cursor=([^&>]+)/.exec(url)?.[1] : undefined
+      if (cursor) return decodeURIComponent(cursor)
+    }
+  }
+  return undefined
 }
 
 const NO_PUBLIC_URL =
@@ -249,6 +273,13 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
     }
   }
 
+  function hookOfFeed(feedKey: string): { repo: string; hookId: number } {
+    const repo = feedKey.startsWith("github:") ? feedKey.slice("github:".length) : ""
+    const rec = repo ? hooks().getByRepo(repo) : undefined
+    if (!rec) throw new Error(`${WEBHOOK_SLUG}: no hook for feed ${feedKey}`)
+    return { repo, hookId: rec.hookId }
+  }
+
   return {
     slug: WEBHOOK_SLUG,
     name: "GitHub Webhook",
@@ -258,6 +289,48 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
       "Needs a public daemon URL (named tunnel or AGENTPROTO_PUBLIC_URL) and a gh token with admin:repo_hook.",
     requiresSetup: false,
     ...githubFeedCapabilities,
+    async deliveryHealth(feedKey, cursor): Promise<SourceDeliveryHealth> {
+      const { repo, hookId } = hookOfFeed(feedKey)
+      const query = `per_page=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`
+      const out = await gh(["api", "-i", "-H", "Accept: application/vnd.github+json", `repos/${repo}/hooks/${hookId}/deliveries?${query}`])
+      const { headers, body } = splitHttpResponse(out)
+      const rows = JSON.parse(body || "[]") as Array<{
+        id?: number
+        guid?: string
+        delivered_at?: string
+        status_code?: number
+        redelivery?: boolean
+      }>
+      const nextCursor = nextCursorOf(headers)
+      return {
+        deliveries: rows
+          .filter(r => typeof r.guid === "string" && typeof r.id === "number")
+          .map(r => ({
+            id: r.guid!,
+            ref: String(r.id),
+            at: r.delivered_at ?? new Date(0).toISOString(),
+            status: typeof r.status_code === "number" ? r.status_code : 0,
+            ...(r.redelivery ? { redelivery: true } : {}),
+          })),
+        ...(nextCursor ? { nextCursor } : {}),
+      }
+    },
+    async redeliver(feedKey, refs): Promise<SourceRedeliverResult> {
+      const { repo, hookId } = hookOfFeed(feedKey)
+      const failed: string[] = []
+      for (const ref of refs) {
+        try {
+          await gh(["api", "-X", "POST", "-H", "Accept: application/vnd.github+json", `repos/${repo}/hooks/${hookId}/deliveries/${ref}/attempts`])
+        } catch {
+          failed.push(ref)
+        }
+      }
+      return failed.length > 0 ? { failed } : {}
+    },
+    async ping(feedKey): Promise<void> {
+      const { repo, hookId } = hookOfFeed(feedKey)
+      await gh(["api", "-X", "POST", "-H", "Accept: application/vnd.github+json", `repos/${repo}/hooks/${hookId}/pings`])
+    },
     capabilities: {
       subjects: ["github"],
       push: true,

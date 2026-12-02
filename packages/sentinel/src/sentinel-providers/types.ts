@@ -58,12 +58,21 @@ export interface SourceDeliveryRecord {
   status: number
   /** True when this attempt was itself a redelivery. */
   redelivery?: boolean
+  /** The handle `redeliver` wants when it differs from `id` (GitHub redelivers
+   *  by the numeric row id, while the journal knows the delivery guid). */
+  ref?: string
+}
+
+/** What a `redeliver` call reports: the refs the source refused (too old,
+ *  hook gone). A rejected promise means the whole call failed. */
+export interface SourceRedeliverResult {
+  failed?: string[]
 }
 
 /** What a source adapter reports about what it sent since a point in time. */
 export interface SourceDeliveryHealth {
   deliveries: SourceDeliveryRecord[]
-  /** Continue from here for the next page; absent on the last one. */
+  /** Opaque cursor of the next page (newest first); absent on the last one. */
   nextCursor?: string
 }
 
@@ -100,10 +109,12 @@ export interface SourceFeedCapabilities {
   retentionMs?: number
   /** Minimum expected rhythm of the source in ms (silence detector). */
   expectedCadenceMs?: number
-  /** What the source says it sent since `sinceCursor`, with statuses. */
-  deliveryHealth?(feedKey: string, sinceCursor?: string): Promise<SourceDeliveryHealth>
-  /** Ask the source to send these deliveries again. */
-  redeliver?(feedKey: string, deliveryIds: readonly string[]): Promise<void>
+  /** One page of what the source says it sent, newest first, with statuses.
+   *  `cursor` is the previous page's `nextCursor` (none = first page). */
+  deliveryHealth?(feedKey: string, cursor?: string): Promise<SourceDeliveryHealth>
+  /** Ask the source to send these deliveries again (`SourceDeliveryRecord.ref`
+   *  when set, else `id`). */
+  redeliver?(feedKey: string, refs: readonly string[]): Promise<void | SourceRedeliverResult>
   /** What happened since `cursor`; events are marked `replayed`. */
   catchUp?(feedKey: string, cursor: string | undefined): Promise<SourceCatchUp>
   /** One call returning the scope's current state as events (snapshot form of
