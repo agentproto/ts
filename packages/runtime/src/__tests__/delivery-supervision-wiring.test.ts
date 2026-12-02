@@ -13,13 +13,14 @@ const REPO = "o/r"
 const FEED = `github:${REPO}`
 const MIN = 60_000
 
-function wire(harness: PushHarness, extra: { enabled?: boolean; sent?: string[]; alertSessionId?: string; address?: { up: boolean; problem?: string }; attaches?: { n: number } } = {}) {
+function wire(harness: PushHarness, extra: { enabled?: boolean; sent?: string[]; alertSessionId?: string; address?: { up: boolean; problem?: string }; restoring?: { on: boolean }; attaches?: { n: number } } = {}) {
   const d = harness.daemon
   return wireDeliverySupervision({
     config: { enabled: extra.enabled ?? true, ...(extra.alertSessionId ? { alertSessionId: extra.alertSessionId } : {}) },
     feeds: d.hooks.feeds,
     journal: d.journal,
     ...(extra.address ? { hasAddress: () => extra.address!.up, noAddressReason: () => extra.address!.problem } : {}),
+    ...(extra.restoring ? { restoring: () => extra.restoring!.on } : {}),
     ...(extra.attaches ? { resumeAttach: async () => void extra.attaches!.n++ } : {}),
     resolveProvider: async slug => (slug === "webhook" ? d.provider : null),
     nowMs: () => harness.clock.now(),
@@ -229,5 +230,34 @@ describe("delivery supervision wiring", () => {
     ]
     await deliverToFeedWatchers(sentinels, runtime, { key: FEED } as never, [{ id: "e", replayed: true } as never])
     expect(delivered).toEqual(["pr", "repo"])
+  })
+
+  it("a slow tunnel restore: evaluations at 60 s and on tunnel changes raise no alert, a real loss afterwards does", async () => {
+    h = await createPushHarness()
+    await h.subscribe(`github:${REPO}*`)
+    const address = { up: true }
+    const restoring = { on: false }
+    const w = wire(h, { address, restoring })
+    await w.supervisor.check(FEED)
+    h.clock.advance(MIN)
+    await w.supervisor.check(FEED)
+
+    // Restart: the autostart tunnel is still starting after a minute.
+    address.up = false
+    restoring.on = true
+    await w.evaluate({ boot: true })
+    h.clock.advance(MIN)
+    await w.evaluate() // the 60 s grace pass
+    await w.evaluate() // a tunnel change while still restoring
+    expect(w.health().recentAlerts).toEqual([])
+    expect(h.daemon.hooks.feeds.get(FEED)?.state).toBe("healthy")
+
+    // The tunnel comes up, then truly drops: now it is a loss.
+    address.up = true
+    restoring.on = false
+    await w.evaluate()
+    address.up = false
+    await w.evaluate()
+    expect(w.health().recentAlerts.map(a => a.kind)).toEqual(["ingress.degraded"])
   })
 })

@@ -58,6 +58,8 @@ export interface DeliverySupervisionWiringOptions {
   sendToSession?: (sessionId: string, text: string) => Promise<void> | void
   /** Is a public address designated right now? Absent = assume yes. */
   hasAddress?: () => boolean
+  /** True while the autostart tunnels are still being relaunched. */
+  restoring?: () => boolean
   /** Why no address resolved when it is an ambiguity, not an absence. */
   noAddressReason?: () => string | undefined
   /** Does that address provably reach this daemon? Absent = assume yes. */
@@ -129,6 +131,7 @@ export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions):
     // The poller is the one able to snapshot a repository scope.
     snapshotAdapter: async feed => (feed.source === "github" ? ((await opts.resolveProvider("local-gh")) ?? undefined) : undefined),
     hasAddress,
+    ...(opts.restoring ? { restoring: opts.restoring } : {}),
     ...(opts.noAddressReason ? { noAddressReason: opts.noAddressReason } : {}),
     ...(opts.addressProven ? { addressProven: opts.addressProven } : {}),
     repoint: async () => {

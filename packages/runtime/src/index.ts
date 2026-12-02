@@ -3942,7 +3942,9 @@ export async function createGateway(
   // Settles once the autostart tunnels were relaunched: the boot pass of the feed
   // continuity waits for it, or a restored address would read as a lost one.
   let tunnelsRestored: Promise<unknown> = Promise.resolve()
+  let tunnelsRestoring = false
   if (persist) {
+    tunnelsRestoring = true
     // A configured static bearer already protects the gateway (the guard
     // above counts it) and must keep winning: don't shadow it with a
     // stale remote hash.
@@ -3951,6 +3953,9 @@ export async function createGateway(
       .then(() => tunnels.restoreOnBoot())
       .catch(() => {
         // restoreOnBoot already logs per-tunnel failures via onLog.
+      })
+      .finally(() => {
+        tunnelsRestoring = false
       })
   }
 
@@ -4418,6 +4423,7 @@ export async function createGateway(
   // (`daemon.deliverySupervision.enabled`): a check makes real GitHub calls.
   const deliverySupervision = wireDeliverySupervision({
     hasAddress: () => publicUrlResolver() !== undefined,
+    restoring: () => tunnelsRestoring,
     noAddressReason: () => publicUrlResolver.problem?.(),
     ...(ingressGuard ? { addressProven: () => ingressGuard.status().state === "proven" } : {}),
     // A push sentinel whose attach was tolerated without an address picks its hook up again.

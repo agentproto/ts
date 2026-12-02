@@ -44,6 +44,9 @@ export interface FeedContinuityOptions {
   adapter(feed: FeedRecord): SourceFeedCapabilities | undefined | Promise<SourceFeedCapabilities | undefined>
   /** The adapter able to snapshot the feed's scope (the poller's). */
   snapshotAdapter?(feed: FeedRecord): SourceFeedCapabilities | undefined | Promise<SourceFeedCapabilities | undefined>
+  /** True while the daemon is still relaunching its autostart tunnels: a missing
+   *  address is then not a lost one, whatever evaluation asks. */
+  restoring?(): boolean
   /** Why there is no address when it is more than "none designated" (several candidates). */
   noAddressReason?(): string | undefined
   /** Is a public address designated right now (pinned URL, config, or an active tunnel)? */
@@ -178,9 +181,15 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
     const key = feed.key
     if (!opts.hasAddress()) {
       caughtUpFor.delete(key)
+      // A late address after a boot pass that found none is a fresh (non-boot)
+      // evaluation, not a boot: the feed then follows its normal supervision, which
+      // redelivers what the source lists as failed or absent since the last check.
+      // The boot-only catch-up exists for a daemon that was itself stopped, which a
+      // later trigger cannot tell apart from a tunnel that only came up late.
       if (hadPush(feed)) {
-        // At boot the tunnels may still be coming back: not a lost address yet.
-        if (boot) return { feedKey: key, action: "waiting", reason: "no-address" }
+        // At boot, or while the autostart tunnels are still being relaunched, the address
+        // may simply not be back yet: not a lost address.
+        if (boot || opts.restoring?.()) return { feedKey: key, action: "waiting", reason: "no-address" }
         // The address was ours and is gone: certain, so no waiting for a check.
         if (feed.state === "degraded" || feed.state === "poll-only") return { feedKey: key, action: "unchanged" }
         opts.supervisor.degradeNow(key, opts.noAddressReason?.() ?? "the designated public address is gone (tunnel down or removed)")
