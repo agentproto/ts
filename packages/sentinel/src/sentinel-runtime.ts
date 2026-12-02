@@ -646,6 +646,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     msg: SessionMessage,
     sessionId: string,
     successorId: string,
+    replayed = false,
   ): Promise<DeliveryOutcome> {
     const target = sentinel.spec.target
     if (target.kind !== "session") return { outcome: "dropped" }
@@ -653,6 +654,12 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       let to = successorId
       if (!opts.isSessionAlive(successorId)) {
         const succInfo = opts.sessionInfo?.(successorId)
+        if (replayed) {
+          // A replayed event is a record of the past, never a reason to start a session.
+          parkEvent(sentinel, event, `session ${sessionId} superseded by ${successorId}, which is not alive (replayed event, not resuming)`)
+          markOrphaned(sentinel)
+          return { outcome: "parked" }
+        }
         if (!succInfo || sentinelPlatform().lifecycle.isRetired(succInfo)) {
           parkEvent(sentinel, event, `session ${sessionId} superseded by ${successorId}, which is not alive`)
           markOrphaned(sentinel)
@@ -695,6 +702,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     const target = sentinel.spec.target
     if (target.kind !== "session") return { outcome: "dropped" }
     const sessionId = target.sessionId
+    const replayed = event.replayed === true
 
     const info = opts.sessionInfo?.(sessionId)
     if (info && sentinelPlatform().lifecycle.isRetired(info)) {
@@ -702,7 +710,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       // in place or under a new id. Its notices go to the successor when
       // there is one, else to the parent / the parking journal.
       if (info.successorId) {
-        return deliverToSuccessor(sentinel, event, msg, sessionId, info.successorId)
+        return deliverToSuccessor(sentinel, event, msg, sessionId, info.successorId, replayed)
       }
       return routeAroundClosedSession(sentinel, event, msg, sessionId, info)
     }
@@ -715,6 +723,15 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       // sendMessage reported not-alive on a session our own liveness check
       // still sees as alive (a race) — park rather than spin retrying.
       parkEvent(sentinel, event, "session reported alive but sendMessage rejected it")
+      markOrphaned(sentinel)
+      return { outcome: "parked" }
+    }
+
+    if (replayed) {
+      // AIP-60 (feeds): a replayed event only triggers the delivery step. It
+      // never restarts a dead session; it waits in the parking journal for the
+      // session to come back (the journal is replayed when it registers).
+      parkEvent(sentinel, event, `session ${sessionId} is not alive; replayed event, not resuming`)
       markOrphaned(sentinel)
       return { outcome: "parked" }
     }
@@ -948,6 +965,9 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
   /** Move the per-event bookkeeping that processEvents normally does inline
    *  to the moment a batched delivery actually landed. */
   async function bookkeepPrepared(prepared: PreparedDelivery): Promise<void> {
+    // A replayed event counts like a live one on purpose: it is a fact the
+    // watch is about (a replayed terminal event must still end a
+    // `subject_terminal` watch), only its delivery differs.
     pendingBatchKeys.delete(batchKey(prepared.sentinel.id, prepared.event.id))
     const current = store.get(prepared.sentinel.id)
     if (!current) return
@@ -974,12 +994,13 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     if (items.length === 1) return items[0]!.msg
     const maxBytes = sentinelPlatform().messages.maxMessageDataBytes
     const events = items.map(item => trimEventForEnvelope(item.event))
-    const fullData: Record<string, unknown> = { batch: true, count: items.length, events }
+    const replayed = items.every(item => item.event.replayed === true)
+    const fullData: Record<string, unknown> = { batch: true, count: items.length, events, ...(replayed ? { replayed: true } : {}) }
     const data =
       Buffer.byteLength(JSON.stringify(fullData), "utf8") <= maxBytes
         ? fullData
-        : { batch: true, count: items.length, events: [], truncated: true }
-    const text = [`[sentinel] ${items.length} updates:`, ...items.map(item => item.msg.text)].join("\n")
+        : { batch: true, count: items.length, events: [], truncated: true, ...(replayed ? { replayed: true } : {}) }
+    const text = [`[sentinel] ${items.length} ${replayed ? "replayed " : ""}updates:`, ...items.map(item => item.msg.text)].join("\n")
     return sentinelPlatform().messages.createSessionMessage({
       to: target,
       from: { relation: "system" },
@@ -1199,6 +1220,8 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     let stoppedEarly = false
     let heldForBatch = false
     let delivered = 0
+    /** Replayed events of this sentinel, delivered as one notice after the loop. */
+    const replayGroup: PreparedDelivery[] = []
 
     for (const incoming of events) {
       let current = store.get(sentinelId)
@@ -1288,6 +1311,28 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         continue
       }
 
+      if (target.kind === "session" && event.replayed === true) {
+        // Catch-up events for one sentinel travel as ONE message (AIP-60,
+        // feeds): collected here, sent after the loop, then booked one by one.
+        try {
+          const prepared = prepareDelivery(current, event, provider, target)
+          if (prepared.dropped) {
+            recordTriage(prepared)
+            writeLedgerFor(prepared, { outcome: "dropped" })
+            // Same bookkeeping as a dropped event in a batch (count, lifetime).
+            await bookkeepPrepared(prepared)
+            continue
+          }
+          pendingBatchKeys.add(batchKey(current.id, event.id))
+          replayGroup.push(prepared)
+        } catch (err) {
+          log(`[sentinel-runtime] ${current.id} replay preparation failed: ${describeError(err)}`)
+          haltedOnError = true
+          break
+        }
+        continue
+      }
+
       try {
         await deliverEvent(current, event, provider)
       } catch (err) {
@@ -1308,6 +1353,22 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         lastEventTs: nowMs(),
       })
       if (updated) await applyLifetime(updated, event, provider)
+    }
+
+    if (replayGroup.length > 0 && !stoppedEarly) {
+      const first = replayGroup[0]!
+      try {
+        await flushBatch(first.targetSessionId, replayGroup)
+        delivered += replayGroup.length
+      } catch (err) {
+        // The combined send failed for a reason other than a dead target:
+        // nothing was marked seen, so the next attempt delivers them again.
+        for (const item of replayGroup) pendingBatchKeys.delete(batchKey(item.sentinel.id, item.event.id))
+        log(`[sentinel-runtime] ${first.sentinel.id} replayed delivery failed: ${describeError(err)}`)
+        haltedOnError = true
+      }
+    } else {
+      for (const item of replayGroup) pendingBatchKeys.delete(batchKey(item.sentinel.id, item.event.id))
     }
 
     return { haltedOnError, delivered, stoppedEarly, heldForBatch }

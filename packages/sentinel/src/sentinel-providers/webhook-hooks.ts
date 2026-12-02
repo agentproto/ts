@@ -1,7 +1,11 @@
 /**
- * Persisted registry of the GitHub repo hooks the `webhook` sentinel provider
- * owns — one record per repo, shared (refcounted) by every sentinel watching
- * that repo.
+ * View of the GitHub repo hooks the `webhook` sentinel provider owns — one
+ * record per repo, shared (refcounted) by every sentinel watching that repo.
+ * Since feeds, the state lives in the feed registry (`sentinel-feeds.ts`, the
+ * `github:owner/repo` feed's subscription); this module keeps the narrow
+ * record-shaped API the provider was written against, so the provider does not
+ * change. The legacy `sentinel-webhooks.json` is migrated into the registry on
+ * first load without losing a route key or a secret.
  *
  * This lives OUTSIDE `SentinelHandle`/`sentinels.json` on purpose: the HMAC
  * secret must not ride a handle (handles are echoed around the runtime), and
@@ -15,9 +19,15 @@
  * runtime cancels on expiry and `sentinel_unwatch` cancels again.
  */
 
-import { resolve, dirname, join } from "node:path"
+import { join, resolve } from "node:path"
 import { homedir } from "node:os"
-import { readFileSync, mkdirSync, writeFileSync, chmodSync, renameSync } from "node:fs"
+import {
+  createFeedRegistry,
+  getSharedFeedRegistry,
+  githubFeedKey,
+  type FeedRecord,
+  type FeedRegistry,
+} from "../sentinel-feeds.js"
 
 export interface WebhookHookRecord {
   /** Random route key — the `<hookKey>` in `/inbound/sentinel-<hookKey>`. */
@@ -44,79 +54,81 @@ export interface WebhookHookStore {
   /** Serialize async read-modify-write sequences per repo (gh calls sit in
    *  the middle, so a bare sync map isn't enough). */
   withRepoLock<T>(repo: string, fn: () => Promise<T>): Promise<T>
+  /** The feed registry this view reads and writes. */
+  readonly feeds: FeedRegistry
 }
 
 export interface WebhookHookStoreOptions {
+  /** Feeds file (see `FeedRegistryOptions.filePath`). Default: the shared
+   *  `sentinel-feeds.json`, migrating `sentinel-webhooks.json`. */
   filePath?: string
   /** Default: true when `filePath` is given or defaulted, false for
    *  `persist:false` (tests). */
   persist?: boolean
+  /** Share an existing registry instead of opening one. */
+  feeds?: FeedRegistry
 }
 
 function agentprotoHome(): string {
   return process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto")
 }
 
+/** The pre-feeds registry file, kept as the migration source. */
 export const WEBHOOK_HOOKS_FILE_PATH = (): string => resolve(agentprotoHome(), "sentinel-webhooks.json")
 
-let tmpSeq = 0
+function toRecord(feed: FeedRecord): WebhookHookRecord | undefined {
+  const sub = feed.subscription
+  if (feed.source !== "github" || !sub) return undefined
+  return {
+    key: sub.routeKey,
+    repo: feed.scope,
+    hookId: sub.hookId,
+    secret: sub.secret,
+    origin: sub.origin,
+    holders: [...feed.subscribers],
+    createdAt: feed.createdAt,
+  }
+}
 
 export function createWebhookHookStore(opts: WebhookHookStoreOptions = {}): WebhookHookStore {
-  const filePath = opts.filePath ?? WEBHOOK_HOOKS_FILE_PATH()
-  const persist = opts.persist ?? true
-  const records = new Map<string, WebhookHookRecord>()
-  const locks = new Map<string, Promise<unknown>>()
-
-  if (persist) {
-    try {
-      const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, WebhookHookRecord>
-      for (const [repo, rec] of Object.entries(parsed)) {
-        if (rec && typeof rec.key === "string" && typeof rec.secret === "string" && typeof rec.hookId === "number") {
-          records.set(repo, { ...rec, holders: Array.isArray(rec.holders) ? rec.holders : [] })
-        }
-      }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-        console.warn(`[sentinel-webhooks] unreadable hook store, starting empty: ${err instanceof Error ? err.message : String(err)}`)
-      }
-    }
-  }
-
-  const flush = (): void => {
-    if (!persist) return
-    const snapshot: Record<string, WebhookHookRecord> = {}
-    for (const [repo, rec] of records) snapshot[repo] = rec
-    mkdirSync(dirname(filePath), { recursive: true })
-    const tmp = `${filePath}.tmp.${process.pid}.${++tmpSeq}`
-    writeFileSync(tmp, JSON.stringify(snapshot, null, 2) + "\n", { mode: 0o600 })
-    chmodSync(tmp, 0o600)
-    renameSync(tmp, filePath)
-  }
+  const feeds =
+    opts.feeds ??
+    (opts.persist === false
+      ? createFeedRegistry({ persist: false })
+      : opts.filePath !== undefined
+        ? createFeedRegistry({ filePath: opts.filePath })
+        : getSharedFeedRegistry())
 
   return {
-    getByRepo: repo => records.get(repo),
+    feeds,
+    getByRepo: repo => {
+      const feed = feeds.get(githubFeedKey(repo))
+      return feed ? toRecord(feed) : undefined
+    },
     getByKey(key) {
-      for (const rec of records.values()) if (rec.key === key) return rec
-      return undefined
+      const feed = feeds.getByRouteKey(key)
+      return feed ? toRecord(feed) : undefined
     },
     put(record) {
-      records.set(record.repo, record)
-      flush()
-    },
-    remove(repo) {
-      if (records.delete(repo)) flush()
-    },
-    list: () => [...records.values()],
-    withRepoLock<T>(repo: string, fn: () => Promise<T>): Promise<T> {
-      const prev = locks.get(repo) ?? Promise.resolve()
-      const run = prev.then(fn, fn)
-      const tail = run.catch(() => undefined)
-      locks.set(repo, tail)
-      void tail.then(() => {
-        if (locks.get(repo) === tail) locks.delete(repo)
+      const existing = feeds.get(githubFeedKey(record.repo))
+      feeds.put({
+        // Health, cursor, ingress owner and the natural-key window belong to the
+        // feed and survive a hook rewrite (re-point, re-create).
+        state: "unverified",
+        stateSince: record.createdAt,
+        seenNatural: {},
+        ...existing,
+        key: githubFeedKey(record.repo),
+        source: "github",
+        scope: record.repo,
+        subscribers: [...record.holders],
+        subscription: { routeKey: record.key, hookId: record.hookId, secret: record.secret, origin: record.origin },
+        createdAt: existing?.createdAt ?? record.createdAt,
       })
-      return run
     },
+    remove: repo => feeds.remove(githubFeedKey(repo)),
+    list: () => feeds.list().flatMap(f => toRecord(f) ?? []),
+    withRepoLock: (repo, fn) => feeds.withLock(githubFeedKey(repo), fn),
   }
 }
 
@@ -124,11 +136,15 @@ const shared = new Map<string, WebhookHookStore>()
 
 /** Process-wide store for a file path — fresh providers built per
  *  `resolveSentinelProvider` call all see the same refcount state and lock. */
-export function getSharedWebhookHookStore(filePath: string = WEBHOOK_HOOKS_FILE_PATH()): WebhookHookStore {
-  let store = shared.get(filePath)
+export function getSharedWebhookHookStore(filePath?: string): WebhookHookStore {
+  // The legacy file is a migration source, never the feeds file: an explicit
+  // legacy path means the default feeds file (which migrates it).
+  if (filePath === WEBHOOK_HOOKS_FILE_PATH()) filePath = undefined
+  const cacheKey = filePath ?? ""
+  let store = shared.get(cacheKey)
   if (!store) {
-    store = createWebhookHookStore({ filePath })
-    shared.set(filePath, store)
+    store = createWebhookHookStore(filePath === undefined ? { feeds: getSharedFeedRegistry() } : { feeds: getSharedFeedRegistry(filePath) })
+    shared.set(cacheKey, store)
   }
   return store
 }
