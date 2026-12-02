@@ -221,4 +221,37 @@ describe("T10 — generic signed webhook as a second source", () => {
     expect(await supervisor.check(KEY)).toMatchObject({ state: "healthy" })
     expect(alerts.map(a => a.kind)).toEqual(["ingress.degraded", "ingress.recovered"])
   })
+
+  it("a feed that never received anything and gets its first address records no gap", async () => {
+    h = await createPushHarness({ genericCadenceMs: 30 * MIN })
+    const d = h.daemon
+    d.setAddress(undefined)
+    await h.subscribeGeneric("orders")
+    const gaps: FeedGap[] = []
+    const net = { address: false }
+    const supervisor = createDeliverySupervisor({
+      feeds: d.hooks.feeds,
+      adapter: () => d.generic,
+      journal: d.journal,
+      onAlert: () => {},
+      nowMs: () => h!.clock.now(),
+      hold: feed => !net.address && !!feed.subscription,
+    })
+    const continuity = createFeedContinuity({
+      feeds: d.hooks.feeds,
+      supervisor,
+      adapter: () => d.generic,
+      hasAddress: () => net.address,
+      notifyGap: (_f, gap) => void gaps.push(gap),
+      nowMs: () => h!.clock.now(),
+    })
+
+    expect((await continuity.evaluate()).map(r => r.action)).toEqual(["poll-only"])
+    h.clock.advance(10 * MIN)
+    net.address = true
+    const [res] = await continuity.evaluate()
+    expect(res?.gap).toBeUndefined()
+    expect(gaps).toHaveLength(0)
+    expect(d.hooks.feeds.get(KEY)?.lastGap).toBeUndefined()
+  })
 })
