@@ -136,7 +136,9 @@ steps:
     )
     const runner = createWorkflowRunner({ registry, sessionEvents: bus, resolveAgentAdapter: adapter, persistPath })
     runners.push(runner)
-    await new Promise((r) => setTimeout(r, 50))
+    for (let i = 0; i < 200 && runner.status("wfrun_expired1")?.status === "awaiting-input"; i++) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
     const run = runner.status("wfrun_expired1")
     expect(run?.status).toBe("failed")
     expect(run?.error).toMatch(/timed out/)

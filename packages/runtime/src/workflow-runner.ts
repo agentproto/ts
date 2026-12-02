@@ -2598,6 +2598,8 @@ export function createWorkflowRunner(opts: {
       // settles the run failed, the same as a manual resume does. The
       // `timeout_ms` deadline (since + timeoutMs) is re-armed with the time
       // left; it fails the run too, since `on_timeout: continue` cannot run.
+      // Diverges from the in-process path (run-workflow.ts, SUSPEND_TIMED_OUT):
+      // see the restart limit in tool-docs/workflows.ts.
       if (as.timeoutMs !== undefined) {
         const left = Math.max(0, Date.parse(as.since) + as.timeoutMs - Date.now())
         const t = setTimeout(
