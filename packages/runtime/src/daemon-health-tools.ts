@@ -13,6 +13,7 @@
  * a thrown/failed tool call, not as a `false` field in the response.
  */
 
+import type { AppBackupStatus } from "./app-backup.js"
 import type { DeliverySupervisionHealth } from "./delivery-supervision-wiring.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { ModelCooldownEntry } from "./model-cooldowns.js"
@@ -109,6 +110,11 @@ export interface RegisterDaemonHealthToolsOptions {
   /** Push-feed delivery supervision (state per feed, failure rates, recent
    *  ingress alerts). Surfaced as `ingress`. */
   ingressHealth?: () => DeliverySupervisionHealth
+  /** AIP-53 app-data backup hook: whether `apps.backup` is configured, when
+   *  it last succeeded, and whether that success is now older than `maxAge`.
+   *  Surfaced as `appBackup`; `stale` is computed against the daemon's clock,
+   *  never stored. */
+  appBackup?: () => AppBackupStatus
 }
 
 function text(value: string | object): {
@@ -161,6 +167,7 @@ export function registerDaemonHealthTools(
         appRegistryRepairs: opts.appRegistryRepairs?.() ?? [],
         modelCooldowns: opts.modelCooldowns?.() ?? [],
         ...(opts.ingressHealth ? { ingress: opts.ingressHealth() } : {}),
+        ...(opts.appBackup ? { appBackup: opts.appBackup() } : {}),
         accountHealth,
         cron: { paused: pausedJobs.length, pausedJobs },
         ...(opts.sandboxSessions ? { sandboxSessions: opts.sandboxSessions() } : {}),

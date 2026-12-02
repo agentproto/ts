@@ -1876,6 +1876,8 @@ export interface RuntimeHttpServerOptions {
     appRegistryRepairs?: () => readonly { kind: string; appId: string; from: string; to: string; at: string }[]
     /** Push-feed delivery supervision; kept in sync with `daemon_health`'s `ingress`. */
     ingressHealth?: () => import("./delivery-supervision-wiring.js").DeliverySupervisionHealth
+    /** AIP-53 app-data backup freshness; kept in sync with `daemon_health`'s `appBackup`. */
+    appBackup?: () => import("./app-backup.js").AppBackupStatus
   }
 }
 
@@ -3507,6 +3509,7 @@ export async function startHttpServer(
         appRegistryRepairs: opts.meta.appRegistryRepairs?.() ?? [],
         modelCooldowns: opts.meta.modelCooldowns?.() ?? [],
         ...(opts.meta.ingressHealth ? { ingress: opts.meta.ingressHealth() } : {}),
+        ...(opts.meta.appBackup ? { appBackup: opts.meta.appBackup() } : {}),
         ...(opts.meta.sandboxSessions ? { sandboxSessions: opts.meta.sandboxSessions() } : {}),
       }),
     )
