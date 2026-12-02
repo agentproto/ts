@@ -16,8 +16,6 @@ import { mkdir, readFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
-import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
 /** A free localhost TCP port. */
 export function freePort() {
@@ -91,6 +89,10 @@ export async function startDaemon({ cli, home, workspace, env, log = () => {} })
     await sleep(500)
   }
   const { token } = JSON.parse(await readFile(runtimeMeta, "utf8"))
+  // Loaded here, not at module top, so the suite's pure unit tests run
+  // without the workspace installed.
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
+  const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
   const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   })
