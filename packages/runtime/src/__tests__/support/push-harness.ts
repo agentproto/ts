@@ -101,6 +101,7 @@ import {
 } from "@agentproto/sentinel"
 
 import { startHttpServer } from "../../http-server.js"
+import { wireDeliverySupervision, type DeliverySupervisionWiring } from "../../delivery-supervision-wiring.js"
 import { createRuntimeEvents } from "../../events.js"
 import type { ConversationStore } from "../../conversations.js"
 import type { HeartbeatRunner } from "../../heartbeat.js"
@@ -543,6 +544,8 @@ export interface PushDaemon {
   provider: ReturnType<typeof webhookSentinelProvider>
   session: SessionDouble
   journal: InboundJournal
+  /** Delivery supervision wired the way the daemon wires it (`/health` exposes it as `ingress`). */
+  supervision: DeliverySupervisionWiring
   journalUrl(query?: string): string
   identity: IngressIdentity
   guard: IngressGuard
@@ -560,7 +563,7 @@ async function startPushDaemon(
   github: FakeGitHub,
   edge: FakeEdge,
   publicOrigin: string,
-  o: { gated: boolean; probeLimits?: ProbeLimits },
+  o: { gated: boolean; probeLimits?: ProbeLimits; supervision?: boolean },
 ): Promise<PushDaemon> {
   const hooks = createWebhookHookStore({ persist: false })
   const identity: IngressIdentity = { instanceId: `ing_${randomUUID().slice(0, 8)}`, probeKey: randomUUID() }
@@ -602,6 +605,12 @@ async function startPushDaemon(
     log: () => {},
   })
   const journal = createInboundJournal({ persist: false, nowMs: () => Date.now() })
+  const supervision = wireDeliverySupervision({
+    config: { enabled: o.supervision === true },
+    feeds: hooks.feeds,
+    journal,
+    resolveProvider,
+  })
   const port = await freePort()
   const http = await startHttpServer({
     port,
@@ -613,7 +622,7 @@ async function startPushDaemon(
     conversations: noopConversations(),
     events: createRuntimeEvents(),
     heartbeat: noopHeartbeat(),
-    meta: { workspace: process.cwd(), registered: [] },
+    meta: { workspace: process.cwd(), registered: [], ingressHealth: () => supervision.health() },
   })
   const baseUrl = `http://127.0.0.1:${port}`
   return {
@@ -625,6 +634,7 @@ async function startPushDaemon(
     provider,
     session,
     journal,
+    supervision,
     journalUrl: q => `${baseUrl}/inbound-journal${q ? `?${q}` : ""}`,
     identity,
     guard,
@@ -642,7 +652,10 @@ async function startPushDaemon(
       state.connectors = v
     },
     probeUrl: nonce => `${baseUrl}/.well-known/agentproto/ingress-probe?nonce=${encodeURIComponent(nonce)}`,
-    stop: () => http.stop(),
+    stop: async () => {
+      supervision.stop()
+      await http.stop()
+    },
   }
 }
 
@@ -656,6 +669,8 @@ export interface PushHarnessOptions {
   sessionId?: string
   hostname?: string
   startClock?: number
+  /** Enable delivery supervision on the daemons (default off, as in the daemon). */
+  supervision?: boolean
 }
 
 export interface PushHarness {
@@ -690,6 +705,7 @@ export async function createPushHarness(opts: PushHarnessOptions = {}): Promise<
       daemons.push(
         await startPushDaemon(github, edge, `https://${opts.hostnames?.[i] ?? hostname}`, {
           gated: opts.ingress === true,
+          supervision: opts.supervision === true,
           ...(opts.probeLimits ? { probeLimits: opts.probeLimits } : {}),
         }),
       )

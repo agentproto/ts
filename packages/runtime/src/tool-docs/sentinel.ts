@@ -87,7 +87,7 @@ export const sentinelToolDoc = defineToolFamilyDoc({
           label: "List every sentinel the daemon tracks",
           args: {},
           outcome:
-            "Returns `{ ok: true, sentinels }`; each row has `id`, `provider`, `status`, `match`, `until`, `target`, `eventCount`, `lastEventTs`, `lastError`, `expiresAt`.",
+            "Returns `{ ok: true, sentinels }` (plus `feeds`, the health of each push feed, when the daemon supervises them); each row has `id`, `provider`, `status`, `match`, `until`, `target`, `eventCount`, `lastEventTs`, `lastError`, `expiresAt`.",
         },
       ],
       returns:

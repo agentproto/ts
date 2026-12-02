@@ -53,7 +53,7 @@ export const daemonStatusToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "Besides the settings: `modelCooldowns`, `accountHealth` (closed accounts and when they return), `cron.pausedJobs`, `appRegistryIssues` and `appRegistryRepairs`, and `sandboxSessions` when available.",
+        "Besides the settings: `modelCooldowns`, `accountHealth` (closed accounts and when they return), `cron.pausedJobs`, `appRegistryIssues` and `appRegistryRepairs`, `ingress` (push-feed delivery supervision: state per feed, failure rates, recent ingress alerts), and `sandboxSessions` when available.",
       pitfalls: [
         "`alive` is always true on a successful return: an unreachable daemon shows up as a failed or timed-out call, never as `alive: false`.",
         "It is the in-process twin of `GET /health`, with no side effect.",

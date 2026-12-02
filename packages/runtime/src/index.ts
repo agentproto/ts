@@ -203,9 +203,10 @@ import { createRotationTargetCheck } from "./turn-retry-eligibility.js"
 import { migrateSandboxSession } from "./session-migrate.js"
 import { createCheckpointSources } from "./checkpoint-extract.js"
 import { sweepAppRuns } from "./app-run-liveness.js"
+import { wireDeliverySupervision } from "./delivery-supervision-wiring.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
-import { MESSAGE_URGENCIES, type MessageUrgency } from "./session-message.js"
+import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./session-message.js"
 import { resolveMessagingDefaults } from "./messaging-defaults.js"
 import { valueScanRedactor } from "@agentproto/processor"
 import { resolveHumanGate, resolveModernEra, resolveNoCallerIdentity, resolveSkillsExtension, resolveEventsExtension, resolveEventsStream, resolveHumanGateSurfaces, resolveTaskSettings } from "./mcp-config.js"
@@ -4407,6 +4408,20 @@ export async function createGateway(
     },
   })
 
+  // Delivery supervision of push feeds (AIP-60 feeds, AIP-76). Opt-in
+  // (`daemon.deliverySupervision.enabled`): a check makes real GitHub calls.
+  const deliverySupervision = wireDeliverySupervision({
+    ...(daemonConfig.daemon?.deliverySupervision ? { config: daemonConfig.daemon.deliverySupervision } : {}),
+    feeds: getSharedFeedRegistry(),
+    journal: inboundJournal,
+    resolveProvider: resolveSentinelProviderResolved,
+    sendToSession: async (to, text) => {
+      await sessions.sendMessage(createSessionMessage({ to, from: { relation: "system" }, text, kind: "notice", urgency: "next-turn" }), {
+        source: "ingress-alert",
+      })
+    },
+  })
+
   // A session that registers may be the target of events parked while it was
   // unreachable; redeliver them once (the runtime's tick covers retargets).
   sessionEvents.on("session:spawned", ev => {
@@ -4828,6 +4843,7 @@ export async function createGateway(
       warnings: () => sessions.wakeWarnings(),
       appRegistryIssues: () => appRegistry.listIssues(),
       appRegistryRepairs: () => appRegistry.listRepairs(),
+      ingressHealth: () => deliverySupervision.health(),
       modelCooldowns: () => modelCooldowns.list(),
       accountHealth: () => summarizeAccountHealth(),
       pausedCronJobs: () =>
@@ -5486,6 +5502,7 @@ export async function createGateway(
       runtime: sentinelRuntime,
       tombstones: sentinelRuntime.cancelTombstones,
       deliveryStatus: id => sentinelRuntime.webhookOutbox.deliveryStatus(id),
+      feedHealth: () => deliverySupervision.feedHealth(),
       resolveProvider: resolveSentinelProviderResolved,
       isSessionAlive,
       routing: sentinelRouting,
@@ -5642,6 +5659,9 @@ export async function createGateway(
       error: `sentinel runtime start failed: ${err instanceof Error ? err.message : String(err)}`,
     })
   }
+  // Independent of the sentinel runtime start above: a failure there must not
+  // leave supervision off. A no-op unless `daemon.deliverySupervision.enabled`.
+  deliverySupervision.start()
 
   // ── boot ─────────────────────────────────────────────────────────
   if (opts.boot !== false) {
@@ -6076,6 +6096,7 @@ export async function createGateway(
       warnings: () => sessions.wakeWarnings(),
       appRegistryIssues: () => appRegistry.listIssues(),
       appRegistryRepairs: () => appRegistry.listRepairs(),
+      ingressHealth: () => deliverySupervision.health(),
       modelCooldowns: () => modelCooldowns.list(),
       sandboxSessions: () => sessions.sandboxSessionStats(),
     },
@@ -6610,6 +6631,7 @@ export async function createGateway(
       // `sessions`).
       sentinelRuntime.stop()
       ingressGuard?.stop()
+      deliverySupervision.stop()
       void pollLeases.stop()
       sentinelStore.flushSync()
       // Stop the reaction runner and persist its receipts; a `running` row

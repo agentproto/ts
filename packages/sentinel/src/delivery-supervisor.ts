@@ -104,7 +104,7 @@ const HOUR_MS = 3_600_000
 export interface DeliverySupervisorOptions {
   feeds: FeedRegistry
   /** The adapter capabilities for a feed (`undefined` = none known). */
-  adapter(feed: FeedRecord): SourceFeedCapabilities | undefined
+  adapter(feed: FeedRecord): SourceFeedCapabilities | undefined | Promise<SourceFeedCapabilities | undefined>
   journal: IngressJournalView
   /** Last time a verified request reached this feed (silence detector). */
   lastIngressAt?(feed: FeedRecord): number | undefined
@@ -154,6 +154,15 @@ export interface FeedSupervisionStatus {
   unrecovered: number
 }
 
+/** One feed as `daemon_health` and `sentinel_list` show it. */
+export interface FeedHealthView {
+  feedKey: string
+  state: FeedState
+  stateSince: string
+  lastCheckAt?: string
+  supervision?: FeedSupervisionStatus
+}
+
 export interface CheckResult {
   feedKey: string
   /** `skipped` for `poll-only` or an unknown feed, `error` when the source could not be listed. */
@@ -177,6 +186,8 @@ export interface DeliverySupervisor {
   status(feedKey: string): FeedSupervisionStatus | undefined
   start(periodMs?: number): void
   stop(): void
+  /** True while the periodic check is scheduled. */
+  isRunning(): boolean
 }
 
 type Verdict = "good" | "internal" | "routing"
@@ -548,7 +559,7 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
     return opts.feeds.withLock(feedKey, async () => {
       const feed = opts.feeds.get(feedKey)
       if (!feed || feed.state === "poll-only") return { feedKey, outcome: "skipped" as const }
-      const caps = opts.adapter(feed)
+      const caps = await opts.adapter(feed)
       return caps?.deliveryHealth ? checkHealth(feed, caps) : checkSilence(feed, caps)
     })
   }
@@ -605,6 +616,7 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
       }, periodMs)
       timer.unref?.()
     },
+    isRunning: () => timer !== undefined,
     stop() {
       if (timer) clearInterval(timer)
       timer = undefined
