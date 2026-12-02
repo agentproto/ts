@@ -4,15 +4,15 @@ id: mastracode
 description: Mastra Code terminal coding agent via its documented headless CLI.
 version: 0.1.0
 bin: npx
-bin_args: ["-y", "mastracode@0.50.3", "--model", "anthropic/claude-sonnet-5-5"]
+bin_args: ["-y", "mastracode@0.51.0", "--model", "anthropic/claude-sonnet-5-5"]
 install:
   - method: npm
-    package: "mastracode@0.50.3"
+    package: "mastracode@0.51.0"
     global: true
 version_check:
   cmd: npm view mastracode version
   parse: '(\d+\.\d+\.\d+)'
-  range: "=0.50.3"
+  range: "=0.51.0"
   timeout_ms: 15000
 sandbox: ./SANDBOX.md
 protocol: print

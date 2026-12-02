@@ -78,19 +78,19 @@ export const mastracode: AgentCliHandle = defineHarness({
   name: "mastracode",
   id: "mastracode",
   description:
-    "Mastra Code — terminal-based AI coding agent with persistent threads, tools, modes, and multi-provider model support. Current CLI exposes TUI/headless operation, not ACP; spawned via a version-pinned `npx -y mastracode@0.50.3`.",
+    "Mastra Code — terminal-based AI coding agent with persistent threads, tools, modes, and multi-provider model support. Current CLI exposes TUI/headless operation, not ACP; spawned via a version-pinned `npx -y mastracode@0.51.0`.",
   version: "0.1.0",
   bin: "npx",
   // Pinned like codex/claude-code: an unversioned npx target resolves the
   // registry latest at session start, so what runs would drift silently and
   // the weekly pin check could neither move nor smoke-prove it.
-  bin_args: ["-y", "mastracode@0.50.3", "--model", MASTRACODE_DEFAULT_MODEL],
-  install: [{ method: "npm", package: "mastracode@0.50.3", global: true }],
+  bin_args: ["-y", "mastracode@0.51.0", "--model", MASTRACODE_DEFAULT_MODEL],
+  install: [{ method: "npm", package: "mastracode@0.51.0", global: true }],
   version_check: {
     // PRESENCE probe — local (global npm tree), not a registry query.
     cmd: "npm ls -g mastracode --depth=0",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: "=0.50.3",
+    range: "=0.51.0",
     timeout_ms: 15_000,
   },
   // `bin_args` pins `mastracode@<x.y.z>`, so `harness outdated` reports the
