@@ -28,6 +28,12 @@ export interface InboundEndpoint {
   source?: string
   /** When set, signature auth is REQUIRED. */
   secret?: string
+  /**
+   * Explicit opt-out of signature verification. Only honoured for requests
+   * that do not arrive through the public entry (loopback only); a public
+   * request to an unsigned endpoint is refused.
+   */
+  insecure?: boolean
   mode: InboundRouteMode
   enabled: boolean
   createdTs: number
@@ -40,6 +46,7 @@ export interface InboundEndpointUpsert {
   alias: string
   source?: string
   secret?: string
+  insecure?: boolean
   mode?: InboundRouteMode
   enabled?: boolean
   createdTs?: number
@@ -55,6 +62,16 @@ export interface InboundEndpointStore {
   markSeen(slug: string, providerMessageId: string): boolean
   /** Synchronous flush for shutdown paths. */
   flushSync(): void
+}
+
+/** Dialects whose requests are signed (every provider except `native`). */
+export function providerRequiresSignature(provider: InboundProvider): boolean {
+  return provider !== "native"
+}
+
+/** An endpoint of a signed dialect with neither a secret nor `insecure`. */
+export function isUnsignedLegacyEndpoint(e: InboundEndpoint): boolean {
+  return providerRequiresSignature(e.provider) && !e.secret && !e.insecure
 }
 
 // ── Constants ─────────────────────────────────────────────────────────
@@ -196,6 +213,17 @@ export function createInboundEndpointStore(
     },
 
     upsert(e: InboundEndpointUpsert): InboundEndpoint {
+      if (
+        providerRequiresSignature(e.provider) &&
+        !e.secret &&
+        !e.insecure &&
+        !endpoints.has(e.slug)
+      ) {
+        throw new Error(
+          `inbound endpoint "${e.slug}": a ${e.provider} endpoint requires a secret ` +
+            "(or an explicit insecure: true, never accepted on the public entry)",
+        )
+      }
       const createdTs = e.createdTs ?? nowMs()
       const endpoint: InboundEndpoint = {
         slug: e.slug,
@@ -203,6 +231,7 @@ export function createInboundEndpointStore(
         alias: e.alias,
         source: e.source,
         secret: e.secret,
+        ...(e.insecure ? { insecure: true } : {}),
         mode: e.mode ?? "route-or-spawn",
         enabled: e.enabled ?? true,
         createdTs,

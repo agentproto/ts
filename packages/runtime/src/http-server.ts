@@ -4252,7 +4252,7 @@ export async function startHttpServer(
 
         if (path === "/inbound" && req.method === "POST") {
           // Legacy native path — bearer-gated, unchanged.
-          await handleNativeInbound(req, res, { routeInboundMessage: opts.routeInboundMessage, endpointStore: opts.endpointStore, checkSessionsToken, rejectUnauthorizedSession })
+          await handleNativeInbound(req, res, { routeInboundMessage: opts.routeInboundMessage, endpointStore: opts.endpointStore, checkSessionsToken, rejectUnauthorizedSession, isPublicRequest: r => !isLoopback(r) })
           return
         }
 
@@ -4274,6 +4274,7 @@ export async function startHttpServer(
             endpointStore: opts.endpointStore,
             checkSessionsToken,
             rejectUnauthorizedSession,
+            isPublicRequest: r => !isLoopback(r),
           })
           return
         }
@@ -14442,6 +14443,8 @@ interface InboundHandlerDeps {
   endpointStore?: InboundEndpointStore
   checkSessionsToken: (req: IncomingMessage) => "ok" | "missing" | "bad"
   rejectUnauthorizedSession: (req: IncomingMessage, res: ServerResponse, reason: "missing" | "bad") => void
+  /** True when the request reached the daemon through the public entry. */
+  isPublicRequest: (req: IncomingMessage) => boolean
 }
 
 // Provider-agnostic raw-body push ingress. Mirrors `readJsonBody` but preserves
@@ -14636,6 +14639,14 @@ async function handleProviderInbound(
       return
     }
   } else {
+    // No secret: the endpoint is unsigned. It is never served on the public
+    // entry (a request that crossed a tunnel/proxy), whether it is a legacy
+    // endpoint awaiting a secret or an explicit `insecure` one.
+    if (deps.isPublicRequest(req)) {
+      res.writeHead(401, { "content-type": "application/json" })
+      res.end(JSON.stringify({ error: "signature_required" }))
+      return
+    }
     const gate = deps.checkSessionsToken(req)
     if (gate !== "ok") {
       deps.rejectUnauthorizedSession(req, res, gate)
