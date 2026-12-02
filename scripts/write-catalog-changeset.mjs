@@ -12,9 +12,11 @@
  * always the same shape (regenerated provider data → patch bump), and the set
  * of packages is read straight from the working-tree diff.
  *
- * Uses `changedPublishablePackages`, the SAME helper changeset-check uses, so
- * the set written here is exactly the set it will demand — including its rule
- * that a package's shipped `files` entries are publish-affecting: the
+ * Uses `changedReleaseTargets`, the SAME helper changeset-check uses, so
+ * the set written here is exactly the set it will demand (a private package,
+ * e.g. `model-catalog` once it is bundled, counts through its bundle owners),
+ * including its rule that a package's shipped `files` entries are
+ * publish-affecting: the
  * refreshed `packages/catalog-sync/snapshots/` ship in the tarball, so a
  * snapshot change bumps `@agentproto/catalog-sync` too. Test-only edits
  * (`src/` files under `__tests__/`, `*.test.*`) are not publish-affecting.
@@ -27,10 +29,7 @@
 import { execSync } from 'node:child_process'
 import { writeFileSync, unlinkSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
-import {
-  publishablePackageMap,
-  changedPublishablePackages,
-} from './check-changeset-coverage.mjs'
+import { changedReleaseTargets } from './check-changeset-coverage.mjs'
 
 const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '')
 
@@ -79,7 +78,7 @@ const changedFiles = execSync('git diff --name-only', {
   .filter(Boolean)
 
 const packages = [
-  ...changedPublishablePackages(changedFiles, publishablePackageMap(ROOT)),
+  ...changedReleaseTargets(changedFiles, { root: ROOT }),
 ].sort()
 
 if (packages.length === 0) {

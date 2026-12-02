@@ -148,6 +148,36 @@ jobs:
         if: ${{ steps.build.outcome == 'success' }}
         run: node scripts/check-published-paths.mjs
 
+      # Also last before publish: a published package may only import (in
+      # its JS or its .d.ts) @agentproto/* packages npm installs next to it.
+      # A private one must be bundled; an undeclared one is missing at runtime.
+      - name: Check bundle externals
+        if: ${{ steps.build.outcome == 'success' }}
+        run: node scripts/check-bundle-externals.mjs
+
+      # Name the two npm-side failures before `changeset publish` hides them
+      # behind E404s: a token npm no longer accepts (granular write tokens
+      # expire after 90 days at most; the 2026-11-30 failures, E404 on 104
+      # existing packages, were exactly that), and public package names never
+      # published (creating a name may need a staged first version approved
+      # on npmjs.com). `npm whoami` retries so one network blip doesn't block
+      # a release.
+      - name: Check npm auth and new package names
+        if: ${{ steps.build.outcome == 'success' }}
+        run: |
+          ok=false
+          for attempt in 1 2 3; do
+            if npm whoami >/dev/null 2>&1; then ok=true; break; fi
+            sleep $((attempt * 5))
+          done
+          if [ "$ok" != true ]; then
+            echo "::error::npm rejected NPM_TOKEN (npm whoami failed 3 times). Granular write tokens expire after at most 90 days: renew the NPM_TOKEN secret."
+            exit 1
+          fi
+          node scripts/list-unpublished-packages.mjs --new-names
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
       # changesets/action does one of two things depending on state:
       #
       # A) Pending changesets exist → opens (or updates) a "Version Packages"
@@ -271,6 +301,7 @@ jobs:
         run: |
           pnpm build
           node scripts/check-published-paths.mjs
+          node scripts/check-bundle-externals.mjs
         env:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts

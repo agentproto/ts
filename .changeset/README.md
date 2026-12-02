@@ -21,6 +21,24 @@ automated versioning and npm publishing.
    - **No pending changesets** (i.e. the "Version Packages" PR was just merged)
      → publishes every changed package to npm and creates GitHub releases.
 
+## Private packages
+
+Only a few packages are published (the CLI, the harnesses, the skill packs and
+the SDK); the others are `"private": true` and bundled into them.
+`.changeset/config.json` sets `privatePackages: { version: false, tag: false }`,
+so a changeset must never name a private package: changesets would throw
+"Found mixed changeset" next to a public one. Name the public packages that
+bundle it instead. `scripts/check-changesets.mjs` reports a private name, and
+`--fix` rewrites it to those bundle owners (`scripts/lib/bundle-owners.mjs`).
+The coverage gates (`check-changeset-coverage.mjs`, `list-published-changes.mjs`,
+the pre-push gate, `pnpm changeset:ai`) already ask for the owners when a
+private package's `src/` or `package.json` changes.
+
+New packages start private (`scripts/scaffold-aip.mjs`). Publishing a new name
+is a deliberate step: the Release job flags names npm has never seen
+(`list-unpublished-packages.mjs --new-names`), and the first version may have
+to be staged and approved on npmjs.com.
+
 ## Secrets required
 
 | Secret | Where | Notes |

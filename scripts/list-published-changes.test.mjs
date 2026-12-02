@@ -150,3 +150,44 @@ test('presence gate and coverage gate agree on README / LICENSE / docs', async (
     assert.equal(isPublishAffecting(rel, files), want, `coverage gate: ${rel}`)
   }
 })
+
+test('a private package that a public package bundles: its src/ and package.json reach the published surface', () => {
+  const bundledIndex = [
+    ...index,
+    { dir: 'packages/runtime', name: '@agentproto/runtime', private: true, bundled: true, files: ['dist'], hasSrcDir: true },
+  ]
+  assert.deepEqual(
+    filterPublishedChanges(
+      [
+        'packages/runtime/src/session-spawn.ts',
+        'packages/runtime/package.json',
+        'packages/runtime/src/__tests__/spawn.test.ts',
+        'packages/runtime/README.md',
+        'packages/runtime/dist/index.mjs',
+      ],
+      bundledIndex,
+    ),
+    ['packages/runtime/src/session-spawn.ts', 'packages/runtime/package.json'],
+  )
+})
+
+test('buildPackageIndex marks a private package bundled only when a public package reaches it', () => {
+  const root = mkdtempSync(join(tmpdir(), 'lpc-bundled-'))
+  const lay = (dir, pj) => {
+    mkdirSync(join(root, dir), { recursive: true })
+    writeFileSync(join(root, dir, 'package.json'), JSON.stringify(pj))
+  }
+  try {
+    lay('packages/cli', { name: '@agentproto/cli', devDependencies: { '@agentproto/runtime': 'workspace:*' } })
+    lay('packages/runtime', { name: '@agentproto/runtime', private: true })
+    lay('packages/billing-postgres', { name: '@agentproto/billing-postgres', private: true })
+    const byName = Object.fromEntries(buildPackageIndex(root).map((p) => [p.name, p.bundled]))
+    assert.deepEqual(byName, {
+      '@agentproto/cli': false,
+      '@agentproto/runtime': true,
+      '@agentproto/billing-postgres': false,
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

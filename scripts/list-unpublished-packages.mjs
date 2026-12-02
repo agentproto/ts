@@ -23,7 +23,14 @@
  * a fully published batch. So a package is only reported pending after it
  * still reads missing across `SETTLE_ROUNDS` re-checks `SETTLE_MS` apart.
  *
- * Usage: node scripts/list-unpublished-packages.mjs
+ * `--new-names` answers a different question: which public packages have NO
+ * version on npm at all (the package document itself is 404)? Creating a name
+ * is the case most likely to need a human on npm (a token that cannot create
+ * packages, a first version that must be staged and approved), so the Release
+ * job flags these before `changeset publish` instead of letting them surface
+ * as an E404 in the middle of the publish.
+ *
+ * Usage: node scripts/list-unpublished-packages.mjs [--new-names]
  * Prints `<name>@<version>` per unpublished package on stdout; writes
  * `pending=true|false` to $GITHUB_OUTPUT when set. Always exits 0 unless the
  * workspace itself can't be read.
@@ -77,6 +84,28 @@ export async function isPublished({ name, version }, fetchImpl = fetch) {
   }
 }
 
+/** true = the package name exists on npm, false = 404, null = couldn't tell. */
+export async function nameExists({ name }, fetchImpl = fetch) {
+  try {
+    const res = await fetchImpl(`${REGISTRY}/${name.replace('/', '%2f')}`, {
+      method: 'HEAD',
+      headers: { accept: 'application/vnd.npm.install-v1+json' },
+    })
+    if (res.status === 200) return true
+    if (res.status === 404) return false
+    return null
+  } catch {
+    return null
+  }
+}
+
+/** Public packages whose NAME is not on npm (never published). Unknown answers are left out. */
+export async function listNewNames(pkgs, fetchImpl = fetch) {
+  const out = []
+  for (const pkg of pkgs) if ((await nameExists(pkg, fetchImpl)) === false) out.push(pkg)
+  return out.sort((a, b) => a.name.localeCompare(b.name))
+}
+
 export async function listUnpublished(pkgs, fetchImpl = fetch, concurrency = CONCURRENCY) {
   const pending = []
   let next = 0
@@ -103,7 +132,20 @@ export async function listUnpublishedSettled(pkgs, { fetchImpl = fetch, rounds =
   return pending
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv.includes('--new-names')) {
+  const fresh = await listNewNames(publicWorkspacePackages())
+  for (const { name, version } of fresh) {
+    console.log(`${name}@${version}`)
+    if (process.env.GITHUB_ACTIONS) {
+      console.log(
+        `::warning::${name} has never been published. If its publish fails with E404 the token cannot create ` +
+          'packages: stage the first version (npm stage publish) and approve it on npmjs.com, then re-run Release.',
+      )
+    }
+  }
+  console.error(`[list-unpublished-packages] ${fresh.length} public package name(s) not on npm yet`)
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `new_names=${fresh.length > 0}\n`)
+} else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const pending = await listUnpublishedSettled(publicWorkspacePackages())
   for (const { name, version } of pending) console.log(`${name}@${version}`)
   console.error(`[list-unpublished-packages] ${pending.length} package(s) not on npm yet`)

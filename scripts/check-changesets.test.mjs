@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { declaredPackages, nearestWorkspaceName, fixChangeset, mergeFrontmatterBlocks, changesetCovered, parseAgenticChangesetComment } from './check-changesets.mjs'
+import { declaredPackages, nearestWorkspaceName, fixChangeset, mergeFrontmatterBlocks, changesetCovered, parseAgenticChangesetComment, retargetPrivatePackages } from './check-changesets.mjs'
 
 const KNOWN = new Set(['agentproto-vscode', '@agentproto/cli', '@agentproto/runtime'])
 
@@ -92,4 +92,37 @@ test('parseAgenticChangesetComment reads the marker path and the fenced block', 
     md: '---\n"@agentproto/runtime": patch\n---\n\nNote.\n',
   })
   assert.equal(parseAgenticChangesetComment('no marker here'), null)
+})
+
+// privatePackages.version is false in .changeset/config.json: changesets then
+// throws "Found mixed changeset" on a file naming a private and a public
+// package, which would fail every Release. The real case: pr-3068-agentic.md
+// named @agentproto/billing-postgres after it went private.
+const PRIVATE = new Set(['@agentproto/runtime', '@agentproto/billing-postgres'])
+const OWNERS = new Map([['@agentproto/runtime', ['@agentproto/cli', '@agentproto/harness-codex']]])
+
+test('retargetPrivatePackages replaces a private package by its bundle owners at the same bump', () => {
+  const md = '---\n"@agentproto/runtime": minor\n---\n\nFaster spawn.'
+  const { text, retargeted } = retargetPrivatePackages(md, OWNERS, PRIVATE)
+  assert.deepEqual(retargeted, [{ from: '@agentproto/runtime', to: ['@agentproto/cli', '@agentproto/harness-codex'] }])
+  assert.equal(text, '---\n"@agentproto/cli": minor\n"@agentproto/harness-codex": minor\n---\n\nFaster spawn.')
+  assert.deepEqual(declaredPackages(text), ['@agentproto/cli', '@agentproto/harness-codex'])
+})
+
+test('retargetPrivatePackages keeps the higher bump when an owner is already declared', () => {
+  const md = '---\n"@agentproto/cli": patch\n"@agentproto/runtime": minor\n---\n\nBody.'
+  const { text } = retargetPrivatePackages(md, OWNERS, PRIVATE)
+  assert.equal(text, '---\n"@agentproto/cli": minor\n"@agentproto/harness-codex": minor\n---\n\nBody.')
+})
+
+test('retargetPrivatePackages drops a private package nothing bundles (the pr-3068 case)', () => {
+  const md = '---\n"@agentproto/wallet": minor\n"@agentproto/billing-postgres": patch\n---\n\nBody.'
+  const { text, retargeted } = retargetPrivatePackages(md, OWNERS, PRIVATE)
+  assert.deepEqual(retargeted, [{ from: '@agentproto/billing-postgres', to: [] }])
+  assert.equal(text, '---\n"@agentproto/wallet": minor\n---\n\nBody.')
+})
+
+test('retargetPrivatePackages leaves a changeset without private names byte-identical', () => {
+  const md = "---\n'@agentproto/cli': patch\n---\n\nBody."
+  assert.deepEqual(retargetPrivatePackages(md, OWNERS, PRIVATE), { text: md, retargeted: [] })
 })

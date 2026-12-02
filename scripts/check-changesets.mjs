@@ -29,11 +29,18 @@ import { readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { computeBundleOwners } from './lib/bundle-owners.mjs'
+
 const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '..')
 
 /** Every package name declared in the workspace. */
 export function workspacePackages(root = ROOT) {
-  const names = new Set()
+  return new Set(workspacePackageJsons(root).map((pkg) => pkg.name))
+}
+
+/** Every parsed workspace package.json that has a name. */
+export function workspacePackageJsons(root = ROOT) {
+  const pkgs = []
   const globs = ['packages', 'adapters']
   const walk = (dir, depth = 0) => {
     if (depth > 3 || !existsSync(dir)) return
@@ -45,7 +52,7 @@ export function workspacePackages(root = ROOT) {
       } else if (entry.name === 'package.json') {
         try {
           const pkg = JSON.parse(readFileSync(full, 'utf8'))
-          if (pkg.name) names.add(pkg.name)
+          if (pkg.name) pkgs.push(pkg)
         } catch {
           /* unparseable package.json is not this script's problem */
         }
@@ -53,7 +60,7 @@ export function workspacePackages(root = ROOT) {
     }
   }
   for (const g of globs) walk(resolve(root, g))
-  return names
+  return pkgs
 }
 
 /** Package names a changeset's frontmatter declares. */
@@ -133,6 +140,52 @@ export function fixChangeset(md, known) {
   return { text, fixed, unresolved }
 }
 
+/**
+ * Rewrite a changeset's frontmatter so no line names a PRIVATE package.
+ * A private package is never published (`privatePackages.version: false` in
+ * .changeset/config.json), so naming it bumps nothing: its change ships only
+ * through the public packages that bundle it. Each private line is replaced by
+ * its bundle owners at the same bump (a package already declared keeps the
+ * higher bump); a private package nothing bundles is dropped. Pure.
+ *
+ * @param {string} md changeset markdown
+ * @param {Map<string, string[]>} owners private name → bundle owners
+ * @param {Set<string>} privateNames every private workspace package
+ */
+export function retargetPrivatePackages(md, owners, privateNames) {
+  const fm = /^(---\r?\n)([\s\S]*?)(\r?\n---)/.exec(md)
+  const retargeted = []
+  if (!fm) return { text: md, retargeted }
+  const rank = { patch: 0, minor: 1, major: 2 }
+  const bumps = new Map()
+  const order = []
+  const add = (name, bump) => {
+    if (!bumps.has(name)) order.push(name)
+    const prev = bumps.get(name)
+    if (prev === undefined || rank[bump] > rank[prev]) bumps.set(name, bump)
+  }
+  const other = []
+  for (const line of fm[2].split('\n')) {
+    const m = /^\s*["']?([^"':]+?)["']?\s*:\s*(major|minor|patch)\s*$/.exec(line)
+    if (!m) {
+      other.push(line)
+      continue
+    }
+    const name = m[1].trim()
+    if (!privateNames.has(name)) {
+      add(name, m[2])
+      continue
+    }
+    const to = owners.get(name) ?? []
+    retargeted.push({ from: name, to })
+    for (const owner of to) add(owner, m[2])
+  }
+  if (retargeted.length === 0) return { text: md, retargeted }
+  const body = [...order.map((n) => `"${n}": ${bumps.get(n)}`), ...other.filter((l) => l.trim())].join('\n')
+  const text = md.slice(0, fm.index) + fm[1] + body + fm[3] + md.slice(fm.index + fm[0].length)
+  return { text, retargeted }
+}
+
 const BUMP_LINE = /^\s*["']?[^"':]+["']?\s*:\s*(major|minor|patch)\s*$/
 const BUMP_RANK = { patch: 0, minor: 1, major: 2 }
 
@@ -190,7 +243,10 @@ export function mergeFrontmatterBlocks(md) {
 
 function main(argv) {
   const fix = argv.includes('--fix')
-  const known = workspacePackages()
+  const pkgJsons = workspacePackageJsons()
+  const known = new Set(pkgJsons.map((pkg) => pkg.name))
+  const privateNames = new Set(pkgJsons.filter((pkg) => pkg.private === true).map((pkg) => pkg.name))
+  const owners = computeBundleOwners(pkgJsons)
   if (known.size === 0) {
     console.error('Found no workspace packages — refusing to pass vacuously.')
     return 1
@@ -230,6 +286,27 @@ function main(argv) {
         md = text
         healed += fixed.length
         for (const { from, to } of fixed) console.log(`✎ .changeset/${f}: "${from}" → "${to}"`)
+      }
+    }
+
+    {
+      const { text, retargeted } = retargetPrivatePackages(md, owners, privateNames)
+      for (const { from, to } of retargeted) {
+        const where = to.length ? `its bundle owner(s) ${to.map((n) => `"${n}"`).join(', ')}` : 'nothing (no public package bundles it)'
+        if (fix) {
+          console.log(`✎ .changeset/${f}: private "${from}" → ${where}`)
+          healed++
+        } else {
+          console.error(
+            `✗ .changeset/${f}: "${from}" is private, so naming it bumps nothing. ` +
+              `Name ${where} instead. (run with --fix)`,
+          )
+          bad++
+        }
+      }
+      if (fix && retargeted.length) {
+        writeFileSync(path, text)
+        md = text
       }
     }
 

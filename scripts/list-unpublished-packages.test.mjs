@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { isPublished, listUnpublished, listUnpublishedSettled, workspaceGlobs } from './list-unpublished-packages.mjs'
+import { isPublished, listNewNames, listUnpublished, listUnpublishedSettled, nameExists, workspaceGlobs } from './list-unpublished-packages.mjs'
 
 const respond = (status) => async () => ({ status })
 
@@ -60,4 +60,30 @@ test('listUnpublishedSettled: nothing pending → no wait', async () => {
   const pending = await listUnpublishedSettled([{ name: 'a', version: '1' }], { fetchImpl: respond(200), sleep: async (ms) => { sleeps.push(ms) }, log: () => {} })
   assert.deepEqual(pending, [])
   assert.deepEqual(sleeps, [])
+})
+
+test('nameExists: HEAD on the package document; 200 → true, 404 → false, else null', async () => {
+  const seen = []
+  const fetchImpl = async (url, init) => {
+    seen.push([url, init.method])
+    return { status: url.endsWith('cli') ? 200 : url.endsWith('sdk') ? 404 : 503 }
+  }
+  assert.equal(await nameExists({ name: '@agentproto/cli' }, fetchImpl), true)
+  assert.equal(await nameExists({ name: '@agentproto/sdk' }, fetchImpl), false)
+  assert.equal(await nameExists({ name: '@agentproto/flaky' }, fetchImpl), null)
+  assert.deepEqual(seen[0], ['https://registry.npmjs.org/@agentproto%2fcli', 'HEAD'])
+})
+
+test('listNewNames: only names npm answers 404 for (an unknown answer is not reported as new)', async () => {
+  const fetchImpl = async (url) => ({ status: url.includes('sdk') || url.includes('harness-codex') ? 404 : url.includes('flaky') ? 500 : 200 })
+  const fresh = await listNewNames(
+    [
+      { name: '@agentproto/sdk', version: '0.1.0' },
+      { name: '@agentproto/cli', version: '1.42.0' },
+      { name: '@agentproto/harness-codex', version: '0.2.0' },
+      { name: '@agentproto/flaky', version: '1.0.0' },
+    ],
+    fetchImpl,
+  )
+  assert.deepEqual(fresh.map((p) => p.name), ['@agentproto/harness-codex', '@agentproto/sdk'])
 })

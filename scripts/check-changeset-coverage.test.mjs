@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  bundledPrivatePackageMap,
+  bundleOwnerMap,
+  changedBundledPackages,
+  changedReleaseTargets,
   changedPublishablePackages,
+  isBundleAffecting,
   isPublishAffecting,
   publishablePackageMap,
   workspacePackageDirs,
@@ -214,4 +219,88 @@ test('workspacePackageDirs walks grouping dirs, stops at package dirs, skips nod
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+// A workspace where most code is private and bundled into public packages:
+// cli bundles runtime (devDependency), runtime pulls sandbox; billing-postgres
+// is private and bundled by nothing.
+const BUNDLED = {
+  'packages/cli': { name: '@agentproto/cli', files: ['dist'], devDependencies: { '@agentproto/runtime': 'workspace:*' } },
+  'packages/runtime': { name: '@agentproto/runtime', private: true, dependencies: { '@agentproto/sandbox': 'workspace:*' } },
+  'packages/sandbox': { name: '@agentproto/sandbox', private: true },
+  'packages/billing-postgres': { name: '@agentproto/billing-postgres', private: true },
+  'adapters/codex': { name: '@agentproto/harness-codex', files: ['dist'], devDependencies: { '@agentproto/sandbox': 'workspace:*' } },
+}
+
+test('a src change in a private bundled package requires its bundle owners (the post-flip runtime fix)', () => {
+  const root = fixtureWorkspace(BUNDLED)
+  try {
+    // Before this rule, a private package was skipped: a runtime fix needed no
+    // changeset and the CLI that bundles it was never republished.
+    const targets = changedReleaseTargets(['packages/runtime/src/session-spawn.ts'], { root })
+    assert.deepEqual([...targets], ['@agentproto/cli'])
+    // sandbox is reached through runtime (cli) and directly (harness-codex).
+    const viaSandbox = changedReleaseTargets(['packages/sandbox/src/index.ts'], { root })
+    assert.deepEqual([...viaSandbox].sort(), ['@agentproto/cli', '@agentproto/harness-codex'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('tests, docs and README of a private package, and a private package nothing bundles, need nothing', () => {
+  const root = fixtureWorkspace(BUNDLED)
+  try {
+    const targets = changedReleaseTargets(
+      [
+        'packages/runtime/src/__tests__/spawn.test.ts',
+        'packages/runtime/README.md',
+        'packages/runtime/docs/notes.md',
+        'packages/billing-postgres/src/store.ts',
+      ],
+      { root },
+    )
+    assert.equal(targets.size, 0)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('public changes and private changes add up, without duplicates', () => {
+  const root = fixtureWorkspace(BUNDLED)
+  try {
+    const targets = changedReleaseTargets(['packages/cli/src/cli.ts', 'packages/runtime/package.json'], { root })
+    assert.deepEqual([...targets], ['@agentproto/cli'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('bundleOwnerMap / bundledPrivatePackageMap read the workspace graph', () => {
+  const root = fixtureWorkspace(BUNDLED)
+  try {
+    const owners = bundleOwnerMap(root)
+    assert.deepEqual(Object.fromEntries(owners), {
+      '@agentproto/runtime': ['@agentproto/cli'],
+      '@agentproto/sandbox': ['@agentproto/cli', '@agentproto/harness-codex'],
+    })
+    assert.deepEqual(Object.fromEntries(bundledPrivatePackageMap(root, owners)), {
+      'packages/runtime/': '@agentproto/runtime',
+      'packages/sandbox/': '@agentproto/sandbox',
+    })
+    assert.deepEqual(
+      [...changedBundledPackages(['packages/sandbox/src/a.ts', 'packages/cli/src/b.ts'], bundledPrivatePackageMap(root, owners))],
+      ['@agentproto/sandbox'],
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('isBundleAffecting: package.json and non-test src only', () => {
+  assert.equal(isBundleAffecting('package.json'), true)
+  assert.equal(isBundleAffecting('src/index.ts'), true)
+  assert.equal(isBundleAffecting('src/__tests__/a.test.ts'), false)
+  assert.equal(isBundleAffecting('README.md'), false)
+  assert.equal(isBundleAffecting('CHANGELOG.md'), false)
+  assert.equal(isBundleAffecting('docs/a.md'), false)
 })
