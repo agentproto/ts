@@ -246,12 +246,12 @@ export function toResourcePermissions(
  *  `microphone`, `geolocation`, `clipboardWrite`): a view that talks to a
  *  Bluetooth or HID device, reads a gamepad or goes fullscreen is blocked by the
  *  default Permissions Policy of a sandboxed iframe until the host delegates the
- *  feature. Same rule as the spec's keys: an (empty) object under the name in
+ *  feature. `usb` and `serial` are left out on purpose: nothing asks for them yet. Same rule as the spec's keys: an (empty) object under the name in
  *  `_meta.ui.permissions` asks for it, nothing is delegated otherwise. */
 const DEVICE_PERMISSION_KEYS = ["bluetooth", "hid", "gamepad", "fullscreen"] as const
 
 /** The `allow` attribute for a view: the spec's permissions, then the device ones it declared. */
-export function buildViewAllow(permissions: Record<string, unknown> | undefined): string {
+function buildViewAllow(permissions: Record<string, unknown> | undefined): string {
   const parts = [buildAllowAttribute(toResourcePermissions(permissions))].filter(Boolean)
   for (const key of DEVICE_PERMISSION_KEYS) {
     const value = permissions?.[key]
