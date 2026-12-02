@@ -700,7 +700,7 @@ export interface PushHarness {
   session: SessionDouble
   subscribe(subject: string, daemonIdx?: number, until?: SentinelSpec["until"], types?: string[]): Promise<Sentinel>
   /** Subscribe a sentinel to the generic signed-webhook feed `hook:<name>`. */
-  subscribeGeneric(name: string, daemonIdx?: number): Promise<Sentinel>
+  subscribeGeneric(name: string, daemonIdx?: number, targetSessionId?: string): Promise<Sentinel>
   /** Route key and secret of the generic feed `hook:<name>`. */
   genericHook(name: string, daemonIdx?: number): { routeKey: string; secret: string } | undefined
   /** POST one delivery of the generic feed through the edge. `sign: false` omits the signature;
@@ -768,12 +768,12 @@ export async function createPushHarness(opts: PushHarnessOptions = {}): Promise<
       const handle = await d.provider.create(spec, deliveryPreferenceFor(d.provider, 15_000))
       return d.store.create({ spec, provider: "webhook", handle })
     },
-    async subscribeGeneric(name, daemonIdx = 0) {
+    async subscribeGeneric(name, daemonIdx = 0, targetSessionId) {
       const d = daemons[daemonIdx]!
       const spec: SentinelSpec = {
         match: singleMatch(`hook:${name}`),
         until: { kind: "never" },
-        target: { kind: "session", sessionId, urgency: "next-turn" },
+        target: { kind: "session", sessionId: targetSessionId ?? sessionId, urgency: "next-turn" },
         provider: GENERIC_WEBHOOK_SLUG,
       }
       const sentinelId = `sen_${randomUUID().slice(0, 8)}`

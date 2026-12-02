@@ -67,6 +67,9 @@ async function handleProviderOwnedInbound(
     .list()
     .filter(s => s.provider !== WEBHOOK_SLUG && s.handle.state?.hookKey === hookKey)
   let failure: SentinelInboundResult | null = null
+  // Several sentinels may share one hook key (a shared feed): each one that
+  // verifies gets its own parsed events, none is starved by an earlier one.
+  const accepted: Array<{ sentinel: Sentinel; events: readonly SentinelEvent[] }> = []
   for (const sentinel of bound) {
     const provider = await deps.resolveProvider(sentinel.provider)
     if (!provider?.parseInbound) continue
@@ -75,10 +78,22 @@ async function handleProviderOwnedInbound(
       failure ??= failureResult(parsed.reason)
       continue
     }
-    if (parsed.events.length === 0) return { status: 200, body: { ok: true, action: "ignored", events: 0 } }
-    return deliverAll([sentinel], parsed.events, deps)
+    accepted.push({ sentinel, events: parsed.events })
   }
-  return failure
+  if (accepted.length === 0) return failure
+  if (accepted.every(a => a.events.length === 0)) return { status: 200, body: { ok: true, action: "ignored", events: 0 } }
+  let delivered = 0
+  let failed = false
+  let events = 0
+  for (const a of accepted) {
+    if (a.events.length === 0) continue
+    events += a.events.length
+    const result = await deps.runtime.deliverPushed(a.sentinel.id, a.events)
+    delivered += result.delivered
+    if (result.failed) failed = true
+  }
+  if (failed) return { status: 500, body: { error: "delivery_failed" } }
+  return { status: 200, body: { ok: true, events, sentinels: accepted.length, delivered } }
 }
 
 /** `null` = `hookKey` is not a known sentinel hook (the caller answers a

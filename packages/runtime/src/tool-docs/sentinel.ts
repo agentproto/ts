@@ -157,7 +157,7 @@ export const sentinelToolDoc = defineToolFamilyDoc({
           label: "See which providers exist and which are ready",
           args: {},
           outcome:
-            "Returns an array of providers (`local-gh`, `webhook`, `agentpush`, `session`) with `status`, `info.capabilities` and, when not operational, `info.readiness.reason`.",
+            "Returns an array of providers (`local-gh`, `webhook`, `agentpush`, `generic-webhook`, `session`) with `status`, `info.capabilities` and, when not operational, `info.readiness.reason`.",
         },
       ],
       returns: "Per provider: `slug`, `status` (`supported`, `available` or `ready`), `info.capabilities` and `info.readiness`.",

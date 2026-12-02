@@ -26,7 +26,10 @@
  *   - the body is a JSON object.
  *
  * Subjects: `hook:<name>` (`hook:<name>*` and `hook:<name>#<ref>` also match
- * the feed). The route key and secret live in the feed registry (0600).
+ * the feed). The route key and secret live in the feed registry
+ * (`sentinel-feeds.json`, mode 0600, `subscription.secret`): that file is where
+ * the operator reads the secret to configure the emitter; it is never put in a
+ * handle or a tool output.
  */
 
 import { randomBytes } from "node:crypto"
@@ -75,6 +78,8 @@ export interface GenericWebhookSentinelProvider extends SentinelProviderHandle {
    *  `createDeliverySupervisor({ lastIngressAt })`). In memory: after a restart
    *  the supervisor falls back to the time the feed was first watched. */
   lastIngressAt(feed: Pick<FeedRecord, "key">): number | undefined
+  /** Public origin the emitter must be pointed at changed: the next `create` refreshes the stored one. */
+  setOrigin(origin: string): void
 }
 
 function headerValue(headers: Record<string, string | string[] | undefined>, name: string): string | undefined {
@@ -88,6 +93,7 @@ export function genericWebhookSentinelProvider(opts: GenericWebhookProviderOptio
   const nowMs = opts.nowMs ?? Date.now
   const feeds = (): FeedRegistry => opts.feeds ?? getSharedFeedRegistry()
   const lastIngress = new Map<string, number>()
+  let origin = opts.origin
 
   const routeKeyOf = (handle: SentinelHandle): string | undefined => {
     const k = handle.state?.hookKey
@@ -137,12 +143,13 @@ export function genericWebhookSentinelProvider(opts: GenericWebhookProviderOptio
       const reg = feeds()
       return reg.withLock(feedKey, async () => {
         const feed = reg.ensure(feedKey)
-        const sub = feed.subscription ?? {
+        const sub = feed.subscription ? { ...feed.subscription } : {
           routeKey: randomBytes(16).toString("hex"),
           hookId: 0,
           secret: randomBytes(32).toString("hex"),
-          origin: opts.origin ?? "",
+          origin: origin ?? "",
         }
+        if (origin && sub.origin !== origin) sub.origin = origin
         const subscribers = ctx?.sentinelId && !feed.subscribers.includes(ctx.sentinelId) ? [...feed.subscribers, ctx.sentinelId] : feed.subscribers
         reg.put({ ...feed, subscription: sub, subscribers })
         return {
@@ -234,5 +241,8 @@ export function genericWebhookSentinelProvider(opts: GenericWebhookProviderOptio
     },
 
     lastIngressAt: feed => lastIngress.get(feed.key),
+    setOrigin(next) {
+      origin = next
+    },
   }
 }
