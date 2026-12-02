@@ -50,6 +50,7 @@ vi.mock("../protocol/acp-client.js", () => ({
 }))
 
 import { createAgentCliRuntime } from "../define-agent-cli.js"
+import { createAcpProtocolArm } from "../protocol/acp-client.js"
 
 const baseDef: AgentCliDefinition = {
   name: "fake",
@@ -74,6 +75,7 @@ describe("AgentCliRuntimeSession — steering passthrough", () => {
   beforeEach(() => {
     armSteer = undefined
     armSteeringSupported = undefined
+    vi.mocked(createAcpProtocolArm).mockClear()
   })
 
   it("exposes steer + steeringSupported and delegates to the arm", async () => {
@@ -91,6 +93,27 @@ describe("AgentCliRuntimeSession — steering passthrough", () => {
     const session = await createAgentCliRuntime(baseDef).start({ cwd: "/tmp" })
     expect(session.steeringSupported).toBe(false)
     expect(await session.steer!("x")).toBe("unsupported")
+  })
+
+  it("forwards capabilities.steeringViaConcurrentPrompt to the ACP arm", async () => {
+    armSteer = vi.fn(async () => "steered" as const)
+    armSteeringSupported = true
+    const def = {
+      ...baseDef,
+      capabilities: { steeringViaConcurrentPrompt: true },
+    } as AgentCliDefinition
+    await createAgentCliRuntime(def).start({ cwd: "/tmp" })
+    expect(vi.mocked(createAcpProtocolArm)).toHaveBeenCalledWith(
+      expect.objectContaining({ concurrentPromptSteering: true }),
+    )
+  })
+
+  it("does not opt into concurrent-prompt steering unless the manifest declares it", async () => {
+    armSteer = vi.fn(async () => "steered" as const)
+    armSteeringSupported = true
+    await createAgentCliRuntime(baseDef).start({ cwd: "/tmp" })
+    const arg = vi.mocked(createAcpProtocolArm).mock.calls.at(-1)?.[0] as Record<string, unknown>
+    expect(arg.concurrentPromptSteering).toBeUndefined()
   })
 
   it("omits both for an arm without steer", async () => {

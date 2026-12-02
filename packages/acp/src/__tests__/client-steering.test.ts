@@ -15,6 +15,8 @@ const SESSION_ID = "sess-steer"
 
 interface FakeAgent {
   steerCalls: Array<{ method: string; params: Record<string, unknown> }>
+  /** Every `session/prompt` content array the agent received, in order. */
+  promptCalls: unknown[]
   /** What the next `_session/steering` resolves to (or a throw). */
   nextOutcome: string | Error
   releasePrompt(): void
@@ -23,7 +25,15 @@ interface FakeAgent {
 function startFakeAgent(opts: { advertise: boolean }) {
   const toAgent = new TransformStream<Uint8Array, Uint8Array>()
   const toClient = new TransformStream<Uint8Array, Uint8Array>()
-  const agent: FakeAgent = { steerCalls: [], nextOutcome: "injected", releasePrompt: () => {} }
+  const releases: Array<() => void> = []
+  const agent: FakeAgent = {
+    steerCalls: [],
+    promptCalls: [],
+    nextOutcome: "injected",
+    releasePrompt: () => {
+      for (const release of releases.splice(0)) release()
+    },
+  }
   const conn = new AgentSideConnection(
     () => ({
       async initialize() {
@@ -39,9 +49,10 @@ function startFakeAgent(opts: { advertise: boolean }) {
       async authenticate() {
         return {}
       },
-      async prompt() {
+      async prompt(params: { prompt?: unknown }) {
+        agent.promptCalls.push(params.prompt)
         await new Promise<void>(resolve => {
-          agent.releasePrompt = resolve
+          releases.push(resolve)
         })
         return { stopReason: "end_turn" }
       },
@@ -144,6 +155,54 @@ describe("createAcpClient — steering", () => {
     expect(await s2.steer("hi")).toBe("steered")
     on.agent.releasePrompt()
     await t2
+  })
+})
+
+describe("createAcpClient — concurrent-prompt steering", () => {
+  // Some ACP servers (opencode) do not implement the `_session/steering`
+  // extension but DO fold a user message that arrives mid-turn into the
+  // running loop at its next step. For those the adapter opts in to
+  // `concurrentPromptSteering`, which makes a second `session/prompt` the
+  // steer vehicle instead of `_session/steering`.
+  it("sends a second session/prompt (not _session/steering) and reports steered", async () => {
+    const { agent, clientStreams } = startFakeAgent({ advertise: false })
+    const client = await createAcpClient({ ...clientStreams, concurrentPromptSteering: true })
+    // Effective capability: the runtime gates steering on this flag, so an
+    // opted-in concurrent-prompt harness must report true even though it
+    // never advertised the extension.
+    expect(client.steeringSupported).toBe(true)
+    const session = await client.newSession({ cwd: "/tmp" })
+    expect(session.steeringSupported).toBe(true)
+    const turn = drain(session.prompt({ messages: [{ type: "text", text: "long task" }] }))
+    await tick()
+    expect(await session.steer("stop doing X, do Y")).toBe("steered")
+    // The concurrent prompt travels over the wire asynchronously.
+    await tick()
+    // The steering extension was never used...
+    expect(agent.steerCalls).toEqual([])
+    // ...and the correction went out as a plain, concurrent prompt.
+    expect(agent.promptCalls).toEqual([
+      [{ type: "text", text: "long task" }],
+      [{ type: "text", text: "stop doing X, do Y" }],
+    ])
+    agent.releasePrompt()
+    await turn
+  })
+
+  it("refuses locally (promptRequired) when no host turn is in flight", async () => {
+    const { agent, clientStreams } = startFakeAgent({ advertise: false })
+    const client = await createAcpClient({ ...clientStreams, concurrentPromptSteering: true })
+    const session = await client.newSession({ cwd: "/tmp" })
+    expect(await session.steer("hi")).toBe("promptRequired")
+    expect(agent.promptCalls).toEqual([])
+  })
+
+  it("without the opt-in, a non-advertising agent still reports steering unsupported", async () => {
+    const { clientStreams } = startFakeAgent({ advertise: false })
+    const client = await createAcpClient(clientStreams)
+    expect(client.steeringSupported).toBe(false)
+    const session = await client.newSession({ cwd: "/tmp" })
+    expect(session.steeringSupported).toBe(false)
   })
 })
 

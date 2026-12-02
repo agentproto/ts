@@ -1337,6 +1337,9 @@ async function buildProtocolArm(
         clientInfo: { name: def.id, version: def.version },
         requestedMode,
         ...(permissionHold ? { permissionHold: true } : {}),
+        ...(def.capabilities?.steeringViaConcurrentPrompt
+          ? { concurrentPromptSteering: true }
+          : {}),
       })
     case "mcp":
       throw new Error("createAgentCliRuntime: mcp protocol arm not yet implemented")

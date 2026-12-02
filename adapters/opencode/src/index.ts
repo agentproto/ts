@@ -371,6 +371,14 @@ export const opencode: AgentCliHandle = defineHarness({
     // itself eagerly for this adapter (G5, sess_cfa279bb). Explicit false so
     // the intent is visible; absent would mean the same thing.
     deferredToolDiscovery: false,
+    // opencode's ACP server does not implement the `_session/steering`
+    // extension, but it folds a user message that arrives during a running
+    // turn into that turn at its next step: `session/prompt` persists the
+    // message and the running loop re-reads messages between steps, so a
+    // concurrent `session/prompt` is a valid mid-turn steer (verified against
+    // opencode 1.19.6, session/prompt.ts + run-state.ts ensureRunning). Opt in
+    // so the daemon's steer path injects instead of queueing until turn end.
+    steeringViaConcurrentPrompt: true,
     // AIP-72 section 9: no native memory projection here, the in-force
     // memory digest rides the declared system-prompt channel at spawn.
     memory: { inject: "system-prompt", capture: "none" },

@@ -186,6 +186,14 @@ export interface AcpProtocolOptions {
    * set. Default false (unchanged: requests are auto-answered in-arm).
    */
   permissionHold?: boolean
+  /**
+   * Opt into mid-turn steering via a concurrent `session/prompt` for a
+   * harness that does not advertise the ACP `_session/steering` extension
+   * but folds a mid-turn user message into its running turn (opencode).
+   * Forwarded to `createAcpClient({ concurrentPromptSteering })`; wired from
+   * the manifest `capabilities.steeringViaConcurrentPrompt`. Default false.
+   */
+  concurrentPromptSteering?: boolean
 }
 
 export function createAcpProtocolArm(
@@ -253,6 +261,9 @@ export function createAcpProtocolArm(
         // Permission-hold mode: surface + park requests for the daemon inbox
         // instead of auto-answering them in-arm (see AcpProtocolOptions).
         ...(options.permissionHold ? { permissionHold: true } : {}),
+        // Opt-in mid-turn steering via a concurrent prompt (see
+        // AcpProtocolOptions); off unless the manifest declares it.
+        ...(options.concurrentPromptSteering ? { concurrentPromptSteering: true } : {}),
         // Wire the permission handler so the agent's `session/request_permission`
         // callbacks get a real answer instead of bubbling up as
         // "AcpClient.requestPermission: no handler configured" → which

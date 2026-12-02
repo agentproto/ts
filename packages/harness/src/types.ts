@@ -501,6 +501,17 @@ export interface AgentCliCapabilities {
    */
   typed_prompts?: boolean
   /**
+   * ACP-only: the harness does not advertise the `_session/steering`
+   * extension but DOES fold a user message that arrives during a running
+   * turn into that turn at its next step, so a concurrent `session/prompt`
+   * is a valid mid-turn steer. Declaring this makes the ACP arm pass
+   * `concurrentPromptSteering` to `@agentproto/acp/client`; the daemon's
+   * steer path (`agent_prompt` with the steer option) then injects instead of
+   * queueing. Verified for opencode's ACP server. Absent ⇒ false (the arm
+   * keeps reporting `"unsupported"` for a non-advertising agent).
+   */
+  steeringViaConcurrentPrompt?: boolean
+  /**
    * Native hook callbacks this harness exposes (AIP-71). Metadata
    * only: declaring an entry never installs a handler. Define-agent-cli and
    * the markdown manifest both validate each entry, including the rule that
