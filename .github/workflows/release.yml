@@ -202,7 +202,6 @@ jobs:
   #                     (scripts/npm-trust-setup.mjs), and npm >= 11.15.
   #   stage           - reserved for staged publishing with one batch approval
   #                     on npmjs.com; refused until it is implemented.
-  # Plan: .plans/npm-publishing-2027/PLAN.md in agentik-studio.
   publish:
     name: Publish to npm
     needs: gate
