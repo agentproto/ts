@@ -10026,6 +10026,7 @@ code { color: #9ad; }
             ? { replyToUnverified: true }
             : { unverified: true }
           : {}),
+        ...(decision.rule === EXTERNAL_INBOUND_RULE ? { recipientUnverified: true } : {}),
       })
     } catch (err) {
       writeLedger("dropped")

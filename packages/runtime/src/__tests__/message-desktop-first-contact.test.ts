@@ -91,6 +91,18 @@ describe("first message to a Claude Desktop conversation", () => {
     expect(r.body.error ?? r.body.code).toMatch(/forbidden_recipient/)
   })
 
+  it("a non-root session sharing the row's workspace slug is admitted", async () => {
+    const registry = world()
+    registry.touchExternal({ id: "cc:ws-chat", host: "claude-desktop", workspaceSlug: "ws-a" })
+    const brain = spawn(registry, "ws-a", "brain")
+    const child = spawn(registry, "ws-a", "child", brain.id)
+    const r = await send(registry, child.id, { to: "cc:ws-chat", text: "hello" })
+    expect(r.isError).toBe(false)
+    expect(r.body.recipientUnverified).toBe(true)
+    const other = spawn(registry, "ws-b", "other", brain.id)
+    expect((await send(registry, other.id, { to: "cc:ws-chat", text: "hello" })).isError).toBe(true)
+  })
+
   it("an unverified external sender is not admitted by this rule", () => {
     const registry = world()
     const chat = registry.get(CHAT)!

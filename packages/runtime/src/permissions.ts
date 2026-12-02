@@ -795,8 +795,9 @@ function decideMessage(
   // A first message to a Claude Desktop conversation row. Those rows are
   // created by the chat's own hooks with no owner and no workspace slug, so no
   // tree or workspace relation can ever hold. A VERIFIED session may write to
-  // them when it is a root session (the operator's own) or shares a non-empty
-  // workspace slug with the row. The recipient is unverified, so the message
+  // them when it is a root session (no parent: the operator's own, but also
+  // daemon-spawned roots such as workflow or cron runs, in any workspace) or
+  // shares a non-empty workspace slug with the row. The recipient is unverified, so the message
   // is capped at steer (decideInterrupt). An explicit deny still wins.
   if (
     principal.kind === "session" &&
