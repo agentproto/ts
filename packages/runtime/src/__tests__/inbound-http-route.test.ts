@@ -562,6 +562,9 @@ describe("inbound journal + persisted dedup", () => {
         journal.record({ ts: now, route: "/inbound/x", id: `delivery-${i}`, status: 200, cause: "ok", origin: "none", latencyMs: 1 })
       }
       expect(statSync(filePath).size).toBeLessThanOrEqual(4_000)
+      // one more append after compaction: still within the cap (meta line counted)
+      journal.record({ ts: now, route: "/inbound/x", id: "after", status: 200, cause: "ok", origin: "none", latencyMs: 1 })
+      expect(statSync(filePath).size).toBeLessThanOrEqual(4_000)
       expect(journal.window().coversSince).toBeGreaterThan(now)
       expect(journal.classify("delivery-299", now).class).toBe("seen")
       expect(journal.classify("delivery-0", now).class).toBe("unknown")

@@ -148,18 +148,19 @@ export function createInboundJournal(opts?: InboundJournalOptions): InboundJourn
     // 3. Last resort: even compacted, still too big. Drop oldest down to a low
     //    watermark (hysteresis, so we don't rewrite on every request) and say
     //    so by moving the window. Driven by the real serialized size.
+    const metaBytes = (): number => Buffer.byteLength(JSON.stringify({ meta: true, coversSince })) + 1
     const sizes = entries.map(e => Buffer.byteLength(JSON.stringify(e)) + 1)
-    let total = sizes.reduce((a, b) => a + b, 0)
+    let total = metaBytes() + sizes.reduce((a, b) => a + b, 0)
+    let drop = 0
     if (total > maxBytes) {
       const target = Math.floor(maxBytes * 0.8)
-      let drop = 0
       while (drop < entries.length && total > target) total -= sizes[drop++]!
-      const dropped = entries.slice(0, drop)
+      const last = entries[drop - 1]
       entries = entries.slice(drop)
-      const last = dropped[dropped.length - 1]
       if (last) coversSince = Math.max(coversSince, last.ts + 1)
     }
-    bytes = entries.reduce((n, e) => n + Buffer.byteLength(JSON.stringify(e)) + 1, 0)
+    // Real on-disk size: entries plus the meta header line.
+    bytes = sizes.slice(drop).reduce((a, b) => a + b, 0) + metaBytes()
     rewrite()
   }
 
