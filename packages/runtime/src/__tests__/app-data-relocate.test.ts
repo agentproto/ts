@@ -20,6 +20,12 @@ import {
 } from "../app-data-relocate.js"
 import { createAppRegistry } from "../app-registry.js"
 import { initDataRoot } from "../app-data-markers.js"
+import { registerAppDataTools } from "../app-data.js"
+import { registerAppDataRelocateTools } from "../app-data-relocate.js"
+import { HOST_CALLER } from "../caller-scope.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 const APP_ID = "@test/relocate-app"
 
@@ -310,5 +316,46 @@ describe("purgeAppData", () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.deleted).toBe(false)
+  })
+})
+
+/** Build an MCP server exposing BOTH the data plane and the relocation tools,
+ *  so the round trip is exercised the way an operator/agent does. */
+async function dataPlaneClient(registry: ReturnType<typeof createAppRegistry>) {
+  const server = new McpServer({ name: "app-data-relocate-test-server", version: "0.0.0" })
+  registerAppDataTools(server, { appRegistry: registry, callerScope: HOST_CALLER })
+  registerAppDataRelocateTools(server, { appRegistry: registry })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  await server.connect(serverTransport)
+  const client = new Client({ name: "app-data-relocate-test-client", version: "0.0.0" })
+  await client.connect(clientTransport)
+  return client
+}
+
+function toolJson(result: unknown): any {
+  const content = (result as { content?: Array<{ type: string; text?: string }> }).content
+  const text = content?.find(c => c.type === "text")?.text
+  if (!text) throw new Error("tool returned no text content")
+  return JSON.parse(text)
+}
+
+describe("relocation through the data plane (end to end)", () => {
+  it("app_data_read is identical after relocate, and again after rollback", async () => {
+    const { sourceDataDir } = await setupApp()
+    const client = await dataPlaneClient(appRegistry)
+    const before = toolJson(await client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "state.json" } }))
+    expect(before.content).toEqual({ seq: 1 })
+
+    const target = await targetUnder("e2e-root")
+    const moved = toolJson(await client.callTool({ name: "app_data_relocate", arguments: { appId: APP_ID, to: target } }))
+    expect(moved.ok).toBe(true)
+    const atTarget = toolJson(await client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "state.json" } }))
+    expect(atTarget.content).toEqual(before.content)
+
+    const rolled = toolJson(await client.callTool({ name: "app_data_relocate", arguments: { appId: APP_ID, rollback: true } }))
+    expect(rolled.ok).toBe(true)
+    const back = toolJson(await client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "state.json" } }))
+    expect(back.content).toEqual(before.content)
+    expect(appRegistry.getApp(APP_ID)!.dataDir).toBe(sourceDataDir)
   })
 })

@@ -408,7 +408,9 @@ export interface ResolveRelocationTargetInput {
  *  `<data root>/<encoded id>`). */
 export function resolveRelocationTarget(input: ResolveRelocationTargetInput): string {
   if (input.to !== undefined && input.to.trim() !== "") {
-    const expanded = expandAppDataPlanPath(input.to)
+    // Only a `~` path is home-relative; a plain relative path is cwd-relative
+    // (the operator typed it in a shell), unlike the config keys.
+    const expanded = input.to.startsWith("~") ? expandAppDataPlanPath(input.to) : input.to
     return isAbsolute(expanded) ? resolve(expanded) : resolve(process.cwd(), expanded)
   }
   return configuredAppDataDir(input.app.appId) ?? appDataPlanDir(input.app.appId)
@@ -510,6 +512,14 @@ export async function relocateAppData(deps: RelocationDeps, input: RelocateInput
   const target = resolveRelocationTarget({ app, ...(input.to !== undefined ? { to: input.to } : {}) })
   if (target === fromDataDir) {
     return { ok: false, error: `app "${app.appId}"'s data dir already is "${target}"; nothing to relocate.` }
+  }
+  if (isInside(target, fromDataDir) || isInside(fromDataDir, target)) {
+    return {
+      ok: false,
+      error:
+        `the target "${target}" and the source "${fromDataDir}" overlap (one is inside the other); ` +
+        "a relocation cannot copy a tree into itself.",
+    }
   }
   const dataLocation = await checkDataLocation(target, { appDir: app.dir })
   if (!dataLocation.ok) return { ok: false, error: dataLocation.message }
@@ -900,7 +910,8 @@ function backupRootConfigured(): boolean {
 
 export async function purgeAppData(deps: PurgeDeps, input: PurgeInput): Promise<PurgeResult> {
   const { appRegistry } = deps
-  const target = resolve(expandAppDataPlanPath(input.path))
+  const expanded = input.path.startsWith("~") ? expandAppDataPlanPath(input.path) : input.path
+  const target = resolve(expanded)
   if (!existsSync(target)) {
     return { ok: true, path: target, deleted: false }
   }
