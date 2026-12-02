@@ -556,6 +556,12 @@ export interface AcpClientSession {
    * Never sends at all unless OUR `prompt()` is in flight, so it can't start
    * a detached turn the host never sees or fold into an agent's autonomous
    * cycle. Never throws; see {@link SteerOutcome}.
+   *
+   * LOSSY ON LATE REJECTION for the concurrent-prompt path: the RPC stays
+   * open until the joined turn ends, so only a short ack window is awaited. A
+   * rejection inside it returns `"unsupported"` (the caller can queue it); a
+   * rejection after it is logged and the steer is lost, with no further
+   * signal. The `_session/steering` path is fully synchronous and not lossy.
    */
   steer(content: unknown): Promise<SteerOutcome>
   close(): Promise<void>
