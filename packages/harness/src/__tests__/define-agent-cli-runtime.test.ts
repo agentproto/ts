@@ -389,6 +389,31 @@ describe("createAgentCliRuntime(...).start() — requestedMode threading", () =>
   })
 })
 
+describe("createAgentCliRuntime(...).start() — canonical posture picks the plan-aware permission handler (#3084)", () => {
+  const claude = { ...minimalDef, id: "claude-code" } as AgentCliDefinition
+
+  beforeEach(() => {
+    capturedArmOptions = undefined
+  })
+
+  it("forwards requestedMode 'plan' for posture 'plan' on claude-code", async () => {
+    await createAgentCliRuntime(claude).start({ cwd: "/tmp", posture: "plan" })
+    expect(capturedArmOptions?.requestedMode).toBe("plan")
+  })
+
+  it("forwards requestedMode 'plan' for posture 'read-only' (mapped to plan)", async () => {
+    await createAgentCliRuntime(claude).start({ cwd: "/tmp", posture: "read-only" })
+    expect(capturedArmOptions?.requestedMode).toBe("plan")
+  })
+
+  it("does not force plan handling for accept-edits or an unset posture", async () => {
+    await createAgentCliRuntime(claude).start({ cwd: "/tmp", posture: "accept-edits" })
+    expect(capturedArmOptions?.requestedMode).toBeUndefined()
+    await createAgentCliRuntime(claude).start({ cwd: "/tmp" })
+    expect(capturedArmOptions?.requestedMode).toBeUndefined()
+  })
+})
+
 describe("createAgentCliRuntime(...).start() — apply:'config' mode threading (opencode-style)", () => {
   const defWithConfigMode: AgentCliDefinition = {
     ...minimalDef,
