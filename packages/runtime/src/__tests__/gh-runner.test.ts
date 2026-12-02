@@ -70,3 +70,14 @@ describe("reconcileGhRateLimit", () => {
     expect(await reconcileGhRateLimit(new EgressMeter())).toBe(false)
   })
 })
+
+describe("runGh abort", () => {
+  it("honours an AbortSignal", async () => {
+    fakeGh("sleep 5")
+    const ac = new AbortController()
+    const p = runGh(["api", "x"], { caller: "t", meter: new EgressMeter(), signal: ac.signal })
+    setTimeout(() => ac.abort(), 100)
+    const r = await p
+    expect(r.errorMessage).toBeDefined()
+  })
+})

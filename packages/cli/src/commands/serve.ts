@@ -240,6 +240,8 @@ export async function runServe(args: readonly string[]): Promise<number> {
       cwd,
       timeoutMs: 120_000,
       ...(opts?.env ? { env: opts.env } : {}),
+      ...(opts?.stdin !== undefined ? { input: opts.stdin } : {}),
+      ...(opts?.signal ? { signal: opts.signal } : {}),
     })
     if (r.errorCode) throw new Error(r.errorMessage ?? r.errorCode)
     return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr }

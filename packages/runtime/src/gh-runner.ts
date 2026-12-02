@@ -20,6 +20,8 @@ export interface RunGhOptions {
   /** Written to stdin then closed (keeps secrets out of argv). */
   input?: string
   timeoutMs?: number
+  /** Aborts the child. */
+  signal?: AbortSignal
   maxBuffer?: number
   meter?: EgressMeter
 }
@@ -45,6 +47,7 @@ export function runGh(args: readonly string[], opts: RunGhOptions): Promise<RunG
       {
         maxBuffer: opts.maxBuffer ?? 16 * 1024 * 1024,
         timeout: opts.timeoutMs ?? 30_000,
+        ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.cwd ? { cwd: opts.cwd } : {}),
         ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
       },
