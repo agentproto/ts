@@ -24,6 +24,7 @@ import { isAbsolute, join, resolve } from "node:path"
 import { parseRoutineManifest, type RoutineFrontmatter } from "@agentproto/routine"
 import type { CronScheduler, CronAction } from "./cron-scheduler.js"
 import { toAgentStartCall } from "./agent-start-schema.js"
+import type { HostEventRegistration } from "@agentproto/lifecycle"
 import { resolveRoutineEventBinding, type ResolvedEventBinding } from "./action-hooks/event-bindings.js"
 
 const JOB_LABEL_PREFIX = "routine:"
@@ -183,6 +184,8 @@ function actionSignature(schedule: ScheduleCronShape, action: CronAction): strin
 
 export function createRoutineRegistrar(opts: {
   workspace: string
+  /** Event registrations beyond the static host list (the events of installed apps). */
+  hostEvents?: () => readonly HostEventRegistration[]
   cronScheduler: CronScheduler
   dispatchTool: (name: string, inputs: Record<string, unknown>) => Promise<unknown>
   /** Called last on every reconcile; its return value is attached as `reactions`. */
@@ -247,7 +250,7 @@ export function createRoutineRegistrar(opts: {
         ) {
           let binding: ResolvedEventBinding
           try {
-            const resolved = resolveRoutineEventBinding(frontmatter)
+            const resolved = resolveRoutineEventBinding(frontmatter, opts.hostEvents?.())
             if (!resolved) {
               skipped.push({ id, reason: "schedule.kind 'event' did not resolve to a binding" })
               continue

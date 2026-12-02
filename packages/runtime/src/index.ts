@@ -310,6 +310,7 @@ import { appDataDir, registerAppDataTools } from "./app-data.js"
 import { APP_STATE_APPEND_TOOL_NAME } from "./app-state.js"
 import { registerAppExternalTools } from "./app-external.js"
 import { createAppRegistry } from "./app-registry.js"
+import { appEventName, hostEventRegistrations } from "./action-hooks/event-bindings.js"
 import { makeInstalledAppUiApps, createUiHtmlCache } from "./app-ui-apps.js"
 import { createSessionEventBus } from "./session-event-bus.js"
 import {
@@ -318,6 +319,7 @@ import {
   createBrainIngestReaction,
   createClerkReaction,
   createSessionArchiveAction,
+  createSessionMessageAction,
   createReactionReceiptStore,
   createReactionWiring,
   reactionReceiptsPathForBucket,
@@ -3632,7 +3634,10 @@ export async function createGateway(
   // cycle without module-level state. Builtins stay live from runner creation,
   // so an event arriving before the first reconcile still reaches them.
   const routineRegistrarBox: { registrar?: ReturnType<typeof createRoutineRegistrar> } = {}
-  const agentOnScanner = createAgentOnScanner({ workspace })
+  // The app registry is created further down; the box breaks the ordering cycle.
+  const appRegistryBox: { registry?: ReturnType<typeof createAppRegistry> } = {}
+  const installedApps = () => appRegistryBox.registry?.listApps() ?? []
+  const agentOnScanner = createAgentOnScanner({ workspace, apps: installedApps })
   const reactionWiring = createReactionWiring({
     runner: reactionRunner,
     builtin: builtinReactionBindings,
@@ -3646,6 +3651,8 @@ export async function createGateway(
         return desc ? sessionFactsOf(desc) : undefined
       },
       workspaceRoot: workspace,
+      declaredAppEvents: () =>
+        new Set(installedApps().flatMap(app => (app.events ?? []).map(e => appEventName(app.appId, e.name)))),
     },
   })
 
@@ -3702,6 +3709,7 @@ export async function createGateway(
   // bridge" section for the design.
   const routineRegistrar = createRoutineRegistrar({
     workspace,
+    hostEvents: () => hostEventRegistrations(installedApps()),
     cronScheduler,
     dispatchTool,
     onReconciled: async () => {
@@ -3749,6 +3757,7 @@ export async function createGateway(
   reactionRunner.replaceBindings(builtinReactionBindings)
   actionRegistry.register(clerkReaction.handler)
   actionRegistry.register(createSessionArchiveAction({ sessions }))
+  actionRegistry.register(createSessionMessageAction({ dispatchTool }))
   const clerkTurnEnd = createClerkTurnEndController({
     registry: sessions,
     sessionEvents,
@@ -3775,6 +3784,7 @@ export async function createGateway(
     persist,
     ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
   })
+  appRegistryBox.registry = appRegistry
 
   // AIP-53 forbidden locations, config-load half: re-check the effective
   // data root, the configured state root and every `apps.dataDirs` entry,
@@ -5130,7 +5140,11 @@ export async function createGateway(
       registry: sessions,
       listRegisteredToolIds,
       appRegistry,
-      onAppsChanged: invalidateInternalToolServer,
+      onAppsChanged: () => {
+        invalidateInternalToolServer()
+        // An app's events and bundled `on:` maps follow install and uninstall.
+        void agentOnScanner.rescan().then(() => reactionWiring.refresh()).catch(() => {})
+      },
       dispatchTool,
       callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId),
       daemonWorkspace: workspace,
