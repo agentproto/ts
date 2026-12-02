@@ -34,7 +34,7 @@ import {
   readAppDataMarkerAt,
   readDataRootMarkerAt,
 } from "../app-data-markers.js"
-import { auditAppDataAvailability, registerAppDataTools } from "../app-data.js"
+import { assertAppDataAvailable, auditAppDataAvailability, registerAppDataTools } from "../app-data.js"
 import { resetAppDataPlan, setAppDataPlan } from "../app-data-plan.js"
 import {
   buildAppServiceEnsurer,
@@ -119,13 +119,16 @@ function fakeStartSession() {
 /** The shared harness: a marked root, an emitted app installed on it, and a
  *  real McpServer with both tool families registered. `install()` runs the
  *  real performInstall so the record's init state is production-shaped. */
-async function harness(opts: { root: string; appDir: string }) {
+async function harness(opts: { root: string; appDir: string; configurePlan?: boolean }) {
   await emitSoloApp(APP_ID, opts.appDir)
   // The data plan points at this suite's own fixture root, so the installs
   // resolve their data dir under it (level 4: <root>/<encoded id>) instead
   // of the default ~/.agentproto/app-data. resetAppDataPlan in the file's
-  // afterEach restores the process-global plan for other suites.
-  setAppDataPlan({ dataRoot: opts.root })
+  // afterEach restores the process-global plan for other suites. A test for
+  // the default-root exemption passes `configurePlan: false` so the plan
+  // keeps resolving under $HOME (the daemon's own default root).
+  if (opts.configurePlan === false) resetAppDataPlan()
+  else setAppDataPlan({ dataRoot: opts.root })
   const appRegistry = createAppRegistry()
   const registry = createSessionsRegistry({ sessionEvents: createSessionEventBus(), persist: false })
   const startSession = fakeStartSession()
@@ -479,15 +482,28 @@ describe("APP_DATA_CONFLICT - a suspect data dir is never adopted or overwritten
     expect(readAppDataMarkerAt(dataDir)?.appId).toBe("@t/other-app")
   })
 
-  it("a first initialization finding a non-empty dir without a marker is refused at install", async () => {
+  it("a first initialization ADOPTS a non-empty dir without a marker (pre-A4 install)", async () => {
     await mkdir(join(dataDir, "hand-copied"), { recursive: true })
     await writeFile(join(dataDir, "hand-copied", "data.json"), "{}", "utf8")
+    const h = await harness({ root, appDir })
+    const installed = await h.install()
+    expect(installed.ok).toBe(true)
+    // The files were left in place, the app marker was written, and the root
+    // id was recorded - nothing was overwritten or dropped.
+    expect(existsSync(join(dataDir, "hand-copied", "data.json"))).toBe(true)
+    expect(readAppDataMarkerAt(dataDir)?.appId).toBe(APP_ID)
+    expect(h.appRegistry.getApp(APP_ID)?.dataRootId).toBe(readDataRootMarkerAt(root)?.id)
+  })
+
+  it("a first initialization finding an unreadable marker file is still refused", async () => {
+    await mkdir(dataDir, { recursive: true })
+    await writeFile(join(dataDir, APP_DATA_MARKER_FILE), "not json at all", "utf8")
     const h = await harness({ root, appDir })
     const installed = await h.install()
     expect(installed.ok).toBe(false)
     if (installed.ok) return
     expect(installed.error).toContain("APP_DATA_CONFLICT")
-    expect(existsSync(join(dataDir, APP_DATA_MARKER_FILE))).toBe(false)
+    expect(h.appRegistry.getApp(APP_ID)?.dataRootId).toBeUndefined()
   })
 
   it("a matching dir (same app, same root) is adopted as-is", async () => {
@@ -534,6 +550,100 @@ describe("installing on an unmarked root", () => {
       expect(existsSync(dataDir)).toBe(false)
     } finally {
       await rm(root, { recursive: true, force: true })
+      await rm(appDir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("legacy default root (the daemon's own, no marker) keeps a pre-A4 install working", () => {
+  it("serves the default data root without a root marker (a)", async () => {
+    const setupHome = process.env.HOME
+    const home = await mkdtemp(join(tmpdir(), "legacy-home-"))
+    process.env.HOME = home
+    const appDir = await mkdtemp(join(tmpdir(), "legacy-app-"))
+    try {
+      resetAppDataPlan()
+      const h = await harness({ root: join(home, ".agentproto", "app-data"), appDir, configurePlan: false })
+      // Nothing under the fake home carries a root marker (a pre-A4 host).
+      expect(existsSync(join(home, ".agentproto", APP_DATA_ROOT_MARKER_FILE))).toBe(false)
+      expect((await h.install()).ok).toBe(true)
+      const dataDir = join(home, ".agentproto", "app-data", encodeURIComponent(APP_ID))
+      // The install did not initialize, and the first read/write still work.
+      expect(h.appRegistry.getApp(APP_ID)?.dataRootId).toBeUndefined()
+      const write = await h.client.callTool({ name: "app_data_write", arguments: { appId: APP_ID, path: "x.json", content: 1 } })
+      expect(isError(write)).toBe(false)
+      expect(existsSync(join(dataDir, "x.json"))).toBe(true)
+      const read = parseToolJson(await h.client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "x.json" } }))
+      expect(read.content).toBe(1)
+    } finally {
+      process.env.HOME = setupHome
+      await rm(home, { recursive: true, force: true })
+      await rm(appDir, { recursive: true, force: true })
+    }
+  })
+
+  it("still refuses the default data root once a root id is recorded (e)", async () => {
+    const setupHome = process.env.HOME
+    const home = await mkdtemp(join(tmpdir(), "legacy-e-home-"))
+    process.env.HOME = home
+    const appDir = await mkdtemp(join(tmpdir(), "legacy-e-app-"))
+    try {
+      resetAppDataPlan()
+      const appRegistry = createAppRegistry()
+      const dataDir = join(home, ".agentproto", "app-data", encodeURIComponent(APP_ID))
+      const app: InstalledApp = {
+        appId: APP_ID,
+        dir: appDir,
+        dataDir,
+        // An app that WAS initialized under a root whose marker is now gone.
+        dataRootId: "recorded-root-id",
+        agents: [],
+        workflows: [],
+        unvalidatedAgentTools: [],
+        installedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }
+      appRegistry.upsertApp(app)
+      await expect(assertAppDataAvailable(appRegistry, app, { plane: "data", mode: "read" })).rejects.toThrow(
+        "APP_DATA_UNAVAILABLE",
+      )
+    } finally {
+      process.env.HOME = setupHome
+      await rm(home, { recursive: true, force: true })
+      await rm(appDir, { recursive: true, force: true })
+    }
+  })
+
+  it("serves the default state root without a marker, and refuses once a state root id is recorded", async () => {
+    const setupHome = process.env.HOME
+    const home = await mkdtemp(join(tmpdir(), "legacy-state-home-"))
+    process.env.HOME = home
+    const appDir = await mkdtemp(join(tmpdir(), "legacy-state-app-"))
+    try {
+      resetAppDataPlan()
+      const appRegistry = createAppRegistry()
+      const stateDir = join(home, ".agentproto", "app-state", encodeURIComponent(APP_ID))
+      const base: InstalledApp = {
+        appId: APP_ID,
+        dir: appDir,
+        dataDir: join(home, ".agentproto", "app-data", encodeURIComponent(APP_ID)),
+        stateDir,
+        agents: [],
+        workflows: [],
+        unvalidatedAgentTools: [],
+        installedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }
+      appRegistry.upsertApp(base)
+      await expect(assertAppDataAvailable(appRegistry, base, { plane: "state", mode: "read" })).resolves.toBeUndefined()
+      const recorded = { ...base, stateRootId: "recorded-state-root-id" }
+      appRegistry.upsertApp(recorded)
+      await expect(assertAppDataAvailable(appRegistry, recorded, { plane: "state", mode: "read" })).rejects.toThrow(
+        "APP_DATA_UNAVAILABLE",
+      )
+    } finally {
+      process.env.HOME = setupHome
+      await rm(home, { recursive: true, force: true })
       await rm(appDir, { recursive: true, force: true })
     }
   })
@@ -611,12 +721,24 @@ describe("read mode of a never-initialized app (a root that came back with forei
     expect(parseToolJson(read).error).toContain("APP_DATA_CONFLICT")
   })
 
-  it("refuses APP_DATA_CONFLICT on a non-empty dir without a marker", async () => {
+  it("serves a non-empty dir with no marker, then adopts it on the first write", async () => {
+    // The pre-A4 install: data on disk, no `.agentproto-app-data.json` yet.
     await mkdir(join(dataDir, "hand-copied"), { recursive: true })
-    await writeFile(join(dataDir, "hand-copied", "data.json"), "{}", "utf8")
-    const read = await h.client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "hand-copied/data.json" } })
-    expect(isError(read)).toBe(true)
-    expect(parseToolJson(read).error).toContain("APP_DATA_CONFLICT")
+    await writeFile(join(dataDir, "hand-copied", "data.json"), '{"kept":true}', "utf8")
+    // A read serves the existing files instead of refusing, and records nothing.
+    const read = parseToolJson(
+      await h.client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "hand-copied/data.json" } }),
+    )
+    expect(read.exists).toBe(true)
+    expect(read.content).toEqual({ kept: true })
+    expect(h.appRegistry.getApp(APP_ID)?.dataRootId).toBeUndefined()
+    expect(existsSync(join(dataDir, APP_DATA_MARKER_FILE))).toBe(false)
+    // The first write adopts: app marker written, root id recorded, files kept.
+    const write = await h.client.callTool({ name: "app_data_write", arguments: { appId: APP_ID, path: "new.json", content: 1 } })
+    expect(isError(write)).toBe(false)
+    expect(readAppDataMarkerAt(dataDir)?.appId).toBe(APP_ID)
+    expect(h.appRegistry.getApp(APP_ID)?.dataRootId).toBe(readDataRootMarkerAt(root)?.id)
+    expect(await readFile(join(dataDir, "hand-copied", "data.json"), "utf8")).toBe('{"kept":true}')
   })
 })
 
