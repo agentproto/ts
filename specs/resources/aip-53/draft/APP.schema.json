@@ -897,7 +897,7 @@
         "approvalArg": {
           "type": "string",
           "minLength": 1,
-          "description": "Name of the input argument that carries an approval reference. Only for `access: approve`; a shape hint, not a guarantee."
+          "description": "Name of the input argument that carries an approval reference. Only for `access: approve`; a shape hint, not a guarantee. On an entry that also sets an `inputSchema` with `properties`, this key MUST be one of them (loader rule: the input filter would otherwise strip the approval reference before the call)."
         },
         "timeoutMs": {
           "type": "integer",
