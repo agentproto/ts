@@ -145,3 +145,20 @@ describe("natural-key window", () => {
     expect(createFeedRegistry({ filePath }).hasNatural("github:o/r", "pr:o/r#1:closed", "sen_a")).toBe(true)
   })
 })
+
+describe("feed file robustness", () => {
+  it("ignores a natural-key entry without its shape instead of throwing on lookup", () => {
+    const dir = tmp()
+    const file = join(dir, "sentinel-feeds.json")
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        feeds: [{ key: "github:o/r", source: "github", scope: "o/r", state: "unverified", stateSince: "x", subscribers: [], createdAt: "x", seenNatural: { bad: { at: 1 }, good: { at: Date.now(), subs: ["s"] } } }],
+      }),
+    )
+    const registry = createFeedRegistry({ filePath: file })
+    expect(registry.hasNatural("github:o/r", "bad", "s")).toBe(false)
+    expect(registry.hasNatural("github:o/r", "good", "s")).toBe(true)
+  })
+})

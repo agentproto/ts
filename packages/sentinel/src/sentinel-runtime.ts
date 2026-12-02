@@ -939,6 +939,9 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
   /** Move the per-event bookkeeping that processEvents normally does inline
    *  to the moment a batched delivery actually landed. */
   async function bookkeepPrepared(prepared: PreparedDelivery): Promise<void> {
+    // A replayed event counts like a live one on purpose: it is a fact the
+    // watch is about (a replayed terminal event must still end a
+    // `subject_terminal` watch), only its delivery differs.
     pendingBatchKeys.delete(batchKey(prepared.sentinel.id, prepared.event.id))
     const current = store.get(prepared.sentinel.id)
     if (!current) return
@@ -1268,7 +1271,8 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
           if (prepared.dropped) {
             recordTriage(prepared)
             writeLedgerFor(prepared, { outcome: "dropped" })
-            store.markSeen(current.id, event.id)
+            // Same bookkeeping as a dropped event in a batch (count, lifetime).
+            await bookkeepPrepared(prepared)
             continue
           }
           pendingBatchKeys.add(batchKey(current.id, event.id))

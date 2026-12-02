@@ -137,6 +137,9 @@ const shared = new Map<string, WebhookHookStore>()
 /** Process-wide store for a file path — fresh providers built per
  *  `resolveSentinelProvider` call all see the same refcount state and lock. */
 export function getSharedWebhookHookStore(filePath?: string): WebhookHookStore {
+  // The legacy file is a migration source, never the feeds file: an explicit
+  // legacy path means the default feeds file (which migrates it).
+  if (filePath === WEBHOOK_HOOKS_FILE_PATH()) filePath = undefined
   const cacheKey = filePath ?? ""
   let store = shared.get(cacheKey)
   if (!store) {

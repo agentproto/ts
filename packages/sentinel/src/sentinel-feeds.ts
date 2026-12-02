@@ -163,6 +163,17 @@ function readJson(path: string): { ok: true; value: unknown } | { ok: false; mis
   }
 }
 
+function sanitizeNatural(raw: unknown): Record<string, SeenNaturalEntry> {
+  const out: Record<string, SeenNaturalEntry> = {}
+  if (!raw || typeof raw !== "object") return out
+  for (const [key, entry] of Object.entries(raw as Record<string, Partial<SeenNaturalEntry> | null>)) {
+    if (entry && typeof entry.at === "number" && Array.isArray(entry.subs)) {
+      out[key] = { at: entry.at, subs: entry.subs.filter((x): x is string => typeof x === "string") }
+    }
+  }
+  return out
+}
+
 function sanitizeFeed(raw: unknown): FeedRecord | undefined {
   const r = raw as Partial<FeedRecord> | null
   if (!r || typeof r.key !== "string" || typeof r.source !== "string" || typeof r.scope !== "string") return undefined
@@ -182,7 +193,7 @@ function sanitizeFeed(raw: unknown): FeedRecord | undefined {
     ...(typeof r.lastCheckAt === "string" ? { lastCheckAt: r.lastCheckAt } : {}),
     ...(typeof r.ingressOwner === "string" ? { ingressOwner: r.ingressOwner } : {}),
     ...(subscription ? { subscription } : {}),
-    seenNatural: r.seenNatural && typeof r.seenNatural === "object" ? { ...r.seenNatural } : {},
+    seenNatural: sanitizeNatural(r.seenNatural),
     createdAt: typeof r.createdAt === "string" ? r.createdAt : new Date(0).toISOString(),
   }
 }
