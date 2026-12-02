@@ -1,0 +1,178 @@
+name: Harness conformance
+
+# The harness conformance suite (contract: scripts/conformance/contract.mjs).
+# Runs a REAL agentproto daemon built from this PR and drives real sessions
+# through the daemon API in an e2b box that runs THIS PR's build (the runner
+# packs the PR's CLI + adapters, the box installs them and the pinned harness
+# CLI, and the matrix says which commit and harness version the box ran).
+#
+# Scope (step 1): T0 boot, T1 one turn, T2 session, for claude-code (Haiku,
+# ANTHROPIC_API_KEY), opencode (free models only, no credential) and
+# mastracode (Haiku, ANTHROPIC_API_KEY). It replaces the one-turn PONG smoke
+# that adapter-pin-smoke.yml used to run: there is one suite.
+#
+# Gate: any scenario `fail` (except a known failure tracked by an issue in
+# scripts/conformance/known-failures.json), or a bumped adapter with zero
+# `pass`, fails the job. Matrix in the job summary, conformance-result.json
+# as an artifact. Mark "Harness conformance / gate" required in the branch
+# protection to make it a merge requirement.
+
+on:
+  pull_request:
+    paths:
+      - "adapters/claude-code/**"
+      - "adapters/opencode/**"
+      - "adapters/mastracode/**"
+      - "adapters/*/package.json"
+      - "packages/acp/**"
+      - "packages/harness/**"
+      - "packages/sandbox-e2b/**"
+      - "packages/runtime/src/session-spawn.ts"
+      - "packages/runtime/src/sandbox-*.ts"
+      - "scripts/conformance/**"
+      - "scripts/adapter-pin-smoke.mjs"
+      - "scripts/check-adapter-pins.mjs"
+      - ".github/workflows/harness-conformance.yml"
+  workflow_dispatch:
+    inputs:
+      adapters:
+        description: "Comma separated adapters (claude-code, opencode, mastracode)"
+        required: true
+        default: "opencode,claude-code,mastracode"
+      scenarios:
+        description: "Comma separated scenario ids (empty = T0, T1, T2)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harness-conformance-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan (which adapters, which bumped)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      adapters: ${{ steps.plan.outputs.adapters }}
+      bumped: ${{ steps.plan.outputs.bumped }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Conformance unit tests
+        run: node --test scripts/conformance/contract.test.mjs scripts/conformance/scenarios.test.mjs scripts/adapter-pin-smoke.test.mjs
+
+      - name: Plan
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref || 'main' }}
+          MANUAL: ${{ inputs.adapters }}
+        run: |
+          LANES="claude-code,opencode,mastracode"
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "adapters=$MANUAL" >> "$GITHUB_OUTPUT"
+            echo "bumped=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Pin planner (#3057): adapters whose spawn/install/package.json pin moved.
+          node scripts/adapter-pin-smoke.mjs plan --base "origin/$BASE_REF" > /tmp/plan.json
+          BUMPED=$(node -e '
+            const lanes = process.argv[1].split(",")
+            const plan = JSON.parse(require("fs").readFileSync("/tmp/plan.json", "utf8"))
+            console.log(plan.include.map((r) => r.adapter).filter((a) => lanes.includes(a)).join(","))
+          ' "$LANES")
+          # Integration code shared by every lane runs all of them; an adapter's
+          # own directory runs that adapter.
+          CHANGED=$(git diff --name-only "origin/$BASE_REF"...HEAD)
+          if echo "$CHANGED" | grep -qE '^(packages/(acp|harness|sandbox-e2b|runtime)/|scripts/conformance/|scripts/(adapter-pin-smoke|check-adapter-pins)\.mjs|\.github/workflows/harness-conformance\.yml)'; then
+            ADAPTERS="$LANES"
+          else
+            ADAPTERS=$(node -e '
+              const changed = process.argv[1].split("\n")
+              const lanes = process.argv[2].split(",")
+              const bumped = process.argv[3].split(",").filter(Boolean)
+              console.log(lanes.filter((a) => bumped.includes(a) || changed.some((f) => f.startsWith(`adapters/${a}/`))).join(","))
+            ' "$CHANGED" "$LANES" "$BUMPED")
+          fi
+          echo "adapters=$ADAPTERS" >> "$GITHUB_OUTPUT"
+          echo "bumped=$BUMPED" >> "$GITHUB_OUTPUT"
+          printf '## Harness conformance plan\n\n- adapters: %s\n- bumped (must pass at least one scenario): %s\n' "${ADAPTERS:-none}" "${BUMPED:-none}" >> "$GITHUB_STEP_SUMMARY"
+
+  conformance:
+    name: Conformance (e2b)
+    needs: plan
+    if: needs.plan.outputs.adapters != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the CLI and the adapters under test
+        run: pnpm exec turbo run build --filter=@agentproto/cli... --filter=@agentproto/adapter-claude-code... --filter=@agentproto/adapter-opencode... --filter=@agentproto/adapter-mastracode...
+        env:
+          TURBO_API: https://turbo-cache.agentik.net
+          TURBO_TEAM: agentproto-ts
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+
+      - name: Run the suite
+        env:
+          ADAPTERS: ${{ needs.plan.outputs.adapters }}
+          BUMPED: ${{ needs.plan.outputs.bumped }}
+          SCENARIOS: ${{ inputs.scenarios }}
+          E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CONFORMANCE_WORK_DIR: ${{ runner.temp }}
+        run: |
+          ARGS=(--placement e2b --adapters "$ADAPTERS" --base-ref origin/main --out conformance-result.json)
+          if [ -n "$BUMPED" ]; then ARGS+=(--bumped "$BUMPED"); fi
+          if [ -n "$SCENARIOS" ]; then ARGS+=(--scenarios "$SCENARIOS"); fi
+          git fetch --no-tags --depth=1 origin main
+          node scripts/conformance/run.mjs "${ARGS[@]}"
+
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-result
+          path: conformance-result.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  gate:
+    name: gate
+    needs: [plan, conformance]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verdict
+        env:
+          ADAPTERS: ${{ needs.plan.outputs.adapters }}
+          RESULT: ${{ needs.conformance.result }}
+          PLAN: ${{ needs.plan.result }}
+        run: |
+          if [ "$PLAN" != "success" ]; then echo "plan failed"; exit 1; fi
+          if [ -z "$ADAPTERS" ]; then echo "no conformance lane affected"; exit 0; fi
+          if [ "$RESULT" != "success" ]; then echo "conformance: $RESULT"; exit 1; fi

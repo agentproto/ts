@@ -1,0 +1,16 @@
+[
+  {
+    "adapter": "opencode",
+    "scenario": "C12",
+    "match": "model-less spawn never ended its turn",
+    "issue": "https://github.com/agentproto/ts/issues/3063",
+    "note": "A model-less opencode spawn runs opencode's own default model (the daemon reports and bills models.default) and loops through compaction without a turn-end."
+  },
+  {
+    "adapter": "opencode",
+    "scenario": "C23",
+    "match": "missing_auth_credential",
+    "issue": "https://github.com/agentproto/ts/issues/3071",
+    "note": "session_restart of a credential-less (free model) sandbox session re-derives an explicit auth mode and the box's agent_start fails fast; the box is torn down."
+  }
+]

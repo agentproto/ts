@@ -10,9 +10,10 @@ name: Adapter pin freshness
 #     title) that rewrites the pins, refreshes pnpm-lock.yaml when a
 #     package.json moved, and resyncs any desynced `range: "=x"` guard.
 #     Major drift is only reported, and so are pin lint issues (an unpinned
-#     npx spawn or npm install, a floor below its pin): those need a human. The PR is not merged here: its
-#     `Adapter pin smoke` check (adapter-pin-smoke.yml) spawns each bumped
-#     adapter for real and is the proof the harness still works.
+#     npx spawn or npm install, a floor below its pin): those need a human.
+#     The PR is not merged here: its `Harness conformance` check
+#     (harness-conformance.yml) runs the conformance suite on each bumped
+#     adapter in a sandbox and is the proof the harness still works.
 
 on:
   schedule:
