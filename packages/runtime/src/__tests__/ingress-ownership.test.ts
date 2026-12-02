@@ -312,6 +312,46 @@ describe("guard cost and refresh triggers", () => {
     expect(calls).toBe(2) // 200 s of unproven ticks: no further call
   })
 
+  it("a failed connectors() ask keeps the standing conflict: no proof by probes, no hook re-attached", async () => {
+    const h = await createPushHarness({ ingress: true })
+    const d = h.daemon
+    const handle = await seedLegacyHook(h, 0, "https://old.example.com")
+    d.connectors = [{ id: "a" }, { id: "b" }]
+    expect((await d.guard.refresh()).state).toBe("conflict")
+
+    // The provider API now fails when asked again; the edge itself answers our probes.
+    const failing = createIngressGuard({
+      identity: d.identity,
+      designated: () => ({ origin: d.address! }),
+      probe: async url => {
+        const r = await h.edge.forward(url, { method: "GET" })
+        return { status: r.status, body: JSON.stringify(r.body) }
+      },
+      connectors: (() => {
+        let n = 0
+        return async () => {
+          if (n++ === 0) return [{ id: "a" }, { id: "b" }]
+          throw new Error("429 rate limited")
+        }
+      })(),
+    })
+    expect((await failing.refresh()).state).toBe("conflict")
+    h.clock.advance(300_000) // due again; the ask throws
+    expect((await failing.refresh()).state).toBe("conflict")
+    expect(failing.status().reason).toMatch(/2 connectors/)
+
+    // Gated provider on that guard: nothing is attached or repointed.
+    const gated = webhookSentinelProvider({
+      gh: h.github.gh,
+      hooks: d.hooks,
+      publicUrl: () => ({ url: d.address!, stable: true, source: "env" }),
+      ingress: () => failing,
+    })
+    await gated.attach(handle, { mode: "push" } as never)
+    expect(await gated.repointAll()).toEqual([])
+    expect(origin(hookUrl(h))).toBe("https://old.example.com")
+  })
+
   it("`config_set ingress.*` and tunnel changes re-check the address (debounced); other keys do not", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     try {

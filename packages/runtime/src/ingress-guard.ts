@@ -235,9 +235,11 @@ export function createIngressGuard(opts: IngressGuardOptions): IngressGuard {
       if (due) {
         connectorsFor = origin
         connectorsAt = now()
-        connectorsConflict = undefined
         try {
           const list = await opts.connectors()
+          // Only a successful answer settles the question: a failed ask (rate
+          // limit, 5xx) keeps the standing conflict, the conservative reading.
+          connectorsConflict = undefined
           if (list && list.length > 1) {
             connectorsConflict = `${list.length} connectors are registered on ${origin} (${list.map(c => c.originIp ?? c.id).join(", ")}): the edge splits its traffic between them`
           }
