@@ -236,7 +236,7 @@ export const agentStartInputShape = {
   allowSharedCwd: mcpBool
     .optional()
     .describe(
-      "Acknowledge running a nested spawn in the parent's dirty working tree; silences the warning. Default false."
+      "Acknowledge running in place in a shared working tree: the parent's dirty tree for a nested spawn, or the primary checkout of a git repo (see config `worktrees.sharedCheckout`). Silences the warning / the guard. Default false."
     ),
   keepAlive: mcpBool
     .optional()

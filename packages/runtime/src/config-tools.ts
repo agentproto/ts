@@ -53,7 +53,10 @@ import {
 import {
   loadWorktreeIsolation,
   WORKTREE_ISOLATION_ENV,
+  WORKTREE_SHARED_CHECKOUT_ENV,
   parseWorktreeIsolationMode,
+  parseSharedCheckoutPolicy,
+  loadSharedCheckoutPolicy,
 } from "./worktree-isolation.js"
 import { loadSpawnAttach, SPAWN_ATTACH_ENV, parseSpawnAttachMode } from "./spawn-attach.js"
 import { loadSpawnDedupe, SPAWN_DEDUPE_ENV, parseSpawnDedupeMode } from "./spawn-dedupe.js"
@@ -302,6 +305,7 @@ function parseNonEmptyString(raw: string): string | undefined {
 
 const ENV_PARSERS: Record<string, (raw: string) => unknown> = {
   [WORKTREE_ISOLATION_ENV]: parseWorktreeIsolationMode,
+  [WORKTREE_SHARED_CHECKOUT_ENV]: parseSharedCheckoutPolicy,
   [SPAWN_ATTACH_ENV]: parseSpawnAttachMode,
   [SPAWN_DEDUPE_ENV]: parseSpawnDedupeMode,
   [PROVENANCE_WRAP_GH_ENV]: raw => parseWrapGh(raw),
@@ -334,6 +338,7 @@ const ENV_PARSERS: Record<string, (raw: string) => unknown> = {
  *  is `apply: "hot"`. */
 const HOT_RESOLVERS: Record<string, (loadCfg: () => Promise<AgentprotoConfig>) => Promise<unknown>> = {
   "worktrees.isolation": loadWorktreeIsolation,
+  "worktrees.sharedCheckout": loadSharedCheckoutPolicy,
   "spawn.attach": loadSpawnAttach,
   "spawn.dedupe": loadSpawnDedupe,
   "sessions.attentionDelaySec": resolveAttentionDelaySec,

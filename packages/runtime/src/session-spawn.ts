@@ -403,8 +403,10 @@ import {
 } from "./sandbox-adapters.js"
 import {
   decideWorktreeIsolation,
+  loadSharedCheckoutPolicy,
   loadWorktreeIsolation,
   normalizeWorktreeField,
+  type SharedCheckoutPolicy,
   type WorktreeField,
   type WorktreeIsolationMode,
   type WorktreeProvisioner,
@@ -1945,6 +1947,9 @@ export interface SpawnAgentSessionDeps {
    *  via `loadWorktreeIsolation` when omitted; tests inject a stub to pin the
    *  mode without touching the real file or env. */
   resolveWorktreeIsolation?: () => Promise<WorktreeIsolationMode>
+  /** Resolves the effective `worktrees.sharedCheckout` policy (env > config >
+   *  `warn`). Defaults to `loadSharedCheckoutPolicy`; tests inject a stub. */
+  resolveSharedCheckoutPolicy?: () => Promise<SharedCheckoutPolicy>
   /** Resolves the effective `spawn.attach` policy (env > config > `always`).
    *  Defaults to `loadSpawnAttach` (reads the real config) when omitted;
    *  tests inject a stub to pin the mode without touching env or the file. */
@@ -3292,6 +3297,7 @@ async function spawnAgentSessionOnce(
     resolveSandboxProvider,
     provisionWorktree,
     resolveWorktreeIsolation,
+    resolveSharedCheckoutPolicy,
     resolveSpawnAttach,
     resolveSpawnDedupe,
     resolveProvenanceWrapGh,
@@ -3860,11 +3866,22 @@ async function spawnAgentSessionOnce(
       childDepth > 0 && normalizeWorktreeField(input.worktree) === undefined
         ? await isSharedDirtyCwd(cwd)
         : false
+    // Primary-checkout guard signal: only worth a git call when the guard
+    // could apply (on-request, no explicit request, no acknowledgement).
+    const sharedCheckout =
+      mode === "on-request" && !input.allowSharedCwd && normalizeWorktreeField(input.worktree) === undefined
+        ? resolveSharedCheckoutPolicy
+          ? await resolveSharedCheckoutPolicy()
+          : await loadSharedCheckoutPolicy()
+        : "allow"
+    const primaryCheckout = sharedCheckout !== "allow" ? await isPrimaryCheckout(cwd) : false
     const decision = decideWorktreeIsolation({
       mode,
       field: input.worktree,
       depth: childDepth,
       sharedDirtyCwd,
+      primaryCheckout,
+      sharedCheckout,
       ...(input.allowSharedCwd ? { allowSharedCwd: true } : {}),
     })
     const worktreePolicyCheck: SpawnAdmissionCheck =
@@ -7334,6 +7351,32 @@ async function spawnAgentSessionOnce(
       }`,
     })
   }
+}
+
+/**
+ * Impure signal for the primary-checkout guard: is `cwd` inside the PRIMARY
+ * checkout of a git repo, i.e. the clone itself rather than a linked worktree?
+ * True when git's per-tree dir equals the repo's common dir (a linked worktree
+ * has its own dir under `<common>/worktrees/`). Anything else — not a repo,
+ * git missing, an error — is `false`: the guard is advisory, never a blocker.
+ */
+async function isPrimaryCheckout(cwd: string): Promise<boolean> {
+  const { execFile } = await import("node:child_process")
+  const { resolve } = await import("node:path")
+  return await new Promise<boolean>(done => {
+    execFile(
+      "git",
+      ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+      { timeout: 5000 },
+      (err, stdout) => {
+        if (err) return done(false)
+        const [gitDir, commonDir] = stdout.trim().split("\n")
+        done(
+          gitDir !== undefined && commonDir !== undefined && resolve(gitDir) === resolve(commonDir),
+        )
+      },
+    )
+  })
 }
 
 /**
