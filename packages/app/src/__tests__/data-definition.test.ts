@@ -84,6 +84,12 @@ Prose.
     expect(parseDataDictionary("---\nentries:\n  - { durability: durable }\n---\n").ok).toBe(false)
   })
 
+  it("refuses a nested entry path (the dictionary is top-level only)", () => {
+    const parsed = parseDataDictionary("---\nentries:\n  - { path: keys/token, durability: secret }\n---\n")
+    expect(parsed.ok).toBe(false)
+    if (!parsed.ok) expect(parsed.error).toContain("single top-level name")
+  })
+
   it("matches by top-level segment", () => {
     const parsed = parseDataDictionary("---\nentries:\n  - { path: dossiers/, durability: durable }\n---\n")
     expect(parsed.ok).toBe(true)

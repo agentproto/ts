@@ -160,6 +160,17 @@ export function parseDataDictionary(source: string): ParseDataDictionaryResult {
     if (path === "" || path.startsWith("/") || path.split(/[/\\]/).includes("..")) {
       return { ok: false, error: `DATA.md entries[${i}].path must be a top-level app-relative name.` }
     }
+    // The dictionary is one line per TOP-LEVEL entry: a nested path would
+    // never match (matching is by first segment), so a `secret` entry like
+    // `keys/token` would silently slip past `app_data_read`. Refuse it.
+    if (path.includes("/") || path.includes("\\")) {
+      return {
+        ok: false,
+        error:
+          `DATA.md entries[${i}].path '${entry.path}' must be a single top-level name, ` +
+          "not a nested path (the dictionary matches by top-level segment).",
+      }
+    }
     if (!APP_DATA_DURABILITIES.includes(entry.durability as AppDataDurability)) {
       return {
         ok: false,

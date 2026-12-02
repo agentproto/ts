@@ -228,6 +228,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Paths that escape the data root or the app source dir are rejected.",
         "The marker files `.agentproto-data-root.json` / `.agentproto-app-data.json` are listed, not hidden (an operator can see that a root is marked), but cannot be read or written through the plane.",
+        "Listing the parent of a `secret` DATA.md entry still shows the entry's name (it ships in DATA.md), but listing the secret subtree itself is refused with `APP_DATA_SECRET`.",
       ],
     },
     app_data_read: {

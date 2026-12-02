@@ -1004,6 +1004,18 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
       try {
         await guard(installed, "data", "read")
         const roots = await resolveAppDataRoots(installed)
+        // `secret` entries are not returned to an agent. Listing the PARENT
+        // still shows the entry's name (it ships in DATA.md), but listing the
+        // secret subtree itself would enumerate its contents: refuse it.
+        const policy = await readAppDataPolicy(installed)
+        const declaredDir = roots.defaultLayout ? collapseLegacyDataPrefix(relDir) : relDir
+        const secretEntry = dataDictionaryEntryFor(policy.dictionary, declaredDir)
+        if (secretEntry?.durability === "secret") {
+          return errorResult(
+            `app_data_list: '${relDir}' is the data-dictionary secret entry '${secretEntry.path}' ` +
+              `(APP_DATA_SECRET) — a secret subtree is never listed for an agent.`,
+          )
+        }
         const located = await locateAppDataPath(roots, relDir)
         const isRoot = located.target === roots.dataRoot || located.target === roots.legacyRoot
         dirs.push(located.target)
