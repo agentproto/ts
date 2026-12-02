@@ -157,6 +157,7 @@ function stripAnsiCodes(s: string): string {
 async function* harvestHostErrorNotice(
   host: Pick<SandboxAgentSessionHost, "output">,
   remoteSessionId: string,
+  opts?: { tailFallback?: boolean },
 ): AsyncGenerator<AgentStreamEvent> {
   let tail: string
   try {
@@ -168,7 +169,19 @@ async function* harvestHostErrorNotice(
     .split(/\r?\n/)
     .map(l => stripAnsiCodes(l).trim())
     .filter(l => l.length > 0 && HOST_ERROR_LINE_RE.test(l))
-  if (lines.length === 0) return
+  if (lines.length === 0) {
+    if (!opts?.tailFallback) return
+    // An errored turn that printed no recognizable error line: keep the last
+    // few lines the box printed rather than ending with nothing behind it.
+    const last = tail
+      .split(/\r?\n/)
+      .map(l => stripAnsiCodes(l).trim())
+      .filter(l => l.length > 0)
+      .slice(-5)
+    if (last.length === 0) return
+    yield { kind: "notice", text: `[box output] the turn ended in error with no error message; last box output:\n${last.join("\n")}` }
+    return
+  }
   yield { kind: "notice", text: lines.join("\n") }
 }
 
@@ -940,6 +953,7 @@ export function createSandboxAgentSessionProxy(
       let sawTurnEnd = false
       let sawAssistantText = false
       let sawToolCall = false
+      let sawErrorOrNotice = false
       const quietState = { quiet: false }
       // A box's SSE connection can drop while the box daemon, its HTTP
       // server and the adapter session are all still perfectly alive: a
@@ -1039,6 +1053,7 @@ export function createSandboxAgentSessionProxy(
                 renewBoxLifetime()
                 refreshLoginFile()
               }
+              if (evt.kind === "error" || evt.kind === "notice") sawErrorOrNotice = true
               if (evt.kind === "text-delta" && evt.text?.trim()) sawAssistantText = true
               else if (evt.kind === "tool-call") sawToolCall = true
               if (evt.kind === "turn-end") {
@@ -1054,6 +1069,11 @@ export function createSandboxAgentSessionProxy(
                   (evt.reason === "error" || (!sawAssistantText && !sawToolCall))
                 ) {
                   yield* harvestHostErrorNotice(host, remoteSessionId)
+                } else if (evt.reason === "error" && !sawErrorOrNotice) {
+                  // Any sandbox session, any turn (a restarted one included):
+                  // an errored turn must carry its cause. The box's structured
+                  // record had none, so read the box's raw output for it.
+                  yield* harvestHostErrorNotice(host, remoteSessionId, { tailFallback: true })
                 }
                 yield evt
                 break
