@@ -76,7 +76,7 @@ export function assertRunEventType(type: string): void {
 
 export interface RunEventLog {
   /** Append one event (the type must be a closed type or a non-reserved
-   *  namespaced `<ns>:<name>`; anything else throws), stamping `seq`/`ts`/`runId` — best-effort: a write
+   *  namespaced `<ns>:<name>`; anything else throws), stamping `seq`/`ts`/`runId`. Best-effort: a write
    *  failure is swallowed (never crashes the daemon), same posture as
    *  `workflow-runner.ts`'s `saveRuns`. */
   append(input: { stepId?: string; type: string; data?: unknown }): RunEventEnvelope
