@@ -70,6 +70,7 @@ export type {
   Lot,
 } from "./fold.js"
 export { fold, floorOf, spendableBalance, balanceByAsset, assertRepayGuard } from "./fold.js"
+export { assertCommitGuard, CommitGuardError, type CommitGuardCode } from "./commit-guard.js"
 export type { PolicyResolver } from "./fold.js"
 export {
   spendableLotUnderPolicy,

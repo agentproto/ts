@@ -1,10 +1,13 @@
 /**
  * @agentproto/wallet/ports — runtime ports injected by the host.
  *
- * The kit is pure: it never touches a database, network socket, or payment rail
- * directly. Hosts (the host repository's Postgres + settlement adapters for
- * cloud, an in-memory pair for tests) supply concrete implementations at
- * construction.
+ * The kit is pure: it never touches storage, a network socket, or a payment
+ * rail directly, and it does not say where anything is stored. Each host
+ * implements the ports over its own persistence and settlement, and supplies
+ * them at construction; `@agentproto/billing/reference` is an in-memory
+ * implementation of the storage and state ports, and
+ * `@agentproto/billing/contract-tests` is the suite a host's implementation
+ * runs to prove it keeps the contract.
  */
 
 export type { ClockPort } from "./clock.port.js"

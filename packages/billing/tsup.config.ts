@@ -10,6 +10,7 @@ export default createTsupConfig({
     "manifest/index": "src/manifest/index.ts",
     "spend/index": "src/spend/index.ts",
     "contract-tests": "src/contract/index.ts",
+    reference: "src/reference/index.ts",
     testing: "src/testing/index.ts",
   },
   format: ["esm"],

@@ -57,7 +57,8 @@ export interface AccessRecord {
  * `StoragePort.withAccount` unit is running joins that unit's transaction, so
  * periods, the payment-to-account link and deferred facts land WITH the journal
  * or not at all. A host wires the two over one transaction (the reference pair
- * is `InMemoryTransactionalStore` in the testing kit); a store that cannot
+ * is `InMemoryTransactionalStore` in `@agentproto/billing/reference`), and
+ * STORE-CONC-TX of `storeConcurrencyContractCases` proves it; a store that cannot
  * enlist keeps the older replay-repairs semantics and accepts the window
  * between the journal commit and the state write.
  */

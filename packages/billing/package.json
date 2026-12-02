@@ -45,6 +45,11 @@
       "import": "./dist/contract-tests.mjs",
       "default": "./dist/contract-tests.mjs"
     },
+    "./reference": {
+      "types": "./dist/reference.d.ts",
+      "import": "./dist/reference.mjs",
+      "default": "./dist/reference.mjs"
+    },
     "./testing": {
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.mjs",

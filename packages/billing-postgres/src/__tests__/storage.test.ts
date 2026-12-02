@@ -314,10 +314,10 @@ describe.skipIf(URL === "")("PostgresStoragePort and PostgresBillingStateStore o
       // 0001's CHECKs are immediate: after the burn alone, reserved (100) > remaining - floor (0)
       await expect(a.commit("acct", [spend("b", "acct", "L", 100), release])).rejects.toMatchObject({ code: "23514" })
       expect((await a.loadEvents("acct")).map(e => e.id)).toEqual(["m", "r"])
-      // the in-memory reference validates the net of the commit, so it accepts the same pattern: this is the gap
+      // the in-memory reference runs the same per-event guard (assertCommitGuard), so it refuses the same pattern
       const memory = new InMemoryStorage(clock)
       await memory.commit("acct", [mint("m", "acct", "L", 100), reserve])
-      await memory.commit("acct", [spend("b", "acct", "L", 100), release])
+      await expect(memory.commit("acct", [spend("b", "acct", "L", 100), release])).rejects.toMatchObject({ code: "overdraw" })
       // the hold engine never emits it: settle writes capture (remaining and reserved down together) and release
       await a.commit("acct", [release, spend("b", "acct", "L", 100)])
       expect((await a.loadLots("acct"))[0]).toMatchObject({ remaining: 0, reserved: 0 })
