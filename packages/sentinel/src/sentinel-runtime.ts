@@ -79,6 +79,7 @@ import {
 } from "./sentinel-webhook-outbox.js"
 import type { DeliveryReplay } from "./platform.js"
 import { coalesceKeyFor } from "./sentinel-coalesce.js"
+import { createDeliveryDedupe } from "./sentinel-delivery-dedupe.js"
 import { isStaleCiEvent, trackHead } from "./sentinel-head-tracker.js"
 import {
   RecentKeys,
@@ -336,6 +337,9 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
   const parkedPath = opts.parkedPath ?? resolve(agentprotoHome(), "sentinels-parked.jsonl")
   const ledgerPath = opts.ledgerPath ?? resolve(agentprotoHome(), DELIVERY_LEDGER_FILE)
   const recentTriageKeys = new RecentKeys()
+  /** One event id reaches one target session once, across every sentinel
+   *  (see `sentinel-delivery-dedupe.ts`). */
+  const deliveryDedupe = createDeliveryDedupe({ nowMs })
   /** Event ids held in an open batch window, so a second poll tick never
    *  re-enqueues the same envelope before its flush finished. */
   const pendingBatchKeys = new Set<string>()
@@ -570,15 +574,21 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     const forwarded: SessionMessage = oneShot
       ? { ...msg, to: parentId, text: `${oneShot.textPrefix}${msg.text}` }
       : { ...msg, to: parentId }
-    try {
-      await opts.registry.sendMessage(forwarded, {
-        source: "sentinel",
-        origin: sentinel.id,
-        ...(key ? { coalesceKey: key } : {}),
-      })
-    } catch (err) {
-      if (!sentinelPlatform().messages.isSessionNotAlive(err)) throw err
-      return null
+    // Another sentinel already handed the parent this very event: re-target
+    // the watch, but never send the parent a second copy.
+    const firstCopy = deliveryDedupe.claim(parentId, event.id, sentinel.id)
+    if (firstCopy) {
+      try {
+        await opts.registry.sendMessage(forwarded, {
+          source: "sentinel",
+          origin: sentinel.id,
+          ...(key ? { coalesceKey: key } : {}),
+        })
+      } catch (err) {
+        deliveryDedupe.release(parentId, event.id, sentinel.id)
+        if (!sentinelPlatform().messages.isSessionNotAlive(err)) throw err
+        return null
+      }
     }
     store.update(sentinel.id, {
       spec: {
@@ -589,6 +599,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     })
     const current = store.get(sentinel.id)
     if (current && current.status === "orphaned") store.update(sentinel.id, { status: "active" })
+    if (!firstCopy) return { outcome: "duplicate", routedTo: parentId }
     return {
       outcome: "retargeted",
       routedTo: parentId,
@@ -643,12 +654,21 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         }
         to = await opts.restartSession(successorId)
       }
-      await opts.registry.sendMessage({ ...msg, to }, { source: "sentinel", origin: sentinel.id })
+      const firstCopy = deliveryDedupe.claim(to, event.id, sentinel.id)
+      if (firstCopy) {
+        try {
+          await opts.registry.sendMessage({ ...msg, to }, { source: "sentinel", origin: sentinel.id })
+        } catch (err) {
+          deliveryDedupe.release(to, event.id, sentinel.id)
+          throw err
+        }
+      }
       store.update(sentinel.id, {
         spec: { ...sentinel.spec, target: { ...target, sessionId: to } },
       })
       const current = store.get(sentinel.id)
       if (current && current.status === "orphaned") store.update(sentinel.id, { status: "active" })
+      if (!firstCopy) return { outcome: "duplicate", routedTo: to }
       return {
         outcome: "retargeted",
         routedTo: to,
@@ -985,6 +1005,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
           } catch (itemError) {
             writeLedgerFor(item, { outcome: "dropped" })
             pendingBatchKeys.delete(batchKey(item.sentinel.id, item.event.id))
+            deliveryDedupe.release(item.targetSessionId, item.event.id, item.sentinel.id)
             log(`[sentinel-runtime] ${item.sentinel.id} batched delivery failed: ${describeError(itemError)}`)
           }
         }
@@ -1002,6 +1023,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       for (const item of items) {
         writeLedgerFor(item, { outcome: "dropped" })
         pendingBatchKeys.delete(batchKey(item.sentinel.id, item.event.id))
+        deliveryDedupe.release(item.targetSessionId, item.event.id, item.sentinel.id)
       }
       throw err
     }
@@ -1028,6 +1050,15 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       })
       return
     }
+    if (!deliveryDedupe.claim(prepared.targetSessionId, prepared.event.id, prepared.sentinel.id)) {
+      // Another sentinel already delivered (or holds) this event for the same
+      // session: acknowledge it here without a second copy in the batch.
+      writeLedgerFor(prepared, { outcome: "duplicate" })
+      void bookkeepPrepared(prepared).catch(err => {
+        log(`[sentinel-runtime] duplicate-event bookkeeping failed: ${describeError(err)}`)
+      })
+      return
+    }
     const key = batchKey(prepared.sentinel.id, prepared.event.id)
     // An applied level-0 event (above) is booked immediately; the poll cursor
     // still holds one tick on purpose, so the provider re-serves the already
@@ -1035,6 +1066,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     pendingBatchKeys.add(key)
     void batcher.enqueue(prepared.targetSessionId, prepared.batchMs, prepared).catch(err => {
       pendingBatchKeys.delete(key)
+      deliveryDedupe.release(prepared.targetSessionId, prepared.event.id, prepared.sentinel.id)
       log(`[sentinel-runtime] batch enqueue failed: ${describeError(err)}`)
     })
   }
@@ -1057,10 +1089,20 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       writeLedgerFor(prepared, { outcome: "dropped" })
       return
     }
+    if (!deliveryDedupe.claim(prepared.targetSessionId, event.id, sentinel.id)) {
+      // Another sentinel watching the same subject for the same session
+      // already delivered this event: one copy per session, not per sentinel.
+      // Resolving normally lets processEvents mark it seen and run lifetime.
+      writeLedgerFor(prepared, { outcome: "duplicate" })
+      return
+    }
     try {
       const outcome = await attemptSend(prepared)
       writeLedgerFor(prepared, outcome)
     } catch (err) {
+      // Not delivered: the event stays unseen and is retried, by this
+      // sentinel or another one watching the same session.
+      deliveryDedupe.release(prepared.targetSessionId, event.id, sentinel.id)
       writeLedgerFor(prepared, { outcome: "dropped" })
       throw err
     }
@@ -1374,6 +1416,12 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       const sentinel = store.get(entry.sentinelId)
       const target = sentinel?.spec.target
       if (!sentinel || target?.kind !== "session" || !isEligible(sentinel)) continue
+      if (!deliveryDedupe.claim(target.sessionId, entry.event.id, sentinel.id)) {
+        // The same event was already replayed or delivered to this session
+        // through another sentinel: drop the parked copy without a resend.
+        delivered.push(line)
+        continue
+      }
       const key = coalesceKeyFor(entry.event)
       try {
         await opts.registry.sendMessage(buildMessage(sentinel, entry.event, target.sessionId, target.urgency), {
@@ -1382,6 +1430,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
           ...(key ? { coalesceKey: key } : {}),
         })
       } catch (err) {
+        deliveryDedupe.release(target.sessionId, entry.event.id, sentinel.id)
         failed.add(sentinel.id)
         eligible.set(sentinel.id, false) // target still unreachable; later entries would fail too
         log(`[sentinel-runtime] parked replay for ${sentinel.id} failed: ${describeError(err)}`)

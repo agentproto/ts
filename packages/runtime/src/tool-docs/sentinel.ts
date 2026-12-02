@@ -71,13 +71,13 @@ export const sentinelToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`sentinel` with `id` (`sen_...`), `provider`, `status`, `match`, `until`, `target`, `expiresAt` and a shadow `route` stamp. On failure `{ ok: false, error, message }` (`missing_subject`, `ambiguous_subject`, `invalid_pr_url`, `no_caller_identity`, `session_not_alive`, `unknown_provider`, `provider_create_failed`).",
+        "`sentinel` with `id` (`sen_...`), `provider`, `status`, `match`, `until`, `target`, `expiresAt` and a shadow `route` stamp (`applied: false`, it never changes the provider used), plus `reused: true` when an existing sentinel was returned. One event reaches one session once, even when several sentinels match it. On failure `{ ok: false, error, message }` (`missing_subject`, `ambiguous_subject`, `invalid_pr_url`, `no_caller_identity`, `session_not_alive`, `unknown_provider`, `provider_create_failed`).",
       pitfalls: [
         "Give exactly one of `subject` and `prUrl`; both or neither is an error.",
         "A sentinel that delivers to a session always gets an `expiresAt` 7 days after creation when you give none, even with `until: \"never\"`; pass a later `expiresAt` for a longer watch.",
         "The delivery session must be alive when you call; a session that has exited gives `session_not_alive`.",
-        "The `route` stamp on the result is shadow only (`applied: false`): it never changes the provider used.",
         "`local-gh` does not see `github.issue_comment.created`; choose `webhook` or `agentpush` to get comments.",
+        "Watching a subject the target session already watches (for example a PR the daemon auto-watched when the session opened it) returns that sentinel with `reused: true` instead of a second one: `types` are unioned, the more eager `urgency` and `until: \"never\"` win, a given `batchMs` or `expiresAt` replaces the old value. An explicit `provider` other than the existing one's creates a separate sentinel.",
       ],
     },
     sentinel_list: {

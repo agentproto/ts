@@ -22,6 +22,28 @@ import { isExpiresAtReached } from "./expires-at.js"
 import { isRetired, resolveSuccessor } from "./session-retirement.js"
 import type { SessionsRegistry } from "./sessions.js"
 
+/** Another sentinel already watches one of `subjects` for `targetId`? Every
+ * status but `error` counts: an `expired` watch means the target already had
+ * (and finished) its own watch of that subject, so a second sentinel moved
+ * onto it is a duplicate, not a rescue. */
+function hasWatchFor(
+  store: SentinelStore,
+  sentinelId: string,
+  targetId: string,
+  subjects: readonly string[],
+): boolean {
+  return store
+    .list()
+    .some(
+      s =>
+        s.id !== sentinelId &&
+        s.status !== "error" &&
+        s.spec.target.kind === "session" &&
+        s.spec.target.sessionId === targetId &&
+        s.spec.match.some(m => subjects.includes(m.subject)),
+    )
+}
+
 export interface RetirementCleanupDeps {
   registry: Pick<SessionsRegistry, "get" | "onSessionRetired">
   followStore: SessionFollowStore
@@ -97,18 +119,8 @@ export async function sweepWiringLifecycle(
     return !!desc && !isRetired(desc) && (desc.status === "running" || desc.status === "starting")
   }
 
-  /** Another live sentinel already watches one of `subjects` for `targetId`? */
   const alreadyWatched = (sentinelId: string, targetId: string, subjects: readonly string[]): boolean =>
-    deps.sentinelStore
-      .list()
-      .some(
-        s =>
-          s.id !== sentinelId &&
-          (s.status === "active" || s.status === "orphaned") &&
-          s.spec.target.kind === "session" &&
-          s.spec.target.sessionId === targetId &&
-          s.spec.match.some(m => subjects.includes(m.subject)),
-      )
+    hasWatchFor(deps.sentinelStore, sentinelId, targetId, subjects)
 
   // A watched (selected) session that was superseded: carry the follow onto
   // its live successor so a restart never silently orphans it.
@@ -150,6 +162,10 @@ export async function sweepWiringLifecycle(
     if (!expired && target.kind === "session") {
       const desc = deps.registry.get(target.sessionId)
       if (desc && !isRetired(desc)) continue
+      // An ended watch (its subject went terminal) delivers nothing more:
+      // moving it onto another session would only plant a dead twin of that
+      // session's own watch. It is removed with everything else at expiresAt.
+      if (desc && sentinel.status === "expired") continue
       // Same rule as the sentinel runtime's dead-session path: successor
       // first, else the live parent; cancel only when neither exists.
       const successor = desc ? (liveSuccessor(desc.id) ?? (isLive(desc.parentSessionId) ? desc.parentSessionId : undefined)) : undefined
@@ -214,6 +230,14 @@ export function wireRetirementCleanup(deps: RetirementCleanupDeps): () => void {
     for (const sentinel of deps.sentinelStore.list()) {
       const target = sentinel.spec.target
       if (target.kind !== "session" || target.sessionId !== ev.sessionId) continue
+      if (successor && hasWatchFor(deps.sentinelStore, sentinel.id, successor, sentinel.spec.match.map(m => m.subject))) {
+        // The successor already watches this subject: re-pointing would make
+        // it receive every event twice.
+        void deps.cancelSentinel(sentinel.id).catch(err => {
+          log(`[retirement-cleanup] failed to cancel duplicate sentinel ${sentinel.id}: ${err instanceof Error ? err.message : String(err)}`)
+        })
+        continue
+      }
       if (successor) {
         deps.sentinelStore.update(sentinel.id, {
           spec: { ...sentinel.spec, target: { ...target, sessionId: successor } },
