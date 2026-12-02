@@ -17,18 +17,32 @@ directly over HTTP and WebSocket; no agent framework is imported.
   user and assistant transcripts, server-side turn taking and barge-in, usage (the vendor's
   cumulative billable seconds), `hooks.getSystemPrompt`, `say` (`session.commentary.append`)
   and `injectContext` (`session.thinking.append`, or `session.instructions.append` for a
-  `system` note). The protocol was checked against the real endpoint once (start, audio up and
-  down, both transcripts, close with usage); `say` and `injectContext` follow the published
-  reference and were not exercised live.
+  `system` note). The session is an `OpenAILiveSession`: `VoiceSession` plus a server-side
+  input mute, `muteInput()` / `unmuteInput()` (`session.input_audio.mute` /
+  `session.input_audio.unmute`, no payload). The protocol was checked against the real
+  endpoint once (start, audio up and down, both transcripts, close with usage); `say`,
+  `injectContext` and the mute events follow the published reference and are covered by the
+  fake-socket tests only — they were not exercised against the real endpoint.
+
+  The provider declares a duplex descriptor (`capabilities.duplex`, the same data the
+  session reports as what actually ran): `duplexMode: "full"`, `listensWhileSpeaking: true`,
+  `userInterjectionsTakeTurn: false`, `modelInterjections: true`, `interruption: "inModel"`,
+  `serverCancel: false`, `turnEnd: "logical"`, `transcription: "native"`,
+  `contextInjection: true`, `tools: "delegated"`, `languages: []`, PCM16 at the session rate
+  both ways, `transport: ["websocket"]`, `voices: { catalog: true, cloning: false }`,
+  `vad: "model"`.
 
   Left out of the contract, on purpose:
-  - **No turn-end event.** The API sends transcript deltas and audio, not "done". The
-    assistant turn is closed (final transcript, `responseComplete`) after `turnQuietMs` without
-    output (default 1500 ms); that is a heuristic of this provider.
-  - **No cancel event.** `interrupt()` stops emitting the model's audio and reports the cut;
-    it cannot stop the model. Barge-in is the model's own. `interruptOnUserSpeech: true`
-    also reports a barge-in when a user transcript starts during a turn (off by default: the
-    transcript can lag the speech).
+  - **No turn-end event.** The published reference states "Transcript deltas have no item ID
+    or event that marks a completed conversational turn". The assistant turn is closed (final
+    transcript, `responseComplete`) by the kit's logical turn end (`createLogicalTurnEnd`
+    from `@agentproto/voice`) after `turnQuietMs` without output (default 1500 ms).
+  - **No cancel event, from the client or the server.** `interrupt()` stops emitting the
+    model's audio and reports the cut; it cannot stop the model, and the server never
+    cancels the in-flight reply either. Barge-in is the model's own. The input mute is
+    input-only: per the reference, "Muting input does not cancel backend work or stop
+    generated speech". `interruptOnUserSpeech: true` also reports a barge-in when a user
+    transcript starts during a turn (off by default: the transcript can lag the speech).
   - **Reasoning delegation and tools.** The Live API hands reasoning to a backend
     (`delegation`, default `{ type: "client" }`; `{ type: "responses", ... }` runs a Responses
     model at OpenAI). Its tools and events are not surfaced: `functionCalling` is false,

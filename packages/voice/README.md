@@ -27,7 +27,8 @@ that provider packages such as `@agentproto/voice-openai` depend on.
   split, never mid-sentence), `hasWrittenOnlyContent` (code fences, tables),
   `SPEECH_CHARS_PER_SECOND`, and `spokenTextProcessor({ locale, stripLabels })`, the reference `textOut` transformer named `spoken-text` (holds text to a sentence boundary so a number is never cut between two chunks, passes brain events through). No I/O and no limit policy: label stripping and
   length caps belong to the host.
-- `@agentproto/voice/testing`: fake providers and AIP-VOICE conformance cases.
+- `@agentproto/voice/testing`: fake providers, AIP-VOICE conformance cases
+  and the duplex comparison harness.
 
 No provider lives here (they are `@agentproto/voice-<slug>` packages) and no
 agent framework is imported.
@@ -107,6 +108,69 @@ const playback = createPlaybackClock()
 // after each audio chunk written to the client:  playback.sent(chunkMs)
 // when the client flushes its queue (interrupt):  playback.reset()
 // emit.interrupt(info) then carries { heardText, unheardText } (cascade engine with a playback view)
+```
+
+## Duplex
+
+### The duplex descriptor
+
+A realtime provider may declare `duplex` on its `RealtimeCapabilities`
+(optional, additive): a declarative picture of how the vendor takes turns —
+`duplexMode` (`full`: listens while it speaks, `vadTurns`: server-detected
+turns with barge-in cancellation, `pipeline`: an orchestrated
+STT-LLM-TTS chain), `listensWhileSpeaking`, `userInterjectionsTakeTurn`,
+`modelInterjections`, who cuts an assistant turn (`interruption`:
+`client`/`server`/`inModel`), `serverCancel`, whether turn end is `native`
+(a vendor event) or `logical` (the kit's heuristic below), `transcription`,
+`contextInjection`, `tools`, audio formats, `transport`s, `voices` and
+`vad`. The kit runs no logic on it: it is data for hosts that need to know
+what to expect, and for the harness below. `VoiceSessionCapabilities.duplex`
+carries what actually ran.
+
+### Logical turn end
+
+For a vendor with no native turn-end event, `createLogicalTurnEnd` decides a
+turn ended when the model has been quiet for a window. Any model output
+(audio or transcript) re-arms the window; it fires once per opened turn.
+
+```ts
+import { createLogicalTurnEnd } from "@agentproto/voice"
+
+const turnEnd = createLogicalTurnEnd({ quietMs: 250, onTurnEnd: () => emit.responseComplete() })
+// on every piece of model output:
+turnEnd.activity()
+// the turn was cut (barge-in): close it without firing
+turnEnd.cancel()
+// on session close
+turnEnd.close()
+```
+
+Pure `setTimeout`/`clearTimeout`, so it stays deterministic under fake timers.
+
+### The duplex comparison harness
+
+`@agentproto/voice/testing` replays one scripted scenario — synthetic PCM16
+user audio, an interruption trigger, optional vendor-side socket events — on
+several fake providers and measures, per provider, the turn-take latency
+(end of scripted user speech → first assistant output) and the reaction to
+interruption (was the interrupt event emitted, how long it took, did the
+assistant output stop). Zero network: socket-based fakes run over
+`createDuplexSockets()`. It measures provider logic only — not audio
+quality, not network latency — and is deterministic under
+`vi.useFakeTimers()`.
+
+```ts
+import { compareDuplex, createDuplexSockets } from "@agentproto/voice/testing"
+
+const sockets = createDuplexSockets()
+const results = await compareDuplex([providerA, providerB], {
+  name: "user asks, assistant is cut mid-reply",
+  steps: [
+    { at: 0, type: "userAudio", ms: 300 },
+    { at: 1000, type: "interrupt" },
+  ],
+}, { sockets: { [providerA.slug]: sockets } })
+// [{ provider, turnTakeLatencyMs, interruptEmitted, interruptReactionMs, audioAfterInterrupt, events }]
 ```
 
 ## Browser transport

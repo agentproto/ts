@@ -17,6 +17,8 @@
  *   - Up:     `session.input_audio.append { audio: base64 }` (no ack),
  *             `session.commentary.append` / `session.thinking.append` /
  *             `session.instructions.append { content, delegation_id: null }`,
+ *             `session.input_audio.mute` / `session.input_audio.unmute` (no
+ *             payload; the mute does not stop speech in progress),
  *             `session.close`.
  *   - Down:   `session.output_audio.delta { delta: base64 }`,
  *             `session.input_transcript.delta { delta }`,
@@ -25,10 +27,13 @@
  *             `session.closed { reason, usage: { seconds } }`, `error`.
  *
  * Out of contract (documented, not invented):
- *   - There is no turn-end event: a turn is closed after `turnQuietMs` without
- *     output (see the config), which is a heuristic of this provider.
+ *   - There is no turn-end event ("Transcript deltas have no item ID or event
+ *     that marks a completed conversational turn"): a turn is closed by the
+ *     kit's `createLogicalTurnEnd` after `turnQuietMs` without output (see
+ *     the config). The declared descriptor says `turnEnd: "logical"`.
  *   - There is no client event that cancels the model's speech: `interrupt()`
- *     drops the audio locally; the model manages barge-in on its own.
+ *     drops the audio locally; the model manages barge-in on its own. The
+ *     server never cancels either (`serverCancel: false`).
  *   - Function calling and `hooks.getTools`: tools belong to the delegation
  *     backend (`delegation: { type: "responses", ... }` runs at OpenAI), whose
  *     events are not surfaced here. `hooks.onToolCall` is never called.
@@ -39,7 +44,9 @@
  */
 import {
   VOICE_DEFAULTS,
+  createLogicalTurnEnd,
   type AudioFrame,
+  type RealtimeDuplexCapabilities,
   type RealtimeProvider,
   type VoiceSession,
   type VoiceStartOptions,
@@ -82,6 +89,23 @@ export interface OpenAILiveConfig extends OpenAITransport {
   closeTimeoutMs?: number
 }
 
+/**
+ * The session `makeOpenAILive` returns: `VoiceSession` plus the Live API's
+ * server-side input mute. Muting is input-only: per the published reference,
+ * "Muting input does not cancel backend work or stop generated speech".
+ */
+export interface OpenAILiveSession extends VoiceSession {
+  /** Mute the audio input server-side (`session.input_audio.mute`). */
+  muteInput(): Promise<void>
+  /** Undo `muteInput()` (`session.input_audio.unmute`). */
+  unmuteInput(): Promise<void>
+}
+
+/** `makeOpenAILive`'s provider: same contract, but `start()` returns the richer session. */
+export interface OpenAILiveProvider extends RealtimeProvider {
+  start(opts: VoiceStartOptions): Promise<OpenAILiveSession>
+}
+
 interface ServerEvent {
   type: string
   [key: string]: unknown
@@ -89,10 +113,36 @@ interface ServerEvent {
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined)
 
-export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
+export function makeOpenAILive(cfg: OpenAILiveConfig = {}): OpenAILiveProvider {
   const model = () => cfg.modelId ?? D.liveModel.value
   const rate = cfg.sampleRate ?? D.liveSampleRate.value
   const quietMs = cfg.turnQuietMs ?? 1500
+
+  // Declarative duplex descriptor, pure data for hosts and the comparison
+  // harness: the Live API is a full-duplex model that listens while it speaks,
+  // decides barge-in on its own, and sends no turn-end or cancel event. The
+  // reasoning (and any tools) run on the delegation backend, whose events are
+  // not surfaced, so `tools: "delegated"` with `functionCalling: false`.
+  const duplex: RealtimeDuplexCapabilities = {
+    duplexMode: "full",
+    listensWhileSpeaking: true,
+    userInterjectionsTakeTurn: false,
+    modelInterjections: true,
+    interruption: "inModel",
+    serverCancel: false,
+    turnEnd: "logical",
+    transcription: "native",
+    contextInjection: true,
+    tools: "delegated",
+    languages: [],
+    audio: {
+      input: [{ encoding: "audio/pcm", sampleRate: rate }],
+      output: [{ encoding: "audio/pcm", sampleRate: rate }],
+    },
+    transport: ["websocket"],
+    voices: { catalog: true, cloning: false },
+    vad: "model",
+  }
 
   return {
     slug: "openai-live",
@@ -106,9 +156,10 @@ export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
       languages: [],
       inputSampleRates: [rate],
       outputSampleRate: rate,
+      duplex,
     },
 
-    async start(opts: VoiceStartOptions): Promise<VoiceSession> {
+    async start(opts: VoiceStartOptions): Promise<OpenAILiveSession> {
       // The canonical variable of this provider first, then the shared OpenAI one.
       const apiKey = resolveApiKey({
         apiKey: cfg.apiKey ?? (() => process.env.OPENAI_LIVE_API_KEY || process.env.OPENAI_API_KEY),
@@ -134,7 +185,6 @@ export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
       let userText = ""
       // After `interrupt()`: drop output until the user speaks again or the turn goes quiet.
       let dropping = false
-      let quietTimer: ReturnType<typeof setTimeout> | undefined
       // Cumulative billable seconds the vendor reported; the meter gets the increments.
       let vendorSeconds = 0
       let resolveClosed: (() => void) | undefined
@@ -164,17 +214,17 @@ export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
         void hooks.onTranscript?.({ role: "assistant", text, finalizedAt: Date.now() })?.catch(() => undefined)
         emit.responseComplete()
       }
-      const armQuiet = () => {
-        if (quietTimer) clearTimeout(quietTimer)
-        quietTimer = setTimeout(() => {
-          quietTimer = undefined
+      // The Live API sends no turn-end event: the kit's logical turn end
+      // closes a turn after `quietMs` without model or user activity.
+      const turnEnd = createLogicalTurnEnd({
+        quietMs,
+        onTurnEnd: () => {
           if (closed) return
           dropping = false
           endAssistantTurn(false)
           finalizeUser()
-        }, quietMs)
-        ;(quietTimer as { unref?: () => void }).unref?.()
-      }
+        },
+      })
       const addVendorSeconds = (total: unknown) => {
         if (typeof total !== "number" || !Number.isFinite(total) || total <= vendorSeconds) return
         meter.addRealtime("openai-live", { audioSeconds: total - vendorSeconds }, model())
@@ -222,7 +272,7 @@ export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
             if (even > 0) {
               emit.audio({ pcm16: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + even) as ArrayBuffer, sampleRate: rate, sequenceNumber: seq++ })
             }
-            armQuiet()
+            turnEnd.activity()
             break
           }
           case "session.output_transcript.delta": {
@@ -236,7 +286,7 @@ export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
             }
             assistantText += delta
             emit.assistantTranscript(delta, false)
-            armQuiet()
+            turnEnd.activity()
             break
           }
           case "session.input_transcript.delta": {
@@ -250,7 +300,7 @@ export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
             userText += delta
             // Partials are deltas, like the other realtime providers; the final carries the whole utterance.
             emit.userTranscript(delta, false)
-            armQuiet()
+            turnEnd.activity()
             break
           }
           case "session.usage.updated": {
@@ -277,13 +327,13 @@ export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
       })
       sock.on("close", () => {
         closed = true
-        if (quietTimer) clearTimeout(quietTimer)
+        turnEnd.close()
         resolveClosed?.()
       })
 
-      const session: VoiceSession = {
+      const session: OpenAILiveSession = {
         engine: "realtime",
-        capabilities: { serverVad: true, interruption: true, functionCalling: false, say: true, languages: [] },
+        capabilities: { serverVad: true, interruption: true, functionCalling: false, say: true, languages: [], duplex },
         pushAudio(frame: AudioFrame) {
           if (closed) return
           send({ type: "session.input_audio.append", audio: Buffer.from(frame.pcm16).toString("base64") })
@@ -299,7 +349,18 @@ export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
             emit.interrupt()
           }
           dropping = true
-          armQuiet()
+          // The cut turn is closed above and must not complete at the next quiet
+          // period; a fresh window still finalizes the user's utterance at the silence.
+          turnEnd.activity()
+        },
+        async muteInput() {
+          if (closed) return
+          // Input-only: this does not stop the model's speech in progress.
+          send({ type: "session.input_audio.mute" })
+        },
+        async unmuteInput() {
+          if (closed) return
+          send({ type: "session.input_audio.unmute" })
         },
         async say(directive: string) {
           if (closed) return
@@ -321,7 +382,7 @@ export function makeOpenAILive(cfg: OpenAILiveConfig = {}): RealtimeProvider {
             meter.seal()
             return
           }
-          if (quietTimer) clearTimeout(quietTimer)
+          turnEnd.close()
           // Ask the server to close and wait for the final usage, bounded.
           const done = new Promise<void>(resolve => {
             resolveClosed = resolve
