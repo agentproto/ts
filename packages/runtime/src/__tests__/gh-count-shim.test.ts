@@ -12,7 +12,7 @@ import { delimiter, join } from "node:path"
 
 import { classifyGhArgs } from "../gh-buckets.js"
 import { aggregateGhJournal, readGhJournal } from "../gh-call-journal.js"
-import { buildGhShimEnv, GH_COUNT_LOG_ENV, renderGhShimScript, resolveGhCount } from "../gh-provenance-shim.js"
+import { buildGhShimEnv, GH_COUNT_LOG_ENV, GH_COUNT_MAX_BYTES_ENV, renderGhShimScript, resolveGhCount } from "../gh-provenance-shim.js"
 
 const TOKEN = "ghp_SECRETTOKEN1234567890"
 let dir: string
@@ -135,5 +135,28 @@ describe("gh counting shim", () => {
     expect(rep.bySession["sess_other"]).toMatchObject({ total: 1, byBucket: { core: 1 } })
     expect((await readGhJournal(1000, { path: join(dir, "missing") })).total).toBe(0)
     expect(aggregateGhJournal(readFileSync(log, "utf8"), 1000, Date.now() + 3600_000).total).toBe(0)
+  })
+
+  it("keeps side calls out of the per-session counts (reported apart)", () => {
+    const now = new Date().toISOString()
+    const mk = (side?: boolean) =>
+      JSON.stringify({ t: now, session: "s1", command: "pr view", bucket: "graphql", exit: 0, ms: 1, ...(side ? { side: true } : {}) })
+    const rep = aggregateGhJournal([mk(), mk(true), mk(true)].join("\n"), 3600_000)
+    expect(rep.total).toBe(1)
+    expect(rep.bySession["s1"]!.total).toBe(1)
+    expect(rep.sideTotal).toBe(2)
+  })
+
+  it("rotates the journal past the cap and reads both generations, bounded", async () => {
+    const e = env({ [GH_COUNT_MAX_BYTES_ENV]: "300" })
+    for (let i = 0; i < 6; i++) run(["pr", "view", String(i)], e)
+    expect(existsSync(`${log}.1`)).toBe(true)
+    expect(readFileSync(log, "utf8").length).toBeLessThan(600)
+    const rep = await readGhJournal(3600_000, { path: log })
+    expect(rep.total).toBe(6)
+    // A tiny read cap keeps only the newest lines of each file, never throws.
+    const small = await readGhJournal(3600_000, { path: log, maxReadBytes: 150 })
+    expect(small.total).toBeGreaterThan(0)
+    expect(small.total).toBeLessThan(6)
   })
 })

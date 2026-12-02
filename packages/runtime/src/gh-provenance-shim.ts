@@ -90,6 +90,11 @@ export const GH_COUNT_ENV = "AGENTPROTO_GH_COUNT"
  *  inside the shim. */
 export const GH_COUNT_LOG_ENV = "AGENTPROTO_GH_COUNT_LOG"
 
+/** Test/ops override of the journal size cap (bytes) that triggers rotation. */
+export const GH_COUNT_MAX_BYTES_ENV = "AGENTPROTO_GH_COUNT_MAX_BYTES"
+/** Size past which the shim rotates the journal to `<file>.1` (one generation). */
+export const GH_COUNT_DEFAULT_MAX_BYTES = 32 * 1024 * 1024
+
 /** Default journal: one JSON object per line, appended by every shimmed `gh`. */
 export function defaultGhCountLogPath(): string {
   return join(homedir(), ".agentproto", "gh-calls.jsonl")
@@ -238,6 +243,8 @@ const SKIP_REPOS_ENV = ${JSON.stringify(GH_PROVENANCE_SKIP_REPOS_ENV)}
 const OWNERS_ENV = ${JSON.stringify(GH_PROVENANCE_OWNERS_ENV)}
 const ENABLE_ENV = ${JSON.stringify(GH_PROVENANCE_ENABLE_ENV)}
 const COUNT_LOG_ENV = ${JSON.stringify(GH_COUNT_LOG_ENV)}
+const MAX_BYTES_ENV = ${JSON.stringify(GH_COUNT_MAX_BYTES_ENV)}
+const DEFAULT_MAX_BYTES = ${GH_COUNT_DEFAULT_MAX_BYTES}
 const BUCKET_TABLE = ${JSON.stringify(GH_BUCKET_TABLE)}
 // Provenance stamping is on unless the daemon installed the shim for counting
 // only ("0"). Absent keeps the historical behaviour.
@@ -360,7 +367,14 @@ function journal(argv, status, ms, side) {
   try {
     const file = process.env[COUNT_LOG_ENV]
     if (!file) return
-    require("node:fs").appendFileSync(file, JSON.stringify(callRecord(argv, status, ms, side)) + "\\n")
+    const fs = require("node:fs")
+    // Bounded journal: past the cap, the current file becomes <file>.1 (one
+    // generation kept) and a fresh one starts. Rotation errors are ignored.
+    try {
+      const max = Number(process.env[MAX_BYTES_ENV]) || DEFAULT_MAX_BYTES
+      if (fs.statSync(file).size > max) fs.renameSync(file, file + ".1")
+    } catch { /* missing file or rotation failure: just append */ }
+    fs.appendFileSync(file, JSON.stringify(callRecord(argv, status, ms, side)) + "\\n")
   } catch { /* fail-open: a journal problem never touches the gh call */ }
 }
 // The one place gh is spawned. \`side\` marks the extra calls provenance makes.
