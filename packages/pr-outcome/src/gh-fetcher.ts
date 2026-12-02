@@ -110,13 +110,10 @@ async function defaultRun(args: string[]): Promise<string> {
 /** Raw `gh` call that returns stdout even when `gh` exits non-zero (a 304 does). */
 export type RawRun = (args: string[]) => Promise<{ stdout: string; exitCode: number }>
 
-const defaultRawRun: RawRun = (args) =>
-  new Promise((resolve) => {
-    execFile("gh", args, { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
-      const code = (err as { code?: unknown } | null)?.code
-      resolve({ stdout: stdout ?? "", exitCode: err ? (typeof code === "number" ? code : 1) : 0 })
-    })
-  })
+const defaultRawRun: RawRun = async (args) => {
+  const r = await runGh(args, { caller: "pr-outcome", maxBuffer: 64 * 1024 * 1024 })
+  return { stdout: r.stdout, exitCode: r.exitCode }
+}
 
 /** ETag cache entry: the validator and the single page it validates. */
 export interface EtagEntry {
