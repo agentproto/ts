@@ -2,6 +2,7 @@ import { afterEach, beforeEach } from "vitest"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setDataLocationTempRoots } from "./src/app-data-location.js"
 
 // Package-wide hermetic gate: every `~/.agentproto/*` store in this package
 // (harness-preset-store, llm-endpoint-links-store, workspace-buckets,
@@ -15,6 +16,16 @@ import { join } from "node:path"
 // `$HOME` (this just supplies the default so no suite has to opt in).
 let prevHome: string | undefined
 let home: string
+
+// The AIP-53 forbidden-locations control (src/app-data-location.ts) refuses
+// data dirs under the platform's temp tree — exactly where every hermetic
+// fixture in this package lives, the `$HOME` above included, so the data
+// plan's default root would be refused in every install test. Narrow the
+// control to no temp root for this package; a test that exercises the
+// temporary-directory rule points the control at the roots it wants refused
+// (setDataLocationTempRoots([...])) and restores with
+// setDataLocationTempRoots(undefined).
+setDataLocationTempRoots([])
 
 beforeEach(async () => {
   prevHome = process.env.HOME

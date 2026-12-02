@@ -10,6 +10,7 @@
  */
 import { FiatAssetLimitError, InvalidLimitAssetError, type BillingOverdraftStore } from "../ports.js"
 import type { ConformanceCase } from "../testing/conformance.js"
+import { canonicalJson } from "./support.js"
 
 export interface OverdraftStoreContractContext {
   /** A fresh, empty account-limit log for one case. */
@@ -20,7 +21,8 @@ class OverdraftContractError extends Error {}
 const check = (c: unknown, msg: string): void => {
   if (!c) throw new OverdraftContractError(msg)
 }
-const eq = (a: unknown, b: unknown, msg: string): void => check(JSON.stringify(a) === JSON.stringify(b), `${msg}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`)
+/** Equality of JSON values, whatever the key order a store reads back (a JSONB column reorders keys). */
+const eq = (a: unknown, b: unknown, msg: string): void => check(canonicalJson(a) === canonicalJson(b), `${msg}: expected ${canonicalJson(b)}, got ${canonicalJson(a)}`)
 
 /** The call must reject with an error `is` accepts. */
 async function rejects(call: () => Promise<unknown>, is: (e: unknown) => boolean, msg: string): Promise<void> {

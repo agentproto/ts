@@ -289,7 +289,7 @@ jobs:
       # body) and the model-invented release date behind it, plus an agent lane
       # outliving its step (bounded-child: release run 44007187073).
       - name: Run release-tooling tests
-        run: node --test scripts/release-notes.test.mjs scripts/version-pr-changelog.test.mjs scripts/lib/agent-lane.test.mjs scripts/lib/bounded-child.test.mjs scripts/list-unpublished-packages.test.mjs scripts/release-needed.test.mjs scripts/reparent-onto-remote.test.mjs scripts/npm-deprecate-internal.test.mjs scripts/npm-trust-setup.test.mjs
+        run: node --test scripts/release-notes.test.mjs scripts/version-pr-changelog.test.mjs scripts/lib/agent-lane.test.mjs scripts/lib/bounded-child.test.mjs scripts/list-unpublished-packages.test.mjs scripts/release-needed.test.mjs scripts/reparent-onto-remote.test.mjs scripts/npm-deprecate-internal.test.mjs scripts/npm-trust-setup.test.mjs scripts/release-workflow.test.mjs scripts/check-npm-oidc.test.mjs scripts/check-npm-published.test.mjs
 
       # Guards start-watchdog's flagging policy (scripts/start-watchdog.mjs),
       # including the self-protection that keeps the escalation investigator it
@@ -297,6 +297,12 @@ jobs:
       # packages/**/adapters/**, so `pnpm test` misses it.
       - name: Run start-watchdog tests
         run: node --test scripts/start-watchdog.test.mjs
+
+      # The npm token lock (scripts/npm-lock-tokens.mjs) is run by hand with
+      # 2FA, so CI only checks its logic: dry run by default, the commands it
+      # builds, and the gate that only locks trusted-published packages.
+      - name: Run npm token lock tests
+        run: node --test scripts/npm-lock-tokens.test.mjs
 
       # The tier classification (scripts/gen-status.mjs) and the spec packages
       # doc generator (scripts/gen-spec-packages-doc.mjs) live outside

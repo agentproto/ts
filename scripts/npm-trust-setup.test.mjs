@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { planTrust, repositoryProblems, trustArgs } from './npm-trust-setup.mjs'
+import { hasMatchingTrust, planTrust, repositoryProblems, trustArgs } from './npm-trust-setup.mjs'
 
 const entry = (name, dir, extra = {}) => ({
   dir,
@@ -33,9 +33,31 @@ test('repositoryProblems: a missing directory or another repo would fail the OID
   assert.deepEqual(repositoryProblems(gitPlus, 'agentproto/ts'), [])
 })
 
-test('trustArgs: the npm trust github command, no shell', () => {
+test('trustArgs: the npm trust github command, bound to the npm-publish environment, publish + stage, no shell', () => {
   assert.deepEqual(trustArgs('@agentproto/cli'), [
-    'trust', 'github', '@agentproto/cli', '--repo', 'agentproto/ts', '--file', 'release.yml', '--allow-publish', '--yes',
+    'trust', 'github', '@agentproto/cli', '--repo', 'agentproto/ts', '--file', 'release.yml',
+    '--env', 'npm-publish', '--allow-publish', '--allow-stage-publish', '--yes',
   ])
   assert.deepEqual(trustArgs('@agentproto/cli', { otp: '1' }).slice(-2), ['--otp', '1'])
+  assert.ok(!trustArgs('@agentproto/cli', { env: '' }).includes('--env'))
+})
+
+test('plans unscoped packages this repo releases (create-agentproto-app), not the never-released placeholder', async () => {
+  const entries = [
+    entry('create-agentproto-app', 'packages/create-agentproto-app'),
+    entry('agentproto', 'packages/agentproto-placeholder'),
+    entry('@agentproto/cli', 'packages/cli'),
+  ]
+  const released = ({ dir }) => dir !== 'packages/agentproto-placeholder' // the placeholder has no CHANGELOG.md
+  const { todo } = await planTrust(entries, async () => true, { released })
+  assert.deepEqual(todo.map((t) => t.name), ['@agentproto/cli', 'create-agentproto-app'])
+})
+
+test('hasMatchingTrust: repo, workflow file and environment in one configuration; unreadable output is null', () => {
+  const nested = JSON.stringify([{ type: 'github', claims: { repository: 'agentproto/ts', workflow_ref: { file: 'release.yml' }, environment: 'npm-publish' } }])
+  assert.equal(hasMatchingTrust(nested), true)
+  assert.equal(hasMatchingTrust(JSON.stringify([{ repository: 'agentproto/ts', file: 'release.yml', environment: 'other' }])), false)
+  assert.equal(hasMatchingTrust(JSON.stringify({ configs: [{ owner: 'agentproto', repository: 'ts', file: 'ci.yml', environment: 'npm-publish' }] })), false)
+  assert.equal(hasMatchingTrust('[]'), false)
+  assert.equal(hasMatchingTrust('No trusted publishers'), null)
 })

@@ -71,6 +71,8 @@ import {
   DEFAULT_WORKTREE_PROVISION_MAX_MS,
   DEFAULT_WORKTREE_PROVISION_STALL_TIMEOUT_MS,
   WORKTREE_ISOLATION_ENV,
+  WORKTREE_SHARED_CHECKOUT_ENV,
+  DEFAULT_SHARED_CHECKOUT_POLICY,
   WORKTREE_PROVISION_CONCURRENCY_ENV,
   WORKTREE_PROVISION_MAX_ENV,
   WORKTREE_PROVISION_STALL_TIMEOUT_ENV,
@@ -528,6 +530,7 @@ const worktreesConfigSchema: z.ZodType<WorktreesConfig> = z
     root: z.string().optional(),
     extraRoots: z.array(z.string()).optional(),
     isolation: z.enum(["always", "on-request", "never"]).optional(),
+    sharedCheckout: z.enum(["allow", "warn", "isolate", "reject"]).optional(),
     provisionConcurrency: z.number().int().min(0).optional(),
     provisionConcurrencyByRepo: z.record(z.string(), z.number().int().min(0)).optional(),
     provisionLoadFactor: z.number().min(0).optional(),
@@ -2252,6 +2255,17 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     default: DEFAULT_WORKTREE_ISOLATION,
   },
   {
+    path: "worktrees.sharedCheckout",
+    schema: z.enum(["allow", "warn", "isolate", "reject"]),
+    apply: "hot",
+    env: WORKTREE_SHARED_CHECKOUT_ENV,
+    writable: true,
+    section: "defaults",
+    label: "Primary-checkout guard",
+    help: "What agent_start does when a session would start in the primary checkout of a git repo (not a worktree) with no `worktree` request and no `allowSharedCwd`: allow, warn (default), isolate (auto-provision a worktree at depth 0) or reject.",
+    default: DEFAULT_SHARED_CHECKOUT_POLICY,
+  },
+  {
     path: "worktrees.provisionConcurrency",
     schema: z.number().int().min(0),
     apply: "hot",
@@ -3033,7 +3047,9 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
       "Global root for installed apps' durable data; each app's dir is <dataRoot>/<encoded appId>. " +
       "Fallbacks: AGENTPROTO_APP_DATA_ROOT, else <daemon dir>/app-data. " +
       "Operator-only: hand-edit this file, then restart the daemon; config_set never writes it. " +
-      "Changing it never moves existing data: apps with a recorded data dir keep it.",
+      "Changing it never moves existing data: apps with a recorded data dir keep it. " +
+      "A root inside a git working tree or a temporary directory is flagged as a data-location-unsafe " +
+      "issue at every config load, and an install that resolves its data dir from it is refused.",
     default: "",
   },
 
@@ -3046,7 +3062,9 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "App state root",
     help:
       "Root for installed apps' state ledgers (<stateRoot>/<encoded appId>). Default <daemon dir>/app-state. " +
-      "Operator-only: hand-edit this file, then restart the daemon; config_set never writes it.",
+      "Operator-only: hand-edit this file, then restart the daemon; config_set never writes it. " +
+      "A root inside a git working tree or a temporary directory is flagged as a data-location-unsafe " +
+      "issue at every config load, and an install that resolves its state dir from it is refused.",
     default: "",
   },
 
@@ -3060,7 +3078,10 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     help:
       "Per-app data dir override (appId -> absolute path), applied at install time ahead of the app's recorded " +
       "data dir and the global data root. Operator-only: hand-edit this file, then restart the daemon; " +
-      "config_set never writes it, and an app manifest can never set it.",
+      "config_set never writes it, and an app manifest can never set it. " +
+      "An entry under the app's code dir, inside a git working tree or inside a temporary directory is flagged " +
+      "as a data-location-unsafe issue at every config load, and an install that resolves its data dir from " +
+      "it is refused.",
     default: "",
   },
 

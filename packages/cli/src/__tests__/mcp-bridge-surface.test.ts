@@ -4,8 +4,9 @@
  * other surface name is refused before anything connects.
  *
  * The SDK client and transport are replaced: the transport records the URL it
- * is given and the client's connect fails, so `runMcpBridge` returns 1 right
- * after dialing instead of parking as a stdio server.
+ * is given and the client's connect fails, so `probeMcpBridge` (the bridge's own
+ * setup, then one connect attempt) returns 1 right after dialing. `runMcpBridge`
+ * itself never returns on a connect failure: it keeps retrying in the background.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -33,7 +34,7 @@ vi.mock("@agentproto/runtime/config", async importOriginal => {
   return { ...orig, loadConfig: async () => ({ daemon: { port: 18790 } }) }
 })
 
-import { runMcpBridge } from "../commands/mcp-bridge.js"
+import { probeMcpBridge } from "../commands/mcp-bridge.js"
 
 let savedUrl: string | undefined
 let stderr: string[]
@@ -57,34 +58,34 @@ afterEach(() => {
 
 describe("mcp-bridge --surface", () => {
   it("dials the default URL with ?surface=approval-cards", async () => {
-    await runMcpBridge(["--surface", "approval-cards"])
+    await probeMcpBridge(["--surface", "approval-cards"])
     expect(dialed).toEqual(["http://127.0.0.1:18790/mcp?surface=approval-cards"])
   })
 
   it("accepts --surface=approval-cards", async () => {
-    await runMcpBridge(["--surface=approval-cards"])
+    await probeMcpBridge(["--surface=approval-cards"])
     expect(dialed).toEqual(["http://127.0.0.1:18790/mcp?surface=approval-cards"])
   })
 
   it("adds the surface to an explicit AGENTPROTO_MCP_URL and keeps its other query parameters", async () => {
     process.env.AGENTPROTO_MCP_URL = "http://127.0.0.1:19999/mcp?host=claude-desktop"
-    await runMcpBridge(["--surface", "approval-cards"])
+    await probeMcpBridge(["--surface", "approval-cards"])
     expect(dialed).toEqual(["http://127.0.0.1:19999/mcp?host=claude-desktop&surface=approval-cards"])
   })
 
   it("keeps the query string of an explicit AGENTPROTO_MCP_URL when no flag is given", async () => {
     process.env.AGENTPROTO_MCP_URL = "http://127.0.0.1:18790/mcp?surface=approval-cards"
-    await runMcpBridge([])
+    await probeMcpBridge([])
     expect(dialed).toEqual(["http://127.0.0.1:18790/mcp?surface=approval-cards"])
   })
 
   it("without the flag the default URL has no query", async () => {
-    await runMcpBridge([])
+    await probeMcpBridge([])
     expect(dialed).toEqual(["http://127.0.0.1:18790/mcp"])
   })
 
   it("refuses another surface name without dialing", async () => {
-    const code = await runMcpBridge(["--surface", "admin"])
+    const code = await probeMcpBridge(["--surface", "admin"])
     expect(code).toBe(2)
     expect(dialed).toEqual([])
     expect(stderr.join("")).toContain('unknown surface "admin"')
@@ -92,7 +93,7 @@ describe("mcp-bridge --surface", () => {
   })
 
   it("refuses --surface with no value", async () => {
-    const code = await runMcpBridge(["--surface"])
+    const code = await probeMcpBridge(["--surface"])
     expect(code).toBe(2)
     expect(dialed).toEqual([])
   })

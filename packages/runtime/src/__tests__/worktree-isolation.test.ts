@@ -12,6 +12,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   decideWorktreeIsolation,
   loadWorktreeIsolation,
+  loadSharedCheckoutPolicy,
+  parseSharedCheckoutPolicy,
+  WORKTREE_SHARED_CHECKOUT_ENV,
   normalizeWorktreeField,
   parseWorktreeIsolationMode,
   WORKTREE_ISOLATION_ENV,
@@ -267,5 +270,65 @@ describe("loadWorktreeIsolation — env > config > default", () => {
         throw new Error("unreadable")
       }),
     ).toBe("on-request")
+  })
+})
+
+describe("decideWorktreeIsolation — primary-checkout guard", () => {
+  const base = { mode: "on-request" as const, field: undefined, depth: 0, primaryCheckout: true }
+
+  it("warns by default for a root spawn in a primary checkout", () => {
+    const d = decideWorktreeIsolation(base)
+    expect(d.action).toBe("spawn-in-place")
+    expect(d.action === "spawn-in-place" && d.warn).toContain("PRIMARY checkout")
+  })
+
+  it("isolate provisions an implicit worktree at depth 0", () => {
+    expect(decideWorktreeIsolation({ ...base, sharedCheckout: "isolate" })).toEqual({
+      action: "provision",
+      request: {},
+      implicit: true,
+    })
+  })
+
+  it("reject refuses, naming worktree and allowSharedCwd", () => {
+    const d = decideWorktreeIsolation({ ...base, sharedCheckout: "reject" })
+    expect(d.action).toBe("reject")
+    expect(d.action === "reject" && d.message).toContain("allowSharedCwd")
+  })
+
+  it("allowSharedCwd, an explicit request, allow, a linked worktree, or a non-on-request mode bypass the guard", () => {
+    expect(decideWorktreeIsolation({ ...base, sharedCheckout: "reject", allowSharedCwd: true })).toEqual({ action: "spawn-in-place" })
+    expect(decideWorktreeIsolation({ ...base, sharedCheckout: "reject", field: true }).action).toBe("provision")
+    expect(decideWorktreeIsolation({ ...base, sharedCheckout: "allow" })).toEqual({ action: "spawn-in-place" })
+    expect(decideWorktreeIsolation({ ...base, sharedCheckout: "reject", primaryCheckout: false })).toEqual({ action: "spawn-in-place" })
+    expect(decideWorktreeIsolation({ ...base, mode: "never", sharedCheckout: "reject" })).toEqual({ action: "spawn-in-place" })
+    expect(decideWorktreeIsolation({ ...base, mode: "always", sharedCheckout: "reject" }).action).toBe("provision")
+  })
+
+  it("a nested spawn is never provisioned or warned by the guard (it inherits its parent)", () => {
+    expect(decideWorktreeIsolation({ ...base, depth: 1, sharedCheckout: "isolate" })).toEqual({ action: "spawn-in-place" })
+    expect(decideWorktreeIsolation({ ...base, depth: 1 })).toEqual({ action: "spawn-in-place" })
+  })
+})
+
+describe("parseSharedCheckoutPolicy / loadSharedCheckoutPolicy", () => {
+  const saved = process.env[WORKTREE_SHARED_CHECKOUT_ENV]
+  afterEach(() => {
+    if (saved === undefined) delete process.env[WORKTREE_SHARED_CHECKOUT_ENV]
+    else process.env[WORKTREE_SHARED_CHECKOUT_ENV] = saved
+  })
+
+  it("parses the four policies only", () => {
+    for (const p of ["allow", "warn", "isolate", "reject"]) expect(parseSharedCheckoutPolicy(p)).toBe(p)
+    expect(parseSharedCheckoutPolicy("maybe")).toBeUndefined()
+  })
+
+  it("env > config > default warn", async () => {
+    delete process.env[WORKTREE_SHARED_CHECKOUT_ENV]
+    expect(await loadSharedCheckoutPolicy(async () => ({}))).toBe("warn")
+    expect(await loadSharedCheckoutPolicy(async () => ({ worktrees: { sharedCheckout: "isolate" } }))).toBe("isolate")
+    process.env[WORKTREE_SHARED_CHECKOUT_ENV] = "reject"
+    expect(await loadSharedCheckoutPolicy(async () => ({ worktrees: { sharedCheckout: "isolate" } }))).toBe("reject")
+    expect(await loadSharedCheckoutPolicy(async () => { throw new Error("x") })).toBe("reject")
   })
 })

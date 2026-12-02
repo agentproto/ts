@@ -41,8 +41,6 @@
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
-import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
@@ -62,8 +60,13 @@ import {
   withSurface,
 } from "./mcp-bridge.logic.js"
 import { forwardBridgeTool } from "./mcp-bridge-call.js"
+import { DaemonUpstream, readyTimeoutMs } from "./mcp-bridge-upstream.js"
 
-export async function runMcpBridge(args: readonly string[]): Promise<number> {
+/**
+ * Parse the flags, resolve the daemon URL and log the startup lines shared by
+ * `runMcpBridge` and `probeMcpBridge`. Returns the exit code on a usage error.
+ */
+async function prepareBridge(args: readonly string[]): Promise<DaemonUpstream | number> {
   const parsed = parseBridgeArgs(args)
   if ("error" in parsed) {
     process.stderr.write(`agentproto mcp-bridge: ${parsed.error}\n`)
@@ -82,42 +85,41 @@ export async function runMcpBridge(args: readonly string[]): Promise<number> {
     )
   }
 
-  const client = new Client(
-    { name: "agentproto-mcp-bridge", version: "0.1.0" },
-    { capabilities: {} }
+  // Under Claude Code the bridge inherits CLAUDE_CODE_SESSION_ID: attest it
+  // on every request so the daemon can attribute the call to the real
+  // `cc:<id>` row. A header, not the URL, so the mount URL stays stable.
+  const sessionHeaders = claudeSessionHeaders(process.env)
+  process.stderr.write(`${describeClaudeSessionAttestation(process.env, url)}\n`)
+
+  return new DaemonUpstream(
+    url,
+    urlForLog(url),
+    sessionHeaders,
+    readyTimeoutMs(process.env),
+    line => process.stderr.write(`${line}\n`),
   )
+}
 
-  try {
-    // Under Claude Code the bridge inherits CLAUDE_CODE_SESSION_ID: attest it
-    // on every request so the daemon can attribute the call to the real
-    // `cc:<id>` row. A header, not the URL, so the mount URL stays stable.
-    const sessionHeaders = claudeSessionHeaders(process.env)
-    process.stderr.write(`${describeClaudeSessionAttestation(process.env, url)}\n`)
-    const httpTransport = new StreamableHTTPClientTransport(new URL(url), {
-      requestInit: { headers: sessionHeaders },
-    })
-    await client.connect(httpTransport)
-  } catch (err) {
-    process.stderr.write(
-      `agentproto mcp-bridge: failed to connect to daemon at ${urlForLog(url)} — ` +
-        `${err instanceof Error ? err.message : String(err)}\n` +
-        `  Is the daemon running? Start it: agentproto serve\n`
-    )
-    return 1
-  }
+/**
+ * One connect attempt with exactly the URL, headers and startup lines the
+ * bridge would use, then exit: 0 when the daemon answered `initialize` and
+ * `tools/list`, 1 when it did not, 2 on a usage error. No stdio server.
+ */
+export async function probeMcpBridge(args: readonly string[]): Promise<number> {
+  const upstream = await prepareBridge(args)
+  if (typeof upstream === "number") return upstream
+  return (await upstream.probeOnce()) ? 0 : 1
+}
 
-  // Probe the tool list once so we can report the count on startup.
-  let toolCount = 0
-  try {
-    const { tools } = await client.listTools()
-    toolCount = tools.length
-  } catch (err) {
-    process.stderr.write(
-      `agentproto mcp-bridge: connected but listTools failed — ` +
-        `${err instanceof Error ? err.message : String(err)}\n`
-    )
-    return 1
-  }
+export async function runMcpBridge(args: readonly string[]): Promise<number> {
+  // The daemon connection is made in the background, with retry and backoff
+  // (mcp-bridge-upstream.ts): the stdio handshake below never waits on it, the
+  // bridge stays up while the daemon is down, and a daemon restart is
+  // recovered without restarting the host. Requests that need the daemon wait
+  // for it, up to AGENTPROTO_MCP_READY_TIMEOUT_MS (default 120 s).
+  const upstream = await prepareBridge(args)
+  if (typeof upstream === "number") return upstream
+  const url = upstream.url
 
   // Resources must be forwarded too: MCP Apps hosts (Claude Desktop/Cowork)
   // resolve a tool's `_meta.ui.resourceUri` via `resources/read`. A bridge
@@ -130,7 +132,7 @@ export async function runMcpBridge(args: readonly string[]): Promise<number> {
 
   // Pass-through: forward the daemon's tool list with original JSON schemas
   // intact so stdio clients see the real parameter names and types.
-  server.setRequestHandler(ListToolsRequestSchema, () => client.listTools())
+  server.setRequestHandler(ListToolsRequestSchema, () => upstream.withClient(c => c.listTools()))
 
   // Pass-through: forward call-tool requests verbatim to the daemon.
   // Auto-stamp origin: the host announced itself in initialize
@@ -138,18 +140,18 @@ export async function runMcpBridge(args: readonly string[]): Promise<number> {
   // host gets a source node in the tree (#575). Never overrides an explicit
   // origin; only session-creating tools (mcp-bridge.logic.ts).
   server.setRequestHandler(CallToolRequestSchema, (req) =>
-    forwardBridgeTool(client, url, req.params, server.getClientVersion()?.name)
+    upstream.withClient(c => forwardBridgeTool(c, url, req.params, server.getClientVersion()?.name))
   )
 
   // Pass-through: resources (ui:// panels for MCP Apps hosts).
   server.setRequestHandler(ListResourcesRequestSchema, () =>
-    client.listResources()
+    upstream.withClient(c => c.listResources())
   )
   server.setRequestHandler(ReadResourceRequestSchema, (req) =>
-    client.readResource(req.params)
+    upstream.withClient(c => c.readResource(req.params))
   )
   server.setRequestHandler(ListResourceTemplatesRequestSchema, () =>
-    client.listResourceTemplates()
+    upstream.withClient(c => c.listResourceTemplates())
   )
 
   const stdioTransport = new StdioServerTransport()
@@ -160,7 +162,7 @@ export async function runMcpBridge(args: readonly string[]): Promise<number> {
   // the keep-alive HTTP client transport outlive the parent, leaving one
   // orphaned bridge per session (ppid 1, ~35 MB each) until the host swaps.
   const shutdown = (code: number): never => {
-    void client.close().catch(() => {})
+    void upstream.close().catch(() => {})
     process.exit(code)
   }
   exitOnStdinClose(process.stdin, shutdown)
@@ -170,11 +172,10 @@ export async function runMcpBridge(args: readonly string[]): Promise<number> {
   watchParentExit(shutdown)
 
   await server.connect(stdioTransport)
-
   process.stderr.write(
-    `agentproto mcp-bridge: connected to ${urlForLog(url)}, ` +
-      `proxying ${toolCount} tool(s) over stdio\n`
+    `agentproto mcp-bridge: stdio bridge up, connecting to ${urlForLog(url)} in the background\n`
   )
+  upstream.start()
 
   // Park forever — the lifecycle hooks above stop the process when the stdio
   // peer disappears, so this promise is no longer what decides the lifetime.

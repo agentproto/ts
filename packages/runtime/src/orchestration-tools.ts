@@ -704,6 +704,9 @@ export interface RegisterOrchestrationToolsOptions {
    * secret for webhook signature verification.
    */
   endpointStore?: InboundEndpointStore
+  /** True while the daemon is reachable through a public entry (an active
+   *  tunnel). `inbound_endpoint_create` refuses `insecure: true` then. */
+  isPublicEntry?: () => boolean
   /** The calling agent session id (from `?callerSessionId=` on the `/mcp`
    *  self-ref URL — same trusted per-request identity `registerBrainTools`
    *  uses). Backs `run_request_input` (AIP-58 §9): the tool is callable
@@ -840,7 +843,7 @@ export function registerOrchestrationTools(
   const server = opts.toolSubset
     ? withToolSubset(rawServer, opts.toolSubset)
     : rawServer
-  const { registry, sessionEvents, eventRing, callerScope, inboundWatcher, mcpProxy, bindingStore, endpointStore, telegramCreds, callerSessionId, credentialSessionId } = opts
+  const { registry, sessionEvents, eventRing, callerScope, inboundWatcher, mcpProxy, bindingStore, endpointStore, isPublicEntry, telegramCreds, callerSessionId, credentialSessionId } = opts
 
   /**
    * WP6: check whether ALL watched sessions of a policy fall within the
@@ -2771,7 +2774,8 @@ export function registerOrchestrationTools(
       "inbound_endpoint_create",
       "Create or update a provider-agnostic inbound push endpoint. POSTs to " +
         "`/inbound/<slug>` are normalized from the provider's webhook dialect and " +
-        "signature-verified (when a secret is configured).",
+        "signature-verified. A signed-dialect endpoint needs a secret (generated when omitted) " +
+        "or an explicit `insecure: true`; an unsigned endpoint is never served through the public entry.",
       {
         slug: z.string().min(1).describe("URL path segment: POST /inbound/<slug>."),
         provider: inboundProviderSchema.describe("Inbound webhook dialect/provider."),
@@ -2780,20 +2784,47 @@ export function registerOrchestrationTools(
         mode: inboundModeSchema.describe('Routing mode; default "route-or-spawn".'),
         secret: z.string().optional().describe("Webhook signing secret. Omit to auto-generate one."),
         enabled: z.boolean().optional().describe("Whether the endpoint is active; default true."),
+        insecure: z
+          .boolean()
+          .optional()
+          .describe(
+            "Create the endpoint WITHOUT signature verification (no secret). Explicit opt-out, " +
+              "served only when the request does not come through the public entry, and refused while a public entry (tunnel) is active.",
+          ),
       },
       async input => {
         const existing = endpointStore.get(input.slug)
+        if (input.insecure && input.secret) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: "pass either a secret or insecure: true, not both" }],
+          }
+        }
+        if (input.insecure && input.provider !== "native" && isPublicEntry?.()) {
+          return {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text: "insecure endpoints are refused while a public entry is active: set a secret instead",
+              },
+            ],
+          }
+        }
         const generatedSecret =
-          input.secret === undefined && !existing?.secret
-            ? randomBytes(32).toString("hex")
-            : undefined
+          input.insecure || (input.secret === undefined && existing?.secret)
+            ? undefined
+            : input.secret === undefined
+              ? randomBytes(32).toString("hex")
+              : undefined
 
         const endpoint = endpointStore.upsert({
           slug: input.slug,
           provider: input.provider,
           alias: input.alias,
           source: input.source,
-          secret: input.secret ?? generatedSecret ?? existing?.secret,
+          secret: input.insecure ? undefined : (input.secret ?? generatedSecret ?? existing?.secret),
+          ...(input.insecure ? { insecure: true } : {}),
           mode: input.mode,
           enabled: input.enabled,
           createdTs: existing?.createdTs,
@@ -2811,6 +2842,7 @@ export function registerOrchestrationTools(
                 mode: endpoint.mode,
                 enabled: endpoint.enabled,
                 has_secret: !!endpoint.secret,
+                ...(endpoint.insecure ? { insecure: true } : {}),
                 ...(generatedSecret ? { secret: generatedSecret } : {}),
               }),
             },
@@ -2834,6 +2866,7 @@ export function registerOrchestrationTools(
       createdTs: e.createdTs,
       lastSeenTs: e.lastSeenTs,
       has_secret: !!e.secret,
+      ...(e.insecure ? { insecure: true } : {}),
     })
     type EndpointFull = ReturnType<typeof projectEndpointFull>
     const endpointListSchema = z.object({})
@@ -2844,13 +2877,14 @@ export function registerOrchestrationTools(
       alias: e.alias,
       mode: e.mode,
       enabled: e.enabled,
+      ...(e.insecure ? { insecure: true } : {}),
     })
     registerBuiltinTool<EndpointListInput, EndpointFull[]>(server, {
       id: "inbound_endpoint_list",
       description: "List all provider-agnostic inbound push endpoints. Secrets are never emitted. " +
           "COMPACT BY DEFAULT: each entry is a slim projection (slug/provider/alias/" +
-          "mode/enabled); pass `full: true` (or `compact: false`) for the sanitized " +
-          "record including source/createdTs/lastSeenTs/has_secret.",
+          "mode/enabled, plus `insecure` when set); pass `full: true` (or `compact: false`) for the sanitized " +
+          "record including source/createdTs/lastSeenTs/has_secret/insecure.",
       inputSchema: endpointListSchema,
       handler: async () => endpointStore.list().map(projectEndpointFull),
       transformers: [

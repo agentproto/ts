@@ -33,10 +33,13 @@ value must be letters, digits, `.` `_` `:` `-`.
 [`install-mcp --import`](./install-mcp.md#--import-alias-scoped-registration-for-one-imported-mcp-server)
 writes such an entry for you.
 
-The bridge connects to the daemon over HTTP (Streamable HTTP transport),
-pulls the tool list once at startup, then passes `listTools`, `callTool`,
-`resources/list`, `resources/read`, and `resources/templates/list`
-requests through. Tool JSON schemas are forwarded intact so
+The bridge answers the host's stdio `initialize` at once, then connects to
+the daemon over HTTP (Streamable HTTP transport) in the background, and passes
+`listTools`, `callTool`, `resources/list`, `resources/read`, and
+`resources/templates/list` requests through. A request that arrives before the
+daemon is connected waits for it, up to `AGENTPROTO_MCP_READY_TIMEOUT_MS`
+(default 120000), then fails with an MCP error. The host's own connect timeout
+(about 30 s) therefore never depends on how long the daemon takes to answer. Tool JSON schemas are forwarded intact so
 clients see the real parameter names and types.
 
 ## Codex Desktop conversation identity
@@ -101,22 +104,25 @@ respective settings using the same shape.
 
 ```text
 agentproto mcp-bridge: AGENTPROTO_MCP_URL not set, using http://127.0.0.1:18790/mcp
+agentproto mcp-bridge: stdio bridge up, connecting to http://127.0.0.1:18790/mcp in the background
 agentproto mcp-bridge: connected to http://127.0.0.1:18790/mcp, proxying 12 tool(s) over stdio
 ```
 
-The process parks forever — `StdioServerTransport` stays alive until
-stdin closes or the process is killed. The tool count in the startup
-message reflects the daemon's current tool set; if the daemon restarts,
-restart the bridge too.
+The process lives until stdin closes or the process is killed. When the daemon
+connection drops (for example a daemon restart), the bridge reconnects on its
+own with backoff (0.5 s doubling to 10 s); the host does not need a restart.
 
 ## Errors
 
-If the daemon is not running:
+If the daemon is not running, the bridge stays up and keeps retrying:
 
 ```text
-agentproto mcp-bridge: failed to connect to daemon at http://127.0.0.1:18790/mcp —
-  Connection refused. Is the daemon running? Start it: agentproto serve
+agentproto mcp-bridge: daemon at http://127.0.0.1:18790/mcp not ready, fetch failed; retrying in 500ms (Is the daemon running? Start it: agentproto serve)
 ```
+
+A request made meanwhile fails, once `AGENTPROTO_MCP_READY_TIMEOUT_MS` has
+passed, with `the agentproto daemon is not connected yet (waited ...ms for
+<url>). Is the daemon running? Start it: agentproto serve`.
 
 ## Examples
 

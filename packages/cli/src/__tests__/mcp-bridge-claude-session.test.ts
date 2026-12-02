@@ -4,7 +4,8 @@
  * `x-agentproto-claude-session`; otherwise the header is absent.
  *
  * Transport and client are replaced: the transport records its options and the
- * client's connect fails, so `runMcpBridge` returns 1 right after dialing.
+ * client's connect fails, so `probeMcpBridge` (the bridge's own setup, then one
+ * connect attempt) returns 1 right after dialing.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -27,7 +28,7 @@ vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
   },
 }))
 
-import { runMcpBridge } from "../commands/mcp-bridge.js"
+import { probeMcpBridge } from "../commands/mcp-bridge.js"
 import {
   CLAUDE_SESSION_HEADER,
   claudeSessionHeaders,
@@ -61,7 +62,7 @@ afterEach(() => {
 describe("mcp-bridge Claude Code session attestation", () => {
   it("forwards the session header when CLAUDE_CODE_SESSION_ID is set", async () => {
     process.env.CLAUDE_CODE_SESSION_ID = ID
-    await runMcpBridge([])
+    await probeMcpBridge([])
     const headers = (opts[0]?.requestInit as { headers?: Record<string, string> } | undefined)?.headers
     expect(headers).toEqual({ [CLAUDE_SESSION_HEADER]: ID })
     expect(stderr.join("")).not.toContain(ID)
@@ -69,7 +70,7 @@ describe("mcp-bridge Claude Code session attestation", () => {
   })
 
   it("omits the header when the env var is not set", async () => {
-    await runMcpBridge([])
+    await probeMcpBridge([])
     const headers = (opts[0]?.requestInit as { headers?: Record<string, string> } | undefined)?.headers
     expect(headers ?? {}).toEqual({})
   })
@@ -78,7 +79,7 @@ describe("mcp-bridge Claude Code session attestation", () => {
     for (const bad of ["", "a b", "x/../y", "cc:abc", "a".repeat(129), "id\nx-evil: 1"]) {
       process.env.CLAUDE_CODE_SESSION_ID = bad
       opts.length = 0
-      await runMcpBridge([])
+      await probeMcpBridge([])
       const headers = (opts[0]?.requestInit as { headers?: Record<string, string> } | undefined)?.headers
       expect(headers ?? {}).toEqual({})
     }
@@ -96,19 +97,19 @@ describe("mcp-bridge startup attestation line (stderr)", () => {
 
   it("states sent with the first 8 chars, and whether callerSessionId is in the url", async () => {
     process.env.CLAUDE_CODE_SESSION_ID = ID
-    await runMcpBridge([])
+    await probeMcpBridge([])
     expect(line()).toEqual([`[mcp-bridge] claude session header: sent (id=${ID.slice(0, 8)}); callerSessionId in url: yes\n`])
   })
 
   it("states not sent (unset)", async () => {
-    await runMcpBridge([])
+    await probeMcpBridge([])
     expect(line()).toEqual(["[mcp-bridge] claude session header: not sent (CLAUDE_CODE_SESSION_ID unset); callerSessionId in url: yes\n"])
   })
 
   it("states not sent (invalid) and never echoes the value or url secrets", async () => {
     process.env.CLAUDE_CODE_SESSION_ID = "bad id!"
     process.env.AGENTPROTO_MCP_URL = "http://127.0.0.1:18790/mcp?token=SECRET"
-    await runMcpBridge([])
+    await probeMcpBridge([])
     expect(line()).toEqual(["[mcp-bridge] claude session header: not sent (CLAUDE_CODE_SESSION_ID invalid); callerSessionId in url: no\n"])
     expect(stderr.join("")).not.toContain("SECRET")
     expect(stderr.join("")).not.toContain("bad id!")

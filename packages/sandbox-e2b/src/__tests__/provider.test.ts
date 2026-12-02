@@ -347,6 +347,131 @@ describe("e2bSandboxProvider.boot", () => {
     expect(bIdx).toBeLessThan(serveIdx)
   })
 
+  describe("config.uploads (host files written into the box before setup)", () => {
+    let root: string
+    beforeEach(async () => {
+      const { mkdtempSync, writeFileSync } = await import("node:fs")
+      const { tmpdir } = await import("node:os")
+      const { join } = await import("node:path")
+      root = mkdtempSync(join(tmpdir(), "e2b-uploads-"))
+      writeFileSync(join(root, "bundle.tar"), "TARBYTES")
+      vi.stubEnv("AGENTPROTO_SANDBOX_UPLOAD_ROOT", root)
+    })
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    it("writes each upload into the box BEFORE the setup commands that consume it", async () => {
+      const order: string[] = []
+      const write = vi.fn(async (path: string, _data: ArrayBuffer) => (order.push(`write:${path}`), {}))
+      const sandbox = fakeSandbox({
+        commands: { run: vi.fn(async (cmd: string) => (order.push(`run:${cmd}`), {})) },
+        files: { write },
+      })
+      sandboxCreateMock.mockResolvedValue(sandbox)
+      fetchMock.mockRejectedValueOnce(new Error("connect refused"))
+      fetchMock.mockResolvedValue({ ok: true })
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await e2bSandboxProvider.boot(
+        {
+          provider: "e2b",
+          config: {
+            healthProbeTimeoutMs: 0,
+            updateCliOnBoot: false,
+            uploads: [{ from: `${root}/bundle.tar`, to: "/tmp/bundle.tar" }],
+            setupCommands: ["tar -xf /tmp/bundle.tar"],
+          },
+        },
+        { env: {} },
+      )
+      const written = write.mock.calls[0]!
+      expect(written[0]).toBe("/tmp/bundle.tar")
+      expect(Buffer.from(written[1]).toString()).toBe("TARBYTES")
+      expect(order.indexOf("write:/tmp/bundle.tar")).toBeLessThan(order.indexOf("run:tar -xf /tmp/bundle.tar"))
+    })
+
+    it("refuses a host path outside AGENTPROTO_SANDBOX_UPLOAD_ROOT (and kills the box)", async () => {
+      const write = vi.fn()
+      const sandbox = fakeSandbox({ files: { write } })
+      sandboxCreateMock.mockResolvedValue(sandbox)
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await expect(
+        e2bSandboxProvider.boot(
+          { provider: "e2b", config: { uploads: [{ from: `${root}/../etc-passwd`, to: "/tmp/x" }] } },
+          { env: {} },
+        ),
+      ).rejects.toThrow(/outside AGENTPROTO_SANDBOX_UPLOAD_ROOT/)
+      expect(write).not.toHaveBeenCalled()
+      expect(sandbox.kill).toHaveBeenCalled()
+    })
+
+    it("rejects a malformed upload entry instead of dropping it silently", async () => {
+      const write = vi.fn()
+      sandboxCreateMock.mockResolvedValue(fakeSandbox({ files: { write } }))
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await expect(
+        e2bSandboxProvider.boot({ provider: "e2b", config: { uploads: [{ from: `${root}/bundle.tar`, too: "/tmp/x" }] } }, { env: {} }),
+      ).rejects.toThrow(/config\.uploads\[0\] needs string "from" and "to"/)
+      expect(write).not.toHaveBeenCalled()
+    })
+
+    it("refuses every upload when the daemon has no AGENTPROTO_SANDBOX_UPLOAD_ROOT", async () => {
+      vi.stubEnv("AGENTPROTO_SANDBOX_UPLOAD_ROOT", "")
+      const write = vi.fn()
+      const sandbox = fakeSandbox({ files: { write } })
+      sandboxCreateMock.mockResolvedValue(sandbox)
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await expect(
+        e2bSandboxProvider.boot(
+          { provider: "e2b", config: { uploads: [{ from: `${root}/bundle.tar`, to: "/tmp/x" }] } },
+          { env: {} },
+        ),
+      ).rejects.toThrow(/AGENTPROTO_SANDBOX_UPLOAD_ROOT is not set/)
+      expect(write).not.toHaveBeenCalled()
+    })
+  })
+
+  it("restartDaemon: stops an autostarted daemon so the box serves the CLI the setup commands installed", async () => {
+    const calls: string[] = []
+    const sandbox = fakeSandbox({ commands: { run: vi.fn(async (cmd: string) => (calls.push(cmd), {})) } })
+    sandboxCreateMock.mockResolvedValue(sandbox)
+    fetchMock.mockResolvedValue({ ok: true }) // a daemon would answer the probe (autostart)
+    const { e2bSandboxProvider } = await import("../provider.js")
+    await e2bSandboxProvider.boot(
+      { provider: "e2b", config: { restartDaemon: true, updateCliOnBoot: false, swapMb: 0, setupCommands: ["install-pr-cli"] } },
+      { env: {} },
+    )
+    const kill = calls.findIndex(c => c.startsWith("pkill") && c.includes("gentproto serve"))
+    const setup = calls.indexOf("install-pr-cli")
+    const serve = calls.findIndex(c => c.startsWith("agentproto serve"))
+    expect(kill).toBeGreaterThanOrEqual(0)
+    expect(kill).toBeLessThan(setup)
+    expect(setup).toBeLessThan(serve)
+  })
+
+  it("a failing setup command names itself and its stderr, not a bare exit status", async () => {
+    const { CommandExitError } = await import("e2b")
+    const sandbox = fakeSandbox({
+      commands: {
+        run: vi.fn(async (cmd: string) => {
+          if (cmd === "mkdir -p /home/runner/x") {
+            throw new (CommandExitError as unknown as new (r: object) => Error)({ exitCode: 1, stdout: "", stderr: "mkdir: cannot create directory '/home/runner': Permission denied" })
+          }
+          return {}
+        }),
+      },
+    })
+    sandboxCreateMock.mockResolvedValue(sandbox)
+    fetchMock.mockRejectedValueOnce(new Error("connect refused"))
+    const { e2bSandboxProvider } = await import("../provider.js")
+    await expect(
+      e2bSandboxProvider.boot(
+        { provider: "e2b", config: { healthProbeTimeoutMs: 0, updateCliOnBoot: false, setupCommands: ["mkdir -p /home/runner/x"] } },
+        { env: {} },
+      ),
+    ).rejects.toThrow(/setup command failed \(exit 1\): mkdir -p \/home\/runner\/x: mkdir: cannot create directory '\/home\/runner': Permission denied/)
+  })
+
   it("runs no setup commands when config.setupCommands is absent", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)

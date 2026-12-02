@@ -3,7 +3,7 @@
  *
  * Loads every vendored vector from `specs/resources/aip-58/draft/vectors/`
  * (mirrored by `scripts/sync-specs.mjs`) and registers one `describe` per
- * vector, so the full V1-V8 set is always visible in the test tree even
+ * vector, so the full vendored vector set is always visible in the test tree even
  * though P1 only made V1 green.
  *
  * V3 (missing-artifact, this PR / P4) drives `runWorkflow` directly with a
@@ -95,7 +95,12 @@ const NOT_YET_GREEN: Record<string, string> = {
   V5: "green as of P4, but at the host layer (disjoint <runsRoot>/<runId>/ allocation + run.publish are host concerns) — see packages/runtime/src/__tests__/run-workspace.test.ts.",
   V6: "green as of P3b, but at the host layer — see packages/runtime/src/__tests__/aip58-events.test.ts (runWorkflow itself has no owner/lease concept).",
   V7: "green as of P5, but at the host layer (runId allocation + the always-on internal journal are host concerns) — see packages/runtime/src/__tests__/workflow-retry.test.ts.",
+  V9: "namespaced eventType not implemented in the run recorder yet.",
 }
+
+/** Vectors this harness drives to green; every other vendored vector needs a
+ *  {@link NOT_YET_GREEN} reason. */
+const GREEN = new Set(["V1", "V2", "V3", "V8"])
 
 /** Minimal fake {@link AgentSessionHost} for the V2/V8 vectors below — a
  *  single agent step spawns "sess_fake", its turn "ends" immediately, and
@@ -110,13 +115,20 @@ function fakeHost(overrides: Partial<AgentSessionHost>): AgentSessionHost {
 }
 
 describe("AIP-58 conformance vectors", () => {
-  it("registers all 8 vectors named in specs/aip-58.mdx", () => {
-    expect(vectors.map((v) => v.id).sort()).toEqual(["V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8"])
+  it("derives its vector set from the vendored directory: non-empty, unique ids", () => {
+    const ids = vectors.map((v) => v.id)
+    expect(ids.length).toBeGreaterThan(0)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it("every vector that is not green has a NOT_YET_GREEN reason", () => {
+    const missing = vectors.map((v) => v.id).filter((id) => !GREEN.has(id) && !NOT_YET_GREEN[id])
+    expect(missing, `vectors with no NOT_YET_GREEN reason (add one, or make the vector green): ${missing.join(", ")}`).toEqual([])
   })
 
   for (const vector of vectors) {
     describe(`${vector.id}: ${vector.title}`, () => {
-      if (vector.id !== "V1" && vector.id !== "V2" && vector.id !== "V3" && vector.id !== "V8") {
+      if (!GREEN.has(vector.id)) {
         it.todo(`${vector.id}: ${vector.title} — ${NOT_YET_GREEN[vector.id]}`)
         return
       }

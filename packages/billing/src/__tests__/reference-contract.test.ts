@@ -81,6 +81,27 @@ function noUnit(inner: StoragePort): StoragePort {
   })
 }
 
+/** Reads every record back with its keys in reverse order, the way a JSONB column may hand them back. */
+function reordering(inner: InMemoryBillingState): BillingStateStore {
+  const flip = <T,>(v: T): T => (v !== null && typeof v === "object" && !Array.isArray(v) ? (Object.fromEntries(Object.entries(v).reverse()) as T) : v)
+  return {
+    putPeriod: p => inner.putPeriod(p),
+    getPeriod: async id => flip(await inner.getPeriod(id)),
+    listPeriods: async f => (await inner.listPeriods(f)).map(flip),
+    putPayment: (m, a) => inner.putPayment(m, a),
+    paymentAccount: m => inner.paymentAccount(m),
+    putAccess: x => inner.putAccess(x),
+    getAccess: async id => flip(await inner.getAccess(id)),
+    listAccess: async a => (await inner.listAccess(a)).map(flip),
+    deferFact: (m, f) => inner.deferFact(m, f),
+    takeDeferred: async m => (await inner.takeDeferred(m)).map(flip),
+  }
+}
+
+describe("the suites compare what a store reads back, not its key order", () => {
+  for (const c of billingStateContractCases({ state: () => reordering(new InMemoryBillingState()) })) it(c.name, c.run)
+})
+
 describe("red first: each suite fails on a store that breaks what it pins", () => {
   const clock = new ManualClock(NOW)
   beforeEach(() => clock.set(NOW))

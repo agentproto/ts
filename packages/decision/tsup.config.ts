@@ -7,6 +7,7 @@ export default createTsupConfig({
  */`,
   entry: {
     index: "src/index.ts",
+    core: "src/core.ts",
   },
   format: ["esm"],
   splitting: false,

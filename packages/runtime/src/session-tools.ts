@@ -21,6 +21,21 @@ import { mcpServerMountsOverrideSchema } from "./agent-start-schema.js"
 import type { ReviewRunner } from "./review-runner.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
+
+/** `callTimeoutMs` of `mcp_import`: same bounds as the REST route, out of range is rejected (not clamped). */
+export const callTimeoutMsSchema = z
+  .number()
+  .int()
+  .min(MIN_CALL_TIMEOUT_MS)
+  .max(MAX_CALL_TIMEOUT_MS)
+  .nullable()
+  .optional()
+  .describe(
+    `Optional per-call timeout for this import's tool calls, in ms (integer, ${MIN_CALL_TIMEOUT_MS}..${MAX_CALL_TIMEOUT_MS}; ` +
+      "out of range is rejected). Default: the MCP SDK's 60 s. A " +
+      "re-import without this field keeps the existing value; `null` " +
+      "clears it back to the default."
+  )
 import type {
   QueuedPromptView,
   SessionDescriptor,
@@ -72,6 +87,8 @@ import {
   addImportWithSecrets,
   removeImport,
   sessionsUsingMcpImport,
+  MIN_CALL_TIMEOUT_MS,
+  MAX_CALL_TIMEOUT_MS,
   type ImportedMcpEntry,
 } from "./mcp-imports.js"
 import {
@@ -99,6 +116,7 @@ import { computeCapabilitiesInventory } from "./capabilities-inventory.js"
 import { projectSessionUsage } from "./usage.js"
 import { rollupSessionSubtree } from "./usage-subtree.js"
 import { parseWindow, rollupUsage } from "./usage-rollup.js"
+import { sharedEgressMeter } from "./egress-meter.js"
 import { buildSessionReportFromRegistry } from "./session-report-service.js"
 import {
   computeContextContinuityStatus,
@@ -1387,6 +1405,7 @@ const branchGcDoneView = (
   ...(result.mode === "apply"
     ? {
         restoreLog: result.restoreLog ?? null,
+        bundle: result.bundle ?? null,
         outcomeCounts: result.outcomes.reduce<Record<string, number>>((acc, o) => {
           acc[o.result] = (acc[o.result] ?? 0) + 1
           return acc
@@ -3542,6 +3561,16 @@ export function registerSessionTools(
             "value; that call consumes a sliver of that profile's OWN " +
             "rate-limit budget and never blocks or fails the rollup.",
         ),
+      githubEgress: z
+        .boolean()
+        .optional()
+        .describe(
+          "Also return `githubEgress`: the daemon's own GitHub CLI calls over " +
+            "the same window — `total`, `byBucket`, `top` callers per bucket, and " +
+            "per bucket the share the daemon did NOT make (`unattributed`: other " +
+            "holders of the token, from the 5-minute `gh api rate_limit` " +
+            "reconciliation). Counts are kept 24 h: a longer window is clamped. Counts only; no argument values.",
+        ),
     },
     async input => {
       const parsed = parseWindow(input.window)
@@ -3596,6 +3625,9 @@ export function registerSessionTools(
           ...(want.has("model") ? { byModel: rollupWithCredits.byModel } : {}),
           ...(want.has("harness") ? { byHarness: rollupWithCredits.byHarness } : {}),
         }
+      }
+      if (input.githubEgress) {
+        result = { ...(result as object), githubEgress: sharedEgressMeter().report("github", parsed.ms) }
       }
       return {
         content: [{ type: "text", text: JSON.stringify(result) }],
@@ -3839,6 +3871,7 @@ export function registerSessionTools(
             "`mcp_imported_call`): other tools are hidden and refused. A " +
             "re-import without this field keeps the existing list."
         ),
+      callTimeoutMs: callTimeoutMsSchema,
     },
     async input => {
       try {
@@ -3862,6 +3895,7 @@ export function registerSessionTools(
             snapshot,
             ...(input.alias ? { alias: input.alias } : {}),
             ...(input.allowTools ? { allowTools: input.allowTools } : {}),
+            ...(input.callTimeoutMs !== undefined ? { callTimeoutMs: input.callTimeoutMs } : {}),
           },
           getMcpCredentialDeps()
         )
@@ -5866,6 +5900,7 @@ export function registerSessionTools(
         confidence: mcpNumber.describe("0..1"),
         reason: z.string(),
         salvage: z.string().optional().describe("What is worth keeping, if anything."),
+        prTitle: z.string().optional().describe("salvage only: the PR title you propose for the work worth keeping (max 120 chars, imperative, no trailing period)."),
       }),
       gate: z
         .object({

@@ -23,6 +23,7 @@ export {
   DEFAULT_AGENT_TRANSPORT_RETRY,
   DEFAULT_MAX_CONSECUTIVE_SPAWN_FAILURES,
   DEFAULT_STEP_TIMEOUT_MS,
+  SUSPEND_TIMED_OUT,
 } from "./types.js"
 export {
   compileWorkflow,

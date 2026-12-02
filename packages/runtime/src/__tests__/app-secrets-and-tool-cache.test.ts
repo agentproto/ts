@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
-import { dirname, join } from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import matter from "gray-matter"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -13,8 +14,6 @@ import { defineWorkflow } from "@agentproto/workflow"
 import { createAppRegistry } from "../app-registry.js"
 import { performExposedToolCall } from "../app-tools.js"
 import type { GatewayHandle } from "../index.js"
-
-const HERE = dirname(fileURLToPath(import.meta.url))
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -121,7 +120,10 @@ describe("performExposedToolCall secret forwarding", () => {
   let originalFetch: typeof globalThis.fetch
 
   beforeEach(async () => {
-    root = await mkdtemp(join(HERE, ".tmp-exposed-secrets-"))
+    // Under os.tmpdir(), never the repo checkout: the stubbed $HOME hosts
+    // installs whose data plan root must not sit inside a git working tree
+    // (the AIP-53 forbidden-locations control refuses one).
+    root = await mkdtemp(join(tmpdir(), ".tmp-exposed-secrets-"))
     originalFetch = globalThis.fetch
     delete process.env.EXPOSED_SCOPED_TOKEN
   })
@@ -177,7 +179,9 @@ describe("internalToolServerPromise invalidation on app_install / app_resync / r
   let gateway: GatewayHandle
 
   beforeEach(async () => {
-    root = await mkdtemp(join(HERE, ".tmp-cache-invalidation-"))
+    // Same as above: the stubbed $HOME (the daemon dir, so the data plan's
+    // default root) must sit outside every git working tree.
+    root = await mkdtemp(join(tmpdir(), ".tmp-cache-invalidation-"))
     workspace = await mkdtemp(join(root, "ws-"))
     vi.stubEnv("HOME", root)
     vi.stubEnv("AGENTPROTO_HOME", join(root, ".agentproto"))

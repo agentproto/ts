@@ -25,33 +25,14 @@
 import { createHash } from "node:crypto"
 import matter from "gray-matter"
 import { z } from "zod"
+import { stableStringify } from "./digest.js"
+import { whenSchema, type DecisionWhen } from "./when.js"
 
-// ── condition language (evaluated against a flat-ish evidence object) ─────
+export { stableStringify }
 
-export type DecisionWhen =
-  | { readonly allOf: readonly DecisionWhen[] }
-  | { readonly anyOf: readonly DecisionWhen[] }
-  | { readonly not: DecisionWhen }
-  | { readonly field: string; readonly eq: string | number | boolean }
-  | { readonly field: string; readonly neq: string | number | boolean }
-  | { readonly field: string; readonly gte: number }
-  | { readonly field: string; readonly lte: number }
-  | { readonly field: string; readonly contains: string | number | boolean }
+// ── condition language: see when.ts (strict, nested paths, lt/gt) ──────────
 
-const scalarSchema = z.union([z.string(), z.number(), z.boolean()])
-
-const whenSchema: z.ZodType<DecisionWhen> = z.lazy(() =>
-  z.union([
-    z.object({ allOf: z.array(whenSchema).min(1) }),
-    z.object({ anyOf: z.array(whenSchema).min(1) }),
-    z.object({ not: whenSchema }),
-    z.object({ field: z.string().min(1), eq: scalarSchema }),
-    z.object({ field: z.string().min(1), neq: scalarSchema }),
-    z.object({ field: z.string().min(1), gte: z.number() }),
-    z.object({ field: z.string().min(1), lte: z.number() }),
-    z.object({ field: z.string().min(1), contains: scalarSchema }),
-  ]),
-)
+export type { DecisionWhen }
 
 // ── frontmatter schema ────────────────────────────────────────────────────
 
@@ -253,16 +234,6 @@ export function parseDecisionPolicy(markdown: string): DecisionPolicyParse {
 }
 
 // ── stable hashing (cache keys, provenance) ───────────────────────────────
-
-/** Deterministic JSON: object keys sorted at every level. */
-export function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null"
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, v]) => v !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(",")}}`
-}
 
 export function hashStable(value: unknown): string {
   return createHash("sha256").update(stableStringify(value)).digest("hex")

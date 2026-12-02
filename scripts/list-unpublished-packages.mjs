@@ -39,7 +39,7 @@ import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '..')
+export const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '..')
 const REGISTRY = process.env.NPM_CONFIG_REGISTRY?.replace(/\/$/, '') || 'https://registry.npmjs.org'
 const CONCURRENCY = 16
 const SETTLE_ROUNDS = Number(process.env.UNPUBLISHED_SETTLE_ROUNDS ?? 3)

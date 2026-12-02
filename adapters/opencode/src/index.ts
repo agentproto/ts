@@ -91,8 +91,20 @@ function buildOpencodeModelMenu(): Array<{ id: string; provider: string }> {
   })
 }
 
-/** Inline config the `lean` mode layers over the user's global opencode config. */
-export const LEAN_INLINE_CONFIG = { mcp: { agentproto: { enabled: false } } } as const
+/**
+ * Inline config the `lean` mode layers over the user's global opencode config:
+ * switches the user's global `agentproto` MCP bridge off. The entry carries a
+ * `type` (and a placeholder `url`) because opencode 1.19 rejects a typeless
+ * MCP entry: with no global bridge to merge into (a fresh box, CI) the old
+ * `{ enabled: false }` was logged as `level=ERROR "Ignoring MCP config entry
+ * without type" key=agentproto` on every lean spawn. Typed, it still disables
+ * a global bridge of either type (verified on 1.19.6: remote and local
+ * globals both list as `disabled`) and logs nothing. The daemon's own mount
+ * reaches opencode through ACP `session/new` `mcpServers`, not this config.
+ */
+export const LEAN_INLINE_CONFIG = {
+  mcp: { agentproto: { type: "remote", url: "http://127.0.0.1:9/agentproto-disabled-by-lean", enabled: false } },
+} as const
 
 export const opencode: AgentCliHandle = defineHarness({
   name: "opencode",

@@ -35,13 +35,13 @@ import { createHash, randomUUID } from "node:crypto"
 import { homedir } from "node:os"
 import { join, dirname, basename, isAbsolute, resolve as resolvePath } from "node:path"
 import { existsSync, cpSync, rmSync } from "node:fs"
-import { buildAgentStep, runWorkflow, validateWorkflowInput, applyWorkflowInputDefaults, validateAgainstJsonSchema, StepOutcomeError, MissingArtifactError } from "@agentproto/workflow-runtime"
+import { buildAgentStep, runWorkflow, validateWorkflowInput, applyWorkflowInputDefaults, validateAgainstJsonSchema, StepOutcomeError, MissingArtifactError, SUSPEND_TIMED_OUT } from "@agentproto/workflow-runtime"
 import type { AgentSandboxRef, ApprovalDecision, ArtifactEntry, Bindings, GateReportEvent, RuntimeWorkflow } from "@agentproto/workflow-runtime"
 import type { StepCache } from "@agentproto/workflow-runtime"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import type { WorkflowHandle } from "@agentproto/workflow"
 import type { SessionsRegistry } from "./sessions.js"
-import type { SessionEventBus } from "./session-event-bus.js"
+import type { SessionEvent, SessionEventBus } from "./session-event-bus.js"
 import { createSessionMessage } from "./session-message.js"
 import type { AgentAdapterResolver } from "./http-server.js"
 import type { SandboxProviderResolver } from "./sandbox-adapters.js"
@@ -173,6 +173,12 @@ export interface WorkflowRunner {
    *  asynchronous and dirty-run-only; await this where a test or a shutdown
    *  path needs durability. */
   flush(): Promise<void>
+  /** `flush()`, then wait for every resident run's app-ledger append queue
+   *  (`apps/<app>/data/state`) to drain. A run's terminal status can be
+   *  visible while its last ledger append is still in flight (persist first,
+   *  ledger after): a caller about to remove an app's data dir (a shutdown
+   *  path, a test cleanup) awaits this instead of racing that append. */
+  flushAppLedgers(): Promise<void>
   /** Stop this runner and drain persistence: clears its trailing-flush and
    *  lease-heartbeat timers, unsubscribes its bus listeners, removes its
    *  process-exit drain, awaits every queued write, and removes lease
@@ -393,6 +399,20 @@ interface RunState {
    *  suspend: enough to approve/reject, NOT the full record. Anything that
    *  mutates the run first re-reads the full one (`ensureFull`). */
   envelope?: boolean
+  /**
+   * Drains this run's app-ledger append queue (`createLedgerAppender`). Set
+   * only while a run attached to an installed app is executing. The ledger
+   * is a SEPARATE async chain from the run-file write chain, so a run that
+   * is still IN FLIGHT (not yet terminal) can still have a `stage-done`
+   * append on the wire, and so can a run that just turned terminal (the
+   * terminal transition is persisted before the last drain).
+   * `flushAppLedgers()` awaits every resident run's `ledgerFlush` so a caller
+   * that wants a clean barrier (a shutdown path removing an app's data dir)
+   * can get one instead of racing a late `mkdir`/`open` into that dir.
+   * Cleared once the run's execution ends (or, for a post-restart approval
+   * append, once that append lands).
+   */
+  ledgerFlush?: () => Promise<void>
 }
 
 // ── Translation: WorkflowStage[] → RuntimeWorkflow ──────────────────
@@ -1371,7 +1391,20 @@ const clipForRun = (state: RunState, text: string): string =>
 
 // ── Background execution ─────────────────────────────────────────────
 
-async function executeRunWorkflow(
+/**
+ * Run one workflow execution and, whatever happens, stop advertising its
+ * ledger drain afterwards: a stale `ledgerFlush` (an early throw before the
+ * final drain) would keep `flushAppLedgers()` awaiting a finished run.
+ */
+async function executeRunWorkflow(...args: Parameters<typeof executeRunWorkflowBody>): Promise<void> {
+  try {
+    await executeRunWorkflowBody(...args)
+  } finally {
+    args[0].ledgerFlush = undefined
+  }
+}
+
+async function executeRunWorkflowBody(
   state: RunState,
   runtimeWf: RuntimeWorkflow,
   agents: SessionsRegistryAgentHost,
@@ -1424,6 +1457,11 @@ async function executeRunWorkflow(
     ? createLedgerAppender(ledgerApp, state.run.appRunId, state.run.runId, state.run.item)
     : undefined
   const ledgerAppend = ledger?.append.bind(ledger)
+  // Expose the ledger drain on the run state so `flush()` can wait it out:
+  // the ledger is a separate async chain from the run files, so a caller
+  // that wants "no app-ledger write is in flight" (a shutdown path, a test
+  // cleanup) must be able to wait for it explicitly.
+  if (ledger) state.ledgerFlush = ledger.flush
   // Steps that started but never completed — the blocked-event candidates
   // when the run throws (step failed / gate retries exhausted / aborted).
   const runningSteps = new Set<string>()
@@ -1535,6 +1573,8 @@ async function executeRunWorkflow(
             stepId: req.stepId,
             on: [...req.on],
             since,
+            ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+            ...(req.onTimeout !== undefined ? { onTimeout: req.onTimeout } : {}),
           }
           persist?.()
           sessionEvents.emit({
@@ -1550,7 +1590,14 @@ async function executeRunWorkflow(
           const onAbort = (): void => {
             finish(undefined)
           }
+          let settled = false
+          let timer: ReturnType<typeof setTimeout> | undefined
+          let unsubscribeEvents: (() => void) | undefined
           const finish = (payload: unknown): void => {
+            if (settled) return
+            settled = true
+            if (timer !== undefined) clearTimeout(timer)
+            unsubscribeEvents?.()
             signal.removeEventListener("abort", onAbort)
             state.pendingSuspend = undefined
             if (state.run.awaitingSuspend?.stepId === req.stepId) {
@@ -1571,6 +1618,15 @@ async function executeRunWorkflow(
           }
           signal.addEventListener("abort", onAbort, { once: true })
           state.pendingSuspend = { stepId: req.stepId, resolve: finish }
+          // AIP-15: resume only on an event matching `resume.on`.
+          unsubscribeEvents = sessionEvents.onAny((ev) => {
+            const matched = matchResumeOn(ev, req.on)
+            if (matched) finish({ eventName: matched.eventName, eventPayload: matched.eventPayload })
+          })
+          if (req.timeoutMs !== undefined) {
+            timer = setTimeout(() => finish(SUSPEND_TIMED_OUT), req.timeoutMs)
+            timer.unref?.()
+          }
         }),
 
       // AIP-58 §3(a) — an agent-backed step's session called
@@ -2067,9 +2123,25 @@ async function executeRunWorkflow(
   persist?.()
 
   // Drain the ledger append queue so the persisted record reflects it too.
+  // Until it lands, `flushAppLedgers()` waits on it through `ledgerFlush`.
   if (ledger) await ledger.flush()
 
   fireNotifyUrl(state.run)
+}
+
+/**
+ * AIP-15 `resume.on`: an event matches when its bus `type` is named in `on`.
+ * Matching is by event name only (no run or session correlation), so every run
+ * waiting on the same name resumes on the same event. `eventPayload` is the
+ * event's `data` when it has one, else the event without its `type` and `ts`.
+ */
+function matchResumeOn(
+  ev: SessionEvent,
+  on: readonly string[],
+): { eventName: string; eventPayload: unknown } | undefined {
+  if (!on.includes(ev.type)) return undefined
+  const { type: _type, ts: _ts, ...rest } = ev as SessionEvent & { ts?: unknown; data?: unknown }
+  return { eventName: ev.type, eventPayload: "data" in rest && rest.data !== undefined ? rest.data : rest }
 }
 
 export function createWorkflowRunner(opts: {
@@ -2510,11 +2582,19 @@ export function createWorkflowRunner(opts: {
                 runId: run.runId,
               },
             })
-            void ledger.flush().catch((err: unknown) => {
-              console.warn(
-                `[workflow-runner] post-restart approval ledger append failed for run ${run.runId}: ${err instanceof Error ? err.message : String(err)}`,
-              )
-            })
+            // Registered like an executing run's drain, so `flushAppLedgers()`
+            // also waits for this append (the run is already terminal here).
+            const drain = ledger.flush
+            state.ledgerFlush = drain
+            void drain()
+              .catch((err: unknown) => {
+                console.warn(
+                  `[workflow-runner] post-restart approval ledger append failed for run ${run.runId}: ${err instanceof Error ? err.message : String(err)}`,
+                )
+              })
+              .finally(() => {
+                if (state.ledgerFlush === drain) state.ledgerFlush = undefined
+              })
           }
         }
       }
@@ -2537,11 +2617,12 @@ export function createWorkflowRunner(opts: {
   // exactly once), but the run's execution can't resume and it is marked
   // failed with a clear reason — never a silent loss, never a pre-restart
   // failure.
+  const reloadedSuspendUnsubscribers: Array<() => void> = []
   const reRegisterReloadedSuspends = (): void => {
     for (const state of runs.values()) {
       const as = state.run.awaitingSuspend
       if (state.run.status !== "awaiting-input" || !as) continue
-      const resolveAfterRestart = (_payload: unknown): void => {
+      const resolveAfterRestart = (_payload: unknown, reason?: string): void => {
         if (state.pendingSuspend?.stepId !== as.stepId) return
         state.pendingSuspend = undefined
         ensureFull(state)
@@ -2549,7 +2630,7 @@ export function createWorkflowRunner(opts: {
         run.awaitingSuspend = undefined
         run.status = "failed"
         run.error =
-          "suspend resolved after daemon restart — the run's execution could not resume"
+          reason ?? "suspend resolved after daemon restart — the run's execution could not resume"
         run.endedAt = run.endedAt ?? new Date().toISOString()
         markDirty(state)
         sessionEvents.emit({
@@ -2560,6 +2641,34 @@ export function createWorkflowRunner(opts: {
         })
       }
       state.pendingSuspend = { stepId: as.stepId, resolve: resolveAfterRestart }
+      // R4b (replay after a restart) is not implemented: a matching event
+      // settles the run failed, the same as a manual resume does. The
+      // `timeout_ms` deadline (since + timeoutMs) is re-armed with the time
+      // left; it fails the run too, since `on_timeout: continue` cannot run.
+      // Diverges from the in-process path (run-workflow.ts, SUSPEND_TIMED_OUT):
+      // see the restart limit in tool-docs/workflows.ts.
+      if (as.timeoutMs !== undefined) {
+        const left = Math.max(0, Date.parse(as.since) + as.timeoutMs - Date.now())
+        const t = setTimeout(
+          () => resolveAfterRestart(undefined, `suspend timed out after ${as.timeoutMs}ms (daemon restarted while waiting)`),
+          left,
+        )
+        t.unref?.()
+        reloadedSuspendUnsubscribers.push(() => clearTimeout(t))
+      }
+      if (as.on && as.on.length > 0) {
+        const unsubscribe = sessionEvents.onAny((ev) => {
+          if (state.pendingSuspend?.stepId !== as.stepId) {
+            unsubscribe()
+            return
+          }
+          if (matchResumeOn(ev, as.on ?? [])) {
+            unsubscribe()
+            resolveAfterRestart(undefined)
+          }
+        })
+        reloadedSuspendUnsubscribers.push(unsubscribe)
+      }
     }
   }
   reRegisterReloadedSuspends()
@@ -2965,6 +3074,16 @@ export function createWorkflowRunner(opts: {
       await writeChain
     },
 
+    flushAppLedgers: async () => {
+      flushDirty()
+      await writeChain
+      // Snapshot first: a finishing run clears its `ledgerFlush`.
+      const drains = Array.from(runs.values(), s => s.ledgerFlush).filter(
+        (f): f is () => Promise<void> => f !== undefined,
+      )
+      await Promise.all(drains.map(f => f()))
+    },
+
     dispose: () => {
       if (disposal) return disposal
       disposal = (async () => {
@@ -2979,6 +3098,7 @@ export function createWorkflowRunner(opts: {
           }
         }
         for (const unsubscribe of unsubscribers) unsubscribe()
+        for (const unsubscribe of reloadedSuspendUnsubscribers) unsubscribe()
         if (onExit) process.removeListener("exit", onExit)
         // Queue whatever is still dirty BEFORE closing the enqueue gate, so it
         // lands in the chain we await below.
