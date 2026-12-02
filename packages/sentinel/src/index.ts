@@ -141,6 +141,14 @@ export {
 } from "./sentinel-providers/webhook.js"
 export type { RepointResult, WebhookGhRunner, WebhookProviderOptions, WebhookSentinelProvider } from "./sentinel-providers/webhook.js"
 export {
+  GENERIC_WEBHOOK_SLUG,
+  GENERIC_WEBHOOK_SCHEME,
+  genericFeedKey,
+  genericFeedKeyOfSpec,
+  genericWebhookSentinelProvider,
+} from "./sentinel-providers/generic-webhook.js"
+export type { GenericWebhookProviderOptions, GenericWebhookSentinelProvider } from "./sentinel-providers/generic-webhook.js"
+export {
   SESSION_SLUG,
   SESSION_DEFAULT_TYPES,
   parseSessionSubject,

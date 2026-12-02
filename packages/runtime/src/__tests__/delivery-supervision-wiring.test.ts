@@ -19,13 +19,34 @@ function wire(harness: PushHarness, extra: { enabled?: boolean; sent?: string[];
     config: { enabled: extra.enabled ?? true, ...(extra.alertSessionId ? { alertSessionId: extra.alertSessionId } : {}) },
     feeds: d.hooks.feeds,
     journal: d.journal,
-    resolveProvider: async slug => (slug === "webhook" ? d.provider : null),
+    resolveProvider: async slug => (slug === "webhook" ? d.provider : slug === "generic-webhook" ? d.generic : null),
     nowMs: () => harness.clock.now(),
     sendToSession: (id, text) => void extra.sent?.push(`${id}:${text}`),
   })
 }
 
 describe("delivery supervision wiring", () => {
+  it("supervises a generic hook feed by its declared cadence, without any source call", async () => {
+    h = await createPushHarness({ genericCadenceMs: 10 * MIN })
+    await h.subscribeGeneric("orders")
+    const w = wire(h)
+    const before = h.github.calls.total
+
+    await h.emitGeneric("orders", { id: "d-1" })
+    expect(await w.supervisor.check("hook:orders")).toMatchObject({ outcome: "checked", state: "healthy" })
+    h.clock.advance(11 * MIN)
+    expect(await w.supervisor.check("hook:orders")).toMatchObject({ state: "suspect", anomalous: true })
+    expect(w.feedHealth().find(f => f.feedKey === "hook:orders")?.state).toBe("suspect")
+    expect(h.github.calls.total).toBe(before)
+  })
+
+  it("shows a generic hook feed with no declared cadence as unverified", async () => {
+    h = await createPushHarness()
+    await h.subscribeGeneric("orders")
+    const w = wire(h)
+    expect(await w.supervisor.check("hook:orders")).toMatchObject({ state: "unverified" })
+  })
+
   it("is inert when disabled: no timer, and no GitHub call without an explicit check", async () => {
     h = await createPushHarness()
     await h.subscribe(`github:${REPO}*`)

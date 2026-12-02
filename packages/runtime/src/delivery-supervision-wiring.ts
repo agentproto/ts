@@ -70,14 +70,19 @@ export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions):
   })
   const supervisor = createDeliverySupervisor({
     feeds: opts.feeds,
-    // Only GitHub feeds have a supervised adapter today.
-    // Only a feed with a hook subscription is the webhook provider's: a
+    // A feed with a subscription belongs to its source's provider: GitHub hooks
+    // to the webhook provider (delivery history), generic `hook:` feeds to the
+    // generic provider (silence detector only, no source call). A
     // subscription-less github feed (poller) has no delivery history to read.
-    adapter: async (feed: FeedRecord) =>
-      feed.source === "github" && feed.subscription ? ((await opts.resolveProvider("webhook")) ?? undefined) : undefined,
+    adapter: async (feed: FeedRecord) => {
+      if (!feed.subscription) return undefined
+      if (feed.source === "github") return (await opts.resolveProvider("webhook")) ?? undefined
+      if (feed.source === "hook") return (await opts.resolveProvider("generic-webhook")) ?? undefined
+      return undefined
+    },
     journal: opts.journal,
     // Feeds the silence detector, which only runs for a source without
-    // `deliveryHealth` (not the webhook provider wired here). A last success
+    // `deliveryHealth` (the generic provider; the webhook provider has its own history). A last success
     // older than the scanned window reads as undefined: revisit the bound when
     // such an adapter is wired.
     lastIngressAt: feed => {

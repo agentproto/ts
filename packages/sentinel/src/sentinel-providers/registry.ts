@@ -11,6 +11,7 @@
 import { sentinelPlatform } from "../platform.js"
 import { agentpushSentinelProvider, AGENTPUSH_SLUG } from "./agentpush.js"
 import { localGhSentinelProvider, LOCAL_GH_SLUG } from "./local-gh.js"
+import { genericWebhookSentinelProvider, GENERIC_WEBHOOK_SLUG } from "./generic-webhook.js"
 import { webhookSentinelProvider, WEBHOOK_SLUG } from "./webhook.js"
 import { sessionSentinelProvider, SESSION_SLUG, type SessionSentinelDeps } from "./session.js"
 import type { SentinelProviderHandle } from "./types.js"
@@ -48,6 +49,11 @@ export const BUILTIN_SENTINEL_PROVIDERS: Record<string, SentinelProviderFactory>
   [LOCAL_GH_SLUG]: () => localGhSentinelProvider(),
   [WEBHOOK_SLUG]: () => webhookSentinelProvider(),
   [AGENTPUSH_SLUG]: creds => agentpushSentinelProvider({ creds }),
+  [GENERIC_WEBHOOK_SLUG]: () => {
+    // Declared rhythm of the emitters, optional: AGENTPROTO_GENERIC_WEBHOOK_CADENCE_MS.
+    const cadence = Number(process.env.AGENTPROTO_GENERIC_WEBHOOK_CADENCE_MS)
+    return genericWebhookSentinelProvider(Number.isFinite(cadence) && cadence > 0 ? { expectedCadenceMs: cadence } : {})
+  },
 }
 
 /** The canonical built-in slugs, in catalog order. `session` is included
@@ -55,7 +61,7 @@ export const BUILTIN_SENTINEL_PROVIDERS: Record<string, SentinelProviderFactory>
  *  daemon that never wires it up simply never installs a factory for the
  *  slug, which resolves/lists exactly like an unknown/not-installed
  *  third-party provider (see that function's doc). */
-export const BUILTIN_SENTINEL_SLUGS: readonly string[] = [LOCAL_GH_SLUG, WEBHOOK_SLUG, AGENTPUSH_SLUG, SESSION_SLUG]
+export const BUILTIN_SENTINEL_SLUGS: readonly string[] = [LOCAL_GH_SLUG, WEBHOOK_SLUG, AGENTPUSH_SLUG, GENERIC_WEBHOOK_SLUG, SESSION_SLUG]
 
 /**
  * Install the real `session` provider factory. Every other builtin factory
