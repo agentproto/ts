@@ -13,6 +13,8 @@
  * for fs/exec.
  */
 
+import { describeDesktopRows, type DesktopRowInfo } from "./desktop-row-info.js"
+import type { DesktopListOptions } from "./desktop-conversations.js"
 import { resolveTerminalAccess } from "./terminal-access.js"
 import { addReviewWorktree, ownerRepoOfReviewWorktree, removeReviewWorktrees } from "./review-worktree.js"
 import { mcpServerMountsOverrideSchema } from "./agent-start-schema.js"
@@ -647,6 +649,8 @@ export function buildSessionTree(
 
 export interface RegisterSessionToolsOptions {
   registry: SessionsRegistry
+  /** Where `includeExternal` reads the Desktop conversation store (test seam). */
+  desktopListOptions?: DesktopListOptions
   /** What each session's harness actually loaded from the daemon's `/mcp`
    *  mount; folded into `session_capabilities.mcpServers`. */
   mcpObservations?: McpObservationStore
@@ -1029,6 +1033,9 @@ export interface SessionListCompactItem {
    *  (e.g. `claude-desktop`) and the last MCP request / inbox poll instant. */
   externalHost?: SessionDescriptor["externalHost"]
   lastSeenAt?: SessionDescriptor["lastSeenAt"]
+  /** `cc:<id>` rows only (`includeExternal`): the conversation as Claude
+   *  Desktop shows it (title, cwd, repo, last activity, last message). */
+  desktop?: DesktopRowInfo
 }
 
 /** The `launchedBy` key of a compact row: present only when some provenance
@@ -1062,6 +1069,7 @@ export const compactSessionItem = (s: SessionDescriptor): SessionListCompactItem
   ...(s.capabilities?.steering ? { steering: true } : {}),
   ...(s.pendingPrompts?.length ? { pendingPrompts: s.pendingPrompts } : {}),
   ...(s.backgroundTasks?.length ? { backgroundTaskCount: s.backgroundTasks.length } : {}),
+  ...((s as { desktop?: DesktopRowInfo }).desktop ? { desktop: (s as { desktop?: DesktopRowInfo }).desktop! } : {}),
   ...(s.kind === "external"
     ? {
         ...(s.externalHost ? { externalHost: s.externalHost } : {}),
@@ -1754,6 +1762,13 @@ export function registerSessionTools(
         rows = narrow([...rows, ...cold])
       }
 
+      if (input.kind === "external" || input.includeExternal) {
+        const ids = rows.filter(s => s.kind === "external" && s.id.startsWith("cc:")).map(s => s.id)
+        if (ids.length > 0) {
+          const info = await describeDesktopRows(ids, opts.desktopListOptions)
+          rows = rows.map(s => (info.has(s.id) ? ({ ...s, desktop: info.get(s.id) } as SessionDescriptor) : s))
+        }
+      }
       if (input.withMemory) {
         const live = rows.filter(
           (s): s is SessionDescriptor & { pid: number } =>

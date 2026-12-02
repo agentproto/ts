@@ -7,6 +7,9 @@
  */
 
 import { describe, it, expect, vi } from "vitest"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
@@ -43,9 +46,31 @@ function spawn(registry: SessionsRegistry, slug: string, label: string, parent?:
 
 const CHAT = "cc:a566c318-da3a-40c1-9128-30a48e8def12"
 
-async function send(registry: SessionsRegistry, caller: string, args: Record<string, unknown>) {
+/** A fake Claude Desktop store: one `local_*.json` per chat. */
+function desktopStore(chats: Array<{ id: string; title: string; cwd: string; last?: number }>): string {
+  const dir = mkdtempSync(join(tmpdir(), "desktop-store-"))
+  chats.forEach((c, i) => {
+    writeFileSync(
+      join(dir, `local_${i}.json`),
+      JSON.stringify({ cliSessionId: c.id, title: c.title, cwd: c.cwd, lastActivityAt: c.last ?? 1_700_000_000_000 + i }),
+    )
+  })
+  return dir
+}
+
+async function send(
+  registry: SessionsRegistry,
+  caller: string,
+  args: Record<string, unknown>,
+  claudeSessionsDirs?: string[],
+) {
   const { server } = await createMcpServer({ specs: [], name: "main", version: "0" })
-  registerMessageTools(server, { registry, callerSessionId: caller, allowSameWorkspace: true })
+  registerMessageTools(server, {
+    registry,
+    callerSessionId: caller,
+    allowSameWorkspace: true,
+    ...(claudeSessionsDirs ? { desktopListOptions: { claudeSessionsDirs, codexHome: join(tmpdir(), "no-codex") } } : {}),
+  })
   const [c, s] = InMemoryTransport.createLinkedPair()
   await server.connect(s)
   const client = new Client({ name: "t", version: "0" })
@@ -127,10 +152,64 @@ describe("first message to a Claude Desktop conversation", () => {
   })
 })
 
+describe("addressing a Desktop conversation by title", () => {
+  const A = "cc:aaaaaaaa-0000-0000-0000-000000000001"
+  const B = "cc:bbbbbbbb-0000-0000-0000-000000000002"
+  const C = "cc:cccccccc-0000-0000-0000-000000000003"
+  function titled() {
+    const registry = world()
+    for (const id of [A, B, C]) registry.touchExternal({ id, host: "claude-desktop" })
+    const dir = desktopStore([
+      { id: A.slice(3), title: "Fix billing webhook", cwd: "/tmp/billing" },
+      { id: B.slice(3), title: "Billing dashboard polish", cwd: "/tmp/dash" },
+      { id: C.slice(3), title: "Release notes", cwd: "/tmp/notes" },
+    ])
+    return { registry, dirs: [dir] }
+  }
+
+  it("an exact title reaches that conversation", async () => {
+    const { registry, dirs } = titled()
+    const brain = spawn(registry, "ws-a", "brain")
+    const r = await send(registry, brain.id, { to: "title:release notes", text: "hi" }, dirs)
+    expect(r.isError).toBe(false)
+    expect(r.body.to).toBe(C)
+  })
+
+  it("a unique substring is accepted", async () => {
+    const { registry, dirs } = titled()
+    const brain = spawn(registry, "ws-a", "brain")
+    const r = await send(registry, brain.id, { to: "title:webhook", text: "hi" }, dirs)
+    expect(r.body.to).toBe(A)
+  })
+
+  it("an ambiguous title is refused with the candidates, nothing is sent", async () => {
+    const { registry, dirs } = titled()
+    const brain = spawn(registry, "ws-a", "brain")
+    const r = await send(registry, brain.id, { to: "title:billing", text: "hi" }, dirs)
+    expect(r.isError).toBe(true)
+    expect(JSON.stringify(r.body)).toContain("ambiguous_title")
+    expect(JSON.stringify(r.body)).toContain(A)
+    expect(JSON.stringify(r.body)).toContain(B)
+  })
+
+  it("an unknown title, or a chat that never registered, is refused", async () => {
+    const { registry, dirs } = titled()
+    const brain = spawn(registry, "ws-a", "brain")
+    const none = await send(registry, brain.id, { to: "title:nothing like it", text: "hi" }, dirs)
+    expect(JSON.stringify(none.body)).toContain("no_such_conversation")
+    const dir2 = desktopStore([{ id: "dddddddd-0000-0000-0000-000000000004", title: "Ghost chat", cwd: "/tmp" }])
+    const ghost = await send(registry, brain.id, { to: "title:ghost chat", text: "hi" }, [dir2])
+    expect(JSON.stringify(ghost.body)).toContain("not_registered")
+  })
+})
+
 describe("session_list includeExternal", () => {
-  async function list(registry: SessionsRegistry, args: Record<string, unknown>) {
+  async function list(registry: SessionsRegistry, args: Record<string, unknown>, claudeSessionsDirs?: string[]) {
     const { server } = await createMcpServer({ specs: [], name: "main", version: "0" })
-    registerSessionTools(server, { registry } as never)
+    registerSessionTools(server, {
+      registry,
+      ...(claudeSessionsDirs ? { desktopListOptions: { claudeSessionsDirs, codexHome: join(tmpdir(), "no-codex") } } : {}),
+    } as never)
     const [c, s] = InMemoryTransport.createLinkedPair()
     await server.connect(s)
     const client = new Client({ name: "t", version: "0" })
@@ -152,5 +231,22 @@ describe("session_list includeExternal", () => {
     const only = await list(registry, { kind: "external" })
     expect(only.every(s => s.kind === "external")).toBe(true)
     expect(only.length).toBe(2)
+  })
+
+  it("shows the Desktop title, cwd, repo and last activity of a cc:<id> row", async () => {
+    const registry = world()
+    const repo = mkdtempSync(join(tmpdir(), "repo-"))
+    mkdirSync(join(repo, ".git"))
+    mkdirSync(join(repo, "packages"))
+    const cwd = join(repo, "packages")
+    const dir = desktopStore([{ id: CHAT.slice(3), title: "Fix billing webhook", cwd }])
+    const rows = await list(registry, { includeExternal: true }, [dir])
+    const chat = rows.find(s => s.id === CHAT)!
+    expect(chat.desktop).toMatchObject({
+      title: "Fix billing webhook",
+      cwd,
+      repo: repo.split("/").pop(),
+    })
+    expect(chat.desktop.lastActivityAt).toMatch(/^20/)
   })
 })

@@ -68,7 +68,7 @@ export const sessionObserveToolDoc = defineToolFamilyDoc({
       returns: "Rows with `id`, label, status, cwd and times; the `id` goes to every other session tool. `nextCursor` pages through the rest.",
       pitfalls: [
         "Archived sessions and `command` rows are hidden unless `includeArchived` or `includeCommands` is set.",
-        "Claude Desktop conversations (`kind: \"external\"`: the shared `claude-desktop` row and `cc:<id>` rows) are hidden unless `includeExternal: true` (or `kind: \"external\"`); they carry `externalHost` and `lastSeenAt`.",
+        "Claude Desktop conversations (`kind: \"external\"`: the shared `claude-desktop` row and `cc:<id>` rows) are hidden unless `includeExternal: true` (or `kind: \"external\"`); they carry `externalHost`, `lastSeenAt` and, for `cc:<id>` rows, `desktop` = the title Claude Desktop shows, `cwd`, `repo`, `lastActivityAt` and a `lastMessage` snippet (newest rows only).",
         "`status` overrides `onlyAlive`.",
         "Narrow before reading: the default page is 50 rows.",
       ],
