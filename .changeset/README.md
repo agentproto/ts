@@ -45,10 +45,18 @@ Two scripts prepare the npm actions CI cannot or must not do. Both are dry runs
 unless given `--apply`, and both take `--otp <code>`:
 
 - `node scripts/npm-trust-setup.mjs`: configures trusted publishing (OIDC) for
-  every public package on npm (`npm trust github <pkg> --repo agentproto/ts
-  --file release.yml --allow-publish`). Names not on npm yet are skipped until
-  their first version exists. It also warns about a `repository` field that an
-  OIDC publish would reject.
+  every public package the Release workflow publishes, `create-agentproto-app`
+  included (`npm trust github <pkg> --repo agentproto/ts --file release.yml
+  --env npm-publish --allow-publish --allow-stage-publish`). Names not on npm
+  yet are skipped until their first version exists, packages already trusted
+  are skipped. It also warns about a `repository` field that an OIDC publish
+  would reject. A new trusted publisher expires if no publish uses it within 2
+  days: apply it right before a release that publishes those packages.
+- `node scripts/npm-lock-tokens.mjs`: once a package publishes through trusted
+  publishing, sets "Require two-factor authentication and disallow tokens"
+  (`npm access set mfa=publish`) so no npm token can publish it. It only locks
+  packages whose latest version was published through trusted publishing;
+  `--unlock` rolls back.
 - `node scripts/npm-deprecate-internal.mjs`: deprecates (never unpublishes)
   the packages that went private, and the `@agentproto/adapter-<slug>` names
   whose harness is now `@agentproto/harness-<slug>`. A second run only does

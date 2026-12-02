@@ -298,6 +298,12 @@ jobs:
       - name: Run start-watchdog tests
         run: node --test scripts/start-watchdog.test.mjs
 
+      # The npm token lock (scripts/npm-lock-tokens.mjs) is run by hand with
+      # 2FA, so CI only checks its logic: dry run by default, the commands it
+      # builds, and the gate that only locks trusted-published packages.
+      - name: Run npm token lock tests
+        run: node --test scripts/npm-lock-tokens.test.mjs
+
       # The tier classification (scripts/gen-status.mjs) and the spec packages
       # doc generator (scripts/gen-spec-packages-doc.mjs) live outside
       # packages/**/adapters/**, so `pnpm test` misses their unit suites.
