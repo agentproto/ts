@@ -22,7 +22,7 @@
  * ever pointed at an address PROVEN to reach this daemon alone, and only
  * repointed when it currently targets this daemon's own (current or previous)
  * address or an ingress that is gone. A hook aimed at another live ingress is
- * left alone and the feed is flagged `degraded` with the reason: the operator
+ * left alone and the feed carries `ingressConflict` with the reason: the operator
  * decides, two daemons never take it back from each other.
  *
  * Deduplication is the runtime's persisted per-sentinel `seen` window, keyed on
@@ -200,7 +200,10 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Webh
     return `the public address ${pub.url} is not proven to reach only this daemon (${s.state}${s.reason ? `: ${s.reason}` : ""})`
   }
 
-  /** Record who holds the feed's ingress, or why we left it alone. */
+  /** Record who holds the feed's ingress, or why we left it alone. Only the
+   *  ownership fields move (`ingressOwner`, `ingressConflict`): the feed's
+   *  general health `state` belongs to the supervision of deliveries and is
+   *  never overwritten here. */
   function settle(repo: string, conflict?: string): void {
     const view = ingress()
     if (!view) return
@@ -209,16 +212,12 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Webh
     if (!feed) return
     if (conflict !== undefined) {
       if (feed.ingressConflict === conflict) return
-      feeds.put({ ...feed, state: "degraded", stateSince: now().toISOString(), ingressConflict: conflict })
+      feeds.put({ ...feed, ingressConflict: conflict })
       return
     }
     if (feed.ingressOwner === view.instanceId && feed.ingressConflict === undefined) return
     const { ingressConflict, ...rest } = feed
-    feeds.put({
-      ...rest,
-      ingressOwner: view.instanceId,
-      ...(ingressConflict !== undefined && feed.state === "degraded" ? { state: "unverified" as const, stateSince: now().toISOString() } : {}),
-    })
+    feeds.put({ ...rest, ingressOwner: view.instanceId })
   }
 
   /** May this daemon point the hook (currently at `actual`, last set by us at

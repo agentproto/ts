@@ -15,6 +15,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { webhookSentinelProvider } from "@agentproto/sentinel"
 
+import { bindIngressRefresh, createIngressGuard, createProbeResponder } from "../ingress-guard.js"
 import { createPushHarness } from "./support/push-harness.js"
 
 const REPO = "o/r"
@@ -212,12 +213,13 @@ describe("T9: the hook is deleted, repointed, or held by another daemon", () => 
     // The registry of `a` is restored on `b` (same hook, owner still `a`).
     b.hooks.feeds.put(structuredClone(a.hooks.feeds.get(`github:${REPO}`)!))
 
+    const stateBefore = b.hooks.feeds.get(`github:${REPO}`)!.state
     const [onB] = await b.provider.repointAll()
     expect(onB?.outcome).toBe("conflict")
     expect(onB?.detail).toMatch(/another live ingress/)
     expect(hookUrl(h)).toBe(url)
     const feed = b.hooks.feeds.get(`github:${REPO}`)!
-    expect(feed.state).toBe("degraded")
+    expect(feed.state).toBe(stateBefore) // the conflict is `ingressConflict`; the health state is not ours to write
     expect(feed.ingressOwner).toBe(a.identity.instanceId)
     expect(feed.ingressConflict).toBeTruthy()
 
@@ -242,6 +244,67 @@ describe("T9: the hook is deleted, repointed, or held by another daemon", () => 
     const feed = b.hooks.feeds.get(`github:${REPO}`)!
     expect(feed.ingressOwner).toBe(b.identity.instanceId)
     expect(feed.ingressConflict).toBeUndefined()
+    expect(feed.state).toBe(b.hooks.feeds.get(`github:${REPO}`)!.state)
     expect(feed.state).not.toBe("degraded")
+  })
+})
+
+describe("guard cost and refresh triggers", () => {
+  function selfGuard(connectors: () => Promise<undefined>, clock: { t: number }) {
+    const identity = { instanceId: "ing_test", probeKey: "k" }
+    const responder = createProbeResponder({ identity, limits: { perClientPerMinute: 1000, globalPerMinute: 1000 }, now: () => clock.t })
+    return createIngressGuard({
+      identity,
+      designated: () => ({ origin: "https://hooks.example.com" }),
+      probe: async url => {
+        const r = responder.handle("c", new URL(url).searchParams.get("nonce"))
+        return { status: r.status, body: JSON.stringify(r.body) }
+      },
+      connectors,
+      now: () => clock.t,
+    })
+  }
+
+  it("asks the provider's connectors() on the burst, then only every few minutes once proven", async () => {
+    const clock = { t: 0 }
+    let calls = 0
+    const guard = selfGuard(async () => void calls++ as undefined, clock)
+    expect((await guard.refresh()).state).toBe("proven")
+    expect(calls).toBe(1)
+    for (let i = 0; i < 15; i++) {
+      clock.t += 20_000 // the 20 s timer
+      await guard.refresh()
+    }
+    expect(calls).toBe(2) // 5 minutes of ticks = one more call, not fifteen
+  })
+
+  it("`config_set ingress.*` and tunnel changes re-check the address (debounced); other keys do not", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      let tunnelListener: (() => void) | undefined
+      let configHandler: ((ev: { keys: string[] }) => void) | undefined
+      const refresh = vi.fn(async () => {})
+      const off = bindIngressRefresh({
+        tunnels: { onChange: l => ((tunnelListener = l), () => (tunnelListener = undefined)) },
+        events: { on: (_t, h) => ((configHandler = h), () => (configHandler = undefined)) },
+        refresh,
+        debounceMs: 500,
+      })
+      configHandler!({ keys: ["defaults.apps.exposeProvider"] })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(refresh).not.toHaveBeenCalled()
+
+      configHandler!({ keys: ["ingress.publicUrl"] })
+      tunnelListener!()
+      configHandler!({ keys: ["ingress.publicUrl"] })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(refresh).toHaveBeenCalledTimes(1)
+
+      off()
+      expect(configHandler).toBeUndefined()
+      expect(tunnelListener).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

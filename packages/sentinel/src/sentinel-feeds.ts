@@ -63,7 +63,8 @@ export interface FeedRecord {
   /** Identity of the daemon that owns the push ingress for this feed. */
   ingressOwner?: string
   /** Set while the hook is held by another live ingress (or the address is
-   *  shared): why this daemon left the subscription alone. Cleared on repair. */
+   *  shared): why this daemon left the subscription alone. Cleared on repair.
+   *  Independent of `state`, which stays with the delivery supervision. */
   ingressConflict?: string
   subscription?: FeedSubscription
   /** Persisted dedup window, natural key → entry. Bounded by count and age. */

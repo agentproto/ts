@@ -248,7 +248,7 @@ import { createSentinelStore } from "@agentproto/sentinel"
 import { createSentinelRuntime, getSharedFeedRegistry } from "@agentproto/sentinel"
 import { resolveSentinelProvider, configureSessionSentinelProvider } from "@agentproto/sentinel"
 import { makePublicUrlResolver, setSentinelIngress, setSentinelPublicUrlSource } from "@agentproto/sentinel"
-import { createIngressGuard, createProbeResponder, loadIngressIdentity } from "./ingress-guard.js"
+import { bindIngressRefresh, createIngressGuard, createProbeResponder, loadIngressIdentity } from "./ingress-guard.js"
 import { builtinProviderCapabilities } from "./remote-providers/registry.js"
 import { LOCAL_GH_SLUG } from "@agentproto/sentinel"
 import { AGENTPUSH_SLUG } from "@agentproto/sentinel"
@@ -2741,13 +2741,10 @@ export async function createGateway(
     : undefined
   if (ingressGuard) {
     setSentinelIngress(() => ingressGuard)
-    let refreshTimer: ReturnType<typeof setTimeout> | undefined
-    // A tunnel starting, stopping or changing role re-checks the address once
-    // the burst of registry writes settles.
-    tunnels.onChange(() => {
-      clearTimeout(refreshTimer)
-      refreshTimer = setTimeout(() => void readIngressConfig().then(() => ingressGuard.refresh()).catch(() => {}), 500)
-      refreshTimer.unref?.()
+    bindIngressRefresh({
+      tunnels,
+      events,
+      refresh: () => readIngressConfig().then(() => ingressGuard.refresh()),
     })
     void readIngressConfig().then(() => ingressGuard.refresh()).catch(() => {})
     ingressGuard.start()

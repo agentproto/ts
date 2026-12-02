@@ -85,7 +85,14 @@ export interface ProbeLimits {
   globalPerMinute: number
 }
 
-/** Our own probing is 8 at start and 3 a minute: well inside both. */
+/**
+ * Our own probing is 8 at start and 3 a minute: well inside both. The endpoint
+ * is unauthenticated by design (it must answer through the public address) and
+ * limited per client and globally. A client behind the shared address can thus
+ * keep the global budget spent and delay a burst, which only leaves an address
+ * that is not proven yet unproven (a proven address stays proven on lost
+ * probes): the cost of the limit is a late proof, never a wrong one.
+ */
 export const DEFAULT_PROBE_LIMITS: ProbeLimits = { perClientPerMinute: 20, globalPerMinute: 60 }
 
 const NONCE_RE = /^[A-Za-z0-9_-]{8,128}$/
@@ -140,6 +147,10 @@ export interface IngressGuardOptions {
   nonce?: () => string
   /** Probes of a burst. Default {@link PROBE_BURST}. */
   burst?: number
+  /** `connectors()` is a provider API call (rate limited, billed to the
+   *  operator's token): it runs on every burst (start, new address, after a
+   *  conflict) and otherwise at most this often. Default 5 minutes. */
+  connectorsEveryMs?: number
   /** Called when the verdict (state or origin) changes. */
   onChange?: (status: IngressStatus) => void
   now?: () => number
@@ -169,6 +180,9 @@ type Outcome = "self" | "foreign" | "failed"
 
 export function createIngressGuard(opts: IngressGuardOptions): IngressGuard {
   const burst = opts.burst ?? PROBE_BURST
+  const connectorsEveryMs = opts.connectorsEveryMs ?? 300_000
+  const now = opts.now ?? Date.now
+  let connectorsAt: number | undefined
   const nonce = opts.nonce ?? (() => randomBytes(12).toString("base64url"))
   const log = opts.log ?? (() => {})
   let current: IngressStatus = { state: "unready", reason: "no public address designated yet" }
@@ -210,8 +224,10 @@ export function createIngressGuard(opts: IngressGuardOptions): IngressGuard {
     if (!d.origin) return set({ state: "unready", reason: d.reason ?? "no public address designated" })
     const origin = d.origin
 
-    // Certain proof first: the provider's own view of the edge.
-    if (opts.connectors) {
+    // Certain proof first: the provider's own view of the edge. The steady
+    // state is covered by the probes; this is only re-asked now and then.
+    if (opts.connectors && (count > 1 || connectorsAt === undefined || now() - connectorsAt >= connectorsEveryMs)) {
+      connectorsAt = now()
       try {
         const list = await opts.connectors()
         if (list && list.length > 1) {
@@ -296,3 +312,32 @@ export function createIngressGuard(opts: IngressGuardOptions): IngressGuard {
 }
 
 export type { IngressState }
+
+/**
+ * Re-check the designated address when it may have moved: a tunnel starting,
+ * stopping or changing role, or `config_set` touching `ingress.*` (that key is
+ * `hot`, so the new address must take effect without a restart). Bursts of
+ * changes collapse into one `refresh` after `debounceMs`. Returns the unbind.
+ */
+export function bindIngressRefresh(o: {
+  tunnels: { onChange(listener: () => void): () => void }
+  events: { on(type: "config:changed", handler: (ev: { keys: string[] }) => void): () => void }
+  refresh: () => Promise<unknown>
+  debounceMs?: number
+}): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const soon = (): void => {
+    clearTimeout(timer)
+    timer = setTimeout(() => void o.refresh().catch(() => {}), o.debounceMs ?? 500)
+    timer.unref?.()
+  }
+  const offTunnels = o.tunnels.onChange(soon)
+  const offConfig = o.events.on("config:changed", ev => {
+    if (ev.keys.some(k => k === "ingress" || k.startsWith("ingress."))) soon()
+  })
+  return () => {
+    clearTimeout(timer)
+    offTunnels()
+    offConfig()
+  }
+}
