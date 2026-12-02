@@ -126,6 +126,11 @@ describe("TunnelRegistry × cloudflare-managed", () => {
     expect(swapped.publicUrl).toBe("https://wa.example.dev")
     expect(swapped.url).toMatch(/^https:\/\/wa\.example\.dev\/\?t=/)
     await expect(reg.addHostname("wa", "wa.example.dev")).rejects.toThrow(/already routes/)
+    // a hostname another live tunnel already owns for a different target is refused, and nothing is routed
+    await reg.create({ provider: "cloudflare-managed", targetPort: 9090, hostname: "taken.example.com", name: "taken" })
+    const callsBefore = rec.calls.length
+    await expect(reg.addHostname("wa", "taken.example.com")).rejects.toThrow(/already served by active tunnel/)
+    expect(rec.calls.length).toBe(callsBefore)
 
     const retired = await reg.removeHostname("wa", "wa.example.com")
     expect(retired.hostnames).toEqual(["wa.example.dev"])
