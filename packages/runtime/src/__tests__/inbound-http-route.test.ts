@@ -18,7 +18,7 @@ import type { HeartbeatRunner } from "../heartbeat.js"
 import type { InboundMessage, InboundRouteMode } from "../inbound-router.js"
 import { createInboundEndpointStore } from "../inbound-endpoints.js"
 import { createInboundJournal } from "../inbound-journal.js"
-import { mkdtempSync, rmSync, statSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -546,9 +546,49 @@ describe("inbound journal + persisted dedup", () => {
           }
           expect(body.window.coversSince).toBe(1_000_000)
           expect(body.delivery.class).toBe("unknown")
+          expect((await fetch(`${base}/inbound-journal`)).status).toBe(401)
         },
         { token: "t", inboundJournal: reopened },
       )
+    })
+  })
+
+  it("keeps the journal file under maxBytes using the real serialized size", async () => {
+    await withTmp(async dir => {
+      const filePath = join(dir, "j.jsonl")
+      const now = Date.now()
+      const journal = createInboundJournal({ filePath, maxBytes: 4_000, nowMs: () => now })
+      for (let i = 0; i < 300; i++) {
+        journal.record({ ts: now, route: "/inbound/x", id: `delivery-${i}`, status: 200, cause: "ok", origin: "none", latencyMs: 1 })
+      }
+      expect(statSync(filePath).size).toBeLessThanOrEqual(4_000)
+      expect(journal.window().coversSince).toBeGreaterThan(now)
+      expect(journal.classify("delivery-299", now).class).toBe("seen")
+      expect(journal.classify("delivery-0", now).class).toBe("unknown")
+    })
+  })
+
+  it("bounds an in-memory journal too", () => {
+    const now = Date.now()
+    const journal = createInboundJournal({ persist: false, maxBytes: 4_000, nowMs: () => now })
+    for (let i = 0; i < 1_000; i++) {
+      journal.record({ ts: now, route: "/inbound/x", id: `d-${i}`, status: 200, cause: "ok", origin: "none", latencyMs: 1 })
+    }
+    expect(journal.list().length).toBeLessThan(60)
+  })
+
+  it("compacts the persisted seen-id file and drops removed slugs' ids", async () => {
+    await withTmp(async dir => {
+      const filePath = join(dir, "endpoints.json")
+      const seenPath = `${filePath}.seen.jsonl`
+      const store = createInboundEndpointStore({ filePath })
+      for (let i = 0; i < 5_100; i++) store.markSeen("a", `id-${i}`)
+      const lines = readFileSync(seenPath, "utf8").split("\n").filter(Boolean)
+      expect(lines.length).toBeLessThan(1_000)
+      store.markSeen("gone", "x1")
+      store.remove("gone")
+      expect(readFileSync(seenPath, "utf8")).not.toContain('"gone"')
+      store.flushSync()
     })
   })
 

@@ -145,12 +145,21 @@ export function createInboundJournal(opts?: InboundJournalOptions): InboundJourn
         ? e
         : { ts: e.ts, route: "", ...(e.id ? { id: e.id } : {}), status: e.status, cause: "", origin: e.origin, latencyMs: 0, compact: true },
     )
-    // 3. Last resort: even compacted, too big. Drop oldest and say so by moving the window.
-    const approx = (): number => entries.length * 80
-    while (entries.length > 0 && approx() > maxBytes) {
-      const dropped = entries.shift()
-      if (dropped) coversSince = Math.max(coversSince, dropped.ts + 1)
+    // 3. Last resort: even compacted, still too big. Drop oldest down to a low
+    //    watermark (hysteresis, so we don't rewrite on every request) and say
+    //    so by moving the window. Driven by the real serialized size.
+    const sizes = entries.map(e => Buffer.byteLength(JSON.stringify(e)) + 1)
+    let total = sizes.reduce((a, b) => a + b, 0)
+    if (total > maxBytes) {
+      const target = Math.floor(maxBytes * 0.8)
+      let drop = 0
+      while (drop < entries.length && total > target) total -= sizes[drop++]!
+      const dropped = entries.slice(0, drop)
+      entries = entries.slice(drop)
+      const last = dropped[dropped.length - 1]
+      if (last) coversSince = Math.max(coversSince, last.ts + 1)
     }
+    bytes = entries.reduce((n, e) => n + Buffer.byteLength(JSON.stringify(e)) + 1, 0)
     rewrite()
   }
 
@@ -160,7 +169,12 @@ export function createInboundJournal(opts?: InboundJournalOptions): InboundJourn
   return {
     record(entry) {
       entries.push(entry)
-      if (!persist) return
+      if (!persist) {
+        // Same bound in memory: age-out and size compaction, no file.
+        bytes += Buffer.byteLength(JSON.stringify(entry)) + 1
+        if (bytes > maxBytes) compact()
+        return
+      }
       try {
         mkdirSync(dirname(filePath), { recursive: true })
         const line = JSON.stringify(entry) + "\n"

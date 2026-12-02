@@ -12,7 +12,7 @@
 
 import { resolve, dirname } from "node:path"
 import { homedir } from "node:os"
-import { readFileSync, mkdirSync, writeFileSync, appendFileSync, chmodSync, promises as fsp } from "node:fs"
+import { readFileSync, mkdirSync, writeFileSync, appendFileSync, renameSync, chmodSync, promises as fsp } from "node:fs"
 import type { InboundProvider } from "./inbound-adapters.js"
 import type { InboundRouteMode } from "./inbound-router.js"
 
@@ -172,12 +172,21 @@ export function createInboundEndpointStore(
         // torn line
       }
     }
-    // Rewrite only what the caps kept.
+    writeSeenFile()
+  }
+  let appendsSinceCompact = 0
+  // tmp + rename: a crash mid-write cannot truncate the persisted ids.
+  const writeSeenFile = (): void => {
+    if (!persist) return
     try {
       const lines: string[] = []
       for (const [slug, bucket] of seen) for (const id of bucket) lines.push(JSON.stringify([slug, id]))
-      writeFileSync(seenPath, lines.length ? lines.join("\n") + "\n" : "", { mode: 0o600 })
+      mkdirSync(dirname(filePath), { recursive: true })
+      const tmp = `${seenPath}.tmp`
+      writeFileSync(tmp, lines.length ? lines.join("\n") + "\n" : "", { mode: 0o600 })
+      renameSync(tmp, seenPath)
       chmodSync(seenPath, 0o600)
+      appendsSinceCompact = 0
     } catch {
       // best-effort
     }
@@ -296,12 +305,14 @@ export function createInboundEndpointStore(
 
     remove(slug: string): boolean {
       const existed = endpoints.delete(slug)
-      if (existed) {
-        const dropped = seen.get(slug)?.length ?? 0
+      // Always forget the slug's seen ids, on disk too, so a re-created slug
+      // does not inherit stale duplicates after a restart.
+      if (seen.has(slug)) {
+        totalSeen -= seen.get(slug)?.length ?? 0
         seen.delete(slug)
-        totalSeen -= dropped
-        schedulePersist()
+        writeSeenFile()
       }
+      if (existed) schedulePersist()
       return existed
     },
 
@@ -315,6 +326,8 @@ export function createInboundEndpointStore(
         try {
           mkdirSync(dirname(filePath), { recursive: true })
           appendFileSync(seenPath, JSON.stringify([slug, providerMessageId]) + "\n", { mode: 0o600 })
+          // Keep the file bounded like the in-memory FIFO.
+          if (++appendsSinceCompact >= SEEN_GLOBAL_CAP) writeSeenFile()
         } catch (err) {
           console.warn(
             `[inbound-endpoints] seen-id persist failed: ${err instanceof Error ? err.message : String(err)}`,

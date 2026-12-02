@@ -4264,6 +4264,11 @@ export async function startHttpServer(
         }
 
         if (path === "/inbound-journal" && req.method === "GET") {
+          const journalGate = checkSessionsToken(req)
+          if (journalGate !== "ok") {
+            rejectUnauthorizedSession(req, res, journalGate)
+            return
+          }
           if (!opts.inboundJournal) {
             res.writeHead(404, { "content-type": "application/json" })
             res.end(JSON.stringify({ error: "inbound_journal_not_enabled" }))
