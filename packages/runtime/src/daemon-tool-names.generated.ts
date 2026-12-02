@@ -238,6 +238,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "role_list",
   "routine_list",
   "routine_reconcile",
+  "routine_set_enabled",
   "routine_trigger",
   "run_events",
   "run_request_input",

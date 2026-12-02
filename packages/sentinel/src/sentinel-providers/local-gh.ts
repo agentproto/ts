@@ -50,6 +50,7 @@ import { createHash } from "node:crypto"
 import type { GhRunner, PrStatusSnapshot } from "../local-types.js"
 import { sentinelPlatform } from "../platform.js"
 import { GITHUB_DEFAULT_PR_TYPES } from "../sentinel-github-normalize.js"
+import { githubFeedCapabilities } from "../sentinel-natural-key.js"
 import type {
   DeliveryPreference,
   SentinelEvent,
@@ -241,7 +242,14 @@ function closedEvent(
     subjects: subjectsForPr(ctx.repo, ctx.number),
     terminal: true,
     time: current.fetchedAt,
-    data: { action: "closed", merged, repo: ctx.repo, number: ctx.number, ...(late ? { late: true } : {}) },
+    data: {
+      action: "closed",
+      merged,
+      repo: ctx.repo,
+      number: ctx.number,
+      ...(current.closedAt ? { closed_at: current.closedAt } : {}),
+      ...(late ? { late: true } : {}),
+    },
     summary: merged ? `PR ${prTag} merged` : `PR ${prTag} closed`,
   })
 }
@@ -273,7 +281,14 @@ function diffSnapshots(
         subjects,
         terminal: false,
         time: current.fetchedAt,
-        data: { action: "submitted", state: review.state.toLowerCase(), repo: ctx.repo, number: ctx.number, actor: review.login },
+        data: {
+          action: "submitted",
+          state: review.state.toLowerCase(),
+          repo: ctx.repo,
+          number: ctx.number,
+          actor: review.login,
+          ...(review.id !== undefined ? { review_id: review.id } : {}),
+        },
         summary: `PR ${prTag} review ${review.state} by ${review.login}`,
       }),
     )
@@ -380,7 +395,7 @@ function diffSnapshots(
 
 // ── Repo scope (one GraphQL call per repo per tick) ─────────────────────
 
-const REPO_PRS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url isDraft state createdAt headRefOid headRefName author{login} reviews(last:50){nodes{author{login} state submittedAt}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:60){nodes{__typename ... on CheckRun{name conclusion status} ... on StatusContext{context state}}}}}}}}}}}`
+const REPO_PRS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url isDraft state merged closedAt createdAt headRefOid headRefName author{login} reviews(last:50){nodes{databaseId author{login} state submittedAt}} commits(last:1){nodes{commit{checkSuites(first:30){nodes{status conclusion app{name} workflowRun{workflow{name}}}} statusCheckRollup{contexts(first:60){nodes{__typename ... on CheckRun{name conclusion status} ... on StatusContext{context state}}}}}}}}}}}`
 
 interface RepoPr {
   number: number
@@ -390,6 +405,8 @@ interface RepoPr {
   draft: boolean
   createdAt: string
   snapshot: PrStatusSnapshot
+  /** Check suites of the head commit that have settled, for natural keys. */
+  suites: Array<{ app: string; workflow?: string; conclusion: string }>
 }
 
 interface GqlContext {
@@ -401,18 +418,27 @@ interface GqlContext {
   state?: string
 }
 
+interface GqlCheckSuite {
+  status?: string
+  conclusion?: string | null
+  app?: { name?: string } | null
+  workflowRun?: { workflow?: { name?: string } | null } | null
+}
+
 interface GqlPr {
   number: number
   title?: string
   url?: string
   isDraft?: boolean
   state?: string
+  merged?: boolean
+  closedAt?: string | null
   createdAt?: string
   headRefOid?: string
   headRefName?: string
   author?: { login?: string } | null
-  reviews?: { nodes?: Array<{ author?: { login?: string } | null; state?: string; submittedAt?: string | null } | null> }
-  commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { contexts?: { nodes?: Array<GqlContext | null> } } | null } } | null> }
+  reviews?: { nodes?: Array<{ databaseId?: number | null; author?: { login?: string } | null; state?: string; submittedAt?: string | null } | null> }
+  commits?: { nodes?: Array<{ commit?: { checkSuites?: { nodes?: Array<GqlCheckSuite | null> } | null; statusCheckRollup?: { contexts?: { nodes?: Array<GqlContext | null> } } | null } } | null> }
 }
 
 function contextToCheck(c: GqlContext): { name: string; conclusion: string | null } {
@@ -443,6 +469,11 @@ async function fetchRepoPrs(gh: GhRunner, repo: string, now: () => Date): Promis
     .filter((n): n is GqlPr => !!n && typeof n.number === "number")
     .map(n => {
       const contexts = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []
+      const suites = (n.commits?.nodes?.[0]?.commit?.checkSuites?.nodes ?? []).flatMap(x =>
+        x && (x.status ?? "").toUpperCase() === "COMPLETED" && x.conclusion && x.app?.name
+          ? [{ app: x.app.name, ...(x.workflowRun?.workflow?.name ? { workflow: x.workflowRun.workflow.name } : {}), conclusion: x.conclusion.toLowerCase() }]
+          : [],
+      )
       return {
         number: n.number,
         title: n.title ?? "",
@@ -450,15 +481,22 @@ async function fetchRepoPrs(gh: GhRunner, repo: string, now: () => Date): Promis
         author: n.author?.login ?? "",
         draft: n.isDraft === true,
         createdAt: n.createdAt ?? "",
+        suites,
         snapshot: {
           fetchedAt,
           state: n.state === "MERGED" ? "merged" : n.state === "CLOSED" ? "closed" : "open",
           reviews: (n.reviews?.nodes ?? [])
             .filter(r => !!r && r.state !== "PENDING")
-            .map(r => ({ login: r!.author?.login ?? "", state: r!.state ?? "", submittedAt: r!.submittedAt ?? "" })),
+            .map(r => ({
+              login: r!.author?.login ?? "",
+              state: r!.state ?? "",
+              submittedAt: r!.submittedAt ?? "",
+              ...(typeof r!.databaseId === "number" ? { id: r!.databaseId } : {}),
+            })),
           checks: contexts.filter((c): c is GqlContext => !!c).map(contextToCheck),
           ...(n.headRefOid ? { headSha: n.headRefOid } : {}),
           ...(n.headRefName ? { headRefName: n.headRefName } : {}),
+          ...(n.closedAt ? { closedAt: n.closedAt } : {}),
         },
       }
     })
@@ -529,7 +567,7 @@ function diffRepoPr(prev: RepoPrState, pr: RepoPr, repo: string): { events: Sent
         subjects,
         terminal: false,
         time: now.fetchedAt,
-        data: { action: "ready_for_review", repo, number: pr.number },
+        data: { action: "ready_for_review", repo, number: pr.number, ...(now.headSha ? { head_sha: now.headSha } : {}) },
         summary: `PR ${prTag} ready for review`,
       }),
     )
@@ -556,7 +594,15 @@ function diffRepoPr(prev: RepoPrState, pr: RepoPr, repo: string): { events: Sent
           subjects,
           terminal: false,
           time: now.fetchedAt,
-          data: { action: "completed", conclusion: verdict, repo, number: pr.number, ...(failed.length ? { failed } : {}) },
+          data: {
+            action: "completed",
+            conclusion: verdict,
+            repo,
+            number: pr.number,
+            ...(now.headSha ? { head_sha: now.headSha } : {}),
+            ...(pr.suites.length ? { suites: pr.suites } : {}),
+            ...(failed.length ? { failed } : {}),
+          },
           summary: `CI ${verdict} for ${prTag}`,
         }),
       )
@@ -664,6 +710,7 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
       "Zero-infra PR watcher over the host's authenticated `gh` CLI — diffs " +
       "successive review_pr-style snapshots, no webhook, no hosted account.",
     requiresSetup: false,
+    ...githubFeedCapabilities,
     capabilities: {
       subjects: ["github"],
       push: false,
@@ -673,6 +720,20 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
       // Uses the host's ambient `gh` auth, not a sentinel-managed credential.
       requiresAuth: false,
       typicalLatencyMs: DEFAULT_MIN_POLL_INTERVAL_MS,
+    },
+
+    /** One repo-scope GraphQL call as a catch-up: the events since `cursor`'s
+     *  baseline, marked `replayed` (AIP-60, feeds). The first call (no cursor)
+     *  only records the baseline and returns no event. */
+    async snapshotPoll(feedKey: string, cursor: string | undefined): Promise<{ events: SentinelEvent[]; cursor: string }> {
+      const repo = /^github:([^/#*\s]+\/[^/#*\s]+)$/.exec(feedKey)?.[1]
+      if (!repo) throw new Error(`${LOCAL_GH_SLUG}: "${feedKey}" is not a github:owner/repo feed`)
+      const prs = await fetchRepoPrs(gh, repo, () => new Date(nowMs()))
+      const diffed = diffRepo(parseCursorState(cursor), prs, repo, new Date(nowMs()).toISOString())
+      return {
+        events: diffed.events.map(e => ({ ...e, replayed: true })),
+        cursor: serializeCursorState({ repoPrs: diffed.repoPrs, baselinedAt: diffed.baselinedAt, consecutiveFailures: 0 }),
+      }
     },
 
     async check(): Promise<boolean> {

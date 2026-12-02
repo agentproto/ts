@@ -1,0 +1,149 @@
+import { afterEach, describe, expect, it } from "vitest"
+
+import { wireDeliverySupervision } from "../delivery-supervision-wiring.js"
+import { createPushHarness, prMergedPayload, type PushHarness } from "./support/push-harness.js"
+
+let h: PushHarness | undefined
+afterEach(async () => {
+  await h?.stop()
+  h = undefined
+})
+
+const REPO = "o/r"
+const FEED = `github:${REPO}`
+const MIN = 60_000
+
+function wire(harness: PushHarness, extra: { enabled?: boolean; sent?: string[]; alertSessionId?: string } = {}) {
+  const d = harness.daemon
+  return wireDeliverySupervision({
+    config: { enabled: extra.enabled ?? true, ...(extra.alertSessionId ? { alertSessionId: extra.alertSessionId } : {}) },
+    feeds: d.hooks.feeds,
+    journal: d.journal,
+    resolveProvider: async slug => (slug === "webhook" ? d.provider : slug === "generic-webhook" ? d.generic : null),
+    nowMs: () => harness.clock.now(),
+    sendToSession: (id, text) => void extra.sent?.push(`${id}:${text}`),
+  })
+}
+
+describe("delivery supervision wiring", () => {
+  it("supervises a generic hook feed by its declared cadence, without any source call", async () => {
+    h = await createPushHarness({ genericCadenceMs: 10 * MIN })
+    await h.subscribeGeneric("orders")
+    const w = wire(h)
+    const before = h.github.calls.total
+
+    await h.emitGeneric("orders", { id: "d-1" })
+    expect(await w.supervisor.check("hook:orders")).toMatchObject({ outcome: "checked", state: "healthy" })
+    h.clock.advance(11 * MIN)
+    expect(await w.supervisor.check("hook:orders")).toMatchObject({ state: "suspect", anomalous: true })
+    expect(w.feedHealth().find(f => f.feedKey === "hook:orders")?.state).toBe("suspect")
+    expect(h.github.calls.total).toBe(before)
+  })
+
+  it("shows a generic hook feed with no declared cadence as unverified", async () => {
+    h = await createPushHarness()
+    await h.subscribeGeneric("orders")
+    const w = wire(h)
+    expect(await w.supervisor.check("hook:orders")).toMatchObject({ state: "unverified" })
+  })
+
+  it("is inert when disabled: no timer, and no GitHub call without an explicit check", async () => {
+    h = await createPushHarness()
+    await h.subscribe(`github:${REPO}*`)
+    const before = h.github.calls.total
+    const w = wire(h, { enabled: false })
+    w.start()
+    w.stop()
+    expect(h.github.calls.total).toBe(before)
+    expect(w.health()).toMatchObject({ enabled: false })
+    expect(w.feedHealth().map(f => f.feedKey)).toEqual([FEED])
+  })
+
+  it("routes the degraded and recovered alerts to the configured session and exposes them in health", async () => {
+    h = await createPushHarness()
+    await h.subscribe(`github:${REPO}*`)
+    const sent: string[] = []
+    const w = wire(h, { sent, alertSessionId: "sess_alert" })
+    h.edge.route("hooks.example.com", ["http://unused.invalid"])
+    h.edge.fault(0, 502)
+    await h.github.emit(REPO, "pull_request", prMergedPayload(REPO, 1))
+
+    for (let i = 0; i < 2; i++) {
+      h.clock.advance(MIN)
+      await w.supervisor.check(FEED)
+    }
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toContain("sess_alert:[ingress.degraded] github:o/r")
+
+    h.edge.route("hooks.example.com", [h.daemon.baseUrl])
+    for (let i = 0; i < 6; i++) {
+      h.clock.advance(MIN)
+      await w.supervisor.check(FEED)
+    }
+    expect(sent.map(s => /ingress\.(\w+)/.exec(s)?.[1])).toEqual(["degraded", "recovered"])
+    const health = w.health()
+    expect(health.recentAlerts.map(a => a.kind)).toEqual(["ingress.degraded", "ingress.recovered"])
+    expect(health.feeds[0]).toMatchObject({ feedKey: FEED, state: "healthy" })
+    expect(health.feeds[0]?.supervision?.redeliveredLastHour).toBeGreaterThan(0)
+  })
+
+  it("without an alert session, alerts stay events only", async () => {
+    h = await createPushHarness()
+    await h.subscribe(`github:${REPO}*`)
+    const sent: string[] = []
+    const w = wire(h, { sent })
+    w.supervisor.degradeNow(FEED, "tunnel down")
+    expect(sent).toEqual([])
+    expect(w.health().recentAlerts).toHaveLength(1)
+  })
+
+  it("daemon level: enabled starts and stops the tick, and /health exposes ingress", async () => {
+    h = await createPushHarness({ supervision: true })
+    await h.subscribe(`github:${REPO}*`)
+    const w = h.daemon.supervision
+    expect(w.isRunning()).toBe(false)
+    w.start()
+    expect(w.isRunning()).toBe(true)
+    const health = (await (await fetch(`${h.daemon.baseUrl}/health`)).json()) as { ingress?: { enabled: boolean; feeds: { feedKey: string; state: string }[] } }
+    expect(health.ingress?.enabled).toBe(true)
+    expect(health.ingress?.feeds.map(f => f.feedKey)).toEqual([FEED])
+    w.stop()
+    expect(w.isRunning()).toBe(false)
+  })
+
+  it("daemon level: disabled never starts the tick, and /health still reports it as off", async () => {
+    h = await createPushHarness()
+    await h.subscribe(`github:${REPO}*`)
+    h.daemon.supervision.start()
+    expect(h.daemon.supervision.isRunning()).toBe(false)
+    const health = (await (await fetch(`${h.daemon.baseUrl}/health`)).json()) as { ingress?: { enabled: boolean } }
+    expect(health.ingress?.enabled).toBe(false)
+  })
+
+  it("only a feed with a hook subscription is supervised through the webhook provider", async () => {
+    h = await createPushHarness()
+    const d = h.daemon
+    d.hooks.feeds.ensure("github:p/poller")
+    const w = wire(h)
+    const before = h.github.calls.total
+    expect(await w.supervisor.check("github:p/poller")).toMatchObject({ outcome: "checked", state: "unverified" })
+    expect(h.github.calls.total).toBe(before)
+  })
+
+  it("reads the daemon config block as the daemon passes it: only enabled === true starts the tick", async () => {
+    h = await createPushHarness()
+    const d = h.daemon
+    const build = (config?: { enabled?: boolean }) =>
+      wireDeliverySupervision({ ...(config ? { config } : {}), feeds: d.hooks.feeds, journal: d.journal, resolveProvider: async () => d.provider })
+    for (const config of [undefined, {}, { enabled: false }]) {
+      const w = build(config)
+      w.start()
+      expect(w.isRunning()).toBe(false)
+    }
+    const on = build({ enabled: true })
+    on.start()
+    expect(on.isRunning()).toBe(true)
+    on.supervisor.stop()
+    expect(on.isRunning()).toBe(false)
+  })
+})

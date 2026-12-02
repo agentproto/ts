@@ -12,7 +12,7 @@ const shapes: Array<{ name: string; input: Parameters<typeof buildFooter>[0] }> 
         label: "fix-foo",
         adapter: "claude-code",
         model: "kimi-k2.7-code",
-        authProfile: "pro",
+        authProfile: "example-profile",
         sandboxId: "sbx_1",
         parentSessionId: "sess_parent",
         tokensIn: 12345,
@@ -67,7 +67,9 @@ test("parseFooter round-trips buildFooter output", () => {
     assert.equal(p.label, exp.label, shape.name)
     assert.equal(p.adapter, exp.adapter, shape.name)
     assert.equal(p.authMode, shape.input.authMode, shape.name)
-    assert.equal(p.authProfile, exp.authProfile, shape.name)
+    // The label is never rendered (public PR body), so it never parses back.
+    assert.ok(!footer.includes("example-profile"), shape.name)
+    assert.equal(p.authProfile, undefined, shape.name)
     assert.equal(p.model, exp.model, shape.name)
     assert.equal(p.sandboxId, exp.sandboxId, shape.name)
     assert.equal(p.parentSessionId, exp.parentSessionId, shape.name)
@@ -82,6 +84,18 @@ test("parseFooter round-trips buildFooter output", () => {
     if (exp.source && exp.source !== "adapter") assert.equal(p.costSource, exp.source, shape.name)
     assert.equal(p.host ?? "", exp.host ?? "", shape.name)
   }
+})
+
+test("parseFooter still reads older footers that carry the auth-profile segment", () => {
+  const old =
+    "<sub>🤖 **@agentproto-bot** — PR · session `sess_old` · claude-code / subscription · " +
+    "auth-profile `example-profile` · model `m1` · supervisor `sess_p` · host `h` · cwd `/x`</sub>"
+  const p = parseFooter(`Body.\n\n---\n${old}`)
+  assert.ok(p)
+  assert.equal(p.authProfile, "example-profile")
+  assert.equal(p.model, "m1")
+  assert.equal(p.parentSessionId, "sess_p")
+  assert.equal(p.host, "h")
 })
 
 test("round-trip edge: exact small token counts", () => {

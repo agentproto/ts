@@ -14,7 +14,7 @@
  * every arm carries the reaction depth and caused event id of the chain.
  */
 
-import type { SessionEvent } from "../session-event-bus.js"
+import type { AppEvent, SessionEvent } from "../session-event-bus.js"
 import type {
   ReactionBinding,
   ReactionTarget,
@@ -23,7 +23,7 @@ import type {
 } from "./reaction-runner.js"
 import type { ResolvedEventBinding } from "./event-bindings.js"
 import { isActionKind } from "./occurrence-key.js"
-import { matchEventFilter } from "./event-bindings.js"
+import { appEventName, matchEventFilter, parseAppEventName } from "./event-bindings.js"
 import { routineTargetToToolCall } from "../routine-registrar.js"
 import { toAgentStartCall } from "../agent-start-schema.js"
 
@@ -177,6 +177,24 @@ export const REACTION_EVENT_SUPPORT: ReadonlyMap<string, ReactionEventSupport> =
   [SESSION_CONTEXT_COMPACTED_EVENT, contextCompactedSupport],
 ])
 
+/** One generic support for every declared app event: the occurrence is the event's `eventId`; no session is needed. */
+export function appEventSupport(eventName: string): ReactionEventSupport {
+  const matches = (event: SessionEvent): event is AppEvent =>
+    event.type === "app:event" && appEventName(event.appId, event.name) === eventName
+  return {
+    occurrenceIdOf(event) {
+      if (!matches(event)) return undefined
+      const id = event.eventId
+      // The key forbids `/`, whitespace and control characters: escape rather than drop the event.
+      return /[\s\u0000-\u001f\u007f-\u009f/%]/.test(id) ? encodeURIComponent(id) : id
+    },
+    project(event) {
+      if (!matches(event)) return undefined
+      return { name: event.name, appId: event.appId, data: event.data }
+    },
+  }
+}
+
 // ── Dispatch result mapping ───────────────────────────────────────────
 
 function clip(text: string, max: number): string {
@@ -219,6 +237,8 @@ export interface ReactionBindingDeps {
   /** Workspace root for relative workflow files, as in routine-registrar. */
   workspaceRoot: string
   maxAttempts?: number
+  /** `app:<appId>/<name>` of every event an installed app declares right now. Without it no app event binding is accepted. */
+  declaredAppEvents?: () => ReadonlySet<string>
   log?: (line: string) => void
 }
 
@@ -243,7 +263,14 @@ export function toReactionBinding(
   deps: ReactionBindingDeps,
 ): ToReactionBindingResult {
   const eventName = resolved.event.event
-  const support = REACTION_EVENT_SUPPORT.get(eventName)
+  const isAppEvent = parseAppEventName(eventName) !== undefined
+  if (isAppEvent && !(deps.declaredAppEvents?.().has(eventName) ?? false)) {
+    return {
+      ok: false,
+      error: `event '${eventName}' is not declared by an installed app; the binding becomes active when the app declares it`,
+    }
+  }
+  const support = isAppEvent ? appEventSupport(eventName) : REACTION_EVENT_SUPPORT.get(eventName)
   if (support === undefined) {
     const supported = [...REACTION_EVENT_SUPPORT.keys()].join(", ")
     return {
@@ -308,7 +335,13 @@ export function toReactionBinding(
   let agentScopeFactsLogged = false
 
   const shouldHandle = async (event: SessionEvent): Promise<boolean> => {
-    if (resolved.source.kind === "agent-on") {
+    if (isAppEvent) {
+      // No session: an app event is addressed to whoever declared a binding on it.
+      if (resolved.filter === undefined) return true
+      const payload = support.project(event, deps.getSessionFacts)
+      return payload !== undefined && matchEventFilter(resolved.filter, payload)
+    }
+    if (resolved.source.kind === "agent-on" || resolved.source.kind === "app-agent") {
       const sessionIdOf = (event as { sessionId?: unknown }).sessionId
       const facts =
         typeof sessionIdOf === "string" ? deps.getSessionFacts(sessionIdOf) : undefined
@@ -371,6 +404,7 @@ export function toReactionBinding(
   const binding: ReactionBinding = {
     bindingId: resolved.bindingId,
     event: eventName,
+    ...(isAppEvent ? { busType: "app:event" } : {}),
     actionId,
     configRevision: resolved.configRevision,
     maxAttempts: deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,

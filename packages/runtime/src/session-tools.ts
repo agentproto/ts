@@ -13,6 +13,7 @@
  * for fs/exec.
  */
 
+import { readGhJournal } from "./gh-call-journal.js"
 import { describeDesktopRows, type DesktopRowInfo } from "./desktop-row-info.js"
 import type { DesktopListOptions } from "./desktop-conversations.js"
 import { resolveTerminalAccess } from "./terminal-access.js"
@@ -84,6 +85,7 @@ import type { CronScheduler } from "./cron-scheduler.js"
 import {
   loadImportedMcps,
   saveImportedMcps,
+  withImportsLock,
   addImportWithSecrets,
   removeImport,
   sessionsUsingMcpImport,
@@ -3627,7 +3629,14 @@ export function registerSessionTools(
         }
       }
       if (input.githubEgress) {
-        result = { ...(result as object), githubEgress: sharedEgressMeter().report("github", parsed.ms) }
+        result = {
+          ...(result as object),
+          githubEgress: {
+            ...sharedEgressMeter().report("github", parsed.ms),
+            // Calls made by sessions' own `gh` (counting shim journal), per session.
+            sessionJournal: await readGhJournal(parsed.ms),
+          },
+        }
       }
       return {
         content: [{ type: "text", text: JSON.stringify(result) }],
@@ -3888,18 +3897,21 @@ export function registerSessionTools(
             isError: true,
           }
         }
-        const cfg = await loadImportedMcps()
-        const added = await addImportWithSecrets(
-          cfg,
-          {
-            snapshot,
-            ...(input.alias ? { alias: input.alias } : {}),
-            ...(input.allowTools ? { allowTools: input.allowTools } : {}),
-            ...(input.callTimeoutMs !== undefined ? { callTimeoutMs: input.callTimeoutMs } : {}),
-          },
-          getMcpCredentialDeps()
-        )
-        await saveImportedMcps(added.config)
+        const added = await withImportsLock(async () => {
+          const cfg = await loadImportedMcps()
+          const out = await addImportWithSecrets(
+            cfg,
+            {
+              snapshot,
+              ...(input.alias ? { alias: input.alias } : {}),
+              ...(input.allowTools ? { allowTools: input.allowTools } : {}),
+              ...(input.callTimeoutMs !== undefined ? { callTimeoutMs: input.callTimeoutMs } : {}),
+            },
+            getMcpCredentialDeps()
+          )
+          await saveImportedMcps(out.config)
+          return out
+        })
         // Re-importing an existing id may leave an unchanged snapshot, so
         // `ensureCurrent`'s snapshot comparison keeps the old pooled client
         // and its stale tool cache. Drop it explicitly so the next read

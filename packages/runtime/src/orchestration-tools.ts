@@ -3294,6 +3294,32 @@ export function registerOrchestrationTools(
       },
     )
 
+    // An app's own routines register disabled; this is how a person turns one on or off.
+    // It installs or removes a host cron job, so like `routine_reconcile` it stays out of
+    // DEFAULT_ORCHESTRATOR_TOOLS.
+    server.tool(
+      "routine_set_enabled",
+      "Turn an installed app's routine on or off. `ref` is `<appId>/<id>` as listed by " +
+        "`routine_list`. App routines are registered disabled; enabling one schedules its cron " +
+        "job, disabling removes it. The choice is kept with the installed app, so it survives a " +
+        "restart and goes away when the app is uninstalled.",
+      {
+        ref: z.string().min(1).describe("The app routine's host id, `<appId>/<id>`."),
+        enabled: z.boolean().describe("true to schedule it, false to remove its job."),
+      },
+      async input => {
+        try {
+          const result = await routineRegistrar.setAppRoutineEnabled(input.ref, input.enabled)
+          return { content: [{ type: "text", text: JSON.stringify({ ref: input.ref, enabled: input.enabled, ...result }) }] }
+        } catch (err) {
+          return {
+            content: [{ type: "text", text: JSON.stringify({ error: err instanceof Error ? err.message : String(err) }) }],
+            isError: true,
+          }
+        }
+      },
+    )
+
     // AIP-41 routine reconcile — re-runs the same scan `index.ts` does once
     // at boot, so a `.routines/<id>/ROUTINE.md` dropped (or edited, or
     // removed) after the daemon started gets its cron job registered,

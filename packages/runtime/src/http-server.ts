@@ -289,6 +289,7 @@ import { computeCapabilitiesInventory } from "./capabilities-inventory.js"
 import type { InboundMessage, InboundRouteMode } from "./inbound-router.js"
 import { normalizeInbound, verifyInboundSignature, type InboundProvider } from "./inbound-adapters.js"
 import type { InboundEndpoint, InboundEndpointStore } from "./inbound-endpoints.js"
+import { INGRESS_PROBE_PATH, type ProbeResponder } from "./ingress-guard.js"
 import { deliveryIdFromHeaders, originForStatus, type InboundJournal } from "./inbound-journal.js"
 import {
   setLiveBrowserInstance,
@@ -305,6 +306,7 @@ import type { HarnessCapabilities, HookCapabilityView } from "@agentproto/provid
 import {
   loadImportedMcps,
   saveImportedMcps,
+  withImportsLock,
   addImportWithSecrets,
   parseCallTimeoutInput,
   MIN_CALL_TIMEOUT_MS,
@@ -1796,6 +1798,10 @@ export interface RuntimeHttpServerOptions {
    *  cause, origin, latency) and `GET /inbound-journal` publishes the window it
    *  covers. */
   inboundJournal?: InboundJournal
+  /** Answers `GET /.well-known/agentproto/ingress-probe?nonce=` (unauthenticated,
+   *  rate limited): the in-band proof that the public address reaches THIS
+   *  daemon. Absent = the route does not exist. */
+  ingressProbe?: ProbeResponder
   /** Static fields surfaced via `/health`. */
   meta: {
     workspace: string
@@ -1865,6 +1871,8 @@ export interface RuntimeHttpServerOptions {
     /** Self-heals the app registry applied. Kept in sync with the
      *  `daemon_health` MCP tool's `appRegistryRepairs`. */
     appRegistryRepairs?: () => readonly { kind: string; appId: string; from: string; to: string; at: string }[]
+    /** Push-feed delivery supervision; kept in sync with `daemon_health`'s `ingress`. */
+    ingressHealth?: () => import("./delivery-supervision-wiring.js").DeliverySupervisionHealth
   }
 }
 
@@ -3495,6 +3503,7 @@ export async function startHttpServer(
         appRegistryIssues: opts.meta.appRegistryIssues?.() ?? [],
         appRegistryRepairs: opts.meta.appRegistryRepairs?.() ?? [],
         modelCooldowns: opts.meta.modelCooldowns?.() ?? [],
+        ...(opts.meta.ingressHealth ? { ingress: opts.meta.ingressHealth() } : {}),
         ...(opts.meta.sandboxSessions ? { sandboxSessions: opts.meta.sandboxSessions() } : {}),
       }),
     )
@@ -4263,6 +4272,28 @@ export async function startHttpServer(
           await journaledInbound(opts.inboundJournal, req, res, "/inbound", () =>
             handleNativeInbound(req, res, { routeInboundMessage: opts.routeInboundMessage, endpointStore: opts.endpointStore, checkSessionsToken, rejectUnauthorizedSession, isPublicRequest: r => !isLoopback(r) }),
           )
+          return
+        }
+
+        if (path === INGRESS_PROBE_PATH && req.method === "GET") {
+          if (!opts.ingressProbe) {
+            res.writeHead(404, { "content-type": "application/json" })
+            res.end(JSON.stringify({ error: "not_found" }))
+            return
+          }
+          // Behind a tunnel every request arrives from loopback: the client is
+          // then whoever the edge says it is (the global limit backs this up
+          // against a spoofed header).
+          const fwd = (req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"]) as string | undefined
+          const client = isLoopback(req) && fwd ? fwd.split(",")[0]!.trim() : (req.socket.remoteAddress ?? "unknown")
+          const nonce = new URL(req.url ?? "", "http://x").searchParams.get("nonce")
+          const reply = opts.ingressProbe.handle(client, nonce)
+          res.writeHead(reply.status, {
+            "content-type": "application/json",
+            "cache-control": "no-store",
+            ...(reply.retryAfter ? { "retry-after": String(reply.retryAfter) } : {}),
+          })
+          res.end(JSON.stringify(reply.body))
           return
         }
 
@@ -5702,17 +5733,20 @@ export async function startHttpServer(
             )
             return
           }
-          const cfg = await loadImportedMcps()
-          const added = await addImportWithSecrets(
-            cfg,
-            {
-              snapshot,
-              ...(body.alias ? { alias: body.alias } : {}),
-              ...(callTimeout.value !== undefined ? { callTimeoutMs: callTimeout.value } : {}),
-            },
-            getMcpCredentialDeps()
-          )
-          await saveImportedMcps(added.config)
+          const added = await withImportsLock(async () => {
+            const cfg = await loadImportedMcps()
+            const out = await addImportWithSecrets(
+              cfg,
+              {
+                snapshot,
+                ...(body.alias ? { alias: body.alias } : {}),
+                ...(callTimeout.value !== undefined ? { callTimeoutMs: callTimeout.value } : {}),
+              },
+              getMcpCredentialDeps()
+            )
+            await saveImportedMcps(out.config)
+            return out
+          })
           res.writeHead(201, { "content-type": "application/json" })
           res.end(
             JSON.stringify(
@@ -11954,6 +11988,7 @@ async function handleTunnels(
         ...(typeof b.label === "string" ? { label: b.label } : {}),
         ...(typeof b.targetHost === "string" ? { targetHost: b.targetHost } : {}),
         ...(b.autostart === true ? { autostart: true } : {}),
+        ...(b.role === "ingress" ? { role: "ingress" as const } : {}),
         ...(typeof b.hostname === "string" ? { hostname: b.hostname } : {}),
         ...(typeof b.root === "string" ? { root: b.root } : {}),
         ...(typeof b.tunnelId === "string" ? { tunnelId: b.tunnelId } : {}),
@@ -14431,6 +14466,8 @@ async function handleCron(
  * /routine-defs routes:
  *   POST /routine-defs/:id/trigger → fire an AIP-41 routine's target
  *   immediately, bypassing its schedule (mirrors POST /cron/:id/run).
+ *   POST /routine-defs/:ref/enabled {enabled} → turn an installed app's routine on or off
+ *   (`routine_set_enabled`; `:ref` is the URL-encoded `<appId>/<id>`).
  *   POST /routine-defs/reconcile → re-scan `.routines/*` and
  *   register/update/remove live cron jobs to match (the boot-time pass,
  *   callable on demand — see `routine_reconcile` in orchestration-tools.ts).
@@ -14456,6 +14493,23 @@ async function handleRoutineDefs(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       json(500, { error: "reconcile_failed", message: msg })
+    }
+    return true
+  }
+
+  const enabledMatch = path.match(/^\/routine-defs\/([^/]+)\/enabled$/)
+  if (enabledMatch && req.method === "POST") {
+    const ref = decodeURIComponent(enabledMatch[1] ?? "")
+    const body = (await readJsonBody(req)) as { enabled?: unknown } | null
+    if (typeof body?.enabled !== "boolean") {
+      json(400, { error: "invalid_enabled", message: "body must be { enabled: boolean }" })
+      return true
+    }
+    try {
+      json(200, { ref, enabled: body.enabled, ...(await registrar.setAppRoutineEnabled(ref, body.enabled)) })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      json(msg.includes("not found") ? 404 : 500, { error: "set_enabled_failed", message: msg })
     }
     return true
   }

@@ -164,6 +164,15 @@ export function registerTunnelTools(
           "Relaunch this tunnel automatically on daemon boot. Only useful " +
             "for `named` tunnels (a relaunched quick tunnel gets a new URL).",
         ),
+      role: z
+        .literal("ingress")
+        .optional()
+        .describe(
+          "Designate this tunnel as the daemon's public push entry: webhooks are pointed " +
+            "at it, and only at it. Give it to exactly one tunnel that forwards to this daemon " +
+            "(or set `ingress.publicUrl`); with several candidate tunnels and no designation " +
+            "push readiness is `not ready` instead of picking one.",
+        ),
       hostname: z
         .string()
         .optional()
@@ -223,6 +232,7 @@ export function registerTunnelTools(
           ...(input.label ? { label: input.label } : {}),
           ...(input.targetHost ? { targetHost: input.targetHost } : {}),
           ...(input.autostart ? { autostart: true } : {}),
+          ...(input.role ? { role: input.role } : {}),
           ...(input.hostname ? { hostname: input.hostname } : {}),
           ...(input.root !== undefined ? { root: input.root } : {}),
           ...(input.tunnelId ? { tunnelId: input.tunnelId } : {}),

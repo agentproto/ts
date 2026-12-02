@@ -7,6 +7,7 @@
 
 import type {
   AppAccepts,
+  AppRoutineDecl,
   AppEventDecl,
   AppEventUrgency,
   AppExposes,
@@ -36,6 +37,7 @@ export interface ManifestFieldsInput {
   readonly accepts?: unknown
   readonly services?: unknown
   readonly setup?: unknown
+  readonly routines?: unknown
   readonly events?: unknown
 }
 
@@ -58,6 +60,8 @@ export interface NormalizedManifestFields {
   readonly services: readonly AppService[] | undefined
   /** `setup[]` — AIP-53 post-install steps. undefined when absent. */
   readonly setup: readonly AppSetupStep[] | undefined
+  /** `routines[]` - AIP-41 ROUTINE.md files the app brings. undefined when absent. */
+  readonly routines: readonly AppRoutineDecl[] | undefined
   /** `events[]` — events the app's imported MCP server may emit. undefined when absent. */
   readonly events: readonly AppEventDecl[] | undefined
 }
@@ -637,6 +641,36 @@ function eventList(v: unknown, key: string, fail: Fail): readonly AppEventDecl[]
  * Nothing here is ever executed: `cmd`/`check.cmd` are carried as plain
  * strings.
  */
+export const APP_ROUTINE_ID_RE = /^[a-z][a-z0-9-]*$/
+
+/** Validate the `routines[]` field (AIP-41 routines, declared per AIP-53): non-empty, strict `{ id, path }`, unique ids, a
+ *  relative `path` with no `..` segment that ends in `ROUTINE.md`. No I/O. */
+function routineList(v: unknown, key: string, fail: Fail): readonly AppRoutineDecl[] | undefined {
+  if (v === undefined) return undefined
+  if (!Array.isArray(v) || v.length === 0) throw fail(`'${key}' must be a non-empty array of { id, path }.`)
+  const seen = new Set<string>()
+  return v.map((e, i) => {
+    const path = `${key}[${i}]`
+    if (!isRecord(e)) throw fail(`'${path}' must be an object { id, path }.`)
+    const extra = Object.keys(e).find(k => k !== "id" && k !== "path")
+    if (extra !== undefined) throw fail(`'${path}.${extra}' is not a supported routine field.`)
+    if (typeof e.id !== "string" || !APP_ROUTINE_ID_RE.test(e.id)) {
+      throw fail(`'${path}.id' must match ${APP_ROUTINE_ID_RE.source}.`)
+    }
+    if (seen.has(e.id)) throw fail(`two routines with id '${e.id}' - routine ids must be unique.`)
+    seen.add(e.id)
+    if (
+      typeof e.path !== "string" ||
+      e.path.startsWith("/") ||
+      e.path.split("/").includes("..") ||
+      !e.path.endsWith("ROUTINE.md")
+    ) {
+      throw fail(`'${path}.path' must be relative, have no '..' segment and end in ROUTINE.md.`)
+    }
+    return { id: e.id, path: e.path }
+  })
+}
+
 function setupList(v: unknown, key: string, fail: Fail): readonly AppSetupStep[] | undefined {
   if (v === undefined) return undefined
   if (!Array.isArray(v)) {
@@ -960,7 +994,8 @@ export function normalizeManifestFields(
   // pipeline-wide rule-10 checks run in `defineApp` (define-app.ts),
   // which every authoring AND loading path re-runs.
   const setup = setupList(input.setup, "setup", fail)
+  const routines = routineList(input.routines, "routines", fail)
   const events = eventList(input.events, "events", fail)
 
-  return { placement, requires, requirements, appRequirements, exposes, accepts, services, setup, events }
+  return { placement, requires, requirements, appRequirements, exposes, accepts, services, setup, events, routines }
 }

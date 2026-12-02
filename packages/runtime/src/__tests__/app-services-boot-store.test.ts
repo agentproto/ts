@@ -10,7 +10,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest"
 import { spawn } from "node:child_process"
 import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { createServer } from "node:net"
 import type { AddressInfo } from "node:net"
@@ -22,6 +22,7 @@ import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 
 import { createGateway, type GatewayHandle } from "../index.js"
+import { initDataRoot } from "../app-data-markers.js"
 import { createAppServiceStore } from "../app-services.js"
 import {
   readProcessStartTicks,
@@ -149,6 +150,11 @@ describe("gateway boot re-ensure shares the app-service owner store", () => {
 
     const serviceStore = createAppServiceStore({ persist: false })
 
+    // AIP-53 markers: the installed app's data dir resolves on the data
+    // plan's default root; initialize it (as an operator does once per
+    // host) so the availability guard serves the app and its services.
+    initDataRoot(join(homedir(), ".agentproto", "app-data"))
+
     const gateway = await createGateway({
       workspace,
       specs: [],
@@ -226,6 +232,14 @@ describe("gateway boot re-ensure shares the app-service owner store", () => {
     // Persistence ON (the daemon case): the store defaults to
     // <home>/.agentproto/app-services.json. No store is injected here, so
     // this exercises the gateway's own resolved-`persist` default.
+    // AIP-53 markers: the installed app's data dir resolves on the data
+    // plan's default root, and - persistence ON - its state ledger under
+    // the state root next to apps.json; initialize both (as an operator
+    // does once per host) so the availability guard serves the app and its
+    // services.
+    initDataRoot(join(homedir(), ".agentproto", "app-data"))
+    initDataRoot(join(homedir(), ".agentproto", "app-state"))
+
     const gateway = await createGateway({
       workspace,
       specs: [],

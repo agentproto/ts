@@ -16,23 +16,25 @@ import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import type { RoutineRegistrar } from "../routine-registrar.js"
 
-function makeMockRegistrar(definitions: unknown[] = []): RoutineRegistrar {
+function makeMockRegistrar(definitions: unknown[] = [], overrides: Partial<RoutineRegistrar> = {}): RoutineRegistrar {
   return {
     reconcile: async () => ({ registered: [], skipped: [], removed: [], errors: [] }),
     trigger: async () => ({ ok: true, summary: "mock" }),
     list: () => definitions as ReturnType<RoutineRegistrar["list"]>,
     eventBindings: () => [],
+    setAppRoutineEnabled: async () => ({ registered: [], skipped: [], removed: [], errors: [] }),
+    ...overrides,
   }
 }
 
 describe("/routines REST route", () => {
   async function withServer(
     fn: (base: string) => Promise<void>,
-    opts: { withRegistrar?: boolean; definitions?: unknown[] } = {},
+    opts: { withRegistrar?: boolean; definitions?: unknown[]; overrides?: Partial<RoutineRegistrar> } = {},
   ): Promise<void> {
     const { withRegistrar = true, definitions = [] } = opts
     const port = await freePort()
-    const routineRegistrar = withRegistrar ? makeMockRegistrar(definitions) : undefined
+    const routineRegistrar = withRegistrar ? makeMockRegistrar(definitions, opts.overrides) : undefined
 
     const http = await startHttpServer({
       port,
@@ -62,6 +64,44 @@ describe("/routines REST route", () => {
         expect(body.routines).toEqual(definitions)
       },
       { definitions },
+    )
+  })
+
+  it("POST /routine-defs/:ref/enabled switches an app routine, validates the body and maps unknown refs to 404", async () => {
+    const calls: Array<[string, boolean]> = []
+    await withServer(
+      async base => {
+        const ref = encodeURIComponent("@acme/batch-runner/nightly")
+        const ok = await fetch(`${base}/routine-defs/${ref}/enabled`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ enabled: true }),
+        })
+        expect(ok.status).toBe(200)
+        expect(await ok.json()).toMatchObject({ ref: "@acme/batch-runner/nightly", enabled: true })
+        const bad = await fetch(`${base}/routine-defs/${ref}/enabled`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ enabled: "yes" }),
+        })
+        expect(bad.status).toBe(400)
+        const unknown = await fetch(`${base}/routine-defs/nope%2Fx/enabled`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ enabled: true }),
+        })
+        expect(unknown.status).toBe(404)
+        expect(calls).toEqual([["@acme/batch-runner/nightly", true], ["nope/x", true]])
+      },
+      {
+        overrides: {
+          setAppRoutineEnabled: async (ref, enabled) => {
+            calls.push([ref, enabled])
+            if (ref.startsWith("nope")) throw new Error(`routine '${ref}' not found`)
+            return { registered: [], skipped: [], removed: [], errors: [] }
+          },
+        },
+      },
     )
   })
 

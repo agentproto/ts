@@ -17,7 +17,11 @@ import type { InstalledApp } from "./app-registry.js"
 export interface ImportStore {
   load(): Promise<ImportedMcpsConfig>
   save(config: ImportedMcpsConfig): Promise<void>
+  /** Run a load-modify-save one at a time with the other writers of the imports file. Absent = no lock. */
+  lock?<T>(fn: () => Promise<T>): Promise<T>
 }
+
+const locked = <T>(store: ImportStore, fn: () => Promise<T>): Promise<T> => (store.lock ? store.lock(fn) : fn())
 
 const IMPORTED_ID = /^imported:([^/]+)\//
 
@@ -81,12 +85,16 @@ export async function applyAppImportBinding(
   store: ImportStore,
   app: Pick<InstalledApp, "appId" | "exposes" | "ui">,
 ): Promise<{ bound: string[]; warnings: string[] }> {
-  const result = bindAppImports(await store.load(), app.appId, appImportAliases(app))
-  if (result.changed) await store.save(result.config)
-  return { bound: result.bound, warnings: result.warnings }
+  return locked(store, async () => {
+    const result = bindAppImports(await store.load(), app.appId, appImportAliases(app))
+    if (result.changed) await store.save(result.config)
+    return { bound: result.bound, warnings: result.warnings }
+  })
 }
 
 export async function releaseAppImportBinding(store: ImportStore, appId: string): Promise<void> {
-  const result = releaseAppImports(await store.load(), appId)
-  if (result.changed) await store.save(result.config)
+  await locked(store, async () => {
+    const result = releaseAppImports(await store.load(), appId)
+    if (result.changed) await store.save(result.config)
+  })
 }

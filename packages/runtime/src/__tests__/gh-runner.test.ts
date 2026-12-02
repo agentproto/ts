@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { EgressMeter } from "../egress-meter.js"
-import { reconcileGhRateLimit, runGh } from "../gh-runner.js"
+import { reconcileGhRateLimit, runGh, startGhReconciler } from "../gh-runner.js"
 
 let dir: string
 let oldPath: string | undefined
@@ -68,6 +68,22 @@ describe("reconcileGhRateLimit", () => {
     expect(await reconcileGhRateLimit(new EgressMeter())).toBe(false)
     fakeGh("exit 1")
     expect(await reconcileGhRateLimit(new EgressMeter())).toBe(false)
+  })
+})
+
+describe("startGhReconciler stop", () => {
+  it("aborts the gh call in flight and resolves only once it has exited", async () => {
+    const marker = join(dir, "written-after-stop")
+    // A slow `gh` that writes a file when it finishes, standing in for the
+    // state files the real CLI writes under $HOME.
+    fakeGh(`sleep 1; touch '${marker}'`)
+    const stop = startGhReconciler({ meter: new EgressMeter() })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const t0 = Date.now()
+    await stop()
+    expect(Date.now() - t0).toBeLessThan(900)
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    expect(existsSync(marker)).toBe(false)
   })
 })
 

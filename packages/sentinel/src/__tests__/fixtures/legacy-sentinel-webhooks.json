@@ -1,0 +1,20 @@
+{
+  "example-org/repo-one": {
+    "key": "0123456789abcdef0123456789abcdef",
+    "repo": "example-org/repo-one",
+    "hookId": 111111111,
+    "secret": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "origin": "https://hooks.example.com",
+    "holders": ["wh_00000001", "wh_00000002"],
+    "createdAt": "2026-01-02T03:04:05.000Z"
+  },
+  "example-org/repo-two": {
+    "key": "fedcba9876543210fedcba9876543210",
+    "repo": "example-org/repo-two",
+    "hookId": 222222222,
+    "secret": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "origin": "https://hooks.example.com",
+    "holders": [],
+    "createdAt": "2026-01-03T00:00:00.000Z"
+  }
+}

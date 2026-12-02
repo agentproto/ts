@@ -653,6 +653,19 @@ describe("wireRetirementCleanup", () => {
     expect(target.kind === "session" && target.sessionId).toBe(newId)
   })
 
+  it("continuing a session cancels its sentinel when the successor already watches the same subject", () => {
+    const { reg, sentinelStore, cancelSentinel, ids } = setup([{ id: "old" }, { id: "new" }])
+    const [oldId, newId] = ids as [string, string]
+    const oldWatch = watch(sentinelStore, oldId)
+    const newWatch = watch(sentinelStore, newId)
+    reg.markRetired(oldId, { continuedTo: newId, cause: "continued" })
+    expect(cancelSentinel).toHaveBeenCalledWith(oldWatch.id)
+    const onSuccessor = sentinelStore
+      .list()
+      .filter(s => s.spec.target.kind === "session" && s.spec.target.sessionId === newId)
+    expect(onSuccessor.map(s => s.id)).toEqual([newWatch.id])
+  })
+
   it("a sandboxed session restarted onto a fresh box (new id, resumedFrom) takes its sentinels along", () => {
     const { reg, sentinelStore, ids } = setup([{ id: "box-old" }])
     const [oldId] = ids as [string]
@@ -904,6 +917,56 @@ describe("sweepWiringLifecycle", () => {
     expect(cancelSentinel).toHaveBeenCalledWith(childSentinel.id)
     expect(sentinelStore.get(childSentinel.id)).toBeUndefined()
     expect(sentinelStore.get(parentSentinel.id)).toBeDefined()
+  })
+
+  it("a parent watch that already ended still counts: the child's twin is cancelled, not moved onto the parent", async () => {
+    const { reg, sentinelStore, followStore, cancelSentinel, ids } = setup(["parent"])
+    const [parentId] = ids as [string]
+    const child = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      adapterSlug: "fake",
+      label: "child",
+      parentSessionId: parentId,
+      agentSession: { sessionId: "acp_child", async *send() {}, async cancel() {}, async close() {} },
+    })
+    const parentSentinel = watch(sentinelStore, parentId)
+    sentinelStore.update(parentSentinel.id, { status: "expired" })
+    const childSentinel = watch(sentinelStore, child.id)
+
+    reg.kill(child.id)
+    reg.archiveSession(child.id)
+    const result = await sweepWiringLifecycle({ registry: reg, followStore, sentinelStore, cancelSentinel, log: () => {} })
+
+    expect(result.sentinelsRelinked).toBe(0)
+    expect(cancelSentinel).toHaveBeenCalledWith(childSentinel.id)
+    const onParent = sentinelStore
+      .list()
+      .filter(s => s.spec.target.kind === "session" && s.spec.target.sessionId === parentId)
+    expect(onParent.map(s => s.id)).toEqual([parentSentinel.id])
+  })
+
+  it("an ended child watch is left on the child, never re-pointed at the parent", async () => {
+    const { reg, sentinelStore, followStore, cancelSentinel, ids } = setup(["parent"])
+    const [parentId] = ids as [string]
+    const child = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      adapterSlug: "fake",
+      label: "child",
+      parentSessionId: parentId,
+      agentSession: { sessionId: "acp_child", async *send() {}, async cancel() {}, async close() {} },
+    })
+    const childSentinel = watch(sentinelStore, child.id)
+    sentinelStore.update(childSentinel.id, { status: "expired" })
+
+    reg.kill(child.id)
+    reg.archiveSession(child.id)
+    const result = await sweepWiringLifecycle({ registry: reg, followStore, sentinelStore, cancelSentinel, log: () => {} })
+
+    expect(result.sentinelsRelinked).toBe(0)
+    const target = sentinelStore.get(childSentinel.id)!.spec.target
+    expect(target.kind === "session" && target.sessionId).toBe(child.id)
   })
 
   it("replays parked follow digests before cancelling any wiring", async () => {
