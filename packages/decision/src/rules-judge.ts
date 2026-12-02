@@ -6,6 +6,7 @@
 
 import { evaluateWhen, type DecisionWhen } from "./when.js"
 import { optionKeys } from "./judge.js"
+import { validateDistribution } from "./pick.js"
 import type { Judge, JudgeAnswer, JudgeContext, Probabilities, Question } from "./judge.js"
 
 export interface JudgeRule {
@@ -42,6 +43,10 @@ export function createRulesJudge(opts: { readonly id: string; readonly rules: re
         if (!keys.includes(k)) {
           return { status: "abstained", reason: "invalid-output", detail: `rule "${rule.id}" names option "${k}" outside the question`, latencyMs: 0 }
         }
+      }
+      const invalid = validateDistribution(keys, dist)
+      if (invalid) {
+        return { status: "abstained", reason: "invalid-output", detail: `rule "${rule.id}": ${invalid}`, latencyMs: 0 }
       }
       return { status: "answered", probabilities: dist, calibration: "exact", latencyMs: 0, detail: rule.id }
     }

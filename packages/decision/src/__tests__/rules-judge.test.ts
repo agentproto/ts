@@ -32,4 +32,10 @@ describe("rules judge", () => {
   it("async answer agrees with answerSync", async () => {
     expect(await judge.answer(q, { enemy: { dx: 10 } }, ctx)).toEqual(judge.answerSync(q, { enemy: { dx: 10 } }, ctx))
   })
+  it("a declared distribution that does not sum to 1 abstains invalid-output, not answered", () => {
+    const bad = createRulesJudge({ id: "bad", rules: [{ id: "x", when: { field: "k", eq: 1 }, probabilities: { a: 0.25, b: 0.25 } }] })
+    expect(bad.answerSync(q, { k: 1 }, ctx)).toMatchObject({ status: "abstained", reason: "invalid-output" })
+    const neg = createRulesJudge({ id: "neg", rules: [{ id: "x", when: { field: "k", eq: 1 }, probabilities: { a: 1.5, b: -0.5 } }] })
+    expect(neg.answerSync(q, { k: 1 }, ctx)).toMatchObject({ status: "abstained", reason: "invalid-output" })
+  })
 })
