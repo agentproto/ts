@@ -8,6 +8,7 @@ import {
   reapOrphanedProcessGroup,
   readDaemonProcessRecord,
   writeDaemonProcessRecord,
+  unlinkDaemonProcessRecord,
   daemonProcessRecordPath,
   type ProcessGroupRow,
 } from "../process-guard.js"
@@ -230,7 +231,7 @@ describe("daemon process record", () => {
     expect(typeof read?.bootTimeMs).toBe("number")
   })
 
-  it("refuses to overwrite a record whose pid is still alive", () => {
+  it("refuses to overwrite a live record from the same boot", () => {
     const dir = tempDir()
     writeDaemonProcessRecord(dir, 18790, { pid: 1111, pgid: 1100, bootTimeMs: 5 })
 
@@ -238,13 +239,45 @@ describe("daemon process record", () => {
     const wrote = writeDaemonProcessRecord(
       dir,
       18790,
-      { pid: 2222, pgid: 2200, bootTimeMs: 6 },
+      { pid: 2222, pgid: 2200, bootTimeMs: 5 },
       { isAlive: pid => pid === 1111, log },
     )
 
     expect(wrote).toBe(false)
     expect(log).toHaveBeenCalledOnce()
     expect(readDaemonProcessRecord(dir, 18790)?.pid).toBe(1111)
+  })
+
+  it("overwrites a live record from another boot, since the pid is stale", () => {
+    const dir = tempDir()
+    writeDaemonProcessRecord(dir, 18790, { pid: 1111, pgid: 1100, bootTimeMs: 5 })
+
+    const wrote = writeDaemonProcessRecord(
+      dir,
+      18790,
+      { pid: 2222, pgid: 2200, bootTimeMs: 6 },
+      // The recorded pid looks alive, but that is an unrelated process
+      // after a reboot, so the record must be treated as stale.
+      { isAlive: () => true, log: () => {} },
+    )
+
+    expect(wrote).toBe(true)
+    expect(readDaemonProcessRecord(dir, 18790)?.pid).toBe(2222)
+  })
+
+  it("only unlinks the record when its pid is the caller's own", () => {
+    const dir = tempDir()
+    const path = daemonProcessRecordPath(dir, 18790)
+    writeDaemonProcessRecord(dir, 18790, { pid: 1111, pgid: 1100, bootTimeMs: 5 })
+
+    // A different process must not delete this record.
+    unlinkDaemonProcessRecord(dir, 18790, 2222)
+    expect(readDaemonProcessRecord(dir, 18790)?.pid).toBe(1111)
+
+    // The owner unlinks it.
+    unlinkDaemonProcessRecord(dir, 18790, 1111)
+    expect(readDaemonProcessRecord(dir, 18790)).toBeUndefined()
+    expect(() => readFileSync(path, "utf8")).toThrow()
   })
 
   it("overwrites a record whose pid is gone", () => {

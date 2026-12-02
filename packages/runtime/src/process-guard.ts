@@ -155,9 +155,9 @@ export interface WriteDaemonProcessRecordOptions {
 
 /**
  * Write this daemon's record. Refuses to overwrite a record whose pid is
- * still alive: a duplicate `serve` that loses the port race must never
- * replace the incumbent's identity (that would strand a later crash's
- * orphans). Returns true when written, false when preserved.
+ * still alive UNLESS that record is from another boot: after a reboot the
+ * old pid can name an unrelated live process, so a same-boot liveness check
+ * must not protect it. Returns true when written, false when preserved.
  */
 export function writeDaemonProcessRecord(
   stateDir: string,
@@ -168,7 +168,16 @@ export function writeDaemonProcessRecord(
   const isAlive = opts.isAlive ?? defaultIsAlive
   const log = opts.log ?? ((line: string) => process.stderr.write(`${line}\n`))
   const existing = readDaemonProcessRecord(stateDir, port)
-  if (existing && existing.pid !== record.pid && isAlive(existing.pid)) {
+  const incomingBootTimeMs = record.bootTimeMs ?? resolveBootTimeMs()
+  const fromOtherBoot =
+    existing !== undefined &&
+    (existing.bootTimeMs === undefined || existing.bootTimeMs !== incomingBootTimeMs)
+  if (
+    existing &&
+    existing.pid !== record.pid &&
+    !fromOtherBoot &&
+    isAlive(existing.pid)
+  ) {
     log(
       `[runtime] not overwriting daemon process record for port ${port}: pid ${existing.pid} is still alive`,
     )
@@ -179,7 +188,7 @@ export function writeDaemonProcessRecord(
     const complete: DaemonProcessRecord = {
       pid: record.pid,
       pgid: record.pgid,
-      bootTimeMs: record.bootTimeMs ?? resolveBootTimeMs(),
+      bootTimeMs: incomingBootTimeMs,
     }
     writeFileSync(
       daemonProcessRecordPath(stateDir, port),
@@ -193,8 +202,19 @@ export function writeDaemonProcessRecord(
   }
 }
 
-/** Remove this daemon's record on a graceful shutdown; missing is a no-op. */
-export function unlinkDaemonProcessRecord(stateDir: string, port: number): void {
+/**
+ * Remove this daemon's record on a graceful shutdown. Only unlinks a record
+ * whose pid is the caller's own: a daemon that never wrote one (a duplicate
+ * that deferred to an incumbent) must not delete the incumbent's record.
+ * Missing is a no-op.
+ */
+export function unlinkDaemonProcessRecord(
+  stateDir: string,
+  port: number,
+  pid: number = process.pid,
+): void {
+  const existing = readDaemonProcessRecord(stateDir, port)
+  if (!existing || existing.pid !== pid) return
   try {
     unlinkSync(daemonProcessRecordPath(stateDir, port))
   } catch {
