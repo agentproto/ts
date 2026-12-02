@@ -1,6 +1,6 @@
 import { test } from "vitest"
 import assert from "node:assert/strict"
-import { GhCliFetcher, buildCheckArgs, buildListArgs, buildNumberArgs } from "../gh-fetcher.js"
+import { GhCliFetcher, buildCheckArgs, buildListArgs, buildNumberArgs, createEtagRun, type RawRun } from "../gh-fetcher.js"
 
 test("argv arrays only, with --paginate --slurp", () => {
   assert.deepEqual(buildListArgs("o/r").slice(0, 3), ["api", "--paginate", "--slurp"])
@@ -68,4 +68,44 @@ test("reviews, comments (issue + inline), commits, checks", async () => {
   const pull = (await f.listMergedPulls("o/r"))[0]!
   assert.deepEqual(await f.listChecks("o/r", pull), [{ name: "ci", conclusion: "success" }, { name: "lint", conclusion: "none" }])
   assert.deepEqual(await f.listChecks("o/r", { ...pull, headSha: undefined }), [])
+})
+
+// ── ETag revalidation ────────────────────────────────────────────────────
+
+const reply = (status: string, headers: Record<string, string>, body = "") => ({
+  stdout: `HTTP/2.0 ${status}\r\n${Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join("\r\n")}\r\n\r\n${body}`,
+  exitCode: status.startsWith("304") ? 1 : 0,
+})
+
+test("etag run: second identical request is a 304 served from the cache", async () => {
+  const sent: string[][] = []
+  const raw: RawRun = async (args) => {
+    sent.push(args)
+    return args.includes("-H") ? reply("304 Not Modified", { Etag: 'W/"a"' }) : reply("200 OK", { Etag: 'W/"a"' }, '[{"x":1}]')
+  }
+  const run = createEtagRun(raw)
+  const path = "repos/o/r/pulls/1/reviews?per_page=100"
+  const first = await run(["api", "--paginate", "--slurp", path])
+  const second = await run(["api", "--paginate", "--slurp", path])
+  assert.equal(first, '[[{"x":1}]]')
+  assert.equal(second, first)
+  assert.deepEqual(sent[1], ["api", "-i", "-H", 'If-None-Match: W/"a"', path])
+})
+
+test("etag run: a multi-page answer is never cached, probed once, then goes straight to the plain paginated call", async () => {
+  let rawCalls = 0
+  const plain: string[][] = []
+  const raw: RawRun = async () => {
+    rawCalls++
+    return reply("200 OK", { Etag: 'W/"b"', Link: '<https://api.github.com/x?page=2>; rel="next"' }, "[1]")
+  }
+  const run = createEtagRun(raw, new Map(), async (args) => {
+    plain.push(args)
+    return "[[1],[2]]"
+  })
+  const args = ["api", "--paginate", "--slurp", "repos/o/r/pulls?per_page=100"]
+  assert.equal(await run(args), "[[1],[2]]")
+  assert.equal(await run(args), "[[1],[2]]")
+  assert.equal(rawCalls, 1)
+  assert.deepEqual(plain, [args, args])
 })

@@ -47,7 +47,7 @@ const author = (r: Row): { authorLogin: string; authorType: "User" | "Bot" } => 
 })
 
 export class GhCliFetcher implements GhFetcher {
-  constructor(private readonly run: Run = defaultRun) {}
+  constructor(private readonly run: Run = createEtagRun()) {}
 
   async listMergedPulls(repo: string): Promise<GhPull[]> {
     return flatPages(await this.run(buildListArgs(repo)))
@@ -108,4 +108,84 @@ function defaultRun(args: string[]): Promise<string> {
       else resolve(stdout)
     })
   })
+}
+
+/** Raw `gh` call that returns stdout even when `gh` exits non-zero (a 304 does). */
+export type RawRun = (args: string[]) => Promise<{ stdout: string; exitCode: number }>
+
+const defaultRawRun: RawRun = (args) =>
+  new Promise((resolve) => {
+    execFile("gh", args, { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
+      const code = (err as { code?: unknown } | null)?.code
+      resolve({ stdout: stdout ?? "", exitCode: err ? (typeof code === "number" ? code : 1) : 0 })
+    })
+  })
+
+/** ETag cache entry: the validator and the single page it validates. */
+export interface EtagEntry {
+  etag: string
+  page: unknown
+}
+
+const MAX_ETAG_ENTRIES = 500
+
+/** Split `gh api -i` output into status, headers (lower-cased) and body. */
+function parseInclude(out: string): { status: number; headers: Map<string, string>; body: string } | undefined {
+  const split = out.search(/\r?\n\r?\n/)
+  const head = split === -1 ? out : out.slice(0, split)
+  const body = split === -1 ? "" : out.slice(split).replace(/^\r?\n\r?\n/, "")
+  const [statusLine, ...lines] = head.split(/\r?\n/)
+  const status = Number(/^HTTP\/[\d.]+ (\d{3})/.exec(statusLine ?? "")?.[1])
+  if (!Number.isFinite(status)) return undefined
+  const headers = new Map<string, string>()
+  for (const line of lines) {
+    const i = line.indexOf(":")
+    if (i > 0) headers.set(line.slice(0, i).trim().toLowerCase(), line.slice(i + 1).trim())
+  }
+  return { status, headers, body }
+}
+
+/**
+ * A runner for the `api --paginate --slurp <path>` requests this module builds
+ * that revalidates with `If-None-Match`. A 304 answers from the cache and does
+ * not count against the REST rate limit.
+ *
+ * Only a single-page answer is cached: with several pages, an unchanged first
+ * page says nothing about the later ones (a new comment lands on the last page),
+ * so those requests always go through the plain paginated call. Any other
+ * request shape, or any surprise in the response, falls back to the plain call.
+ *
+ * The cache lives as long as the `Map` passed in (a fresh one per call by
+ * default), so a 304 only happens when the same runner, or the same `Map`, is
+ * reused across collections. A path seen to be multi-page is remembered and
+ * skips the probe afterwards.
+ */
+export function createEtagRun(
+  raw: RawRun = defaultRawRun,
+  cache: Map<string, EtagEntry> = new Map(),
+  fallback: Run = defaultRun,
+): Run {
+  const multiPage = new Set<string>()
+  return async (args) => {
+    const path = args.length === 4 && args[0] === "api" && args[1] === "--paginate" && args[2] === "--slurp" ? args[3]! : undefined
+    if (!path || multiPage.has(path)) return fallback(args)
+    const known = cache.get(path)
+    const res = await raw(["api", "-i", ...(known ? ["-H", `If-None-Match: ${known.etag}`] : []), path])
+    const parsed = parseInclude(res.stdout)
+    if (parsed?.status === 304 && known) return JSON.stringify([known.page])
+    if (parsed?.status === 200 && /rel="next"/.test(parsed.headers.get("link") ?? "")) multiPage.add(path)
+    const etag = parsed?.headers.get("etag")
+    if (parsed?.status === 200 && etag && !/rel="next"/.test(parsed.headers.get("link") ?? "")) {
+      try {
+        const page = JSON.parse(parsed.body) as unknown
+        if (cache.size >= MAX_ETAG_ENTRIES) cache.delete(cache.keys().next().value as string)
+        cache.set(path, { etag, page })
+        return JSON.stringify([page])
+      } catch {
+        // fall through to the plain call
+      }
+    }
+    cache.delete(path)
+    return fallback(args)
+  }
 }

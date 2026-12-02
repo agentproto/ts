@@ -62,6 +62,20 @@ export const LOCAL_GH_SLUG = "local-gh"
 
 const DEFAULT_BACKOFF_BASE_MS = 30_000
 const DEFAULT_BACKOFF_CAP_MS = 300_000
+/** `local-gh` is the slow fallback for when push (the `webhook` provider) is
+ *  not available: one successful poll per sentinel every minute at most,
+ *  whatever tick rate the runtime runs at. */
+const DEFAULT_MIN_POLL_INTERVAL_MS = 60_000
+/** A primary or secondary rate limit does not clear in 30 s: wait it out. */
+const RATE_LIMIT_BACKOFF_MS = 900_000
+
+const isRateLimited = (err: unknown): boolean =>
+  /HTTP 429|rate limit|secondary rate|abuse detection/i.test(err instanceof Error ? err.message : String(err))
+
+function failureBackoffMs(err: unknown, failures: number, baseMs: number, capMs: number): number {
+  const exponential = Math.min(baseMs * 2 ** (failures - 1), capMs)
+  return isRateLimited(err) ? Math.max(exponential, RATE_LIMIT_BACKOFF_MS) : exponential
+}
 
 // ── Identity (handle.state — set once, never touched by poll()) ─────────
 
@@ -631,6 +645,8 @@ export interface LocalGhProviderOptions {
   nowMs?: () => number
   backoffBaseMs?: number
   backoffCapMs?: number
+  /** Minimum gap between two successful polls of one sentinel. Default 1 min. */
+  minPollIntervalMs?: number
 }
 
 export function localGhSentinelProvider(opts?: LocalGhProviderOptions): SentinelProviderHandle {
@@ -638,6 +654,7 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
   const nowMs = opts?.nowMs ?? Date.now
   const backoffBaseMs = opts?.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS
   const backoffCapMs = opts?.backoffCapMs ?? DEFAULT_BACKOFF_CAP_MS
+  const minPollIntervalMs = opts?.minPollIntervalMs ?? DEFAULT_MIN_POLL_INTERVAL_MS
 
   return {
     slug: LOCAL_GH_SLUG,
@@ -655,7 +672,7 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
       needsPublicUrl: false,
       // Uses the host's ambient `gh` auth, not a sentinel-managed credential.
       requiresAuth: false,
-      typicalLatencyMs: 30_000,
+      typicalLatencyMs: DEFAULT_MIN_POLL_INTERVAL_MS,
     },
 
     async check(): Promise<boolean> {
@@ -735,11 +752,12 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
               repoPrs: diffed.repoPrs,
               baselinedAt: diffed.baselinedAt,
               consecutiveFailures: 0,
+              nextRetryAtMs: nowMs() + minPollIntervalMs,
             }),
           }
         } catch (err) {
           const failures = cursorState.consecutiveFailures + 1
-          const backoffMs = Math.min(backoffBaseMs * 2 ** (failures - 1), backoffCapMs)
+          const backoffMs = failureBackoffMs(err, failures, backoffBaseMs, backoffCapMs)
           return {
             events: [],
             cursor: serializeCursorState({
@@ -759,7 +777,7 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
         snapshot = await sentinelPlatform().github.fetchPrStatus(gh, sentinelPlatform().github.prRef(identity.repo, identity.number), () => new Date(nowMs()))
       } catch (err) {
         const failures = cursorState.consecutiveFailures + 1
-        const backoffMs = Math.min(backoffBaseMs * 2 ** (failures - 1), backoffCapMs)
+        const backoffMs = failureBackoffMs(err, failures, backoffBaseMs, backoffCapMs)
         return {
           events: [],
           cursor: serializeCursorState({
@@ -788,7 +806,7 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
 
       return {
         events,
-        cursor: serializeCursorState({ snapshot, consecutiveFailures: 0, closedEmitted }),
+        cursor: serializeCursorState({ snapshot, consecutiveFailures: 0, closedEmitted, nextRetryAtMs: nowMs() + minPollIntervalMs }),
       }
     },
 
