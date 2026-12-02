@@ -654,6 +654,14 @@ export const ANONYMOUS_SEND_RULE = "messaging.anonymousSend"
 /** Rule id of a message admitted only because it answers one the sender received. */
 export const REPLY_RULE = "messaging.reply"
 
+/** Rule id of a first message to a Claude Desktop external row (`claude-desktop`, `cc:<id>`). */
+export const EXTERNAL_INBOUND_RULE = "messaging.externalInbound"
+
+/** A Claude Desktop conversation row: the shared `claude-desktop` row or a hook-created `cc:<id>` row. */
+export function isDesktopConversationRow(node: MessageTreeNode): boolean {
+  return node.kind === "external" && (node.id === "claude-desktop" || node.id.startsWith("cc:"))
+}
+
 /** A session whose identity was CLAIMED, not proven (an external client). */
 export function isUnverifiedMessageSender(node: MessageTreeNode): boolean {
   return node.kind === "external" || node.externalHost !== undefined
@@ -784,6 +792,29 @@ function decideMessage(
       })
     }
   }
+  // A first message to a Claude Desktop conversation row. Those rows are
+  // created by the chat's own hooks with no owner and no workspace slug, so no
+  // tree or workspace relation can ever hold. A VERIFIED session may write to
+  // them when it is a root session (the operator's own) or shares a non-empty
+  // workspace slug with the row. The recipient is unverified, so the message
+  // is capped at steer (decideInterrupt). An explicit deny still wins.
+  if (
+    principal.kind === "session" &&
+    isDesktopConversationRow(recipient) &&
+    !isUnverifiedMessageSender(principal.session) &&
+    (!principal.session.parentSessionId ||
+      (!!principal.session.workspaceSlug && principal.session.workspaceSlug === recipient.workspaceSlug)) &&
+    !messageRefusal(evaluation, recipient)
+  ) {
+    return mint({
+      ...base,
+      allow: true,
+      relation: "granted",
+      rule: EXTERNAL_INBOUND_RULE,
+      reason:
+        "the recipient is a Claude Desktop conversation (unverified identity) and the sender is a root or same-workspace session; delivered capped at steer",
+    })
+  }
   if (refusal && candidates.some(x => x.g.allow)) {
     return mint({ ...base, allow: false, relation: strongest(relations), rule: refusal.rule, reason: refusal.reason })
   }
@@ -839,6 +870,14 @@ function decideInterrupt(principal: Principal, recipient: MessageTreeNode | unde
         reason: `cannot interrupt: session.message to "${recipient.id}" is refused (${message.rule}): ${message.reason}`,
       })
     }
+  }
+  if (principal.kind === "session" && recipient && decideMessage(principal, recipient, ctx).rule === EXTERNAL_INBOUND_RULE) {
+    return mint({
+      ...base,
+      allow: false,
+      rule: EXTERNAL_INBOUND_RULE,
+      reason: "a message to a Claude Desktop conversation (unverified recipient) is capped at steer",
+    })
   }
   if (principal.kind === "session" && recipient && decideMessage(principal, recipient, ctx).rule === REPLY_RULE) {
     return mint({

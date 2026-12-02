@@ -1025,6 +1025,10 @@ export interface SessionListCompactItem {
   // projection so "host: <id>" is list-visible.
   hostSessionId?: SessionDescriptor["hostSessionId"]
   hostFingerprint?: SessionDescriptor["hostFingerprint"]
+  /** `kind: "external"` rows only (`includeExternal`): the claimed host
+   *  (e.g. `claude-desktop`) and the last MCP request / inbox poll instant. */
+  externalHost?: SessionDescriptor["externalHost"]
+  lastSeenAt?: SessionDescriptor["lastSeenAt"]
 }
 
 /** The `launchedBy` key of a compact row: present only when some provenance
@@ -1058,6 +1062,12 @@ export const compactSessionItem = (s: SessionDescriptor): SessionListCompactItem
   ...(s.capabilities?.steering ? { steering: true } : {}),
   ...(s.pendingPrompts?.length ? { pendingPrompts: s.pendingPrompts } : {}),
   ...(s.backgroundTasks?.length ? { backgroundTaskCount: s.backgroundTasks.length } : {}),
+  ...(s.kind === "external"
+    ? {
+        ...(s.externalHost ? { externalHost: s.externalHost } : {}),
+        ...(s.lastSeenAt ? { lastSeenAt: s.lastSeenAt } : {}),
+      }
+    : {}),
   lastActivityAt: s.lastActivityAt,
   startedAt: s.startedAt,
   exitCode: s.exitCode,
@@ -1599,9 +1609,13 @@ export function registerSessionTools(
   // byte savings has to go through the REST route instead.
   const sessionListSchema = z.object({
     kind: z
-      .enum(["terminal", "agent-cli", "command", "all"])
+      .enum(["terminal", "agent-cli", "command", "external", "all"])
       .optional()
-      .describe("Filter by kind. `all` (default) = terminal + agent-cli, without `command` unless `includeCommands`."),
+      .describe("Filter by kind. `all` (default) = terminal + agent-cli, without `command` unless `includeCommands` and without `external` unless `includeExternal`. `external` = Claude Desktop conversations only."),
+    includeExternal: z
+      .boolean()
+      .optional()
+      .describe("With kind unset/`all`, also include `kind:'external'` rows: the shared `claude-desktop` row and the `cc:<id>` rows Claude Desktop chats register (with `externalHost` and `lastSeenAt`). Message them with message_send {to:\"cc:<id>\"}. Default false."),
     includeCommands: z
       .boolean()
       .optional()
@@ -1687,7 +1701,9 @@ export function registerSessionTools(
           narrowed = narrowed.filter(s => s.kind !== "command")
         }
         // Inbox-only external rows are not agents; they never appear in this list.
-        narrowed = narrowed.filter(s => s.kind !== "external")
+        if (input.kind !== "external" && !input.includeExternal) {
+          narrowed = narrowed.filter(s => s.kind !== "external")
+        }
         if (input.status) {
           narrowed = narrowed.filter(s => s.status === input.status)
         } else if (input.onlyAlive) {

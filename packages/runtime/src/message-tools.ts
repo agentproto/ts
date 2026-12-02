@@ -29,7 +29,7 @@ import { sendMessageWithDeadRecipientRoute } from "./message-dead-route.js"
 import { buildMessagingPermissionContext } from "./messaging-context.js"
 import type { OrchestratorScope } from "./orchestrator-gateway.js"
 import { SessionRetiredError, retiredErrorWire, type SessionDescriptor, type SessionsRegistry } from "./sessions.js"
-import { ANONYMOUS_SEND_RULE, REPLY_RULE, decide, type PermissionContext } from "./permissions.js"
+import { ANONYMOUS_SEND_RULE, EXTERNAL_INBOUND_RULE, REPLY_RULE, decide, type PermissionContext } from "./permissions.js"
 import { isExternalInboxOpen, isRetired } from "./session-retirement.js"
 import { warnPeerUnverified } from "./workspace-binding.js"
 import {
@@ -599,7 +599,9 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     // to the declared reply address) is capped at steer: an interrupt is
     // never requested, whatever the caller asked.
     const urgency: MessageUrgency =
-      decision.rule === REPLY_RULE && requestedUrgency === "interrupt" ? "steer" : requestedUrgency
+      (decision.rule === REPLY_RULE || decision.rule === EXTERNAL_INBOUND_RULE) && requestedUrgency === "interrupt"
+        ? "steer"
+        : requestedUrgency
     // `defaults.messaging.anonymousSend: "label"`: an identity-less caller, or
     // a session sender admitted only because its identity is unverified, is
     // delivered with a visible text prefix and capped at steer. "block"
@@ -683,6 +685,12 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
               } and the urgency is capped at steer${
                 r.urgencyApplied !== urgency ? ` ("${urgency}" delivered as "${r.urgencyApplied}")` : ""
               }`,
+            }
+          : {}),
+        ...(decision.rule === EXTERNAL_INBOUND_RULE
+          ? {
+              recipientUnverified: true,
+              recipientNote: `"${recipient.id}" is a Claude Desktop conversation with a claimed, unverified identity; the message is capped at steer and is read when the chat calls inbox_list / inbox_wait (a shared claude-desktop row is read by every Desktop window)`,
             }
           : {}),
         ...(decision.rule === REPLY_RULE && recipient.kind === "external"
