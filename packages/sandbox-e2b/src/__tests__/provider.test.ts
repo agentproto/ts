@@ -439,6 +439,29 @@ describe("e2bSandboxProvider.boot", () => {
     expect(setup).toBeLessThan(serve)
   })
 
+  it("a failing setup command names itself and its stderr, not a bare exit status", async () => {
+    const { CommandExitError } = await import("e2b")
+    const sandbox = fakeSandbox({
+      commands: {
+        run: vi.fn(async (cmd: string) => {
+          if (cmd === "mkdir -p /home/runner/x") {
+            throw new (CommandExitError as unknown as new (r: object) => Error)({ exitCode: 1, stdout: "", stderr: "mkdir: cannot create directory '/home/runner': Permission denied" })
+          }
+          return {}
+        }),
+      },
+    })
+    sandboxCreateMock.mockResolvedValue(sandbox)
+    fetchMock.mockRejectedValueOnce(new Error("connect refused"))
+    const { e2bSandboxProvider } = await import("../provider.js")
+    await expect(
+      e2bSandboxProvider.boot(
+        { provider: "e2b", config: { healthProbeTimeoutMs: 0, updateCliOnBoot: false, setupCommands: ["mkdir -p /home/runner/x"] } },
+        { env: {} },
+      ),
+    ).rejects.toThrow(/setup command failed \(exit 1\): mkdir -p \/home\/runner\/x: mkdir: cannot create directory '\/home\/runner': Permission denied/)
+  })
+
   it("runs no setup commands when config.setupCommands is absent", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)

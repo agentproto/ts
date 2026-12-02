@@ -679,7 +679,17 @@ async function ensureDaemonHealthy(
   // land on that path — callers rely on `setupCommands` entries being
   // idempotent so re-running them against an already-provisioned box is safe.
   for (const command of config.setupCommands ?? []) {
-    await sandbox.commands.run(command, { envs: env })
+    try {
+      await sandbox.commands.run(command, { envs: env })
+    } catch (err) {
+      // Name the failing hook and its output: a bare "exit status 1" tells
+      // the caller nothing about which provision step broke or why.
+      if (err instanceof CommandExitError) {
+        const output = `${err.stderr ?? ""}\n${err.stdout ?? ""}`.trim().split("\n").slice(-5).join(" | ")
+        throw new Error(`setup command failed (exit ${err.exitCode}): ${command.slice(0, 120)}: ${output.slice(-600)}`)
+      }
+      throw err
+    }
   }
 
   // The workstation template MAY autostart the daemon (module doc above).

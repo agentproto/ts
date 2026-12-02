@@ -220,7 +220,7 @@ async function runLane({ args, daemon, lane, env, localEnv, bundle, runId }) {
             setupCommands: [
               // The session cwd is a host path; the box gets the same path so
               // the harness spawns there and C25 checks files at one path.
-              `mkdir -p '${laneCwd}'`,
+              `sudo mkdir -p '${laneCwd}' && sudo chown -R "$(id -u):$(id -g)" '${laneCwd}'`,
               ...installCommands(),
               `set -e; sudo npm i -g --no-audit --no-fund ${caps.npmPin.package}@${caps.npmPin.version} > /tmp/harness-install.log 2>&1 || { tail -20 /tmp/harness-install.log; exit 1; }`,
             ],
