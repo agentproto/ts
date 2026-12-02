@@ -552,14 +552,20 @@ export class McpProxyRegistry {
     const resolved = await applyClientResolve(hint, args)
     try {
       const client = handle.client
+      const params = {
+        name: toolName,
+        arguments:
+          resolved && typeof resolved === "object"
+            ? (resolved as Record<string, unknown>)
+            : {},
+      }
+      // The per-import timeout is passed only when set, so the call keeps the
+      // exact one-argument shape (SDK default timeout) for every other import.
+      const callTimeoutMs = handle.entry?.callTimeoutMs
       const result = await withCallHeaders(callHeaders, () =>
-        client.callTool({
-          name: toolName,
-          arguments:
-            resolved && typeof resolved === "object"
-              ? (resolved as Record<string, unknown>)
-              : {},
-        }),
+        callTimeoutMs !== undefined
+          ? client.callTool(params, undefined, { timeout: callTimeoutMs })
+          : client.callTool(params),
       )
       // The SDK surfaces an unknown tool as an `isError` result rather than
       // a thrown error; either way, drop the cache so the next read re-lists.

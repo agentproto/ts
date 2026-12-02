@@ -19,6 +19,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { makeBillingRegistry, type BillingRegistry } from "@agentproto/billing"
 import { makeVoiceRegistry, type VoiceRegistry } from "@agentproto/voice"
 
+import { importProviderModule } from "./first-party-modules.js"
+
 export interface RegisterVoiceBillingToolsOptions {
   /** Override the voice registry (tests, a host that bundles providers). */
   voiceRegistry?: VoiceRegistry
@@ -30,7 +32,9 @@ export async function registerVoiceBillingTools(
   server: McpServer,
   opts: RegisterVoiceBillingToolsOptions = {},
 ): Promise<void> {
-  const voice = opts.voiceRegistry ?? makeVoiceRegistry()
+  // Registered first-party providers load through their static loader, so
+  // they still resolve once bundled into the CLI (first-party-modules.ts).
+  const voice = opts.voiceRegistry ?? makeVoiceRegistry({ importPackage: importProviderModule })
   await voice.family.registerTools(server, {
     list: {
       name: "list_voice_providers",
@@ -50,7 +54,8 @@ export async function registerVoiceBillingTools(
     },
   })
 
-  const billing = opts.billingRegistry ?? makeBillingRegistry()
+  const billing =
+    opts.billingRegistry ?? makeBillingRegistry({ importPackage: importProviderModule })
   await billing.family.registerTools(server, {
     list: {
       name: "list_billing_providers",

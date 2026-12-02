@@ -1,0 +1,101 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { closure } from "./bundle.mjs"
+import { OPENCODE_FREE_LADDER, freeLadder } from "./run.mjs"
+import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, sameModel, summarizeTurn, turnFailure } from "./scenarios.mjs"
+
+const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
+
+test("C10 judge: a clean count passes and a model slip is tolerated", () => {
+  assert.equal(judgeCounting(count()), null)
+  assert.equal(judgeCounting(count().replace(" 20 ", " ")), null)
+})
+
+test("C10 judge: the harness breaks it exists to catch all fail", () => {
+  // mastracode 0.50 + the cumulative mapper: an empty reply
+  assert.match(judgeCounting(""), /EMPTY reply/)
+  // cumulative text re-emitted as deltas: the start repeats
+  assert.match(judgeCounting(`1 2 3 4 5 6 ${count()}`), /duplicated text/)
+  // a truncated stream
+  assert.match(judgeCounting(count(60)), /covers 40% /)
+})
+
+test("a turn summary reads the transcript records a user sees", () => {
+  const records = [
+    { kind: "user-prompt", text: "x" },
+    { kind: "text-delta", text: "1 2" },
+    { kind: "text-delta", text: " 3" },
+    { kind: "usage_update", used: 120, model: "opencode/big-pickle" },
+    { kind: "usage_update", used: 140, cost: { amount: 0.001 }, model: "opencode/big-pickle" },
+    { kind: "turn-end", reason: "completed" },
+    { kind: "usage_snapshot", model: "opencode/big-pickle", costUsd: 0.001, source: "adapter" },
+  ]
+  const s = summarizeTurn(records)
+  assert.equal(s.text, "1 2 3")
+  assert.equal(s.deltaCount, 2)
+  assert.deepEqual(s.turnEnds, ["completed"])
+  assert.equal(s.reportedModel, "opencode/big-pickle")
+  assert.equal(s.tokens, 140)
+  assert.equal(s.costUsd, 0.001)
+  assert.equal(turnFailure({ ...s, timedOut: false }), null)
+  const errored = summarizeTurn([{ kind: "error", error: { message: "Internal error: OpenCode service failure" } }, { kind: "turn-end", reason: "error" }])
+  assert.equal(turnFailure({ ...errored, timedOut: false }), "Internal error: OpenCode service failure")
+})
+
+test("model ids compare across provider prefixes and routes", () => {
+  assert.equal(sameModel("anthropic/claude-haiku-5-5", "claude-haiku-5-5"), true)
+  assert.equal(sameModel("opencode/big-pickle", "opencode/flint-40b-free"), false)
+  assert.equal(sameModel(null, "x"), false)
+})
+
+test("the free lane only ever picks free models the pinned opencode lists, in ladder order", () => {
+  const block = (id, input) => `${id}\n${JSON.stringify({ id, cost: { input, output: input } }, null, 2)}\n`
+  const listing = [block("opencode/big-pickle", 0), block("opencode/deepseek-v4.1-flash-free", 0), block("opencode/paid-model", 3)].join("")
+  assert.deepEqual(freeLadder(listing), ["opencode/big-pickle", "opencode/deepseek-v4.1-flash-free"])
+  assert.equal(OPENCODE_FREE_LADDER[0], "opencode/flint-40b-free")
+  assert.deepEqual(freeLadder(block("opencode/paid-model", 3)), [])
+})
+
+test("handshake: the command pipes initialize into the pinned spawn, parse and diff work", () => {
+  const handle = { bin: "npx", bin_args: ["-y", "opencode-ai@1.19.6", "acp"] }
+  assert.deepEqual(handshakeArgv(handle), ["npx", "-y", "opencode-ai@1.19.6", "acp"])
+  assert.deepEqual(handshakeArgv(handle, { versionOverride: "1.19.5" }), ["npx", "-y", "opencode-ai@1.19.5", "acp"])
+  assert.equal(handshakeCommand(handle), `node /tmp/conformance-handshake.mjs '["npx","-y","opencode-ai@1.19.6","acp"]'`)
+  const head = parseHandshake('noise\n{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true},"authMethods":[{"id":"a"}]}}')
+  const base = { result: { protocolVersion: 1, agentCapabilities: { loadSession: false }, authMethods: [] } }
+  assert.deepEqual(diffHandshakes(base, head), {
+    "agentCapabilities.loadSession": { from: false, to: true },
+    authMethods: { from: [], to: ["a"] },
+  })
+  assert.equal(parseHandshake("nothing"), null)
+})
+
+test("bundle closure follows runtime workspace deps and refuses a private package", () => {
+  const pkgs = new Map([
+    ["@x/cli", { pkg: { dependencies: { "@x/core": "workspace:*", lodash: "^4" } } }],
+    ["@x/core", { pkg: { dependencies: {} } }],
+    ["@x/adapter", { pkg: { dependencies: { "@x/core": "workspace:*" }, devDependencies: { "@x/tooling": "workspace:*" } } }],
+    ["@x/tooling", { pkg: { private: true } }],
+  ])
+  assert.deepEqual(closure(pkgs, ["@x/cli", "@x/adapter"]), ["@x/adapter", "@x/cli", "@x/core"])
+  pkgs.set("@x/cli", { pkg: { dependencies: { "@x/tooling": "workspace:*" } } })
+  assert.throws(() => closure(pkgs, ["@x/cli"]), /private package/)
+})
+
+test("the handshake script is valid JavaScript", async () => {
+  const { writeFileSync, mkdtempSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const { execFileSync } = await import("node:child_process")
+  const file = join(mkdtempSync(join(tmpdir(), "hs-")), "h.mjs")
+  writeFileSync(file, HANDSHAKE_SCRIPT)
+  execFileSync(process.execPath, ["--check", file])
+})
+
+test("C12: a model-less refusal about another provider is the silent vendor default, a refusal about the declared one is fine", () => {
+  assert.equal(providerOf("anthropic/claude-sonnet-5-5"), "anthropic")
+  assert.equal(providerOf("claude-haiku-5-5"), "anthropic")
+  const mastracodeBefore = "Could not find API key process.env.OPENAI_API_KEY for model id openai/gpt-5.6-sol"
+  assert.equal(refusalForOtherProvider(mastracodeBefore, "anthropic/claude-sonnet-5-5"), "openai")
+  assert.equal(refusalForOtherProvider("Could not find API key ANTHROPIC_API_KEY for anthropic/claude-sonnet-5-5", "anthropic/claude-sonnet-5-5"), null)
+})

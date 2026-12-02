@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { cp, mkdtemp, readFile, rm, mkdir, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import matter from "gray-matter"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -32,6 +32,7 @@ import {
 } from "../app-tools.js"
 import { createDaemonToolRegistry, mergeAppAndDaemonToolRegistry } from "../workflow-tool-registry.js"
 import { createAppRegistry, type AppRegistry } from "../app-registry.js"
+import { setAppDataPlan } from "../app-data-plan.js"
 import { boundaryFromMeta } from "../app-boundary.js"
 import { resolveCommandSandbox } from "@agentproto/command-sandbox"
 import { createSessionsRegistry } from "../sessions.js"
@@ -313,7 +314,7 @@ describe("app_* verbs", () => {
     }
   })
 
-  it("app_install persists dataDir: explicit > previous (kept on bare re-install) > APP.md hint > <dir>/data", async () => {
+  it("app_install resolves dataDir by the data plan: explicit > apps.dataDirs.<id> > previous > <data root>/<encoded id>", async () => {
     const soloApp = (id: string, data?: { dir: string }) =>
       defineApp({
         id,
@@ -332,26 +333,48 @@ describe("app_* verbs", () => {
         ...(data ? { data } : {}),
       })
     const { client } = await setup()
+    // With no config and no env var, the data root is `<daemon dir>/app-data`
+    // — the temp $HOME the vitest setup points at, so the default plan dir is
+    // hermetic and outside every fixture's code dir.
+    const planDir = (appId: string) =>
+      join(homedir(), ".agentproto", "app-data", encodeURIComponent(appId))
 
-    // Default: <dir>/data (not created at install time).
+    // Default: the data plan's `<data root>/<encoded id>`, never <dir>/data,
+    // and not created at install time.
     await soloApp("@test/data-default").emit(dir)
     let record = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir } }))
-    expect(record.dataDir).toBe(join(dir, "data"))
+    expect(record.dataDir).toBe(planDir("@test/data-default"))
+    expect(record.dataDir.startsWith(dir)).toBe(false)
 
-    // APP.md hint, relative to the app dir.
+    // The APP.md `data.dir` hint no longer places data.
     const hintedDir = await mkdtemp(join(tmpdir(), "app-tools-hinted-"))
+    const configStore = await mkdtemp(join(tmpdir(), "app-tools-config-store-"))
     const explicitStore = await mkdtemp(join(tmpdir(), "app-tools-store-"))
     try {
       await soloApp("@test/data-hinted", { dir: "store" }).emit(hintedDir)
       record = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir: hintedDir } }))
-      expect(record.dataDir).toBe(join(hintedDir, "store"))
+      expect(record.dataDir).toBe(planDir("@test/data-hinted"))
+      expect(record.dataDir).not.toBe(join(hintedDir, "store"))
 
-      // Explicit wins over the hint…
+      // apps.dataDirs.<appId> (level 2) beats the recorded path (level 3)…
+      setAppDataPlan({ dataDirs: { "@test/data-hinted": configStore } })
+      try {
+        record = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir: hintedDir } }))
+        expect(record.dataDir).toBe(configStore)
+      } finally {
+        setAppDataPlan(undefined)
+      }
+
+      // …and once it is unset, a bare re-install keeps the recorded path.
+      record = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir: hintedDir } }))
+      expect(record.dataDir).toBe(configStore)
+
+      // Explicit wins over every other source…
       record = parseToolJson(
         await client.callTool({ name: "app_install", arguments: { dir: hintedDir, dataDir: explicitStore } }),
       )
       expect(record.dataDir).toBe(explicitStore)
-      // …and a bare re-install keeps it rather than falling back to the hint.
+      // …and a bare re-install keeps it.
       record = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir: hintedDir } }))
       expect(record.dataDir).toBe(explicitStore)
 
@@ -367,7 +390,53 @@ describe("app_* verbs", () => {
       expect(parseToolJson(bad).error).toContain("not a directory")
     } finally {
       await rm(hintedDir, { recursive: true, force: true })
+      await rm(configStore, { recursive: true, force: true })
       await rm(explicitStore, { recursive: true, force: true })
+    }
+  })
+
+  it("app_install places fresh installs under the configured apps.dataRoot, then the env var, then <daemon>/app-data", async () => {
+    const soloApp = (id: string) =>
+      defineApp({
+        id,
+        name: id,
+        version: "1.0.0",
+        agents: [
+          { agent: defineAgent({ schema: "agent/v1", id: "worker", description: "A worker agent.", model: "claude-sonnet-5" }), body: "You do the thing." },
+        ],
+        workflows: [],
+      })
+    const { client } = await setup()
+    const prevEnv = process.env.AGENTPROTO_APP_DATA_ROOT
+    const configRoot = await mkdtemp(join(tmpdir(), "app-tools-plan-config-"))
+    const envRoot = await mkdtemp(join(tmpdir(), "app-tools-plan-env-"))
+    try {
+      // Config root (level 4, config source) beats the env var.
+      process.env.AGENTPROTO_APP_DATA_ROOT = envRoot
+      setAppDataPlan({ dataRoot: configRoot })
+      await soloApp("@test/plan-config").emit(join(dir, "plan-config"))
+      let record = parseToolJson(
+        await client.callTool({ name: "app_install", arguments: { dir: join(dir, "plan-config") } }),
+      )
+      expect(record.dataDir).toBe(join(configRoot, encodeURIComponent("@test/plan-config")))
+
+      // Without the config key, the env var places the install.
+      setAppDataPlan(undefined)
+      await soloApp("@test/plan-env").emit(join(dir, "plan-env"))
+      record = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir: join(dir, "plan-env") } }))
+      expect(record.dataDir).toBe(join(envRoot, encodeURIComponent("@test/plan-env")))
+
+      // With neither, <daemon dir>/app-data (the temp $HOME).
+      delete process.env.AGENTPROTO_APP_DATA_ROOT
+      await soloApp("@test/plan-default").emit(join(dir, "plan-default"))
+      record = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir: join(dir, "plan-default") } }))
+      expect(record.dataDir).toBe(join(homedir(), ".agentproto", "app-data", encodeURIComponent("@test/plan-default")))
+    } finally {
+      setAppDataPlan(undefined)
+      if (prevEnv === undefined) delete process.env.AGENTPROTO_APP_DATA_ROOT
+      else process.env.AGENTPROTO_APP_DATA_ROOT = prevEnv
+      await rm(configRoot, { recursive: true, force: true })
+      await rm(envRoot, { recursive: true, force: true })
     }
   })
 

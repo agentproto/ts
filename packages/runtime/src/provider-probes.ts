@@ -54,6 +54,8 @@ import {
   type DiscoveredAdapter,
 } from "@agentproto/provider-kit"
 
+import { hasFirstPartyModule, importProviderModule } from "./first-party-modules.js"
+
 /** An imported provider package's namespace, narrowed to a property bag. */
 export type ProviderModule = Record<string, unknown>
 
@@ -79,10 +81,16 @@ export interface ProviderProbeCache extends ProviderProbe {
 export interface ProviderProbeCacheOptions {
   /**
    * Sync preflight: `true` means "an `import()` of this specifier is known to
-   * fail — don't run it". Defaults to {@link missingSyncDefault}.
+   * fail, don't run it". Defaults to {@link missingSyncDefault}, skipped for
+   * a specifier with a registered first-party loader (`first-party-modules.ts`):
+   * a bundled provider has no package to resolve, yet its loader works.
    */
   missingSync?: (specifier: string) => boolean
-  /** Underlying loader — defaults to a real dynamic `import()`. */
+  /**
+   * Underlying loader. Defaults to {@link importProviderModule}: the
+   * registered static loader of a first-party provider, else a dynamic
+   * `import()`.
+   */
   importModule?: (specifier: string) => Promise<ProviderModule>
   /** Clock, injectable for expiry tests. */
   now?: () => number
@@ -163,10 +171,11 @@ export function createProviderProbeCache(
   const now = opts.now ?? Date.now
   const ttlMs = opts.ttlMs ?? PROBE_TTL_MS
   const maxEntries = Math.max(1, opts.maxEntries ?? PROBE_MAX_ENTRIES)
-  const missingSync = opts.missingSync ?? missingSyncDefault
-  const importModule =
-    opts.importModule ??
-    ((specifier: string): Promise<ProviderModule> => import(specifier))
+  const missingSync =
+    opts.missingSync ??
+    ((specifier: string): boolean =>
+      !hasFirstPartyModule(specifier) && missingSyncDefault(specifier))
+  const importModule = opts.importModule ?? importProviderModule
 
   const entries = new Map<string, ProbeEntry>()
   const pending = new Map<string, Promise<ProviderModule | null>>()

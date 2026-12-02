@@ -10,7 +10,7 @@ import { existsSync } from "node:fs"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import matter from "gray-matter"
@@ -441,13 +441,15 @@ describe("app_install remote sources + app_resync", { timeout: 60_000 }, () => {
     expect(rec.ui.build).toBeUndefined()
   })
 
-  it("remote installs default their dataDir to <state dir>/app-data/<id>, outside the code dir, and reinstall keeps it", async () => {
+  it("remote installs default their dataDir to the data plan's <daemon>/app-data/<id>, outside the code dir, and reinstall keeps it", async () => {
     const src = join(root, "data-src")
     await emitFixture(src)
     const { file } = await packApp({ appDir: src, out: join(root, "d.agentapp") })
 
     const first = parse(await call("app_install", { file }))
-    const expected = join(root, "state", "app-data", encodeURIComponent("@test/remote-app"))
+    // Same plan default as a local install (app-data-plan.test.ts): no
+    // remote-specific root anymore — <daemon dir>/app-data/<encoded id>.
+    const expected = join(homedir(), ".agentproto", "app-data", encodeURIComponent("@test/remote-app"))
     expect(first.dataDir).toBe(expected)
     expect(first.dataDir.startsWith(first.dir)).toBe(false)
     await mkdir(first.dataDir, { recursive: true })

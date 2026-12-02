@@ -22,9 +22,9 @@
  */
 
 import { loadConfig } from "./config.js"
-import type { WorktreeIsolationMode } from "./config.js"
+import type { SharedCheckoutPolicy, WorktreeIsolationMode } from "./config.js"
 
-export type { WorktreeIsolationMode }
+export type { SharedCheckoutPolicy, WorktreeIsolationMode }
 
 /** Env override for the isolation policy. Highest-priority source, ahead of
  *  the `worktrees.isolation` config field — see `loadWorktreeIsolation`. */
@@ -51,6 +51,12 @@ export const WORKTREE_PROVISION_MAX_ENV = "AGENTPROTO_WORKTREES_PROVISION_MAX_MS
 /** Defaults for those bounds; mirror `@agentproto/worktree`'s. */
 export const DEFAULT_WORKTREE_PROVISION_STALL_TIMEOUT_MS = 120_000
 export const DEFAULT_WORKTREE_PROVISION_MAX_MS = 30 * 60_000
+
+/** Env override for the primary-checkout guard (`worktrees.sharedCheckout`). */
+export const WORKTREE_SHARED_CHECKOUT_ENV = "AGENTPROTO_WORKTREES_SHARED_CHECKOUT"
+
+/** Default guard policy: warn, never change where a spawn lands. */
+export const DEFAULT_SHARED_CHECKOUT_POLICY: SharedCheckoutPolicy = "warn"
 
 /** The default when nothing is configured. Back-compat-preserving: a caller
  *  that passes no `worktree` field spawns exactly where it asked. */
@@ -293,8 +299,16 @@ export function decideWorktreeIsolation(input: {
   /** Caller's explicit acknowledgement that spawning into a shared dirty cwd
    *  is intended — silences the `sharedDirtyCwd` warning. */
   allowSharedCwd?: boolean
+  /** Impure signal, computed by the caller: `cwd` is the PRIMARY checkout of
+   *  a git repo (its `.git` is the repo's own git dir, not a linked worktree's
+   *  pointer). Consulted only when the caller made no explicit request. */
+  primaryCheckout?: boolean
+  /** The `worktrees.sharedCheckout` policy; defaults to `"warn"`. */
+  sharedCheckout?: SharedCheckoutPolicy
 }): WorktreeDecision {
   const request = normalizeWorktreeField(input.field)
+  const guard = decidePrimaryCheckoutGuard(input, request)
+  if (guard) return guard
 
   // Nested spawns inherit the parent's ground — never a second worktree. An
   // explicit request can't be honoured here, so fail loud rather than silently
@@ -359,6 +373,82 @@ export function decideWorktreeIsolation(input: {
       // is `implicit: false` like any other caller-driven request.
       return { action: "provision", request: request ?? {}, implicit: request === undefined }
   }
+}
+
+/** Warning text for a spawn that runs in place in a primary checkout. */
+const PRIMARY_CHECKOUT_WARNING =
+  "agent_start: this session starts in the PRIMARY checkout of a git repo (not a " +
+  "worktree). Any branch it creates or switches to leaves that checkout off its " +
+  "default branch for everyone else working there. Pass `worktree: true` for an " +
+  "isolated tree, or `allowSharedCwd: true` to acknowledge and silence this " +
+  "warning (config `worktrees.sharedCheckout`)."
+
+/**
+ * The primary-checkout guard (`worktrees.sharedCheckout`). Returns a decision
+ * when the guard applies, `undefined` to fall through to the normal matrix.
+ * Applies only when: the cwd is a primary checkout, the caller made no
+ * explicit `worktree` request, did not pass `allowSharedCwd`, and the
+ * isolation mode is `on-request` (`always` already provisions, `never` is an
+ * explicit "no worktrees" contract). A nested spawn can never provision, so
+ * `isolate` degrades to the warning there.
+ */
+function decidePrimaryCheckoutGuard(
+  input: {
+    mode: WorktreeIsolationMode
+    depth: number
+    allowSharedCwd?: boolean
+    primaryCheckout?: boolean
+    sharedCheckout?: SharedCheckoutPolicy
+  },
+  request: WorktreeRequest | undefined,
+): WorktreeDecision | undefined {
+  const policy = input.sharedCheckout ?? DEFAULT_SHARED_CHECKOUT_POLICY
+  if (
+    !input.primaryCheckout ||
+    request !== undefined ||
+    input.allowSharedCwd ||
+    input.mode !== "on-request" ||
+    policy === "allow"
+  ) {
+    return undefined
+  }
+  if (policy === "reject") {
+    return {
+      action: "reject",
+      message:
+        "agent_start: refusing to start a session in the primary checkout of a git repo " +
+        "(`worktrees.sharedCheckout` is \"reject\"). Pass `worktree: true` for an isolated " +
+        "tree, or `allowSharedCwd: true` if working in the shared checkout is intended.",
+    }
+  }
+  if (policy === "isolate" && input.depth === 0) {
+    return { action: "provision", request: {}, implicit: true }
+  }
+  // `warn`, or `isolate` on a nested spawn (which inherits its parent's ground).
+  // A nested dirty-tree spawn keeps its own, more specific, warning.
+  if (input.depth > 0) return undefined
+  return { action: "spawn-in-place", warn: PRIMARY_CHECKOUT_WARNING }
+}
+
+/** Parse a raw string into a valid shared-checkout policy, or `undefined`. */
+export function parseSharedCheckoutPolicy(raw: string | undefined): SharedCheckoutPolicy | undefined {
+  return raw === "allow" || raw === "warn" || raw === "isolate" || raw === "reject" ? raw : undefined
+}
+
+/** Resolve the effective guard policy: env > config field > default. Never throws. */
+export async function loadSharedCheckoutPolicy(
+  loadCfg: () => Promise<{ worktrees?: { sharedCheckout?: SharedCheckoutPolicy } }> = loadConfig,
+): Promise<SharedCheckoutPolicy> {
+  const fromEnv = parseSharedCheckoutPolicy(process.env[WORKTREE_SHARED_CHECKOUT_ENV])
+  if (fromEnv) return fromEnv
+  try {
+    const cfg = await loadCfg()
+    const fromCfg = parseSharedCheckoutPolicy(cfg.worktrees?.sharedCheckout)
+    if (fromCfg) return fromCfg
+  } catch {
+    // fall through to default
+  }
+  return DEFAULT_SHARED_CHECKOUT_POLICY
 }
 
 /** Parse a raw string into a valid mode, or `undefined` when it isn't one. */

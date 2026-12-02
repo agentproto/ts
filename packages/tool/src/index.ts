@@ -41,6 +41,8 @@ export {
   type MinimalJsonSchemaIssue,
 } from "./json-schema.js"
 export {
+  isToolError,
+  TOOL_ERROR_BRAND,
   ToolError,
   toToolError,
   toToolResult,

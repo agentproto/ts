@@ -179,7 +179,7 @@ steps:
     }
     expect(final?.status).toBe("failed")
 
-    const app = { dir: tmpDir, dataDir: join(tmpDir, "data") }
+    const app = { appId: "@test/ledger-app", dir: tmpDir, dataDir: join(tmpDir, "data") }
     // The final `blocked` append is queued behind the others — poll briefly.
     let events: AppStateEvent[] = []
     for (let i = 0; i < 250; i++) {
@@ -266,9 +266,9 @@ steps:
     }
     expect(final?.status).toBe("done")
 
-    const { events } = await readAppStateEvents({ dir: tmpDir, dataDir: join(tmpDir, "data") })
+    const { events } = await readAppStateEvents({ appId: "@test/ledger-app", dir: tmpDir, dataDir: join(tmpDir, "data") })
     expect(events).toHaveLength(0)
-    expect(appStateEventsPath({ dir: tmpDir, dataDir: join(tmpDir, "data") })).toContain("state")
+    expect(appStateEventsPath({ appId: "@test/ledger-app", dir: tmpDir, dataDir: join(tmpDir, "data") })).toContain("state")
   })
 
   it("omits item on ledger events when the run carries none", async () => {
@@ -313,7 +313,7 @@ steps:
     }
     expect(final?.status).toBe("done")
 
-    const app = { dir: tmpDir, dataDir: join(tmpDir, "data") }
+    const app = { appId: "@test/ledger-app", dir: tmpDir, dataDir: join(tmpDir, "data") }
     const events = (await readAppStateEvents(app)).events.filter(e => e.appRunId === APP_RUN_ID)
     expect(events.length).toBeGreaterThan(0)
     for (const e of events) expect(e.item).toBeUndefined()

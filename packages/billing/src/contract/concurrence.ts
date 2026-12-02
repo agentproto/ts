@@ -35,6 +35,7 @@ import type { PaymentFact } from "../settlement.js"
 import type { ConformanceCase } from "../testing/conformance.js"
 import type { ManualClock } from "../testing/fakes.js"
 import { REFERENCE_MANIFEST } from "../testing/reference-manifest.js"
+import { canonicalJson } from "./support.js"
 
 export interface StoreConcurrencyContractContext {
   /**
@@ -71,7 +72,8 @@ class StoreConcurrencyContractError extends Error {}
 const check = (c: unknown, msg: string): void => {
   if (!c) throw new StoreConcurrencyContractError(msg)
 }
-const eq = (a: unknown, b: unknown, msg: string): void => check(JSON.stringify(a) === JSON.stringify(b), `${msg}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`)
+/** Equality of JSON values, whatever the key order a store reads back (a JSONB column reorders keys). */
+const eq = (a: unknown, b: unknown, msg: string): void => check(canonicalJson(a) === canonicalJson(b), `${msg}: expected ${canonicalJson(b)}, got ${canonicalJson(a)}`)
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
 /** Bind every function of the store to it, so a wrapper can override a few members and pass the rest through. */

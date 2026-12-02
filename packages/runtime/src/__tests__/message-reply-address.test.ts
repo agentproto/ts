@@ -37,8 +37,14 @@ function fakeAgentSession(): AgentSessionLike {
   }
 }
 
-function spawnNode(registry: SessionsRegistry, workspaceSlug: string, label: string): SessionDescriptor {
+function spawnNode(
+  registry: SessionsRegistry,
+  workspaceSlug: string,
+  label: string,
+  parentSessionId?: string,
+): SessionDescriptor {
   return registry.spawnAgent({
+    ...(parentSessionId ? { parentSessionId } : {}),
     workspaceSlug,
     cwd: "/tmp",
     agentSession: fakeAgentSession(),
@@ -84,7 +90,10 @@ const CHAT = "cc:a566c318-da3a-40c1-9128-30a48e8def12"
 
 function world() {
   const registry = createSessionsRegistry({ persist: false })
-  const brain = spawnNode(registry, "demo-app", "brain")
+  // Non-root on purpose: a ROOT session may write first to a Desktop row
+  // (messaging.externalInbound), which these negative cases must not hit.
+  const root = spawnNode(registry, "demo-app", "root")
+  const brain = spawnNode(registry, "demo-app", "brain", root.id)
   vi.spyOn(registry, "enqueuePrompt").mockResolvedValue({ queued: false })
   registry.touchExternal({ id: SHARED, host: "claude-desktop" })
   const send = vi.spyOn(registry, "sendMessage")
@@ -203,7 +212,7 @@ describe("reply to a declared reply address", () => {
   it("a replyTo naming a message from another sender never opens the address", async () => {
     const { registry, brain, send } = world()
     registry.touchExternal({ id: CHAT, host: "claude-desktop" })
-    const colleague = spawnNode(registry, "demo-app", "colleague")
+    const colleague = spawnNode(registry, "demo-app", "colleague", brain.id)
     const id = await receiveDeclared(registry, colleague.id)
     send.mockClear()
     const h = await harness({ registry, callerSessionId: brain.id })

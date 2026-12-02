@@ -13,12 +13,29 @@
  * for fs/exec.
  */
 
+import { describeDesktopRows, type DesktopRowInfo } from "./desktop-row-info.js"
+import type { DesktopListOptions } from "./desktop-conversations.js"
 import { resolveTerminalAccess } from "./terminal-access.js"
 import { addReviewWorktree, ownerRepoOfReviewWorktree, removeReviewWorktrees } from "./review-worktree.js"
 import { mcpServerMountsOverrideSchema } from "./agent-start-schema.js"
 import type { ReviewRunner } from "./review-runner.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
+
+/** `callTimeoutMs` of `mcp_import`: same bounds as the REST route, out of range is rejected (not clamped). */
+export const callTimeoutMsSchema = z
+  .number()
+  .int()
+  .min(MIN_CALL_TIMEOUT_MS)
+  .max(MAX_CALL_TIMEOUT_MS)
+  .nullable()
+  .optional()
+  .describe(
+    `Optional per-call timeout for this import's tool calls, in ms (integer, ${MIN_CALL_TIMEOUT_MS}..${MAX_CALL_TIMEOUT_MS}; ` +
+      "out of range is rejected). Default: the MCP SDK's 60 s. A " +
+      "re-import without this field keeps the existing value; `null` " +
+      "clears it back to the default."
+  )
 import type {
   QueuedPromptView,
   SessionDescriptor,
@@ -70,6 +87,8 @@ import {
   addImportWithSecrets,
   removeImport,
   sessionsUsingMcpImport,
+  MIN_CALL_TIMEOUT_MS,
+  MAX_CALL_TIMEOUT_MS,
   type ImportedMcpEntry,
 } from "./mcp-imports.js"
 import {
@@ -97,6 +116,7 @@ import { computeCapabilitiesInventory } from "./capabilities-inventory.js"
 import { projectSessionUsage } from "./usage.js"
 import { rollupSessionSubtree } from "./usage-subtree.js"
 import { parseWindow, rollupUsage } from "./usage-rollup.js"
+import { sharedEgressMeter } from "./egress-meter.js"
 import { buildSessionReportFromRegistry } from "./session-report-service.js"
 import {
   computeContextContinuityStatus,
@@ -647,6 +667,8 @@ export function buildSessionTree(
 
 export interface RegisterSessionToolsOptions {
   registry: SessionsRegistry
+  /** Where `includeExternal` reads the Desktop conversation store (test seam). */
+  desktopListOptions?: DesktopListOptions
   /** What each session's harness actually loaded from the daemon's `/mcp`
    *  mount; folded into `session_capabilities.mcpServers`. */
   mcpObservations?: McpObservationStore
@@ -1025,6 +1047,13 @@ export interface SessionListCompactItem {
   // projection so "host: <id>" is list-visible.
   hostSessionId?: SessionDescriptor["hostSessionId"]
   hostFingerprint?: SessionDescriptor["hostFingerprint"]
+  /** `kind: "external"` rows only (`includeExternal`): the claimed host
+   *  (e.g. `claude-desktop`) and the last MCP request / inbox poll instant. */
+  externalHost?: SessionDescriptor["externalHost"]
+  lastSeenAt?: SessionDescriptor["lastSeenAt"]
+  /** `cc:<id>` rows only (`includeExternal`): the conversation as Claude
+   *  Desktop shows it (title, cwd, repo, last activity, last message). */
+  desktop?: DesktopRowInfo
 }
 
 /** The `launchedBy` key of a compact row: present only when some provenance
@@ -1058,6 +1087,13 @@ export const compactSessionItem = (s: SessionDescriptor): SessionListCompactItem
   ...(s.capabilities?.steering ? { steering: true } : {}),
   ...(s.pendingPrompts?.length ? { pendingPrompts: s.pendingPrompts } : {}),
   ...(s.backgroundTasks?.length ? { backgroundTaskCount: s.backgroundTasks.length } : {}),
+  ...((s as { desktop?: DesktopRowInfo }).desktop ? { desktop: (s as { desktop?: DesktopRowInfo }).desktop! } : {}),
+  ...(s.kind === "external"
+    ? {
+        ...(s.externalHost ? { externalHost: s.externalHost } : {}),
+        ...(s.lastSeenAt ? { lastSeenAt: s.lastSeenAt } : {}),
+      }
+    : {}),
   lastActivityAt: s.lastActivityAt,
   startedAt: s.startedAt,
   exitCode: s.exitCode,
@@ -1369,6 +1405,7 @@ const branchGcDoneView = (
   ...(result.mode === "apply"
     ? {
         restoreLog: result.restoreLog ?? null,
+        bundle: result.bundle ?? null,
         outcomeCounts: result.outcomes.reduce<Record<string, number>>((acc, o) => {
           acc[o.result] = (acc[o.result] ?? 0) + 1
           return acc
@@ -1599,9 +1636,13 @@ export function registerSessionTools(
   // byte savings has to go through the REST route instead.
   const sessionListSchema = z.object({
     kind: z
-      .enum(["terminal", "agent-cli", "command", "all"])
+      .enum(["terminal", "agent-cli", "command", "external", "all"])
       .optional()
-      .describe("Filter by kind. `all` (default) = terminal + agent-cli, without `command` unless `includeCommands`."),
+      .describe("Filter by kind. `all` (default) = terminal + agent-cli, without `command` unless `includeCommands` and without `external` unless `includeExternal`. `external` = Claude Desktop conversations only."),
+    includeExternal: z
+      .boolean()
+      .optional()
+      .describe("With kind unset/`all`, also include `kind:'external'` rows: the shared `claude-desktop` row and the `cc:<id>` rows Claude Desktop chats register (with `externalHost` and `lastSeenAt`). Message them with message_send {to:\"cc:<id>\"}. Default false."),
     includeCommands: z
       .boolean()
       .optional()
@@ -1687,7 +1728,9 @@ export function registerSessionTools(
           narrowed = narrowed.filter(s => s.kind !== "command")
         }
         // Inbox-only external rows are not agents; they never appear in this list.
-        narrowed = narrowed.filter(s => s.kind !== "external")
+        if (input.kind !== "external" && !input.includeExternal) {
+          narrowed = narrowed.filter(s => s.kind !== "external")
+        }
         if (input.status) {
           narrowed = narrowed.filter(s => s.status === input.status)
         } else if (input.onlyAlive) {
@@ -1738,6 +1781,13 @@ export function registerSessionTools(
         rows = narrow([...rows, ...cold])
       }
 
+      if (input.kind === "external" || input.includeExternal) {
+        const ids = rows.filter(s => s.kind === "external" && s.id.startsWith("cc:")).map(s => s.id)
+        if (ids.length > 0) {
+          const info = await describeDesktopRows(ids, opts.desktopListOptions)
+          rows = rows.map(s => (info.has(s.id) ? ({ ...s, desktop: info.get(s.id) } as SessionDescriptor) : s))
+        }
+      }
       if (input.withMemory) {
         const live = rows.filter(
           (s): s is SessionDescriptor & { pid: number } =>
@@ -3511,6 +3561,16 @@ export function registerSessionTools(
             "value; that call consumes a sliver of that profile's OWN " +
             "rate-limit budget and never blocks or fails the rollup.",
         ),
+      githubEgress: z
+        .boolean()
+        .optional()
+        .describe(
+          "Also return `githubEgress`: the daemon's own GitHub CLI calls over " +
+            "the same window — `total`, `byBucket`, `top` callers per bucket, and " +
+            "per bucket the share the daemon did NOT make (`unattributed`: other " +
+            "holders of the token, from the 5-minute `gh api rate_limit` " +
+            "reconciliation). Counts are kept 24 h: a longer window is clamped. Counts only; no argument values.",
+        ),
     },
     async input => {
       const parsed = parseWindow(input.window)
@@ -3565,6 +3625,9 @@ export function registerSessionTools(
           ...(want.has("model") ? { byModel: rollupWithCredits.byModel } : {}),
           ...(want.has("harness") ? { byHarness: rollupWithCredits.byHarness } : {}),
         }
+      }
+      if (input.githubEgress) {
+        result = { ...(result as object), githubEgress: sharedEgressMeter().report("github", parsed.ms) }
       }
       return {
         content: [{ type: "text", text: JSON.stringify(result) }],
@@ -3808,6 +3871,7 @@ export function registerSessionTools(
             "`mcp_imported_call`): other tools are hidden and refused. A " +
             "re-import without this field keeps the existing list."
         ),
+      callTimeoutMs: callTimeoutMsSchema,
     },
     async input => {
       try {
@@ -3831,6 +3895,7 @@ export function registerSessionTools(
             snapshot,
             ...(input.alias ? { alias: input.alias } : {}),
             ...(input.allowTools ? { allowTools: input.allowTools } : {}),
+            ...(input.callTimeoutMs !== undefined ? { callTimeoutMs: input.callTimeoutMs } : {}),
           },
           getMcpCredentialDeps()
         )

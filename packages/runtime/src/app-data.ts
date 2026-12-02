@@ -1,7 +1,8 @@
 /**
  * App-scoped durable data plane — path-traversal-guarded read/write/list
  * tools anchored under an installed app's DATA directory (`dataDir` on the
- * `AppRegistry` record, default `<dir>/data`), plus a one-time migration of
+ * `AppRegistry` record, default `<data root>/<encoded appId>`), plus a
+ * one-time migration of
  * legacy job-app data into the durable shape.
  *
  * Tools:
@@ -27,9 +28,10 @@
  * An app-relative path `p` resolves as follows — see `locateAppDataPath`:
  *
  * 1. **Primary root is `dataDir`** — `InstalledApp.dataDir`, defaulting to
- *    `<dir>/data` for records that predate the field. Custom roots are set
- *    with `app_install {dataDir}` / `agentproto app install --data-dir`, or
- *    hinted by APP.md `data: { dir }` (relative to the app dir).
+ *    the data plan's `<data root>/<encoded appId>` (see app-data-plan.ts)
+ *    for records that predate the field. Custom roots are set with
+ *    `app_install {dataDir}` / `agentproto app install --data-dir`, or per
+ *    app by the operator's `apps.dataDirs.<appId>` config key.
  * 2. **Legacy `data/` spelling collapses under the default layout.** Before
  *    `dataDir` existed the plane was anchored at `<dir>` and apps addressed
  *    files as `data/...`. When `dataDir` IS `<dir>/data`, a leading `data/`
@@ -58,6 +60,7 @@ import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AppRegistry, InstalledApp } from "./app-registry.js"
+import { appDataPlanDir } from "./app-data-plan.js"
 import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "./caller-scope.js"
 import {
   APP_STATE_APPEND_TOOL_NAME,
@@ -86,15 +89,22 @@ export class AppPathTraversalError extends Error {
 export const DEFAULT_APP_DATA_SUBDIR = "data"
 
 /** Absolute data root for an installed app: its persisted `dataDir`, else
- *  the default `<dir>/data` (records written before the field existed). */
-export function appDataDir(app: Pick<InstalledApp, "dir" | "dataDir">): string {
-  return app.dataDir ?? join(app.dir, DEFAULT_APP_DATA_SUBDIR)
+ *  the data plan's default `<data root>/<encoded appId>` (app-data-plan.ts)
+ *  for records written before the field existed — never the app's own code
+ *  dir, which a reinstall or worktree cleanup can replace out from under
+ *  the data. */
+export function appDataDir(app: Pick<InstalledApp, "appId" | "dir" | "dataDir">): string {
+  return app.dataDir ?? appDataPlanDir(app.appId)
 }
 
 /** True when the app's data root is the default `<dir>/data` — the only
- *  layout under which the legacy `data/` spelling is collapsed. */
-export function isDefaultAppDataLayout(app: Pick<InstalledApp, "dir" | "dataDir">): boolean {
-  return resolve(appDataDir(app)) === resolve(app.dir, DEFAULT_APP_DATA_SUBDIR)
+ *  layout under which the legacy `data/` spelling is collapsed. A record
+ *  with no `dataDir` counts as the default layout too: its files were
+ *  written by a pre-dataDir install, addressed as `data/...`, and the
+ *  collapse keeps that spelling working while the data itself now resolves
+ *  under the data plan's root. */
+export function isDefaultAppDataLayout(app: Pick<InstalledApp, "appId" | "dir" | "dataDir">): boolean {
+  return app.dataDir === undefined || resolve(appDataDir(app)) === resolve(app.dir, DEFAULT_APP_DATA_SUBDIR)
 }
 
 /** Drop a redundant leading `data/` segment (rule 2 above). Pure string
@@ -163,7 +173,7 @@ async function realpathMaybe(p: string): Promise<string | undefined> {
 /** Resolve both roots for an installed app. With `ensureDataDir`, the data
  *  dir is created first (the write path) so it can be realpath-normalized. */
 export async function resolveAppDataRoots(
-  app: Pick<InstalledApp, "dir" | "dataDir">,
+  app: Pick<InstalledApp, "appId" | "dir" | "dataDir">,
   opts?: { ensureDataDir?: boolean },
 ): Promise<AppDataRoots> {
   const dataDir = resolve(appDataDir(app))
@@ -377,7 +387,7 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
     "app_data_read",
     "Read an app-scoped data file (app-relative path). JSON paths return the " +
       "parsed value in `content`; everything else returns the raw text. Paths " +
-      "resolve under the app's data dir (`dataDir`, default `<dir>/data`); " +
+      "resolve under the app's data dir (`dataDir`, default `<data root>/<encoded appId>`); " +
       "under the default layout a leading `data/` is accepted as the legacy " +
       "spelling, and a file that only exists under the app's source dir (a " +
       "pre-dataDir install) is still found there. Path traversal outside " +

@@ -13,7 +13,7 @@
  */
 
 import { z } from "zod"
-import type { JevChoiceQuestion } from "@agentproto/decision"
+import { createJevJudge, type JevChoiceQuestion, type Judge } from "@agentproto/decision"
 import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
 import { loadConfig } from "./config.js"
 import type { JevConfig } from "./config.js"
@@ -199,6 +199,25 @@ export async function resolveJevConfig(): Promise<{ model?: string; baseUrl?: st
   } catch {
     return {}
   }
+}
+
+/** The AIP-65 Jev judge (`@agentproto/decision`) wired to this host's key and
+ *  config resolution: `jev.apiKey` / `JEV_API_KEY` / the secret broker, and the
+ *  `jev.model` / `jev.baseUrl` preferences. Resolved once per call, so a rotated
+ *  key is picked up on the next judge. Returns null when no key is configured
+ *  (the ladder then simply has no Jev rung). The package judge takes the
+ *  ladder's per-rung signal; key resolution never moves out of runtime. */
+export async function createResolvedJevJudge(opts: { fetch?: typeof fetch; id?: string } = {}): Promise<Judge | null> {
+  const apiKey = await resolveJevApiKey()
+  if (!apiKey) return null
+  const cfg = await resolveJevConfig()
+  return createJevJudge({
+    apiKey,
+    ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+    ...(cfg.model ? { model: cfg.model } : {}),
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+    ...(opts.id ? { id: opts.id } : {}),
+  })
 }
 
 // ── session-steward judge ────────────────────────────────────────────────

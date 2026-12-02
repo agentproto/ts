@@ -180,6 +180,11 @@
       "import": "./dist/app-install-offline.mjs",
       "default": "./dist/app-install-offline.mjs"
     },
+    "./app-data-plan": {
+      "types": "./dist/app-data-plan.d.ts",
+      "import": "./dist/app-data-plan.mjs",
+      "default": "./dist/app-data-plan.mjs"
+    },
     "./app-ui-build": {
       "types": "./dist/app-ui-build.d.ts",
       "import": "./dist/app-ui-build.mjs",

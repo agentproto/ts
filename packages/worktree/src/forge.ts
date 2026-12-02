@@ -24,6 +24,7 @@
 import { tmpdir } from "node:os"
 import { z } from "zod"
 import { execArgv } from "./exec.js"
+import { execGh } from "./gh-exec.js"
 
 /** A pull/merge request as the reconciliation rule needs to see it. */
 export interface ForgePullRequestRef {
@@ -304,7 +305,7 @@ export class GhCliForgeClient implements ForgeClient {
     const slug = await this.resolveSlug()
     const full = slug ? this.qualify(args, slug) : args
     try {
-      return await execArgv("gh", full, this.repoRoot, slug ? { env: { GH_HOST: "github.com" } } : {})
+      return await execGh(full, this.repoRoot, slug ? { env: { GH_HOST: "github.com" } } : {})
     } catch (err) {
       throw new ForgeUnavailableError(
         `gh ${full.join(" ")} could not be run: ${err instanceof Error ? err.message : String(err)}`,
@@ -648,7 +649,7 @@ async function ghIsUsable(): Promise<boolean> {
   try {
     // Neutral cwd + explicit host: `gh` must not try to detect a host from the
     // repo's origin, which is an unrecognised ssh alias for multi-account setups.
-    const res = await execArgv("gh", ["auth", "token", "--hostname", "github.com"], tmpdir())
+    const res = await execGh(["auth", "token", "--hostname", "github.com"], tmpdir())
     return res.exitCode === 0 && res.stdout.trim() !== ""
   } catch {
     return false

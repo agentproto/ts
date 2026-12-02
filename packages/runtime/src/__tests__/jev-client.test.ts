@@ -5,7 +5,7 @@
  */
 
 import { afterEach, describe, it, expect, vi } from "vitest"
-import { callJevSystemOne, judgeSessionWithJev, resolveJevApiKey, resolveJevConfig, setJevConfigLoader } from "../jev-client.js"
+import { createResolvedJevJudge, callJevSystemOne, judgeSessionWithJev, resolveJevApiKey, resolveJevConfig, setJevConfigLoader } from "../jev-client.js"
 import { setMcpCredentialDeps } from "../mcp-credential-deps.js"
 
 const json = (body: unknown, status = 200) =>
@@ -157,5 +157,26 @@ describe("resolveJevConfig", () => {
       throw new Error("nope")
     })
     expect(await resolveJevConfig()).toEqual({})
+  })
+})
+
+describe("createResolvedJevJudge", () => {
+  it("returns null with no key, else a judge using the resolved key, model and baseUrl and the rung signal", async () => {
+    setJevConfigLoader(async () => ({}))
+    expect(await createResolvedJevJudge({ fetch: vi.fn() as never })).toBeNull()
+    setJevConfigLoader(async () => ({ jev: { apiKey: "cfg-key", model: "jev-2", baseUrl: "https://jev.example/v1" } }))
+    let seen: { url: unknown; init?: RequestInit } | undefined
+    const f = vi.fn(async (url: unknown, init?: RequestInit) => {
+      seen = { url, init }
+      return new Response(JSON.stringify({ answers: { decision: { type: "choice", choice: "a", probabilities: { a: 1, b: 0 } } } }))
+    })
+    const judge = await createResolvedJevJudge({ fetch: f as never })
+    const ctl = new AbortController()
+    const a = await judge!.answer({ form: "choice", instructions: "x", options: { a: "A", b: "B" } }, {}, { decisionId: "d", rung: "r", deadlineAt: 0, signal: ctl.signal })
+    expect(a.status).toBe("answered")
+    expect(seen?.url).toBe("https://jev.example/v1")
+    expect((seen?.init?.headers as Record<string, string>).authorization).toBe("Bearer cfg-key")
+    expect(JSON.parse(String(seen?.init?.body)).model).toBe("jev-2")
+    expect(seen?.init?.signal).toBe(ctl.signal)
   })
 })

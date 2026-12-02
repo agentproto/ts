@@ -24,6 +24,7 @@
 
 import { createHash } from "node:crypto"
 import { hostname } from "node:os"
+import { runGh } from "./gh-runner.js"
 import { checkpointBranchOf, checkpointRefPrefixForSession } from "./sandbox-delivery.js"
 import { isFooterSkipped, resolveFooterSkipRepos } from "./pr-provenance-skip.js"
 import {
@@ -491,14 +492,6 @@ async function checkpointTrailerIds(
 
 /** Real `gh` runner — spawns `gh` with the given argv, capturing stdout. */
 export const defaultGhRunner: GhRunner = async (args, cwd) => {
-  const { spawn } = await import("node:child_process")
-  return await new Promise(resolve => {
-    let stdout = ""
-    const child = spawn("gh", [...args], { cwd, shell: false })
-    child.stdout?.on("data", (d: Buffer) => {
-      stdout += d.toString("utf8")
-    })
-    child.on("error", () => resolve({ exitCode: 1, stdout }))
-    child.on("close", code => resolve({ exitCode: code ?? 1, stdout }))
-  })
+  const r = await runGh(args, { caller: "pr-provenance", ...(cwd ? { cwd } : {}) })
+  return { exitCode: r.errorCode ? 1 : r.exitCode, stdout: r.stdout }
 }

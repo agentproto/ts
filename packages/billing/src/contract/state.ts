@@ -10,6 +10,7 @@
  */
 import type { BillingStateStore, DeferredFact, PeriodRecord } from "../ports.js"
 import type { ConformanceCase } from "../testing/conformance.js"
+import { canonicalJson } from "./support.js"
 
 export interface BillingStateContractContext {
   /** A fresh, empty state store for one case. */
@@ -20,7 +21,8 @@ class StateContractError extends Error {}
 const check = (c: unknown, msg: string): void => {
   if (!c) throw new StateContractError(msg)
 }
-const eq = (a: unknown, b: unknown, msg: string): void => check(JSON.stringify(a) === JSON.stringify(b), `${msg}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`)
+/** Equality of JSON values, whatever the key order a store reads back (a JSONB column reorders keys). */
+const eq = (a: unknown, b: unknown, msg: string): void => check(canonicalJson(a) === canonicalJson(b), `${msg}: expected ${canonicalJson(b)}, got ${canonicalJson(a)}`)
 
 const period = (id: string, accountId: string, offerId: string, over: Partial<PeriodRecord> = {}): PeriodRecord => ({
   id, accountId, offerId, startAt: 0, endAt: 1, interval: "month", graceMs: 0, status: "active", given: [0], features: ["f"], ...over,

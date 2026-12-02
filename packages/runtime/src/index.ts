@@ -84,6 +84,14 @@ export {
   type ResolvedModelRole,
 } from "./model-roles.js"
 export { createWorkspaceOfCwd } from "./workspace-binding.js"
+export {
+  firstPartyModuleNames,
+  guardedLoader,
+  hasFirstPartyModule,
+  importProviderModule,
+  registerFirstPartyModules,
+  type FirstPartyModuleLoader,
+} from "./first-party-modules.js"
 export { loadWorkspaceModelRoles, type ModelRolesInput, type ModelRolesOutput } from "./model-roles-tools.js"
 export { registerMaintainRunTools, runMaintainRun, resolveRepoMaintenanceApp, type MaintainRunDeps, type MaintainRunInput, type MaintainRunResult } from "./maintain-run-tool.js"
 import { registerHarnessPresetTools } from "./harness-preset-tools.js"
@@ -233,7 +241,8 @@ import {
 import { continueAgentSessionFresh } from "./session-continue-fresh.js"
 import { cloudMetaOf } from "@agentproto/cloud-agent"
 import { createTransmitterBindingStore } from "./transmitter-bindings.js"
-import { createInboundEndpointStore } from "./inbound-endpoints.js"
+import { createInboundEndpointStore, isUnsignedLegacyEndpoint } from "./inbound-endpoints.js"
+import { createInboundJournal } from "./inbound-journal.js"
 import { routeInboundMessage } from "./inbound-router.js"
 import { createSentinelStore } from "@agentproto/sentinel"
 import { createSentinelRuntime } from "@agentproto/sentinel"
@@ -257,6 +266,7 @@ import {
   defaultFollowTriageConfig,
   resolveFollowTriageConfig,
   type FollowTriageInput,
+  type TriageEvent,
 } from "./follow-triage.js"
 import { registerSessionFollowTools } from "./session-follow-tools.js"
 import {
@@ -388,6 +398,7 @@ import { wireApprovalWake } from "./approvals/wake.js"
 import { normalizeTrustedSenders } from "./desktop-trusted-senders.js"
 import { createInboundWatcher } from "./inbound-watcher.js"
 import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS } from "./cron-scheduler.js"
+import { cronJobIdFromLabel, resolveCronRunOk } from "./cron-run-triage.js"
 import { createSessionTurnObserver } from "./cron-turn-observer.js"
 import { getAuthProfile } from "@agentproto/auth"
 import { AnthropicRemainingQuotaReader } from "./remaining-quota.js"
@@ -425,6 +436,12 @@ export {
   type InboundEndpointStore,
   type InboundEndpointStoreOptions,
 } from "./inbound-endpoints.js"
+export {
+  createInboundJournal,
+  type InboundJournal,
+  type InboundJournalEntry,
+  type InboundJournalWindow,
+} from "./inbound-journal.js"
 export {
   normalizeInbound,
   verifyInboundSignature,
@@ -664,6 +681,9 @@ export {
   parsePrUrl,
   prHeadSha,
 } from "./review-pr.js"
+export { EgressMeter, sharedEgressMeter, type EgressEvent, type EgressReport } from "./egress-meter.js"
+export { classifyGhArgs, GH_BUCKET_TABLE, GH_SUBCOMMANDS_USED, type GhBucket } from "./gh-buckets.js"
+export { runGh, createGhRunner, reconcileGhRateLimit, startGhReconciler, type RunGhOptions, type RunGhResult } from "./gh-runner.js"
 export type { GhRunner, PrLookupErrorCode } from "./review-pr.js"
 export { createDaemonReviewerHost, resolveReviewerPreset } from "./review-reviewer-host.js"
 export type { DaemonReviewerHostDeps } from "./review-reviewer-host.js"
@@ -1251,6 +1271,7 @@ import { registerCatalogDiffTool } from "./catalog-diff-tool.js"
 import { registerQuotaStatusTool } from "./quota-status-tool.js"
 import { registerMemoryTools, resolveMemoryCaller } from "./memory-tools.js"
 import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory-stores.js"
+import { setAppDataPlan, configuredAppStateRoot } from "./app-data-plan.js"
 import { respawnMemoryProjection } from "./memory-digest.js"
 import { buildRouteAwareLaunchConfig } from "./launch-config.js"
 import { registerToolHelpTool } from "./tool-help-mcp.js"
@@ -1287,6 +1308,7 @@ import { registerPresetTools } from "./preset-tools.js"
 import { createWorkspaceFs, type WorkspaceFs } from "./workspace-fs.js"
 import { DELEGATION_TOOL_NAMES } from "./role.js"
 
+import { startGhReconciler } from "./gh-runner.js"
 import "./sentinel-platform.js"
 
 export type { ConversationStore, ConversationMeta, ConversationTurn } from "./conversations.js"
@@ -1452,6 +1474,10 @@ export { registerLlmEndpointTools } from "./llm-endpoint-tools.js"
 export type { EnableInput, EnableResult, RemoteStatus } from "./remote-controller.js"
 export {
   decideWorktreeIsolation,
+  loadSharedCheckoutPolicy,
+  parseSharedCheckoutPolicy,
+  WORKTREE_SHARED_CHECKOUT_ENV,
+  DEFAULT_SHARED_CHECKOUT_POLICY,
   loadWorktreeIsolation,
   normalizeWorktreeField,
   parseWorktreeIsolationMode,
@@ -2853,6 +2879,12 @@ export async function createGateway(
   // the memory_* tools and the spawn digest. Unset leaves
   // `~/.agentproto/memory`.
   setDefaultMemoryRoot(daemonConfig.memory?.root)
+  // AIP-53 data plan from config (`apps.dataRoot` / `apps.stateRoot` /
+  // `apps.dataDirs`), read by app-data.ts's `appDataDir` and
+  // `resolveInstallDataDir`. Restart-class, operator-only keys — captured
+  // once here, never re-read at call time. Unset leaves the
+  // `AGENTPROTO_APP_DATA_ROOT` env var, then `<daemon dir>/app-data`.
+  setAppDataPlan(daemonConfig.apps)
   const lfCreds = await makeEvalReporterCredsStore().read("langfuse").catch(() => null)
   const langfuseTracer = lfCreds
     ? langfuseSessionTracer({
@@ -3737,7 +3769,11 @@ export async function createGateway(
   // `agent.ref` resolves against every app this daemon has installed (WP-B4).
   // Declared here (not inside `registerAppTools`) purely so both consumers
   // share the one instance — same persistence defaults as before this WP.
-  const appRegistry = createAppRegistry({ persist })
+  const appStateRoot = configuredAppStateRoot()
+  const appRegistry = createAppRegistry({
+    persist,
+    ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
+  })
 
   // ONE service-owner store per gateway (TS-18). `registerAppTools` upserts
   // owners on install/reinstall and the boot re-ensure reads + replaces them;
@@ -4177,6 +4213,20 @@ export async function createGateway(
   const inboundEndpointStore = createInboundEndpointStore({
     persist,
   })
+  // Signature is mandatory for signed dialects: endpoints created before that
+  // rule (no secret, no explicit `insecure`) stay off the public entry until a
+  // secret is set. List them once at boot.
+  {
+    const unsigned = inboundEndpointStore.list().filter(isUnsignedLegacyEndpoint)
+    if (unsigned.length > 0) {
+      console.warn(
+        `[inbound-endpoints] ${unsigned.length} endpoint(s) have no secret and are disabled ` +
+          `on the public entry until one is set (inbound_endpoint_create with a secret): ` +
+          unsigned.map(e => e.slug).join(", "),
+      )
+    }
+  }
+  const inboundJournal = createInboundJournal({ persist })
   const telegramBotCreds = makeTelegramBotCredsStore()
 
   // Adapts SessionsRegistry to InboundRouterDeps' liveness/restart
@@ -4298,10 +4348,23 @@ export async function createGateway(
     triageFacts: {
       // "A cron run that finished OK already reported itself" — the cron
       // ledger is the only place that knows the run's real outcome.
-      cronOk: (sessionId: string): boolean | undefined => {
-        const runs = cronScheduler.runs({ limit: 200 }).runs
-        const run = runs.find(r => r.sessionId === sessionId)
-        return run ? run.ok : undefined
+      cronOk: (sessionId: string, event?: TriageEvent): boolean | undefined => {
+        const recent = cronScheduler.runs({ limit: 200 }).runs
+        const bySession = resolveCronRunOk({ runs: recent, sessionId })
+        if (bySession !== undefined) return bySession
+
+        const jobId = cronJobIdFromLabel(event?.label)
+        if (!jobId) return undefined
+        try {
+          return resolveCronRunOk({
+            runs: cronScheduler.runs({ jobId, limit: 200 }).runs,
+            sessionId,
+            ...(event?.label ? { label: event.label } : {}),
+            ...(event?.ts ? { at: event.ts } : {}),
+          })
+        } catch {
+          return undefined
+        }
       },
     },
   })
@@ -5028,6 +5091,8 @@ export async function createGateway(
       mcpProxy,
       bindingStore: transmitterBindings,
       endpointStore: inboundEndpointStore,
+      isPublicEntry: () =>
+        tunnels.list().some(t => t.status === "active" || t.status === "starting"),
       telegramCreds: telegramBotCreds,
       ...(callerSessionId ? { callerSessionId } : {}),
       ...(credentialSessionId ? { credentialSessionId } : {}),
@@ -5689,6 +5754,10 @@ export async function createGateway(
     })
   }
 
+  // Every 5 min: `gh api rate_limit` (free) reconciled with the egress meter.
+  // Skipped when tests/embedders opt out via AGENTPROTO_NO_EGRESS_RECONCILE.
+  const stopGhReconciler = process.env.AGENTPROTO_NO_EGRESS_RECONCILE ? () => undefined : startGhReconciler()
+
   const http = await startHttpServer({
     port,
     bind: opts.bind,
@@ -5806,6 +5875,7 @@ export async function createGateway(
     // this, every slug 404s as "unknown_inbound_endpoint" regardless of
     // what's registered, since the http layer never saw the store at all.
     endpointStore: inboundEndpointStore,
+    inboundJournal,
     ...(permissionTelegram || approvalTelegram
       ? {
           permissionCallbacks: {
@@ -6386,6 +6456,7 @@ export async function createGateway(
       }
     },
     async stop() {
+      stopGhReconciler()
       heartbeat.stop()
       // Provider-box sessions are DETACHED, not killed, by a daemon stop: close
       // the host's connection, keep the box + its agent running, persist the

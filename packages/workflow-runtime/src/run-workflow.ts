@@ -42,7 +42,7 @@ import type {
   TolerantFanOutResult,
   WorkflowRunResult,
 } from "./types.js"
-import { DEFAULT_AGENT_TRANSPORT_RETRY, DEFAULT_MAX_CONSECUTIVE_SPAWN_FAILURES, DEFAULT_STEP_TIMEOUT_MS } from "./types.js"
+import { DEFAULT_AGENT_TRANSPORT_RETRY, DEFAULT_MAX_CONSECUTIVE_SPAWN_FAILURES, DEFAULT_STEP_TIMEOUT_MS, SUSPEND_TIMED_OUT } from "./types.js"
 import { materializeKnowledge, resolveKnowledgeSelectors } from "./knowledge.js"
 
 /** Thrown by a `suspend` step when no host `resume` hook is provided. */
@@ -1664,7 +1664,19 @@ async function execStepBody(
 
     case "suspend": {
       if (!ctx.resume) throw new WorkflowSuspendedError(step.id, step.on)
-      return ctx.resume({ stepId: step.id, on: step.on })
+      const resumed = await ctx.resume({
+        stepId: step.id,
+        on: step.on,
+        ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
+        ...(step.onTimeout !== undefined ? { onTimeout: step.onTimeout } : {}),
+      })
+      if (resumed === SUSPEND_TIMED_OUT) {
+        if (step.onTimeout === undefined || step.onTimeout === "fail") {
+          throw new Error(`suspend step '${step.id}' timed out after ${step.timeoutMs}ms awaiting [${step.on.join(", ")}]`)
+        }
+        return { timedOut: true, onTimeout: step.onTimeout }
+      }
+      return resumed
     }
 
     case "group":

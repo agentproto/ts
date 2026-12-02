@@ -908,6 +908,7 @@ describe("branch_gc + branch_gc_verdict — MCP tools", () => {
         },
         byResult: { deleted: 2, held: 1 },
         restoreLog: "/state/branch-gc/repo/restore-fake.json",
+        bundle: null,
       })
     } finally {
       await client.close()

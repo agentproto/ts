@@ -35,6 +35,10 @@ async function registerPair(dirA: string, dirB: string, ownAppId?: string) {
   appRegistry.upsertApp({
     appId: "@x/a",
     dir: dirA,
+    // Explicit dataDir (the layout these pre-data-plan records used);
+    // without one the data plane resolves by the data plan, outside the
+    // fixture dirs (app-data-plan.test.ts).
+    dataDir: join(dirA, "data"),
     agents: [],
     workflows: [],
     unvalidatedAgentTools: [],
@@ -43,6 +47,7 @@ async function registerPair(dirA: string, dirB: string, ownAppId?: string) {
   appRegistry.upsertApp({
     appId: "@x/b",
     dir: dirB,
+    dataDir: join(dirB, "data"),
     agents: [],
     workflows: [],
     unvalidatedAgentTools: [],

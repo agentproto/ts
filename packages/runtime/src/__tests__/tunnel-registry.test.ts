@@ -405,6 +405,47 @@ describe("TunnelRegistry", () => {
     expect(desc.status).toBe("active")
   })
 
+  it("refuses a second live tunnel on a hostname already served for another target", async () => {
+    const { reg } = makeRegistry(tmp)
+    const first = await reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1" })
+    await expect(
+      reg.create({ targetPort: 8788, provider: "named", hostname: "Hooks.Example.com", tunnelId: "t1" }),
+    ).rejects.toThrow(new RegExp(`already served by active tunnel ${first.id}`))
+    // same hostname, same target: a replica, allowed
+    await expect(
+      reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1" }),
+    ).resolves.toMatchObject({ status: "active" })
+    // a legacy descriptor without `access` is private: a private replica is not a conflict
+    for (const entry of (reg as unknown as { tunnels: Map<string, { desc: TunnelDescriptor }> }).tunnels.values()) delete entry.desc.access
+    await expect(
+      reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1" }),
+    ).resolves.toMatchObject({ status: "active" })
+    // same hostname and target but another access mode: the guard would be skipped for part of the traffic
+    await expect(
+      reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1", public: true }),
+    ).rejects.toThrow(/already served by active tunnel/)
+  })
+
+  it("ensureKeyed refuses to move a keyed tunnel onto a hostname another live tunnel owns, and leaves it untouched", async () => {
+    const { reg } = makeRegistry(tmp)
+    await reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1" })
+    const keyed = await reg.ensureKeyed({ key: "k1", targetPort: 5000, provider: "named", hostname: "other.example.com", tunnelId: "t2" })
+    await expect(
+      reg.ensureKeyed({ key: "k1", targetPort: 5000, provider: "named", hostname: "hooks.example.com", tunnelId: "t2" }),
+    ).rejects.toThrow(/already served by active tunnel/)
+    expect(reg.get(keyed.id)).toMatchObject({ status: "active", hostname: "other.example.com", targetPort: 5000 })
+  })
+
+  it("restoreOnBoot does not take back a hostname another live tunnel owns for a different target", async () => {
+    const { reg } = makeRegistry(tmp)
+    const first = await reg.create({ targetPort: 3040, provider: "named", hostname: "hooks.example.com", tunnelId: "t1", autostart: true })
+    await reg.stop(first.id)
+    await reg.create({ targetPort: 8788, provider: "named", hostname: "hooks.example.com", tunnelId: "t1" })
+    await reg.restoreOnBoot()
+    expect(reg.get(first.id)).toMatchObject({ status: "error" })
+    expect(reg.get(first.id)?.lastError).toMatch(/already served by active tunnel/)
+  })
+
   it("restoreOnBoot relaunches a ghosted autostart named tunnel", async () => {
     const persistPath = join(tmp, "tunnels.json")
     writeFileSync(

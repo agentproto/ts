@@ -4955,8 +4955,29 @@ describe("spawnAgentSession — nested spawn into a shared dirty cwd warns", () 
     expect(result.warnings).toBeUndefined()
   })
 
-  it("ROOT (depth 0) spawn into a dirty cwd → no warning (behaviour unchanged)", async () => {
+  it("ROOT (depth 0) spawn into a primary checkout → the guard warns by default, allowSharedCwd silences it", async () => {
     const { deps } = baseDeps()
+    const cwd = gitRepo(false)
+    const warned = await spawnAgentSession(deps, { adapter: "mock", cwd })
+    expect(warned.ok).toBe(true)
+    if (!warned.ok) throw new Error("expected spawn")
+    expect(warned.warnings?.join("\n")).toContain("PRIMARY checkout")
+    const acked = await spawnAgentSession(deps, { adapter: "mock", cwd, allowSharedCwd: true })
+    expect(acked.ok && acked.warnings).toBeFalsy()
+  })
+
+  it("ROOT (depth 0) spawn into a primary checkout → rejected under sharedCheckout=reject", async () => {
+    const { deps } = baseDeps()
+    const result = await spawnAgentSession(
+      { ...deps, resolveSharedCheckoutPolicy: async () => "reject" },
+      { adapter: "mock", cwd: gitRepo(false) },
+    )
+    expect(result.ok).toBe(false)
+  })
+
+  it("ROOT (depth 0) spawn into a dirty cwd → no dirty-tree warning (behaviour unchanged, guard off)", async () => {
+    const { deps: baseD } = baseDeps()
+    const deps = { ...baseD, resolveSharedCheckoutPolicy: async () => "allow" as const }
     const cwd = gitRepo(true)
     const result = await spawnAgentSession(deps, { adapter: "mock", cwd })
     expect(result.ok).toBe(true)

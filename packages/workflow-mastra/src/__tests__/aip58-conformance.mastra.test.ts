@@ -1,7 +1,7 @@
 /**
  * AIP-58 (RUN) conformance harness — Mastra runner.
  *
- * Same 8 vectors `@agentproto/workflow-runtime`'s own
+ * Same vendored vectors `@agentproto/workflow-runtime`'s own
  * `aip58-conformance.test.ts` (P1) drives against the plain runtime, driven
  * here against `toMastraWorkflow` + the real Mastra engine instead — loaded
  * from the SAME vendored `specs/resources/aip-58/draft/vectors/` corpus
@@ -14,7 +14,7 @@
  * Mastra's own thrown validation error back to the same `{code:
  * "invalid-input", fields, message}` shape `validateWorkflowInput` produces.
  *
- * V2-V8 stay `it.todo`, for the SAME reasons the runtime harness gives (see
+ * Every vector but V1 stays `it.todo`, for the SAME reasons the runtime harness gives (see
  * `NOT_YET_GREEN` there) — none of those gaps (an explicit `run.requestInput`
  * signal, `Run.artifacts[]`, a generalized host-restart rule, owner-lease
  * liveness, `run.replay`, a hint-vs-suspend outcome distinction) are
@@ -65,16 +65,28 @@ const NOT_YET_GREEN: Record<string, string> = {
   V6: "needs an owner lease/heartbeat liveness check — only host-restart is detected today, not an owner dying independently (P2 State machine).",
   V7: "needs run.replay + journal-sourced step reuse — StepCache exists but has no replay verb (P3 Journal).",
   V8: "needs the hint-vs-suspend outcome distinction — no structured outcome-signal seam exists on this runtime yet (P2 Outcome rule).",
+  V9: "namespaced eventType not implemented in the run recorder yet.",
 }
 
+/** Vectors this harness drives to green; every other vendored vector needs a
+ *  {@link NOT_YET_GREEN} reason. */
+const GREEN = new Set(["V1"])
+
 describe("AIP-58 conformance vectors — Mastra runner", () => {
-  it("registers all 8 vectors named in specs/aip-58.mdx", () => {
-    expect(vectors.map((v) => v.id).sort()).toEqual(["V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8"])
+  it("derives its vector set from the vendored directory: non-empty, unique ids", () => {
+    const ids = vectors.map((v) => v.id)
+    expect(ids.length).toBeGreaterThan(0)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it("every vector that is not green has a NOT_YET_GREEN reason", () => {
+    const missing = vectors.map((v) => v.id).filter((id) => !GREEN.has(id) && !NOT_YET_GREEN[id])
+    expect(missing, `vectors with no NOT_YET_GREEN reason (add one, or make the vector green): ${missing.join(", ")}`).toEqual([])
   })
 
   for (const vector of vectors) {
     describe(`${vector.id}: ${vector.title}`, () => {
-      if (vector.id !== "V1") {
+      if (!GREEN.has(vector.id)) {
         it.todo(`${vector.id}: ${vector.title} — ${NOT_YET_GREEN[vector.id]}`)
         return
       }

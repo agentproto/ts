@@ -421,6 +421,14 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
 /** `agentproto app list` — print every registered app id→dir mapping,
  *  with its data dir. */
 export async function runAppList(): Promise<number> {
+  // Seed the data plan from the config so a legacy record's displayed
+  // data dir honours `apps.dataRoot` exactly as the daemon resolves it;
+  // an unreadable config falls back to the env var / default root.
+  const { loadConfig } = await import("@agentproto/runtime/config")
+  const { setAppDataPlan } = await import("@agentproto/runtime/app-data-plan")
+  await loadConfig()
+    .then(config => setAppDataPlan(config.apps))
+    .catch(() => setAppDataPlan(undefined))
   const apps = listInstalledApps()
   if (apps.length === 0) {
     process.stdout.write("No apps installed. Browse: agentproto app store  (or: agentproto app catalog)\n")

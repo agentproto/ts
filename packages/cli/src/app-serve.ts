@@ -49,6 +49,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import matter from "gray-matter"
 
 import { loadConfig } from "@agentproto/runtime/config"
+import { appDataPlanDir } from "@agentproto/runtime/app-data-plan"
 import {
   IMMUTABLE_CACHE_CONTROL,
   appUiContentType,
@@ -106,14 +107,16 @@ export function findInstalledAppDir(appId: string): string | undefined {
   return app?.dir
 }
 
-/** Every registered app (`appId` → `dir`, plus its `dataDir` — defaulting to
- *  `<dir>/data` for entries written before the field existed). */
+/** Every registered app (`appId` → `dir`, plus its `dataDir` — defaulting,
+ *  for entries written before the field existed, to the data plan's
+ *  `<data root>/<encoded appId>`, the same resolution the daemon's data
+ *  plane uses; `runAppList` seeds the plan from the config first). */
 export function listInstalledApps(): { appId: string; dir: string; dataDir: string }[] {
   const data = loadAppsJson()
   return (Array.isArray(data.apps) ? data.apps : []).map((a) => ({
     appId: a.appId,
     dir: a.dir,
-    dataDir: a.dataDir ?? resolve(a.dir, "data"),
+    dataDir: a.dataDir ?? appDataPlanDir(a.appId),
   }))
 }
 

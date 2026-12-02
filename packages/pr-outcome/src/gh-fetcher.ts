@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process"
+import { runGh } from "@agentproto/runtime"
 import type { GhCheck, GhComment, GhCommit, GhPull, GhReview } from "./types.js"
 
 /** Transport over GitHub data; the collector only sees this interface. */
@@ -101,25 +101,19 @@ export class GhCliFetcher implements GhFetcher {
   }
 }
 
-function defaultRun(args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile("gh", args, { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
-      if (err) reject(err)
-      else resolve(stdout)
-    })
-  })
+async function defaultRun(args: string[]): Promise<string> {
+  const r = await runGh(args, { caller: "pr-outcome", maxBuffer: 64 * 1024 * 1024, timeoutMs: 120_000 })
+  if (r.errorMessage !== undefined) throw new Error(r.errorMessage)
+  return r.stdout
 }
 
 /** Raw `gh` call that returns stdout even when `gh` exits non-zero (a 304 does). */
 export type RawRun = (args: string[]) => Promise<{ stdout: string; exitCode: number }>
 
-const defaultRawRun: RawRun = (args) =>
-  new Promise((resolve) => {
-    execFile("gh", args, { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
-      const code = (err as { code?: unknown } | null)?.code
-      resolve({ stdout: stdout ?? "", exitCode: err ? (typeof code === "number" ? code : 1) : 0 })
-    })
-  })
+const defaultRawRun: RawRun = async (args) => {
+  const r = await runGh(args, { caller: "pr-outcome", maxBuffer: 64 * 1024 * 1024 })
+  return { stdout: r.stdout, exitCode: r.exitCode }
+}
 
 /** ETag cache entry: the validator and the single page it validates. */
 export interface EtagEntry {

@@ -64,3 +64,17 @@ export function noAcross(inner: StoragePort): StoragePort {
     },
   })
 }
+
+/**
+ * JSON of a value with object keys sorted at every depth: two records that differ only in key order (a
+ * JSONB round-trip reorders keys) compare equal. Arrays keep their order.
+ */
+export function canonicalJson(v: unknown): string {
+  const canon = (x: unknown): unknown =>
+    Array.isArray(x)
+      ? x.map(canon)
+      : x !== null && typeof x === "object"
+        ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([p], [q]) => (p < q ? -1 : p > q ? 1 : 0)).map(([k, w]) => [k, canon(w)]))
+        : x
+  return JSON.stringify(canon(v))
+}

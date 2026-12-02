@@ -228,7 +228,7 @@ describe("WorkflowRunner human approvals (WP-S)", () => {
     })
 
     // Nothing is ledgered while parked — only the decision writes state.
-    const preEvents = (await readAppStateEvents({ dir: tmpDir, dataDir: join(tmpDir, "data") })).events
+    const preEvents = (await readAppStateEvents({ appId: "@test/approval-app", dir: tmpDir, dataDir: join(tmpDir, "data") })).events
     expect(preEvents.filter(e => e.kind === "approval")).toHaveLength(0)
 
     const resolved = runner.resolveApproval(started.runId, {
@@ -243,10 +243,10 @@ describe("WorkflowRunner human approvals (WP-S)", () => {
     // onApprove branch ran; the parked record cleared.
     expect(final.awaitingApproval).toBeUndefined()
     expect(branches).toEqual(["approved"])
-    let ledger = (await readAppStateEvents({ dir: tmpDir, dataDir: join(tmpDir, "data") })).events
+    let ledger = (await readAppStateEvents({ appId: "@test/approval-app", dir: tmpDir, dataDir: join(tmpDir, "data") })).events
     for (let i = 0; i < 100 && ledger.filter(e => e.kind === "approval").length === 0; i++) {
       await new Promise(res => setTimeout(res, 20))
-      ledger = (await readAppStateEvents({ dir: tmpDir, dataDir: join(tmpDir, "data") })).events
+      ledger = (await readAppStateEvents({ appId: "@test/approval-app", dir: tmpDir, dataDir: join(tmpDir, "data") })).events
     }
     const approvals = ledger.filter(e => e.kind === "approval")
     expect(approvals).toHaveLength(1)
@@ -297,10 +297,10 @@ describe("WorkflowRunner human approvals (WP-S)", () => {
     // The onReject branch ran, not onApprove.
     expect(branches).toEqual(["rejected"])
 
-    let ledger = (await readAppStateEvents({ dir: tmpDir, dataDir: join(tmpDir, "data") })).events
+    let ledger = (await readAppStateEvents({ appId: "@test/approval-app", dir: tmpDir, dataDir: join(tmpDir, "data") })).events
     for (let i = 0; i < 100 && ledger.filter(e => e.kind === "approval").length === 0; i++) {
       await new Promise(res => setTimeout(res, 20))
-      ledger = (await readAppStateEvents({ dir: tmpDir, dataDir: join(tmpDir, "data") })).events
+      ledger = (await readAppStateEvents({ appId: "@test/approval-app", dir: tmpDir, dataDir: join(tmpDir, "data") })).events
     }
     const approvals = ledger.filter(e => e.kind === "approval")
     expect(approvals).toHaveLength(1)
@@ -344,10 +344,10 @@ describe("WorkflowRunner human approvals (WP-S)", () => {
     const final = await awaitStatus(runner, started.runId, "done")
     expect(final.awaitingApproval).toBeUndefined()
 
-    let ledger = (await readAppStateEvents({ dir: tmpDir, dataDir: join(tmpDir, "data") })).events
+    let ledger = (await readAppStateEvents({ appId: "@test/approval-app", dir: tmpDir, dataDir: join(tmpDir, "data") })).events
     for (let i = 0; i < 100 && ledger.filter(e => e.kind === "approval").length === 0; i++) {
       await new Promise(res => setTimeout(res, 20))
-      ledger = (await readAppStateEvents({ dir: tmpDir, dataDir: join(tmpDir, "data") })).events
+      ledger = (await readAppStateEvents({ appId: "@test/approval-app", dir: tmpDir, dataDir: join(tmpDir, "data") })).events
     }
     const approvals = ledger.filter(e => e.kind === "approval")
     expect(approvals).toHaveLength(1)
@@ -404,10 +404,10 @@ describe("WorkflowRunner human approvals (WP-S)", () => {
     expect(resolved).toEqual({ ok: true })
     expect(events2.some(e => e.type === "workflow:approval-resolved")).toBe(true)
 
-    let ledger = (await readAppStateEvents({ dir: tmpDir, dataDir: join(tmpDir, "data") })).events
+    let ledger = (await readAppStateEvents({ appId: "@test/approval-app", dir: tmpDir, dataDir: join(tmpDir, "data") })).events
     for (let i = 0; i < 100 && ledger.filter(e => e.kind === "approval").length === 0; i++) {
       await new Promise(res => setTimeout(res, 20))
-      ledger = (await readAppStateEvents({ dir: tmpDir, dataDir: join(tmpDir, "data") })).events
+      ledger = (await readAppStateEvents({ appId: "@test/approval-app", dir: tmpDir, dataDir: join(tmpDir, "data") })).events
     }
     const approvals = ledger.filter(e => e.kind === "approval")
     expect(approvals).toHaveLength(1)

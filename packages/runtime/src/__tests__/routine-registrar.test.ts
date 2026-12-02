@@ -975,10 +975,27 @@ describe("orchestration list pagination — minimal page-walks (PR-7)", () => {
     await client.close()
   })
 
+  it("inbound_endpoint_create: insecure is refused while a public entry is active", async () => {
+    const endpointStore = createInboundEndpointStore({ persist: false })
+    const client = await listClient({ endpointStore, isPublicEntry: () => true })
+    const args = { slug: "x", provider: "generic", alias: "a", insecure: true }
+    const res = await client.callTool({ name: "inbound_endpoint_create", arguments: args })
+    expect(res.isError).toBe(true)
+    expect(endpointStore.get("x")).toBeUndefined()
+    const local = await listClient({ endpointStore, isPublicEntry: () => false })
+    await local.callTool({ name: "inbound_endpoint_create", arguments: args })
+    expect(endpointStore.get("x")?.insecure).toBe(true)
+    const list = JSON.parse(
+      contentText(await local.callTool({ name: "inbound_endpoint_list", arguments: {} })),
+    ) as { endpoints: Array<{ slug: string; insecure?: boolean }> }
+    expect(list.endpoints.find(e => e.slug === "x")?.insecure).toBe(true)
+  })
+
   it("inbound_endpoint_list: page-walk covers exactly the unpaginated list", async () => {
     const endpointStore = createInboundEndpointStore({ persist: false })
     for (const slug of ["pg-a", "pg-b", "pg-c"]) {
-      endpointStore.upsert({ slug, provider: "agentpush", alias: "agentpush" })
+      endpointStore.upsert({
+      insecure: true, slug, provider: "agentpush", alias: "agentpush" })
     }
     const client = await listClient({ endpointStore })
 
