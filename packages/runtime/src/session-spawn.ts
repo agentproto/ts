@@ -1848,11 +1848,14 @@ const csv = (v: string | null): string[] => (v ?? "").split(",").map(x => x.trim
  *
  * Two wildcard patterns (`*_all` and `list_*`) cannot be intersected by name:
  * neither pattern matches the other as a string, yet `list_all` passes both.
- * When the naive intersection is empty and BOTH lists hold a wildcard, the
- * mount is not dropped. The ref carries a single `allowTools` list (the mount
- * cannot AND two), so the manifest's own list is kept (the agent's narrower
- * ask), the bundle's `denyTools` still apply, and `onWarn` is told that the
- * bundle's allow list is not enforced on this import for this spawn.
+ * The ref carries a single `allowTools` list, so it cannot hold both, and
+ * filters are a security boundary: the result must never admit more than the
+ * true intersection. When the naive intersection is empty and BOTH lists hold a
+ * wildcard, the mount is therefore dropped (`null`, as for a provably empty
+ * intersection) and `onWarn` is called with a message naming both lists. That
+ * result can be NARROWER than the true intersection (here `list_all` would have
+ * passed both). To keep such a tool, list exact tool names on at least one
+ * side: an exact name is decidable against a pattern.
  */
 export function narrowImportMountRef(
   ref: string,
@@ -1877,11 +1880,12 @@ export function narrowImportMountRef(
     if (allow.length === 0) {
       const wild = (l: readonly string[]): boolean => l.some(x => x.includes("*"))
       if (!(wild(oldAllow) && wild(filter.allowTools))) return null
-      allow = filter.allowTools
       onWarn?.(
-        `agent_start: allowTools of a bundle (${oldAllow.join(",")}) and of the agent manifest (${filter.allowTools.join(",")}) ` +
-          "are both wildcard patterns with no provable overlap; keeping the manifest's list for this import (the bundle's allow list is not enforced on it).",
+        `allowTools of a bundle (${oldAllow.join(",")}) and of the agent manifest (${filter.allowTools.join(",")}) ` +
+          "are both wildcard patterns with no provable overlap; the mount is dropped (never widened). " +
+          "List exact tool names on one side to keep the tools both admit.",
       )
+      return null
     }
   } else {
     allow = oldAllow ?? filter.allowTools
@@ -1926,7 +1930,9 @@ export function importMountsForToolFilters(
       e => e.transport === "http" && e.ref?.split(/[?#]/, 1)[0]?.endsWith(mountPath),
     )
     if (already?.ref !== undefined) {
-      narrowed[already.name] = narrowImportMountRef(already.ref, f, m => warnings.push(m))
+      narrowed[already.name] = narrowImportMountRef(already.ref, f, m =>
+        warnings.push(`agent_start: import "${entry.alias ?? entry.id}": ${m}`),
+      )
       if (f.allowTools?.length === 0) narrowed[already.name] = null
       continue
     }

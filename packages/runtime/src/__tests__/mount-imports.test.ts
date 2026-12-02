@@ -124,23 +124,27 @@ describe("a bundle and a manifest filter on the same import", () => {
     expect(narrowImportMountRef(`${ref}&allowTools=x`, { allowTools: ["y"] })).toBeNull()
   })
 
-  it("two wildcard lists with no name in common keep the mount: the manifest's list, a warning, the bundle's deny", () => {
+  it("two wildcard lists with no name in common fail safe: the mount is dropped, never widened, with a warning", () => {
     const warnings: string[] = []
     const out = narrowImportMountRef(`${ref}&allowTools=*_all&denyTools=drop`, { allowTools: ["list_*"] }, m => warnings.push(m))
-    const q = new URL(out!).searchParams
-    expect(q.get("allowTools")).toBe("list_*") // admits list_all
-    expect(q.get("denyTools")).toBe("drop")
+    expect(out).toBeNull() // keeping either list alone would over-admit (list_foo, or x_all)
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain("*_all")
-    // an exact list against a pattern is still decidable: nothing in common drops the mount
-    expect(narrowImportMountRef(`${ref}&allowTools=x`, { allowTools: ["list_*"] })).toBeNull()
+    expect(warnings[0]).toContain("list_*")
+    // an exact name on one side is decidable: the true intersection is kept
+    const exact = narrowImportMountRef(`${ref}&allowTools=*_all`, { allowTools: ["list_*", "list_all"] })
+    expect(new URL(exact!).searchParams.get("allowTools")).toBe("list_all")
+    // an exact list against a pattern with nothing in common drops the mount, silently
+    const quiet: string[] = []
+    expect(narrowImportMountRef(`${ref}&allowTools=x`, { allowTools: ["list_*"] }, m => quiet.push(m))).toBeNull()
+    expect(quiet).toHaveLength(0)
   })
 
-  it("importMountsForToolFilters surfaces that warning", () => {
+  it("importMountsForToolFilters names the import in that warning and drops the mount", () => {
     const existing = [{ name: "alpha", transport: "http" as const, ref: `${ref}&allowTools=*_all` }]
     const r = importMountsForToolFilters({ Alpha: { allowTools: ["list_*"] } }, { ...base, existing })
-    expect(r.narrowed.alpha).toContain("allowTools=list_*")
-    expect(r.warnings.some(w => w.includes("wildcard"))).toBe(true)
+    expect(r.narrowed.alpha).toBeNull()
+    expect(r.warnings.some(w => w.includes('"Alpha"') && w.includes("*_all") && w.includes("list_*"))).toBe(true)
   })
 
   it("importMountsForToolFilters narrows an already mounted import instead of mounting it twice", () => {
