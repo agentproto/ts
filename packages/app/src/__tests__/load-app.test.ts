@@ -983,6 +983,10 @@ describe("loadAppHandle - events (declared app events)", () => {
       const parsed = matter(await readFile(appPath, "utf8"))
       const rewrite = async (events: unknown): Promise<void> =>
         writeFile(appPath, matter.stringify(parsed.content, { ...parsed.data, events }), "utf8")
+      await rewrite([{ name: "ok", description: "x", urgency: "steer" }])
+      expect((await loadAppHandle(d)).events).toEqual([{ name: "ok", description: "x", urgency: "steer" }])
+      await rewrite([{ name: "ok", description: "x", urgency: "asap" }])
+      await expect(loadAppHandle(d)).rejects.toThrow(/events\[0\]\.urgency/)
       await rewrite([{ name: "a", description: "x" }, { name: "a", description: "y" }])
       await expect(loadAppHandle(d)).rejects.toThrow(/two events named 'a'/)
       await rewrite([{ name: "Bad/Name", description: "x" }])

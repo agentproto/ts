@@ -8,6 +8,7 @@
 import type {
   AppAccepts,
   AppEventDecl,
+  AppEventUrgency,
   AppExposes,
   AppPlacement,
   AppRequirement,
@@ -583,6 +584,9 @@ function setupCheck(raw: unknown, path: string, fail: Fail): AppSetupCheck {
   }
 }
 
+/** How urgently a declared event reaches a subscriber (AIP-53 `events[].urgency`). Default `next-turn`. */
+export const APP_EVENT_URGENCIES: readonly AppEventUrgency[] = ["fyi", "next-turn", "steer", "interrupt"]
+
 /** Event names an app may declare: lowercase, no `/` (the bus type is `app:<appId>/<name>`). */
 export const APP_EVENT_NAME_RE = /^[a-z][a-z0-9._-]{0,63}$/
 
@@ -594,8 +598,8 @@ function eventList(v: unknown, key: string, fail: Fail): readonly AppEventDecl[]
   const seen = new Set<string>()
   return v.map((e, i) => {
     const path = `${key}[${i}]`
-    if (!isRecord(e)) throw fail(`'${path}' must be an object { name, description, payloadSchema? }.`)
-    const extra = Object.keys(e).find(k => k !== "name" && k !== "description" && k !== "payloadSchema")
+    if (!isRecord(e)) throw fail(`'${path}' must be an object { name, description, payloadSchema?, urgency? }.`)
+    const extra = Object.keys(e).find(k => k !== "name" && k !== "description" && k !== "payloadSchema" && k !== "urgency")
     if (extra !== undefined) throw fail(`'${path}.${extra}' is not a supported event field.`)
     if (typeof e.name !== "string" || !APP_EVENT_NAME_RE.test(e.name)) {
       throw fail(`'${path}.name' must match ${APP_EVENT_NAME_RE.source} (lowercase, no '/').`)
@@ -608,9 +612,13 @@ function eventList(v: unknown, key: string, fail: Fail): readonly AppEventDecl[]
     if (e.payloadSchema !== undefined && !isRecord(e.payloadSchema)) {
       throw fail(`'${path}.payloadSchema' must be a JSON Schema object.`)
     }
+    if (e.urgency !== undefined && !APP_EVENT_URGENCIES.includes(e.urgency as AppEventUrgency)) {
+      throw fail(`'${path}.urgency' must be one of ${APP_EVENT_URGENCIES.join(", ")}.`)
+    }
     return {
       name: e.name,
       description: e.description,
+      ...(e.urgency !== undefined ? { urgency: e.urgency as AppEventUrgency } : {}),
       ...(e.payloadSchema !== undefined ? { payloadSchema: e.payloadSchema } : {}),
     } as AppEventDecl
   })

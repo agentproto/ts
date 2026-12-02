@@ -1397,6 +1397,8 @@ export interface AppEvent {
   name: string
   /** The emitter's `eventId` (AIP-76 envelope), when it sent one. */
   eventId?: string
+  /** The declaring app's `urgency` for this event (default `next-turn`). */
+  urgency: "fyi" | "next-turn" | "steer" | "interrupt"
   data: unknown
   ts: string
 }

@@ -694,12 +694,17 @@ export interface AppBoundariesDefinition {
  * One event an app declares (AIP-53 `events[]`). The app's imported MCP server
  * may emit it; the daemon publishes it on its event bus as `app:<appId>/<name>`.
  */
+/** How urgently a declared event reaches a subscriber. */
+export type AppEventUrgency = "fyi" | "next-turn" | "steer" | "interrupt"
+
 export interface AppEventDecl {
   /** Lowercase slug, unique within the app, no `/`. */
   readonly name: string
   readonly description: string
   /** Optional JSON Schema of the event `payload`. Informational for hosts. */
   readonly payloadSchema?: { readonly [key: string]: unknown }
+  /** Delivery urgency for subscribers. Absent = `next-turn`. */
+  readonly urgency?: AppEventUrgency
 }
 
 /**

@@ -30,7 +30,7 @@ import { addImportWithSecrets, saveImportedMcps, type ImportedMcpEntry } from ".
 
 const DECLARED: AppEventDecl[] = [
   { name: "run-ended", description: "A run finished." },
-  { name: "needs-attention", description: "Wants a human." },
+  { name: "needs-attention", description: "Wants a human.", urgency: "interrupt" },
 ]
 
 function setup(extra: Partial<Parameters<typeof createAppEventRouter>[0]> = {}) {
@@ -51,8 +51,15 @@ describe("createAppEventRouter", () => {
     const { router, published } = setup()
     expect(router.accept("@acme/app", { eventId: "e1", name: "run-ended", data: { score: 3 } })).toBe(true)
     expect(published).toEqual([
-      { type: "app:event", appId: "@acme/app", name: "run-ended", eventId: "e1", data: { score: 3 }, ts: new Date(1_000).toISOString() },
+      { type: "app:event", appId: "@acme/app", name: "run-ended", eventId: "e1", urgency: "next-turn", data: { score: 3 }, ts: new Date(1_000).toISOString() },
     ])
+  })
+
+  it("carries the declared urgency on the bus event, defaulting to next-turn", () => {
+    const { router, published } = setup()
+    router.accept("@acme/app", { name: "needs-attention", data: {} })
+    router.accept("@acme/app", { name: "run-ended", data: {} })
+    expect(published.map(e => e.urgency)).toEqual(["interrupt", "next-turn"])
   })
 
   it("drops and logs an undeclared event and one from an unknown app", () => {

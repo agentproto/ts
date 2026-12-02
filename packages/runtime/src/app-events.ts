@@ -98,6 +98,7 @@ export function createAppEventRouter(options: AppEventRouterOptions): AppEventRo
         appId,
         name,
         ...(eventId !== undefined ? { eventId } : {}),
+        urgency: decl.urgency ?? "next-turn",
         data: p.data,
         ts: new Date(t).toISOString(),
       })
