@@ -32,7 +32,9 @@
 
 import { promises as fs } from "node:fs"
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { ToolListChangedNotificationSchema, type ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
+import { NotificationSchema, ToolListChangedNotificationSchema, type ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
+import { z } from "zod"
+import { APP_EVENT_NOTIFICATION_METHOD } from "./app-events.js"
 import {
   DEFAULT_TOOL_CACHE_TTL_MS,
   DEAD_CONNECTION_RE,
@@ -150,6 +152,11 @@ export type ProxyResultHook = (call: {
   context?: ProxyCallContext
 }) => Promise<unknown> | unknown
 
+/** The AIP-76 event envelope, sent by an app's own server to the daemon. */
+const AppEventNotificationSchema = NotificationSchema.extend({
+  method: z.literal(APP_EVENT_NOTIFICATION_METHOD),
+})
+
 export interface McpProxyRegistryOptions {
   /** `http`/`sse` only: how long a cached `tools/list` stays fresh. */
   toolCacheTtlMs?: number
@@ -170,6 +177,7 @@ function importAllows(entry: Pick<ImportedMcpEntry, "allowTools">, name: string)
 export class McpProxyRegistry {
   private callGuard: ProxyCallGuard | undefined
   private resultHook: ProxyResultHook | undefined
+  private appEventSink: ((appId: string, params: unknown) => void) | undefined
   private readonly ttlMs: number
   private readonly now: () => number
   private readonly statusRefreshTimeoutMs: number
@@ -182,6 +190,20 @@ export class McpProxyRegistry {
 
   setCallGuard(guard: ProxyCallGuard | undefined): void {
     this.callGuard = guard
+  }
+
+  /** Where an app server's `notifications/events/event` goes. Only imports
+   *  carrying an `appId` are listened to; the sink validates the event. */
+  setAppEventSink(sink: ((appId: string, params: unknown) => void) | undefined): void {
+    this.appEventSink = sink
+  }
+
+  /** Connect every import that belongs to an app now, so its events are heard
+   *  without waiting for a first tool call. Best effort. */
+  async connectAppImports(): Promise<void> {
+    await this.ensureCurrent()
+    const aliases = [...this.clients.values()].filter(c => c.entry.appId !== undefined && !c.client).map(c => c.entry.alias)
+    await Promise.all(aliases.map(a => this.connectIfNeeded(a).catch(() => null)))
   }
 
   setResultHook(hook: ProxyResultHook | undefined): void {
@@ -247,8 +269,9 @@ export class McpProxyRegistry {
             existing.entry.resolve,
             existing.entry.auth,
             existing.entry.subsession,
+            existing.entry.appId,
           ]) !==
-          JSON.stringify([entry.snapshot, entry.secretRefs, entry.resolve, entry.auth, entry.subsession])
+          JSON.stringify([entry.snapshot, entry.secretRefs, entry.resolve, entry.auth, entry.subsession, entry.appId])
         ) {
           await safeClose(existing.client)
           this.clients.set(entry.id, freshPlaceholder(entry))
@@ -331,6 +354,12 @@ export class McpProxyRegistry {
           handle.tools = null
           handle.toolsFetchedAt = 0
         })
+        const appId = handle.entry.appId
+        if (appId !== undefined) {
+          client.setNotificationHandler?.(AppEventNotificationSchema, n => {
+            this.appEventSink?.(appId, n.params)
+          })
+        }
         return handle
       } catch (err) {
         await safeClose(client)

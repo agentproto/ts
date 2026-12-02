@@ -76,6 +76,7 @@ export type SessionEventType =
   | "approval:expired"
   | "approval:cancelled"
   | "reach:undelivered"
+  | "app:event"
 
 /**
  * Fixed severity vocabulary for a judge-gate finding (WP-D). Deliberately
@@ -1386,6 +1387,20 @@ export interface ReachUndeliveredEvent {
   ts: string
 }
 
+/**
+ * An event an installed app declared in APP.md `events:` and its imported MCP
+ * server emitted. Addressed as `app:<appId>/<name>` by `resume.on` and reactions.
+ */
+export interface AppEvent {
+  type: "app:event"
+  appId: string
+  name: string
+  /** The emitter's `eventId` (AIP-76 envelope), when it sent one. */
+  eventId?: string
+  data: unknown
+  ts: string
+}
+
 export type SessionEvent =
   | SessionTurnEndEvent
   | SessionAwaitingInputEvent
@@ -1447,6 +1462,7 @@ export type SessionEvent =
   | ApprovalExpiredEvent
   | ApprovalCancelledEvent
   | ReachUndeliveredEvent
+  | AppEvent
 
 export interface SessionEventBus {
   emit(ev: SessionEvent): void

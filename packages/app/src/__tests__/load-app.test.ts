@@ -960,3 +960,37 @@ describe("loadAppHandle — ui.extensions.openai v1 contract", () => {
     })
   })
 })
+
+describe("loadAppHandle - events (declared app events)", () => {
+  const soloAgent = () =>
+    defineAgent({ schema: "agent/v1", id: "solo", description: "Solo agent.", model: "claude-sonnet-5" })
+
+  it("round-trips events through emit -> loadAppHandle and rejects bad declarations at load", async () => {
+    const d = await mkdtemp(join(tmpdir(), "app-kit-load-events-"))
+    try {
+      const { appPath } = await defineApp({
+        agents: [{ agent: soloAgent(), body: "Solo." }],
+        events: [
+          { name: "run-ended", description: "A run finished.", payloadSchema: { type: "object" } },
+          { name: "needs-attention", description: "Wants a human." },
+        ],
+      }).emit(d)
+      const loaded = await loadAppHandle(d)
+      expect(loaded.events).toEqual([
+        { name: "run-ended", description: "A run finished.", payloadSchema: { type: "object" } },
+        { name: "needs-attention", description: "Wants a human." },
+      ])
+      const parsed = matter(await readFile(appPath, "utf8"))
+      const rewrite = async (events: unknown): Promise<void> =>
+        writeFile(appPath, matter.stringify(parsed.content, { ...parsed.data, events }), "utf8")
+      await rewrite([{ name: "a", description: "x" }, { name: "a", description: "y" }])
+      await expect(loadAppHandle(d)).rejects.toThrow(/two events named 'a'/)
+      await rewrite([{ name: "Bad/Name", description: "x" }])
+      await expect(loadAppHandle(d)).rejects.toThrow(/events\[0\]\.name/)
+      await rewrite([{ name: "ok" }])
+      await expect(loadAppHandle(d)).rejects.toThrow(/events\[0\]\.description/)
+    } finally {
+      await rm(d, { recursive: true, force: true })
+    }
+  })
+})

@@ -699,6 +699,18 @@ export interface AppBoundariesDefinition {
  * with neither agents nor a `ui` block has nothing to do and `defineApp`
  * rejects it.
  */
+/**
+ * One event an app declares (AIP-53 `events[]`). The app's imported MCP server
+ * may emit it; the daemon publishes it on its event bus as `app:<appId>/<name>`.
+ */
+export interface AppEventDecl {
+  /** Lowercase slug, unique within the app, no `/`. */
+  readonly name: string
+  readonly description: string
+  /** Optional JSON Schema of the event `payload`. Informational for hosts. */
+  readonly payloadSchema?: { readonly [key: string]: unknown }
+}
+
 export interface AppDefinition {
   readonly agents?: readonly (AgentEntry | AgentHandle)[]
   readonly workflows?: readonly WorkflowHandle[]
@@ -775,6 +787,8 @@ export interface AppDefinition {
    * non-empty with unique kebab-case names when present.
    */
   readonly services?: readonly AppService[]
+  /** Events the app's imported MCP server may emit (see {@link AppEventDecl}). */
+  readonly events?: readonly AppEventDecl[]
   /**
    * Ordered, idempotent post-install configuration pipeline (AIP-53
    * `setup[]`): the values only the user can supply and the one-time
@@ -899,6 +913,8 @@ export interface AppHandle {
    *  supervised service process per entry, carried verbatim. NOT executed by
    *  app — the host runs each `entry` at install time (later work item). */
   readonly services?: readonly AppService[]
+  /** Declared app events (see {@link AppDefinition.events}). */
+  readonly events?: readonly AppEventDecl[]
   /** AIP-53 `setup[]` (see {@link AppDefinition.setup}): validated,
    *  frozen, carried verbatim. Absent when the app declares no setup. */
   readonly setup?: readonly AppSetupStep[]

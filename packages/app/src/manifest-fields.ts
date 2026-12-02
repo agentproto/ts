@@ -7,6 +7,7 @@
 
 import type {
   AppAccepts,
+  AppEventDecl,
   AppExposes,
   AppPlacement,
   AppRequirement,
@@ -34,6 +35,7 @@ export interface ManifestFieldsInput {
   readonly accepts?: unknown
   readonly services?: unknown
   readonly setup?: unknown
+  readonly events?: unknown
 }
 
 export interface DeclaredIds {
@@ -55,6 +57,8 @@ export interface NormalizedManifestFields {
   readonly services: readonly AppService[] | undefined
   /** `setup[]` — AIP-53 post-install steps. undefined when absent. */
   readonly setup: readonly AppSetupStep[] | undefined
+  /** `events[]` — events the app's imported MCP server may emit. undefined when absent. */
+  readonly events: readonly AppEventDecl[] | undefined
 }
 
 type Fail = (message: string) => Error
@@ -592,6 +596,39 @@ function setupCheck(raw: unknown, path: string, fail: Fail): AppSetupCheck {
  * Nothing here is ever executed: `cmd`/`check.cmd` are carried as plain
  * strings.
  */
+/** Event names an app may declare: lowercase, no `/` (the bus type is `app:<appId>/<name>`). */
+export const APP_EVENT_NAME_RE = /^[a-z][a-z0-9._-]{0,63}$/
+
+/** Validate the AIP-53 `events[]` array: `{ name, description, payloadSchema? }`,
+ *  unique names, closed key set. Absent or null = no events. */
+function eventList(v: unknown, key: string, fail: Fail): readonly AppEventDecl[] | undefined {
+  if (v === undefined || v === null) return undefined
+  if (!Array.isArray(v)) throw fail(`'${key}' must be an array of event declarations.`)
+  const seen = new Set<string>()
+  return v.map((e, i) => {
+    const path = `${key}[${i}]`
+    if (!isRecord(e)) throw fail(`'${path}' must be an object { name, description, payloadSchema? }.`)
+    const extra = Object.keys(e).find(k => k !== "name" && k !== "description" && k !== "payloadSchema")
+    if (extra !== undefined) throw fail(`'${path}.${extra}' is not a supported event field.`)
+    if (typeof e.name !== "string" || !APP_EVENT_NAME_RE.test(e.name)) {
+      throw fail(`'${path}.name' must match ${APP_EVENT_NAME_RE.source} (lowercase, no '/').`)
+    }
+    if (seen.has(e.name)) throw fail(`two events named '${e.name}' - event names must be unique.`)
+    seen.add(e.name)
+    if (typeof e.description !== "string" || e.description.trim() === "") {
+      throw fail(`'${path}.description' must be a non-empty string.`)
+    }
+    if (e.payloadSchema !== undefined && !isRecord(e.payloadSchema)) {
+      throw fail(`'${path}.payloadSchema' must be a JSON Schema object.`)
+    }
+    return {
+      name: e.name,
+      description: e.description,
+      ...(e.payloadSchema !== undefined ? { payloadSchema: e.payloadSchema } : {}),
+    } as AppEventDecl
+  })
+}
+
 function setupList(v: unknown, key: string, fail: Fail): readonly AppSetupStep[] | undefined {
   if (v === undefined) return undefined
   if (!Array.isArray(v)) {
@@ -915,6 +952,7 @@ export function normalizeManifestFields(
   // pipeline-wide rule-10 checks run in `defineApp` (define-app.ts),
   // which every authoring AND loading path re-runs.
   const setup = setupList(input.setup, "setup", fail)
+  const events = eventList(input.events, "events", fail)
 
-  return { placement, requires, requirements, appRequirements, exposes, accepts, services, setup }
+  return { placement, requires, requirements, appRequirements, exposes, accepts, services, setup, events }
 }
