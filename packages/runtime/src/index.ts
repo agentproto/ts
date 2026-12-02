@@ -6886,3 +6886,21 @@ export {
   type AccountUntilBasis,
 } from "./account-health.js"
 export { listAccountHealthRows, summarizeAccountHealth, type AccountHealthRow } from "./account-health-tools.js"
+// ── Daemon process survival net ──────────────────────────────────────────────
+// The uncaught-exception guard, the synchronous child teardown it invokes, and
+// the startup reap of a previous instance's orphans. See `process-guard.ts`.
+export {
+  createCrashGuardHandlers,
+  installProcessCrashGuard,
+  isBenignSocketOptionError,
+  daemonProcessRecordPath,
+  writeDaemonProcessRecord,
+  readDaemonProcessRecord,
+  resolveProcessGroupId,
+  reapOrphanedProcessGroup,
+  type CrashGuardHandlers,
+  type CrashGuardOptions,
+  type DaemonProcessRecord,
+  type ProcessGroupRow,
+  type ReapOptions,
+} from "./process-guard.js"
