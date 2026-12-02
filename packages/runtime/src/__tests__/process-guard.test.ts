@@ -1,8 +1,14 @@
-import { describe, it, expect, vi } from "vitest"
+import { describe, it, expect, vi, afterEach } from "vitest"
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   createCrashGuardHandlers,
   isBenignSocketOptionError,
   reapOrphanedProcessGroup,
+  readDaemonProcessRecord,
+  writeDaemonProcessRecord,
+  daemonProcessRecordPath,
   type ProcessGroupRow,
 } from "../process-guard.js"
 
@@ -59,7 +65,7 @@ describe("createCrashGuardHandlers", () => {
     expect(exit).toHaveBeenCalledWith(1)
   })
 
-  it("logs an unhandled rejection without exiting", () => {
+  it("routes a non-benign unhandled rejection through the fatal path", () => {
     const cleanup = vi.fn()
     const exit = vi.fn()
     const log = vi.fn()
@@ -69,6 +75,19 @@ describe("createCrashGuardHandlers", () => {
 
     expect(log).toHaveBeenCalledOnce()
     expect(String(log.mock.calls[0]?.[0])).toContain("unhandledRejection")
+    expect(cleanup).toHaveBeenCalledOnce()
+    expect(exit).toHaveBeenCalledWith(1)
+  })
+
+  it("ignores a benign setTypeOfService rejection", () => {
+    const cleanup = vi.fn()
+    const exit = vi.fn()
+    const log = vi.fn()
+    const { onUnhandledRejection } = createCrashGuardHandlers({ cleanup, exit, log })
+
+    onUnhandledRejection(benignError())
+
+    expect(log).toHaveBeenCalledOnce()
     expect(cleanup).not.toHaveBeenCalled()
     expect(exit).not.toHaveBeenCalled()
   })
@@ -184,5 +203,81 @@ describe("reapOrphanedProcessGroup", () => {
     expect(kill).not.toHaveBeenCalled()
     expect(log).toHaveBeenCalledOnce()
     expect(String(log.mock.calls[0]?.[0])).toContain("has no boot time")
+  })
+})
+
+describe("daemon process record", () => {
+  const dirs: string[] = []
+
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  function tempDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), "agentproto-record-"))
+    dirs.push(dir)
+    return dir
+  }
+
+  it("round-trips pid, pgid and boot time, filling in the boot time", () => {
+    const dir = tempDir()
+    const wrote = writeDaemonProcessRecord(dir, 18790, { pid: 1234, pgid: 1200 })
+    expect(wrote).toBe(true)
+
+    const read = readDaemonProcessRecord(dir, 18790)
+    expect(read?.pid).toBe(1234)
+    expect(read?.pgid).toBe(1200)
+    expect(typeof read?.bootTimeMs).toBe("number")
+  })
+
+  it("refuses to overwrite a record whose pid is still alive", () => {
+    const dir = tempDir()
+    writeDaemonProcessRecord(dir, 18790, { pid: 1111, pgid: 1100, bootTimeMs: 5 })
+
+    const log = vi.fn()
+    const wrote = writeDaemonProcessRecord(
+      dir,
+      18790,
+      { pid: 2222, pgid: 2200, bootTimeMs: 6 },
+      { isAlive: pid => pid === 1111, log },
+    )
+
+    expect(wrote).toBe(false)
+    expect(log).toHaveBeenCalledOnce()
+    expect(readDaemonProcessRecord(dir, 18790)?.pid).toBe(1111)
+  })
+
+  it("overwrites a record whose pid is gone", () => {
+    const dir = tempDir()
+    writeDaemonProcessRecord(dir, 18790, { pid: 1111, pgid: 1100, bootTimeMs: 5 })
+
+    const wrote = writeDaemonProcessRecord(
+      dir,
+      18790,
+      { pid: 2222, pgid: 2200, bootTimeMs: 6 },
+      { isAlive: () => false, log: () => {} },
+    )
+
+    expect(wrote).toBe(true)
+    expect(readDaemonProcessRecord(dir, 18790)?.pid).toBe(2222)
+  })
+
+  it("returns undefined for malformed or incomplete records", () => {
+    const dir = tempDir()
+    const path = daemonProcessRecordPath(dir, 18790)
+
+    writeFileSync(path, "not json")
+    expect(readDaemonProcessRecord(dir, 18790)).toBeUndefined()
+
+    writeFileSync(path, JSON.stringify({ pid: -1, pgid: 10 }))
+    expect(readDaemonProcessRecord(dir, 18790)).toBeUndefined()
+
+    writeFileSync(path, JSON.stringify({ pid: 10, pgid: "10" }))
+    expect(readDaemonProcessRecord(dir, 18790)).toBeUndefined()
+
+    writeFileSync(path, JSON.stringify({ pid: 10, pgid: 11, bootTimeMs: "soon" }))
+    expect(readDaemonProcessRecord(dir, 18790)).toEqual({ pid: 10, pgid: 11 })
+
+    expect(readFileSync(path, "utf8")).toContain("\"pid\"")
   })
 })

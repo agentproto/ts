@@ -18,7 +18,7 @@
  */
 
 import { execFileSync } from "node:child_process"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { uptime as osUptime } from "node:os"
 import { join } from "node:path"
 import { killTrackedChildTreesSync } from "@agentproto/harness"
@@ -71,19 +71,26 @@ export function createCrashGuardHandlers(opts: CrashGuardOptions = {}): CrashGua
   const cleanup = opts.cleanup ?? (() => void killTrackedChildTreesSync())
   const exit = opts.exit ?? ((code: number) => process.exit(code))
 
+  // Shared by uncaught exceptions AND unhandled rejections: log, tolerate the
+  // one best-effort socket-option failure, otherwise clean up and exit non-zero
+  // so a genuinely broken promise is not left running in an inconsistent state.
+  const handleFatal = (label: string, value: unknown): void => {
+    log(`[runtime] ${label}: ${formatError(value)}`)
+    if (isBenignSocketOptionError(value)) return
+    try {
+      cleanup()
+    } catch (cleanupErr) {
+      log(`[runtime] child cleanup failed: ${formatError(cleanupErr)}`)
+    }
+    exit(1)
+  }
+
   return {
     onUncaughtException(err) {
-      log(`[runtime] uncaughtException: ${formatError(err)}`)
-      if (isBenignSocketOptionError(err)) return
-      try {
-        cleanup()
-      } catch (cleanupErr) {
-        log(`[runtime] child cleanup failed: ${formatError(cleanupErr)}`)
-      }
-      exit(1)
+      handleFatal("uncaughtException", err)
     },
     onUnhandledRejection(reason) {
-      log(`[runtime] unhandledRejection: ${formatError(reason)}`)
+      handleFatal("unhandledRejection", reason)
     },
   }
 }
@@ -139,11 +146,34 @@ export function daemonProcessRecordPath(stateDir: string, port: number): string 
   return join(stateDir, `daemon-process-${port}.json`)
 }
 
+export interface WriteDaemonProcessRecordOptions {
+  /** Liveness probe, injectable for tests. Default `process.kill(pid, 0)`. */
+  isAlive?: (pid: number) => boolean
+  /** One line when an existing live record is preserved. Default stderr. */
+  log?: (line: string) => void
+}
+
+/**
+ * Write this daemon's record. Refuses to overwrite a record whose pid is
+ * still alive: a duplicate `serve` that loses the port race must never
+ * replace the incumbent's identity (that would strand a later crash's
+ * orphans). Returns true when written, false when preserved.
+ */
 export function writeDaemonProcessRecord(
   stateDir: string,
   port: number,
   record: DaemonProcessRecord,
-): void {
+  opts: WriteDaemonProcessRecordOptions = {},
+): boolean {
+  const isAlive = opts.isAlive ?? defaultIsAlive
+  const log = opts.log ?? ((line: string) => process.stderr.write(`${line}\n`))
+  const existing = readDaemonProcessRecord(stateDir, port)
+  if (existing && existing.pid !== record.pid && isAlive(existing.pid)) {
+    log(
+      `[runtime] not overwriting daemon process record for port ${port}: pid ${existing.pid} is still alive`,
+    )
+    return false
+  }
   try {
     mkdirSync(stateDir, { recursive: true })
     const complete: DaemonProcessRecord = {
@@ -156,8 +186,19 @@ export function writeDaemonProcessRecord(
       JSON.stringify(complete, null, 2) + "\n",
       { encoding: "utf8", mode: 0o600 },
     )
+    return true
   } catch {
     // best-effort: losing the record only disables the next start's reap
+    return false
+  }
+}
+
+/** Remove this daemon's record on a graceful shutdown; missing is a no-op. */
+export function unlinkDaemonProcessRecord(stateDir: string, port: number): void {
+  try {
+    unlinkSync(daemonProcessRecordPath(stateDir, port))
+  } catch {
+    // missing, or not ours to remove
   }
 }
 

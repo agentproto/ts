@@ -6895,6 +6895,7 @@ export {
   isBenignSocketOptionError,
   daemonProcessRecordPath,
   writeDaemonProcessRecord,
+  unlinkDaemonProcessRecord,
   readDaemonProcessRecord,
   resolveProcessGroupId,
   resolveBootTimeMs,
@@ -6902,6 +6903,7 @@ export {
   type CrashGuardHandlers,
   type CrashGuardOptions,
   type DaemonProcessRecord,
+  type WriteDaemonProcessRecordOptions,
   type ProcessGroupRow,
   type ReapOptions,
 } from "./process-guard.js"

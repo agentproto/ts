@@ -72,9 +72,14 @@ export function killTrackedChildTreesSync(
   const kill = opts.kill ?? defaultKill
   const isAlive = opts.isAlive ?? defaultIsAlive
 
-  const roots = registeredChildPids().filter(pid => pid !== process.pid && isAlive(pid))
+  // Snapshot every tracked root. Entries are dropped from the registry no
+  // matter whether they were alive: a dead-but-still-tracked pid (an `exit`
+  // that never reached us) must not survive to be signalled if the number is
+  // later reused.
+  const snapshot = registeredChildPids()
+  const roots = snapshot.filter(pid => pid !== process.pid && isAlive(pid))
   if (roots.length === 0) {
-    for (const pid of registeredChildPids()) tracked.delete(pid)
+    for (const pid of snapshot) tracked.delete(pid)
     return { roots: [], killed: [] }
   }
 
@@ -93,6 +98,19 @@ export function killTrackedChildTreesSync(
 
   if (graceMs > 0) sleepSync(graceMs)
 
+  // Re-walk from whatever survived the grace period: a descendant spawned
+  // inside that window is no longer under a pid we snapshotted, so it would
+  // otherwise escape. Cheap, and the process is already blocked here.
+  const survivors = [...members].filter(pid => pid !== process.pid && isAlive(pid))
+  if (survivors.length > 0) {
+    const fresh = list()
+    for (const pid of survivors) {
+      for (const child of descendantsOf(pid, fresh)) {
+        if (child !== process.pid) members.add(child)
+      }
+    }
+  }
+
   const killed: number[] = []
   for (const pid of members) {
     if (pid === process.pid) continue
@@ -101,9 +119,9 @@ export function killTrackedChildTreesSync(
     }
   }
 
-  // Roots are gone (or were SIGKILLed) , stop tracking them so a later
-  // call in the same process cannot signal a reused pid.
-  for (const pid of roots) tracked.delete(pid)
+  // Every tracked root from the snapshot is dealt with (killed or already
+  // gone), so drop them all and never signal a reused pid on a later call.
+  for (const pid of snapshot) tracked.delete(pid)
 
   return { roots, killed }
 }

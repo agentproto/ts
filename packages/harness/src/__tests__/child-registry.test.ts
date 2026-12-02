@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest"
+import { describe, it, expect, afterEach, vi } from "vitest"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import {
@@ -80,6 +80,22 @@ describe("child registry", () => {
 
   it("is a no-op when nothing is tracked", () => {
     expect(killTrackedChildTreesSync()).toEqual({ roots: [], killed: [] })
+  })
+
+  it("drops every tracked root after a teardown, alive or not", () => {
+    registerChildPid(111)
+    registerChildPid(222)
+    const kill = vi.fn(() => true)
+    const res = killTrackedChildTreesSync({
+      listProcesses: () => [],
+      // 111 is still alive, 222 already exited without an exit event.
+      isAlive: pid => pid === 111,
+      kill,
+      graceMs: 0,
+    })
+    expect(res.roots).toEqual([111])
+    expect(kill).toHaveBeenCalledWith(111, "SIGKILL")
+    expect(registeredChildPids()).toEqual([])
   })
 
   it.skipIf(isWindows)(
