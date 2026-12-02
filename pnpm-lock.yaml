@@ -4702,16 +4702,13 @@ importers:
         version: 1.9.0(zod@4.6.7)
       '@mastra/core':
         specifier: '>=1.0.0'
-        version: 1.86.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@6.0.339(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+        version: 1.86.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.0.178(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
       '@modelcontextprotocol/sdk':
         specifier: '>=1.31.0 <2'
         version: 1.32.2(zod@4.6.7)
       '@tanstack/react-query':
         specifier: '>=5.0.0'
         version: 5.108.4(@types/react@19.3.3)(react@19.3.1)
-      ai:
-        specifier: ^5.0.0 || ^6.0.0
-        version: 6.0.339(zod@4.6.7)
       ajv:
         specifier: ^8.20.0
         version: 8.20.0
@@ -4737,9 +4734,6 @@ importers:
       '@agentproto/acp':
         specifier: workspace:*
         version: link:../acp
-      '@agentproto/adapter-ai-sdk':
-        specifier: workspace:*
-        version: link:../../adapters/ai-sdk
       '@agentproto/adapter-mastra':
         specifier: workspace:*
         version: link:../../adapters/mastra
@@ -12406,60 +12400,6 @@ snapshots:
       - zod-openapi
       - zod-to-json-schema
 
-  '@mastra/core@1.86.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@6.0.339(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
-    dependencies:
-      '@a2a-js/sdk-v0_3': '@a2a-js/sdk@0.3.14(@bufbuild/protobuf@2.17.0)(express@5.3.0)'
-      '@a2a-js/sdk-v1': '@a2a-js/sdk@1.0.1(@bufbuild/protobuf@2.17.0)(express@5.3.0)'
-      '@ai-sdk/provider-utils-v6': '@ai-sdk/provider-utils@4.0.66(zod@4.6.7)'
-      '@ai-sdk/provider-utils-v7': '@ai-sdk/provider-utils@5.0.81(zod@4.6.7)'
-      '@ai-sdk/provider-v5': '@ai-sdk/provider@2.0.5'
-      '@ai-sdk/provider-v6': '@ai-sdk/provider@3.0.19'
-      '@ai-sdk/provider-v7': '@ai-sdk/provider@4.0.38'
-      '@isaacs/ttlcache': 2.1.5
-      '@lukeed/uuid': 2.0.1
-      '@mastra/schema-compat': 1.4.1(zod@4.6.7)
-      '@standard-schema/spec': 1.1.0
-      chat: 4.44.0(ai@6.0.339(zod@4.6.7))(zod@4.6.7)
-      croner: 10.0.1
-      dotenv: 17.4.2
-      execa: 9.6.1
-      fastq: 1.20.3
-      hono: 4.13.23
-      hono-openapi: 1.6.0(hono@4.13.23)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
-      ignore: 7.0.17
-      jpeg-js: 0.4.4
-      json-schema: 0.4.0
-      lru-cache: 11.5.4
-      p-map: 7.1.1
-      p-retry: 7.1.1
-      picomatch: 4.0.7
-      posthog-node: 5.74.0(@opentelemetry/api@1.10.0)
-      re2js: 2.10.0
-      ws: 8.23.1(bufferutil@4.2.0)
-      xxhash-wasm: 1.1.0
-      yaml: 2.9.1
-      zod: 4.6.7
-    transitivePeerDependencies:
-      - '@bufbuild/protobuf'
-      - '@grpc/grpc-js'
-      - '@opentelemetry/api'
-      - '@react-email/render'
-      - '@valibot/to-json-schema'
-      - ai
-      - arktype
-      - bufferutil
-      - effect
-      - express
-      - rxjs
-      - supports-color
-      - sury
-      - typebox
-      - utf-8-validate
-      - valibot
-      - workflow
-      - zod-openapi
-      - zod-to-json-schema
-
   '@mastra/core@1.86.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.0.178(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
     dependencies:
       '@a2a-js/sdk-v0_3': '@a2a-js/sdk@0.3.14(@bufbuild/protobuf@2.17.0)(express@5.3.0)'
@@ -13506,22 +13446,6 @@ snapshots:
   character-entities@2.0.2: {}
 
   chardet@2.2.0: {}
-
-  chat@4.44.0(ai@6.0.339(zod@4.6.7))(zod@4.6.7):
-    dependencies:
-      '@chat-adapter/catalog': 4.44.0
-      '@workflow/serde': 4.1.0-beta.2
-      mdast-util-to-string: 4.0.0
-      remark-gfm: 4.0.1
-      remark-parse: 11.0.0
-      remark-stringify: 11.0.0
-      remend: 1.5.1
-      unified: 11.0.5
-    optionalDependencies:
-      ai: 6.0.339(zod@4.6.7)
-      zod: 4.6.7
-    transitivePeerDependencies:
-      - supports-color
 
   chat@4.44.0(ai@7.0.178(zod@4.6.7))(zod@4.6.7):
     dependencies:

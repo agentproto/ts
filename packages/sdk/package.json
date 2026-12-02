@@ -76,11 +76,6 @@
       "import": "./dist/mastra.mjs",
       "default": "./dist/mastra.mjs"
     },
-    "./ai-sdk": {
-      "types": "./dist/ai-sdk.d.ts",
-      "import": "./dist/ai-sdk.mjs",
-      "default": "./dist/ai-sdk.mjs"
-    },
     "./embed/browser": {
       "types": "./dist/embed/browser.d.ts",
       "import": "./dist/embed/browser.mjs",
@@ -124,7 +119,6 @@
   "peerDependencies": {
     "@mastra/core": ">=1.0.0",
     "@tanstack/react-query": ">=5.0.0",
-    "ai": "^5.0.0 || ^6.0.0",
     "react": ">=18.0.0"
   },
   "peerDependenciesMeta": {
@@ -134,16 +128,12 @@
     "@tanstack/react-query": {
       "optional": true
     },
-    "ai": {
-      "optional": true
-    },
     "react": {
       "optional": true
     }
   },
   "devDependencies": {
     "@agentproto/acp": "workspace:*",
-    "@agentproto/adapter-ai-sdk": "workspace:*",
     "@agentproto/adapter-mastra": "workspace:*",
     "@agentproto/agent": "workspace:*",
     "@agentproto/agent-runtime": "workspace:*",

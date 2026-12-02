@@ -14,7 +14,6 @@ export const ENTRIES = {
   client: "src/client.ts",
   "client/react": "src/client-react.ts",
   mastra: "src/mastra.ts",
-  "ai-sdk": "src/ai-sdk.ts",
   "embed/browser": "src/embed/browser.ts",
   "embed/workflow": "src/embed/workflow.ts",
   "embed/pairing": "src/embed/pairing.ts",

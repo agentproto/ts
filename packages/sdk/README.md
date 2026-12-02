@@ -30,7 +30,6 @@ npm i @agentproto/sdk
 | `@agentproto/sdk/client` | app UIs (`window.McpApp` bridge) | the bridge client |
 | `@agentproto/sdk/client/react` | app UIs in React | TanStack Query hooks |
 | `@agentproto/sdk/mastra` | Mastra users | agentproto tool to Mastra `createTool` |
-| `@agentproto/sdk/ai-sdk` | Vercel AI SDK users | agentproto tool to AI SDK `tool` |
 
 ### Experimental: embedding (`/embed/*`)
 
@@ -50,7 +49,6 @@ copy of. Optional peers, needed only by the subpath that uses them:
 
 - `react`, `@tanstack/react-query`: `/client/react`
 - `@mastra/core`: `/mastra`
-- `ai`: `/ai-sdk`
 
 ## How it is built
 
