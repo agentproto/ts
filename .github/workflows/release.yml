@@ -141,6 +141,7 @@ jobs:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
 
       # Last gate before `changeset publish`: no published file (source map
       # contents included) may carry an absolute local path or a user name.
@@ -306,6 +307,7 @@ jobs:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
 
       - name: Publish versions the changesets action skipped
         id: publish-missed
@@ -361,6 +363,7 @@ jobs:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
 
       - name: Package + publish VS Code extension
         if: always() && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)

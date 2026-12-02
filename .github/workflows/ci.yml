@@ -221,6 +221,14 @@ jobs:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          # turbo.json sets remoteCache.signature: every artifact is HMAC-signed
+          # with this key on upload and verified on download, so an artifact
+          # written by anything without the key (the cache host itself, a leaked
+          # TURBO_TOKEN) is a miss, never replayed. The cache server only stores
+          # the tags and does not hold the key. A fork PR gets neither secret:
+          # it neither reads nor writes the remote cache. Every step that has
+          # TURBO_TOKEN carries this key too.
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
           TURBO_SCM_BASE: origin/main
 
       # A published file (a source map's embedded `sourcesContent` included)
@@ -259,6 +267,7 @@ jobs:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
           TURBO_SCM_BASE: origin/main
 
       # The root `pretest` hook (package.json) runs this doc-coverage check
@@ -571,6 +580,7 @@ jobs:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
           TURBO_SCM_BASE: origin/main
 
       # PRs run only the affected tests through turbo. Everything else
@@ -603,6 +613,7 @@ jobs:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
           TURBO_SCM_BASE: origin/main
           VITEST_MAX_WORKERS: 3
           E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
@@ -663,6 +674,7 @@ jobs:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
           TURBO_SCM_BASE: origin/main
 
       - name: Run the storage contract cases on Postgres, two connections
@@ -688,6 +700,7 @@ jobs:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
           TURBO_SCM_BASE: origin/main
 
       - name: Run the billing-postgres tests on Postgres
@@ -1385,6 +1398,7 @@ jobs:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
           TURBO_SCM_BASE: origin/main
         run: |
           pnpm install --frozen-lockfile
@@ -3163,6 +3177,7 @@ jobs:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
           TURBO_SCM_BASE: origin/main
         run: |
           pnpm install --frozen-lockfile
