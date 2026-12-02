@@ -53,6 +53,7 @@ import {
   isAppServiceSupervised,
 } from "./app-service-process.js"
 import { isOnDemandService, onDemandServiceState, startOnDemandService } from "./app-service-on-demand.js"
+import { applyAppImportBinding, releaseAppImportBinding, type ImportStore } from "./app-import-binding.js"
 import { prefixPrompt, projectAgentToSpawn, type AgentProjectionCaps } from "./agent-projection.js"
 import { buildAppBoundary } from "./app-boundary.js"
 import type { AppReadGrantResolver } from "./app-read-grants.js"
@@ -1595,6 +1596,9 @@ export interface RegisterAppToolsOptions {
    *  `app_resync` with changes, `app_uninstall`) so the host can invalidate
    *  cached internal tool servers. */
   onAppsChanged?: () => void
+  /** Where the imported MCP servers live. When set, an install binds the app to the imports it names
+   *  (`app-import-binding.ts`) and an uninstall releases them. Absent = no binding. */
+  importStore?: ImportStore
   /** Dispatch a daemon tool call by name — same in-process caller
    *  `dispatchTool` in index.ts wires to routines/cron. Backs `app_tool_call`
    *  for every tool id NOT prefixed `imported:`. Omitted → `app_tool_call`
@@ -2148,9 +2152,13 @@ function installPayload(result: {
   record: object
   services?: AppServiceInstallReport
   unmetRequires?: UnmetRequirement[]
+  importBinding?: { bound: string[]; warnings: string[] }
 }): object {
   return {
     ...result.record,
+    ...(result.importBinding && (result.importBinding.bound.length > 0 || result.importBinding.warnings.length > 0)
+      ? { importBinding: result.importBinding }
+      : {}),
     ...(result.services !== undefined ? { services: result.services } : {}),
     ...(result.unmetRequires !== undefined ? { unmetRequires: result.unmetRequires } : {}),
   }
@@ -2708,6 +2716,18 @@ export function registerAppTools(
       ...(opts.persist !== undefined ? { persist: opts.persist } : {}),
     })
 
+  /** Bind the installed app to the imports it names (best effort: a failure is a warning, never a failed install). */
+  const bindImportsAfterInstall = async (
+    record: InstalledApp,
+  ): Promise<{ bound: string[]; warnings: string[] } | undefined> => {
+    if (!opts.importStore) return undefined
+    try {
+      return await applyAppImportBinding(opts.importStore, record)
+    } catch (err) {
+      return { bound: [], warnings: [`could not bind "${record.appId}" to its imports: ${err instanceof Error ? err.message : String(err)}`] }
+    }
+  }
+
   const ensureServices: NonNullable<PerformInstallOptions["ensureServices"]> = buildAppServiceEnsurer({
     registry,
     serviceStore,
@@ -2901,8 +2921,9 @@ export function registerAppTools(
           ensureServices,
         })
         if (!result.ok) return errorResult(`app_install: ${result.error}`)
+        const importBinding = await bindImportsAfterInstall(result.record)
         opts.onAppsChanged?.()
-        return textResult(installPayload(result))
+        return textResult(installPayload({ ...result, ...(importBinding ? { importBinding } : {}) }))
       }
       if ("url" in input && isAgentappUrl(input.url)) {
         if (input.ref !== undefined || input.subdir !== undefined || input.sha !== undefined) {
@@ -2935,8 +2956,9 @@ export function registerAppTools(
         input.catalogUrl,
       )
       if (!result.ok) return errorResult(`app_install: ${result.error}`)
+      const importBinding = await bindImportsAfterInstall(result.record)
       opts.onAppsChanged?.()
-      return textResult(installPayload(result))
+      return textResult(installPayload({ ...result, ...(importBinding ? { importBinding } : {}) }))
     },
   )
 
@@ -2993,6 +3015,7 @@ export function registerAppTools(
               catalogRef.url,
             )
             if (!updated.ok) return errorResult(`app_resync: ${updated.error}`)
+            const importBinding = await bindImportsAfterInstall(updated.record)
             opts.onAppsChanged?.()
             const nextPin = updated.record.source
             return textResult({
@@ -3002,6 +3025,7 @@ export function registerAppTools(
               to: nextPin?.kind === "git" ? nextPin.sha : nextPin?.kind === "agentapp" ? nextPin.sha256 : fromPin,
               catalogUrl: tracked.catalogUrl,
               ...(updated.record.version !== undefined ? { version: updated.record.version } : {}),
+              ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}),
             })
           }
           // Catalog unreachable/stale or entry gone: fall back to the pinned source below.
@@ -3036,10 +3060,17 @@ export function registerAppTools(
           source.catalogId?.url,
         )
         if (!result.ok) return errorResult(`app_resync: ${result.error}`)
+        const importBinding = await bindImportsAfterInstall(result.record)
         opts.onAppsChanged?.()
         const next = result.record.source
         const to = next?.kind === "git" ? next.sha : next?.kind === "agentapp" ? next.sha256 : from
-        return textResult({ appId: result.record.appId, changed: true, from, to })
+        return textResult({
+          appId: result.record.appId,
+          changed: true,
+          from,
+          to,
+          ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}),
+        })
       } catch (err) {
         return errorResult(`app_resync: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -3799,6 +3830,8 @@ export function registerAppTools(
         })
         if (!installResult.ok) return errorResult(`app_apply: ${installResult.error}`)
         installed = installResult.record
+        await bindImportsAfterInstall(installed)
+        opts.onAppsChanged?.()
       } else if (!installed) {
         return errorResult(
           `app_apply: app "${input.appId}" is not installed. Either call app_install first or provide a 'dir' parameter.`,
@@ -4118,6 +4151,11 @@ export function registerAppTools(
         ...(opts.serviceExposer ? { exposer: opts.serviceExposer } : {}),
       })
       await unregisterAppWorkspace(removed.appId, opts.workspacesConfigPath)
+      if (opts.importStore) {
+        await releaseAppImportBinding(opts.importStore, removed.appId).catch(err =>
+          console.warn(`[app-imports] could not release imports of "${removed.appId}": ${err instanceof Error ? err.message : String(err)}`),
+        )
+      }
       opts.onAppsChanged?.()
       return textResult({ appId: removed.appId, ...(killedServices.length > 0 ? { services: killedServices } : {}) })
     },

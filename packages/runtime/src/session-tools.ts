@@ -85,6 +85,7 @@ import type { CronScheduler } from "./cron-scheduler.js"
 import {
   loadImportedMcps,
   saveImportedMcps,
+  withImportsLock,
   addImportWithSecrets,
   removeImport,
   sessionsUsingMcpImport,
@@ -3896,18 +3897,21 @@ export function registerSessionTools(
             isError: true,
           }
         }
-        const cfg = await loadImportedMcps()
-        const added = await addImportWithSecrets(
-          cfg,
-          {
-            snapshot,
-            ...(input.alias ? { alias: input.alias } : {}),
-            ...(input.allowTools ? { allowTools: input.allowTools } : {}),
-            ...(input.callTimeoutMs !== undefined ? { callTimeoutMs: input.callTimeoutMs } : {}),
-          },
-          getMcpCredentialDeps()
-        )
-        await saveImportedMcps(added.config)
+        const added = await withImportsLock(async () => {
+          const cfg = await loadImportedMcps()
+          const out = await addImportWithSecrets(
+            cfg,
+            {
+              snapshot,
+              ...(input.alias ? { alias: input.alias } : {}),
+              ...(input.allowTools ? { allowTools: input.allowTools } : {}),
+              ...(input.callTimeoutMs !== undefined ? { callTimeoutMs: input.callTimeoutMs } : {}),
+            },
+            getMcpCredentialDeps()
+          )
+          await saveImportedMcps(out.config)
+          return out
+        })
         // Re-importing an existing id may leave an unchanged snapshot, so
         // `ensureCurrent`'s snapshot comparison keeps the old pooled client
         // and its stale tool cache. Drop it explicitly so the next read

@@ -291,6 +291,16 @@ export async function loadImportedMcps(
   return normalize(parsed)
 }
 
+let importsLock: Promise<unknown> = Promise.resolve()
+
+/** Run a load-modify-save of the imports file one at a time (in this daemon), so two writers
+ *  (an install binding an app, `mcp_import`) cannot overwrite each other's change. */
+export function withImportsLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = importsLock.then(fn, fn)
+  importsLock = run.catch(() => undefined)
+  return run
+}
+
 export async function saveImportedMcps(
   config: ImportedMcpsConfig,
   path: string = IMPORTED_MCPS_PATH()

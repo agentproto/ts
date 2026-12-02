@@ -339,7 +339,7 @@ import { createEventRing } from "./event-ring.js"
 import { createWebhookNotifier } from "./webhook-notifier.js"
 import { createImportedCallGuard } from "./imported-call-gate.js"
 import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
-import { IMPORTED_MCPS_PATH, loadImportedMcps } from "./mcp-imports.js"
+import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps, withImportsLock } from "./mcp-imports.js"
 import { resolveImportConnection } from "./mcp-import-resolve.js"
 import { sessionHoldsApproval } from "./approvals/session-hold.js"
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
@@ -5266,8 +5266,10 @@ export async function createGateway(
       registry: sessions,
       listRegisteredToolIds,
       appRegistry,
+      importStore: { load: () => loadImportedMcps(), save: config => saveImportedMcps(config), lock: withImportsLock },
       onAppsChanged: () => {
         invalidateInternalToolServer()
+        void mcpProxy.connectAppImports().catch(() => {})
         // An app's events and bundled `on:` maps follow install and uninstall.
         // Reconcile re-reads routines too (their onReconciled rescans and refreshes the wiring).
         void routineRegistrar.reconcile().catch(() => {})

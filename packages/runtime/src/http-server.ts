@@ -306,6 +306,7 @@ import type { HarnessCapabilities, HookCapabilityView } from "@agentproto/provid
 import {
   loadImportedMcps,
   saveImportedMcps,
+  withImportsLock,
   addImportWithSecrets,
   parseCallTimeoutInput,
   MIN_CALL_TIMEOUT_MS,
@@ -5732,17 +5733,20 @@ export async function startHttpServer(
             )
             return
           }
-          const cfg = await loadImportedMcps()
-          const added = await addImportWithSecrets(
-            cfg,
-            {
-              snapshot,
-              ...(body.alias ? { alias: body.alias } : {}),
-              ...(callTimeout.value !== undefined ? { callTimeoutMs: callTimeout.value } : {}),
-            },
-            getMcpCredentialDeps()
-          )
-          await saveImportedMcps(added.config)
+          const added = await withImportsLock(async () => {
+            const cfg = await loadImportedMcps()
+            const out = await addImportWithSecrets(
+              cfg,
+              {
+                snapshot,
+                ...(body.alias ? { alias: body.alias } : {}),
+                ...(callTimeout.value !== undefined ? { callTimeoutMs: callTimeout.value } : {}),
+              },
+              getMcpCredentialDeps()
+            )
+            await saveImportedMcps(out.config)
+            return out
+          })
           res.writeHead(201, { "content-type": "application/json" })
           res.end(
             JSON.stringify(
