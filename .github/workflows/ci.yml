@@ -19,12 +19,14 @@ on:
 #   - fast deterministic jobs (hygiene/changeset) may cancel
 #   - build-and-test does NOT cancel (see its concurrency comment — the
 #     parallel reviewer's changeset push must not kill the running build)
-#   - pr-review NEVER cancels — wait for it to finish
+#   - pr-review NEVER cancels — wait for it to finish; neither does
+#     review-gate, its second half ("Agentic review"), which waits for
+#     build-and-test through `needs` instead of polling it from a runner
 #   - pr-fix is opt-in (label `agentflow:autofix` or repo variable
 #     AGENTFLOW_AUTOFIX=true); it has its own serialized group and runs after
 #     pr-review via needs. Without the opt-in the review stays comments-only and
 #     a fix is requested by hand with `/fix` (agent-command.yml)
-#   - auto-merge runs after pr-review and build-and-test via needs
+#   - auto-merge runs after review-gate and build-and-test via needs
 
 jobs:
   # On `synchronize` pushes only: skip the ~15min Build+test job when the
@@ -141,7 +143,7 @@ jobs:
   #                   service, two connections over one database
   #   build-and-test  a tiny aggregate that KEEPS the name "Build + test" and
   #                   the id `build-and-test`: increment-guard's prior-green
-  #                   lookup, pr-review's "Wait for Build + test", auto-merge's
+  #                   lookup, review-gate's `needs`, auto-merge's
   #                   `needs`, and scripts/maintainer.mjs all key on that name.
   #
   # All three carry the same gate as before: only a literal skip_build=='true'
@@ -434,6 +436,11 @@ jobs:
       # prompt branches in entry.mjs) and the shared CAS push prompts: a
       # `pnpm test`-only gate would miss these files entirely (they live outside
       # packages/**/adapters/**).
+      # Guards the pr-review / review-gate split (the reviewer never polls the
+      # build; "Agentic review" waits for it through `needs`).
+      - name: Run review-gate workflow tests
+        run: node --test scripts/review-gate-workflow.test.mjs
+
       - name: Run pr-review entry tests
         run: node --test .github/agentproto-workflows/pr-review/entry.test.mjs .github/agentproto-workflows/pr-review-supervised/entry.test.mjs .github/agentproto-workflows/pr-review-supervised/default-inputs.test.mjs .github/agentproto-workflows/lib/sandbox-agent.test.mjs .github/actions/agentproto-run/crash-signals.test.mjs .github/actions/agentproto-run/credential-rotation.test.mjs scripts/lib/tools.test.mjs scripts/workflow-env.test.mjs
 
@@ -907,21 +914,22 @@ jobs:
   # claim that it compiles). The two SIDE EFFECTS that could move the merge
   # forward — pushing the changeset commit and posting the green "Agentic
   # review" status on HEAD — are still held until THIS run's build-and-test
-  # is success or skipped (see the "Wait for Build + test" step), so a red
-  # build still can't green-light a merge. The reviewer writes the changeset;
+  # is success or skipped: they live in review-gate (the "Agentic review"
+  # job), which `needs` both jobs, so a red build still can't green-light a
+  # merge and no runner sits polling the build. The reviewer writes the changeset;
   # the changeset commit re-triggers CI so the "Agentic review" check lands
   # on the new HEAD (Part A makes that re-run idempotent — no second
   # changeset commit is produced).
   pr-review:
-    name: Agentic review
+    name: Agentic review (reviewer)
     runs-on: ubuntu-latest
     # No `needs: [build-and-test]` here — that dependency was what serialized
     # the review behind a ~15min build. The review now starts immediately.
     # The `always()` workaround is also gone: with no upstream `needs`,
     # there is nothing to `always()` against. `increment-guard` leaving
     # build-and-test `skipped` (chore-only increment on an already-green
-    # build) is handled inside the wait step — `skipped` counts as success
-    # for the wait (see "Wait for Build + test"), so the changeset still lands.
+    # build) is handled in review-gate — `skipped` counts as success there
+    # (see its "Build + test verdict" step), so the changeset still lands.
     if: |
       github.event_name == 'pull_request' &&
       !startsWith(github.event.pull_request.title, 'chore(release):')
@@ -934,14 +942,29 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-review
       cancel-in-progress: false
+    # Handed to review-gate (the "Agentic review" job), which runs the steps
+    # that must wait for the build.
     outputs:
-      final_head: ${{ steps.finalhead.outputs.sha }}
+      bypass__skip: ${{ steps.bypass.outputs.skip }}
+      cliver__auth_mode: ${{ steps.cliver.outputs.auth-mode }}
+      headsha__sha: ${{ steps.headsha.outputs.sha }}
+      prstate__skip: ${{ steps.prstate.outputs.skip }}
+      reviewer__artifacts: ${{ steps.reviewer.outputs.artifacts }}
+      reviewer__auth_mode: ${{ steps.reviewer.outputs.auth-mode }}
+      reviewer__outcome: ${{ steps.reviewer.outputs.outcome }}
+      reviewer__provenance: ${{ steps.reviewer.outputs.provenance }}
+      reviewer_agentproto__status: ${{ steps.reviewer-agentproto.outputs.status }}
+      reviewer_agentproto__summary: ${{ steps.reviewer-agentproto.outputs.summary }}
+      reviewer_agentproto__summary_title: ${{ steps.reviewer-agentproto.outputs.summary-title }}
+      reviewer_agentproto__summary_verdict: ${{ steps.reviewer-agentproto.outputs.summary-verdict }}
+      reviewer_agentproto_fallback__summary_verdict: ${{ steps.reviewer-agentproto-fallback.outputs.summary-verdict }}
+      reviewer_agentproto_opencode__summary_verdict: ${{ steps.reviewer-agentproto-opencode.outputs.summary-verdict }}
+      handover__bytes: ${{ steps.handover.outputs.bytes }}
     permissions:
-      contents: write       # push generated changeset back to the branch
+      contents: write       # the reviewer lanes push their scratch branch
       pull-requests: write  # post review + comments
-      checks: write         # post the supervised stage summary as a check run
-      statuses: write       # post explicit commit-status on HEAD after push
-      actions: read         # "Wait for Build + test" polls this run's jobs
+      checks: write
+      statuses: write
     steps:
       - uses: actions/checkout@v5 # bootstrap: load the local composite action
 
@@ -2163,79 +2186,197 @@ jobs:
             echo "__ARTIFACTS_EOF__"
           } >> "$GITHUB_OUTPUT"
 
-      # Hold the side effects until THIS run's Build + test is success or
-      # skipped. The review analysis above already ran — that's the whole
-      # point of parallelizing. What must NOT happen is pushing a changeset
-      # or posting a green "Agentic review" status while the build is still
-      # running (or red): the changeset push re-triggers CI, and the status
-      # is what the merge gate trusts, so both wait on the build verdict.
-      #
-      # Poll the build-and-test JOB of this run (github.run_id) rather than
-      # `gh run watch` on the whole run: pr-review IS part of this run, so
-      # watching the run would deadlock on our own job. `skipped` counts as
-      # success — that's the increment-guard chore-increment case, where the
-      # build was legitimately skipped and the review must proceed exactly
-      # as if it had passed.
-      #
-      # A red / cancelled / timed-out build sets build_ok=false: the
-      # changeset is withheld and the "Agentic review" status is downgraded
-      # to neutral (see the gate step), but the review CONTENT is still
-      # posted — a broken build doesn't invalidate the review's opinion.
-      # Each piece behind Build + test has a 15m timeout (the aggregate itself
-      # 5m), so 30m of polling is generous headroom for queue delay + a slow run without ever holding the
-      # merge hostage indefinitely.
-      - name: Wait for Build + test
-        id: buildwait
+      # The build verdict is waited for by the `Agentic review` job below
+      # (review-gate, `needs: [pr-review, build-and-test]`), not here: polling
+      # it from this job held a runner idle for 3.6 min at median (2,727
+      # runner-minutes in 14 days) while the repo sits at its 20 concurrent-
+      # job cap. Everything that must wait for the build (the changeset and
+      # supervised-fix commits, the review verification and the "Agentic
+      # review" status) runs there. Hand it what this job produced: the step
+      # outputs above (job outputs) and the reviewer's working tree, as a
+      # binary patch against the reviewed commit (a supervised fixer's edits,
+      # a changeset a host-placed reviewer wrote).
+      - name: Hand the reviewer's working tree to the Agentic review job
+        id: handover
         if: |
           steps.prstate.outputs.skip != 'true' &&
           steps.bypass.outputs.skip != 'true'
-        timeout-minutes: 35
+        env:
+          HEAD_SHA: ${{ steps.headsha.outputs.sha }}
+        run: |
+          git add -A
+          git diff --cached --binary "$HEAD_SHA" > "$RUNNER_TEMP/reviewer-tree.patch"
+          BYTES=$(wc -c < "$RUNNER_TEMP/reviewer-tree.patch" | tr -d ' ')
+          echo "Reviewer working tree vs $HEAD_SHA: $BYTES bytes"
+          git diff --cached --stat "$HEAD_SHA" | tail -20
+          echo "bytes=$BYTES" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the reviewer's working tree
+        if: steps.handover.outputs.bytes != '' && steps.handover.outputs.bytes != '0'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reviewer-tree-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reviewer-tree.patch
+          retention-days: 3
+
+      # Sweep the reviewer's per-PR scratch branch. The sandbox bootstrap fetches
+      # the PR head into a LOCAL branch named `pr-<N>`
+      # (.github/agentproto-workflows/lib/sandbox-agent.mjs) — the CI paths push
+      # the changeset to the real head branch, never `pr-<N>`, but ad-hoc/local
+      # lane runs that push the scratch branch leak an orphan `origin/pr-<N>` that
+      # never becomes a PR and lingers. This deterministic sweep deletes it after
+      # review: idempotent (no-op when absent) and guarded so it can never touch a
+      # real head branch that happens to be named `pr-<N>`. Runs even when the PR
+      # already merged (that's when the orphan most needs pruning), so it uses the
+      # always-present GITHUB_TOKEN rather than the skip-gated App token.
+      - name: Prune reviewer scratch branch
+        if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
-          build_ok=false
-          build_result="unknown"
-          errors=0
-          deadline=$((SECONDS + 1800))
-          while [ "$SECONDS" -lt "$deadline" ]; do
-            if ! JOBS=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs" 2>/dev/null); then
-              errors=$((errors + 1))
-              if [ "$errors" -ge 5 ]; then
-                echo "::warning::gh api for this run's jobs failed 5x — giving up on the build wait (treating as not-ok)."
-                build_result="api-error"
-                break
-              fi
-              sleep 15
-              continue
-            fi
-            errors=0
-            # Same --paginate + `jq -s` recipe as the postcheck step — a
-            # naive `--paginate --jq` evaluates per page and can miscount.
-            JOB=$(printf '%s' "$JOBS" \
-              | jq -s '[.[].jobs[]?] | map(select(.name == "Build + test")) | sort_by(.id) | last // {}')
-            CONCLUSION=$(printf '%s' "$JOB" | jq -r '.conclusion // empty')
-            case "$CONCLUSION" in
-              success)
-                build_ok=true; build_result="success"; break ;;
-              skipped)
-                build_ok=true; build_result="skipped"; break ;;
-              failure|cancelled|timed_out)
-                build_result="$CONCLUSION"; break ;;
-            esac
-            sleep 30
-          done
-          if [ "$build_ok" = "true" ]; then
-            echo "Build + test $build_result — proceeding with changeset + status."
+          SCRATCH="pr-$PR_NUMBER"
+          if [ "$SCRATCH" = "$HEAD_REF" ]; then
+            echo "Head branch is literally $SCRATCH — refusing to delete a real PR head."
+            exit 0
+          fi
+          # One idempotent call: DELETE the ref (plural `git/refs/{ref}` — the
+          # canonical delete endpoint). A missing ref returns 404/422 → non-zero
+          # → the else branch, so this needs no separate existence pre-check
+          # (which would also have to use the SINGULAR `git/ref/{ref}` GET form,
+          # an easy-to-misread inconsistency).
+          if gh api -X DELETE "repos/${{ github.repository }}/git/refs/heads/$SCRATCH" >/dev/null 2>&1; then
+            echo "Pruned orphan scratch branch $SCRATCH."
           else
-            echo "Build + test is $build_result — withholding changeset and downgrading status to neutral."
+            echo "No scratch branch $SCRATCH — nothing to prune (or already gone)."
+          fi
+
+  # The second half of the agentic review: everything that must wait for
+  # THIS run's Build + test. GitHub starts it when both pr-review and
+  # build-and-test are done, so no runner sits polling the build. It keeps
+  # the name "Agentic review" (the check run the ruleset requires, next to
+  # the commit status of the same name posted below) and the timing of the
+  # old single job: green only once the build verdict is in.
+  #
+  # Hold the side effects until the build is success or skipped: pushing a
+  # changeset re-triggers CI, and the status is what the merge gate trusts.
+  # `skipped` counts as success: that's the increment-guard chore-increment
+  # case, where the build was legitimately skipped and the review must
+  # proceed exactly as if it had passed. A red / cancelled build sets
+  # build_ok=false: the changeset is withheld and the "Agentic review" status
+  # is downgraded (see the gate step), but the review CONTENT was already
+  # posted by pr-review: a broken build doesn't invalidate its opinion.
+  review-gate:
+    name: Agentic review
+    runs-on: ubuntu-latest
+    needs: [pr-review, build-and-test]
+    # !cancelled(): build-and-test may be red or skipped and this job must
+    # still run (to withhold the changeset and post the downgraded status).
+    # It also runs when the reviewer job failed, and then fails itself: a
+    # SKIPPED required check counts as passing, so skipping here would let a
+    # PR whose review crashed merge. Same conditions as pr-review otherwise.
+    if: |
+      !cancelled() &&
+      github.event_name == 'pull_request' &&
+      !startsWith(github.event.pull_request.title, 'chore(release):') &&
+      needs.pr-review.result != 'skipped'
+    # Own serialized group, like pr-review: never cancel a run that may be
+    # mid-push of a changeset.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-review-gate
+      cancel-in-progress: false
+    outputs:
+      final_head: ${{ steps.finalhead.outputs.sha }}
+    permissions:
+      contents: write       # push generated changeset back to the branch
+      pull-requests: write  # read the review decision, comment parked work
+      checks: write         # post the supervised stage summary as a check run
+      statuses: write       # post explicit commit-status on HEAD after push
+    steps:
+      # The old single job was red when the reviewer half failed; keep that.
+      - name: Require the reviewer job to have succeeded
+        if: needs.pr-review.result != 'success'
+        env:
+          REVIEWER_RESULT: ${{ needs.pr-review.result }}
+        run: |
+          echo "::error::The agentic reviewer job ended '$REVIEWER_RESULT': no verified review, so no green Agentic review."
+          exit 1
+
+      - uses: actions/checkout@v5 # bootstrap: load the local composite action
+        if: needs.pr-review.outputs.prstate__skip != 'true'
+      - uses: ./.github/actions/agent-setup
+        id: setup
+        if: needs.pr-review.outputs.prstate__skip != 'true'
+        with:
+          app-id: ${{ vars.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          fallback-token: ${{ secrets.GITHUB_TOKEN }}
+          pnpm: 'true'
+
+      - name: Build git-cas
+        if: needs.pr-review.outputs.prstate__skip != 'true'
+        run: pnpm install --frozen-lockfile --filter @agentproto/git-cas... && pnpm --filter @agentproto/git-cas build
+
+      # Stand on the commit the reviewer reviewed (the branch may have moved
+      # since: the CAS pushes below then park, as before) and restore the
+      # reviewer's working tree on top of it.
+      - name: Check out the reviewed commit
+        if: needs.pr-review.outputs.prstate__skip != 'true'
+        env:
+          HEAD_SHA: ${{ needs.pr-review.outputs.headsha__sha }}
+        run: |
+          [ -n "$HEAD_SHA" ] || { echo "::error::pr-review handed over no reviewed sha."; exit 1; }
+          git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null || git fetch --quiet origin "$HEAD_SHA"
+          git checkout --quiet --detach "$HEAD_SHA"
+          echo "On the reviewed commit $HEAD_SHA."
+
+      - name: Download the reviewer's working tree
+        if: |
+          needs.pr-review.outputs.prstate__skip != 'true' &&
+          needs.pr-review.outputs.bypass__skip != 'true' &&
+          needs.pr-review.outputs.handover__bytes != '' &&
+          needs.pr-review.outputs.handover__bytes != '0'
+        uses: actions/download-artifact@v4
+        with:
+          name: reviewer-tree-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reviewer-tree
+
+      - name: Restore the reviewer's working tree
+        if: |
+          needs.pr-review.outputs.prstate__skip != 'true' &&
+          needs.pr-review.outputs.bypass__skip != 'true' &&
+          needs.pr-review.outputs.handover__bytes != '' &&
+          needs.pr-review.outputs.handover__bytes != '0'
+        run: |
+          git apply --binary "$RUNNER_TEMP/reviewer-tree/reviewer-tree.patch"
+          git status --short | tail -20
+
+      # Same outputs as the old in-job "Wait for Build + test" step, read from
+      # `needs` instead of polling: GitHub only starts this job once
+      # build-and-test has finished.
+      - name: Build + test verdict
+        id: buildwait
+        if: |
+          needs.pr-review.outputs.prstate__skip != 'true' &&
+          needs.pr-review.outputs.bypass__skip != 'true'
+        env:
+          BUILD_RESULT: ${{ needs.build-and-test.result }}
+        run: |
+          case "$BUILD_RESULT" in
+            success|skipped) build_ok=true ;;
+            *) build_ok=false ;;
+          esac
+          if [ "$build_ok" = "true" ]; then
+            echo "Build + test $BUILD_RESULT — proceeding with changeset + status."
+          else
+            echo "Build + test is $BUILD_RESULT — withholding changeset and downgrading status to neutral."
           fi
           echo "build_ok=$build_ok" >> "$GITHUB_OUTPUT"
-          echo "build_result=$build_result" >> "$GITHUB_OUTPUT"
+          echo "build_result=$BUILD_RESULT" >> "$GITHUB_OUTPUT"
           {
             echo "### Build + test gate"
-            echo "- result: $build_result"
+            echo "- result: $BUILD_RESULT"
             echo "- changeset commit: $([ "$build_ok" = "true" ] && echo pushed || echo withheld)"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -2253,10 +2394,10 @@ jobs:
       - name: Commit supervised review fixes
         id: fixes
         if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true' &&
+          needs.pr-review.outputs.prstate__skip != 'true' &&
+          needs.pr-review.outputs.bypass__skip != 'true' &&
           steps.buildwait.outputs.build_ok == 'true' &&
-          steps.reviewer-agentproto.outputs.status == 'done' &&
+          needs.pr-review.outputs.reviewer_agentproto__status == 'done' &&
           (vars.AGENTFLOW_AUTOFIX == 'true' || contains(github.event.pull_request.labels.*.name, 'agentflow:autofix'))
         continue-on-error: true
         env:
@@ -2285,7 +2426,7 @@ jobs:
           echo "committed=true" >> "$GITHUB_OUTPUT"
           node scripts/agentflow/bot-push.mjs push \
             --branch "$HEAD_REF" \
-            --expect "${{ steps.headsha.outputs.sha }}" \
+            --expect "${{ needs.pr-review.outputs.headsha__sha }}" \
             --pr "$PR_NUMBER" \
             --step "the supervised fix" \
             --patch-dir .agentflow-park
@@ -2319,8 +2460,8 @@ jobs:
         # skipped (buildwait.build_ok) — a red build must not get a
         # changeset commit that re-triggers CI onto a broken tree.
         if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true' &&
+          needs.pr-review.outputs.prstate__skip != 'true' &&
+          needs.pr-review.outputs.bypass__skip != 'true' &&
           steps.buildwait.outputs.build_ok == 'true' &&
           steps.fixes.outputs.cas_outcome != 'head_moved'
         id: changeset
@@ -2389,7 +2530,7 @@ jobs:
             echo "committed=true" >> "$GITHUB_OUTPUT"
             EXPECTED="${{ steps.fixes.outputs.cas_to }}"
             if [ "${{ steps.fixes.outputs.cas_outcome }}" != "pushed" ] || [ -z "$EXPECTED" ]; then
-              EXPECTED="${{ steps.headsha.outputs.sha }}"
+              EXPECTED="${{ needs.pr-review.outputs.headsha__sha }}"
             fi
             node scripts/agentflow/bot-push.mjs push \
               --branch "$HEAD_REF" \
@@ -2425,9 +2566,9 @@ jobs:
 
       - name: Resolve final head
         id: finalhead
-        if: steps.prstate.outputs.skip != 'true'
+        if: needs.pr-review.outputs.prstate__skip != 'true'
         run: |
-          SHA="${{ steps.headsha.outputs.sha }}"
+          SHA="${{ needs.pr-review.outputs.headsha__sha }}"
           if [ "${{ steps.fixes.outputs.cas_outcome }}" = "pushed" ] && [ -n "${{ steps.fixes.outputs.cas_to }}" ]; then
             SHA="${{ steps.fixes.outputs.cas_to }}"
           fi
@@ -2444,22 +2585,22 @@ jobs:
       # commit status below, so a failure to post this never reds the review.
       - name: Post supervised review summary check run
         if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true' &&
-          steps.reviewer-agentproto.outputs.status == 'done'
+          needs.pr-review.outputs.prstate__skip != 'true' &&
+          needs.pr-review.outputs.bypass__skip != 'true' &&
+          needs.pr-review.outputs.reviewer_agentproto__status == 'done'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.setup.outputs.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          SUMMARY_TITLE: ${{ steps.reviewer-agentproto.outputs.summary-title }}
-          SUMMARY: ${{ steps.reviewer-agentproto.outputs.summary }}
-          VERDICT: ${{ steps.reviewer-agentproto.outputs.summary-verdict }}
+          SUMMARY_TITLE: ${{ needs.pr-review.outputs.reviewer_agentproto__summary_title }}
+          SUMMARY: ${{ needs.pr-review.outputs.reviewer_agentproto__summary }}
+          VERDICT: ${{ needs.pr-review.outputs.reviewer_agentproto__summary_verdict }}
         run: |
           # Target final_head: the reviewed commit plus only this job's own
           # successful CAS pushes. A live-head read could be the mover's
           # unreviewed commit, and a local read could be an unpushed commit.
           SHA="${{ steps.finalhead.outputs.sha }}"
-          [ -n "$SHA" ] || SHA="${{ steps.headsha.outputs.sha }}"
+          [ -n "$SHA" ] || SHA="${{ needs.pr-review.outputs.headsha__sha }}"
           case "$VERDICT" in
             approved) CONCLUSION=success ;;
             changes_requested|failed) CONCLUSION=failure ;;
@@ -2476,39 +2617,6 @@ jobs:
             > /dev/null
           echo "Posted 'Agentic review (supervised)' = $CONCLUSION ($TITLE)"
 
-      # Sweep the reviewer's per-PR scratch branch. The sandbox bootstrap fetches
-      # the PR head into a LOCAL branch named `pr-<N>`
-      # (.github/agentproto-workflows/lib/sandbox-agent.mjs) — the CI paths push
-      # the changeset to the real head branch, never `pr-<N>`, but ad-hoc/local
-      # lane runs that push the scratch branch leak an orphan `origin/pr-<N>` that
-      # never becomes a PR and lingers. This deterministic sweep deletes it after
-      # review: idempotent (no-op when absent) and guarded so it can never touch a
-      # real head branch that happens to be named `pr-<N>`. Runs even when the PR
-      # already merged (that's when the orphan most needs pruning), so it uses the
-      # always-present GITHUB_TOKEN rather than the skip-gated App token.
-      - name: Prune reviewer scratch branch
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_REF: ${{ github.head_ref }}
-        run: |
-          SCRATCH="pr-$PR_NUMBER"
-          if [ "$SCRATCH" = "$HEAD_REF" ]; then
-            echo "Head branch is literally $SCRATCH — refusing to delete a real PR head."
-            exit 0
-          fi
-          # One idempotent call: DELETE the ref (plural `git/refs/{ref}` — the
-          # canonical delete endpoint). A missing ref returns 404/422 → non-zero
-          # → the else branch, so this needs no separate existence pre-check
-          # (which would also have to use the SINGULAR `git/ref/{ref}` GET form,
-          # an easy-to-misread inconsistency).
-          if gh api -X DELETE "repos/${{ github.repository }}/git/refs/heads/$SCRATCH" >/dev/null 2>&1; then
-            echo "Pruned orphan scratch branch $SCRATCH."
-          else
-            echo "No scratch branch $SCRATCH — nothing to prune (or already gone)."
-          fi
-
       # INDEPENDENT API-level guarantee that a review row actually exists for
       # the SHA the reviewer saw — belt-and-suspenders on top of the driver's
       # empty-turn/silent-no-op detection (which watches the SESSION, not the
@@ -2519,15 +2627,15 @@ jobs:
       - name: Verify review was posted
         id: verify
         if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true'
+          needs.pr-review.outputs.prstate__skip != 'true' &&
+          needs.pr-review.outputs.bypass__skip != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.setup.outputs.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           # The commit the reviewer actually reviewed (captured before this
           # job's own "Commit changeset" step could move the branch head).
-          REVIEWED_SHA: ${{ steps.headsha.outputs.sha }}
+          REVIEWED_SHA: ${{ needs.pr-review.outputs.headsha__sha }}
           FINAL_HEAD: ${{ steps.finalhead.outputs.sha }}
           CHANGESET_COMMITTED: ${{ steps.changeset.outputs.committed }}
           FIXES_COMMITTED: ${{ steps.fixes.outputs.committed }}
@@ -2620,8 +2728,8 @@ jobs:
       - name: Reconcile review event with structured verdict
         id: reconcile
         if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true' &&
+          needs.pr-review.outputs.prstate__skip != 'true' &&
+          needs.pr-review.outputs.bypass__skip != 'true' &&
           steps.verify.outputs.posted == 'true'
         continue-on-error: true
         env:
@@ -2629,9 +2737,9 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ steps.verify.outputs.reviewed_sha }}
-          VERDICT_PRIMARY: ${{ steps.reviewer-agentproto.outputs.summary-verdict }}
-          VERDICT_FALLBACK: ${{ steps.reviewer-agentproto-fallback.outputs.summary-verdict }}
-          VERDICT_OPENCODE: ${{ steps.reviewer-agentproto-opencode.outputs.summary-verdict }}
+          VERDICT_PRIMARY: ${{ needs.pr-review.outputs.reviewer_agentproto__summary_verdict }}
+          VERDICT_FALLBACK: ${{ needs.pr-review.outputs.reviewer_agentproto_fallback__summary_verdict }}
+          VERDICT_OPENCODE: ${{ needs.pr-review.outputs.reviewer_agentproto_opencode__summary_verdict }}
         run: node .github/agentproto-workflows/lib/reconcile-review-state.mjs
 
       # Stamp a DETERMINISTIC @agentproto-bot provenance footer (session id +
@@ -2642,24 +2750,24 @@ jobs:
       # green review. PROVENANCE is empty when the legacy fallback posted.
       - name: Stamp review provenance footer
         if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true' &&
+          needs.pr-review.outputs.prstate__skip != 'true' &&
+          needs.pr-review.outputs.bypass__skip != 'true' &&
           steps.verify.outputs.posted == 'true'
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ steps.setup.outputs.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          AUTH_MODE: ${{ steps.reviewer.outputs.auth-mode || steps.cliver.outputs.auth-mode }}
+          AUTH_MODE: ${{ needs.pr-review.outputs.reviewer__auth_mode || needs.pr-review.outputs.cliver__auth_mode }}
           RUN_ID: ${{ github.run_id }}
           SERVER_URL: ${{ github.server_url }}
           # Resolved by "Propagate reviewer outcome for gate" to whichever
           # tier's session actually posted (primary or fallback account) —
           # see that step's comment.
-          PROVENANCE: ${{ steps.reviewer.outputs.provenance }}
+          PROVENANCE: ${{ needs.pr-review.outputs.reviewer__provenance }}
           # Artifact ledger (review id at creation time) — the stamp keys off
           # this id; empty ⇒ it falls back to sha discovery with a ::warning::.
-          ARTIFACTS: ${{ steps.reviewer.outputs.artifacts }}
+          ARTIFACTS: ${{ needs.pr-review.outputs.reviewer__artifacts }}
           # The sha verify actually found the review on: the live head, or the
           # reviewed commit when this job's own changeset commit moved the
           # head past it (PR #1105 — the footer was silently skipped).
@@ -2697,7 +2805,7 @@ jobs:
       # Three steps so pr-fix (always()) still sees a red job and triggers.
       - name: Resolve review decision + blocking config
         id: gate
-        if: steps.prstate.outputs.skip != 'true'
+        if: needs.pr-review.outputs.prstate__skip != 'true'
         run: |
           DECISION=$(gh pr view "$PR_NUMBER" --json reviewDecision -q '.reviewDecision')
           BLOCKING="${{ vars.AGENTIC_REVIEW_BLOCKING }}"
@@ -2766,8 +2874,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          BYPASS: ${{ steps.bypass.outputs.skip }}
-          REVIEWER_OUTCOME: ${{ steps.reviewer.outputs.outcome }}
+          BYPASS: ${{ needs.pr-review.outputs.bypass__skip }}
+          REVIEWER_OUTCOME: ${{ needs.pr-review.outputs.reviewer__outcome }}
           VERIFY_POSTED: ${{ steps.verify.outputs.posted }}
           VERIFY_MOVED: ${{ steps.verify.outputs.external_move }}
           BUILD_OK: ${{ steps.buildwait.outputs.build_ok }}
@@ -2777,10 +2885,10 @@ jobs:
           CHANGESET_CAS_ACTUAL: ${{ steps.changeset.outputs.cas_actual }}
 
       - name: Post explicit statuses on PR HEAD
-        if: steps.prstate.outputs.skip != 'true'
+        if: needs.pr-review.outputs.prstate__skip != 'true'
         run: |
           SHA="${{ steps.finalhead.outputs.sha }}"
-          [ -n "$SHA" ] || SHA="${{ steps.headsha.outputs.sha }}"
+          [ -n "$SHA" ] || SHA="${{ needs.pr-review.outputs.headsha__sha }}"
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           DESCRIPTION="decision=${{ steps.gate.outputs.decision }} blocking=${{ steps.gate.outputs.blocking }}"
           if [ -n "${{ steps.gate.outputs.superseded }}" ]; then
@@ -2827,7 +2935,7 @@ jobs:
 
       - name: Gate — fail run if blocking changes requested
         if: |
-          steps.prstate.outputs.skip != 'true' &&
+          needs.pr-review.outputs.prstate__skip != 'true' &&
           steps.gate.outputs.state == 'failure'
         run: |
           echo "::error::Agentic reviewer requested changes (blocking mode) — merge blocked until fixes or admin force-merge."
@@ -2847,7 +2955,7 @@ jobs:
     name: Auto-fix from review
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    needs: [pr-review]
+    needs: [review-gate]
     if: |
       always() &&
       github.event_name == 'pull_request' &&
@@ -2890,7 +2998,7 @@ jobs:
         id: precheck
         if: steps.decision.outputs.value == 'CHANGES_REQUESTED'
         env:
-          EXPECTED: ${{ needs.pr-review.outputs.final_head }}
+          EXPECTED: ${{ needs.review-gate.outputs.final_head }}
           HEAD_REF: ${{ github.head_ref }}
         run: |
           if [ -z "$EXPECTED" ]; then
@@ -3027,7 +3135,7 @@ jobs:
           BOT_SLUG: ${{ steps.setup.outputs.app-slug }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_REF: ${{ github.head_ref }}
-          EXPECTED: ${{ needs.pr-review.outputs.final_head }}
+          EXPECTED: ${{ needs.review-gate.outputs.final_head }}
         run: |
           bash scripts/configure-bot-git.sh
           git add -A
@@ -3084,7 +3192,7 @@ jobs:
   auto-merge:
     name: Auto-merge (opt-in)
     runs-on: ubuntu-latest
-    needs: [build-and-test, pr-review]
+    needs: [build-and-test, review-gate]
     # Declared draft guard: "draft ⇒ don't arm" is a job-level rule, not an
     # accident of the GraphQL error GitHub returns when arming a draft PR (the
     # failure that was previously swallowed by `|| echo ::warning` further
