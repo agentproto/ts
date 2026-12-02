@@ -35,7 +35,7 @@ describe("call timeout on an import", () => {
   })
 
   async function callWith(entryExtra: Partial<ImportedMcpEntry>) {
-    const callTool = vi.fn(async () => ({ content: [{ type: "text", text: "ok" }] }))
+    const callTool = vi.fn(async (..._a: unknown[]) => ({ content: [{ type: "text", text: "ok" }] }))
     openMock.mockResolvedValue({
       listTools: async () => ({ tools: [{ name: "long_job", inputSchema: { type: "object" } }] }),
       setNotificationHandler: () => {},
