@@ -521,13 +521,17 @@ export class McpProxyRegistry {
     try {
       const client = handle.client
       const result = await withCallHeaders(callHeaders, () =>
-        client.callTool({
-          name: toolName,
-          arguments:
-            resolved && typeof resolved === "object"
-              ? (resolved as Record<string, unknown>)
-              : {},
-        }, undefined, handle.entry.callTimeoutMs !== undefined ? { timeout: handle.entry.callTimeoutMs } : undefined),
+        client.callTool(
+          {
+            name: toolName,
+            arguments:
+              resolved && typeof resolved === "object"
+                ? (resolved as Record<string, unknown>)
+                : {},
+          },
+          undefined,
+          handle.entry.callTimeoutMs !== undefined ? { timeout: handle.entry.callTimeoutMs } : undefined,
+        ),
       )
       // The SDK surfaces an unknown tool as an `isError` result rather than
       // a thrown error; either way, drop the cache so the next read re-lists.

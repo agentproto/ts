@@ -3842,11 +3842,13 @@ export function registerSessionTools(
       callTimeoutMs: z
         .number()
         .int()
+        .nullable()
         .optional()
         .describe(
           "Optional per-call timeout for this import's tool calls, in ms " +
             "(clamped to 1000..3600000). Default: the MCP SDK's 60 s. A " +
-            "re-import without this field keeps the existing value."
+            "re-import without this field keeps the existing value; `null` " +
+            "clears it back to the default."
         ),
     },
     async input => {

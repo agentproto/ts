@@ -22,6 +22,7 @@ import {
   addImport,
   clampCallTimeoutMs,
   loadImportedMcps,
+  parseCallTimeoutInput,
   saveImportedMcps,
   type ImportedMcpEntry,
 } from "../mcp-imports.js"
@@ -78,6 +79,21 @@ describe("callTimeoutMs on the import record", () => {
     expect(again.imports[0]?.callTimeoutMs).toBe(MIN_CALL_TIMEOUT_MS)
     const changed = addImport(again, { snapshot, callTimeoutMs: 300_000 })
     expect(changed.imports[0]?.callTimeoutMs).toBe(300_000)
+  })
+
+  it("null clears the timeout on a re-import", () => {
+    const first = addImport({ version: 1, imports: [] }, { snapshot, callTimeoutMs: 300_000 })
+    const cleared = addImport(first, { snapshot, callTimeoutMs: null })
+    expect(cleared.imports[0]?.callTimeoutMs).toBeUndefined()
+  })
+
+  it("parseCallTimeoutInput accepts absent, null and an in-range integer only", () => {
+    expect(parseCallTimeoutInput(undefined)).toEqual({ ok: true, value: undefined })
+    expect(parseCallTimeoutInput(null)).toEqual({ ok: true, value: null })
+    expect(parseCallTimeoutInput(60_000)).toEqual({ ok: true, value: 60_000 })
+    for (const bad of [999, 3_600_001, 1500.5, "60000", Number.NaN]) {
+      expect(parseCallTimeoutInput(bad)).toEqual({ ok: false })
+    }
   })
 
   it("survives a save and load, and a hand-edited huge value is clamped on read", async () => {

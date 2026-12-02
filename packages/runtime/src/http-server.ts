@@ -305,6 +305,9 @@ import {
   loadImportedMcps,
   saveImportedMcps,
   addImportWithSecrets,
+  parseCallTimeoutInput,
+  MIN_CALL_TIMEOUT_MS,
+  MAX_CALL_TIMEOUT_MS,
   removeImport,
   sessionsUsingMcpImport,
 } from "./mcp-imports.js"
@@ -5639,11 +5642,17 @@ export async function startHttpServer(
           const body = (await readJsonBody(req)) as {
             sourceMcpId?: string
             alias?: string
-            callTimeoutMs?: number
+            callTimeoutMs?: number | null
           } | null
           if (!body || typeof body.sourceMcpId !== "string") {
             res.writeHead(400, { "content-type": "application/json" })
             res.end(JSON.stringify({ error: "missing_sourceMcpId" }))
+            return
+          }
+          const callTimeout = parseCallTimeoutInput(body.callTimeoutMs)
+          if (!callTimeout.ok) {
+            res.writeHead(400, { "content-type": "application/json" })
+            res.end(JSON.stringify({ error: "invalid_callTimeoutMs", min: MIN_CALL_TIMEOUT_MS, max: MAX_CALL_TIMEOUT_MS }))
             return
           }
           const discovered = await discoverMcps()
@@ -5664,7 +5673,7 @@ export async function startHttpServer(
             {
               snapshot,
               ...(body.alias ? { alias: body.alias } : {}),
-              ...(typeof body.callTimeoutMs === "number" ? { callTimeoutMs: body.callTimeoutMs } : {}),
+              ...(callTimeout.value !== undefined ? { callTimeoutMs: callTimeout.value } : {}),
             },
             getMcpCredentialDeps()
           )
