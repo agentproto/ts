@@ -207,10 +207,21 @@ export interface AcpClientOptions {
    *
    * When true, `AcpClientSession.steeringSupported` reports true even when the
    * agent never advertised `_meta.steering.supported`, and `steer()` sends a
-   * CONCURRENT `session/prompt` instead of refusing. The RPC is
-   * fire-and-forget: the server keeps it open until the joined turn ends, so
-   * awaiting it would block for the rest of the turn, and its session/updates
-   * flow into the in-flight turn's iterator already.
+   * CONCURRENT `session/prompt` instead of refusing. The server keeps a
+   * joined prompt open until the turn ends, so it is not awaited to
+   * completion: `steer()` waits only a short ack window, returning
+   * `"unsupported"` if the RPC is REJECTED within it (invalid params, a
+   * server that refuses a concurrent prompt, a closed connection) so the
+   * caller falls back to the queue. A rejection that arrives after the ack
+   * window is logged and the steer is lost (the prompt had already left); the
+   * injected prompt's session/updates flow into the in-flight turn's iterator
+   * already.
+   *
+   * Residual race: the host-turn gate is checked just before dispatch, so if
+   * the in-flight turn ends in the window between that check and the server
+   * receiving the prompt, the server starts a new (detached) turn instead of
+   * folding it in. Narrow, and the same content is still delivered; document
+   * it rather than claim it cannot happen.
    *
    * Off by default: an agent that cannot fold a mid-turn message must keep
    * reporting `"unsupported"` rather than silently dropping the steer. Wired
@@ -255,6 +266,17 @@ export interface AcpClientOptions {
 }
 
 export const DEFAULT_ORPHANED_PROMPT_TIMEOUT_MS = 60_000
+
+/**
+ * How long a concurrent-prompt steer waits for a fast rejection before it
+ * reports the steer as delivered. A joined prompt is normally held open until
+ * the turn ends, so it cannot be awaited; but a REJECTION (invalid params, a
+ * server that refuses a concurrent prompt, a closed connection) settles in a
+ * few ms. The short window lets `steer()` fall back to the queue instead of
+ * claiming delivery for a steer that never landed. See the
+ * `concurrentPromptSteering` option.
+ */
+const CONCURRENT_STEER_ACK_MS = 200
 
 /** Result origins claude-agent-acp routes to its autonomous lane
  *  (`AUTONOMOUS_RESULT_ORIGINS` in its acp-agent.js). */
@@ -1184,20 +1206,40 @@ function buildSession(
       // Opt-in fallback: no `_session/steering`, but the server folds a
       // mid-turn user message into the running loop (opencode). A CONCURRENT
       // `session/prompt` IS the steer. The server keeps this RPC open until
-      // the joined turn ends, so awaiting it would block for the rest of the
-      // turn — fire and forget. Its session/updates already land in this
-      // turn's iterator via `deliver` (state.active is true). Only a
-      // transport failure can reject; log it, the prompt has already left.
+      // the joined turn ends, so it cannot be awaited to completion, but a
+      // REJECTION lands fast: wait the short ack window so a refused steer
+      // falls back to the queue instead of being reported delivered. Its
+      // session/updates land in this turn's iterator via `deliver`
+      // (state.active is true).
       if (concurrentPromptSteering) {
-        void connection
-          .prompt({ sessionId, prompt } as never)
-          .catch((err: unknown) => {
-            console.warn(
-              `[acp] session ${sessionId}: concurrent-prompt steer rejected — ` +
-                (err instanceof Error ? err.message : String(err)),
-            )
-          })
+        const sent = connection.prompt({ sessionId, prompt } as never)
         onActivity?.()
+        const ack = await new Promise<"ok" | "rejected" | "timeout">(resolve => {
+          const timer = setTimeout(() => resolve("timeout"), CONCURRENT_STEER_ACK_MS)
+          void sent.then(
+            () => {
+              clearTimeout(timer)
+              resolve("ok")
+            },
+            () => {
+              clearTimeout(timer)
+              resolve("rejected")
+            },
+          )
+        })
+        if (ack === "rejected") {
+          // Already reported to the caller as not delivered; nothing was
+          // queued by us, so it can retry through the normal queue path.
+          return "unsupported"
+        }
+        // A rejection after the ack window is lossy (the prompt left, the
+        // caller already believes it was delivered). Log it, do not rethrow.
+        void sent.catch((err: unknown) => {
+          console.warn(
+            `[acp] session ${sessionId}: concurrent-prompt steer rejected after the ack window — ` +
+              (err instanceof Error ? err.message : String(err)),
+          )
+        })
         return "steered"
       }
 

@@ -19,6 +19,8 @@ interface FakeAgent {
   promptCalls: unknown[]
   /** What the next `_session/steering` resolves to (or a throw). */
   nextOutcome: string | Error
+  /** When set, the NEXT `session/prompt` throws this instead of running. */
+  failPrompt?: Error
   releasePrompt(): void
 }
 
@@ -51,6 +53,11 @@ function startFakeAgent(opts: { advertise: boolean }) {
       },
       async prompt(params: { prompt?: unknown }) {
         agent.promptCalls.push(params.prompt)
+        if (agent.failPrompt) {
+          const err = agent.failPrompt
+          agent.failPrompt = undefined
+          throw err
+        }
         await new Promise<void>(resolve => {
           releases.push(resolve)
         })
@@ -185,6 +192,35 @@ describe("createAcpClient — concurrent-prompt steering", () => {
       [{ type: "text", text: "long task" }],
       [{ type: "text", text: "stop doing X, do Y" }],
     ])
+    agent.releasePrompt()
+    await turn
+  })
+
+  it("prefers the _session/steering extension when both paths are available", async () => {
+    const { agent, clientStreams } = startFakeAgent({ advertise: true })
+    const client = await createAcpClient({ ...clientStreams, concurrentPromptSteering: true })
+    const session = await client.newSession({ cwd: "/tmp" })
+    const turn = drain(session.prompt({ messages: [{ type: "text", text: "w" }] }))
+    await tick()
+    expect(await session.steer("hi")).toBe("steered")
+    expect(agent.steerCalls).toHaveLength(1)
+    await tick()
+    // Only the original prompt: the extension was used, not a second prompt.
+    expect(agent.promptCalls).toHaveLength(1)
+    agent.releasePrompt()
+    await turn
+  })
+
+  it("returns unsupported when the concurrent prompt is rejected within the ack window", async () => {
+    const { agent, clientStreams } = startFakeAgent({ advertise: false })
+    const client = await createAcpClient({ ...clientStreams, concurrentPromptSteering: true })
+    const session = await client.newSession({ cwd: "/tmp" })
+    const turn = drain(session.prompt({ messages: [{ type: "text", text: "long task" }] }))
+    await tick()
+    agent.failPrompt = new Error("cannot accept a concurrent prompt")
+    // The fast rejection is surfaced as unsupported so the caller can queue it.
+    expect(await session.steer("correction")).toBe("unsupported")
+    expect(agent.promptCalls).toHaveLength(2)
     agent.releasePrompt()
     await turn
   })
