@@ -131,6 +131,7 @@ describe("a bundle and a manifest filter on the same import", () => {
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain("*_all")
     expect(warnings[0]).toContain("list_*")
+    expect(warnings[0]).toContain("cannot be intersected by name")
     // an exact name on one side is decidable: the true intersection is kept
     const exact = narrowImportMountRef(`${ref}&allowTools=*_all`, { allowTools: ["list_*", "list_all"] })
     expect(new URL(exact!).searchParams.get("allowTools")).toBe("list_all")

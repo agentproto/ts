@@ -1882,7 +1882,7 @@ export function narrowImportMountRef(
       if (!(wild(oldAllow) && wild(filter.allowTools))) return null
       onWarn?.(
         `allowTools of a bundle (${oldAllow.join(",")}) and of the agent manifest (${filter.allowTools.join(",")}) ` +
-          "are both wildcard patterns with no provable overlap; the mount is dropped (never widened). " +
+          "are both wildcard patterns that cannot be intersected by name; the mount is dropped (never widened). " +
           "List exact tool names on one side to keep the tools both admit.",
       )
       return null
