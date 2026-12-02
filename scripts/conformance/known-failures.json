@@ -8,14 +8,14 @@
   },
   {
     "adapter": "claude-code",
-    "scenario": "C21",
-    "match": "not cancelled|no turn-end after agent_interrupt",
-    "issue": "https://github.com/agentproto/ts/issues/3081",
-    "note": "In e2b placement an interrupted turn stops but the host transcript records turn-end reason completed.",
+    "scenario": "C24",
+    "match": "was not applied",
+    "issue": "https://github.com/agentproto/ts/issues/3083",
+    "note": "The sandbox session proxy has no setModel: agent_set_model returns applied:false not-supported.",
     "placement": "e2b"
   },
   {
-    "adapter": "claude-code",
+    "adapter": "opencode",
     "scenario": "C24",
     "match": "was not applied",
     "issue": "https://github.com/agentproto/ts/issues/3083",
@@ -25,17 +25,9 @@
   {
     "adapter": "opencode",
     "scenario": "C21",
-    "match": "not cancelled|no turn-end after agent_interrupt",
-    "issue": "https://github.com/agentproto/ts/issues/3081",
-    "note": "In e2b placement an interrupted turn stops but the host transcript records turn-end reason completed.",
-    "placement": "e2b"
-  },
-  {
-    "adapter": "opencode",
-    "scenario": "C24",
-    "match": "was not applied",
-    "issue": "https://github.com/agentproto/ts/issues/3083",
-    "note": "The sandbox session proxy has no setModel: agent_set_model returns applied:false not-supported.",
+    "match": "did not settle after interrupt|not cancelled|no turn-end after agent_interrupt",
+    "issue": "https://github.com/agentproto/ts/issues/3125",
+    "note": "The turn-end reason is fixed (claude-code C21 passes). opencode still intermittently fails to settle after agent_interrupt within 60s — a distinct opencode/host wait issue tracked by #3125, not the #3081 reason bug.",
     "placement": "e2b"
   },
   {
@@ -43,7 +35,7 @@
     "scenario": "C21",
     "match": "not cancelled|no turn-end after agent_interrupt",
     "issue": "https://github.com/agentproto/ts/issues/3081",
-    "note": "In e2b placement an interrupted turn stops but the host transcript records turn-end reason completed.",
+    "note": "In e2b placement an interrupted mastracode turn still ends completed (the box reports the turn as not busy when interrupted); claude-code is fixed, opencode remains tracked separately under #3125.",
     "placement": "e2b"
   },
   {

@@ -692,3 +692,59 @@ describe("sandbox proxy — interrupt without replay", () => {
     expect(host.prompt).not.toHaveBeenCalled()
   })
 })
+
+describe("sandbox proxy — an interrupted turn ends cancelled (#3081)", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("long-poll fallback relays the box's own turn-end reason instead of flattening it to completed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => sseResponse([], 404)))
+    const waitForAny = vi
+      .fn()
+      .mockResolvedValueOnce({ timedOut: false, event: "turn-end" as const, reason: "cancelled", sessionIds: [] })
+    const host = makeHost({ waitForAny: waitForAny as FakeHost["waitForAny"] })
+    const proxy = createSandboxAgentSessionProxy({ host, remoteSessionId: "remote_1" })
+
+    const events = await collect(proxy.send("go"))
+
+    expect(events.at(-1)).toEqual({ kind: "turn-end", reason: "cancelled" })
+  })
+
+  /** A stream held open until `interrupt` runs, then closed with `endRecord`. */
+  function cancelHarness(endRecord: Record<string, unknown>, wasBusy: boolean) {
+    let streamController!: ReadableStreamDefaultController<Uint8Array>
+    let opened!: () => void
+    const streamOpened = new Promise<void>(resolve => { opened = resolve })
+    const host = makeHost({
+      interrupt: vi.fn(async () => {
+        streamController.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(endRecord)}\n\n`))
+        streamController.close()
+        return { wasBusy }
+      }),
+    })
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(new ReadableStream<Uint8Array>({
+        start(controller) { streamController = controller; opened() },
+      }))),
+    )
+    return { host, streamOpened }
+  }
+
+  it("relays cancelled when the box records completed for a turn the proxy interrupted", async () => {
+    const { host, streamOpened } = cancelHarness({ seq: 1, kind: "turn-end", reason: "completed" }, true)
+    const proxy = createSandboxAgentSessionProxy({ host, remoteSessionId: "remote_1" })
+    const turn = collect(proxy.send("long task"))
+    await streamOpened
+    await proxy.cancel()
+    expect(await turn).toEqual([{ kind: "turn-end", reason: "cancelled" }])
+  })
+
+  it("keeps completed when the box had nothing running to interrupt", async () => {
+    const { host, streamOpened } = cancelHarness({ seq: 1, kind: "turn-end", reason: "completed" }, false)
+    const proxy = createSandboxAgentSessionProxy({ host, remoteSessionId: "remote_1" })
+    const turn = collect(proxy.send("short task"))
+    await streamOpened
+    await proxy.cancel()
+    expect(await turn).toEqual([{ kind: "turn-end", reason: "completed" }])
+  })
+})

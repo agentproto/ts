@@ -91,6 +91,28 @@ function instantAgentSession(): AgentSessionLike {
   }
 }
 
+/** Reports `completed` for the turn it was told to cancel — the shape a box
+ *  relayed through the sandbox proxy produces when it answers the interrupt
+ *  after its own turn-end is already queued (`wasBusy: false`). The host must
+ *  still record the turn as `cancelled`. */
+function completedAfterCancelAgentSession(): AgentSessionLike {
+  let releaseFirstTurn!: () => void
+  const gate = new Promise<void>(resolve => {
+    releaseFirstTurn = resolve
+  })
+  return {
+    sessionId: "completed-after-cancel-session",
+    async *send() {
+      await gate
+      yield { kind: "turn-end", reason: "completed" }
+    },
+    async cancel() {
+      releaseFirstTurn()
+    },
+    async close() {},
+  }
+}
+
 function uncancelableAgentSession(): AgentSessionLike {
   return {
     sessionId: "uncancelable-session",
@@ -142,6 +164,26 @@ describe("interruptSession — registry", () => {
     expect(reg.get(desc.id)?.busy).toBe(false)
 
     await expect(firstPromise).resolves.toBeUndefined()
+    reg.shutdown()
+  })
+
+  it("records a cancelled turn-end when the adapter reports completed after the interrupt (#3081)", async () => {
+    const reg = createSessionsRegistry({ persist: false })
+    const desc = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: completedAfterCancelAgentSession(),
+      adapterSlug: "fake",
+    })
+
+    const firstPromise = reg.sendPrompt(desc.id, "first")
+    await Promise.resolve()
+    expect(reg.get(desc.id)?.busy).toBe(true)
+
+    await expect(reg.interruptSession(desc.id)).resolves.toEqual({ wasBusy: true })
+    await expect(firstPromise).resolves.toBeUndefined()
+
+    expect(reg.get(desc.id)?.lastTurnReason).toBe("cancelled")
     reg.shutdown()
   })
 
