@@ -23,7 +23,7 @@ export const TITLE_ADDRESS_PREFIX = "title:"
 
 const EXCERPT_CHARS = 280
 /** Transcripts read per list call (newest first): a transcript read is a file parse. */
-const MAX_EXCERPTS = 30
+const MAX_EXCERPTS = 10
 
 export interface DesktopRowInfo {
   /** The title Claude Desktop shows for the conversation. */
@@ -73,7 +73,7 @@ const clip = (s: string): string => {
 /** Rows of the Desktop store keyed by `cc:<id>`. Unreadable store → empty. */
 async function desktopByExternalId(opts: DesktopListOptions): Promise<Map<string, DesktopConversation>> {
   try {
-    const all = await listDesktopConversations({ ...opts, app: "claude", includeArchived: true, limit: 500 })
+    const all = await listDesktopConversations({ ...opts, app: "claude", limit: 500 })
     return new Map(all.map(c => [c.externalId, c]))
   } catch {
     return new Map()
