@@ -1,7 +1,7 @@
 {
   "name": "@agentproto/decision",
   "version": "0.2.1",
-  "description": "@agentproto/decision - the AIP-65 DECISION.md core: policy parsing, bounded evidence collection, and the reusable typed decision primitive with its shared cache.",
+  "description": "@agentproto/decision - the AIP-65 DECISION.md core: policy parsing, bounded evidence collection, and the reusable typed decision primitive with its shared cache, and a browser-safe ./core (strict when, judge ladder, rung deadlines, sampled records).",
   "keywords": [
     "agentproto",
     "aip-65",
@@ -29,6 +29,11 @@
       "import": "./dist/index.mjs",
       "default": "./dist/index.mjs"
     },
+    "./core": {
+      "types": "./dist/core.d.ts",
+      "import": "./dist/core.mjs",
+      "default": "./dist/core.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -54,6 +59,7 @@
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
     "@types/node": "^25.9.12",
+    "esbuild": "^0.28.2",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"
