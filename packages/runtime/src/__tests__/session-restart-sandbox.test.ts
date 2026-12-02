@@ -1579,7 +1579,7 @@ describe("restartAgentSession keeps the spawn's auth on a sandboxed session (#30
     expect(receivedStarts).toHaveLength(1)
     expect(JSON.stringify(receivedStarts[0]?.auth ?? null)).toContain("sk-test-spawn-key-1234")
     // Never persisted on the restarted descriptor: only the echo.
-    expect(JSON.stringify(registry.get(result.desc.id)?.desc ?? result.desc)).not.toContain("sk-test-spawn-key-1234")
+    expect(JSON.stringify(registry.get(result.desc.id))).not.toContain("sk-test-spawn-key-1234")
     forgetSandboxSpawnAuth(result.desc.id)
   })
 })
