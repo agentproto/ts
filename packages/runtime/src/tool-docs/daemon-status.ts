@@ -127,7 +127,7 @@ export const daemonStatusToolDoc = defineToolFamilyDoc({
         {
           label: "Who spends GitHub API calls",
           args: { window: "1h", githubEgress: true },
-          outcome: "Adds `githubEgress`: `total`, `byBucket`, `top` callers per bucket and, per bucket, the `unattributed` share the daemon did not make.",
+          outcome: "Adds `githubEgress`: `total`, `byBucket`, `top` callers per bucket and, per bucket, the `unattributed` share the daemon did not make; `sessionJournal` adds, per session id, the calls the sessions' own `gh` made when the opt-in counting shim (`AGENTPROTO_GH_COUNT=1` on the daemon) is on.",
         },
       ],
       returns: "Buckets with cost, token counts and `unpricedTokens`; cache and reasoning token counts only when some session reports them.",
