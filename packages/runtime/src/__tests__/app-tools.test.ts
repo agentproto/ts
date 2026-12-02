@@ -37,6 +37,7 @@ import { initDataRoot } from "../app-data-markers.js"
 import { boundaryFromMeta } from "../app-boundary.js"
 import { resolveCommandSandbox } from "@agentproto/command-sandbox"
 import { createSessionsRegistry } from "../sessions.js"
+import { appDataDir } from "../app-data.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { registerMcpApps } from "../mcp-apps-adapter.js"
@@ -590,6 +591,25 @@ describe("app_* verbs", () => {
     const spawnOpts = startSession.mock.calls[0]![0] as { isolateHostContext?: boolean; fsZones?: { readOnly: string[] } }
     expect(spawnOpts.isolateHostContext).toBe(true)
     if (resolveCommandSandbox() !== null) expect(spawnOpts.fsZones?.readOnly).toEqual([installed.dir])
+  })
+
+  it("app_run: the session runs with the app's resolved data dir as AGENTPROTO_APP_DATA_DIR (env + meta, AIP-53 data plan)", async () => {
+    await buildFixtureApp(dir, { toolId: "known_tool" })
+    const startSession = fakeStartSession()
+    const { client, registry, appRegistry } = await setup({ startSession })
+    await client.callTool({ name: "app_install", arguments: { dir } })
+    const installed = appRegistry.getApp("@test/fixture-app")!
+    const ran = parseToolJson(
+      await client.callTool({ name: "app_run", arguments: { appId: "@test/fixture-app" } }),
+    )
+    // The same absolute path the app_data_* plane resolves against - the
+    // install's recorded dataDir on the initialized data plan root.
+    const expected = appDataDir(installed)
+    const spawnOpts = startSession.mock.calls[0]![0] as { env?: Record<string, string> }
+    expect(spawnOpts.env?.AGENTPROTO_APP_DATA_DIR).toBe(expected)
+    expect(spawnOpts.env?.AGENTPROTO_SESSION_ID).toBe(ran.sessions[0].sessionId)
+    const meta = registry.get(ran.sessions[0].sessionId)?.meta
+    expect(meta?.appDataDir).toBe(expected)
   })
 
   it('app_run: a manifest with boundaries.enforce "required" refuses a harness that cannot confine native tools', async () => {

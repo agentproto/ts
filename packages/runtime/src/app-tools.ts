@@ -78,6 +78,7 @@ import {
 } from "./app-services.js"
 import { APP_SERVICE_PUBLIC_URL_ENV, isExposedService, type AppServiceExposer, type AppServiceExposure } from "./app-service-expose.js"
 import type { SessionsRegistry } from "./sessions.js"
+import { APP_DATA_DIR_ENV } from "./sessions.js"
 import type { AgentAdapterResolver } from "./http-server.js"
 import type { WorkflowRunner } from "./workflow-runner.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./app-registry.js"
@@ -498,6 +499,29 @@ export async function resolveAppToolsForWorkflow(
   const toolsById: Record<string, ToolHandle> = {}
   for (const tool of tools) toolsById[tool.id] = tool
   return { tools: toolsById, candidates: drivers }
+}
+
+/**
+ * The owning app's resolved data dir as `runTool`'s `hostEnv` for a
+ * workflow's `kind:"tool"` steps (AIP-53 data plan): the daemon's
+ * `compileWorkflow` closure passes this so every driver a tool step
+ * dispatches receives `AGENTPROTO_APP_DATA_DIR` (a CLI driver delivers it
+ * only when its `sandbox.env.pass` declares the name - the same contract
+ * `app_tool_call`'s bundled tools use, see `runBundledAppTool`). The owner
+ * resolves exactly like `resolveAppToolsForWorkflow`'s: a known
+ * WORKFLOW.md path first (its app root), else the workflow-id registry
+ * lookup. Returns undefined when no installed app owns the workflow - a
+ * plain `workflow_run_file` outside any app compiles without a hostEnv,
+ * exactly as before.
+ */
+export function resolveWorkflowToolHostEnv(
+  appRegistry: AppRegistry,
+  workflowId: string,
+  workflowMdPath?: string,
+): Record<string, string> | undefined {
+  const app = resolveOwningApp(appRegistry, workflowId, workflowMdPath)
+  if (!app) return undefined
+  return { [APP_DATA_DIR_ENV]: appDataDir(app) }
 }
 
 /** One AGENT.md read for both adapter selection ({@link
@@ -2389,6 +2413,7 @@ export function buildAppServiceEnsurer(
     service: AppService
     workspaceSlug?: string
     env?: Record<string, string>
+    appDataDir?: string
     stateDir: string
   }): Promise<SpawnServiceOwnerResult> => {
     // Upgrade path: reap a service child orphaned by the previous
@@ -2430,6 +2455,7 @@ export function buildAppServiceEnsurer(
         service: input.service,
         ...(input.workspaceSlug !== undefined ? { workspaceSlug: input.workspaceSlug } : {}),
         ...(input.env !== undefined ? { env: input.env } : {}),
+        ...(input.appDataDir !== undefined ? { appDataDir: input.appDataDir } : {}),
         logFile: appServiceLogPath(input.stateDir, input.service.name),
         onProcessChange: info => {
           if (info !== undefined) lastSessionId = info.sessionId
@@ -2446,6 +2472,7 @@ export function buildAppServiceEnsurer(
       service: input.service,
       ...(input.workspaceSlug !== undefined ? { workspaceSlug: input.workspaceSlug } : {}),
       ...(input.env !== undefined ? { env: input.env } : {}),
+      ...(input.appDataDir !== undefined ? { appDataDir: input.appDataDir } : {}),
       logFile: appServiceLogPath(input.stateDir, input.service.name),
       onRespawn: (_attempt, info) => recordOwner(info),
     })
@@ -2477,11 +2504,16 @@ export function buildAppServiceEnsurer(
     const stateDir = app.stateDir ?? app.dataDir ?? dir
     const spawnOwner: SpawnServiceOwner =
       deps.spawnServiceOwner ?? (input => defaultSpawnServiceOwner({ ...input, stateDir }))
+    // The app's RESOLVED data dir (AIP-53 data plan): every service process
+    // the ensurer spawns gets it as AGENTPROTO_APP_DATA_DIR - the same path
+    // the `app_data_*` plane resolves against, never a hard-coded `<dir>/data`.
+    const dataDir = appDataDir(app)
     const spawn = (service: AppService, extra?: { env?: Record<string, string> }): Promise<SpawnServiceOwnerResult> =>
       spawnOwner({
         appId: app.appId,
         dir,
         service,
+        appDataDir: dataDir,
         ...(workspaceSlug !== undefined ? { workspaceSlug } : {}),
         ...(extra?.env !== undefined ? { env: extra.env } : {}),
       })
@@ -3501,6 +3533,11 @@ export function registerAppTools(
             ...(projected.warnings.length > 0 ? { harnessWarnings: projected.warnings } : {}),
             ...(input.access ? { access: input.access } : {}),
             appId: app.appId,
+            // The app's RESOLVED data dir (AIP-53 data plan): forwarded to the
+            // child as AGENTPROTO_APP_DATA_DIR - the same path the app_data_*
+            // plane resolves against, so an agent session never falls back to
+            // a hard-coded `<dir>/data`.
+            appDataDir: appDataDir(app),
             label: `app:${app.appId}:${agentId}`,
           },
         )

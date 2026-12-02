@@ -1449,6 +1449,7 @@ async function execStepBody(
             context: step.context ? step.context(b) : undefined,
             resolverContext: step.resolverContext,
             secrets: step.secrets,
+            ...(step.hostEnv !== undefined ? { hostEnv: step.hostEnv } : {}),
             signal: sig,
           }),
         )

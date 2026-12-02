@@ -38,6 +38,7 @@ import {
 import type { AgentAdapterResolver, AgentAdapterLister } from "./http-server.js"
 import {
   APP_AGENT_META_KEY,
+  APP_DATA_DIR_META_KEY,
   CALLER_SESSION_ID_HEADER,
   carrySessionPin,
   type SessionDescriptor,
@@ -535,6 +536,9 @@ async function continueAgentSessionFreshOnce(
     ...(boundaryFromMeta(prev.meta) ? { appBoundary: boundaryFromMeta(prev.meta)! } : {}),
     // Still the same app's agent (its requires.apps tool grants, its APP_ID_ENV).
     ...(prev.meta?.[APP_AGENT_META_KEY] ? { appId: prev.meta[APP_AGENT_META_KEY] } : {}),
+    // Still the same app's data dir (its AGENTPROTO_APP_DATA_DIR, re-asserted
+    // by the spawn from this input).
+    ...(prev.meta?.[APP_DATA_DIR_META_KEY] ? { appDataDir: prev.meta[APP_DATA_DIR_META_KEY] } : {}),
     // The internal role spelling `spawnAgentSession` takes; the `role` alias
     // warning is emitted only by the MCP/HTTP handlers, so none is produced
     // here. Placed before `opts.spawn` so an explicit request still wins.

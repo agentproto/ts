@@ -308,6 +308,7 @@ import {
   reensureInstalledAppServicesOnBoot,
   resolveAgentRefsForWorkflow,
   resolveAppToolsForWorkflow,
+  resolveWorkflowToolHostEnv,
   performInstall,
 } from "./app-tools.js"
 import { createAppServiceStore, type AppServiceStore } from "./app-services.js"
@@ -4053,8 +4054,15 @@ export async function createGateway(
                 `[workflow ${handle.id}] app-bundled tool '${toolId}' overrides the daemon tool of the same id`,
               ),
           })
+          // AIP-53 data plan: a workflow an installed app owns runs its tool
+          // steps with the app's RESOLVED data dir in the driver's hostEnv
+          // (AGENTPROTO_APP_DATA_DIR) - the same path the app_data_* plane
+          // resolves against. A workflow no installed app owns compiles
+          // without one, exactly as before.
+          const toolHostEnv = resolveWorkflowToolHostEnv(appRegistry, handle.id, workflowMdPath)
           return compileWorkflow(handle, {
             ...merged,
+            ...(toolHostEnv !== undefined ? { hostEnv: toolHostEnv } : {}),
             agentRefs: await resolveAgentRefsForWorkflow(
               appRegistry,
               handle.id,
