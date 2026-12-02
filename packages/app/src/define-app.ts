@@ -20,6 +20,7 @@
 
 import { isAbsolute } from "node:path"
 import { normalizeUiInstall } from "./ui-install.js"
+import { isSafeAppRelativePath } from "./app-config.js"
 import { defineWorkspace } from "@agentproto/workspace"
 import type { AgentHandle, AnyRef } from "@agentproto/agent"
 import type { BuildMastraAgentResult } from "@agentproto/bridge"
@@ -80,6 +81,21 @@ export function defineApp(def: AppDefinition): AppHandle {
   }
   if (def.data !== undefined && def.data.dir !== undefined && (typeof def.data.dir !== "string" || def.data.dir.trim() === "")) {
     throw new AppDefinitionError("`data.dir` must be a non-empty string when present.")
+  }
+  if (def.data !== undefined && def.data.config !== undefined) {
+    const config = def.data.config as { example?: unknown; file?: unknown } | null
+    const bad =
+      typeof config !== "object" ||
+      config === null ||
+      typeof config.example !== "string" ||
+      !isSafeAppRelativePath(config.example) ||
+      typeof config.file !== "string" ||
+      !isSafeAppRelativePath(config.file)
+    if (bad) {
+      throw new AppDefinitionError(
+        "`data.config` must be an object `{ example, file }` whose `example` (code dir) and `file` (data dir) are app-relative paths (no absolute path, no `..`).",
+      )
+    }
   }
 if (def.artifact !== undefined && (typeof def.artifact.path !== "string" || def.artifact.path.trim() === "")) {
     throw new AppDefinitionError("`artifact.path` must be a non-empty string when `artifact` is present.")

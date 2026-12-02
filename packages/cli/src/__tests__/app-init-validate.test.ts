@@ -14,6 +14,7 @@
 
 import { describe, it, expect, afterEach, vi } from "vitest"
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { execFileSync } from "node:child_process"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 
@@ -135,6 +136,15 @@ describe("agentproto app init", () => {
     await expect(
       readFile(join(target, "tests", "gate.test.mjs"), "utf8"),
     ).resolves.toBeTruthy()
+    // The template ships the config EXAMPLE and ignores the real config +
+    // the data dir (DATA.md stays tracked).
+    const exampleConfig = await readFile(join(target, "config.example.json"), "utf8")
+    expect(exampleConfig).toContain("appName")
+    expect(exampleConfig).not.toContain("__APP_NAME__")
+    const gitignore = await readFile(join(target, ".gitignore"), "utf8")
+    expect(gitignore).toContain("config.json")
+    expect(gitignore).toContain("data/*")
+    expect(gitignore).toContain("!data/DATA.md")
     await expect(
       readFile(
         join(
@@ -421,5 +431,71 @@ describe("agentproto app validate", () => {
     const report = parseReport(stdout)
     expect(report.ok).toBe(false)
     expect(report.findings[0]?.scope).toBe("app")
+  })
+})
+
+// ── validate: data.config ("example followed, real config ignored") ──────
+
+describe("agentproto app validate: data.config", () => {
+  async function scaffoldTrame(name: string): Promise<string> {
+    const root = await mktmp()
+    const target = join(root, name)
+    const init = await captureJson(() => runAppInit(["trame", target]))
+    expect(init.code).toBe(0)
+    return target
+  }
+
+  it("accepts the example alone (the template's default)", async () => {
+    const appDir = await scaffoldTrame("config-example-only")
+    const { code, stdout } = await captureJson(() =>
+      runAppValidate([appDir, "--json"]),
+    )
+    expect(code).toBe(0)
+    expect(parseReport(stdout).findings.some((f) => f.scope === "data.config")).toBe(false)
+  })
+
+  it("fails when the real config sits in the code dir and is not git-ignored", async () => {
+    const appDir = await scaffoldTrame("config-in-code")
+    await writeFile(join(appDir, "config.json"), '{"token":"secret"}\n', "utf8")
+
+    const { code, stdout } = await captureJson(() =>
+      runAppValidate([appDir, "--json"]),
+    )
+    expect(code).toBe(1)
+    const report = parseReport(stdout)
+    expect(report.ok).toBe(false)
+    expect(
+      report.findings.some(
+        (f) => f.scope === "data.config" && f.level === "error",
+      ),
+    ).toBe(true)
+  })
+
+  it("accepts the real config in the code dir when git ignores it", async () => {
+    const appDir = await scaffoldTrame("config-ignored")
+    await writeFile(join(appDir, "config.json"), '{"token":"local"}\n', "utf8")
+    await writeFile(join(appDir, ".gitignore"), "config.json\n", "utf8")
+    execFileSync("git", ["init", "-q"], { cwd: appDir })
+
+    const { code, stdout } = await captureJson(() =>
+      runAppValidate([appDir, "--json"]),
+    )
+    expect(code).toBe(0)
+    expect(parseReport(stdout).findings.some((f) => f.scope === "data.config")).toBe(false)
+  })
+
+  it("fails when the declared config has no example in code", async () => {
+    const appDir = await scaffoldTrame("config-no-example")
+    await rm(join(appDir, "config.example.json"))
+
+    const { code, stdout } = await captureJson(() =>
+      runAppValidate([appDir, "--json"]),
+    )
+    expect(code).toBe(1)
+    expect(
+      parseReport(stdout).findings.some(
+        (f) => f.scope === "data.config" && f.message.includes("config.example.json"),
+      ),
+    ).toBe(true)
   })
 })

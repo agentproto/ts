@@ -50,6 +50,11 @@ export interface InstalledApp {
    *  from `dir` is what lets multi-GB generated output live outside the
    *  app's source tree. */
   readonly dataDir?: string
+  /** Config pair declared by APP.md `data.config` (canonical AIP-53 shape):
+   *  `example` is the tracked example in the code dir, `file` is the real
+   *  config resolved in the data dir and seeded from the example on first
+   *  initialization. Absent = the app declares no config file. */
+  readonly dataConfig?: { readonly example: string; readonly file: string }
   /** Absolute dir of the app's daemon-owned state ledger
    *  (`<stateDir>/events.jsonl`, app-state.ts). Assigned by a PERSISTING
    *  registry to `<daemon state dir>/app-state/<encoded appId>` (next to

@@ -29,6 +29,7 @@ import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { exposedToolName, loadAppHandle, loadAppBundledTools, parseExposedTools, peekAppUi, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
+import { isAppConfigPending, seedAppConfigExample } from "./app-config.js"
 import { ensureAppUiBuilt } from "./app-ui-build.js"
 import { gatewayToolRefusal } from "./tool-deny-gate.js"
 import type { ToolLists } from "./tool-subset.js"
@@ -1876,6 +1877,22 @@ export async function performInstall(
     return { ok: false, error: "the app has no `id` — set one in defineApp()/APP.md frontmatter to install it." }
   }
 
+  // AIP-53 `data.config`: the EXAMPLE belongs in code and must exist there;
+  // the REAL file is resolved in the data dir (seeded below). Refuse the
+  // install with a clear message when the example is missing.
+  const dataConfig = handle.data?.config
+  if (dataConfig !== undefined) {
+    const examplePath = join(dir, dataConfig.example)
+    if (!existsSync(examplePath)) {
+      return {
+        ok: false,
+        error:
+          `app_install: data.config.example "${dataConfig.example}" is declared but "${examplePath}" is missing. ` +
+          `Ship the example in the app's code dir (the real data.config.file "${dataConfig.file}" belongs in the data dir, never in code).`,
+      }
+    }
+  }
+
   // AIP-53 Requirements rule 1: every requires.apps[].tools name must be
   // exposed by its provider when that provider is installed.
   const unexposed = unexposedRequiredTools(appRegistry, handle.appRequirements)
@@ -2035,6 +2052,7 @@ export async function performInstall(
     appId: handle.id,
     dir,
     dataDir: dataDirResult.dataDir,
+    ...(dataConfig !== undefined ? { dataConfig } : {}),
     ...(handle.version ? { version: handle.version } : {}),
     ...(handle.name ? { name: handle.name } : {}),
     ...(handle.description ? { description: handle.description } : {}),
@@ -2094,8 +2112,10 @@ export async function performInstall(
   // (a reinstall) keeps its `dataRootId` and is not re-initialized here;
   // the per-call guard owns its data from there on.
   if (record.dataRootId === undefined) {
+    let dataReady = false
     try {
       await assertAppDataAvailable(appRegistry, record, { plane: "data", mode: "write" })
+      dataReady = true
     } catch (err) {
       if (err instanceof AppDataAvailabilityError) {
         if (err.code === "APP_DATA_CONFLICT") return { ok: false, error: `app_install: ${err.message}` }
@@ -2113,6 +2133,19 @@ export async function performInstall(
       } else {
         throw err
       }
+    }
+
+    // First initialization: seed the REAL config in the data dir from the
+    // example in code, without overwriting an existing file. Best-effort;
+    // an unavailable root already reported above leaves the file missing
+    // and the app shows up as "config not filled" in app_list, but never
+    // fails to start.
+    if (dataReady && dataConfig !== undefined) {
+      seedAppConfigExample({
+        dir,
+        dataDir: appDataPlaneDir(record, "data"),
+        config: dataConfig,
+      })
     }
   }
 
@@ -3184,6 +3217,7 @@ export function registerAppTools(
       dirMissing: boolean
       operatorReadGrants?: string[]
       registryProblems?: string[]
+      configPending?: boolean
       unmetRequires?: UnmetRequirement[]
       runCount: number
       runs: {
@@ -3208,6 +3242,8 @@ export function registerAppTools(
     ...(app.dirMissing ? { dirMissing: true } : {}),
     ...(app.operatorReadGrants ? { operatorReadGrants: app.operatorReadGrants } : {}),
     ...(app.registryProblems ? { registryProblems: app.registryProblems } : {}),
+    ...(app.dataConfig !== undefined ? { configFile: app.dataConfig.file } : {}),
+    ...(app.configPending ? { configPending: true } : {}),
     ...(app.unmetRequires ? { unmetRequires: app.unmetRequires } : {}),
     agents: app.agents.map(a => a.id),
     workflows: app.workflows.map(w => w.id),
@@ -3219,7 +3255,7 @@ export function registerAppTools(
   const appListSchema = z.object({})
   type AppListInput = z.infer<typeof appListSchema>
 
-  registerBuiltinTool<AppListInput, (InstalledApp & { dataDir: string; dirMissing: boolean; operatorReadGrants?: string[]; registryProblems?: string[] })[]>(server, {
+  registerBuiltinTool<AppListInput, (InstalledApp & { dataDir: string; dirMissing: boolean; operatorReadGrants?: string[]; registryProblems?: string[]; configPending?: boolean; configFile?: string })[]>(server, {
     id: "app_list",
     description: "List installed apps, each with a summary of its app_run history. " +
       "COMPACT BY DEFAULT: each entry keeps appId/name/version/description/" +
@@ -3234,7 +3270,9 @@ export function registerAppTools(
       "`operatorReadGrants` lists the extra READ-ONLY paths the operator granted " +
       "this app in `apps.readGrants` of the daemon config (absent when none). " +
       "`unmetRequires` lists the `requires.apps` entries that do not hold right now " +
-      "(absent when every dependency holds).",
+      "(absent when every dependency holds). `configPending: true` (with `configFile`) " +
+      "flags an app whose declared `data.config` is still missing or untouched from its " +
+      "shipped example (config not filled); it never blocks the app.",
     inputSchema: appListSchema,
     handler: async () => {
       const runs = appRegistry.listRuns()
@@ -3250,6 +3288,11 @@ export function registerAppTools(
         ...(issues.some(i => i.appId === app.appId)
           ? { registryProblems: issues.filter(i => i.appId === app.appId).flatMap(i => [...i.problems]) }
           : {}),
+        // "Example followed, real config ignored": the app declares a config
+        // and its data-dir copy is still missing or untouched from the
+        // shipped example. Never blocks the app; it is a nudge for the
+        // operator to fill it in.
+        ...(isAppConfigPending(app, appDataDir(app)) ? { configPending: true } : {}),
         // A completed self-heal, not a problem: reported apart.
         ...(repairs.has(app.appId) ? { registryRepair: repairs.get(app.appId) } : {}),
         ...unmetRequiresField(appRegistry, app),
