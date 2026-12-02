@@ -5792,7 +5792,9 @@ export async function createGateway(
 
   // Every 5 min: `gh api rate_limit` (free) reconciled with the egress meter.
   // Skipped when tests/embedders opt out via AGENTPROTO_NO_EGRESS_RECONCILE.
-  const stopGhReconciler = process.env.AGENTPROTO_NO_EGRESS_RECONCILE ? () => undefined : startGhReconciler()
+  const stopGhReconciler: () => Promise<void> = process.env.AGENTPROTO_NO_EGRESS_RECONCILE
+    ? async () => undefined
+    : startGhReconciler()
 
   const http = await startHttpServer({
     port,
@@ -6370,7 +6372,10 @@ export async function createGateway(
   // shell users can introspect a live gateway via
   // `cat <workspace>/.agentproto/runtime.json`. Best-effort — failure
   // here doesn't gate the gateway being functional.
-  void writeRuntimeMeta(workspace, {
+  // Not awaited (boot must not wait on disk), but kept: `stop()` awaits it so
+  // the write can never land after the gateway is stopped (and after a
+  // caller unlinked the entry or removed the home it lives in).
+  const runtimeMetaWrite = writeRuntimeMeta(workspace, {
     workspace,
     port,
     bind: opts.bind ?? "127.0.0.1",
@@ -6379,7 +6384,7 @@ export async function createGateway(
     name: opts.name ?? "agentproto-runtime",
     registered,
     token,
-  })
+  }).catch(() => undefined)
 
   return {
     approvalSurfaces: approvalWiring.surfaces,
@@ -6492,7 +6497,9 @@ export async function createGateway(
       }
     },
     async stop() {
-      stopGhReconciler()
+      // Work started in the background at boot must finish (or be aborted)
+      // before stop() resolves, or it keeps writing under $HOME afterwards.
+      await Promise.all([stopGhReconciler(), runtimeMetaWrite])
       heartbeat.stop()
       // Provider-box sessions are DETACHED, not killed, by a daemon stop: close
       // the host's connection, keep the box + its agent running, persist the
