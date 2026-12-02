@@ -126,6 +126,12 @@ import {
   type JoinTokenRegistry,
   createTerminalUsageReaders,
   runGh,
+  installProcessCrashGuard,
+  writeDaemonProcessRecord,
+  unlinkDaemonProcessRecord,
+  readDaemonProcessRecord,
+  resolveProcessGroupId,
+  reapOrphanedProcessGroup,
 } from "@agentproto/runtime"
 import { setGhExecutor } from "@agentproto/worktree"
 import { CatalogProviderSchema, type CatalogProvider } from "@agentproto/model-catalog"
@@ -235,6 +241,13 @@ export async function runServe(args: readonly string[]): Promise<number> {
   }
   const nodeRefusal = guardDaemonNode()
   if (nodeRefusal !== null) return nodeRefusal
+  // Install the process-level crash guard as early as possible. An uncaught
+  // exception logs its stack; the known-benign best-effort socket-option
+  // failures (undici calling an unsupported setTypeOfService) keep the daemon
+  // running; anything else runs the synchronous child teardown, then exits
+  // non-zero so a real bug is never swallowed. Unhandled rejections are
+  // logged and routed through the same fatal path.
+  installProcessCrashGuard()
   // Worktree forge calls (`gh` via GhCliForgeClient) are the daemon's GitHub
   // egress too: route them through the labelled, counted runner.
   setGhExecutor(async (args, cwd, opts) => {
@@ -452,6 +465,28 @@ export async function runServe(args: readonly string[]): Promise<number> {
         `E2E needs the shared token to authenticate. Continuing without encryption.\n`,
     )
     delete opts.e2e
+  }
+
+  // ── orphan reap + process record ──
+  // A previous instance under the same port may have died (crash, SIGKILL,
+  // OOM) leaving its adapters and stdio MCP servers orphaned under PID 1.
+  // The record it wrote at ITS startup names its pid and process group; reap
+  // only processes in that group whose parent is 1, then record this
+  // instance's own identity for the next start. Best-effort: neither step
+  // ever gates boot.
+  const agentprotoHome =
+    process.env.AGENTPROTO_HOME ?? joinPath(homedir(), ".agentproto")
+  try {
+    const previous = readDaemonProcessRecord(agentprotoHome, opts.port)
+    if (previous) {
+      reapOrphanedProcessGroup(previous, {
+        currentPid: process.pid,
+        currentPgid: resolveProcessGroupId(process.pid),
+        log: line => process.stderr.write(`${color.dim}${line}${color.reset}\n`),
+      })
+    }
+  } catch {
+    // best-effort, a reap failure must never stop the daemon starting
   }
 
   // ── provider keys ──
@@ -798,8 +833,6 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // config as `--connect` (buildDaemonTunnelServerOptions), plus the daemon's
   // own bearer so a peer-authenticated pairing passes mutating-route gates.
   // Identity is loaded lazily — a daemon that never pairs writes no identity file.
-  const agentprotoHome =
-    process.env.AGENTPROTO_HOME ?? joinPath(homedir(), ".agentproto")
   const cfgPairing = cfg.pairing ?? {}
   let gateway: GatewayHandle
   const servePairedChannel = (sink: E2eFrameSink, ctx: PairingChannelContext): PairingChannelHandle => {
@@ -1114,6 +1147,17 @@ export async function runServe(args: readonly string[]): Promise<number> {
   }
   gateway = bootOutcome.gateway
 
+  // Now that this process actually owns the port, record its identity for the
+  // next start's reap. Written AFTER the idempotent boot so a redundant
+  // `serve` that defers to an incumbent never overwrites the live daemon's
+  // record (that would lose the group a later crash needs reaped).
+  writeDaemonProcessRecord(
+    agentprotoHome,
+    opts.port,
+    { pid: process.pid, pgid: resolveProcessGroupId(process.pid) },
+    { log: line => process.stderr.write(`${color.dim}${line}${color.reset}\n`) },
+  )
+
   // The capability set this daemon announces in its tunnel hello: the MCP
   // doctypes it serves PLUS the agent adapters installed on this machine.
   // The adapters are what differentiate one daemon from another (every daemon
@@ -1421,6 +1465,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
     // discover it as a "live daemon". Best-effort — the next boot
     // would clean it up anyway via the sweep above.
     await unlinkRuntimeMeta(opts.workspace, opts.port).catch(() => undefined)
+    unlinkDaemonProcessRecord(agentprotoHome, opts.port)
     process.exit(0)
   }
   process.once("SIGINT", () => void shutdown("SIGINT"))
@@ -1484,6 +1529,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
       aborter.abort()
       await gateway.stop().catch(() => undefined)
       await unlinkRuntimeMeta(opts.workspace, opts.port).catch(() => undefined)
+      unlinkDaemonProcessRecord(agentprotoHome, opts.port)
     }
     return 0
   }

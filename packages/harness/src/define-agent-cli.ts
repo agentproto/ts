@@ -29,6 +29,7 @@ import {
   writeNativeMemorySnapshot,
 } from "./native-memory.js"
 import { terminateChildTree } from "./process-tree.js"
+import { registerChildPid, unregisterChildPid } from "./child-registry.js"
 import { resolveNpxFastPath } from "./npx-fast-path.js"
 import { resolveWindowsBatchSpawn, windowsBatchShellOption } from "./win32-spawn.js"
 import {
@@ -978,6 +979,12 @@ export function createAgentCliRuntime(
           ...windowsBatchShellOption(execBin),
         })
         child = spawned
+        // Track the root so a daemon that dies before its async close path
+        // can still tear the whole tree down synchronously (see
+        // `child-registry.ts`). Dropped on `exit` so a reused pid is never
+        // signalled by a later teardown.
+        registerChildPid(spawned.pid)
+        spawned.once("exit", () => unregisterChildPid(spawned.pid))
 
         // Attached synchronously, before any `await` below, so a spawn
         // failure (bad binary, PATH missing the target under a minimal

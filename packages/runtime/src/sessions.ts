@@ -304,6 +304,7 @@ import { assertDecisionAllows, type Decision } from "./permissions.js"
 // `session-config.ts`'s `inferLegacyModeKind` import).
 import {
   isModelSwitchAcknowledgement,
+  killTrackedChildTreesSync,
   parseModelSwitchCommand,
 } from "@agentproto/harness"
 
@@ -17479,6 +17480,17 @@ export function createSessionsRegistry(opts?: {
       } catch {
         // best-effort — same policy as the async path
       }
+    }
+    // Belt-and-suspenders for the process-exit path: the per-session closes
+    // above are async (the adapter's `close()` awaits before it signals the
+    // tree), and an `exit` handler cannot await. SIGTERM/SIGKILL every child
+    // tree we spawned (adapters, stdio MCP servers) synchronously so none
+    // survives the daemon as an orphan. Idempotent, so a later or repeated
+    // call is harmless.
+    try {
+      killTrackedChildTreesSync()
+    } catch {
+      // best-effort, never block exiting on a teardown failure
     }
     sessions.clear()
   }
