@@ -3033,7 +3033,9 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
       "Global root for installed apps' durable data; each app's dir is <dataRoot>/<encoded appId>. " +
       "Fallbacks: AGENTPROTO_APP_DATA_ROOT, else <daemon dir>/app-data. " +
       "Operator-only: hand-edit this file, then restart the daemon; config_set never writes it. " +
-      "Changing it never moves existing data: apps with a recorded data dir keep it.",
+      "Changing it never moves existing data: apps with a recorded data dir keep it. " +
+      "Refused (AIP-53 forbidden locations) inside a git working tree or a temporary directory; " +
+      "re-checked at every config load.",
     default: "",
   },
 
@@ -3046,7 +3048,9 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "App state root",
     help:
       "Root for installed apps' state ledgers (<stateRoot>/<encoded appId>). Default <daemon dir>/app-state. " +
-      "Operator-only: hand-edit this file, then restart the daemon; config_set never writes it.",
+      "Operator-only: hand-edit this file, then restart the daemon; config_set never writes it. " +
+      "Refused (AIP-53 forbidden locations) inside a git working tree or a temporary directory; " +
+      "re-checked at every config load.",
     default: "",
   },
 
@@ -3060,7 +3064,9 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     help:
       "Per-app data dir override (appId -> absolute path), applied at install time ahead of the app's recorded " +
       "data dir and the global data root. Operator-only: hand-edit this file, then restart the daemon; " +
-      "config_set never writes it, and an app manifest can never set it.",
+      "config_set never writes it, and an app manifest can never set it. " +
+      "Refused (AIP-53 forbidden locations) under the app's code dir, inside a git working tree or inside a " +
+      "temporary directory; every entry is re-checked at every config load.",
     default: "",
   },
 
