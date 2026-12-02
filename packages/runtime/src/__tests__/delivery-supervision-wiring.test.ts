@@ -133,7 +133,7 @@ describe("delivery supervision wiring", () => {
     await h.subscribe(`github:${REPO}*`)
     const w = wire(h)
     expect(h.daemon.hooks.feeds.get(FEED)?.lastIngressAt).toBeUndefined()
-    w.noteIngress(h.hookFor(REPO).key)
+    w.noteIngress(h.hookFor(REPO)!.key)
     expect(h.daemon.hooks.feeds.get(FEED)?.lastIngressAt).toBe(new Date(h.clock.now()).toISOString())
     w.noteIngress("unknown-key") // no feed: ignored
   })
