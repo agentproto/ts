@@ -87,6 +87,7 @@ export const messagingToolDoc = defineToolFamilyDoc({
       ],
       returns: "`messageId`, `delivered`, `queued`, `urgencyApplied` and `relation` (how the pair is connected).",
       pitfalls: [
+        "A root session, or one sharing a workspace with the row, may write FIRST to a Claude Desktop conversation (`claude-desktop` or `cc:<id>`, listed by `session_list {includeExternal:true}`; address one by `to: \"title:<text>\"`, an exact or unique-substring title, refused with the candidates when ambiguous): the result carries `recipientUnverified`, the urgency is capped at steer and the chat reads it with `inbox_list` / `inbox_wait`.",
         "It reaches only the tree (parent, direct children), same-workspace sessions while `defaults.messaging.allowSameWorkspace` is on, or a configured peer group; it grants no control over the recipient.",
         "Never set the sender: the daemon attests it from your session identity.",
         "`urgency: interrupt` is downgraded to `steer` unless the operator allows agent interrupts. Check `urgencyApplied`.",

@@ -200,7 +200,15 @@ describe("typed-message HTTP routes", () => {
   it("admits a reply addressed to the reply address the original declared, and only that", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "inbox-http-reply-address-"))
     const registry = createSessionsRegistry({ persist: false, transcriptDir: tmp })
-    const brain = registry.spawnAgent({ workspaceSlug: "w", cwd: "/tmp", agentSession: idle("b"), adapterSlug: "fake" })
+    const root = registry.spawnAgent({ workspaceSlug: "w", cwd: "/tmp", agentSession: idle("r"), adapterSlug: "fake" })
+    // Non-root on purpose: a root session may write first to a Desktop row.
+    const brain = registry.spawnAgent({
+      workspaceSlug: "w",
+      cwd: "/tmp",
+      agentSession: idle("b"),
+      adapterSlug: "fake",
+      parentSessionId: root.id,
+    })
     // The shared Claude Desktop identity and the chat's own declared row:
     // no tree edge, no workspace — only the declared address links them.
     registry.touchExternal({ id: "claude-desktop", host: "claude-desktop" })

@@ -553,13 +553,23 @@ describe("askDesktopConversation", () => {
   it("refuses with forbidden_recipient when the caller is outside the chat's workspace", async () => {
     await setup()
     const registry = createSessionsRegistry({ persist: false })
+    const root = registry.spawnAgent({
+      workspaceSlug: "ws-b",
+      cwd: cwd(),
+      agentSession: fakeAgentSession(),
+      adapterSlug: "mock",
+      label: "root",
+      depth: 0,
+    })
+    // Non-root on purpose: a root session may write first to a Desktop row.
     const caller = registry.spawnAgent({
       workspaceSlug: "ws-b",
       cwd: cwd(),
       agentSession: fakeAgentSession(),
       adapterSlug: "mock",
       label: "caller",
-      depth: 0,
+      depth: 1,
+      parentSessionId: root.id,
     })
     const sendMessage = vi.spyOn(registry, "sendMessage")
     const { sendAsCaller } = registerMessageTools(

@@ -29,7 +29,9 @@ import { sendMessageWithDeadRecipientRoute } from "./message-dead-route.js"
 import { buildMessagingPermissionContext } from "./messaging-context.js"
 import type { OrchestratorScope } from "./orchestrator-gateway.js"
 import { SessionRetiredError, retiredErrorWire, type SessionDescriptor, type SessionsRegistry } from "./sessions.js"
-import { ANONYMOUS_SEND_RULE, REPLY_RULE, decide, type PermissionContext } from "./permissions.js"
+import { TITLE_ADDRESS_PREFIX, resolveDesktopTitle } from "./desktop-row-info.js"
+import type { DesktopListOptions } from "./desktop-conversations.js"
+import { ANONYMOUS_SEND_RULE, REPLY_RULE, decide, isDesktopConversationRow, type PermissionContext } from "./permissions.js"
 import { isExternalInboxOpen, isRetired } from "./session-retirement.js"
 import { warnPeerUnverified } from "./workspace-binding.js"
 import {
@@ -91,6 +93,8 @@ export interface RegisterMessageToolsOptions {
   allowInterrupt?: boolean
   /** `defaults.messaging.anonymousSend` - "label" (default) or "block". */
   anonymousSend?: "block" | "label"
+  /** Where `title:<text>` addresses read the Desktop conversation store (test seam). */
+  desktopListOptions?: DesktopListOptions
   /** `mcp.noCallerIdentity` — how a call with no caller identity is handled.
    *  `block` (default) keeps the refusal; `accept` lets an identity-less
    *  `message_send` go out as the anonymous `claude-code` sender; `ask`
@@ -599,7 +603,10 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     // to the declared reply address) is capped at steer: an interrupt is
     // never requested, whatever the caller asked.
     const urgency: MessageUrgency =
-      decision.rule === REPLY_RULE && requestedUrgency === "interrupt" ? "steer" : requestedUrgency
+      (decision.rule === REPLY_RULE || (self !== undefined && isDesktopConversationRow(recipient))) &&
+      requestedUrgency === "interrupt"
+        ? "steer"
+        : requestedUrgency
     // `defaults.messaging.anonymousSend: "label"`: an identity-less caller, or
     // a session sender admitted only because its identity is unverified, is
     // delivered with a visible text prefix and capped at steer. "block"
@@ -685,6 +692,12 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
               }`,
             }
           : {}),
+        ...(self !== undefined && isDesktopConversationRow(recipient)
+          ? {
+              recipientUnverified: true,
+              recipientNote: `"${recipient.id}" is a Claude Desktop conversation with a claimed, unverified identity; the message is capped at steer and is read when the chat calls inbox_list / inbox_wait (a shared claude-desktop row is read by every Desktop window)`,
+            }
+          : {}),
         ...(decision.rule === REPLY_RULE && recipient.kind === "external"
           ? {
               replyNote:
@@ -745,7 +758,9 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
         .string()
         .min(1)
         .describe(
-          '"parent", the recipient session id, or "label:<label>" (the one live session with that operator label).',
+          '"parent", the recipient session id, "label:<label>" (the one live session with that operator label), ' +
+            'or "title:<text>" (the one Claude Desktop conversation with that title, as session_list {includeExternal:true} shows it; ' +
+            'an ambiguous title is refused with the candidates).',
         ),
       ...payloadShape,
       replyTo: z
@@ -767,7 +782,17 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
             "still use the real caller. Refused for any call that carries a session identity.",
         ),
     },
-    async input => {
+    async rawInput => {
+      let input = rawInput
+      if (input.to.startsWith(TITLE_ADDRESS_PREFIX)) {
+        const r = await resolveDesktopTitle(
+          input.to,
+          id => registry.get(id)?.kind === "external",
+          opts.desktopListOptions,
+        )
+        if (!r.ok) return fail(r.error, `message_send: ${r.message}`)
+        input = { ...input, to: r.externalId }
+      }
       const { declaredSender: rawDeclared, ...sendInput } = input
       // A declared sender is for the one shared, unverified identity only (the
       // same boundary as `agent_start.parent`): any call that carries a real

@@ -134,6 +134,7 @@ import type { AllowlistEntry } from "./command-allowlist.js"
 import { spawnAdmissionReport } from "./action-hooks/spawn-admission-counters.js"
 import {
   ANONYMOUS_SEND_RULE,
+  isDesktopConversationRow,
   REPLY_RULE,
   decide,
   type PermissionContext,
@@ -8744,12 +8745,13 @@ async function handleSessions(
     const includeArchived = params.get("includeArchived") === "true"
     const kindParam = params.get("kind")
     const includeCommands = params.get("includeCommands") === "true"
+    const includeExternal = params.get("includeExternal") === "true"
     const collapseLineage = params.get("collapseLineage") === "true"
     const sinceParam = params.get("since")
     const fields = parseSessionFields(params)
     const matchesFilter = (s: SessionDescriptor): boolean => {
       if (kindParam && kindParam !== "all") return s.kind === kindParam
-      if (s.kind === "external") return false
+      if (s.kind === "external") return includeExternal
       return includeCommands || s.kind !== "command"
     }
     // Same server-side narrowing as the `session_list` MCP tool (q,
@@ -9944,7 +9946,10 @@ code { color: #9ad; }
     // to the declared reply address) is capped at steer: an interrupt is
     // never requested, whatever the caller asked.
     const urgency: MessageUrgency | undefined =
-      decision.rule === REPLY_RULE && b.urgency === "interrupt" ? "steer" : (b.urgency as MessageUrgency | undefined)
+      (decision.rule === REPLY_RULE || (sender !== undefined && isDesktopConversationRow(recipient))) &&
+      b.urgency === "interrupt"
+        ? "steer"
+        : (b.urgency as MessageUrgency | undefined)
     let msg
     try {
       msg = createSessionMessage({
@@ -10022,6 +10027,7 @@ code { color: #9ad; }
             ? { replyToUnverified: true }
             : { unverified: true }
           : {}),
+        ...(sender !== undefined && isDesktopConversationRow(recipient) ? { recipientUnverified: true } : {}),
       })
     } catch (err) {
       writeLedger("dropped")

@@ -36,8 +36,14 @@ function fakeAgentSession(): AgentSessionLike {
   }
 }
 
-function spawnNode(registry: SessionsRegistry, workspaceSlug: string, label: string): SessionDescriptor {
+function spawnNode(
+  registry: SessionsRegistry,
+  workspaceSlug: string,
+  label: string,
+  parentSessionId?: string,
+): SessionDescriptor {
   return registry.spawnAgent({
+    ...(parentSessionId ? { parentSessionId } : {}),
     workspaceSlug,
     cwd: "/tmp",
     agentSession: fakeAgentSession(),
@@ -76,7 +82,10 @@ const isError = (r: unknown): boolean => (r as { isError?: boolean }).isError ==
 
 function world(extId: string, host: string) {
   const registry = createSessionsRegistry({ persist: false })
-  const brain = spawnNode(registry, "demo-app", "brain")
+  // Non-root on purpose: a ROOT session may write first to a Desktop row
+  // (messaging.externalInbound), which these negative cases must not hit.
+  const root = spawnNode(registry, "demo-app", "root")
+  const brain = spawnNode(registry, "demo-app", "brain", root.id)
   vi.spyOn(registry, "enqueuePrompt").mockResolvedValue({ queued: false })
   registry.touchExternal({ id: extId, host })
   const send = vi.spyOn(registry, "sendMessage")
