@@ -12,9 +12,11 @@
  *   - {@link DEFAULT_GC_IGNORED_ARTIFACTS} — the baseline list of
  *     reconstructible names (basenames and `*.ext` globs). Deliberately
  *     short: a name NOT on the list is preserved, so "in doubt, keep" is the
- *     default posture, and an operator widens it per call
- *     (`--ignored-artifacts`, `worktree_gc`'s `ignoredArtifacts`) rather than
- *     the baseline silently guessing.
+ *     default posture, and an operator REPLACES it per call
+ *     (`--ignored-artifacts`, `worktree_gc`'s `ignoredArtifacts` — an
+ *     explicit list is taken literally, baseline included, so extending it
+ *     means passing the defaults plus the additions) rather than the
+ *     baseline silently guessing.
  *   - {@link listIgnoredEntries} — the ignored paths of a worktree, from
  *     `git ls-files --others --ignored --exclude-standard --directory`
  *     (collapsed at the outermost ignored directory) filtered by
@@ -37,9 +39,9 @@ import { execArgv } from "./exec.js"
 /**
  * Basenames (and `*.ext` globs) of gitignored entries a gc removal may
  * destroy: install trees, build outputs, tool caches — everything a fresh
- * `install`/`build` regenerates. Overridable per call via
- * `ignoredArtifacts`; `[]` disables the allowlist entirely (every ignored
- * file counts as dirt).
+ * `install`/`build` regenerates. Replaced per call via `ignoredArtifacts`
+ * (an explicit list — `[]` included — is taken literally, the baseline is
+ * NOT merged in); `[]` counts every ignored entry as dirt.
  */
 export const DEFAULT_GC_IGNORED_ARTIFACTS: readonly string[] = [
   "node_modules",
@@ -76,10 +78,21 @@ export function resolveGcIgnoredArtifacts(patterns: readonly string[] | undefine
   return patterns ?? DEFAULT_GC_IGNORED_ARTIFACTS
 }
 
-/** `true` iff `basename` is one of the reconstructible patterns (literal or `*` glob, whole-name match). */
-export function isArtifactBasename(basename: string, patterns: readonly string[]): boolean {
+/**
+ * `true` iff `basename` is one of the reconstructible patterns. A literal
+ * pattern matches any entry (a directory NAMED `node_modules` is the artifact
+ * itself); an `*.ext` glob matches FILES only — a directory whose name merely
+ * ends like a log (`audit.log/`) may hold anything, so it is never licensed
+ * for removal by an extension glob.
+ */
+export function isArtifactBasename(
+  basename: string,
+  patterns: readonly string[],
+  options: { isDirectory?: boolean } = {},
+): boolean {
   return patterns.some((pattern) => {
     if (!pattern.includes("*")) return pattern === basename
+    if (options.isDirectory) return false
     const re = new RegExp(`^${pattern.split("*").map(escapeRegExp).join("[^/]*")}$`)
     return re.test(basename)
   })
@@ -88,9 +101,6 @@ export function isArtifactBasename(basename: string, patterns: readonly string[]
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
-
-/** Entries per `git check-ignore` batch — keeps the argv comfortably bounded. */
-const CHECK_IGNORE_CHUNK = 200
 
 /** Final path segment of a collapsed ls-files entry (`a/b/node_modules/` → `node_modules`). */
 function entryBasename(entry: string): string {
@@ -123,25 +133,22 @@ export async function listIgnoredEntries(repoRoot: string, worktreePath: string)
   // `git ls-files --others --ignored ... --directory` also emits traversal
   // parents of ignored entries (`packages/` above
   // `packages/foo/node_modules/`) — those are NOT ignored units. A batched
-  // `git check-ignore` filters them out: git answers with exactly the
-  // subset that IS ignored (exit 1, not an error, when none is). Chunks keep
-  // the argv bounded; `core.quotePath=false` keeps the answer raw like the
-  // `-z` listing it is matched against.
-  const ignored = new Set<string>()
-  for (let i = 0; i < entries.length; i += CHECK_IGNORE_CHUNK) {
-    const chunk = entries.slice(i, i + CHECK_IGNORE_CHUNK)
-    const check = await execArgv(
-      "git",
-      ["-c", "core.quotePath=false", "-C", worktreePath, "check-ignore", "--", ...chunk],
-      repoRoot,
+  // `git check-ignore -z --stdin` filters them out: both sides NUL-delimited
+  // (a path may contain a newline — a newline split would silently drop it
+  // and let its bytes be reclaimed), git answers with exactly the subset
+  // that IS ignored (exit 1, not an error, when none is), unquoted by `-z`.
+  const check = await execArgv(
+    "git",
+    ["-C", worktreePath, "check-ignore", "-z", "--stdin"],
+    repoRoot,
+    { stdin: `${entries.join("\0")}\0` },
+  )
+  if (check.exitCode !== 0 && check.exitCode !== 1) {
+    throw new Error(
+      `git check-ignore failed in ${worktreePath} (exit ${check.exitCode}): ${check.stderr.trim() || check.stdout.trim()}`,
     )
-    if (check.exitCode !== 0 && check.exitCode !== 1) {
-      throw new Error(
-        `git check-ignore failed in ${worktreePath} (exit ${check.exitCode}): ${check.stderr.trim() || check.stdout.trim()}`,
-      )
-    }
-    for (const line of check.stdout.split("\n")) if (line) ignored.add(line)
   }
+  const ignored = new Set(check.stdout.split("\0").filter(Boolean))
   return entries.filter((entry) => ignored.has(entry))
 }
 
@@ -159,7 +166,7 @@ export function preciousIgnoredEntries(entries: readonly string[], patterns: rea
   // Deepest first, so a directory is resolved after its descendants.
   const sorted = [...entries].sort((a, b) => b.length - a.length)
   for (const entry of sorted) {
-    if (isArtifactBasename(entryBasename(entry), patterns)) continue
+    if (isArtifactBasename(entryBasename(entry), patterns, { isDirectory: entry.endsWith("/") })) continue
     const prefix = entry.endsWith("/") ? entry : `${entry}/`
     const descendants = sorted.filter((other) => other !== entry && other.startsWith(prefix))
     if (descendants.length === 0 || descendants.some((d) => precious.has(d))) precious.add(entry)

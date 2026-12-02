@@ -17,9 +17,9 @@
  * so two runs at the same repo state produce byte-identical answers.
  */
 
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, dirname, resolve, sep } from "node:path"
+import { basename, dirname, join, resolve, sep } from "node:path"
 import { z } from "zod"
 import { execArgv, execGit } from "./exec.js"
 import type { ForgeClient, ForgePullRequestRef } from "./forge.js"
@@ -210,12 +210,21 @@ export async function computeTreeState(
   }
   if (modified === 0 && staged === 0 && untracked === 0) return noise.length > 0 ? { state: "clean", noise } : { state: "clean" }
   const onlyUnder = dirtyPaths.length > 0 && dirtyPaths.every((p) => p.startsWith(".plans/")) ? ".plans/" : undefined
+  // Recency must see the ignored bytes too: a worktree whose only recent
+  // write is a precious ignored file would otherwise read `newestMtimeMs:
+  // null` and slip past the recent-activity guards.
+  const [dirtyNewest, ignoredNewest] = await Promise.all([
+    newestDirtyMtimeMs(repoRoot, worktreePath),
+    preciousIgnored ? newestIgnoredMtimeMs(worktreePath, preciousIgnored) : Promise.resolve(null),
+  ])
+  const newestMtimeMs =
+    dirtyNewest === null ? ignoredNewest : ignoredNewest === null ? dirtyNewest : Math.max(dirtyNewest, ignoredNewest)
   return {
     state: "dirty",
     modified,
     staged,
     untracked,
-    newestMtimeMs: await newestDirtyMtimeMs(repoRoot, worktreePath),
+    newestMtimeMs,
     ...(onlyUnder ? { onlyUnder } : {}),
     ...(preciousIgnored ? { preciousIgnored } : {}),
   }
@@ -250,6 +259,38 @@ async function newestDirtyMtimeMs(repoRoot: string, worktreePath: string): Promi
       // deleted/renamed since the status read — not a live write, skip.
     }
   }
+  return newest
+}
+
+/**
+ * Newest on-disk mtime among a worktree's precious-ignored entries
+ * (`TreeState.preciousIgnored`): a collapsed directory entry is walked
+ * recursively (a directory's own mtime only moves on direct-child churn, so
+ * it alone would miss a file REWRITTEN one level down). Best-effort: an
+ * unreadable path is skipped, not fatal. Feeds the same recent-write
+ * recency signal as `newestDirtyMtimeMs`, for the ignored bytes git never
+ * lists.
+ */
+async function newestIgnoredMtimeMs(worktreePath: string, entries: readonly string[]): Promise<number | null> {
+  let newest: number | null = null
+  const walk = async (abs: string): Promise<void> => {
+    let st
+    try {
+      st = await stat(abs)
+    } catch {
+      return
+    }
+    if (newest === null || st.mtimeMs > newest) newest = st.mtimeMs
+    if (!st.isDirectory()) return
+    let names: string[]
+    try {
+      names = await readdir(abs)
+    } catch {
+      return
+    }
+    for (const name of names) await walk(join(abs, name))
+  }
+  for (const entry of entries) await walk(resolve(worktreePath, entry.replace(/\/+$/, "")))
   return newest
 }
 

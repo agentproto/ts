@@ -65,7 +65,7 @@ import { cleanupWorktreeTool } from "./tools/index.js"
 import { worktreeProvider } from "./provider/index.js"
 import { salvageWorktree } from "./salvage.js"
 import { discardProvenDirt, proveDirtCarriesNoWork, type DirtyNoWorkCase, type DirtyNoWorkProof } from "./dirty-no-work.js"
-import { resolveGcIgnoredArtifacts } from "./ignored-artifacts.js"
+import { listPreciousIgnoredEntries, resolveGcIgnoredArtifacts } from "./ignored-artifacts.js"
 import { sweepWorktreeTrash } from "./fast-remove.js"
 import type { ForgeClient } from "./forge.js"
 import { mapWithConcurrency } from "./concurrency.js"
@@ -712,7 +712,9 @@ export interface PlanGcInput {
    * worktree holding ignored entries that match NO pattern is `dirty`
    * (`preciousIgnored`): it salvages (or holds), never reclaims, so an
    * ignored data directory cannot be deleted with a "clean" worktree again.
-   * Default: the baseline list; `[]` counts every ignored entry as dirt.
+   * Default: the baseline list; an explicit list (`[]` included) REPLACES it
+   * (the baseline is not merged in — pass both lists to extend); `[]` counts
+   * every ignored entry as dirt.
    */
   ignoredArtifacts?: readonly string[]
   /**
@@ -1245,6 +1247,33 @@ async function reclaimOne(
   tree?: TreeState,
   dirtyNoWork?: DirtyNoWorkProof,
 ): Promise<GcApplyOutcome> {
+  // Final ignored re-check, inside the destructive primitive: a precious
+  // ignored entry created since the layer-2 status read rewrites neither
+  // HEAD nor the git index, so `staleSincePlan` cannot see it and git's own
+  // non-force removal gate never looks at ignored files. Refuse instead of
+  // renaming bytes this plan never accounted for to the trash.
+  try {
+    const preciousNow = await listPreciousIgnoredEntries(
+      options.repoRoot,
+      worktree.path,
+      resolveGcIgnoredArtifacts(options.ignoredArtifacts),
+    )
+    if (preciousNow.length > 0) {
+      return {
+        path: worktree.path,
+        branch: worktree.branch,
+        result: "skipped-stale",
+        reason: `gitignored entries not provably reconstructible appeared since the plan (${preciousNow.join(", ")})`,
+      }
+    }
+  } catch (err) {
+    return {
+      path: worktree.path,
+      branch: worktree.branch,
+      result: "failed",
+      message: `ignored-entries re-check failed, nothing removed: ${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
   try {
     if (tree?.state === "clean" && tree.noise?.length) await discardNoise(options.repoRoot, worktree.path, tree.noise)
     // Same posture as the noise discard: only the exact paths the fresh
@@ -1305,6 +1334,10 @@ async function salvageOne(
       now: options.now,
       salvageRoot: options.salvageRoot,
       ...(preciousIgnored?.length ? { ignoredEntries: preciousIgnored } : {}),
+      // Archive-time re-listing (salvage.ts): a precious ignored entry
+      // created since the status read above rides into the archive instead
+      // of being discarded with the removal.
+      ignoredArtifacts: resolveGcIgnoredArtifacts(options.ignoredArtifacts),
     })
     salvageDir = result.dir
   } catch (err) {
@@ -1536,6 +1569,24 @@ async function removeReviewedHold(entry: GcPlanEntry, options: ApplyGcOptions, v
   const verdict = await verdicts.get(options.repoName, fresh.head)
   if (!verdict) return skip(`no stored verdict for tip ${fresh.head.slice(0, 9)}`, fresh.branch)
   if (verdict.gate?.agree !== true) return skip(`stored verdict for tip ${fresh.head.slice(0, 9)} does not agree`, fresh.branch)
+  // Final ignored re-check, same as `reclaimOne`'s: the reviewed removal is
+  // the same destructive primitive, and a precious ignored entry created
+  // since the status read is invisible to every guard above it.
+  try {
+    const preciousNow = await listPreciousIgnoredEntries(
+      options.repoRoot,
+      fresh.path,
+      resolveGcIgnoredArtifacts(options.ignoredArtifacts),
+    )
+    if (preciousNow.length > 0) {
+      return skip(
+        `gitignored entries not provably reconstructible appeared since the plan (${preciousNow.join(", ")})`,
+        fresh.branch,
+      )
+    }
+  } catch (err) {
+    return { path: fresh.path, branch: fresh.branch, result: "failed", message: `ignored-entries re-check failed, nothing removed: ${err instanceof Error ? err.message : String(err)}` }
+  }
   try {
     if (status.tree.noise?.length) await discardNoise(options.repoRoot, fresh.path, status.tree.noise)
     await runTool({

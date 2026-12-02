@@ -323,4 +323,37 @@ describe("salvageWorktree", () => {
     expect(await readFile(join(fresh, "data", "config.json"), "utf8")).toBe("irreplaceable\n")
     expect(await readFile(join(fresh, "data", "nested", "deep.txt"), "utf8")).toBe("deep\n")
   })
+
+  it("re-lists precious ignored entries at archive time from the artifact patterns — a file grown after the caller's scan still lands in the archive", async () => {
+    const repoRoot = await makeTempRepo()
+    cleanupPaths.push(repoRoot)
+    await writeFile(join(repoRoot, ".gitignore"), "data/\n")
+    await execGit(repoRoot, ["add", ".gitignore"])
+    await execGit(repoRoot, ["commit", "-m", "gitignore"])
+    const salvageRoot = await mkdtemp(join(tmpdir(), "wt-salvage-out-"))
+    cleanupPaths.push(salvageRoot)
+
+    const wtDir = join(repoRoot, "_worktrees", "ignored-relist")
+    await execGit(repoRoot, ["worktree", "add", wtDir, "-b", "wt/ignored-relist"])
+    cleanupPaths.push(wtDir)
+    // The caller's snapshot knew nothing of this directory; only the
+    // archive-time re-listing sees it.
+    await mkdir(join(wtDir, "data"), { recursive: true })
+    await writeFile(join(wtDir, "data", "late.json"), "written after the plan\n")
+
+    const headRes = await execGit(wtDir, ["rev-parse", "HEAD"])
+    const { dir, manifest } = await salvageWorktree({
+      repoRoot,
+      repoName: "test-repo",
+      worktreePath: wtDir,
+      branch: "wt/ignored-relist",
+      tipSha: headRes.stdout.trim(),
+      slug: "ignored-relist",
+      salvageRoot,
+      ignoredArtifacts: ["node_modules", "dist"],
+    })
+
+    expect(manifest.ignoredFiles).toEqual(["data/late.json"])
+    expect(await readFile(join(dir, "ignored", "data", "late.json"), "utf8")).toBe("written after the plan\n")
+  })
 })

@@ -34,11 +34,17 @@ describe("isArtifactBasename", () => {
     expect(isArtifactBasename("distx", ["dist"])).toBe(false)
   })
 
-  it("matches *.ext globs on the whole basename", () => {
+  it("matches *.ext globs on the whole basename of a FILE", () => {
     expect(isArtifactBasename("app.log", ["*.log"])).toBe(true)
     expect(isArtifactBasename("a.b.log", ["*.log"])).toBe(true)
     expect(isArtifactBasename("app.log.txt", ["*.log"])).toBe(false)
     expect(isArtifactBasename("log", ["*.log"])).toBe(false)
+  })
+
+  it("an *.ext glob never licenses a whole DIRECTORY — a dir named audit.log/ keeps", () => {
+    expect(isArtifactBasename("audit.log", ["*.log"], { isDirectory: true })).toBe(false)
+    expect(isArtifactBasename("node_modules", ["node_modules"], { isDirectory: true })).toBe(true)
+    expect(preciousIgnoredEntries(["audit.log/"], [...DEFAULT_GC_IGNORED_ARTIFACTS])).toEqual(["audit.log/"])
   })
 
   it("an empty pattern list keeps everything", () => {
@@ -146,5 +152,20 @@ describe("listIgnoredEntries / listPreciousIgnoredEntries (real git)", () => {
     const repo = await makeRepo()
     const all = await listIgnoredEntries(repo, repo)
     expect((await listPreciousIgnoredEntries(repo, repo, [])).sort()).toEqual([...all].sort())
+  })
+
+  it("a path containing a NEWLINE is listed and kept — NUL delimiters end to end", async () => {
+    const repo = await makeRepo()
+    await writeFile(join(repo, ".gitignore"), "node_modules\ndata/\n*.log\nbuild/\nweird*\n")
+    // A newline is a legal (if hostile) path byte; splitting the check-ignore
+    // answer on newlines would silently drop this file and let its bytes be
+    // reclaimed as "clean".
+    const weird = join(repo, "weird\nsecret.json")
+    await writeFile(weird, "irreplaceable\n")
+
+    const entries = await listIgnoredEntries(repo, repo)
+    expect(entries).toContain("weird\nsecret.json")
+    const precious = await listPreciousIgnoredEntries(repo, repo, [...DEFAULT_GC_IGNORED_ARTIFACTS])
+    expect(precious.sort()).toEqual(["data/", "weird\nsecret.json"].sort())
   })
 })

@@ -25,6 +25,14 @@ export interface ExecOptions {
    *  it arrives (the full text is still collected into the result). A throwing
    *  observer is swallowed: it must never break the run it watches. */
   onOutput?: (text: string, stream: "stdout" | "stderr") => void
+  /**
+   * When set, the child's stdin is a pipe this value is written to (then
+   * closed) instead of /dev/null — for the few git plumbing commands that
+   * read a `--stdin` batch. A write/close error (EPIPE) is swallowed: the
+   * child may legitimately have consumed everything and exited before this
+   * side finished closing (e.g. git's early `--stdin` status exits).
+   */
+  stdin?: string
 }
 
 /** Collect a child's output into the result strings, tapping `opts.onOutput`. */
@@ -106,11 +114,20 @@ export function execArgv(
       cwd,
       shell: false,
       env: mergedEnv(opts.env),
-      // stdin is /dev/null, never a TTY and never a pipe the child could
-      // read from: a daemon-spawned command must never block on input.
-      stdio: ["ignore", "pipe", "pipe"],
+      // stdin is /dev/null unless the caller has a `--stdin` batch to write
+      // (opts.stdin): never a TTY, and never a pipe the child could block on
+      // by default — a daemon-spawned command must not wait on input it will
+      // never get.
+      stdio: [opts.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
       detached: opts.signal !== undefined && process.platform !== "win32",
     })
+    if (opts.stdin !== undefined) {
+      // Attach the error drain BEFORE the write: the child may consume the
+      // whole batch and exit, and this side must not crash on the EPIPE that
+      // follows.
+      child.stdin?.on("error", () => {})
+      child.stdin?.end(opts.stdin)
+    }
     const detach = killOnAbort(child, opts)
     const output = collectOutput(child, opts)
     child.on("error", (err) => {
