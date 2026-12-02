@@ -27,8 +27,23 @@ their own origin, so script in one daemon's UI can't reach another pairing.
 - `/d/<fingerprint>` is the status page: connecting, daemon offline (retrying),
   revoked, outdated pairing, not paired, wrong address.
 - `/d/<fingerprint>/…` is the service worker's scope. It proxies every request
-  to the daemon over one tunnel client (§5.1, §5.3). The Control Center loads at
+  to the daemon over one tunnel client (§5.1, §5.3), with the scope prefix
+  stripped. The Control Center loads at
   `/d/<fingerprint>/apps/@agentik/session-chat/ui/`.
+- On a daemon origin, the worker also answers same-origin requests OUTSIDE that
+  scope (any method, body included) by forwarding them to the daemon verbatim:
+  the daemon's own routes live at the root (`/inbound/:slug`, `/api/*`,
+  `/mcp`), and a page the worker controls must reach them the way it does on a
+  direct origin — otherwise a root-absolute `fetch("/api/…")` falls through to
+  the edge Worker's static bundle, whose only answer for non-GET traffic is a
+  405. The edge bundle itself (the worker script, `/pair`, the status pages,
+  hashed assets, manifest and icons) is excluded and stays network-served, as
+  are WebSocket upgrades (the tunnel's HTTP frames cannot carry one). See
+  `src/lib/route.ts`. The whole origin already belongs to one daemon and its
+  credential store is locked to it (§5.8), so these requests ride the same
+  credential the scope's requests do.
+- The worker never touches requests from a page on a shared preview origin
+  outside its scope (one origin holds several pairings there).
 
 On a host that isn't a daemon origin (the workers.dev preview, `localhost`) the
 page runs in a clearly labelled preview mode, with one shared origin.
@@ -41,6 +56,7 @@ page runs in a clearly labelled preview mode, with one shared origin.
 | `src/pages/pair.ts`, `src/pages/status.ts` | The pages (plain DOM, no framework) |
 | `src/sw.ts` | The service worker (`dist/pair-sw.js`) |
 | `src/lib/host.ts` | Which daemon this origin serves; the scoped credential store |
+| `src/lib/route.ts` | Which same-origin requests the worker proxies vs. leaves to the network |
 | `src/edge.ts`, `src/worker.ts` | The Cloudflare Worker: host check, routes, headers |
 | `scripts/build.mjs` | esbuild → `dist/` (hashed page assets, fixed-name worker, `index.html`) |
 | `scripts/preview.mjs` | Local server running the same edge handler over `dist/` |

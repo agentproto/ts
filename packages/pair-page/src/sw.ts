@@ -1,9 +1,14 @@
 /**
  * The pairing service worker (AIP-59 §5): registered once per paired daemon
- * with scope `/d/<id>/`, it answers every fetch under that scope from the
- * daemon, through the E2E rendezvous tunnel (`@agentproto/pairing`). The
- * Control Center page, its REST and `/mcp` calls and its SSE streams all come
- * from the daemon this way; the pair page's server hosts none of it.
+ * with scope `/d/<id>/`, it answers fetches from the daemon, through the E2E
+ * rendezvous tunnel (`@agentproto/pairing`). Under the scope the request is
+ * forwarded with its prefix stripped; on the daemon's own origin, requests
+ * outside the scope (the daemon's own root routes: `/inbound/:slug`,
+ * `/api/*`, `/mcp`, …) are forwarded verbatim, so a controlled page's
+ * root-absolute `fetch` — any method, body included — reaches the daemon the
+ * same way it does on a direct origin instead of falling through to the edge
+ * Worker's static bundle. The edge-served bundle (the pair and status pages,
+ * the worker script, hashed assets) is excluded; see src/lib/route.ts.
  *
  * ONE `TunnelClient` per registration, at module scope, shared by every fetch
  * event (§5.3): the daemon parks a bounded number of channels per pairing, so
@@ -39,6 +44,7 @@ import {
   type PairWorkerRequest,
   type PairWorkerStatus,
 } from "./lib/pair"
+import { proxyRoute } from "./lib/route"
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -50,6 +56,7 @@ const OFFLINE_GRACE_MS = 8_000
 const scope = new URL(self.registration.scope).pathname // "/d/<id>/"
 const id = scope.split("/")[2] ?? ""
 const prefix = scope.slice(0, -1) // "/d/<id>"
+const mode = pageMode(self.location.hostname)
 
 // On a daemon origin this only ever yields that daemon's credential (§5.8).
 const store = scopeCredentialStore(createIndexedDbCredentialStore(), pageMode(self.location.hostname))
@@ -85,7 +92,13 @@ function getClient(): Promise<TunnelClient> {
     if (!credential) throw new NotPairedError(`no pairing stored for ${id}`)
     const c = connect(credential, {
       store,
-      mapPath: url => url.pathname.slice(prefix.length) + url.search,
+      // In-scope requests (`/d/<id>/…`) drop the scope prefix; a daemon
+      // origin's out-of-scope requests (see ./route) map to the daemon
+      // verbatim. Nothing else reaches here.
+      mapPath: url =>
+        url.pathname.startsWith(`${prefix}/`)
+          ? url.pathname.slice(prefix.length) + url.search
+          : url.pathname + url.search,
     })
     c.onStateChange(change => onState(c, change))
     client = c
@@ -185,6 +198,9 @@ function errorCode(err: unknown): string {
 async function proxy(request: Request): Promise<Response> {
   try {
     const c = await getClient()
+    // The client's mapPath maps the request to the daemon: in-scope paths
+    // drop the scope prefix; a daemon origin's out-of-scope requests (the
+    // daemon's own root routes, see ./route) map verbatim.
     return await c.fetch(request)
   } catch (err) {
     // The page went away (or cancelled the request): nobody reads this.
@@ -213,13 +229,20 @@ self.addEventListener("activate", event => {
 self.addEventListener("fetch", event => {
   const url = new URL(event.request.url)
   // A controlled page's requests elsewhere (other origins, this bundle's own
-  // routes) go to the network as usual (§5.1: answer only under the scope).
-  if (url.origin !== self.location.origin || !url.pathname.startsWith(scope)) return
+  // routes) go to the network as usual (§5.1: answer only what the daemon is
+  // behind — see ./route for the exact set).
+  if (url.origin !== self.location.origin) return
+  // A WebSocket upgrade cannot be answered through the tunnel's HTTP fetch
+  // (the client speaks http_request/response frames only): leave it to the
+  // network, exactly as before.
+  if ((event.request.mode as string) === "websocket") return
+  const route = proxyRoute(url.pathname, id, mode)
   if (url.pathname === scope && event.request.mode === "navigate") {
     // The scope root (home-screen launches, bare links) opens the Control Center.
     event.respondWith(Response.redirect(`${prefix}${CONTROL_CENTER_PATH}${url.search}`, 302))
     return
   }
+  if (route.kind === "network") return
   event.respondWith(proxy(event.request))
 })
 
