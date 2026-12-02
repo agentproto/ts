@@ -203,6 +203,9 @@ export function createFeedPoller(opts: FeedPollerOptions): FeedPoller {
 
     try {
       const res = await adapter.snapshotPoll(feed.key, cursor)
+      // The snapshot is spent whether or not the deliveries land: the hourly
+      // cap counts REAL calls, so the poll is recorded unconditionally.
+      recordPoll(feed)
       // A watcher whose delivery failed must be re-offered the events: the
       // cursor stays where it was (at-least-once, like the poll/ack path);
       // the dedup drops what was already delivered to the others.
@@ -211,7 +214,6 @@ export function createFeedPoller(opts: FeedPollerOptions): FeedPoller {
       const anyFailed = results.some(r => (r as { failed?: boolean } | undefined)?.failed === true)
       if (!anyFailed) {
         states.set(feed.key, { cursor: res.cursor, nextPollAtMs: started + minInterval, failures: 0 })
-        recordPoll(feed)
         const fresh = opts.feeds.get(feed.key)
         if (fresh) opts.feeds.put({ ...fresh, pollCursor: res.cursor })
       } else {

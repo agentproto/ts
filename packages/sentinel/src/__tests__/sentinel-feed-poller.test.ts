@@ -292,4 +292,21 @@ describe("feed fallback poller", () => {
     // this time the baseline is persisted.
     expect(feeds.get("github:o/r")?.pollCursor).toBe("c1")
   })
+
+  it("a poll whose deliveries fail still counts toward the hourly cap (the snapshot call is spent)", async () => {
+    const feeds = feedsOf({ key: "github:o/r", source: "github", scope: "o/r", state: "degraded" })
+    const poller = createFeedPoller({
+      feeds,
+      snapshotAdapter: () => ({ snapshotPoll: async (_k, cursor) => ({ events: [], cursor: cursor ?? "c" }) }),
+      deliver: async () => ({ failed: true }),
+      ...clock,
+    })
+    for (let i = 0; i < 10; i++) {
+      await poller.tick({ subscribersOf: () => ["sen_a"] })
+      now += MIN
+    }
+    // Ten real gh calls happened: the accounting must show them, whatever the
+    // delivery outcome.
+    expect(poller.stats().lastHourByFeed["github:o/r"]).toBe(10)
+  })
 })

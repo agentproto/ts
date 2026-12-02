@@ -1699,21 +1699,21 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       // poller had (polled, deferred at the floor, or errored into backoff).
       let feedOwned: Set<string> | undefined
       if (feedPoller) {
-        const groups = await collectFeedWatchers(pollable)
-        if (groups.size > 0) {
-          feedOwned = new Set()
-          for (const ids of groups.values()) for (const id of ids.ids) feedOwned.add(id)
-          try {
+        try {
+          const groups = await collectFeedWatchers(pollable)
+          if (groups.size > 0) {
+            feedOwned = new Set()
+            for (const ids of groups.values()) for (const id of ids.ids) feedOwned.add(id)
             await feedPoller.tick({
               subscribersOf: feed => groups.get(feed.key)?.ids ?? [],
               fallbackActive: feed => feedFallbackActive(feed) || (groups.get(feed.key)?.anyPollOnly ?? false),
             })
-          } catch (err) {
-            // A poller failure must not starve the sentinels: per-sentinel
-            // polling keeps running this tick.
-            feedOwned.clear()
-            log(`[sentinel-runtime] feed poller tick failed: ${describeError(err)}`)
           }
+        } catch (err) {
+          // A poller failure (grouping, ensure, tick) must not starve the
+          // sentinels: per-sentinel polling keeps running this tick.
+          feedOwned = undefined
+          log(`[sentinel-runtime] feed poller tick failed: ${describeError(err)}`)
         }
       }
       for (const sentinel of pollable) {
