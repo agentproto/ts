@@ -111,7 +111,7 @@ export interface ProcessGroupRow {
   pgid: number
 }
 
-/** `<stateDir>/daemon-process-<port>.json` — one record per bound daemon. */
+/** `<stateDir>/daemon-process-<port>.json` , one record per bound daemon. */
 export function daemonProcessRecordPath(stateDir: string, port: number): string {
   return join(stateDir, `daemon-process-${port}.json`)
 }
@@ -151,7 +151,7 @@ export function readDaemonProcessRecord(
       return { pid: parsed.pid, pgid: parsed.pgid }
     }
   } catch {
-    // missing or malformed — nothing to reap
+    // missing or malformed , nothing to reap
   }
   return undefined
 }
@@ -165,7 +165,7 @@ export function resolveProcessGroupId(pid: number = process.pid): number {
     const pgid = Number(out.split(/\s+/)[0])
     if (Number.isInteger(pgid) && pgid > 0) return pgid
   } catch {
-    // ps absent / process gone — a launchd/session leader's pid is its pgid
+    // ps absent / process gone , a launchd/session leader's pid is its pgid
   }
   return pid
 }

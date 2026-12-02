@@ -489,7 +489,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
       pgid: resolveProcessGroupId(process.pid),
     })
   } catch {
-    // best-effort — a reap/record failure must never stop the daemon starting
+    // best-effort, a reap/record failure must never stop the daemon starting
   }
 
   // ── provider keys ──

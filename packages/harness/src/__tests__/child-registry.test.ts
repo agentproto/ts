@@ -26,7 +26,7 @@ async function waitGone(pids: number[], ms = 2000): Promise<void> {
   }
 }
 
-// A wrapper that ignores SIGTERM and spawns a grandchild that ignores it too —
+// A wrapper that ignores SIGTERM and spawns a grandchild that ignores it too ,
 // the shape of an npx/npm-exec wrapper over a real adapter. The grandchild
 // prints its pid only after installing its handler, so a loaded machine can't
 // deliver SIGTERM before it is ready to ignore it.
@@ -44,7 +44,7 @@ afterEach(() => {
     try {
       process.kill(pid, "SIGKILL")
     } catch {
-      // gone — the expected case
+      // gone , the expected case
     }
     unregisterChildPid(pid)
   }

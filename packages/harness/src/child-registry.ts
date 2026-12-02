@@ -42,11 +42,11 @@ export function registeredChildPids(): number[] {
 export interface KillTrackedChildrenOptions {
   /** How long SIGTERM gets before survivors are SIGKILLed. Default 200ms. */
   graceMs?: number
-  /** Process table source — injectable for tests. Default a sync `ps`. */
+  /** Process table source , injectable for tests. Default a sync `ps`. */
   listProcesses?: () => ProcessRow[]
-  /** Signal sender — injectable for tests. Default `process.kill`. */
+  /** Signal sender , injectable for tests. Default `process.kill`. */
   kill?: (pid: number, signal: NodeJS.Signals) => boolean
-  /** Liveness probe — injectable for tests. Default `process.kill(pid, 0)`. */
+  /** Liveness probe , injectable for tests. Default `process.kill(pid, 0)`. */
   isAlive?: (pid: number) => boolean
 }
 
@@ -101,7 +101,7 @@ export function killTrackedChildTreesSync(
     }
   }
 
-  // Roots are gone (or were SIGKILLed) — stop tracking them so a later
+  // Roots are gone (or were SIGKILLed) , stop tracking them so a later
   // call in the same process cannot signal a reused pid.
   for (const pid of roots) tracked.delete(pid)
 
@@ -132,7 +132,7 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(sab), 0, 0, ms)
 }
 
-/** `ps` is absent on Windows — resolve empty, degrading to root-only. */
+/** `ps` is absent on Windows , resolve empty, degrading to root-only. */
 function listProcessesSync(): ProcessRow[] {
   try {
     const out = execFileSync("ps", ["-axo", "pid=,ppid="], {

@@ -17490,7 +17490,7 @@ export function createSessionsRegistry(opts?: {
     try {
       killTrackedChildTreesSync()
     } catch {
-      // best-effort — never block exiting on a teardown failure
+      // best-effort, never block exiting on a teardown failure
     }
     sessions.clear()
   }
