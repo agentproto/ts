@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
@@ -62,6 +62,12 @@ describe("run record store", () => {
     expect(await code(readRunRecord(r, "run-b"))).toBe("invalid-record")
   })
 
+  it("stores an undefined input as null so the record reads back", async () => {
+    const r = root()
+    await createRunRecord(r, { ...base, runId: "run-a", input: undefined })
+    expect((await readRunRecord(r, "run-a"))?.input).toBeNull()
+  })
+
   it("refuses to create an existing run", async () => {
     const r = root()
     await createRunRecord(r, { ...base, runId: "run-a" })
@@ -88,6 +94,13 @@ describe("run record state machine", () => {
     const r = root()
     await createRunRecord(r, { ...base, runId: "run-a" })
     expect((await updateRunRecord(r, "run-a", { status: "cancelled" })).status).toBe("cancelled")
+  })
+
+  it("lets a pending run fail, for a rejected attempt", async () => {
+    const r = root()
+    await createRunRecord(r, { ...base, runId: "run-a" })
+    const rec = await updateRunRecord(r, "run-a", { status: "failed", error: { code: "invalid-input", message: "bad" } })
+    expect(rec).toMatchObject({ status: "failed", error: { code: "invalid-input" } })
   })
 
   it("refuses illegal transitions", async () => {
@@ -152,6 +165,15 @@ describe("run artifacts", () => {
     expect(await code(addRunArtifact(r, "run-a", { key: "k", path: "../outside.txt", stepId: "s" }))).toBe("invalid-artifact")
     expect(await code(addRunArtifact(r, "run-a", { key: "k", path: "artifacts/none.txt", stepId: "s" }))).toBe("invalid-artifact")
   })
+
+  it("refuses a symlink that escapes the workspace", async () => {
+    const r = root()
+    await createRunRecord(r, { ...base, runId: "run-a" })
+    const outside = join(root(), "secret.txt")
+    writeFileSync(outside, "secret")
+    symlinkSync(outside, join(r, "run-a", "artifacts", "link.txt"))
+    expect(await code(addRunArtifact(r, "run-a", { key: "k", path: "artifacts/link.txt", stepId: "s" }))).toBe("invalid-artifact")
+  })
 })
 
 describe("validateRunRecord", () => {
@@ -159,6 +181,10 @@ describe("validateRunRecord", () => {
     const r = root()
     const rec = await createRunRecord(r, { ...base, runId: "run-a" })
     expect(() => validateRunRecord({ ...rec, rootRunId: "other" })).toThrow(/rootRunId/)
+    for (const bad of ["2026", "Jan 1 2026", "2026-01-01"]) {
+      expect(() => validateRunRecord({ ...rec, createdAt: bad })).toThrow(/createdAt/)
+    }
+    expect(() => validateRunRecord({ ...rec, createdAt: "2026-01-01T00:00:00.000Z" })).not.toThrow()
     expect(() => validateRunRecord({ ...rec, extra: 1 })).toThrow(/unknown field/)
     expect(() => validateRunRecord({ ...rec, artifacts: [{ key: "k", path: "p", sha256: "zz", size: 1, stepId: "s" }] })).toThrow(/sha256/)
   })

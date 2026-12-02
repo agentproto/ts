@@ -13,7 +13,7 @@
 
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { readdir, readFile, stat } from "node:fs/promises"
+import { readdir, readFile, realpath, stat } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 
 import { ensureRunWorkspace, runWorkspacePaths } from "./run-workspace.js"
@@ -97,7 +97,7 @@ export const RUN_STATUSES: readonly RunStatus[] = [
 
 /** AIP-58 §2. `suspended` leaves only to `running` (resume); terminal states leave nowhere. */
 export const RUN_STATUS_TRANSITIONS: Readonly<Record<RunStatus, readonly RunStatus[]>> = {
-  pending: ["running", "cancelled"],
+  pending: ["running", "failed", "cancelled"],
   running: ["succeeded", "failed", "suspended", "cancelled"],
   suspended: ["running", "cancelled"],
   succeeded: [],
@@ -152,8 +152,11 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v)
 }
 
+const RFC3339_RE = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/
+
+/** Strict RFC 3339 date-time (the schema's `format: date-time`). */
 function isIsoDate(v: unknown): v is string {
-  return typeof v === "string" && v.length > 0 && !Number.isNaN(Date.parse(v))
+  return typeof v === "string" && RFC3339_RE.test(v) && !Number.isNaN(Date.parse(v))
 }
 
 function nonEmpty(v: unknown): v is string {
@@ -319,7 +322,8 @@ export async function createRunRecord(runsRoot: string, input: CreateRunRecordIn
     runId,
     kind: input.kind,
     ref: input.ref,
-    input: input.input,
+    // JSON drops `undefined`; store `null` so the record stays valid on read.
+    input: input.input === undefined ? null : input.input,
     ...(input.parentRunId !== undefined ? { parentRunId: input.parentRunId } : {}),
     rootRunId,
     status: "pending",
@@ -349,6 +353,11 @@ export interface RunRecordPatch {
  * (`RunRecordError("illegal-transition")` otherwise); a terminal run accepts
  * no change at all (`"terminal-immutable"`). `startedAt` is stamped on the
  * first move to `running`, `endedAt` on a move to a terminal state.
+ *
+ * Note for hosts: AIP-58 section 9 makes `run.cancel` on an already-terminal
+ * run a successful no-op, but this primitive throws `terminal-immutable` for
+ * it. A host implementing `run.cancel` must read the record first and return
+ * it unchanged when it is already terminal.
  */
 export async function updateRunRecord(runsRoot: string, runId: string, patch: RunRecordPatch): Promise<RunRecord> {
   const current = await readRunRecord(runsRoot, runId)
@@ -437,10 +446,16 @@ export async function addRunArtifact(runsRoot: string, runId: string, input: Add
   }
   let size: number
   try {
+    // Re-check containment on real paths so a symlink cannot point outside.
+    const realRel = relative(await realpath(root), await realpath(abs))
+    if (realRel === ".." || realRel.startsWith(`..${sep}`) || isAbsolute(realRel)) {
+      throw new RunRecordError("invalid-artifact", `artifact path ${JSON.stringify(input.path)} resolves outside the run workspace`)
+    }
     const st = await stat(abs)
     if (!st.isFile()) throw new Error("not a file")
     size = st.size
-  } catch {
+  } catch (err) {
+    if (err instanceof RunRecordError) throw err
     throw new RunRecordError("invalid-artifact", `artifact file ${JSON.stringify(input.path)} does not exist in the run workspace`)
   }
   const entry: RunArtifactEntry = {
