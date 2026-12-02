@@ -20,7 +20,10 @@ import {
   performAppToolCall,
 } from "../app-tools.js"
 import { appInstallInputSchema } from "../app-remote-install.js"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import { createAppRegistry, type AppRegistry } from "../app-registry.js"
+import { initDataRoot } from "../app-data-markers.js"
 
 const STORE_UI_TOOLS = [
   "app_catalog",
@@ -235,6 +238,10 @@ describe("panel-path install guard (dispatchAllowlistedAppTool)", () => {
   })
 
   it("an installed-app UI panel's tool-call path gets the SAME guard (performAppToolCall)", async () => {
+    // AIP-53 markers: the record carries no dataDir, so it resolves on the
+    // data plan's default root; initialize it so the availability guard
+    // lets the panel bridge through to the install guard under test.
+    initDataRoot(join(homedir(), ".agentproto", "app-data"))
     const sys = storeRegistry()
     sys.upsertApp({
       appId: "@some/panel",

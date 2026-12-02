@@ -203,9 +203,10 @@ import { createRotationTargetCheck } from "./turn-retry-eligibility.js"
 import { migrateSandboxSession } from "./session-migrate.js"
 import { createCheckpointSources } from "./checkpoint-extract.js"
 import { sweepAppRuns } from "./app-run-liveness.js"
+import { deliverToFeedWatchers, wireDeliverySupervision } from "./delivery-supervision-wiring.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
-import { MESSAGE_URGENCIES, type MessageUrgency } from "./session-message.js"
+import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./session-message.js"
 import { resolveMessagingDefaults } from "./messaging-defaults.js"
 import { valueScanRedactor } from "@agentproto/processor"
 import { resolveHumanGate, resolveModernEra, resolveNoCallerIdentity, resolveSkillsExtension, resolveEventsExtension, resolveEventsStream, resolveHumanGateSurfaces, resolveTaskSettings } from "./mcp-config.js"
@@ -224,6 +225,8 @@ import { exposedToolGrantsFor, resolveExposedToolsMode } from "./exposed-tools-p
 import { spawningCallerContext } from "./spawning-caller-context.js"
 import type { AnonymousMessageApprovalDetail } from "./message-tools.js"
 import { resolveTaskDefaults } from "./task-defaults.js"
+import { appToolTimeoutResolver } from "./app-tool-timeout.js"
+import { createAppEventRouter } from "./app-events.js"
 import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcript-writer.js"
 import { readLastAssistantTextSync } from "./session-outcome.js"
 import { backfillSessionIndexesAsync } from "./session-index.js"
@@ -244,9 +247,10 @@ import { createInboundEndpointStore, isUnsignedLegacyEndpoint } from "./inbound-
 import { createInboundJournal } from "./inbound-journal.js"
 import { routeInboundMessage } from "./inbound-router.js"
 import { createSentinelStore } from "@agentproto/sentinel"
-import { createSentinelRuntime } from "@agentproto/sentinel"
+import { createSentinelRuntime, getSharedFeedRegistry } from "@agentproto/sentinel"
 import { resolveSentinelProvider, configureSessionSentinelProvider } from "@agentproto/sentinel"
-import { makePublicUrlResolver, setSentinelPublicUrlSource } from "@agentproto/sentinel"
+import { makePublicUrlResolver, setSentinelIngress, setSentinelPublicUrlSource } from "@agentproto/sentinel"
+import { bindIngressRefresh, createIngressGuard, createProbeResponder, loadIngressIdentity } from "./ingress-guard.js"
 import { builtinProviderCapabilities } from "./remote-providers/registry.js"
 import { LOCAL_GH_SLUG } from "@agentproto/sentinel"
 import { AGENTPUSH_SLUG } from "@agentproto/sentinel"
@@ -298,6 +302,8 @@ import { resolveMcpServer } from "./mcp-app-resolve.js"
 import { registerMcpAppHostTools } from "./mcp-app-host-tools.js"
 import { registerOrchestrationTools } from "./orchestration-tools.js"
 import {
+  buildAppServiceEnsurer,
+  createAppDataAvailabilitySweep,
   registerAppTools,
   reensureInstalledAppServicesOnBoot,
   resolveAgentRefsForWorkflow,
@@ -305,10 +311,11 @@ import {
   performInstall,
 } from "./app-tools.js"
 import { createAppServiceStore, type AppServiceStore } from "./app-services.js"
-import { appDataDir, registerAppDataTools } from "./app-data.js"
+import { appDataDir, auditAppDataAvailability, registerAppDataTools } from "./app-data.js"
 import { APP_STATE_APPEND_TOOL_NAME } from "./app-state.js"
 import { registerAppExternalTools } from "./app-external.js"
 import { createAppRegistry } from "./app-registry.js"
+import { appEventName, hostEventRegistrations } from "./action-hooks/event-bindings.js"
 import { makeInstalledAppUiApps, createUiHtmlCache } from "./app-ui-apps.js"
 import { createSessionEventBus } from "./session-event-bus.js"
 import {
@@ -317,6 +324,7 @@ import {
   createBrainIngestReaction,
   createClerkReaction,
   createSessionArchiveAction,
+  createSessionMessageAction,
   createReactionReceiptStore,
   createReactionWiring,
   reactionReceiptsPathForBucket,
@@ -332,7 +340,7 @@ import { createEventRing } from "./event-ring.js"
 import { createWebhookNotifier } from "./webhook-notifier.js"
 import { createImportedCallGuard } from "./imported-call-gate.js"
 import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
-import { IMPORTED_MCPS_PATH, loadImportedMcps } from "./mcp-imports.js"
+import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps, withImportsLock } from "./mcp-imports.js"
 import { resolveImportConnection } from "./mcp-import-resolve.js"
 import { sessionHoldsApproval } from "./approvals/session-hold.js"
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
@@ -950,6 +958,7 @@ export {
   sortNewestActivityFirst,
   type SessionListFilterInput,
 } from "./session-list-filters.js"
+export { createAppEventRouter, APP_EVENT_NOTIFICATION_METHOD } from "./app-events.js"
 export { defaultTranscriptBaseDir, sessionEventsPath, sessionTranscriptDir, setDefaultSessionsBaseDir } from "./transcript-writer.js"
 export {
   INDEX_DEFAULT_LIMIT,
@@ -2681,15 +2690,72 @@ export async function createGateway(
   })
 
   // Public origin GitHub calls back into for the `webhook` sentinel provider:
-  // AGENTPROTO_PUBLIC_URL, else an active tunnel to this daemon's port
-  // (stable only when the tunnel provider declares `stableUrl`).
-  setSentinelPublicUrlSource(
-    makePublicUrlResolver({
-      port,
-      listTunnels: () => tunnels.list(),
-      isStableProvider: provider => builtinProviderCapabilities(provider)?.stableUrl === true,
-    }),
-  )
+  // AGENTPROTO_PUBLIC_URL, else `ingress.publicUrl` from the config, else THE
+  // active tunnel to this daemon's port (the one with role `ingress`; several
+  // candidates are an ambiguity, not a pick). Stable only when the tunnel
+  // provider declares `stableUrl`.
+  let ingressConfigUrl: string | undefined
+  const readIngressConfig = async (): Promise<void> => {
+    ingressConfigUrl = (await loadConfig().catch(() => undefined))?.ingress?.publicUrl
+  }
+  const publicUrlResolver = makePublicUrlResolver({
+    port,
+    listTunnels: () => tunnels.list(),
+    isStableProvider: provider => builtinProviderCapabilities(provider)?.stableUrl === true,
+    configuredUrl: () => ingressConfigUrl,
+  })
+  setSentinelPublicUrlSource(publicUrlResolver)
+
+  // Ownership of that address: a hook is only pointed at an address proven to
+  // reach this daemon alone (connectors() when the provider has it, else the
+  // in-band probe), and re-pointed without a restart when the address changes.
+  // Off when persistence is off (tests): no identity file, no timers.
+  // Bound once supervision is wired below (the guard is built first).
+  let continuityEvaluate: (() => Promise<unknown>) | undefined
+  const ingressIdentity = persist ? loadIngressIdentity() : undefined
+  const ingressProbe = ingressIdentity ? createProbeResponder({ identity: ingressIdentity }) : undefined
+  const ingressGuard = ingressIdentity
+    ? createIngressGuard({
+        identity: ingressIdentity,
+        designated: () => {
+          const pub = publicUrlResolver()
+          return pub ? { origin: pub.url } : { reason: publicUrlResolver.problem?.() ?? "no public address designated" }
+        },
+        probe: async url => {
+          const res = await fetch(url, { headers: { connection: "close" }, signal: AbortSignal.timeout(5_000) })
+          return { status: res.status, body: await res.text() }
+        },
+        connectors: async () => {
+          const origin = publicUrlResolver()?.url
+          const tunnel = origin
+            ? tunnels.list().find(t => t.status === "active" && t.targetPort === port && t.publicUrl.replace(/\/+$/, "") === origin)
+            : undefined
+          return tunnel ? tunnels.connectors(tunnel.id) : undefined
+        },
+        onChange: status => {
+          events.emit({
+            type: "remote-log",
+            at: new Date().toISOString(),
+            line: `[ingress] ${status.state}${status.origin ? ` ${status.origin}` : ""}${status.reason ? ` — ${status.reason}` : ""}`,
+          })
+          void continuityEvaluate?.()
+          if (status.state !== "proven") return
+          void resolveSentinelProviderResolved("webhook")
+            .then(provider => (provider as { repointAll?: () => Promise<unknown> } | null)?.repointAll?.())
+            .catch(() => {})
+        },
+      })
+    : undefined
+  if (ingressGuard) {
+    setSentinelIngress(() => ingressGuard)
+    bindIngressRefresh({
+      tunnels,
+      events,
+      refresh: () => readIngressConfig().then(() => ingressGuard.refresh()),
+    })
+    void readIngressConfig().then(() => ingressGuard.refresh()).catch(() => {})
+    ingressGuard.start()
+  }
 
   // Single-sidecar registry for the @agentproto/inference-endpoint proxy — gated
   // behind `opts.llmEndpoint` (default false). When off, no registry is
@@ -3630,7 +3696,10 @@ export async function createGateway(
   // cycle without module-level state. Builtins stay live from runner creation,
   // so an event arriving before the first reconcile still reaches them.
   const routineRegistrarBox: { registrar?: ReturnType<typeof createRoutineRegistrar> } = {}
-  const agentOnScanner = createAgentOnScanner({ workspace })
+  // The app registry is created further down; the box breaks the ordering cycle.
+  const appRegistryBox: { registry?: ReturnType<typeof createAppRegistry> } = {}
+  const installedApps = () => appRegistryBox.registry?.listApps() ?? []
+  const agentOnScanner = createAgentOnScanner({ workspace, apps: installedApps })
   const reactionWiring = createReactionWiring({
     runner: reactionRunner,
     builtin: builtinReactionBindings,
@@ -3644,6 +3713,8 @@ export async function createGateway(
         return desc ? sessionFactsOf(desc) : undefined
       },
       workspaceRoot: workspace,
+      declaredAppEvents: () =>
+        new Set(installedApps().flatMap(app => (app.events ?? []).map(e => appEventName(app.appId, e.name)))),
     },
   })
 
@@ -3700,8 +3771,31 @@ export async function createGateway(
   // bridge" section for the design.
   const routineRegistrar = createRoutineRegistrar({
     workspace,
+    hostEvents: () => hostEventRegistrations(installedApps()),
     cronScheduler,
     dispatchTool,
+    appRoutines: () =>
+      appRegistry.listApps().flatMap(app =>
+        (app.routines ?? []).map(r => ({
+          appId: app.appId,
+          id: r.id,
+          file: r.path,
+          appDir: app.dir,
+          workflows: app.workflows,
+        })),
+      ),
+    appRoutineEnabled: hostId => {
+      const at = hostId.lastIndexOf("/")
+      return appRegistry.getApp(hostId.slice(0, at))?.routineState?.[hostId.slice(at + 1)]?.enabled === true
+    },
+    persistAppRoutineEnabled: (hostId, enabled) => {
+      const at = hostId.lastIndexOf("/")
+      const app = appRegistry.getApp(hostId.slice(0, at))
+      const id = hostId.slice(at + 1)
+      if (!app?.routines?.some(r => r.id === id)) return false
+      appRegistry.upsertApp({ ...app, routineState: { ...(app.routineState ?? {}), [id]: { enabled } } })
+      return true
+    },
     onReconciled: async () => {
       invalidateInternalToolServer()
       await agentOnScanner.rescan()
@@ -3747,6 +3841,7 @@ export async function createGateway(
   reactionRunner.replaceBindings(builtinReactionBindings)
   actionRegistry.register(clerkReaction.handler)
   actionRegistry.register(createSessionArchiveAction({ sessions }))
+  actionRegistry.register(createSessionMessageAction({ dispatchTool }))
   const clerkTurnEnd = createClerkTurnEndController({
     registry: sessions,
     sessionEvents,
@@ -3773,6 +3868,7 @@ export async function createGateway(
     persist,
     ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
   })
+  appRegistryBox.registry = appRegistry
 
   // AIP-53 forbidden locations, config-load half: re-check the effective
   // data root, the configured state root and every `apps.dataDirs` entry,
@@ -3784,6 +3880,17 @@ export async function createGateway(
   // (resolveInstallDataDir) refuses new placements.
   await auditAppDataLocations(appRegistry)
 
+  // AIP-53 availability audit (the markers amendment): run the per-call
+  // guard's checks in read mode for every installed app, both planes, and
+  // report each refusal as a `data-unavailable` / `data-missing` registry
+  // issue - a data root with no marker (or a foreign one) is the honest
+  // "the app is unavailable", never a silently recreated empty tree. Like
+  // the location audit this never blocks: the per-call guard is the
+  // refusal, this is the report that names `agentproto app data
+  // init-root`. The periodic sweep below re-runs it so the report follows
+  // the volume when it walks away or comes back.
+  await auditAppDataAvailability(appRegistry)
+
   // ONE service-owner store per gateway (TS-18). `registerAppTools` upserts
   // owners on install/reinstall and the boot re-ensure reads + replaces them;
   // two separate stores meant the boot pass saw none of the persisted records
@@ -3791,6 +3898,25 @@ export async function createGateway(
   // `app-services.json`. `persist` is the RESOLVED switch, so the default
   // store is the same persisted file/instance `registerAppTools` used.
   const appServiceStore = opts.appServiceStore ?? createAppServiceStore({ persist })
+
+  // AIP-53 availability sweep: periodically re-run the availability audit
+  // (keeping `app_list`/`daemon_health` in step with a volume that walks
+  // away or comes back) and re-ensure the services of an app whose root
+  // just became available again - the ones the boot re-ensure could not
+  // spawn while the root was unavailable. The boot pass below re-ensures
+  // everything once at start; this sweep owns the transitions after that.
+  const appDataAvailabilitySweep = createAppDataAvailabilitySweep({
+    appRegistry,
+    ensureServices: buildAppServiceEnsurer({
+      registry: sessions,
+      serviceStore: appServiceStore,
+      appRegistry,
+      exposer: appServiceExposer,
+      ...(opts.resolveAgentAdapter ? { resolveAgentAdapter: opts.resolveAgentAdapter } : {}),
+      ...(daemonMcpUrl !== undefined ? { daemonMcpUrl } : {}),
+    }),
+  })
+  appDataAvailabilitySweep.start()
 
   // BOOTSTRAP P7a/P7b closures — the device mirror + id resolution all
   // route through (BUG-1637's two-halves fix):
@@ -3846,15 +3972,23 @@ export async function createGateway(
   // Restore the remote-mode bearer gate BEFORE relaunching autostart
   // tunnels (see the note at `tunnels` above). Skipped when persistence is
   // off (tests). A failed restore must not block the tunnel relaunch.
+  // Settles once the autostart tunnels were relaunched: the boot pass of the feed
+  // continuity waits for it, or a restored address would read as a lost one.
+  let tunnelsRestored: Promise<unknown> = Promise.resolve()
+  let tunnelsRestoring = false
   if (persist) {
+    tunnelsRestoring = true
     // A configured static bearer already protects the gateway (the guard
     // above counts it) and must keep winning: don't shadow it with a
     // stale remote hash.
-    void (opts.auth?.mode === "bearer" ? Promise.resolve(false) : remote.restore())
+    tunnelsRestored = (opts.auth?.mode === "bearer" ? Promise.resolve(false) : remote.restore())
       .catch(() => false)
       .then(() => tunnels.restoreOnBoot())
       .catch(() => {
         // restoreOnBoot already logs per-tunnel failures via onLog.
+      })
+      .finally(() => {
+        tunnelsRestoring = false
       })
   }
 
@@ -4143,6 +4277,14 @@ export async function createGateway(
   })
   // Per-call human approval for imported tools named by a `hold` rule in
   // `.agentproto/hooks.json` (e.g. agentpush `send_message`). No rule, no change.
+  // App events: an imported server that belongs to an installed app may emit
+  // the events that app declared; accepted ones land on the session bus.
+  const appEventRouter = createAppEventRouter({
+    declared: appId => appRegistry.getApp(appId)?.events,
+    publish: ev => sessionEvents.emit(ev),
+  })
+  mcpProxy.setAppEventSink((appId, params) => void appEventRouter.accept(appId, params))
+  void mcpProxy.connectAppImports().catch(() => {})
   mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine }))
   // Bureau recipe writes gated at `approve` (CONTRACT.md W3): the imported
   // result becomes a daemon approval, and the human's decision is relayed
@@ -4153,6 +4295,9 @@ export async function createGateway(
     resolveImport: resolveAip59Target,
   })
   mcpProxy.setResultHook(call => bureauApprovals.handleToolResult(call))
+  // An installed app may set a call timeout on a tool of an import it exposes; when
+  // several apps do, the longest wins (the safe side for a long job).
+  mcpProxy.setToolTimeoutResolver(appToolTimeoutResolver(appRegistry))
 
   // MCP Apps host (mcp-apps-host.ts) — the daemon fetches app UIs for a
   // session's chat. Its own config-keyed client pool: a harness alias is
@@ -4289,6 +4434,7 @@ export async function createGateway(
   void refreshDeliveryApply()
   const sentinelRuntime = createSentinelRuntime({
     store: sentinelStore,
+    feeds: getSharedFeedRegistry(),
     apply: () => deliveryApply.current,
     registry: { sendMessage: sessions.sendMessage },
     resolveProvider: resolveSentinelProviderResolved,
@@ -4307,6 +4453,48 @@ export async function createGateway(
         ...(successorId ? { successorId } : {}),
       }
     },
+  })
+
+  // Delivery supervision of push feeds (AIP-60 feeds, AIP-76). Opt-in
+  // (`daemon.deliverySupervision.enabled`): a check makes real GitHub calls.
+  const deliverySupervision = wireDeliverySupervision({
+    hasAddress: () => publicUrlResolver() !== undefined,
+    restoring: () => tunnelsRestoring,
+    noAddressReason: () => publicUrlResolver.problem?.(),
+    ...(ingressGuard ? { addressProven: () => ingressGuard.status().state === "proven" } : {}),
+    // A push sentinel whose attach was tolerated without an address picks its hook up again.
+    resumeAttach: () => sentinelRuntime.reattach(),
+    // Events a snapshot recovered go to the sentinels watching that repository, as replayed.
+    deliverReplayed: (feed, events) => deliverToFeedWatchers(sentinelStore.list(), sentinelRuntime, feed, events),
+    ...(daemonConfig.daemon?.deliverySupervision ? { config: daemonConfig.daemon.deliverySupervision } : {}),
+    feeds: getSharedFeedRegistry(),
+    journal: inboundJournal,
+    resolveProvider: resolveSentinelProviderResolved,
+    sendToSession: async (to, text) => {
+      await sessions.sendMessage(createSessionMessage({ to, from: { relation: "system" }, text, kind: "notice", urgency: "next-turn" }), {
+        source: "ingress-alert",
+      })
+    },
+  })
+
+  // Continuity of the push feeds: the tunnel registry publishes its changes, an
+  // address that drops moves the feeds to `degraded` at once, one that returns is
+  // proven, re-pointed and caught up; the boot pass recovers what a stop missed.
+  let continuityTimer: ReturnType<typeof setTimeout> | undefined
+  const unsubscribeTunnels = tunnels.onChange(() => {
+    if (continuityTimer) clearTimeout(continuityTimer)
+    continuityTimer = setTimeout(() => void deliverySupervision.evaluate(), 500)
+    continuityTimer.unref?.()
+  })
+  continuityEvaluate = () => deliverySupervision.evaluate()
+  void tunnelsRestored.then(() => deliverySupervision.evaluate({ boot: true }))
+  // A machine that really has no address is degraded (or shown poll-only) by this
+  // later, non-boot pass; the boot pass never reads an address still being restored as lost.
+  // The grace starts once the restore settled, so a slow tunnel start is not read as a lost address.
+  let bootGrace: ReturnType<typeof setTimeout> | undefined
+  void tunnelsRestored.then(() => {
+    bootGrace = setTimeout(() => void deliverySupervision.evaluate(), 60_000)
+    bootGrace.unref?.()
   })
 
   // A session that registers may be the target of events parked while it was
@@ -4730,6 +4918,7 @@ export async function createGateway(
       warnings: () => sessions.wakeWarnings(),
       appRegistryIssues: () => appRegistry.listIssues(),
       appRegistryRepairs: () => appRegistry.listRepairs(),
+      ingressHealth: () => deliverySupervision.health(),
       modelCooldowns: () => modelCooldowns.list(),
       accountHealth: () => summarizeAccountHealth(),
       pausedCronJobs: () =>
@@ -5120,7 +5309,14 @@ export async function createGateway(
       registry: sessions,
       listRegisteredToolIds,
       appRegistry,
-      onAppsChanged: invalidateInternalToolServer,
+      importStore: { load: () => loadImportedMcps(), save: config => saveImportedMcps(config), lock: withImportsLock },
+      onAppsChanged: () => {
+        invalidateInternalToolServer()
+        void mcpProxy.connectAppImports().catch(() => {})
+        // An app's events and bundled `on:` maps follow install and uninstall.
+        // Reconcile re-reads routines too (their onReconciled rescans and refreshes the wiring).
+        void routineRegistrar.reconcile().catch(() => {})
+      },
       dispatchTool,
       callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId),
       daemonWorkspace: workspace,
@@ -5383,6 +5579,7 @@ export async function createGateway(
       runtime: sentinelRuntime,
       tombstones: sentinelRuntime.cancelTombstones,
       deliveryStatus: id => sentinelRuntime.webhookOutbox.deliveryStatus(id),
+      feedHealth: () => deliverySupervision.feedHealth(),
       resolveProvider: resolveSentinelProviderResolved,
       isSessionAlive,
       routing: sentinelRouting,
@@ -5539,6 +5736,9 @@ export async function createGateway(
       error: `sentinel runtime start failed: ${err instanceof Error ? err.message : String(err)}`,
     })
   }
+  // Independent of the sentinel runtime start above: a failure there must not
+  // leave supervision off. A no-op unless `daemon.deliverySupervision.enabled`.
+  deliverySupervision.start()
 
   // ── boot ─────────────────────────────────────────────────────────
   if (opts.boot !== false) {
@@ -5757,7 +5957,9 @@ export async function createGateway(
 
   // Every 5 min: `gh api rate_limit` (free) reconciled with the egress meter.
   // Skipped when tests/embedders opt out via AGENTPROTO_NO_EGRESS_RECONCILE.
-  const stopGhReconciler = process.env.AGENTPROTO_NO_EGRESS_RECONCILE ? () => undefined : startGhReconciler()
+  const stopGhReconciler: () => Promise<void> = process.env.AGENTPROTO_NO_EGRESS_RECONCILE
+    ? async () => undefined
+    : startGhReconciler()
 
   const http = await startHttpServer({
     port,
@@ -5877,6 +6079,8 @@ export async function createGateway(
     // what's registered, since the http layer never saw the store at all.
     endpointStore: inboundEndpointStore,
     inboundJournal,
+    onSentinelIngress: hookKey => deliverySupervision.noteIngress(hookKey),
+    ...(ingressProbe ? { ingressProbe } : {}),
     ...(permissionTelegram || approvalTelegram
       ? {
           permissionCallbacks: {
@@ -5970,6 +6174,7 @@ export async function createGateway(
       warnings: () => sessions.wakeWarnings(),
       appRegistryIssues: () => appRegistry.listIssues(),
       appRegistryRepairs: () => appRegistry.listRepairs(),
+      ingressHealth: () => deliverySupervision.health(),
       modelCooldowns: () => modelCooldowns.list(),
       sandboxSessions: () => sessions.sandboxSessionStats(),
     },
@@ -6335,7 +6540,10 @@ export async function createGateway(
   // shell users can introspect a live gateway via
   // `cat <workspace>/.agentproto/runtime.json`. Best-effort — failure
   // here doesn't gate the gateway being functional.
-  void writeRuntimeMeta(workspace, {
+  // Not awaited (boot must not wait on disk), but kept: `stop()` awaits it so
+  // the write can never land after the gateway is stopped (and after a
+  // caller unlinked the entry or removed the home it lives in).
+  const runtimeMetaWrite = writeRuntimeMeta(workspace, {
     workspace,
     port,
     bind: opts.bind ?? "127.0.0.1",
@@ -6344,7 +6552,7 @@ export async function createGateway(
     name: opts.name ?? "agentproto-runtime",
     registered,
     token,
-  })
+  }).catch(() => undefined)
 
   return {
     approvalSurfaces: approvalWiring.surfaces,
@@ -6457,8 +6665,13 @@ export async function createGateway(
       }
     },
     async stop() {
-      stopGhReconciler()
+      // Work started in the background at boot must finish (or be aborted)
+      // before stop() resolves, or it keeps writing under $HOME afterwards.
+      await Promise.all([stopGhReconciler(), runtimeMetaWrite])
       heartbeat.stop()
+      // Stop the AIP-53 availability sweep before anything else tears down
+      // state its tick reads (the registry, the service store).
+      appDataAvailabilitySweep.stop()
       // Provider-box sessions are DETACHED, not killed, by a daemon stop: close
       // the host's connection, keep the box + its agent running, persist the
       // re-attach record, and ask each box to outlive the restart gap. Must
@@ -6498,6 +6711,11 @@ export async function createGateway(
       // down — same ordering reason as inboundWatcher above (delivery reads
       // `sessions`).
       sentinelRuntime.stop()
+      ingressGuard?.stop()
+      deliverySupervision.stop()
+      unsubscribeTunnels()
+      if (continuityTimer) clearTimeout(continuityTimer)
+      if (bootGrace) clearTimeout(bootGrace)
       void pollLeases.stop()
       sentinelStore.flushSync()
       // Stop the reaction runner and persist its receipts; a `running` row

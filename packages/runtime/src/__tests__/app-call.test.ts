@@ -1,12 +1,30 @@
-import { describe, it, expect, vi } from "vitest"
+import { afterAll, beforeAll, describe, it, expect, vi } from "vitest"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { createAppRegistry, type InstalledApp } from "../app-registry.js"
 import { performAppCall } from "../app-tools.js"
+import { initDataRoot } from "../app-data-markers.js"
 import type { WorkflowRunner } from "../workflow-runner.js"
+
+// AIP-53 availability guard: performAppCall runs the provider's workflow, so
+// the provider's data root must be a MARKED root. The suite's fixture root
+// plays the operator (one init-root) and every app's data dir sits under it.
+let root: string
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), "app-call-"))
+  initDataRoot(root)
+})
+
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true })
+})
 
 function app(over: Partial<InstalledApp> & { appId: string }): Omit<InstalledApp, "installedAt"> {
   return {
     dir: "/tmp/x",
-    dataDir: "/tmp/x-data",
+    dataDir: join(root, encodeURIComponent(over.appId)),
     agents: [],
     workflows: [],
     unvalidatedAgentTools: [],

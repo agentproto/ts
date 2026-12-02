@@ -15,7 +15,9 @@ import { loadAgent } from "@agentproto/agent"
 import { stripOwner } from "@agentproto/app"
 import { isClerkTurnEndEntry } from "./clerk-on-entry.js"
 import {
+  hostEventRegistrations,
   resolveAgentOnBindings,
+  type AppEventSource,
   type ResolvedEventBinding,
 } from "./event-bindings.js"
 
@@ -60,8 +62,15 @@ function hasEntries(on: unknown): boolean {
   return Object.keys(on).length > 0
 }
 
+/** An installed app as the scanner sees it: its declared events and the manifest paths of its bundled agents. */
+export interface ScannedApp extends AppEventSource {
+  readonly agents: readonly { readonly id: string; readonly path: string }[]
+}
+
 export function createAgentOnScanner(opts: {
   workspace: string
+  /** Installed apps (from the app registry): their agents' `on:` maps are scanned and their declared events are registered. */
+  apps?: () => readonly ScannedApp[]
   loadAgent?: typeof loadAgent
   log?: (line: string) => void
 }): AgentOnScanner {
@@ -78,7 +87,9 @@ export function createAgentOnScanner(opts: {
     async rescan(): Promise<AgentOnScanResult> {
       try {
         const agentsDir = join(opts.workspace, ".agents")
-        let names: string[]
+        const apps = opts.apps?.() ?? []
+        const hostEvents = hostEventRegistrations(apps)
+        let names: string[] = []
         try {
           const entries = await readdir(agentsDir, { withFileTypes: true })
           names = entries
@@ -86,11 +97,7 @@ export function createAgentOnScanner(opts: {
             .map(entry => entry.name)
             .sort()
         } catch (err) {
-          if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-            cached = emptyResult()
-            return copy(cached)
-          }
-          throw err
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
         }
 
         const bindings: ResolvedEventBinding[] = []
@@ -126,7 +133,7 @@ export function createAgentOnScanner(opts: {
             // hook); it is not a reaction binding, so it must not reach the
             // wiring and be refused there as an unsupported event.
             bindings.push(
-              ...resolveAgentOnBindings(agentId, handle.on).filter(
+              ...resolveAgentOnBindings(agentId, handle.on, { hostEvents }).filter(
                 binding =>
                   !(
                     "action" in binding.target &&
@@ -136,6 +143,35 @@ export function createAgentOnScanner(opts: {
             )
           } catch (err) {
             errors.push({ agentId, error: messageOf(err) })
+          }
+        }
+
+        // Agents bundled in installed apps: binding source `app/<appId>/<agentId>/<index>`.
+        // AIP-71 does not let an app's agent bind to another app's events: only the host list and its own app's declared names are registered for it.
+        for (const app of apps) {
+          for (const ref of app.agents) {
+            let handle
+            try {
+              handle = (await load(ref.path, { workspace: opts.workspace })).handle
+            } catch (err) {
+              const message = messageOf(err)
+              const key = `${ref.path}\u0000${message}`
+              if (!loggedLoadFailures.has(key)) {
+                loggedLoadFailures.add(key)
+                log(`${LOG_PREFIX} skipped ${ref.path}: ${message}`)
+              }
+              continue
+            }
+            if (!hasEntries(handle.on)) continue
+            const agentId = stripOwner(handle.id)
+            try {
+              bindings.push(...resolveAgentOnBindings(agentId, handle.on, {
+                  hostEvents: hostEventRegistrations([app]),
+                  appId: app.appId,
+                }))
+            } catch (err) {
+              errors.push({ agentId: `app/${app.appId}/${agentId}`, error: messageOf(err) })
+            }
           }
         }
 

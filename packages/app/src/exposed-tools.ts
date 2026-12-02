@@ -25,7 +25,11 @@ export const EXPOSED_TOOL_DESCRIPTION_MAX = 300
 
 const PREFIX_RE = /^[a-z][a-z0-9]{1,15}$/
 const MCP_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/
-const ENTRY_KEYS = new Set(["id", "access", "description", "inputSchema", "mcpName", "approvalArg"])
+/** Bounds of `exposes.tools[].timeoutMs` (AIP-53 call timeout), in milliseconds. */
+export const EXPOSED_TOOL_TIMEOUT_MS_MIN = 1_000
+export const EXPOSED_TOOL_TIMEOUT_MS_MAX = 3_600_000
+
+const ENTRY_KEYS = new Set(["id", "access", "description", "inputSchema", "mcpName", "approvalArg", "timeoutMs"])
 const MUTATOR_TAGS = new Set(["mutator", "write"])
 const UI_RESOURCE_RE = /^ui:\/\/[^\s]+$/
 
@@ -192,7 +196,7 @@ export function checkExposedTools(
         return refuse(`'${at}' has unknown key '${key}'. Allowed: ${[...ENTRY_KEYS].join(", ")}.`)
       }
     }
-    const { id, access, description, inputSchema, mcpName, approvalArg } = raw
+    const { id, access, description, inputSchema, mcpName, approvalArg, timeoutMs } = raw
     if (typeof id !== "string" || id === "") return refuse(`'${at}.id' must be a non-empty string.`)
     if (!EXPOSED_TOOL_ACCESS.includes(access as AppExposedToolAccess)) {
       return refuse(`'${at}' ('${id}'): 'access' must be one of ${EXPOSED_TOOL_ACCESS.join(" | ")}.`)
@@ -213,6 +217,21 @@ export function checkExposedTools(
       if (access !== "approve") return refuse(`'${at}' ('${id}'): 'approvalArg' only applies to access: approve.`)
       if (typeof approvalArg !== "string" || approvalArg === "") {
         return refuse(`'${at}' ('${id}'): 'approvalArg' must be a non-empty string.`)
+      }
+    }
+    if (timeoutMs !== undefined) {
+      if (!id.startsWith("imported:")) {
+        return refuse(`'${at}' ('${id}'): 'timeoutMs' only applies to an 'imported:' id.`)
+      }
+      if (
+        typeof timeoutMs !== "number" ||
+        !Number.isInteger(timeoutMs) ||
+        timeoutMs < EXPOSED_TOOL_TIMEOUT_MS_MIN ||
+        timeoutMs > EXPOSED_TOOL_TIMEOUT_MS_MAX
+      ) {
+        return refuse(
+          `'${at}' ('${id}'): 'timeoutMs' must be an integer in [${EXPOSED_TOOL_TIMEOUT_MS_MIN}, ${EXPOSED_TOOL_TIMEOUT_MS_MAX}].`,
+        )
       }
     }
     if (/^approval/.test(id) || (typeof mcpName === "string" && /^approval/.test(mcpName))) {
@@ -251,6 +270,7 @@ export function checkExposedTools(
       ...(inputSchema !== undefined ? { inputSchema } : {}),
       ...(mcpName !== undefined ? { mcpName } : {}),
       ...(approvalArg !== undefined ? { approvalArg } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs: timeoutMs as number } : {}),
     })
   })
   return { ...(prefix !== undefined ? { prefix } : {}), tools, refused }

@@ -31,6 +31,14 @@
   },
   {
     "adapter": "mastracode",
+    "scenario": "C21",
+    "match": "not cancelled|no turn-end after agent_interrupt",
+    "issue": "https://github.com/agentproto/ts/issues/3081",
+    "note": "In e2b placement an interrupted mastracode turn still ends completed (the proxy's cancel-relay relies on the box reporting the turn busy when it is interrupted); claude-code and opencode are fixed.",
+    "placement": "e2b"
+  },
+  {
+    "adapter": "mastracode",
     "scenario": "C24",
     "match": "was not applied",
     "issue": "https://github.com/agentproto/ts/issues/3083",
@@ -65,5 +73,13 @@
     "placement": "e2b",
     "issue": "https://github.com/agentproto/ts/issues/3071",
     "note": "The restarted e2b claude-code session errors on its first turn in about 200 ms with no message."
+  },
+  {
+    "adapter": "opencode",
+    "scenario": "C22",
+    "match": "follow-up was not answered",
+    "placement": "e2b",
+    "issue": "https://github.com/agentproto/ts/issues/3125",
+    "note": "Intermittent: a prompt sent during a running opencode turn in the box is sometimes never answered."
   }
 ]

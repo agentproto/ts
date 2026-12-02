@@ -21,6 +21,7 @@ import {
   AppPathTraversalError,
 } from "../app-data.js"
 import { createAppRegistry } from "../app-registry.js"
+import { initDataRoot } from "../app-data-markers.js"
 
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string; isError?: boolean }> })
@@ -494,6 +495,10 @@ describe("dataDir resolution — explicit dataDir outside the app dir", () => {
   let store: string
   beforeEach(async () => {
     store = await mkdtemp(join(tmpdir(), "app-data-store-"))
+    // AIP-53 markers: a data dir outside the app's code dir is plan-owned,
+    // so the plane only serves it once its root carries the marker. The
+    // store IS the root here (the data dirs below are one level under it).
+    initDataRoot(store)
   })
   afterEach(async () => {
     await rm(store, { recursive: true, force: true })
@@ -524,27 +529,37 @@ describe("dataDir resolution — explicit dataDir outside the app dir", () => {
     expect(existsSync(join(dataDir, "data", "x.json"))).toBe(true)
 
     const listed = parseToolJson(await client.callTool({ name: "app_data_list", arguments: { appId: APP_ID } }))
-    expect(listed.entries.map((e: { name: string }) => e.name)).toEqual(["data", "trips"])
+    // The app marker written by the first initialization is listed, not
+    // hidden: an operator can see that the dir is marked.
+    expect(listed.entries.map((e: { name: string }) => e.name)).toEqual([
+      ".agentproto-app-data.json",
+      "data",
+      "trips",
+    ])
   })
 
-  it("still finds files a pre-dataDir install left under the app dir", async () => {
+  it("cuts the legacy root fallback once dataDir is outside the app dir", async () => {
     await mkdir(join(dir, "data", "trips", "t1"), { recursive: true })
     await writeFile(join(dir, "data", "trips", "t1", "brief.json"), JSON.stringify({ old: true }), "utf8")
     const { client } = await setup(dir, join(store, "elsewhere"))
     const r = parseToolJson(
       await client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "data/trips/t1/brief.json" } }),
     )
-    expect(r.content).toEqual({ old: true })
+    // A fresh, intentional layout: no app_data_* read or write resolves
+    // under the app's code dir any more (the AIP-53 data-plan amendment).
+    expect(r.exists).toBe(false)
   })
 
   it("rejects traversal out of dataDir and a symlink escaping it", async () => {
     const dataDir = join(store, "d")
-    await mkdir(dataDir, { recursive: true })
     const outside = join(store, "outside")
     await mkdir(outside, { recursive: true })
     await writeFile(join(outside, "secret.txt"), "s3cret", "utf8")
-    await symlink(outside, join(dataDir, "link"))
     const { client } = await setup(dir, dataDir)
+    // A first legitimate write lazily creates and initializes the data dir
+    // (AIP-53 markers); the symlink below is data added AFTER that.
+    await client.callTool({ name: "app_data_write", arguments: { appId: APP_ID, path: "seed.json", content: 1 } })
+    await symlink(outside, join(dataDir, "link"))
 
     const climb = await client.callTool({
       name: "app_data_read",

@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setDataLocationTempRoots } from "./src/app-data-location.js"
+import { initDataRoot } from "./src/app-data-markers.js"
 
 // Package-wide hermetic gate: every `~/.agentproto/*` store in this package
 // (harness-preset-store, llm-endpoint-links-store, workspace-buckets,
@@ -31,6 +32,17 @@ beforeEach(async () => {
   prevHome = process.env.HOME
   home = await mkdtemp(join(tmpdir(), "agp-runtime-test-home-"))
   process.env.HOME = home
+  // AIP-53 markers: the default data root (`~/.agentproto/app-data`) and
+  // state root (`~/.agentproto/app-state`) resolve under this per-test HOME,
+  // and the availability guard refuses every data/state op of an app whose
+  // root carries no marker. The daemon never writes the root marker itself:
+  // a fresh host's operator runs `agentproto app data init-root` once, and
+  // this per-test fake host plays that operator so suites that exercise
+  // apps without caring about the marker scheme keep working. Suites that
+  // test unavailability point the plan at their own unmarked fixture roots
+  // (see app-data-markers.test.ts); suites that stub their own HOME mark it
+  // themselves.
+  initDataRoot(join(home, ".agentproto"))
 })
 
 afterEach(async () => {

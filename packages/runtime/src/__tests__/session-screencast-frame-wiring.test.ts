@@ -27,6 +27,7 @@ import { createAppRegistry } from "../app-registry.js"
 import { createSessionScreencastReader } from "../session-screencast.js"
 import { McpProxyRegistry } from "../mcp-proxy.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../app-link-token.js"
+import { initDataRoot } from "../app-data-markers.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import type { TelegramBotCredsStore } from "../telegram-bot-creds.js"
@@ -76,6 +77,11 @@ describe("session_screencast_frame: one reader per daemon", () => {
     home = await mkdtemp(join(tmpdir(), "screencast-frame-gw-"))
     vi.stubEnv("HOME", home)
     vi.stubEnv("AGENTPROTO_HOME", join(home, ".agentproto"))
+    // This suite stubs its own HOME, so the package setup's default marked
+    // root does not apply: play the operator once (AIP-53 `initDataRoot`) so
+    // the bridge's availability guard sees an initialized root for these
+    // bare upsertApp records.
+    initDataRoot(join(home, ".agentproto"))
   })
 
   afterAll(async () => {

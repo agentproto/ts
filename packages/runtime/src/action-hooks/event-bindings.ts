@@ -23,12 +23,49 @@ export const HOST_EVENT_REGISTRATIONS: readonly HostEventRegistration[] = Object
   }),
 ])
 
+/** The hook event name of an app event (AIP-37 `app:` namespace): `app:<appId>/<name>`. */
+export function appEventName(appId: string, name: string): string {
+  return `app:${appId}/${name}`
+}
+
+/** Split `app:<appId>/<name>`; the event name has no `/`, so the last one separates. */
+export function parseAppEventName(event: string): { appId: string; name: string } | undefined {
+  if (!event.startsWith("app:")) return undefined
+  const rest = event.slice("app:".length)
+  const slash = rest.lastIndexOf("/")
+  if (slash <= 0 || slash === rest.length - 1) return undefined
+  return { appId: rest.slice(0, slash), name: rest.slice(slash + 1) }
+}
+
+/** An installed app as far as event registration is concerned. */
+export interface AppEventSource {
+  readonly appId: string
+  readonly events?: readonly { readonly name: string }[]
+}
+
+/** Static host events plus every event the given installed apps declare. */
+export function hostEventRegistrations(apps: readonly AppEventSource[] = []): readonly HostEventRegistration[] {
+  const registrations: HostEventRegistration[] = [...HOST_EVENT_REGISTRATIONS]
+  for (const app of apps) {
+    for (const decl of app.events ?? []) {
+      registrations.push({
+        event: appEventName(app.appId, decl.name),
+        host: "app",
+        portability: "nonportable",
+        description: `Event \`${decl.name}\` declared by app ${app.appId}.`,
+      })
+    }
+  }
+  return registrations
+}
+
 /** Dotted payload path to a primitive. Semantics: every entry must match, exact equality, AND of all entries. */
 export type EventFilter = Readonly<Record<string, string | number | boolean | null>>
 
 export type EventBindingSource =
   | { kind: "routine"; routineId: string }
   | { kind: "agent-on"; agentId: string; event: string; index: number }
+  | { kind: "app-agent"; appId: string; agentId: string; event: string; index: number }
 
 export interface ResolvedEventBinding {
   /** routine: `routine:<routine-id>`; agent `on`: `<agent-id>/on/<canonical-event>/<index>` (PLAN decision 15). */
@@ -123,12 +160,15 @@ function parseFilter(value: unknown): EventFilter | undefined {
 }
 
 /** undefined when the routine is not `schedule.kind: "event"` or is `enabled: false`. Throws HooksContractError (bad or unregistered event) or EventBindingError (bad filter). No I/O. */
-export function resolveRoutineEventBinding(frontmatter: RoutineFrontmatter): ResolvedEventBinding | undefined {
+export function resolveRoutineEventBinding(
+  frontmatter: RoutineFrontmatter,
+  hostEvents: readonly HostEventRegistration[] = HOST_EVENT_REGISTRATIONS,
+): ResolvedEventBinding | undefined {
   const schedule: unknown = frontmatter.schedule
   if (!isPlainObject(schedule) || schedule.kind !== "event") return undefined
   if (!frontmatter.enabled) return undefined
 
-  const event = parseHookEventRef(schedule.on, { hostEvents: HOST_EVENT_REGISTRATIONS })
+  const event = parseHookEventRef(schedule.on, { hostEvents })
   const filter = parseFilter(schedule.filter)
   const routineId = frontmatter.id
   return {
@@ -166,9 +206,13 @@ function validateAgentId(agentId: string): void {
 }
 
 /** `on` is the raw AGENT.md map. [] for undefined. Throws what parseAgentHookMap throws, or EventBindingError agent-id-invalid for an empty agentId. */
-export function resolveAgentOnBindings(agentId: string, on: unknown): ResolvedEventBinding[] {
+export function resolveAgentOnBindings(
+  agentId: string,
+  on: unknown,
+  opts: { hostEvents?: readonly HostEventRegistration[]; appId?: string } = {},
+): ResolvedEventBinding[] {
   validateAgentId(agentId)
-  const reactions = parseAgentHookMap(on, { hostEvents: HOST_EVENT_REGISTRATIONS })
+  const reactions = parseAgentHookMap(on, { hostEvents: opts.hostEvents ?? HOST_EVENT_REGISTRATIONS })
   const nextIndexByEvent = new Map<string, number>()
   const bindings: ResolvedEventBinding[] = []
   for (const reaction of reactions) {
@@ -179,11 +223,16 @@ export function resolveAgentOnBindings(agentId: string, on: unknown): ResolvedEv
       reaction.action.inputs === undefined
         ? { action: reaction.action.action }
         : { action: reaction.action.action, inputs: reaction.action.inputs }
+    const appId = opts.appId
     bindings.push({
-      bindingId: `${agentId}/on/${canonical}/${index}`,
+      // Ids follow AIP-71 (the index is per event, so an unrelated `on:` entry never shifts them). An app-bundled agent is its own binding source: `app/<appId>/<agentId>/<index>` (AIP-71).
+      bindingId: appId !== undefined ? `app/${appId}/${agentId}/${canonical}/${index}` : `${agentId}/on/${canonical}/${index}`,
       event: reaction.event,
       target,
-      source: { kind: "agent-on", agentId, event: canonical, index },
+      source:
+        appId !== undefined
+          ? { kind: "app-agent", appId, agentId, event: canonical, index }
+          : { kind: "agent-on", agentId, event: canonical, index },
       configRevision: configRevisionFor(canonical, undefined, target),
     })
   }

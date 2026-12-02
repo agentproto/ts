@@ -13,6 +13,7 @@ import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 import { createAppRegistry } from "../app-registry.js"
+import { initDataRoot } from "../app-data-markers.js"
 import { repairIncompleteApps, resolveAgentRefsForWorkflow } from "../app-tools.js"
 
 let root: string
@@ -119,6 +120,10 @@ describe("app registry: partial / malformed records", () => {
 
   it("repairIncompleteApps re-resolves a bare record from its app dir and keeps its dataDir", async () => {
     const dir = join(root, "app")
+    // The repair re-runs the install, whose first initialization needs a
+    // MARKED root (AIP-53): mark the fixture root so the repair completes
+    // instead of reporting data-unavailable.
+    initDataRoot(root)
     await emitApp("@t/fx", dir, "do-thing")
     await writeFile(persistPath, JSON.stringify({ apps: [{ appId: "@t/fx", dir, dataDir: join(root, "custom-data") }] }))
     const reg = createAppRegistry({ persistPath })
