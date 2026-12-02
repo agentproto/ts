@@ -67,6 +67,14 @@ describe("mountMcpApp", () => {
     )
   })
 
+  it("delegates bluetooth, hid, gamepad and fullscreen only to a view that declares them", async () => {
+    const { iframe } = await mount({
+      html: "<html><body>v</body></html>",
+      permissions: { camera: {}, bluetooth: {}, gamepad: {}, fullscreen: {}, hid: "yes", usb: {} },
+    })
+    expect(iframe.getAttribute("allow")).toBe("camera; bluetooth; gamepad; fullscreen")
+  })
+
   it("sets no allow attribute when nothing is requested", async () => {
     const { iframe } = await mount({ html: "<p>x</p>" })
     expect(iframe.hasAttribute("allow")).toBe(false)
