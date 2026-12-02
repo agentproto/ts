@@ -7,13 +7,6 @@
     "note": "A model-less opencode spawn runs opencode's own default model instead of the declared default: it either loops without a turn-end or completes without reporting the model."
   },
   {
-    "adapter": "opencode",
-    "scenario": "C23",
-    "match": "missing_auth_credential",
-    "issue": "https://github.com/agentproto/ts/issues/3071",
-    "note": "session_restart of a credential-less (free model) sandbox session re-derives an explicit auth mode and the box's agent_start fails fast; the box is torn down."
-  },
-  {
     "adapter": "claude-code",
     "scenario": "C21",
     "match": "not cancelled|no turn-end after agent_interrupt",
@@ -60,13 +53,6 @@
     "issue": "https://github.com/agentproto/ts/issues/3083",
     "note": "The sandbox session proxy has no setModel: agent_set_model returns applied:false not-supported.",
     "placement": "e2b"
-  },
-  {
-    "adapter": "mastracode",
-    "scenario": "C23",
-    "match": "no mastracode login found",
-    "issue": "https://github.com/agentproto/ts/issues/3071",
-    "note": "session_restart in the box drops the spawn's api-key auth."
   },
   {
     "adapter": "claude-code",

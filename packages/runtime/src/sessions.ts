@@ -293,6 +293,7 @@ import {
   type SessionMessage,
 } from "./session-message.js"
 import { assertDecisionAllows, type Decision } from "./permissions.js"
+import { forgetSandboxSpawnAuth } from "./sandbox-spawn-auth.js"
 // Reused, not reimplemented — same parser `applyModelCommand`'s dedicated
 // control turn uses, branched onto the ORDINARY prompt flow below so a
 // `/model <id>` typed as a plain turn (never routed through
@@ -8312,6 +8313,8 @@ export function createSessionsRegistry(opts?: {
     // A retired session's AGENT.md is no longer worth watching — stop the
     // opt-in hot-role-refresh watch, if any (never leaked across retirement).
     stopAgentRoleWatch(rt.desc.id)
+    // A session removed for good never restarts: drop its in-memory spawn auth.
+    if (cause === "forgotten") forgetSandboxSpawnAuth(rt.desc.id)
     // PARENT RELAY: an archived / forgotten / retired row (box session or
     // parent) never takes part in a relay again - revoke its grants (the
     // exit funnel already did for a row that ended; this covers a retire

@@ -399,6 +399,14 @@ for (const row of rows) {
     id,
     label: row.label ?? null,
     adapter: row.adapterSlug ?? row.adapter ?? null,
+    status: row.status ?? null,
+    endedReason: row.endedReason ?? null,
+    error: row.error ?? row.lastError ?? null,
+    startedAt: row.startedAt ?? null,
+    resumedFrom: row.resumedFrom ?? null,
+    continuedFrom: row.continuedFrom ?? null,
+    continuedTo: row.continuedTo ?? null,
+    tail: text.split(String.fromCharCode(10)).filter((l) => l.trim()).slice(-15).join(String.fromCharCode(10)).slice(-1500),
     mcpServers: (caps?.mcpServers ?? []).map((m) => ({ name: m.name, status: m.status, toolCount: m.toolCount, ref: m.ref })),
     output: text.split(String.fromCharCode(10)).filter((l) => /mcp/i.test(l)).slice(-20).join(String.fromCharCode(10)).slice(-3000),
   })
@@ -744,6 +752,32 @@ export async function c23Resume(ctx) {
     // session printed so the cell says why.
     const out = await ctx.daemon.call("agent_output", { sessionId: id, lastN: 40 }).catch((err) => String(err?.message ?? err))
     evidence.output = String(typeof out === "string" ? out : (out?.output ?? JSON.stringify(out))).slice(-1500)
+    if (ctx.box) {
+      // The box daemon's own view of its sessions (the restarted one is the newest):
+      // status, error and the last output lines, so the cell shows the box side.
+      try {
+        const rows = await boxDaemonSessions(ctx)
+        // EVERY box session labelled "-main-" (the original and its restarted
+        // row, whatever their startedAt), kept under about 3 kB.
+        const main = rows.filter((r) => String(r.label ?? "").includes("-main-"))
+        const perTail = Math.max(200, Math.floor(2200 / Math.max(1, main.length)))
+        evidence.boxSessions = main.map((r) => ({
+          id: r.id,
+          label: r.label,
+          status: r.status,
+          endedReason: r.endedReason,
+          error: r.error,
+          startedAt: r.startedAt,
+          resumedFrom: r.resumedFrom,
+          continuedFrom: r.continuedFrom,
+          continuedTo: r.continuedTo,
+          tail: String(r.tail ?? "").slice(-perTail),
+        }))
+        if (main.length === 0) evidence.boxSessionLabels = rows.map((r) => r.label)
+      } catch (err) {
+        evidence.boxSessionsError = String(err?.message ?? err)
+      }
+    }
     const detail = firstErrorLine(evidence.output.split("\n").filter((l) => /error|fail|denied|invalid|credential|auth/i.test(l)).join("\n"))
     return fail(`after session_restart: ${turnFailure(t)}${detail ? ` (${detail})` : ""}`, evidence)
   }

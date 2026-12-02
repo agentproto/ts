@@ -480,6 +480,60 @@ describe("sandbox proxy — device first-turn failure surfacing (surfaceHostTurn
   })
 })
 
+describe("sandbox proxy - an errored turn always carries its cause", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("surfaces the box's error line on a LATER turn of a non-device session", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        sseResponse([{ seq: 1, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "error" }]),
+      ),
+    )
+    const output = vi.fn(async () => "[error] session not found")
+    const proxy = createSandboxAgentSessionProxy({ host: makeHost({ output }), remoteSessionId: "remote_1" })
+    const events = await collect(proxy.send("go"))
+    expect(events).toEqual([
+      { kind: "notice", text: "[error] session not found" },
+      { kind: "turn-end", reason: "error" },
+    ])
+  })
+
+  it("keeps the box output tail when an errored turn printed no recognizable error line", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        sseResponse([{ seq: 1, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "error" }]),
+      ),
+    )
+    const output = vi.fn(async () => "starting\nloading conversation\nexit 1")
+    const proxy = createSandboxAgentSessionProxy({ host: makeHost({ output }), remoteSessionId: "remote_1" })
+    const events = await collect(proxy.send("go"))
+    expect(events[0]).toMatchObject({ kind: "notice" })
+    expect((events[0] as { text: string }).text).toContain("exit 1")
+    expect(events[1]).toEqual({ kind: "turn-end", reason: "error" })
+  })
+
+  it("does not add a notice when the turn already carried an error record", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        sseResponse([
+          { seq: 1, ts: "t", kind: "error", sessionId: "remote_1", message: "boom" },
+          { seq: 2, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "error" },
+        ]),
+      ),
+    )
+    const output = vi.fn(async () => "[error] other")
+    const proxy = createSandboxAgentSessionProxy({ host: makeHost({ output }), remoteSessionId: "remote_1" })
+    const events = await collect(proxy.send("go"))
+    expect(events.map(e => e.kind)).toEqual(["error", "turn-end"])
+    expect(output).not.toHaveBeenCalled()
+  })
+})
+
 describe("sandbox proxy — onBeforeTeardown", () => {
   it("runs after the box's session is killed and before the box is stopped", async () => {
     const order: string[] = []

@@ -24,6 +24,7 @@ import type { AgentAdapterResolver } from "../http-server.js"
 import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
 import type { OrchestratorScope } from "../orchestrator-gateway.js"
 import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
+import { restartAgentSession } from "../session-restart-core.js"
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -518,5 +519,85 @@ describe("agent_start sandbox — boot box + proxy session", () => {
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(result.code).toBe("sandbox_proxy_failed")
+  })
+})
+
+// #3071 - an api-key sandbox spawn, then session_restart: the restart's own
+// agent_start must reach the SAME box host, and the restarted session must run
+// a turn there (not return a session whose box start never happened).
+describe("agent_start sandbox - restart of an api-key spawn reaches the same box", () => {
+  it("re-attaches the box, starts the adapter there with the spawn's key, and runs a turn", async () => {
+    const receivedPrompts: string[] = []
+    const receivedStarts: Array<Record<string, unknown>> = []
+    const box = await bootFakeBox(receivedPrompts, receivedStarts)
+    // A shared/anchor box outlives the session: its stop must not end the daemon.
+    const bootBox = box.provider.boot.bind(box.provider)
+    box.provider.boot = async (spec, ctx) => ({ ...(await bootBox(spec, ctx)), async stop() {} })
+    const connectCalls: string[] = []
+    box.provider.connect = async (sandboxId: string) => {
+      connectCalls.push(sandboxId)
+      return { mcpUrl: `${box.gateway.url}/mcp`, sandboxId, async stop() {} }
+    }
+    const workspace = await mkdtemp(join(tmpdir(), "agentproto-sandbox-host-"))
+    const registry = createSessionsRegistry({ persist: false, transcriptDir: join(workspace, "transcripts") })
+    const providerResolver = async (slug: string): Promise<SandboxProviderHandle | null> =>
+      slug !== "fake"
+        ? null
+        : {
+            provider: box.provider,
+            slug: "fake",
+            name: "Fake",
+            version: "test",
+            description: "test double",
+            requiresSetup: false,
+            capabilities: { networkEgress: false, mounts: false, lifecyclePause: false, readOnly: false },
+            async check() {
+              return true
+            },
+          }
+    const deps: SpawnAgentSessionDeps = {
+      registry,
+      resolveAgentAdapter: makeFakeCliResolver([], []),
+      resolveSandboxProvider: providerResolver,
+      loadDefaultsConfig: async () => undefined,
+      loadRoleRegistry: async () => ({}),
+    }
+    try {
+      const spawned = await spawnAgentSession(deps, {
+        adapter: "fake-cli",
+        cwd: workspace,
+        sandbox: "fake",
+        // A labelled spawn is what the box daemon's implicit dedupe keys on: the
+        // restart (same label, no prompt) used to be answered with the prior,
+        // killed box row.
+        label: "conf-fake-main-1",
+        auth: { mode: "api-key", apiKey: "sk-test-restart-key-9999" },
+      })
+      expect(spawned.ok).toBe(true)
+      if (!spawned.ok) return
+      expect(receivedStarts).toHaveLength(1)
+      registry.kill(spawned.descriptor.id)
+      const prev = registry.get(spawned.descriptor.id)!
+
+      const restarted = await restartAgentSession(registry, makeFakeCliResolver([], []), prev, {
+        resolveSandboxProvider: providerResolver,
+      })
+      // The restart's agent_start reached the same box host, with the key.
+      expect(connectCalls).toEqual(["sbx_fake_1"])
+      expect(receivedStarts).toHaveLength(2)
+      // A NEW box session, not the killed prior row handed back.
+      expect(restarted.desc.sandboxRemoteSessionId).toBeDefined()
+      expect(restarted.desc.sandboxRemoteSessionId).not.toBe(prev.sandboxRemoteSessionId)
+      expect(JSON.stringify(receivedStarts[1]?.auth ?? null)).toContain("sk-test-restart-key-9999")
+      expect(box.gateway.sessions.list().filter(r => r.status === "running")).not.toHaveLength(0)
+
+      await registry.sendPrompt(restarted.desc.id, "after restart")
+      await vi.waitFor(() => expect(receivedPrompts.some(p => p.includes("after restart"))).toBe(true), { timeout: 5000 })
+    } finally {
+      registry.shutdown()
+      await box.gateway.stop()
+      await rm(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+      await rm(box.workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+    }
   })
 })
