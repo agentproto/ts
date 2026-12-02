@@ -65,3 +65,33 @@ export type {
   LegacyMigrationResult,
   WorkflowOutputLimits,
 } from "./workflow-run-store.js"
+
+export {
+  RUN_KINDS,
+  RUN_STATUSES,
+  RUN_STATUS_TRANSITIONS,
+  RunRecordError,
+  addRunArtifact,
+  canTransitionRunStatus,
+  createRunRecord,
+  isTerminalRunStatus,
+  listChildRunRecords,
+  readRunRecord,
+  runRecordPath,
+  updateRunRecord,
+  validateRunRecord,
+} from "./run-record.js"
+export type {
+  AddRunArtifactInput,
+  CreateRunRecordInput,
+  RunArtifactEntry,
+  RunError,
+  RunKind,
+  RunRecord,
+  RunRecordErrorCode,
+  RunRecordPatch,
+  RunRef,
+  RunSpend,
+  RunStatus,
+  RunStepRecord,
+} from "./run-record.js"
