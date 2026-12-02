@@ -177,6 +177,7 @@ function importAllows(entry: Pick<ImportedMcpEntry, "allowTools">, name: string)
 export class McpProxyRegistry {
   private callGuard: ProxyCallGuard | undefined
   private resultHook: ProxyResultHook | undefined
+  private toolTimeoutResolver: ((alias: string, toolName: string) => number | undefined) | undefined
   private appEventSink: ((appId: string, params: unknown) => void) | undefined
   private readonly ttlMs: number
   private readonly now: () => number
@@ -204,6 +205,12 @@ export class McpProxyRegistry {
     await this.ensureCurrent()
     const aliases = [...this.clients.values()].filter(c => c.entry.appId !== undefined && !c.client).map(c => c.entry.alias)
     await Promise.all(aliases.map(a => this.connectIfNeeded(a).catch(() => null)))
+  }
+
+  /** Per-tool call timeout, ahead of the import's `callTimeoutMs`: the daemon answers it from
+   *  installed apps' `exposes.tools[].timeoutMs` for the `imported:<alias>/<tool>` id. */
+  setToolTimeoutResolver(resolver: ((alias: string, toolName: string) => number | undefined) | undefined): void {
+    this.toolTimeoutResolver = resolver
   }
 
   setResultHook(hook: ProxyResultHook | undefined): void {
@@ -559,9 +566,11 @@ export class McpProxyRegistry {
             ? (resolved as Record<string, unknown>)
             : {},
       }
-      // The per-import timeout is passed only when set, so the call keeps the
-      // exact one-argument shape (SDK default timeout) for every other import.
-      const callTimeoutMs = handle.entry?.callTimeoutMs
+      // Timeout precedence: the tool's own (an installed app's `exposes.tools[].timeoutMs`),
+      // then the import's `callTimeoutMs`, then the SDK default. It is passed only when set,
+      // so the call keeps the exact one-argument shape for every other import and tool.
+      const callTimeoutMs =
+        this.toolTimeoutResolver?.(handle.entry?.alias ?? alias, toolName) ?? handle.entry?.callTimeoutMs
       const result = await withCallHeaders(callHeaders, () =>
         callTimeoutMs !== undefined
           ? client.callTool(params, undefined, { timeout: callTimeoutMs })

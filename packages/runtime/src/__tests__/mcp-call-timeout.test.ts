@@ -15,7 +15,13 @@ vi.mock("../mcp-client-pool.js", async importOriginal => {
   return { ...actual, openMcpClient: openMock }
 })
 
+import { defineApp } from "@agentproto/app"
+import { defineAgent } from "@agentproto/agent"
+import { mkdtemp, rm } from "node:fs/promises"
+import { createAppRegistry } from "../app-registry.js"
+import { performInstall } from "../app-tools.js"
 import { McpProxyRegistry } from "../mcp-proxy.js"
+import { appToolTimeoutResolver } from "../app-tool-timeout.js"
 import { callTimeoutMsSchema } from "../session-tools.js"
 import {
   MAX_CALL_TIMEOUT_MS,
@@ -36,10 +42,14 @@ describe("call timeout on an import", () => {
     openMock.mockReset()
   })
 
-  async function callWith(entryExtra: Partial<ImportedMcpEntry>) {
+  async function callWith(
+    entryExtra: Partial<ImportedMcpEntry>,
+    resolver?: (alias: string, tool: string) => number | undefined,
+    tool = "long_job",
+  ) {
     const callTool = vi.fn(async (..._a: unknown[]) => ({ content: [{ type: "text", text: "ok" }] }))
     openMock.mockResolvedValue({
-      listTools: async () => ({ tools: [{ name: "long_job", inputSchema: { type: "object" } }] }),
+      listTools: async () => ({ tools: [{ name: "long_job", inputSchema: { type: "object" } }, { name: "quick", inputSchema: { type: "object" } }] }),
       setNotificationHandler: () => {},
       callTool,
       close: async () => {},
@@ -48,7 +58,9 @@ describe("call timeout on an import", () => {
       version: 1,
       imports: [{ id: "manual:slow", alias: "slow", addedAt: new Date().toISOString(), snapshot, ...entryExtra }],
     })
-    const out = await new McpProxyRegistry().callTool("slow", "long_job", {})
+    const proxy = new McpProxyRegistry()
+    if (resolver) proxy.setToolTimeoutResolver(resolver)
+    const out = await proxy.callTool("slow", tool, {})
     expect(out.ok).toBe(true)
     return callTool
   }
@@ -56,6 +68,19 @@ describe("call timeout on an import", () => {
   it("passes the import's timeout to tools/call", async () => {
     const callTool = await callWith({ callTimeoutMs: 600_000 })
     expect(callTool.mock.calls[0]?.[2]).toEqual({ timeout: 600_000 })
+  })
+
+  it("a tool's own timeout wins over the import's; another tool of the import keeps the import's", async () => {
+    const resolver = (alias: string, tool: string) => (alias === "slow" && tool === "long_job" ? 1_200_000 : undefined)
+    const long = await callWith({ callTimeoutMs: 600_000 }, resolver)
+    expect(long.mock.calls[0]?.[2]).toEqual({ timeout: 1_200_000 })
+    const quick = await callWith({ callTimeoutMs: 600_000 }, resolver, "quick")
+    expect(quick.mock.calls[0]?.[2]).toEqual({ timeout: 600_000 })
+  })
+
+  it("a tool timeout applies even when the import sets none", async () => {
+    const callTool = await callWith({}, () => 90_000)
+    expect(callTool.mock.calls[0]?.[2]).toEqual({ timeout: 90_000 })
   })
 
   it("leaves the SDK default untouched when the import sets none", async () => {
@@ -116,6 +141,56 @@ describe("mcp_import callTimeoutMs schema", () => {
     }
     for (const good of [1000, 60_000, 3_600_000, null, undefined]) {
       expect(callTimeoutMsSchema.safeParse(good).success).toBe(true)
+    }
+  })
+})
+
+describe("appToolTimeoutResolver", () => {
+  const registry = (...tools: Array<{ id: string; timeoutMs?: number }>) => ({
+    listApps: () =>
+      [{ appId: "@acme/a", exposes: { agents: [], workflows: [], prefix: "acme", tools } }] as never,
+  })
+
+  it("answers the declared timeout for the imported tool id, the longest across apps, else undefined", () => {
+    const one = appToolTimeoutResolver(registry({ id: "imported:slow/long_job", timeoutMs: 600_000 }, { id: "imported:slow/quick" }))
+    expect(one("slow", "long_job")).toBe(600_000)
+    expect(one("slow", "quick")).toBeUndefined()
+    expect(one("other", "long_job")).toBeUndefined()
+    const two = appToolTimeoutResolver({
+      listApps: () =>
+        [
+          { appId: "@acme/a", exposes: { agents: [], workflows: [], tools: [{ id: "imported:slow/long_job", timeoutMs: 120_000 }] } },
+          { appId: "@acme/b", exposes: { agents: [], workflows: [], tools: [{ id: "imported:slow/long_job", timeoutMs: 900_000 }] } },
+          { appId: "@acme/c" },
+        ] as never,
+    })
+    expect(two("slow", "long_job")).toBe(900_000)
+  })
+})
+
+describe("APP.md exposes.tools[].timeoutMs end to end", () => {
+  it("is kept on the installed record and answered by the resolver", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "app-tool-timeout-"))
+    try {
+      await defineApp({
+        id: "@acme/renderer",
+        agents: [{ agent: defineAgent({ schema: "agent/v1", id: "solo", description: "Solo.", model: "claude-sonnet-5" }), body: "Solo." }],
+        exposes: {
+          agents: [],
+          workflows: [],
+          prefix: "render",
+          tools: [{ id: "imported:slow/long_job", access: "read", description: "A long job.", mcpName: "long_job", timeoutMs: 900_000 }],
+        },
+      }).emit(dir)
+      const registry = createAppRegistry()
+      const out = await performInstall(dir, registry, async () => [], async () => ({
+        startSession: async () => ({ sessionId: "x", send: async function* () {}, cancel: async () => {}, close: async () => {} }),
+        commandPreview: "mock",
+      }))
+      expect(out.ok).toBe(true)
+      expect(appToolTimeoutResolver(registry)("slow", "long_job")).toBe(900_000)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
     }
   })
 })

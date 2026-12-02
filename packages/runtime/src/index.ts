@@ -224,6 +224,7 @@ import { exposedToolGrantsFor, resolveExposedToolsMode } from "./exposed-tools-p
 import { spawningCallerContext } from "./spawning-caller-context.js"
 import type { AnonymousMessageApprovalDetail } from "./message-tools.js"
 import { resolveTaskDefaults } from "./task-defaults.js"
+import { appToolTimeoutResolver } from "./app-tool-timeout.js"
 import { createAppEventRouter } from "./app-events.js"
 import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcript-writer.js"
 import { readLastAssistantTextSync } from "./session-outcome.js"
@@ -4163,6 +4164,9 @@ export async function createGateway(
     resolveImport: resolveAip59Target,
   })
   mcpProxy.setResultHook(call => bureauApprovals.handleToolResult(call))
+  // An installed app may set a call timeout on a tool of an import it exposes; when
+  // several apps do, the longest wins (the safe side for a long job).
+  mcpProxy.setToolTimeoutResolver(appToolTimeoutResolver(appRegistry))
 
   // MCP Apps host (mcp-apps-host.ts) — the daemon fetches app UIs for a
   // session's chat. Its own config-keyed client pool: a harness alias is
