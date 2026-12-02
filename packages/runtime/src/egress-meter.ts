@@ -41,7 +41,10 @@ export interface ProviderBucketUsage {
 
 export interface EgressReport {
   source: string
+  /** Window actually covered: the requested one, clamped to retention. */
   windowMs: number
+  /** Window asked for; larger than `windowMs` when clamped to retention. */
+  requestedWindowMs: number
   total: number
   byBucket: Record<string, number>
   top: EgressTopRow[]
@@ -133,6 +136,8 @@ export class EgressMeter {
 
   report(source: string, windowMs: number, opts: { limit?: number; now?: number } = {}): EgressReport {
     const now = opts.now ?? Date.now()
+    const requestedWindowMs = windowMs
+    windowMs = Math.min(windowMs, this.retentionMs)
     const from = now - windowMs
     const rows = new Map<string, EgressTopRow>()
     const byBucket: Record<string, number> = {}
@@ -152,7 +157,7 @@ export class EgressMeter {
     for (const [k, v] of this.reconOut) {
       if (k.startsWith(`${source}:`)) unattributed[k.slice(source.length + 1)] = v
     }
-    return { source, windowMs, total, byBucket, top, unattributed }
+    return { source, windowMs, requestedWindowMs, total, byBucket, top, unattributed }
   }
 }
 

@@ -57,7 +57,7 @@ export interface DurableRowFile<Row> {
 export interface SentinelGitHubPort {
   execGh: GhRunner
   /** The daemon's single `gh` runner factory: a runner whose calls are counted under `caller`. Accepts stdin via `opts.input`. */
-  ghRunner: (caller: string) => (args: readonly string[], opts?: { input?: string }) => Promise<string>
+  ghRunner?: (caller: string) => (args: readonly string[], opts?: { input?: string }) => Promise<string>
   prRef: (repo: string, number: number) => ReviewPrRef
   fetchPrStatus: (gh: GhRunner, pr: ReviewPrRef, now?: () => Date) => Promise<PrStatusSnapshot>
   parsePrUrl: (url: string) => { repo: string; number: number } | undefined

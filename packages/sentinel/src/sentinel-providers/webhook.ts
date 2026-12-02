@@ -52,7 +52,14 @@ const ACCEPTED_SCOPES: readonly string[] = ["admin:repo_hook", "write:repo_hook"
  *  assignable. */
 export type WebhookGhRunner = (args: readonly string[], opts?: { input?: string }) => Promise<string>
 
-export const execGhWebhook: WebhookGhRunner = (args, opts) => sentinelPlatform().github.ghRunner("sentinel:webhook")(args, opts)
+export const execGhWebhook: WebhookGhRunner = (args, opts) => {
+  const { ghRunner, execGh } = sentinelPlatform().github
+  if (ghRunner) return ghRunner("sentinel:webhook")(args, opts)
+  // Embedder without the labelled factory: the plain runner cannot feed stdin,
+  // and the hook body carries the secret, which must never go into argv.
+  if (opts?.input !== undefined) return Promise.reject(new Error("sentinel platform has no `ghRunner` (stdin-capable gh runner)"))
+  return execGh(args)
+}
 
 /** Provider setup problem with an actionable message (no public URL, token
  *  scope, no repo admin). Surfaces as `provider_create_failed`. */

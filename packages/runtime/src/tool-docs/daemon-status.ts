@@ -136,7 +136,7 @@ export const daemonStatusToolDoc = defineToolFamilyDoc({
         "`window` is `<int><s|m|h|d|w>` such as `30m` or `2w`, or an ISO-8601 duration such as `P7D`; anything else returns an `invalid_window` error.",
         "`probe: true` makes one small live call per Anthropic OAuth profile to refresh `remaining`, which spends a little of that profile's own rate limit; the default reads the last-seen value only.",
         "A scoped orchestrator only sees the sessions of its own subtree.",
-        "`githubEgress` counts the daemon's own GitHub CLI calls since it started; `unattributed` is only filled after the first 5-minute `gh api rate_limit` reconciliation and is the part of the provider's consumption the daemon did not make.",
+        "`githubEgress` counts the daemon's own GitHub CLI calls since it started; `unattributed` is only filled after the first 5-minute `gh api rate_limit` reconciliation and is the part of the provider's consumption the daemon did not make; the counts are kept for 24 hours, so a longer `window` is clamped (`githubEgress.windowMs` vs `requestedWindowMs`).",
       ],
     },
   },

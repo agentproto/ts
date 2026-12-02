@@ -3551,7 +3551,7 @@ export function registerSessionTools(
             "the same window — `total`, `byBucket`, `top` callers per bucket, and " +
             "per bucket the share the daemon did NOT make (`unattributed`: other " +
             "holders of the token, from the 5-minute `gh api rate_limit` " +
-            "reconciliation). Counts only; no argument values.",
+            "reconciliation). Counts are kept 24 h: a longer window is clamped. Counts only; no argument values.",
         ),
     },
     async input => {

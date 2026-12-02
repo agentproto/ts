@@ -43,3 +43,12 @@ describe("EgressMeter", () => {
     expect(u.share).toBeCloseTo(0.4)
   })
 })
+
+describe("EgressMeter retention", () => {
+  it("clamps a window longer than retention and says so", () => {
+    const m = new EgressMeter({ retentionMs: 1000 })
+    const r = m.report("github", 5000, { now: 10_000 })
+    expect(r.windowMs).toBe(1000)
+    expect(r.requestedWindowMs).toBe(5000)
+  })
+})
