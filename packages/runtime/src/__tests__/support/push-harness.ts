@@ -606,7 +606,7 @@ async function startPushDaemon(
   })
   const journal = createInboundJournal({ persist: false, nowMs: () => Date.now() })
   const supervision = wireDeliverySupervision({
-    enabled: o.supervision === true,
+    config: { enabled: o.supervision === true },
     feeds: hooks.feeds,
     journal,
     resolveProvider,

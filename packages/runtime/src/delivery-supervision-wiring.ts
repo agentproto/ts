@@ -38,13 +38,13 @@ export interface DeliverySupervisionWiring {
 }
 
 export interface DeliverySupervisionWiringOptions {
-  enabled: boolean
+  /** The `daemon.deliverySupervision` config block: the daemon passes it as read. */
+  config?: { enabled?: boolean; alertSessionId?: string }
   feeds: FeedRegistry
   journal: InboundJournal
   resolveProvider: (slug: string) => Promise<SentinelProviderHandle | null>
   /** Deliver a notice to the alert session. */
   sendToSession?: (sessionId: string, text: string) => Promise<void> | void
-  alertSessionId?: string
   nowMs?: () => number
   log?: (line: string) => void
 }
@@ -53,11 +53,12 @@ const MAX_RECENT_ALERTS = 20
 const JOURNAL_SCAN_LIMIT = 5000
 
 export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions): DeliverySupervisionWiring {
+  const enabled = opts.config?.enabled === true
+  const alertSessionId = opts.config?.alertSessionId
   const recent: IngressAlert[] = []
-  let running = false
   const route =
-    opts.alertSessionId && opts.sendToSession
-      ? ({ kind: "session", sessionId: opts.alertSessionId } as const)
+    alertSessionId && opts.sendToSession
+      ? ({ kind: "session", sessionId: alertSessionId } as const)
       : ({ kind: "event" } as const)
   const onAlert = createIngressAlertRouter({
     route,
@@ -104,16 +105,14 @@ export function wireDeliverySupervision(opts: DeliverySupervisionWiringOptions):
   return {
     supervisor,
     feedHealth,
-    health: () => ({ enabled: opts.enabled, feeds: feedHealth(), recentAlerts: [...recent] }),
+    health: () => ({ enabled, feeds: feedHealth(), recentAlerts: [...recent] }),
     start: () => {
-      if (!opts.enabled) return
+      if (!enabled) return
       supervisor.start()
-      running = true
     },
     stop: () => {
       supervisor.stop()
-      running = false
     },
-    isRunning: () => running,
+    isRunning: () => supervisor.isRunning(),
   }
 }

@@ -4411,13 +4411,10 @@ export async function createGateway(
   // Delivery supervision of push feeds (AIP-60 feeds, AIP-76). Opt-in
   // (`daemon.deliverySupervision.enabled`): a check makes real GitHub calls.
   const deliverySupervision = wireDeliverySupervision({
-    enabled: daemonConfig.daemon?.deliverySupervision?.enabled === true,
+    ...(daemonConfig.daemon?.deliverySupervision ? { config: daemonConfig.daemon.deliverySupervision } : {}),
     feeds: getSharedFeedRegistry(),
     journal: inboundJournal,
     resolveProvider: resolveSentinelProviderResolved,
-    ...(daemonConfig.daemon?.deliverySupervision?.alertSessionId
-      ? { alertSessionId: daemonConfig.daemon.deliverySupervision.alertSessionId }
-      : {}),
     sendToSession: async (to, text) => {
       await sessions.sendMessage(createSessionMessage({ to, from: { relation: "system" }, text, kind: "notice", urgency: "next-turn" }), {
         source: "ingress-alert",

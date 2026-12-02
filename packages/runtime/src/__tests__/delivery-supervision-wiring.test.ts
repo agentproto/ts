@@ -16,12 +16,11 @@ const MIN = 60_000
 function wire(harness: PushHarness, extra: { enabled?: boolean; sent?: string[]; alertSessionId?: string } = {}) {
   const d = harness.daemon
   return wireDeliverySupervision({
-    enabled: extra.enabled ?? true,
+    config: { enabled: extra.enabled ?? true, ...(extra.alertSessionId ? { alertSessionId: extra.alertSessionId } : {}) },
     feeds: d.hooks.feeds,
     journal: d.journal,
     resolveProvider: async slug => (slug === "webhook" ? d.provider : null),
     nowMs: () => harness.clock.now(),
-    ...(extra.alertSessionId ? { alertSessionId: extra.alertSessionId } : {}),
     sendToSession: (id, text) => void extra.sent?.push(`${id}:${text}`),
   })
 }
@@ -108,5 +107,22 @@ describe("delivery supervision wiring", () => {
     const before = h.github.calls.total
     expect(await w.supervisor.check("github:p/poller")).toMatchObject({ outcome: "checked", state: "unverified" })
     expect(h.github.calls.total).toBe(before)
+  })
+
+  it("reads the daemon config block as the daemon passes it: only enabled === true starts the tick", async () => {
+    h = await createPushHarness()
+    const d = h.daemon
+    const build = (config?: { enabled?: boolean }) =>
+      wireDeliverySupervision({ ...(config ? { config } : {}), feeds: d.hooks.feeds, journal: d.journal, resolveProvider: async () => d.provider })
+    for (const config of [undefined, {}, { enabled: false }]) {
+      const w = build(config)
+      w.start()
+      expect(w.isRunning()).toBe(false)
+    }
+    const on = build({ enabled: true })
+    on.start()
+    expect(on.isRunning()).toBe(true)
+    on.supervisor.stop()
+    expect(on.isRunning()).toBe(false)
   })
 })

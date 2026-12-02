@@ -186,6 +186,8 @@ export interface DeliverySupervisor {
   status(feedKey: string): FeedSupervisionStatus | undefined
   start(periodMs?: number): void
   stop(): void
+  /** True while the periodic check is scheduled. */
+  isRunning(): boolean
 }
 
 type Verdict = "good" | "internal" | "routing"
@@ -614,6 +616,7 @@ export function createDeliverySupervisor(opts: DeliverySupervisorOptions): Deliv
       }, periodMs)
       timer.unref?.()
     },
+    isRunning: () => timer !== undefined,
     stop() {
       if (timer) clearInterval(timer)
       timer = undefined
