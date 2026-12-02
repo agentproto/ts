@@ -727,9 +727,19 @@ async function* pollAgentOutputFallback(
             "agentproto daemon ended this session (crash, OOM, or an out-of-band kill).",
         )
       }
+      // The box's own turn-end reason rides on the wait result (`reason`,
+      // from `session:turn-end` or the descriptor's `lastTurnReason`):
+      // relay it instead of flattening every settle to "completed", or an
+      // interrupted turn ("cancelled") reads as a finished one.
+      const boxReason = (result as { reason?: unknown }).reason
       yield {
         kind: "turn-end",
-        reason: result.event === "awaiting-input" ? "awaiting-input" : "completed",
+        reason:
+          result.event === "awaiting-input"
+            ? "awaiting-input"
+            : typeof boxReason === "string" && boxReason.length > 0
+              ? (boxReason as "completed")
+              : "completed",
       }
       return
     }
@@ -779,6 +789,19 @@ export function createSandboxAgentSessionProxy(
   // How many turns this proxy has driven — gates the first-turn-only host
   // error surfacing (see `surfaceHostTurnErrors`).
   let turnsSent = 0
+  // True from the moment `cancel()` asks the box to stop until the turn it
+  // stopped ends (or the box says nothing was running). Lets the relayed
+  // turn-end read "cancelled" even when the box's own record says
+  // "completed" for the turn it just cut short.
+  let cancelRequested = false
+  /** An interrupted turn must end `cancelled`: a box that reports a clean
+   *  "completed" for a turn this proxy cancelled is relayed as cancelled. */
+  const settleTurnEnd = (evt: AgentStreamEvent): AgentStreamEvent => {
+    if (evt.kind !== "turn-end") return evt
+    const cancelled = cancelRequested
+    cancelRequested = false
+    return cancelled && evt.reason === "completed" ? { ...evt, reason: "cancelled" } : evt
+  }
   let lastProbeState: SandboxReattachProbe["state"] | undefined
   let lastRenewAt = 0
   // Turns currently in flight on the box (a live `send()`, or a re-attach to
@@ -1011,7 +1034,7 @@ export function createSandboxAgentSessionProxy(
                   renewBoxLifetime()
                   refreshLoginFile()
                 }
-                yield evt
+                yield settleTurnEnd(evt)
               }
             } catch (err) {
               await parkIfDetached()
@@ -1055,7 +1078,7 @@ export function createSandboxAgentSessionProxy(
                 ) {
                   yield* harvestHostErrorNotice(host, remoteSessionId)
                 }
-                yield evt
+                yield settleTurnEnd(evt)
                 break
               }
               yield evt
@@ -1357,6 +1380,7 @@ export function createSandboxAgentSessionProxy(
     // `sendPromptAndWait`, which uses the same cursor-first pattern)
     // so a mid-turn fallback never starts from a stale cursor.
     let since: number
+    cancelRequested = false
     try {
       since = await host.currentEventsCursor()
       renewBoxLifetime()
@@ -1418,7 +1442,17 @@ export function createSandboxAgentSessionProxy(
       // `interrupt` flag either: re-sending the previous prompt with
       // `interrupt: true` restarts that request before the registry can
       // deliver the replacement, and contaminates its stream.
-      await host.interrupt(remoteSessionId)
+      // Flagged BEFORE the call: the box's turn-end can reach this proxy's
+      // stream while `interrupt` is still in flight.
+      cancelRequested = true
+      try {
+        const { wasBusy } = (await host.interrupt(remoteSessionId)) ?? { wasBusy: true }
+        // Nothing was running on the box: no turn was cut short.
+        if (wasBusy === false) cancelRequested = false
+      } catch (err) {
+        cancelRequested = false
+        throw err
+      }
     },
 
     async close(closeOpts?: {
