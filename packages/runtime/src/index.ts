@@ -333,7 +333,7 @@ import { createEventRing } from "./event-ring.js"
 import { createWebhookNotifier } from "./webhook-notifier.js"
 import { createImportedCallGuard } from "./imported-call-gate.js"
 import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
-import { IMPORTED_MCPS_PATH, loadImportedMcps } from "./mcp-imports.js"
+import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps } from "./mcp-imports.js"
 import { resolveImportConnection } from "./mcp-import-resolve.js"
 import { sessionHoldsApproval } from "./approvals/session-hold.js"
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
@@ -5130,7 +5130,11 @@ export async function createGateway(
       registry: sessions,
       listRegisteredToolIds,
       appRegistry,
-      onAppsChanged: invalidateInternalToolServer,
+      importStore: { load: () => loadImportedMcps(), save: config => saveImportedMcps(config) },
+      onAppsChanged: () => {
+        invalidateInternalToolServer()
+        void mcpProxy.connectAppImports().catch(() => {})
+      },
       dispatchTool,
       callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId),
       daemonWorkspace: workspace,
