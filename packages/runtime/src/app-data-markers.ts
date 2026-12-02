@@ -27,6 +27,13 @@
  * surface as refusals (the availability guard, app-data.ts) instead of being
  * served as if nothing happened.
  *
+ * The one deliberate exception is the daemon's OWN default root on its
+ * internal disk (`~/.agentproto/app-data`, `~/.agentproto/app-state`): a
+ * never-initialized app there is served in legacy mode even with no root
+ * marker, so an install that predates the scheme keeps working. A configured
+ * or recorded root keeps the strict marker requirement. The guard owns that
+ * decision (app-data.ts); these primitives stay marker-only.
+ *
  * This module is deliberately FREE OF ANY other `app-*` import: the registry
  * and the data plane both compose on top of it, and a shared dependency
  * between them would re-enter the tsup per-entry copy problem

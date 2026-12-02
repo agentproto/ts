@@ -2082,9 +2082,10 @@ export async function performInstall(
   // the dir is created and the app marker (`.agentproto-app-data.json`)
   // written now, so installing is the moment the app's data identity is
   // established (the guard's lazy path still covers a root that was
-  // unavailable here). A suspect dir (a foreign or unreadable marker, a
-  // non-empty dir without one) is a CONFLICT and REFUSES the install:
-  // nothing is overwritten, adopted or repaired. An unavailable root is NOT
+  // unavailable here). A first initialization ADOPTS a non-empty dir with no
+  // marker file (the pre-A4 install); a suspect dir (a foreign or unreadable
+  // marker) is a CONFLICT and REFUSES the install: nothing is overwritten.
+  // An unavailable root is NOT
   // fatal - the install succeeds and the app is reported as
   // data-unavailable (the audit's issue names `agentproto app data
   // init-root`) until the operator initializes the root; the spec's
