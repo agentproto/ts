@@ -13,7 +13,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { spawn } from "node:child_process"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import matter from "gray-matter"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -23,6 +23,7 @@ import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { registerAppTools, reensureInstalledAppServicesOnBoot } from "../app-tools.js"
 import { createAppRegistry } from "../app-registry.js"
+import { initDataRoot } from "../app-data-markers.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { readProcessStartTicks } from "../app-service-process.js"
 import { createAppServiceStore, type AppServiceOwner, type SpawnServiceOwner } from "../app-services.js"
@@ -73,6 +74,11 @@ async function setup(opts: {
   workspacesConfigPath?: string
   serviceExposer?: AppServiceExposer
 } = {}) {
+  // AIP-53 markers: the apps these tests install resolve their data dir
+  // on the data plan's default root; initialize it (as an operator does
+  // once per host) so the availability guard serves the app and its
+  // services can be started and re-ensured.
+  initDataRoot(join(homedir(), ".agentproto", "app-data"))
   const registry = createSessionsRegistry({ persist: false })
   const startSession = opts.startSession ?? fakeStartSession()
   const resolveAgentAdapter: AgentAdapterResolver = async (slug: string) =>

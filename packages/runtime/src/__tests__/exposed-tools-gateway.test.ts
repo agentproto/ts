@@ -52,6 +52,12 @@ beforeEach(async () => {
   workspace = await mkdtemp(join(home, "ws-"))
   await rm(join(homedir(), ".agentproto", "config.json"), { force: true })
   await rm(join(homedir(), ".agentproto", "apps.json"), { force: true })
+  // AIP-53 markers: the installed apps resolve their data dir on the data
+  // plan's default root (under this suite's stubbed $HOME); initialize it
+  // (as an operator does once per host) so the availability guard serves
+  // them through the exposed-tool routes.
+  const { initDataRoot } = await import("../app-data-markers.js")
+  initDataRoot(join(homedir(), ".agentproto", "app-data"))
   const { createGateway } = await import("../index.js")
   gateway = await createGateway({
     workspace,
