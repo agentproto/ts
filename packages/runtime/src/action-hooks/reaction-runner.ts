@@ -13,13 +13,21 @@
  * reconciliation resolves even when a trigger check throws.
  */
 
-import type { SessionEvent, SessionEventBus, SessionEventType } from "../session-event-bus.js"
+import type { AppEvent, SessionEvent, SessionEventBus, SessionEventType } from "../session-event-bus.js"
 import type { ReactionReceipt, ReactionReceiptStore } from "./receipt-store.js"
 import {
   ReceiptTransitionError,
   buildReactionReceiptKey,
 } from "./receipt-store.js"
 import { runInReactionContext } from "./reaction-context.js"
+
+/** Session segment of the receipt key of an event that has no session (AIP-71, app events). */
+export const APP_EVENT_SESSION_SEGMENT = "host"
+
+/** `/` is not allowed in the event segment of a key: write it `%2F`, and a literal `%` `%25`. */
+export function encodeEventSegment(name: string): string {
+  return name.replace(/%/g, "%25").replace(/\//g, "%2F")
+}
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -31,6 +39,8 @@ export interface ReactionTargetInput {
   bindingId: string
   reactionDepth: number
   causedByEventId?: string
+  /** The app event that triggered the reaction (AIP-71); absent for session events, and after a restart (no replay of an unknown outcome). */
+  appEvent?: AppEvent
 }
 
 export interface ReactionTargetOutcome {
@@ -49,8 +59,10 @@ export interface ReactionTarget {
 
 export interface ReactionBinding {
   bindingId: string
-  /** A SessionEvent type, for example "agentproto:session-completed". */
+  /** The hook event name, for example "agentproto:session-completed" or "app:@acme/app/run-ended". */
   event: string
+  /** The SessionEvent type that carries it, when it differs from `event` (an app event rides on `app:event`). */
+  busType?: string
   actionId: string
   configRevision: string
   maxAttempts: number
@@ -289,10 +301,19 @@ export function createReactionRunner(opts: ReactionRunnerOptions): ReactionRunne
 
   // ── Helpers ─────────────────────────────────────────────────────────
 
+  // An app event belongs to no session: its key segment is the literal `host`.
   const sessionIdOf = (event: SessionEvent): string | undefined => {
+    if (event.type === "app:event") return APP_EVENT_SESSION_SEGMENT
     const value = (event as { sessionId?: unknown }).sessionId
     return typeof value === "string" ? value : undefined
   }
+
+  const busTypeOf = (binding: ReactionBinding): string => binding.busType ?? binding.event
+
+  // The event segment of a receipt key: the binding's hook event name, with
+  // `/` and `%` escaped when the name rides on a different bus type.
+  const receiptEventOf = (binding: ReactionBinding, event: SessionEvent): string =>
+    binding.busType === undefined ? event.type : encodeEventSegment(binding.event)
 
   const markDeadSafe = async (key: string, reason: string): Promise<void> => {
     try {
@@ -302,7 +323,16 @@ export function createReactionRunner(opts: ReactionRunnerOptions): ReactionRunne
     }
   }
 
+  // In-memory payloads of recent app events by receipt key, bounded.
+  const appEvents = new Map<string, AppEvent>()
+  const rememberAppEvent = (key: string, event: SessionEvent): void => {
+    if (event.type !== "app:event") return
+    appEvents.set(key, event)
+    if (appEvents.size > 256) appEvents.delete(appEvents.keys().next().value as string)
+  }
+
   const targetInput = (receipt: ReactionReceipt): ReactionTargetInput => ({
+    ...(appEvents.has(receipt.receiptKey) ? { appEvent: appEvents.get(receipt.receiptKey) as AppEvent } : {}),
     receiptKey: receipt.receiptKey,
     sessionId: receipt.sessionId,
     event: receipt.event,
@@ -430,7 +460,7 @@ export function createReactionRunner(opts: ReactionRunnerOptions): ReactionRunne
       try {
         key = buildReactionReceiptKey({
           sessionId,
-          event: event.type,
+          event: receiptEventOf(binding, event),
           occurrenceId,
           bindingId: binding.bindingId,
         })
@@ -452,7 +482,7 @@ export function createReactionRunner(opts: ReactionRunnerOptions): ReactionRunne
       try {
         inserted = await store.insertPending({
           sessionId,
-          event: event.type,
+          event: receiptEventOf(binding, event),
           occurrenceId,
           bindingId: binding.bindingId,
           actionId: binding.actionId,
@@ -468,6 +498,7 @@ export function createReactionRunner(opts: ReactionRunnerOptions): ReactionRunne
         return
       }
 
+      rememberAppEvent(key, event)
       const current = store.get(key) ?? inserted
       if (reactionDepth >= maxReactionDepth) {
         if (current.status !== "done" && current.status !== "dead") {
@@ -512,7 +543,7 @@ export function createReactionRunner(opts: ReactionRunnerOptions): ReactionRunne
 
   const onBusEvent = (event: SessionEvent): void => {
     for (const binding of currentBindings) {
-      if (binding.event !== event.type) continue
+      if (busTypeOf(binding) !== event.type) continue
       try {
         const occurrenceId = binding.occurrenceIdOf(event)
         if (occurrenceId === undefined) continue
@@ -529,7 +560,7 @@ export function createReactionRunner(opts: ReactionRunnerOptions): ReactionRunne
     start(): void {
       if (started) return
       started = true
-      for (const binding of currentBindings) subscribe(binding.event)
+      for (const binding of currentBindings) subscribe(busTypeOf(binding))
       tick = setIntervalFn(() => {
         runner.retryDue().catch(err => {
           logLine(`retryDue failed: ${messageOf(err)}`)
@@ -564,7 +595,7 @@ export function createReactionRunner(opts: ReactionRunnerOptions): ReactionRunne
         logLine(`ignoring ${event.type}: event has no sessionId`)
         return
       }
-      const matching = currentBindings.filter(binding => binding.event === event.type)
+      const matching = currentBindings.filter(binding => busTypeOf(binding) === event.type)
       await Promise.all(matching.map(binding => runBinding(binding, event, occurrenceId)))
     },
 
@@ -678,7 +709,7 @@ export function createReactionRunner(opts: ReactionRunnerOptions): ReactionRunne
       for (const bindingId of removed) skipped.delete(bindingId)
       if (removed.length > 0) logLine(`bindings removed: ${removed.join(", ")}`)
       if (started) {
-        for (const binding of currentBindings) subscribe(binding.event)
+        for (const binding of currentBindings) subscribe(busTypeOf(binding))
       }
     },
 
