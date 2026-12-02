@@ -4,9 +4,12 @@
  * The console login is a PARENT account that owns the orgs ("workspaces") the
  * profiles pin. Resolution already picks the token of the account that owns
  * the pinned org (see `subaccounts.ts`), so which login is "active" in opencode
- * does not matter to agentproto; a login that moves it is reported, not undone.
- * The login itself stays interactive (browser device flow, run by opencode); this
- * module reads opencode.db before and after, read-only, to say what changed.
+ * does not matter to agentproto. A login that moves opencode's own active
+ * account (and org) is reported AND put back afterwards, so re-logging a parent
+ * does not silently switch the account opencode itself uses.
+ * The login itself stays interactive (browser device flow, run by opencode);
+ * this module reads opencode.db before and after and restores the selection
+ * through the same `account_state` row `opencode console switch` writes.
  */
 
 import {
@@ -18,12 +21,15 @@ import {
   type ReauthVerification,
 } from "@agentproto/auth"
 import {
+  OPENCODE_CONSOLE_ORG_KIND,
   OPENCODE_CONSOLE_SOURCE,
   OpencodeAccountExpiredError,
-  readAllOpencodeConsoleAccounts,
+  listOpencodeConsoleOrgsForRow,
   locateOrgOwner,
+  readAllOpencodeConsoleAccounts,
   resolveOpencodeConsoleOrg,
   sessionFingerprint,
+  writeOpencodeActiveSelection,
   type AccountRow,
   type OpencodeConsoleDeps,
 } from "./subaccounts.js"
@@ -68,6 +74,7 @@ export function createOpencodeReauthAdapter(deps: OpencodeConsoleDeps = {}): Rea
     const rows = read.accounts.filter(r => r.access_token)
     const shared = {
       ...(read.activeId ? { activeAccountId: read.activeId } : {}),
+      ...(read.activeOrgId ? { activeSubaccountId: read.activeOrgId } : {}),
       logins: loginsOf(rows),
     }
     if (rows.length === 0) return { loggedIn: false, ...shared }
@@ -124,6 +131,54 @@ export function createOpencodeReauthAdapter(deps: OpencodeConsoleDeps = {}): Rea
         args: ["console", "login"],
         description: "opencode console login (opens a browser; sign in with the parent account)",
       }
+    },
+    async affectedProfiles({ before, profiles }) {
+      // Only org-pinned profiles of this source can belong to a parent: a
+      // profile without a pin follows opencode's active account, so no login
+      // owns it in particular.
+      const pinned = profiles.filter(
+        p => p.source === OPENCODE_CONSOLE_SOURCE && p.subaccount?.kind === OPENCODE_CONSOLE_ORG_KIND,
+      )
+      if (before.id === undefined) return []
+      // Ownership is the parent's OWN org list, not "every profile of the
+      // source": the re-logged-in account may own only some of them.
+      let owned: Set<string>
+      try {
+        const rows = (await readAllOpencodeConsoleAccounts(deps)).accounts.filter(r => r.access_token)
+        const row = rows.find(r => r.id === before.id)
+        if (!row) return []
+        owned = new Set((await listOpencodeConsoleOrgsForRow(row, deps)).map(o => o.id))
+      } catch {
+        // The owner's session cannot list its orgs (expired, offline): claim
+        // nothing rather than list profiles the login may not fix.
+        return []
+      }
+      return pinned.filter(p => owned.has(p.subaccount!.id)).map(p => p.id)
+    },
+    async restore({ before }) {
+      // A login can move opencode's own active account (and org). agentproto
+      // does not need it, but the operator does: put back what was active
+      // before, the way `opencode console switch` persists it.
+      if (before.activeAccountId === undefined) return undefined
+      const wantAccount = before.activeAccountId
+      const wantOrg = before.activeSubaccountId ?? null
+      let label = before.logins?.find(l => l.id === wantAccount)?.label ?? wantAccount
+      try {
+        const read = await readAllOpencodeConsoleAccounts(deps)
+        if (read.activeId === wantAccount && (read.activeOrgId ?? null) === wantOrg) return undefined
+        label = read.accounts.find(r => r.id === wantAccount)?.email ?? label
+        await writeOpencodeActiveSelection(wantAccount, wantOrg, deps)
+        const confirmed = await readAllOpencodeConsoleAccounts(deps)
+        if (confirmed.activeId === wantAccount && (confirmed.activeOrgId ?? null) === wantOrg) {
+          return `opencode's own active console account was restored to ${label} (it had moved away during the login)`
+        }
+      } catch {
+        // fall through to the honest manual step
+      }
+      return (
+        `opencode's own active console account could not be restored to ${label}. ` +
+        `Run \`opencode console switch\` and pick ${label}${wantOrg ? ` / ${wantOrg}` : ""}`
+      )
     },
     async verify(target, before): Promise<ReauthVerification> {
       const after = await inspect(target)
@@ -207,7 +262,7 @@ export function createOpencodeReauthAdapter(deps: OpencodeConsoleDeps = {}): Rea
         sideEffects.push(
           `opencode's own active console account changed from ${labelFor(before.activeAccountId)} to ${labelFor(after.activeAccountId)}. ` +
             `agentproto does not depend on it (each sub-account profile uses the token of the account that owns it), so no profile was affected. ` +
-            `It was left as the login set it; it only matters to opencode itself`,
+            `It only matters to opencode itself`,
         )
       } else {
         checked.push("opencode's active console account was not changed")

@@ -138,6 +138,26 @@ describe("agentproto auth reauth", () => {
     unregisterReauthAdapter("codex")
   })
 
+  it("lists only the profiles the re-logged-in parent account owns, not every profile of the source", async () => {
+    registerReauthAdapter(fakeAdapter({ affectedProfiles: () => ["ws-a"] }))
+    installLoginThatRenews()
+    const c = capture()
+    expect(await runAuth(["reauth", "ws-a"])).toBe(0)
+    const text = c.text()
+    expect(text).toContain("Profiles under this parent: ws-a")
+    expect(text).not.toContain("ws-b")
+  })
+
+  it("restores the provider's own active account after a successful login and says so", async () => {
+    const restore = vi.fn(async () => "the provider's own active account was restored to user0@example.test")
+    registerReauthAdapter(fakeAdapter({ restore }))
+    installLoginThatRenews()
+    const c = capture()
+    expect(await runAuth(["reauth", "ws-a"])).toBe(0)
+    expect(restore).toHaveBeenCalledTimes(1)
+    expect(c.text()).toContain("restored to user0@example.test")
+  })
+
   it("re-logs the PARENT of a sub-account profile in, verifies, and reports what it did", async () => {
     registerReauthAdapter(fakeAdapter())
     installLoginThatRenews()

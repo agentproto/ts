@@ -175,18 +175,29 @@ export async function runAuthReauth(args: readonly string[]): Promise<number> {
   }
   const { adapter } = resolved
   const target = { source: adapter.source, ...(resolved.profile ? { profile: resolved.profile } : {}) }
-  const siblings = (await listAuthProfiles())
-    // Profiles share a login only when they share its location (`codexHome`).
-    .filter(
-      p =>
-        p.source === adapter.source &&
-        p.id !== resolved.profile?.id &&
-        p.codexHome === resolved.profile?.codexHome,
-    )
-    .map(p => p.id)
-  const affected = [...(resolved.profile ? [resolved.profile.id] : []), ...siblings]
+  const allProfiles = await listAuthProfiles()
+  const affectedFor = async (info: ParentAccountInfo): Promise<string[]> => {
+    const own = resolved.profile ? [resolved.profile.id] : []
+    if (adapter.affectedProfiles) {
+      // A source with sub-accounts says exactly which profiles the re-logged-in
+      // parent owns; never "every profile of the source".
+      const owned = await adapter.affectedProfiles({ target, before: info, profiles: allProfiles })
+      return [...own, ...owned.filter(id => !own.includes(id))]
+    }
+    // Default: profiles share a login only when they share its location (`codexHome`).
+    const siblings = allProfiles
+      .filter(
+        p =>
+          p.source === adapter.source &&
+          p.id !== resolved.profile?.id &&
+          p.codexHome === resolved.profile?.codexHome,
+      )
+      .map(p => p.id)
+    return [...own, ...siblings]
+  }
 
   const before = await adapter.inspect(target)
+  const affected = await affectedFor(before)
   const plan = adapter.plan(target, before)
   const beforePublic = publicParent(before, now())
   const planPublic =
@@ -246,6 +257,19 @@ export async function runAuthReauth(args: readonly string[]): Promise<number> {
   const verification: ReauthVerification = await adapter.verify(target, before)
   const afterPublic = verification.parent ? publicParent(verification.parent, now()) : undefined
 
+  // A login may move provider state that must stay as it was (opencode's own
+  // active account). Put it back after the login completed, and report it.
+  if (adapter.restore) {
+    const restored = await adapter.restore({ target, before, ...(verification.parent ? { after: verification.parent } : {}) })
+    for (const line of Array.isArray(restored) ? restored : restored ? [restored] : []) {
+      verification.sideEffects.push(line)
+    }
+  }
+
+  // Ownership can only be read after the refreshed login is stored, so the
+  // final list is recomputed against the post-login state.
+  const affectedAfter = await affectedFor(verification.parent ?? before)
+
   if (json) {
     out(
       JSON.stringify(
@@ -262,7 +286,7 @@ export async function runAuthReauth(args: readonly string[]): Promise<number> {
             problems: verification.problems,
             sideEffects: verification.sideEffects,
           },
-          profiles: affected,
+          profiles: affectedAfter,
         },
         null,
         2,
@@ -275,7 +299,7 @@ export async function runAuthReauth(args: readonly string[]): Promise<number> {
     for (const c of verification.notChecked) out(`  not checked: ${c}\n`)
     for (const c of verification.problems) out(`  PROBLEM:     ${c}\n`)
     for (const c of verification.sideEffects) out(`  side effect: ${c}\n`)
-    if (affected.length > 0) out(`Profiles under this parent: ${affected.join(", ")}\n`)
+    if (affectedAfter.length > 0) out(`Profiles under this parent: ${affectedAfter.join(", ")}\n`)
     if (adapter.scopeNote) out(`${adapter.scopeNote}\n`)
   }
   return verification.status === "failed" ? 1 : 0

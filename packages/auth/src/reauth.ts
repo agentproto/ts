@@ -103,8 +103,12 @@ export interface ParentAccountInfo {
   /** Session/token expiry, epoch ms. */
   expiresAtMs?: number
   /** The provider's own active/default account, for a provider that has one:
-   *  lets a login that moves it be reported rather than silently accepted. */
+   *  lets a login that moves it be reported and put back. */
   activeAccountId?: string
+  /** The provider's own active sub-account (org, workspace, …) alongside
+   *  {@link activeAccountId}, when its selection is an account+sub-account
+   *  pair. Captured before a login so it can be restored afterwards. */
+  activeSubaccountId?: string
   /** One-way digest of the stored session; changes when a login replaces it.
    *  Compared, never displayed. */
   fingerprint?: string
@@ -171,6 +175,23 @@ export interface ReauthAdapter {
   plan(target: ReauthTarget, before: ParentAccountInfo): ReauthLoginPlan
   /** After the login ran (or, for `manual`, after the operator says it did). */
   verify(target: ReauthTarget, before: ParentAccountInfo): Promise<ReauthVerification>
+  /** The profiles this one re-login actually fixes, beyond the target's own
+   *  profile. Omitted ⇒ every profile of the same source sharing the login
+   *  location (a source with sub-accounts instead matches the pins the
+   *  re-logged-in parent OWNS, never "every profile of the source"). */
+  affectedProfiles?(args: {
+    target: ReauthTarget
+    before: ParentAccountInfo
+    profiles: AuthProfile[]
+  }): Promise<string[]> | string[]
+  /** After a login that completed, put back provider state it moved that must
+   *  stay as it was (e.g. the provider's own active account). Returns what it
+   *  restored, for the report; `undefined` when nothing had to be restored. */
+  restore?(args: {
+    target: ReauthTarget
+    before: ParentAccountInfo
+    after?: ParentAccountInfo
+  }): Promise<string | string[] | undefined> | string | string[] | undefined
 }
 
 const adapters = new Map<string, ReauthAdapter>()
