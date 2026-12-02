@@ -32,7 +32,9 @@
 
 import { promises as fs } from "node:fs"
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { ToolListChangedNotificationSchema, type ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
+import { NotificationSchema, ToolListChangedNotificationSchema, type ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
+import { z } from "zod"
+import { APP_EVENT_NOTIFICATION_METHOD } from "./app-events.js"
 import {
   DEFAULT_TOOL_CACHE_TTL_MS,
   DEAD_CONNECTION_RE,
@@ -150,6 +152,11 @@ export type ProxyResultHook = (call: {
   context?: ProxyCallContext
 }) => Promise<unknown> | unknown
 
+/** The AIP-76 event envelope, sent by an app's own server to the daemon. */
+const AppEventNotificationSchema = NotificationSchema.extend({
+  method: z.literal(APP_EVENT_NOTIFICATION_METHOD),
+})
+
 export interface McpProxyRegistryOptions {
   /** `http`/`sse` only: how long a cached `tools/list` stays fresh. */
   toolCacheTtlMs?: number
@@ -170,6 +177,8 @@ function importAllows(entry: Pick<ImportedMcpEntry, "allowTools">, name: string)
 export class McpProxyRegistry {
   private callGuard: ProxyCallGuard | undefined
   private resultHook: ProxyResultHook | undefined
+  private toolTimeoutResolver: ((alias: string, toolName: string) => number | undefined) | undefined
+  private appEventSink: ((appId: string, params: unknown) => void) | undefined
   private readonly ttlMs: number
   private readonly now: () => number
   private readonly statusRefreshTimeoutMs: number
@@ -182,6 +191,26 @@ export class McpProxyRegistry {
 
   setCallGuard(guard: ProxyCallGuard | undefined): void {
     this.callGuard = guard
+  }
+
+  /** Where an app server's `notifications/events/event` goes. Only imports
+   *  carrying an `appId` are listened to; the sink validates the event. */
+  setAppEventSink(sink: ((appId: string, params: unknown) => void) | undefined): void {
+    this.appEventSink = sink
+  }
+
+  /** Connect every import that belongs to an app now, so its events are heard
+   *  without waiting for a first tool call. Best effort. */
+  async connectAppImports(): Promise<void> {
+    await this.ensureCurrent()
+    const aliases = [...this.clients.values()].filter(c => c.entry.appId !== undefined && !c.client).map(c => c.entry.alias)
+    await Promise.all(aliases.map(a => this.connectIfNeeded(a).catch(() => null)))
+  }
+
+  /** Per-tool call timeout, ahead of the import's `callTimeoutMs`: the daemon answers it from
+   *  installed apps' `exposes.tools[].timeoutMs` for the `imported:<alias>/<tool>` id. */
+  setToolTimeoutResolver(resolver: ((alias: string, toolName: string) => number | undefined) | undefined): void {
+    this.toolTimeoutResolver = resolver
   }
 
   setResultHook(hook: ProxyResultHook | undefined): void {
@@ -247,8 +276,9 @@ export class McpProxyRegistry {
             existing.entry.resolve,
             existing.entry.auth,
             existing.entry.subsession,
+            existing.entry.appId,
           ]) !==
-          JSON.stringify([entry.snapshot, entry.secretRefs, entry.resolve, entry.auth, entry.subsession])
+          JSON.stringify([entry.snapshot, entry.secretRefs, entry.resolve, entry.auth, entry.subsession, entry.appId])
         ) {
           await safeClose(existing.client)
           this.clients.set(entry.id, freshPlaceholder(entry))
@@ -314,6 +344,15 @@ export class McpProxyRegistry {
         client = opened.client
         handle.stale = opened.stale
         handle.originName = opened.originName
+        // Before the first `tools/list`: a server may emit an event while the
+        // connection is still being set up, and the SDK drops a notification
+        // that has no handler yet.
+        const appId = handle.entry.appId
+        if (appId !== undefined) {
+          client.setNotificationHandler?.(AppEventNotificationSchema, n => {
+            this.appEventSink?.(appId, n.params)
+          })
+        }
         // Eagerly fetch tools so listTools doesn't pay the round-trip
         // on next call. Cheap (single tools/list request). Publish the
         // client only once the list is in, so a concurrent caller never
@@ -520,14 +559,28 @@ export class McpProxyRegistry {
     const resolved = await applyClientResolve(hint, args)
     try {
       const client = handle.client
+      const params = {
+        name: toolName,
+        arguments:
+          resolved && typeof resolved === "object"
+            ? (resolved as Record<string, unknown>)
+            : {},
+      }
+      // Timeout precedence: the tool's own (an installed app's `exposes.tools[].timeoutMs`),
+      // then the import's `callTimeoutMs`, then the SDK default. It is passed only when set,
+      // so the call keeps the exact one-argument shape for every other import and tool.
+      const callTimeoutMs =
+        this.toolTimeoutResolver?.(handle.entry?.alias ?? alias, toolName) ?? handle.entry?.callTimeoutMs
       const result = await withCallHeaders(callHeaders, () =>
-        client.callTool({
-          name: toolName,
-          arguments:
-            resolved && typeof resolved === "object"
-              ? (resolved as Record<string, unknown>)
-              : {},
-        }),
+        callTimeoutMs !== undefined
+          ? client.callTool(params, undefined, {
+              timeout: callTimeoutMs,
+              // The timeout counts time WITHOUT progress (AIP-53 call timeout): a progress
+              // notification restarts it. The SDK only honours that with a progress callback.
+              resetTimeoutOnProgress: true,
+              onprogress: () => {},
+            })
+          : client.callTool(params),
       )
       // The SDK surfaces an unknown tool as an `isError` result rather than
       // a thrown error; either way, drop the cache so the next read re-lists.

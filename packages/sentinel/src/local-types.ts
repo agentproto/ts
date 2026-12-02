@@ -82,10 +82,12 @@ export type TriageDecision = (typeof TRIAGE_DECISIONS)[number]
 export interface PrStatusSnapshot {
   fetchedAt: string
   state: "open" | "merged" | "closed"
-  reviews: Array<{ login: string; state: string; submittedAt: string }>
+  reviews: Array<{ login: string; state: string; submittedAt: string; /** GitHub review database id. */ id?: number }>
   checks?: Array<{ name: string; conclusion: string | null }>
   headSha?: string
   headRefName?: string
+  /** ISO time the PR was closed (repo-scope snapshot only). */
+  closedAt?: string
 }
 
 export interface ReviewPrRef {

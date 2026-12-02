@@ -95,7 +95,7 @@ const NOT_YET_GREEN: Record<string, string> = {
   V5: "green as of P4, but at the host layer (disjoint <runsRoot>/<runId>/ allocation + run.publish are host concerns) — see packages/runtime/src/__tests__/run-workspace.test.ts.",
   V6: "green as of P3b, but at the host layer — see packages/runtime/src/__tests__/aip58-events.test.ts (runWorkflow itself has no owner/lease concept).",
   V7: "green as of P5, but at the host layer (runId allocation + the always-on internal journal are host concerns) — see packages/runtime/src/__tests__/workflow-retry.test.ts.",
-  V9: "namespaced eventType not implemented in the run recorder yet.",
+  V9: "green as of the namespaced event types amendment, but at the host layer (the event log is host-written) — see packages/run/src/__tests__/run-event-log.test.ts.",
 }
 
 /** Vectors this harness drives to green; every other vendored vector needs a

@@ -18,18 +18,27 @@
  * {@link WebhookSetupError} naming the fix. `attach` (daemon boot) is the one
  * tolerant path — see its doc.
  *
+ * Ownership (AIP-73): when the daemon wires an ingress view, a hook is only
+ * ever pointed at an address PROVEN to reach this daemon alone, and only
+ * repointed when it currently targets this daemon's own (current or previous)
+ * address or an ingress that is gone. A hook aimed at another live ingress is
+ * left alone and the feed carries `ingressConflict` with the reason: the operator
+ * decides, two daemons never take it back from each other.
+ *
  * Deduplication is the runtime's persisted per-sentinel `seen` window, keyed on
  * the event id `evt_<X-GitHub-Delivery>`, so a GitHub redelivery is a no-op and
  * a delivery that failed mid-way (5xx) is still retryable.
  */
 
 import { randomBytes } from "node:crypto"
-import { execFile } from "node:child_process"
 
 import type { GhRunner } from "../local-types.js"
 import { sentinelPlatform } from "../platform.js"
 import { GITHUB_DEFAULT_PR_TYPES, normalizeGithubEvent } from "../sentinel-github-normalize.js"
-import { resolveSentinelPublicUrl, type SentinelPublicUrl } from "../sentinel-public-url.js"
+import { githubFeedCapabilities } from "../sentinel-natural-key.js"
+import { getSentinelIngress, type IngressView } from "../sentinel-ingress.js"
+import { githubFeedKey } from "../sentinel-feeds.js"
+import { resolveSentinelPublicUrl, sentinelPublicUrlProblem, type SentinelPublicUrl } from "../sentinel-public-url.js"
 import { getSharedWebhookHookStore, type WebhookHookRecord, type WebhookHookStore } from "./webhook-hooks.js"
 import type {
   DeliveryPreference,
@@ -38,6 +47,8 @@ import type {
   SentinelProviderHandle,
   SentinelProviderReadiness,
   SentinelSpec,
+  SourceDeliveryHealth,
+  SourceRedeliverResult,
 } from "./types.js"
 
 export const WEBHOOK_SLUG = "webhook"
@@ -53,21 +64,14 @@ const ACCEPTED_SCOPES: readonly string[] = ["admin:repo_hook", "write:repo_hook"
  *  assignable. */
 export type WebhookGhRunner = (args: readonly string[], opts?: { input?: string }) => Promise<string>
 
-export const execGhWebhook: WebhookGhRunner = (args, opts) =>
-  new Promise((resolvePromise, reject) => {
-    const child = execFile("gh", [...args], { maxBuffer: 16 * 1024 * 1024, timeout: 30_000 }, (err, stdout, stderr) => {
-      if (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-          reject(new (sentinelPlatform().github.PrLookupError)("gh_unavailable", "the GitHub CLI (`gh`) is not installed or not on the daemon's PATH"))
-          return
-        }
-        reject(new (sentinelPlatform().github.PrLookupError)("gh_failed", `gh ${args.join(" ")} failed: ${String(stderr || err.message).trim()}`))
-        return
-      }
-      resolvePromise(stdout)
-    })
-    if (opts?.input !== undefined) child.stdin?.end(opts.input)
-  })
+export const execGhWebhook: WebhookGhRunner = (args, opts) => {
+  const { ghRunner, execGh } = sentinelPlatform().github
+  if (ghRunner) return ghRunner("sentinel:webhook")(args, opts)
+  // Embedder without the labelled factory: the plain runner cannot feed stdin,
+  // and the hook body carries the secret, which must never go into argv.
+  if (opts?.input !== undefined) return Promise.reject(new Error("sentinel platform has no `ghRunner` (stdin-capable gh runner)"))
+  return execGh(args)
+}
 
 /** Provider setup problem with an actionable message (no public URL, token
  *  scope, no repo admin). Surfaces as `provider_create_failed`. */
@@ -140,6 +144,28 @@ function handleState(handle: SentinelHandle): { repo?: string; hookKey?: string;
   }
 }
 
+/** Split `gh api -i` output (status line, headers, blank line, body). Output
+ *  without a status line is a bare body. */
+function splitHttpResponse(out: string): { headers: string; body: string } {
+  if (!/^HTTP\//.test(out)) return { headers: "", body: out }
+  const m = /\r?\n\r?\n/.exec(out)
+  return m ? { headers: out.slice(0, m.index), body: out.slice(m.index + m[0].length) } : { headers: out, body: "" }
+}
+
+/** `cursor` of the `rel="next"` link, when the listing has another page. */
+function nextCursorOf(headers: string): string | undefined {
+  for (const line of headers.split(/\r?\n/)) {
+    if (!/^link:/i.test(line)) continue
+    for (const part of line.slice(5).split(",")) {
+      if (!/rel="next"/.test(part)) continue
+      const url = /<([^>]+)>/.exec(part)?.[1]
+      const cursor = url ? /[?&]cursor=([^&>]+)/.exec(url)?.[1] : undefined
+      if (cursor) return decodeURIComponent(cursor)
+    }
+  }
+  return undefined
+}
+
 const NO_PUBLIC_URL =
   "the webhook provider needs a public URL for GitHub to call: set AGENTPROTO_PUBLIC_URL to the daemon's " +
   "public https origin, or start a named tunnel (`cloudflare-named`, stable hostname) forwarding to the daemon port"
@@ -153,14 +179,95 @@ export interface WebhookProviderOptions {
   publicUrl?: () => SentinelPublicUrl | undefined
   /** Injectable hook store — defaults to the process-wide persisted store. */
   hooks?: WebhookHookStore
+  /** Injectable ingress ownership view — defaults to the daemon-wired one. */
+  ingress?: () => IngressView | undefined
   now?: () => Date
 }
 
-export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): SentinelProviderHandle {
+/** What {@link WebhookSentinelProvider.repointAll} did for one repository. */
+export interface RepointResult {
+  repo: string
+  outcome: "ok" | "repointed" | "conflict" | "error"
+  detail?: string
+}
+
+export type WebhookSentinelProvider = SentinelProviderHandle & {
+  /** Re-point every held hook at the designated address (no daemon restart).
+   *  Does nothing until the address is proven; never touches a hook held by
+   *  another live ingress. */
+  repointAll(): Promise<RepointResult[]>
+}
+
+const originOf = (url: string | undefined): string | undefined => {
+  if (!url) return undefined
+  try {
+    return new URL(url).origin
+  } catch {
+    return undefined
+  }
+}
+
+export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): WebhookSentinelProvider {
   const gh = (opts.gh ?? execGhWebhook) as WebhookGhRunner
   const publicUrl = opts.publicUrl ?? resolveSentinelPublicUrl
   const now = opts.now ?? (() => new Date())
   const hooks = (): WebhookHookStore => opts.hooks ?? getSharedWebhookHookStore()
+  const ingress = (): IngressView | undefined => (opts.ingress ?? getSentinelIngress)()
+
+  /** Why the designated address may not receive a hook yet; undefined = go. */
+  function notProven(pub: SentinelPublicUrl): string | undefined {
+    const view = ingress()
+    if (!view) return undefined
+    const s = view.status()
+    if (s.state === "proven" && s.origin === pub.url) return undefined
+    if (s.state === "proven") return `the address ${pub.url} is not the one this daemon proved (${s.origin ?? "none"}) yet`
+    return `the public address ${pub.url} is not proven to reach only this daemon (${s.state}${s.reason ? `: ${s.reason}` : ""})`
+  }
+
+  /** Record who holds the feed's ingress, or why we left it alone. Only the
+   *  ownership fields move (`ingressOwner`, `ingressConflict`): the feed's
+   *  general health `state` belongs to the supervision of deliveries and is
+   *  never overwritten here. */
+  function settle(repo: string, conflict?: string): void {
+    const view = ingress()
+    if (!view) return
+    const feeds = hooks().feeds
+    const feed = feeds.get(githubFeedKey(repo))
+    if (!feed) return
+    if (conflict !== undefined) {
+      if (feed.ingressConflict === conflict) return
+      feeds.put({ ...feed, ingressConflict: conflict })
+      return
+    }
+    if (feed.ingressOwner === view.instanceId && feed.ingressConflict === undefined) return
+    const { ingressConflict, ...rest } = feed
+    feeds.put({ ...rest, ingressOwner: view.instanceId })
+  }
+
+  /** May this daemon point the hook (currently at `actual`, last set by us at
+   *  `rec.origin`) at `origin`? */
+  async function judge(
+    repo: string,
+    rec: WebhookHookRecord,
+    actualUrl: string | undefined,
+    origin: string,
+    view: IngressView,
+  ): Promise<{ repoint: boolean; conflict?: string }> {
+    const actual = originOf(actualUrl) ?? rec.origin
+    if (actual === origin) return { repoint: false }
+    const owner = hooks().feeds.get(githubFeedKey(repo))?.ingressOwner
+    const heldElsewhere = owner !== undefined && owner !== view.instanceId
+    if (!heldElsewhere && actual === rec.origin) return { repoint: true }
+    const liveness = (await view.liveness?.(actual)) ?? "unknown"
+    if (liveness === "dead") return { repoint: true }
+    return {
+      repoint: false,
+      conflict:
+        `the hook on ${repo} points at ${actual || "an unknown address"}, ` +
+        `${liveness === "alive" ? "another live ingress" : "an address this daemon did not set and cannot show to be gone"}; ` +
+        "it was left as is (repoint it by hand, or retire the other ingress)",
+    }
+  }
 
   async function ghCreateHook(repo: string, url: string, secret: string): Promise<number> {
     let out: string
@@ -201,10 +308,18 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
     const store = hooks()
     let rec = store.getByRepo(repo)
 
+    const view = ingress()
+    let forcePatch = false
     if (rec) {
       let deleted = false
+      let actualUrl: string | undefined
       try {
-        await gh(["api", "-H", "Accept: application/vnd.github+json", `repos/${rec.repo}/hooks/${rec.hookId}`])
+        const hook = await gh(["api", "-H", "Accept: application/vnd.github+json", `repos/${rec.repo}/hooks/${rec.hookId}`])
+        try {
+          actualUrl = (JSON.parse(hook) as { config?: { url?: string } }).config?.url
+        } catch {
+          // keep undefined: the recorded origin stands in
+        }
       } catch (err) {
         // `tolerant` (daemon-boot attach): an unreachable/unauthorised GitHub
         // must not fail the re-attach — only a definite 404 triggers recreate.
@@ -218,7 +333,24 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
         const hookId = await ghCreateHook(repo, callbackUrl(origin, rec.key), secret)
         rec = { ...rec, hookId, secret, origin }
         store.put(rec)
+        settle(repo)
         return rec
+      }
+      if (view) {
+        const verdict = await judge(repo, rec, actualUrl, origin, view)
+        if (verdict.conflict !== undefined) {
+          settle(repo, verdict.conflict)
+          return rec
+        }
+        if (!verdict.repoint) {
+          if (rec.origin !== origin) {
+            rec = { ...rec, origin }
+            store.put(rec)
+          }
+          settle(repo)
+          return rec
+        }
+        forcePatch = true
       }
     }
 
@@ -228,10 +360,11 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
       const hookId = await ghCreateHook(repo, callbackUrl(origin, key), secret)
       rec = { key, repo, hookId, secret, origin, holders: [], createdAt: now().toISOString() }
       store.put(rec)
+      settle(repo)
       return rec
     }
 
-    if (rec.origin !== origin) {
+    if (forcePatch || rec.origin !== origin) {
       try {
         await ghPatchHook(repo, rec.hookId, callbackUrl(origin, rec.key), rec.secret)
       } catch (err) {
@@ -240,13 +373,17 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
         const hookId = await ghCreateHook(repo, callbackUrl(origin, rec.key), secret)
         rec = { ...rec, hookId, secret, origin }
         store.put(rec)
+        settle(repo)
         return rec
       }
       rec = { ...rec, origin }
       store.put(rec)
     }
+    settle(repo)
     return rec
   }
+
+  const missingUrlReason = (): string => (opts.publicUrl ? undefined : sentinelPublicUrlProblem()) ?? NO_PUBLIC_URL
 
   function handleFor(rec: WebhookHookRecord, holder: string): SentinelHandle {
     return {
@@ -254,6 +391,32 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
       remoteId: String(rec.hookId),
       state: { repo: rec.repo, hookKey: rec.key, holder },
     }
+  }
+
+  // Deliveries asked for again by the source on our request. The redelivered
+  // POST carries the same guid, so the push path recognises it and marks the
+  // event `replayed` (a record of the past, never a reason to resume a session).
+  const refGuids = new Map<string, string>()
+  const replayGuids = new Map<string, number>()
+  const REPLAY_TTL_MS = 3_600_000
+  const rememberRef = (ref: string, guid: string): void => {
+    refGuids.set(ref, guid)
+    if (refGuids.size > 5000) refGuids.delete(refGuids.keys().next().value as string)
+  }
+
+  /** Record a guid as asked for again; expired entries are dropped on insert and the map is capped. */
+  const markReplay = (guid: string): void => {
+    const at = now().getTime()
+    for (const [g, t] of replayGuids) if (at - t >= REPLAY_TTL_MS) replayGuids.delete(g)
+    replayGuids.set(guid, at)
+    if (replayGuids.size > 5000) replayGuids.delete(replayGuids.keys().next().value as string)
+  }
+
+  function hookOfFeed(feedKey: string): { repo: string; hookId: number } {
+    const repo = feedKey.startsWith("github:") ? feedKey.slice("github:".length) : ""
+    const rec = repo ? hooks().getByRepo(repo) : undefined
+    if (!rec) throw new Error(`${WEBHOOK_SLUG}: no hook for feed ${feedKey}`)
+    return { repo, hookId: rec.hookId }
   }
 
   return {
@@ -264,6 +427,58 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
       "Push-based PR/repo watcher over a GitHub repository webhook — near-real-time, one shared hook per repo. " +
       "Needs a public daemon URL (named tunnel or AGENTPROTO_PUBLIC_URL) and a gh token with admin:repo_hook.",
     requiresSetup: false,
+    ...githubFeedCapabilities,
+    async deliveryHealth(feedKey, cursor): Promise<SourceDeliveryHealth> {
+      const { repo, hookId } = hookOfFeed(feedKey)
+      const query = `per_page=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`
+      const out = await gh(["api", "-i", "-H", "Accept: application/vnd.github+json", `repos/${repo}/hooks/${hookId}/deliveries?${query}`])
+      const { headers, body } = splitHttpResponse(out)
+      const rows = JSON.parse(body || "[]") as Array<{
+        id?: number
+        guid?: string
+        delivered_at?: string
+        status_code?: number
+        redelivery?: boolean
+      }>
+      const nextCursor = nextCursorOf(headers)
+      return {
+        deliveries: rows
+          .filter(r => typeof r.guid === "string" && typeof r.id === "number")
+          .map(r => {
+            rememberRef(String(r.id), r.guid!)
+            return r
+          })
+          .map(r => ({
+            id: r.guid!,
+            ref: String(r.id),
+            at: r.delivered_at ?? new Date(0).toISOString(),
+            status: typeof r.status_code === "number" ? r.status_code : 0,
+            ...(r.redelivery ? { redelivery: true } : {}),
+          })),
+        ...(nextCursor ? { nextCursor } : {}),
+      }
+    },
+    async redeliver(feedKey, refs): Promise<SourceRedeliverResult> {
+      const { repo, hookId } = hookOfFeed(feedKey)
+      const failed: string[] = []
+      for (const ref of refs) {
+        // Marked before the POST: the redelivered request can reach the inbound
+        // route before the POST itself returns.
+        const guid = refGuids.get(ref)
+        if (guid) markReplay(guid)
+        try {
+          await gh(["api", "-X", "POST", "-H", "Accept: application/vnd.github+json", `repos/${repo}/hooks/${hookId}/deliveries/${ref}/attempts`])
+        } catch {
+          if (guid) replayGuids.delete(guid)
+          failed.push(ref)
+        }
+      }
+      return failed.length > 0 ? { failed } : {}
+    },
+    async ping(feedKey): Promise<void> {
+      const { repo, hookId } = hookOfFeed(feedKey)
+      await gh(["api", "-X", "POST", "-H", "Accept: application/vnd.github+json", `repos/${repo}/hooks/${hookId}/pings`])
+    },
     capabilities: {
       subjects: ["github"],
       push: true,
@@ -285,7 +500,10 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
     },
 
     async readiness(): Promise<SentinelProviderReadiness> {
-      if (!publicUrl()) return { ready: false, reason: NO_PUBLIC_URL }
+      const pub = publicUrl()
+      if (!pub) return { ready: false, reason: missingUrlReason() }
+      const unproven = notProven(pub)
+      if (unproven) return { ready: false, reason: unproven }
       let out: string
       try {
         out = await gh(["api", "-i", "user"])
@@ -315,7 +533,9 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
     async create(spec: SentinelSpec, _delivery: DeliveryPreference): Promise<SentinelHandle> {
       const repo = repoOfSpec(spec)
       const pub = publicUrl()
-      if (!pub) throw new WebhookSetupError(NO_PUBLIC_URL)
+      if (!pub) throw new WebhookSetupError(missingUrlReason())
+      const unproven = notProven(pub)
+      if (unproven) throw new WebhookSetupError(unproven)
       const holder = `wh_${randomBytes(8).toString("hex")}`
       const store = hooks()
       return store.withRepoLock(repo, async () => {
@@ -333,14 +553,17 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
      * public URL yet" (returns the handle unchanged, no throw): a named
      * tunnel autostarts after the sentinel runtime boots, and throwing here
      * would mark every webhook sentinel `error` before the tunnel is up.
-     * Known limitation: nothing re-points later on its own — restart the
-     * daemon (or re-create the sentinel) once the URL is available.
+     * Also tolerant of an address that is not proven yet: nothing is attached
+     * until the daemon's ingress guard proves it, then {@link repointAll}
+     * (driven by the guard and by tunnel changes) brings the hooks over.
      */
     async attach(handle: SentinelHandle, _delivery: DeliveryPreference): Promise<SentinelHandle> {
       const { repo, hookKey, holder } = handleState(handle)
       if (!repo || !hookKey || !holder) return { ...handle }
       const pub = publicUrl()
-      if (!pub) return { ...handle }
+      // Boot order: no proof, no attach. The repoint pass runs once the address
+      // is proven, and a hook is never pointed at an address nobody vouched for.
+      if (!pub || notProven(pub)) return { ...handle }
       const store = hooks()
       return store.withRepoLock(repo, async () => {
         const rec = await ensureHook(repo, pub.url, { verify: "tolerant", key: hookKey })
@@ -381,6 +604,8 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
       if (!repo || !rec || !holder || !rec.holders.includes(holder)) {
         return { ok: false, detail: "webhook record is missing — re-create the sentinel" }
       }
+      const conflict = hooks().feeds.get(githubFeedKey(repo))?.ingressConflict
+      if (conflict !== undefined) return { ok: false, detail: conflict }
       try {
         const hook = JSON.parse(await gh(["api", "-H", "Accept: application/vnd.github+json", `repos/${repo}/hooks/${rec.hookId}`])) as {
           active?: boolean
@@ -394,6 +619,33 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
       } catch (err) {
         return { ok: false, detail: isNotFound(err) ? `the GitHub hook on ${repo} was deleted` : errMsg(err) }
       }
+    },
+
+    async repointAll(): Promise<RepointResult[]> {
+      const pub = publicUrl()
+      if (!pub || notProven(pub)) return []
+      const store = hooks()
+      const results: RepointResult[] = []
+      for (const before of store.list()) {
+        if (before.holders.length === 0) continue
+        try {
+          const after = await store.withRepoLock(before.repo, async () => {
+            const current = store.getByRepo(before.repo)
+            if (!current || current.holders.length === 0) return undefined
+            return ensureHook(before.repo, pub.url, { verify: "tolerant", key: current.key })
+          })
+          if (!after) continue
+          const conflict = store.feeds.get(githubFeedKey(before.repo))?.ingressConflict
+          results.push(
+            conflict !== undefined
+              ? { repo: before.repo, outcome: "conflict", detail: conflict }
+              : { repo: before.repo, outcome: after.origin !== before.origin ? "repointed" : "ok" },
+          )
+        } catch (err) {
+          results.push({ repo: before.repo, outcome: "error", detail: errMsg(err).slice(0, 200) })
+        }
+      }
+      return results
     },
 
     parseInbound(req, handle): { ok: true; events: SentinelEvent[] } | { ok: false; reason: string } {
@@ -430,7 +682,11 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Sent
         source: "//agentproto.local/sentinel/webhook",
         time: now().toISOString(),
       })
-      if (normalized.ok) return { ok: true, events: [normalized.event] }
+      if (normalized.ok) {
+        const askedAt = replayGuids.get(deliveryId)
+        const replayed = askedAt !== undefined && now().getTime() - askedAt < REPLAY_TTL_MS
+        return { ok: true, events: [replayed ? { ...normalized.event, replayed: true } : normalized.event] }
+      }
       // An event type we don't watch is ack-and-drop, not an error (GitHub
       // would otherwise show a red delivery for every unsupported event).
       if (normalized.reason.startsWith("unsupported_event:")) return { ok: true, events: [] }

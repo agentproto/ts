@@ -1,6 +1,6 @@
 # vectors/ — AIP-58 conformance cases
 
-Seven JSON fixtures, one per case named in `specs/aip-58.mdx`'s "Resources
+Nine JSON fixtures, one per case named in `specs/aip-58.mdx`'s "Resources
 to add" list. Each file carries a trimmed manifest excerpt, the `run.create`
 input, and the expected terminal state + event sequence a conforming host
 MUST produce. These are fixtures for a conformance-test harness to load,
@@ -16,3 +16,4 @@ not executable tests themselves — this AIP does not mandate a test runner.
 | `v6-orphaned.json` | Run whose owner died → `failed orphaned`. |
 | `v7-replay.json` | Replay from step 3 → new run, steps 1–2 reused from journal. |
 | `v8-heuristic-not-suspend.json` | Turn ends with a question in plain text, no explicit signal → `failed missing-output` with `hint: "possible-input-request"`, never `suspended`. |
+| `v9-namespaced-events.json` | Namespaced `<ns>:<name>` event types: accepted (seq 2, 3), reserved or malformed refused (4 to 6), no effect on run status. |

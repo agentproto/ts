@@ -17,7 +17,7 @@
  * throwing.
  */
 
-import { execFile } from "node:child_process"
+import { createGhRunner, type RunGhResult } from "./gh-runner.js"
 import type { ReviewPrRef } from "@agentproto/review"
 import type { PrStatusSnapshot } from "./review-ledger.js"
 
@@ -38,22 +38,15 @@ export type GhRunner = (args: readonly string[]) => Promise<string>
 
 /** The real runner: `gh` from the daemon's PATH. A missing binary is
  *  `gh_unavailable`; any non-zero exit is `gh_failed` with gh's stderr. */
-export const execGh: GhRunner = (args) =>
-  new Promise((resolvePromise, reject) => {
-    execFile("gh", [...args], { maxBuffer: 16 * 1024 * 1024, timeout: 30_000 }, (err, stdout, stderr) => {
-      if (err) {
-        const code = (err as NodeJS.ErrnoException).code
-        if (code === "ENOENT") {
-          reject(new PrLookupError("gh_unavailable", "the GitHub CLI (`gh`) is not installed or not on the daemon's PATH"))
-          return
-        }
-        const detail = String(stderr || err.message).trim()
-        reject(new PrLookupError("gh_failed", `gh ${args.join(" ")} failed: ${detail}`))
-        return
-      }
-      resolvePromise(String(stdout))
-    })
-  })
+export const ghErrorMapper = (r: RunGhResult, args: readonly string[]): PrLookupError => {
+  if (r.errorCode === "ENOENT") {
+    return new PrLookupError("gh_unavailable", "the GitHub CLI (`gh`) is not installed or not on the daemon's PATH")
+  }
+  const detail = String(r.stderr || r.errorMessage).trim()
+  return new PrLookupError("gh_failed", `gh ${args.join(" ")} failed: ${detail}`)
+}
+
+export const execGh: GhRunner = createGhRunner("review", ghErrorMapper)
 
 /** `github.com/owner/name` → `owner/name`; `undefined` for any other host.
  *  Also accepts the multi-account SSH host-alias convention

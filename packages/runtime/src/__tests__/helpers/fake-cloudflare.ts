@@ -14,6 +14,8 @@ export interface FakeTunnel {
   token: string
   ingress: Array<{ hostname?: string; service: string }>
   connections: number
+  /** Registered cloudflared processes (`GET …/connections`). */
+  connectors?: Array<{ id: string; run_at?: string; conns?: Array<{ origin_ip?: string }> }>
   deleted_at?: string | null
 }
 
@@ -171,6 +173,7 @@ export class FakeCloudflare {
         t.ingress = (body as { config: { ingress: FakeTunnel["ingress"] } }).config.ingress
         return ok({ config: { ingress: t.ingress } })
       }
+      if (sub === "connections" && method === "GET") return ok(t.connectors ?? [])
       if (sub === "connections" && method === "DELETE") {
         t.connections = 0
         return ok(null)

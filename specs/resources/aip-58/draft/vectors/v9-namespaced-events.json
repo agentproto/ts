@@ -1,0 +1,72 @@
+{
+  "id": "V9",
+  "title": "Namespaced event type accepted, observation only",
+  "rule": "specs/aip-58.mdx section 5 Event log, Namespaced types",
+  "events": [
+    {
+      "seq": 1,
+      "ts": "2026-12-02T10:00:00Z",
+      "runId": "run_1",
+      "type": "run.created",
+      "data": {},
+      "valid": true
+    },
+    {
+      "seq": 2,
+      "ts": "2026-12-02T10:00:01Z",
+      "runId": "run_1",
+      "type": "acme:order-shipped",
+      "data": {
+        "orderId": "o_1"
+      },
+      "valid": true
+    },
+    {
+      "seq": 3,
+      "ts": "2026-12-02T10:00:02Z",
+      "runId": "run_1",
+      "type": "acme:invoice-paid",
+      "data": {},
+      "valid": true
+    },
+    {
+      "seq": 4,
+      "ts": "2026-12-02T10:00:03Z",
+      "runId": "run_1",
+      "type": "step:custom",
+      "data": {},
+      "valid": false,
+      "why": "reserved namespace step"
+    },
+    {
+      "seq": 5,
+      "ts": "2026-12-02T10:00:04Z",
+      "runId": "run_1",
+      "type": "Acme:Order",
+      "data": {},
+      "valid": false,
+      "why": "upper case"
+    },
+    {
+      "seq": 6,
+      "ts": "2026-12-02T10:00:05Z",
+      "runId": "run_1",
+      "type": "lifelost",
+      "data": {},
+      "valid": false,
+      "why": "no colon and not in the closed set"
+    },
+    {
+      "seq": 7,
+      "ts": "2026-12-02T10:00:06Z",
+      "runId": "run_1",
+      "type": "run.failed",
+      "data": {},
+      "valid": true
+    }
+  ],
+  "expected": {
+    "runStatusAfterSeq3": "running",
+    "note": "seq 2 and 3 change no status, journal or spend; run.events returns them in seq order; a reader that does not know acme: ignores them"
+  }
+}

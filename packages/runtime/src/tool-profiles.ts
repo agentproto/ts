@@ -381,6 +381,7 @@ export const FULL_ONLY_TOOLS: readonly string[] = [
   "role_list",
   "routine_list",
   "routine_reconcile",
+  "routine_set_enabled",
   "routine_trigger",
   "run_events",
   "run_request_input",

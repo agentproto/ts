@@ -14,7 +14,8 @@
   "homepage": "https://agentproto.sh/docs/aip-15",
   "repository": {
     "type": "git",
-    "url": "https://github.com/agentproto/ts"
+    "url": "https://github.com/agentproto/ts",
+    "directory": "packages/workflow-loader"
   },
   "license": "Apache-2.0",
   "type": "module",

@@ -581,3 +581,69 @@ describe("spawnAgentSession — native default mounts (P2)", () => {
     expect(refs.two).not.toContain("denyTools")
   })
 })
+
+describe("spawnAgentSession - manifest tool filters on imported servers", () => {
+  it("mounts a filtered import next to the scoped daemon self-mount, with the filter in the ref", async () => {
+    const { deps, captured } = baseDeps({
+      loadImportedMcpsConfig: async () => importedMcps([{ id: "imp1", alias: "Docs" }]),
+    })
+    const result = await spawnAgentSession(deps, {
+      adapter: "opencode",
+      cwd: "/tmp",
+      allowTools: ["file_read"],
+      importToolFilters: { Docs: { allowTools: ["search"], denyTools: ["delete"] } },
+    })
+    expect(result.ok).toBe(true)
+    const refs = (captured[0]?.mcpServers ?? []).map(m => m.ref)
+    expect(refs).toHaveLength(2)
+    expect(refs[0]).toContain("allowTools=file_read")
+    expect(refs[1]).toMatch(/\/imported\/imp1\?callerSessionId=.*&allowTools=search&denyTools=delete$/)
+  })
+
+  it("applies a bundle's filter and the manifest's filter to the same import (a tool must pass both)", async () => {
+    const { deps, captured } = baseDeps({
+      loadBundlesConfig: async () =>
+        bundlesFile([
+          { id: "docs", label: "Docs", mcpImports: ["imp1"], skills: [], toolFilters: { imp1: { allow: ["search", "read"], deny: ["drop"] } } },
+        ]),
+      loadImportedMcpsConfig: async () => importedMcps([{ id: "imp1", alias: "Docs" }]),
+    })
+    const result = await spawnAgentSession(deps, {
+      adapter: "opencode",
+      cwd: "/tmp",
+      bundles: ["docs"],
+      importToolFilters: { Docs: { allowTools: ["search", "write"], denyTools: ["wipe"] } },
+    })
+    expect(result.ok).toBe(true)
+    const docs = (captured[0]?.mcpServers ?? []).filter(m => (m.ref ?? "").includes("/imported/imp1"))
+    expect(docs).toHaveLength(1)
+    const q = new URL(docs[0]!.ref!).searchParams
+    expect(q.get("allowTools")).toBe("search")
+    expect(q.get("denyTools")?.split(",").sort()).toEqual(["drop", "wipe"])
+  })
+
+  it("reports the filters as not applied when the daemon has no /mcp URL", async () => {
+    const { deps, captured } = baseDeps({
+      daemonMcpUrl: undefined,
+      loadImportedMcpsConfig: async () => importedMcps([{ id: "imp1", alias: "Docs" }]),
+    })
+    const result = await spawnAgentSession(deps, {
+      adapter: "opencode",
+      cwd: "/tmp",
+      importToolFilters: { Docs: { allowTools: ["search"] } },
+    })
+    expect(result.ok && (result.warnings ?? []).join(" ")).toContain("no /mcp URL configured")
+    expect((captured[0]?.mcpServers ?? []).some(m => (m.ref ?? "").includes("/imported/"))).toBe(false)
+  })
+
+  it("warns and mounts nothing for a server that is not imported", async () => {
+    const { deps, captured } = baseDeps({ loadImportedMcpsConfig: async () => importedMcps([]) })
+    const result = await spawnAgentSession(deps, {
+      adapter: "opencode",
+      cwd: "/tmp",
+      importToolFilters: { ghost: { allowTools: ["a"] } },
+    })
+    expect(result.ok && (result.warnings ?? []).join(" ")).toContain('"ghost"')
+    expect((captured[0]?.mcpServers ?? []).some(m => (m.ref ?? "").includes("/imported/"))).toBe(false)
+  })
+})

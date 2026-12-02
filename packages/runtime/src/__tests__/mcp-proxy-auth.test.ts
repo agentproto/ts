@@ -253,6 +253,30 @@ describe("mcps imports — bearer gate on the mutating pair", () => {
     }
   })
 
+  it("400s an authenticated POST /mcps/imports with an out-of-range callTimeoutMs", async () => {
+    const port = await freePort()
+    const http = await startWithProxy(
+      port,
+      TOKEN,
+      async () => ({ ok: true, result: {} }) as Awaited<ReturnType<McpProxyRegistry["callTool"]>>,
+    )
+    try {
+      for (const bad of [5, 3_600_001, 1500.5, "60000"]) {
+        const res = await fetch(`http://127.0.0.1:${port}/mcps/imports`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+          body: JSON.stringify({ sourceMcpId: "some:mcp", callTimeoutMs: bad }),
+        })
+        expect(res.status).toBe(400)
+        const json = (await res.json()) as { error?: string; value?: unknown }
+        expect(json.error).toBe("invalid_callTimeoutMs")
+        expect(json.value).toEqual(bad)
+      }
+    } finally {
+      await http.stop()
+    }
+  })
+
   it("401s a tokenless DELETE /mcps/imports/:id", async () => {
     const port = await freePort()
     const http = await startWithProxy(

@@ -7,6 +7,9 @@
 
 import type {
   AppAccepts,
+  AppRoutineDecl,
+  AppEventDecl,
+  AppEventUrgency,
   AppExposes,
   AppPlacement,
   AppRequirement,
@@ -34,6 +37,8 @@ export interface ManifestFieldsInput {
   readonly accepts?: unknown
   readonly services?: unknown
   readonly setup?: unknown
+  readonly routines?: unknown
+  readonly events?: unknown
 }
 
 export interface DeclaredIds {
@@ -55,6 +60,10 @@ export interface NormalizedManifestFields {
   readonly services: readonly AppService[] | undefined
   /** `setup[]` — AIP-53 post-install steps. undefined when absent. */
   readonly setup: readonly AppSetupStep[] | undefined
+  /** `routines[]` - AIP-41 ROUTINE.md files the app brings. undefined when absent. */
+  readonly routines: readonly AppRoutineDecl[] | undefined
+  /** `events[]` — events the app's imported MCP server may emit. undefined when absent. */
+  readonly events: readonly AppEventDecl[] | undefined
 }
 
 type Fail = (message: string) => Error
@@ -579,6 +588,46 @@ function setupCheck(raw: unknown, path: string, fail: Fail): AppSetupCheck {
   }
 }
 
+/** How urgently a declared event reaches a subscriber (AIP-53 `events[].urgency`). Default `next-turn`. */
+export const APP_EVENT_URGENCIES: readonly AppEventUrgency[] = ["fyi", "next-turn", "steer", "interrupt"]
+
+/** Event names an app may declare: lowercase, no `/` (the bus type is `app:<appId>/<name>`). */
+export const APP_EVENT_NAME_RE = /^[a-z][a-z0-9._-]{0,63}$/
+
+/** Validate the AIP-53 `events[]` array: `{ name, description, payloadSchema? }`,
+ *  unique names, closed key set. Absent or null = no events. */
+function eventList(v: unknown, key: string, fail: Fail): readonly AppEventDecl[] | undefined {
+  if (v === undefined || v === null) return undefined
+  if (!Array.isArray(v)) throw fail(`'${key}' must be an array of event declarations.`)
+  const seen = new Set<string>()
+  return v.map((e, i) => {
+    const path = `${key}[${i}]`
+    if (!isRecord(e)) throw fail(`'${path}' must be an object { name, description, payloadSchema?, urgency? }.`)
+    const extra = Object.keys(e).find(k => k !== "name" && k !== "description" && k !== "payloadSchema" && k !== "urgency")
+    if (extra !== undefined) throw fail(`'${path}.${extra}' is not a supported event field.`)
+    if (typeof e.name !== "string" || !APP_EVENT_NAME_RE.test(e.name)) {
+      throw fail(`'${path}.name' must match ${APP_EVENT_NAME_RE.source} (lowercase, no '/').`)
+    }
+    if (seen.has(e.name)) throw fail(`two events named '${e.name}' - event names must be unique.`)
+    seen.add(e.name)
+    if (typeof e.description !== "string" || e.description.trim() === "") {
+      throw fail(`'${path}.description' must be a non-empty string.`)
+    }
+    if (e.payloadSchema !== undefined && !isRecord(e.payloadSchema)) {
+      throw fail(`'${path}.payloadSchema' must be a JSON Schema object.`)
+    }
+    if (e.urgency !== undefined && !APP_EVENT_URGENCIES.includes(e.urgency as AppEventUrgency)) {
+      throw fail(`'${path}.urgency' must be one of ${APP_EVENT_URGENCIES.join(", ")}.`)
+    }
+    return {
+      name: e.name,
+      description: e.description,
+      ...(e.urgency !== undefined ? { urgency: e.urgency as AppEventUrgency } : {}),
+      ...(e.payloadSchema !== undefined ? { payloadSchema: e.payloadSchema } : {}),
+    } as AppEventDecl
+  })
+}
+
 /**
  * Parse + validate the AIP-53 `setup[]` array's SHAPE: array-ness, one
  * record per step, the per-kind required/optional keys of
@@ -592,6 +641,36 @@ function setupCheck(raw: unknown, path: string, fail: Fail): AppSetupCheck {
  * Nothing here is ever executed: `cmd`/`check.cmd` are carried as plain
  * strings.
  */
+export const APP_ROUTINE_ID_RE = /^[a-z][a-z0-9-]*$/
+
+/** Validate the `routines[]` field (AIP-41 routines, declared per AIP-53): non-empty, strict `{ id, path }`, unique ids, a
+ *  relative `path` with no `..` segment that ends in `ROUTINE.md`. No I/O. */
+function routineList(v: unknown, key: string, fail: Fail): readonly AppRoutineDecl[] | undefined {
+  if (v === undefined) return undefined
+  if (!Array.isArray(v) || v.length === 0) throw fail(`'${key}' must be a non-empty array of { id, path }.`)
+  const seen = new Set<string>()
+  return v.map((e, i) => {
+    const path = `${key}[${i}]`
+    if (!isRecord(e)) throw fail(`'${path}' must be an object { id, path }.`)
+    const extra = Object.keys(e).find(k => k !== "id" && k !== "path")
+    if (extra !== undefined) throw fail(`'${path}.${extra}' is not a supported routine field.`)
+    if (typeof e.id !== "string" || !APP_ROUTINE_ID_RE.test(e.id)) {
+      throw fail(`'${path}.id' must match ${APP_ROUTINE_ID_RE.source}.`)
+    }
+    if (seen.has(e.id)) throw fail(`two routines with id '${e.id}' - routine ids must be unique.`)
+    seen.add(e.id)
+    if (
+      typeof e.path !== "string" ||
+      e.path.startsWith("/") ||
+      e.path.split("/").includes("..") ||
+      !e.path.endsWith("ROUTINE.md")
+    ) {
+      throw fail(`'${path}.path' must be relative, have no '..' segment and end in ROUTINE.md.`)
+    }
+    return { id: e.id, path: e.path }
+  })
+}
+
 function setupList(v: unknown, key: string, fail: Fail): readonly AppSetupStep[] | undefined {
   if (v === undefined) return undefined
   if (!Array.isArray(v)) {
@@ -915,6 +994,8 @@ export function normalizeManifestFields(
   // pipeline-wide rule-10 checks run in `defineApp` (define-app.ts),
   // which every authoring AND loading path re-runs.
   const setup = setupList(input.setup, "setup", fail)
+  const routines = routineList(input.routines, "routines", fail)
+  const events = eventList(input.events, "events", fail)
 
-  return { placement, requires, requirements, appRequirements, exposes, accepts, services, setup }
+  return { placement, requires, requirements, appRequirements, exposes, accepts, services, setup, events, routines }
 }

@@ -174,6 +174,16 @@ describe("parseExposedTools", () => {
     expect(() => parseExposedTools([{ ...imp, mcpName: "a/b" }], "bureau", fail)).toThrow(/mcpName/)
   })
 
+  it("timeoutMs: an integer in [1000, 3600000], on an imported id only, carried on the parsed tool", () => {
+    const imp = { id: "imported:bureau/navigate", access: "read", description: "Navigate.", mcpName: "navigate" }
+    expect(parseExposedTools([{ ...imp, timeoutMs: 600_000 }], "bureau", fail).tools[0]?.timeoutMs).toBe(600_000)
+    expect(parseExposedTools([imp], "bureau", fail).tools[0]?.timeoutMs).toBeUndefined()
+    for (const bad of [999, 3_600_001, 1500.5, "60000"]) {
+      expect(() => parseExposedTools([{ ...imp, timeoutMs: bad }], "bureau", fail)).toThrow(/timeoutMs/)
+    }
+    expect(() => parseExposedTools([entry({ timeoutMs: 5000 })], "bureau", fail)).toThrow(/only applies to an 'imported:' id/)
+  })
+
   it("checkExposedTools keeps the valid entries and lists each refused one with its reason", () => {
     const out = checkExposedTools(
       [

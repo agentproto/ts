@@ -44,6 +44,7 @@ import type {
   TerminalPreset,
   TitlerConfig,
   TunnelConfig,
+  IngressConfig,
   WorktreesConfig,
   MaintainConfig,
   MaintainNotifyConfig,
@@ -474,6 +475,7 @@ const daemonConfigSchema: z.ZodType<DaemonConfig> = z
     bootResumePolicy: z.enum(["all", "keepalive"]).optional(),
     bootResumeKeepAliveMaxIdleMinutes: z.number().optional(),
     resumeServicesOnBoot: z.boolean().optional(),
+    deliverySupervision: z.object({ enabled: z.boolean().optional(), alertSessionId: z.string().optional() }).passthrough().optional(),
     continueInterruptedOnBoot: z.boolean().optional(),
     idleReapAfterMs: z.number().optional(),
     sandboxIdleReapAfterMs: z.number().optional(),
@@ -711,6 +713,10 @@ const modelRoleValueSchema = z.union([
     .passthrough(),
 ])
 
+const ingressConfigSchema: z.ZodType<IngressConfig> = z
+  .object({ publicUrl: z.string().min(1).optional() })
+  .passthrough()
+
 const profileConfigSchema: z.ZodType<ProfileConfig> = z
   .object({
     daemon: daemonConfigSchema.optional(),
@@ -796,6 +802,7 @@ export const agentprotoConfigSchema = z
     version: z.number().optional(),
     mcp: mcpConfigSchema.optional(),
     daemon: daemonConfigSchema.optional(),
+    ingress: ingressConfigSchema.optional(),
     tunnel: tunnelConfigSchema.optional(),
     features: featuresConfigSchema.optional(),
     pairing: pairingConfigSchema.optional(),
@@ -861,6 +868,7 @@ type AssertTrue<_T extends true> = void
 type ConfigTopLevelKey =
   | "version"
   | "daemon"
+  | "ingress"
   | "mcp"
   | "tunnel"
   | "features"
@@ -1507,6 +1515,25 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     default: true,
   },
   {
+    path: "daemon.deliverySupervision.enabled",
+    schema: bool,
+    apply: "restart",
+    writable: true,
+    section: "daemon",
+    label: "Push-feed delivery supervision",
+    help: "Check each push feed's delivery history on a timer, redeliver failures within a bounded budget and raise ingress alerts. Makes real GitHub calls (one listing per hook every 5 minutes, plus redeliveries). Default off.",
+    default: false,
+  },
+  {
+    path: "daemon.deliverySupervision.alertSessionId",
+    schema: str,
+    apply: "restart",
+    writable: true,
+    section: "daemon",
+    label: "Ingress alert session",
+    help: "Session that receives ingress alerts (degraded, recovered, internal errors). Unset: alerts stay events and daemon_health only.",
+  },
+  {
     path: "daemon.continueInterruptedOnBoot",
     schema: bool,
     apply: "restart",
@@ -1879,6 +1906,18 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
   },
 
   // ── remote (tunnel + pairing) ──
+  {
+    path: "ingress.publicUrl",
+    schema: str,
+    apply: "hot",
+    writable: true,
+    section: "daemon",
+    label: "Public push address",
+    help:
+      "Public origin (for example https://hooks.example.com) that reaches this daemon alone and receives webhooks. " +
+      "Designates the address instead of letting the daemon pick a tunnel; AGENTPROTO_PUBLIC_URL still wins. " +
+      "Use a hostname dedicated to webhooks: a hostname also served by another connector is reported as a conflict.",
+  },
   {
     path: "tunnel.host",
     schema: str,
@@ -3047,7 +3086,9 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
       "Global root for installed apps' durable data; each app's dir is <dataRoot>/<encoded appId>. " +
       "Fallbacks: AGENTPROTO_APP_DATA_ROOT, else <daemon dir>/app-data. " +
       "Operator-only: hand-edit this file, then restart the daemon; config_set never writes it. " +
-      "Changing it never moves existing data: apps with a recorded data dir keep it.",
+      "Changing it never moves existing data: apps with a recorded data dir keep it. " +
+      "A root inside a git working tree or a temporary directory is flagged as a data-location-unsafe " +
+      "issue at every config load, and an install that resolves its data dir from it is refused.",
     default: "",
   },
 
@@ -3060,7 +3101,9 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "App state root",
     help:
       "Root for installed apps' state ledgers (<stateRoot>/<encoded appId>). Default <daemon dir>/app-state. " +
-      "Operator-only: hand-edit this file, then restart the daemon; config_set never writes it.",
+      "Operator-only: hand-edit this file, then restart the daemon; config_set never writes it. " +
+      "A root inside a git working tree or a temporary directory is flagged as a data-location-unsafe " +
+      "issue at every config load, and an install that resolves its state dir from it is refused.",
     default: "",
   },
 
@@ -3074,7 +3117,10 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     help:
       "Per-app data dir override (appId -> absolute path), applied at install time ahead of the app's recorded " +
       "data dir and the global data root. Operator-only: hand-edit this file, then restart the daemon; " +
-      "config_set never writes it, and an app manifest can never set it.",
+      "config_set never writes it, and an app manifest can never set it. " +
+      "An entry under the app's code dir, inside a git working tree or inside a temporary directory is flagged " +
+      "as a data-location-unsafe issue at every config load, and an install that resolves its data dir from " +
+      "it is refused.",
     default: "",
   },
 

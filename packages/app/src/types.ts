@@ -646,6 +646,9 @@ export interface AppExposedTool {
   readonly mcpName?: string
   /** `access: approve` only: the argument carrying the approval nonce. */
   readonly approvalArg?: string
+  /** `imported:` ids only: per-call timeout (without progress), 1000 to 3600000 ms.
+   *  Wins over the import's `callTimeoutMs`. */
+  readonly timeoutMs?: number
 }
 
 /** A2A-visible surfaces. Ids must exist in the app's agents / workflows. */
@@ -688,6 +691,31 @@ export interface AppBoundariesDefinition {
    * Never writable. Ignored when the app is not installed inside a git repo.
    */
   readonly hostReads?: readonly string[]
+}
+
+/** One routine an app brings: an AIP-41 ROUTINE.md the host registers, disabled, under the app (declared by AIP-53 `routines[]` in APP.md). */
+export interface AppRoutineDecl {
+  /** `^[a-z][a-z0-9-]*$`, unique within the app; the file's own `id` must equal it. */
+  readonly id: string
+  /** Relative to the app dir, no `..` segment, ends in `ROUTINE.md`. */
+  readonly path: string
+}
+
+/**
+ * One event an app declares (AIP-53 `events[]`). The app's imported MCP server
+ * may emit it; the daemon publishes it on its event bus as `app:<appId>/<name>`.
+ */
+/** How urgently a declared event reaches a subscriber. */
+export type AppEventUrgency = "fyi" | "next-turn" | "steer" | "interrupt"
+
+export interface AppEventDecl {
+  /** Lowercase slug, unique within the app, no `/`. */
+  readonly name: string
+  readonly description: string
+  /** Optional JSON Schema of the event `payload`. Informational for hosts. */
+  readonly payloadSchema?: { readonly [key: string]: unknown }
+  /** Delivery urgency for subscribers. Absent = `next-turn`. */
+  readonly urgency?: AppEventUrgency
 }
 
 /**
@@ -775,6 +803,10 @@ export interface AppDefinition {
    * non-empty with unique kebab-case names when present.
    */
   readonly services?: readonly AppService[]
+  /** AIP-41 routines the app brings, declared by the AIP-53 `routines[]` field (see {@link AppRoutineDecl}). */
+  readonly routines?: readonly AppRoutineDecl[]
+  /** Events the app's imported MCP server may emit (see {@link AppEventDecl}). */
+  readonly events?: readonly AppEventDecl[]
   /**
    * Ordered, idempotent post-install configuration pipeline (AIP-53
    * `setup[]`): the values only the user can supply and the one-time
@@ -899,6 +931,10 @@ export interface AppHandle {
    *  supervised service process per entry, carried verbatim. NOT executed by
    *  app — the host runs each `entry` at install time (later work item). */
   readonly services?: readonly AppService[]
+  /** Declared app routines (see {@link AppDefinition.routines}). */
+  readonly routines?: readonly AppRoutineDecl[]
+  /** Declared app events (see {@link AppDefinition.events}). */
+  readonly events?: readonly AppEventDecl[]
   /** AIP-53 `setup[]` (see {@link AppDefinition.setup}): validated,
    *  frozen, carried verbatim. Absent when the app declares no setup. */
   readonly setup?: readonly AppSetupStep[]

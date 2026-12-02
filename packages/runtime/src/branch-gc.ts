@@ -105,6 +105,12 @@ export interface BranchGcPlanEntryView {
     citedPrs?: number[]
     /** How many earlier verdicts for this tip the stored one replaced; absent on a first verdict. */
     revision?: number
+    /** When the verdict was recorded (ISO). Absent on an older result. */
+    recordedAt?: string
+    /** `salvage` verdicts: what is worth keeping, the reviewer's proposed PR title, and commits that landed on base since the verdict. */
+    salvage?: string
+    prTitle?: string
+    baseMoved?: number
   }
   /** Why an agreeing verdict was refused (e.g. line coverage under `minLineCoverage`), or that an operator or the `verified-pr` pass got it past that guard. */
   verdictGuard?: string
@@ -214,6 +220,8 @@ export interface BranchGcApplySummary {
   byScope: Record<BranchGcKind, BranchGcApplyScopeCounts>
   byResult: Partial<Record<BranchGcOutcomeView["result"], number>>
   restoreLog: string | null
+  /** Verified `git bundle` of the unmerged tips this apply deleted; `null` when there were none (or the bundle failed and the apply was refused). */
+  bundle: string | null
 }
 
 export type BranchGcApplyResult = {
@@ -223,6 +231,8 @@ export type BranchGcApplyResult = {
   outcomes: BranchGcOutcomeView[]
   /** Restore log written before the first delete; `null` when nothing was deleted. */
   restoreLog: string | null
+  /** Bundle of the unmerged tips deleted, verified before the first delete. */
+  bundle?: string | null
   /** Same value as `applySummary.status`, hoisted so a caller can branch on it. */
   status?: BranchGcApplySummary["status"]
   applySummary?: BranchGcApplySummary
@@ -254,7 +264,7 @@ export function summarizeBranchGcApply(result: BranchGcApplyResult): BranchGcApp
       : totals.failed > 0 || aborted > 0
         ? "partial"
         : "ok"
-  return { status, totals, byScope, byResult, restoreLog: result.restoreLog ?? null }
+  return { status, totals, byScope, byResult, restoreLog: result.restoreLog ?? null, bundle: result.bundle ?? null }
 }
 
 /** Attach `status` + `applySummary` to an apply result; a plan passes through. */
@@ -544,7 +554,7 @@ export interface BranchGcVerdictRecordView {
   recordedAt: string
   /** How many earlier verdicts for this tip this record replaced; absent on a first verdict. */
   revision?: number
-  triage: { verdict: BranchGcTriageVerdict; confidence: number; reason: string; salvage?: string }
+  triage: { verdict: BranchGcTriageVerdict; confidence: number; reason: string; salvage?: string; prTitle?: string }
   gate?: { agree: boolean; verdict: BranchGcTriageVerdict; reason: string; evidence: string[] }
   /** The PR(s) a superseded verdict says landed the work. */
   landedIn?: Array<{ pr: number; commit?: string }>

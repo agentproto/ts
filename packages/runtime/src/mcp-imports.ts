@@ -90,6 +90,32 @@ export interface ImportedMcpEntry {
    *  restriction; an empty array = no tool at all. A per-mount
    *  `?allowTools=` can only narrow it further, never widen it. */
   allowTools?: string[]
+  /** Installed app this server belongs to. Only an import carrying an `appId`
+   *  may emit app events, and only the names that app declared in `events:`. */
+  appId?: string
+  /** Per-call timeout for this import's `tools/call`, in ms. Absent = the MCP
+   *  SDK default (60 s). Clamped to [`MIN_CALL_TIMEOUT_MS`, `MAX_CALL_TIMEOUT_MS`]
+   *  on read and on write. */
+  callTimeoutMs?: number
+}
+
+export const MIN_CALL_TIMEOUT_MS = 1_000
+export const MAX_CALL_TIMEOUT_MS = 3_600_000
+
+/** Validate a caller-supplied `callTimeoutMs` (REST body): absent or `null` (clear) pass,
+ *  anything else must be an integer inside the clamp range. */
+export function parseCallTimeoutInput(v: unknown): { ok: true; value: number | null | undefined } | { ok: false } {
+  if (v === undefined || v === null) return { ok: true, value: v }
+  if (typeof v === "number" && Number.isInteger(v) && v >= MIN_CALL_TIMEOUT_MS && v <= MAX_CALL_TIMEOUT_MS) {
+    return { ok: true, value: v }
+  }
+  return { ok: false }
+}
+
+/** A usable call timeout, clamped; undefined for anything that is not a finite number. */
+export function clampCallTimeoutMs(v: unknown): number | undefined {
+  if (typeof v !== "number" || !Number.isFinite(v)) return undefined
+  return Math.min(MAX_CALL_TIMEOUT_MS, Math.max(MIN_CALL_TIMEOUT_MS, Math.round(v)))
 }
 
 export interface ImportedMcpAuth {
@@ -265,6 +291,16 @@ export async function loadImportedMcps(
   return normalize(parsed)
 }
 
+let importsLock: Promise<unknown> = Promise.resolve()
+
+/** Run a load-modify-save of the imports file one at a time (in this daemon), so two writers
+ *  (an install binding an app, `mcp_import`) cannot overwrite each other's change. */
+export function withImportsLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = importsLock.then(fn, fn)
+  importsLock = run.catch(() => undefined)
+  return run
+}
+
 export async function saveImportedMcps(
   config: ImportedMcpsConfig,
   path: string = IMPORTED_MCPS_PATH()
@@ -301,7 +337,7 @@ export async function saveImportedMcps(
  */
 export function addImport(
   config: ImportedMcpsConfig,
-  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[] }
+  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string }
 ): ImportedMcpsConfig {
   const alias = (input.alias ?? input.snapshot.name).trim()
   if (!alias) {
@@ -325,6 +361,15 @@ export function addImport(
   const allowTools =
     input.allowTools ?? config.imports.find(e => e.id === input.snapshot.id)?.allowTools
   if (allowTools) next.allowTools = [...allowTools]
+  const appId = input.appId ?? config.imports.find(e => e.id === input.snapshot.id)?.appId
+  if (appId) next.appId = appId
+  // Like the allow-list, a re-import keeps the existing timeout unless a new one is given.
+  // `null` clears the timeout; absent keeps the existing one.
+  const callTimeoutMs =
+    input.callTimeoutMs === null
+      ? undefined
+      : clampCallTimeoutMs(input.callTimeoutMs ?? config.imports.find(e => e.id === input.snapshot.id)?.callTimeoutMs)
+  if (callTimeoutMs !== undefined) next.callTimeoutMs = callTimeoutMs
   const others = config.imports.filter(e => e.id !== input.snapshot.id)
   return { ...config, imports: [...others, next] }
 }
@@ -336,7 +381,7 @@ export function addImport(
  */
 export async function addImportWithSecrets(
   config: ImportedMcpsConfig,
-  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[] },
+  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string },
   hooks: {
     storeMcpSecret?: (ref: string, value: string) => Promise<void>
     resolveMcpSecret?: (ref: string) => Promise<string | undefined>
@@ -407,6 +452,7 @@ function normalize(parsed: unknown): ImportedMcpsConfig {
       const auth = parseAuth(e.auth)
       if (auth) extra.auth = auth
       if (e.forwardCaller === true) extra.forwardCaller = true
+      if (typeof e.appId === "string" && e.appId.trim() !== "") extra.appId = e.appId
       // An allow-list that is present but malformed must fail CLOSED (no
       // tool), never open: a non-array is treated as an empty list.
       if (e.allowTools !== undefined) {
@@ -414,6 +460,8 @@ function normalize(parsed: unknown): ImportedMcpsConfig {
           ? e.allowTools.filter((t): t is string => typeof t === "string" && t.length > 0)
           : []
       }
+      const callTimeoutMs = clampCallTimeoutMs(e.callTimeoutMs)
+      if (callTimeoutMs !== undefined) extra.callTimeoutMs = callTimeoutMs
       if (e.subsession !== undefined) {
         if (e.subsession === "aip-59" && snapshot.type === "http") {
           extra.subsession = "aip-59"

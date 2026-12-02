@@ -15,7 +15,15 @@ export const SPEC_NAME = "run/v1" as const
 export { ensureRunWorkspace, runWorkspacePaths } from "./run-workspace.js"
 export type { RunWorkspacePaths } from "./run-workspace.js"
 
-export { DEFAULT_RUNS_ROOT, createRunEventLog, readRunEvents } from "./run-event-log.js"
+export {
+  DEFAULT_RUNS_ROOT,
+  CLOSED_RUN_EVENT_TYPES,
+  RESERVED_EVENT_NAMESPACES,
+  assertRunEventType,
+  isNamespacedRunEventType,
+  createRunEventLog,
+  readRunEvents,
+} from "./run-event-log.js"
 export type { RunEventEnvelope, RunEventLog } from "./run-event-log.js"
 
 export { createFileStepCache } from "./workflow-step-cache.js"
@@ -65,3 +73,33 @@ export type {
   LegacyMigrationResult,
   WorkflowOutputLimits,
 } from "./workflow-run-store.js"
+
+export {
+  RUN_KINDS,
+  RUN_STATUSES,
+  RUN_STATUS_TRANSITIONS,
+  RunRecordError,
+  addRunArtifact,
+  canTransitionRunStatus,
+  createRunRecord,
+  isTerminalRunStatus,
+  listChildRunRecords,
+  readRunRecord,
+  runRecordPath,
+  updateRunRecord,
+  validateRunRecord,
+} from "./run-record.js"
+export type {
+  AddRunArtifactInput,
+  CreateRunRecordInput,
+  RunArtifactEntry,
+  RunError,
+  RunKind,
+  RunRecord,
+  RunRecordErrorCode,
+  RunRecordPatch,
+  RunRef,
+  RunSpend,
+  RunStatus,
+  RunStepRecord,
+} from "./run-record.js"

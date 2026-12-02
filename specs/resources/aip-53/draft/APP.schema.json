@@ -552,10 +552,53 @@
         "dir": {
           "type": "string",
           "minLength": 1,
-          "description": "Default data-dir hint for the app_data_* plane, RELATIVE to the app dir (e.g. `data` means `<appDir>/data`). Overridden by an explicit dataDir at install time."
+          "description": "The app's LEGACY data location inside its code dir, relative to the app dir (e.g. `data` means `<appDir>/data`). No longer places data: a host resolves the data dir by its data plan (AIP-53 § The data plan); `dir` names the source a relocation copies from."
+        },
+        "dictionary": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$",
+          "description": "Path of the data dictionary (DATA.md) in the code dir, relative to the app dir. Default `.agentproto/DATA.md`. Kept in the code dir so it stays versioned with the app."
+        },
+        "config": {
+          "type": "object",
+          "required": [
+            "example",
+            "file"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "example": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$",
+              "description": "The config example file, tracked in the code dir (relative to the app dir). What ships."
+            },
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$",
+              "description": "The real config file, an app-relative path resolved in the data dir. What the app reads at run time."
+            }
+          },
+          "description": "Config file pair: the example followed in the code dir, the real file living in the data dir."
+        },
+        "seed": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$",
+          "description": "A folder in the code dir (relative to the app dir) whose content is copied into the data dir at first initialization — a starting corpus the app could not regenerate."
+        },
+        "enforce": {
+          "enum": [
+            "warn",
+            "strict"
+          ],
+          "default": "warn",
+          "description": "How strictly writes are checked against the dictionary's `entries`: `warn` (default) logs a write to an undeclared top-level entry; `strict` refuses it."
         }
       },
-      "description": "Default data-directory hint (AppDataDefinition). See AIP-53 § The app data plane."
+      "description": "What the app's durable data looks like (AppDataDefinition). Never places data: the data dir resolves by the host's data plan. See AIP-53 § The data block and the data dictionary (DATA.md). An APP.md without these keys — or without a `data` block at all — validates unchanged."
     },
     "externalReadRoots": {
       "type": "array",
@@ -592,10 +635,70 @@
         }
       }
     },
+    "routines": {
+      "type": "array",
+      "minItems": 1,
+      "description": "AIP-41 routines the app brings (section App routines). Registered disabled at install. Id uniqueness across the array is the loader's rule.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "path"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$)).*ROUTINE\\.md$",
+            "description": "Relative to the app dir, no `..` segment, ends in ROUTINE.md."
+          }
+        }
+      }
+    },
     "category": {
       "type": "string",
       "minLength": 1,
       "description": "Coarse grouping surfaced in host catalogs/trees (e.g. `book`). Freeform — not validated against a fixed enum."
+    },
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Domain events the app announces (section App events). The full name is `app:<appId>/<name>`. Name uniqueness across the array is the loader's rule.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "description"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._-]*$"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "payloadSchema": {
+            "type": "object",
+            "description": "A JSON Schema the event's `data` must satisfy; validity as a schema is checked by the loader."
+          },
+          "urgency": {
+            "enum": [
+              "fyi",
+              "next-turn",
+              "steer",
+              "interrupt"
+            ],
+            "default": "next-turn"
+          }
+        }
+      }
     },
     "exposes": {
       "type": "object",
@@ -794,7 +897,13 @@
         "approvalArg": {
           "type": "string",
           "minLength": 1,
-          "description": "Name of the input argument that carries an approval reference. Only for `access: approve`; a shape hint, not a guarantee."
+          "description": "Name of the input argument that carries an approval reference. Only for `access: approve`; a shape hint, not a guarantee. On an entry that also sets an `inputSchema` with `properties`, this key MUST be one of them (loader rule: the input filter would otherwise strip the approval reference before the call)."
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 3600000,
+          "description": "Per-call timeout (without progress) for an `imported:` id, in milliseconds. Not allowed on a bundled id. Wins over the import's `callTimeoutMs`. See the AIP-53 section `Call timeout`."
         }
       },
       "allOf": [
@@ -823,10 +932,19 @@
           "then": {
             "required": [
               "mcpName"
-            ],
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "timeoutMs"
+            ]
+          },
+          "then": {
             "properties": {
-              "access": {
-                "const": "read"
+              "id": {
+                "pattern": "^imported:"
               }
             }
           }

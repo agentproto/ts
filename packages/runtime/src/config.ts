@@ -41,6 +41,16 @@ import { validateConfig } from "./config-schema.js"
 export const CONFIG_VERSION = 1 as const
 
 export interface DaemonConfig {
+  /** Delivery supervision of push feeds (AIP-60 feeds): periodic check of the
+   *  source's delivery history, bounded redelivery, ingress alerts. Off by
+   *  default: it makes real GitHub calls (one listing per hook every 5 min,
+   *  plus redeliveries). */
+  deliverySupervision?: {
+    enabled?: boolean
+    /** Session that receives the ingress alerts. Absent: events and
+     *  `daemon_health` only. */
+    alertSessionId?: string
+  }
   /** Absolute path to the workspace the daemon binds to at boot. */
   workspace?: string
   /** HTTP port. Default 18790. */
@@ -1114,8 +1124,19 @@ export interface AppsConfig {
   [unknown: string]: unknown
 }
 
+/** The daemon's public push entry (webhooks are pointed at it). */
+export interface IngressConfig {
+  /** Public origin that reaches this daemon alone, e.g. `https://hooks.example.com`.
+   *  Designates the address; `AGENTPROTO_PUBLIC_URL` still wins. Without it (and
+   *  without a tunnel with role `ingress`) several candidate tunnels make push
+   *  readiness "not ready" instead of guessing. */
+  publicUrl?: string
+  [unknown: string]: unknown
+}
+
 export interface AgentprotoConfig {
   version?: number
+  ingress?: IngressConfig
   daemon?: DaemonConfig
   tunnel?: TunnelConfig
   features?: FeaturesConfig

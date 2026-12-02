@@ -90,6 +90,43 @@ inputs:
       re-review that again cites no PR is not repeated. Off when
       `requireOperatorBelowGuard` is true.
     default: true
+  maxEmptyTurnShare:
+    type: number
+    description: >-
+      Mark the run `failed` (not `done`) when more than this share (0..1) of
+      the reviewer turns it started end with an empty turn, commonly an auth
+      failure or an invalid model id. The report then names the model role,
+      model, adapter and profile.
+    default: 0.5
+  probeReviewer:
+    type: boolean
+    description: >-
+      Before the review fan-out, run one cheap probe turn on each review model
+      role the queue needs (same model, adapter and profile as the real turns).
+      A failing probe aborts the run early, as failed, without reviewing
+      anything.
+    default: true
+  rereviewSalvage:
+    type: boolean
+    description: >-
+      Re-review, once per tip, a tip whose stored verdict is salvage when base
+      gained more than `salvageRereviewMoved` commits since the verdict was
+      recorded (verdicts are keyed by sha only, so a verdict on an old base is
+      otherwise never checked). Counts against `maxReviews`, after every
+      unreviewed tip.
+    default: true
+  salvageRereviewMoved:
+    type: number
+    description: Base commits since a salvage verdict that trigger its re-review.
+    default: 100
+  salvageStaleDays:
+    type: number
+    description: >-
+      A salvage verdict older than this many days is reported as
+      `stale-salvage`, a newer one as `pr-candidate` (with the reviewer's
+      proposed PR title and clean/conflict merge status). Report only: no PR is
+      opened, nothing is deleted.
+    default: 14
   reviewHeldWorktrees:
     type: boolean
     description: >-
@@ -185,10 +222,47 @@ steps:
       `rereviewUncited` (default true) it then appends the one-time
       re-reviews (see "Re-reviewing uncited superseded verdicts" below).
 
-  - id: reviewCandidates
+  - id: reviewCandidatesPlanned
     kind: transform
     name: Take this run's share of the queue
     description: Entry-based — the first `maxReviews` of reviewQueue.
+
+  - id: reviewProbeTargets
+    kind: transform
+    name: One probe target per review model role the queue needs
+    description: >-
+      Entry-based, see entry.mjs's reviewProbeTargets (off with
+      `probeReviewer: false`).
+
+  - id: reviewProbe
+    kind: map
+    name: Pre-flight probe turn on each review model role
+    description: >-
+      One trivial agent turn per role, on the same model, adapter and billing
+      profile as the real review turns. Tolerant (`onError: collect`);
+      `reviewProbeHealth` reads the outcome.
+    over: $steps.reviewProbeTargets
+    parallelism: 1
+    onError: collect
+    steps:
+      - id: reviewProbeTurn
+        kind: agent
+        agent:
+          ref: "@agentproto/repo-maintenance-reviewer"
+        cwd: $item.cwd
+        prompt: Pre-flight check of the review model. Reply with the single word OK. Do not call any tool.
+
+  - id: reviewProbeHealth
+    kind: transform
+    name: Did the probe turn(s) answer
+    description: Entry-based - see entry.mjs's reviewProbeHealth.
+
+  - id: reviewCandidates
+    kind: transform
+    name: The candidates the review map runs
+    description: >-
+      Entry-based - reviewCandidatesPlanned, or none when the probe failed
+      (the run aborts early instead of failing one turn per candidate).
 
   - id: reviewWorktreePaths
     kind: transform
@@ -250,6 +324,11 @@ steps:
       apply: false
       includeReviewed: false
       full: true
+
+  - id: salvageFollowUp
+    kind: transform
+    name: Next action for every salvage verdict (pr-candidate or stale-salvage)
+    description: Entry-based - see entry.mjs's buildSalvageFollowUp.
 
   - id: gaps
     kind: transform
@@ -340,6 +419,11 @@ steps:
       apply: $input.applyMerged
       wait: true
 
+  - id: runHealth
+    kind: transform
+    name: Probe outcome and share of empty reviewer turns
+    description: Entry-based - see entry.mjs's computeRunHealth.
+
   - id: report
     kind: transform
     name: Build the markdown summary
@@ -406,9 +490,39 @@ steps:
       Entry-based — appends `notify skipped: <reason>` when the send was
       rejected (unconfigured provider, missing alias, unapproved template).
 
+  - id: maybeFail
+    kind: branch
+    name: End the run failed when the reviewer could not run
+    branches:
+      - when: $steps.runHealth.failed
+        next: failRun
+    default: runHealthy
+    join: runSettled
+
+  - id: failRun
+    kind: gate
+    name: Fail the run (after the alert went out)
+    command: sh
+    args:
+      - -c
+      - 'printf "%s\n" "repo-maintenance maintain FAILED: $0" >&2; exit 1'
+      - $steps.runHealth.summary
+
+  - id: runHealthy
+    kind: gate
+    name: Reviewer healthy
+    command: "true"
+
+  - id: runSettled
+    kind: transform
+    name: Run settled
+    description: Entry-based - the final report.
+
 result:
   report: $steps.reportFinal
   gaps: $steps.gaps
+  runHealth: $steps.runHealth
+  salvage: $steps.salvageFollowUp
   review: $steps.review
   verdictRecords: $steps.verdictRecords
   applyMerged: $input.applyMerged
@@ -565,3 +679,47 @@ No `bash` allowlist entry and no `AGENTPUSH_API_KEY` are needed. A provider
 that is not configured on the daemon (no bot token, no imported alias for the
 named alias) does not fail the run: the report ends with
 `notify skipped: <reason>`.
+
+## Failing loud
+
+The nightly run of 2026-11-16 failed 28 of 28 reviewer turns ("empty turn,
+commonly an auth failure or an invalid model id") and still ended `done` and
+posted a normal report. Two checks now stop that:
+
+- **Pre-flight probe** (`probeReviewer`, default true): before the fan-out, one
+  trivial turn per model role the queue needs (`review.small`, `review.large`),
+  on the same model, adapter and billing profile as the real turns. A failing
+  probe empties `reviewCandidates` (nothing is reviewed) and fails the run.
+- **Empty-turn share** (`maxEmptyTurnShare`, default 0.5): when MORE than this
+  share of the reviewer turns that started ended with an empty turn, the run
+  fails.
+
+Either way the report starts with `RUN FAILED` and names the model role, model,
+adapter and profile behind the empty turns. The operator notification still goes
+out (it is an alert, and its text says FAILED, never a success report); then
+`maybeFail` ends the run `failed` through a failing gate whose error is the
+one-line summary. The run output carries `runHealth`.
+
+## Salvage follow-up
+
+A `salvage` verdict used to wait forever: nothing acts on it, and verdicts are
+keyed by tip sha only, so one recorded against an old base is never checked
+again. Every distinct salvage tip now ends in a next action, listed in the
+report's "Salvage follow-up" section and in the run output's `salvage`:
+
+- `pr-candidate`: the verdict is at most `salvageStaleDays` (default 14) days
+  old. The row gives the reviewer's proposed PR title (`triage.prTitle`, else
+  the first line of `triage.salvage`, else the tip's commit subject), whether
+  the tip merges cleanly into base (`clean`, `conflict` or `unknown`, from the
+  plan's own `git merge-tree --write-tree` run) and how many commits base gained
+  since the verdict.
+- `stale-salvage`: the verdict is older than `salvageStaleDays` (or undated).
+
+Re-review: with `rereviewSalvage` (default true) a salvage tip is re-reviewed,
+once, when base gained more than `salvageRereviewMoved` (default 100) commits
+since the verdict was recorded (`verdict.baseMoved`, from branch_gc:
+`git rev-list --count --since=<recordedAt> base`). It follows the same queue
+rules as the uncited re-review: after every unreviewed tip, under `maxReviews`.
+The new verdict replaces the old one and restarts its clock.
+
+Report only: the workflow opens no PR and deletes nothing for a salvage tip.

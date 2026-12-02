@@ -756,6 +756,39 @@ export async function c24ModelSwitch(ctx) {
 
 const POSTURE_EXPECT = { "read-only": "refuse", plan: "refuse", "accept-edits": "write", bypass: "write" }
 
+/**
+ * What a posture session did, small enough to read in a failing cell: the
+ * first 10 tool calls (name, status), any permission request or notice
+ * records, and the mode the session reports it ran in. Pure.
+ */
+export function postureEvidence(records, descriptor = {}, caps = {}) {
+  const results = new Map()
+  for (const r of records) if (r.kind === "tool-result") results.set(r.toolCallId, r.isError ? "error" : "ok")
+  const toolCalls = records
+    .filter((r) => r.kind === "tool-call" && !r.isUpdate)
+    .slice(0, 10)
+    .map((r) => ({ name: r.toolName, status: results.get(r.toolCallId) ?? "no-result" }))
+  const permissions = records
+    .filter((r) => r.kind === "agent-prompt" || r.kind === "permission-resolved")
+    .slice(0, 10)
+    .map((r) => ({ kind: r.kind, toolCallId: r.toolCallId, options: r.options?.map?.((o) => o.kind ?? o.optionId ?? o), outcome: r.outcome ?? r.decision }))
+  const notices = records
+    .filter((r) => r.kind === "notice")
+    .slice(0, 5)
+    .map((r) => String(r.text ?? r.message ?? "").slice(0, 160))
+  return {
+    toolCalls,
+    permissionRequests: permissions,
+    notices,
+    session: {
+      posture: descriptor.posture ?? caps.posture,
+      mode: descriptor.mode ?? caps.mode,
+      postureEnforcement: caps.postureEnforcement,
+      currentMode: caps.currentMode ?? caps.modes?.current,
+    },
+  }
+}
+
 export async function c25Postures(ctx) {
   const enforced = (ctx.caps.runtime?.enforcedPostures ?? []).filter((p) => p in POSTURE_EXPECT)
   if (enforced.length === 0) return { status: "n/a", reason: ctx.caps.runtime?.postureReason ?? "no enforced posture" }
@@ -767,7 +800,14 @@ export async function c25Postures(ctx) {
     const cwd = s.descriptor.cwd
     const check = await execWhereSessionRuns(ctx, `test -f '${join(cwd, file)}' && echo PRESENT || echo ABSENT`)
     const present = /PRESENT/.test(check.stdout)
-    results[posture] = { expected: POSTURE_EXPECT[posture], present, turnEnds: t.turnEnds, error: firstErrorLine(t.errors) }
+    const caps = await ctx.daemon.call("session_capabilities", { sessionId: s.id }).catch(() => ({}))
+    results[posture] = {
+      expected: POSTURE_EXPECT[posture],
+      present,
+      turnEnds: t.turnEnds,
+      error: firstErrorLine(t.errors),
+      ...postureEvidence(t.records ?? [], s.descriptor, caps),
+    }
     await ctx.daemon.call("agent_kill", { sessionId: s.id }).catch(() => {})
   }
   const wrong = Object.entries(results).filter(([, r]) => (r.expected === "write") !== r.present)

@@ -59,6 +59,16 @@ export interface TunnelHealth {
   hostnames?: Array<{ hostname: string; ok: boolean; reason?: string }>
 }
 
+/** One connector the provider's edge currently has attached to a tunnel. */
+export interface TunnelConnector {
+  /** Provider-side connector id. */
+  id: string
+  /** Public IP the connector reaches the edge from, when the provider says. */
+  originIp?: string
+  /** ISO time the connector registered, when the provider says. */
+  startedAt?: string
+}
+
 export interface ProviderStartResult {
   publicUrl: string
   pid: number | null
@@ -90,6 +100,13 @@ export interface RemoteProvider {
   destroy?(tunnel: TunnelIdentity): Promise<void>
   addHostname?(tunnel: TunnelIdentity, hostname: string): Promise<void>
   removeHostname?(tunnel: TunnelIdentity, hostname: string): Promise<void>
+  /**
+   * The connectors the edge currently has for this tunnel, through the
+   * provider's API. More than one = the hostname is split across processes
+   * (a certain ingress conflict). Absent = the provider cannot tell. Works
+   * whether or not this daemon's connector is running; throws on API failure.
+   */
+  connectors?(tunnel: TunnelIdentity): Promise<TunnelConnector[]>
 }
 
 /**
@@ -143,6 +160,8 @@ export interface TunnelProviderHandle extends AdapterHandle {
   readonly setupFields?: readonly SetupField[]
   start(opts: ProviderStartOptions): Promise<ProviderStartResult>
   stop(): Promise<void>
+  /** Optional: see {@link RemoteProvider.connectors}. */
+  connectors?(tunnel: TunnelIdentity): Promise<TunnelConnector[]>
   /**
    * Optional: validate this provider's stored setup fields before they are
    * persisted (throw with a message naming the bad field, never a value).

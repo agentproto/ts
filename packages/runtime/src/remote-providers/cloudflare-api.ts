@@ -35,6 +35,14 @@ export interface CfTunnel {
   deleted_at?: string | null
 }
 
+/** A cloudflared process registered for a tunnel. */
+export interface CfConnector {
+  id: string
+  /** ISO time the process connected. */
+  run_at?: string
+  conns?: Array<{ origin_ip?: string; is_pending_reconnect?: boolean }>
+}
+
 export interface CfDnsRecord {
   id: string
   type: string
@@ -165,6 +173,24 @@ export class CloudflareApi {
       `/accounts/${enc(accountId)}/cfd_tunnel/${enc(tunnelId)}/configurations`,
       { config: { ingress } },
     )
+  }
+
+  /**
+   * The connectors currently registered for a tunnel (`GET …/connections`:
+   * one entry per cloudflared process, each with its own edge connections).
+   * An unknown tunnel has none.
+   */
+  async listTunnelConnectors(accountId: string, tunnelId: string): Promise<CfConnector[]> {
+    try {
+      const res = await this.call<CfConnector[]>(
+        "GET",
+        `/accounts/${enc(accountId)}/cfd_tunnel/${enc(tunnelId)}/connections`,
+      )
+      return (res ?? []).filter(c => typeof c?.id === "string" && c.id.length > 0)
+    } catch (err) {
+      if (isNotFound(err)) return []
+      throw err
+    }
   }
 
   /** Drop stale connector connections (required before a tunnel delete). */
