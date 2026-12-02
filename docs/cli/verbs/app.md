@@ -9,7 +9,8 @@ agentproto app catalog [--refresh] [--json]
 agentproto app uninstall <appId> [--json]
 agentproto app update [<appId>|--all] [--dry-run] [--json]
 agentproto app store [--print]
-agentproto app pack   <appDir> [--out <path.agentapp>] [--release] [--json]
+agentproto app pack   <appDir> [--out <path.agentapp>] [--release]
+                       [--deny-file <rules.json>] [--json]
 agentproto app unpack <file.agentapp> [--dir <outDir>] [--json]
 agentproto app serve  [appDir] [--port <n>] [--app <appId>] [--json]
                       [--remote-mcp-url <url>] [--remote-mcp-auth <token>]
@@ -246,7 +247,7 @@ the HTML is fetched over MCP (`readResource`) and no `ui.tools` allowlist
 applies: every tool the remote server exposes is forwarded, with the
 loopback-only bind as the safety gate.
 
-### `pack <appDir> [--out <path.agentapp>] [--release] [--json]`
+### `pack <appDir> [--out <path.agentapp>] [--release] [--deny-file <rules.json>] [--json]`
 
 Reads `<appDir>/.agentproto/APP.md`, walks the entire app dir, computes an
 aggregate SHA-256 over every file, writes a `manifest.json` at the bundle
@@ -258,6 +259,7 @@ app folder's *contents* (not a wrapping folder). Extraction therefore yields
 |------|---------|-------------|
 | `--out <path>` | `<safeId>-<version>.agentapp` in cwd | The output `.agentapp` path. When omitted, derives a filesystem-safe filename from the app `id` and `version` (e.g. `@agentproto/job-application-kit` v`0.1.0` → `agentproto-job-application-kit-0.1.0.agentapp`). With `--entry`, a directory means "into this dir", and a path ending in `.agentapp` is used as the bundle path itself. |
 | `--release` | `false` | Build the publishable bundle (see below). |
+| `--deny-file <rules.json>` | `AGENTPROTO_PACK_DENY_FILE` | Operator refusal rules kept outside the app: `{"paths": [globs], "content": [regex sources]}`. Applies in every mode (see below). |
 | `--entry` | `false` | Requires `--release`. Also write a validated catalog entry next to the bundle (see below). |
 | `--asset-url <url>` | GitHub Releases URL | With `--entry`: the published bundle URL recorded in the entry's `source.url`. |
 | `--publisher <name>` | none | With `--entry`: the entry's `publisher` field (APP.md `store.publisher` wins). |
@@ -308,6 +310,29 @@ directories, `*` stays inside one segment (no braces, no negation).
 4. Removes `ui.build` from the packed APP.md (unless `package.stripBuild:
    false`), so an install never runs a build command. The SHA-256 covers
    the rewritten APP.md, so always publish the digest of the release pack.
+5. Refuses files named like internal working notes — `*BRIEF*.md`,
+   `HANDOFF*.md`, `*-HANDOFF.md`, `WORKLOG*`, `SCRATCH*`, `CLAUDE.md`,
+   `.claude/**` — matched case-insensitively on the relative path of every
+   selected file, including a file `package.include` re-adds. Outside
+   `--release` these names pack normally.
+
+**Refusal rules (`--deny-file`).** A JSON file of operator rules, kept
+outside the app so it never ships with it:
+
+```json
+{ "paths": ["reports/**"], "content": ["acme-private"] }
+```
+
+`paths` are globs over the bundle-relative path (same syntax as
+`package.exclude`, exact case); `content` are regular expression sources
+matched case-insensitively against the **name and text** of every text file
+that would ship. Rules apply in **every** mode, not only `--release`. With
+`--entry` the catalog metadata (entry JSON) is checked against the content
+patterns too. Binary files are skipped; a text file over 8 MiB cannot be
+scanned and is refused when content rules are set (fail closed). The error
+lists every offending file and the rule that refused it — never the matched
+text. An unreadable or malformed rules file exits `2`; a refusal exits `1`
+(`forbidden-content`).
 
 **`--entry`** writes the publishing pipeline's other half, a catalog entry
 for the bundle just packed:
