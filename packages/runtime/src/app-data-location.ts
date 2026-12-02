@@ -20,7 +20,7 @@
  */
 
 import { tmpdir } from "node:os"
-import { dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { existsSync } from "node:fs"
 import { realpath } from "node:fs/promises"
 import { appDataPlanRoot, configuredAppDataDirs, configuredAppStateRoot } from "./app-data-plan.js"
@@ -62,10 +62,13 @@ export function setDataLocationTempRoots(roots: readonly string[] | undefined): 
   tempRootsSlot[TEMP_ROOTS_SLOT] = roots === undefined ? undefined : [...roots]
 }
 
-/** `path` equals `root` or is strictly below it (both already realpath'd). */
+/** `path` equals `root` or is strictly below it (both already realpath'd).
+ *  The escape check is separator-aware (`..` + `path.sep`): `path.relative`
+ *  yields platform separators, and a POSIX-only `"../"` test would read a
+ *  win32 `..\sibling` as inside. */
 function atOrInside(path: string, root: string): boolean {
   const rel = relative(root, path)
-  return rel === "" || (rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel))
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
 
 /** Resolve `p` through symbolic links. A data dir need not exist yet (it is
@@ -196,21 +199,30 @@ export async function auditAppDataLocations(
 
   for (const app of appRegistry.listApps()) {
     const problems: string[] = []
+    let firstOffending: string | null = null
     if (app.dataDir !== undefined) {
       const dataCheck = await checkDataLocation(app.dataDir, { appDir: app.dir })
-      if (!dataCheck.ok) problems.push(dataCheck.message)
+      if (!dataCheck.ok) {
+        problems.push(dataCheck.message)
+        if (firstOffending === null) firstOffending = app.dataDir
+      }
     }
     if (app.stateDir !== undefined) {
       const stateCheck = await checkDataLocation(app.stateDir, {
         what: `state dir "${app.stateDir}"`,
       })
-      if (!stateCheck.ok) problems.push(stateCheck.message)
+      if (!stateCheck.ok) {
+        problems.push(stateCheck.message)
+        if (firstOffending === null) firstOffending = app.stateDir
+      }
     }
     if (problems.length > 0) {
       issues.push({
         kind: "data-location-unsafe",
         appId: app.appId,
-        dir: app.dataDir ?? null,
+        // The offending path, per AppRegistryIssue's contract — the state
+        // dir when it alone is unsafe, not the (clean) data dir.
+        dir: firstOffending,
         problems,
       })
     }

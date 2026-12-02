@@ -342,6 +342,31 @@ describe("forbidden locations (AIP-53)", () => {
       expect(issues[0]!.problems[0]).toContain("temporary directory")
     })
 
+    it("reports the offending path when only the state dir is unsafe", async () => {
+      const base = await mkdtemp(join(tmpdir(), "agp-loc-state-"))
+      const codeDir = join(base, "code")
+      await mkdir(codeDir)
+      // A state root inside a git working tree, a clean data dir beside it.
+      const repo = await mkdtemp(join(tmpdir(), "agp-loc-repo-"))
+      await mkdir(join(repo, ".git"))
+      const registry = createAppRegistry({ stateRoot: repo })
+      registry.upsertApp({
+        appId: "@t/state-only",
+        dir: codeDir,
+        dataDir: join(base, "durable"),
+        agents: [],
+        workflows: [],
+        unvalidatedAgentTools: [],
+      })
+      const issues = await auditAppDataLocations(registry)
+      const issue = issues.find(i => i.appId === "@t/state-only")
+      expect(issue).toMatchObject({ kind: "data-location-unsafe", appId: "@t/state-only" })
+      // The OFFENDING path — the state dir, not the clean data dir.
+      expect(issue!.dir).toBe(registry.getApp("@t/state-only")!.stateDir)
+      expect(issue!.problems[0]).toContain("state dir")
+      expect(issue!.problems[0]).toContain("git working tree")
+    })
+
     it("a clean plan audits to no issues, and a reinstall clears a per-app alert", async () => {
       const base = await mkdtemp(join(tmpdir(), "agp-loc-clean-"))
       const codeDir = join(base, "code")

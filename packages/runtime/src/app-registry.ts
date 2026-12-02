@@ -233,9 +233,11 @@ interface AppRegistryState {
  *  entry, `appId` null then) sits in an AIP-53 forbidden location — under the
  *  app's code dir, inside a git working tree or inside a temporary
  *  directory. It never blocks anything: the app keeps running, with the
- *  alert, until a relocation moves it out; a reinstall clears it (the
- *  install-time control refuses to place data in a forbidden location, so
- *  an upsert implies a clean one). In that kind `dir` carries the offending
+ *  alert, until a relocation moves it out. Only a SUCCESSFUL reinstall
+ *  clears it: the install-time control re-runs on the recorded path too,
+ *  so a bare reinstall of a pre-control install is itself refused — the
+ *  record and its alert stand until the data is relocated or an explicit
+ *  clean `dataDir` is given. In that kind `dir` carries the offending
  *  data/state path, not the code dir. */
 export interface AppRegistryIssue {
   readonly kind: "dropped" | "incomplete" | "dir-missing" | "data-location-unsafe"
