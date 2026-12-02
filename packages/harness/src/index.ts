@@ -134,6 +134,18 @@ export {
   type TerminateTreeOptions,
   type TerminateTreeResult,
 } from "./process-tree.js"
+// Process-wide registry of spawned children, plus the SYNCHRONOUS teardown a
+// Node `exit` handler can use (the async `terminateChildTree` above cannot be
+// awaited there). Used by the daemon to take adapters and stdio MCP servers
+// with it when the process dies.
+export {
+  registerChildPid,
+  unregisterChildPid,
+  registeredChildPids,
+  killTrackedChildTreesSync,
+  type KillTrackedChildrenOptions,
+  type KillTrackedChildrenResult,
+} from "./child-registry.js"
 export {
   applySessionSkills,
   readSessionSkillsMetadata,

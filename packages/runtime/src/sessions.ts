@@ -304,6 +304,7 @@ import { assertDecisionAllows, type Decision } from "./permissions.js"
 // `session-config.ts`'s `inferLegacyModeKind` import).
 import {
   isModelSwitchAcknowledgement,
+  killTrackedChildTreesSync,
   parseModelSwitchCommand,
 } from "@agentproto/harness"
 
@@ -1096,6 +1097,23 @@ export const CALLER_SESSION_ID_HEADER = "x-agentproto-caller-session-id"
  *  `app_*` tool call that omits one, since the model driving the session has
  *  no way to know its own appId unless told. Absent on any other spawn. */
 export const APP_ID_ENV = "AGENTPROTO_APP_ID"
+/** The installed app's RESOLVED data dir (`appDataDir(app)`, app-data.ts):
+ *  the same absolute path the `app_data_*` plane resolves against, set on
+ *  every child the daemon starts for the app - a service process
+ *  (app-service-process.ts), an `app_run` session (session-spawn.ts) and an
+ *  app-workflow's agent-step sessions (sessions-registry-agent-host.ts) - and
+ *  handed to a workflow tool step's driver as `runTool`'s `hostEnv`
+ *  (workflow-runtime). A child that reads it never falls back to a
+ *  hard-coded `<appDir>/data`, which a fresh install no longer uses
+ *  (AIP-53 data-plan amendment). Absent on any child started outside an
+ *  installed app. */
+export const APP_DATA_DIR_ENV = "AGENTPROTO_APP_DATA_DIR"
+/** Descriptor `meta` key carrying the app data dir an `app_run` spawn was
+ *  handed, so a restart or a continue-fresh can re-assert
+ *  `AGENTPROTO_APP_DATA_DIR` on the respawned child. Stamped from the
+ *  spawn's own `appDataDir` input (never from a request, never inherited by
+ *  a child) - the meta twin of `APP_DATA_DIR_ENV`. */
+export const APP_DATA_DIR_META_KEY = "appDataDir"
 /** Descriptor `meta` key naming the installed app whose own AGENT.md the
  *  session runs. Stamped by the spawn core from an `app_run` spawn's `appId`
  *  (never from a request), carried across a restart or a continue-fresh, and
@@ -17473,6 +17491,17 @@ export function createSessionsRegistry(opts?: {
       } catch {
         // best-effort — same policy as the async path
       }
+    }
+    // Belt-and-suspenders for the process-exit path: the per-session closes
+    // above are async (the adapter's `close()` awaits before it signals the
+    // tree), and an `exit` handler cannot await. SIGTERM/SIGKILL every child
+    // tree we spawned (adapters, stdio MCP servers) synchronously so none
+    // survives the daemon as an orphan. Idempotent, so a later or repeated
+    // call is harmless.
+    try {
+      killTrackedChildTreesSync()
+    } catch {
+      // best-effort, never block exiting on a teardown failure
     }
     sessions.clear()
   }

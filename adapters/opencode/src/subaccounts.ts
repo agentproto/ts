@@ -72,16 +72,64 @@ export interface OpencodeConsoleDeps {
 }
 
 interface SqliteHandle {
-  prepare(sql: string): { get(...a: unknown[]): unknown; all(...a: unknown[]): unknown[] }
+  prepare(sql: string): {
+    get(...a: unknown[]): unknown
+    all(...a: unknown[]): unknown[]
+    run(...a: unknown[]): unknown
+  }
   close(): void
 }
 
-async function openReadonly(dbPath: string): Promise<SqliteHandle> {
+async function openDatabase(dbPath: string, readOnly: boolean): Promise<SqliteHandle> {
   const specifier = ["node", "sqlite"].join(":")
   const { DatabaseSync } = (await import(/* @vite-ignore */ specifier)) as unknown as {
     DatabaseSync: new (p: string, o?: { readOnly?: boolean }) => SqliteHandle
   }
-  return new DatabaseSync(dbPath, { readOnly: true })
+  return new DatabaseSync(dbPath, { readOnly })
+}
+
+async function openReadonly(dbPath: string): Promise<SqliteHandle> {
+  return openDatabase(dbPath, true)
+}
+
+/** `account_state.id` is a singleton row in opencode (`lo = 1`). */
+const ACTIVE_STATE_ID = 1
+
+/**
+ * Persist the active console selection exactly as `opencode console switch`
+ * does (its `AccountRepo.use`: one upserted `account_state` row). No interactive
+ * prompt; nothing else is touched. Used to put the selection back after a login
+ * moved it.
+ */
+export async function writeOpencodeActiveSelection(
+  accountId: string | null,
+  orgId: string | null,
+  deps: OpencodeConsoleDeps = {},
+): Promise<void> {
+  const dbPath = deps.dbPath ?? opencodeDbPath()
+  const db = await openDatabase(dbPath, false)
+  try {
+    db.prepare(
+      "INSERT INTO account_state (id, active_account_id, active_org_id) VALUES (?, ?, ?) " +
+        "ON CONFLICT(id) DO UPDATE SET active_account_id = excluded.active_account_id, " +
+        "active_org_id = excluded.active_org_id",
+    ).run(ACTIVE_STATE_ID, accountId, orgId)
+  } finally {
+    try {
+      db.close()
+    } catch {
+      // already closed
+    }
+  }
+}
+
+/** Orgs one stored login owns (`GET /api/orgs` with that row's bearer). */
+export async function listOpencodeConsoleOrgsForRow(
+  row: AccountRow,
+  deps: OpencodeConsoleDeps = {},
+): Promise<OpencodeConsoleOrg[]> {
+  const body = await consoleGet(accountFromRow(row), "/api/orgs", deps)
+  return parseOrgs(body)
 }
 
 /** The sentence that ends every "the parent login is not usable" message. The
@@ -157,19 +205,30 @@ export function isExpired(row: AccountRow, now: number): boolean {
   return false
 }
 
+export interface OpencodeActiveSelection {
+  accounts: AccountRow[]
+  activeId?: string | null
+  /** `account_state.active_org_id`, paired with `activeId` by opencode. */
+  activeOrgId?: string | null
+}
+
 export async function readAllOpencodeConsoleAccounts(
   deps: OpencodeConsoleDeps = {},
   profileId?: string,
-): Promise<{ accounts: AccountRow[]; activeId?: string | null }> {
+): Promise<OpencodeActiveSelection> {
   const dbPath = deps.dbPath ?? opencodeDbPath()
   let db: SqliteHandle | undefined
   try {
     db = await openReadonly(dbPath)
-    const active = db.prepare("SELECT active_account_id FROM account_state LIMIT 1").get() as
-      | { active_account_id?: string | null }
+    const active = db.prepare("SELECT active_account_id, active_org_id FROM account_state LIMIT 1").get() as
+      | { active_account_id?: string | null; active_org_id?: string | null }
       | undefined
     const rows = db.prepare("SELECT * FROM account").all() as AccountRow[]
-    return { accounts: rows, activeId: active?.active_account_id ?? null }
+    return {
+      accounts: rows,
+      activeId: active?.active_account_id ?? null,
+      activeOrgId: active?.active_org_id ?? null,
+    }
   } catch (err) {
     throw reauthError(
       profileId,

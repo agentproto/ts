@@ -64,6 +64,8 @@ import {
   canResume,
   carrySessionPin,
   APP_AGENT_META_KEY,
+  APP_DATA_DIR_ENV,
+  APP_DATA_DIR_META_KEY,
   SessionRetiredError,
   type AgentSessionLike,
   type SessionDescriptor,
@@ -1627,6 +1629,9 @@ async function restartAgentSessionOnce(
       ...(prevCloudMeta ? { cloud: encodeCloudSessionMeta(prevCloudMeta) } : {}),
       // Still the same app's agent: its requires.apps tool grants keep applying.
       ...(prev.meta?.[APP_AGENT_META_KEY] ? { [APP_AGENT_META_KEY]: prev.meta[APP_AGENT_META_KEY] } : {}),
+      // Still the same app's data dir: re-asserted on the respawned child's
+      // env below (APP_DATA_DIR_ENV's doc, sessions.ts).
+      ...(prev.meta?.[APP_DATA_DIR_META_KEY] ? { [APP_DATA_DIR_META_KEY]: prev.meta[APP_DATA_DIR_META_KEY] } : {}),
       // AIP-72 binding: the spawn role and store root the memory tools
       // read, and the native-dir inject path + capture flag, so a restarted
       // lineage keeps its commit gate, its projection and its turn-end capture.
@@ -1724,6 +1729,12 @@ async function restartAgentSessionOnce(
         ...cloudRestartEnv,
         [SESSION_ID_ENV]: restartedSessionId,
         [WORKSPACE_SLUG_ENV]: prev.workspaceSlug,
+        // The app data dir the original `app_run` spawn was handed: a restart
+        // is the same app session, so the respawned child keeps reading the
+        // same RESOLVED data dir (AIP-53 data plan).
+        ...(prev.meta?.[APP_DATA_DIR_META_KEY]
+          ? { [APP_DATA_DIR_ENV]: prev.meta[APP_DATA_DIR_META_KEY] }
+          : {}),
       },
       onActivity: () => {
         if (liveSessionId) registry.pulseActivity(liveSessionId)

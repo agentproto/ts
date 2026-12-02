@@ -292,6 +292,10 @@ export type SpawnServiceOwner = (input: {
   workspaceSlug?: string
   /** Extra process env, e.g. `AGENTPROTO_PUBLIC_URL` of an exposed service. */
   env?: Record<string, string>
+  /** The app's RESOLVED data dir: the ensurer hands it over so the spawn
+   *  stamps `AGENTPROTO_APP_DATA_DIR` on the service process (AIP-53 data
+   *  plan). Absent only on a hand-injected spawn seam that predates it. */
+  appDataDir?: string
 }) => Promise<SpawnServiceOwnerResult>
 
 export interface EnsureAppServiceOwnersDeps {

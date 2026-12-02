@@ -103,7 +103,7 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "List installed apps", args: {}, outcome: "Compact entries (`appId`, `name`, `version`, `dir`, `dataDir`, agent and workflow ids, latest 20 runs) with `runCount`." },
         { label: "Full records", args: { full: true, limit: 10 }, outcome: "Complete installed records including `ui`, artifact and skill details." },
       ],
-      returns: "`appId` and `runs[].appRunId` for `app_status`; `dirMissing: true` flags an install whose directory is gone; `unmetRequires` shows dependencies that do not hold; `registryProblems` carries registry issues: an install whose data dir sits in a forbidden location (under its code dir, in a git working tree, in a temp dir) shows a `data-location-unsafe` alert there, an app whose data root lost its marker (or whose initialized data dir or its marker is gone) shows `data-unavailable` / `data-missing`.",
+      returns: "`appId` and `runs[].appRunId` for `app_status`; `dirMissing: true` flags an install whose directory is gone; `unmetRequires` shows dependencies that do not hold; `configPending: true` (with `configFile`) flags an app whose declared `data.config` is still missing or untouched from its shipped example (it never blocks the app); `registryProblems` carries registry issues: an install whose data dir sits in a forbidden location (under its code dir, in a git working tree, in a temp dir) shows a `data-location-unsafe` alert there, an app whose data root lost its marker (or whose initialized data dir or its marker is gone) shows `data-unavailable` / `data-missing`.",
       pitfalls: ["Only the latest 20 runs are listed per app; read an older run directly with `app_status {appRunId}`."],
     },
     app_apply: {
@@ -139,7 +139,7 @@ export const appToolDoc = defineToolFamilyDoc({
       returns: "`appRunId` for `app_status` and `app_stop`, and `sessions[]` with each `sessionId`; failed agents appear under `errors`.",
       pitfalls: [
         "`agents` is ignored when `sequence` is set; `wait` only matters for a sequence.",
-        "Sessions run in the app's installed `dir` unless `cwd` is given. `harness` and `model`, when given, override every agent's own choice.",
+        "Sessions run in the app's installed `dir` unless `cwd` is given. `harness` and `model`, when given, override every agent's own choice. Every spawned session also runs with the app's resolved data dir in its environment as `AGENTPROTO_APP_DATA_DIR` - the same path the `app_data_*` tools resolve against, so an agent's own scripts never guess or hard-code `<appDir>/data` (AIP-53 data plan).",
         "A sequential run polls each session for a bounded time (about 2 minutes); past that the run moves on, and `app_status` reconciles the real state later.",
         "`adapter` is a deprecated alias of `harness`; use `harness`.",
         "An app whose data root carries no marker (or a foreign one) is refused with `APP_DATA_UNAVAILABLE`; an initialized app whose data dir or its marker is gone is refused with `APP_DATA_MISSING`. Both name the expected marker and its path, and nothing is created on the way.",
@@ -198,17 +198,22 @@ export const appDataToolDoc = defineToolFamilyDoc({
     "Read a text file from a folder outside the app that the operator explicitly granted it.",
   ],
   workflow: [
-    "Use the `appId` from `app_list`; paths are always relative to the app, never absolute.",
+    "Use the `appId` from `app_list`; paths are always relative to the app, never absolute. Everything that runs for the app - its services, the sessions `app_run` spawns, and the tool steps of its workflows - receives the same resolved data dir in its environment as `AGENTPROTO_APP_DATA_DIR`, so code that runs for the app reads its data there instead of a hard-coded `<appDir>/data` (AIP-53 data plan).",
     "`app_data_list` shows what exists, `app_data_read` and `app_data_write` move one file each.",
     "`app_state_get` gives the folded snapshot plus recent events; `app_state_list` filters the raw events.",
     "For files outside the app, `app_external_list` then `app_external_read` with a `root` copied exactly from the app's granted roots.",
-    "A refusal naming `APP_DATA_UNAVAILABLE`, `APP_DATA_MISSING` or `APP_DATA_CONFLICT` is the availability guard: the app's data root carries no marker (or a foreign one), or an initialized app's data dir or its marker is gone. Nothing is created or recreated; the operator initializes the root with `agentproto app data init-root <path>` (the data root, the state root, or any parent of them) or restores the data.",
+    "A refusal naming `APP_DATA_UNAVAILABLE`, `APP_DATA_MISSING` or `APP_DATA_CONFLICT` is the availability guard: the app's data root carries no marker (or a foreign one), or an initialized app's data dir or its marker is gone. Nothing is created or recreated; the operator initializes the root with `agentproto app data init-root <path>` (the data root, the state root, or any parent of them) or restores the data. `app_data_relocate` moves the whole dir (copy, never move) and `app_data_purge` deletes a retired one - the only deleting verb of the plane.",
   ],
   cliCommands: [
     {
       verb: "app",
       command: "agentproto app data init-root /volumes/app-data",
       note: "The ONE operator command that marks a data root: writes `.agentproto-data-root.json` (a fresh root id) at the path, idempotent, never overwritten by a re-run. The daemon never creates the root marker itself.",
+    },
+    {
+      verb: "app",
+      command: "agentproto app data relocate <appId> --to /volumes/app-data/<id>",
+      note: "`agentproto app data relocate <appId>` is `app_data_relocate`; also `--rollback [--discard-new]`, and `agentproto app data purge <path> [--yes]` is `app_data_purge`.",
     },
   ],
   seeAlso: ["app", "ap-apps"],
@@ -223,6 +228,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Paths that escape the data root or the app source dir are rejected.",
         "The marker files `.agentproto-data-root.json` / `.agentproto-app-data.json` are listed, not hidden (an operator can see that a root is marked), but cannot be read or written through the plane.",
+        "Listing the parent of a `secret` DATA.md entry still shows the entry's name (it ships in DATA.md), but listing the secret subtree itself is refused with `APP_DATA_SECRET`.",
       ],
     },
     app_data_read: {
@@ -236,6 +242,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
         "The legacy source-dir fallback only applies while the app's recorded data dir still sits under its code dir (a pre-data-plan install); for every app whose data lives outside it, no read resolves under the code dir any more.",
         "An unavailable data root (no marker, or a marker naming another root) is refused with `APP_DATA_UNAVAILABLE` before anything is read or created.",
         "A never-initialized app reading a dir that already holds foreign data (a marker naming another app or root, an unreadable marker, or files without one) is refused with `APP_DATA_CONFLICT` instead of serving it.",
+        "A path under a `secret` entry of the app's DATA.md dictionary is refused with `APP_DATA_SECRET`: secret entries (typically the app's own credential) are never returned to an agent.",
       ],
     },
     app_data_write: {
@@ -248,6 +255,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "For non-`.json` paths pass `{ text }` or a plain string; for `.json` paths the value is stringified, so do not pre-serialise it.",
         "Writing is what first-initializes an app's data dir when its root is marked: the dir is created, `.agentproto-app-data.json` written into it and the root id recorded on the install. An unmarked root is refused with `APP_DATA_UNAVAILABLE`; a data dir that exists with files but no marker is refused with `APP_DATA_CONFLICT` and never overwritten.",
+        "A write whose top-level entry is not declared in the app's DATA.md is logged and allowed under `enforce: warn` (the default; the result carries a `warning`), and refused with `APP_DATA_UNDECLARED` under `enforce: strict`.",
       ],
     },
     app_data_migrate: {
@@ -258,6 +266,31 @@ export const appDataToolDoc = defineToolFamilyDoc({
       ],
       returns: "A summary of the migration, or `alreadyMigrated`.",
       pitfalls: ["Only meaningful for the legacy job-app layout; for any other app it has nothing to import.", "Runs behind the availability guard like every other write."],
+    },
+    app_data_relocate: {
+      effect: "write",
+      examples: [
+        { label: "Relocate to an explicit dir", args: { appId: APP_ID, to: "/volumes/app-data/code-team" }, outcome: "Copies the data dir there, verifies it byte for byte, switches the record once, renames the source `<source>.migrated-<date>` (kept intact); returns the new `dataDir`, `previousDataDir` and `retiredDataDir`." },
+        { label: "Roll back", args: { appId: APP_ID, rollback: true }, outcome: "Switches the record back to `previousDataDir` - refused, naming the added/changed files, if the target received a write since the switch; `discardNew: true` abandons them." },
+      ],
+      returns: "The relocation report (`dataDir`, `previousDataDir`, `retiredDataDir`, `stateDir` moves, file counts), or the rollback result (`dataDir`, `displacedDataDir`, `discarded`).",
+      pitfalls: [
+        "A copy, never a move: the source stays readable until `app_data_purge` removes it; a failed copy loses nothing and switches nothing.",
+        "Refuses a busy app (running service, live run, agent session), a target whose data root is not initialized, and takes a per-app lock: a second relocation of the same app - or a second daemon - is refused, not merged.",
+        "An escaping symbolic link in the source (it resolves outside the tree) blocks the whole relocation, every link named; `-wal`/`-shm` SQLite sidecars travel as ordinary files.",
+        "Without `to`, the target is the configuration-named location (`apps.dataDirs.<appId>`, else `<root>/<encoded id>`).",
+      ],
+    },
+    app_data_purge: {
+      effect: "write",
+      examples: [
+        { label: "Delete a retired dir", args: { path: "/volumes/app-data/code-team.migrated-20261202T1015", confirm: true }, outcome: "Deletes the retired dir permanently and clears the relocation journal entry." },
+      ],
+      returns: "`{path, deleted}` - `deleted: false` for a path that already does not exist.",
+      pitfalls: [
+        "The only verb of this plane that deletes data, and only a RETIRED dir: it refuses an installed app's active data or state dir and a busy app.",
+        "`confirm: true` is required; with a backup root configured, an unverifiable backup freshness refuses the purge (nothing is deleted).",
+      ],
     },
     app_state_get: {
       effect: "read",

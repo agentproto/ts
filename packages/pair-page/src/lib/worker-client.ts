@@ -3,12 +3,19 @@
  * worker registration, and page → worker messages.
  */
 
-import { createIndexedDbCredentialStore, type CredentialStore, type RecoveryStore } from "@agentproto/pairing"
+import {
+  createIndexedDbCredentialStore,
+  createIndexedDbPendingPairingStore,
+  type CredentialStore,
+  type PendingPairingStore,
+  type RecoveryStore,
+} from "@agentproto/pairing"
 import { pageMode, scopeCredentialStore, type PageMode } from "./host"
 import { pageRecoveryStore } from "./recovery"
 import { PAIR_SW_URL, pairingScope, type PairWorkerRequest } from "./pair"
 
 let store: CredentialStore | null = null
+let pending: PendingPairingStore | null = null
 
 /** Which daemon this origin serves (see ./host). */
 export function currentMode(): PageMode {
@@ -27,6 +34,14 @@ export function pairStore(): CredentialStore {
  *  this browser reattach to its daemon after it loses the credential. */
 export function recoveryStore(): RecoveryStore {
   return pageRecoveryStore()
+}
+
+/** Pending pairings (a handshake that waits for the operator's confirmation),
+ *  in their own IndexedDB database so they are never read as credentials. The
+ *  caller applies the per-origin scope (see ./pending). */
+export function pendingStore(): PendingPairingStore {
+  pending ??= createIndexedDbPendingPairingStore()
+  return pending
 }
 
 export function serviceWorkersSupported(): boolean {

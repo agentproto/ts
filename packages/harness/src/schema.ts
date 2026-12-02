@@ -453,6 +453,13 @@ const capabilitiesSchema = z.object({
    * `question` / `planApproval` payload. Absent reads as false.
    */
   typed_prompts: z.boolean().optional(),
+  /**
+   * ACP-only: the harness does not advertise `_session/steering` but folds a
+   * mid-turn user message into the running turn (a concurrent
+   * `session/prompt` is a valid steer). Makes the ACP arm pass
+   * `concurrentPromptSteering` to `@agentproto/acp/client`. Absent ⇒ false.
+   */
+  steeringViaConcurrentPrompt: z.boolean().optional(),
   hooks: z
     .array(nativeHookCapabilitySchema)
     .optional()

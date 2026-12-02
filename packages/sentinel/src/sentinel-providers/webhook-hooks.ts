@@ -130,7 +130,9 @@ export function createWebhookHookStore(opts: WebhookHookStoreOptions = {}): Webh
       const feed = feeds.get(githubFeedKey(repo))
       if (!feed) return
       // The dedup window outlives the hook: pollers of the same repo still use it.
-      if (Object.keys(feed.seenNatural).length === 0) return feeds.remove(feed.key)
+      // A feed carrying a snapshot baseline (`pollCursor`) is the shared fallback
+      // poller's too: it outlives the hook as well.
+      if (Object.keys(feed.seenNatural).length === 0 && !feed.pollCursor) return feeds.remove(feed.key)
       const { subscription: _released, ...rest } = feed
       feeds.put({ ...rest, subscribers: [] })
     },

@@ -29,7 +29,7 @@
 
 import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
-import { APP_DATA_ROOT_SUBDIR } from "./app-registry.js"
+import { APP_DATA_ROOT_SUBDIR, APP_STATE_ROOT_SUBDIR } from "./app-registry.js"
 
 /** Environment variable backing the data root (level 2 of the plan). */
 export const AGENTPROTO_APP_DATA_ROOT_ENV = "AGENTPROTO_APP_DATA_ROOT"
@@ -91,6 +91,39 @@ export function resetAppDataPlan(): void {
   configuredDataDirs = undefined
 }
 
+/** The daemon's OWN default data root - `<homedir>/.agentproto/app-data`,
+ *  on the internal disk the daemon owns rather than an operator volume. The
+ *  availability guard treats this one root as pre-existing when it carries no
+ *  marker (AIP-53 amendment: existing installs keep working), so the value is
+ *  exposed rather than only inlined in {@link appDataPlanRoot}. */
+export function defaultAppDataRoot(): string {
+  return join(homedir(), ".agentproto", APP_DATA_ROOT_SUBDIR)
+}
+
+/** The daemon's OWN default state root - `<homedir>/.agentproto/app-state`,
+ *  the directory next to `apps.json` that `createAppRegistry` assigns when
+ *  `apps.stateRoot` is unset. Like {@link defaultAppDataRoot}, the
+ *  availability guard exempts this root from the marker requirement. */
+export function defaultAppStateRoot(): string {
+  return join(homedir(), ".agentproto", APP_STATE_ROOT_SUBDIR)
+}
+
+/** Whether the effective data root is still the daemon's built-in default -
+ *  i.e. the operator configured neither `apps.dataRoot` nor the
+ *  `AGENTPROTO_APP_DATA_ROOT` env var. Only that case may fall back to the
+ *  legacy (unmarked) behaviour for the default root. */
+export function isDefaultAppDataRootPlan(): boolean {
+  if (configuredDataRoot !== undefined) return false
+  const env = process.env[AGENTPROTO_APP_DATA_ROOT_ENV]
+  return env === undefined || env.trim() === ""
+}
+
+/** Whether the effective state root is still the built-in default - the
+ *  operator configured no `apps.stateRoot`. */
+export function isDefaultAppStateRootPlan(): boolean {
+  return configuredStateRoot === undefined
+}
+
 /** The global data root: `apps.dataRoot`, else `AGENTPROTO_APP_DATA_ROOT`,
  *  else `<daemon dir>/app-data`. A relative value (config or env var alike)
  *  resolves against the home directory, never the process cwd — the daemon
@@ -99,7 +132,7 @@ export function appDataPlanRoot(): string {
   if (configuredDataRoot !== undefined) return configuredDataRoot
   const env = process.env[AGENTPROTO_APP_DATA_ROOT_ENV]
   if (env !== undefined && env.trim() !== "") return expandAppDataPlanPath(env)
-  return join(homedir(), ".agentproto", APP_DATA_ROOT_SUBDIR)
+  return defaultAppDataRoot()
 }
 
 /** An app's default data dir under the global root: `<root>/<encoded id>`. */

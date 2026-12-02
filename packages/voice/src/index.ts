@@ -19,6 +19,60 @@ export {
   type LogicalTurnEndHandle,
 } from "./logical-turn-end.js"
 export {
+  createSemanticTurnEnd,
+  describeUtterance,
+  SEMANTIC_TURN_END_DEFAULTS,
+  type SemanticTurnEnd,
+  type SemanticTurnEndInput,
+  type SemanticTurnEndOptions,
+  type SemanticTurnEndSettings,
+  type SemanticTurnEndVerdict,
+  type UtteranceDescription,
+} from "./semantic-turn-end.js"
+export {
+  TURN_END_LANGUAGES,
+  turnEndBaseLanguage,
+  normalizeTurnEndText,
+  type TurnEndLanguageData,
+} from "./turn-end-lang.js"
+export {
+  resolveSemanticTurnEnd,
+  type ResolvedSemanticTurnEnd,
+  type SemanticTurnEndHoldSettings,
+  type SemanticTurnEndSpec,
+} from "./semantic-turn-end-config.js"
+export {
+  createReplyHold,
+  type ReplyHold,
+  type ReplyHoldDecision,
+  type ReplyHoldEstimator,
+  type ReplyHoldOptions,
+  type ReplyHoldStats,
+  type ReplyHoldVerdictRecord,
+} from "./reply-hold.js"
+export { MAX_CUE_WORDS, cueWords, createCueLimiter, type CueLimiter, type CueLimiterOptions } from "./cue-limiter.js"
+export {
+  MAX_BACKCHANNEL_WORDS,
+  BACKCHANNEL_DATA,
+  isImportantText,
+  normalizeListeningCues,
+  decideListeningCue,
+  applyGain,
+  trimSilence,
+  createListeningController,
+  createNativeMurmurFilter,
+  type BackchannelLanguageData,
+  type ListeningCueSettings,
+  type ListeningCueInput,
+  type ListeningCueDecision,
+  type ListeningController,
+  type ListeningControllerOptions,
+  type ListeningCueEvent,
+  type NativeMurmurFilter,
+  type NativeMurmurFilterOptions,
+} from "./backchannel.js"
+export { VoiceConfigError } from "./config-error.js"
+export {
   startCascade,
   ttsModeFromEnv,
   ttsTransportFromEnv,

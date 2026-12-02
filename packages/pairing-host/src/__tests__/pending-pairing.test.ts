@@ -16,7 +16,7 @@ import {
   type PairingChannelHandle,
   type PairingHostRegistry,
 } from "../index.js"
-import { FakeRendezvous, pairViaOffer } from "./fixtures.js"
+import { FakeRendezvous, pairViaOffer, reconnect } from "./fixtures.js"
 
 describe("pending pairings (AIP-59 §3.7)", () => {
   let tmp: string
@@ -189,5 +189,32 @@ describe("pending pairings (AIP-59 §3.7)", () => {
     expect(await second.list()).toEqual([])
     expect(await second.listPending()).toEqual([])
     await expect(readFile(join(tmp, "pairings.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("a reconnect credential derived at handshake connects only after confirm, then is served", async () => {
+    // This is the pair-page flow: the client closes the offer channel after the
+    // handshake, keeps the pair root, and opens a standing reconnect. The
+    // pending record (what the page persists to survive a reload) grants
+    // nothing until the operator confirms.
+    const rv = new FakeRendezvous()
+    const registry = make(rv)
+    const offer = await registry.createOffer({ ttlMs: 60_000 })
+    const paired = await pairViaOffer(rv, offer.url, "phone")
+    await paired.client.close().catch(() => {})
+    const [pending] = await registry.listPending()
+    expect(pending).toBeDefined()
+
+    // Before confirm the daemon parks no reconnect loop, so the credential
+    // cannot even open a channel.
+    await expect(reconnect(rv, paired.pairRoot, paired.daemon, "phone")).rejects.toBeTruthy()
+    expect(registry.isOnline(pending!.fingerprint)).toBe(false)
+
+    expect(await registry.confirmPending(pending!.code)).toMatchObject({ ok: true })
+
+    const reconnected = await reconnect(rv, paired.pairRoot, paired.daemon, "phone")
+    await reconnected.ready()
+    // Confirmed: requests are served, not refused with `pairing_pending`.
+    expect(await reconnected.forwardHttp({ method: "GET", path: "/health" })).toBeDefined()
+    await reconnected.close().catch(() => {})
   })
 })

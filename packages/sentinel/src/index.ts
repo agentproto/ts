@@ -100,6 +100,15 @@ export type {
 } from "./sentinel-providers/types.js"
 
 export { createFeedContinuity, type ContinuityAction, type ContinuityResult, type FeedContinuity, type FeedContinuityOptions, type FeedGap } from "./feed-continuity.js"
+export {
+  createFeedPoller,
+  feedFallbackActive,
+  FALLBACK_FEED_STATES,
+  FALLBACK_POLL_MIN_INTERVAL_MS,
+  FALLBACK_POLLS_PER_HOUR,
+  FALLBACK_RATE_LIMIT_BACKOFF_MS,
+} from "./sentinel-feed-poller.js"
+export type { FeedPoller, FeedPollerOptions, FeedPollerStats, FeedPollResult, FeedPollerTickInput, FeedSnapshotAdapter } from "./sentinel-feed-poller.js"
 export { createDeliverySupervisor, createIngressAlertRouter, formatIngressAlert } from "./delivery-supervisor.js"
 export type {
   CheckResult,

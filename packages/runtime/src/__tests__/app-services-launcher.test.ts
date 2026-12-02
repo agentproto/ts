@@ -171,6 +171,64 @@ describe("service-owner launcher via app_install", () => {
     expect(serviceStore.listForApp(APP_ID)).toEqual([])
   })
 
+  it("runs the service with the app's resolved data dir as AGENTPROTO_APP_DATA_DIR - a real service process reads it (AIP-53 data plan)", async () => {
+    // A dummy service whose one job is to report the data dir it runs with:
+    // it writes the env var's value into the data dir itself, the exact
+    // read-back the plan's verification asks for.
+    const probe = "env-probe.txt"
+    const script =
+      "const d = process.env.AGENTPROTO_APP_DATA_DIR; " +
+      'require("fs").mkdirSync(d, { recursive: true }); ' +
+      `require("fs").writeFileSync(require("path").join(d, ${JSON.stringify(probe)}), d ?? "unset")`
+    await buildServiceApp(dir, [{ name: "envprobe", command: "node", args: ["-e", script] }])
+    const { client, serviceStore } = await setup()
+
+    const installed = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir } }))
+    expect(installed.appId).toBe(APP_ID)
+    const expected: string = installed.dataDir
+    expect(typeof expected).toBe("string")
+
+    const probePath = join(expected, probe)
+    let value: string | undefined
+    for (let i = 0; i < 200 && value === undefined; i++) {
+      await new Promise(res => setTimeout(res, 50))
+      try {
+        value = await readFile(probePath, "utf8")
+      } catch {
+        // The service process has not written its probe yet.
+      }
+    }
+    expect(value?.trim()).toBe(expected)
+
+    const uninstalled = parseToolJson(
+      await client.callTool({ name: "app_uninstall", arguments: { appId: APP_ID } }),
+    )
+    expect(uninstalled.services).toEqual(["envprobe"])
+    expect(serviceStore.listForApp(APP_ID)).toEqual([])
+  })
+
+  it("hands the spawn seam the app's resolved data dir (appDataDir) for every service it spawns", async () => {
+    await buildServiceApp(dir, [{ name: "web", command: "node", args: ["-e", "setInterval(()=>{},60000)"] }])
+    const spawnServiceOwner = vi.fn(async () => ({ ok: true as const, sessionId: "owner_sess_web" }))
+    const { client, serviceStore } = await setup({ spawnServiceOwner, killServiceOwner: vi.fn() })
+
+    const installed = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir } }))
+    expect(spawnServiceOwner).toHaveBeenCalledTimes(1)
+    expect(spawnServiceOwner).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appId: APP_ID,
+        service: expect.objectContaining({ name: "web" }),
+        appDataDir: installed.dataDir,
+      }),
+    )
+
+    const uninstalled = parseToolJson(
+      await client.callTool({ name: "app_uninstall", arguments: { appId: APP_ID } }),
+    )
+    expect(uninstalled.services).toEqual(["web"])
+    expect(serviceStore.listForApp(APP_ID)).toEqual([])
+  })
+
   it("is a no-op for an app that declares no services", async () => {
     await defineApp({
       id: "@test/plain-app",

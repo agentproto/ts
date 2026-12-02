@@ -89,5 +89,47 @@
     "placement": "e2b",
     "issue": "https://github.com/agentproto/ts/issues/3125",
     "note": "Intermittent: a prompt sent during a running opencode turn in the box is sometimes never answered."
+  },
+  {
+    "adapter": "mastracode",
+    "scenario": "C10",
+    "match": "exited with code 1",
+    "issue": "https://github.com/agentproto/ts/issues/3155",
+    "note": "The mastracode adapter exits before any model turn; reproduces on main."
+  },
+  {
+    "adapter": "mastracode",
+    "scenario": "C11",
+    "match": "exited with code 1",
+    "issue": "https://github.com/agentproto/ts/issues/3155",
+    "note": "The mastracode adapter exits before any model turn; reproduces on main."
+  },
+  {
+    "adapter": "mastracode",
+    "scenario": "C12",
+    "match": "exited with code 1",
+    "issue": "https://github.com/agentproto/ts/issues/3155",
+    "note": "The mastracode adapter exits before any model turn; reproduces on main."
+  },
+  {
+    "adapter": "mastracode",
+    "scenario": "C14",
+    "match": "exited with code 1",
+    "issue": "https://github.com/agentproto/ts/issues/3155",
+    "note": "The mastracode adapter exits before any model turn; reproduces on main."
+  },
+  {
+    "adapter": "mastracode",
+    "scenario": "C20",
+    "match": "exited with code 1",
+    "issue": "https://github.com/agentproto/ts/issues/3155",
+    "note": "The mastracode adapter exits before any model turn; reproduces on main."
+  },
+  {
+    "adapter": "mastracode",
+    "scenario": "C22",
+    "match": "exited with code 1",
+    "issue": "https://github.com/agentproto/ts/issues/3155",
+    "note": "The mastracode adapter exits before any model turn; reproduces on main."
   }
 ]
