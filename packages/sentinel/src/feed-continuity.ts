@@ -31,7 +31,8 @@ export interface FeedGap {
   /** ISO times. */
   from: string
   to: string
-  retentionMs: number
+  /** The source's retention; absent when the source does not report one. */
+  retentionMs?: number
   /** Events the snapshot recovered in place of the missing history. */
   snapshotEvents: number
 }
@@ -153,7 +154,7 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
       const fresh = opts.feeds.get(feedKey) ?? feed
       const updated: FeedRecord = { ...fresh, cursor: res.cursor }
       if (res.gap) {
-        gap = { feedKey, from: iso(since), to: iso(now), retentionMs: retention ?? 0, snapshotEvents: 0 }
+        gap = { feedKey, from: iso(since), to: iso(now), ...(retention !== undefined ? { retentionMs: retention } : {}), snapshotEvents: 0 }
         updated.lastGap = { from: gap.from, to: gap.to, at: iso(now) }
       }
       opts.feeds.put(updated)
@@ -168,7 +169,7 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
     return { feedKey, action: "caught-up", ...(redelivered !== undefined ? { redelivered } : {}), ...(gap ? { gap } : {}) }
   }
 
-  async function evaluateFeed(feed: FeedRecord): Promise<ContinuityResult> {
+  async function evaluateFeed(feed: FeedRecord, prepare: () => Promise<void>): Promise<ContinuityResult> {
     const key = feed.key
     if (!opts.hasAddress()) {
       caughtUpFor.delete(key)
@@ -197,12 +198,7 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
     const stamp = `${current.state}@${current.stateSince}`
     if (caughtUpFor.get(key) === stamp) return { feedKey: key, action: "unchanged" }
     caughtUpFor.set(key, stamp)
-    try {
-      await opts.resumeAttach?.()
-      await opts.repoint?.()
-    } catch (err) {
-      log(`[feed-continuity] ${key}: re-point failed: ${err instanceof Error ? err.message : String(err)}`)
-    }
+    await prepare()
     try {
       const res = await doCatchUp(key)
       const after = opts.feeds.get(key)
@@ -226,9 +222,20 @@ export function createFeedContinuity(opts: FeedContinuityOptions): FeedContinuit
     },
     async evaluate() {
       const out: ContinuityResult[] = []
+      // Attach and re-point are global: once per evaluation, however many feeds recover.
+      let prepared: Promise<void> | undefined
+      const prepare = (): Promise<void> =>
+        (prepared ??= (async () => {
+          try {
+            await opts.resumeAttach?.()
+            await opts.repoint?.()
+          } catch (err) {
+            log(`[feed-continuity] re-point failed: ${err instanceof Error ? err.message : String(err)}`)
+          }
+        })())
       for (const feed of opts.feeds.list()) {
         if (feed.subscribers.length === 0) continue
-        out.push(await evaluateFeed(feed))
+        out.push(await evaluateFeed(feed, prepare))
       }
       return out
     },

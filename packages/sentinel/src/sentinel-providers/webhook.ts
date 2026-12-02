@@ -404,6 +404,14 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Webh
     if (refGuids.size > 5000) refGuids.delete(refGuids.keys().next().value as string)
   }
 
+  /** Record a guid as asked for again; expired entries are dropped on insert and the map is capped. */
+  const markReplay = (guid: string): void => {
+    const at = now().getTime()
+    for (const [g, t] of replayGuids) if (at - t >= REPLAY_TTL_MS) replayGuids.delete(g)
+    replayGuids.set(guid, at)
+    if (replayGuids.size > 5000) replayGuids.delete(replayGuids.keys().next().value as string)
+  }
+
   function hookOfFeed(feedKey: string): { repo: string; hookId: number } {
     const repo = feedKey.startsWith("github:") ? feedKey.slice("github:".length) : ""
     const rec = repo ? hooks().getByRepo(repo) : undefined
@@ -457,7 +465,7 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Webh
         // Marked before the POST: the redelivered request can reach the inbound
         // route before the POST itself returns.
         const guid = refGuids.get(ref)
-        if (guid) replayGuids.set(guid, now().getTime())
+        if (guid) markReplay(guid)
         try {
           await gh(["api", "-X", "POST", "-H", "Accept: application/vnd.github+json", `repos/${repo}/hooks/${hookId}/deliveries/${ref}/attempts`])
         } catch {
