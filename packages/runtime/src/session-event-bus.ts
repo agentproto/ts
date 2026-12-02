@@ -1396,8 +1396,8 @@ export interface AppEvent {
   type: "app:event"
   appId: string
   name: string
-  /** The emitter's `eventId` (AIP-76 envelope), when it sent one. */
-  eventId?: string
+  /** The emitter's `eventId` (AIP-76 envelope); the router refuses an event without one. */
+  eventId: string
   /** The declaring app's `urgency` for this event (default `next-turn`). */
   urgency: AppEventUrgency
   data: unknown

@@ -186,7 +186,7 @@ export function appEventSupport(eventName: string): ReactionEventSupport {
       if (!matches(event)) return undefined
       const id = event.eventId
       // The key forbids `/`, whitespace and control characters: escape rather than drop the event.
-      return id !== undefined && /[\s\u0000-\u001f\u007f-\u009f/%]/.test(id) ? encodeURIComponent(id) : id
+      return /[\s\u0000-\u001f\u007f-\u009f/%]/.test(id) ? encodeURIComponent(id) : id
     },
     project(event) {
       if (!matches(event)) return undefined

@@ -66,8 +66,10 @@ export function createAppEventRouter(options: AppEventRouterOptions): AppEventRo
       if (name === undefined) return drop("malformed", "missing name")
       const decl = options.declared(appId)?.find(e => e.name === name)
       if (!decl) return drop("undeclared")
+      // The AIP-76 envelope requires an `eventId`, and AIP-71 makes it the occurrence id of a reaction.
       const eventId = typeof p.eventId === "string" && p.eventId !== "" ? p.eventId : undefined
-      if (eventId !== undefined && Buffer.byteLength(eventId, "utf8") > APP_EVENT_MAX_ID_BYTES) {
+      if (eventId === undefined) return drop("malformed", "missing or empty eventId")
+      if (Buffer.byteLength(eventId, "utf8") > APP_EVENT_MAX_ID_BYTES) {
         return drop("malformed", `eventId over ${APP_EVENT_MAX_ID_BYTES} bytes`)
       }
       let bytes = 0
@@ -77,7 +79,7 @@ export function createAppEventRouter(options: AppEventRouterOptions): AppEventRo
         return drop("malformed", "data is not JSON serializable")
       }
       if (bytes > maxBytes) return drop("oversized", `${bytes} > ${maxBytes} bytes`)
-      if (eventId !== undefined && seen.get(appId)?.has(eventId)) return drop("duplicate", eventId)
+      if (seen.get(appId)?.has(eventId)) return drop("duplicate", eventId)
 
       const t = now()
       const recent = (stamps.get(appId) ?? []).filter(s => t - s < windowMs)
@@ -87,17 +89,15 @@ export function createAppEventRouter(options: AppEventRouterOptions): AppEventRo
       }
       recent.push(t)
       stamps.set(appId, recent)
-      if (eventId !== undefined) {
-        const ids = seen.get(appId) ?? new Set<string>()
-        ids.add(eventId)
-        if (ids.size > DEDUPE_WINDOW) ids.delete(ids.values().next().value as string)
-        seen.set(appId, ids)
-      }
+      const ids = seen.get(appId) ?? new Set<string>()
+      ids.add(eventId)
+      if (ids.size > DEDUPE_WINDOW) ids.delete(ids.values().next().value as string)
+      seen.set(appId, ids)
       options.publish({
         type: "app:event",
         appId,
         name,
-        ...(eventId !== undefined ? { eventId } : {}),
+        eventId,
         urgency: decl.urgency ?? "next-turn",
         data: p.data,
         ts: new Date(t).toISOString(),
