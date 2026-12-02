@@ -552,12 +552,14 @@ describe("dataDir resolution — explicit dataDir outside the app dir", () => {
 
   it("rejects traversal out of dataDir and a symlink escaping it", async () => {
     const dataDir = join(store, "d")
-    await mkdir(dataDir, { recursive: true })
     const outside = join(store, "outside")
     await mkdir(outside, { recursive: true })
     await writeFile(join(outside, "secret.txt"), "s3cret", "utf8")
-    await symlink(outside, join(dataDir, "link"))
     const { client } = await setup(dir, dataDir)
+    // A first legitimate write lazily creates and initializes the data dir
+    // (AIP-53 markers); the symlink below is data added AFTER that.
+    await client.callTool({ name: "app_data_write", arguments: { appId: APP_ID, path: "seed.json", content: 1 } })
+    await symlink(outside, join(dataDir, "link"))
 
     const climb = await client.callTool({
       name: "app_data_read",

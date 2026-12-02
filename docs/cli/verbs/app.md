@@ -108,15 +108,22 @@ guard applies:
   root) is refused `APP_DATA_UNAVAILABLE` by `app_run`, `app_call`,
   `app_tool_call`, every `app_data_*` / `app_state_*` tool and service
   startup; the error names the expected marker and its path, and nothing
-  is created on the way. Install is only downgraded to a diagnostic
-  naming `init-root` (the app runs, its data tools refuse).
+  is created on the way. Install is only downgraded to an immediate
+  `data-unavailable` issue in `registryProblems` naming `init-root` (the
+  app runs, its data tools refuse).
 - An initialized app whose data dir (or its marker) is gone is refused
   `APP_DATA_MISSING`: a data dir is never silently recreated, because a
   recreated dir would silently read as "empty" and get overwritten.
 - A data dir whose marker names a different root, or that exists with
   files but no marker, is refused `APP_DATA_CONFLICT` and never adopted
   or overwritten; at install the conflict is fatal (nothing is
-  installed).
+  installed). Reads included: a never-initialized app never serves a
+  directory that already holds foreign data.
+- A reinstall onto the same data dir keeps the recorded root id. A
+  reinstall onto a DIFFERENT data dir (or state dir) is a relocation:
+  the stale root id is dropped and the new dir is first-initialized -
+  adopted when its marker names this app under the new root, refused on
+  foreign data - instead of stranding the app behind the old root id.
 - An app whose recorded data dir still sits under its code dir (a
   pre-data-plan layout) is exempt: it keeps the legacy behavior, no
   guard, no markers.

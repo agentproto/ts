@@ -16,7 +16,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -144,8 +144,8 @@ async function harness(opts: { root: string; appDir: string }) {
   await server.connect(serverTransport)
   const client = new Client({ name: "app-data-markers-test-client", version: "0.0.0" })
   await client.connect(clientTransport)
-  const install = () =>
-    performInstall(opts.appDir, appRegistry, async () => [], resolveAgentAdapter, {})
+  const install = (installOpts?: { dataDir?: string }) =>
+    performInstall(opts.appDir, appRegistry, async () => [], resolveAgentAdapter, installOpts ?? {})
   return { client, appRegistry, registry, startSession, install }
 }
 
@@ -517,6 +517,11 @@ describe("installing on an unmarked root", () => {
       const dataDir = join(root, encodeURIComponent(APP_ID))
       expect(existsSync(dataDir)).toBe(false)
       expect(h.appRegistry.getApp(APP_ID)?.dataRootId).toBeUndefined()
+      // The install records the issue IMMEDIATELY (not only at the next
+      // audit/sweep): app_list shows the app as data-unavailable naming
+      // init-root right away.
+      const immediate = h.appRegistry.listIssues().find(i => i.appId === APP_ID && i.kind === "data-unavailable")
+      expect(immediate?.problems[0]).toContain("init-root")
       // The registry's report: a data-unavailable issue naming init-root.
       const issues = await auditAppDataAvailability(h.appRegistry)
       const issue = issues.find(i => i.appId === APP_ID)
@@ -529,6 +534,202 @@ describe("installing on an unmarked root", () => {
       expect(existsSync(dataDir)).toBe(false)
     } finally {
       await rm(root, { recursive: true, force: true })
+      await rm(appDir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("read mode of a never-initialized app (a root that came back with foreign data)", () => {
+  let root: string
+  let appDir: string
+  let dataDir: string
+  let h: Awaited<ReturnType<typeof harness>>
+
+  beforeEach(async () => {
+    // Install while the root is unmarked: the install is not fatal, the app
+    // stays never-initialized, the issue names init-root. Then the operator
+    // initializes the root and the volume turns out to hold data already.
+    root = await mkdtemp(join(tmpdir(), "readconf-root-"))
+    appDir = await mkdtemp(join(tmpdir(), "readconf-app-"))
+    h = await harness({ root, appDir })
+    expect((await h.install()).ok).toBe(true)
+    initDataRoot(root)
+    dataDir = join(root, encodeURIComponent(APP_ID))
+  })
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+    await rm(appDir, { recursive: true, force: true })
+  })
+
+  it("reads fine from a dir that does not exist (the app's honest empty state)", async () => {
+    const read = await h.client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "x.json" } })
+    expect(isError(read)).toBe(false)
+    expect(parseToolJson(read).exists).toBe(false)
+  })
+
+  it("reads fine from an empty dir", async () => {
+    await mkdir(dataDir, { recursive: true })
+    const listed = await h.client.callTool({ name: "app_data_list", arguments: { appId: APP_ID } })
+    expect(isError(listed)).toBe(false)
+  })
+
+  it("adopts nothing but SERVES a dir whose marker names this app under this root", async () => {
+    await mkdir(dataDir, { recursive: true })
+    await writeFile(
+      join(dataDir, APP_DATA_MARKER_FILE),
+      JSON.stringify({ appId: APP_ID, rootId: readDataRootMarkerAt(root)!.id, createdAt: "2026-12-01T00:00:00.000Z" }),
+      "utf8",
+    )
+    await writeFile(join(dataDir, "kept.json"), '{"kept":true}', "utf8")
+    const read = parseToolJson(await h.client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "kept.json" } }))
+    expect(read.content).toEqual({ kept: true })
+    // A read records nothing: the write path is what adopts.
+    expect(h.appRegistry.getApp(APP_ID)?.dataRootId).toBeUndefined()
+  })
+
+  it("refuses APP_DATA_CONFLICT on a foreign app marker instead of serving another app's files", async () => {
+    await mkdir(dataDir, { recursive: true })
+    await writeFile(
+      join(dataDir, APP_DATA_MARKER_FILE),
+      JSON.stringify({ appId: "@t/other-app", rootId: readDataRootMarkerAt(root)!.id, createdAt: "2026-12-01T00:00:00.000Z" }),
+      "utf8",
+    )
+    await writeFile(join(dataDir, "secret.json"), '{"someone":"else"}', "utf8")
+    const read = await h.client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "secret.json" } })
+    expect(isError(read)).toBe(true)
+    expect(parseToolJson(read).error).toContain("APP_DATA_CONFLICT")
+    const listed = await h.client.callTool({ name: "app_data_list", arguments: { appId: APP_ID } })
+    expect(isError(listed)).toBe(true)
+    expect(parseToolJson(listed).error).toContain("APP_DATA_CONFLICT")
+  })
+
+  it("refuses APP_DATA_CONFLICT on an unreadable marker file", async () => {
+    await mkdir(dataDir, { recursive: true })
+    await writeFile(join(dataDir, APP_DATA_MARKER_FILE), "not json at all", "utf8")
+    const read = await h.client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "x.json" } })
+    expect(isError(read)).toBe(true)
+    expect(parseToolJson(read).error).toContain("APP_DATA_CONFLICT")
+  })
+
+  it("refuses APP_DATA_CONFLICT on a non-empty dir without a marker", async () => {
+    await mkdir(join(dataDir, "hand-copied"), { recursive: true })
+    await writeFile(join(dataDir, "hand-copied", "data.json"), "{}", "utf8")
+    const read = await h.client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "hand-copied/data.json" } })
+    expect(isError(read)).toBe(true)
+    expect(parseToolJson(read).error).toContain("APP_DATA_CONFLICT")
+  })
+})
+
+describe("relocating an initialized app (a reinstall with a different dataDir)", () => {
+  let rootA: string
+  let rootB: string
+  let appDir: string
+  let h: Awaited<ReturnType<typeof harness>>
+
+  beforeEach(async () => {
+    rootA = await mkdtemp(join(tmpdir(), "reloc-root-a-"))
+    rootB = await mkdtemp(join(tmpdir(), "reloc-root-b-"))
+    appDir = await mkdtemp(join(tmpdir(), "reloc-app-"))
+    initDataRoot(rootA)
+    initDataRoot(rootB)
+    h = await harness({ root: rootA, appDir })
+    expect((await h.install()).ok).toBe(true)
+    const write = parseToolJson(
+      await h.client.callTool({ name: "app_data_write", arguments: { appId: APP_ID, path: "state.json", content: { step: 1 } } }),
+    )
+    expect(write.size).toBeGreaterThan(0)
+  })
+  afterEach(async () => {
+    await rm(rootA, { recursive: true, force: true })
+    await rm(rootB, { recursive: true, force: true })
+    await rm(appDir, { recursive: true, force: true })
+  })
+
+  it("re-initializes under the new root instead of stranding the app on the old root id", async () => {
+    const idA = readDataRootMarkerAt(rootA)!.id
+    const idB = readDataRootMarkerAt(rootB)!.id
+    expect(h.appRegistry.getApp(APP_ID)?.dataRootId).toBe(idA)
+    // Relocation: the same app reinstalled with its data dir under root B.
+    const newDataDir = join(rootB, "moved", encodeURIComponent(APP_ID))
+    const reinstalled = await h.install({ dataDir: newDataDir })
+    expect(reinstalled.ok).toBe(true)
+    if (!reinstalled.ok) return
+    // The stale root id was dropped: the install re-initialized under B.
+    expect(h.appRegistry.getApp(APP_ID)?.dataRootId).toBe(idB)
+    // The app is usable on the new dir, no refusal left over.
+    const write = await h.client.callTool({ name: "app_data_write", arguments: { appId: APP_ID, path: "y.json", content: 2 } })
+    expect(isError(write)).toBe(false)
+    expect(existsSync(join(newDataDir, "y.json"))).toBe(true)
+  })
+
+  it("adopts a same-root dir whose marker names this app (data moved within the root)", async () => {
+    const idA = readDataRootMarkerAt(rootA)!.id
+    // The operator moves the data dir within the same root, marker included.
+    const oldDataDir = join(rootA, encodeURIComponent(APP_ID))
+    const movedDataDir = join(rootA, "moved", encodeURIComponent(APP_ID))
+    await mkdir(dirname(movedDataDir), { recursive: true })
+    await rename(oldDataDir, movedDataDir)
+    const reinstalled = await h.install({ dataDir: movedDataDir })
+    expect(reinstalled.ok).toBe(true)
+    if (!reinstalled.ok) return
+    expect(h.appRegistry.getApp(APP_ID)?.dataRootId).toBe(idA)
+    // The moved data survived the relocation.
+    const read = parseToolJson(
+      await h.client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "state.json" } }),
+    )
+    expect(read.content).toEqual({ step: 1 })
+  })
+
+  it("refuses the relocation onto a dir holding a foreign marker (nothing overwritten)", async () => {
+    const foreignDir = join(rootB, "foreign", encodeURIComponent(APP_ID))
+    await mkdir(foreignDir, { recursive: true })
+    await writeFile(
+      join(foreignDir, APP_DATA_MARKER_FILE),
+      JSON.stringify({ appId: "@t/other-app", rootId: readDataRootMarkerAt(rootB)!.id, createdAt: "2026-12-01T00:00:00.000Z" }),
+      "utf8",
+    )
+    const reinstalled = await h.install({ dataDir: foreignDir })
+    expect(reinstalled.ok).toBe(false)
+    if (reinstalled.ok) return
+    expect(reinstalled.error).toContain("APP_DATA_CONFLICT")
+    expect(readAppDataMarkerAt(foreignDir)?.appId).toBe("@t/other-app")
+  })
+})
+
+describe("relocating state (a reinstall with a different state dir)", () => {
+  it("drops the stale stateRootId when the state dir changes, keeps it when it does not", async () => {
+    const stateRootA = await mkdtemp(join(tmpdir(), "relocstate-a-"))
+    const stateRootB = await mkdtemp(join(tmpdir(), "relocstate-b-"))
+    const appDir = await mkdtemp(join(tmpdir(), "relocstate-app-"))
+    try {
+      initDataRoot(stateRootA)
+      initDataRoot(stateRootB)
+      const idA = readDataRootMarkerAt(stateRootA)!.id
+      const appRegistry = createAppRegistry()
+      const base = {
+        appId: APP_ID,
+        dir: appDir,
+        dataDir: join(stateRootA, encodeURIComponent(APP_ID)),
+        agents: [],
+        workflows: [],
+        unvalidatedAgentTools: [],
+        installedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      } as InstalledApp
+      const stateDirA = join(stateRootA, encodeURIComponent(APP_ID))
+      appRegistry.upsertApp({ ...base, stateDir: stateDirA } as InstalledApp)
+      appRegistry.markAppDataInitialized(APP_ID, { stateRootId: idA })
+      expect(appRegistry.getApp(APP_ID)?.stateRootId).toBe(idA)
+      // Same state dir on reinstall: the init state is kept.
+      appRegistry.upsertApp({ ...base, stateDir: stateDirA } as InstalledApp)
+      expect(appRegistry.getApp(APP_ID)?.stateRootId).toBe(idA)
+      // A different state dir is a relocation: the stale root id is dropped
+      // instead of stranding the app, and the next state use re-initializes.
+      appRegistry.upsertApp({ ...base, stateDir: join(stateRootB, encodeURIComponent(APP_ID)) } as InstalledApp)
+      expect(appRegistry.getApp(APP_ID)?.stateRootId).toBeUndefined()
+    } finally {
+      await rm(stateRootA, { recursive: true, force: true })
+      await rm(stateRootB, { recursive: true, force: true })
       await rm(appDir, { recursive: true, force: true })
     }
   })
@@ -557,6 +758,32 @@ describe("reserved marker filenames", () => {
       expect(readAppDataMarkerAt(join(root, encodeURIComponent(APP_ID)))?.appId).toBe(APP_ID)
       const listed = parseToolJson(await h.client.callTool({ name: "app_data_list", arguments: { appId: APP_ID } }))
       expect(listed.entries.map((e: { name: string }) => e.name)).toContain(APP_DATA_MARKER_FILE)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(appDir, { recursive: true, force: true })
+    }
+  })
+
+  it("the reservation is case-insensitive (a cased spelling is the same file on APFS)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cased-root-"))
+    const appDir = await mkdtemp(join(tmpdir(), "cased-app-"))
+    try {
+      initDataRoot(root)
+      const h = await harness({ root, appDir })
+      expect((await h.install()).ok).toBe(true)
+      const read = await h.client.callTool({
+        name: "app_data_read",
+        arguments: { appId: APP_ID, path: ".Agentproto-App-Data.JSON" },
+      })
+      expect(isError(read)).toBe(true)
+      expect(parseToolJson(read).error).toContain("reserved marker file")
+      const write = await h.client.callTool({
+        name: "app_data_write",
+        arguments: { appId: APP_ID, path: ".AGENTPROTO-DATA-ROOT.JSON", content: { forged: true } },
+      })
+      expect(isError(write)).toBe(true)
+      // The identity the guard trusts is untouched either way.
+      expect(readAppDataMarkerAt(join(root, encodeURIComponent(APP_ID)))?.appId).toBe(APP_ID)
     } finally {
       await rm(root, { recursive: true, force: true })
       await rm(appDir, { recursive: true, force: true })

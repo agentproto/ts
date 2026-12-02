@@ -309,6 +309,15 @@ export interface AppRegistry {
   setDataAvailabilityIssues(
     issues: readonly (Omit<AppRegistryIssue, "kind"> & { kind: "data-unavailable" | "data-missing" })[],
   ): void
+  /** Upsert ONE app's entry in the availability issue set without touching
+   *  any other app's (unlike {@link setDataAvailabilityIssues}, which the
+   *  audit uses to replace the whole set). The one immediate reporter is
+   *  `performInstall`: an install onto a root with no marker is not fatal,
+   *  and the app must show up as `data-unavailable` in `app_list` right
+   *  away, not only after the next audit/sweep pass. */
+  addDataAvailabilityIssue(
+    issue: Omit<AppRegistryIssue, "kind"> & { kind: "data-unavailable" | "data-missing" },
+  ): void
   /** Record that `appId`'s data (and/or state) root was verified and the app
    *  is initialized under it: sets `dataRootId` / `stateRootId` (AIP-53
    *  markers) on the record, in place, without disturbing any other field:
@@ -548,6 +557,12 @@ export function createAppRegistry(opts?: {
         ...reported.map(i => ({ ...i, kind: i.kind as "data-unavailable" | "data-missing" })),
       )
     },
+    addDataAvailabilityIssue(issue) {
+      for (let i = dataAvailabilityIssues.length - 1; i >= 0; i--) {
+        if (dataAvailabilityIssues[i]!.appId === issue.appId) dataAvailabilityIssues.splice(i, 1)
+      }
+      dataAvailabilityIssues.push({ ...issue, kind: issue.kind })
+    },
     markAppDataInitialized(appId, ids) {
       const idx = state.apps.findIndex(a => a.appId === appId)
       if (idx === -1) return undefined
@@ -572,9 +587,22 @@ export function createAppRegistry(opts?: {
       // A reinstall never loses the marker-scheme init state: the record is
       // fully replaced below, so the root identities are carried over from
       // the previous record exactly like `stateDir` (a bare reinstall keeps
-      // the app's data where it was, initialized under the same root).
-      const dataRootId = input.dataRootId ?? (idx === -1 ? undefined : state.apps[idx]!.dataRootId)
-      const stateRootId = input.stateRootId ?? (idx === -1 ? undefined : state.apps[idx]!.stateRootId)
+      // the app's data where it was, initialized under the same root) - but
+      // ONLY while the plane did not move. A dataDir (stateDir) that differs
+      // from the previous record's is a relocation, and the app was never
+      // initialized under the NEW dir's root: carrying the old root id
+      // forward would strand the app (every later guard call would compare
+      // the new root's marker against the stale id and refuse
+      // APP_DATA_UNAVAILABLE, with no code path to clear it). Dropping the
+      // id makes the relocation a first initialization of the new dir: the
+      // install's own init adopts a dir whose marker names this app under
+      // the new root (data moved with its marker), initializes an empty
+      // one, and refuses a foreign dir - the spec's relocation semantics.
+      const dataRootId =
+        input.dataRootId ??
+        (idx !== -1 && state.apps[idx]!.dataDir === input.dataDir ? state.apps[idx]!.dataRootId : undefined)
+      const stateRootId =
+        input.stateRootId ?? (idx !== -1 && state.apps[idx]!.stateDir === stateDir ? state.apps[idx]!.stateRootId : undefined)
       const record: InstalledApp = {
         ...input,
         ...(stateDir !== undefined ? { stateDir } : {}),

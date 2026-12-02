@@ -95,6 +95,19 @@ export function readAppDataMarkerAt(dataDir: string): AppDataMarker | undefined 
   return parseMarkerFile<AppDataMarker>(join(dataDir, APP_DATA_MARKER_FILE), ["appId", "rootId", "createdAt"])
 }
 
+/** Whether the app marker FILE exists in `dataDir` at all, whatever its
+ *  content. Together with {@link readAppDataMarkerAt} this tells the three
+ *  cases apart the read-mode guard needs: no file (a dir that was never
+ *  initialized), an unreadable file (a suspect marker) and a parseable one. */
+export function appMarkerFileExists(dataDir: string): boolean {
+  try {
+    statSync(join(dataDir, APP_DATA_MARKER_FILE))
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Write a marker file atomically (tmp + rename), creating the parent. */
 function writeMarkerFile(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true })

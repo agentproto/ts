@@ -106,7 +106,7 @@ import {
   type StagedApp,
 } from "./app-remote-install.js"
 import { appDataDir } from "./app-data.js"
-import { assertAppDataAvailable, auditAppDataAvailability } from "./app-data.js"
+import { appDataPlaneDir, assertAppDataAvailable, auditAppDataAvailability } from "./app-data.js"
 import { AppDataAvailabilityError } from "./app-data-markers.js"
 import { reconcileAppRunStatus } from "./app-run-liveness.js"
 import { compactWorkflowRunStatus } from "./orchestration-tools.js"
@@ -2059,7 +2059,17 @@ export async function performInstall(
     } catch (err) {
       if (err instanceof AppDataAvailabilityError) {
         if (err.code === "APP_DATA_CONFLICT") return { ok: false, error: `app_install: ${err.message}` }
-        // UNAVAILABLE: non-fatal - reported, never blocking the install.
+        // UNAVAILABLE: non-fatal - the install succeeds, but not silently:
+        // the issue lands on the registry NOW (the message names the
+        // init-root command) so `app_list` reports the app as
+        // data-unavailable right away instead of waiting for the boot/next
+        // sweep audit pass. The next audit re-reports it wholesale.
+        appRegistry.addDataAvailabilityIssue({
+          kind: "data-unavailable",
+          appId: record.appId,
+          dir: appDataPlaneDir(record, "data"),
+          problems: [err.message],
+        })
       } else {
         throw err
       }
@@ -2623,6 +2633,11 @@ export function createAppDataAvailabilitySweep(deps: {
           console.warn(`[app-data] availability sweep failed: ${err instanceof Error ? err.message : String(err)}`)
         })
       }, deps.intervalMs ?? APP_DATA_AVAILABILITY_SWEEP_INTERVAL_MS)
+      // Like every other gateway periodic (idle reap, retention, restart
+      // sweeps): the sweep must never hold the event loop open by itself -
+      // a short-lived process that builds a gateway without calling stop()
+      // would otherwise linger until the first tick.
+      timer.unref()
     },
     stop() {
       if (timer !== null) {

@@ -75,6 +75,7 @@ import {
   APP_DATA_MARKER_FILE,
   APP_DATA_ROOT_MARKER_FILE,
   AppDataAvailabilityError,
+  appMarkerFileExists,
   conflictMarkerError,
   findDataRootOf,
   missingDataError,
@@ -241,7 +242,10 @@ export async function assertAppDataAvailable(
       }
       return
     }
-    if (opts.mode === "read") return
+    if (opts.mode === "read") {
+      await assertNoForeignDataDir(app, target, root.marker.id)
+      return
+    }
     await initializeAppData(appRegistry, app, target, root)
     return
   }
@@ -264,6 +268,50 @@ function directoryExists(dir: string): boolean {
     return statSync(dir).isDirectory()
   } catch {
     return false
+  }
+}
+
+/** A read of a NEVER-initialized app's data plane still refuses a suspect
+ *  data dir (APP_DATA_CONFLICT), the same one a first initialization
+ *  refuses: the app was never initialized, so anything already in the dir
+ *  is somebody else's data. A missing or empty dir reads as empty (the
+ *  app's honest state), a marker naming this app under this root is the
+ *  app's own data a later write adopts, but an unreadable or foreign
+ *  marker, or a non-empty dir without one, is the exact silent mix-up the
+ *  markers exist to turn into a refusal - serving another app's files as
+ *  this one's would be the mix-up succeeding. */
+async function assertNoForeignDataDir(
+  app: InstalledApp,
+  dataDir: string,
+  rootId: string,
+): Promise<void> {
+  if (!directoryExists(dataDir)) return
+  const marker = readAppDataMarkerAt(dataDir)
+  if (marker !== undefined) {
+    if (marker.appId === app.appId && marker.rootId === rootId) return
+    throw conflictMarkerError(
+      app.appId,
+      dataDir,
+      marker.appId !== app.appId
+        ? `names app "${marker.appId}", not this app`
+        : `names root "${marker.rootId}", not the root it sits on ("${rootId}")`,
+    )
+  }
+  if (appMarkerFileExists(dataDir)) {
+    throw conflictMarkerError(app.appId, dataDir, "exists but cannot be read (it does not parse)")
+  }
+  let entries: string[]
+  try {
+    entries = await readdir(dataDir)
+  } catch {
+    return
+  }
+  if (entries.length > 0) {
+    throw conflictMarkerError(
+      app.appId,
+      dataDir,
+      `is missing while the directory is not empty (${entries.length} entr${entries.length === 1 ? "y" : "ies"})`,
+    )
   }
 }
 
@@ -318,7 +366,12 @@ async function initializeAppData(
  *  is marked). */
 export function assertNotReservedMarkerPath(relPath: string): void {
   const name = basename(normalize(relPath))
-  if (name === APP_DATA_ROOT_MARKER_FILE || name === APP_DATA_MARKER_FILE) {
+  // Case-insensitive on purpose: the plane may run on a case-insensitive
+  // filesystem (macOS APFS), where ".Agentproto-App-Data.JSON" and
+  // ".agentproto-app-data.json" name the SAME file - a cased compare would
+  // let an allowlisted writer reach the marker through its other spelling.
+  const lowered = name.toLowerCase()
+  if (lowered === APP_DATA_ROOT_MARKER_FILE || lowered === APP_DATA_MARKER_FILE) {
     throw new Error(
       `app-data: "${relPath}" resolves onto the reserved marker file "${name}" - marker files carry the ` +
         "identity the availability guard trusts and cannot be read or written through the data plane.",
