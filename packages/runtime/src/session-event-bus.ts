@@ -12,6 +12,7 @@ import { EventEmitter } from "node:events"
 import type { AgentPromptAnswers, AgentPromptField } from "@agentproto/acp"
 
 import type { ActivityRecord } from "./activity-projection.js"
+import type { AppEventUrgency } from "@agentproto/app"
 import type { SessionConfig } from "./session-config.js"
 import type { TaskStatus } from "./task-ledger.js"
 import type { SessionEndReason } from "./session-end-reason.js"
@@ -772,7 +773,7 @@ export interface SessionMessageEvent {
     /** @deprecated legacy value; the daemon emits `granted` for a stored `peer`. */
     | "peer"
   kind: "report" | "question" | "blocker" | "done" | "notice"
-  urgency: "fyi" | "next-turn" | "steer" | "interrupt"
+  urgency: AppEventUrgency
   delivered?: { via: "wait" | "steer" | "turn" | "interrupt" | "socket" | "inbox"; at: string; turnSeq?: number }
   ts: string
 }
