@@ -1283,6 +1283,12 @@ import { registerMemoryTools, resolveMemoryCaller } from "./memory-tools.js"
 import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory-stores.js"
 import { setAppDataPlan, configuredAppStateRoot } from "./app-data-plan.js"
 import { auditAppDataLocations } from "./app-data-location.js"
+import {
+  appBackupStatus,
+  setAppBackupPlan,
+  startAppBackupScheduler,
+  stopAppBackupScheduler,
+} from "./app-backup.js"
 import { respawnMemoryProjection } from "./memory-digest.js"
 import { buildRouteAwareLaunchConfig } from "./launch-config.js"
 import { registerToolHelpTool } from "./tool-help-mcp.js"
@@ -2953,6 +2959,14 @@ export async function createGateway(
   // once here, never re-read at call time. Unset leaves the
   // `AGENTPROTO_APP_DATA_ROOT` env var, then `<daemon dir>/app-data`.
   setAppDataPlan(daemonConfig.apps)
+  // AIP-53 backup hook (`apps.backup`): capture the operator's command,
+  // cadence and max age once here, then start the cadence loop. Restart-class
+  // and operator-only, exactly like the data plan above: `config_set` never
+  // writes it, and a change takes effect on the next daemon start. Reads the
+  // remembered last success from ~/.agentproto so `appBackup.stale` survives
+  // a restart.
+  setAppBackupPlan(daemonConfig.apps)
+  startAppBackupScheduler()
   const lfCreds = await makeEvalReporterCredsStore().read("langfuse").catch(() => null)
   const langfuseTracer = lfCreds
     ? langfuseSessionTracer({
@@ -4929,6 +4943,7 @@ export async function createGateway(
       appRegistryIssues: () => appRegistry.listIssues(),
       appRegistryRepairs: () => appRegistry.listRepairs(),
       ingressHealth: () => deliverySupervision.health(),
+      appBackup: () => appBackupStatus(),
       modelCooldowns: () => modelCooldowns.list(),
       accountHealth: () => summarizeAccountHealth(),
       pausedCronJobs: () =>
@@ -6213,6 +6228,7 @@ export async function createGateway(
       ingressHealth: () => deliverySupervision.health(),
       modelCooldowns: () => modelCooldowns.list(),
       sandboxSessions: () => sessions.sandboxSessionStats(),
+      appBackup: () => appBackupStatus(),
     },
     cronScheduler,
     routineRegistrar,
@@ -6777,6 +6793,8 @@ export async function createGateway(
       inboundEndpointStore.flushSync()
       // Stop the cron scheduler tick loop before sessions shut down.
       cronScheduler.shutdown()
+      // Stop the app-backup interval tick before shutdown.
+      stopAppBackupScheduler()
       // Flush completion-policy state before sessions shut down so
       // policies referencing live sessions are persisted with their
       // current status (not "killed" sessions).
