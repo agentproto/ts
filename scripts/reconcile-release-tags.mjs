@@ -27,9 +27,15 @@
  * (skipped if one already exists) using the package's own CHANGELOG.md
  * entry for that version, matching changesets/action's own format.
  *
+ * The Release workflow's publish job also uses it as THE tagger: `changeset
+ * publish` there only tags locally, and this script pushes the tags and
+ * creates the GitHub releases (`--after-publish` logs those without a
+ * warning, since they are expected).
+ *
  * Usage:
  *   node scripts/reconcile-release-tags.mjs
  *   node scripts/reconcile-release-tags.mjs --dry-run
+ *   node scripts/reconcile-release-tags.mjs --after-publish
  *
  * Env:
  *   GH_TOKEN or GITHUB_TOKEN — required (gh CLI + git push over https)
@@ -49,6 +55,11 @@ import { existsSync, readFileSync, readdirSync, appendFileSync, writeFileSync } 
 import path from 'node:path'
 
 const DRY_RUN = process.argv.includes('--dry-run')
+// The Release workflow's publish job tags through this script on purpose
+// (`changeset publish` only tags locally), so a missing tag right after a
+// publish is expected there: log it plainly instead of warning on every
+// package of the release.
+const AFTER_PUBLISH = process.argv.includes('--after-publish')
 
 function sh(cmd, opts = {}) {
   return execSync(cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts })
@@ -113,7 +124,11 @@ async function main() {
     const npmHasVersion = trySh(`npm view "${tag}" version`).ok
     if (!npmHasVersion) continue // never published (or not yet) — not ours to fix
 
-    console.log(`::warning::${tag} missing on remote despite being live on npm — recreating`)
+    console.log(
+      AFTER_PUBLISH
+        ? `${tag} is live on npm: tagging and releasing`
+        : `::warning::${tag} missing on remote despite being live on npm — recreating`,
+    )
     if (DRY_RUN) {
       console.log(`  (dry-run) would tag + push + release ${tag}`)
       continue

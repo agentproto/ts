@@ -29,11 +29,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false # never cancel a release in progress
 
+# No `id-token: write` here. The publish job is the only one that gets it: with
+# npm trusted publishing (NPM_PUBLISH_MODE=oidc) an OIDC token IS the npm
+# publish credential, so any step holding that permission could publish. The
+# post-release job runs LLM agents with shell access and must never hold it.
+# scripts/release-workflow.test.mjs fails if this changes.
 permissions:
   contents: write # create tags + GitHub releases
   pull-requests: write # open "Version Packages" PR
   statuses: write # stamp "Agentic review" on the Version Packages PR head
-  id-token: write # npm provenance attestation
 
 jobs:
   # Most pushes to main release nothing: no changeset is pending and every
@@ -88,23 +92,17 @@ jobs:
             echo "event=$EVENT changesets-pending=${CHANGESETS:-unknown} unpublished=${UNPUBLISHED:-unknown}: running the release job."
           fi
 
-  release:
-    name: Version or publish
+  # Opens or updates the "Version Packages" PR when changesets are pending.
+  # It never publishes (changesets/action gets no `publish` input): publishing
+  # is the publish job's alone, whatever the state of the changesets.
+  version:
+    name: Version Packages PR
     needs: gate
-    # Skip only when the gate explicitly said "nothing to release". If the gate
-    # itself failed (runner, setup step), release anyway: never skip when unsure.
-    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run == 'true') }}
+    # Only a pending changeset gives this job something to do. Runs when the
+    # gate is unsure (failed, or its changeset check gave no answer).
+    if: ${{ !cancelled() && (needs.gate.result != 'success' || (needs.gate.outputs.run == 'true' && needs.gate.outputs.changesets != 'false')) }}
     runs-on: ubuntu-latest
-    # Must cover the worst case of BOTH LLM ladders running every lane to its
-    # own ceiling. Notes: cloud-primary 45 + free 20 + free-fallback 20 +
-    # sonnet-fallback 20 = 105. Docs: the same shape = 105. 210 total, plus the
-    # non-LLM release work (install, publish, vsce) — so the job cap is 300,
-    # comfortably above 210, or a pathological run is killed mid-ladder and
-    # never reaches the final honest-red notes gate below.
-    timeout-minutes: 300
-    env:
-      AGENT_RELEASE_NOTES_PRESETS: ${{ vars.AGENT_RELEASE_NOTES_PRESETS }}
-      AGENT_DOCS_CHECK_PRESETS: ${{ vars.AGENT_DOCS_CHECK_PRESETS }}
+    timeout-minutes: 30
     steps:
       - name: Checkout (full history for changesets)
         uses: actions/checkout@v5
@@ -119,104 +117,25 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: 22
-          registry-url: 'https://registry.npmjs.org'
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # A pending changeset means changesets/action below only runs
-      # `changeset version` and updates the Version Packages PR: nothing is
-      # published, nothing needs dist/. That is almost every push, and the
-      # cold build cost ~6 min each time. Build only when this run may
-      # publish (no pending changeset, gate unsure, or a forced backfill).
-      # The turbo remote cache is the one CI fills, so unchanged packages
-      # are cache hits. If a version-mode run still has to publish (missed
-      # versions, reconciled tags), the deferred build steps below build then.
-      - name: Build all packages
-        id: build
-        if: ${{ needs.gate.outputs.changesets != 'true' || inputs.force_post_release_steps == true }}
-        run: pnpm build
-        env:
-          TURBO_API: https://turbo-cache.agentik.net
-          TURBO_TEAM: agentproto-ts
-          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-
-      # Last gate before `changeset publish`: no published file (source map
-      # contents included) may carry an absolute local path or a user name.
-      - name: Check published files for local absolute paths
-        if: ${{ steps.build.outcome == 'success' }}
-        run: node scripts/check-published-paths.mjs
-
-      # Also last before publish: a published package may only import (in
-      # its JS or its .d.ts) @agentproto/* packages npm installs next to it.
-      # A private one must be bundled; an undeclared one is missing at runtime.
-      - name: Check bundle externals
-        if: ${{ steps.build.outcome == 'success' }}
-        run: node scripts/check-bundle-externals.mjs
-
-      # Name the two npm-side failures before `changeset publish` hides them
-      # behind E404s: a token npm no longer accepts (granular write tokens
-      # expire after 90 days at most; the 2026-11-30 failures, E404 on 104
-      # existing packages, were exactly that), and public package names never
-      # published (creating a name may need a staged first version approved
-      # on npmjs.com). `npm whoami` retries so one network blip doesn't block
-      # a release.
-      - name: Check npm auth and new package names
-        if: ${{ steps.build.outcome == 'success' }}
-        run: |
-          ok=false
-          for attempt in 1 2 3; do
-            if npm whoami >/dev/null 2>&1; then ok=true; break; fi
-            sleep $((attempt * 5))
-          done
-          if [ "$ok" != true ]; then
-            echo "::error::npm rejected NPM_TOKEN (npm whoami failed 3 times). Granular write tokens expire after at most 90 days: renew the NPM_TOKEN secret."
-            exit 1
-          fi
-          node scripts/list-unpublished-packages.mjs --new-names
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      # changesets/action does one of two things depending on state:
-      #
-      # A) Pending changesets exist → opens (or updates) a "Version Packages"
-      #    PR that bumps versions + regenerates CHANGELOGs.
-      #
-      # B) No pending changesets (i.e. the "Version Packages" PR was just
-      #    merged) → publishes every package whose version isn't yet on npm
-      #    and creates a GitHub release per package.
-      # The publish step pushes ~100 git tags back-to-back on a big release,
-      # and GitHub's ref-write path has answered HTTP 429 mid-burst
-      # (2026-09-29, run 36603549866), failing the step even though the
-      # reconcile step below repaired the tags on the next run. We wrap the
-      # publish command in a bounded retry (scripts/publish-with-retry.mjs,
-      # up to 3 attempts with backoff on transient signatures: HTTP 429,
-      # "fatal error in commit_refs", "remote rejected", sideband disconnect).
-      # A retry is safe because `changeset publish` is idempotent — it skips
-      # versions already on npm — and the reconcile step repairs tags, so a
-      # re-run converges instead of double-publishing. Non-transient failures
-      # exit immediately with the original exit code.
-      - name: Version or publish
+      - name: Version Packages PR
         id: changesets
         uses: changesets/action@v1
         with:
           version: pnpm changeset version
-          publish: node scripts/publish-with-retry.mjs
           commit: 'chore(release): version packages'
           title: 'chore(release): version packages'
-          createGithubReleases: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # NPM_TOKEN must be a granular access token with "Bypass 2FA"
-          # scoped to the @agentproto org. Set it in the repo's Secrets.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_PROVENANCE: 'true'
 
       # changesets/action drops EVERY per-package changelog from the "Version
       # Packages" PR body once the rendered body crosses GitHub's 65 536-char
-      # cap — #1072 (241 files, 60 packages) shipped with bare headings and
-      # "omitted … exceeds the size limit", nothing to review. Re-post the
+      # cap: #1072 (241 files, 60 packages) shipped with bare headings and
+      # "omitted ... exceeds the size limit", nothing to review. Re-post the
       # full changelog as marker-tagged comments (chunked under the comment
       # cap, updated in place on every run, removed when the body wasn't
       # truncated). continue-on-error: reviewability bonus on top of an
@@ -270,74 +189,238 @@ jobs:
           done
           echo "::warning::failed to post 'Agentic review' on PR #$PR_NUMBER after 3 attempts — merge it with the ruleset bypass"
 
-      # changesets/action publishes ONLY when no changeset is pending. A
-      # changeset that lands on main between the "Version Packages" PR being
-      # opened and merged (the automated catalog sync does this constantly:
-      # #1731 at 15:45:33, version PR #1730 merged 15:46:43 on 2026-10-06;
-      # same shape the night before with #1688/#1687) makes the post-merge run
-      # open a NEW version PR instead — and the already-versioned packages
-      # never reach npm (cli stuck at 1.10.0 while main was at 1.11.0). So when
-      # the action did not publish, publish whatever main carries that npm
-      # doesn't have. Safe because `changeset publish` skips versions already
-      # on npm, and because the comparison is main's own package.json versions:
-      # the action leaves the checkout on its `changeset-release/main` branch
-      # (bumped, unmerged versions), so we first return to the pushed commit.
-      # The pre-check makes the usual run (nothing unpublished) a no-op without
-      # a build. Tags and GitHub releases for what this publishes are created by
-      # the reconcile step below (changeset publish only tags locally here);
-      # its `recovered=true` and this step's success both open the post-
-      # release steps.
-      - name: Check for versions on main missing from npm
-        id: unpublished
-        if: ${{ !cancelled() && steps.changesets.outcome == 'success' && steps.changesets.outputs.published != 'true' }}
+  # Publishes every version on main that npm does not have yet, then tags and
+  # releases it on GitHub (scripts/reconcile-release-tags.mjs). This is the
+  # only job with `id-token: write`, and it runs no LLM step.
+  #
+  # NPM_PUBLISH_MODE (repo variable) picks the npm credential:
+  #   token (default) - the NPM_TOKEN secret, a granular token with bypass 2FA.
+  #                     Granular tokens lose direct publish in January 2027.
+  #   oidc            - npm trusted publishing: no stored secret. Needs a
+  #                     trusted publisher on every package, bound to this
+  #                     workflow file and the `npm-publish` environment
+  #                     (scripts/npm-trust-setup.mjs), and npm >= 11.15.
+  #   stage           - reserved for staged publishing with one batch approval
+  #                     on npmjs.com; refused until it is implemented.
+  # Plan: .plans/npm-publishing-2027/PLAN.md in agentik-studio.
+  publish:
+    name: Publish to npm
+    needs: gate
+    # Skip only when the gate explicitly said "nothing to release". If the gate
+    # itself failed (runner, setup step), run anyway: never skip when unsure.
+    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run == 'true') }}
+    # Always a GitHub-hosted runner, never a self-hosted label: npm accepts
+    # OIDC and builds provenance only from GitHub-hosted runners.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # In oidc/stage mode the trusted publisher on npm is bound to this
+    # environment, so no other job, branch or workflow can mint a publish
+    # token. Token mode runs without one (the environment is created only
+    # when trusted publishing is switched on).
+    environment: ${{ (vars.NPM_PUBLISH_MODE == 'oidc' || vars.NPM_PUBLISH_MODE == 'stage') && 'npm-publish' || '' }}
+    permissions:
+      contents: write # push release tags, create GitHub releases
+      id-token: write # npm provenance; in oidc mode also the publish credential
+    outputs:
+      published: ${{ steps.publish.outcome == 'success' }}
+      recovered: ${{ steps.reconcile.outputs.recovered }}
+    env:
+      NPM_PUBLISH_MODE: ${{ vars.NPM_PUBLISH_MODE || 'token' }}
+      PENDING_FILE: ${{ github.workspace }}/../npm-pending.txt
+    steps:
+      - name: Check NPM_PUBLISH_MODE
         run: |
-          git checkout --force --detach "$GITHUB_SHA"
-          node scripts/list-unpublished-packages.mjs
+          case "$NPM_PUBLISH_MODE" in
+            token|oidc) echo "npm publish mode: $NPM_PUBLISH_MODE" ;;
+            stage)
+              echo "::error::NPM_PUBLISH_MODE=stage is not implemented yet. Set it back to oidc or token."
+              exit 1 ;;
+            *)
+              echo "::error::Unknown NPM_PUBLISH_MODE '$NPM_PUBLISH_MODE' (expected token, oidc or stage)."
+              exit 1 ;;
+          esac
 
-      # Version mode skipped the build above; publishing needs dist/.
-      - name: Build all packages (deferred, missed versions to publish)
-        id: build-deferred
-        if: ${{ !cancelled() && steps.unpublished.outputs.pending == 'true' && steps.build.outcome == 'skipped' }}
-        run: |
-          pnpm build
-          node scripts/check-published-paths.mjs
-          node scripts/check-bundle-externals.mjs
+      - name: Checkout (full history for tags)
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        # version read from packageManager field in package.json
+
+      # registry-url makes setup-node write an .npmrc that reads
+      # NODE_AUTH_TOKEN. Only token mode wants that: in oidc mode a configured
+      # token would be a silent fallback when a trusted publisher is missing.
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          registry-url: ${{ (vars.NPM_PUBLISH_MODE || 'token') == 'token' && 'https://registry.npmjs.org' || '' }}
+          cache: pnpm
+
+      # The list this run must publish. publish-with-retry and the checks
+      # below all work from it. Fails open: an unknown registry answer counts
+      # as unpublished, and `changeset publish` skips what npm already has.
+      - name: Which versions on main are missing from npm?
+        id: unpublished
+        run: node scripts/list-unpublished-packages.mjs | tee "$PENDING_FILE"
+
+      - name: Install dependencies
+        if: ${{ steps.unpublished.outputs.pending == 'true' }}
+        run: pnpm install --frozen-lockfile
+
+      - name: Build all packages
+        if: ${{ steps.unpublished.outputs.pending == 'true' }}
+        run: pnpm build
         env:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
 
-      - name: Publish versions the changesets action skipped
-        id: publish-missed
-        if: ${{ !cancelled() && steps.unpublished.outputs.pending == 'true' }}
+      # Last gate before `changeset publish`: no published file (source map
+      # contents included) may carry an absolute local path or a user name.
+      - name: Check published files for local absolute paths
+        if: ${{ steps.unpublished.outputs.pending == 'true' }}
+        run: node scripts/check-published-paths.mjs
+
+      # Also last before publish: a published package may only import (in
+      # its JS or its .d.ts) @agentproto/* packages npm installs next to it.
+      # A private one must be bundled; an undeclared one is missing at runtime.
+      - name: Check bundle externals
+        if: ${{ steps.unpublished.outputs.pending == 'true' }}
+        run: node scripts/check-bundle-externals.mjs
+
+      # Token mode. Name the two npm-side failures before `changeset publish`
+      # hides them behind E404s: a token npm no longer accepts (granular write
+      # tokens expire after at most 90 days; the 2026-11-30 failures, E404 on
+      # 104 existing packages, were exactly that), and public package names
+      # never published (creating a name may need a staged first version
+      # approved on npmjs.com). `npm whoami` retries so one network blip
+      # doesn't block a release.
+      - name: Check npm auth and new package names (token)
+        if: ${{ steps.unpublished.outputs.pending == 'true' && env.NPM_PUBLISH_MODE == 'token' }}
+        run: |
+          ok=false
+          for attempt in 1 2 3; do
+            if npm whoami >/dev/null 2>&1; then ok=true; break; fi
+            sleep $((attempt * 5))
+          done
+          if [ "$ok" != true ]; then
+            echo "::error::npm rejected NPM_TOKEN (npm whoami failed 3 times). Granular write tokens expire after at most 90 days: renew the NPM_TOKEN secret, or switch to trusted publishing (NPM_PUBLISH_MODE=oidc)."
+            exit 1
+          fi
+          node scripts/list-unpublished-packages.mjs --new-names
+        env:
+          NODE_AUTH_TOKEN: ${{ (vars.NPM_PUBLISH_MODE || 'token') == 'token' && secrets.NPM_TOKEN || '' }}
+
+      # Trusted publishing needs npm >= 11.5.1 (11.15 for staged publish);
+      # Node 22 ships npm 10. pnpm 10 hands `pnpm publish` to this npm.
+      - name: Install npm 11 (oidc)
+        if: ${{ steps.unpublished.outputs.pending == 'true' && env.NPM_PUBLISH_MODE == 'oidc' }}
+        run: npm install --global npm@^11.15.0
+
+      # `npm whoami` cannot work without a stored token. Instead: GitHub-hosted
+      # runner, id-token permission, npm version, no stored token, matching
+      # repository fields, and an OIDC token exchange per package about to be
+      # published (the call npm makes at publish time, without publishing).
+      # Fails before any publish when the setup is wrong for every package;
+      # a refusal for some packages is reported on each and the post-publish
+      # check below turns the job red.
+      - name: Check npm trusted publishing (oidc)
+        if: ${{ steps.unpublished.outputs.pending == 'true' && env.NPM_PUBLISH_MODE == 'oidc' }}
+        run: |
+          node scripts/check-npm-oidc.mjs --packages-file "$PENDING_FILE"
+          node scripts/list-unpublished-packages.mjs --new-names
+
+      # The publish wraps `changeset publish` in a bounded retry
+      # (scripts/publish-with-retry.mjs, up to 3 attempts with backoff on
+      # transient signatures: HTTP 429, "fatal error in commit_refs", "remote
+      # rejected", sideband disconnect). A retry is safe because `changeset
+      # publish` is idempotent: it skips versions already on npm. It only tags
+      # locally; the reconcile step below pushes the tags and creates the
+      # per-package GitHub releases. Non-transient failures exit immediately.
+      - name: Publish
+        id: publish
+        if: ${{ steps.unpublished.outputs.pending == 'true' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           node scripts/publish-with-retry.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ (vars.NPM_PUBLISH_MODE || 'token') == 'token' && secrets.NPM_TOKEN || '' }}
           NPM_CONFIG_PROVENANCE: 'true'
 
-      # changesets/action pushes one git tag per published package,
-      # sequentially, in a single burst — pushing ~100 tags back-to-back in
-      # a few seconds has hit GitHub's ref-write path hard enough to reject
-      # a chunk of them with "fatal error in commit_refs" (2026-07-16, the
-      # #289 release: 15 of 98 tag pushes rejected — transient, GitHub-side,
-      # not a bug in what we're pushing). changesets/action then exits
-      # non-zero, which fails this step and skips everything below even
-      # though every package had already published to npm fine. This step
-      # reconciles: any package live on npm without a matching tag gets one,
-      # retried with backoff (see scripts/reconcile-release-tags.mjs for the
-      # full account). `if: always()` so it runs and recovers regardless of
-      # whether the step above fully succeeded.
-      - name: Reconcile tags with npm-published versions
+      # Tags + GitHub releases for every package live on npm without a tag on
+      # the remote: the ones this run published, and any an earlier run left
+      # behind (GitHub has rejected tag bursts mid-push: "fatal error in
+      # commit_refs", 2026-07-16, 15 of 98). `recovered=true` when it created
+      # any, which opens the post-release job. `if: always()` so it also
+      # repairs after a failed publish.
+      - name: Tag and release what npm has
         id: reconcile
         if: always()
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/reconcile-release-tags.mjs
+        run: node scripts/reconcile-release-tags.mjs --after-publish
+
+      # Red when a version this run had to publish is still not on npm after
+      # the registry has had time to settle, or was published without a
+      # provenance attestation. A credential that npm refused (expired token,
+      # missing or expired trusted publisher) ends here at the latest.
+      - name: Check that npm has every version (with provenance)
+        if: ${{ always() && steps.publish.outcome != 'skipped' }}
+        run: node scripts/check-npm-published.mjs --packages-file "$PENDING_FILE" --require-provenance
+
+
+  # Everything after a publish: VS Code extension, skill-pack zips, LLM release
+  # notes, LLM docs check. Separate from the publish job so the LLM agents
+  # (shell access, third-party models) never run where an npm publish
+  # credential (NPM_TOKEN or an OIDC token) is reachable.
+  post-release:
+    name: Post-release (VS Code, skill packs, notes, docs)
+    needs: [gate, publish]
+    if: ${{ !cancelled() && (needs.publish.outputs.published == 'true' || needs.publish.outputs.recovered == 'true' || inputs.force_post_release_steps == true) }}
+    runs-on: ubuntu-latest
+    # Must cover the worst case of BOTH LLM ladders running every lane to its
+    # own ceiling. Notes: cloud-primary 45 + free 20 + free-fallback 20 +
+    # sonnet-fallback 20 = 105. Docs: the same shape = 105. 210 total, plus
+    # install, build and vsce, so the job cap is 300, comfortably above 210, or
+    # a pathological run is killed mid-ladder and never reaches the final
+    # honest-red notes gate below.
+    timeout-minutes: 300
+    env:
+      AGENT_RELEASE_NOTES_PRESETS: ${{ vars.AGENT_RELEASE_NOTES_PRESETS }}
+      AGENT_DOCS_CHECK_PRESETS: ${{ vars.AGENT_DOCS_CHECK_PRESETS }}
+    steps:
+      - name: Checkout (full history and the tags the publish job pushed)
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        # version read from packageManager field in package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The VS Code extension and the skill-pack zips are built artifacts.
+      # The turbo remote cache is the one the publish job just filled.
+      - name: Build all packages
+        run: pnpm build
+        env:
+          TURBO_API: https://turbo-cache.agentik.net
+          TURBO_TEAM: agentproto-ts
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
 
       # packages/vscode also gets a dev-build VSIX on every push that touches
       # it (.github/workflows/vscode-release.yml) — that one rides the
@@ -352,18 +435,8 @@ jobs:
       # packages/vscode hasn't changed since the last such release, so a
       # release batch that doesn't touch the extension doesn't produce a
       # duplicate, identical vsix.
-      # The post-release steps below package the VS Code extension and attach
-      # built skill-pack zips: build first if this run has not built yet.
-      - name: Build all packages (deferred, post-release steps)
-        if: always() && steps.build.outcome == 'skipped' && steps.build-deferred.outcome != 'success' && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
-        run: pnpm build
-        env:
-          TURBO_API: https://turbo-cache.agentik.net
-          TURBO_TEAM: agentproto-ts
-          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-
       - name: Package + publish VS Code extension
-        if: always() && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
@@ -427,7 +500,7 @@ jobs:
       # existing, since a given run may not have published either — or only
       # one — of them.
       - name: Attach skill-pack bundles to their GitHub releases
-        if: always() && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -470,28 +543,28 @@ jobs:
       # the final gate below is the one honest red.
       - name: Resolve release-notes agent chain
         id: release-agent
-        if: always() && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always()
         env:
           AGENT_BACKEND: ${{ inputs.agent_backend != 'auto' && inputs.agent_backend || '' }}
         run: node scripts/resolve-agent-action.mjs release-notes --github-output
 
       - name: Resolve docs-check agent chain
         id: docs-agent
-        if: always() && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always()
         env:
           AGENT_BACKEND: ${{ inputs.agent_backend != 'auto' && inputs.agent_backend || '' }}
         run: node scripts/resolve-agent-action.mjs docs-check --github-output
 
       - name: Install OpenCode runtime for free release agents
-        if: always() && (steps.release-agent.outputs.free_primary_model != '' || steps.docs-agent.outputs.free_primary_model != '') && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always() && (steps.release-agent.outputs.free_primary_model != '' || steps.docs-agent.outputs.free_primary_model != '')
         run: npm install --global opencode-ai@1.19.0
 
       - name: Install Claude Code Cloud runtime
-        if: always() && (steps.release-agent.outputs.has_cloud == 'true' || steps.docs-agent.outputs.has_cloud == 'true') && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always() && (steps.release-agent.outputs.has_cloud == 'true' || steps.docs-agent.outputs.has_cloud == 'true')
         run: npm install --global @anthropic-ai/claude-code@2.1.300
 
       - name: Trust this disposable checkout for Claude Cloud
-        if: always() && (steps.release-agent.outputs.has_cloud == 'true' || steps.docs-agent.outputs.has_cloud == 'true') && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always() && (steps.release-agent.outputs.has_cloud == 'true' || steps.docs-agent.outputs.has_cloud == 'true')
         run: |
           node -e '
             const fs=require("fs"), os=require("os"), path=require("path");
@@ -504,7 +577,7 @@ jobs:
 
       - name: Generate and publish release notes (Claude Cloud primary)
         id: notes-cloud-primary
-        if: always() && steps.release-agent.outputs.backend == 'claude-cloud' && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always() && steps.release-agent.outputs.backend == 'claude-cloud'
         continue-on-error: true
         timeout-minutes: 45
         env:
@@ -522,7 +595,7 @@ jobs:
 
       - name: Release notes posted? (after Claude Cloud primary)
         id: notes-check-cloud-primary
-        if: always() && steps.release-agent.outputs.backend == 'claude-cloud' && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always() && steps.release-agent.outputs.backend == 'claude-cloud'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -535,7 +608,7 @@ jobs:
 
       - name: Generate agentic release notes (OpenCode free)
         id: notes-1
-        if: always() && steps.release-agent.outputs.free_primary_model != '' && steps.notes-check-cloud-primary.outputs.posted != 'true' && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always() && steps.release-agent.outputs.free_primary_model != '' && steps.notes-check-cloud-primary.outputs.posted != 'true'
         continue-on-error: true
         timeout-minutes: 20
         run: node scripts/release-notes.mjs
@@ -547,7 +620,7 @@ jobs:
 
       - name: Release notes posted? (after OpenCode free)
         id: notes-check-1
-        if: always() && steps.release-agent.outputs.free_primary_model != '' && steps.notes-check-cloud-primary.outputs.posted != 'true' && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always() && steps.release-agent.outputs.free_primary_model != '' && steps.notes-check-cloud-primary.outputs.posted != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -561,7 +634,7 @@ jobs:
       - name: Generate agentic release notes (OpenCode free fallback)
         id: notes-2
         if:
-          always() && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true) &&
+          always() &&
           steps.release-agent.outputs.free_fallback_model != '' &&
           steps.notes-check-cloud-primary.outputs.posted != 'true' &&
           steps.notes-check-1.outputs.posted != 'true'
@@ -577,7 +650,7 @@ jobs:
       - name: Release notes posted? (after OpenCode free fallback)
         id: notes-check-2
         if:
-          always() && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true) &&
+          always() &&
           steps.release-agent.outputs.free_fallback_model != '' &&
           steps.notes-check-1.outputs.posted != 'true'
         continue-on-error: true
@@ -595,7 +668,7 @@ jobs:
       # but it does run local inference. The Agent SDK bundles its own CLI.
       - name: Generate agentic release notes (Claude Sonnet fallback)
         id: notes-3
-        if: always() && steps.notes-check-cloud-primary.outputs.posted != 'true' && steps.notes-check-1.outputs.posted != 'true' && steps.notes-check-2.outputs.posted != 'true' && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always() && steps.notes-check-cloud-primary.outputs.posted != 'true' && steps.notes-check-1.outputs.posted != 'true' && steps.notes-check-2.outputs.posted != 'true'
         continue-on-error: true
         timeout-minutes: 20
         run: node scripts/release-notes.mjs
@@ -606,7 +679,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Release notes posted? (final gate)
-        if: always() && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -637,7 +710,7 @@ jobs:
       # scripts/lib/bounded-child.test.mjs checks it.
       - name: Check docs for release drift (Claude Cloud primary)
         id: docs-cloud-primary
-        if: always() && steps.docs-agent.outputs.backend == 'claude-cloud' && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always() && steps.docs-agent.outputs.backend == 'claude-cloud'
         continue-on-error: true
         timeout-minutes: 45
         env:
@@ -655,7 +728,7 @@ jobs:
 
       - name: Check docs for release drift (OpenCode free)
         id: docs-1
-        if: always() && steps.docs-agent.outputs.free_primary_model != '' && steps.docs-cloud-primary.outputs.status != 'ok' && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always() && steps.docs-agent.outputs.free_primary_model != '' && steps.docs-cloud-primary.outputs.status != 'ok'
         continue-on-error: true
         timeout-minutes: 20
         run: node scripts/docs-check.mjs
@@ -666,7 +739,7 @@ jobs:
       - name: Check docs for release drift (OpenCode free fallback)
         id: docs-2
         if:
-          always() && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true) &&
+          always() &&
           steps.docs-agent.outputs.free_fallback_model != '' &&
           steps.docs-cloud-primary.outputs.status != 'ok' &&
           steps.docs-1.outputs.status != 'ok'
@@ -680,7 +753,7 @@ jobs:
 
       - name: Check docs for release drift (Claude Sonnet fallback)
         id: docs-3
-        if: always() && steps.docs-cloud-primary.outputs.status != 'ok' && steps.docs-1.outputs.status != 'ok' && steps.docs-2.outputs.status != 'ok' && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always() && steps.docs-cloud-primary.outputs.status != 'ok' && steps.docs-1.outputs.status != 'ok' && steps.docs-2.outputs.status != 'ok'
         continue-on-error: true
         timeout-minutes: 20
         run: node scripts/docs-check.mjs
@@ -692,7 +765,7 @@ jobs:
 
       - name: Detect docs drift
         id: docs-drift
-        if: always() && (steps.changesets.outputs.published == 'true' || steps.publish-missed.outcome == 'success' || steps.reconcile.outputs.recovered == 'true' || inputs.force_post_release_steps == true)
+        if: always()
         run: |
           if git diff --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
