@@ -773,7 +773,7 @@ export interface SessionMessageEvent {
     /** @deprecated legacy value; the daemon emits `granted` for a stored `peer`. */
     | "peer"
   kind: "report" | "question" | "blocker" | "done" | "notice"
-  urgency: AppEventUrgency
+  urgency: "fyi" | "next-turn" | "steer" | "interrupt"
   delivered?: { via: "wait" | "steer" | "turn" | "interrupt" | "socket" | "inbox"; at: string; turnSeq?: number }
   ts: string
 }
@@ -1399,7 +1399,7 @@ export interface AppEvent {
   /** The emitter's `eventId` (AIP-76 envelope), when it sent one. */
   eventId?: string
   /** The declaring app's `urgency` for this event (default `next-turn`). */
-  urgency: "fyi" | "next-turn" | "steer" | "interrupt"
+  urgency: AppEventUrgency
   data: unknown
   ts: string
 }
