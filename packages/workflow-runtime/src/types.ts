@@ -262,7 +262,7 @@ export interface SuspendStep {
   /** Give up waiting after this many ms (AIP-15 `resume.timeout_ms`). */
   timeoutMs?: number
   /** What a timeout does (AIP-15 `resume.on_timeout`): `fail` (default) fails
-   *  the step; any other value lets the run continue with a `timedOut` marker
+   *  the step; `continue` lets the run continue with a `timedOut` marker
    *  bound under the step id. */
   onTimeout?: string
 }

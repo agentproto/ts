@@ -1034,6 +1034,11 @@ function compileStep(step: any, ctx: Ctx): RunStep {
 
     case "suspend": {
       const resume = f<{ on: string[]; timeout_ms?: number; on_timeout?: string }>(step, "resume")
+      if (resume.on_timeout !== undefined && resume.on_timeout !== "fail" && resume.on_timeout !== "continue") {
+        throw new WorkflowCompileError(
+          `suspend step '${id}': unknown on_timeout '${resume.on_timeout}' (expected 'fail' or 'continue')`,
+        )
+      }
       return {
         kind: "suspend",
         id,

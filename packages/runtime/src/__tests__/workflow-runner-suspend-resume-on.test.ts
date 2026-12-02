@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { join, dirname } from "node:path"
-import { fileURLToPath } from "node:url"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { createWorkflowRunner } from "../workflow-runner.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
@@ -10,8 +10,6 @@ import type { AgentAdapterResolver } from "../http-server.js"
 
 // AIP-15 `kind: suspend`: the run resumes on an event matching `resume.on`,
 // and `timeout_ms` / `on_timeout` bound the wait.
-
-const inRootTmpBase = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "node_modules")
 
 const registry = { spawn: vi.fn(), kill: vi.fn(), forget: vi.fn(), shutdown: vi.fn() } as unknown as SessionsRegistry
 const adapter = vi.fn() as unknown as AgentAdapterResolver
@@ -22,7 +20,7 @@ describe("WorkflowRunner suspend step: resume.on matching and timeout", () => {
   const runners: ReturnType<typeof createWorkflowRunner>[] = []
 
   beforeEach(() => {
-    tmpDir = mkdtempSync(join(inRootTmpBase, ".workflow-suspend-on-test-"))
+    tmpDir = mkdtempSync(join(tmpdir(), "workflow-suspend-on-test-"))
     bus = createSessionEventBus()
   })
   afterEach(async () => {
@@ -89,18 +87,6 @@ steps:
     expect(runner.status(runId)?.awaitingSuspend).toBeUndefined()
   })
 
-  it("an app event resumes on `app:<appId>/<name>` and not on another name", async () => {
-    const { runner, runId } = await startSuspend(`{ on: ["app:@acme/game/run-ended"] }`)
-
-    bus.emit({ type: "app:event", appId: "@acme/game", name: "other", eventId: "e1", data: {} } as never)
-    await settle()
-    expect(runner.status(runId)?.status).toBe("awaiting-input")
-
-    bus.emit({ type: "app:event", appId: "@acme/game", name: "run-ended", eventId: "e2", data: {} } as never)
-    await settle()
-    expect(runner.status(runId)?.status).toBe("done")
-  })
-
   it("timeout_ms with on_timeout: fail fails the run once, and a later event is ignored", async () => {
     const { runner, runId } = await startSuspend(`{ on: ["session:exited"], timeout_ms: 60, on_timeout: "fail" }`)
     const resumed: string[] = []
@@ -128,5 +114,32 @@ steps:
     bus.emit({ type: "session:exited", sessionId: "s1", ts: "t" } as never)
     await new Promise((r) => setTimeout(r, 300))
     expect(runner.status(runId)?.status).toBe("done")
+  })
+
+  it("a suspend reloaded from the store with an expired deadline times out right away", async () => {
+    const persistPath = join(tmpDir, "workflow-runs.json")
+    const since = new Date(Date.now() - 10_000).toISOString()
+    writeFileSync(
+      persistPath,
+      JSON.stringify([
+        {
+          runId: "wfrun_expired1",
+          workflowId: "wait-wf",
+          status: "awaiting-input",
+          startedAt: since,
+          stages: [{ index: 0, status: "running", steps: [{ index: 0, label: "wait", status: "running" }] }],
+          result: { sessionIds: [] },
+          awaitingSuspend: { stepId: "wait", on: ["session:exited"], since, timeoutMs: 1000, onTimeout: "fail" },
+        },
+      ]),
+      "utf8",
+    )
+    const runner = createWorkflowRunner({ registry, sessionEvents: bus, resolveAgentAdapter: adapter, persistPath })
+    runners.push(runner)
+    await new Promise((r) => setTimeout(r, 50))
+    const run = runner.status("wfrun_expired1")
+    expect(run?.status).toBe("failed")
+    expect(run?.error).toMatch(/timed out/)
+    expect(run?.awaitingSuspend).toBeUndefined()
   })
 })

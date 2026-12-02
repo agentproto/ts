@@ -204,7 +204,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
         {
           label: "Resume a suspend step with a payload",
           args: { runId: "run_0196a1b2", payload: { environment: "staging" } },
-          outcome: "The parked `suspend` step receives the payload (see `awaitingSuspend` in `workflow_status`). A step also resumes by itself, with `{eventName, eventPayload}`, when an event named in its `resume.on` arrives, and `timeout_ms` / `on_timeout` bound the wait (`fail` by default).",
+          outcome: "The parked `suspend` step receives the payload (see `awaitingSuspend` in `workflow_status`). A step also resumes by itself when an event whose name is in its `resume.on` arrives: matching is by event name only, with no run or session correlation, so every run waiting on that name resumes. The step output is `{eventName, eventPayload}` (`eventPayload` is the event's `data`, or the event without `type` and `ts`). `timeout_ms` bounds the wait: `on_timeout: fail` (default) fails the step, `continue` binds `{timedOut: true, onTimeout: \"continue\"}` instead. After a daemon restart the deadline is re-armed and fails the run.",
         },
         {
           label: "Answer an escalated agent question",

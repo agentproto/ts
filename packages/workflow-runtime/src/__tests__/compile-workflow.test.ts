@@ -1974,4 +1974,17 @@ describe("compileWorkflow suspend step (AIP-15 resume.on)", () => {
       onTimeout: "fail",
     })
   })
+
+  it("rejects an unknown on_timeout value", () => {
+    const wf = defineWorkflow({
+      name: "Wait",
+      id: "wait",
+      description: "Wait for an event.",
+      version: "0.1.0",
+      inputs: {},
+      outputs: {},
+      steps: [{ id: "w", kind: "suspend", resume: { on: ["a"], on_timeout: "fial" } }],
+    } as never)
+    expect(() => compileWorkflow(wf, { tools: {}, candidates: [] })).toThrow(/on_timeout/)
+  })
 })

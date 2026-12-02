@@ -1535,6 +1535,8 @@ async function executeRunWorkflow(
             stepId: req.stepId,
             on: [...req.on],
             since,
+            ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+            ...(req.onTimeout !== undefined ? { onTimeout: req.onTimeout } : {}),
           }
           persist?.()
           sessionEvents.emit({
@@ -2089,21 +2091,18 @@ async function executeRunWorkflow(
 }
 
 /**
- * AIP-15 `resume.on`: the name a bus event answers to. An `app:event` is
- * `app:<appId>/<name>`; every other event answers to its `type`.
+ * AIP-15 `resume.on`: an event matches when its bus `type` is named in `on`.
+ * Matching is by event name only (no run or session correlation), so every run
+ * waiting on the same name resumes on the same event. `eventPayload` is the
+ * event's `data` when it has one, else the event without its `type` and `ts`.
  */
 function matchResumeOn(
   ev: SessionEvent,
   on: readonly string[],
 ): { eventName: string; eventPayload: unknown } | undefined {
-  const raw = ev as { type: string; appId?: string; name?: string; data?: unknown }
-  if (raw.type === "app:event") {
-    const eventName = `app:${raw.appId}/${raw.name}`
-    return on.includes(eventName) || on.includes("app:event")
-      ? { eventName, eventPayload: raw.data }
-      : undefined
-  }
-  return on.includes(raw.type) ? { eventName: raw.type, eventPayload: ev } : undefined
+  if (!on.includes(ev.type)) return undefined
+  const { type: _type, ts: _ts, ...rest } = ev as SessionEvent & { ts?: unknown; data?: unknown }
+  return { eventName: ev.type, eventPayload: "data" in rest && rest.data !== undefined ? rest.data : rest }
 }
 
 export function createWorkflowRunner(opts: {
@@ -2576,7 +2575,7 @@ export function createWorkflowRunner(opts: {
     for (const state of runs.values()) {
       const as = state.run.awaitingSuspend
       if (state.run.status !== "awaiting-input" || !as) continue
-      const resolveAfterRestart = (_payload: unknown): void => {
+      const resolveAfterRestart = (_payload: unknown, reason?: string): void => {
         if (state.pendingSuspend?.stepId !== as.stepId) return
         state.pendingSuspend = undefined
         ensureFull(state)
@@ -2584,7 +2583,7 @@ export function createWorkflowRunner(opts: {
         run.awaitingSuspend = undefined
         run.status = "failed"
         run.error =
-          "suspend resolved after daemon restart — the run's execution could not resume"
+          reason ?? "suspend resolved after daemon restart — the run's execution could not resume"
         run.endedAt = run.endedAt ?? new Date().toISOString()
         markDirty(state)
         sessionEvents.emit({
@@ -2596,7 +2595,18 @@ export function createWorkflowRunner(opts: {
       }
       state.pendingSuspend = { stepId: as.stepId, resolve: resolveAfterRestart }
       // R4b (replay after a restart) is not implemented: a matching event
-      // settles the run failed, the same as a manual resume does.
+      // settles the run failed, the same as a manual resume does. The
+      // `timeout_ms` deadline (since + timeoutMs) is re-armed with the time
+      // left; it fails the run too, since `on_timeout: continue` cannot run.
+      if (as.timeoutMs !== undefined) {
+        const left = Math.max(0, Date.parse(as.since) + as.timeoutMs - Date.now())
+        const t = setTimeout(
+          () => resolveAfterRestart(undefined, `suspend timed out after ${as.timeoutMs}ms (daemon restarted while waiting)`),
+          left,
+        )
+        t.unref?.()
+        reloadedSuspendUnsubscribers.push(() => clearTimeout(t))
+      }
       if (as.on && as.on.length > 0) {
         const unsubscribe = sessionEvents.onAny((ev) => {
           if (state.pendingSuspend?.stepId !== as.stepId) {
