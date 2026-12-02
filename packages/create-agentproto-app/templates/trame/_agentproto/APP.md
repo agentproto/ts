@@ -15,6 +15,7 @@ workflows:
     path: .agentproto/workflows/__APP_SLUG__-flow/WORKFLOW.md
 data:
   dir: data
+  config: config.json
 ui:
   path: .agentproto/ui/index.html
   title: __APP_NAME__

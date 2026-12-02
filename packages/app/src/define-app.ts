@@ -81,6 +81,9 @@ export function defineApp(def: AppDefinition): AppHandle {
   if (def.data !== undefined && def.data.dir !== undefined && (typeof def.data.dir !== "string" || def.data.dir.trim() === "")) {
     throw new AppDefinitionError("`data.dir` must be a non-empty string when present.")
   }
+  if (def.data !== undefined && def.data.config !== undefined && (typeof def.data.config !== "string" || def.data.config.trim() === "")) {
+    throw new AppDefinitionError("`data.config` must be a non-empty string when present.")
+  }
 if (def.artifact !== undefined && (typeof def.artifact.path !== "string" || def.artifact.path.trim() === "")) {
     throw new AppDefinitionError("`artifact.path` must be a non-empty string when `artifact` is present.")
   }

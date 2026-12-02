@@ -1,0 +1,4 @@
+{
+  "appName": "__APP_NAME__",
+  "note": "Example only. The real config.json lives in the app's data dir, never in code; fill it in there."
+}

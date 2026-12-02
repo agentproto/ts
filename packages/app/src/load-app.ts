@@ -291,14 +291,15 @@ function parseAppFrontmatter(data: Record<string, unknown>, appPath: string): Ap
     msg => new AppLoadError(`'${appPath}': frontmatter ${msg}`),
   )
   if (data.data !== undefined) {
-    const d = data.data as { dir?: unknown } | null
+    const d = data.data as { dir?: unknown; config?: unknown } | null
     if (
       typeof d !== "object" ||
       d === null ||
-      (d.dir !== undefined && (typeof d.dir !== "string" || d.dir.trim() === ""))
+      (d.dir !== undefined && (typeof d.dir !== "string" || d.dir.trim() === "")) ||
+      (d.config !== undefined && (typeof d.config !== "string" || d.config.trim() === ""))
     ) {
       throw new AppLoadError(
-        `'${appPath}': frontmatter 'data' must be an object whose optional 'dir' is a non-empty string.`,
+        `'${appPath}': frontmatter 'data' must be an object whose optional 'dir' and 'config' are non-empty strings.`,
       )
     }
   }

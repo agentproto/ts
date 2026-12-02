@@ -29,7 +29,7 @@ import { parseArgs } from "node:util"
 
 import matter from "gray-matter"
 import { scaffoldApp } from "create-agentproto-app/scaffold"
-import { loadAppHandle } from "@agentproto/app"
+import { appConfigExampleName, loadAppHandle } from "@agentproto/app"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { DAEMON_TOOL_NAMES } from "@agentproto/runtime/daemon-tool-names"
 
@@ -167,6 +167,7 @@ interface AppFrontmatterDigest {
   readonly workflows: ReadonlyArray<{ readonly id: string; readonly path: string }>
   readonly uiTools: readonly string[] | undefined
   readonly dataDir: string | undefined
+  readonly dataConfig: string | undefined
   readonly verifyCommand: string | undefined
 }
 
@@ -210,14 +211,34 @@ async function readFrontmatter(
   }
 
   let dataDir: string | undefined
+  let dataConfig: string | undefined
   const declaredData = data.data
-  if (isRecord(declaredData)) dataDir = asString(declaredData.dir)
+  if (isRecord(declaredData)) {
+    dataDir = asString(declaredData.dir)
+    dataConfig = asString(declaredData.config)
+  }
 
   let verifyCommand: string | undefined
   const verify = data.verify
   if (isRecord(verify)) verifyCommand = asString(verify.command)
 
-  return { workflows, uiTools, dataDir, verifyCommand }
+  return { workflows, uiTools, dataDir, dataConfig, verifyCommand }
+}
+
+/**
+ * Whether `relPath` is ignored by git in `cwd`. A missing git, a non-repo,
+ * or any git failure counts as NOT ignored: fail closed, a real config
+ * sitting in the app's code dir is refused unless git demonstrably ignores it.
+ */
+function isGitIgnored(cwd: string, relPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn("git", ["check-ignore", "-q", "--", relPath], {
+      cwd,
+      stdio: "ignore",
+    })
+    child.on("error", () => resolve(false))
+    child.on("close", (code) => resolve(code === 0))
+  })
 }
 
 // ── app init ─────────────────────────────────────────────────────────────
@@ -359,6 +380,38 @@ export async function collectAppFindings(appDir: string): Promise<{
           scope: "data",
           level: "error",
           message: `data.dir '${fm.dataDir}' is declared but ${dataMd} is missing.`,
+        })
+      }
+    }
+
+    // 4b. "Example followed, real config ignored": the EXAMPLE must exist in
+    // the code dir, and the REAL config must NOT sit in the code dir unless
+    // git ignores it (it belongs in the data dir).
+    if (fm.dataConfig !== undefined) {
+      const configFile = fm.dataConfig
+      const exampleName = appConfigExampleName(configFile)
+      const examplePath = join(appDir, exampleName)
+      if (!(await pathExists(examplePath))) {
+        findings.push({
+          scope: "data.config",
+          level: "error",
+          message:
+            `data.config '${configFile}' is declared but its example ${examplePath} is missing. ` +
+            `Ship ${exampleName} in the app's code dir.`,
+        })
+      }
+      const realPath = join(appDir, configFile)
+      if (
+        (await pathExists(realPath)) &&
+        !(await isGitIgnored(appDir, configFile))
+      ) {
+        findings.push({
+          scope: "data.config",
+          level: "error",
+          message:
+            `data.config '${configFile}' exists in the app's code dir (${realPath}) and is not git-ignored. ` +
+            `The real config belongs in the data dir; only the example (${exampleName}) belongs in code. ` +
+            `Move it out or add '${configFile}' to .gitignore.`,
         })
       }
     }
