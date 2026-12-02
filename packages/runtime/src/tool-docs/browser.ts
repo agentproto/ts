@@ -60,7 +60,8 @@ export const browserToolDoc = defineToolFamilyDoc({
           outcome: "Navigates that tab instead of the default one.",
         },
       ],
-      returns: "The browser server's result, plus `deprecated` and, when a field was dropped, `notes`.",
+      returns:
+        "The browser server's result, untouched, plus the `deprecated` marker (and `notes` when a field was dropped) in `_meta[\"agentproto/deprecated\"]`. The marker is also merged into `structuredContent` when the server sent one; otherwise it is a trailing text block and no `structuredContent` is created.",
       pitfalls: [
         "Every `browser_*` tool is a deprecated relay: it forwards to the server named by `defaults.browser.proxyImport` (default `bureau`) and answers an error when that import is missing; prefer calling that server's own tool.",
         "A session only touches tabs it owns; the tab is opened on first use, so there is no separate open-tab call.",
