@@ -62,7 +62,7 @@ export const channelsToolDoc = defineToolFamilyDoc({
         "`alias` must match what `transmit_message` used, or replies will not find their binding.",
         "Modes: `spawn` always starts a fresh agent, `route` only delivers to a bound session, `route-or-spawn` (default) does both.",
         "The URL must be reachable from outside (see `tunnels`); the secret is shown once, so store it.",
-        "A request without a valid signature gets 401. `insecure: true` creates an endpoint with no secret: it is served on loopback only, refused at creation while a tunnel is active, and answers 401 to any request that crossed a proxy or tunnel. Endpoints saved before this rule with no secret are listed in a boot warning and stay off the public entry until a secret is set.",
+        "A request without a valid signature gets 401. `insecure: true` creates an endpoint with no secret: it is served only off the public entry, refused at creation while a tunnel is active, and answers 401 to any request that crossed a proxy or tunnel. Endpoints saved before this rule with no secret are listed in a boot warning and stay off the public entry until a secret is set.",
       ],
     },
     inbound_endpoint_list: {

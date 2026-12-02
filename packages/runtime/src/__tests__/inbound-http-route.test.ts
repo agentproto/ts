@@ -415,6 +415,9 @@ describe("POST /inbound/:slug — provider-agnostic push ingress", () => {
     const store = createInboundEndpointStore({ persist: false })
     store.upsert({ slug: "open", provider: "generic", alias: "g", insecure: true })
     store.upsert({ slug: "signed", provider: "generic", alias: "g", secret: "s3cret" })
+    // Legacy shape (no secret, no insecure), as loaded from an old file.
+    store.upsert({ slug: "legacy", provider: "generic", alias: "g", insecure: true })
+    store.upsert({ ...store.get("legacy")!, insecure: undefined })
     const routeInboundMessage = vi.fn(async () => ({ action: "routed" as const, sessionId: "s1" }))
     await withServer(
       async base => {
@@ -423,6 +426,8 @@ describe("POST /inbound/:slug — provider-agnostic push ingress", () => {
         const open = await fetch(`${base}/inbound/open`, { method: "POST", headers: publicHeaders, body })
         expect(open.status).toBe(401)
         expect((await open.json()) as { error: string }).toEqual({ error: "signature_required" })
+        const legacy = await fetch(`${base}/inbound/legacy`, { method: "POST", headers: publicHeaders, body })
+        expect(legacy.status).toBe(401)
         const unsigned = await fetch(`${base}/inbound/signed`, { method: "POST", headers: publicHeaders, body })
         expect(unsigned.status).toBe(401)
         expect(routeInboundMessage).not.toHaveBeenCalled()

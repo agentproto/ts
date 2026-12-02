@@ -2774,7 +2774,8 @@ export function registerOrchestrationTools(
       "inbound_endpoint_create",
       "Create or update a provider-agnostic inbound push endpoint. POSTs to " +
         "`/inbound/<slug>` are normalized from the provider's webhook dialect and " +
-        "signature-verified (when a secret is configured).",
+        "signature-verified. A signed-dialect endpoint needs a secret (generated when omitted) " +
+        "or an explicit `insecure: true`; an unsigned endpoint is never served through the public entry.",
       {
         slug: z.string().min(1).describe("URL path segment: POST /inbound/<slug>."),
         provider: inboundProviderSchema.describe("Inbound webhook dialect/provider."),
@@ -2788,11 +2789,17 @@ export function registerOrchestrationTools(
           .optional()
           .describe(
             "Create the endpoint WITHOUT signature verification (no secret). Explicit opt-out, " +
-              "served on loopback only and refused while a public entry (tunnel) is active.",
+              "served only when the request does not come through the public entry, and refused while a public entry (tunnel) is active.",
           ),
       },
       async input => {
         const existing = endpointStore.get(input.slug)
+        if (input.insecure && input.secret) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: "pass either a secret or insecure: true, not both" }],
+          }
+        }
         if (input.insecure && input.provider !== "native" && isPublicEntry?.()) {
           return {
             isError: true,
@@ -2859,6 +2866,7 @@ export function registerOrchestrationTools(
       createdTs: e.createdTs,
       lastSeenTs: e.lastSeenTs,
       has_secret: !!e.secret,
+      ...(e.insecure ? { insecure: true } : {}),
     })
     type EndpointFull = ReturnType<typeof projectEndpointFull>
     const endpointListSchema = z.object({})
