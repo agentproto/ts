@@ -42,10 +42,11 @@
  * the change as published — a tolerable false positive (an unneeded
  * changeset) beats the alternative (a missed release).
  *
- * A private package's changes are never published regardless of `files[]` —
- * that exemption still holds, it's now a special case of the general rule
- * (private packages contribute nothing to the published surface) rather than
- * the whole test.
+ * A private package's own `files[]` never matters, since it is not published.
+ * Its code still ships when a public package bundles it
+ * (`scripts/lib/bundle-owners.mjs`), so a change to its package.json or
+ * non-test `src/` counts; a private package nothing bundles contributes
+ * nothing to the published surface.
  *
  * The implicit-root-file and test rules live in `check-changeset-coverage.mjs`
  * (`isImplicitRootFile`, `isTestPath`), shared with the reviewer's coverage
@@ -61,12 +62,12 @@ import { existsSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { isImplicitRootFile, isTestPath, workspacePackageDirs } from './check-changeset-coverage.mjs'
+import { bundleOwnerMap, isBundleAffecting, isImplicitRootFile, isTestPath, workspacePackageDirs } from './check-changeset-coverage.mjs'
 
 const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '..')
 
 /**
- * `[{ dir, name, private, files, hasSrcDir }]` for every workspace package
+ * `[{ dir, name, private, bundled, files, hasSrcDir }]` for every workspace package
  * under `packages/` and `adapters/`, where `dir` is relative to the repo root,
  * `files` is the raw `package.json` `files[]` array (or `null` if absent),
  * and `hasSrcDir` records whether the package has a committed `src/`
@@ -78,12 +79,15 @@ const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '..')
  * package.json) owned by the package that ships it.
  */
 export function buildPackageIndex(root = ROOT) {
+  const owners = bundleOwnerMap(root)
   return workspacePackageDirs(root)
     .filter(({ pkg }) => pkg.name)
     .map(({ dir, pkg }) => ({
       dir,
       name: pkg.name,
       private: pkg.private === true,
+      // A private package some public package bundles (scripts/lib/bundle-owners.mjs).
+      bundled: pkg.private === true && owners.has(pkg.name),
       files: Array.isArray(pkg.files) ? pkg.files : null,
       hasSrcDir: existsSync(resolve(root, dir, 'src')),
     }))
@@ -115,7 +119,9 @@ export function isPublishedPath(relPath, files, { hasSrcDir = false } = {}) {
  * The subset of `changedFiles` that reaches some package's published npm
  * surface. A file owned by no indexed package, or whose owning package we
  * can't resolve, counts as published (in doubt → require a changeset). A
- * file under a `private` package never counts, regardless of `files[]`.
+ * file under a `private` package counts only when a public package bundles
+ * it and the file changes the bundle (`isBundleAffecting`: its package.json or
+ * non-test `src/`); its `files[]` never matters.
  */
 export function filterPublishedChanges(changedFiles, index) {
   const out = []
@@ -130,7 +136,10 @@ export function filterPublishedChanges(changedFiles, index) {
       out.push(file)
       continue
     }
-    if (owner.private) continue
+    if (owner.private) {
+      if (owner.bundled && isBundleAffecting(file.slice(owner.dir.length + 1))) out.push(file)
+      continue
+    }
     const relPath = file.slice(owner.dir.length + 1)
     if (isPublishedPath(relPath, owner.files, { hasSrcDir: owner.hasSrcDir })) out.push(file)
   }

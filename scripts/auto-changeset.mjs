@@ -21,7 +21,7 @@ import { readdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { loadAgentflowConfig, resolveEngine } from './agentflow/config.mjs'
 import { runLlm, parseJsonLoose } from './agentflow/llm.mjs'
-import { publishablePackageMap, changedPublishablePackages } from './check-changeset-coverage.mjs'
+import { changedReleaseTargets } from './check-changeset-coverage.mjs'
 
 const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '')
 
@@ -86,8 +86,8 @@ if (existing.length > 0) {
 // drift apart (see that file's header for the #470 incident this DRYs up).
 
 const changedFiles = run('git diff --name-only origin/main...HEAD').split('\n').filter(Boolean)
-const pkgMap = publishablePackageMap()
-const touchedPackages = changedPublishablePackages(changedFiles, pkgMap)
+// Private packages count through their bundle owners (scripts/lib/bundle-owners.mjs).
+const touchedPackages = changedReleaseTargets(changedFiles)
 
 if (touchedPackages.size === 0) {
   console.log('No @agentproto/* packages changed — no changeset needed.')

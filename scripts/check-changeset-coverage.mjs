@@ -27,7 +27,13 @@
  *     from `src`, covered above), e.g. catalog-sync's `snapshots/`, an
  *     adapter's `HERMES.md`, a skill pack's `skills/`.
  * Docs outside `files[]` (`packages/x/docs/*.md`), test-only and config-only
- * changes do NOT require a bump. This is the ONE rule: the presence gate
+ * changes do NOT require a bump.
+ *
+ * A PRIVATE package is never published itself, but its code ships inside the
+ * public packages that bundle it (`scripts/lib/bundle-owners.mjs`). When its
+ * `package.json` or non-test `src/` changes, each of those bundle owners must
+ * be in a changeset instead (`changedReleaseTargets`). A private package no
+ * public package bundles needs nothing. This is the ONE rule: the presence gate
  * (`list-published-changes.mjs`) and the reviewer both go through
  * `isImplicitRootFile` / `isPublishAffecting`, never their own copy.
  *
@@ -44,6 +50,7 @@ import { resolve, dirname } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 import { declaredPackages } from './check-changesets.mjs'
+import { computeBundleOwners } from './lib/bundle-owners.mjs'
 
 const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '..')
 
@@ -183,6 +190,72 @@ export function changedPublishablePackages(changedFiles, pkgMap, { root = ROOT, 
   return touched
 }
 
+/**
+ * `Map<privateName, string[]>`: the public packages that bundle each private
+ * workspace package (see `scripts/lib/bundle-owners.mjs` for the graph rule).
+ */
+export function bundleOwnerMap(root = ROOT) {
+  return computeBundleOwners(workspacePackageDirs(root).map(({ pkg }) => pkg))
+}
+
+/**
+ * Map each private package dir-prefix that some public package bundles → its
+ * npm name. A private package nothing bundles is absent: its changes ship
+ * nowhere, so they need no changeset.
+ */
+export function bundledPrivatePackageMap(root = ROOT, owners = bundleOwnerMap(root)) {
+  const map = new Map()
+  for (const { dir, pkg } of workspacePackageDirs(root)) {
+    if (pkg.name && pkg.private === true && owners.has(pkg.name)) map.set(`${dir}/`, pkg.name)
+  }
+  return map
+}
+
+/**
+ * Does `rest` (a path relative to a private, bundled package) change what its
+ * owners bundle? Its `package.json` (dependencies feed the bundle) and its
+ * non-test `src/`. A private package's README / CHANGELOG / `files[]` ship
+ * nowhere, so they don't count.
+ */
+export function isBundleAffecting(rest) {
+  return rest === 'package.json' || (rest.startsWith('src/') && !isTestPath(rest))
+}
+
+/** Private, bundled packages whose bundle-affecting files changed. */
+export function changedBundledPackages(changedFiles, privateMap) {
+  const touched = new Set()
+  for (const file of changedFiles) {
+    for (const [prefix, name] of privateMap) {
+      if (file.startsWith(prefix) && isBundleAffecting(file.slice(prefix.length))) touched.add(name)
+    }
+  }
+  return touched
+}
+
+/**
+ * Every public package a change set must bump: the publishable packages whose
+ * publish-affecting files changed (`changedPublishablePackages`), plus the
+ * bundle owners of every changed private package. This is what every
+ * changeset gate checks, so a fix in a private package bundled into
+ * `@agentproto/cli` is never left unreleased.
+ */
+export function changedReleaseTargets(
+  changedFiles,
+  {
+    root = ROOT,
+    pkgMap = publishablePackageMap(root),
+    owners = bundleOwnerMap(root),
+    privateMap = bundledPrivatePackageMap(root, owners),
+    filesOf,
+  } = {},
+) {
+  const targets = changedPublishablePackages(changedFiles, pkgMap, filesOf ? { root, filesOf } : { root })
+  for (const name of changedBundledPackages(changedFiles, privateMap)) {
+    for (const owner of owners.get(name) ?? []) targets.add(owner)
+  }
+  return targets
+}
+
 /** Every package named across all changesets on disk. */
 function allDeclaredPackages(root = ROOT) {
   const dir = resolve(root, '.changeset')
@@ -210,8 +283,13 @@ function main(argv) {
     return 1
   }
 
-  const pkgMap = publishablePackageMap()
-  const touched = changedPublishablePackages(changedFiles, pkgMap)
+  const owners = bundleOwnerMap()
+  const privateMap = bundledPrivatePackageMap(ROOT, owners)
+  const touched = changedReleaseTargets(changedFiles, { owners, privateMap })
+  const viaPrivate = [...changedBundledPackages(changedFiles, privateMap)].map(
+    (name) => `${name} (bundled into ${owners.get(name).join(', ')})`,
+  )
+  if (viaPrivate.length) console.log(`Private packages changed: ${viaPrivate.join('; ')}`)
   if (touched.size === 0) {
     console.log('No publish-affecting package file changed — coverage not required.')
     return 0

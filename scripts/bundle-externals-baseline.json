@@ -1,0 +1,7 @@
+{
+  "$comment": "Known failures of scripts/check-bundle-externals.mjs, each fixed by a planned change. Reported, not failing. Remove an entry once it stops failing.",
+  "@agentproto/cli": {
+    "@agentproto/runtime": "dist/index.d.ts imports types from it (runtime is bundled, declared as a devDependency); fixed when the CLI build inlines @agentproto/* types",
+    "@agentproto/agent-runtime": "dist/registry/runtime.d.ts imports types from it (bundled, devDependency); fixed when the CLI build inlines @agentproto/* types"
+  }
+}

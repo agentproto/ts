@@ -258,6 +258,11 @@ write(
     {
       name: PKG_NAME,
       version: "0.1.0-alpha.0",
+      // New packages start private: only the CLI, the harnesses, the skill
+      // packs and @agentproto/sdk are published, and everything else is
+      // bundled into them. Publishing a new name also needs its first
+      // version approved on npm (see .changeset/README.md).
+      private: true,
       description: `${PKG_NAME} — AIP-${AIP} ${DOCTYPE}.md reference implementation. ${description}`,
       keywords: [
         "agentproto",
@@ -293,7 +298,6 @@ write(
         "./package.json": "./package.json",
       },
       files: ["dist", "README.md", "LICENSE"],
-      publishConfig: { access: "public" },
       scripts: {
         dev: "tsup --watch",
         build: "tsup",

@@ -232,6 +232,14 @@ jobs:
           node --test scripts/check-published-paths.test.mjs
           node scripts/check-published-paths.mjs
 
+      # A published package may only import (JS or .d.ts) @agentproto/*
+      # packages npm installs next to it: private ones must be bundled
+      # (scripts/check-bundle-externals.mjs). Same build output as above.
+      - name: Check bundle externals
+        run: |
+          node --test scripts/check-bundle-externals.test.mjs
+          node scripts/check-bundle-externals.mjs
+
       # Push events type-check every package through turbo, so a package whose
       # inputs and dependency hashes already passed on the PR is a remote-cache
       # hit instead of a fresh tsc. CI_AFFECTED_ONLY=false still falls back to
@@ -323,6 +331,13 @@ jobs:
         run: |
           node --test scripts/check-private-names.test.mjs
           node scripts/check-private-names.mjs
+
+      # A public package may not depend (dependencies / optional / peer) on a
+      # private one: npm could not install it. Bundle it instead.
+      - name: Check public packages depend only on public ones
+        run: |
+          node --test scripts/lib/bundle-owners.test.mjs
+          node scripts/check-public-deps.mjs
 
       # Guard the vendored copy of the AIP JSON Schemas (specs/resources/)
       # against drift from canonical. agentproto/agentproto is public, so CI

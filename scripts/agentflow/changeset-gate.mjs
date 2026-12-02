@@ -23,7 +23,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
-import { publishablePackageMap, changedPublishablePackages } from '../check-changeset-coverage.mjs'
+import { changedReleaseTargets } from '../check-changeset-coverage.mjs'
 import { declaredPackages, mergeFrontmatterBlocks } from '../check-changesets.mjs'
 
 const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, '')
@@ -76,7 +76,7 @@ function main(argv) {
     return 0
   }
 
-  const touched = changedPublishablePackages(changed, publishablePackageMap(ROOT))
+  const touched = changedReleaseTargets(changed, { root: ROOT })
   const added = addedFiles.map((file) => ({ file, text: git('show', `HEAD:${file}`) }))
   const { ok, problems } = changesetVerdict(touched, added)
   if (ok) {

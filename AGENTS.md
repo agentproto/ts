@@ -248,7 +248,9 @@ The request covers that one PR once; it does not carry over to later PRs.
 
 **Write the changeset locally, before your first push.** When a PR changes a
 publishable package's `src/**` or `package.json` (`packages/**`,
-`adapters/**`; private packages are exempt), run `pnpm changeset:ai`: it takes
+`adapters/**`), or a private package that a public one bundles (the changeset
+then names its bundle owners, never the private package:
+`scripts/lib/bundle-owners.mjs`), run `pnpm changeset:ai`: it takes
 the package list from `scripts/check-changeset-coverage.mjs` (not from the
 model) and writes `.changeset/<slug>.md`. Review it, commit it, push. One file,
 ONE frontmatter block listing every changed package: changesets reads only the
