@@ -39,8 +39,13 @@ worktree's tracked `data/`, not the real data.
 6. The mechanism is a typed, non-secret channel (`hostEnv`) distinct from
    `secrets`: it is never used to resolve `${secrets.*}` argv templates and is
    never logged as a secret.
-7. Scope: the gateway (`app_tool_call`, `POST /apps/:appId/tool-call`). The
-   workflow runner path is unchanged.
+7. Scope: the gateway (`app_tool_call`, `POST /apps/:appId/tool-call`) and,
+   since the AIP-53 data-plan amendment, the workflow runner path: a workflow
+   an installed app owns compiles its `tool` steps with the same `hostEnv`
+   (`resolveWorkflowToolHostEnv`, stamped by the daemon's `compileWorkflow`
+   closure), so a bundled CLI driver sees the same `AGENTPROTO_APP_DATA_DIR`
+   from a workflow step as from the gateway. An unowned workflow compiles
+   without one, exactly as before.
 
 ## Out of scope and guard rails
 

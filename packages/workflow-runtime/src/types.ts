@@ -50,6 +50,13 @@ export interface ToolStep<
   context?: Selector<TContext>
   resolverContext?: ResolverContext
   secrets?: Record<string, string>
+  /** Non-secret host environment handed to the driver through `runTool`'s
+   *  `hostEnv` - e.g. the owning installed app's resolved data dir as
+   *  `AGENTPROTO_APP_DATA_DIR` (AIP-53 data plan). A CLI driver delivers an
+   *  entry only when it declares the name in `sandbox.env.pass`; it is never
+   *  a `${secrets.*}` source. Omitted ⇒ the driver context carries no
+   *  hostEnv. */
+  hostEnv?: Record<string, string>
   /** Cache this step's output under the run's cacheKey; only its `input` is hashed
    *  (not `context`/secrets). Default false. */
   cacheable?: boolean

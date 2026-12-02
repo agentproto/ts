@@ -30,7 +30,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { createWriteStream, mkdirSync, readFileSync, unlinkSync, type WriteStream } from "node:fs"
 import { dirname, join, resolve as nodeResolve } from "node:path"
 import type { AppService } from "@agentproto/app"
-import { mintSessionId, APP_ID_ENV, SESSION_ID_ENV, type SessionsRegistry } from "./sessions.js"
+import { mintSessionId, APP_DATA_DIR_ENV, APP_ID_ENV, SESSION_ID_ENV, type SessionsRegistry } from "./sessions.js"
 import { serviceOwnerLabel } from "./app-services.js"
 
 /**
@@ -289,6 +289,11 @@ export interface StartAppServiceProcessDeps {
   /** Extra env on top of the daemon's process.env (e.g. PORT, or the
    *  `AGENTPROTO_PUBLIC_URL` of an exposed service). Kept for every restart. */
   env?: Record<string, string>
+  /** The app's RESOLVED data dir (`appDataDir(app)`, app-data.ts), stamped on
+   *  every attempt as `AGENTPROTO_APP_DATA_DIR` beside the identity vars, so
+   *  a service never falls back to a hard-coded `<appDir>/data` (AIP-53 data
+   *  plan; the availability guard has already run before the spawn). */
+  appDataDir?: string
   /** Append the child's stdout/stderr to this file in addition to the
    *  registry ring buffer (durable service log). Omitted = ring buffer only. */
   logFile?: string
@@ -487,7 +492,12 @@ export function startAppServiceProcess(
     try {
       child = spawnChild(spec, {
         id,
-        env: { ...baseEnv(), [SESSION_ID_ENV]: id, [APP_ID_ENV]: deps.appId },
+        env: {
+          ...baseEnv(),
+          [SESSION_ID_ENV]: id,
+          [APP_ID_ENV]: deps.appId,
+          ...(deps.appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: deps.appDataDir } : {}),
+        },
       })
     } catch (err) {
       const message = `${deps.service.name}: spawn failed: ${err instanceof Error ? err.message : String(err)}`

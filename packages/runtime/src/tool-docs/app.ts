@@ -139,7 +139,7 @@ export const appToolDoc = defineToolFamilyDoc({
       returns: "`appRunId` for `app_status` and `app_stop`, and `sessions[]` with each `sessionId`; failed agents appear under `errors`.",
       pitfalls: [
         "`agents` is ignored when `sequence` is set; `wait` only matters for a sequence.",
-        "Sessions run in the app's installed `dir` unless `cwd` is given. `harness` and `model`, when given, override every agent's own choice.",
+        "Sessions run in the app's installed `dir` unless `cwd` is given. `harness` and `model`, when given, override every agent's own choice. Every spawned session also runs with the app's resolved data dir in its environment as `AGENTPROTO_APP_DATA_DIR` - the same path the `app_data_*` tools resolve against, so an agent's own scripts never guess or hard-code `<appDir>/data` (AIP-53 data plan).",
         "A sequential run polls each session for a bounded time (about 2 minutes); past that the run moves on, and `app_status` reconciles the real state later.",
         "`adapter` is a deprecated alias of `harness`; use `harness`.",
         "An app whose data root carries no marker (or a foreign one) is refused with `APP_DATA_UNAVAILABLE`; an initialized app whose data dir or its marker is gone is refused with `APP_DATA_MISSING`. Both name the expected marker and its path, and nothing is created on the way.",
@@ -198,7 +198,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
     "Read a text file from a folder outside the app that the operator explicitly granted it.",
   ],
   workflow: [
-    "Use the `appId` from `app_list`; paths are always relative to the app, never absolute.",
+    "Use the `appId` from `app_list`; paths are always relative to the app, never absolute. Everything that runs for the app - its services, the sessions `app_run` spawns, and the tool steps of its workflows - receives the same resolved data dir in its environment as `AGENTPROTO_APP_DATA_DIR`, so code that runs for the app reads its data there instead of a hard-coded `<appDir>/data` (AIP-53 data plan).",
     "`app_data_list` shows what exists, `app_data_read` and `app_data_write` move one file each.",
     "`app_state_get` gives the folded snapshot plus recent events; `app_state_list` filters the raw events.",
     "For files outside the app, `app_external_list` then `app_external_read` with a `root` copied exactly from the app's granted roots.",

@@ -329,6 +329,81 @@ describe("compileWorkflow", () => {
       WorkflowCompileError,
     )
   })
+
+  it("stamps opts.hostEnv on every compiled tool step, and omits it when no hostEnv is given (AIP-53 data plan)", () => {
+    const wf = defineWorkflow({
+      name: "Two tools",
+      id: "two-tools",
+      description: "Two tool steps, both must carry the host env.",
+      version: "0.1.0",
+      inputs: {},
+      outputs: {},
+      steps: [
+        { id: "d", kind: "tool", tool: "demo.double", inputs: { n: "$input.n" } },
+        { id: "a", kind: "tool", tool: "demo.add-ten", inputs: { n: "$steps.d.n" } },
+      ],
+    })
+    const hostEnv = { AGENTPROTO_APP_DATA_DIR: "/data-root/%40acme%2Fapp" }
+    const withEnv = compileWorkflow(wf, { tools, candidates, hostEnv })
+    const toolSteps = withEnv.steps.filter(s => s.kind === "tool")
+    expect(toolSteps).toHaveLength(2)
+    for (const step of toolSteps) {
+      expect((step as { hostEnv?: Record<string, string> }).hostEnv).toEqual(hostEnv)
+    }
+    const withoutEnv = compileWorkflow(wf, { tools, candidates })
+    for (const step of withoutEnv.steps.filter(s => s.kind === "tool")) {
+      expect((step as { hostEnv?: Record<string, string> }).hostEnv).toBeUndefined()
+    }
+  })
+
+  it("delivers the tool step's hostEnv to the driver's context through runTool (AIP-53 data plan)", async () => {
+    const seen: Array<Record<string, unknown> | undefined> = []
+    const probeTool = defineTool({
+      id: "demo.probe",
+      description: "Records its driver context.",
+      inputSchema: z.object({ n: z.number() }),
+      outputSchema: z.object({ n: z.number() }),
+    })
+    const probeDriver = defineDriver({
+      id: "probe-builtin",
+      name: "Probe",
+      description: "Records the driver context it is invoked with.",
+      kind: "builtin",
+      implements: [{ tool: "demo.probe", version: "0.1.0" }],
+      implementations: [
+        implementTool(probeTool, ({ input, driverCtx }) => {
+          seen.push(driverCtx as Record<string, unknown>)
+          return { n: input.n }
+        }),
+      ],
+    })
+    const wf = defineWorkflow({
+      name: "Probe",
+      id: "probe",
+      description: "One tool step whose driver sees the host env.",
+      version: "0.1.0",
+      inputs: {},
+      outputs: {},
+      steps: [{ id: "p", kind: "tool", tool: "demo.probe", inputs: { n: "$input.n" } }],
+    })
+    const hostEnv = { AGENTPROTO_APP_DATA_DIR: "/data-root/%40acme%2Fapp" }
+    const compiled = compileWorkflow(wf, {
+      tools: { "demo.probe": probeTool },
+      candidates: [probeDriver],
+      hostEnv,
+    })
+    const { output } = await runWorkflow({ workflow: compiled, input: { n: 1 } })
+    expect((output as { n: number }).n).toBe(1)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.hostEnv).toEqual(hostEnv)
+    // Without a hostEnv the driver context carries none - never an ambient
+    // value leaking through.
+    seen.length = 0
+    const bare = compileWorkflow(wf, { tools: { "demo.probe": probeTool }, candidates: [probeDriver] })
+    await runWorkflow({ workflow: bare, input: { n: 2 } })
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.hostEnv).toBeUndefined()
+  })
 })
 
 describe("compileWorkflow — tool step cacheable (F32)", () => {
