@@ -190,6 +190,13 @@ describe("projectAgentToSpawn", () => {
         for (const w of both(tools)) expect(joined(w)).toMatch(/not applied/)
       })
 
+      it("a filter on another server is not reported when the caller mounts it on the import", () => {
+        const tools: Tools = [{ kind: "mcp", server: "github", allow: ["a"], deny: ["b"] }]
+        const p = projectAgentToSpawn(input(scout({ tools })), {}, undefined, { importFiltersApplied: true })
+        expect(joined(p.warnings)).not.toMatch(/not applied/)
+        expect(p.servers?.github).toEqual({ allowTools: ["a"], denyTools: ["b"] })
+      })
+
       it.each<[string, Tools]>([
         ["a whole-server item", [{ kind: "mcp", server: "github" }]],
         ["string tools with a deny absorbed into the allowlist", ["file_read", { kind: "mcp", server: "agentproto", allow: [], deny: ["file_write"] }]],
