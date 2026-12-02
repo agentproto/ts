@@ -61,6 +61,8 @@ describe("call timeout on an import", () => {
   it("leaves the SDK default untouched when the import sets none", async () => {
     const callTool = await callWith({})
     expect(callTool.mock.calls[0]?.[2]).toBeUndefined()
+    // the exact one-argument call: a return to `callTool(params, undefined, undefined)` is caught
+    expect(callTool.mock.calls[0]).toHaveLength(1)
   })
 })
 
