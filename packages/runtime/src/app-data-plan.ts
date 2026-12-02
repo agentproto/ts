@@ -92,11 +92,13 @@ export function resetAppDataPlan(): void {
 }
 
 /** The global data root: `apps.dataRoot`, else `AGENTPROTO_APP_DATA_ROOT`,
- *  else `<daemon dir>/app-data`. */
+ *  else `<daemon dir>/app-data`. A relative value (config or env var alike)
+ *  resolves against the home directory, never the process cwd — the daemon
+ *  may be launched from anywhere. */
 export function appDataPlanRoot(): string {
   if (configuredDataRoot !== undefined) return configuredDataRoot
   const env = process.env[AGENTPROTO_APP_DATA_ROOT_ENV]
-  if (env !== undefined && env.trim() !== "") return resolve(expandHome(env))
+  if (env !== undefined && env.trim() !== "") return expandAppDataPlanPath(env)
   return join(homedir(), ".agentproto", APP_DATA_ROOT_SUBDIR)
 }
 

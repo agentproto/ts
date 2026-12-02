@@ -52,6 +52,11 @@ describe("app data plan", () => {
       expect(appDataPlanDir("@acme/trip")).toBe(join("/from-env", ENC("@acme/trip")))
     })
 
+    it("a relative env var value resolves against the home dir, not the process cwd", () => {
+      process.env[AGENTPROTO_APP_DATA_ROOT_ENV] = "rel/data-root"
+      expect(appDataPlanRoot()).toBe(join(homedir(), "rel/data-root"))
+    })
+
     it("level 4, default: <daemon dir>/app-data with the id percent-encoded to one segment", () => {
       expect(appDataPlanRoot()).toBe(join(homedir(), ".agentproto", "app-data"))
       expect(appDataPlanDir("@acme/trip-planner")).toBe(

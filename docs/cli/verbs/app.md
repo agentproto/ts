@@ -69,20 +69,23 @@ error naming the path, same as before this existed.
 |------|---------|-------------|
 | `--data-dir <path>` | see below | Where the app's durable data — everything `app_data_read` / `app_data_write` / `app_data_list` touch — lives. Absolute, `~`-relative, or relative to `<appDir>`. This is what keeps multi-GB generated output out of the app's source tree. |
 
-The registered **data dir** is resolved, in order: `--data-dir` → the entry's
-previously registered data dir (a bare re-install never moves an app's data)
-→ the APP.md `data.dir` frontmatter hint (relative to `<appDir>`) →
-`<appDir>/data`. It is stored absolute; the daemon's `app_install {dir,
-dataDir}` follows the same precedence. A git URL or `.agentapp` install,
-whose app dir is replaced on every reinstall, falls back to
-`~/.agentproto/app-data/<url-encoded appId>` instead of `<appDir>/data`
-(existing installs keep their recorded data dir).
+The registered **data dir** is resolved by the AIP-53 data plan, in order:
+`--data-dir` → the operator's `apps.dataDirs.<appId>` config key → the
+entry's previously registered data dir (a bare re-install never moves an
+app's data) → the global data root: `apps.dataRoot` in the config, else
+`$AGENTPROTO_APP_DATA_ROOT`, else `~/.agentproto/app-data/<url-encoded
+appId>`. It is stored absolute; the daemon's `app_install {dir, dataDir}`
+follows the same precedence. The APP.md `data.dir` frontmatter hint no
+longer places data — it only names the app's legacy data location inside
+its code dir. Local and remote installs share the same default; only an
+explicit `--data-dir` or the config keys override it.
 
 How paths resolve against it (the daemon's rule, `packages/runtime/src/app-data.ts`):
 
 1. An app-relative path resolves under the data dir.
-2. Under the default layout (`<appDir>/data`) a leading `data/` is the legacy
-   spelling from when the plane was anchored at `<appDir>` and is dropped —
+2. Under the default layout (`dataDir` = `<appDir>/data`, or a record written
+   before the field existed) a leading `data/` is the legacy spelling from
+   when the plane was anchored at `<appDir>` and is dropped —
    `data/trips/x.json` and `trips/x.json` name the same file.
 3. If a path (or its top-level folder) does not exist under the data dir but
    does under `<appDir>`, it resolves there — files written by a pre-data-dir
@@ -133,7 +136,8 @@ directory have no source and error.
 ### `list`
 
 Print every registered app as `id -> dir`, each followed by its data dir
-(entries written before the field existed show `<dir>/data`). With nothing
+(entries written before the field existed resolve through the data plan's
+default, like the daemon). With nothing
 installed it prints `No apps installed. Browse: agentproto app store  (or:
 agentproto app catalog)`.
 

@@ -217,7 +217,8 @@ $ app_data_list {appId: "@acme/notes-digest", dir: "notes"}
 
 Resolution order, so you never have to think about `data/` vs bare paths:
 an app-relative path resolves under the app's **data dir** (`dataDir`,
-default `<appDir>/data`); under that default layout a leading `data/` is
+default `<daemon dir>/app-data/<encoded appId>` — the AIP-53 data plan); under
+that default layout a leading `data/` is
 accepted as the legacy spelling (`data/trips/x.json` and `trips/x.json` name
 the same file); a path that exists under the app's *source* dir but not yet
 under its data dir (a pre-`dataDir` install) still resolves there, and

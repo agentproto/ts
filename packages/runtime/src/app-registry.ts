@@ -318,17 +318,11 @@ export function defaultAppStateDir(stateRoot: string, appId: string): string {
   return join(stateRoot, encodeURIComponent(appId))
 }
 
-/** Sub-directory (next to the registry's `apps.json` and `apps/`) holding the
- *  durable data of apps installed from a remote source (git / `.agentapp`):
- *  their code dir is replaced on every reinstall, so their data must not
- *  live in it. */
+/** Sub-directory (next to the registry's `apps.json` and `apps/`) that is
+ *  the default global data root of the AIP-53 data plan
+ *  (app-data-plan.ts): `<daemon dir>/app-data`, with each app's directory
+ *  `<root>/<encoded appId>`. */
 export const APP_DATA_ROOT_SUBDIR = "app-data"
-
-/** Default `dataDir` for a remote-installed `appId` under `dataRoot` —
- *  URI-encoded like {@link defaultAppStateDir}. */
-export function defaultRemoteAppDataDir(dataRoot: string, appId: string): string {
-  return join(dataRoot, encodeURIComponent(appId))
-}
 
 const STRING_ARRAY_FIELDS = ["unvalidatedAgentTools"] as const
 const REF_ARRAY_FIELDS = ["agents", "workflows"] as const
