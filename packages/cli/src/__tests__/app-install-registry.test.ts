@@ -81,6 +81,10 @@ async function writeApp(name: string, dataHint?: string, dir = join(home, name))
       "",
     ].join("\n"),
   )
+  // A `data` block needs a readable dictionary for a NEW install (AIP-53).
+  if (dataHint) {
+    await writeFile(join(dir, ".agentproto", "DATA.md"), "---\nentries: []\n---\n")
+  }
   await writeFile(
     join(dir, ".agentproto", "workflows", "do-thing", "WORKFLOW.md"),
     "---\nid: do-thing\nname: Do thing\ndescription: Does a thing.\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n  - id: step1\n    kind: tool\n    tool: known_tool\n---\n\nDoes a thing.\n",
