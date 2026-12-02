@@ -1821,6 +1821,39 @@ export function mountImports(
   return { mounts, warnings }
 }
 
+/**
+ * Mounts for the non-daemon servers an agent manifest filters (AIP-42 tool
+ * items `{ kind: mcp, server, allow?, deny? }`). `server` names an imported MCP
+ * by alias or id; the mount carries the filter as `allowTools` / `denyTools`,
+ * which the imported-MCP mount enforces (deny wins), so the agent sees only the
+ * tools its manifest admits. A server whose filter admits nothing (`allow: []`)
+ * is not mounted at all. A name matching no import is skipped with a warning.
+ */
+export function importMountsForToolFilters(
+  servers: Readonly<Record<string, { allowTools?: string[]; denyTools?: string[] }>>,
+  ctx: Omit<MountImportsContext, "bundleId" | "toolFilters">,
+): { mounts: AcpMcpServer[]; warnings: string[] } {
+  const ids: string[] = []
+  const toolFilters: Record<string, { allow?: string[]; deny?: string[] }> = {}
+  const warnings: string[] = []
+  for (const [server, f] of Object.entries(servers)) {
+    if (server === "agentproto") continue
+    const entry = ctx.imported.imports.find(e => e.alias === server || e.id === server)
+    if (!entry) {
+      warnings.push(`agent_start: manifest tool filter names MCP server "${server}", which is not imported - skipped.`)
+      continue
+    }
+    if (f.allowTools?.length === 0) continue
+    ids.push(entry.id)
+    toolFilters[entry.id] = {
+      ...(f.allowTools !== undefined ? { allow: f.allowTools } : {}),
+      ...(f.denyTools !== undefined ? { deny: f.denyTools } : {}),
+    }
+  }
+  const mounted = mountImports(ids, { ...ctx, bundleId: "agent manifest", toolFilters })
+  return { mounts: mounted.mounts, warnings: [...warnings, ...mounted.warnings] }
+}
+
 /** Strip ANSI escapes and drop the ACP framing/marker noise (`── … ──`
  *  turn frames + `[thought]` / `[tool]` lines) so the lines read as plain,
  *  human-friendly text. Used by `agent_output({clean})` and the
@@ -2279,6 +2312,13 @@ export interface SpawnAgentSessionInput {
    *  (with a warning) when the caller supplied its own `mcpServers` or for
    *  a sandbox spawn. Not on the `agent_start` MCP schema. */
   allowTools?: string[]
+  /** Per-server tool filters of an agent manifest for its non-daemon MCP
+   *  servers (`ProjectedTools.servers`), keyed by import alias or id. Each named
+   *  import is mounted with the filter baked in (`importMountsForToolFilters`),
+   *  after the daemon self-mount is decided. Ignored (with a warning) for a
+   *  sandbox spawn or a daemon with no `/mcp` URL. Not on the `agent_start`
+   *  MCP schema. */
+  importToolFilters?: Record<string, { allowTools?: string[]; denyTools?: string[] }>
   /** Caller-computed warnings about what this harness cannot honour (an
    *  AIP-42 manifest projected onto it — `agent-projection.ts`). Emitted as
    *  a `session:harness-warning` with the spawn's own boundary warnings and
@@ -4631,6 +4671,31 @@ async function spawnAgentSessionOnce(
         ...(allowTools ? { allowTools } : {}),
       }),
     ]
+  }
+  const importToolFilters = Object.entries(input.importToolFilters ?? {}).filter(([k]) => k !== "agentproto")
+  if (importToolFilters.length > 0) {
+    if (cloudResolved || input.sandbox !== undefined || !daemonMcpUrl) {
+      spawnWarnings.push(
+        "agent_start: the manifest's MCP server tool filters were not applied - " +
+          (cloudResolved
+            ? "a managed cloud agent takes no MCP mounts."
+            : input.sandbox !== undefined
+              ? "a sandbox spawn cannot reach this daemon's loopback /mcp."
+              : "the daemon has no /mcp URL configured."),
+      )
+    } else {
+      const importedForFilters: ImportedMcpsConfig = deps.loadImportedMcpsConfig
+        ? await deps.loadImportedMcpsConfig()
+        : await loadImportedMcps()
+      const filtered = importMountsForToolFilters(Object.fromEntries(importToolFilters), {
+        mcpMountUrl: daemonMcpUrl,
+        sessionId: mintedSessionId,
+        imported: importedForFilters,
+        existing: mcpServers ?? [],
+      })
+      spawnWarnings.push(...filtered.warnings)
+      if (filtered.mounts.length > 0) mcpServers = [...(mcpServers ?? []), ...filtered.mounts]
+    }
   }
   let bindOrchestratorLifecycle:
     | ((sessionId: string) => () => void)

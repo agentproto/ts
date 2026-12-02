@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { mountImports } from "../session-spawn.js"
+import { importMountsForToolFilters, mountImports } from "../session-spawn.js"
 import type { ImportedMcpsConfig } from "../mcp-imports.js"
 
 const imported = (entries: Array<[string, string]>): ImportedMcpsConfig => ({
@@ -75,5 +75,33 @@ describe("mountImports", () => {
     expect(r.mounts[0]!.ref!).not.toContain("Tools=")
     expect(r.mounts[1]!.ref).toContain("&denyTools=x")
     expect(r.mounts[1]!.ref).not.toContain("allowTools")
+  })
+})
+
+describe("importMountsForToolFilters", () => {
+  const base = { mcpMountUrl: "http://127.0.0.1:1/mcp", sessionId: "s1", imported: imported([["a:1", "Alpha"], ["b", "beta"]]), existing: [] }
+
+  it("mounts an imported server by alias with its allow and deny baked into the ref", () => {
+    const r = importMountsForToolFilters({ Alpha: { allowTools: ["read", "list"], denyTools: ["drop"] } }, base)
+    expect(r.warnings).toEqual([])
+    expect(r.mounts).toEqual([
+      {
+        name: "alpha",
+        transport: "http",
+        ref: "http://127.0.0.1:1/mcp/imported/a%3A1?callerSessionId=s1&allowTools=read%2Clist&denyTools=drop",
+      },
+    ])
+  })
+
+  it("matches by import id, mounts a deny-only filter without an allow, and ignores the daemon's own server", () => {
+    const r = importMountsForToolFilters({ b: { denyTools: ["x"] }, agentproto: { allowTools: ["file_read"] } }, base)
+    expect(r.mounts.map(m => m.ref)).toEqual(["http://127.0.0.1:1/mcp/imported/b?callerSessionId=s1&denyTools=x"])
+  })
+
+  it("does not mount a server whose filter admits nothing, and warns on an unknown server", () => {
+    const r = importMountsForToolFilters({ beta: { allowTools: [] }, ghost: { allowTools: ["a"] } }, base)
+    expect(r.mounts).toEqual([])
+    expect(r.warnings).toHaveLength(1)
+    expect(r.warnings[0]).toContain('"ghost"')
   })
 })

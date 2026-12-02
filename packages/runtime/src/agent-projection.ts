@@ -172,10 +172,15 @@ function projectToolServers(refs: readonly unknown[] | undefined): {
  * A filter on any other server, or a `denyTools` that no allowlist already
  * absorbed, therefore reaches `servers` but not the running session: say so.
  */
-function unappliedServerFilters(id: string, servers: Record<string, ServerToolFilter>): string[] {
+function unappliedServerFilters(
+  id: string,
+  servers: Record<string, ServerToolFilter>,
+  importFiltersApplied: boolean,
+): string[] {
   const out: string[] = []
   for (const [server, f] of Object.entries(servers)) {
     if (server !== BUILTIN_SERVER) {
+      if (importFiltersApplied) continue
       if (f.allowTools !== undefined || f.denyTools !== undefined) {
         out.push(
           `agent "${id}": the tool filter for server "${server}" is declared but the spawn cannot scope ` +
@@ -216,6 +221,10 @@ export function projectAgentToSpawn(
   agent: AgentProjectionInput,
   caps: AgentProjectionCaps,
   modelOverride?: string,
+  /** The caller mounts the manifest's non-daemon `servers` filters on the
+   *  matching imported MCP servers (`importMountsForToolFilters`), so they are
+   *  not reported as unapplied. */
+  opts?: { importFiltersApplied?: boolean },
 ): AgentSpawnProjection {
   const model = modelOverride ?? agent.model
   const base = model !== undefined ? { model } : {}
@@ -229,7 +238,7 @@ export function projectAgentToSpawn(
     ...(gatewayAllow.length > 0 ? { tools: gatewayAllow } : {}),
     ...(Object.keys(tools.servers).length > 0 ? { servers: tools.servers } : {}),
   }
-  const unappliedFilters = unappliedServerFilters(id, tools.servers)
+  const unappliedFilters = unappliedServerFilters(id, tools.servers, opts?.importFiltersApplied === true)
 
   if (caps.agentManifestOption) {
     return { ...base, options: { [caps.agentManifestOption]: agent.path }, ...toolsField, warnings: unappliedFilters }
