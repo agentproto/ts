@@ -14,7 +14,8 @@
   "homepage": "https://agentproto.sh/docs/aip-30",
   "repository": {
     "type": "git",
-    "url": "https://github.com/agentproto/ts"
+    "url": "https://github.com/agentproto/ts",
+    "directory": "adapters/ai-sdk"
   },
   "bugs": {
     "url": "https://github.com/agentproto/ts/issues"
