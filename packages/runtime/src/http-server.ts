@@ -5652,7 +5652,7 @@ export async function startHttpServer(
           const callTimeout = parseCallTimeoutInput(body.callTimeoutMs)
           if (!callTimeout.ok) {
             res.writeHead(400, { "content-type": "application/json" })
-            res.end(JSON.stringify({ error: "invalid_callTimeoutMs", min: MIN_CALL_TIMEOUT_MS, max: MAX_CALL_TIMEOUT_MS }))
+            res.end(JSON.stringify({ error: "invalid_callTimeoutMs", value: body.callTimeoutMs, min: MIN_CALL_TIMEOUT_MS, max: MAX_CALL_TIMEOUT_MS }))
             return
           }
           const discovered = await discoverMcps()

@@ -268,7 +268,9 @@ describe("mcps imports — bearer gate on the mutating pair", () => {
           body: JSON.stringify({ sourceMcpId: "some:mcp", callTimeoutMs: bad }),
         })
         expect(res.status).toBe(400)
-        expect(((await res.json()) as { error?: string }).error).toBe("invalid_callTimeoutMs")
+        const json = (await res.json()) as { error?: string; value?: unknown }
+        expect(json.error).toBe("invalid_callTimeoutMs")
+        expect(json.value).toEqual(bad)
       }
     } finally {
       await http.stop()

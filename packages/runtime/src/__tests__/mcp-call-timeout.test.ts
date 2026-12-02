@@ -16,6 +16,7 @@ vi.mock("../mcp-client-pool.js", async importOriginal => {
 })
 
 import { McpProxyRegistry } from "../mcp-proxy.js"
+import { callTimeoutMsSchema } from "../session-tools.js"
 import {
   MAX_CALL_TIMEOUT_MS,
   MIN_CALL_TIMEOUT_MS,
@@ -103,5 +104,16 @@ describe("callTimeoutMs on the import record", () => {
       imports: [{ id: "manual:slow", alias: "slow", addedAt: "2026-01-01T00:00:00.000Z", snapshot, callTimeoutMs: 9e12 }],
     })
     expect((await loadImportedMcps()).imports[0]?.callTimeoutMs).toBe(MAX_CALL_TIMEOUT_MS)
+  })
+})
+
+describe("mcp_import callTimeoutMs schema", () => {
+  it("rejects out-of-range and non-integer values like the REST route, accepts in-range, null and absent", () => {
+    for (const bad of [999, 0, -5, 3_600_001, 1500.5, "60000"]) {
+      expect(callTimeoutMsSchema.safeParse(bad).success).toBe(false)
+    }
+    for (const good of [1000, 60_000, 3_600_000, null, undefined]) {
+      expect(callTimeoutMsSchema.safeParse(good).success).toBe(true)
+    }
   })
 })
