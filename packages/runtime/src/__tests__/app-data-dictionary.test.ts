@@ -140,6 +140,22 @@ describe("app_data_read secret entries", () => {
     expect(JSON.stringify(result)).toContain("APP_DATA_SECRET")
   })
 
+  it("refuses to list a secret subtree, but its name is visible in the parent listing", async () => {
+    await writePolicy(dir, "data:\n  dictionary: .agentproto/DATA.md", DATA_MD)
+    const { client } = await setup(dir)
+    await mkdir(join(dir, "data", "keys"), { recursive: true })
+    await writeFile(join(dir, "data", "keys", "api.json"), "{}", "utf8")
+    const refused = await client.callTool({
+      name: "app_data_list",
+      arguments: { appId: APP_ID, dir: "keys" },
+    })
+    expect(isError(refused)).toBe(true)
+    const parent = parseToolJson(
+      await client.callTool({ name: "app_data_list", arguments: { appId: APP_ID } }),
+    )
+    expect(parent.entries.map((e: { name: string }) => e.name)).toContain("keys")
+  })
+
   it("still serves a durable entry", async () => {
     await writePolicy(dir, "data:\n  dictionary: .agentproto/DATA.md", DATA_MD)
     const { client } = await setup(dir)
