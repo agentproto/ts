@@ -691,15 +691,6 @@ export interface AppBoundariesDefinition {
 }
 
 /**
- * Input to `defineApp`. Each `agents[]` entry is an already-validated
- * `AgentHandle` (bare, no body) or an `AgentEntry` (handle + body).
- *
- * `agents` may be empty or omitted for a UI-only app — one that ships a
- * `ui` block and no agent behavior. In that case `ui` is required; an app
- * with neither agents nor a `ui` block has nothing to do and `defineApp`
- * rejects it.
- */
-/**
  * One event an app declares (AIP-53 `events[]`). The app's imported MCP server
  * may emit it; the daemon publishes it on its event bus as `app:<appId>/<name>`.
  */
@@ -711,6 +702,15 @@ export interface AppEventDecl {
   readonly payloadSchema?: { readonly [key: string]: unknown }
 }
 
+/**
+ * Input to `defineApp`. Each `agents[]` entry is an already-validated
+ * `AgentHandle` (bare, no body) or an `AgentEntry` (handle + body).
+ *
+ * `agents` may be empty or omitted for a UI-only app — one that ships a
+ * `ui` block and no agent behavior. In that case `ui` is required; an app
+ * with neither agents nor a `ui` block has nothing to do and `defineApp`
+ * rejects it.
+ */
 export interface AppDefinition {
   readonly agents?: readonly (AgentEntry | AgentHandle)[]
   readonly workflows?: readonly WorkflowHandle[]

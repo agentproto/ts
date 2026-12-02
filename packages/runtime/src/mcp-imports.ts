@@ -341,7 +341,7 @@ export function addImport(
  */
 export async function addImportWithSecrets(
   config: ImportedMcpsConfig,
-  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[] },
+  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; appId?: string },
   hooks: {
     storeMcpSecret?: (ref: string, value: string) => Promise<void>
     resolveMcpSecret?: (ref: string) => Promise<string | undefined>

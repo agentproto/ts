@@ -337,6 +337,15 @@ export class McpProxyRegistry {
         client = opened.client
         handle.stale = opened.stale
         handle.originName = opened.originName
+        // Before the first `tools/list`: a server may emit an event while the
+        // connection is still being set up, and the SDK drops a notification
+        // that has no handler yet.
+        const appId = handle.entry.appId
+        if (appId !== undefined) {
+          client.setNotificationHandler?.(AppEventNotificationSchema, n => {
+            this.appEventSink?.(appId, n.params)
+          })
+        }
         // Eagerly fetch tools so listTools doesn't pay the round-trip
         // on next call. Cheap (single tools/list request). Publish the
         // client only once the list is in, so a concurrent caller never
@@ -354,12 +363,6 @@ export class McpProxyRegistry {
           handle.tools = null
           handle.toolsFetchedAt = 0
         })
-        const appId = handle.entry.appId
-        if (appId !== undefined) {
-          client.setNotificationHandler?.(AppEventNotificationSchema, n => {
-            this.appEventSink?.(appId, n.params)
-          })
-        }
         return handle
       } catch (err) {
         await safeClose(client)

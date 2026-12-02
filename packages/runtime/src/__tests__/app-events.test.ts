@@ -17,10 +17,16 @@ vi.mock("../mcp-client-pool.js", async importOriginal => {
   return { ...actual, openMcpClient: openMock }
 })
 
-import { createAppEventRouter } from "../app-events.js"
+import { createAppEventRouter, APP_EVENT_MAX_ID_BYTES } from "../app-events.js"
+import { createAppRegistry } from "../app-registry.js"
+import { performInstall } from "../app-tools.js"
+import { createSessionEventBus } from "../session-event-bus.js"
+import { defineApp } from "@agentproto/app"
+import { defineAgent } from "@agentproto/agent"
+import { mkdtemp, rm } from "node:fs/promises"
 import type { AppEvent } from "../session-event-bus.js"
 import { McpProxyRegistry } from "../mcp-proxy.js"
-import { saveImportedMcps, type ImportedMcpEntry } from "../mcp-imports.js"
+import { addImportWithSecrets, saveImportedMcps, type ImportedMcpEntry } from "../mcp-imports.js"
 
 const DECLARED: AppEventDecl[] = [
   { name: "run-ended", description: "A run finished." },
@@ -77,6 +83,14 @@ describe("createAppEventRouter", () => {
     expect(published).toHaveLength(4)
   })
 
+  it("drops an event whose eventId is over the byte cap", () => {
+    const { router, published, drops } = setup()
+    expect(router.accept("@acme/app", { eventId: "x".repeat(APP_EVENT_MAX_ID_BYTES + 1), name: "run-ended", data: 1 })).toBe(false)
+    expect(router.accept("@acme/app", { eventId: "x".repeat(APP_EVENT_MAX_ID_BYTES), name: "run-ended", data: 1 })).toBe(true)
+    expect(drops).toEqual([{ name: "run-ended", reason: "malformed" }])
+    expect(published).toHaveLength(1)
+  })
+
   it("deduplicates by eventId", () => {
     const { router, published, drops } = setup()
     expect(router.accept("@acme/app", { eventId: "same", name: "run-ended", data: 1 })).toBe(true)
@@ -92,10 +106,19 @@ describe("McpProxyRegistry app events", () => {
     openMock.mockReset()
   })
 
-  async function connect(entryExtra: Partial<ImportedMcpEntry>) {
+  async function connect(
+    entryExtra: Partial<ImportedMcpEntry>,
+    duringList?: (fire: (params: unknown) => void) => void,
+  ) {
     const handlers = new Map<unknown, (n: { method: string; params?: unknown }) => void>()
     const client = {
-      listTools: async () => ({ tools: [] }),
+      listTools: async () => {
+        // A server may emit while the connection is still being set up.
+        duringList?.(params => {
+          for (const [, h] of handlers) h({ method: "notifications/events/event", params })
+        })
+        return { tools: [] }
+      },
       setNotificationHandler: (schema: unknown, h: (n: { method: string; params?: unknown }) => void) => {
         handlers.set(schema, h)
       },
@@ -124,13 +147,85 @@ describe("McpProxyRegistry app events", () => {
   it("delivers a notification from an app-owned import to the sink", async () => {
     const { handlers, sink } = await connect({ appId: "@acme/app" })
     expect(handlers.size).toBe(2) // tools/list_changed + app event
-    const [, h] = [...handlers.entries()][1]!
-    h({ method: "notifications/events/event", params: { name: "run-ended", data: { a: 1 } } })
+    for (const [, h] of handlers) h({ method: "notifications/events/event", params: { name: "run-ended", data: { a: 1 } } })
     expect(sink).toHaveBeenCalledWith("@acme/app", { name: "run-ended", data: { a: 1 } })
+  })
+
+  it("does not lose an event sent while the first tools/list is in flight", async () => {
+    const { sink } = await connect({ appId: "@acme/app" }, fire => fire({ name: "run-ended", data: { early: true } }))
+    expect(sink).toHaveBeenCalledWith("@acme/app", { name: "run-ended", data: { early: true } })
   })
 
   it("registers no app event handler for an import that belongs to no app", async () => {
     const { handlers } = await connect({})
     expect(handlers.size).toBe(1)
+  })
+})
+
+describe("app events, wired end to end", () => {
+  it("APP.md events reach the installed record, and a server notification reaches the bus through the same wiring the gateway uses", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "app-events-int-"))
+    process.env.AGENTPROTO_HOME = mkdtempSync(join(tmpdir(), "app-events-home-"))
+    openMock.mockReset()
+    try {
+      await defineApp({
+        id: "@acme/app",
+        agents: [
+          { agent: defineAgent({ schema: "agent/v1", id: "solo", description: "Solo.", model: "claude-sonnet-5" }), body: "Solo." },
+        ],
+        events: [{ name: "run-ended", description: "A run finished." }],
+      }).emit(dir)
+      const registry = createAppRegistry()
+      const installed = await performInstall(dir, registry, async () => [], async () => ({
+        startSession: async () => ({ sessionId: "x", send: async function* () {}, cancel: async () => {}, close: async () => {} }),
+        commandPreview: "mock",
+      }))
+      expect(installed.ok).toBe(true)
+      expect(registry.getApp("@acme/app")?.events).toEqual([{ name: "run-ended", description: "A run finished." }])
+
+      // The wiring `createGateway` does: router over the registry, sink on the proxy, bus out.
+      const bus = createSessionEventBus()
+      const seen: AppEvent[] = []
+      bus.on("app:event", ev => seen.push(ev))
+      const router = createAppEventRouter({ declared: id => registry.getApp(id)?.events, publish: ev => bus.emit(ev) })
+
+      const handlers: Array<(n: { method: string; params?: unknown }) => void> = []
+      openMock.mockResolvedValue({
+        listTools: async () => ({ tools: [] }),
+        setNotificationHandler: (_s: unknown, h: (n: { method: string; params?: unknown }) => void) => handlers.push(h),
+        close: async () => {},
+      })
+      await saveImportedMcps({
+        version: 1,
+        imports: [
+          {
+            id: "manual:acme",
+            alias: "acme",
+            addedAt: new Date().toISOString(),
+            snapshot: { source: "manual", scope: "global", name: "acme", transport: "http", url: "http://127.0.0.1:1/mcp" },
+            appId: "@acme/app",
+          } as unknown as ImportedMcpEntry,
+        ],
+      })
+      const proxy = new McpProxyRegistry()
+      proxy.setAppEventSink((appId, params) => void router.accept(appId, params))
+      await proxy.connectAppImports()
+      expect(openMock).toHaveBeenCalledTimes(1)
+
+      const fire = (name: string): void => handlers.forEach(h => h({ method: "notifications/events/event", params: { name, data: { n: 1 } } }))
+      fire("run-ended")
+      fire("not-declared")
+      expect(seen.map(e => `${e.appId}/${e.name}`)).toEqual(["@acme/app/run-ended"])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("appId on an import", () => {
+  it("is carried by addImportWithSecrets for the daemon's own install path", async () => {
+    const snapshot = { id: "manual:acme", source: "manual", scope: "global", name: "acme", type: "http", url: "http://127.0.0.1:1/mcp" } as never
+    const out = await addImportWithSecrets({ version: 1, imports: [] }, { snapshot, appId: "@acme/app" }, {})
+    expect(out.entry.appId).toBe("@acme/app")
   })
 })

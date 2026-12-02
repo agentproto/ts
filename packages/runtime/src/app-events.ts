@@ -20,6 +20,8 @@ export const APP_EVENT_MAX_DATA_BYTES = 16 * 1024
 /** Per-app rate limit: at most this many events per window. */
 export const APP_EVENT_RATE_LIMIT = 30
 export const APP_EVENT_RATE_WINDOW_MS = 10_000
+/** Longest accepted `eventId`, in bytes. A longer one is malformed. */
+export const APP_EVENT_MAX_ID_BYTES = 256
 /** How many recent `eventId`s are remembered per app for deduplication. */
 const DEDUPE_WINDOW = 256
 
@@ -65,6 +67,9 @@ export function createAppEventRouter(options: AppEventRouterOptions): AppEventRo
       const decl = options.declared(appId)?.find(e => e.name === name)
       if (!decl) return drop("undeclared")
       const eventId = typeof p.eventId === "string" && p.eventId !== "" ? p.eventId : undefined
+      if (eventId !== undefined && Buffer.byteLength(eventId, "utf8") > APP_EVENT_MAX_ID_BYTES) {
+        return drop("malformed", `eventId over ${APP_EVENT_MAX_ID_BYTES} bytes`)
+      }
       let bytes = 0
       try {
         bytes = p.data === undefined ? 0 : Buffer.byteLength(JSON.stringify(p.data) ?? "", "utf8")

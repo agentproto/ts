@@ -583,19 +583,6 @@ function setupCheck(raw: unknown, path: string, fail: Fail): AppSetupCheck {
   }
 }
 
-/**
- * Parse + validate the AIP-53 `setup[]` array's SHAPE: array-ness, one
- * record per step, the per-kind required/optional keys of
- * `$defs.setupStep` (`additionalProperties: false` everywhere but vendor
- * `x-*` steps), and the `when` / `skip_if` / `persist` / `options` /
- * `check` sub-shapes. The pipeline-wide RULE 10 checks — non-empty,
- * unique step ids, `when.step` naming an EARLIER step, exactly one
- * `persist` slot, `choice.default` among its options, no
- * `persist.answer` on `type: secret` — live in `defineApp`
- * (define-app.ts), which every authoring AND loading path re-runs.
- * Nothing here is ever executed: `cmd`/`check.cmd` are carried as plain
- * strings.
- */
 /** Event names an app may declare: lowercase, no `/` (the bus type is `app:<appId>/<name>`). */
 export const APP_EVENT_NAME_RE = /^[a-z][a-z0-9._-]{0,63}$/
 
@@ -629,6 +616,19 @@ function eventList(v: unknown, key: string, fail: Fail): readonly AppEventDecl[]
   })
 }
 
+/**
+ * Parse + validate the AIP-53 `setup[]` array's SHAPE: array-ness, one
+ * record per step, the per-kind required/optional keys of
+ * `$defs.setupStep` (`additionalProperties: false` everywhere but vendor
+ * `x-*` steps), and the `when` / `skip_if` / `persist` / `options` /
+ * `check` sub-shapes. The pipeline-wide RULE 10 checks — non-empty,
+ * unique step ids, `when.step` naming an EARLIER step, exactly one
+ * `persist` slot, `choice.default` among its options, no
+ * `persist.answer` on `type: secret` — live in `defineApp`
+ * (define-app.ts), which every authoring AND loading path re-runs.
+ * Nothing here is ever executed: `cmd`/`check.cmd` are carried as plain
+ * strings.
+ */
 function setupList(v: unknown, key: string, fail: Fail): readonly AppSetupStep[] | undefined {
   if (v === undefined) return undefined
   if (!Array.isArray(v)) {
