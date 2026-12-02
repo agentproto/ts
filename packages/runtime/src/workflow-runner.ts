@@ -984,12 +984,9 @@ function loadStore(args: {
       // F44b: whether the run was ALREADY terminal on disk (e.g. `cancelled` —
       // see `finalizeStuckSteps`'s doc) or just corrected to `failed` above,
       // its steps must not be left `running`/`pending`.
-      if (finalizeStuckSteps(full)) {
-        createRunEventLog(full.runId, runsRoot).append({
-          type: "run.steps-finalized",
-          data: { code: "host-interrupted", status: full.status },
-        })
-      }
+      // No event is appended for the step correction: it is not a type of the
+      // AIP-58 closed set, and the persisted run file carries the result.
+      finalizeStuckSteps(full)
       try {
         writeFileAtomicSync(file, dir, serializeRunFile(full))
       } catch {

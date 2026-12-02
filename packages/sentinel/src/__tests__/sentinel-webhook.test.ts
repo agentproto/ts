@@ -860,3 +860,55 @@ describe("createSentinelWatch — provider auto-select", () => {
     expect(r.ok && r.sentinel.provider).toBe("webhook")
   })
 })
+
+// ── Redelivery marks the replay (AIP-60 feeds) ───────────────────────
+
+describe("webhook provider — replayed redeliveries", () => {
+  async function rig(opts: { attempts: "ok" | "refuse"; guid: string; id: number; nowMs?: () => number }) {
+    const h = harness()
+    const handle = await h.provider.create(specFor("github:o/r#12"), PUSH)
+    const rec = h.hooks.getByRepo("o/r")!
+    const inner = h.gh.run
+    const gh: WebhookGhRunner = async (args, o) => {
+      const path = args.find(a => a.startsWith("repos/")) ?? ""
+      if (path.includes("/deliveries?")) {
+        return JSON.stringify([{ id: opts.id, guid: opts.guid, delivered_at: "2026-09-28T09:59:00.000Z", status_code: 502 }])
+      }
+      if (path.endsWith("/attempts")) {
+        if (opts.attempts === "refuse") throw new Error("gh: Not Found (HTTP 404)")
+        return "{}"
+      }
+      return inner(args, o)
+    }
+    const nowMs = opts.nowMs ?? (() => Date.parse("2026-09-28T10:00:00.000Z"))
+    const provider = webhookSentinelProvider({ gh, hooks: h.hooks, publicUrl: () => stable(), now: () => new Date(nowMs()) })
+    const parse = (id: string) => {
+      const r = provider.parseInbound!({ rawBody: PR_CLOSED, headers: deliveryHeaders(PR_CLOSED, rec.secret, id) }, handle)
+      if (!r.ok) throw new Error(r.reason)
+      return r.events[0]!
+    }
+    await provider.deliveryHealth!("github:o/r")
+    return { provider, parse }
+  }
+
+  it("marks a redelivered guid as replayed and leaves every other guid live", async () => {
+    const { provider, parse } = await rig({ attempts: "ok", guid: "del-r", id: 501 })
+    await provider.redeliver!("github:o/r", ["501"])
+    expect(parse("del-r").replayed).toBe(true)
+    expect(parse("del-live").replayed).toBeUndefined()
+  })
+
+  it("keeps no mark for a redelivery the source refused", async () => {
+    const { provider, parse } = await rig({ attempts: "refuse", guid: "del-x", id: 777 })
+    expect(await provider.redeliver!("github:o/r", ["777"])).toEqual({ failed: ["777"] })
+    expect(parse("del-x").replayed).toBeUndefined()
+  })
+
+  it("forgets the mark after its time to live", async () => {
+    let t = Date.parse("2026-09-28T10:00:00.000Z")
+    const { provider, parse } = await rig({ attempts: "ok", guid: "del-t", id: 9, nowMs: () => t })
+    await provider.redeliver!("github:o/r", ["9"])
+    t += 2 * 3_600_000
+    expect(parse("del-t").replayed).toBeUndefined()
+  })
+})

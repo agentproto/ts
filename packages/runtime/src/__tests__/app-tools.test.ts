@@ -33,6 +33,7 @@ import {
 import { createDaemonToolRegistry, mergeAppAndDaemonToolRegistry } from "../workflow-tool-registry.js"
 import { createAppRegistry, type AppRegistry } from "../app-registry.js"
 import { setAppDataPlan } from "../app-data-plan.js"
+import { initDataRoot } from "../app-data-markers.js"
 import { boundaryFromMeta } from "../app-boundary.js"
 import { resolveCommandSandbox } from "@agentproto/command-sandbox"
 import { createSessionsRegistry } from "../sessions.js"
@@ -107,6 +108,13 @@ async function setup(opts: {
   waitForSessionTerminal?: (sessionId: string) => Promise<void>
   daemonMcpUrl?: string
 } = {}) {
+  // AIP-53 markers: the apps these tests install resolve their data dir on
+  // the data plan's default root (~/.agentproto/app-data under the fake
+  // $HOME), so initialize it exactly as an operator does once per host
+  // with `agentproto app data init-root` - the availability guard refuses
+  // any app whose data root carries no marker. Idempotent, so a test that
+  // points the plan at its own root via setAppDataPlan is unaffected.
+  initDataRoot(join(homedir(), ".agentproto", "app-data"))
   const sessionEvents = createSessionEventBus()
   const events: SessionEvent[] = []
   sessionEvents.onAny(ev => events.push(ev))
@@ -1473,6 +1481,59 @@ describe("app_run: the AGENT.md reaches every harness (AIP-42 projection)", () =
     for (let i = 0; i < 50 && !check(); i++) await new Promise(r => setTimeout(r, 10))
   }
 
+  it("app_run mounts an imported server with the manifest's allow and deny, next to the scoped gateway", async () => {
+    const home = await mkdtemp(join(tmpdir(), "app-run-imports-"))
+    const prevHome = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = home
+    try {
+      const { saveImportedMcps } = await import("../mcp-imports.js")
+      await saveImportedMcps({
+        version: 1,
+        imports: [
+          {
+            id: "manual:docs",
+            alias: "docs",
+            addedAt: "2026-01-01T00:00:00.000Z",
+            snapshot: { id: "manual:docs", source: "manual", scope: "global", name: "docs", type: "http", url: "http://127.0.0.1:1/mcp" },
+          } as never,
+        ],
+      })
+      await defineApp({
+        id: "@test/filter-app",
+        name: "Filter",
+        agents: [
+          {
+            agent: defineAgent({
+              schema: "agent/v1",
+              id: "reader",
+              description: "Reads docs.",
+              model: "opencode-go/kimi-k2",
+              metadata: { adapter: "opencode" },
+              tools: ["file_read", { kind: "mcp", server: "docs", allow: ["search"], deny: ["delete"] }] as never,
+            }),
+            body: "You read docs.",
+          },
+        ],
+      }).emit(dir)
+      const startSession = fakeStartSession()
+      const resolveAgentAdapter: AgentAdapterResolver = withInstallCheck(async slug =>
+        slug === "opencode" ? { startSession, commandPreview: "mock-opencode" } : null)
+      const { client } = await setup({ resolveAgentAdapter, startSession, daemonMcpUrl: DAEMON_MCP })
+      await client.callTool({ name: "app_install", arguments: { dir } })
+      const ran = parseToolJson(await client.callTool({ name: "app_run", arguments: { appId: "@test/filter-app" } }))
+      expect(ran.errors).toBeUndefined()
+      const mounts = (startSession.mock.calls[0]![0] as { mcpServers?: { name: string; ref: string }[] }).mcpServers ?? []
+      expect(mounts.find(m => m.name === "agentproto")?.ref).toContain("allowTools=file_read")
+      expect(mounts.find(m => m.name === "docs")?.ref).toMatch(
+        /\/imported\/manual%3Adocs\?callerSessionId=.*&allowTools=search&denyTools=delete$/,
+      )
+    } finally {
+      if (prevHome === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prevHome
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it("an opencode-like harness gets skills, the gateway tool scope and the boundaries (prefix + warning)", async () => {
     await emitScoutApp("opencode")
     const prompts: unknown[] = []
@@ -2469,9 +2530,18 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
   describe("data dir of a bundled CLI tool (docs/design/app-bundled-tool-data-dir.md)", () => {
     const NAME = "AGENTPROTO_APP_DATA_DIR"
     const ambient = process.env[NAME]
+    // AIP-53 markers: an external dataDir only serves through the
+    // availability guard once its root is initialized, so these tests mark
+    // their own fixture root the way an operator would.
+    let dataRoot: string
+    beforeEach(async () => {
+      dataRoot = await mkdtemp(join(tmpdir(), "where-data-root-"))
+      initDataRoot(dataRoot)
+    })
     afterEach(() => {
       if (ambient === undefined) delete process.env[NAME]
       else process.env[NAME] = ambient
+      void rm(dataRoot, { recursive: true, force: true })
     })
 
     /** A bundled tool whose driver prints the data dir variable and the cwd
@@ -2535,19 +2605,21 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     it("hands the registered dataDir to a driver that declares AGENTPROTO_APP_DATA_DIR", async () => {
       delete process.env[NAME]
       await buildDataDirApp([NAME])
-      expect(await callWhere("/registered/real-data")).toEqual({ dataDir: "/registered/real-data" })
+      const dataDir = join(dataRoot, "real-data")
+      expect(await callWhere(dataDir)).toEqual({ dataDir })
     })
 
     it("the registered dataDir wins over the daemon's own AGENTPROTO_APP_DATA_DIR", async () => {
       process.env[NAME] = "/ambient/other"
       await buildDataDirApp([NAME])
-      expect(await callWhere("/registered/real-data")).toEqual({ dataDir: "/registered/real-data" })
+      const dataDir = join(dataRoot, "real-data")
+      expect(await callWhere(dataDir)).toEqual({ dataDir })
     })
 
     it("a driver that does not declare the variable gets nothing", async () => {
       delete process.env[NAME]
       await buildDataDirApp(["PATH"])
-      expect(await callWhere("/registered/real-data")).toEqual({ dataDir: null })
+      expect(await callWhere(join(dataRoot, "real-data"))).toEqual({ dataDir: null })
     })
 
     it("an installed record without a dataDir injects nothing (unchanged behaviour)", async () => {

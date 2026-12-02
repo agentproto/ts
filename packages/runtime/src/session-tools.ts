@@ -13,6 +13,7 @@
  * for fs/exec.
  */
 
+import { readGhJournal } from "./gh-call-journal.js"
 import { describeDesktopRows, type DesktopRowInfo } from "./desktop-row-info.js"
 import type { DesktopListOptions } from "./desktop-conversations.js"
 import { resolveTerminalAccess } from "./terminal-access.js"
@@ -3627,7 +3628,14 @@ export function registerSessionTools(
         }
       }
       if (input.githubEgress) {
-        result = { ...(result as object), githubEgress: sharedEgressMeter().report("github", parsed.ms) }
+        result = {
+          ...(result as object),
+          githubEgress: {
+            ...sharedEgressMeter().report("github", parsed.ms),
+            // Calls made by sessions' own `gh` (counting shim journal), per session.
+            sessionJournal: await readGhJournal(parsed.ms),
+          },
+        }
       }
       return {
         content: [{ type: "text", text: JSON.stringify(result) }],

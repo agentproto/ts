@@ -92,7 +92,28 @@ export type {
   SentinelSpec,
   SentinelTarget,
   SentinelUntil,
+  SourceCatchUp,
+  SourceDeliveryHealth,
+  SourceDeliveryRecord,
+  SourceRedeliverResult,
+  SourceFeedCapabilities,
 } from "./sentinel-providers/types.js"
+
+export { createFeedContinuity, type ContinuityAction, type ContinuityResult, type FeedContinuity, type FeedContinuityOptions, type FeedGap } from "./feed-continuity.js"
+export { createDeliverySupervisor, createIngressAlertRouter, formatIngressAlert } from "./delivery-supervisor.js"
+export type {
+  CheckResult,
+  DeliverySupervisor,
+  DeliverySupervisorOptions,
+  FailureRate,
+  FeedHealthView,
+  FeedSupervisionStatus,
+  IngressAlert,
+  IngressAlertKind,
+  IngressAlertRoute,
+  IngressAlertRouterDeps,
+  IngressJournalView,
+} from "./delivery-supervisor.js"
 
 export { LOCAL_GH_SLUG, localGhSentinelProvider } from "./sentinel-providers/local-gh.js"
 export type { LocalGhProviderOptions } from "./sentinel-providers/local-gh.js"
@@ -118,7 +139,15 @@ export {
   execGhWebhook,
   webhookSentinelProvider,
 } from "./sentinel-providers/webhook.js"
-export type { WebhookGhRunner, WebhookProviderOptions } from "./sentinel-providers/webhook.js"
+export type { RepointResult, WebhookGhRunner, WebhookProviderOptions, WebhookSentinelProvider } from "./sentinel-providers/webhook.js"
+export {
+  GENERIC_WEBHOOK_SLUG,
+  GENERIC_WEBHOOK_SCHEME,
+  genericFeedKey,
+  genericFeedKeyOfSpec,
+  genericWebhookSentinelProvider,
+} from "./sentinel-providers/generic-webhook.js"
+export type { GenericWebhookProviderOptions, GenericWebhookSentinelProvider } from "./sentinel-providers/generic-webhook.js"
 export {
   SESSION_SLUG,
   SESSION_DEFAULT_TYPES,
@@ -148,8 +177,11 @@ export {
   makePublicUrlResolver,
   publicUrlFromEnv,
   resolveSentinelPublicUrl,
+  sentinelPublicUrlProblem,
   setSentinelPublicUrlSource,
 } from "./sentinel-public-url.js"
+export { getSentinelIngress, setSentinelIngress } from "./sentinel-ingress.js"
+export type { IngressState, IngressStatus, IngressView, OriginLiveness } from "./sentinel-ingress.js"
 export type {
   PublicUrlTunnel,
   SentinelPublicUrl,
@@ -297,6 +329,23 @@ export type {
   CreateFakeSentinelProviderOptions,
   FakeSentinelProvider,
 } from "./sentinel-providers/fake.js"
+
+export {
+  FEEDS_FILE_PATH,
+  LEGACY_HOOKS_FILE_PATH,
+  createFeedRegistry,
+  getSharedFeedRegistry,
+  githubFeedKey,
+  migrateLegacyHooks,
+} from "./sentinel-feeds.js"
+export type {
+  FeedRecord,
+  FeedRegistry,
+  FeedRegistryOptions,
+  FeedState,
+  FeedSubscription,
+  SeenNaturalEntry,
+} from "./sentinel-feeds.js"
 
 export {
   WEBHOOK_HOOKS_FILE_PATH,

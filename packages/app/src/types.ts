@@ -693,6 +693,14 @@ export interface AppBoundariesDefinition {
   readonly hostReads?: readonly string[]
 }
 
+/** One routine an app brings: an AIP-41 ROUTINE.md the host registers, disabled, under the app (declared by AIP-53 `routines[]` in APP.md). */
+export interface AppRoutineDecl {
+  /** `^[a-z][a-z0-9-]*$`, unique within the app; the file's own `id` must equal it. */
+  readonly id: string
+  /** Relative to the app dir, no `..` segment, ends in `ROUTINE.md`. */
+  readonly path: string
+}
+
 /**
  * One event an app declares (AIP-53 `events[]`). The app's imported MCP server
  * may emit it; the daemon publishes it on its event bus as `app:<appId>/<name>`.
@@ -795,6 +803,8 @@ export interface AppDefinition {
    * non-empty with unique kebab-case names when present.
    */
   readonly services?: readonly AppService[]
+  /** AIP-41 routines the app brings, declared by the AIP-53 `routines[]` field (see {@link AppRoutineDecl}). */
+  readonly routines?: readonly AppRoutineDecl[]
   /** Events the app's imported MCP server may emit (see {@link AppEventDecl}). */
   readonly events?: readonly AppEventDecl[]
   /**
@@ -921,6 +931,8 @@ export interface AppHandle {
    *  supervised service process per entry, carried verbatim. NOT executed by
    *  app — the host runs each `entry` at install time (later work item). */
   readonly services?: readonly AppService[]
+  /** Declared app routines (see {@link AppDefinition.routines}). */
+  readonly routines?: readonly AppRoutineDecl[]
   /** Declared app events (see {@link AppDefinition.events}). */
   readonly events?: readonly AppEventDecl[]
   /** AIP-53 `setup[]` (see {@link AppDefinition.setup}): validated,

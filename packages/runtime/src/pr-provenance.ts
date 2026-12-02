@@ -137,8 +137,9 @@ export const buildFooter = ({
   if (prov?.adapter) parts.push([prov.adapter, authMode].filter(Boolean).join(" / "))
   else if (!prov?.sessionId) parts.push(`legacy fallback${authMode ? ` (${authMode})` : ""}`)
   else if (authMode) parts.push(authMode)
-  // Bound auth profile identity (the "wallet") — daemon lane; NEVER the secret.
-  if (prov?.authProfile) parts.push(`auth-profile \`${prov.authProfile}\``)
+  // The bound auth-profile label (`prov.authProfile`) is deliberately NOT
+  // rendered: PR bodies are public and the label can be a protected name. It
+  // stays on the provenance object for local/daemon telemetry only.
   if (prov?.model) parts.push(`model \`${prov.model}\``)
   if (prov?.sandboxId) parts.push(`e2b \`${prov.sandboxId}\``)
   if (prov?.parentSessionId) parts.push(`supervisor \`${prov.parentSessionId}\``)
@@ -149,7 +150,6 @@ export const buildFooter = ({
     for (const author of prov.authors) {
       const inner: string[] = []
       if (author.adapter) inner.push(author.adapter)
-      if (author.authProfile) inner.push(`auth-profile \`${author.authProfile}\``)
       if (author.model) inner.push(`model \`${author.model}\``)
       if (author.sandboxProvider) inner.push(author.sandboxProvider)
       if (typeof author.costUsd === "number") inner.push(`$${author.costUsd.toFixed(4)}`)
@@ -386,12 +386,12 @@ function authorDetailsRicher(candidate: string, existing: string): boolean {
 
 /**
  * Whether `candidate` (a standalone footer, as {@link buildFooter} renders
- * it, or a full body containing one) carries a provenance signal — spend,
- * bound auth-profile identity, or token counts — that `existing` doesn't.
+ * it, or a full body containing one) carries a provenance signal — spend
+ * or token counts — that `existing` doesn't.
  * Used to decide whether replacing an already-posted footer with a fresh
  * daemon render is a genuine UPGRADE rather than a no-op re-render: the `gh`
  * PATH shim's thin footer (gh-provenance-shim.ts) can only ever render
- * session/adapter/model/host/cwd — never cost, auth-profile, or tokens, since
+ * session/adapter/model/host/cwd — never cost or tokens, since
  * those aren't known to a bare `gh` subprocess — so a shim-stamped body
  * always has ROOM for this kind of upgrade once the daemon knows more.
  *
@@ -407,9 +407,8 @@ export function footerIsRicherThan(candidate: string, existing: string): boolean
   const existingBlock = extractFooterBlock(existing) ?? ""
   const gained = (has: (block: string) => boolean) => has(candidateBlock) && !has(existingBlock)
   const hasCost = (block: string) => /\$\d/.test(block)
-  const hasAuthProfile = (block: string) => /auth-profile `/.test(block)
   const hasTokens = (block: string) => / in \/ .{1,20} out\b/.test(block)
-  if (gained(hasCost) || gained(hasAuthProfile) || gained(hasTokens)) return true
+  if (gained(hasCost) || gained(hasTokens)) return true
   // Authorship: a new author, or a richer rendering of a known one.
   const existingAuthors = new Map(footerAuthors(existing).map(a => [a.sessionId, a]))
   return footerAuthors(candidate).some(author => {

@@ -24,8 +24,59 @@ export interface RunEventEnvelope {
   data: unknown
 }
 
+/** The closed `run.*` / `step.*` set (AIP-58 §5). */
+export const CLOSED_RUN_EVENT_TYPES: readonly string[] = [
+  "run.created",
+  "run.started",
+  "run.suspended",
+  "run.resumed",
+  "run.succeeded",
+  "run.failed",
+  "run.cancelled",
+  "run.published",
+  "step.started",
+  "step.output",
+  "step.artifact",
+  "step.suspended",
+  "step.resumed",
+  "step.succeeded",
+  "step.failed",
+  "step.skipped",
+  "step.spend",
+  "step.retrying",
+]
+
+/** Namespaces reserved to the specs: a host or an app must not write them. */
+export const RESERVED_EVENT_NAMESPACES: readonly string[] = ["run", "step", "aip", "agentproto"]
+
+const NAMESPACED_TYPE = /^([a-z][a-z0-9-]*):([a-z][a-z0-9._-]*)$/
+
+/** True for a namespaced event type `<ns>:<name>` whose namespace is not
+ *  reserved (AIP-58 §5). */
+export function isNamespacedRunEventType(type: string): boolean {
+  const m = NAMESPACED_TYPE.exec(type)
+  return m !== null && !RESERVED_EVENT_NAMESPACES.includes(m[1] as string)
+}
+
+/** Throws a clear error when `type` is neither in the closed set nor a valid
+ *  namespaced type. Used by `append`; readers never call it (they ignore
+ *  types they do not know). */
+export function assertRunEventType(type: string): void {
+  if (CLOSED_RUN_EVENT_TYPES.includes(type) || isNamespacedRunEventType(type)) return
+  const m = NAMESPACED_TYPE.exec(type)
+  if (m !== null) {
+    throw new Error(
+      `run event type "${type}": namespace "${m[1]}" is reserved (${RESERVED_EVENT_NAMESPACES.join(", ")})`,
+    )
+  }
+  throw new Error(
+    `run event type "${type}" is neither a closed run.*/step.* type nor a namespaced "<ns>:<name>" type`,
+  )
+}
+
 export interface RunEventLog {
-  /** Append one event, stamping `seq`/`ts`/`runId` — best-effort: a write
+  /** Append one event (the type must be a closed type or a non-reserved
+   *  namespaced `<ns>:<name>`; anything else throws), stamping `seq`/`ts`/`runId`. Best-effort: a write
    *  failure is swallowed (never crashes the daemon), same posture as
    *  `workflow-runner.ts`'s `saveRuns`. */
   append(input: { stepId?: string; type: string; data?: unknown }): RunEventEnvelope
@@ -80,6 +131,7 @@ export function createRunEventLog(runId: string, runsRoot: string): RunEventLog 
 
   return {
     append(input) {
+      assertRunEventType(input.type)
       const envelope: RunEventEnvelope = {
         seq: nextSeq++,
         ts: new Date().toISOString(),

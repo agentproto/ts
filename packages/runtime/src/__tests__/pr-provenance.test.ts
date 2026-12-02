@@ -108,9 +108,14 @@ describe("buildFooter — format parity with the runner lanes", () => {
     expect(footer).not.toContain("cwd `ts/ts`")
   })
 
-  it("omits the auth-profile part when absent (back-compat with runner lanes)", () => {
-    const footer = buildFooter({ prov: { ...baseProv, source: "adapter" }, authMode: "subscription", kind: "PR" })
+  it("never renders the auth-profile label (public PR body)", () => {
+    const footer = buildFooter({
+      prov: { ...baseProv, authProfile: "example-profile", source: "adapter" },
+      authMode: "subscription",
+      kind: "PR",
+    })
     expect(footer).not.toContain("auth-profile")
+    expect(footer).not.toContain("example-profile")
   })
 
   it("exposes the deterministic marker", () => {
@@ -119,20 +124,21 @@ describe("buildFooter — format parity with the runner lanes", () => {
 })
 
 describe("buildFooter — daemon-lane additions", () => {
-  it("renders the bound auth-profile identity after the engine, before the model", () => {
+  it("does not render the bound auth-profile identity between engine and model", () => {
     const footer = buildFooter({
       prov: {
         sessionId: "sess_d1",
         label: "daemon-run",
         adapter: "claude-code",
-        authProfile: "Jeremy Max",
+        authProfile: "example-profile",
         model: "opus-4.8",
         source: "daemon",
       },
       authMode: "subscription",
       kind: "PR",
     })
-    expect(footer).toContain("claude-code / subscription · auth-profile `Jeremy Max` · model `opus-4.8`")
+    expect(footer).toContain("claude-code / subscription · model `opus-4.8`")
+    expect(footer).not.toContain("example-profile")
   })
 
   it("renders the supervisor and, for source=daemon, host/cwd (no run link)", () => {
@@ -173,7 +179,7 @@ describe("sessionFooterProvenance", () => {
     tokensIn: 100,
     tokensOut: 200,
     auth: { mode: "subscription" },
-    accessProfile: { profileRef: "prof_1", label: "Jeremy Max" },
+    accessProfile: { profileRef: "prof_1", label: "example-profile" },
   }
 
   it("maps executor + supervisor onto the footer prov shape (identity, not secret)", () => {
@@ -186,7 +192,7 @@ describe("sessionFooterProvenance", () => {
       label: "open-pr",
       adapter: "claude-code",
       model: "opus-4.8",
-      authProfile: "Jeremy Max",
+      authProfile: "example-profile",
       parentSessionId: "sess_super",
       source: "daemon",
       host: "build-box",
@@ -211,7 +217,7 @@ describe("sessionFooterProvenance", () => {
     const footer = buildSessionPrFooter(session, { supervisor: { id: "sess_super" }, host: "build-box" })
     expect(footer).toContain("session `sess_exec` (`open-pr`)")
     expect(footer).toContain("claude-code / subscription")
-    expect(footer).toContain("auth-profile `Jeremy Max`")
+    expect(footer).not.toContain("example-profile")
     expect(footer).toContain("supervisor `sess_super`")
     expect(footer).not.toContain("legacy fallback")
   })
@@ -421,9 +427,9 @@ describe("footerIsRicherThan", () => {
     expect(footerIsRicherThan(fresh, thinShimFooter("sess_exec"))).toBe(true)
   })
 
-  it("an auth-profile gain alone counts as richer, even with no cost yet", () => {
-    const fresh = render({ sessionId: "sess_exec", adapter: "claude-code", authProfile: "Jeremy Max", host: "h", cwd: "/x" })
-    expect(footerIsRicherThan(fresh, thinShimFooter("sess_exec"))).toBe(true)
+  it("an auth-profile gain alone is not richer (the label is never rendered)", () => {
+    const fresh = render({ sessionId: "sess_exec", adapter: "claude-code", authProfile: "example-profile", host: "h", cwd: "/x" })
+    expect(footerIsRicherThan(fresh, thinShimFooter("sess_exec"))).toBe(false)
   })
 
   it("re-rendering the identical thin footer is NOT richer (no-op guard)", () => {
@@ -431,7 +437,7 @@ describe("footerIsRicherThan", () => {
     expect(footerIsRicherThan(same, same)).toBe(false)
   })
 
-  it("a footer that only reformats without adding cost/auth-profile/tokens is not richer", () => {
+  it("a footer that only reformats without adding cost/tokens is not richer", () => {
     const fresh = render({ sessionId: "sess_exec", adapter: "opencode", model: "openrouter/z-ai/glm-5.3-flash", host: "different-host", cwd: "e2b-template-baked" })
     expect(footerIsRicherThan(fresh, thinShimFooter("sess_exec"))).toBe(false)
   })
@@ -476,7 +482,7 @@ describe("buildFooter — authorship (Authored by / Opened by)", () => {
       },
       kind: "PR",
     })
-    expect(footer).toContain("Authored by `sess_box1` (codex · auth-profile `openrouter-free` · model `free-model` · e2b · $0.0031)")
+    expect(footer).toContain("Authored by `sess_box1` (codex · model `free-model` · e2b · $0.0031)")
     expect(footer).toContain("Authored by `sess_box2` (opencode · computer · $0.0125)")
     expect(footer).toContain("Opened by `sess_orchestrator`")
   })

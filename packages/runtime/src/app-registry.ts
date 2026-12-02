@@ -59,6 +59,22 @@ export interface InstalledApp {
    *  (test) registry; `appStateEventsPath()` then falls back to
    *  `<dataDir>/state/events.jsonl`, the pre-`stateDir` location. */
   readonly stateDir?: string
+  /** Identity of the data root the app was FIRST INITIALIZED under (AIP-53
+   *  markers, app-data-markers.ts): the `id` read in the root marker at the
+   *  app's first initialization, when the app marker
+   *  `.agentproto-app-data.json` was written into its data dir. The field's
+   *  presence IS the "ever initialized" flag the availability guard
+   *  (app-data.ts) reads - it is what tells "never initialized" apart from
+   *  "data gone" while the volume is absent: this record lives on the
+   *  daemon's own disk, the volume may not. Kept across a reinstall
+   *  (`upsertApp` preserves it like `stateDir`); a data dir still under the
+   *  app's code dir (pre-amendment, pending relocation) never had a root
+   *  and stays undefined. */
+  readonly dataRootId?: string
+  /** Same as `dataRootId`, for the app's STATE root - recorded at the first
+   *  guarded state-ledger write (the state dir carries no app marker, so
+   *  its root identity is the only thing to compare at the next guard). */
+  readonly stateRootId?: string
   readonly version?: string
   readonly name?: string
   readonly description?: string
@@ -83,6 +99,12 @@ export interface InstalledApp {
   readonly exposes?: AppExposes
   /** The app's `access` statement (AIP-53): `remote: false` keeps it off paired devices. */
   readonly access?: { readonly remote?: boolean }
+  /** Routines the app declared in APP.md `routines:` (`path` absolute). The routine
+   *  registrar registers them, disabled, under this app (host id `<appId>/<id>`). */
+  readonly routines?: readonly InstalledAppRef[]
+  /** What a person chose for each app routine (by entry id). Absent = disabled. Lives with
+   *  the record, so it goes away with the app and survives restarts. */
+  readonly routineState?: Readonly<Record<string, { readonly enabled: boolean }>>
   /** Events the app declared in APP.md `events:` (what its imported MCP server may emit). */
   readonly events?: readonly AppEventDecl[]
   readonly ui?: {
@@ -240,9 +262,25 @@ interface AppRegistryState {
  *  so a bare reinstall of a pre-control install is itself refused — the
  *  record and its alert stand until the data is relocated or an explicit
  *  clean `dataDir` is given. In that kind `dir` carries the offending
- *  data/state path, not the code dir. */
+ *  data/state path, not the code dir. `data-unavailable` / `data-missing`
+ *  are reported by the availability audit (`auditAppDataAvailability`,
+ *  app-data.ts): the app's data root carries no marker (or a marker naming a
+ *  different root id than the one recorded), or the root is available but an
+ *  initialized app's data directory or its app marker is gone. Like the
+ *  location audit they never block anything on their own: the per-call
+ *  availability guard (`assertAppDataAvailable`, app-data.ts) is the
+ *  refusal, the issue is the visible report in `app_list` and
+ *  `daemon_health`. In `data-unavailable` `dir` carries the data (or state)
+ *  dir that resolved without a root; in `data-missing` it carries the
+ *  initialized app's missing data dir. */
 export interface AppRegistryIssue {
-  readonly kind: "dropped" | "incomplete" | "dir-missing" | "data-location-unsafe"
+  readonly kind:
+    | "dropped"
+    | "incomplete"
+    | "dir-missing"
+    | "data-location-unsafe"
+    | "data-unavailable"
+    | "data-missing"
   readonly appId: string | null
   readonly dir: string | null
   readonly problems: readonly string[]
@@ -270,6 +308,35 @@ export interface AppRegistry {
    *  — idempotent across re-runs of the audit. Per-app entries are cleared
    *  by `upsertApp`/`removeApp` like every other issue kind. */
   setDataLocationIssues(issues: readonly Omit<AppRegistryIssue, "kind">[]): void
+  /** Same as {@link setDataLocationIssues}, for the `data-unavailable` /
+   *  `data-missing` set owned by the availability audit
+   *  (`auditAppDataAvailability`, app-data.ts): replaced wholesale on each
+   *  re-run (boot + the periodic sweep), per-app entries cleared by
+   *  `upsertApp`/`removeApp` like every other issue kind. Unlike the
+   *  location audit the caller names the kind: one pass reports both. */
+  setDataAvailabilityIssues(
+    issues: readonly (Omit<AppRegistryIssue, "kind"> & { kind: "data-unavailable" | "data-missing" })[],
+  ): void
+  /** Upsert ONE app's entry in the availability issue set without touching
+   *  any other app's (unlike {@link setDataAvailabilityIssues}, which the
+   *  audit uses to replace the whole set). The one immediate reporter is
+   *  `performInstall`: an install onto a root with no marker is not fatal,
+   *  and the app must show up as `data-unavailable` in `app_list` right
+   *  away, not only after the next audit/sweep pass. */
+  addDataAvailabilityIssue(
+    issue: Omit<AppRegistryIssue, "kind"> & { kind: "data-unavailable" | "data-missing" },
+  ): void
+  /** Record that `appId`'s data (and/or state) root was verified and the app
+   *  is initialized under it: sets `dataRootId` / `stateRootId` (AIP-53
+   *  markers) on the record, in place, without disturbing any other field:
+   *  the guard's first-initialization path (app-data.ts) is the only caller,
+   *  so the "ever initialized" fact and the root identity never diverge.
+   *  Returns the updated record, or undefined when no such app is
+   *  installed. */
+  markAppDataInitialized(
+    appId: string,
+    ids: { dataRootId?: string; stateRootId?: string },
+  ): InstalledApp | undefined
   /** Insert or, keyed by `appId`, fully replace an installed-app record. */
   upsertApp(
     input: Omit<InstalledApp, "installedAt" | "updatedAt">,
@@ -469,19 +536,54 @@ export function createAppRegistry(opts?: {
 
   // The `data-location-unsafe` set the config-load audit owns, kept apart
   // from the load-time `issues` so the audit can replace it wholesale on
-  // each re-run without touching dropped/incomplete records.
+  // each re-run without touching dropped/incomplete records. The
+  // `data-unavailable`/`data-missing` set the availability audit owns is
+  // kept apart for the same reason (and from the location set, so one
+  // re-run never clobbers the other's findings).
   const dataLocationIssues: AppRegistryIssue[] = []
+  const dataAvailabilityIssues: AppRegistryIssue[] = []
 
   return {
     listIssues() {
       const dirMissing: AppRegistryIssue[] = state.apps
         .filter(a => !existsSync(a.dir))
         .map(a => ({ kind: "dir-missing", appId: a.appId, dir: a.dir, problems: [`dir no longer exists: ${a.dir}`] }))
-      return [...issues.map(i => ({ ...i })), ...dataLocationIssues.map(i => ({ ...i })), ...dirMissing]
+      return [
+        ...issues.map(i => ({ ...i })),
+        ...dataLocationIssues.map(i => ({ ...i })),
+        ...dataAvailabilityIssues.map(i => ({ ...i })),
+        ...dirMissing,
+      ]
     },
     setDataLocationIssues(reported) {
       dataLocationIssues.splice(0)
       dataLocationIssues.push(...reported.map(i => ({ ...i, kind: "data-location-unsafe" as const })))
+    },
+    setDataAvailabilityIssues(reported) {
+      dataAvailabilityIssues.splice(0)
+      dataAvailabilityIssues.push(
+        ...reported.map(i => ({ ...i, kind: i.kind as "data-unavailable" | "data-missing" })),
+      )
+    },
+    addDataAvailabilityIssue(issue) {
+      for (let i = dataAvailabilityIssues.length - 1; i >= 0; i--) {
+        if (dataAvailabilityIssues[i]!.appId === issue.appId) dataAvailabilityIssues.splice(i, 1)
+      }
+      dataAvailabilityIssues.push({ ...issue, kind: issue.kind })
+    },
+    markAppDataInitialized(appId, ids) {
+      const idx = state.apps.findIndex(a => a.appId === appId)
+      if (idx === -1) return undefined
+      const prev = state.apps[idx]!
+      const record: InstalledApp = {
+        ...prev,
+        ...(ids.dataRootId !== undefined ? { dataRootId: ids.dataRootId } : {}),
+        ...(ids.stateRootId !== undefined ? { stateRootId: ids.stateRootId } : {}),
+        updatedAt: new Date().toISOString(),
+      }
+      state.apps[idx] = record
+      persist()
+      return record
     },
     upsertApp(input) {
       const now = new Date().toISOString()
@@ -490,9 +592,30 @@ export function createAppRegistry(opts?: {
         input.stateDir ??
         (idx === -1 ? undefined : state.apps[idx]!.stateDir) ??
         (stateRoot !== undefined ? defaultAppStateDir(stateRoot, input.appId) : undefined)
+      // A reinstall never loses the marker-scheme init state: the record is
+      // fully replaced below, so the root identities are carried over from
+      // the previous record exactly like `stateDir` (a bare reinstall keeps
+      // the app's data where it was, initialized under the same root) - but
+      // ONLY while the plane did not move. A dataDir (stateDir) that differs
+      // from the previous record's is a relocation, and the app was never
+      // initialized under the NEW dir's root: carrying the old root id
+      // forward would strand the app (every later guard call would compare
+      // the new root's marker against the stale id and refuse
+      // APP_DATA_UNAVAILABLE, with no code path to clear it). Dropping the
+      // id makes the relocation a first initialization of the new dir: the
+      // install's own init adopts a dir whose marker names this app under
+      // the new root (data moved with its marker), initializes an empty
+      // one, and refuses a foreign dir - the spec's relocation semantics.
+      const dataRootId =
+        input.dataRootId ??
+        (idx !== -1 && state.apps[idx]!.dataDir === input.dataDir ? state.apps[idx]!.dataRootId : undefined)
+      const stateRootId =
+        input.stateRootId ?? (idx !== -1 && state.apps[idx]!.stateDir === stateDir ? state.apps[idx]!.stateRootId : undefined)
       const record: InstalledApp = {
         ...input,
         ...(stateDir !== undefined ? { stateDir } : {}),
+        ...(dataRootId !== undefined ? { dataRootId } : {}),
+        ...(stateRootId !== undefined ? { stateRootId } : {}),
         installedAt: idx === -1 ? now : state.apps[idx]!.installedAt,
         updatedAt: now,
       }
@@ -503,6 +626,9 @@ export function createAppRegistry(opts?: {
       }
       for (let i = dataLocationIssues.length - 1; i >= 0; i--) {
         if (dataLocationIssues[i]!.appId === input.appId) dataLocationIssues.splice(i, 1)
+      }
+      for (let i = dataAvailabilityIssues.length - 1; i >= 0; i--) {
+        if (dataAvailabilityIssues[i]!.appId === input.appId) dataAvailabilityIssues.splice(i, 1)
       }
       persist()
       return record
@@ -528,6 +654,9 @@ export function createAppRegistry(opts?: {
       }
       for (let i = dataLocationIssues.length - 1; i >= 0; i--) {
         if (dataLocationIssues[i]!.appId === appId) dataLocationIssues.splice(i, 1)
+      }
+      for (let i = dataAvailabilityIssues.length - 1; i >= 0; i--) {
+        if (dataAvailabilityIssues[i]!.appId === appId) dataAvailabilityIssues.splice(i, 1)
       }
       persist()
       return removed

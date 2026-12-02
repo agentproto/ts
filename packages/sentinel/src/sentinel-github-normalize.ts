@@ -157,6 +157,7 @@ function normalizePullRequest(payload: Record<string, unknown>, base: BaseFields
   const url = str(pr, "html_url") ?? ""
   const actor = actorOf(payload, pr)
   const headSha = str(asObject(pr?.head), "sha") ?? ""
+  const closedAt = str(pr, "closed_at")
   // `synchronize` carries the previous head as `before`: the superseded-head
   // tracker needs it to know which sha a push replaced.
   const before = str(payload, "before")
@@ -187,6 +188,7 @@ function normalizePullRequest(payload: Record<string, unknown>, base: BaseFields
         url,
         actor,
         head_sha: headSha,
+        ...(closedAt ? { closed_at: closedAt } : {}),
         ...(before ? { before } : {}),
       },
       summary,
@@ -212,6 +214,7 @@ function normalizePullRequestReview(payload: Record<string, unknown>, base: Base
   // empty review keeps the exact pre-existing data/summary shape).
   const body = str(review, "body") ?? ""
   const reviewUrl = str(review, "html_url")
+  const reviewId = num(review, "id")
   const snippet = body.trim() ? bodySnippet(body) : ""
 
   return {
@@ -230,6 +233,7 @@ function normalizePullRequestReview(payload: Record<string, unknown>, base: Base
         repo: `${parts.owner}/${parts.repo}`,
         number,
         actor,
+        ...(reviewId !== undefined ? { review_id: reviewId } : {}),
         ...(body ? { body: capReviewBody(body) } : {}),
         ...(reviewUrl ? { reviewUrl } : {}),
       },

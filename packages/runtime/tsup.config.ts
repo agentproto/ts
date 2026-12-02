@@ -56,6 +56,7 @@ export default createTsupConfig({
     "app-install-offline": "src/app-install-offline.ts",
     "app-data-plan": "src/app-data-plan.ts",
     "app-data-location": "src/app-data-location.ts",
+    "app-data-markers": "src/app-data-markers.ts",
     "app-mcp-server": "src/app-mcp-server.ts",
     "tool-surface": "src/tool-surface.ts",
     "tool-docs": "src/tool-docs/index.ts",

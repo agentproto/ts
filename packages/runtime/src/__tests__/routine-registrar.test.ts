@@ -196,8 +196,12 @@ describe("routineTargetToToolCall", () => {
     expect(call).toEqual({ tool: "workflow_run_file", inputs: { path: "WORKFLOW.md" } })
   })
 
-  it("target.workflow.ref (no file) throws a clear unsupported error", () => {
-    expect(() => routineTargetToToolCall({ workflow: { ref: "some-saved-workflow" } })).toThrow(/ref.*inline/i)
+  it("target.workflow.ref the host cannot resolve throws the typed routine_ref_unresolvable error", () => {
+    expect(() => routineTargetToToolCall({ workflow: { ref: "some-saved-workflow" } })).toThrow(/routine_ref_unresolvable/)
+  })
+
+  it("target.workflow.inline throws a clear not-dispatchable error", () => {
+    expect(() => routineTargetToToolCall({ workflow: { inline: { id: "x" } } as never })).toThrow(/inline/i)
   })
 
   it("target.action throws a clear not-dispatchable error", () => {

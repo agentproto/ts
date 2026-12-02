@@ -127,6 +127,16 @@ export interface TunnelCapabilities {
   hasApi: boolean
 }
 
+/** One connector currently attached to a tunnel at the provider's edge. */
+export interface TunnelConnector {
+  /** Provider-side connector id (stable while the connector process lives). */
+  id: string
+  /** Public IP the connector reaches the edge from, when the provider says. */
+  originIp?: string
+  /** ISO-8601 time the connector registered, when the provider says. */
+  startedAt?: string
+}
+
 /**
  * The Tunnel Provider contract.
  *
@@ -147,6 +157,15 @@ export interface TunnelProvider {
   delete(key: string): Promise<void>
   status(key: string): Promise<TunnelInfo | null>
   health(): Promise<TunnelHealth>
+  /**
+   * Optional: the connectors the provider's edge currently has for `key`.
+   * More than one means the hostname is load-balanced across several
+   * processes (so a webhook delivery lands on the wrong one about every other
+   * time): a certain conflict, where the in-band probe only detects it
+   * probabilistically. Absent = the provider cannot tell. Unknown key = `[]`;
+   * transport/auth failures throw.
+   */
+  connectors?(key: string): Promise<TunnelConnector[]>
 }
 
 /** Configuration for the shared {@link TunnelClient} plumbing. */

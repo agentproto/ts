@@ -41,6 +41,8 @@ export interface QwenTransport {
 export const DEFAULT_REGION = "ap-southeast-1"
 /** Legacy international endpoint, still usable without a workspace id. */
 export const LEGACY_WS_BASE_URL = "wss://dashscope-intl.aliyuncs.com"
+/** QwenCloud Live endpoint, usable without a workspace id. */
+export const QWENCLOUD_WS_BASE_URL = "wss://ap-southeast-1.maas.qwencloudapi.com"
 
 /** The realtime WebSocket URL for a model and a transport configuration. */
 export function qwenRealtimeUrl(model: string, cfg: QwenTransport = {}): string {
@@ -48,4 +50,16 @@ export function qwenRealtimeUrl(model: string, cfg: QwenTransport = {}): string 
     cfg.wsBaseUrl ??
     (cfg.workspaceId ? `wss://${cfg.workspaceId}.${cfg.region ?? DEFAULT_REGION}.maas.aliyuncs.com` : LEGACY_WS_BASE_URL)
   return `${base}/api-ws/v1/realtime?model=${model}`
+}
+
+/**
+ * The Live WebSocket URL for the `qwen-audio-3.1-live` service. The legacy
+ * `/api-ws/v1/realtime` path is deprecated for this service and never used:
+ * without a `workspaceId`, the QwenCloud endpoint is the default.
+ */
+export function qwenLiveUrl(model: string, cfg: QwenTransport = {}): string {
+  const base =
+    cfg.wsBaseUrl ??
+    (cfg.workspaceId ? `wss://${cfg.workspaceId}.${cfg.region ?? DEFAULT_REGION}.maas.aliyuncs.com` : QWENCLOUD_WS_BASE_URL)
+  return `${base}/api-ws/v1/live?model=${model}`
 }

@@ -96,9 +96,20 @@ interface RateLimitResources {
   resources?: Record<string, { limit?: number; used?: number; reset?: number }>
 }
 
-/** One reconciliation pass: `gh api rate_limit` (free) folded into the meter. */
-export async function reconcileGhRateLimit(meter: EgressMeter = sharedEgressMeter(), now = Date.now()): Promise<boolean> {
-  const r = await runGh(["api", "rate_limit"], { caller: "egress:reconcile", meter, timeoutMs: 15_000 })
+/** One reconciliation pass: `gh api rate_limit` (free) folded into the meter.
+ *  `signal` aborts the `gh` child (the pass then reports false). */
+export async function reconcileGhRateLimit(
+  meter: EgressMeter = sharedEgressMeter(),
+  now = Date.now(),
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const r = await runGh(["api", "rate_limit"], {
+    caller: "egress:reconcile",
+    meter,
+    timeoutMs: 15_000,
+    ...(signal ? { signal } : {}),
+  })
+  if (signal?.aborted) return false
   if (r.errorMessage !== undefined) return false
   let parsed: RateLimitResources
   try {
@@ -116,11 +127,27 @@ export async function reconcileGhRateLimit(meter: EgressMeter = sharedEgressMete
   return true
 }
 
-/** Start the 5-minute reconciliation loop. Returns a stop function. */
-export function startGhReconciler(opts: { intervalMs?: number; meter?: EgressMeter } = {}): () => void {
-  const tick = () => void reconcileGhRateLimit(opts.meter).catch(() => undefined)
+/** Start the 5-minute reconciliation loop. Returns a stop function that
+ *  clears the loop, aborts a `gh` call still in flight and resolves once that
+ *  child has exited: a `gh` process outliving its daemon keeps writing under
+ *  `$HOME` (its own state files) after the caller thinks everything stopped. */
+export function startGhReconciler(
+  opts: { intervalMs?: number; meter?: EgressMeter } = {},
+): () => Promise<void> {
+  const abort = new AbortController()
+  const inFlight = new Set<Promise<unknown>>()
+  const tick = (): void => {
+    if (abort.signal.aborted) return
+    const run = reconcileGhRateLimit(opts.meter, Date.now(), abort.signal).catch(() => undefined)
+    inFlight.add(run)
+    void run.finally(() => inFlight.delete(run))
+  }
   tick()
   const t = setInterval(tick, opts.intervalMs ?? 5 * 60_000)
   t.unref?.()
-  return () => clearInterval(t)
+  return async () => {
+    clearInterval(t)
+    abort.abort()
+    await Promise.all([...inFlight])
+  }
 }

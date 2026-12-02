@@ -29,6 +29,7 @@ import {
   type CfIngressRule,
   type FetchLike,
 } from "./cloudflare-api.js"
+import type { TunnelConnector } from "./types.js"
 import {
   normalizeHost,
   resolveZoneForHostname,
@@ -223,6 +224,27 @@ export class ManagedTunnelEngine {
     } catch (err) {
       if (!isNotFound(err)) throw err
     }
+  }
+
+  /**
+   * The cloudflared processes Cloudflare currently has registered for this
+   * tunnel. Read-only: never creates the tunnel. No tunnel = no connector.
+   * More than one means the hostname is balanced across several machines.
+   */
+  async connectors(spec: ManagedTunnelSpec): Promise<TunnelConnector[]> {
+    const zones = this.validateHostnames(spec.hostnames.map(normalizeHost))
+    const primary = await this.zoneHandle(zones[0]!)
+    const tunnelId = await this.findTunnel(primary, spec.key)
+    if (!tunnelId) return []
+    const found = await primary.api.listTunnelConnectors(primary.cfg.accountId, tunnelId)
+    return found.map(c => {
+      const originIp = c.conns?.find(x => typeof x.origin_ip === "string" && x.origin_ip)?.origin_ip
+      return {
+        id: c.id,
+        ...(originIp ? { originIp } : {}),
+        ...(c.run_at ? { startedAt: c.run_at } : {}),
+      }
+    })
   }
 
   // ── internals ───────────────────────────────────────────────────────
