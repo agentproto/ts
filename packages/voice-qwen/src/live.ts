@@ -192,7 +192,7 @@ export function makeQwenLive(cfg: QwenLiveConfig = {}): QwenLiveProvider {
   // backchannels are not documented for this service. Reasoning (and the
   // backend tool runs) are delegated; frontend function calls are surfaced,
   // but the delegation itself is the host's, hence `tools: "delegated"`.
-  const duplex: RealtimeDuplexCapabilities = {
+  const baseDuplex: RealtimeDuplexCapabilities = {
     duplexMode: "full",
     listensWhileSpeaking: true,
     userInterjectionsTakeTurn: false,
@@ -212,6 +212,15 @@ export function makeQwenLive(cfg: QwenLiveConfig = {}): QwenLiveProvider {
     voices: { catalog: true, cloning: false },
     vad: "model",
   }
+  // The descriptor reflects the configured turn detection, on the provider and
+  // on every session it starts: `server_vad` moves turn detection to the
+  // server (VAD turns, the model does not listen while it speaks and a user
+  // interjection takes the turn); the default `duplex` is the full-duplex
+  // foreground model.
+  const duplex: RealtimeDuplexCapabilities =
+    (cfg.turnDetection ?? "duplex") === "server_vad"
+      ? { ...baseDuplex, duplexMode: "vadTurns", listensWhileSpeaking: false, userInterjectionsTakeTurn: true, vad: "server" }
+      : baseDuplex
 
   return {
     slug: "qwen-live",
@@ -238,14 +247,8 @@ export function makeQwenLive(cfg: QwenLiveConfig = {}): QwenLiveProvider {
       const url = qwenLiveUrl(LIVE_SERVICE_MODEL, cfg)
       const meter = makeUsageMeter("realtime")
       const turnDetection = cfg.turnDetection ?? "duplex"
-      // The session descriptor reports what actually ran: `server_vad`
-      // moves turn detection to the server (VAD turns, the model does not
-      // listen while it speaks and a user interjection takes the turn);
-      // the default `duplex` is the full-duplex foreground model.
-      const sessionDuplex: RealtimeDuplexCapabilities =
-        turnDetection === "server_vad"
-          ? { ...duplex, duplexMode: "vadTurns", listensWhileSpeaking: false, userInterjectionsTakeTurn: true, vad: "server" }
-          : duplex
+      // Same derivation as the provider-level descriptor above.
+      const sessionDuplex: RealtimeDuplexCapabilities = duplex
 
       let systemPrompt: string | undefined
       try {
