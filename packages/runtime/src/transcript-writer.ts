@@ -807,6 +807,9 @@ export function createTranscriptWriter(opts?: { baseDir?: string }): TranscriptW
             // price/aggregate a session even without a `cost` block.
             ...(evt.tokensIn !== undefined ? { tokensIn: evt.tokensIn } : {}),
             ...(evt.tokensOut !== undefined ? { tokensOut: evt.tokensOut } : {}),
+            ...(evt.cacheReadTokens !== undefined ? { cacheReadTokens: evt.cacheReadTokens } : {}),
+            ...(evt.cacheWriteTokens !== undefined ? { cacheWriteTokens: evt.cacheWriteTokens } : {}),
+            ...(evt.reasoningTokens !== undefined ? { reasoningTokens: evt.reasoningTokens } : {}),
             // The model the usage belongs to, and — when the daemon corrected
             // an inferred window (see context-window.ts) — the size the
             // adapter itself reported, so the correction stays auditable.

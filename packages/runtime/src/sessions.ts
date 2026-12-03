@@ -676,6 +676,14 @@ export interface AgentStreamEvent {
    *  but no `cost`). */
   tokensIn?: number
   tokensOut?: number
+  /** "usage_update" cumulative prompt-cache read/write tokens, when the
+   *  adapter reports them (Antigravity's ACP prompt usage). Kept out of
+   *  `tokensIn`; priced at the catalog's cache multipliers. */
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  /** "usage_update" cumulative reasoning/thinking tokens, when the adapter
+   *  reports them (Antigravity: `thoughtTokens`). */
+  reasoningTokens?: number
   /** "usage_update" model the usage belongs to, when the adapter reports it
    *  (claude-agent-acp's `_meta["_claude/model"]`) — see `context-window.ts`. */
   model?: string
@@ -9479,6 +9487,9 @@ export function createSessionsRegistry(opts?: {
         }
         if (typeof evt.tokensIn === "number") rt.desc.tokensIn = evt.tokensIn
         if (typeof evt.tokensOut === "number") rt.desc.tokensOut = evt.tokensOut
+        if (typeof evt.cacheReadTokens === "number") rt.desc.cacheReadTokens = evt.cacheReadTokens
+        if (typeof evt.cacheWriteTokens === "number") rt.desc.cacheWriteTokens = evt.cacheWriteTokens
+        if (typeof evt.reasoningTokens === "number") rt.desc.reasoningTokens = evt.reasoningTokens
         // ── Running-cost estimate (best-effort, live) ────────────────
         // In-turn frames are frequently COST-LESS: claude-code's `used`-only
         // occupancy frames stream the whole turn, opencode's live arm never
@@ -9513,6 +9524,9 @@ export function createSessionsRegistry(opts?: {
             ...(model !== undefined ? { model } : {}),
             ...(typeof evt.tokensIn === "number" ? { tokensIn: evt.tokensIn } : {}),
             ...(typeof evt.tokensOut === "number" ? { tokensOut: evt.tokensOut } : {}),
+            ...(typeof evt.cacheReadTokens === "number" ? { cacheReadTokens: evt.cacheReadTokens } : {}),
+            ...(typeof evt.cacheWriteTokens === "number" ? { cacheWriteTokens: evt.cacheWriteTokens } : {}),
+            ...(typeof evt.reasoningTokens === "number" ? { reasoningTokens: evt.reasoningTokens } : {}),
             ...(typeof evt.tokensIn !== "number" &&
             typeof evt.tokensOut !== "number" &&
             typeof evt.used === "number" &&

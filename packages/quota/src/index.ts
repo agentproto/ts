@@ -60,3 +60,10 @@ export { createCodexQuotaReader, quotaFromCodexUsagePayload } from "./readers/co
 export type { CodexQuotaReaderOptions, CodexUsageLogin } from "./readers/codex-usage.js"
 export { createMoonshotQuotaReader } from "./readers/moonshot.js"
 export { createOpenRouterQuotaReader } from "./readers/openrouter.js"
+export {
+  ANTIGRAVITY_USAGE_SOURCE,
+  AntigravityUsageError,
+  createAntigravityQuotaReader,
+  quotaFromAntigravityUsageJson,
+} from "./readers/antigravity-usage.js"
+export type { AntigravityQuotaReaderOptions } from "./readers/antigravity-usage.js"
