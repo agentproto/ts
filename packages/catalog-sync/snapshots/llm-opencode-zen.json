@@ -14,6 +14,7 @@
         "name": "Beam Free",
         "family": "beam-free",
         "release_date": "2026-10-05",
+        "status": "deprecated",
         "cost": {
           "input": 0,
           "output": 0,
@@ -1277,17 +1278,6 @@
           "input": 0.95,
           "output": 4,
           "cache_read": 0.16
-        }
-      },
-      "kimi-k2.7-code": {
-        "id": "kimi-k2.7-code",
-        "name": "Kimi K2.7 Code",
-        "family": "kimi-code",
-        "release_date": "2026-06-12",
-        "cost": {
-          "input": 0.95,
-          "output": 4,
-          "cache_read": 0.19
         }
       },
       "kimi-k3": {

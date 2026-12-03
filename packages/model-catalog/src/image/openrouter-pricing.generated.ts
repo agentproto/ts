@@ -7,6 +7,7 @@
 import type { MediaPricing } from "../pricing/media.js"
 
 export const OPENROUTER_IMAGE_PRICING: Record<string, MediaPricing> = {
+  "black-forest-labs/flux-3-1-image": { unit: "per_token", priceUsd: 0.000001796, source: "openrouter", fetchedAt: "2026-12-03" },
   "black-forest-labs/flux-3-image": { unit: "per_token", priceUsd: 0.00000982, source: "openrouter", fetchedAt: "2026-11-02" },
   "black-forest-labs/flux-3-image-klein": { unit: "per_token", priceUsd: 0.000001916, source: "openrouter", fetchedAt: "2026-11-02" },
   "black-forest-labs/flux.2-flex": { unit: "per_token", priceUsd: 0.000014648, source: "openrouter", fetchedAt: "2026-11-02" },
@@ -37,10 +38,7 @@ export const OPENROUTER_IMAGE_PRICING: Record<string, MediaPricing> = {
   "minimax/minimax-h3-image": { unit: "per_token", priceUsd: 0.0000038, source: "openrouter", fetchedAt: "2026-11-15" },
   "minimax/minimax-h3-image-highspeed": { unit: "per_token", priceUsd: 0.0000076, source: "openrouter", fetchedAt: "2026-11-15" },
   "openai/gpt-5-image": { unit: "per_token", priceUsd: 0.00004, source: "openrouter", fetchedAt: "2026-11-02" },
-  "openai/gpt-5-image-mini": { unit: "per_token", priceUsd: 0.000008, source: "openrouter", fetchedAt: "2026-11-02" },
   "openai/gpt-5.4-image-2": { unit: "per_token", priceUsd: 0.00003, source: "openrouter", fetchedAt: "2026-11-02" },
-  "openai/gpt-image-1": { unit: "per_token", priceUsd: 0.00004, source: "openrouter", fetchedAt: "2026-11-02" },
-  "openai/gpt-image-1-mini": { unit: "per_token", priceUsd: 0.000008, source: "openrouter", fetchedAt: "2026-11-02" },
   "openai/gpt-image-2": { unit: "per_token", priceUsd: 0.00003, source: "openrouter", fetchedAt: "2026-11-02" },
   "openai/gpt-image-2.5-flare": { unit: "per_token", priceUsd: 0.00003, source: "openrouter", fetchedAt: "2026-11-02" },
   "openai/gpt-image-2.5-sunburst": { unit: "per_token", priceUsd: 0.00003, source: "openrouter", fetchedAt: "2026-11-02" },
@@ -50,6 +48,7 @@ export const OPENROUTER_IMAGE_PRICING: Record<string, MediaPricing> = {
   "qwen/qwen-image-2.1-turbo": { unit: "per_token", priceUsd: 0.000004407, source: "openrouter", fetchedAt: "2026-11-02" },
   "qwen/qwen-image-3": { unit: "per_token", priceUsd: 0.000007186, source: "openrouter", fetchedAt: "2026-11-02" },
   "qwen/qwen-image-3-pro": { unit: "per_token", priceUsd: 0.000009581, source: "openrouter", fetchedAt: "2026-11-02" },
+  "recraft/recraft-v2": { unit: "per_token", priceUsd: 0.000005269, source: "openrouter", fetchedAt: "2026-12-03" },
   "recraft/recraft-v3": { unit: "per_token", priceUsd: 0.000009581, source: "openrouter", fetchedAt: "2026-11-02" },
   "recraft/recraft-v4": { unit: "per_token", priceUsd: 0.000009581, source: "openrouter", fetchedAt: "2026-11-02" },
   "recraft/recraft-v4-pro": { unit: "per_token", priceUsd: 0.00005988, source: "openrouter", fetchedAt: "2026-11-02" },

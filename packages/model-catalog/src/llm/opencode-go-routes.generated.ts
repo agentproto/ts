@@ -20,10 +20,10 @@
 import type { LLMPricing } from "./catalog.js"
 
 export const OPENCODE_GO_ROUTES: Record<string, LLMPricing> = {
-  "opencode-go/beam-free": {
+  "opencode-go/beam-contributor": {
     inputPer1M: 0,
     outputPer1M: 0,
-    addedAt: "2026-10-05",
+    addedAt: "2026-12-01",
     vendor: "opencode",
     provider: "opencode-go",
   },
@@ -73,6 +73,14 @@ export const OPENCODE_GO_ROUTES: Record<string, LLMPricing> = {
     outputPer1M: 0.5,
     cacheReadMultiplier: 0.2,
     addedAt: "2026-08-26",
+    vendor: "z-ai",
+    provider: "opencode-go",
+  },
+  "opencode-go/glm-5.4": {
+    inputPer1M: 1.4,
+    outputPer1M: 4.4,
+    cacheReadMultiplier: 0.185714,
+    addedAt: "2026-12-03",
     vendor: "z-ai",
     provider: "opencode-go",
   },
@@ -141,14 +149,6 @@ export const OPENCODE_GO_ROUTES: Record<string, LLMPricing> = {
     vendor: "opencode",
     provider: "opencode-go",
   },
-  "opencode-go/kimi-k2.7-code": {
-    inputPer1M: 0.95,
-    outputPer1M: 4,
-    cacheReadMultiplier: 0.2,
-    addedAt: "2026-06-12",
-    vendor: "moonshotai",
-    provider: "opencode-go",
-  },
   "opencode-go/kimi-k3": {
     inputPer1M: 3,
     outputPer1M: 15,
@@ -205,6 +205,14 @@ export const OPENCODE_GO_ROUTES: Record<string, LLMPricing> = {
     outputPer1M: 0.6,
     cacheReadMultiplier: 0.1,
     addedAt: "2026-10-19",
+    vendor: "minimax",
+    provider: "opencode-go",
+  },
+  "opencode-go/minimax-m4": {
+    inputPer1M: 0.8,
+    outputPer1M: 3.1,
+    cacheReadMultiplier: 0.0625,
+    addedAt: "2026-12-03",
     vendor: "minimax",
     provider: "opencode-go",
   },

@@ -710,3 +710,40 @@ for that.
 
 ### image:openrouter
 - Removed: microsoft/mai-image-2.5, microsoft/mai-image-2.5-pro
+
+## 2026-12-03
+
+### llm:openrouter
+- Added: amazon/ergo-1.0, deepseek/deepseek-v4.1-flash-1017:tee, inclusionai/ling-3.2-air, minimax/minimax-m4, z-ai/glm-5.3-flash:tee, z-ai/glm-5.4, ~deepseek/deepseek-flash-latest:tee, ~google/gemini-carbon-latest, ~google/gemini-hydrogen-latest, ~google/gemini-neon-latest, ~z-ai/glm-flash-latest:tee
+- Removed: google/gemini-2.5-flash, google/gemini-2.5-pro, inclusionai/ling-3.2-flash, moonshotai/kimi-k2-0905, openai/gpt-4-turbo:batch, openai/gpt-4.1-nano:batch, openai/gpt-5-image-mini, openai/o3-mini:batch, openai/o4-mini:batch, sao10k/l3.1-euryale-70b, stepfun/step-5-preview, tngtech/deepseek-r1t2-chimera, upstage/solar-mini4
+
+### llm:requesty
+- Added: bedrock/ergo-1.0, bedrock/ergo-1.0@us-east-1, bedrock/ergo-1.0@us-east-2, bedrock/ergo-1.0@us-west-2, minimaxi/minimax-m4, mistral/glm-5-4, sference/mammoth-1, zai/glm-5.4
+- Removed: runware/deepseek-v4-flash-0731, runware/deepseek-v4.1-flash, runware/deepseek-v4.1-flash-1017, runware/glm-5.2, runware/glm-5.3, runware/glm-5.3-flash, runware/kimi-k3.1-pro, runware/qwen3.5-4b, runware/qwen3.5-9b, vertex/claude-sonnet-4-5@europe-west1
+
+### llm:opencode-go
+- Added: opencode-go/beam-contributor, opencode-go/glm-5.4, opencode-go/minimax-m4
+- Removed: opencode-go/beam-free, opencode-go/kimi-k2.7-code
+
+### llm:opencode-zen
+- Removed: opencode/beam-free, opencode/kimi-k2.7-code
+
+### llm:huggingface
+- Added: Amazon-FMR/Ergo, Qwen/Qwen3.8-Flash-Next, XiaomiMiMo/MiMo-V2.6-Flash-MOPD
+- Removed: tencent/Hy4-preview, tngtech/DeepSeek-TNG-R1T2-Chimera
+
+### llm:context-windows
+- Removed: claude-sonnet-4-5, claude-sonnet-4-5-20250929, gemini-2.5-flash, gemini-2.5-pro
+
+### image:openrouter
+- Added: black-forest-labs/flux-3-1-image, recraft/recraft-v2
+- Removed: openai/gpt-5-image-mini, openai/gpt-image-1, openai/gpt-image-1-mini
+
+### llm:anthropic
+- Removed: claude-sonnet-4-5, claude-sonnet-4-5-20250929
+
+### llm:google
+- Removed: gemini-2.5-flash, gemini-2.5-pro
+
+### llm:openai
+- Removed: gpt-4-turbo:batch, gpt-4.1-nano:batch, gpt-5-image-mini, o3-mini:batch, o4-mini:batch
