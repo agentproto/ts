@@ -725,11 +725,7 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     urgency: urgencyField
       .optional()
       .describe(
-        "fyi (inbox only, never wakes the recipient) | next-turn (queued behind its " +
-          "current turn) | steer (injected into its running turn when its agent " +
-          "supports that, else next-turn) | interrupt (cancels its turn — only if the " +
-          "operator allows it, else steer). Default: steer for blocker/question, " +
-          "next-turn otherwise. The result reports the tier actually applied.",
+        "fyi | next-turn | steer | interrupt. Default: steer for blocker/question, next-turn otherwise.",
       ),
     data: z.record(z.string(), z.unknown()).optional().describe("Optional structured payload (≤ 16 KB JSON)."),
     from: noFromField,
@@ -737,49 +733,27 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
 
   server.tool(
     "message_send",
-    "Send a typed message to a tree neighbour - `to: \"parent\"` or a session id " +
-      "of your parent or one of your direct children - or, while the operator leaves " +
-      "`defaults.messaging.allowSameWorkspace` on (the default), to any session of " +
-      "your own workspace, or to any session whose workspace sits in the same " +
-      "`defaults.messaging.peerGroups` group as yours. `to: \"label:<label>\"` " +
-      "addresses the single LIVE session carrying that operator-assigned label " +
-      "(it survives a restart that changes the session id); the same permission " +
-      "rules then apply to the session it resolves to. A message you received may " +
-      "carry a declared `reply-address` (e.g. `cc:<id>` from the shared Claude " +
-      "Desktop identity): answer it with `to` set to that address and `replyTo` set " +
-      "to the message id — the reply is admitted for that address only, delivered " +
-      "labelled unverified and capped at steer. The daemon attests the sender " +
-      "(you) in the header the recipient sees; you never set it. Not a delegation " +
-      "tool: it reaches only neighbours and grants no control. If the recipient is " +
-      "blocked in `inbox_wait` it gets the message as that call's result; otherwise " +
-      "it lands in its inbox and — unless `fyi` — arrives as its own turn.",
+    "Send a typed message to a tree neighbour (`to: \"parent\"` or a session id of your parent/" +
+      "direct child), a same-workspace/peer-group session, or `label:<x>`/`title:<x>`. Not a " +
+      "delegation tool; the daemon attests the sender. Details: tool_help {name:\"message_send\"}.",
     {
       to: z
         .string()
         .min(1)
         .describe(
-          '"parent", the recipient session id, "label:<label>" (the one live session with that operator label), ' +
-            'or "title:<text>" (the one Claude Desktop conversation with that title, as session_list {includeExternal:true} shows it; ' +
-            'an ambiguous title is refused with the candidates).',
+          '\"parent\", a session id, \"label:<x>\", or \"title:<text>\" (one Claude Desktop conversation).',
         ),
       ...payloadShape,
       replyTo: z
         .string()
         .optional()
-        .describe(
-          "Id of the message this answers. A `cc:<id>` or a session id you name here " +
-            "instead becomes your declared reply address (reply-address header) — a claim, " +
-            "not proof, and never used for authorization.",
-        ),
+        .describe("Id of the message this answers; a cc:<id>/session id here becomes your declared reply address."),
       correlationId: z.string().optional().describe("Thread id (defaults to the first message's id)."),
       declaredSender: z
         .string()
         .optional()
         .describe(
-          "Only from the shared unverified `claude-desktop` identity (Claude Desktop MCP entries): your own " +
-            "Claude Code address `cc:<session_id>`, so the recipient can reply to the real session. Declared, " +
-            "not proven (same trust as `replyTo`): the message stays unverified, capped at steer, and permissions " +
-            "still use the real caller. Refused for any call that carries a session identity.",
+          "Only from the shared `claude-desktop` identity: your own cc:<session_id>. Declared, not proven.",
         ),
     },
     async rawInput => {

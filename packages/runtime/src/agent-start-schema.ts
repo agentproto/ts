@@ -109,183 +109,125 @@ export const agentStartInputShape = {
     .min(1)
     .optional()
     .describe(
-      `Harness slug (e.g. 'claude-code', 'hermes'); omit when \`presetId\` supplies one.`
+      `Harness slug (e.g. 'claude-code', 'hermes'); omit when \`presetId\` supplies one. ${help("harness")}`
     ),
   adapter: z
     .string()
     .min(1)
     .optional()
     .describe(
-      `Deprecated alias of \`harness\` (same values); removed in the next major of @agentproto/runtime. Using it adds a warning.`
+      `Deprecated alias of \`harness\` (same values); removed in the next major of @agentproto/runtime. Using it adds a warning. ${help("adapter")}`
     ),
   presetId: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      "Saved spawn preset id (`agentproto preset list`); explicit fields on this call override it."
-    ),
+    .describe(help("presetId")),
   workspaceSlug: z
     .string()
     .optional()
-    .describe(
-      "Workspace slug (`agentproto workspace list`) resolved to a path; with `sandbox` its remote is cloned into the box."
-    ),
+    .describe(help("workspaceSlug")),
   cwd: z
     .string()
     .optional()
-    .describe(
-      `Absolute path to spawn in; wins over \`workspaceSlug\`.`
-    ),
+    .describe(help("cwd")),
   prompt: opaque(promptInputSchema)
     .optional()
-    .describe(
-      `Optional initial prompt — spawns and dispatches it in one call. Plain string or content-block array. ${help("prompt")}`
-    ),
+    .describe(help("prompt")),
   label: z
     .string()
     .optional()
-    .describe("Free-text label shown in `agent_sessions_list` and the UI. When a session spawns the child, it is also stamped as the child's `label:` address unless the policy is \"operator\" (see `labelAddressing`)."),
+    .describe(help("label")),
   labelAddressing: z
     .enum(["open", "tree", "operator"])
     .optional()
-    .describe(
-      "Who may reach this session by name (`label:<x>`): \"tree\" (default `defaults.messaging.labelAddressing`) = a family name for the parent and siblings only, unique in the family; \"open\" = anyone, no uniqueness check; \"operator\" = only an operator-stamped label.",
-    ),
+    .describe(help("labelAddressing")),
   mode: z
     .string()
     .optional()
-    .describe(
-      `Manifest-declared mode id (AIP-45); adapters without \`modes\` reject any value.`
-    ),
+    .describe(help("mode")),
   origin: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      "Source label for this spawn (codex, cowork, vscode, cron, …) — descriptor-only."
-    ),
+    .describe(help("origin")),
   parentSessionId: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      `Parent-lineage hint: nest this spawn under that session; ignored through the scoped gateway.`
-    ),
+    .describe(help("parentSessionId")),
   parent: z
     .string()
     .regex(/^(?:cc:)?[A-Za-z0-9._-]{1,128}$/)
     .optional()
-    .describe(
-      "Declared parent for a caller the daemon cannot identify (Claude Code on a static MCP URL): " +
-        "`cc:<session_id>` or a live session id. The child's `message_parent` then reports to it. " +
-        "Declared, not proven (same trust as `replyTo`). Also accepted, as `cc:<session_id>` only, from the shared "+
-        "unverified `claude-desktop` identity (Claude Desktop MCP entries): pass your own Claude Code session id " +
-        "(hook payload `session_id`) so follow-ups wake you. Refused for any other call that carries an identity."
-    ),
+    .describe(help("parent")),
   succeeds: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      "Lineage handover: declare this NEW session the SUCCESSOR of that session id. " +
-        "Its LIVE children are re-parented onto this session (drive rights + message_parent " +
-        "routing follow), and this session takes the replaced row's place in the spawn tree. " +
-        "Only the human operator, the replaced session itself, or the session that owns it " +
-        `may declare it. ${help("succeeds")}`
-    ),
+    .describe(help("succeeds")),
   attach: jsonTolerant(opaque(attachFieldSchema))
     .optional()
-    .describe(
-      `Parent-attach override, mirrors \`worktree\`. \`false\` = independent root. ${help("attach")}`
-    ),
+    .describe(help("attach")),
   boardId: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      `Task-board pin for the child (\`meta.boardId\`), resolved before parent-lineage.`
-    ),
+    .describe(help("boardId")),
   idempotencyKey: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      `Retried call with the SAME key+adapter+cwd within ~10min returns the SAME session.`
-    ),
+    .describe(help("idempotencyKey")),
   dedupe: mcpBool
     .optional()
-    .describe(
-      `Override implicit dedup-by-\`label\`: \`false\` opts out, \`true\` forces it.`
-    ),
+    .describe(help("dedupe")),
   permissionHold: mcpBool
     .optional()
-    .describe(
-      "Hold ACP permission requests in the cross-session inbox instead of auto-answering. ACP only."
-    ),
+    .describe(help("permissionHold")),
   notifyParentOnCrash: mcpBool
     .optional()
-    .describe(
-      `Notify this session's parent in-band if it later crashes. Default true for an executor with a declared or attached parent, false otherwise; pass false to opt out.`
-    ),
+    .describe(help("notifyParentOnCrash")),
   sentinel: mcpBool
     .optional()
-    .describe(
-      `Set false to opt this spawn out of sentinel auto-link.`
-    ),
+    .describe(help("sentinel")),
   allowSharedCwd: mcpBool
     .optional()
-    .describe(
-      "Acknowledge running in place in a shared working tree: the parent's dirty tree for a nested spawn, or the primary checkout of a git repo (see config `worktrees.sharedCheckout`). Silences the warning / the guard. Default false."
-    ),
+    .describe(help("allowSharedCwd")),
   keepAlive: mcpBool
     .optional()
-    .describe(
-      "Exempt this session from the idle-reaper. Default false; toggle later with `session_set_keepalive`."
-    ),
+    .describe(help("keepAlive")),
   options: jsonTolerant(
     opaque(
       z.record(z.string(), z.union([z.boolean(), z.number(), z.string()])),
     )
   )
     .optional()
-    .describe(
-      `Manifest-declared option id → value map (AIP-45); validated against each option's declared type. ${help("options")}`
-    ),
+    .describe(help("options")),
   skills: jsonTolerant(z.array(z.string()))
     .optional()
-    .describe(
-      `Normalized skill ids (e.g. ['agentproto']). REPLACES config defaults when set. ${help("skills")}`
-    ),
+    .describe(help("skills")),
   bundles: jsonTolerant(z.array(z.string()))
     .optional()
-    .describe(
-      `Capability bundle ids (\`bundle_list\`) to attach. REPLACES config defaults when set. ${help("bundles")}`
-    ),
+    .describe(help("bundles")),
   daemonMount: mcpBool
     .optional()
-    .describe(
-      `Explicitly mount the daemon's own scoped /mcp gateway for this spawn. Default false.`
-    ),
+    .describe(help("daemonMount")),
   model: z
     .string()
     .optional()
-    .describe(
-      "Model identifier for the adapter. claude-code applies it via session/set_config_option, not a CLI flag."
-    ),
+    .describe(help("model")),
   effort: z
     .string()
     .optional()
-    .describe(
-      "Reasoning effort label ('low'/'medium'/'high'/'xhigh'/'max'/'ultracode'), calibrated PER MODEL. Omit for the model default."
-    ),
+    .describe(help("effort")),
   route: jsonTolerant(
     opaque(
       z.object({ gateway: z.string().min(1), baseUrl: z.string().url().optional() }),
     )
   )
     .optional()
-    .describe("Billing route/gateway. Independent of `model` and `access`."),
+    .describe(help("route")),
   inference: jsonTolerant(
     opaque(
       z.object({
@@ -297,9 +239,7 @@ export const agentStartInputShape = {
     )
   )
     .optional()
-    .describe(
-      `Bind to a local/LAN inference endpoint instead of a cloud model; fit-checked before spawning. ${help("inference")}`
-    ),
+    .describe(help("inference")),
   access: jsonTolerant(
     opaque(
       z.object({
@@ -310,21 +250,15 @@ export const agentStartInputShape = {
     )
   )
     .optional()
-    .describe(
-      "Named auth profile to bill at initial spawn; resolved from the local keychain. Any ref may be an " +
-        "account slot `slot:<name>` (config.json accountSlots), resolved on the host at spawn. " +
-        "`delegateProfileRefs` (sandbox + orchestrator spawns only): extra host profiles the box " +
-        "supervisor's own nested spawns may bill, resolved on the HOST per nested spawn (the box " +
-        "never holds them); its own profile is always allowed.",
-    ),
+    .describe(help("access")),
   posture: z
     .string()
     .optional()
-    .describe("Canonical agent posture (plan, bypass, accept-edits, read-only) or native harness mode."),
+    .describe(help("posture")),
   contextProfile: z
     .string()
     .optional()
-    .describe("Context intake profile (for example full or lean)."),
+    .describe(help("contextProfile")),
   auth: jsonTolerant(
     opaque(
       z.object({
@@ -337,14 +271,10 @@ export const agentStartInputShape = {
     )
   )
     .optional()
-    .describe(
-      `Explicit billing-auth mode + credential; FAILS FAST when the resolved mode has no credential. ${help("auth")}`
-    ),
+    .describe(help("auth")),
   mcpServers: jsonTolerant(opaque(z.array(mcpServerMountEntrySchema)))
     .optional()
-    .describe(
-      "MCP servers to mount into the spawned agent's session at spawn time; adapters without MCP mounting ignore it."
-    ),
+    .describe(help("mcpServers")),
   orchestrator: jsonTolerant(
     opaque(
       z.union([
@@ -358,9 +288,7 @@ export const agentStartInputShape = {
     )
   )
     .optional()
-    .describe(
-      `For a \`sandbox\` spawn, FORWARDED to the box daemon (the sandboxed session orchestrates children ON THE SAME BOX through the box daemon's own loopback gateway); otherwise this host auto-mounts the scoped orchestrator gateway. ${help("orchestrator")}`
-    ),
+    .describe(help("orchestrator")),
   remoteParent: jsonTolerant(
     opaque(
       z.object({
@@ -371,13 +299,7 @@ export const agentStartInputShape = {
     )
   )
     .optional()
-    .describe(
-      "A REMOTE parent (host relay): the parent session lives in the HOST daemon's registry, " +
-        "so `message_parent` relays the report to the host's relay endpoint instead of a local " +
-        "lookup. DAEMON-INTERNAL: only the host daemon's own spawn path sets it when it boots a " +
-        "box (a root-gateway call into the box daemon); a session caller that supplies it is " +
-        "refused (see parent-relay.ts).",
-    ),
+    .describe(help("remoteParent")),
   credentialRelay: jsonTolerant(
     opaque(
       z.object({
@@ -387,36 +309,25 @@ export const agentStartInputShape = {
     )
   )
     .optional()
-    .describe(
-      "A CREDENTIAL relay: where this box session's nested spawns ask the HOST to resolve an auth " +
-        "profile the box does not hold. DAEMON-INTERNAL, exactly like `remoteParent`: only the host " +
-        "daemon's spawn path sets it when it boots a box; a session caller that supplies it is " +
-        "refused (see credential-relay.ts).",
-    ),
+    .describe(help("credentialRelay")),
   notifyUrl: z
     .string()
     .url()
     .optional()
-    .describe(
-      "Optional per-session webhook URL, POSTed on turn-end / awaiting-input / exited events."
-    ),
+    .describe(help("notifyUrl")),
   notifySecret: z
     .string()
     .refine(s => decodeWhsecSecret(s) !== null, {
       message: "must be a whsec_<base64> Standard Webhooks secret (24-64 decoded bytes)",
     })
     .optional()
-    .describe(`Standard Webhooks secret (\`whsec_...\`) signing \`notifyUrl\` POSTs.`),
+    .describe(help("notifySecret")),
   wait: mcpBool
     .optional()
-    .describe(
-      `Block until the first turn completes (~40-90s+) and include its output. Default false.`
-    ),
+    .describe(help("wait")),
   maxCostUsd: mcpPositiveNumber
     .optional()
-    .describe(
-      "Hard ceiling on cumulative session cost (USD); stopped at a turn-end once exceeded."
-    ),
+    .describe(help("maxCostUsd")),
   costBudget: jsonTolerant(
     opaque(
       z.object({
@@ -427,9 +338,7 @@ export const agentStartInputShape = {
     )
   )
     .optional()
-    .describe(
-      `Windowed cost-budget cap (DISTINCT from \`maxCostUsd\`); trips \`policy:failed\`, never kills. ${help("costBudget")}`
-    ),
+    .describe(help("costBudget")),
   restartPolicy: jsonTolerant(
     opaque(
       z.object({
@@ -444,101 +353,67 @@ export const agentStartInputShape = {
     )
   )
     .optional()
-    .describe(
-      `Opt-in auto-restart of an unexpected death in place after backoff. Omit to stay dead. ${help("restartPolicy")}`
-    ),
-  turnRetry: jsonTolerant(turnRetryInputSchema)
+    .describe(help("restartPolicy")),
+  turnRetry: jsonTolerant(opaque(turnRetryInputSchema))
     .optional()
-    .describe(
-      `Retries a transiently failed turn; executor/sandbox on, supervisors off; null opts out. ${help("turnRetry")}`
-    ),
+    .describe(help("turnRetry")),
   modelPolicy: jsonTolerant(opaque(modelPolicyInputSchema))
     .optional()
-    .describe(
-      `Model rules for this session, over model-list ids (see model_list_*): { allow?: string[], block?: string[] }. block always wins; when allow is present a model outside every allow list is refused (uncataloged ids too). Enforced at spawn, live model switch, restart and every turnRetry.rotate target. Omit for no restriction. ${help("modelPolicy")}`
-    ),
+    .describe(help("modelPolicy")),
   hooks: jsonTolerant(opaque(clerkHooksInputSchema))
     .optional()
-    .describe(
-      `Semantic hooks for this session (the AGENT level of the three-level config: agent > workspace > daemon). "clerk" configures the AIP-68 clerk pass that runs after a turn ends.`
-    ),
+    .describe(help("hooks")),
   contextContinuity: jsonTolerant(
     opaque(contextContinuityInputSchema)
   )
     .optional()
-    .describe(
-      `Context-continuity policy: warning, compaction, fresh-continuation and hard-stop thresholds. ${help("contextContinuity")}`
-    ),
+    .describe(help("contextContinuity")),
   contextSettings: jsonTolerant(
     opaque(contextContinuityInputSchema)
   )
     .optional()
-    .describe(
-      `Context settings (AIP-46): the absolute compaction threshold, the floor and the reservation of compaction to the operator, plus the host's percent bands. Each setting layers on its own over the adapter and daemon blocks. Same keys as contextContinuity, which stays an alias. ${help("contextSettings")}`
-    ),
+    .describe(help("contextSettings")),
   agent: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      `AIP-42 agent to run: an AGENT.md path, an agent id (<cwd>/.agents/<id>/AGENT.md), or a role name (executor, supervisor, pack roles). Replaces agentId, agentPath and role, which stay as aliases. ${help("agent")}`
-    ),
+    .describe(help("agent")),
   agentId: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      `AIP-42 agent by id: loads <cwd>/.agents/<id>/AGENT.md as spawn defaults. Alias of agent. ${help("agentId")}`
-    ),
+    .describe(help("agentId")),
   agentPath: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      `AIP-42 agent by AGENT.md path (absolute or relative to cwd); wins over agentId. Alias of agent. ${help("agentPath")}`
-    ),
+    .describe(help("agentPath")),
   operator: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      `AIP-46 operator ref this session is bound to: operator:<slug>[@<owner>/<workspace>] or ws://operators/<slug>. ${help("operator")}`
-    ),
+    .describe(help("operator")),
   operatorDigest: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      `Host's digest of the operator body, recorded for stale detection. Needs operator. ${help("operatorDigest")}`
-    ),
+    .describe(help("operatorDigest")),
   role: z
     .string()
     .optional()
-    .describe(
-      `Deprecated alias of agent. Delegation gate: 'executor' = leaf (cannot delegate), 'supervisor' = may delegate. ${help("role")}`
-    ),
+    .describe(help("role")),
   allowPromptFrom: z
     .array(z.string().min(1))
     .optional()
-    .describe(
-      "Session ids allowed to drive the new session through the daemon's drive tools " +
-        "(agent_prompt / agent_interrupt / agent_kill / session_restart / session_continue_fresh), " +
-        "or [\"any\"] to allow any caller session, or \"label:<label>\" / \"label:<prefix>*\" " +
-        "entries to allow a ROOT caller session (no parent) whose operator-assigned, immutable label matches (set by agent_start when the human operator spawns it; session_rename does not count). By default only the session's owner " +
-        "(the caller that spawned it) and the human operator may drive it."
-    ),
+    .describe(help("allowPromptFrom")),
   promptAppend: z
     .string()
     .optional()
-    .describe(
-      "One-off runtime text layered onto the resolved role's disposition and prepended to `prompt`."
-    ),
+    .describe(help("promptAppend")),
   deferredTools: z
     .boolean()
     .optional()
-    .describe(
-      `Override lazy MCP tool loading: \`true\` hides most tools from tools/list. ${help("deferredTools")}`
-    ),
+    .describe(help("deferredTools")),
   browser: opaque(
     z.preprocess(
       // `true` is sugar for the only mode; stringified booleans tolerated.
@@ -547,37 +422,27 @@ export const agentStartInputShape = {
     ),
   )
     .optional()
-    .describe(
-      `\`"headless"\` gives the session its own isolated headless Chrome; \`false\` = none (default). ${help("browser")}`
-    ),
+    .describe(help("browser")),
   trace: z
     .boolean()
     .optional()
-    .describe(
-      "Emit Langfuse observability traces for this session. Off by default; needs langfuse creds."
-    ),
+    .describe(help("trace")),
   sandbox: jsonTolerant(
     opaque(
       z.union([z.string().min(1), sandboxSpecWithReuseSchema]),
     )
   )
     .optional()
-    .describe(
-      `Run in a sandbox box (provider slug or inline AIP-36 spec) instead of the host. DISTINCT from \`commandSandbox\`. ${help("sandbox")}`
-    ),
+    .describe(help("sandbox")),
   sandboxCheckpoint: jsonTolerant(sandboxCheckpointOverrideSchema)
     .optional()
-    .describe(`Per-spawn sandbox checkpoint override: false disables, or an object. ${help("sandboxCheckpoint")}`),
+    .describe(help("sandboxCheckpoint")),
   preflight: jsonTolerant(z.array(z.string().min(1)))
     .optional()
-    .describe(
-      `Sandbox preflight probe ids run on the booted box before the agent starts (e.g. ["model-answers"]); a failing probe destroys the box and fails the spawn with sandbox_preflight_failed. Requires \`sandbox\`. ${help("preflight")}`
-    ),
+    .describe(help("preflight")),
   placement: jsonTolerant(opaque(placementInputSchema))
     .optional()
-    .describe(
-      `Placement ladder: { ladder: [{ sandbox, model?, access?, preflight?, turnRetry?, agentStartTimeoutMs? }, ...] }. \`agentStartTimeoutMs\` caps the box's own agent_start for that rung (default 5 min); on expiry the rung fails and the next is tried. Rungs are tried in order; a rung is skipped on a failed preflight, a capacity / overflow / egress-pool refusal or a boot failure before the agent started. Omitted rung axes inherit the top-level values. Mutually exclusive with \`sandbox\`. ${help("placement")}`
-    ),
+    .describe(help("placement")),
   resumeFrom: jsonTolerant(
     opaque(
       z
@@ -590,19 +455,12 @@ export const agentStartInputShape = {
     ),
   )
     .optional()
-    .describe(
-      `Resume the work of a DEAD session: its last checkpoint is restored onto this spawn's checkout ` +
-        `(\`git restore --source=<ref>\`) and its work branch is reused. \`sessionId\` names the session ` +
-        `explicitly, \`label\`/\`taskId\` correlate with the dead sessions carrying that label. A live session ` +
-        `is never resumed.`,
-    ),
+    .describe(help("resumeFrom")),
   cloud: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      `Managed cloud vendor slug (AIP-66, e.g. 'anthropic'); the VENDOR owns the machine. ${help("cloud")}`
-    ),
+    .describe(help("cloud")),
   appServe: jsonTolerant(
     opaque(
       z
@@ -614,14 +472,10 @@ export const agentStartInputShape = {
     )
   )
     .optional()
-    .describe(
-      `Serve an agentproto app's UI from INSIDE the sandbox box. Requires \`sandbox\`. ${help("appServe")}`
-    ),
+    .describe(help("appServe")),
   commandSandbox: commandSandboxSchema
     .optional()
-    .describe(
-      `OS-level confinement of the adapter's OWN process on THIS host; NOT \`sandbox\`.`
-    ),
+    .describe(help("commandSandbox")),
   worktree: jsonTolerant(
     opaque(
       z.union([
@@ -645,9 +499,7 @@ export const agentStartInputShape = {
     )
   )
     .optional()
-    .describe(
-      `Isolate this session in its own git worktree instead of \`cwd\`; ROOT spawns only. ${help("worktree")}`
-    ),
+    .describe(help("worktree")),
   // CONTROLLER-INTERNAL (issue #1647) — NOT for tool callers. The device
   // sandbox proxy (`bootSandboxAgentSession`, session-spawn.ts) stamps it
   // when it forwards an explicit `workspaceSlug` across the /device-spawn
@@ -657,9 +509,7 @@ export const agentStartInputShape = {
   // instead of silently landing wherever the target happens to have active.
   deviceBridge: mcpBool
     .optional()
-    .describe(
-      "Internal: set by the controller's device-sandbox bridge when this spawn crossed a device pairing. Do not set."
-    ),
+    .describe(help("deviceBridge")),
   // CONTROLLER-INTERNAL — not a tool-caller surface. The host daemon's box
   // re-attach path (`session_restart` on a session whose sandbox box is
   // still alive) hands the BOX daemon the prior in-box session id so the
@@ -672,9 +522,7 @@ export const agentStartInputShape = {
     .string()
     .min(1)
     .optional()
-    .describe(
-      "Internal: reattach to a prior adapter conversation. Not for tool callers."
-    ),
+    .describe(help("resumeSessionId")),
   // ── RESPONSE-SHAPE switches (they change NOTHING about the spawn) ──
   // `agent_start` answers with the session's descriptor. By DEFAULT it
   // answers with the COMPACT projection (identity/routing + counters) -
@@ -684,19 +532,11 @@ export const agentStartInputShape = {
   full: z
     .boolean()
     .optional()
-    .describe(
-      `Return the FULL raw descriptor instead of the compact projection, ` +
-        `every field, including the bulky ones (availableCommands, ` +
-        `availableModes, configOptions, mcpServers, appendSystemPrompt). ` +
-        `${help("full")}`
-    ),
+    .describe(help("full")),
   fields: z
     .array(z.string())
     .optional()
-    .describe(
-      `Keep only these fields in the response (allowlist); \`id\` is always kept. ` +
-        `Overrides the default projection for the named fields. ${help("fields")}`
-    ),
+    .describe(help("fields")),
 }
 
 export const agentStartInputSchema = z.object(agentStartInputShape)

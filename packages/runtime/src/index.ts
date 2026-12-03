@@ -2123,7 +2123,7 @@ export interface CreateGatewayOptions {
   deferredTools?: { alwaysOn?: readonly string[] }
   /**
    * Boot-time MCP surface profile (`defaults.mcp.profile`, see
-   * `tool-profiles.ts`): `core`, `orchestrator`, `apps`, `admin`, `full`, or
+   * `tool-profiles.ts`): `core`, `orchestrator`, `antigravity`, `apps`, `admin`, `full`, or
    * a comma-composed list. Omitted ⇒ `full` (every tool registered, exactly
    * the pre-profile behaviour). A per-request `?profile=` wins over this.
    */

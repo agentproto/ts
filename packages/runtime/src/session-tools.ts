@@ -1640,15 +1640,15 @@ export function registerSessionTools(
     kind: z
       .enum(["terminal", "agent-cli", "command", "external", "all"])
       .optional()
-      .describe("Filter by kind. `all` (default) = terminal + agent-cli, without `command` unless `includeCommands` and without `external` unless `includeExternal`. `external` = Claude Desktop conversations only."),
+      .describe("terminal | agent-cli | command | external | all (default: terminal + agent-cli)."),
     includeExternal: z
       .boolean()
       .optional()
-      .describe("With kind unset/`all`, also include `kind:'external'` rows: the shared `claude-desktop` row and the `cc:<id>` rows Claude Desktop chats register (with `externalHost` and `lastSeenAt`). Message them with message_send {to:\"cc:<id>\"}. Default false."),
+      .describe("Also include `external` (Claude Desktop) rows. Default false."),
     includeCommands: z
       .boolean()
       .optional()
-      .describe("With kind unset/`all`, also include `kind:'command'` rows. Default false."),
+      .describe("Also include `command` rows. Default false."),
     onlyAlive: z
       .boolean()
       .optional()
@@ -1664,31 +1664,20 @@ export function registerSessionTools(
     withMemory: z
       .boolean()
       .optional()
-      .describe("Add `rssBytes` (process-tree RSS) to live sessions with a pid; one `ps` per call. Default false."),
+      .describe("Add `rssBytes` (process-tree RSS) to live sessions. Default false."),
     includeCold: z
       .boolean()
       .optional()
-      .describe(
-        "Also serve sessions the registry dropped at boot from disk, flagged `cold: true`."
-      ),
+      .describe("Also serve `cold` history dropped from the registry at boot. Default false."),
     collapseLineage: z
       .boolean()
       .optional()
-      .describe(
-        "Hide a row whenever another row in THIS result points back to it via " +
-          "`resumedFrom`/`continuedFrom`/`succeeds` — collapses a restart/continue-fresh/" +
-          "handover chain down to its live tail instead of showing every retired hop under " +
-          "the same label. Default false."
-      ),
-    stats: statsParamSchema.describe(
-      "Per-live-session RSS, %CPU, process count and top commands under `stats`; `true` = summary, `\"full\"` = every process."
-    ),
+      .describe("Collapse restart/continue-fresh/handover chains to their live tail. Default false."),
+    stats: statsParamSchema.describe("Per-live-session resource stats; `true` = summary, `\"full\"` = every process."),
     operatorDigests: z
       .record(z.string(), z.string())
       .optional()
-      .describe(
-        "Current operator digests keyed by operator ref. Rows whose recorded `operatorDigest` differs get `operatorStale: true`."
-      ),
+      .describe("Operator digests keyed by ref; differing rows get `operatorStale: true`."),
     ...sessionListFilterShape,
     ...pageParamsShape,
   })
@@ -1696,10 +1685,8 @@ export function registerSessionTools(
 
   registerBuiltinTool<SessionListInput, Array<Omit<SessionDescriptor, "ptyResumeEnv">>>(server, {
     id: "session_list",
-    description: "List sessions tracked by the daemon (agent-CLI and terminal/PTY). " +
-      "Rows are newest-activity first and COMPACT by default (`full:true` for the whole " +
-      "descriptor). NARROW BEFORE YOU READ: filter (`q`, `excludeNoise`, `rootOnly`, …) " +
-      "and/or pass `limit` (default 50 rows, then `partial` + `nextCursor`); `ids:[...]` reads known sessions. `includeCold` also returns history the registry dropped at boot. " +
+    description: "List sessions (agent-CLI and terminal/PTY), newest activity first, compact by default. " +
+      "Filter (`q`, `excludeNoise`, `rootOnly`, …) and/or pass `limit`; `ids:[...]` reads known sessions. " +
       "Detail: tool_help {name:\"session_list\"}; ranked search: `session_search`.",
     inputSchema: sessionListSchema,
     handler: async (input) => {
@@ -4486,75 +4473,42 @@ export function registerSessionTools(
   // ── session_tree (WP5) ────────────────────────────────────────
   server.tool(
     "session_tree",
-    "Return the orchestrator session hierarchy as a nested tree. Each root " +
-      "is a session with no parent (or whose parent is outside the visible scope); " +
-      "its `children` array holds direct sub-sessions, recursively. Each node " +
-      "carries `id`, `label`, `status`, `depth`, `harness` (and the deprecated `adapterSlug`), `parentSessionId`, " +
-      "`continuedFrom` (set when the node was spawned by `session_continue_fresh` " +
-      "— a checkpoint-handoff edge distinct from tree nesting: the node is the " +
-      "SOURCE session's sibling, not its child; the full record's `handoff` " +
-      "field names which harness the checkpoint moved from/to), and " +
-      "`isOrchestrator` (true when the session itself spawned sub-agents). " +
-      "Review-lane / workflow-stage ROOTS (`review:*`/`wf:*` labels, or origin " +
-      "`review`/`workflow`) are collapsed under one synthetic parent per checkout — " +
-      "`{ id: 'reviews:<key>', label: 'reviews · <key>', synthetic: true, children: [...] }` " +
-      "— so a busy daemon's gate-review flood reads as one row; that node is NOT a " +
-      "session (never focus/prompt/kill it, just render it as a group header). " +
-      "Via a scoped orchestrator token only the caller's subtree is returned; " +
-      "from the root `/mcp` endpoint the full daemon tree is visible. " +
-      "NAVIGATION (additive): pass `nodeId` + `direction` together to fetch a " +
-      "single slice of the tree instead of the whole dump. Shapes per direction: " +
-      "`children` → `{ children: SessionTreeNode[] }` (direct children, one level); " +
-      "`parent` → `{ parent: SessionTreeNode | null }` (null when the node is a root); " +
-      "`siblings` → `{ siblings: SessionTreeNode[] }` (other nodes sharing the node's " +
-      "parent, excluding the node itself); `ancestors` → " +
-      "`{ ancestors: SessionTreeNode[] }` (chain starting at the node's immediate " +
-      "parent and ending at its root, nearest-first); `descendants` → " +
-      "`{ tree: SessionTreeNode[] }` (a single-element array holding the subtree " +
-      "rooted at the node — same node shape as the full dump, no `byOrigin`). " +
-      "`depth` (int ≥ 1) caps how many levels `children`/`ancestors`/`descendants` " +
-      "walk, relative to the node; omit it for unlimited walk. `groupByOrigin` is " +
-      "ignored in navigation mode. Both `nodeId` and `direction` are required " +
-      "together — passing only one is a validation error.",
+    "Return the orchestrator session hierarchy as a nested tree (nodes: id, label, status, " +
+      "depth, harness, parentSessionId, continuedFrom, isOrchestrator). Review/workflow roots " +
+      "collapse under one synthetic `reviews:<key>` group. Pass `nodeId` + `direction` for one " +
+      "slice (`children`/`parent`/`siblings`/`ancestors`/`descendants`). " +
+      "Details: tool_help {name:\"session_tree\"}.",
     {
       onlyAlive: z
         .boolean()
         .optional()
         .describe(
-          "When true, only include sessions with status running/starting. " +
-            "Pruned nodes also hide their subtree. Default false.",
+          "Only running/starting sessions (and their subtree). Default false.",
         ),
       groupByOrigin: z
         .boolean()
         .optional()
         .describe(
-          "Set false to suppress the companion `byOrigin` view and trim the " +
-            "payload. Default true — `byOrigin` is emitted alongside `tree`. " +
-            "Ignored in navigation mode (`nodeId` + `direction`).",
+          "Default true: also return `byOrigin`. Ignored in navigation mode.",
         ),
       nodeId: z
         .string()
         .min(1)
         .optional()
         .describe(
-          "Scope navigation to the session with this id. Must be paired with " +
-            "`direction`; the id must exist in the (scope-filtered) visible " +
-            "session list.",
+          "Scope navigation to this session id; pair with `direction`.",
         ),
       direction: z
         .enum(["children", "parent", "siblings", "ancestors", "descendants"])
         .optional()
         .describe(
-          "Which slice of `nodeId`'s relationships to return. Must be paired " +
-            "with `nodeId`.",
+          "Which slice of `nodeId` to return; pair with `nodeId`.",
         ),
       depth: z
         .number().int().min(1)
         .optional()
         .describe(
-          "Level cap for `children`/`ancestors`/`descendants` navigation, " +
-            "relative to the node (1 = the node's direct relations only). " +
-            "Omit for unlimited walk. Ignored for `parent`/`siblings`.",
+          "Level cap for `children`/`ancestors`/`descendants`; omit for unlimited.",
         ),
     },
     async input => {

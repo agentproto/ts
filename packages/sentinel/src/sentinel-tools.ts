@@ -537,44 +537,19 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
 
   server.tool(
     "sentinel_watch",
-    "Watch a subject — a GitHub PR/repo (default) or ANOTHER SESSION's own " +
-      "lifecycle — and deliver matching events as a `system`/`notice` message " +
-      "into a session's AIP-46 inbox. Provide either `prUrl` (sugar: " +
-      "`https://github.com/o/r/pull/N` -> subject `github:o/r#N`, the default " +
-      "PR type set, and `until: subject_terminal`) or a raw `subject`: a GitHub " +
-      "one (`github:o/r#N`, `github:o/r`), or `session:<id>` to watch another " +
-      "session — woken on its turn-end, awaiting-input, or exit, even if it " +
-      "never calls `message_parent`, with the watch self-expiring once it " +
-      "exits (`until` defaults to `subject_terminal` for this scheme too). " +
-      "Prefer this over `session_follow` for a single, known target that should " +
-      "auto-expire on exit; prefer `session_follow` for a broad selector " +
-      "(`all`/`cwdPrefix`) with coalesced digests across many sessions. " +
-      "`sessionId` (the DELIVERY target) defaults to the calling session — " +
-      "watching a subject that session already watches returns the existing " +
-      "sentinel (`reused: true`, types unioned) instead of a duplicate. " +
-      "distinct from the `<id>` inside a `session:<id>` subject (the WATCHED " +
-      "session). `provider` picks the backend: `local-gh` (poll every ~15-60s " +
-      "over the host's authenticated `gh` CLI, zero infra), `webhook` " +
-      "(near-real-time push via a GitHub repo hook; needs a public daemon URL " +
-      "— a named tunnel or AGENTPROTO_PUBLIC_URL — and a `gh` token with " +
-      "admin:repo_hook), `agentpush` (hosted, durable subscription: events " +
-      "queue server-side across daemon downtime; needs an agentpush API key; " +
-      "one subject per sentinel) or `session` (in-process, zero infra, no " +
-      "credentials — the only backend that understands a `session:<id>` " +
-      "subject, and picked automatically for one); see `list_sentinel_adapters` " +
-      "for readiness. Omitted for a GitHub subject, it defaults to `agentpush` " +
-      "when set up, else `webhook` when a stable public URL exists and webhook " +
-      "is ready, else `local-gh`.",
+        "Watch a subject — a GitHub PR/repo (`prUrl` or `subject`) or ANOTHER session (`session:<id>`) — " +
+      "and deliver matching events into a session's inbox. `sessionId` (delivery target) defaults to " +
+      "the caller. `provider` picks the backend. Details: tool_help {name:\"sentinel_watch\"}.",
     {
-      subject: z.string().optional().describe("Raw subject, e.g. \"github:owner/repo#42\" or \"session:sess_abc123\". Mutually exclusive with prUrl."),
+      subject: z.string().optional().describe("Raw subject: \"github:owner/repo#42\" or \"session:sess_x\". Mutually exclusive with prUrl."),
       prUrl: z.string().optional().describe("https://github.com/owner/repo/pull/N — sugar for subject+types+until."),
-      sessionId: z.string().optional().describe("Delivery target session. Defaults to the calling session."),
-      types: z.array(z.string()).optional().describe("Type globs. Defaults to the provider's defaultTypes(subject)."),
+      sessionId: z.string().optional().describe("Delivery target session. Defaults to the caller."),
+      types: z.array(z.string()).optional().describe("Type globs. Defaults to the provider's defaults."),
       urgency: urgencyField.optional().describe("Inbox delivery urgency. Default \"next-turn\"."),
-      until: untilField.optional().describe("Lifetime. Default \"subject_terminal\" for prUrl and for a \"session:<id>\" subject, \"never\" for any other raw subject."),
-      batchMs: z.number().int().min(0).optional().describe("Coalesce a burst of events for the target session into ONE message after this many milliseconds. Default 0: one delivery per event."),
-      provider: z.string().optional().describe("Provider slug: \"local-gh\", \"webhook\", \"agentpush\" or \"session\". Default for a GitHub subject: \"agentpush\" when set up, else \"webhook\" when a stable public URL is configured and webhook is ready, else \"local-gh\". A \"session:<id>\" subject always defaults to \"session\"."),
-      expiresAt: z.string().optional().describe("ISO timestamp after which the sentinel is cancelled and removed. Defaulted to 7 days for session-target sentinels; an unparseable value falls back to that default. An update that omits it keeps the existing expiry."),
+      until: untilField.optional().describe("Lifetime. Default \"subject_terminal\" (prUrl / session subject), else \"never\"."),
+      batchMs: z.number().int().min(0).optional().describe("Coalesce a burst into ONE message after this many ms. Default 0."),
+      provider: z.string().optional().describe("Backend: local-gh | webhook | agentpush | session. Defaults by subject/readiness."),
+      expiresAt: z.string().optional().describe("ISO expiry; defaults to 7 days for session targets. An update that omits it keeps the existing expiry."),
     },
     async (input: SentinelWatchInput) => {
       const result = await createSentinelWatch(

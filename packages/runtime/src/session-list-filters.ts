@@ -392,17 +392,17 @@ const stringOrList = z.union([z.string(), z.array(z.string())])
 
 /** Zod fragment spread into `session_list`'s input schema. */
 export const sessionListFilterShape = {
-  ids: stringOrList.optional().describe("Only these session ids (exact): read known sessions without scanning the list."),
-  q: z.string().optional().describe("Case-insensitive substring over id, name, label, title, cwd."),
-  label: z.string().optional().describe("Only sessions whose label equals this (case-insensitive)."),
-  cwd: z.string().optional().describe("Only sessions whose cwd is this path or a path under it."),
-  excludeLabelPrefix: stringOrList.optional().describe("Drop labels starting with any of these, e.g. ['review:','wf:']."),
-  excludeLabels: stringOrList.optional().describe("Drop labels exactly equal to any of these (as session_follow exclude.labels)."),
-  excludeKinds: stringOrList.optional().describe("Drop kinds: terminal | agent-cli | command."),
-  rootOnly: mcpBool.optional().describe("Only sessions with no parent."),
-  parentSessionId: z.string().optional().describe("Only direct children of this session (id or name)."),
-  updatedSince: z.string().optional().describe("Activity at/after: ISO time or age like '30m','24h','7d'."),
-  startedSince: z.string().optional().describe("Started at/after: ISO time or age like '30m','24h','7d'."),
+  ids: stringOrList.optional().describe("Only these session ids (exact)."),
+  q: z.string().optional().describe("Substring over id, name, label, title, cwd."),
+  label: z.string().optional().describe("Label equals this (case-insensitive)."),
+  cwd: z.string().optional().describe("cwd is this path or under it."),
+  excludeLabelPrefix: stringOrList.optional().describe("Drop labels with these prefixes."),
+  excludeLabels: stringOrList.optional().describe("Drop these exact labels."),
+  excludeKinds: stringOrList.optional().describe("Drop these kinds."),
+  rootOnly: mcpBool.optional().describe("Only root sessions."),
+  parentSessionId: z.string().optional().describe("Direct children of this session."),
+  updatedSince: z.string().optional().describe("Activity at/after: ISO or age (30m/24h/7d)."),
+  startedSince: z.string().optional().describe("Started at/after: ISO or age (30m/24h/7d)."),
   excludeNoise: mcpBool
     .optional()
     .describe(

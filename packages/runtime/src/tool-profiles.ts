@@ -19,10 +19,12 @@
 
 import { DAEMON_TOOL_NAMES } from "./daemon-tool-names.generated.js"
 import { DEFAULT_ORCHESTRATOR_TOOLS } from "./orchestrator-gateway.js"
+export { ANTIGRAVITY_HARNESS_SLUG, antigravitySurfaceProfile } from "./antigravity-surface.js"
 
 export const TOOL_PROFILE_NAMES = [
   "core",
   "orchestrator",
+  "antigravity",
   "apps",
   "admin",
   "full",
@@ -110,6 +112,62 @@ export const CORE_PROFILE_TOOLS: readonly string[] = [
   "app_status",
   // Open a pull request.
   "pr_open",
+]
+
+/**
+ * Harness-specific eager surface for Google Antigravity (`agy acp`).
+ *
+ * `agy` applies a per-session budget on MCP tool *declarations* and, once over
+ * it, keeps the smallest serialized tools and drops the biggest — which are
+ * exactly the control-plane tools a session needs (`agent_start`, `session_*`,
+ * `message_*`, `policy_*`, `task_*`). This profile keeps that curated
+ * supervision/control set eager and leaves the bulky, rarely-interactive
+ * families (`cron_*`, `workflow_*`, `app_*`, tunnels, admin setup)
+ * off the surface entirely, so nothing essential can be evicted by them.
+ *
+ * It is the scoped-orchestrator allowlist plus the handful of observe/health
+ * verbs a supervisor uses; `tool_help` is added by the resolver for every
+ * profile. Selected automatically for an Antigravity spawn (see
+ * `session-spawn.ts`) unless the caller asked for another profile.
+ */
+export const ANTIGRAVITY_PROFILE_TOOLS: readonly string[] = [
+  // DEFAULT_ORCHESTRATOR_TOOLS (orchestrator-gateway.ts) plus the supervision
+  // verbs a ROOT session needs (`agent_interrupt`). Spelled out rather than
+  // spread: this module is evaluated in contexts that mock
+  // `orchestrator-gateway.js`, where a module-load `...spread` of a mocked
+  // binding is not iterable. Keep the two lists in sync (minus the extras).
+  "agent_start",
+  "agent_prompt",
+  "agent_output",
+  "agent_kill",
+  "agent_interrupt",
+  "message_parent",
+  "message_send",
+  "message_reply",
+  "inbox_list",
+  "inbox_ack",
+  "inbox_wait",
+  "session_monitor",
+  "session_events_poll",
+  "session_list",
+  "session_tree",
+  "session_commands",
+  "policy_attach",
+  "policy_status",
+  "policy_list",
+  "policy_cancel",
+  "permissions_list",
+  "permissions_respond",
+  "task_create",
+  "task_list",
+  "task_claim",
+  "task_update",
+  "session_transcript",
+  "session_context_status",
+  "session_capabilities",
+  "daemon_health",
+  "quota_status",
+  "sentinel_watch",
 ]
 
 /** `app_*` daemon tools plus the dynamic `app_ui_<slug>` panel tools. */
@@ -259,6 +317,7 @@ export const ADMIN_PROFILE_TOOLS: readonly string[] = [
 export const PROFILE_TOOLS: Record<Exclude<ToolProfileName, "full">, readonly string[]> = {
   core: CORE_PROFILE_TOOLS,
   orchestrator: DEFAULT_ORCHESTRATOR_TOOLS,
+  antigravity: ANTIGRAVITY_PROFILE_TOOLS,
   apps: [...APPS_PROFILE_TOOLS, APP_UI_TOOL_WILDCARD],
   admin: ADMIN_PROFILE_TOOLS,
 }
@@ -544,7 +603,7 @@ export function profilesExposingTool(name: string): ToolProfileName[] {
   const profiles: ToolProfileName[] = []
   if (name.startsWith(APP_UI_TOOL_PREFIX)) profiles.push("apps")
   const alwaysOn = ALWAYS_ON_TOOLS.includes(name)
-  for (const profile of ["core", "orchestrator", "apps", "admin"] as const) {
+  for (const profile of ["core", "orchestrator", "antigravity", "apps", "admin"] as const) {
     if ((alwaysOn || PROFILE_TOOLS[profile].includes(name)) && !profiles.includes(profile)) {
       profiles.push(profile)
     }

@@ -2532,7 +2532,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: true,
     section: "defaults",
     label: "MCP surface profile",
-    help: "Default /mcp tool surface: core, orchestrator, apps, admin, full, or a comma-composed list. Absent ⇒ full. A ?profile= query wins.",
+    help: "Default /mcp tool surface: core, orchestrator, antigravity, apps, admin, full, or a comma-composed list. Absent ⇒ full. A ?profile= query wins.",
     default: "full",
   },
   {

@@ -243,18 +243,11 @@ export function registerTaskTools(
 
   registerBuiltinTool<TaskListInput, TaskRecord[] | McpTextResult>(server, {
     id: "task_list",
-    description: "List tasks on a board. Defaults to the caller's own board (a session's " +
-      "lineage `tree:<root>`; the operator's `ws:<slug>`) and to OPEN tasks — " +
-      "pass `includeClosed` (or a closed `status` filter) for " +
-      "done/failed/cancelled. Every record carries its `rev` (needed by " +
-      "task_claim/task_update) and, on done, a `verification` stamp saying " +
-      "HOW it was closed (self-report vs gate vs human) — read it verbatim. " +
-      "COMPACT BY DEFAULT: each task is a slim projection (taskId/rev/title/" +
-      "status/owner/boardId/blockedBy/hasVerify/createdAt/updatedAt/closedAt); " +
-      "pass `full: true` (or `compact: false`) for the complete record " +
-      "(description, verify spec, meta, sessions, verification, …). " +
-      "Writes: task_create/task_claim/task_update — if unlisted, " +
-      "`tool_search` `select:task_create,task_claim,task_update`.",
+    description: "List tasks on a board (default: the caller's board) and OPEN tasks; " +
+      "`includeClosed`/`status` widens. Each record carries its `rev` and, on done, a " +
+      "`verification` stamp. Compact by default; `full: true` for complete records. " +
+      "If unlisted, `tool_search select:task_create,task_claim,task_update`. " +
+      "Details: tool_help {name:\"task_list\"}.",
     inputSchema: taskListSchema,
     handler: async (input) => {
       if (!ledger) return notAvailable
@@ -319,23 +312,15 @@ export function registerTaskTools(
 
   server.tool(
     "task_update",
-    "Update a task (rev-CAS: pass the rev you last read; a mismatch answers " +
-      "`{conflict:true, current}`). The OWNER sets status and releases itself " +
-      "(`owner:null`); the CREATOR/operator also edit fields, reassign `owner`, " +
-      "cancel, and reopen a done task (`status:\"pending\"`). `status:\"done\"` " +
-      "on a task with a declared `verify` reports `verifying:true` — the gate " +
-      "decides after your turn ends (watch `task:changed`). `evidence:{policyId}` " +
-      "closes it off an already-passed policy. `status:\"awaiting_approval\"` " +
-      "parks the task on `approvalIds`; a human decision then moves it.",
+    "Update a task (rev-CAS; a mismatch answers {conflict:true, current}). Owner sets status/" +
+      "releases; creator/operator edit fields and reassign. Details: tool_help {name:\"task_update\"}.",
     {
       taskId: z.string().describe("Task id from task_list / task_create."),
       rev: z.number().int().min(0).describe("The rev you last read."),
       status: z
         .enum(TASK_STATUSES)
         .optional()
-        .describe(
-          "Target status: pending/in_progress → done|failed; in_progress ⇄ awaiting_approval; → cancelled; done → pending (reopen).",
-        ),
+        .describe("Target status; done→pending reopens."),
       title: z.string().optional().describe("New title (creator/operator)."),
       description: z.string().optional().describe("New description (creator/operator)."),
       blockedBy: jsonTolerant(z.array(z.string()))
@@ -344,9 +329,7 @@ export function registerTaskTools(
       owner: z
         .union([z.string(), z.null()])
         .optional()
-        .describe(
-          "Reassign (sessionId / \"human\" / \"operator\") or release with null (owner or creator/operator).",
-        ),
+        .describe("Reassign (sessionId / human / operator) or release with null."),
       evidence: jsonTolerant(
         opaqueSchema(z.object({ policyId: z.string().min(1) }))
       )
@@ -360,15 +343,13 @@ export function registerTaskTools(
         .describe("Free-text note, stamped into meta.note (last-write-wins)."),
       approvalIds: jsonTolerant(z.array(z.string()))
         .optional()
-        .describe(
-          "Replace the linked approval ids (owner-settable). Required non-empty when moving into awaiting_approval.",
-        ),
+        .describe("Replace linked approval ids; required to move into awaiting_approval."),
       artifacts: jsonTolerant(
         opaqueSchema(z.array(taskArtifactLinkSchema))
       )
         .optional()
         .describe(
-          `Replace the evidence trail: session artifacts and/or approval payload pointers. Details: tool_help {name:"task_update", topic:"artifacts"}`
+          `Replace the evidence trail. Details: tool_help {name:"task_update", topic:"artifacts"}`
         ),
     },
     async input => {

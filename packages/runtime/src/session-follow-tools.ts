@@ -12,6 +12,7 @@
 
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { opaqueSchema as opaque } from "./tool-schema-opaque.js"
 
 import {
   FOLLOW_EVENTS,
@@ -252,29 +253,19 @@ export function registerSessionFollowTools(server: McpServer, opts: RegisterSess
 
   server.tool(
     "session_follow",
-    "Wake a session (the follower, default: you) when OTHER sessions end a " +
-      "turn, await input, exit/crash, or get a PR opened/merged — no polling. " +
-      "`selector` picks sessions: `sessionIds`, `all: true` (evaluated at event " +
-      "time, so sessions spawned later are covered; root sessions only unless " +
-      "`rootOnly: false`), or `cwdPrefix`; or a task board with `boardId` (wake " +
-      "on that board's `task-changed`). `exclude` removes ids/labels. Events " +
-      "are coalesced within `batchMs` into one automatic digest message that " +
-      "never interrupts a busy follower. `urgency` (default \"next-turn\") sets how a " +
-      "digest lands: \"next-turn\" wakes you for a turn; \"fyi\" parks it in your inbox " +
-      "(unread count prefixed on your next message) and never starts a turn — use it " +
-      "for high-volume follows you only need to skim. Your own events are never delivered to " +
-      "you; your descendants' only with `excludeFollowerChildren: false`. Upserts by `key` when given (a key is per follower: two sessions can reuse the same key). Survives daemon " +
-      "restarts. Desktop/external chats require per-call host identity and a host " +
-      "wake handler; registering an external inbox alone does not start a Desktop turn.",
+    "Wake a session (follower, default: you) when OTHER sessions end a turn, await input, " +
+      "exit/crash, or open/merge a PR — no polling. `selector` picks sessions (sessionIds / all / " +
+      "cwdPrefix) or a task board (`boardId`); events coalesce within `batchMs`. Your own events " +
+      "are never delivered. Details: tool_help {name:\"session_follow\"}.",
     {
       follower: z.string().optional().describe("Session to wake. Defaults to the calling session."),
       key: z.string().optional().describe("Stable key: re-posting the same key from the same follower updates that follow in place."),
-      selector: followSelectorSchema.describe("Which sessions (or task board) to follow (need one of sessionIds / all / cwdPrefix / boardId)."),
-      exclude: followExcludeSchema.optional().describe("Sessions to ignore, by id or label."),
+      selector: opaque(followSelectorSchema).describe("Which sessions (or task board) to follow."),
+      exclude: opaque(followExcludeSchema).optional().describe("Sessions to ignore, by id or label."),
       events: z
         .array(z.enum(FOLLOW_EVENTS))
         .optional()
-        .describe("Event kinds to deliver. Default: all of turn-end, awaiting-input, exited, crashed, pr-opened, pr-merged, task-changed."),
+        .describe("Event kinds to deliver. Default: all supported kinds."),
       batchMs: z.number().int().optional().describe("Coalescing window in ms. Default 15000."),
       skipEmptyTurns: z.boolean().optional().describe("Drop silent no-op turns. Default true."),
       urgency: z
@@ -284,18 +275,15 @@ export function registerSessionFollowTools(server: McpServer, opts: RegisterSess
           'Digest delivery. Default "next-turn" (wakes the follower). "fyi" parks digests in the inbox without starting a turn.',
         ),
       excludeFollowerChildren: z.boolean().optional().describe(
-        "Ignore the follower's own descendants. Default true. `false` delivers them " +
-          "(any depth, even under `rootOnly`) — what a supervisor wants for its own children.",
+        "Ignore the follower's own descendants. Default true.",
       ),
-      triage: followTriageSchema.optional().describe(
-        "Triage each event wake/fyi/drop before a digest may wake you (off by default). " +
-          "A digest whose events are all fyi/drop lands in your inbox as fyi and never " +
-          "starts a turn.",
+      triage: opaque(followTriageSchema).optional().describe(
+        "Triage each event wake/fyi/drop before a digest may wake you (off by default).",
       ),
       expiresAt: z
         .string()
         .optional()
-        .describe("ISO timestamp after which the follow is removed. Defaulted to 7 days from creation; an unparseable value falls back to that default. An upsert-by-key that omits it keeps the existing expiry (no implicit renewal)."),
+        .describe("ISO expiry; defaults to 7 days. An upsert-by-key that omits it keeps the existing expiry."),
     },
     async (input: Record<string, unknown>) => {
       const result = upsertSessionFollow(

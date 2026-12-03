@@ -24,6 +24,7 @@ import { MAX_READ_ARTIFACT_BYTES } from "./workflow-runner.js"
 import type { CompletionPolicySupervisor, AttachPolicyInput } from "./supervisor.js"
 import { withToolSubset } from "./tool-subset.js"
 import { jsonTolerant } from "./json-tolerant.js"
+import { opaqueSchema as opaque } from "./tool-schema-opaque.js"
 import { paginate, pageParamsShape, toolText } from "./tool-envelope.js"
 import {
   catchErrors,
@@ -876,10 +877,8 @@ export function registerOrchestrationTools(
   // ── session_events_poll ───────────────────────────────────────────
   server.tool(
     "session_events_poll",
-    "Lightweight cursor-based snapshot of session lifecycle events " +
-      "(turn-end, awaiting-input, exited). Returns only what changed since " +
-      "the last call — cheap, no transcript. Use `session_monitor` to block " +
-      "efficiently; use this for a quick status sweep between other work.",
+    "Cursor-based snapshot of session lifecycle events (turn-end, awaiting-input, exited): " +
+      "only what changed since the last call. Use `session_monitor` to block.",
     {
       since: z
         .number()
@@ -887,8 +886,7 @@ export function registerOrchestrationTools(
         .min(0)
         .optional()
         .describe(
-          "Opaque cursor from a prior call's `nextCursor`. Omit (or pass 0) " +
-            "to start from the current tail — returns events emitted after this call.",
+          "Cursor from a prior `nextCursor`; omit (or 0) to start from the current tail.",
         ),
       sessionIds: z
         .array(z.string())
@@ -909,9 +907,7 @@ export function registerOrchestrationTools(
         .boolean()
         .optional()
         .describe(
-          "Request verbose per-event detail. Accepted for forward " +
-            "compatibility — this build always returns the same compact " +
-            "event shape regardless of the flag. Default false.",
+          "Accepted for compatibility; the compact event shape is always returned.",
         ),
     },
     async input => {
@@ -971,17 +967,9 @@ export function registerOrchestrationTools(
 
   registerBuiltinTool<PermissionsListInput, Record<string, unknown>[]>(server, {
     id: "permissions_list",
-    description: "List permission requests currently HELD across all permission-hold " +
-      "sessions (spawned with `permissionHold`). Each entry: id, sessionId, " +
-      "session adapter/title, the tool being requested, its raw input when " +
-      "the driver supplied one (e.g. a Bash tool's command string, " +
-      "harness-shaped — don't assume a stable schema), the offered options, " +
-      "and age. Resolve one with `permissions_respond`. Optionally filter by " +
-      "`sessionId`. Empty list = nothing is waiting on a decision. COMPACT " +
-      "BY DEFAULT: each entry is a slim projection (id/sessionId/adapter/" +
-      "sessionLabel/sessionTitle/toolName/rawInput/request/question/options/ageMs) — the ACP " +
-      "`text` line, `_meta` payload, and `toolCallId` echo are behind " +
-      "`full: true` / `compact: false`.",
+    description: "List permission requests HELD across permission-hold sessions, with the tool, " +
+      "raw input and offered options. Resolve one with `permissions_respond`. Compact by default. " +
+      "Details: tool_help {name:\"permissions_list\"}.",
     inputSchema: permissionsListSchema,
     handler: async (input) => registry
         .listPendingPermissions(input.sessionId ? { sessionId: input.sessionId } : undefined)
@@ -1000,18 +988,9 @@ export function registerOrchestrationTools(
 
   server.tool(
     "permissions_respond",
-    "Resolve a permission request parked by a permission-hold session " +
-      "(see `permissions_list`). `decision:\"approve\"` selects an allow " +
-      "option (allow-always when `scope:\"always\"` is offered, else " +
-      "allow-once); `decision:\"deny\"` selects a reject option (or cancels " +
-      "the request when none is offered). An explicit `optionId` overrides " +
-      "the decision→option mapping. Errors clearly on an unknown/already-" +
-      "resolved id. The agent's turn unblocks with the chosen outcome. " +
-      "A harness question with `question.fields` (radio/checkbox/free text, " +
-      "possibly several questions) is answered with `answers` instead, keyed " +
-      "by field id: `{selected:[value...]}` for single/multi choice (plus " +
-      "`text` for the free-text \"Other\"), `{text}` for a text field, " +
-      "`{value}` for boolean/number. `decision:\"deny\"` skips it.",
+    "Resolve a permission request from `permissions_list` (approve/deny, or `answers` for a " +
+      "multi-field question). The agent's turn unblocks with the outcome. " +
+      "Details: tool_help {name:\"permissions_respond\"}.",
     {
       id: z.string().describe("Pending permission id from `permissions_list`."),
       decision: z
@@ -1734,24 +1713,20 @@ export function registerOrchestrationTools(
       )
         .optional()
         .describe(
-          "Fan-in group: the gate runs once, only after EVERY listed session " +
-            "has finished its turn (turn-end or exit). Supersedes `sessionId`.",
+          "Fan-in group: the gate runs once after every listed session finishes. Supersedes `sessionId`.",
         ),
-      gate: jsonTolerant(gateInputSchema)
+      gate: jsonTolerant(opaque(gateInputSchema))
         .optional()
         .describe(
-          "Gate: shell (exit 0 = pass) or judge-agent (WP7 — `{ judge: { adapter, prompt } }`). " +
-            "Absent → always passes immediately after turn-end.",
+          "Gate: shell (exit 0 = pass) or judge-agent `{ judge: { harness, prompt } }`. Absent → passes.",
         ),
       then: z
         .enum(["emit", "commit"])
         .describe(
-          "Action on a GREEN gate. 'emit' → emits policy:passed. 'commit' → " +
-            "stages the explicit `commit.paths` and commits on the host " +
-            "(requires `commit`; git must be allowlisted).",
+          "Action on a green gate: 'emit' → policy:passed; 'commit' → stage `commit.paths` and commit on the host.",
         ),
       commit: jsonTolerant(
-        z.object({
+        opaque(z.object({
           paths: z
             .array(z.string().min(1))
             .min(1)
@@ -1763,18 +1738,13 @@ export function registerOrchestrationTools(
           requireHumanAck: z
             .boolean()
             .optional()
-            .describe(
-              "Default TRUE. When true, the green gate parks in awaiting-ack " +
-                "and emits policy:commit-ready; the commit runs only on " +
-                "policy_ack(approve:true). When false, commits directly. " +
-                "Never pushes, never --force.",
-            ),
-        }),
+            .describe("Default true: park for policy_ack before committing. Never pushes."),
+        })),
       )
         .optional()
-        .describe("Required when then === 'commit' (WP5)."),
+        .describe("Required when then === 'commit'."),
       onFail: jsonTolerant(
-        z.object({
+        opaque(z.object({
           nudge: z
             .string()
             .optional()
@@ -1789,17 +1759,11 @@ export function registerOrchestrationTools(
             .min(1)
             .max(10)
             .optional()
-            .describe(
-              "Maximum consecutive gate failures before blocking. Default: 2.",
-            ),
-        }),
+            .describe("Maximum consecutive gate failures before blocking. Default: 2."),
+        })),
       )
         .optional()
-        .describe(
-          "What to do when the gate fails (WP2). Absent → immediately blocked. " +
-            "Present → re-prompt the session up to maxRetries times then block. " +
-            "The session must still be running to receive a nudge.",
-        ),
+        .describe("On gate failure: re-prompt up to maxRetries then block. Absent → block immediately."),
     }
 
     // WP6: a policy may declare `next` — a full (recursive) completion policy
@@ -1812,24 +1776,16 @@ export function registerOrchestrationTools(
       }),
     )
     const nextField = {
-      next: jsonTolerant(policyInputSchema)
+      next: jsonTolerant(opaque(policyInputSchema))
         .optional()
-        .describe(
-          "DAG chaining (WP6): a full completion policy (recursive) attached " +
-            "automatically when THIS policy reaches done. It watches the " +
-            "session(s) named in its own spec. Chains policies over existing " +
-            "sessions — does not spawn new sessions.",
-        ),
+        .describe("DAG chaining: a policy attached when this one reaches done."),
     }
 
     server.tool(
       "policy_attach",
-      "Attach a completion policy to a running session (or a fan-in group). When " +
-        "the watched session emits turn-end — or, for a group, once EVERY member " +
-        "has finished its turn — an optional shell gate runs (exit 0 = pass). The " +
-        "result is emitted as `policy:passed` or `policy:failed` on the event bus " +
-        "(readable via session_events_poll). A policy may declare `next` to chain another " +
-        "policy when it completes (WP6 DAG). Returns the policyId immediately.",
+      "Attach a completion policy to a session (or fan-in group): when every watched " +
+        "session ends a turn, an optional gate runs (exit 0 = pass) and policy:passed/failed " +
+        "is emitted. Returns the policyId immediately. Details: tool_help {name:\"policy_attach\"}.",
       {
         ...policyShapeBase,
         ...nextField,
@@ -2247,13 +2203,8 @@ export function registerOrchestrationTools(
   // ── session_monitor ──────────────────────────────────────────────
   server.tool(
     "session_monitor",
-    "Multiplexed long-poll: block until ANY of the listed sessions fires a " +
-      "lifecycle event. Returns immediately when a session is already in the " +
-      "target state. Eliminates polling in multi-session fan-in orchestration — " +
-      "one call replaces N concurrent waitForTurnEnd calls. " +
-      "If you have shell access, prefer `agentproto sessions wait <id> " +
-      "[--until <event>]` instead of polling this tool in a loop — it's a " +
-      "scriptable blocking wait with no 49s cap. (No shell? Keep using this tool.)",
+    "Block until ANY listed session fires a lifecycle event (or is already there). " +
+      "One call for N-session fan-in; with shell access prefer `agentproto sessions wait <id>`.",
     {
       // Accept the natural shapes an agent already has on hand: a single id
       // (the `id` agent_start returns, or `sessionId` from the drive tools),
@@ -2263,8 +2214,7 @@ export function registerOrchestrationTools(
       sessionIds: jsonTolerant(z.union([z.string(), z.array(z.string())]))
         .optional()
         .describe(
-          "Session ids (or names) to watch — an array for fan-in, or a single " +
-            "id. Returns on the first hit. Provide this OR `sessionId`/`id`.",
+          "Session ids (or names) to watch — an array or a single id. Provide this OR `sessionId`/`id`.",
         ),
       ...sessionRefSchema(z),
       id: z
@@ -2291,7 +2241,7 @@ export function registerOrchestrationTools(
         .min(0)
         .optional()
         .describe(
-          "Event-ring cursor (from a prior session_events_poll nextCursor). When set, an already-emitted matching event for a watched session is returned immediately — race-free — before long-polling."
+          "Event-ring cursor (from a prior session_events_poll nextCursor); a matching already-emitted event returns immediately."
         ),
     },
     async input => {
