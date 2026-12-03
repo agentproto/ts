@@ -101,7 +101,15 @@ export function summarizeTurn(records) {
 }
 
 const pass = (evidence = {}) => ({ status: "pass", evidence })
-const fail = (error, evidence = {}) => ({ status: "fail", error: firstErrorLine(error) ?? String(error), evidence })
+const fail = (error, evidence = {}) => {
+  const raw = String(error ?? "")
+  const first = firstErrorLine(raw) ?? raw
+  // Keep the untruncated text only for classification: a transient retry
+  // needs the JSON-RPC code/message that `firstErrorLine` drops (opencode
+  // logs a stderr dump whose interesting line is not the first). It is never
+  // written to the result cell, whose `error` stays the one summary line.
+  return { status: "fail", error: first, ...(raw && raw !== first ? { rawError: raw } : {}), evidence }
+}
 
 // ── session plumbing ─────────────────────────────────────────────────────
 
@@ -727,11 +735,27 @@ export async function c22Steering(ctx) {
     await sleep(750)
   }
   await live.stop()
-  const evidence = { declaredSteering: steering, turnEnds: turn.turnEnds, marker, answered: turn.text.includes(marker) }
+  return steeringVerdict(turn, { sent, marker, declaredSteering: steering })
+}
+
+/**
+ * C22's verdict from a settled steering window. Pure.
+ *
+ * The contract is "agent_prompt during a turn is steered or queued as the
+ * session declares, AND is answered". Once the follow-up is answered, an
+ * error record from an incidental turn in the same window did NOT prevent
+ * delivery — e.g. opencode's free model returned JSON-RPC -32603 "Internal
+ * error" on the earlier turn, the daemon fell back to the queue, and the
+ * marker still arrived. Keep that error as evidence but pass; only fail when
+ * the answer is actually missing (the real #3125 "follow-up was not
+ * answered" case, whose timeout message the known-failures entry matches).
+ */
+export function steeringVerdict(turn, { sent, marker, declaredSteering }) {
+  const evidence = { declaredSteering, turnEnds: turn.turnEnds, marker, answered: turn.text.includes(marker) }
   if (!sent) return fail("the first turn streamed no text, nothing to steer into", evidence)
   if (turn.timedOut) return fail(`the follow-up was not answered within 240s (turn ends: ${turn.turnEnds.join(",") || "none"})`, evidence)
-  if (turn.errors) return fail(turn.errors, evidence)
-  if (!turn.text.includes(marker)) return fail(`the follow-up prompt was never answered (${marker} absent)`, evidence)
+  if (!evidence.answered) return fail(turn.errors || `the follow-up prompt was never answered (${marker} absent)`, evidence)
+  if (turn.errors) evidence.incidentalError = firstErrorLine(turn.errors)
   evidence.delivery = turn.turnEnds.length === 1 ? "steered into the running turn" : "queued as the next turn"
   return pass(evidence)
 }
