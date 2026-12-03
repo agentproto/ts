@@ -109,6 +109,12 @@ export type {
   AppDataDictionary,
   ParseDataDictionaryResult,
 } from "./data-definition.js"
+export {
+  APP_DATA_DIR_ENV,
+  scanDataDirEnvUsage,
+  dataDirEnvWarning,
+} from "./data-dir-env-usage.js"
+export type { DataDirEnvUsage } from "./data-dir-env-usage.js"
 export { versionSatisfies } from "./version-range.js"
 export type {
   AppDefinition,

@@ -28,7 +28,7 @@ import matter from "gray-matter"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
-import { dataDictionaryPath, exposedToolName, loadAppHandle, loadAppBundledTools, parseDataDictionary, parseExposedTools, peekAppUi, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
+import { dataDictionaryPath, dataDirEnvWarning, exposedToolName, loadAppHandle, loadAppBundledTools, parseDataDictionary, parseExposedTools, peekAppUi, scanDataDirEnvUsage, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
 import { isAppConfigPending, seedAppConfigExample } from "./app-config.js"
 import { ensureAppUiBuilt } from "./app-ui-build.js"
 import { gatewayToolRefusal } from "./tool-deny-gate.js"
@@ -1960,6 +1960,13 @@ export async function performInstall(
         "keeping the existing installation and leaving writes unchecked until it is written."
       installWarnings.push(warning)
       console.warn(`app_install: ${handle.id}: ${warning}`)
+    }
+    // Same data plane, other half: the app's scripts must read the data dir
+    // the daemon hands them, or a relocation leaves them writing elsewhere.
+    const envWarning = dataDirEnvWarning(await scanDataDirEnvUsage(dir))
+    if (envWarning !== undefined) {
+      installWarnings.push(envWarning)
+      console.warn(`app_install: ${handle.id}: ${envWarning}`)
     }
   }
 
