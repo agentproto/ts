@@ -28,6 +28,14 @@ describe("scanDataDirEnvUsage", () => {
     expect(dataDirEnvWarning(usage)).toContain("AGENTPROTO_APP_DATA_DIR")
   })
 
+  it("is app-wide: one file builds a data path, another reads the variable", async () => {
+    await writeFile(join(dir, "scripts", "a.mjs"), "const d = join(APP_ROOT, 'data')\n")
+    await writeFile(join(dir, "scripts", "b.mjs"), "const e = process.env.AGENTPROTO_APP_DATA_DIR\n")
+    const usage = await scanDataDirEnvUsage(dir)
+    expect(usage.reads).toBe(true)
+    expect(dataDirEnvWarning(usage)).toBeUndefined()
+  })
+
   it("ignores tests and vendored folders", async () => {
     await writeFile(join(dir, "scripts", "a.mjs"), "const d = 1\n")
     await writeFile(join(dir, "scripts", "a.test.mjs"), "AGENTPROTO_APP_DATA_DIR\n")
