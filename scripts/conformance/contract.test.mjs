@@ -137,6 +137,21 @@ test("validateResult and the JSON schema agree on the required shape; the matrix
 test("one retry only for known transient harness errors; a quota hit is a skip; flaky is a retried pass", () => {
   assert.equal(isTransient("Internal error: OpenCode service failure"), true)
   assert.equal(isTransient("Invalid API key"), false)
+  // opencode's request-handler dump: only the exact -32603 + "Internal error"
+  // pair retries; the bare opening line or another code/refusal must not.
+  const opencodeDump = [
+    "Error handling request {",
+    "  jsonrpc: '2.0',",
+    "  id: 3,",
+    "  method: 'session/prompt',",
+    "  params: { sessionId: 'sess-1' }",
+    "} { code: -32603, message: 'Internal error', data: { details: 'boom' } }",
+  ].join("\n")
+  assert.equal(isTransient(opencodeDump), true)
+  assert.equal(isTransient("Error handling request {"), false)
+  assert.equal(isTransient(opencodeDump.replace("-32603", "-32602").replace("Internal error", "Invalid params")), false)
+  assert.equal(isTransient(opencodeDump.replace("Internal error", "Unauthorized")), false)
+  assert.equal(isTransient(opencodeDump.replace("-32603", "-32001")), false)
   assert.equal(isQuota("Free usage limit reached. Try again later."), true)
   const flaky = makeCell({ adapter: "opencode", scenario: "C20", status: "pass", flaky: true, flakyError: "Internal error: OpenCode service failure" })
   assert.equal(flaky.flaky, true)

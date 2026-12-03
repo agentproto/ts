@@ -297,7 +297,7 @@ async function runLane({ args, daemon, lane, env, localEnv, bundle, runId }) {
     const started = Date.now()
     let outcome = await runOnce(ctx, id)
     let flakyError = null
-    if (outcome.status === "fail" && isTransient(outcome.error)) {
+    if (outcome.status === "fail" && isTransient(outcome.rawError ?? outcome.error)) {
       flakyError = outcome.error
       if (["C10", "C11", "C12", "C13"].includes(id)) delete ctx.shared.mainTurn
       outcome = await runOnce(ctx, id)

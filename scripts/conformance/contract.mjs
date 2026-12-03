@@ -302,7 +302,17 @@ export function gateCell(scenario, caps) {
 }
 
 /** Harness errors worth exactly one retry (transient upstream failures). */
-export const TRANSIENT_ERRORS = Object.freeze([/OpenCode service failure/i, /\b-32603\b.*service/i])
+export const TRANSIENT_ERRORS = Object.freeze([
+  /OpenCode service failure/i,
+  /\b-32603\b.*service/i,
+  // opencode's RPC dispatcher catches a thrown handler and replies
+  // `{code:-32603,message:'Internal error'}` after logging a multi-line
+  // `Error handling request <request> <error>` stderr dump. Match BOTH the
+  // code and the message so only a genuine -32603/Internal error retries — a
+  // -32602 invalid-params refusal, a permission/validation error, or the bare
+  // dump header does not.
+  /code:\s*-32603\b[\s\S]{0,300}?message:\s*['"]?Internal error\b/i,
+])
 /** Errors that mean "no free quota left": the cell is skipped, not failed. */
 export const QUOTA_ERRORS = Object.freeze([/Free usage limit reached/i, /free (tier )?quota/i])
 

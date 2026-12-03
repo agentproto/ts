@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { closure } from "./bundle.mjs"
 import { OPENCODE_FREE_LADDER, freeLadder, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
-import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, summarizeTurn, turnFailure } from "./scenarios.mjs"
+import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
 
 const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
 
@@ -40,6 +40,42 @@ test("a turn summary reads the transcript records a user sees", () => {
   assert.equal(turnFailure({ ...s, timedOut: false }), null)
   const errored = summarizeTurn([{ kind: "error", error: { message: "Internal error: OpenCode service failure" } }, { kind: "turn-end", reason: "error" }])
   assert.equal(turnFailure({ ...errored, timedOut: false }), "Internal error: OpenCode service failure")
+})
+
+test("C22: an answered follow-up passes even if an earlier turn in the window errored", () => {
+  // opencode's free model returned -32603 "Internal error" on the first turn;
+  // the daemon queued the steer and the marker still arrived. The steering
+  // contract held, so the cell passes and keeps the error as evidence.
+  const answered = summarizeTurn([
+    { kind: "text-delta", text: "one two three" },
+    { kind: "error", error: { message: "Error handling request {" } },
+    { kind: "turn-end", reason: "error" },
+    { kind: "text-delta", text: " ORCA-1" },
+    { kind: "turn-end", reason: "completed" },
+  ])
+  const ok = steeringVerdict(answered, { sent: true, marker: "ORCA-1", declaredSteering: false })
+  assert.equal(ok.status, "pass")
+  assert.equal(ok.evidence.answered, true)
+  assert.equal(ok.evidence.delivery, "queued as the next turn")
+  assert.match(ok.evidence.incidentalError, /Error handling request/)
+
+  // Never answered: still a fail, carrying the error text.
+  const missed = steeringVerdict(
+    summarizeTurn([{ kind: "text-delta", text: "one two" }, { kind: "error", error: { message: "boom" } }, { kind: "turn-end", reason: "error" }]),
+    { sent: true, marker: "ORCA-1", declaredSteering: false },
+  )
+  assert.equal(missed.status, "fail")
+  assert.match(missed.error, /boom/)
+
+  // Nothing streamed to steer into.
+  const none = steeringVerdict(summarizeTurn([{ kind: "turn-end", reason: "error" }]), { sent: false, marker: "ORCA-1", declaredSteering: false })
+  assert.equal(none.status, "fail")
+  assert.match(none.error, /streamed no text/)
+
+  // Timeout keeps the #3125 message the known-failures entry matches.
+  const timeout = steeringVerdict({ ...summarizeTurn([]), timedOut: true, turnEnds: [] }, { sent: true, marker: "ORCA-1", declaredSteering: false })
+  assert.equal(timeout.status, "fail")
+  assert.match(timeout.error, /follow-up was not answered within 240s/)
 })
 
 test("a print arm's own stderr leads the error text, not the bare exit code", () => {
