@@ -20,7 +20,7 @@
     "opencode-step5-free": {
       "reviewerAdapter": "opencode",
       "reviewerAuthMode": "api-key",
-      "reviewerModel": "opencode/step-5-preview-free",
+      "reviewerModel": "opencode/deepseek-v4.1-flash-free",
       "reviewerSandboxEnv": [
         "OPENCODE_API_KEY",
         "GITHUB_TOKEN"
@@ -58,7 +58,7 @@
     "opencode-go-step5-free": {
       "reviewerAdapter": "opencode",
       "reviewerAuthMode": "api-key",
-      "reviewerModel": "opencode-go/step-5-preview-free",
+      "reviewerModel": "opencode-go/beam-free",
       "reviewerSandboxEnv": [
         "OPENCODE_API_KEY",
         "GITHUB_TOKEN"

@@ -134,7 +134,7 @@ jobs:
             thinking: ''
             key-ref: ANTHROPIC_API_KEY
             provider-key-env: ''
-            config: api-key (ANTHROPIC_API_KEY), default model anthropic/claude-sonnet-4-5
+            config: api-key (ANTHROPIC_API_KEY), default model anthropic/claude-sonnet-5-5
           # ── mastracode (both variants) ───────────────────────────────
           - slug: mastracode-apikey
             name: mastracode / anthropic api-key
@@ -145,7 +145,7 @@ jobs:
             thinking: ''
             key-ref: ANTHROPIC_API_KEY
             provider-key-env: ''
-            config: api-key (ANTHROPIC_API_KEY), default model anthropic/claude-sonnet-4-5
+            config: api-key (ANTHROPIC_API_KEY), default model anthropic/claude-sonnet-5-5
           - slug: mastracode-inprocess-apikey
             name: mastracode-inprocess / anthropic api-key
             adapter: mastracode-inprocess
@@ -155,7 +155,7 @@ jobs:
             thinking: ''
             key-ref: ANTHROPIC_API_KEY
             provider-key-env: ''
-            config: api-key (ANTHROPIC_API_KEY), default model anthropic/claude-sonnet-4-5
+            config: api-key (ANTHROPIC_API_KEY), default model anthropic/claude-sonnet-5-5
           # ── mastra-agent Kimi via Groq ───────────────────────────────
           # mastra-agent routes `provider/model` through Mastra's gateway; it has
           # NO Moonshot-direct provider wiring and no OpenRouter key is available,

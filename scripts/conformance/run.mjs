@@ -14,19 +14,26 @@
  *                      scenarios, same result file.
  *
  * Lanes (cheapest tool-capable model per harness, never a paid fallback on
- * the free lane):
+ * the free lane). Lanes run concurrently (one e2b box each); scenarios within
+ * a lane stay serial because they share sessions and order (see RUN_ORDER).
  *   opencode     free models only, first one the PINNED opencode lists after a
- *                catalog refresh: flint-40b-free, big-pickle,
- *                deepseek-v4.1-flash-free. No credential: free models take none.
- *   claude-code  claude-haiku-5-5 (switch: claude-haiku-4-5), ANTHROPIC_API_KEY.
- *   mastracode   anthropic/claude-haiku-5-5, ANTHROPIC_API_KEY.
+ *                catalog refresh: deepseek-v4.1-flash-free, mimo-v2.6-flash-free
+ *                (with big-pickle as a last-resort zero-priced fallback).
+ *                No credential: free models take none.
+ *   claude-code  claude-haiku-5-5 (switch: claude-sonnet-5-5), ANTHROPIC_API_KEY.
+ *   mastracode   anthropic/claude-haiku-5-5 (switch: anthropic/claude-sonnet-5-5),
+ *                ANTHROPIC_API_KEY.
  * A lane without its credential is reported `skipped`, never run on another key.
  *
  * Usage:
  *   node scripts/conformance/run.mjs --placement e2b|local
  *     [--adapters opencode,claude-code,mastracode] [--scenarios C10,C11 | --tiers T0,T1,T2]
  *     [--bumped opencode] [--base-ref origin/main] [--out conformance-result.json]
- *     [--max-cost-usd 0.25] [--bundle <dir>] [--keep-home]
+ *     [--max-cost-usd 0.25] [--lane-concurrency 3] [--bundle <dir>] [--keep-home]
+ *
+ * `--lane-concurrency` (env CONFORMANCE_LANE_CONCURRENCY, default 3) caps how
+ * many adapter lanes run at once. Each lane owns its box, HOME-scoped cwd and
+ * sessions, so a cap of N never runs two scenarios of the same lane together.
  */
 
 import { execFile, execFileSync } from "node:child_process"
@@ -60,8 +67,40 @@ import { pickFreeModel } from "../adapter-pin-smoke.mjs"
 
 const execFileAsync = promisify(execFile)
 
-export const OPENCODE_FREE_LADDER = ["opencode/flint-40b-free", "opencode/big-pickle", "opencode/deepseek-v4.1-flash-free"]
+// The two free ids this repo already drives elsewhere (`.github/AGENT.md`,
+// `.github/agentic-review.json`), in ladder order. A free id that the pinned
+// opencode no longer lists is skipped, and `freeLadder` still falls back to
+// the first zero-priced model it does list (e.g. big-pickle).
+export const OPENCODE_FREE_LADDER = ["opencode/deepseek-v4.1-flash-free", "opencode/mimo-v2.6-flash-free"]
 const BAD_ANTHROPIC_KEY = "sk-ant-api03-conformance-invalid-key-0000000000000000000000000000000000000000"
+
+/**
+ * Run `fn` over `items` with at most `limit` in flight, preserving input
+ * order in the result. A rejection stops new work but every started item is
+ * awaited before the first error is rethrown. Pure enough to unit test.
+ */
+export async function mapLimit(items, limit, fn) {
+  const max = Math.max(1, Math.floor(limit) || 1)
+  const results = new Array(items.length)
+  let next = 0
+  let firstError = null
+  const worker = async () => {
+    for (;;) {
+      const i = next++
+      if (i >= items.length) return
+      if (firstError) return
+      try {
+        results[i] = await fn(items[i], i)
+      } catch (error) {
+        firstError ??= error
+        return
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(max, items.length) }, worker))
+  if (firstError) throw firstError
+  return results
+}
 
 /** Free models listed by the pinned opencode's refreshed catalog, ladder order. Pure. */
 export function freeLadder(verboseModels, ladder = OPENCODE_FREE_LADDER) {
@@ -97,6 +136,7 @@ function parseArgs(argv) {
     baseRef: flag("--base-ref"),
     out: resolve(flag("--out", "conformance-result.json")),
     maxCostUsd: Number(flag("--max-cost-usd", "0.25")),
+    laneConcurrency: Number(flag("--lane-concurrency", process.env.CONFORMANCE_LANE_CONCURRENCY ?? "3")),
     bundleDir: flag("--bundle"),
     keepHome: argv.includes("--keep-home"),
     cli: resolve(flag("--cli", join(REPO_ROOT, "packages/cli/dist/cli.mjs"))),
@@ -153,7 +193,7 @@ export function mastracodeLane(anthropic) {
   return {
     adapter: "mastracode",
     model: "anthropic/claude-haiku-5-5",
-    altModel: "anthropic/claude-haiku-4-5",
+    altModel: "anthropic/claude-sonnet-5-5",
     auth: { mode: "api-key", apiKey: anthropic },
     badAuth: { auth: { mode: "api-key", apiKey: BAD_ANTHROPIC_KEY } },
     passthrough: ["ANTHROPIC_API_KEY", "MASTRA_APP_DATA_DIR"],
@@ -185,7 +225,7 @@ async function buildLane(slug, env) {
       return {
         adapter: slug,
         model: "claude-haiku-5-5",
-        altModel: "claude-haiku-4-5",
+        altModel: "claude-sonnet-5-5",
         auth: { mode: "api-key", apiKey: anthropic },
         badAuth: { auth: { mode: "api-key", apiKey: BAD_ANTHROPIC_KEY } },
         passthrough: ["ANTHROPIC_API_KEY"],
@@ -404,14 +444,46 @@ async function main() {
   }
   const allSessions = []
   try {
-    for (const slug of args.adapters) {
-      const lane = await buildLane(slug, baseEnv).catch((error) => ({ adapter: slug, skip: `lane setup failed: ${firstErrorLine(error.message)}` }))
-      // local C01 installs the pin into the run's own npm prefix, never the user's global tree
-      if (args.placement === "local" && !lane.skip && args.scenarios.includes("C01")) {
-        const caps = manifestCapabilities(await loadHandle(slug))
-        await execFileAsync("npm", ["i", "-g", "--no-audit", "--no-fund", `${caps.npmPin.package}@${caps.npmPin.version}`], { env: localEnv, timeout: 600_000 }).catch((e) => console.error(`[conformance] local install of ${slug} pin failed: ${firstErrorLine(e.stderr ?? e.message)}`))
+    // Phase 1 (cheap): resolve lanes concurrently (the opencode lane refreshes
+    // its model catalog over the network) and, for local placement, install
+    // each pin once into the run's own npm prefix. Installs stay serial so the
+    // shared prefix has no concurrent npm writers.
+    const lanes = await mapLimit(args.adapters, args.laneConcurrency, (slug) =>
+      buildLane(slug, baseEnv).catch((error) => ({ adapter: slug, skip: `lane setup failed: ${firstErrorLine(error.message)}` })),
+    )
+    if (args.placement === "local") {
+      for (const lane of lanes) {
+        if (lane.skip || !args.scenarios.includes("C01")) continue
+        const caps = manifestCapabilities(await loadHandle(lane.adapter))
+        await execFileAsync("npm", ["i", "-g", "--no-audit", "--no-fund", `${caps.npmPin.package}@${caps.npmPin.version}`], { env: localEnv, timeout: 600_000 }).catch((e) => console.error(`[conformance] local install of ${lane.adapter} pin failed: ${firstErrorLine(e.stderr ?? e.message)}`))
       }
-      const { cells, record, box, ctx } = await runLane({ args, daemon, lane, env: baseEnv, localEnv, bundle, runId })
+    }
+
+    // Phase 2 (parallel): one lane per e2b box / isolated local cwd. Lanes
+    // never share a session, a cwd or a box, so they can run together; the
+    // concurrency cap defaults to 3 (the step-1 adapter count). A lane that
+    // throws becomes a fail cell for every scenario it was meant to run,
+    // instead of tearing down the lanes still in flight.
+    const outcomes = await mapLimit(lanes, args.laneConcurrency, async (lane) => {
+      try {
+        return await runLane({ args, daemon, lane, env: baseEnv, localEnv, bundle, runId })
+      } catch (error) {
+        const reason = `lane crashed: ${firstErrorLine(error.message) ?? String(error)}`
+        const ids = args.scenarios.filter((id) => RUN_ORDER.includes(id))
+        return {
+          cells: ids.map((id) => makeCell({ adapter: lane.adapter, scenario: id, status: "fail", error: reason })),
+          record: { model: lane.model ?? null, altModel: lane.altModel ?? null, handshake: null, capabilityDiff: null },
+          box: null,
+          ctx: null,
+        }
+      }
+    })
+
+    // Aggregate in adapter order so the matrix and boxes stay deterministic
+    // regardless of which lane finished first.
+    for (let i = 0; i < lanes.length; i++) {
+      const slug = lanes[i].adapter
+      const { cells, record, box, ctx } = outcomes[i]
       result.cells.push(...cells)
       result.adapters[slug] = record
       if (ctx) {
