@@ -1,5 +1,11 @@
 # @agentproto/model-catalog
 
+## 0.17.2
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+
 ## 0.17.1
 
 ### Patch Changes

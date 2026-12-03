@@ -1,5 +1,223 @@
 # @agentproto/runtime
 
+## 6.11.0
+
+### Minor Changes
+
+- e1e85fc: AIP-53 lot A7: the `data` block and its DATA.md dictionary.
+
+  `@agentproto/app` reads and validates the new `data` keys (`dictionary`, `config { example, file }`, `seed`, `enforce`), parses the DATA.md `entries` header (top-level `path` + `durability: durable | cache | secret`) and exposes the matching helpers. `@agentproto/runtime` refuses a NEW install whose declared `data` block has no readable dictionary (an already-installed app keeps its installation with an alert), reads the dictionary at write time (`enforce: warn` logs and reports a warning, `strict` refuses an undeclared top-level entry), never returns a `secret` entry from `app_data_read`, and copies `data.seed` into the data dir at first initialization without overwriting on replay. `@agentproto/cli` applies the same dictionary rule in `app validate`. The `create-agentproto-app` trame template ships its dictionary at `.agentproto/DATA.md` with the new `entries` header.
+
+- 19030aa: Add Antigravity quota and token accounting.
+
+  `@agentproto/quota` gains `createAntigravityQuotaReader`, a never-throw
+  `QuotaReader` for `endpoint: "google"` profiles that parses the Antigravity
+  CLI's `usage --json` surface. It maps both independent quota groups
+  (Gemini models and the Claude/GPT models) with their five-hour and weekly
+  buckets to distinct windows (`gemini-models-5h`, `claude-and-gpt-models-weekly`,
+  …), and omits a `1970-01-01` reset as "no reset scheduled" instead of exposing
+  a reset that already happened. A tab-separated text fallback keeps it working
+  if the structured shape moves; every failure goes through `reportFailure`
+  (`credential_missing`, `provider_unreachable`, `no_usable_figures`).
+
+  `@agentproto/acp` now reads the non-standard `usage` block a `session/prompt`
+  response can carry (Antigravity's `agy acp`: `inputTokens`, `outputTokens`,
+  `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`). Because those
+  figures are per turn, it sums them per session and publishes the running total
+  as a `usage_update` before the turn-end; in-band `usage_update` notifications
+  also carry the cache/reasoning split when an agent reports it.
+
+  `@agentproto/runtime` mirrors the new cache-read/cache-write/reasoning token
+  fields onto the session descriptor and into the durable `usage_snapshot`, so
+  `deriveSessionUsage` prices them (cache read at the catalog multiplier) and
+  `agentproto usage rollup` reports real token counts and cost instead of
+  `source: "none"`. It also registers the Antigravity quota reader in
+  `createQuotaReaderRegistry`, spawning `agy usage --json` with a bounded
+  timeout and reporting a typed failure when the CLI is missing or not logged in.
+
+- 9ab03bb: Add an app-data backup hook: an `apps.backup` config block (command/frequency/maxAge) the daemon runs on a cadence with the app data roots in the environment, a persisted last-success record, an `appBackup.stale` projection in `daemon_health`/`GET /health`, and an `assertBackupFresh()` gate intended as the destructive app-data purge extension point (refuse when stale, ask for confirmation when unconfigured).
+- 33c450a: Add the AIP-53 forbidden-locations control for app data dirs. Whatever level of the data plan produced it, a resolved data dir is now refused — after symbolic links are resolved — when it sits inside the app's code dir, inside a git working tree (a `.git` file or directory at an ancestor), or inside a temporary directory (`/tmp`, `/private/tmp`, `/var/folders`, `os.tmpdir()`); the refusal names the violated rule, and the same control applies to the global data root, the state root and every `apps.dataDirs.<appId>` entry. The control runs when the daemon loads its configuration — every configured root and every `apps.dataDirs` entry is re-checked there, and every installed app's recorded data and state dirs are audited — and when an install resolves a data dir (`app_install {dataDir}` and `agentproto app install --data-dir` alike); it does not run at every start. An install recorded in a forbidden location before the control is not broken: it keeps running, reported as a new `data-location-unsafe` registry issue visible in `app_list` (`registryProblems`) and `daemon_health` (`appRegistryIssues`), until its data is relocated.
+- 7c95652: Restore compatibility with app installations that predate the AIP-53 data markers. The daemon's own default data root (`~/.agentproto/app-data`) and default state root (`~/.agentproto/app-state`) no longer require a root marker for a never-initialized app: an existing install there is served in legacy mode instead of being refused `APP_DATA_UNAVAILABLE`. The exemption is narrow - a configured `apps.dataRoot` / `apps.stateRoot` / `apps.dataDirs`, a non-default `AGENTPROTO_APP_DATA_ROOT`, or a recorded root id still requires the marker. A data dir that holds files but no app marker is now adopted (served on read, app marker and root id written on the first write) instead of refused `APP_DATA_CONFLICT`; an unreadable marker, a marker naming another app or root, and a recorded root-id mismatch are still refused.
+- 51284f0: Add the AIP-53 data markers and the availability guard for app data. A data root (the nearest ancestor of a data dir, the folder itself included) now carries `.agentproto-data-root.json`, written only by the new operator command `agentproto app data init-root <path>` (idempotent, the daemon never creates it); an initialized app's data dir carries `.agentproto-app-data.json` and the install records the root id. From there a single guard covers every entry point (`app_run`, `app_call`, `app_tool_call`, the `app_data_*` and `app_state_*` tools, background service start): an app whose data root carries a foreign marker is refused `APP_DATA_UNAVAILABLE` (the error names the expected marker and its path, nothing is created), an initialized app whose data dir or its marker is gone is refused `APP_DATA_MISSING` (never silently recreated), and a data dir with a foreign or unreadable marker is refused `APP_DATA_CONFLICT` (never overwritten). A dir that holds files but no marker file is the pre-A4 install: it is served on read and ADOPTED on the first write (app marker written, root id recorded, files kept). The daemon's OWN default root on its internal disk (`~/.agentproto/app-data`, `~/.agentproto/app-state`) is exempt from the root marker for a never-initialized app, so an install that predates the scheme keeps working; a configured root (`apps.dataRoot` / `apps.stateRoot` / `apps.dataDirs`), a non-default `AGENTPROTO_APP_DATA_ROOT`, or a recorded root id still requires the marker. A first write into a marked root initializes the app's data dir, and a reinstall onto a DIFFERENT data dir is a relocation: the stale root id is dropped and the new dir is initialized (adopted when its marker names this app under the new root, refused on foreign data) instead of stranding the app behind the old root id. A conflict at install is fatal, while an unmarked root only downgrades the install to an immediate `data-unavailable` registry issue naming `init-root`. Apps whose recorded data dir still sits under their code dir (a pre-data-plan layout) are exempt and keep the legacy behaviour; for every other app the legacy read fallback into the code dir is cut. The daemon audits availability at boot and periodically: `data-unavailable` / `data-missing` registry issues show in `app_list` (`registryProblems`) and `daemon_health`, and a root whose marker comes back re-ensures the app's services. The marker files are reserved names: listed but never readable or writable through the data plane.
+- 6e04a48: Add a configurable data plan for installed apps (AIP-53): `apps.dataRoot`, `apps.stateRoot` and `apps.dataDirs.<appId>` in the daemon config, plus the `AGENTPROTO_APP_DATA_ROOT` environment variable. An install's data dir now resolves by precedence — explicit install argument, `apps.dataDirs.<appId>`, the recorded data dir, `apps.dataRoot`, the env var, then `<daemon dir>/app-data` — and a recorded data dir keeps winning over the global root. Changing the default behaviour: a fresh install no longer places its data under the app's code dir (`<dir>/data`); it lands in `<daemon dir>/app-data/<encoded appId>` unless configured otherwise. The APP.md `data.dir` hint no longer places data, and the worktree self-heal repair re-points the code dir without ever rewriting the recorded data path. `agentproto app list` resolves pre-field records through the same plan instead of showing `<dir>/data`. The three config keys are operator-only (hand-edit + restart), like `apps.readGrants`.
+- e938663: Serve an app whose recorded `dataDir` / `stateDir` lies outside every plan-managed root without requiring a root marker, so an install that predates the AIP-53 data plan (`app_install --data-dir` outside the plan, or a pre-plan location) keeps working instead of being refused `APP_DATA_UNAVAILABLE`. The exemption stays narrow: a recorded dir under the effective plan root, a configured `apps.dataDirs.<appId>` entry, a recorded root id, or a foreign/unreadable app marker keeps its existing refusal.
+- ec579ed: Add the AIP-53 relocation with rollback for app data. `agentproto app data relocate <appId> [--to <path>]` (and the MCP twin `app_data_relocate`) copies an installed app's durable data dir to its new location — a copy, never a move — verifies it byte for byte against a SHA-256 source manifest, re-checks the source did not change mid-copy, then switches the record in one atomic write keeping `previousDataDir`/`previousStateDir`, renames the source `<source>.migrated-<date>` and leaves it intact until a purge. The state dir moves with the data when its recorded path differs from the plan. It refuses a busy app (running service, live run, agent session), takes a per-app lock next to `apps.json` (a second relocation, or a second daemon, is refused rather than merged), refuses a target on an uninitialized data root or one that already holds files, and blocks a source symbolic link that resolves outside the tree (SQLite `-wal`/`-shm` sidecars travel as ordinary files). While the copy runs, every write to the app's data plane is refused in-process so neither the source manifest nor the copy can change mid-flight. `--rollback` switches the record back — refused once the target has received a write since the switch (naming the added/changed/removed paths) unless `--discard-new` abandons them. `agentproto app data purge <path> [--yes]` (and `app_data_purge`) is the only verb of the plane that deletes: a retired `<source>.migrated-<date>` dir, refusing an active data/state dir, a busy app, and unconfirmed runs; with `AGENTPROTO_APPS_BACKUP` configured an unverifiable backup freshness refuses the purge.
+- a62ef71: Add app events declared in APP.md and routed onto the daemon bus
+- d257ebc: Survive benign socket errors and reap spawned children on daemon exit and restart
+- fd45441: Wire delivery supervision into the daemon, off by default (`daemon.deliverySupervision.enabled`, since a check makes real GitHub calls): a periodic check of each push feed, ingress alerts routed to a configurable session (`daemon.deliverySupervision.alertSessionId`) or kept as events, and the feed states and failure rates exposed in `daemon_health` / `GET /health` (`ingress`) and `sentinel_list` (`feeds`).
+- de785dd: Add per-tool timeoutMs to an app's exposes.tools imported entries
+- df8a373: Let a root session, or one sharing the row's workspace, write first to a Claude Desktop conversation (`claude-desktop` or `cc:<id>`): new rule `messaging.externalInbound`, delivered capped at steer with `recipientUnverified` in the result; every other pair keeps the existing refusal. `session_list` (and `GET /sessions`) gain `includeExternal` / `kind: "external"` to list those conversations with `externalHost` and `lastSeenAt`.
+
+  `session_list {includeExternal:true}` also describes each `cc:<id>` row as Claude Desktop shows it (`desktop`: title, cwd, repo, last activity, last message snippet), and `message_send` accepts `to: "title:<text>"`, resolved to the single matching Desktop conversation (an ambiguous or unregistered title is refused, never guessed).
+
+- 784e8a0: Count the daemon's GitHub CLI calls. All daemon `gh` calls now go through one labelled runner factory feeding an `EgressMeter` (bucket per sub-command, `unknown` bucket for unlisted ones), reconciled every 5 minutes against `gh api rate_limit`. `usage_rollup` gains `githubEgress: true` (top callers per bucket plus the unattributed share). `@agentproto/worktree` exposes `setGhExecutor`. `scripts/calibrate-gh-buckets.mjs` is a manual calibration tool.
+- 4dcb4e2: Wire feed continuity into the daemon (AIP-60 feeds), when `daemon.deliverySupervision.enabled` is on. The tunnel registry's changes and the ingress proof now re-evaluate every push feed: a lost address degrades the feed at once and holds redelivery, a machine with no public address is `poll-only` without alerts, and a returning address re-attaches the sentinels, re-points the hooks and recovers the history since the last healthy moment. A boot pass catches up what a daemon stop missed. A verified inbound request now persists the feed's `lastIngressAt`. The sentinel runtime gains `reattach()`, the continuity controller gains an `evaluate({ boot })` mode, and a stretch the source could not give back raises an `ingress.gap` alert.
+- 9ad3ae1: Shared fallback poller of a feed (AIP-60 feeds): one snapshot poll per feed per minute — never one per sentinel — while the feed's push cannot carry the events (`degraded`, `recovering`, `poll-only`, or no push subscription). Every sentinel watching the feed's scope (`github:o/r`, `github:o/r#N`, `github:o/r*`) is served by that one snapshot and filtered by its own matcher; `local-gh` sentinels are now served by the feed poller instead of polling individually (their feed is fallback-active for them even when its push is healthy, and a feed record is ensured for them), and `sentinel_poll_now` goes through the feed and respects its floor. A global ceiling of 120 fallback polls per hour per source identity is shared across feeds (a feed whose every subscriber is dead is never polled — a snapshot delivered to nobody spends the budget for nothing), and the 15-minute rate-limit backoff is kept. A watcher whose delivery failed holds the feed's snapshot baseline (`pollCursor`), so the events are re-offered next tick (at-least-once, like the poll/ack path).
+- 6bdfb6f: First-party providers and `ToolError` keep working when their code is bundled into another package instead of installed next to it.
+
+  - `@agentproto/runtime`: `registerFirstPartyModules` / `importProviderModule` give every first-party provider a literal `import()` that a bundler can inline. The shared probe cache (sandbox, remote, sentinel and tunnel registries) and the voice and billing registries use a registered loader before falling back to `import(name)`, which stays the path for third-party packages. The runtime registers `@agentproto/sandbox-computer` and `@agentproto/sandbox-e2b`.
+  - `@agentproto/cli`: registers `@agentproto/sandbox-box` and `@agentproto/sandbox-instabox` at startup.
+  - `@agentproto/tool`: `ToolError` carries a `Symbol.for("agentproto.tool.ToolError")` brand, and `instanceof ToolError` checks it (new `isToolError`, `TOOL_ERROR_BRAND`), so a tool error thrown through another copy of the package keeps its code instead of being re-wrapped as `internal`. `toToolResult` reads the error's fields instead of calling `toJSON()`.
+
+- 6953f63: Opt-in counting mode for the `gh` PATH shim (`AGENTPROTO_GH_COUNT=1` on the daemon, off by default, independent of provenance). Each shimmed `gh` call appends one JSON line (session id, sub-command, bucket, endpoint template, exit code, duration) to `~/.agentproto/gh-calls.jsonl`, never full arguments, bodies or tokens, and is fail-open: any journal error leaves the real `gh` call untouched. `usage_rollup` with `githubEgress: true` gains `sessionJournal`, the per-session aggregation of that journal.
+- b1bfc92: Journal every `/inbound/*` request (status, internal cause, error origin, latency) to a rotating 0600 JSONL file, publish the window it covers via `GET /inbound-journal` (an id older than the window is `unknown`, never `absent`), always log 5xx with their cause, and persist the `/inbound/:slug` dedup so a restart no longer re-accepts a redelivered id.
+- b5aa81e: Behaviour change: inbound endpoints (`POST /inbound/<slug>`) of a signed dialect (agentpush, telegram, whatsapp, slack, generic) now require a secret. Creating one without a secret is refused unless `insecure: true` is passed explicitly, and `insecure: true` is itself refused while a public entry (an active tunnel) exists. An endpoint with no secret answers 401 (`signature_required`) to any request that arrives through the public entry; it stays reachable on loopback behind the sessions bearer. Endpoints saved before this rule, with no secret and no `insecure` flag, are listed in a warning at daemon boot and stay off the public entry until a secret is set with `inbound_endpoint_create` (or they are recreated there as explicit `insecure` endpoints, served off the public entry only). Requests with a missing or wrong signature already answered 401 and still do.
+- 8d4b846: Own the push entry and the hook (AIP-60 feeds, AIP-73 tunnels). The public address webhooks are pointed at is now designated, never guessed: `AGENTPROTO_PUBLIC_URL`, then `ingress.publicUrl` in the config, then the active tunnel with the new role `ingress` (`tunnel_create role:"ingress"`); several candidate tunnels with no designation are an ambiguity and push readiness says so instead of picking the first one. The daemon proves the address reaches only itself before any hook is attached or repointed: the tunnel contract gains an optional `connectors()` (implemented for `cloudflare-managed` through the Cloudflare API; more than one connector is a certain conflict) and every other provider is covered by an in-band probe, `GET /.well-known/agentproto/ingress-probe?nonce=` (HMAC with a dedicated key, 8 probes at start then 3 a minute, rate limited per client and globally with a 429). A feed records the instance that owns its hook: a hook aimed at another live ingress is never repointed, the feed carries the reason in `ingressConflict` (its health `state` is left to the delivery supervision), and the owner's address change is followed without a restart (`repointAll`, driven by the tunnel registry's new `onChange`). `TunnelRegistry` gains `onChange`/`connectors`; `SentinelPublicUrlResolver` is now a callable with an optional `problem()`.
+- 7982001: Pass the app data dir to app services, sessions and workflow steps (AIP-53 data plan). Every child the daemon starts for an installed app now receives its RESOLVED data dir as AGENTPROTO_APP_DATA_DIR, the same path the app_data_* tools resolve against: service processes (keep-alive and on-demand, stamped beside the identity vars so the ambient env can never shadow it), app_run sessions (env plus a descriptor meta key so restarts and continue-fresh re-assert it), an app-owned workflow's agent-step sessions, and its tool steps, which dispatch with the dir as the driver's hostEnv (a CLI driver delivers it when its sandbox.env.pass declares the name).
+- 6c16ee8: Add the "example followed, real config ignored" rule for an app's `data.config`, using the canonical AIP-53 `{ example, file }` pair (both required, both app-relative paths with no absolute path and no `..`). `example` is the committed example tracked in the app's code dir; `file` is the REAL config resolved in the data dir only. Installing an app whose declared example is missing from code now fails with a clear message. On first initialization the daemon seeds the real file in the data dir from the example without overwriting an existing file, and `app_list` reports `configPending: true` (with `configFile`) until the real file diverges from the shipped example, so an app that is not configured yet shows up without ever being refused. `agentproto app validate` now fails when the declared example is missing, and when the real config file (`config.file`) sits in the app's code dir without being git-ignored (it belongs in the data dir); the trame template ships `config.example.json`, declares `config: { example: config.example.json, file: config.json }`, and ignores `config.json` plus the data dir (keeping `data/DATA.md` tracked).
+- f65074d: Apply agent manifest tool filters to imported MCP servers it names
+
+  An agent's `{kind: mcp, server}` tool items now take effect for `app_run` and `agent_start({agentId|agentPath})`: a whole-server item (no `allow`) mounts the full imported server, `allow` / `deny` narrow it. When a capability bundle mounts the same import, both filters apply (a tool must pass both: allow lists intersect, deny lists union).
+
+- f02f5c0: Primary-checkout guard: a spawn that starts in the primary checkout of a git repo (the clone itself, not a linked worktree) with no `worktree` request and no `allowSharedCwd` now returns a warning, because a branch created there leaves the shared checkout off its default branch. The new `worktrees.sharedCheckout` policy (env `AGENTPROTO_WORKTREES_SHARED_CHECKOUT`) can also make the daemon provision a worktree for such a spawn automatically (`isolate`, depth 0 only) or refuse it (`reject`); `allow` restores the silent behaviour. The default is `warn`, so no spawn lands somewhere new.
+- 6af73fe: React to declared app events and scan the `on:` maps of agents bundled in installed apps. An app can declare events and emit them from its MCP server, but reactions accepted two host events only and bundled agents were never scanned. Declared app events are now registered for routines and `on:` maps, reactions fire once per `eventId`, and the new `session:message` action delivers the event into a session at its declared urgency (a binding may lower it, never raise it).
+- 818d290: Add per-import callTimeoutMs for imported MCP tool calls
+- f0f68c8: Bind installed apps to the imported MCP servers they name
+- 66f876c: Deduplicate push and snapshot reports of one GitHub fact (AIP-60, feeds: natural key and `replayed`). The repository-scope snapshot of `local-gh` now also reads `closedAt`, `merged`, each review's `databaseId` and the head commit's check suites (app and workflow) in the same GraphQL query, and exposes `snapshotPoll(feed, cursor)`, whose events are marked `replayed`. Push events carry `closed_at` and `review_id`. A table of natural keys (opened, ready, closed, synchronize, review, CI suites) is shared by the `webhook` and `local-gh` providers, and the runtime consults the feed's persisted `seenNatural` window before the per-sentinel `seen` check and before any delivery side effect; a key is recorded only once the event is settled, so a failed delivery is retried. The daemon wires the shared feed registry into the sentinel runtime. A fact without a recognisable twin (comments, reopened PRs) is still delivered. Natural keys cover the repository-scope snapshot only; a PR-scoped `local-gh` watch (one `gh pr view` per PR) is unchanged and does not dedupe against the webhook.
+- b527dc7: Resume suspend steps on matching resume.on events and honour timeout_ms
+- ea20a28: Add app-declared routines (APP.md routines[]) and register them
+
+  A person turns an app routine on or off with `routine_set_enabled { ref: "<appId>/<id>", enabled }` (REST: `POST /routine-defs/:ref/enabled`); the choice is kept on the installed app record, so it survives restarts and is removed with the app.
+
+- b513d18: Worktree gc counts gitignored entries that are not reconstructible artifacts as dirt: a worktree holding an ignored directory no artifact pattern explains (`node_modules`, `dist`, `build`, `.turbo`, caches — configurable via `ignoredArtifacts` / `--ignored-artifacts`, `[]` counts everything) now salvages (archived, then removed only under `--salvage-dirty`) or holds instead of being reclaimed as clean, and a salvage archives those ignored entries under `ignored/` with a manifest record.
+
+### Patch Changes
+
+- 3390363: Slim the largest MCP tool declarations and add a curated `antigravity` surface profile.
+
+  `agy acp` (Antigravity) applies a per-session budget on MCP tool declarations and, once over it, keeps the smallest serialized tools — evicting the control-plane tools whose schemas are the biggest (`agent_start`, `session_*`, `message_*`, `policy_*`, `task_*`). Move the long per-field prose of those tools to `tool_help` and advertise opaque nested schemas where the detail is rarely needed, so the declarations shrink substantially (e.g. `agent_start` ~17.9 KB → ~8.7 KB, `policy_attach` ~9.4 KB → ~1.3 KB, `session_tree` ~3.4 KB → ~1.2 KB).
+
+  An Antigravity spawn now mounts the daemon self-gateway with `?profile=antigravity` (eager), a curated supervision/control set that excludes the bulky `cron_*`/`workflow_*`/`app_*`/tunnel/admin families, keeping the whole eager surface under the observed ~54 KB budget. Other harnesses are unchanged. A budget-guard test fails if the antigravity surface or its largest tool creeps back up.
+
+- 8233c72: branch gc: an apply with `includeReviewed` that deletes unmerged refs first writes one `git bundle` of those tips (`restore-<ts>.bundle` next to the restore log, refs first, `^<base>` last), verifies it and checks that every tip is in it. Its path is recorded in the restore log (`bundle`), the apply result and `applySummary.bundle`. If the bundle cannot be written or verified, the apply is refused: every confirmed ref is reported `failed` and nothing is deleted. Before this, deleting an unmerged remote branch left only shas that become unreachable on the remote.
+- 8169569: The daemon `browser_*` proxy no longer hides Bureau's answer behind its deprecation marker. When Bureau's result has no `structuredContent`, none is created (clients that read it first showed only `{deprecated, notes}`); the marker moves to `_meta["agentproto/deprecated"]` plus a trailing text block, and the notice is reworded so it cannot be read as "Bureau is not mounted".
+- 7244a8a: The app event router refuses an event with a missing or empty `eventId` as malformed, instead of publishing it and letting every reaction ignore it silently. The `eventId` is the occurrence id of a reaction.
+- 3357735: Let the `cron-ok` follow-triage rule match command cron runs by job id when the run record has no session id.
+- ab5d4c5: decision: a browser-safe `@agentproto/decision/core` (first step toward AIP-65): a strict `when` schema that rejects unknown keys at every level, `lt` and `gt` leaves, the Judge contract, a synchronous rules judge, the pick rules, a ladder (`runDecision`) with a per-rung deadline where a late judge becomes `unavailable`, sampled decision records through an injected `DecisionSink` (fallbacks, disagreements and fired rules are always kept), digests with an injected hasher, and `createJevJudge`. The legacy `decide()` now runs on the ladder with unchanged results. runtime: `createResolvedJevJudge` wires the package Jev judge to the host's key and config resolution.
+- c1bb143: Fix standalone app tool calls from `/apps/<id>/ui/` by resolving them to the app's tool endpoint while preserving a reverse proxy or paired tunnel prefix.
+- 2d9150e: PR provenance footer no longer renders the bound auth-profile label (public PR bodies); the label stays available on the provenance object for local telemetry.
+- 7ea54d8: `gateway.stop()` now waits for the background work the gateway starts at boot instead of leaving it running: the runtime metadata write (`<workspace>/.agentproto/runtime.json` and the central daemon registry entry) is awaited, and the egress reconciler's stop aborts a `gh api rate_limit` call still in flight and resolves once that child has exited. Before, a fast boot then stop could have that write land after the stop (recreating a registry entry a caller had just removed), and the `gh` child kept writing its own state files under `$HOME`. `startGhReconciler()` now returns an async stop function, and `reconcileGhRateLimit` takes an optional `AbortSignal`.
+- 394805a: New built-in sentinel provider `generic-webhook`: a second source on the feed layer, for any emitter that can sign its requests. The HMAC signature is mandatory, each request is journaled, and the provider declares no delivery history, redelivery or catch-up. The feed is shown `unverified` unless an expected cadence is declared; with one, and once delivery supervision is enabled, silence turns it `suspect`, then `degraded`. Sentinels sharing one `hook:<name>` feed each receive every event.
+
+  The `list_sentinel_adapters` tool doc lists the new provider.
+  The provider points the emitter at the daemon's public address (refreshed on attach), and an optional expected cadence is read from `AGENTPROTO_GENERIC_WEBHOOK_CADENCE_MS`.
+
+  A generic `hook:<name>` feed with a subscription is now supervised by the daemon wiring (silence detector, no source call).
+
+  A source with neither delivery history nor catch-up now gets an explicit feed gap after a known outage (nothing is replayed or invented).
+
+- 50bc9fc: Document that the egress reconciler's stop function can wait up to the `gh` call timeout (15 s) when a child ignores the abort.
+- b245dbd: e2b sandboxes can receive host files at boot (`config.uploads`, confined to `AGENTPROTO_SANDBOX_UPLOAD_ROOT`) and restart a template-autostarted daemon (`config.restartDaemon`), which the harness conformance suite uses to run a PR's own build in the box. A shared sandbox box is no longer torn down when one of its sessions closes while others still use it (a spawn without a workspace did not join the box's refcount). The opencode `lean` mode's MCP override is now a valid typed entry, so a fresh box no longer logs "Ignoring MCP config entry without type" on every lean spawn.
+- ab268fa: The workflow runner gains `flushAppLedgers()`: `flush()`, then a wait for every resident run's app-ledger append queue. A run's terminal status is persisted before its last ledger append lands (by design, so `flush()` is never held by a slow ledger), so a caller that removes an app's `data/state` dir right after a run ends could race that append's `mkdir`/`open` (the intermittent `ENOTEMPTY` of the `app-boundary-workflow` test). Such a caller now awaits `flushAppLedgers()`. The drain is also registered for the post-restart approval append, and is cleared when a run's execution ends, even on an early throw.
+- a9fed9f: repo-maintenance `maintain`: every `salvage` verdict now ends in an explicit next action instead of waiting forever. The report gets a "Salvage follow-up" section (and the run output a `salvage` list): `pr-candidate` for a verdict at most `salvageStaleDays` (default 14) days old, with the reviewer's proposed PR title (new optional `triage.prTitle` on `branch_gc_verdict`, else `triage.salvage`, else the tip subject) and whether the tip merges cleanly into base (`git merge-tree --write-tree`), `stale-salvage` for an older one. A salvage tip is re-reviewed once when base gained more than `salvageRereviewMoved` (default 100) commits since the verdict (new `verdict.baseMoved` on branch_gc plan entries), since verdicts are keyed by sha only. Report only: no PR is opened and nothing is deleted.
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- a76b6b2: Messaging: a reply addressed to the reply address a received message declared (`reply-address` / `declared-sender`, e.g. `cc:<id>` from the shared Claude Desktop identity) is now admitted under the `messaging.reply` rule — previously the daemon advertised that address in the message header and then refused it with `forbidden_recipient`, because the declared external row has no tree edge, owner or workspace. `message_reply` now routes to the declared address when it names a live recipient, falling back to the attested sender. The reply keeps the reply-rule guardrails: labelled unverified, capped at steer (never interrupt), and an explicit `session:message` deny still wins.
+- 9cba81e: A sandbox session restart opts its box agent_start out of implicit dedup-by-label, so the box no longer answers it with the earlier killed row (#3071).
+- 6fd1662: The run event log accepts namespaced event types `<ns>:<name>` (for example `acme:order-shipped`) next to the closed `run.*` / `step.*` set, so a host or an app can record its own domain events in a run's log instead of hiding them in a `step.output` payload. The namespaces `run`, `step`, `aip` and `agentproto` are reserved and `append` refuses them with a clear error, as it refuses a malformed type. Namespaced events are observation only and are returned by `list()` and `readRunEvents()` in `seq` order. Behavior change: `append` used to accept any string as a type and now throws on a type that is neither in the closed set nor a valid non-reserved namespaced type. The runner no longer appends its non-spec `run.steps-finalized` event when it corrects stuck steps at boot; the persisted run file carries the correction.
+- f99c015: Sandbox placement: a turn interrupted through `agent_interrupt` now ends with reason `cancelled` on the host. The sandbox session proxy relays the box's own turn-end reason on the long-poll fallback (it used to flatten every settle to `completed`) and reports `cancelled` when the box records `completed` for a turn the proxy itself interrupted.
+- 9cba81e: Restarting a sandbox session now re-sends the auth its spawn gave the box (or none), instead of re-deriving an api-key mode the spawn never had (#3071).
+- d847c78: Sentinels no longer deliver the same event twice to one session. The runtime now delivers a given event id to a given target session at most once, whatever the number of matching sentinels (bounded, time-limited memory; a failed send releases the claim so the event is retried). `sentinel_watch` is idempotent per (subject, target session): a watch on a subject the session already watches through a live sentinel, such as a PR the daemon auto-watched when the session opened it, returns that sentinel with `reused: true` and merges the request into it (types unioned, the more eager urgency and `until: "never"` win, a given `batchMs` or `expiresAt` replaces the old value) instead of creating a twin. The retirement sweep no longer moves a retired child's sentinel onto its parent when the parent already has a watch on the same subject, including one that has already ended, and leaves an ended watch where it is; re-pointing a superseded session's sentinels onto a successor that already watches the subject now cancels them instead.
+- ca5d3dd: The hostname-conflict error of the tunnel registry now names the tunnel in the way by name as well as id, so when two autostart tunnels collide at boot the second one shows `error` with the first one's name.
+- 0370d4a: `tunnel_create` now refuses a second live tunnel on a hostname that another active tunnel already serves for a different target. Two connectors on one hostname are load balanced by the edge, so about half of the requests (webhook deliveries included) reached the wrong service and failed with 403 or 502. The error names the tunnel in the way.
+- 23be615: A malformed global webhook secret (`AGENTPROTO_NOTIFY_SECRET`, `~/.agentproto/notify.json` or the `globalSecret` option) no longer makes the session-event notifier throw: the global target is skipped with a warning (never posted unsigned), and per-session targets are still delivered.
+- 1af9da1: Review follow-up for the worktree-gc ignored-entries fix: the check-ignore batch is NUL-delimited end to end (a newline inside an ignored path no longer vanishes from the listing), the destructive primitives re-list precious ignored entries before acting (reclaim and reviewed removal refuse on a new entry; salvage re-derives the set at archive time), the recent-write signal walks precious ignored entries too, `*.ext` artifact globs match files only, and the docs state that an explicit `ignoredArtifacts` list replaces the default one.
+- Updated dependencies [e1e85fc]
+- Updated dependencies [3390363]
+- Updated dependencies [19030aa]
+- Updated dependencies [5416e15]
+- Updated dependencies [f63b3f4]
+- Updated dependencies [a62ef71]
+- Updated dependencies [d257ebc]
+- Updated dependencies [ab5d4c5]
+- Updated dependencies [fd45441]
+- Updated dependencies [8aa71ed]
+- Updated dependencies [de785dd]
+- Updated dependencies [784e8a0]
+- Updated dependencies [78dacbe]
+- Updated dependencies [4dcb4e2]
+- Updated dependencies [9ad3ae1]
+- Updated dependencies [6bdfb6f]
+- Updated dependencies [394805a]
+- Updated dependencies [a7dc9f5]
+- Updated dependencies [8d4b846]
+- Updated dependencies [7982001]
+- Updated dependencies [6c16ee8]
+- Updated dependencies [a9fed9f]
+- Updated dependencies [a9fed9f]
+- Updated dependencies [4beb502]
+- Updated dependencies [0223ee2]
+- Updated dependencies [e84f1d2]
+- Updated dependencies [9161c34]
+- Updated dependencies [ba0bee4]
+- Updated dependencies [f63b3f4]
+- Updated dependencies [a65ca67]
+- Updated dependencies [b609447]
+- Updated dependencies [1f73d44]
+- Updated dependencies [6fd1662]
+- Updated dependencies [d847c78]
+- Updated dependencies [3c4f6a3]
+- Updated dependencies [66f876c]
+- Updated dependencies [d0eae9b]
+- Updated dependencies [b527dc7]
+- Updated dependencies [ea20a28]
+- Updated dependencies [1f69a99]
+  - @agentproto/app@2.10.0
+  - @agentproto/sentinel@0.8.0
+  - @agentproto/quota@0.5.0
+  - @agentproto/acp@0.17.0
+  - @agentproto/billing@0.5.0
+  - @agentproto/harness@4.5.0
+  - @agentproto/decision@0.3.0
+  - @agentproto/tool@0.9.0
+  - @agentproto/workflow-runtime@0.22.0
+  - @agentproto/apps@0.29.0
+  - @agentproto/mcp-app-host@0.2.2
+  - @agentproto/a2a@0.2.4
+  - @agentproto/adapter-browser@0.9.9
+  - @agentproto/agent@0.6.4
+  - @agentproto/app-client@0.6.2
+  - @agentproto/auth@2.1.3
+  - @agentproto/clerk@0.2.3
+  - @agentproto/cloud-agent@0.2.2
+  - @agentproto/command-sandbox@0.4.2
+  - @agentproto/delivery@0.3.3
+  - @agentproto/delivery-github@0.3.3
+  - @agentproto/driver@0.4.7
+  - @agentproto/driver-browser@0.4.7
+  - @agentproto/driver-http@0.3.3
+  - @agentproto/eval-reporters@0.2.38
+  - @agentproto/governance@1.0.3
+  - @agentproto/governance-engine@1.0.7
+  - @agentproto/inference-endpoint@1.0.11
+  - @agentproto/lifecycle@0.2.2
+  - @agentproto/manifest@0.3.3
+  - @agentproto/mcp-server@0.9.3
+  - @agentproto/memory@0.1.4
+  - @agentproto/model-catalog@0.17.2
+  - @agentproto/model-intel@0.4.5
+  - @agentproto/operator@1.1.4
+  - @agentproto/pairing-host@0.5.1
+  - @agentproto/plugin-local-browser@0.3.14
+  - @agentproto/policy@0.3.3
+  - @agentproto/processor@0.3.2
+  - @agentproto/provider-kit@0.7.2
+  - @agentproto/provider-presets@0.7.4
+  - @agentproto/providers-store@0.4.12
+  - @agentproto/reach@0.2.1
+  - @agentproto/reach-telegram@0.2.1
+  - @agentproto/review@1.0.4
+  - @agentproto/routine@1.0.3
+  - @agentproto/run@0.3.0
+  - @agentproto/sandbox@1.0.8
+  - @agentproto/secrets@2.3.1
+  - @agentproto/storage-github@0.2.6
+  - @agentproto/telemetry-langfuse@0.2.36
+  - @agentproto/voice@0.5.0
+  - @agentproto/workflow@0.8.2
+  - @agentproto/workflow-loader@0.2.12
+  - @agentproto/workspace@2.0.4
+  - @agentproto/workspace-brain@0.7.8
+
 ## 6.10.0
 
 ### Minor Changes

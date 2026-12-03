@@ -1,5 +1,14 @@
 # @agentproto/agent-runtime
 
+## 1.0.3
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/cli-exec@0.1.4
+  - @agentproto/telemetry@0.2.7
+
 ## 1.0.2
 
 ### Patch Changes

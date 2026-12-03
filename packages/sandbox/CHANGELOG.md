@@ -1,5 +1,23 @@
 # @agentproto/sandbox
 
+## 1.0.8
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [8233c72]
+- Updated dependencies [784e8a0]
+- Updated dependencies [7982001]
+- Updated dependencies [a9fed9f]
+- Updated dependencies [0223ee2]
+- Updated dependencies [b527dc7]
+- Updated dependencies [b513d18]
+- Updated dependencies [1af9da1]
+  - @agentproto/worktree@0.25.0
+  - @agentproto/workflow-runtime@0.22.0
+  - @agentproto/doctype@0.2.2
+  - @agentproto/secrets@2.3.1
+
 ## 1.0.7
 
 ### Patch Changes

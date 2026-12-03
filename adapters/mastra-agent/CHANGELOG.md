@@ -1,5 +1,75 @@
 # @agentproto/adapter-mastra-agent
 
+## 0.8.10
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [e1e85fc]
+- Updated dependencies [3390363]
+- Updated dependencies [19030aa]
+- Updated dependencies [9ab03bb]
+- Updated dependencies [33c450a]
+- Updated dependencies [7c95652]
+- Updated dependencies [51284f0]
+- Updated dependencies [6e04a48]
+- Updated dependencies [e938663]
+- Updated dependencies [ec579ed]
+- Updated dependencies [8233c72]
+- Updated dependencies [8169569]
+- Updated dependencies [7244a8a]
+- Updated dependencies [a62ef71]
+- Updated dependencies [3357735]
+- Updated dependencies [d257ebc]
+- Updated dependencies [ab5d4c5]
+- Updated dependencies [fd45441]
+- Updated dependencies [de785dd]
+- Updated dependencies [df8a373]
+- Updated dependencies [784e8a0]
+- Updated dependencies [4dcb4e2]
+- Updated dependencies [9ad3ae1]
+- Updated dependencies [6bdfb6f]
+- Updated dependencies [c1bb143]
+- Updated dependencies [2d9150e]
+- Updated dependencies [7ea54d8]
+- Updated dependencies [394805a]
+- Updated dependencies [6953f63]
+- Updated dependencies [50bc9fc]
+- Updated dependencies [b245dbd]
+- Updated dependencies [b1bfc92]
+- Updated dependencies [b5aa81e]
+- Updated dependencies [8d4b846]
+- Updated dependencies [7982001]
+- Updated dependencies [ab268fa]
+- Updated dependencies [6c16ee8]
+- Updated dependencies [a9fed9f]
+- Updated dependencies [0223ee2]
+- Updated dependencies [e84f1d2]
+- Updated dependencies [f65074d]
+- Updated dependencies [ba0bee4]
+- Updated dependencies [f02f5c0]
+- Updated dependencies [6af73fe]
+- Updated dependencies [a76b6b2]
+- Updated dependencies [9cba81e]
+- Updated dependencies [818d290]
+- Updated dependencies [6fd1662]
+- Updated dependencies [f0f68c8]
+- Updated dependencies [f99c015]
+- Updated dependencies [9cba81e]
+- Updated dependencies [d847c78]
+- Updated dependencies [66f876c]
+- Updated dependencies [b527dc7]
+- Updated dependencies [ca5d3dd]
+- Updated dependencies [0370d4a]
+- Updated dependencies [ea20a28]
+- Updated dependencies [23be615]
+- Updated dependencies [b513d18]
+- Updated dependencies [1af9da1]
+  - @agentproto/runtime@6.11.0
+  - @agentproto/harness@4.5.0
+  - @agentproto/agent@0.6.4
+  - @agentproto/bridge@0.3.7
+
 ## 0.8.9
 
 ### Patch Changes

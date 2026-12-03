@@ -1,5 +1,44 @@
 # @agentproto/acp
 
+## 0.17.0
+
+### Minor Changes
+
+- 19030aa: Add Antigravity quota and token accounting.
+
+  `@agentproto/quota` gains `createAntigravityQuotaReader`, a never-throw
+  `QuotaReader` for `endpoint: "google"` profiles that parses the Antigravity
+  CLI's `usage --json` surface. It maps both independent quota groups
+  (Gemini models and the Claude/GPT models) with their five-hour and weekly
+  buckets to distinct windows (`gemini-models-5h`, `claude-and-gpt-models-weekly`,
+  …), and omits a `1970-01-01` reset as "no reset scheduled" instead of exposing
+  a reset that already happened. A tab-separated text fallback keeps it working
+  if the structured shape moves; every failure goes through `reportFailure`
+  (`credential_missing`, `provider_unreachable`, `no_usable_figures`).
+
+  `@agentproto/acp` now reads the non-standard `usage` block a `session/prompt`
+  response can carry (Antigravity's `agy acp`: `inputTokens`, `outputTokens`,
+  `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`). Because those
+  figures are per turn, it sums them per session and publishes the running total
+  as a `usage_update` before the turn-end; in-band `usage_update` notifications
+  also carry the cache/reasoning split when an agent reports it.
+
+  `@agentproto/runtime` mirrors the new cache-read/cache-write/reasoning token
+  fields onto the session descriptor and into the durable `usage_snapshot`, so
+  `deriveSessionUsage` prices them (cache read at the catalog multiplier) and
+  `agentproto usage rollup` reports real token counts and cost instead of
+  `source: "none"`. It also registers the Antigravity quota reader in
+  `createQuotaReaderRegistry`, spawning `agy usage --json` with a bounded
+  timeout and reporting a typed failure when the CLI is missing or not logged in.
+
+- e84f1d2: Deliver a mid-turn steer to the opencode harness instead of queueing it until the turn ends. opencode's ACP server does not implement the `_session/steering` extension, but it folds a user message that arrives during a running turn into that turn at its next step: a second `session/prompt` persists the message and the running loop re-reads messages between steps, so it is picked up before the turn ends. A new `concurrentPromptSteering` option on the ACP client (declared as `capabilities.steeringViaConcurrentPrompt` in a harness manifest, opted in by the opencode adapter) makes `steer()` send that concurrent prompt when the extension is absent, and reports the session's `steeringSupported` as true so the daemon's steer path injects rather than parking the message behind the turn. The concurrent prompt is not awaited to completion because the server keeps the joined RPC open until the turn ends; its updates flow into the in-flight turn's iterator. `steer()` still waits a short ack window so a fast rejection of the concurrent prompt reports `unsupported` and the queue remains the fallback. An agent that does not advertise the extension and has not opted in keeps reporting `unsupported`.
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/doctype@0.2.2
+
 ## 0.16.3
 
 ### Patch Changes

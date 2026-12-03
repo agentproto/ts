@@ -1,7 +1,0 @@
----
-"@agentproto/sentinel": minor
-"@agentproto/runtime": minor
-"@agentproto/tunnel": minor
----
-
-Own the push entry and the hook (AIP-60 feeds, AIP-73 tunnels). The public address webhooks are pointed at is now designated, never guessed: `AGENTPROTO_PUBLIC_URL`, then `ingress.publicUrl` in the config, then the active tunnel with the new role `ingress` (`tunnel_create role:"ingress"`); several candidate tunnels with no designation are an ambiguity and push readiness says so instead of picking the first one. The daemon proves the address reaches only itself before any hook is attached or repointed: the tunnel contract gains an optional `connectors()` (implemented for `cloudflare-managed` through the Cloudflare API; more than one connector is a certain conflict) and every other provider is covered by an in-band probe, `GET /.well-known/agentproto/ingress-probe?nonce=` (HMAC with a dedicated key, 8 probes at start then 3 a minute, rate limited per client and globally with a 429). A feed records the instance that owns its hook: a hook aimed at another live ingress is never repointed, the feed carries the reason in `ingressConflict` (its health `state` is left to the delivery supervision), and the owner's address change is followed without a restart (`repointAll`, driven by the tunnel registry's new `onChange`). `TunnelRegistry` gains `onChange`/`connectors`; `SentinelPublicUrlResolver` is now a callable with an optional `problem()`.

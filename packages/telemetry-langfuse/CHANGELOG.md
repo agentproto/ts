@@ -1,5 +1,14 @@
 # @agentproto/telemetry-langfuse
 
+## 0.2.36
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/eval@1.0.8
+  - @agentproto/telemetry@0.2.7
+
 ## 0.2.35
 
 ### Patch Changes

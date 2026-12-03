@@ -1,5 +1,22 @@
 # @agentproto/workflow-runtime
 
+## 0.22.0
+
+### Minor Changes
+
+- 7982001: Pass the app data dir to app services, sessions and workflow steps (AIP-53 data plan). Every child the daemon starts for an installed app now receives its RESOLVED data dir as AGENTPROTO_APP_DATA_DIR, the same path the app_data_* tools resolve against: service processes (keep-alive and on-demand, stamped beside the identity vars so the ambient env can never shadow it), app_run sessions (env plus a descriptor meta key so restarts and continue-fresh re-assert it), an app-owned workflow's agent-step sessions, and its tool steps, which dispatch with the dir as the driver's hostEnv (a CLI driver delivers it when its sandbox.env.pass declares the name).
+- b527dc7: Resume suspend steps on matching resume.on events and honour timeout_ms
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [6bdfb6f]
+- Updated dependencies [0223ee2]
+  - @agentproto/tool@0.9.0
+  - @agentproto/corpus@1.0.6
+  - @agentproto/driver@0.4.7
+  - @agentproto/workflow@0.8.2
+
 ## 0.21.6
 
 ### Patch Changes

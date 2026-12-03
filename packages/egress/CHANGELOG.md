@@ -1,5 +1,13 @@
 # @agentproto/egress
 
+## 0.1.25
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/secrets@2.3.1
+
 ## 0.1.24
 
 ### Patch Changes

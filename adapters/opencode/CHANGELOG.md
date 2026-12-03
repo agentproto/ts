@@ -1,5 +1,25 @@
 # @agentproto/adapter-opencode
 
+## 1.12.0
+
+### Minor Changes
+
+- e84f1d2: Deliver a mid-turn steer to the opencode harness instead of queueing it until the turn ends. opencode's ACP server does not implement the `_session/steering` extension, but it folds a user message that arrives during a running turn into that turn at its next step: a second `session/prompt` persists the message and the running loop re-reads messages between steps, so it is picked up before the turn ends. A new `concurrentPromptSteering` option on the ACP client (declared as `capabilities.steeringViaConcurrentPrompt` in a harness manifest, opted in by the opencode adapter) makes `steer()` send that concurrent prompt when the extension is absent, and reports the session's `steeringSupported` as true so the daemon's steer path injects rather than parking the message behind the turn. The concurrent prompt is not awaited to completion because the server keeps the joined RPC open until the turn ends; its updates flow into the in-flight turn's iterator. `steer()` still waits a short ack window so a fast rejection of the concurrent prompt reports `unsupported` and the queue remains the fallback. An agent that does not advertise the extension and has not opted in keeps reporting `unsupported`.
+
+### Patch Changes
+
+- b245dbd: e2b sandboxes can receive host files at boot (`config.uploads`, confined to `AGENTPROTO_SANDBOX_UPLOAD_ROOT`) and restart a template-autostarted daemon (`config.restartDaemon`), which the harness conformance suite uses to run a PR's own build in the box. A shared sandbox box is no longer torn down when one of its sessions closes while others still use it (a spawn without a workspace did not join the box's refcount). The opencode `lean` mode's MCP override is now a valid typed entry, so a fresh box no longer logs "Ignoring MCP config entry without type" on every lean spawn.
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- b609447: reauth: list only the profiles a re-logged-in opencode parent owns, and restore opencode's own active account/org after the login moves it
+- Updated dependencies [d257ebc]
+- Updated dependencies [0223ee2]
+- Updated dependencies [e84f1d2]
+- Updated dependencies [ba0bee4]
+- Updated dependencies [b609447]
+  - @agentproto/harness@4.5.0
+  - @agentproto/auth@2.1.3
+  - @agentproto/model-catalog@0.17.2
+
 ## 1.11.6
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @agentproto/storage-github
 
+## 0.2.6
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/storage@0.4.4
+
 ## 0.2.5
 
 ### Patch Changes

@@ -1,5 +1,17 @@
 # @agentproto/adapter-browser
 
+## 0.9.9
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/adapter-browser-camofox@0.2.12
+  - @agentproto/adapter-browser-chrome@0.8.9
+  - @agentproto/adapter-browser-chromium@0.2.12
+  - @agentproto/browser-process@0.2.3
+  - @agentproto/driver-browser@0.4.7
+
 ## 0.9.8
 
 ### Patch Changes

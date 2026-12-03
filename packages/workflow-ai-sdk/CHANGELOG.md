@@ -1,5 +1,15 @@
 # @agentproto/workflow-ai-sdk
 
+## 0.1.32
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [7982001]
+- Updated dependencies [0223ee2]
+- Updated dependencies [b527dc7]
+  - @agentproto/workflow-runtime@0.22.0
+
 ## 0.1.31
 
 ### Patch Changes

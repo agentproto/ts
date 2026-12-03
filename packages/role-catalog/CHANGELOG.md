@@ -1,5 +1,14 @@
 # @agentproto/role-catalog
 
+## 1.0.3
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/policy@0.3.3
+  - @agentproto/role@0.3.4
+
 ## 1.0.2
 
 ### Patch Changes

@@ -1,5 +1,16 @@
 # @agentproto/driver-browser
 
+## 0.4.7
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [6bdfb6f]
+- Updated dependencies [0223ee2]
+  - @agentproto/tool@0.9.0
+  - @agentproto/doctype@0.2.2
+  - @agentproto/provider-kit@0.7.2
+
 ## 0.4.6
 
 ### Patch Changes

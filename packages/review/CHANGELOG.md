@@ -1,5 +1,14 @@
 # @agentproto/review
 
+## 1.0.4
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/doctype@0.2.2
+  - @agentproto/workflow@0.8.2
+
 ## 1.0.3
 
 ### Patch Changes

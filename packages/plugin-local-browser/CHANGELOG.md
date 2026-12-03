@@ -1,5 +1,13 @@
 # @agentproto/plugin-local-browser
 
+## 0.3.14
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/browser-profiles@0.2.12
+
 ## 0.3.13
 
 ### Patch Changes

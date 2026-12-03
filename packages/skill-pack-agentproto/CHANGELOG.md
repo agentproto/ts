@@ -1,5 +1,12 @@
 # @agentproto/skill-pack-agentproto
 
+## 0.11.1
+
+### Patch Changes
+
+- a7dc9f5: The `local-gh` fallback provider polls one sentinel at most once a minute and waits 15 minutes after a GitHub rate limit instead of retrying within 30 s. `sentinel_poll_now` keeps that floor and says so. The agentproto skill now tells agents to wait for the PR, CI and review events the daemon already receives instead of looping on `gh run view` or `gh pr checks`.
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+
 ## 0.11.0
 
 ### Minor Changes

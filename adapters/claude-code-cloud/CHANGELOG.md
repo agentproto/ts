@@ -1,5 +1,18 @@
 # @agentproto/adapter-claude-code-cloud
 
+## 0.3.14
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [d257ebc]
+- Updated dependencies [0223ee2]
+- Updated dependencies [e84f1d2]
+- Updated dependencies [ba0bee4]
+  - @agentproto/harness@4.5.0
+  - @agentproto/adapter-claude-sdk@0.7.44
+  - @agentproto/provider-presets@0.7.4
+
 ## 0.3.13
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @agentproto/cloud-agent
 
+## 0.2.2
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+
 ## 0.2.1
 
 ### Patch Changes

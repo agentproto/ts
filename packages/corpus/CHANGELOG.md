@@ -1,5 +1,19 @@
 # @agentproto/corpus
 
+## 1.0.6
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/collection@0.3.3
+  - @agentproto/knowledge@0.2.2
+  - @agentproto/operator@1.1.4
+  - @agentproto/playbook@0.2.2
+  - @agentproto/registry@0.2.2
+  - @agentproto/routine@1.0.3
+  - @agentproto/workflow@0.8.2
+
 ## 1.0.5
 
 ### Patch Changes
