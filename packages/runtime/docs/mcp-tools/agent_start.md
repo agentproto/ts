@@ -1308,3 +1308,60 @@ counters stay available too. Every other field is dropped from the answer.
 
 Same convention as `?fields=` on the HTTP session routes
 (`GET /sessions/:id`).
+
+## labelAddressing
+
+How other sessions may reach this one by name (`label:<x>`):
+
+- `"tree"` (default, from `defaults.messaging.labelAddressing`) — a family name
+  for the parent and siblings only, unique within the family.
+- `"open"` — anyone may use it, with no uniqueness check.
+- `"operator"` — only a label an operator stamped is usable.
+
+The label itself is set with `label` (or `session_rename`); the address is
+resolved by `message_send`, `agent_prompt` and friends.
+
+## daemonMount
+
+Explicitly mount the daemon's own scoped `/mcp` gateway for this spawn. The
+universal default already injects it for every on-host adapter; this flag is
+mainly for a sandbox spawn or when the default was opted out of with
+`mcpServers: []`. A sandbox spawn cannot reach the host loopback, so it is
+skipped with a warning there.
+
+## remoteParent
+
+DAEMON-INTERNAL. When a session runs inside a sandbox box, its parent lives in
+the HOST daemon's registry, not the box's. The host's spawn path sets this so
+`message_parent` relays the report to the host's relay endpoint instead of a
+local lookup. A session caller that supplies it is refused.
+
+## credentialRelay
+
+DAEMON-INTERNAL, exactly like `remoteParent`: where a box session's nested
+spawns ask the HOST to resolve an auth profile the box does not hold. Set only
+by the host daemon's spawn path when it boots a box.
+
+## hooks
+
+Semantic hooks for this session (AIP-71, the AGENT level of the three-level
+config: agent > workspace > daemon). `hooks.clerk` configures the AIP-68 clerk
+pass that runs after a turn ends. Metadata only for harness hook callbacks.
+
+## resumeFrom
+
+Resume the work of a DEAD session without a fresh blank start: its last
+checkpoint is restored onto this spawn's checkout
+(`git restore --source=<ref>`) and its work branch is reused. `sessionId` names
+the session explicitly; `label`/`taskId` correlate with the dead sessions
+carrying that label. A live session is never resumed.
+
+## deviceBridge
+
+DAEMON-INTERNAL. Set by the controller's device-sandbox bridge when this spawn
+crossed a device pairing. Do not set it from a tool call.
+
+## resumeSessionId
+
+DAEMON-INTERNAL. Reattach to a prior adapter conversation instead of starting
+blank. Not for tool callers; the restart/resume paths set it.

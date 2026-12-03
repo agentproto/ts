@@ -19,6 +19,7 @@
 
 import { DAEMON_TOOL_NAMES } from "./daemon-tool-names.generated.js"
 import { DEFAULT_ORCHESTRATOR_TOOLS } from "./orchestrator-gateway.js"
+export { ANTIGRAVITY_HARNESS_SLUG, antigravitySurfaceProfile } from "./antigravity-surface.js"
 
 export const TOOL_PROFILE_NAMES = [
   "core",
@@ -130,7 +131,37 @@ export const CORE_PROFILE_TOOLS: readonly string[] = [
  * `session-spawn.ts`) unless the caller asked for another profile.
  */
 export const ANTIGRAVITY_PROFILE_TOOLS: readonly string[] = [
-  ...DEFAULT_ORCHESTRATOR_TOOLS,
+  // DEFAULT_ORCHESTRATOR_TOOLS (orchestrator-gateway.ts) plus the supervision
+  // verbs a ROOT session needs (`agent_interrupt`). Spelled out rather than
+  // spread: this module is evaluated in contexts that mock
+  // `orchestrator-gateway.js`, where a module-load `...spread` of a mocked
+  // binding is not iterable. Keep the two lists in sync (minus the extras).
+  "agent_start",
+  "agent_prompt",
+  "agent_output",
+  "agent_kill",
+  "agent_interrupt",
+  "message_parent",
+  "message_send",
+  "message_reply",
+  "inbox_list",
+  "inbox_ack",
+  "inbox_wait",
+  "session_monitor",
+  "session_events_poll",
+  "session_list",
+  "session_tree",
+  "session_commands",
+  "policy_attach",
+  "policy_status",
+  "policy_list",
+  "policy_cancel",
+  "permissions_list",
+  "permissions_respond",
+  "task_create",
+  "task_list",
+  "task_claim",
+  "task_update",
   "session_transcript",
   "session_context_status",
   "session_capabilities",
@@ -281,24 +312,6 @@ export const ADMIN_PROFILE_TOOLS: readonly string[] = [
   "worktree_gc",
   "worktree_gc_status",
 ]
-
-/** Harness slug whose CLI (`agy acp`) prunes a large MCP tool surface. */
-export const ANTIGRAVITY_HARNESS_SLUG = "antigravity"
-
-/**
- * The MCP surface profile an Antigravity spawn should mount, or `undefined`
- * for every other harness (and for a sandbox spawn, which mounts its own box
- * daemon rather than this host's `/mcp`). Pure so the selection is unit-tested
- * without spawning a session — `session-spawn.ts` applies it to the self-mount.
- */
-export function antigravitySurfaceProfile(
-  adapter: string,
-  sandbox: unknown,
-): "antigravity" | undefined {
-  return adapter === ANTIGRAVITY_HARNESS_SLUG && sandbox === undefined
-    ? "antigravity"
-    : undefined
-}
 
 /** Named profile members. `full` is handled separately (everything). */
 export const PROFILE_TOOLS: Record<Exclude<ToolProfileName, "full">, readonly string[]> = {

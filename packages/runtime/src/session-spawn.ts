@@ -444,7 +444,7 @@ import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "./pr-provenance-skip.j
 import { prefixPrompt } from "./agent-projection.js"
 import { stripOwner } from "@agentproto/app"
 import { matchesAnyToolPattern } from "./tool-name-pattern.js"
-import { antigravitySurfaceProfile } from "./tool-profiles.js"
+import { antigravitySurfaceProfile } from "./antigravity-surface.js"
 import { loadAgentManifestDefaults, resolveAgentManifestPath } from "./spawn-agent-manifest.js"
 import { resolveAgentRef } from "./agent-ref.js"
 import { parseAgentClerkHook, type ClerkHookConfig } from "@agentproto/clerk"
@@ -4628,7 +4628,10 @@ async function spawnAgentSessionOnce(
   // whose schemas are the biggest. Keep its self-mount on the curated
   // `antigravity` surface and EAGER (unless the caller explicitly opted into
   // deferred loading) so the essentials are always declared and reachable.
-  const toolProfile = antigravitySurfaceProfile(input.adapter, input.sandbox)
+  const toolProfile =
+    input.allowTools && input.allowTools.length > 0
+      ? undefined
+      : antigravitySurfaceProfile(input.adapter, input.sandbox)
   const effectiveDeferredToolsOverride =
     toolProfile !== undefined && input.deferredTools === undefined ? false : deferredToolsOverride
   // Orchestrator role (WP3): when requested, mint a scoped
