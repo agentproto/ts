@@ -17,6 +17,7 @@
  * every call already reads live from the provider.
  */
 
+import { spawn } from "node:child_process"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import {
@@ -29,8 +30,10 @@ import {
 } from "@agentproto/auth"
 import { createAccountHealthStore, reconcileHealthFromQuota, type AccountHealthStore } from "./account-health.js"
 import {
+  AntigravityUsageError,
   QuotaReaderRegistry,
   createAnthropicOAuthQuotaReader,
+  createAntigravityQuotaReader,
   createCodexQuotaReader,
   createMoonshotQuotaReader,
   createOpenRouterQuotaReader,
@@ -47,16 +50,25 @@ import {
  * probes once and parses the `anthropic-ratelimit-unified-*` headers. Codex
  * subscriptions (source `codex`) are read from the ChatGPT usage endpoint with
  * the login in the profile's Codex home (`readCodexLogin` is injectable; the
- * default reads `<home>/auth.json`).
+ * default reads `<home>/auth.json`). Google profiles are read through the
+ * Antigravity CLI's own `usage` command, which uses its own OS login (the
+ * profile's OAuth credential is never touched).
  */
 export function createQuotaReaderRegistry(
-  opts: { readCodexLogin?: (codexHome: string) => Promise<CodexLoginInfo | undefined> } = {},
+  opts: {
+    readCodexLogin?: (codexHome: string) => Promise<CodexLoginInfo | undefined>
+    /** Override the Antigravity usage probe (tests). Defaults to spawning
+     *  `agy usage --json`. */
+    readAntigravityUsageJson?: () => Promise<unknown>
+  } = {},
 ): QuotaReaderRegistry {
   const readLogin = opts.readCodexLogin ?? readCodexLogin
+  const readAntigravityUsageJson = opts.readAntigravityUsageJson ?? spawnAntigravityUsageJson
   return new QuotaReaderRegistry()
     .register(createOpenRouterQuotaReader())
     .register(createMoonshotQuotaReader())
     .register(createAnthropicOAuthQuotaReader())
+    .register(createAntigravityQuotaReader({ readUsageJson: readAntigravityUsageJson }))
     .register(
       createCodexQuotaReader({
         readLogin: async (p) => {
@@ -65,6 +77,86 @@ export function createQuotaReaderRegistry(
         },
       }),
     )
+}
+
+const ANTIGRAVITY_USAGE_TIMEOUT_MS = 5000
+
+/**
+ * Run `agy usage --json` (argv, no shell) and return the parsed JSON. Bounded
+ * by a timeout and never throws an untyped error: a missing binary, a timeout
+ * or a non-zero exit becomes an `AntigravityUsageError` with the right code so
+ * the reader can report an honest negative instead of a fabricated figure.
+ */
+function spawnAntigravityUsageJson(): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn("agy", ["usage", "--json"], { stdio: ["ignore", "pipe", "pipe"] })
+    } catch (err) {
+      reject(new AntigravityUsageError("provider_unreachable", `Could not run the Antigravity usage command (${(err as Error).message}).`))
+      return
+    }
+    let stdout = ""
+    let stderr = ""
+    let settled = false
+    const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      fn()
+    }
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM")
+      finish(() =>
+        reject(new AntigravityUsageError("provider_unreachable", "The Antigravity usage command timed out.")),
+      )
+    }, ANTIGRAVITY_USAGE_TIMEOUT_MS)
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString()
+    })
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString()
+    })
+    child.once("error", (err) => {
+      finish(() =>
+        reject(
+          new AntigravityUsageError(
+            "provider_unreachable",
+            `Could not run the Antigravity usage command (${err.message}).`,
+          ),
+        ),
+      )
+    })
+    child.once("close", (code) => {
+      if (code !== 0) {
+        const lower = stderr.toLowerCase()
+        const authIssue = /auth|login|sign.?in|credential|not logged/.test(lower)
+        finish(() =>
+          reject(
+            new AntigravityUsageError(
+              authIssue ? "credential_missing" : "provider_unreachable",
+              authIssue
+                ? "The Antigravity CLI is not authenticated; log in with `agy` first."
+                : `The Antigravity usage command exited with code ${code ?? "unknown"}.`,
+            ),
+          ),
+        )
+        return
+      }
+      try {
+        finish(() => resolve(JSON.parse(stdout)))
+      } catch {
+        finish(() =>
+          reject(
+            new AntigravityUsageError(
+              "no_usable_figures",
+              "The Antigravity usage command did not return valid JSON.",
+            ),
+          ),
+        )
+      }
+    })
+  })
 }
 
 /** One module-level default: the readers are stateless, construction is cheap. */

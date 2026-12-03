@@ -601,6 +601,21 @@ interface SessionState {
   /** Set by `prompt()` for the in-flight turn: sees every incoming update
    *  (translated, or null) to drive orphaned-prompt recovery. */
   observeTurnUpdate?: (event: StreamEvent | null) => void
+  /**
+   * Cumulative token totals across this session's `session/prompt`
+   * responses' non-standard `usage` field (e.g. Antigravity's `agy acp`).
+   * Those figures are PER TURN, so they are summed here and the running
+   * total is published as one `usage_update` before the turn-end — the
+   * daemon treats `tokensIn`/`tokensOut` as cumulative and the rollup
+   * subtracts its window baseline, so a per-turn delta would under-count.
+   */
+  promptUsageTotals?: {
+    tokensIn?: number
+    tokensOut?: number
+    cacheReadTokens?: number
+    cacheWriteTokens?: number
+    reasoningTokens?: number
+  }
 }
 
 export async function createAcpClient(
@@ -1080,6 +1095,72 @@ function buildSession(
                 `turn-idle watchdog already synthesized a turn-end — ignoring late response.`,
             )
             return
+          }
+          // Some ACP agents (Antigravity's `agy acp`) report the REAL token
+          // usage of a turn only in the `session/prompt` RESPONSE, under a
+          // non-standard `usage` object — their in-band `usage_update`
+          // notifications carry context-window occupancy alone. Those figures
+          // are per turn, so accumulate them and publish the running total as
+          // a `usage_update` (size/used 0: the daemon keeps its own context
+          // window from the notifications) BEFORE the turn-end. Gated on the
+          // response actually carrying `usage`, so an agent that already
+          // reports cumulative tokens in its own frames is not double-counted.
+          const responseUsage = (response as { usage?: unknown }).usage
+          if (
+            responseUsage &&
+            typeof responseUsage === "object" &&
+            !Array.isArray(responseUsage)
+          ) {
+            const u = responseUsage as Record<string, unknown>
+            const pick = (...keys: string[]): number | undefined => {
+              for (const key of keys) {
+                const v = u[key]
+                if (typeof v === "number" && Number.isFinite(v)) return v
+              }
+              return undefined
+            }
+            const inputTokens = pick("inputTokens", "input_tokens")
+            const outputTokens = pick("outputTokens", "output_tokens")
+            const cacheReadTokens = pick("cachedReadTokens", "cacheReadTokens", "cache_read_tokens")
+            const cacheWriteTokens = pick("cachedWriteTokens", "cacheWriteTokens", "cache_write_tokens")
+            const reasoningTokens = pick("thoughtTokens", "thinking_tokens", "reasoningTokens", "reasoning_tokens")
+            if (
+              inputTokens !== undefined ||
+              outputTokens !== undefined ||
+              cacheReadTokens !== undefined ||
+              cacheWriteTokens !== undefined ||
+              reasoningTokens !== undefined
+            ) {
+              const totals = (state.promptUsageTotals ??= {})
+              if (inputTokens !== undefined) totals.tokensIn = (totals.tokensIn ?? 0) + inputTokens
+              if (outputTokens !== undefined) totals.tokensOut = (totals.tokensOut ?? 0) + outputTokens
+              if (cacheReadTokens !== undefined) {
+                totals.cacheReadTokens = (totals.cacheReadTokens ?? 0) + cacheReadTokens
+              }
+              if (cacheWriteTokens !== undefined) {
+                totals.cacheWriteTokens = (totals.cacheWriteTokens ?? 0) + cacheWriteTokens
+              }
+              if (reasoningTokens !== undefined) {
+                totals.reasoningTokens = (totals.reasoningTokens ?? 0) + reasoningTokens
+              }
+              enqueue(state, {
+                kind: "usage_update",
+                sessionId,
+                size: 0,
+                used: 0,
+                ...(totals.tokensIn !== undefined ? { tokensIn: totals.tokensIn } : {}),
+                ...(totals.tokensOut !== undefined ? { tokensOut: totals.tokensOut } : {}),
+                ...(totals.cacheReadTokens !== undefined
+                  ? { cacheReadTokens: totals.cacheReadTokens }
+                  : {}),
+                ...(totals.cacheWriteTokens !== undefined
+                  ? { cacheWriteTokens: totals.cacheWriteTokens }
+                  : {}),
+                ...(totals.reasoningTokens !== undefined
+                  ? { reasoningTokens: totals.reasoningTokens }
+                  : {}),
+              })
+            }
           }
           // Map the ACP StopReason enum
           // (end_turn | max_tokens | max_turn_requests | refusal | cancelled)
@@ -1904,6 +1985,9 @@ function translateSessionUpdate(
       }
       const tokensIn = numeric("tokensIn", "input_tokens", "inputTokens")
       const tokensOut = numeric("tokensOut", "output_tokens", "outputTokens")
+      const cacheReadTokens = numeric("cacheReadTokens", "cachedReadTokens", "cache_read_tokens")
+      const cacheWriteTokens = numeric("cacheWriteTokens", "cachedWriteTokens", "cache_write_tokens")
+      const reasoningTokens = numeric("reasoningTokens", "thoughtTokens", "thinking_tokens", "reasoning_tokens")
       // ACP's usage_update has no model field; claude-agent-acp carries the
       // model the usage belongs to in `_meta["_claude/model"]`. That wrapper
       // also documents its cost-less frames' `size` as a best-effort seed
@@ -1929,6 +2013,9 @@ function translateSessionUpdate(
         ...(sizeInferred ? { sizeInferred } : {}),
         ...(tokensIn !== undefined ? { tokensIn } : {}),
         ...(tokensOut !== undefined ? { tokensOut } : {}),
+        ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+        ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+        ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
         ...(origin ? { origin } : {}),
       }
     }

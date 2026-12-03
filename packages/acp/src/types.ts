@@ -365,6 +365,15 @@ export type StreamEvent =
        *  no adapter-reported `cost`. */
       tokensIn?: number
       tokensOut?: number
+      /** Cumulative prompt-cache read / write tokens, when the agent reports
+       *  them (Antigravity's `session/prompt` usage: `cachedReadTokens` /
+       *  `cachedWriteTokens`). Kept out of `tokensIn`. */
+      cacheReadTokens?: number
+      cacheWriteTokens?: number
+      /** Cumulative reasoning/thinking tokens, when the agent reports them
+       *  (Antigravity: `thoughtTokens`). A subset of `tokensOut` for
+       *  providers that bill thinking as output. */
+      reasoningTokens?: number
       /** The model this usage belongs to, when the agent reports it
        *  (claude-agent-acp: `_meta["_claude/model"]`). */
       model?: string
