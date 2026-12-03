@@ -444,6 +444,7 @@ import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "./pr-provenance-skip.j
 import { prefixPrompt } from "./agent-projection.js"
 import { stripOwner } from "@agentproto/app"
 import { matchesAnyToolPattern } from "./tool-name-pattern.js"
+import { antigravitySurfaceProfile } from "./tool-profiles.js"
 import { loadAgentManifestDefaults, resolveAgentManifestPath } from "./spawn-agent-manifest.js"
 import { resolveAgentRef } from "./agent-ref.js"
 import { parseAgentClerkHook, type ClerkHookConfig } from "@agentproto/clerk"
@@ -1434,6 +1435,9 @@ export function buildDaemonSelfMountEntry(
      *  `SESSION_TOKEN_HEADER`. Only ever set on the ADAPTER's copy of the
      *  mounts, never on one that reaches a descriptor. */
     sessionToken?: string
+    /** Named MCP surface profile (`tool-profiles.ts`) for this mount, e.g.
+     *  `antigravity` on a harness that prunes a large `tools/list`. */
+    toolProfile?: string
   },
 ): AcpMcpServer {
   let ref = opts.delegationDenied
@@ -1443,6 +1447,9 @@ export function buildDaemonSelfMountEntry(
     ref += `${ref.includes("?") ? "&" : "?"}allowTools=${encodeURIComponent(opts.allowTools.join(","))}&deferred=0`
   } else if (opts.deferredToolsOverride !== undefined) {
     ref += `${ref.includes("?") ? "&" : "?"}deferred=${opts.deferredToolsOverride ? "1" : "0"}`
+  }
+  if (opts.toolProfile !== undefined) {
+    ref += `${ref.includes("?") ? "&" : "?"}profile=${encodeURIComponent(opts.toolProfile)}`
   }
   ref += `${ref.includes("?") ? "&" : "?"}callerSessionId=${encodeURIComponent(opts.callerSessionId)}`
   // The identity travels BOTH ways: the query above (the historical carrier,
@@ -4615,6 +4622,15 @@ async function spawnAgentSessionOnce(
     deferredToolDiscovery: input.deferredTools === undefined && adapterCaps?.deferredToolDiscovery === true,
     roleDefault: role.deferredTools,
   })
+  // Antigravity's `agy` applies a per-session budget on MCP tool declarations
+  // and, over it, keeps the smallest serialized tools — evicting exactly the
+  // control-plane tools (agent_start, session_*, message_*, policy_*, task_*)
+  // whose schemas are the biggest. Keep its self-mount on the curated
+  // `antigravity` surface and EAGER (unless the caller explicitly opted into
+  // deferred loading) so the essentials are always declared and reachable.
+  const toolProfile = antigravitySurfaceProfile(input.adapter, input.sandbox)
+  const effectiveDeferredToolsOverride =
+    toolProfile !== undefined && input.deferredTools === undefined ? false : deferredToolsOverride
   // Orchestrator role (WP3): when requested, mint a scoped
   // sub-gateway token and MERGE its `mcpServers` entry with any
   // caller-provided ones (WP1) — both coexist on the child's
@@ -4791,8 +4807,9 @@ async function spawnAgentSessionOnce(
     mcpServers = [
       buildDaemonSelfMountEntry(daemonMcpUrl, {
         delegationDenied,
-        deferredToolsOverride,
+        deferredToolsOverride: effectiveDeferredToolsOverride,
         callerSessionId: mintedSessionId,
+        ...(toolProfile ? { toolProfile } : {}),
         ...(allowTools ? { allowTools } : {}),
       }),
     ]
@@ -4943,8 +4960,9 @@ async function spawnAgentSessionOnce(
             ...(mcpServers ?? []),
             buildDaemonSelfMountEntry(mcpMountUrl, {
               delegationDenied,
-              deferredToolsOverride,
+              deferredToolsOverride: effectiveDeferredToolsOverride,
               callerSessionId: mintedSessionId,
+              ...(toolProfile ? { toolProfile } : {}),
             }),
           ]
         }
@@ -4998,8 +5016,9 @@ async function spawnAgentSessionOnce(
         ...(mcpServers ?? []),
         buildDaemonSelfMountEntry(daemonMcpUrl, {
           delegationDenied,
-          deferredToolsOverride,
+          deferredToolsOverride: effectiveDeferredToolsOverride,
           callerSessionId: mintedSessionId,
+          ...(toolProfile ? { toolProfile } : {}),
         }),
       ]
     }

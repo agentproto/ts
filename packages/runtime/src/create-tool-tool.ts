@@ -63,6 +63,7 @@ import { AGENT_ID_PATTERN, loadAgent } from "@agentproto/agent"
 import { loadBundledTool, stripOwner, type LoadedBundledTool } from "@agentproto/app"
 import { createTool, type ToolContext, type ToolDefinition } from "@agentproto/tool"
 import { runTool } from "@agentproto/driver"
+import { opaqueSchema as opaque } from "./tool-schema-opaque.js"
 import type { ApprovalsEngine } from "./approvals/engine.js"
 import type { ApprovalRequester } from "./approvals/types.js"
 
@@ -1031,29 +1032,23 @@ export function registerCreateToolTools(server: McpServer, opts: RegisterCreateT
   }
   server.tool(
     "create_tool",
-    "Author an AIP-14/AIP-30 tool pair (`.agentproto/tools/<id>/TOOL.md` + " +
-      "`.agentproto/drivers/<id>/DRIVER.md`) in this workspace. GATED by the CALLER'S own " +
-      "AIP-42 manifest `actions.granted` (default-denied; the daemon resolves the caller " +
-      "identity — no agent id is accepted from the payload). A tool cannot be overwritten " +
-      "before its minimum lifetime, and only a tool this verb authored may be overwritten. " +
-      "Use `delete_tool` to remove one (bounded by a per-day delete limit). Created tools " +
-      'default to approval:"always".',
+    "Author an AIP-14/AIP-30 tool pair in this workspace. Gated by the caller's AIP-42 " +
+      "`actions.granted` (default-denied). Only a tool this verb authored can be overwritten, " +
+      "after its minimum lifetime. Created tools default to approval:\"always\". " +
+      "Details: tool_help {name:\"create_tool\"}.",
     {
       id: z.string().describe("AIP-14 tool id (regex ^[a-z][a-z0-9._-]{1,63}$)."),
       description: z.string().min(1).describe("One-paragraph purpose."),
-      driver: z
-        .object({
+      driver: opaque(
+        z.object({
           kind: z.enum(["cli", "http"]),
-          bin: z.string().optional().describe("kind:cli binary (e.g. \"node\")."),
-          argv: z
-            .array(z.string())
-            .optional()
-            .describe("kind:cli argv (script + args). `${input.<name>}` is replaced by that input. stdout must be JSON."),
-          baseUrl: z.string().optional().describe("kind:http base URL."),
-          method: z.string().optional().describe("kind:http default method."),
-          path: z.string().optional().describe("kind:http path."),
-        })
-        .describe("Dispatch declaration — kind:cli (bin+argv) or kind:http (baseUrl)."),
+          bin: z.string().optional(),
+          argv: z.array(z.string()).optional(),
+          baseUrl: z.string().optional(),
+          method: z.string().optional(),
+          path: z.string().optional(),
+        }),
+      ).describe("Dispatch declaration. Details: tool_help {name:\"create_tool\", topic:\"driver\"}."),
       name: z.string().optional(),
       version: z.string().optional().describe("Semver, defaults to 1.0.0."),
       inputs: z.record(z.string(), z.unknown()).optional().describe("AIP-16 JSON Schema inputs block."),

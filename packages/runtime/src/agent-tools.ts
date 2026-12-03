@@ -394,12 +394,7 @@ const sessionIdField = z
 const driveSessionIdField = z
   .string()
   .optional()
-  .describe(
-    "Session id (as returned by agent_start), or `label:<operatorLabel>` for the one live " +
-      "session carrying that operator label (no live match is no_live_session_for_label, " +
-      "several is ambiguous_label; the owner gate still runs on the resolved session). " +
-      "Accepts either `sessionId` or its alias `id`: pass whichever you have.",
-  )
+  .describe("Session id, or \`label:<operatorLabel>\` for the one live session carrying it. Alias: \`id\`.")
 const sessionIdAliasField = z
   .string()
   .optional()
@@ -1221,12 +1216,9 @@ export function registerAgentTools(
   // ── agent_prompt ───────────────────────────────────────
   server.tool(
     "agent_prompt",
-    "Send a follow-up prompt to a live agent session — multi-turn continuity " +
-      "without re-spawning. Returns immediately; tail output via `agent_output` " +
-      "or the SSE /sessions/:id/stream endpoint. Mid-turn, the prompt is " +
-      "steered into the running turn when supported, else queued FIFO until " +
-      "the turn ends; `interrupt: true` cancels the in-flight turn and " +
-      "redirects the SAME session onto this prompt, keeping its context.",
+    "Send a follow-up prompt to a live session (multi-turn, no respawn) and return immediately. " +
+      "Mid-turn it steers when supported, else queues; `interrupt` redirects the same session. " +
+      "Details: tool_help {name:\"agent_prompt\"}.",
     {
       sessionId: driveSessionIdField,
       id: sessionIdAliasField,
@@ -1236,17 +1228,11 @@ export function registerAgentTools(
       interrupt: z
         .boolean()
         .optional()
-        .describe(
-          "When true and the session is mid-turn, cancel the in-flight turn and deliver this " +
-            "prompt immediately instead of queueing it. UNSET uses the daemon default (`defaults.agentPromptInterrupt`). " +
-            "Details: tool_help {name:\"agent_prompt\", topic:\"interrupt\"}"
-        ),
+        .describe("When mid-turn, cancel the in-flight turn and deliver now, instead of queueing."),
       queue: z
         .boolean()
         .optional()
-        .describe(
-          "When mid-turn, queue this prompt (FIFO) and dispatch it once the current turn ends. Default true."
-        ),
+        .describe("When mid-turn, queue FIFO and dispatch once the current turn ends. Default true."),
       steer: z
         .boolean()
         .optional()
@@ -1265,9 +1251,7 @@ export function registerAgentTools(
         .min(1)
         .max(200)
         .optional()
-        .describe(
-          "Retry-safe key. A second call with the same key within 24 hours is not delivered again and answers delivery 'duplicate'."
-        ),
+        .describe("Retry-safe key; a repeat within 24h answers delivery 'duplicate'."),
     },
     async input => {
       const sessionId = resolveDriveTarget("agent_prompt", input)
@@ -1414,15 +1398,9 @@ export function registerAgentTools(
   // operator granted it (`defaults.messaging.agentInterrupt: "allow"`).
   server.tool(
     "message_parent",
-    "Report a message UP to the session that spawned you (your parent/" +
-      "supervisor) — a result, a progress update, or a blocker. No session id " +
-      "needed: the daemon resolves your recorded parent from your own session " +
-      "identity (also the AGENTPROTO_PARENT_SESSION_ID env var). Delivery tier " +
-      "follows `urgency`; `interrupt: true` asks to cancel the parent's turn, " +
-      "honoured only when the operator allows it. If your parent is dead, the " +
-      "report goes to its live declared successor (else the nearest live " +
-      "ancestor) and you are re-parented onto it. Errors if this session has " +
-      "no recorded parent, or neither the parent nor any successor/ancestor is alive.",
+    "Report UP to your parent/supervisor (result, progress, blocker). The daemon resolves " +
+      "your recorded parent; a dead parent routes to its live successor/ancestor. " +
+      "Details: tool_help {name:\"message_parent\"}.",
     {
       message: z
         .string()
@@ -1431,10 +1409,7 @@ export function registerAgentTools(
       interrupt: z
         .boolean()
         .optional()
-        .describe(
-          "Ask to cancel the parent's in-flight turn and deliver this now. Honoured only when " +
-            "`defaults.messaging.agentInterrupt` is \"allow\", else delivered as `steer`. Default false."
-        ),
+        .describe("Ask to cancel the parent's in-flight turn; honoured only when allowed, else steer."),
       urgency: z
         .enum(MESSAGE_URGENCIES as [MessageUrgency, ...MessageUrgency[]])
         .optional()
@@ -1445,9 +1420,7 @@ export function registerAgentTools(
       kind: z
         .enum(MESSAGE_KINDS as [MessageKind, ...MessageKind[]])
         .optional()
-        .describe(
-          "report (default) | question | blocker | done | notice. Shown to the parent in the message header."
-        ),
+        .describe("report (default) | question | blocker | done | notice."),
     },
     async input => {
       const fail = (text: string) => ({

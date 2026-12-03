@@ -23,6 +23,7 @@ import { DEFAULT_ORCHESTRATOR_TOOLS } from "./orchestrator-gateway.js"
 export const TOOL_PROFILE_NAMES = [
   "core",
   "orchestrator",
+  "antigravity",
   "apps",
   "admin",
   "full",
@@ -110,6 +111,32 @@ export const CORE_PROFILE_TOOLS: readonly string[] = [
   "app_status",
   // Open a pull request.
   "pr_open",
+]
+
+/**
+ * Harness-specific eager surface for Google Antigravity (`agy acp`).
+ *
+ * `agy` applies a per-session budget on MCP tool *declarations* and, once over
+ * it, keeps the smallest serialized tools and drops the biggest — which are
+ * exactly the control-plane tools a session needs (`agent_start`, `session_*`,
+ * `message_*`, `policy_*`, `task_*`). This profile keeps that curated
+ * supervision/control set eager and leaves the bulky, rarely-interactive
+ * families (`cron_*`, `workflow_*`, `app_*`, tunnels, admin setup)
+ * off the surface entirely, so nothing essential can be evicted by them.
+ *
+ * It is the scoped-orchestrator allowlist plus the handful of observe/health
+ * verbs a supervisor uses; `tool_help` is added by the resolver for every
+ * profile. Selected automatically for an Antigravity spawn (see
+ * `session-spawn.ts`) unless the caller asked for another profile.
+ */
+export const ANTIGRAVITY_PROFILE_TOOLS: readonly string[] = [
+  ...DEFAULT_ORCHESTRATOR_TOOLS,
+  "session_transcript",
+  "session_context_status",
+  "session_capabilities",
+  "daemon_health",
+  "quota_status",
+  "sentinel_watch",
 ]
 
 /** `app_*` daemon tools plus the dynamic `app_ui_<slug>` panel tools. */
@@ -255,10 +282,29 @@ export const ADMIN_PROFILE_TOOLS: readonly string[] = [
   "worktree_gc_status",
 ]
 
+/** Harness slug whose CLI (`agy acp`) prunes a large MCP tool surface. */
+export const ANTIGRAVITY_HARNESS_SLUG = "antigravity"
+
+/**
+ * The MCP surface profile an Antigravity spawn should mount, or `undefined`
+ * for every other harness (and for a sandbox spawn, which mounts its own box
+ * daemon rather than this host's `/mcp`). Pure so the selection is unit-tested
+ * without spawning a session — `session-spawn.ts` applies it to the self-mount.
+ */
+export function antigravitySurfaceProfile(
+  adapter: string,
+  sandbox: unknown,
+): "antigravity" | undefined {
+  return adapter === ANTIGRAVITY_HARNESS_SLUG && sandbox === undefined
+    ? "antigravity"
+    : undefined
+}
+
 /** Named profile members. `full` is handled separately (everything). */
 export const PROFILE_TOOLS: Record<Exclude<ToolProfileName, "full">, readonly string[]> = {
   core: CORE_PROFILE_TOOLS,
   orchestrator: DEFAULT_ORCHESTRATOR_TOOLS,
+  antigravity: ANTIGRAVITY_PROFILE_TOOLS,
   apps: [...APPS_PROFILE_TOOLS, APP_UI_TOOL_WILDCARD],
   admin: ADMIN_PROFILE_TOOLS,
 }
@@ -544,7 +590,7 @@ export function profilesExposingTool(name: string): ToolProfileName[] {
   const profiles: ToolProfileName[] = []
   if (name.startsWith(APP_UI_TOOL_PREFIX)) profiles.push("apps")
   const alwaysOn = ALWAYS_ON_TOOLS.includes(name)
-  for (const profile of ["core", "orchestrator", "apps", "admin"] as const) {
+  for (const profile of ["core", "orchestrator", "antigravity", "apps", "admin"] as const) {
     if ((alwaysOn || PROFILE_TOOLS[profile].includes(name)) && !profiles.includes(profile)) {
       profiles.push(profile)
     }

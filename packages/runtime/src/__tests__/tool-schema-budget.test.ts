@@ -48,6 +48,18 @@ const MAX_TOOL_BYTES = 12_000
  *  nesting depth — may exceed this. The plan's own cap. */
 const MAX_DESCRIPTION_CHARS = 2_500
 
+/** `agy acp` (Antigravity) applies a per-session budget on MCP tool
+ *  DECLARATIONS (~54 KB observed) and, over it, keeps the smallest serialized
+ *  tools — evicting the big control-plane ones. The curated `antigravity`
+ *  profile (tool-profiles.ts) must therefore stay under that budget with
+ *  margin. Measured at 49.4 KB after the description slimming. */
+const ANTIGRAVITY_BUDGET_BYTES = 50_500
+
+/** No critical control-plane tool may balloon past this; `agent_start` (73
+ *  fields) is the largest at ~8.7 KB after moving per-field prose to
+ *  `tool_help`. */
+const MAX_ANTIGRAVITY_TOOL_BYTES = 9_500
+
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const srv = createServer()
@@ -100,9 +112,9 @@ describe("MCP tool schema budget", () => {
     return gateway
   }
 
-  async function listTools(gateway: GatewayHandle) {
+  async function listTools(gateway: GatewayHandle, path = "/mcp") {
     const client = new Client({ name: "tool-schema-budget-test", version: "0.0.1" })
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp`)))
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}${path}`)))
     const { tools } = await client.listTools()
     await client.close()
     return tools
@@ -148,5 +160,47 @@ describe("MCP tool schema budget", () => {
     }
 
     expect(offenders, offenders.join("\n")).toEqual([])
+  })
+
+  it("keeps the antigravity eager surface under agy's declaration budget", async () => {
+    const gateway = await bootGateway()
+    const tools = await listTools(gateway, "/mcp?profile=antigravity")
+    const { totalBytes, entries } = measureToolList(tools)
+    expect(
+      totalBytes,
+      `antigravity tools/list grew to ${totalBytes} bytes (budget ${ANTIGRAVITY_BUDGET_BYTES}). ` +
+        `Biggest: ${entries.slice(0, 5).map(e => `${e.name}=${e.bytes}`).join(", ")}`,
+    ).toBeLessThanOrEqual(ANTIGRAVITY_BUDGET_BYTES)
+
+    const biggest = entries[0]
+    expect(
+      biggest?.bytes ?? 0,
+      `biggest antigravity tool ${biggest?.name} = ${biggest?.bytes} bytes (cap ${MAX_ANTIGRAVITY_TOOL_BYTES})`,
+    ).toBeLessThanOrEqual(MAX_ANTIGRAVITY_TOOL_BYTES)
+
+    const names = new Set(tools.map(t => t.name))
+    for (const essential of [
+      "agent_start",
+      "agent_prompt",
+      "session_list",
+      "session_tree",
+      "session_monitor",
+      "session_events_poll",
+      "message_send",
+      "message_parent",
+      "policy_attach",
+      "task_list",
+      "task_update",
+    ]) {
+      expect(names.has(essential), `${essential} missing from the antigravity surface`).toBe(true)
+    }
+    const bulky = [...names].filter(
+      name =>
+        name.startsWith("cron_") ||
+        name.startsWith("workflow_") ||
+        name.startsWith("app_") ||
+        name.startsWith("tunnel_"),
+    )
+    expect(bulky, "bulky families must stay off the antigravity eager surface").toEqual([])
   })
 })

@@ -14,6 +14,7 @@ import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
 import {
   ADMIN_PROFILE_TOOLS,
   ALWAYS_ON_TOOLS,
+  ANTIGRAVITY_PROFILE_TOOLS,
   APP_UI_TOOL_WILDCARD,
   APPS_PROFILE_TOOLS,
   CLASSIFIED_TOOL_NAMES,
@@ -24,6 +25,7 @@ import {
   profilesExposingTool,
   resolveToolProfileAllowSet,
   resolveToolProfileSelection,
+  antigravitySurfaceProfile,
   type ToolProfileName,
 } from "../tool-profiles.js"
 
@@ -57,10 +59,33 @@ describe("MCP surface profile budgets", () => {
     expect(PROFILE_TOOLS.admin.length).toBeLessThanOrEqual(100)
   })
 
+  it("keeps the antigravity surface inside the curated control set", () => {
+    expect(PROFILE_TOOLS.antigravity.length).toBeLessThanOrEqual(45)
+    for (const name of [
+      "agent_start",
+      "agent_prompt",
+      "session_list",
+      "session_tree",
+      "session_monitor",
+      "session_events_poll",
+      "message_send",
+      "message_parent",
+      "policy_attach",
+      "task_list",
+      "task_update",
+    ]) {
+      expect(ANTIGRAVITY_PROFILE_TOOLS, name).toContain(name)
+    }
+    for (const bulky of ["cron_create", "cron_update", "workflow_start", "app_install", "user_preset_save"]) {
+      expect(ANTIGRAVITY_PROFILE_TOOLS, bulky).not.toContain(bulky)
+    }
+  })
+
   it("never duplicates a name inside a profile", () => {
     for (const [label, names] of Object.entries({
       core: CORE_PROFILE_TOOLS,
       orchestrator: PROFILE_TOOLS.orchestrator,
+      antigravity: ANTIGRAVITY_PROFILE_TOOLS,
       apps: APPS_PROFILE_TOOLS,
       admin: ADMIN_PROFILE_TOOLS,
       fullOnly: FULL_ONLY_TOOLS,
@@ -72,6 +97,7 @@ describe("MCP surface profile budgets", () => {
   it("only names tools that exist in the generated daemon surface", () => {
     expectAllGenerated(CORE_PROFILE_TOOLS, "core")
     expectAllGenerated(PROFILE_TOOLS.orchestrator, "orchestrator")
+    expectAllGenerated(ANTIGRAVITY_PROFILE_TOOLS, "antigravity")
     expectAllGenerated(APPS_PROFILE_TOOLS, "apps")
     expectAllGenerated(ADMIN_PROFILE_TOOLS, "admin")
     expectAllGenerated(FULL_ONLY_TOOLS, "full-only")
@@ -106,6 +132,7 @@ describe("MCP surface profile budgets", () => {
     expect(FULL_ONLY_TOOLS).toContain("harness_list")
     expect(CORE_PROFILE_TOOLS).not.toContain("harness_list")
     expect(PROFILE_TOOLS.orchestrator).not.toContain("harness_list")
+    expect(ANTIGRAVITY_PROFILE_TOOLS).not.toContain("harness_list")
     expect(APPS_PROFILE_TOOLS).not.toContain("harness_list")
     expect(ADMIN_PROFILE_TOOLS).not.toContain("harness_list")
   })
@@ -123,14 +150,14 @@ describe("MCP surface profile budgets", () => {
   })
 
   it("keeps tool_help in the allow set under every named profile", () => {
-    for (const profile of ["core", "orchestrator", "apps", "admin"] as const) {
+    for (const profile of ["core", "orchestrator", "antigravity", "apps", "admin"] as const) {
       expect(resolveToolProfileAllowSet([profile])!.has("tool_help"), profile).toBe(true)
     }
   })
 
   it("reports every always-on tool as exposed by every named profile", () => {
     for (const name of ALWAYS_ON_TOOLS) {
-      expect(profilesExposingTool(name)).toEqual(["core", "orchestrator", "apps", "admin", "full"])
+      expect(profilesExposingTool(name)).toEqual(["core", "orchestrator", "antigravity", "apps", "admin", "full"])
     }
   })
 
@@ -144,7 +171,14 @@ describe("MCP surface profile budgets", () => {
   })
 
   it("exposes every named profile with a valid profile name", () => {
-    const expected: ToolProfileName[] = ["core", "orchestrator", "apps", "admin"]
+    const expected: ToolProfileName[] = ["core", "orchestrator", "antigravity", "apps", "admin"]
     expect(Object.keys(PROFILE_TOOLS).sort()).toEqual([...expected].sort())
+  })
+
+  it("selects the antigravity profile only for a local antigravity spawn", () => {
+    expect(antigravitySurfaceProfile("antigravity", undefined)).toBe("antigravity")
+    expect(antigravitySurfaceProfile("antigravity", { provider: "e2b" })).toBeUndefined()
+    expect(antigravitySurfaceProfile("claude-code", undefined)).toBeUndefined()
+    expect(antigravitySurfaceProfile("opencode", undefined)).toBeUndefined()
   })
 })
