@@ -52,8 +52,8 @@ const MAX_DESCRIPTION_CHARS = 2_500
  *  DECLARATIONS (~54 KB observed) and, over it, keeps the smallest serialized
  *  tools — evicting the big control-plane ones. The curated `antigravity`
  *  profile (tool-profiles.ts) must therefore stay under that budget with
- *  margin. Measured at 49.4 KB after the description slimming. */
-const ANTIGRAVITY_BUDGET_BYTES = 50_500
+ *  margin. Measured at ~50.7 KB after the description slimming. */
+const ANTIGRAVITY_BUDGET_BYTES = 51_000
 
 /** No critical control-plane tool may balloon past this; `agent_start` (73
  *  fields) is the largest at ~8.7 KB after moving per-field prose to

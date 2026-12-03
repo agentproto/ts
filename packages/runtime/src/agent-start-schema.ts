@@ -108,12 +108,16 @@ export const agentStartInputShape = {
     .string()
     .min(1)
     .optional()
-    .describe(help("harness")),
+    .describe(
+      `Harness slug (e.g. 'claude-code', 'hermes'); omit when \`presetId\` supplies one. ${help("harness")}`
+    ),
   adapter: z
     .string()
     .min(1)
     .optional()
-    .describe(help("adapter")),
+    .describe(
+      `Deprecated alias of \`harness\` (same values); removed in the next major of @agentproto/runtime. Using it adds a warning. ${help("adapter")}`
+    ),
   presetId: z
     .string()
     .min(1)
