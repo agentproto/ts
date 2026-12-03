@@ -11,6 +11,11 @@ name: Harness conformance
 # mastracode (Haiku, ANTHROPIC_API_KEY). It replaces the one-turn PONG smoke
 # that adapter-pin-smoke.yml used to run: there is one suite.
 #
+# Each adapter is a lane with its own e2b box and isolated cwd/sessions; the
+# runner runs lanes concurrently (CONFORMANCE_LANE_CONCURRENCY, default 3)
+# while keeping the scenarios within a lane serial, since they share sessions
+# and ordering (C03 needs the T1 turn, C23 needs C20's code word).
+#
 # Gate: any scenario `fail` (except a known failure tracked by an issue in
 # scripts/conformance/known-failures.json), or a bumped adapter with zero
 # `pass`, fails the job. Matrix in the job summary, conformance-result.json
@@ -145,6 +150,8 @@ jobs:
           E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CONFORMANCE_WORK_DIR: ${{ runner.temp }}
+          # One box per adapter lane; lanes run concurrently up to this cap.
+          CONFORMANCE_LANE_CONCURRENCY: "3"
         run: |
           ARGS=(--placement e2b --adapters "$ADAPTERS" --base-ref origin/main --out conformance-result.json)
           if [ -n "$BUMPED" ]; then ARGS+=(--bumped "$BUMPED"); fi

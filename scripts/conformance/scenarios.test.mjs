@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { closure } from "./bundle.mjs"
-import { OPENCODE_FREE_LADDER, freeLadder, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
+import { OPENCODE_FREE_LADDER, freeLadder, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
 import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
 
 const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
@@ -95,10 +95,33 @@ test("model ids compare across provider prefixes and routes", () => {
 
 test("the free lane only ever picks free models the pinned opencode lists, in ladder order", () => {
   const block = (id, input) => `${id}\n${JSON.stringify({ id, cost: { input, output: input } }, null, 2)}\n`
-  const listing = [block("opencode/big-pickle", 0), block("opencode/deepseek-v4.1-flash-free", 0), block("opencode/paid-model", 3)].join("")
-  assert.deepEqual(freeLadder(listing), ["opencode/big-pickle", "opencode/deepseek-v4.1-flash-free"])
-  assert.equal(OPENCODE_FREE_LADDER[0], "opencode/flint-40b-free")
+  const listing = [block("opencode/big-pickle", 0), block("opencode/deepseek-v4.1-flash-free", 0), block("opencode/mimo-v2.6-flash-free", 0), block("opencode/paid-model", 3)].join("")
+  assert.deepEqual(freeLadder(listing), ["opencode/deepseek-v4.1-flash-free", "opencode/mimo-v2.6-flash-free"])
+  assert.equal(OPENCODE_FREE_LADDER[0], "opencode/deepseek-v4.1-flash-free")
+  // None of the ladder is listed: fall back to the first zero-priced id.
+  assert.deepEqual(freeLadder(block("opencode/big-pickle", 0)), ["opencode/big-pickle"])
   assert.deepEqual(freeLadder(block("opencode/paid-model", 3)), [])
+})
+
+test("mapLimit preserves input order and never exceeds its concurrency cap", async () => {
+  const items = Array.from({ length: 7 }, (_, i) => i)
+  let inFlight = 0
+  let peak = 0
+  const out = await mapLimit(items, 2, async (n) => {
+    inFlight++
+    peak = Math.max(peak, inFlight)
+    await new Promise((r) => setTimeout(r, 5))
+    inFlight--
+    return n * 2
+  })
+  assert.deepEqual(out, items.map((n) => n * 2))
+  assert.ok(peak <= 2, `peak concurrency ${peak} exceeded 2`)
+  assert.deepEqual(await mapLimit([], 3, async () => 1), [])
+  // A rejection is rethrown after the started work settles.
+  await assert.rejects(
+    () => mapLimit([1, 2, 3], 3, async (n) => { if (n === 2) throw new Error("boom"); return n }),
+    /boom/,
+  )
 })
 
 test("mastracode lane bills through the API key, never a stored claude-max login", () => {
