@@ -29,7 +29,13 @@ import { parseArgs } from "node:util"
 
 import matter from "gray-matter"
 import { scaffoldApp } from "create-agentproto-app/scaffold"
-import { DEFAULT_DATA_DICTIONARY_PATH, loadAppHandle, parseDataDictionary } from "@agentproto/app"
+import {
+  DEFAULT_DATA_DICTIONARY_PATH,
+  dataDirEnvWarning,
+  loadAppHandle,
+  parseDataDictionary,
+  scanDataDirEnvUsage,
+} from "@agentproto/app"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { DAEMON_TOOL_NAMES } from "@agentproto/runtime/daemon-tool-names"
 
@@ -411,6 +417,15 @@ export async function collectAppFindings(appDir: string): Promise<{
             message: `dictionary '${fm.dataDictionary}' is not readable: ${parsed.error}`,
           })
         }
+      }
+    }
+
+    // 4a. The app's scripts must honour the daemon-provided data dir, or a
+    //     relocation leaves them writing to the old place (warning only).
+    if (fm.dataDeclared) {
+      const envWarning = dataDirEnvWarning(await scanDataDirEnvUsage(appDir))
+      if (envWarning !== undefined) {
+        findings.push({ scope: "data", level: "warning", message: envWarning })
       }
     }
 
