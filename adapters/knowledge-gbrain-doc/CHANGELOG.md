@@ -1,5 +1,14 @@
 # @agentproto/adapter-knowledge-gbrain-doc
 
+## 0.3.13
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/knowledge-engine@0.4.7
+  - @agentproto/provider-kit@0.7.2
+
 ## 0.3.12
 
 ### Patch Changes

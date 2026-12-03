@@ -1,5 +1,28 @@
 # @agentproto/pair-client
 
+## 1.4.0
+
+### Minor Changes
+
+- b70c2e4: Persist a pending pairing so the pair page can resume after a reload
+
+  Add `PendingPairingRecord` and a `PendingPairingStore` (memory and a dedicated
+  IndexedDB database, separate from the credential store). The credential built
+  from the offer handshake can now be stored before the operator confirms it, so
+  a reload, a discarded tab or a killed webview no longer strands a half-made
+  pairing. This grants no access: the daemon still refuses every request on a
+  pending pairing (`pairing_pending`) until it is confirmed, and the record is
+  promoted to a real credential only once a reconnect channel has opened.
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [19030aa]
+- Updated dependencies [0223ee2]
+- Updated dependencies [e84f1d2]
+  - @agentproto/acp@0.17.0
+  - @agentproto/secrets@2.3.1
+
 ## 1.3.0
 
 ### Minor Changes

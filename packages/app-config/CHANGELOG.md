@@ -1,5 +1,11 @@
 # @agentproto/app-config
 
+## 0.3.5
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+
 ## 0.3.4
 
 ### Patch Changes

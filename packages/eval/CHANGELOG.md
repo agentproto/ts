@@ -1,5 +1,19 @@
 # @agentproto/eval
 
+## 1.0.8
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [6bdfb6f]
+- Updated dependencies [7982001]
+- Updated dependencies [0223ee2]
+- Updated dependencies [b527dc7]
+  - @agentproto/tool@0.9.0
+  - @agentproto/workflow-runtime@0.22.0
+  - @agentproto/driver@0.4.7
+  - @agentproto/telemetry@0.2.7
+
 ## 1.0.7
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/decision",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "@agentproto/decision - the AIP-65 DECISION.md core: policy parsing, bounded evidence collection, and the reusable typed decision primitive with its shared cache, and a browser-safe ./core (strict when, judge ladder, rung deadlines, sampled records).",
   "keywords": [
     "agentproto",

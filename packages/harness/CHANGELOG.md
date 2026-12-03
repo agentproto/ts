@@ -1,5 +1,24 @@
 # @agentproto/harness
 
+## 4.5.0
+
+### Minor Changes
+
+- d257ebc: Survive benign socket errors and reap spawned children on daemon exit and restart
+- e84f1d2: Deliver a mid-turn steer to the opencode harness instead of queueing it until the turn ends. opencode's ACP server does not implement the `_session/steering` extension, but it folds a user message that arrives during a running turn into that turn at its next step: a second `session/prompt` persists the message and the running loop re-reads messages between steps, so it is picked up before the turn ends. A new `concurrentPromptSteering` option on the ACP client (declared as `capabilities.steeringViaConcurrentPrompt` in a harness manifest, opted in by the opencode adapter) makes `steer()` send that concurrent prompt when the extension is absent, and reports the session's `steeringSupported` as true so the daemon's steer path injects rather than parking the message behind the turn. The concurrent prompt is not awaited to completion because the server keeps the joined RPC open until the turn ends; its updates flow into the in-flight turn's iterator. `steer()` still waits a short ack window so a fast rejection of the concurrent prompt reports `unsupported` and the queue remains the fallback. An agent that does not advertise the extension and has not opted in keeps reporting `unsupported`.
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- ba0bee4: Fix a claude-code session started with `posture: "plan"` (or `read-only`) still writing files. Claude Code asks for permission on a Write, Edit or Bash call even in plan mode, and the plan-aware permission handler approved every request except the plan-exit one, so the write went through. The handler now approves only read-only requests (read, search, fetch, think) and rejects the rest, and the arm uses it whenever the canonical posture resolves to plan, not only for the legacy `config.mode`.
+- Updated dependencies [19030aa]
+- Updated dependencies [0223ee2]
+- Updated dependencies [e84f1d2]
+  - @agentproto/acp@0.17.0
+  - @agentproto/command-sandbox@0.4.2
+  - @agentproto/doctype@0.2.2
+  - @agentproto/memory@0.1.4
+
 ## 4.4.2
 
 ### Patch Changes

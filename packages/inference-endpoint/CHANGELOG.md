@@ -1,5 +1,16 @@
 # @agentproto/llm-endpoint
 
+## 1.0.11
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+- Updated dependencies [b609447]
+  - @agentproto/auth@2.1.3
+  - @agentproto/batch@0.2.5
+  - @agentproto/providers-store@0.4.12
+
 ## 1.0.10
 
 ### Patch Changes

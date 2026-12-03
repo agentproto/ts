@@ -1,5 +1,35 @@
 # @agentproto/app-kit
 
+## 2.10.0
+
+### Minor Changes
+
+- e1e85fc: AIP-53 lot A7: the `data` block and its DATA.md dictionary.
+
+  `@agentproto/app` reads and validates the new `data` keys (`dictionary`, `config { example, file }`, `seed`, `enforce`), parses the DATA.md `entries` header (top-level `path` + `durability: durable | cache | secret`) and exposes the matching helpers. `@agentproto/runtime` refuses a NEW install whose declared `data` block has no readable dictionary (an already-installed app keeps its installation with an alert), reads the dictionary at write time (`enforce: warn` logs and reports a warning, `strict` refuses an undeclared top-level entry), never returns a `secret` entry from `app_data_read`, and copies `data.seed` into the data dir at first initialization without overwriting on replay. `@agentproto/cli` applies the same dictionary rule in `app validate`. The `create-agentproto-app` trame template ships its dictionary at `.agentproto/DATA.md` with the new `entries` header.
+
+- a62ef71: Add app events declared in APP.md and routed onto the daemon bus
+- de785dd: Add per-tool timeoutMs to an app's exposes.tools imported entries
+- 6c16ee8: Add the "example followed, real config ignored" rule for an app's `data.config`, using the canonical AIP-53 `{ example, file }` pair (both required, both app-relative paths with no absolute path and no `..`). `example` is the committed example tracked in the app's code dir; `file` is the REAL config resolved in the data dir only. Installing an app whose declared example is missing from code now fails with a clear message. On first initialization the daemon seeds the real file in the data dir from the example without overwriting an existing file, and `app_list` reports `configPending: true` (with `configFile`) until the real file diverges from the shipped example, so an app that is not configured yet shows up without ever being refused. `agentproto app validate` now fails when the declared example is missing, and when the real config file (`config.file`) sits in the app's code dir without being git-ignored (it belongs in the data dir); the trame template ships `config.example.json`, declares `config: { example: config.example.json, file: config.json }`, and ignores `config.json` plus the data dir (keeping `data/DATA.md` tracked).
+- ea20a28: Add app-declared routines (APP.md routines[]) and register them
+
+  A person turns an app routine on or off with `routine_set_enabled { ref: "<appId>/<id>", enabled }` (REST: `POST /routine-defs/:ref/enabled`); the choice is kept on the installed app record, so it survives restarts and is removed with the app.
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [6bdfb6f]
+- Updated dependencies [0223ee2]
+  - @agentproto/tool@0.9.0
+  - @agentproto/agent@0.6.4
+  - @agentproto/bridge@0.3.7
+  - @agentproto/driver@0.4.7
+  - @agentproto/driver-cli@0.3.7
+  - @agentproto/driver-http@0.3.3
+  - @agentproto/workflow@0.8.2
+  - @agentproto/workflow-loader@0.2.12
+  - @agentproto/workspace@2.0.4
+
 ## 2.9.0
 
 ### Minor Changes

@@ -1,5 +1,21 @@
 # @agentproto/voice-gemini
 
+## 0.2.0
+
+### Minor Changes
+
+- 5ab83d4: Declare the Gemini Live duplex descriptor and add injectContext
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+- Updated dependencies [9161c34]
+- Updated dependencies [a65ca67]
+- Updated dependencies [d0eae9b]
+- Updated dependencies [1f69a99]
+  - @agentproto/voice@0.5.0
+
 ## 0.1.4
 
 ### Patch Changes

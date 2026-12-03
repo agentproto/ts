@@ -1,5 +1,20 @@
 # @agentproto/mcp-server
 
+## 0.9.3
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [6bdfb6f]
+- Updated dependencies [0223ee2]
+  - @agentproto/tool@0.9.0
+  - @agentproto/agent@0.6.4
+  - @agentproto/doctype@0.2.2
+  - @agentproto/driver@0.4.7
+  - @agentproto/extension@0.3.4
+  - @agentproto/manifest@0.3.3
+  - @agentproto/routine@1.0.3
+
 ## 0.9.2
 
 ### Patch Changes

@@ -1,5 +1,29 @@
 # @agentproto/billing
 
+## 0.5.0
+
+### Minor Changes
+
+- f63b3f4: The billing ports are self-sufficient for an implementer: agentproto ships the ports, the logic and the contract suite, and names no database.
+
+  - `assertCommitGuard(have, events, nowMs)` (wallet, re-exported by billing): the guard every `StoragePort` write runs, as a pure function with a typed `CommitGuardError` (`duplicate_event`, `lot_exists`, `repay`, `overdraw`, `negative_hold`). It judges each event in commit order, not the net of the commit, and refuses an event id repeated inside one commit. The reference stores use it, so they now refuse what a store with row constraints refuses.
+  - `@agentproto/billing/reference`: the in-memory stores (`InMemoryStorage`, `MemoryStore`, `InMemoryTransactionalStore`, `InMemoryBillingState`, `MemoryOverdraftStore`) as a public reference implementation. `@agentproto/billing/testing` keeps re-exporting them.
+  - New contract suites in `@agentproto/billing/contract-tests`: `storeConcurrencyContractCases` (STORE-CONC at two connections, and STORE-CONC-TX for a state store that joins the journal's transaction), `billingStateContractCases` and `overdraftStoreContractCases`. `storageContractCases` gains STORE-EVENT-ONCE and STORE-GUARD-ORDER: a host store that validates only the net of a commit now fails them.
+
+- f63b3f4: Billing storage ports are self-sufficient: `@agentproto/wallet` exports the pure `assertCommitGuard`/`CommitGuardError` every `StoragePort` write runs, `@agentproto/billing/reference` ships the in-memory reference stores, and `@agentproto/billing/contract-tests` adds the per-account unit (`storeConcurrencyContractCases`), state and account-limit-log contract suites. `@agentproto/billing-postgres` only updates its in-memory comparison test to expect the shared per-event guard.
+
+### Patch Changes
+
+- 5416e15: The state, overdraft and STORE-CONC contract suites compare records whatever their key order. A store that keeps records in a JSONB column reads them back with keys reordered, and `billingStateContractCases` failed it on STATE-ACCESS although the record was the same.
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [f63b3f4]
+- Updated dependencies [0223ee2]
+- Updated dependencies [f63b3f4]
+  - @agentproto/wallet@0.5.0
+  - @agentproto/doctype@0.2.2
+  - @agentproto/product@1.0.8
+  - @agentproto/provider-kit@0.7.2
+
 ## 0.4.0
 
 ### Minor Changes

@@ -1,5 +1,16 @@
 # @agentproto/billing-stripe
 
+## 0.1.3
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [5416e15]
+- Updated dependencies [f63b3f4]
+- Updated dependencies [0223ee2]
+- Updated dependencies [f63b3f4]
+  - @agentproto/billing@0.5.0
+
 ## 0.1.2
 
 ### Patch Changes

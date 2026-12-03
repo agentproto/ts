@@ -1,5 +1,20 @@
 # @agentproto/operator
 
+## 1.1.4
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/agent@0.6.4
+  - @agentproto/doctype@0.2.2
+  - @agentproto/identity@0.3.2
+  - @agentproto/manifest@0.3.3
+  - @agentproto/persona@0.2.2
+  - @agentproto/policy@0.3.3
+  - @agentproto/role@0.3.4
+  - @agentproto/skill@0.4.3
+
 ## 1.1.3
 
 ### Patch Changes

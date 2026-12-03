@@ -1,5 +1,14 @@
 # @agentproto/auth
 
+## 2.1.3
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- b609447: reauth: list only the profiles a re-logged-in opencode parent owns, and restore opencode's own active account/org after the login moves it
+- Updated dependencies [0223ee2]
+  - @agentproto/doctype@0.2.2
+
 ## 2.1.2
 
 ### Patch Changes

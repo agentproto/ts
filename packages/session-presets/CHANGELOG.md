@@ -1,5 +1,12 @@
 # @agentproto/harness
 
+## 0.7.4
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- 9cba81e: A sandbox session restart opts its box agent_start out of implicit dedup-by-label, so the box no longer answers it with the earlier killed row (#3071).
+
 ## 0.7.3
 
 ### Patch Changes

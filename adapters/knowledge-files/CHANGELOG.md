@@ -1,5 +1,15 @@
 # @agentproto/adapter-knowledge-files
 
+## 0.5.8
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/corpus@1.0.6
+  - @agentproto/knowledge-engine@0.4.7
+  - @agentproto/provider-kit@0.7.2
+
 ## 0.5.7
 
 ### Patch Changes

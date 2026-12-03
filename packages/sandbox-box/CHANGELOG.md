@@ -1,5 +1,13 @@
 # @agentproto/sandbox-box
 
+## 0.2.49
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/sandbox@1.0.8
+
 ## 0.2.48
 
 ### Patch Changes

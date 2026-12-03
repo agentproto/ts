@@ -1,5 +1,93 @@
 # @agentproto/cli
 
+## 1.42.0
+
+### Minor Changes
+
+- e1e85fc: AIP-53 lot A7: the `data` block and its DATA.md dictionary.
+
+  `@agentproto/app` reads and validates the new `data` keys (`dictionary`, `config { example, file }`, `seed`, `enforce`), parses the DATA.md `entries` header (top-level `path` + `durability: durable | cache | secret`) and exposes the matching helpers. `@agentproto/runtime` refuses a NEW install whose declared `data` block has no readable dictionary (an already-installed app keeps its installation with an alert), reads the dictionary at write time (`enforce: warn` logs and reports a warning, `strict` refuses an undeclared top-level entry), never returns a `secret` entry from `app_data_read`, and copies `data.seed` into the data dir at first initialization without overwriting on replay. `@agentproto/cli` applies the same dictionary rule in `app validate`. The `create-agentproto-app` trame template ships its dictionary at `.agentproto/DATA.md` with the new `entries` header.
+
+- 7c95652: Restore compatibility with app installations that predate the AIP-53 data markers. The daemon's own default data root (`~/.agentproto/app-data`) and default state root (`~/.agentproto/app-state`) no longer require a root marker for a never-initialized app: an existing install there is served in legacy mode instead of being refused `APP_DATA_UNAVAILABLE`. The exemption is narrow - a configured `apps.dataRoot` / `apps.stateRoot` / `apps.dataDirs`, a non-default `AGENTPROTO_APP_DATA_ROOT`, or a recorded root id still requires the marker. A data dir that holds files but no app marker is now adopted (served on read, app marker and root id written on the first write) instead of refused `APP_DATA_CONFLICT`; an unreadable marker, a marker naming another app or root, and a recorded root-id mismatch are still refused.
+- 51284f0: Add the AIP-53 data markers and the availability guard for app data. A data root (the nearest ancestor of a data dir, the folder itself included) now carries `.agentproto-data-root.json`, written only by the new operator command `agentproto app data init-root <path>` (idempotent, the daemon never creates it); an initialized app's data dir carries `.agentproto-app-data.json` and the install records the root id. From there a single guard covers every entry point (`app_run`, `app_call`, `app_tool_call`, the `app_data_*` and `app_state_*` tools, background service start): an app whose data root carries a foreign marker is refused `APP_DATA_UNAVAILABLE` (the error names the expected marker and its path, nothing is created), an initialized app whose data dir or its marker is gone is refused `APP_DATA_MISSING` (never silently recreated), and a data dir with a foreign or unreadable marker is refused `APP_DATA_CONFLICT` (never overwritten). A dir that holds files but no marker file is the pre-A4 install: it is served on read and ADOPTED on the first write (app marker written, root id recorded, files kept). The daemon's OWN default root on its internal disk (`~/.agentproto/app-data`, `~/.agentproto/app-state`) is exempt from the root marker for a never-initialized app, so an install that predates the scheme keeps working; a configured root (`apps.dataRoot` / `apps.stateRoot` / `apps.dataDirs`), a non-default `AGENTPROTO_APP_DATA_ROOT`, or a recorded root id still requires the marker. A first write into a marked root initializes the app's data dir, and a reinstall onto a DIFFERENT data dir is a relocation: the stale root id is dropped and the new dir is initialized (adopted when its marker names this app under the new root, refused on foreign data) instead of stranding the app behind the old root id. A conflict at install is fatal, while an unmarked root only downgrades the install to an immediate `data-unavailable` registry issue naming `init-root`. Apps whose recorded data dir still sits under their code dir (a pre-data-plan layout) are exempt and keep the legacy behaviour; for every other app the legacy read fallback into the code dir is cut. The daemon audits availability at boot and periodically: `data-unavailable` / `data-missing` registry issues show in `app_list` (`registryProblems`) and `daemon_health`, and a root whose marker comes back re-ensures the app's services. The marker files are reserved names: listed but never readable or writable through the data plane.
+- 6e04a48: Add a configurable data plan for installed apps (AIP-53): `apps.dataRoot`, `apps.stateRoot` and `apps.dataDirs.<appId>` in the daemon config, plus the `AGENTPROTO_APP_DATA_ROOT` environment variable. An install's data dir now resolves by precedence — explicit install argument, `apps.dataDirs.<appId>`, the recorded data dir, `apps.dataRoot`, the env var, then `<daemon dir>/app-data` — and a recorded data dir keeps winning over the global root. Changing the default behaviour: a fresh install no longer places its data under the app's code dir (`<dir>/data`); it lands in `<daemon dir>/app-data/<encoded appId>` unless configured otherwise. The APP.md `data.dir` hint no longer places data, and the worktree self-heal repair re-points the code dir without ever rewriting the recorded data path. `agentproto app list` resolves pre-field records through the same plan instead of showing `<dir>/data`. The three config keys are operator-only (hand-edit + restart), like `apps.readGrants`.
+- ec579ed: Add the AIP-53 relocation with rollback for app data. `agentproto app data relocate <appId> [--to <path>]` (and the MCP twin `app_data_relocate`) copies an installed app's durable data dir to its new location — a copy, never a move — verifies it byte for byte against a SHA-256 source manifest, re-checks the source did not change mid-copy, then switches the record in one atomic write keeping `previousDataDir`/`previousStateDir`, renames the source `<source>.migrated-<date>` and leaves it intact until a purge. The state dir moves with the data when its recorded path differs from the plan. It refuses a busy app (running service, live run, agent session), takes a per-app lock next to `apps.json` (a second relocation, or a second daemon, is refused rather than merged), refuses a target on an uninitialized data root or one that already holds files, and blocks a source symbolic link that resolves outside the tree (SQLite `-wal`/`-shm` sidecars travel as ordinary files). While the copy runs, every write to the app's data plane is refused in-process so neither the source manifest nor the copy can change mid-flight. `--rollback` switches the record back — refused once the target has received a write since the switch (naming the added/changed/removed paths) unless `--discard-new` abandons them. `agentproto app data purge <path> [--yes]` (and `app_data_purge`) is the only verb of the plane that deletes: a retired `<source>.migrated-<date>` dir, refusing an active data/state dir, a busy app, and unconfirmed runs; with `AGENTPROTO_APPS_BACKUP` configured an unverifiable backup freshness refuses the purge.
+- 6c16ee8: Add the "example followed, real config ignored" rule for an app's `data.config`, using the canonical AIP-53 `{ example, file }` pair (both required, both app-relative paths with no absolute path and no `..`). `example` is the committed example tracked in the app's code dir; `file` is the REAL config resolved in the data dir only. Installing an app whose declared example is missing from code now fails with a clear message. On first initialization the daemon seeds the real file in the data dir from the example without overwriting an existing file, and `app_list` reports `configPending: true` (with `configFile`) until the real file diverges from the shipped example, so an app that is not configured yet shows up without ever being refused. `agentproto app validate` now fails when the declared example is missing, and when the real config file (`config.file`) sits in the app's code dir without being git-ignored (it belongs in the data dir); the trame template ships `config.example.json`, declares `config: { example: config.example.json, file: config.json }`, and ignores `config.json` plus the data dir (keeping `data/DATA.md` tracked).
+- b513d18: Worktree gc counts gitignored entries that are not reconstructible artifacts as dirt: a worktree holding an ignored directory no artifact pattern explains (`node_modules`, `dist`, `build`, `.turbo`, caches — configurable via `ignoredArtifacts` / `--ignored-artifacts`, `[]` counts everything) now salvages (archived, then removed only under `--salvage-dirty`) or holds instead of being reclaimed as clean, and a salvage archives those ignored entries under `ignored/` with a manifest record.
+
+### Patch Changes
+
+- 8233c72: branch gc: an apply with `includeReviewed` that deletes unmerged refs first writes one `git bundle` of those tips (`restore-<ts>.bundle` next to the restore log, refs first, `^<base>` last), verifies it and checks that every tip is in it. Its path is recorded in the restore log (`bundle`), the apply result and `applySummary.bundle`. If the bundle cannot be written or verified, the apply is refused: every confirmed ref is reported `failed` and nothing is deleted. Before this, deleting an unmerged remote branch left only shas that become unreachable on the remote.
+- cbfa88f: Give the `pack skill` / `pack build` integration tests a 30 s per-test timeout. They spawn the built CLI, and on a loaded CI runner a spawn took longer than vitest's 5 s default, failing tests whose CLI worked fine. Test-only change.
+- d257ebc: Survive benign socket errors and reap spawned children on daemon exit and restart
+- 784e8a0: Count the daemon's GitHub CLI calls. All daemon `gh` calls now go through one labelled runner factory feeding an `EgressMeter` (bucket per sub-command, `unknown` bucket for unlisted ones), reconciled every 5 minutes against `gh api rate_limit`. `usage_rollup` gains `githubEgress: true` (top callers per bucket plus the unattributed share). `@agentproto/worktree` exposes `setGhExecutor`. `scripts/calibrate-gh-buckets.mjs` is a manual calibration tool.
+- 6bdfb6f: First-party providers and `ToolError` keep working when their code is bundled into another package instead of installed next to it.
+
+  - `@agentproto/runtime`: `registerFirstPartyModules` / `importProviderModule` give every first-party provider a literal `import()` that a bundler can inline. The shared probe cache (sandbox, remote, sentinel and tunnel registries) and the voice and billing registries use a registered loader before falling back to `import(name)`, which stays the path for third-party packages. The runtime registers `@agentproto/sandbox-computer` and `@agentproto/sandbox-e2b`.
+  - `@agentproto/cli`: registers `@agentproto/sandbox-box` and `@agentproto/sandbox-instabox` at startup.
+  - `@agentproto/tool`: `ToolError` carries a `Symbol.for("agentproto.tool.ToolError")` brand, and `instanceof ToolError` checks it (new `isToolError`, `TOOL_ERROR_BRAND`), so a tool error thrown through another copy of the package keeps its code instead of being re-wrapped as `internal`. `toToolResult` reads the error's fields instead of calling `toJSON()`.
+
+- c0d1bee: `agentproto mcp-bridge` answers the host's stdio `initialize` before it reaches the daemon. The daemon connection is made in the background with retry and backoff: a slow daemon no longer makes the host time out the server (about 30 s), a daemon that is down at startup no longer makes the bridge exit 1, and a daemon restart is recovered without restarting the host. Requests made before the daemon is connected wait up to `AGENTPROTO_MCP_READY_TIMEOUT_MS` (default 120000) and then fail with a clear MCP error.
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- b2b8cd7: Refuse known-bad Node versions at daemon startup, install, start and restart, and keep the installed service's Node binary during PATH self-heal.
+- b609447: reauth: list only the profiles a re-logged-in opencode parent owns, and restore opencode's own active account/org after the login moves it
+- 1af9da1: Review follow-up for the worktree-gc ignored-entries fix: the check-ignore batch is NUL-delimited end to end (a newline inside an ignored path no longer vanishes from the listing), the destructive primitives re-list precious ignored entries before acting (reclaim and reviewed removal refuse on a new entry; salvage re-derives the set at archive time), the recent-write signal walks precious ignored entries too, `*.ext` artifact globs match files only, and the docs state that an explicit `ignoredArtifacts` list replaces the default one.
+- Updated dependencies [e1e85fc]
+- Updated dependencies [3390363]
+- Updated dependencies [19030aa]
+- Updated dependencies [8233c72]
+- Updated dependencies [a62ef71]
+- Updated dependencies [d257ebc]
+- Updated dependencies [fd45441]
+- Updated dependencies [8aa71ed]
+- Updated dependencies [de785dd]
+- Updated dependencies [784e8a0]
+- Updated dependencies [78dacbe]
+- Updated dependencies [4dcb4e2]
+- Updated dependencies [9ad3ae1]
+- Updated dependencies [394805a]
+- Updated dependencies [a7dc9f5]
+- Updated dependencies [b245dbd]
+- Updated dependencies [8d4b846]
+- Updated dependencies [6c16ee8]
+- Updated dependencies [a9fed9f]
+- Updated dependencies [a9fed9f]
+- Updated dependencies [0223ee2]
+- Updated dependencies [e84f1d2]
+- Updated dependencies [ba0bee4]
+- Updated dependencies [b609447]
+- Updated dependencies [d847c78]
+- Updated dependencies [3c4f6a3]
+- Updated dependencies [66f876c]
+- Updated dependencies [ea20a28]
+- Updated dependencies [b513d18]
+- Updated dependencies [1af9da1]
+  - @agentproto/app@2.10.0
+  - create-agentproto-app@0.4.0
+  - @agentproto/sentinel@0.8.0
+  - @agentproto/acp@0.17.0
+  - @agentproto/worktree@0.25.0
+  - @agentproto/harness@4.5.0
+  - @agentproto/sandbox-e2b@0.12.0
+  - @agentproto/apps@0.29.0
+  - @agentproto/adapter-browser@0.9.9
+  - @agentproto/app-client@0.6.2
+  - @agentproto/auth@2.1.3
+  - @agentproto/driver@0.4.7
+  - @agentproto/inference-endpoint@1.0.11
+  - @agentproto/model-catalog@0.17.2
+  - @agentproto/pairing-host@0.5.1
+  - @agentproto/provider-kit@0.7.2
+  - @agentproto/rendezvous@0.2.7
+  - @agentproto/runtime-profile-standard@0.1.6
+  - @agentproto/sandbox-box@0.2.49
+  - @agentproto/sandbox-computer@0.8.8
+  - @agentproto/sandbox-instabox@0.2.16
+  - @agentproto/secrets@2.3.1
+  - @agentproto/usage-presets@0.1.3
+  - @agentproto/workflow-loader@0.2.12
+  - @agentproto/workspace@2.0.4
+
 ## 1.41.0
 
 ### Minor Changes

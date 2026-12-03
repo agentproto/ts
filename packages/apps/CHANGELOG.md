@@ -1,5 +1,26 @@
 # @agentproto/apps
 
+## 0.29.0
+
+### Minor Changes
+
+- a9fed9f: repo-maintenance `maintain`: a run whose reviewer cannot run now ends `failed`, not `done`. A pre-flight probe (`probeReviewer`, default true) runs one trivial turn per review model role on the same model, adapter and billing profile as the real turns and aborts before reviewing anything if it fails. After the fan-out, when more than `maxEmptyTurnShare` (default 0.5) of the reviewer turns ended with an empty turn, the run fails too. The report starts with `RUN FAILED` and names the model role, model, adapter and profile; the operator notification still goes out as a failure alert, never as a success report. The reviewer prompt also tells a superseded verdict how to find the PR to cite in `landedIn`. The 2026-11-16 nightly run failed 28 of 28 turns and still posted a normal report.
+- a9fed9f: repo-maintenance `maintain`: every `salvage` verdict now ends in an explicit next action instead of waiting forever. The report gets a "Salvage follow-up" section (and the run output a `salvage` list): `pr-candidate` for a verdict at most `salvageStaleDays` (default 14) days old, with the reviewer's proposed PR title (new optional `triage.prTitle` on `branch_gc_verdict`, else `triage.salvage`, else the tip subject) and whether the tip merges cleanly into base (`git merge-tree --write-tree`), `stale-salvage` for an older one. A salvage tip is re-reviewed once when base gained more than `salvageRereviewMoved` (default 100) commits since the verdict (new `verdict.baseMoved` on branch_gc plan entries), since verdicts are keyed by sha only. Report only: no PR is opened and nothing is deleted.
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [e1e85fc]
+- Updated dependencies [a62ef71]
+- Updated dependencies [de785dd]
+- Updated dependencies [6c16ee8]
+- Updated dependencies [0223ee2]
+- Updated dependencies [ea20a28]
+  - @agentproto/app@2.10.0
+  - @agentproto/agent@0.6.4
+  - @agentproto/app-client@0.6.2
+  - @agentproto/workflow@0.8.2
+
 ## 0.28.5
 
 ### Patch Changes

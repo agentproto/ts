@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/adapter-gemini",
-  "version": "0.3.10",
+  "version": "0.3.11",
   "description": "DEPRECATED (use @agentproto/adapter-antigravity). @agentproto/adapter-gemini — AIP-45 AGENT-CLI adapter for Google's Gemini CLI in ACP mode (`gemini --acp`). Native billing-auth: \"use my existing Gemini login\".",
   "keywords": [
     "agentproto",

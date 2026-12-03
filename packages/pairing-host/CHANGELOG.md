@@ -1,5 +1,16 @@
 # @agentproto/pairing-host
 
+## 0.5.1
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [19030aa]
+- Updated dependencies [0223ee2]
+- Updated dependencies [e84f1d2]
+  - @agentproto/acp@0.17.0
+  - @agentproto/secrets@2.3.1
+
 ## 0.5.0
 
 ### Minor Changes

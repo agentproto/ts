@@ -1,5 +1,17 @@
 # @agentproto/adapter-gemini
 
+## 0.3.11
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [d257ebc]
+- Updated dependencies [0223ee2]
+- Updated dependencies [e84f1d2]
+- Updated dependencies [ba0bee4]
+  - @agentproto/harness@4.5.0
+  - @agentproto/provider-kit@0.7.2
+
 ## 0.3.10
 
 ### Patch Changes

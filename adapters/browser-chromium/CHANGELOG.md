@@ -1,5 +1,13 @@
 # @agentproto/adapter-browser-chromium
 
+## 0.2.12
+
+### Patch Changes
+
+- 0223ee2: First release through npm trusted publishing (OIDC): published by the Release workflow without a stored npm token, with provenance. No code change.
+- Updated dependencies [0223ee2]
+  - @agentproto/driver-browser@0.4.7
+
 ## 0.2.11
 
 ### Patch Changes
