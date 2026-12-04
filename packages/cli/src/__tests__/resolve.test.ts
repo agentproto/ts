@@ -206,10 +206,9 @@ describe("toAuthDescriptor", () => {
     // A `<provider>/<model>` id for a first-party vendor maps to that vendor.
     const entries = Object.entries(descriptor.modelProviders ?? {})
     expect(entries.length).toBeGreaterThan(0)
-    for (const [id, provider] of entries) {
-      const vendor = id.split("/")[0]!
-      if (vendor === "anthropic" || vendor === "openai" || vendor === "openrouter") expect(provider, id).toBe(vendor)
-    }
+    const firstParty = entries.filter(([id]) => ["anthropic", "openai", "openrouter"].includes(id.split("/")[0]!))
+    expect(firstParty.length).toBeGreaterThan(0)
+    for (const [id, provider] of firstParty) expect(provider, id).toBe(id.split("/")[0])
   })
 
   it("drops unrecognized provider strings instead of guessing", () => {
