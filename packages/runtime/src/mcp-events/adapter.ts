@@ -9,11 +9,13 @@
  *
  * Poll and replay: `events/poll` is served by a durable journal fed by a shared
  * provider watch (`poll-lease.ts`, `poll-journal.ts`), independent of the
- * webhook outbox. Webhook subscribe results keep `cursor: null`: past events
- * are not replayed over a webhook, poll is the replay path. A subscribe that
- * carries a cursor (decoded and checked like a poll cursor) answers
- * `truncated: true`, the single signal that delivery starts later than the
- * cursor the client supplied.
+ * webhook outbox. A webhook subscription is bound to the same journal
+ * (`webhook-cursor.ts`): its deliveries and its subscribe result carry a
+ * cursor in the poll format (a safe watermark), and a subscribe that carries
+ * a cursor (decoded and checked like a poll cursor) replays the journal after
+ * it. Without a journal binding the result keeps `cursor: null` and a supplied
+ * cursor answers `truncated: true`, the single signal that delivery starts
+ * later than the cursor the client supplied.
  *
  * Subscription ids are deterministic (`subscription-id.ts`): subscribe upserts
  * on identity, unsubscribe RECOMPUTES the id (never an id-lookup). The store
@@ -40,6 +42,7 @@ import { createHash } from "node:crypto"
 import { subscriptionId } from "./subscription-id.js"
 import { journalKey, type JournalEvent, type PollJournal } from "./poll-journal.js"
 import { PollLeaseError, type PollLeaseManager } from "./poll-lease.js"
+import type { WebhookCursors } from "./webhook-cursor.js"
 import {
   findEventDefinition,
   tenantScope,
@@ -284,8 +287,8 @@ export interface EventsSubscribeInput {
   arguments: Record<string, unknown>
   delivery: { mode: "webhook"; url: string; secret: string }
   ttlMs?: number | null
-  /** Decoded like a poll cursor; a webhook never replays past events (poll is the
-   *  replay path), so a non-null cursor answers `truncated: true`. */
+  /** Decoded like a poll cursor; with a journal binding the events after it are replayed,
+   *  without one a non-null cursor answers `truncated: true`. */
   cursor?: string | null
   maxAgeMs?: number
 }
@@ -297,6 +300,9 @@ export interface EventsSubscribeContext {
   nowMs?: () => number
   /** DI seam (tests): replaces `verifyCallback`'s POST boundary. */
   verify?: typeof verifyCallback
+  /** Journal binding of webhook subscriptions: the cursor in deliveries and in this result, and replay from a
+   *  supplied cursor. Absent = `cursor: null` and no replay. */
+  webhook?: WebhookCursors
   activeIntervalMs?: number
 }
 
@@ -322,6 +328,8 @@ export interface EventsUnsubscribeContext {
    *  keyed by provider + remote id, drops the local row (delivery eligibility
    *  ends immediately) and lets the sweep converge an unreachable remote. */
   tombstones?: CancelTombstoneStore
+  /** Drops the journal binding of the removed subscription. */
+  webhook?: WebhookCursors
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -434,9 +442,24 @@ export async function eventsSubscribe(
     throw invalidParams("invalid_cursor", "`cursor` must be a string or null")
   }
   // Same decoder as poll: an unreadable cursor is -32602, another caller's is -32024.
-  if (typeof input.cursor === "string") decodePollCursor(input.cursor, ctx.principal)
-  const truncated = typeof input.cursor === "string"
+  const after = typeof input.cursor === "string" ? decodePollCursor(input.cursor, ctx.principal) : null
+  let truncated = typeof input.cursor === "string"
   validateMaxAgeMs(input.maxAgeMs)
+  // An event type that can be replayed always gets a cursor (and a supplied one is replayed).
+  const journaled = ctx.webhook !== undefined && registration.meta.replayable
+  const bindToJournal = async (): Promise<string | null> => {
+    if (!journaled) return null
+    const bound = await ctx.webhook!.subscribe({
+      subId: id,
+      name: input.name,
+      args,
+      principal: ctx.principal,
+      after,
+      ...(input.maxAgeMs !== undefined ? { maxAgeMs: input.maxAgeMs } : {}),
+    })
+    truncated = bound.truncated
+    return bound.cursor
+  }
 
   const id = subscriptionId({
     principal: ctx.principal,
@@ -492,7 +515,8 @@ export async function eventsSubscribe(
       const ref = ctx.store.materializeWebhookTargetRef(target)
       if (ref !== undefined) ctx.store.putSentinelSecret(ref, { secret })
       ctx.store.update(id, { spec: { ...existing.spec, until }, handle, status: "active" })
-      return { id, refreshBefore: computeRefreshBefore(until), cursor: null, truncated }
+      const cursor = await bindToJournal()
+      return { id, refreshBefore: computeRefreshBefore(until), cursor, truncated }
     }
 
     // CREATE
@@ -510,7 +534,8 @@ export async function eventsSubscribe(
       sentinelId: id,
     })
     ctx.store.create({ id, spec, provider: mapped.providerSlug, handle })
-    return { id, refreshBefore: computeRefreshBefore(until), cursor: null, truncated }
+    const cursor = await bindToJournal()
+    return { id, refreshBefore: computeRefreshBefore(until), cursor, truncated }
   })
 }
 
@@ -538,6 +563,7 @@ export async function eventsUnsubscribe(
   })
 
   await withSubscribeMutex(async () => {
+    ctx.webhook?.unbind(id)
     const existing = ctx.store.get(id)
     if (!existing) return // idempotent: second call returns {} with no record
     if (ctx.tombstones) {
