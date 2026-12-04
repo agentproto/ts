@@ -267,7 +267,7 @@ function githubEvent(input: {
     },
     meta: {
       // Replayable through the poll journal (`poll-journal.ts`), which the
-      // poll lease feeds from `local-gh`; the webhook path still never replays.
+      // poll lease feeds from `local-gh`; the webhook path is bound to the same journal (`webhook-cursor.ts`).
       replayable: true,
       argumentsToMatch: githubPrArgumentsToMatch(input.name),
       authorize: githubAuthorize,

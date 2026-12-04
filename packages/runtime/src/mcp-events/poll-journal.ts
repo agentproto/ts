@@ -76,6 +76,13 @@ export interface ReadInput {
 export interface PollJournal {
   /** Append events (already filtered by the caller) to the journal of `key`. */
   append(key: string, events: readonly JournalEvent[]): void
+  /**
+   * Journal one event and return its position, creating the journal when needed. An event already journaled
+   * (same `eventId`) keeps its position: this is how the webhook path and a poll watch share one entry.
+   */
+  appendOne(key: string, event: JournalEvent): { journalId: string; seq: number }
+  /** Journal id and head position of `key`, creating an empty journal when none exists. */
+  head(key: string): { journalId: string; seq: number }
   /** Mark the start of a new watch on `key`. */
   markGap(key: string): void
   read(key: string, input: ReadInput): JournalRead
@@ -219,6 +226,23 @@ export function createPollJournal(opts: JournalOptions): PollJournal {
       }
       if (loaded.entries.length > maxEntries) trim(key, loaded)
       if (added > 0) notify(key)
+    },
+
+    appendOne(key, event) {
+      const loaded = load(key) ?? create(key)
+      for (const entry of loaded.entries) {
+        if ("event" in entry && entry.event.eventId === event.eventId) return { journalId: loaded.meta.journalId, seq: entry.seq }
+      }
+      const entry: Entry = { seq: headSeq(loaded) + 1, at: now(), event }
+      appendEntry(key, loaded, entry)
+      if (loaded.entries.length > maxEntries) trim(key, loaded)
+      notify(key)
+      return { journalId: loaded.meta.journalId, seq: entry.seq }
+    },
+
+    head(key) {
+      const loaded = load(key) ?? create(key)
+      return { journalId: loaded.meta.journalId, seq: headSeq(loaded) }
     },
 
     markGap(key) {

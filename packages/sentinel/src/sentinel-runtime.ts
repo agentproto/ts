@@ -274,6 +274,10 @@ export interface SentinelRuntimeOptions {
   outboxPersist?: boolean
   /** Rotation window for the dual-sign delivery. Default 10 min. */
   secretRotationWindowMs?: number
+  /** Host journal hook for webhook targets: called just before a matched event
+   *  is enqueued. Returns the `cursor` to put in the envelope (the safe
+   *  watermark) and the event's journal position, or undefined for none. */
+  webhookStamp?: (sentinelId: string, event: SentinelEvent) => { cursor: string | null; seq?: number } | undefined
   /** Poison-item quarantine JSONL (tests). Default
    *  `~/.agentproto/sentinel-quarantine.jsonl`; in-memory when the outbox is
    *  non-persistent (`deliverEvent` without `outboxPath`, or
@@ -1390,7 +1394,8 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         // event is acked (markSeen / counters / lifetime) ONLY once its
         // outbox row reaches terminal status. Enqueue idempotently dedups.
         try {
-          await outbox.enqueue({ sentinelId: current.id, event })
+          const stamp = opts.webhookStamp?.(current.id, event)
+          await outbox.enqueue({ sentinelId: current.id, event, ...(stamp ? { stamp } : {}) })
         } catch (err) {
           // Don't mark seen — row bookkeeping blew; leave the at-least-once
           // promise to the dedup/outbox key on the next tick.

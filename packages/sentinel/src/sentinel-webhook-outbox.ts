@@ -54,8 +54,12 @@ export interface SentinelWebhookOutboxRow {
   /** The EXACT body bytes, as sent — utf-8 base64 of `serializeEnvelope`
    *  (I2: bytes stored exactly as sent; resume dispatches the stored bytes). */
   bodyBytes: string
-  /** v1 events are non-replayable (plan §2) — always null. */
-  cursor: null
+  /** The envelope's `cursor` (the subscription's safe watermark when the row
+   *  was written), or null when the event type has no journal. */
+  cursor: string | null
+  /** Journal position of the event, when the host journals it. Lets the host
+   *  compute the watermark (nothing below a pending row's `seq` is safe). */
+  seq?: number
   /** Persisted W-A delivery state so a post-restart dispatch makes sense. */
   deliveryState: { attempts: number; lastError?: string; lastAt?: string }
   status: SentinelWebhookOutboxStatus
@@ -108,7 +112,24 @@ export interface SentinelWebhookOutbox {
    *  for a terminal existing row re-fires `onTerminal` so a lost ack (crash
    *  between the terminal transition and the store write) still lands. Kicks
    *  dispatch off asynchronously once durable. */
-  enqueue(input: { sentinelId: string; event: SentinelEvent }): Promise<SentinelWebhookOutboxRow | undefined>
+  enqueue(input: {
+    sentinelId: string
+    event: SentinelEvent
+    /** The envelope `cursor` and the journal position, from the host's journal (absent = `cursor: null`). */
+    stamp?: { cursor: string | null; seq?: number }
+  }): Promise<SentinelWebhookOutboxRow | undefined>
+  /** Re-send an event from a replay (a subscriber came back with a cursor).
+   *  A `pending` row for the same event is left alone (it is in flight); a
+   *  terminal one (delivered or dead) is replaced by a fresh pending row at
+   *  the end of the queue, so replayed rows go out in the order given. The
+   *  event id is unchanged, so the receiver dedups by id. A replayed row
+   *  carries no `SentinelEvent`, so it does not drive the sentinel's lifetime
+   *  (`until`, terminal subjects): history is delivered, not re-lived. */
+  enqueueReplay(input: {
+    sentinelId: string
+    envelope: McpEventEnvelope
+    seq: number
+  }): Promise<SentinelWebhookOutboxRow | undefined>
   /** Dispatch every `pending` row (serialized, one POST in flight). Consults
    *  `isExpired` per row AND the secrets sidecar BEFORE dispatch — an
    *  expired or unwound sentinel never delivers another byte. */
@@ -337,8 +358,31 @@ export function createSentinelWebhookOutbox(opts: SentinelWebhookOutboxOptions):
   // ── Public surface ──────────────────────────────────────────────────
 
   return {
-    async enqueue(input: { sentinelId: string; event: SentinelEvent }) {
-      const { sentinelId, event } = input
+    async enqueueReplay(input) {
+      const { sentinelId, envelope, seq } = input
+      const key = rowKey(sentinelId, envelope.eventId)
+      const existing = rows.get(key)
+      if (existing?.status === "pending") return undefined
+      if (existing) rows.delete(key)
+      const row: PersistedOutboxRow = {
+        sentinelId,
+        requestId: webhookRequestId(sentinelId, envelope.eventId),
+        eventId: envelope.eventId,
+        bodyBytes: Buffer.from(sentinelPlatform().webhookDelivery.serializeEnvelope(envelope)).toString("base64"),
+        cursor: envelope.cursor,
+        seq,
+        deliveryState: { attempts: 0 },
+        status: "pending",
+        createdAt: nowMs(),
+        envelope,
+      }
+      await durable.insertDurable(key, row, { cap: ROW_CAP, oldestTerminalKey: oldestTerminalRowKey })
+      enqueueDispatch()
+      return row
+    },
+
+    async enqueue(input) {
+      const { sentinelId, event, stamp } = input
       const key = rowKey(sentinelId, event.id)
       const existing = rows.get(key)
       if (existing) {
@@ -358,13 +402,14 @@ export function createSentinelWebhookOutbox(opts: SentinelWebhookOutboxOptions):
         return undefined
       }
 
-      const envelope = toWebhookEnvelope(event)
+      const envelope = { ...toWebhookEnvelope(event), cursor: stamp?.cursor ?? null }
       const row: PersistedOutboxRow = {
         sentinelId,
         requestId: webhookRequestId(sentinelId, event.id),
         eventId: event.id,
         bodyBytes: Buffer.from(sentinelPlatform().webhookDelivery.serializeEnvelope(envelope)).toString("base64"),
-        cursor: null,
+        cursor: envelope.cursor,
+        ...(stamp?.seq !== undefined ? { seq: stamp.seq } : {}),
         deliveryState: { attempts: 0 },
         status: "pending",
         createdAt: nowMs(),

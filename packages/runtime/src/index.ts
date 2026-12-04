@@ -286,6 +286,7 @@ import {
 } from "./mcp-events/adapter.js"
 import { createPollJournal } from "./mcp-events/poll-journal.js"
 import { createPollLeaseManager } from "./mcp-events/poll-lease.js"
+import { createWebhookCursors } from "./mcp-events/webhook-cursor.js"
 import { createStreamSlots, openEventsStream, type EventsStreamInput } from "./mcp-events/stream.js"
 import type { EventsStreamHandler } from "./mcp-modern/index.js"
 import type { Principal } from "./mcp-events/events-registry.js"
@@ -3001,6 +3002,16 @@ export async function createGateway(
   } catch {
     // A purge failure must never block boot; the next read trims on demand.
   }
+  // Webhook subscriptions share that journal: cursor in each delivery, replay from a cursor on subscribe.
+  const webhookCursors = createWebhookCursors({
+    journal: pollJournal,
+    file: join(process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"), "mcp-events", "webhook-bindings.json"),
+    outbox: {
+      rows: () => sentinelRuntime.webhookOutbox.rows(),
+      enqueueReplay: input => sentinelRuntime.webhookOutbox.enqueueReplay(input),
+    },
+  })
+  webhookCursors.prune(id => sentinelStore.get(id) !== undefined)
   // `events/stream`: a third read of the same journal (same leases, same cursor format), capped process-wide.
   const eventsStreamSlots = createStreamSlots()
   const eventsStreamFor = (principal: Principal): EventsStreamHandler => ({
@@ -3023,6 +3034,7 @@ export async function createGateway(
         principal,
         store: sentinelStore,
         resolveProvider: resolveSentinelProviderResolved,
+        webhook: webhookCursors,
       }),
     unsubscribe: (params: Record<string, unknown>) =>
       eventsUnsubscribe(params as unknown as EventsUnsubscribeInput, {
@@ -3030,6 +3042,7 @@ export async function createGateway(
         store: sentinelStore,
         resolveProvider: resolveSentinelProviderResolved,
         tombstones: sentinelRuntime.cancelTombstones,
+        webhook: webhookCursors,
       }),
     ...(pollEnabled
       ? {
@@ -4467,6 +4480,14 @@ export async function createGateway(
     apply: () => deliveryApply.current,
     registry: { sendMessage: sessions.sendMessage },
     resolveProvider: resolveSentinelProviderResolved,
+    webhookStamp: (id, event) => {
+      try {
+        return webhookCursors.stamp(id, event)
+      } catch {
+        // A journal failure must not stop delivery: the envelope goes out with `cursor: null`.
+        return undefined
+      }
+    },
     isSessionAlive,
     restartSession: restartSentinelSession,
     sessionInfo: id => {
