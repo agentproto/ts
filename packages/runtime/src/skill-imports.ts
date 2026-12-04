@@ -440,8 +440,8 @@ export interface ImportSkillResult {
 export interface ImportSkillInput {
   sourcePath: string
   alias?: string
-  /** Gateway access class; omitted keeps the one of a prior entry with the same id. */
-  access?: SkillAccess
+  /** Gateway access class; omitted keeps the one of a prior entry with the same id, `null` clears it. */
+  access?: SkillAccess | null
 }
 
 /** True when `child` is `parent` itself or sits inside it. */
@@ -526,7 +526,7 @@ export async function importSkill(
     const dest = skillImportDir(name, root)
     await copySkillDir(sourcePath, dest)
     const sha = await computeSkillDirSha(dest)
-    const access = input.access ?? config.imports.find(e => e.id === name)?.access
+    const access = input.access === null ? undefined : (input.access ?? config.imports.find(e => e.id === name)?.access)
     const entry: ImportedSkillEntry = {
       id: name,
       alias,

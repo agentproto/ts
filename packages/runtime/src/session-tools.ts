@@ -4032,11 +4032,13 @@ export function registerSessionTools(
         ),
       access: z
         .enum(["read", "write", "approve"])
+        .nullable()
         .optional()
         .describe(
           "Who sees the skill on the /mcp gateway: `read` every caller, " +
-            "`write`/`approve` only an agent that lists `skill://<id>/SKILL.md` in its " +
-            "AGENT.md allow list. Omitted: not served there (re-import keeps the prior class)."
+            "`write`/`approve` only an agent that lists `skill.<id>` in the " +
+            "allow list of its agentproto tools item. Omitted: not served there " +
+            "(re-import keeps the prior class); null clears it."
         ),
     },
     async input => {
@@ -4044,7 +4046,7 @@ export function registerSessionTools(
         const { entry } = await importSkill({
           sourcePath: input.path,
           ...(input.alias ? { alias: input.alias } : {}),
-          ...(input.access ? { access: input.access } : {}),
+          ...(input.access !== undefined ? { access: input.access } : {}),
         })
         return {
           content: [{ type: "text", text: JSON.stringify(entry) }],

@@ -16,6 +16,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { MODERN_PROTOCOL_VERSION } from "../mcp-modern/index.js"
+import { loadAgentManifestDefaults } from "../spawn-agent-manifest.js"
 import { aip53SkillFilter, createSkillsCatalog, registerServedSkills } from "../mcp-modern/skills.js"
 import { importSkill, resyncImportedSkill, loadImportedSkills, saveImportedSkills } from "../skill-imports.js"
 
@@ -321,7 +322,7 @@ describe("skills catalog (unit)", () => {
   })
 
   describe("per-caller filter (AIP-53 access classes)", () => {
-    const optedIn = { sessionId: "s-writer", optIn: ["skill://secret/SKILL.md"] }
+    const optedIn = { sessionId: "s-writer", optIn: ["skill.secret"] }
     const plain = { sessionId: "s-plain", optIn: [] as string[] }
     const names = (r: Json) => r.skills.map((s: Json) => s.frontmatter.name)
 
@@ -331,7 +332,7 @@ describe("skills catalog (unit)", () => {
         await writeSkill(join(work, `src-${n}`), n, "", { "extra.md": `extra of ${n}` })
         await importSkill({ sourcePath: join(work, `src-${n}`), ...(access ? { access } : {}) }, paths())
       }
-      const catalogFor = (caller?: typeof optedIn) => createSkillsCatalog({ ...paths(), callerFilter: aip53SkillFilter, ...(caller ? { caller } : {}) })
+      const catalogFor = (caller?: { sessionId: string; optIn?: string[] | undefined }) => createSkillsCatalog({ ...paths(), callerFilter: aip53SkillFilter, ...(caller ? { caller } : {}) })
       return catalogFor
     }
 
@@ -341,7 +342,7 @@ describe("skills catalog (unit)", () => {
         expect(names((await catalogFor(plain).list({})) as Json)).toEqual(["open"])
         expect(names((await catalogFor(optedIn).list({})) as Json)).toEqual(["open", "secret"])
         expect(names((await catalogFor().list({})) as Json)).toEqual(["open"])
-        const both = { sessionId: "s-both", optIn: ["skill://secret/SKILL.md", "skill://gate/SKILL.md"] }
+        const both = { sessionId: "s-both", optIn: ["skill.secret", "skill.gate"] }
         expect(names((await catalogFor(both).list({})) as Json)).toEqual(["open", "secret", "gate"])
       } finally {
         await cleanup()
@@ -363,7 +364,7 @@ describe("skills catalog (unit)", () => {
           expect(hidden?.message.replace("secret", "X")).toBe(unknown?.message.replace("nope", "X"))
         }
         // the skill without a class is hidden even from an agent that names it
-        const named = catalogFor({ sessionId: "s", optIn: ["skill://unset/SKILL.md"] })
+        const named = catalogFor({ sessionId: "s", optIn: ["skill.unset"] })
         await expect(named.get({ uri: "skill://unset/SKILL.md" })).rejects.toThrow(/unknown skill/)
         // the permitted agent reads it, and the digest is the one of the bytes
         const ok = (await catalogFor(optedIn).read(new URL("skill://secret/extra.md"))) as { text: string }
@@ -375,11 +376,39 @@ describe("skills catalog (unit)", () => {
       }
     })
 
-    it("keeps the class on a re-import and on resync, and drops an unknown class value", async () => {
+    it("honours an opt-in written in a real AGENT.md (schema-valid allow name)", async () => {
+      const catalogFor = await rig()
+      try {
+        const dir = join(work, ".agents", "writer")
+        await mkdir(dir, { recursive: true })
+        const agent = (allow: string) =>
+          `---\nschema: agent/v1\nid: writer\ndescription: d\nmodel: m\ntools:\n  - kind: mcp\n    server: agentproto\n    allow: [${allow}]\n---\nBody.\n`
+        await writeFile(join(dir, "AGENT.md"), agent("skill.secret"))
+        const loaded = await loadAgentManifestDefaults(join(dir, "AGENT.md"), { adapter: "opencode", resolveAgentAdapter: (async () => ({}) as never) as never })
+        expect(loaded.ok).toBe(true)
+        const optIn = loaded.ok ? loaded.defaults.exposedToolOptIn : undefined
+        expect(optIn).toEqual(["skill.secret"])
+        expect(names((await catalogFor({ sessionId: "from-manifest", optIn }).list({})) as Json)).toEqual(["open", "secret"])
+        // the old URI form is not a valid allow name: the manifest is rejected, nothing is granted
+        await writeFile(join(dir, "AGENT.md"), agent("skill://secret/SKILL.md"))
+        const bad = await loadAgentManifestDefaults(join(dir, "AGENT.md"), { adapter: "opencode", resolveAgentAdapter: (async () => ({}) as never) as never })
+        expect(bad.ok).toBe(false)
+      } finally {
+        await cleanup()
+      }
+    })
+
+    it("keeps the class on a re-import and on resync, clears it with null, and drops an unknown class value", async () => {
       await setup(["keep"], {}, "write")
       try {
         await importSkill({ sourcePath: join(work, "src-keep") }, paths())
         expect((await loadImportedSkills(paths().registryPath)).imports[0]?.access).toBe("write")
+        await writeFile(join(work, "src-keep", "more.md"), "more")
+        await resyncImportedSkill("keep", paths())
+        expect((await loadImportedSkills(paths().registryPath)).imports[0]?.access).toBe("write")
+        await importSkill({ sourcePath: join(work, "src-keep"), access: null }, paths())
+        expect((await loadImportedSkills(paths().registryPath)).imports[0]?.access).toBeUndefined()
+        await importSkill({ sourcePath: join(work, "src-keep"), access: "write" }, paths())
         const config = await loadImportedSkills(paths().registryPath)
         await saveImportedSkills({ ...config, imports: [{ ...config.imports[0]!, access: "root" as never }] }, paths().registryPath)
         expect((await loadImportedSkills(paths().registryPath)).imports[0]?.access).toBeUndefined()

@@ -80,13 +80,17 @@ export interface SkillFilterTarget {
 
 export type SkillCallerFilter = (caller: SkillCaller | undefined, skill: SkillFilterTarget) => boolean
 
-/** The opt-in name of a skill, matched exactly against the caller's AGENT.md allow list. */
-export const skillOptInName = (id: string): string => skillUri(id, SKILL_FILE)
+/**
+ * The opt-in name of a skill: `skill.<name>`, listed in the `allow` of the
+ * agent's `{ kind: mcp, server: agentproto }` tools item (a valid AIP-42 name)
+ * and matched exactly, no wildcard.
+ */
+export const skillOptInName = (id: string): string => `skill.${id}`
 
 /**
  * AIP-53 access classes applied to skills. No class: hidden from everyone
  * (nothing is listed without opt-in). `read`: every caller. `write` and
- * `approve`: only a caller session whose AGENT.md opted in to the skill URI;
+ * `approve`: only a caller session whose AGENT.md opted in to `skill.<name>`;
  * an anonymous caller only ever sees `read`.
  */
 export const aip53SkillFilter: SkillCallerFilter = (caller, skill) => {
@@ -380,7 +384,7 @@ export function createSkillsCatalog(options: SkillsCatalogOptions = {}): SkillsC
 
 /** Mount the extension on one per-request server. */
 export function registerServedSkills(server: McpServer, options: SkillsCatalogOptions = {}): SkillsCatalog {
-  const catalog = createSkillsCatalog({ callerFilter: aip53SkillFilter, ...options })
+  const catalog = createSkillsCatalog({ ...options, callerFilter: options.callerFilter ?? aip53SkillFilter })
   registerSkillsMethods(server, catalog)
   return catalog
 }
