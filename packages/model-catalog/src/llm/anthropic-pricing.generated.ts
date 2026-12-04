@@ -1,4 +1,4 @@
-// GENERATED FILE — do not edit; regenerate with scripts/catalog-sync/sync-anthropic.mjs (data: live api.anthropic.com/v1/models + platform.claude.com pricing page, OpenRouter fallback per row, synced 2026-11-30T17:47:15.207Z)
+// GENERATED FILE — do not edit; regenerate with scripts/catalog-sync/sync-anthropic.mjs (data: live api.anthropic.com/v1/models + platform.claude.com pricing page, OpenRouter fallback per row, synced 2026-12-03T22:44:20.088Z)
 
 export const ANTHROPIC_GENERATED_PRICING = {
   "claude-fable-5": { inputPer1M: 10, outputPer1M: 50, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, priceSource: "anthropic", vendor: "anthropic", provider: "anthropic" },
@@ -14,8 +14,6 @@ export const ANTHROPIC_GENERATED_PRICING = {
   "claude-opus-4-8": { inputPer1M: 5, outputPer1M: 25, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, priceSource: "anthropic", vendor: "anthropic", provider: "anthropic" },
   "claude-opus-5": { inputPer1M: 5, outputPer1M: 25, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, priceSource: "anthropic", vendor: "anthropic", provider: "anthropic" },
   "claude-opus-5-5": { inputPer1M: 4, outputPer1M: 20, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25, priceSource: "anthropic", vendor: "anthropic", provider: "anthropic" },
-  "claude-sonnet-4-5": { inputPer1M: 3, outputPer1M: 15, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, priceSource: "anthropic", vendor: "anthropic", provider: "anthropic" },
-  "claude-sonnet-4-5-20250929": { inputPer1M: 3, outputPer1M: 15, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, priceSource: "anthropic", vendor: "anthropic", provider: "anthropic" },
   "claude-sonnet-4-6": { inputPer1M: 3, outputPer1M: 15, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, priceSource: "anthropic", vendor: "anthropic", provider: "anthropic" },
   "claude-sonnet-5": { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, priceSource: "anthropic", vendor: "anthropic", provider: "anthropic" },
   "claude-sonnet-5-5": { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25, priceSource: "anthropic", vendor: "anthropic", provider: "anthropic" },

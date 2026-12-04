@@ -202,9 +202,13 @@ describe("toAuthDescriptor", () => {
     const descriptor = toAuthDescriptor(resolved.handle)
     expect(descriptor.modelDerivedApiKey).toBe(true)
     expect(descriptor.modelProviders).toBeDefined()
-    expect(descriptor.modelProviders?.["anthropic/claude-sonnet-4-5"]).toBe("anthropic")
-    expect(descriptor.modelProviders?.["openai/gpt-5"]).toBe("openai")
-    expect(descriptor.modelProviders?.["openrouter/anthropic/claude-fable-5"]).toBe("openrouter")
+    // No model id is pinned: the allowed list follows the pinned catalog.
+    // A `<provider>/<model>` id for a first-party vendor maps to that vendor.
+    const entries = Object.entries(descriptor.modelProviders ?? {})
+    expect(entries.length).toBeGreaterThan(0)
+    const firstParty = entries.filter(([id]) => ["anthropic", "openai", "openrouter"].includes(id.split("/")[0]!))
+    expect(firstParty.length).toBeGreaterThan(0)
+    for (const [id, provider] of firstParty) expect(provider, id).toBe(id.split("/")[0])
   })
 
   it("drops unrecognized provider strings instead of guessing", () => {

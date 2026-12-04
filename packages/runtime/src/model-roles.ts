@@ -85,13 +85,13 @@ export const MODEL_ROLE_PRESETS: Readonly<Record<string, ModelRolePreset>> = {
   "go-free": {
     description: "OpenCode Go free model (beam) for every review: zero cost, spawned on the opencode adapter.",
     roles: {
-      "review.small": "opencode-go/beam-free",
-      "review.large": "opencode-go/beam-free",
+      "review.small": "opencode-go/beam-contributor",
+      "review.large": "opencode-go/beam-contributor",
     },
   },
   "free-sonnet": {
     description: "OpenCode Go free model for small residuals, Sonnet for large ones and retries.",
-    roles: { "review.small": "opencode-go/beam-free", "review.large": "claude-sonnet-5-5" },
+    roles: { "review.small": "opencode-go/beam-contributor", "review.large": "claude-sonnet-5-5" },
   },
 }
 

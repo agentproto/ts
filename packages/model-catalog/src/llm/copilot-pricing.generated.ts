@@ -1,7 +1,7 @@
 // GENERATED FILE — do not edit; regenerate with scripts/catalog-sync/sync-copilot.mjs
 // (ids + pricing: github/docs data/tables/copilot/models-and-pricing.yml + the
 // promo footnotes of models-and-pricing.md, i.e. GitHub Copilot's own price list;
-// ids are Copilot's spelling, e.g. dotted "claude-sonnet-5.5". synced 2026-11-30T17:47:15.370Z)
+// ids are Copilot's spelling, e.g. dotted "claude-sonnet-5.5". synced 2026-12-03T22:44:20.242Z)
 // `promo`: the row carries the PROMOTIONAL price; `promo.then` is the standard
 // price from `promo.until` on (see effectivePricing in catalog.ts).
 
@@ -18,8 +18,8 @@ export const COPILOT_GENERATED_PRICING = {
   "claude-sonnet-5": { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, priceSource: "github-copilot", vendor: "anthropic" },
   "claude-sonnet-5.5": { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25, priceSource: "github-copilot", vendor: "anthropic" },
   "gemini-3.8-flash": { inputPer1M: 0.75, outputPer1M: 3.75, cacheReadMultiplier: 0.1, promo: { until: "2026-12-31" }, priceSource: "github-copilot", vendor: "google" },
-  "gemini-4-argon": { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.05, promo: { until: "2026-12-01" }, priceSource: "github-copilot", vendor: "google" },
-  "gemini-4-carbon": { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.05, promo: { until: "2026-12-01", then: { inputPer1M: 4, outputPer1M: 20, cacheReadMultiplier: 0.05 } }, priceSource: "github-copilot", vendor: "google" },
+  "gemini-4-argon": { inputPer1M: 4, outputPer1M: 20, cacheReadMultiplier: 0.05, priceSource: "github-copilot", vendor: "google" },
+  "gemini-4-carbon": { inputPer1M: 4, outputPer1M: 20, cacheReadMultiplier: 0.05, priceSource: "github-copilot", vendor: "google" },
   "gemini-4-hydrogen": { inputPer1M: 1.5, outputPer1M: 7.5, cacheReadMultiplier: 0.05, priceSource: "github-copilot", vendor: "google" },
   "gemini-4-neon": { inputPer1M: 3, outputPer1M: 15, cacheReadMultiplier: 0.05, priceSource: "github-copilot", vendor: "google" },
   "gpt-5.3-codex": { inputPer1M: 1.75, outputPer1M: 14, cacheReadMultiplier: 0.1, priceSource: "github-copilot", vendor: "openai" },

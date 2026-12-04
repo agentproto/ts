@@ -1,4 +1,8 @@
 {
+  "black-forest-labs/flux-3-1-image": {
+    "hash": "3937b2206abd902a7e79631d035b3785f380ea4c783e58f8dd68185ffc99a011",
+    "fetchedAt": "2026-12-03"
+  },
   "black-forest-labs/flux-3-image": {
     "hash": "88425a4ba5c20512aa23d3192111bbc06f0d46381a400d732e1fdf46d0c3ce28",
     "fetchedAt": "2026-11-02"
@@ -119,20 +123,8 @@
     "hash": "de00a558ffeeb3b579f43797dc2f04cad0d1fddf6c6402058d56dccd6aa9e824",
     "fetchedAt": "2026-11-02"
   },
-  "openai/gpt-5-image-mini": {
-    "hash": "feab1713a10596acc72475578ef6455d1bab18d03bbeafd8d4b23043439b9dd4",
-    "fetchedAt": "2026-11-02"
-  },
   "openai/gpt-5.4-image-2": {
     "hash": "e8c8659d2f21bb7d62d2f9dbd0993dd85b2c5ae3d8282b671b16e93dd4366ad3",
-    "fetchedAt": "2026-11-02"
-  },
-  "openai/gpt-image-1": {
-    "hash": "de00a558ffeeb3b579f43797dc2f04cad0d1fddf6c6402058d56dccd6aa9e824",
-    "fetchedAt": "2026-11-02"
-  },
-  "openai/gpt-image-1-mini": {
-    "hash": "feab1713a10596acc72475578ef6455d1bab18d03bbeafd8d4b23043439b9dd4",
     "fetchedAt": "2026-11-02"
   },
   "openai/gpt-image-2": {
@@ -170,6 +162,10 @@
   "qwen/qwen-image-3-pro": {
     "hash": "d931f861318d02f4070d77351cc2256ca68f56efbf2921a57cee3635f1c1f1ce",
     "fetchedAt": "2026-11-02"
+  },
+  "recraft/recraft-v2": {
+    "hash": "223be095a4f4c1174adf1095f02dea27e0e6b0468e5590c08e78c0bbf58ec926",
+    "fetchedAt": "2026-12-03"
   },
   "recraft/recraft-v3": {
     "hash": "d931f861318d02f4070d77351cc2256ca68f56efbf2921a57cee3635f1c1f1ce",

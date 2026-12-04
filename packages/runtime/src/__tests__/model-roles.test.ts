@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { resolveLlmModelRoute } from "@agentproto/model-catalog/route-identity"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -99,17 +100,23 @@ describe("model role presets", () => {
     for (const [role, model] of Object.entries(MODEL_ROLE_PRESETS.opus!.roles)) expect(DEFAULT_MODEL_ROLES[role]).toBe(model)
   })
 
-  it("every preset id is in the model catalog and free presets only use -free ids", () => {
+  it("every preset id is in the model catalog and free presets only use zero-price models", () => {
     for (const [name, preset] of Object.entries(MODEL_ROLE_PRESETS)) {
       for (const model of Object.values(preset.roles)) {
         expect(isKnownModelId(model), `${name}: ${model}`).toBe(true)
-        if (model.startsWith("opencode")) expect(model.endsWith("-free"), `${name}: ${model}`).toBe(true)
+        // "Free" is a catalog fact (price 0), not a naming convention: the
+        // free model's id changes across catalog syncs.
+        if (model.startsWith("opencode")) {
+          const price = resolveLlmModelRoute(model)?.pricing
+          expect(price, `${name}: ${model}`).toBeDefined()
+          expect([price!.inputPer1M, price!.outputPer1M], `${name}: ${model}`).toEqual([0, 0])
+        }
       }
     }
   })
 
   it("adapterForModelId: opencode ids need opencode (even opencode-go/claude-*), bare claude-* needs claude-code", () => {
-    expect(adapterForModelId("opencode-go/beam-free")).toBe("opencode")
+    expect(adapterForModelId("opencode-go/claude-haiku-5-5")).toBe("opencode")
     expect(adapterForModelId("opencode/big-pickle")).toBe("opencode")
     expect(adapterForModelId("opencode-go/claude-haiku-5-5")).toBe("opencode")
     expect(adapterForModelId("claude-haiku-5-5")).toBe("claude-code")
@@ -231,8 +238,8 @@ describe("model_roles tool + config_set", () => {
     const fromConfig = await modelRoles({ roles: ["review.small", "review.large"] }, { loadCfg: load, resolveRoot: async () => undefined })
     expect(fromConfig.preset).toBe("go-free")
     expect(fromConfig.models).toEqual({
-      "review.small": "opencode-go/beam-free",
-      "review.large": "opencode-go/beam-free",
+      "review.small": MODEL_ROLE_PRESETS["go-free"]!.roles["review.small"],
+      "review.large": MODEL_ROLE_PRESETS["go-free"]!.roles["review.small"],
     })
     expect(fromConfig.adapters).toEqual({ "review.small": "opencode", "review.large": "opencode" })
 

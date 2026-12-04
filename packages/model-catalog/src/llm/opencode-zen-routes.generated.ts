@@ -20,13 +20,6 @@
 import type { LLMPricing } from "./catalog.js"
 
 export const OPENCODE_ZEN_ROUTES: Record<string, LLMPricing> = {
-  "opencode/beam-free": {
-    inputPer1M: 0,
-    outputPer1M: 0,
-    addedAt: "2026-10-05",
-    vendor: "opencode",
-    provider: "opencode",
-  },
   "opencode/big-pickle": {
     inputPer1M: 0,
     outputPer1M: 0,
@@ -548,14 +541,6 @@ export const OPENCODE_ZEN_ROUTES: Record<string, LLMPricing> = {
     outputPer1M: 0,
     addedAt: "2026-11-06",
     vendor: "opencode",
-    provider: "opencode",
-  },
-  "opencode/kimi-k2.7-code": {
-    inputPer1M: 0.95,
-    outputPer1M: 4,
-    cacheReadMultiplier: 0.2,
-    addedAt: "2026-06-12",
-    vendor: "moonshotai",
     provider: "opencode",
   },
   "opencode/kimi-k3": {

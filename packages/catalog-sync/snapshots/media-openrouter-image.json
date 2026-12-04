@@ -1,9 +1,101 @@
 {
   "data": [
     {
+      "id": "recraft/recraft-v2",
+      "canonical_slug": "recraft/recraft-v2-20261203",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "Recraft: Recraft V2",
+      "created": 1796334893,
+      "description": "Recraft V2 is an earlier-generation, lower-cost image generation model from Recraft. It takes text input and produces raster image output across multiple aspect ratios. Supports the following `image_config` parameters: `style`...",
+      "context_length": 65536,
+      "architecture": {
+        "modality": "text->image",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "image"
+        ],
+        "tokenizer": "Other",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0",
+        "image_token": "0.00000526946107784431",
+        "image_output": "0.00000526946107784431"
+      },
+      "top_provider": {
+        "context_length": 65536,
+        "max_completion_tokens": 58982,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/recraft/recraft-v2-20261203/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/images"
+      ]
+    },
+    {
+      "id": "black-forest-labs/flux-3-1-image",
+      "canonical_slug": "black-forest-labs/flux-3-1-image-20261203",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "Black Forest Labs: FLUX 3.1 Image",
+      "created": 1796323632,
+      "description": "FLUX 3.1 Image is Black Forest Labs' image generation and editing model. It supports text-to-image and multi-reference editing with up to 10 input images, across six resolution tiers from 1K...",
+      "context_length": 46864,
+      "architecture": {
+        "modality": "text+image->image",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "output_modalities": [
+          "image"
+        ],
+        "tokenizer": "Other",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0",
+        "image_token": "0.00000179640718562874",
+        "image_output": "0.00000179640718562874"
+      },
+      "top_provider": {
+        "context_length": 46864,
+        "max_completion_tokens": 42177,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "seed"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/black-forest-labs/flux-3-1-image-20261203/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/images"
+      ]
+    },
+    {
       "id": "microsoft/mai-image-2.7-flash",
       "canonical_slug": "microsoft/mai-image-2.7-flash-20261117",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Microsoft AI: MAI-Image-2.7 Flash",
       "created": 1794938265,
       "description": "MAI-Image-2.7 Flash is the lower-latency, lower-cost member of the [MAI-Image-2.7](/microsoft/mai-image-2.7) family from Microsoft AI, built for latency-sensitive, high-throughput image generation and editing at comparable quality to the precision tier. It...",
@@ -52,15 +144,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1376,
-            "win_rate": 56.3,
+            "elo": 1377,
+            "win_rate": 56.5,
             "rank": 3
           },
           {
             "arena": "models",
             "category": "imageediting",
             "elo": 1321,
-            "win_rate": 60.6,
+            "win_rate": 60.7,
             "rank": 3
           }
         ]
@@ -70,6 +162,7 @@
       "id": "microsoft/mai-image-2.7",
       "canonical_slug": "microsoft/mai-image-2.7-20261117",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Microsoft AI: MAI-Image-2.7",
       "created": 1794938261,
       "description": "MAI-Image-2.7 is an image generation and editing model from Microsoft AI, the precision tier of the MAI-Image-2.7 family alongside the faster [MAI-Image-2.7 Flash](/microsoft/mai-image-2.7-flash). It is suited for design-ready visuals and...",
@@ -125,8 +218,8 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1336,
-            "win_rate": 62.7,
+            "elo": 1339,
+            "win_rate": 63.2,
             "rank": 1
           }
         ]
@@ -136,6 +229,7 @@
       "id": "recraft/recraft-v4.1-flash-v2",
       "canonical_slug": "recraft/recraft-v4.1-flash-v2-20261113",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4.1 Flash V2",
       "created": 1794608385,
       "description": "Recraft V4.1 Flash V2 is a text-to-image model from Recraft, an updated version of [Recraft V4.1 Flash](/recraft/recraft-v4.1-flash) in the speed tier of the V4.1 family. It is suited for rapid...",
@@ -179,6 +273,7 @@
       "id": "tencent/hy-world-2.1-panorama",
       "canonical_slug": "tencent/hy-world-2.1-panorama-20261112",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Tencent: HY-World 2.1 Panorama",
       "created": 1794608245,
       "description": "HY-World 2.1 Panorama is a 360-degree panorama generation model from Tencent, part of the Hunyuan World family. It turns a single text prompt into one high-resolution equirectangular panorama suitable for...",
@@ -222,6 +317,7 @@
       "id": "bytedance-seed/seedream-5-5",
       "canonical_slug": "bytedance-seed/seedream-5-5-20261112",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "ByteDance Seed: Seedream 5.5",
       "created": 1794517601,
       "description": "Seedream 5.5 is an image generation and editing model from ByteDance Seed. It is suited for creating images from text prompts and for editing or combining existing images, using up...",
@@ -272,6 +368,7 @@
       "id": "minimax/minimax-h3-image-highspeed",
       "canonical_slug": "minimax/minimax-h3-image-highspeed-20261110",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "MiniMax: MiniMax H3 Image Highspeed",
       "created": 1794363447,
       "description": "MiniMax H3 Image Highspeed is the faster version of MiniMax's H3 Image model. It takes the same inputs and limits as MiniMax H3 Image: it creates images from text prompts...",
@@ -320,6 +417,7 @@
       "id": "minimax/minimax-h3-image",
       "canonical_slug": "minimax/minimax-h3-image-20261110",
       "hugging_face_id": "MiniMaxAI/MiniMax-H3-Image",
+      "is_open_weight": true,
       "name": "MiniMax: MiniMax H3 Image",
       "created": 1794340143,
       "description": "MiniMax H3 Image is MiniMax's image generation and editing model. It creates images from text prompts and edits or composes images from 1 to 16 reference images, with output up...",
@@ -368,6 +466,7 @@
       "id": "openai/gpt-image-2.6-sunburst",
       "canonical_slug": "openai/gpt-image-2.6-sunburst-20261104",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "OpenAI: GPT Image 2.6 Sunburst",
       "created": 1793835357,
       "description": "GPT Image 2.6 Sunburst is OpenAI's image generation and editing model optimized for detail: dense compositions, text-heavy layouts, and edits that keep details consistent from one edit to the next...",
@@ -388,7 +487,6 @@
         "prompt": "0.000008",
         "completion": "0.000008",
         "image_output": "0.00003",
-        "web_search": "0.01",
         "input_cache_read": "0.000002",
         "input_cache_write": "0.00001"
       },
@@ -419,6 +517,7 @@
       "id": "openai/gpt-image-2.6-flare",
       "canonical_slug": "openai/gpt-image-2.6-flare-20261104",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "OpenAI: GPT Image 2.6 Flare",
       "created": 1793835351,
       "description": "GPT Image 2.6 Flare is OpenAI's image generation and editing model optimized for speed: fast iteration and interactive text-to-image and image-to-image workflows, generating about 50% faster than GPT Image 2.5....",
@@ -439,7 +538,6 @@
         "prompt": "0.000008",
         "completion": "0.000008",
         "image_output": "0.00003",
-        "web_search": "0.01",
         "input_cache_read": "0.000002",
         "input_cache_write": "0.00001"
       },
@@ -470,6 +568,7 @@
       "id": "sourceful/riverflow-v2.6-pro",
       "canonical_slug": "sourceful/riverflow-v2.6-pro-20261029",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Sourceful: Riverflow V2.6 Pro",
       "created": 1793289528,
       "description": "Riverflow 2.6 Pro is the flagship model of Sourceful's Riverflow 2.6 lineup, a unified text-to-image and image-to-image family that treats generation as a production workflow: an integrated reasoning model plans...",
@@ -535,6 +634,7 @@
       "id": "qwen/qwen-image-2.1-turbo",
       "canonical_slug": "qwen/qwen-image-2.1-turbo-20261016",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Qwen: Qwen Image 2.1 Turbo",
       "created": 1792194104,
       "description": "Qwen Image 2.1 Turbo is the fast, lower-cost tier of the Qwen Image 2.1 series from Qwen, for image generation and editing where throughput and price matter more than peak...",
@@ -587,6 +687,7 @@
       "id": "qwen/qwen-image-2.1-pro",
       "canonical_slug": "qwen/qwen-image-2.1-pro-20261016",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Qwen: Qwen Image 2.1 Pro",
       "created": 1792194075,
       "description": "Qwen Image 2.1 Pro is an image generation and editing model from Qwen, the higher-quality tier of the Qwen Image 2.1 series. Choose it over Qwen Image 2.1 Turbo when...",
@@ -639,6 +740,7 @@
       "id": "krea/k3-edit",
       "canonical_slug": "krea/k3-edit-20260914",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Krea: K3 Edit",
       "created": 1792103728,
       "description": "Krea K3 Edit is an image-to-image editing model from Krea. It takes one to eight reference images plus a text prompt and returns a single edited image, following instructions that...",
@@ -684,6 +786,7 @@
       "id": "black-forest-labs/flux-3-image-klein",
       "canonical_slug": "black-forest-labs/flux-3-image-klein-20261015",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Black Forest Labs: FLUX 3 Image Klein",
       "created": 1792083863,
       "description": "FLUX 3 Image Klein is an open-weights image generation and editing model from Black Forest Labs. It is suited for text-to-image, multi-reference editing that keeps characters and subjects consistent across...",
@@ -730,6 +833,7 @@
       "id": "google/gemini-nano-banana-2.1",
       "canonical_slug": "google/gemini-nano-banana-2.1-20261006",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Google: Nano Banana 2.1",
       "created": 1791300825,
       "description": "Nano Banana 2.1 (Gemini Nano Banana 2.1) is Google's image generation and editing model on the Flash tier, succeeding Nano Banana 2 and Nano Banana Pro. It improves product recontextualization,...",
@@ -801,6 +905,7 @@
       "id": "tencent/hy-image-v3.5-preview",
       "canonical_slug": "tencent/hy-image-v3.5-preview-20260922",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Tencent: Hy Image 3.5 Preview",
       "created": 1791232017,
       "description": "Hy Image 3.5 Preview is a unified image generation and editing model from Tencent. It handles text-to-image, image-to-image, and multi-turn editing through one endpoint, taking up to 20 reference images...",
@@ -845,6 +950,7 @@
       "id": "bytedance-seed/seedream-5-0-flash",
       "canonical_slug": "bytedance-seed/seedream-5-0-flash-20261001",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "ByteDance Seed: Seedream 5.0 Flash",
       "created": 1790889880,
       "description": "Seedream 5.0 Flash is an image generation and editing model from ByteDance Seed. It is the fast, cost-efficient tier of the Seedream 5.0 family, suited for high-volume production and interactive...",
@@ -895,6 +1001,7 @@
       "id": "black-forest-labs/flux-3-image",
       "canonical_slug": "black-forest-labs/flux-3-image-20261001",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Black Forest Labs: FLUX 3 Image",
       "created": 1790885807,
       "description": "FLUX.3 Image is Black Forest Labs' flagship image generation and editing model. It handles text-to-image and multi-reference editing with up to 10 input images, and renders at fixed resolution tiers...",
@@ -941,6 +1048,7 @@
       "id": "recraft/recraft-v4.1-flash",
       "canonical_slug": "recraft/recraft-v4.1-flash-20260923",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4.1 Flash",
       "created": 1790177946,
       "description": "Recraft V4.1 Flash is a text-to-image model from Recraft, the speed and cost tier of the V4.1 family. It generates ~1K raster images in about 1.5 seconds end to end,...",
@@ -984,6 +1092,7 @@
       "id": "openai/gpt-image-2.5-sunburst",
       "canonical_slug": "openai/gpt-image-2.5-sunburst-20260908",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "OpenAI: GPT Image 2.5 Sunburst",
       "created": 1788916368,
       "description": "GPT Image 2.5 Sunburst is an image generation and editing model from OpenAI, positioned as the precision-oriented tier of the GPT Image 2.5 series. It is suited to detailed creative...",
@@ -1004,7 +1113,6 @@
         "prompt": "0.000008",
         "completion": "0.000008",
         "image_output": "0.00003",
-        "web_search": "0.01",
         "input_cache_read": "0.000002"
       },
       "top_provider": {
@@ -1034,6 +1142,7 @@
       "id": "openai/gpt-image-2.5-flare",
       "canonical_slug": "openai/gpt-image-2.5-flare-20260908",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "OpenAI: GPT Image 2.5 Flare",
       "created": 1788916350,
       "description": "GPT Image 2.5 Flare is an image generation and editing model from OpenAI, positioned as the speed-oriented tier of the GPT Image 2.5 series. It is suited to high-volume everyday...",
@@ -1054,7 +1163,6 @@
         "prompt": "0.000008",
         "completion": "0.000008",
         "image_output": "0.00003",
-        "web_search": "0.01",
         "input_cache_read": "0.000002"
       },
       "top_provider": {
@@ -1084,6 +1192,7 @@
       "id": "microsoft/mai-image-2.6",
       "canonical_slug": "microsoft/mai-image-2.6-20260904",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Microsoft AI: MAI-Image-2.6",
       "created": 1788550742,
       "description": "MAI-Image-2.6 is an image generation and editing model from Microsoft AI, the precision tier of the MAI-Image-2.6 family alongside the faster [MAI-Image-2.6 Flash](/microsoft/mai-image-2.6-flash). It is suited for design-ready visuals and...",
@@ -1139,15 +1248,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1364,
-            "win_rate": 58.7,
+            "elo": 1365,
+            "win_rate": 58.5,
             "rank": 4
           },
           {
             "arena": "models",
             "category": "imageediting",
             "elo": 1274,
-            "win_rate": 51,
+            "win_rate": 51.3,
             "rank": 6
           },
           {
@@ -1164,6 +1273,7 @@
       "id": "microsoft/mai-image-2.6-flash",
       "canonical_slug": "microsoft/mai-image-2.6-flash-20260904",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Microsoft AI: MAI-Image-2.6 Flash",
       "created": 1788550735,
       "description": "MAI-Image-2.6 Flash is the lower-latency, lower-cost member of the [MAI-Image-2.6](/microsoft/mai-image-2.6) family from Microsoft AI, built for latency-sensitive, high-throughput production image generation and editing at comparable quality to the precision tier....",
@@ -1220,14 +1330,14 @@
             "arena": "models",
             "category": "image",
             "elo": 1349,
-            "win_rate": 57.8,
+            "win_rate": 57.4,
             "rank": 5
           },
           {
             "arena": "models",
             "category": "imageediting",
             "elo": 1283,
-            "win_rate": 55.8,
+            "win_rate": 55.9,
             "rank": 4
           },
           {
@@ -1244,6 +1354,7 @@
       "id": "meta/muse-image",
       "canonical_slug": "meta/muse-image-1.0-eval-20260824",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Meta: Muse Image",
       "created": 1787764532,
       "description": "Muse Image is an agentic image generation model from Meta that generates and edits images from text and reference images. Unlike single-pass image models, it reasons before it renders, breaking...",
@@ -1294,6 +1405,7 @@
       "id": "recraft/recraft-v4-styles-pro",
       "canonical_slug": "recraft/recraft-v4-styles-pro-20260826",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4 Styles Pro",
       "created": 1787742640,
       "description": "Recraft V4 Styles Pro is a style-consistent image generation model from Recraft. Every request requires at least one style reference image and generates a new image that reproduces the reference's...",
@@ -1338,6 +1450,7 @@
       "id": "recraft/recraft-v4-styles-vector",
       "canonical_slug": "recraft/recraft-v4-styles-vector-20260826",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4 Styles Vector",
       "created": 1787742635,
       "description": "Recraft V4 Styles Vector is a style-consistent image generation model from Recraft. Every request requires at least one style reference image and generates a new image that reproduces the reference's...",
@@ -1382,6 +1495,7 @@
       "id": "recraft/recraft-v4-styles-pro-vector",
       "canonical_slug": "recraft/recraft-v4-styles-pro-vector-20260826",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4 Styles Pro Vector",
       "created": 1787742628,
       "description": "Recraft V4 Styles Pro Vector is a style-consistent image generation model from Recraft. Every request requires at least one style reference image and generates a new image that reproduces the...",
@@ -1426,6 +1540,7 @@
       "id": "recraft/recraft-v4-styles",
       "canonical_slug": "recraft/recraft-v4-styles-20260826",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4 Styles",
       "created": 1787742458,
       "description": "Recraft V4 Styles is a style-consistent image generation model from Recraft. Every request requires at least one style reference image and generates a new image that reproduces the reference's rendering...",
@@ -1477,6 +1592,7 @@
       "id": "bytedance-seed/seedream-5-0-lite",
       "canonical_slug": "bytedance-seed/seedream-5-0-lite-20260812",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "ByteDance Seed: Seedream 5.0 Lite",
       "created": 1786650094,
       "description": "Seedream 5.0 Lite is an image generation model from ByteDance Seed. It is suited for professional visual creation that benefits from web-connected retrieval, complex-prompt comprehension, visual references, and broad knowledge...",
@@ -1527,6 +1643,7 @@
       "id": "bytedance-seed/seedream-5-0-pro",
       "canonical_slug": "bytedance-seed/seedream-5-0-pro-20260812",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "ByteDance Seed: Seedream 5.0 Pro",
       "created": 1786578139,
       "description": "Seedream 5.0 Pro is an image generation and editing model from ByteDance Seed. It is suited for commercial visual-production workflows that require precise editing control, lifelike scenes, and natural rendering.",
@@ -1577,6 +1694,7 @@
       "id": "x-ai/grok-imagine-image-2.0",
       "canonical_slug": "x-ai/grok-imagine-image-2.0-20260811",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "xAI: Grok Imagine Image 2.0",
       "created": 1786486044,
       "description": "Grok Imagine Image 2.0 is an image generation and editing model from xAI. It is suited for creating images from text prompts and editing images from references, with low and...",
@@ -1630,6 +1748,7 @@
       "id": "qwen/qwen-image-3",
       "canonical_slug": "qwen/qwen-image-3-20260805",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Qwen: Qwen Image 3",
       "created": 1785894548,
       "description": "Qwen Image 3 is a unified image generation and editing model from Qwen. It supports precise rendering of text and details as small as 10px, along with a richer world...",
@@ -1682,6 +1801,7 @@
       "id": "qwen/qwen-image-3-pro",
       "canonical_slug": "qwen/qwen-image-3-pro-20260805",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Qwen: Qwen Image 3 Pro",
       "created": 1785894548,
       "description": "Qwen Image 3 Pro is an image generation and editing model from Qwen. It supports precise rendering of text and details as small as 10px, along with richer world knowledge...",
@@ -1734,6 +1854,7 @@
       "id": "krea/krea-2-large",
       "canonical_slug": "krea/krea-2-large-20260720",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Krea: Krea 2 Large",
       "created": 1784574931,
       "description": "Krea 2 Large is Krea's high-capability image generation model, more than twice the size of Krea 2 Medium. Its lighter post-training gives images a rawer, more textured, and flexible character,...",
@@ -1778,6 +1899,7 @@
       "id": "krea/krea-2-medium",
       "canonical_slug": "krea/krea-2-medium-20260720",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Krea: Krea 2 Medium",
       "created": 1784574928,
       "description": "Krea 2 Medium is Krea's balanced, cost-efficient image generation model and a practical starting point for a broad range of use cases. Its extensive post-training supports stable, consistent generations, with...",
@@ -1822,6 +1944,7 @@
       "id": "krea/krea-2-medium-turbo",
       "canonical_slug": "krea/krea-2-medium-turbo-20260720",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Krea: Krea 2 Medium Turbo",
       "created": 1784574923,
       "description": "Krea 2 Medium Turbo is a distilled, speed-focused variant of Krea 2 Medium from Krea. It is designed for rapid iteration and graphic design exploration where fast generation is the...",
@@ -1866,6 +1989,7 @@
       "id": "google/gemini-3.1-flash-lite-image",
       "canonical_slug": "google/gemini-3.1-flash-lite-image-20260630",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Google: Nano Banana 2 Lite (Gemini 3.1 Flash Lite Image)",
       "created": 1782837225,
       "description": "Nano Banana 2 Lite (Gemini 3.1 Flash Lite Image) is Google's fastest, most cost-efficient Gemini image model, built for high-velocity developer pipelines and rapid-fire visual exploration. It delivers text-to-image generation...",
@@ -1934,6 +2058,7 @@
       "id": "openai/gpt-image-2",
       "canonical_slug": "openai/gpt-image-2",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "OpenAI: GPT Image 2",
       "created": 1782264714,
       "description": "OpenAI's latest image generation model. Supports high-fidelity image generation and editing via the dedicated Images API.",
@@ -1954,7 +2079,6 @@
         "prompt": "0.000008",
         "completion": "0.000008",
         "image_output": "0.00003",
-        "web_search": "0.01",
         "input_cache_read": "0.000002"
       },
       "top_provider": {
@@ -1981,120 +2105,10 @@
       ]
     },
     {
-      "id": "openai/gpt-image-1",
-      "canonical_slug": "openai/gpt-image-1",
-      "hugging_face_id": null,
-      "name": "OpenAI: GPT Image 1",
-      "created": 1782264713,
-      "description": "OpenAI's GPT Image 1 generates and edits images via the dedicated Images API. Features accurate text rendering, transparent backgrounds, and up to 16 reference images for edits.",
-      "context_length": 400000,
-      "architecture": {
-        "modality": "text+image->image",
-        "input_modalities": [
-          "text",
-          "image"
-        ],
-        "output_modalities": [
-          "image"
-        ],
-        "tokenizer": "GPT",
-        "instruct_type": null
-      },
-      "pricing": {
-        "prompt": "0.00001",
-        "completion": "0.00001",
-        "image_output": "0.00004",
-        "web_search": "0.01",
-        "input_cache_read": "0.00000125"
-      },
-      "top_provider": {
-        "context_length": 400000,
-        "max_completion_tokens": 360000,
-        "is_moderated": true
-      },
-      "per_request_limits": null,
-      "supported_parameters": [
-        "max_tokens",
-        "response_format",
-        "seed",
-        "structured_outputs"
-      ],
-      "default_parameters": {},
-      "supported_voices": null,
-      "knowledge_cutoff": null,
-      "expiration_date": null,
-      "links": {
-        "details": "/api/v1/models/openai/gpt-image-1/endpoints"
-      },
-      "endpoints": [
-        "/api/v1/images"
-      ],
-      "benchmarks": {
-        "design_arena": [
-          {
-            "arena": "models",
-            "category": "imageediting",
-            "elo": 1131,
-            "win_rate": 46.6,
-            "rank": 9
-          }
-        ]
-      }
-    },
-    {
-      "id": "openai/gpt-image-1-mini",
-      "canonical_slug": "openai/gpt-image-1-mini",
-      "hugging_face_id": null,
-      "name": "OpenAI: GPT Image 1 Mini",
-      "created": 1782264713,
-      "description": "A cost-efficient variant of GPT Image 1 for high-quality image generation at reduced latency and cost via OpenAI's dedicated Images API.",
-      "context_length": 400000,
-      "architecture": {
-        "modality": "text+image->image",
-        "input_modalities": [
-          "text",
-          "image"
-        ],
-        "output_modalities": [
-          "image"
-        ],
-        "tokenizer": "GPT",
-        "instruct_type": null
-      },
-      "pricing": {
-        "prompt": "0.0000025",
-        "completion": "0.0000025",
-        "image_output": "0.000008",
-        "web_search": "0.01",
-        "input_cache_read": "0.00000025"
-      },
-      "top_provider": {
-        "context_length": 400000,
-        "max_completion_tokens": 360000,
-        "is_moderated": true
-      },
-      "per_request_limits": null,
-      "supported_parameters": [
-        "max_tokens",
-        "response_format",
-        "seed",
-        "structured_outputs"
-      ],
-      "default_parameters": {},
-      "supported_voices": null,
-      "knowledge_cutoff": null,
-      "expiration_date": "2026-12-01",
-      "links": {
-        "details": "/api/v1/models/openai/gpt-image-1-mini/endpoints"
-      },
-      "endpoints": [
-        "/api/v1/images"
-      ]
-    },
-    {
       "id": "google/gemini-3.1-flash-image",
       "canonical_slug": "google/gemini-3.1-flash-image-20260528",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Google: Nano Banana 2 (Gemini 3.1 Flash Image)",
       "created": 1781754065,
       "description": "Gemini 3.1 Flash Image, a.k.a. \"Nano Banana 2,\" is Google’s latest state of the art image generation and editing model, delivering Pro-level visual quality at Flash speed. It combines advanced...",
@@ -2164,6 +2178,7 @@
       "id": "google/gemini-3-pro-image",
       "canonical_slug": "google/gemini-3-pro-image-20260528",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Google: Nano Banana Pro (Gemini 3 Pro Image)",
       "created": 1781754054,
       "description": "Nano Banana Pro is Google’s most advanced image-generation and editing model, built on Gemini 3 Pro. It extends the original Nano Banana with significantly improved multimodal reasoning, real-world grounding, and...",
@@ -2234,6 +2249,7 @@
       "id": "sourceful/riverflow-v2.5-pro",
       "canonical_slug": "sourceful/riverflow-v2.5-pro-20260605",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Sourceful: Riverflow V2.5 Pro",
       "created": 1780584991,
       "description": "Riverflow V2.5 Pro is the most powerful variant of Sourceful's Riverflow 2.5 lineup, best for top-tier control and quality-sensitive outputs. The Riverflow 2.5 series is a unified text-to-image and image-to-image...",
@@ -2296,7 +2312,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1404,
+            "elo": 1403,
             "win_rate": 67.9,
             "rank": 1
           },
@@ -2331,6 +2347,7 @@
       "id": "sourceful/riverflow-v2.5-fast",
       "canonical_slug": "sourceful/riverflow-v2.5-fast-20260605",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Sourceful: Riverflow V2.5 Fast",
       "created": 1780584983,
       "description": "Riverflow V2.5 Fast is the speed-optimized variant of Sourceful's Riverflow 2.5 lineup, best for production deployments and latency-critical workflows. The Riverflow 2.5 series is a unified text-to-image and image-to-image family...",
@@ -2395,6 +2412,7 @@
       "id": "recraft/recraft-v4.1-pro-vector",
       "canonical_slug": "recraft/recraft-v4.1-pro-vector-20260514",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4.1 Pro Vector",
       "created": 1778707395,
       "description": "Recraft V4.1 Pro Vector is the vector (SVG) variant of Recraft V4.1 Pro, tuned for high aesthetics. It supports text and image inputs and produces higher-resolution SVG image output across...",
@@ -2439,6 +2457,7 @@
       "id": "recraft/recraft-v4.1-vector",
       "canonical_slug": "recraft/recraft-v4.1-vector-20260514",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4.1 Vector",
       "created": 1778707392,
       "description": "Recraft V4.1 Vector is the vector (SVG) variant of Recraft V4.1, tuned for high aesthetics. It supports text and image inputs and produces SVG image output across multiple aspect ratios,...",
@@ -2483,6 +2502,7 @@
       "id": "recraft/recraft-v4.1-utility-pro",
       "canonical_slug": "recraft/recraft-v4.1-utility-pro-20260514",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4.1 Utility Pro",
       "created": 1778707389,
       "description": "Recraft V4.1 Utility Pro is a general-purpose image generation model from Recraft. It supports text and image inputs with image output at ~2K resolution across multiple aspect ratios — double...",
@@ -2534,6 +2554,7 @@
       "id": "recraft/recraft-v4.1-utility",
       "canonical_slug": "recraft/recraft-v4.1-utility-20260514",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4.1 Utility",
       "created": 1778707387,
       "description": "Recraft V4.1 Utility is a general-purpose image generation model from Recraft. It supports text and image inputs with image output at ~1K resolution across multiple aspect ratios, with typical generation...",
@@ -2585,6 +2606,7 @@
       "id": "recraft/recraft-v4.1-pro",
       "canonical_slug": "recraft/recraft-v4.1-pro-20260514",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4.1 Pro",
       "created": 1778707384,
       "description": "Recraft V4.1 Pro is an image generation model from Recraft tuned for high aesthetics. It supports text and image inputs with image output at ~2K resolution across multiple aspect ratios...",
@@ -2636,6 +2658,7 @@
       "id": "recraft/recraft-v4.1",
       "canonical_slug": "recraft/recraft-v4.1-20260514",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4.1",
       "created": 1778707381,
       "description": "Recraft V4.1 is an image generation model from Recraft tuned for high aesthetics. It supports text and image inputs with image output at ~1K resolution across multiple aspect ratios, with...",
@@ -2680,6 +2703,7 @@
       "id": "recraft/recraft-v4-pro-vector",
       "canonical_slug": "recraft/recraft-v4-pro-vector-20260514",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4 Pro Vector",
       "created": 1778707334,
       "description": "Recraft V4 Pro Vector is the vector (SVG) variant of Recraft V4 Pro. It supports text and image inputs and produces vector image output across multiple aspect ratios at the...",
@@ -2724,6 +2748,7 @@
       "id": "recraft/recraft-v4-vector",
       "canonical_slug": "recraft/recraft-v4-vector-20260514",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4 Vector",
       "created": 1778707333,
       "description": "Recraft V4 Vector is the vector (SVG) variant of Recraft V4. It supports text and image inputs and produces vector image output across multiple aspect ratios. Compared to the raster...",
@@ -2768,6 +2793,7 @@
       "id": "recraft/recraft-v4-pro",
       "canonical_slug": "recraft/recraft-v4-pro-20260413",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4 Pro",
       "created": 1778185441,
       "description": "Recraft V4 Pro is an image generation model from Recraft. It supports text and image inputs with image output at ~2K resolution across multiple aspect ratios, double the resolution of...",
@@ -2819,6 +2845,7 @@
       "id": "recraft/recraft-v4",
       "canonical_slug": "recraft/recraft-v4-20260413",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V4",
       "created": 1778185437,
       "description": "Recraft V4 is an image generation model from Recraft. It supports text and image inputs with image output at ~1K resolution across multiple aspect ratios. It delivers stronger compositional judgment,...",
@@ -2870,6 +2897,7 @@
       "id": "recraft/recraft-v3",
       "canonical_slug": "recraft/recraft-v3-20260413",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Recraft: Recraft V3",
       "created": 1778185433,
       "description": "Recraft V3 is an image generation model from Recraft. It supports text and image inputs with image output at ~1K resolution across multiple aspect ratios. Supports the following `image_config` parameters:...",
@@ -2921,6 +2949,7 @@
       "id": "openai/gpt-5.4-image-2",
       "canonical_slug": "openai/gpt-5.4-image-2-20260421",
       "hugging_face_id": "",
+      "is_open_weight": false,
       "name": "OpenAI: GPT-5.4 Image 2",
       "created": 1776797528,
       "description": "[GPT-5.4](https://openrouter.ai/openai/gpt-5.4) Image 2 combines OpenAI's GPT-5.4 model with state-of-the-art image generation capabilities from GPT Image 2. It enables rich multimodal workflows, allowing users to seamlessly move between reasoning, coding, and...",
@@ -3002,6 +3031,7 @@
       "id": "google/gemini-3.1-flash-image-preview",
       "canonical_slug": "google/gemini-3.1-flash-image-preview-20260226",
       "hugging_face_id": "",
+      "is_open_weight": false,
       "name": "Google: Nano Banana 2 (Gemini 3.1 Flash Image Preview)",
       "created": 1772119558,
       "description": "Gemini 3.1 Flash Image Preview, a.k.a. \"Nano Banana 2,\" is Google’s latest state of the art image generation and editing model, delivering Pro-level visual quality at Flash speed. It combines...",
@@ -3103,6 +3133,7 @@
       "id": "sourceful/riverflow-v2-pro",
       "canonical_slug": "sourceful/riverflow-v2-pro-20260130",
       "hugging_face_id": "",
+      "is_open_weight": false,
       "name": "Sourceful: Riverflow V2 Pro",
       "created": 1770051427,
       "description": "Riverflow V2 Pro is the most powerful variant of Sourceful's Riverflow 2.0 lineup, best for top-tier control and perfect text rendering. The Riverflow 2.0 series represents SOTA performance on image...",
@@ -3151,6 +3182,7 @@
       "id": "sourceful/riverflow-v2-fast",
       "canonical_slug": "sourceful/riverflow-v2-fast-20260130",
       "hugging_face_id": "",
+      "is_open_weight": false,
       "name": "Sourceful: Riverflow V2 Fast",
       "created": 1770051423,
       "description": "Riverflow V2 Fast is the fastest variant of Sourceful's Riverflow 2.0 lineup, best for production deployments and latency-critical workflows. The Riverflow 2.0 series represents SOTA performance on image generation and...",
@@ -3199,6 +3231,7 @@
       "id": "black-forest-labs/flux.2-klein-4b",
       "canonical_slug": "black-forest-labs/flux.2-klein-4b",
       "hugging_face_id": "black-forest-labs/FLUX.2-klein-4B",
+      "is_open_weight": true,
       "name": "Black Forest Labs: FLUX.2 Klein 4B",
       "created": 1768429228,
       "description": "FLUX.2 [klein] 4B is the fastest and most cost-effective model in the FLUX.2 family, optimized for high-throughput use cases while maintaining excellent image quality. Pricing is based on the output...",
@@ -3270,7 +3303,7 @@
             "arena": "models",
             "category": "imageediting",
             "elo": 1081,
-            "win_rate": 38.2,
+            "win_rate": 38.1,
             "rank": 10
           }
         ]
@@ -3280,6 +3313,7 @@
       "id": "bytedance-seed/seedream-4.5",
       "canonical_slug": "bytedance-seed/seedream-4.5-20251203",
       "hugging_face_id": "",
+      "is_open_weight": false,
       "name": "ByteDance Seed: Seedream 4.5",
       "created": 1766519506,
       "description": "Seedream 4.5 is the latest in-house image generation model developed by ByteDance. Compared with Seedream 4.0, it delivers comprehensive improvements, especially in editing consistency, including better preservation of subject details,...",
@@ -3334,6 +3368,7 @@
       "id": "black-forest-labs/flux.2-max",
       "canonical_slug": "black-forest-labs/flux.2-max",
       "hugging_face_id": "",
+      "is_open_weight": false,
       "name": "Black Forest Labs: FLUX.2 Max",
       "created": 1765857570,
       "description": "FLUX.2 [max] is the new top-tier image model from Black Forest Labs, pushing image quality, prompt understanding, and editing consistency to the highest level yet. Pricing is as follows, [per...",
@@ -3383,6 +3418,7 @@
       "id": "black-forest-labs/flux.2-flex",
       "canonical_slug": "black-forest-labs/flux.2-flex",
       "hugging_face_id": "",
+      "is_open_weight": false,
       "name": "Black Forest Labs: FLUX.2 Flex",
       "created": 1764045987,
       "description": "FLUX.2 [flex] excels at rendering complex text, typography, and fine details, and supports multi-reference editing in the same unified architecture. Pricing is as follows, [per the docs](https://bfl.ai/pricing?category=flux.2): We charge $0.06...",
@@ -3458,6 +3494,7 @@
       "id": "black-forest-labs/flux.2-pro",
       "canonical_slug": "black-forest-labs/flux.2-pro",
       "hugging_face_id": "",
+      "is_open_weight": false,
       "name": "Black Forest Labs: FLUX.2 Pro",
       "created": 1764030274,
       "description": "A high-end image generation and editing model focused on frontier-level visual quality and reliability. It delivers strong prompt adherence, stable lighting, sharp textures, and consistent character/style reproduction across multi-reference inputs....",
@@ -3529,7 +3566,7 @@
             "arena": "models",
             "category": "imageediting",
             "elo": 1161,
-            "win_rate": 46.6,
+            "win_rate": 46.5,
             "rank": 8
           }
         ]
@@ -3539,6 +3576,7 @@
       "id": "google/gemini-3-pro-image-preview",
       "canonical_slug": "google/gemini-3-pro-image-preview-20251120",
       "hugging_face_id": "",
+      "is_open_weight": false,
       "name": "Google: Nano Banana Pro (Gemini 3 Pro Image Preview)",
       "created": 1763653797,
       "description": "Nano Banana Pro is Google’s most advanced image-generation and editing model, built on Gemini 3 Pro. It extends the original Nano Banana with significantly improved multimodal reasoning, real-world grounding, and...",
@@ -3640,104 +3678,10 @@
       }
     },
     {
-      "id": "openai/gpt-5-image-mini",
-      "canonical_slug": "openai/gpt-5-image-mini",
-      "hugging_face_id": "",
-      "name": "OpenAI: GPT-5 Image Mini",
-      "created": 1760624583,
-      "description": "GPT-5 Image Mini combines OpenAI's advanced language capabilities, powered by [GPT-5 Mini](https://openrouter.ai/openai/gpt-5-mini), with GPT Image 1 Mini for efficient image generation. This natively multimodal model features superior instruction following, text...",
-      "context_length": 400000,
-      "architecture": {
-        "modality": "text+image+file->text+image",
-        "input_modalities": [
-          "file",
-          "image",
-          "text"
-        ],
-        "output_modalities": [
-          "image",
-          "text"
-        ],
-        "tokenizer": "GPT",
-        "instruct_type": null
-      },
-      "pricing": {
-        "prompt": "0.0000025",
-        "completion": "0.000002",
-        "image_output": "0.000008",
-        "web_search": "0.01",
-        "input_cache_read": "0.00000025"
-      },
-      "top_provider": {
-        "context_length": 400000,
-        "max_completion_tokens": 128000,
-        "is_moderated": true
-      },
-      "per_request_limits": null,
-      "supported_parameters": [
-        "include_reasoning",
-        "logprobs",
-        "max_tokens",
-        "reasoning",
-        "response_format",
-        "seed",
-        "structured_outputs",
-        "temperature",
-        "top_logprobs",
-        "top_p",
-        "verbosity"
-      ],
-      "default_parameters": {
-        "temperature": null,
-        "top_p": null,
-        "frequency_penalty": null
-      },
-      "supported_voices": null,
-      "knowledge_cutoff": null,
-      "expiration_date": "2026-12-01",
-      "links": {
-        "details": "/api/v1/models/openai/gpt-5-image-mini/endpoints"
-      },
-      "endpoints": [
-        "/api/v1/chat/completions",
-        "/api/v1/completions",
-        "/api/v1/messages",
-        "/api/v1/responses",
-        "/api/v1/images"
-      ],
-      "benchmarks": {
-        "design_arena": [
-          {
-            "arena": "models",
-            "category": "graphicdesign",
-            "elo": 1223,
-            "win_rate": 47.7,
-            "rank": 11
-          },
-          {
-            "arena": "models",
-            "category": "image",
-            "elo": 1226,
-            "win_rate": 51,
-            "rank": 13
-          },
-          {
-            "arena": "models",
-            "category": "logo",
-            "elo": 1249,
-            "win_rate": 51.4,
-            "rank": 8
-          }
-        ]
-      },
-      "reasoning": {
-        "mandatory": true
-      }
-    },
-    {
       "id": "openai/gpt-5-image",
       "canonical_slug": "openai/gpt-5-image",
       "hugging_face_id": "",
+      "is_open_weight": false,
       "name": "OpenAI: GPT-5 Image",
       "created": 1760447986,
       "description": "[GPT-5](https://openrouter.ai/openai/gpt-5) Image combines OpenAI's GPT-5 model with state-of-the-art image generation capabilities. It offers major improvements in reasoning, code quality, and user experience while incorporating GPT Image 1's superior instruction following,...",
@@ -3833,6 +3777,7 @@
       "id": "google/gemini-2.5-flash-image",
       "canonical_slug": "google/gemini-2.5-flash-image",
       "hugging_face_id": "",
+      "is_open_weight": false,
       "name": "Google: Nano Banana (Gemini 2.5 Flash Image)",
       "created": 1759870431,
       "description": "Gemini 2.5 Flash Image, a.k.a. \"Nano Banana,\" is now generally available. It is a state of the art image generation model with contextual understanding. It is capable of image generation,...",
@@ -3907,7 +3852,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1229,
+            "elo": 1228,
             "win_rate": 55.6,
             "rank": 12
           },
@@ -3925,6 +3870,7 @@
       "id": "openrouter/auto",
       "canonical_slug": "openrouter/auto",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Auto Router",
       "created": 1793885889,
       "description": "Auto is OpenRouter’s flagship model router, built for general-purpose usage. It adapts to each request, choosing cost-optimal models and adjusting reasoning effort. It balances task difficulty, benchmark results, live prices,...",
@@ -3998,6 +3944,7 @@
       "id": "openrouter/auto-code",
       "canonical_slug": "openrouter/auto-code",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Auto Code",
       "created": 1793884321,
       "description": "Auto Code is OpenRouter’s router built specifically for coding agents and harnesses. It uses the same routing engine as the [Auto Router](https://openrouter.ai/openrouter/auto), with every request treated as part of an...",
@@ -4044,6 +3991,7 @@
         "response_format",
         "seed",
         "stop",
+        "strict_tool_schemas",
         "structured_outputs",
         "temperature",
         "tool_choice",
@@ -4072,6 +4020,7 @@
       "id": "openrouter/auto-beta",
       "canonical_slug": "openrouter/auto-beta",
       "hugging_face_id": null,
+      "is_open_weight": false,
       "name": "Auto Router (Beta)",
       "created": 1784311165,
       "description": "The experimental version of our Auto Router where we test new improvements. Use it to get the latest and greatest version of our general purpose auto router, but expect beta...",
@@ -4118,6 +4067,7 @@
         "response_format",
         "seed",
         "stop",
+        "strict_tool_schemas",
         "structured_outputs",
         "temperature",
         "tool_choice",
@@ -4143,7 +4093,7 @@
       ]
     }
   ],
-  "total_count": 71,
+  "total_count": 70,
   "links": {
     "next": null
   }

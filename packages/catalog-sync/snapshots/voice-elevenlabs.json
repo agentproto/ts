@@ -9,11 +9,11 @@
         "is_allowed_to_fine_tune": true,
         "state": {
           "eleven_flash_v2_5": "fine_tuned",
+          "eleven_v2_flash": "fine_tuned",
           "eleven_multilingual_v2": "fine_tuned",
+          "eleven_turbo_v2_5": "failed",
           "eleven_flash_v2": "fine_tuned",
           "eleven_v2_5_flash": "fine_tuned",
-          "eleven_turbo_v2_5": "failed",
-          "eleven_v2_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -21,16 +21,16 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
-          "eleven_v2_flash": "Done!"
+          "eleven_flash_v2_5": "Done!",
+          "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!"
         },
         "dataset_duration_seconds": null,
         "verification_attempts": null,
@@ -40,11 +40,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "male",
+        "accent": "american",
         "use_case": "conversational",
         "language": "en",
-        "gender": "male",
         "age": "middle_aged",
-        "accent": "american",
         "descriptive": "classy"
       },
       "description": "Easy going and perfect for casual conversations.",
@@ -182,11 +182,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "female",
+        "accent": "american",
         "use_case": "entertainment_tv",
         "language": "en",
-        "gender": "female",
         "age": "young",
-        "accent": "american",
         "descriptive": "professional"
       },
       "description": "Young adult woman with a confident and warm, mature quality and a reassuring, professional tone.",
@@ -288,11 +288,11 @@
         "is_allowed_to_fine_tune": true,
         "state": {
           "eleven_flash_v2_5": "fine_tuned",
+          "eleven_v2_flash": "fine_tuned",
           "eleven_multilingual_v2": "fine_tuned",
+          "eleven_turbo_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
           "eleven_v2_5_flash": "fine_tuned",
-          "eleven_turbo_v2_5": "fine_tuned",
-          "eleven_v2_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -300,16 +300,16 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
-          "eleven_v2_flash": "Done!"
+          "eleven_flash_v2_5": "Done!",
+          "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!"
         },
         "dataset_duration_seconds": null,
         "verification_attempts": null,
@@ -319,15 +319,15 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "female",
+        "accent": "american",
         "use_case": "social_media",
         "language": "en",
-        "gender": "female",
         "age": "young",
-        "accent": "american",
         "descriptive": "sassy"
       },
       "description": "This young adult female voice delivers sunny enthusiasm with a quirky attitude.",
-      "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D",
+      "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D",
       "available_for_tiers": [],
       "settings": null,
       "sharing": null,
@@ -344,77 +344,77 @@
           "model_id": "eleven_v2_flash",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_flash_v2",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_turbo_v2_5",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_multilingual_v2",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_v2_5_flash",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_flash_v2_5",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_turbo_v2",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "fr",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "fr-FR",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyMTA4MmVlOS1jMTc2LTQ0NTQtYWM1MC01NGJkZjIzMGVmNDkubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyMTA4MmVlOS1jMTc2LTQ0NTQtYWM1MC01NGJkZjIzMGVmNDkubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "ar",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": null,
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlYzhmY2Q3My1lZDAwLTQ0NzgtYWQyZi0wZGNhNWM1YTU1ODMubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlYzhmY2Q3My1lZDAwLTQ0NzgtYWQyZi0wZGNhNWM1YTU1ODMubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "zh",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "cmn-CN",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI1NmU1ODg5OS04MzI0LTQ5MDgtYTYxNy0zZTc3MTAyNTFjMzkubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI1NmU1ODg5OS04MzI0LTQ5MDgtYTYxNy0zZTc3MTAyNTFjMzkubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "de",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "de-DE",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyMTBlNzJhZC1iYTllLTQ3NWUtOWUxOC0wMDBiYzdjZDc3MWMubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyMTBlNzJhZC1iYTllLTQ3NWUtOWUxOC0wMDBiYzdjZDc3MWMubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         }
       ],
       "collection_ids": [],
@@ -447,10 +447,10 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
-          "eleven_flash_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
-          "eleven_v2_5_flash": "fine_tuned",
+          "eleven_flash_v2_5": "fine_tuned",
           "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -458,16 +458,16 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
+          "eleven_flash_v2_5": "Done!",
           "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!",
           "eleven_turbo_v2": ""
         },
         "dataset_duration_seconds": null,
@@ -478,15 +478,15 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "male",
+        "accent": "australian",
         "use_case": "conversational",
         "language": "en",
-        "gender": "male",
         "age": "young",
-        "accent": "australian",
         "descriptive": "hyped"
       },
       "description": "A young Australian male with a confident and energetic voice.",
-      "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D",
+      "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D",
       "available_for_tiers": [],
       "settings": null,
       "sharing": null,
@@ -504,84 +504,84 @@
           "model_id": "eleven_v2_flash",
           "accent": "australian",
           "locale": "en-AU",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_flash_v2",
           "accent": "australian",
           "locale": "en-AU",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_turbo_v2_5",
           "accent": "australian",
           "locale": "en-AU",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_multilingual_v2",
           "accent": "australian",
           "locale": "en-AU",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "promade_v1",
           "accent": "australian",
           "locale": "en-AU",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_v2_5_flash",
           "accent": "australian",
           "locale": "en-AU",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_flash_v2_5",
           "accent": "australian",
           "locale": "en-AU",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_turbo_v2",
           "accent": "australian",
           "locale": "en-AU",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxMDJkZTZmMi0yMmVkLTQzZTAtYTFmMS0xMTFmYTc1YzU0ODEubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "zh",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "cmn-CN",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI1MTM5MjgzNy00NjkxLTRlOWMtYTExZC02NTg4NDgwMzNhY2UubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI1MTM5MjgzNy00NjkxLTRlOWMtYTExZC02NTg4NDgwMzNhY2UubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "pt",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "pt-BR",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJmMWQzOGMxYS1iNjlhLTQ0ZjUtOWQ5MS03NmQxN2RjY2U0NzkubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJmMWQzOGMxYS1iNjlhLTQ0ZjUtOWQ5MS03NmQxN2RjY2U0NzkubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "fil",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "fil-PH",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWFlODUwMC1lYTkyLTQ3YzEtOTVmYy0zOTRjZjNiYzQ1ZDIubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWFlODUwMC1lYTkyLTQ3YzEtOTVmYy0zOTRjZjNiYzQ1ZDIubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "es",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "es-ES",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI1MmYzODQ2YS1lZWUxLTQzZTQtYmNkMS0wMjgwZjIwZmUyMDIubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/IKne3meq5aSn9XLyUdCD/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI1MmYzODQ2YS1lZWUxLTQzZTQtYmNkMS0wMjgwZjIwZmUyMDIubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         }
       ],
       "collection_ids": [],
@@ -614,8 +614,8 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
-          "eleven_v2_5_flash": "fine_tuned",
           "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -623,12 +623,12 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_v2_5_flash": "Done!",
           "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!",
           "eleven_turbo_v2": ""
         },
         "dataset_duration_seconds": null,
@@ -639,15 +639,15 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "male",
+        "accent": "british",
         "use_case": "narrative_story",
         "language": "en",
-        "gender": "male",
         "age": "middle_aged",
-        "accent": "british",
         "descriptive": "mature"
       },
       "description": "Warm resonance that instantly captivates listeners.",
-      "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D",
+      "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D",
       "available_for_tiers": [],
       "settings": null,
       "sharing": null,
@@ -664,98 +664,98 @@
           "model_id": "eleven_v2_flash",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_flash_v2",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_turbo_v2_5",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_multilingual_v2",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_v2_5_flash",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_flash_v2_5",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_turbo_v2",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNjIwNmQxYS0wNzIxLTQ3ODctYWFmYi0wNmE2ZTcwNWNhYzUubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "fr",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "fr-FR",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2MDk2YWNjZS1lMThmLTRlOTUtYThlMy1iYjFjMGEyNzYyNGUubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2MDk2YWNjZS1lMThmLTRlOTUtYThlMy1iYjFjMGEyNzYyNGUubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "ar",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": null,
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIwZWNlMDlmOS03ZDNlLTQwMzEtYWY3NS05MzZhYTBjZGE1NzcubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIwZWNlMDlmOS03ZDNlLTQwMzEtYWY3NS05MzZhYTBjZGE1NzcubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "ja",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "ja-JP",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3MDlhODk0YS1kMGQxLTQ2ZDctOWMxMC0zYjE0MGUzYTY5ZjIubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3MDlhODk0YS1kMGQxLTQ2ZDctOWMxMC0zYjE0MGUzYTY5ZjIubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "cs",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "cs-CZ",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI0MzQ3YTRjMy0xNDJhLTQ0OTAtOTc3Ny0wMDY3MWVmMzg1NWMubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI0MzQ3YTRjMy0xNDJhLTQ0OTAtOTc3Ny0wMDY3MWVmMzg1NWMubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "fil",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "fil-PH",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI5MjRjZmFmNS1jN2RiLTQ5ZmUtYjgzNS03ZDM3Y2E0MjQzMTQubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI5MjRjZmFmNS1jN2RiLTQ5ZmUtYjgzNS03ZDM3Y2E0MjQzMTQubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "es",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "es-ES",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlYWU1MGEwZC01YTM5LTQ3OTUtOWIxZS0xZDU4ZjdmODdlNjMubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlYWU1MGEwZC01YTM5LTQ3OTUtOWIxZS0xZDU4ZjdmODdlNjMubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "hi",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "hi-IN",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxNWM1OGRlMy01ZDZjLTQ2MWEtODExMS1jNDczZmQxODU1NzMubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/JBFqnCBsd6RMkjVDRZzb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIxNWM1OGRlMy01ZDZjLTQ2MWEtODExMS1jNDczZmQxODU1NzMubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         }
       ],
       "collection_ids": [],
@@ -788,10 +788,10 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
-          "eleven_flash_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
-          "eleven_v2_5_flash": "fine_tuned",
+          "eleven_flash_v2_5": "fine_tuned",
           "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -799,16 +799,16 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
+          "eleven_flash_v2_5": "Done!",
           "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!",
           "eleven_turbo_v2": ""
         },
         "dataset_duration_seconds": null,
@@ -819,11 +819,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "male",
+        "accent": "american",
         "use_case": "characters_animation",
         "language": "en",
-        "gender": "male",
-        "age": "middle_aged",
-        "accent": "american"
+        "age": "middle_aged"
       },
       "description": "Deceptively gravelly, yet unsettling edge.",
       "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/N2lVS1w4EtoT3dr4eOWO/ac833bd8-ffda-4938-9ebc-b0f99ca25481.mp3",
@@ -940,30 +940,30 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
-          "eleven_multilingual_v2": "fine_tuned",
-          "eleven_flash_v2": "fine_tuned",
-          "eleven_turbo_v2": "fine_tuned",
           "eleven_flash_v2_5": "fine_tuned",
-          "eleven_multilingual_sts_v2": "fine_tuned",
-          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2_5": "fine_tuned",
-          "eleven_v2_flash": "fine_tuned"
+          "eleven_multilingual_v2": "fine_tuned",
+          "eleven_multilingual_sts_v2": "fine_tuned",
+          "eleven_turbo_v2": "fine_tuned",
+          "eleven_flash_v2": "fine_tuned",
+          "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned"
         },
         "verification_failures": [],
         "verification_attempts_count": 0,
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
-          "eleven_v2_flash": "Done!"
+          "eleven_flash_v2_5": "Done!",
+          "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!"
         },
         "dataset_duration_seconds": null,
         "verification_attempts": null,
@@ -973,11 +973,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "neutral",
+        "accent": "american",
         "use_case": "conversational",
         "language": "en",
-        "gender": "neutral",
         "age": "middle_aged",
-        "accent": "american",
         "descriptive": "calm"
       },
       "description": "A relaxed, neutral voice ready for narrations or conversational projects.",
@@ -1109,10 +1109,10 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
-          "eleven_flash_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
-          "eleven_v2_5_flash": "fine_tuned",
+          "eleven_flash_v2_5": "fine_tuned",
           "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -1120,18 +1120,18 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
           "eleven_flash_v2_5": "Done!",
+          "eleven_v2_flash": "Done!",
           "eleven_multilingual_v2": "",
+          "eleven_turbo_v2_5": "",
           "eleven_flash_v2": "Done!",
           "eleven_v2_5_flash": "Done!",
-          "eleven_turbo_v2_5": "",
-          "eleven_v2_flash": "Done!",
           "eleven_turbo_v2": ""
         },
         "dataset_duration_seconds": null,
@@ -1142,11 +1142,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "male",
+        "accent": "american",
         "use_case": "characters_animation",
         "language": "en",
-        "gender": "male",
         "age": "young",
-        "accent": "american",
         "descriptive": "rough"
       },
       "description": "An animated warrior ready to charge forward.",
@@ -1250,8 +1250,8 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
-          "eleven_v2_5_flash": "fine_tuned",
           "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -1259,12 +1259,12 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_v2_5_flash": "Done!",
           "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!",
           "eleven_turbo_v2": ""
         },
         "dataset_duration_seconds": null,
@@ -1275,11 +1275,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "male",
+        "accent": "american",
         "use_case": "social_media",
         "language": "en",
-        "gender": "male",
         "age": "young",
-        "accent": "american",
         "descriptive": "confident"
       },
       "description": "A young adult with energy and warmth - suitable for reels and shorts.",
@@ -1425,10 +1425,10 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
-          "eleven_flash_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
-          "eleven_v2_5_flash": "fine_tuned",
+          "eleven_flash_v2_5": "fine_tuned",
           "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -1436,16 +1436,16 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
+          "eleven_flash_v2_5": "Done!",
           "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!",
           "eleven_turbo_v2": ""
         },
         "dataset_duration_seconds": null,
@@ -1456,11 +1456,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "female",
+        "accent": "british",
         "use_case": "informative_educational",
         "language": "en",
-        "gender": "female",
         "age": "middle_aged",
-        "accent": "british",
         "descriptive": "professional"
       },
       "description": "Clear and engaging, friendly woman with a British accent suitable for e-learning.",
@@ -1598,8 +1598,8 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
-          "eleven_v2_5_flash": "fine_tuned",
           "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -1607,12 +1607,12 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_v2_5_flash": "Done!",
           "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!",
           "eleven_turbo_v2": ""
         },
         "dataset_duration_seconds": null,
@@ -1623,11 +1623,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "female",
+        "accent": "american",
         "use_case": "informative_educational",
         "language": "en",
-        "gender": "female",
         "age": "middle_aged",
-        "accent": "american",
         "descriptive": "upbeat"
       },
       "description": "A professional woman with a pleasing alto pitch. Suitable for many use cases.",
@@ -1767,11 +1767,11 @@
         "is_allowed_to_fine_tune": true,
         "state": {
           "eleven_flash_v2_5": "fine_tuned",
+          "eleven_v2_flash": "fine_tuned",
           "eleven_multilingual_v2": "fine_tuned",
+          "eleven_turbo_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
           "eleven_v2_5_flash": "fine_tuned",
-          "eleven_turbo_v2_5": "fine_tuned",
-          "eleven_v2_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -1779,16 +1779,16 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
-          "eleven_v2_flash": "Done!"
+          "eleven_flash_v2_5": "Done!",
+          "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!"
         },
         "dataset_duration_seconds": null,
         "verification_attempts": null,
@@ -1798,11 +1798,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "male",
+        "accent": "american",
         "use_case": "conversational",
         "language": "en",
-        "gender": "male",
         "age": "young",
-        "accent": "american",
         "descriptive": "chill"
       },
       "description": "Conversational and laid back.",
@@ -1962,11 +1962,11 @@
         "is_allowed_to_fine_tune": true,
         "state": {
           "eleven_flash_v2_5": "fine_tuned",
+          "eleven_v2_flash": "fine_tuned",
           "eleven_multilingual_v2": "fine_tuned",
+          "eleven_turbo_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
           "eleven_v2_5_flash": "fine_tuned",
-          "eleven_turbo_v2_5": "fine_tuned",
-          "eleven_v2_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -1974,16 +1974,16 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
-          "eleven_v2_flash": "Done!"
+          "eleven_flash_v2_5": "Done!",
+          "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!"
         },
         "dataset_duration_seconds": null,
         "verification_attempts": null,
@@ -1993,11 +1993,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "female",
+        "accent": "american",
         "use_case": "conversational",
         "language": "en",
-        "gender": "female",
         "age": "young",
-        "accent": "american",
         "descriptive": "cute"
       },
       "description": "Young and popular, this playful American female voice is perfect for trendy content.",
@@ -2143,11 +2143,11 @@
         "is_allowed_to_fine_tune": true,
         "state": {
           "eleven_flash_v2_5": "fine_tuned",
+          "eleven_v2_flash": "fine_tuned",
           "eleven_multilingual_v2": "fine_tuned",
+          "eleven_turbo_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
           "eleven_v2_5_flash": "fine_tuned",
-          "eleven_turbo_v2_5": "fine_tuned",
-          "eleven_v2_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -2155,16 +2155,16 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
-          "eleven_v2_flash": "Done!"
+          "eleven_flash_v2_5": "Done!",
+          "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!"
         },
         "dataset_duration_seconds": null,
         "verification_attempts": null,
@@ -2174,11 +2174,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "male",
+        "accent": "american",
         "use_case": "conversational",
         "language": "en",
-        "gender": "male",
         "age": "middle_aged",
-        "accent": "american",
         "descriptive": "classy"
       },
       "description": "A smooth tenor pitch from a man in his 40s - perfect for agentic use cases.",
@@ -2309,12 +2309,12 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
+          "eleven_multilingual_v2": "fine_tuned",
           "eleven_flash_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
-          "eleven_v2_5_flash": "fine_tuned",
-          "eleven_multilingual_v2": "fine_tuned",
           "eleven_turbo_v2_5": "fine_tuned",
           "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -2323,12 +2323,12 @@
         "language": "en",
         "progress": {},
         "message": {
+          "eleven_multilingual_v2": "",
           "eleven_flash_v2_5": "",
           "eleven_flash_v2": "",
-          "eleven_v2_5_flash": "",
-          "eleven_multilingual_v2": "",
           "eleven_turbo_v2_5": "",
           "eleven_v2_flash": "",
+          "eleven_v2_5_flash": "",
           "eleven_turbo_v2": ""
         },
         "dataset_duration_seconds": null,
@@ -2339,11 +2339,11 @@
         "next_max_verification_attempts_reset_unix_ms": 0
       },
       "labels": {
+        "gender": "female",
+        "accent": "american",
         "use_case": "informative_educational",
         "language": "en",
-        "gender": "female",
         "age": "middle_aged",
-        "accent": "american",
         "descriptive": "professional"
       },
       "description": "This voice is warm, bright, and professional, characterized by a Standard American accent and a polished, narrative quality. It features a medium-high pitch with crisp diction and a deliberate, rhythmic pace that makes it highly intelligible and engaging for long-form listening.",
@@ -2439,10 +2439,10 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
-          "eleven_flash_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
-          "eleven_v2_5_flash": "fine_tuned",
+          "eleven_flash_v2_5": "fine_tuned",
           "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -2450,16 +2450,16 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
+          "eleven_flash_v2_5": "Done!",
           "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!",
           "eleven_turbo_v2": ""
         },
         "dataset_duration_seconds": null,
@@ -2470,11 +2470,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "male",
+        "accent": "american",
         "use_case": "conversational",
         "language": "en",
-        "gender": "male",
         "age": "middle_aged",
-        "accent": "american",
         "descriptive": "casual"
       },
       "description": "Natural and real, this down-to-earth voice is great across many use-cases.",
@@ -2605,10 +2605,10 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
-          "eleven_flash_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
-          "eleven_v2_5_flash": "fine_tuned",
+          "eleven_flash_v2_5": "fine_tuned",
           "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -2616,16 +2616,16 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
+          "eleven_flash_v2_5": "Done!",
           "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!",
           "eleven_turbo_v2": ""
         },
         "dataset_duration_seconds": null,
@@ -2636,15 +2636,15 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "male",
+        "accent": "american",
         "use_case": "social_media",
         "language": "en",
-        "gender": "male",
         "age": "middle_aged",
-        "accent": "american",
         "descriptive": "classy"
       },
       "description": "Middle-aged man with a resonant and comforting tone. Great for narrations and advertisements.",
-      "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D",
+      "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D",
       "available_for_tiers": [],
       "settings": null,
       "sharing": null,
@@ -2661,105 +2661,105 @@
           "model_id": "eleven_v2_flash",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_flash_v2",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_turbo_v2_5",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_multilingual_v2",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_v2_5_flash",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_flash_v2_5",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_turbo_v2",
           "accent": "american",
           "locale": "en-US",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "ar",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": null,
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNTZiZTBjMy1mYzg5LTQ1MjktODI0OC05NzI2ZDQyMTc1ZmIubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJlNTZiZTBjMy1mYzg5LTQ1MjktODI0OC05NzI2ZDQyMTc1ZmIubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "zh",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "cmn-CN",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIwYmZiOGUzMC1lMGU4LTQ0ZDktOTI3Ni0yMmFmMTNkYTUwYjMubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIwYmZiOGUzMC1lMGU4LTQ0ZDktOTI3Ni0yMmFmMTNkYTUwYjMubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "pt",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "pt-BR",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3Yzg4ZTYzYS1mMzIxLTQwZDYtYWMyNS04OTk1NTlhM2ZmMjYubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3Yzg4ZTYzYS1mMzIxLTQwZDYtYWMyNS04OTk1NTlhM2ZmMjYubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "de",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "de-DE",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIwYjMzYjI4Ni03NWYwLTQwNGYtYmNlYy02OGE1NmU2YjM3ZTgubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIwYjMzYjI4Ni03NWYwLTQwNGYtYmNlYy02OGE1NmU2YjM3ZTgubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "nl",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "nl-NL",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJkM2U4ZWZiMi0wYzUyLTQyODgtODVkNy00ZmRlMWVhNGI5Y2YubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJkM2U4ZWZiMi0wYzUyLTQyODgtODVkNy00ZmRlMWVhNGI5Y2YubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "sk",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "sk-SK",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJmNzQzYjdjOC03MWI4LTQ0N2EtOTc0NC1kNjZkMTFkY2FiYWMubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJmNzQzYjdjOC03MWI4LTQ0N2EtOTc0NC1kNjZkMTFkY2FiYWMubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "ro",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "ro-RO",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3NWIwNWIyNS0yOWNlLTQ0YjgtYmJjNC1mNDI2MDBkYThjNWMubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3NWIwNWIyNS0yOWNlLTQ0YjgtYmJjNC1mNDI2MDBkYThjNWMubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "hi",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "hi-IN",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI5NDVjMWI1MS00NzQzLTQzYWUtYjBlNy03Y2FiN2UwOGE4NWUubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI5NDVjMWI1MS00NzQzLTQzYWUtYjBlNy03Y2FiN2UwOGE4NWUubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         }
       ],
       "collection_ids": [],
@@ -2792,10 +2792,10 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
-          "eleven_flash_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
-          "eleven_v2_5_flash": "fine_tuned",
+          "eleven_flash_v2_5": "fine_tuned",
           "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -2803,16 +2803,16 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
+          "eleven_flash_v2_5": "Done!",
           "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!",
           "eleven_turbo_v2": ""
         },
         "dataset_duration_seconds": null,
@@ -2823,15 +2823,15 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "male",
+        "accent": "british",
         "use_case": "informative_educational",
         "language": "en",
-        "gender": "male",
         "age": "middle_aged",
-        "accent": "british",
         "descriptive": "formal"
       },
       "description": "A strong voice perfect for delivering a professional broadcast or news story.",
-      "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D",
+      "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D",
       "available_for_tiers": [],
       "settings": null,
       "sharing": null,
@@ -2849,70 +2849,70 @@
           "model_id": "eleven_v2_flash",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_flash_v2",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_turbo_v2_5",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_multilingual_v2",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "promade_v1",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_v2_5_flash",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_flash_v2_5",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "en",
           "model_id": "eleven_turbo_v2",
           "accent": "british",
           "locale": "en-GB",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3ZWVlMDIzNi0xYTcyLTRiODYtYjMwMy01ZGNhZGMwMDdiYTkubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "de",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "de-DE",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3YzMwYzY2MS04NDQ4LTRhMWUtYjdiNy1iNWI2MjllYzY0MWIubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI3YzMwYzY2MS04NDQ4LTRhMWUtYjdiNy1iNWI2MjllYzY0MWIubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         },
         {
           "language": "tr",
           "model_id": "eleven_multilingual_v2",
           "accent": "standard",
           "locale": "tr-TR",
-          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJmNTY3MjNlYi03NTI5LTQ2MTctYmM4Ny01Y2Y2NTY1OGU1MzgubXAzIiwidGltZXN0YW1wIjoxNzk2MDU4MDAwMDAwMDAwfQ%3D%3D"
+          "preview_url": "https://api.us.elevenlabs.io/v1/voices/onwK4e9ZLuTAKqWW03F9/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiJmNTY3MjNlYi03NTI5LTQ2MTctYmM4Ny01Y2Y2NTY1OGU1MzgubXAzIiwidGltZXN0YW1wIjoxNzk2MzM1MjAwMDAwMDAwfQ%3D%3D"
         }
       ],
       "collection_ids": [],
@@ -2945,10 +2945,10 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
-          "eleven_flash_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
-          "eleven_v2_5_flash": "fine_tuned",
+          "eleven_flash_v2_5": "fine_tuned",
           "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -2956,16 +2956,16 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
+          "eleven_flash_v2_5": "Done!",
           "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!",
           "eleven_turbo_v2": ""
         },
         "dataset_duration_seconds": null,
@@ -2976,11 +2976,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "female",
+        "accent": "british",
         "use_case": "informative_educational",
         "language": "en",
-        "gender": "female",
         "age": "middle_aged",
-        "accent": "british",
         "descriptive": "confident"
       },
       "description": "Velvety British female voice delivers news and narrations with warmth and clarity.",
@@ -3132,11 +3132,11 @@
         "next_max_verification_attempts_reset_unix_ms": null
       },
       "labels": {
+        "gender": "male",
+        "accent": "american",
         "use_case": "social_media",
         "language": "en",
-        "gender": "male",
-        "age": "middle_aged",
-        "accent": "american"
+        "age": "middle_aged"
       },
       "description": "A bright tenor pitch that immediately cuts through. The delivery is brash and openly confident, speaking with unwavering certainty and a slightly aggressive self-assurance.",
       "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/pNInz6obpgDQGcFmaJgB/d6905d7a-dd26-4187-bfff-1bd3a5ea7cac.mp3",
@@ -3175,10 +3175,10 @@
       "fine_tuning": {
         "is_allowed_to_fine_tune": true,
         "state": {
-          "eleven_flash_v2_5": "fine_tuned",
           "eleven_flash_v2": "fine_tuned",
-          "eleven_v2_5_flash": "fine_tuned",
+          "eleven_flash_v2_5": "fine_tuned",
           "eleven_v2_flash": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned",
           "eleven_turbo_v2": "fine_tuned"
         },
         "verification_failures": [],
@@ -3186,16 +3186,16 @@
         "manual_verification_requested": false,
         "language": "en",
         "progress": {
-          "eleven_flash_v2_5": 1,
           "eleven_flash_v2": 1,
-          "eleven_v2_5_flash": 1,
-          "eleven_v2_flash": 1
+          "eleven_flash_v2_5": 1,
+          "eleven_v2_flash": 1,
+          "eleven_v2_5_flash": 1
         },
         "message": {
-          "eleven_flash_v2_5": "Done!",
           "eleven_flash_v2": "Done!",
-          "eleven_v2_5_flash": "Done!",
+          "eleven_flash_v2_5": "Done!",
           "eleven_v2_flash": "Done!",
+          "eleven_v2_5_flash": "Done!",
           "eleven_turbo_v2": ""
         },
         "dataset_duration_seconds": null,
@@ -3206,11 +3206,11 @@
         "next_max_verification_attempts_reset_unix_ms": 1700000000000
       },
       "labels": {
+        "gender": "male",
+        "accent": "american",
         "use_case": "advertisement",
         "language": "en",
-        "gender": "male",
         "age": "old",
-        "accent": "american",
         "descriptive": "crisp"
       },
       "description": "Friendly and comforting voice ready to narrate your stories.",

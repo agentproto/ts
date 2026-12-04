@@ -17,6 +17,7 @@ import { compileWorkflow, runWorkflow } from "@agentproto/workflow-runtime"
 import type { AgentSessionHost } from "@agentproto/workflow-runtime"
 import { createDaemonToolRegistry, type DispatchTool } from "../workflow-tool-registry.js"
 import { modelRoles } from "../model-roles-tools.js"
+import { MODEL_ROLE_PRESETS } from "../model-roles.js"
 
 const WORKFLOW_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -1697,7 +1698,7 @@ describe("repo-maintenance maintain workflow — reviewer models come from model
 
   // reviewPreset picks the model AND the adapter that model requires.
   it("go-free runs every reviewer on the opencode Go free model, on the opencode adapter", async () => {
-    const free = "opencode-go/beam-free"
+    const free = MODEL_ROLE_PRESETS["go-free"]!.roles["review.small"]
     expect(await reviewerModels({ reviewPreset: "go-free" })).toEqual({ small: free, large: free, retry: free })
     expect(await reviewerAdapters({ reviewPreset: "go-free" })).toEqual({ small: "opencode", large: "opencode", retry: "opencode" })
   })

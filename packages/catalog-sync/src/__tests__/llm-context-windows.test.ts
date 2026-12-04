@@ -60,9 +60,14 @@ describe("llm:context-windows generator", () => {
     // only lists the dated form for an aged-out generation; the bare form
     // must still resolve so it stays in listNativeModelIds and every
     // adapter's native model menu.
-    expect(src).toContain('"claude-haiku-4-5": { contextWindow: 200000, maxOutput: 64000')
-    expect(src).toContain('"claude-opus-4-5": { contextWindow: 200000, maxOutput: 64000')
-    expect(src).toContain('"claude-sonnet-4-5": { contextWindow: 200000, maxOutput: 64000')
+    // Checked structurally over whatever the sources currently list, so
+    // no retired model id is pinned here.
+    const anthropicIds = [...src.matchAll(/^ {2}"([^"]+)": \{[^}]*provider: "anthropic"/gm)].map((m) => m[1]!)
+    const datedIds = anthropicIds.filter((id) => /-\d{8}$/.test(id))
+    expect(datedIds.length).toBeGreaterThan(0)
+    for (const id of datedIds) {
+      expect(anthropicIds).toContain(id.replace(/-\d{8}$/, ""))
+    }
 
     // Spot-check one real entry per provider.
     expect(src).toContain('"claude-opus-4-8": { contextWindow: 1000000, maxOutput: 128000')
