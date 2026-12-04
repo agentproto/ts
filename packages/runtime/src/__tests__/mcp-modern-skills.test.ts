@@ -16,7 +16,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { MODERN_PROTOCOL_VERSION } from "../mcp-modern/index.js"
-import { createSkillsCatalog, registerServedSkills } from "../mcp-modern/skills.js"
+import { aip53SkillFilter, createSkillsCatalog, registerServedSkills } from "../mcp-modern/skills.js"
 import { importSkill, resyncImportedSkill, loadImportedSkills, saveImportedSkills } from "../skill-imports.js"
 
 type Json = Record<string, any>
@@ -89,8 +89,8 @@ describe("MCP Skills extension on /mcp (modern era)", () => {
       "nested/SKILL.md": "---\nname: nested\ndescription: inner\n---\ninner\n",
     }, "Alpha body.\n")
     await writeSkill(join(work, "src-beta"), "beta")
-    await importSkill({ sourcePath: join(work, "src-alpha"), alias: "alpha-display" }, paths)
-    await importSkill({ sourcePath: join(work, "src-beta") }, paths)
+    await importSkill({ sourcePath: join(work, "src-alpha"), alias: "alpha-display", access: "read" }, paths)
+    await importSkill({ sourcePath: join(work, "src-beta"), access: "read" }, paths)
 
     port = await freePort()
     const http = await startHttpServer({
@@ -258,11 +258,11 @@ describe("skills catalog (unit)", () => {
   let work = ""
   const paths = () => ({ registryPath: join(work, "r.json"), root: join(work, "skills") })
 
-  async function setup(names: string[], files: Record<string, string> = {}) {
+  async function setup(names: string[], files: Record<string, string> = {}, access?: "read" | "write" | "approve") {
     work = await mkdtemp(join(tmpdir(), "mcp-skills-unit-"))
     for (const n of names) {
       await writeSkill(join(work, `src-${n}`), n, "", files)
-      await importSkill({ sourcePath: join(work, `src-${n}`) }, paths())
+      await importSkill({ sourcePath: join(work, `src-${n}`), ...(access ? { access } : {}) }, paths())
     }
   }
   const cleanup = async () => rm(work, { recursive: true, force: true })
@@ -318,5 +318,74 @@ describe("skills catalog (unit)", () => {
     } finally {
       await cleanup()
     }
+  })
+
+  describe("per-caller filter (AIP-53 access classes)", () => {
+    const optedIn = { sessionId: "s-writer", optIn: ["skill://secret/SKILL.md"] }
+    const plain = { sessionId: "s-plain", optIn: [] as string[] }
+    const names = (r: Json) => r.skills.map((s: Json) => s.frontmatter.name)
+
+    async function rig() {
+      work = await mkdtemp(join(tmpdir(), "mcp-skills-unit-"))
+      for (const [n, access] of [["open", "read"], ["secret", "write"], ["gate", "approve"], ["unset", undefined]] as const) {
+        await writeSkill(join(work, `src-${n}`), n, "", { "extra.md": `extra of ${n}` })
+        await importSkill({ sourcePath: join(work, `src-${n}`), ...(access ? { access } : {}) }, paths())
+      }
+      const catalogFor = (caller?: typeof optedIn) => createSkillsCatalog({ ...paths(), callerFilter: aip53SkillFilter, ...(caller ? { caller } : {}) })
+      return catalogFor
+    }
+
+    it("lists different skills for two agents with different rights; nothing without opt-in", async () => {
+      const catalogFor = await rig()
+      try {
+        expect(names((await catalogFor(plain).list({})) as Json)).toEqual(["open"])
+        expect(names((await catalogFor(optedIn).list({})) as Json)).toEqual(["open", "secret"])
+        expect(names((await catalogFor().list({})) as Json)).toEqual(["open"])
+        const both = { sessionId: "s-both", optIn: ["skill://secret/SKILL.md", "skill://gate/SKILL.md"] }
+        expect(names((await catalogFor(both).list({})) as Json)).toEqual(["open", "secret", "gate"])
+      } finally {
+        await cleanup()
+      }
+    })
+
+    it("refuses get and read of a hidden skill exactly like an unknown one", async () => {
+      const catalogFor = await rig()
+      try {
+        const plainCatalog = catalogFor(plain)
+        const probe = async (fn: () => Promise<unknown>) => fn().then(() => undefined, (e: Error & { code?: number }) => ({ code: e.code, message: e.message }))
+        const hiddenGet = await probe(() => plainCatalog.get({ uri: "skill://secret/SKILL.md" }))
+        const unknownGet = await probe(() => plainCatalog.get({ uri: "skill://nope/SKILL.md" }))
+        expect(hiddenGet?.code).toBe(-32602)
+        expect(hiddenGet?.message.replace("secret", "X")).toBe(unknownGet?.message.replace("nope", "X"))
+        for (const file of ["SKILL.md", "extra.md"]) {
+          const hidden = await probe(() => plainCatalog.read(new URL(`skill://secret/${file}`)))
+          const unknown = await probe(() => plainCatalog.read(new URL(`skill://nope/${file}`)))
+          expect(hidden?.message.replace("secret", "X")).toBe(unknown?.message.replace("nope", "X"))
+        }
+        // the skill without a class is hidden even from an agent that names it
+        const named = catalogFor({ sessionId: "s", optIn: ["skill://unset/SKILL.md"] })
+        await expect(named.get({ uri: "skill://unset/SKILL.md" })).rejects.toThrow(/unknown skill/)
+        // the permitted agent reads it, and the digest is the one of the bytes
+        const ok = (await catalogFor(optedIn).read(new URL("skill://secret/extra.md"))) as { text: string }
+        expect(ok.text).toBe("extra of secret")
+        expect(((await catalogFor(optedIn).get({ uri: "skill://secret/SKILL.md" })) as Json).skill.frontmatter.name).toBe("secret")
+        expect((await catalogFor(plain).unservable()).map(u => u.id)).toEqual([])
+      } finally {
+        await cleanup()
+      }
+    })
+
+    it("keeps the class on a re-import and on resync, and drops an unknown class value", async () => {
+      await setup(["keep"], {}, "write")
+      try {
+        await importSkill({ sourcePath: join(work, "src-keep") }, paths())
+        expect((await loadImportedSkills(paths().registryPath)).imports[0]?.access).toBe("write")
+        const config = await loadImportedSkills(paths().registryPath)
+        await saveImportedSkills({ ...config, imports: [{ ...config.imports[0]!, access: "root" as never }] }, paths().registryPath)
+        expect((await loadImportedSkills(paths().registryPath)).imports[0]?.access).toBeUndefined()
+      } finally {
+        await cleanup()
+      }
+    })
   })
 })

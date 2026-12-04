@@ -4030,12 +4030,21 @@ export function registerSessionTools(
         .describe(
           "Optional display/dir name. Defaults to the skill's frontmatter `name`."
         ),
+      access: z
+        .enum(["read", "write", "approve"])
+        .optional()
+        .describe(
+          "Who sees the skill on the /mcp gateway: `read` every caller, " +
+            "`write`/`approve` only an agent that lists `skill://<id>/SKILL.md` in its " +
+            "AGENT.md allow list. Omitted: not served there (re-import keeps the prior class)."
+        ),
     },
     async input => {
       try {
         const { entry } = await importSkill({
           sourcePath: input.path,
           ...(input.alias ? { alias: input.alias } : {}),
+          ...(input.access ? { access: input.access } : {}),
         })
         return {
           content: [{ type: "text", text: JSON.stringify(entry) }],
