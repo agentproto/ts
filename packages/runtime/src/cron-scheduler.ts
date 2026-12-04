@@ -878,6 +878,27 @@ export function createCronScheduler(opts: {
 
   // ── Action executor ───────────────────────────────────────────────
 
+  /**
+   * A tick that lands on a session that is mid-turn is parked in that
+   * session's prompt queue and delivered when the turn ends, instead of
+   * being dropped. The dedupe key is the job id plus the slot the tick was
+   * scheduled for (`nextRunAt` is only advanced after the spawn), so two
+   * ticks of the same slot never queue twice. Returns the run summary.
+   */
+  const queueBusyTick = async (job: CronJob, sessionId: string, prompt: string): Promise<string> => {
+    const res = await registry.enqueuePrompt(sessionId, prompt, {
+      queue: true,
+      source: "cron",
+      origin: job.id,
+      dedupeKey: `cron:${job.id}:${job.nextRunAt ?? job.lastRunAt ?? "now"}`,
+    })
+    if (res.duplicate || res.delivery === "duplicate") {
+      return `session ${sessionId} busy (mid-turn), tick already queued`
+    }
+    if (res.queued) return `session ${sessionId} busy (mid-turn), tick queued`
+    return `re-prompted session ${sessionId}`
+  }
+
   const executeAction = async (
     job: CronJob,
   ): Promise<{ ok: boolean; summary: string; sessionId?: string; observe?: boolean }> => {
@@ -987,11 +1008,12 @@ export function createCronScheduler(opts: {
           }
         }
         if (target.desc.busy) {
+          const queued = await queueBusyTick(job, target.desc.id, action.prompt)
           return {
             ok: true,
             sessionId: target.desc.id,
             observe: false,
-            summary: `agent label '${label}' → session ${target.desc.id} busy (mid-turn), tick skipped`,
+            summary: `agent label '${label}' → ${queued}`,
           }
         }
         await registry.sendPrompt(target.desc.id, action.prompt, { source: "cron" })
@@ -1068,7 +1090,7 @@ export function createCronScheduler(opts: {
       if (desc.busy) {
         return {
           ok: true,
-          summary: `session ${action.sessionId} busy (mid-turn), tick skipped`,
+          summary: await queueBusyTick(job, action.sessionId!, action.prompt),
         }
       }
       // Same underlying call as the agent_prompt MCP tool / POST
@@ -1148,8 +1170,30 @@ export function createCronScheduler(opts: {
    * urgency: it lands in the inbox without waking anything. Best effort, a
    * delivery failure never affects the run ledger.
    */
+  const promptTargetSessionId = (job: CronJob): string | undefined => {
+    const action = job.action
+    if (action.kind !== "prompt-session") return undefined
+    const label =
+      action.agent ??
+      (action.sessionId && action.sessionId.toLowerCase().startsWith(CRON_AGENT_TARGET_PREFIX)
+        ? action.sessionId.slice(CRON_AGENT_TARGET_PREFIX.length).trim()
+        : undefined)
+    if (!label) return action.sessionId
+    try {
+      const target = resolveLabelTarget(label, job.id)
+      return target.kind === "restart" ? undefined : target.desc.id
+    } catch {
+      return undefined
+    }
+  }
+
   const notifyAutoPause = (job: CronJob, reason: string): void => {
-    const to = job.ownedBy ?? (job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined)
+    // A job made by an operator or a service has no owner session: fall back
+    // to the session its prompt targets, so a pause is never silent.
+    const to =
+      job.ownedBy ??
+      (job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined) ??
+      promptTargetSessionId(job)
     if (!to) return
     try {
       const msg = createSessionMessage({

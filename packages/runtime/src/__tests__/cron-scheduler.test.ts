@@ -452,7 +452,9 @@ describe("CronScheduler", () => {
     registry: SessionsRegistry
     sendPrompt: ReturnType<typeof vi.fn>
     spawnAgent: ReturnType<typeof vi.fn>
+    enqueuePrompt: ReturnType<typeof vi.fn>
   } {
+    const enqueuePrompt = vi.fn().mockResolvedValue({ queued: true, delivery: "queued-mid-turn", pending: true })
     const sendPrompt = vi.fn().mockResolvedValue(undefined)
     const spawnAgent = vi.fn().mockImplementation((input: { mode?: string }) => ({
       id: input.mode ? `sess_${input.mode}` : "sess_cron_agent",
@@ -461,10 +463,11 @@ describe("CronScheduler", () => {
     const registry = {
       get: vi.fn().mockReturnValue(desc),
       sendPrompt,
+      enqueuePrompt,
       spawnAgent,
       inheritDisplayName: vi.fn(),
     } as unknown as SessionsRegistry
-    return { registry, sendPrompt, spawnAgent }
+    return { registry, sendPrompt, spawnAgent, enqueuePrompt }
   }
 
   it("run() — agent action lowers to an agent_start call carrying mode, permissionHold, and options", async () => {
@@ -683,10 +686,10 @@ describe("CronScheduler", () => {
     }
   })
 
-  it("run() — prompt-session action busy-skips a mid-turn session", async () => {
+  it("run() — prompt-session action queues the tick behind a mid-turn session", async () => {
     const workspace = makeTmpWorkspace()
     tmpDirs.push(workspace)
-    const { registry, sendPrompt } = makeMockRegistry({ processAlive: true, busy: true })
+    const { registry, sendPrompt, enqueuePrompt } = makeMockRegistry({ processAlive: true, busy: true })
     const sessionEvents = createSessionEventBus()
     const scheduler = createCronScheduler({ sessionEvents, registry, workspace })
     try {
@@ -698,9 +701,18 @@ describe("CronScheduler", () => {
       const result = await scheduler.run(job.id)
       expect(result).toBeDefined()
       expect(result!.ok).toBe(true)
-      expect(result!.summary).toMatch(/busy/)
-      // Must NOT re-prompt while the session is mid-turn.
+      expect(result!.summary).toMatch(/busy.*tick queued/)
+      // Must NOT interrupt the running turn: the prompt is parked instead.
       expect(sendPrompt).not.toHaveBeenCalled()
+      expect(enqueuePrompt).toHaveBeenCalledWith(
+        "sess_busy",
+        "status?",
+        expect.objectContaining({
+          queue: true,
+          source: "cron",
+          dedupeKey: expect.stringContaining(`cron:${job.id}:`),
+        }),
+      )
     } finally {
       scheduler.shutdown()
     }
@@ -1194,6 +1206,32 @@ describe("CronScheduler — run health", () => {
       expect(msg.text).toContain("wake-test")
       expect(msg.text).toContain("auto-paused after 2 consecutive non-productive runs")
       expect(msg.data).toMatchObject({ jobId: job.id, pausedReason: scheduler.get(job.id)?.pausedReason })
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("tells the session a prompt job targets when it auto-pauses without an owner", async () => {
+    const sendMessage = vi.fn(async () => ({}))
+    const registry = {
+      get: vi.fn().mockReturnValue(undefined),
+      sendPrompt: vi.fn(),
+      spawnAgent: vi.fn(),
+      sendMessage,
+    } as unknown as SessionsRegistry
+    const { scheduler } = makeAgentScheduler(staticObserver({ outcome: "errored", error: "boom" }), { registry })
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "prompt-session", sessionId: "sess_target", prompt: "ping" },
+      })
+      await scheduler.run(job.id)
+      await scheduler.run(job.id)
+      expect(scheduler.get(job.id)?.active).toBe(false)
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+      const [msg] = sendMessage.mock.calls[0] as unknown as [{ to: string }]
+      expect(msg.to).toBe("sess_target")
     } finally {
       scheduler.shutdown()
     }

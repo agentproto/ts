@@ -193,13 +193,16 @@ describe("cron prompt-session — agent label target", () => {
     expect(spy).not.toHaveBeenCalled()
   })
 
-  it("a busy target is skipped like the id path does", async () => {
+  it("a busy target gets the tick queued, never dropped", async () => {
     const { registry, scheduler, cleanup } = setup()
     cleanups.push(cleanup)
     const live = spawnLabelled(registry, "pm")
     const row = registry.get(live.id)!
     row.busy = true
     const spy = vi.spyOn(registry, "sendPrompt").mockResolvedValue(undefined)
+    const enqueue = vi
+      .spyOn(registry, "enqueuePrompt")
+      .mockResolvedValue({ queued: true, delivery: "queued-mid-turn", pending: true })
 
     const job = await scheduler.create({
       schedule: "0 0 1 1 *",
@@ -208,8 +211,13 @@ describe("cron prompt-session — agent label target", () => {
     const result = await scheduler.run(job.id)
 
     expect(result?.ok).toBe(true)
-    expect(result?.summary).toMatch(/busy/)
+    expect(result?.summary).toMatch(/busy.*tick queued/)
     expect(spy).not.toHaveBeenCalled()
+    expect(enqueue).toHaveBeenCalledWith(
+      live.id,
+      "ping",
+      expect.objectContaining({ queue: true, dedupeKey: expect.stringContaining(`cron:${job.id}:`) }),
+    )
   })
 
   it("revives an ended session with that label through the usual restart path", async () => {
