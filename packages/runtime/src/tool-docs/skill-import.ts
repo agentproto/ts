@@ -32,7 +32,7 @@ export const skillImportToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "`path` is the folder that contains `SKILL.md`, not the file.",
         "`alias` must be a bare slug: lowercase letters and digits with single hyphens, at most 64 characters.",
-        "`access` (`read`, `write`, `approve`) only governs the `/mcp` skills extension: a skill with no class counts as `read`, `read` is served to every caller, `write`/`approve` only to an agent that lists `skill.<id>` in the `allow` of its `{kind: mcp, server: agentproto}` tools item. Re-import keeps the class; `access: null` clears it. Spawn delivery ignores it.",
+        "`access` (`read`, `write`, `approve`) only governs the `/mcp` skills extension: a skill with no class counts as `read`, `read` is served to every caller, `write`/`approve` only to an agent that lists `skill.<id>` in the `allow` of its `{kind: mcp, server: agentproto}` tools item. `skill.<id>` entries never narrow the agent's daemon tools. Re-import keeps the class; `access: null` clears it. Spawn delivery ignores it.",
         "The copy is a snapshot: it survives the source being moved or deleted, and it does not follow edits until `skill_resync`.",
       ],
     },

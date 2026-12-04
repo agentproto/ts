@@ -77,6 +77,8 @@ const skillFrontmatterSchema = z
 
 /** Access class of a served skill, same three values as AIP-53 `exposes.tools[].access`. */
 export type SkillAccess = "read" | "write" | "approve"
+/** Prefix of a skill's opt-in name (`skill.<name>`) in an agent's `allow`/`deny`. Never a tool name. */
+export const SKILL_OPT_IN_PREFIX = "skill."
 export const SKILL_ACCESS: readonly SkillAccess[] = ["read", "write", "approve"]
 
 export interface ImportedSkillEntry {

@@ -43,6 +43,7 @@ import {
   IMPORTED_SKILLS_PATH,
   IMPORTED_SKILLS_ROOT,
   SKILL_FILE,
+  SKILL_OPT_IN_PREFIX,
   loadImportedSkills,
   type SkillAccess,
   skillImportDir,
@@ -89,7 +90,7 @@ export type SkillCallerFilter = (caller: SkillCaller | undefined, skill: SkillFi
  * agent's `{ kind: mcp, server: agentproto }` tools item (a valid AIP-42 name)
  * and matched exactly, no wildcard.
  */
-export const skillOptInName = (id: string): string => `skill.${id}`
+export const skillOptInName = (id: string): string => `${SKILL_OPT_IN_PREFIX}${id}`
 
 /**
  * AIP-53 access classes applied to skills. A session deny grant on

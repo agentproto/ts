@@ -402,6 +402,8 @@ describe("skills catalog (unit)", () => {
         expect(loaded.ok).toBe(true)
         const optIn = loaded.ok ? loaded.defaults.exposedToolOptIn : undefined
         expect(optIn).toEqual(["skill.secret"])
+        // a skill-only opt-in leaves the agent's daemon tools whole (no gateway scoping)
+        expect(loaded.ok ? loaded.defaults.tools : "x").toBeUndefined()
         expect(names((await catalogFor({ sessionId: "from-manifest", optIn }).list({})) as Json)).toEqual(["open", "secret", "unset"])
         // the old URI form is not a valid allow name: the manifest is rejected, nothing is granted
         await writeFile(join(dir, "AGENT.md"), agent("skill://secret/SKILL.md"))

@@ -35,6 +35,7 @@
  */
 
 import { composeInstructions, type AgentHandle } from "@agentproto/agent"
+import { SKILL_OPT_IN_PREFIX } from "./skill-imports.js"
 
 /** What the resolved adapter can take — straight from its resolver entry
  *  (`ResolvedAgentAdapter`). */
@@ -148,9 +149,13 @@ function projectToolServers(refs: readonly unknown[] | undefined): {
       if (r.trim().length > 0) slot(BUILTIN_SERVER).allow.add(r.trim())
     } else if (isMcpToolItem(r)) {
       const s = slot(r.server)
-      if (r.allow === undefined) s.all = true
-      else for (const n of r.allow) s.allow.add(n)
-      for (const n of r.deny ?? []) s.deny.add(n)
+      // `skill.<name>` entries on the daemon gateway are skill opt-ins/denies, not tool names: they
+      // never scope the gateway's tools. An allow made only of them leaves the item whole-server.
+      const skillName = (n: string): boolean => r.server === BUILTIN_SERVER && n.startsWith(SKILL_OPT_IN_PREFIX)
+      const tools = r.allow?.filter(n => !skillName(n))
+      if (r.allow === undefined || (tools?.length === 0 && r.allow.length > 0)) s.all = true
+      else for (const n of tools ?? []) s.allow.add(n)
+      for (const n of r.deny ?? []) if (!skillName(n)) s.deny.add(n)
     } else {
       unprojected++
     }

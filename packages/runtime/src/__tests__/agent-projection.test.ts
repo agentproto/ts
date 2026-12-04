@@ -114,6 +114,16 @@ describe("projectAgentToSpawn", () => {
       expect(p.tools).toBeUndefined()
     })
 
+    it("skill.<name> entries on agentproto are opt-ins, not tool names: they never scope the gateway", () => {
+      expect(project([{ kind: "mcp", server: "agentproto", allow: ["skill.secret"] }]).tools).toBeUndefined()
+      expect(project([{ kind: "mcp", server: "agentproto", allow: ["skill.secret"] }]).servers).toEqual({ agentproto: {} })
+      const mixed = project([{ kind: "mcp", server: "agentproto", allow: ["read_file", "skill.secret"], deny: ["skill.other"] }])
+      expect(mixed.tools).toEqual(["read_file"])
+      expect(mixed.servers).toEqual({ agentproto: { allowTools: ["read_file"] } })
+      // another server's tool that happens to start with skill. is a real tool name
+      expect(project([{ kind: "mcp", server: "github", allow: ["skill.x"] }]).servers).toEqual({ github: { allowTools: ["skill.x"] } })
+    })
+
     it("a server item with no allow admits the whole server (no allowTools)", () => {
       expect(project([{ kind: "mcp", server: "github" }]).servers).toEqual({ github: {} })
     })
