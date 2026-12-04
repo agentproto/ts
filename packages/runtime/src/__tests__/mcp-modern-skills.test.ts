@@ -339,11 +339,28 @@ describe("skills catalog (unit)", () => {
     it("lists different skills for two agents with different rights; nothing without opt-in", async () => {
       const catalogFor = await rig()
       try {
-        expect(names((await catalogFor(plain).list({})) as Json)).toEqual(["open"])
-        expect(names((await catalogFor(optedIn).list({})) as Json)).toEqual(["open", "secret"])
-        expect(names((await catalogFor().list({})) as Json)).toEqual(["open"])
+        expect(names((await catalogFor(plain).list({})) as Json)).toEqual(["open", "unset"])
+        expect(names((await catalogFor(optedIn).list({})) as Json)).toEqual(["open", "secret", "unset"])
+        expect(names((await catalogFor().list({})) as Json)).toEqual(["open", "unset"])
         const both = { sessionId: "s-both", optIn: ["skill.secret", "skill.gate"] }
-        expect(names((await catalogFor(both).list({})) as Json)).toEqual(["open", "secret", "gate"])
+        expect(names((await catalogFor(both).list({})) as Json)).toEqual(["open", "secret", "gate", "unset"])
+      } finally {
+        await cleanup()
+      }
+    })
+
+    it("treats a skill with no access class as read, and lets a session deny grant hide any skill", async () => {
+      const catalogFor = await rig()
+      try {
+        const unsetUri = "skill://unset/SKILL.md"
+        expect(((await catalogFor(plain).get({ uri: unsetUri })) as Json).skill.frontmatter.name).toBe("unset")
+        expect(((await catalogFor().get({ uri: unsetUri })) as Json).skill.frontmatter.name).toBe("unset")
+        const deny = (name: string) => [{ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: `agentproto/${name}` }] }] as never
+        const denied = createSkillsCatalog({ ...paths(), callerFilter: aip53SkillFilter, caller: { sessionId: "s-deny", optIn: ["skill.secret"], denyGrants: deny("skill.secret") } })
+        expect(names((await denied.list({})) as Json)).toEqual(["open", "unset"])
+        await expect(denied.get({ uri: "skill://secret/SKILL.md" })).rejects.toThrow(/unknown skill/)
+        const deniedRead = createSkillsCatalog({ ...paths(), callerFilter: aip53SkillFilter, caller: { sessionId: "s-deny2", denyGrants: deny("skill.open") } })
+        expect(names((await deniedRead.list({})) as Json)).toEqual(["unset"])
       } finally {
         await cleanup()
       }
@@ -363,9 +380,6 @@ describe("skills catalog (unit)", () => {
           const unknown = await probe(() => plainCatalog.read(new URL(`skill://nope/${file}`)))
           expect(hidden?.message.replace("secret", "X")).toBe(unknown?.message.replace("nope", "X"))
         }
-        // the skill without a class is hidden even from an agent that names it
-        const named = catalogFor({ sessionId: "s", optIn: ["skill.unset"] })
-        await expect(named.get({ uri: "skill://unset/SKILL.md" })).rejects.toThrow(/unknown skill/)
         // the permitted agent reads it, and the digest is the one of the bytes
         const ok = (await catalogFor(optedIn).read(new URL("skill://secret/extra.md"))) as { text: string }
         expect(ok.text).toBe("extra of secret")
@@ -388,7 +402,7 @@ describe("skills catalog (unit)", () => {
         expect(loaded.ok).toBe(true)
         const optIn = loaded.ok ? loaded.defaults.exposedToolOptIn : undefined
         expect(optIn).toEqual(["skill.secret"])
-        expect(names((await catalogFor({ sessionId: "from-manifest", optIn }).list({})) as Json)).toEqual(["open", "secret"])
+        expect(names((await catalogFor({ sessionId: "from-manifest", optIn }).list({})) as Json)).toEqual(["open", "secret", "unset"])
         // the old URI form is not a valid allow name: the manifest is rejected, nothing is granted
         await writeFile(join(dir, "AGENT.md"), agent("skill://secret/SKILL.md"))
         const bad = await loadAgentManifestDefaults(join(dir, "AGENT.md"), { adapter: "opencode", resolveAgentAdapter: (async () => ({}) as never) as never })

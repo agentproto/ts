@@ -6042,7 +6042,7 @@ export async function createGateway(
         if (await resolveSkillsExtension()) {
           const caller = callerSessionId ? sessions.get(callerSessionId) : undefined
           registerServedSkills(server, {
-            caller: { sessionId: callerSessionId, optIn: caller?.exposedToolOptIn },
+            caller: { sessionId: callerSessionId, optIn: caller?.exposedToolOptIn, denyGrants: caller?.toolDenyGrants },
           })
         }
         // Modern era only: `events/list` names `push` while `events/stream` is served (the legacy era never lists it).

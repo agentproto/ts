@@ -30,6 +30,8 @@ import { createHash } from "node:crypto"
 import { promises as fs } from "node:fs"
 import { extname, join, relative, sep } from "node:path"
 import matter from "gray-matter"
+import type { Grant } from "@agentproto/policy"
+import { toolDenyRefusal } from "../tool-deny-gate.js"
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import {
@@ -69,6 +71,8 @@ export interface SkillCaller {
   sessionId?: string | undefined
   /** MCP names the caller's AGENT.md allows (exact match, no wildcard). */
   optIn?: readonly string[] | undefined
+  /** The session's tool deny grants; a deny on `agentproto/skill.<name>` hides the skill whatever its class. */
+  denyGrants?: readonly Grant[] | undefined
 }
 
 /** What a filter sees of a skill: registry facts only, nothing read from disk. */
@@ -88,14 +92,15 @@ export type SkillCallerFilter = (caller: SkillCaller | undefined, skill: SkillFi
 export const skillOptInName = (id: string): string => `skill.${id}`
 
 /**
- * AIP-53 access classes applied to skills. No class: hidden from everyone
- * (nothing is listed without opt-in). `read`: every caller. `write` and
- * `approve`: only a caller session whose AGENT.md opted in to `skill.<name>`;
- * an anonymous caller only ever sees `read`.
+ * AIP-53 access classes applied to skills. A session deny grant on
+ * `agentproto/skill.<name>` wins over everything. No class is `read`: every
+ * caller sees it. `write` and `approve`: only a caller session whose AGENT.md
+ * opted in to `skill.<name>`; an anonymous caller only ever sees `read`.
  */
 export const aip53SkillFilter: SkillCallerFilter = (caller, skill) => {
-  if (skill.access === "read") return true
-  if (skill.access === undefined || caller?.sessionId === undefined) return false
+  if (toolDenyRefusal(caller?.denyGrants, skillOptInName(skill.id), caller?.sessionId)) return false
+  if (skill.access === undefined || skill.access === "read") return true
+  if (caller?.sessionId === undefined) return false
   return caller.optIn?.includes(skillOptInName(skill.id)) ?? false
 }
 

@@ -85,7 +85,7 @@ export interface ImportedSkillEntry {
   /**
    * Who sees the skill on the `/mcp` gateway (`skills/list`, `skills/get`,
    * `resources/read`): `read` every caller, `write`/`approve` only a caller
-   * that opted in. Absent: not served (nothing is listed without opt-in).
+   * that opted in. Absent: `read`.
    * Never changes what a spawned session receives.
    */
   access?: SkillAccess

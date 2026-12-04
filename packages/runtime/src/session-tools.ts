@@ -4037,7 +4037,7 @@ export function registerSessionTools(
         .describe(
           "Who sees the skill on the /mcp gateway: `read` every caller, " +
             "`write`/`approve` only an agent that lists `skill.<id>` in the " +
-            "allow list of its agentproto tools item. Omitted: not served there " +
+            "allow list of its agentproto tools item. Omitted: `read` " +
             "(re-import keeps the prior class); null clears it."
         ),
     },
