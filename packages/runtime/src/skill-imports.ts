@@ -75,9 +75,22 @@ const skillFrontmatterSchema = z
   })
   .loose()
 
+/** Access class of a served skill, same three values as AIP-53 `exposes.tools[].access`. */
+export type SkillAccess = "read" | "write" | "approve"
+/** Prefix of a skill's opt-in name (`skill.<name>`) in an agent's `allow`/`deny`. Never a tool name. */
+export const SKILL_OPT_IN_PREFIX = "skill."
+export const SKILL_ACCESS: readonly SkillAccess[] = ["read", "write", "approve"]
+
 export interface ImportedSkillEntry {
   /** Stable identity: the skill's frontmatter `name`. */
   id: string
+  /**
+   * Who sees the skill on the `/mcp` gateway (`skills/list`, `skills/get`,
+   * `resources/read`): `read` every caller, `write`/`approve` only a caller
+   * that opted in. Absent: `read`.
+   * Never changes what a spawned session receives.
+   */
+  access?: SkillAccess
   /** Display/dir name — defaults to `id`, overridable at import time. */
   alias: string
   /** The folder the user pointed at (kept so `resync` can re-read it). */
@@ -429,6 +442,8 @@ export interface ImportSkillResult {
 export interface ImportSkillInput {
   sourcePath: string
   alias?: string
+  /** Gateway access class; omitted keeps the one of a prior entry with the same id, `null` clears it. */
+  access?: SkillAccess | null
 }
 
 /** True when `child` is `parent` itself or sits inside it. */
@@ -513,9 +528,11 @@ export async function importSkill(
     const dest = skillImportDir(name, root)
     await copySkillDir(sourcePath, dest)
     const sha = await computeSkillDirSha(dest)
+    const access = input.access === null ? undefined : (input.access ?? config.imports.find(e => e.id === name)?.access)
     const entry: ImportedSkillEntry = {
       id: name,
       alias,
+      ...(access ? { access } : {}),
       sourcePath,
       sha,
       addedAt: new Date().toISOString(),
@@ -642,7 +659,8 @@ function normalize(parsed: unknown): ImportedSkillsConfig {
       const sha = typeof e.sha === "string" ? e.sha : ""
       const addedAt =
         typeof e.addedAt === "string" ? e.addedAt : new Date().toISOString()
-      imports.push({ id, alias, sourcePath, sha, addedAt })
+      const access = SKILL_ACCESS.find(a => a === e.access)
+      imports.push({ id, alias, ...(access ? { access } : {}), sourcePath, sha, addedAt })
     }
   }
   return { version: IMPORTED_SKILLS_VERSION, imports }

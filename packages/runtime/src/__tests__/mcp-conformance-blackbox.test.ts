@@ -446,7 +446,7 @@ const SCENARIOS: Record<string, (rig: Rig) => Promise<Given>> = {
     mkdirSync(join(src, "references"), { recursive: true })
     writeFileSync(join(src, "SKILL.md"), "---\nname: code-review\ndescription: Review code using the team's checklist.\n---\n\n# Code review\n\nRead `references/checklist.md`, then review the diff.\n")
     writeFileSync(join(src, "references", "checklist.md"), "# Review checklist\n\nCheck correctness, tests, and compatibility.\n")
-    await importSkill({ sourcePath: src }, rig.skillPaths)
+    await importSkill({ sourcePath: src, access: "read" }, rig.skillPaths)
     return { vars: {} }
   },
 }

@@ -35,6 +35,7 @@
  */
 
 import { composeInstructions, type AgentHandle } from "@agentproto/agent"
+import { SKILL_OPT_IN_PREFIX } from "./skill-imports.js"
 
 /** What the resolved adapter can take — straight from its resolver entry
  *  (`ResolvedAgentAdapter`). */
@@ -136,21 +137,38 @@ function projectToolServers(refs: readonly unknown[] | undefined): {
   servers: Record<string, ServerToolFilter>
   unprojected: number
 } {
-  const acc = new Map<string, { all: boolean; allow: Set<string>; deny: Set<string> }>()
+  const acc = new Map<string, { all: boolean; admitting: boolean; allow: Set<string>; deny: Set<string> }>()
   const slot = (server: string) => {
     let s = acc.get(server)
-    if (!s) acc.set(server, (s = { all: false, allow: new Set(), deny: new Set() }))
+    if (!s) acc.set(server, (s = { all: false, admitting: false, allow: new Set(), deny: new Set() }))
     return s
   }
   let unprojected = 0
   for (const r of refs ?? []) {
     if (typeof r === "string") {
-      if (r.trim().length > 0) slot(BUILTIN_SERVER).allow.add(r.trim())
+      if (r.trim().length > 0) {
+        const s = slot(BUILTIN_SERVER)
+        s.admitting = true
+        s.allow.add(r.trim())
+      }
     } else if (isMcpToolItem(r)) {
+      // `skill.<name>` entries on the daemon gateway are skill opt-ins/denies, not tool names: they
+      // never scope the gateway's tools. An item made only of them is neutral for tool admission
+      // (it neither admits the whole server nor restricts it); its real deny names still apply.
+      const skillName = (n: string): boolean => r.server === BUILTIN_SERVER && n.startsWith(SKILL_OPT_IN_PREFIX)
+      const realAllow = r.allow?.filter(n => !skillName(n))
+      const realDeny = (r.deny ?? []).filter(n => !skillName(n))
+      const neutral =
+        r.server === BUILTIN_SERVER &&
+        (r.allow !== undefined ? r.allow.length > 0 && realAllow!.length === 0 : (r.deny?.length ?? 0) > 0 && realDeny.length === 0)
+      if (neutral && realDeny.length === 0) continue
       const s = slot(r.server)
-      if (r.allow === undefined) s.all = true
-      else for (const n of r.allow) s.allow.add(n)
-      for (const n of r.deny ?? []) s.deny.add(n)
+      if (!neutral) {
+        s.admitting = true
+        if (r.allow === undefined) s.all = true
+        else for (const n of realAllow ?? []) s.allow.add(n)
+      }
+      for (const n of realDeny) s.deny.add(n)
     } else {
       unprojected++
     }
@@ -158,7 +176,7 @@ function projectToolServers(refs: readonly unknown[] | undefined): {
   const servers: Record<string, ServerToolFilter> = {}
   for (const [server, s] of acc) {
     const deny = [...s.deny]
-    const allow = s.all ? undefined : [...s.allow].filter(n => !s.deny.has(n))
+    const allow = s.all || !s.admitting ? undefined : [...s.allow].filter(n => !s.deny.has(n))
     servers[server] = {
       ...(allow !== undefined ? { allowTools: allow } : {}),
       ...(deny.length > 0 ? { denyTools: deny } : {}),

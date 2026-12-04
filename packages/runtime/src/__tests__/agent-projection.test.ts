@@ -114,6 +114,40 @@ describe("projectAgentToSpawn", () => {
       expect(p.tools).toBeUndefined()
     })
 
+    it("skill.<name> entries on agentproto are opt-ins, not tool names: they never scope the gateway", () => {
+      expect(project([{ kind: "mcp", server: "agentproto", allow: ["skill.secret"] }]).tools).toBeUndefined()
+      expect(project([{ kind: "mcp", server: "agentproto", allow: ["skill.secret"] }]).servers).toBeUndefined()
+      const mixed = project([{ kind: "mcp", server: "agentproto", allow: ["read_file", "skill.secret"], deny: ["skill.other"] }])
+      expect(mixed.tools).toEqual(["read_file"])
+      expect(mixed.servers).toEqual({ agentproto: { allowTools: ["read_file"] } })
+      // another server's tool that happens to start with skill. is a real tool name
+      expect(project([{ kind: "mcp", server: "github", allow: ["skill.x"] }]).servers).toEqual({ github: { allowTools: ["skill.x"] } })
+    })
+
+    it("a skill-only agentproto item is neutral: it never widens another item's tool restriction", () => {
+      const skillItem = { kind: "mcp" as const, server: "agentproto", allow: ["skill.secret"] }
+      const bare = project(["read_file", skillItem])
+      expect(bare.tools).toEqual(["read_file"])
+      expect(bare.servers).toEqual({ agentproto: { allowTools: ["read_file"] } })
+      const structured = project([{ kind: "mcp", server: "agentproto", allow: ["read_file"] }, skillItem])
+      expect(structured.tools).toEqual(["read_file"])
+      expect(structured.servers).toEqual({ agentproto: { allowTools: ["read_file"] } })
+      // order does not matter
+      expect(project([skillItem, "read_file"]).tools).toEqual(["read_file"])
+    })
+
+    it("a deny made only of skill names is neutral too; a real deny next to a skill-only allow still applies", () => {
+      const denyOnly = { kind: "mcp" as const, server: "agentproto", deny: ["skill.x"] }
+      expect(project([denyOnly]).tools).toBeUndefined()
+      expect(project([denyOnly]).servers).toBeUndefined()
+      expect(project(["read_file", denyOnly]).tools).toEqual(["read_file"])
+      const realDeny = project([{ kind: "mcp", server: "agentproto", allow: ["skill.s"], deny: ["bash"] }])
+      expect(realDeny.tools).toBeUndefined()
+      expect(realDeny.servers).toEqual({ agentproto: { denyTools: ["bash"] } })
+      const restricted = project(["read_file", "bash", { kind: "mcp", server: "agentproto", allow: ["skill.s"], deny: ["bash"] }])
+      expect(restricted.tools).toEqual(["read_file"])
+    })
+
     it("a server item with no allow admits the whole server (no allowTools)", () => {
       expect(project([{ kind: "mcp", server: "github" }]).servers).toEqual({ github: {} })
     })

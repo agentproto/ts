@@ -6060,7 +6060,12 @@ export async function createGateway(
       extensions: {},
       humanGate: async () => ((await resolveHumanGate()) ? mcpHumanGate : undefined),
       decorateServer: async (server, { callerSessionId }) => {
-        if (await resolveSkillsExtension()) registerServedSkills(server)
+        if (await resolveSkillsExtension()) {
+          const caller = callerSessionId ? sessions.get(callerSessionId) : undefined
+          registerServedSkills(server, {
+            caller: { sessionId: callerSessionId, optIn: caller?.exposedToolOptIn, denyGrants: caller?.toolDenyGrants },
+          })
+        }
         // Modern era only: `events/list` names `push` while `events/stream` is served (the legacy era never lists it).
         if (await resolveEventsStream()) {
           registerPushAwareEventsList(server, callerSessionId ? sessionPrincipal(callerSessionId) : daemonBearerPrincipal())

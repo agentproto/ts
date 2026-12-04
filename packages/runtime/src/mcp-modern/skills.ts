@@ -15,6 +15,13 @@
  * BEFORE any byte is read. A symlink leaving the folder is neither listed nor
  * readable.
  *
+ * Per-caller filtering: an optional filter receives the caller and the
+ * registry entry (id, access class) BEFORE anything is resolved. A skill it
+ * refuses is absent from `skills/list`, and `skills/get` / `resources/read`
+ * answer exactly as for a name that does not exist (no existence leak). The
+ * gateway uses {@link aip53SkillFilter}; skills are distinct entries, never
+ * templates, so a digest always describes the bytes every permitted caller gets.
+ *
  * Digests are `sha256:<hex>` over the RAW bytes. They are not a trust anchor
  * (unsigned, same server): they let a client detect drift.
  */
@@ -23,6 +30,8 @@ import { createHash } from "node:crypto"
 import { promises as fs } from "node:fs"
 import { extname, join, relative, sep } from "node:path"
 import matter from "gray-matter"
+import type { Grant } from "@agentproto/policy"
+import { toolDenyRefusal } from "../tool-deny-gate.js"
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import {
@@ -34,7 +43,9 @@ import {
   IMPORTED_SKILLS_PATH,
   IMPORTED_SKILLS_ROOT,
   SKILL_FILE,
+  SKILL_OPT_IN_PREFIX,
   loadImportedSkills,
+  type SkillAccess,
   skillImportDir,
   type ImportedSkillEntry,
 } from "../skill-imports.js"
@@ -56,7 +67,49 @@ export interface ServedSkillView {
   resources: SkillResource[]
 }
 
+/** Who is asking: the caller session and its AGENT.md opt-in names. Absent: anonymous. */
+export interface SkillCaller {
+  sessionId?: string | undefined
+  /** MCP names the caller's AGENT.md allows (exact match, no wildcard). */
+  optIn?: readonly string[] | undefined
+  /** The session's tool deny grants; a deny on `agentproto/skill.<name>` hides the skill whatever its class. */
+  denyGrants?: readonly Grant[] | undefined
+}
+
+/** What a filter sees of a skill: registry facts only, nothing read from disk. */
+export interface SkillFilterTarget {
+  id: string
+  uri: string
+  access?: SkillAccess | undefined
+}
+
+export type SkillCallerFilter = (caller: SkillCaller | undefined, skill: SkillFilterTarget) => boolean
+
+/**
+ * The opt-in name of a skill: `skill.<name>`, listed in the `allow` of the
+ * agent's `{ kind: mcp, server: agentproto }` tools item (a valid AIP-42 name)
+ * and matched exactly, no wildcard.
+ */
+export const skillOptInName = (id: string): string => `${SKILL_OPT_IN_PREFIX}${id}`
+
+/**
+ * AIP-53 access classes applied to skills. A session deny grant on
+ * `agentproto/skill.<name>` wins over everything. No class is `read`: every
+ * caller sees it. `write` and `approve`: only a caller session whose AGENT.md
+ * opted in to `skill.<name>`; an anonymous caller only ever sees `read`.
+ */
+export const aip53SkillFilter: SkillCallerFilter = (caller, skill) => {
+  if (toolDenyRefusal(caller?.denyGrants, skillOptInName(skill.id), caller?.sessionId)) return false
+  if (skill.access === undefined || skill.access === "read") return true
+  if (caller?.sessionId === undefined) return false
+  return caller.optIn?.includes(skillOptInName(skill.id)) ?? false
+}
+
 export interface SkillsCatalogOptions {
+  /** The caller of this catalog (one catalog per request on the gateway). */
+  caller?: SkillCaller
+  /** Per-caller visibility. Default for a bare `createSkillsCatalog`: no filtering; `registerServedSkills` defaults to {@link aip53SkillFilter}. */
+  callerFilter?: SkillCallerFilter
   /** Registry file (default `~/.agentproto/imported-skills.json`). */
   registryPath?: string
   /** Root of the copied trees (default `~/.agentproto/skills`). */
@@ -152,6 +205,9 @@ export function createSkillsCatalog(options: SkillsCatalogOptions = {}): SkillsC
   const maxFiles = options.maxFiles ?? SKILLS_MAX_FILES
   const maxBytes = options.maxBytes ?? SKILLS_MAX_BYTES
   /** id -> last resolved skill; reused while the registry sha and every (path, size, mtime) are unchanged. */
+  const visible = (entry: ImportedSkillEntry): boolean =>
+    options.callerFilter === undefined ||
+    options.callerFilter(options.caller, { id: entry.id, uri: skillUri(entry.id, SKILL_FILE), access: entry.access })
   const cache = new Map<string, Extract<Resolved, { ok: true }>>()
 
   async function walk(realDir: string): Promise<{ files: Array<{ rel: string; abs: string; size: number; mtimeMs: number }> } | { tooLarge: string }> {
@@ -240,6 +296,7 @@ export function createSkillsCatalog(options: SkillsCatalogOptions = {}): SkillsC
     const seen = new Set<string>()
     const out: Resolved[] = []
     for (const entry of config.imports) {
+      if (!visible(entry)) continue
       if (seen.has(entry.id)) {
         out.push({ ok: false, id: entry.id, reason: "duplicate skill name: the first entry with this name is served" })
         continue
@@ -253,7 +310,8 @@ export function createSkillsCatalog(options: SkillsCatalogOptions = {}): SkillsC
   async function resolveByName(name: string): Promise<Extract<Resolved, { ok: true }>> {
     const config = await loadImportedSkills(registryPath)
     const entry = config.imports.find(e => e.id === name)
-    if (!entry) throw invalidParams(`unknown skill: ${name}`)
+    // A refused skill answers exactly as an absent one.
+    if (!entry || !visible(entry)) throw invalidParams(`unknown skill: ${name}`)
     const resolved = await resolveEntry(entry)
     if (!resolved.ok) throw invalidParams(`skill ${name} is not served: ${resolved.reason}`)
     return resolved
@@ -332,7 +390,7 @@ export function createSkillsCatalog(options: SkillsCatalogOptions = {}): SkillsC
 
 /** Mount the extension on one per-request server. */
 export function registerServedSkills(server: McpServer, options: SkillsCatalogOptions = {}): SkillsCatalog {
-  const catalog = createSkillsCatalog(options)
+  const catalog = createSkillsCatalog({ ...options, callerFilter: options.callerFilter ?? aip53SkillFilter })
   registerSkillsMethods(server, catalog)
   return catalog
 }
