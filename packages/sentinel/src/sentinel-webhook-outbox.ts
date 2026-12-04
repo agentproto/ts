@@ -122,7 +122,9 @@ export interface SentinelWebhookOutbox {
    *  A `pending` row for the same event is left alone (it is in flight); a
    *  terminal one (delivered or dead) is replaced by a fresh pending row at
    *  the end of the queue, so replayed rows go out in the order given. The
-   *  event id is unchanged, so the receiver dedups by id. */
+   *  event id is unchanged, so the receiver dedups by id. A replayed row
+   *  carries no `SentinelEvent`, so it does not drive the sentinel's lifetime
+   *  (`until`, terminal subjects): history is delivered, not re-lived. */
   enqueueReplay(input: {
     sentinelId: string
     envelope: McpEventEnvelope

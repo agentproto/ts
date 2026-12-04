@@ -484,7 +484,7 @@ export async function eventsSubscribe(
       // REFRESH: same deterministic identity. Rotate the signing secret when
       // the submitted one differs (`putSentinelSecret` records
       // `prevSecret` + `rotatedAt`; delivery dual-signs during the window).
-      // A submitted cursor is decoded but not replayed over the webhook (`truncated`).
+      // A submitted cursor is replayed through the journal binding (`bindToJournal`).
       const target = existing.spec.target
       if (target.kind !== "webhook") {
         throw invalidParams("identity_conflict", `subscription ${id} exists with a non-webhook target`)
