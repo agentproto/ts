@@ -1,5 +1,23 @@
 # @agentproto/pairing-host
 
+## 0.6.0
+
+### Minor Changes
+
+- 151bc76: Delete revoked pairings outright.
+
+  - `PairingRegistry.revoke(idOrName, { force: true })` keeps no tombstone; on an already revoked pairing it deletes the tombstone. New `purgeRevoked(idOrName?)` drops one or every tombstone at once. Either way the rendezvous connections the tombstone kept open close immediately.
+  - Daemon: `DELETE /pairings/:fingerprint?force=1` and `POST /pairings/purge-revoked` (`{ target? }`); the `pair_revoke` tool takes `force`.
+  - CLI: `agentproto pair revoke <fp|name> --force` and `agentproto pair purge --revoked [<fp|name>]`.
+
+### Patch Changes
+
+- 4d43dd6: Pairing recovery no longer loses its live secret after a few failed attempts.
+
+  - `recoverPairing` writes the announced next secret ahead only once the broker socket is open (new `beforeHello` hook on `openChannel`), so attempts that cannot reach the rendezvous (DNS, reset, 429) no longer push older secrets out of the record. The pending list keeps up to 16 secrets instead of 2: with 2, a daemon that rotated on an attempt whose reply was lost became unrecoverable after two more retries, and the device had to pair again by QR.
+  - The pair page's service worker backs off between recovery attempts (1 min doubling to 15 min, reset on success; an explicit retry skips the wait) and gives a slow daemon more time to answer the recovery handshake.
+  - The daemon's standing rendezvous loops jitter their reconnect backoff, so a broker or network blip no longer makes every pairing re-dial in lockstep and trip the broker's per-IP rate limit.
+
 ## 0.5.1
 
 ### Patch Changes

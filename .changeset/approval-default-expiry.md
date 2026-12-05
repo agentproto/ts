@@ -1,5 +1,0 @@
----
-"@agentproto/runtime": minor
----
-
-Approvals no longer stay pending forever, and the operator can clear a stale one. A request without `expiresAt` now gets `requestedAt` + `approvals.defaultTtlMs` (new owner-only config key, default 7 days, 0 turns it off); an explicit `expiresAt` always wins. Behaviour change: approvals already stored without `expiresAt` are treated the same way, so a pending one older than the lifetime expires on its next read, through the usual lazy expiry (an `approval:expired` event, no signature, no decision). `POST /approvals/:id/cancel` now lets the local operator cancel any pending approval, including one a session requested (it used to answer `not_requester`), and accepts an optional `reason` (at most 500 characters, else `400 invalid_reason`) stored as `cancelReason` and carried by the `approval:cancelled` event and the audit entry. A request carrying an approval link token is refused on that route. A session's `approval_cancel` and every `consume` keep their same-requester rule. `ApprovalsEngine.cancel` takes `reason` and `operatorOverride` options, and `createApprovalsEngine` a `defaultTtlMs` option.

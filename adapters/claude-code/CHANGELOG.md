@@ -1,5 +1,14 @@
 # @agentproto/adapter-claude-code
 
+## 2.9.8
+
+### Patch Changes
+
+- Updated dependencies [a9c5361]
+- Updated dependencies [5a4953d]
+  - @agentproto/model-catalog@0.17.3
+  - @agentproto/harness@4.5.1
+
 ## 2.9.7
 
 ### Patch Changes
