@@ -207,12 +207,15 @@ with `claude` (see [Before you start](#before-you-start)).
 **`missing_auth_credential` when starting a session:**
 
 ```text
-agentproto sessions start: HTTP 500: {"error":"agent_spawn_failed","message":"agent_start: spawn failed — [missing_auth_credential at opts.auth.credential] agent-cli 'claude-code': no billing auth. ..."}
+agentproto sessions start: agent-cli 'claude-code': no billing credential configured. Set up one of:
+  1. Subscription (Claude Pro/Max): install Claude Code (`npm i -g @anthropic-ai/claude-code`), run `claude` once and log in, then run `agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth`.
+  2. API key: run `agentproto auth provider set anthropic <api-key> --harness claude-code`.
+API keys exported in your shell are never used.
+  (agent_spawn_failed, missing_auth_credential, HTTP 500)
 ```
 
-claude-code has no credential. Do one of the options in step 4. The
-message mentions `claude setup-token`: that command only prints a token,
-which you still have to store (step 4, long-lived token).
+claude-code has no credential. Run one of the two commands the message
+lists (the same as step 4); no daemon restart is needed.
 
 **`Authentication required` from `agentproto run`:** same cause and same
 fix as `missing_auth_credential`.

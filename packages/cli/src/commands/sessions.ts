@@ -62,6 +62,7 @@ import {
   httpDelete,
   humaniseDelta,
   type DaemonEndpoint,
+  describeDaemonError,
 } from "./_daemon-helpers.js"
 import { harnessFlag } from "../util/harness-flag.js"
 import { waitForPolicy } from "./_policy-wait.js"
@@ -1444,7 +1445,9 @@ async function runStart(args: readonly string[]): Promise<number> {
  * JSON blob; here we surface the daemon's own `message` (which already names
  * the profile, adapter, route, and billed endpoint) inside a hint that tells
  * the caller the flag they passed (`--access-profile`) is what's being
- * rejected and where to look for eligible profiles. Any other failure is
+ * rejected and where to look for eligible profiles. Any other daemon JSON
+ * error is rendered by `describeDaemonError` (its `message` first, the codes
+ * and status last — e.g. the missing-credential hint); a non-JSON failure is
  * returned unchanged.
  */
 export function describeSpawnFailure(msg: string): string {
@@ -1471,7 +1474,7 @@ export function describeSpawnFailure(msg: string): string {
       "to let the daemon pick its default profile."
     )
   }
-  return msg
+  return describeDaemonError(msg)
 }
 
 /**
@@ -1615,7 +1618,7 @@ async function runPrompt(args: readonly string[]): Promise<number> {
       )
       return 1
     }
-    process.stderr.write(`agentproto sessions prompt: ${msg}\n`)
+    process.stderr.write(`agentproto sessions prompt: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -1684,7 +1687,7 @@ async function runShow(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto sessions show: no session "${id}".\n`)
       return 2
     }
-    process.stderr.write(`agentproto sessions show: ${msg}\n`)
+    process.stderr.write(`agentproto sessions show: ${describeDaemonError(msg)}\n`)
     return 1
   }
   if (values.json) {
@@ -2025,7 +2028,7 @@ async function runStop(args: readonly string[]): Promise<number> {
       )
       return 2
     }
-    process.stderr.write(`agentproto sessions stop: ${msg}\n`)
+    process.stderr.write(`agentproto sessions stop: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -2102,7 +2105,7 @@ async function runPin(args: readonly string[], pinned: boolean): Promise<number>
       )
       return 2
     }
-    process.stderr.write(`agentproto sessions ${verb}: ${msg}\n`)
+    process.stderr.write(`agentproto sessions ${verb}: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -2191,7 +2194,7 @@ async function runContinueInterrupted(args: readonly string[]): Promise<number> 
       process.stderr.write((await explain401(endpoint, verb)) + "\n")
       return 1
     }
-    process.stderr.write(`${verb}: ${msg}\n`)
+    process.stderr.write(`${verb}: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -2281,7 +2284,7 @@ async function runGc(args: readonly string[]): Promise<number> {
         process.stderr.write((await explain401(endpoint, "agentproto sessions gc")) + "\n")
         return 1
       }
-      process.stderr.write(`agentproto sessions gc: ${msg}\n`)
+      process.stderr.write(`agentproto sessions gc: ${describeDaemonError(msg)}\n`)
       return 1
     }
   }
@@ -2312,7 +2315,7 @@ async function runGc(args: readonly string[]): Promise<number> {
         process.stderr.write((await explain401(endpoint, "agentproto sessions gc")) + "\n")
         return 1
       }
-      process.stderr.write(`agentproto sessions gc: ${msg}\n`)
+      process.stderr.write(`agentproto sessions gc: ${describeDaemonError(msg)}\n`)
       return 1
     }
   }
@@ -2341,7 +2344,7 @@ async function runGc(args: readonly string[]): Promise<number> {
       )
       return 1
     }
-    process.stderr.write(`agentproto sessions gc: ${msg}\n`)
+    process.stderr.write(`agentproto sessions gc: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -2471,7 +2474,7 @@ async function runQueue(args: readonly string[]): Promise<number> {
         )
         return 1
       }
-      process.stderr.write(`agentproto sessions queue: ${msg}\n`)
+      process.stderr.write(`agentproto sessions queue: ${describeDaemonError(msg)}\n`)
       return 1
     }
     if (!values.json) {
@@ -3078,7 +3081,7 @@ async function runWait(args: readonly string[]): Promise<number> {
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      process.stderr.write(`agentproto sessions wait: ${msg}\n`)
+      process.stderr.write(`agentproto sessions wait: ${describeDaemonError(msg)}\n`)
       return null
     }
   })()
@@ -3256,7 +3259,7 @@ async function runWaitSession(opts: {
         process.stderr.write(`agentproto sessions wait: no session "${idOrName}".\n`)
         return 3
       }
-      process.stderr.write(`agentproto sessions wait: ${msg}\n`)
+      process.stderr.write(`agentproto sessions wait: ${describeDaemonError(msg)}\n`)
       return 3
     }
     // Nothing this wait could ever resolve on by blocking: no turn in
@@ -3366,7 +3369,7 @@ async function runWaitSession(opts: {
         )
         return 3
       }
-      process.stderr.write(`agentproto sessions wait: ${msg}\n`)
+      process.stderr.write(`agentproto sessions wait: ${describeDaemonError(msg)}\n`)
       return 3
     }
     if (signal?.aborted) return -1
@@ -3796,7 +3799,7 @@ async function runTerminal(args: readonly string[]): Promise<number> {
         (await explain401(endpoint, "agentproto sessions terminal")) + "\n",
       )
     } else {
-      process.stderr.write(`agentproto sessions terminal: ${msg}\n`)
+      process.stderr.write(`agentproto sessions terminal: ${describeDaemonError(msg)}\n`)
     }
     return 1
   }
@@ -3894,10 +3897,10 @@ async function runExport(args: readonly string[]): Promise<number> {
       return 2
     }
     if (/HTTP 422/.test(msg)) {
-      process.stderr.write(`agentproto sessions export: ${msg}\n`)
+      process.stderr.write(`agentproto sessions export: ${describeDaemonError(msg)}\n`)
       return 1
     }
-    process.stderr.write(`agentproto sessions export: ${msg}\n`)
+    process.stderr.write(`agentproto sessions export: ${describeDaemonError(msg)}\n`)
     return 1
   }
 
@@ -3992,10 +3995,10 @@ async function runStory(args: readonly string[]): Promise<number> {
       return 2
     }
     if (/HTTP 422/.test(msg)) {
-      process.stderr.write(`agentproto sessions story: ${msg}\n`)
+      process.stderr.write(`agentproto sessions story: ${describeDaemonError(msg)}\n`)
       return 1
     }
-    process.stderr.write(`agentproto sessions story: ${msg}\n`)
+    process.stderr.write(`agentproto sessions story: ${describeDaemonError(msg)}\n`)
     return 1
   }
 
@@ -5828,7 +5831,7 @@ async function runRestart(args: readonly string[]): Promise<number> {
       )
       return 2
     }
-    process.stderr.write(`agentproto sessions restart: ${msg}\n`)
+    process.stderr.write(`agentproto sessions restart: ${describeDaemonError(msg)}\n`)
     return 1
   }
 
@@ -6181,7 +6184,7 @@ async function runMirror(args: readonly string[]): Promise<number> {
       )
       return 2
     }
-    process.stderr.write(`agentproto sessions mirror: ${msg}\n`)
+    process.stderr.write(`agentproto sessions mirror: ${describeDaemonError(msg)}\n`)
     return 1
   }
   // Pre-attach status check — the underlying PTY process is gone for
@@ -6298,7 +6301,7 @@ async function runAttach(opts: AttachOpts): Promise<number> {
       )
       return 2
     }
-    process.stderr.write(`agentproto sessions --attach: ${msg}\n`)
+    process.stderr.write(`agentproto sessions --attach: ${describeDaemonError(msg)}\n`)
     return 1
   }
   if (

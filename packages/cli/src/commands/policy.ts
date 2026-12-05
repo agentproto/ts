@@ -47,6 +47,7 @@ import {
   printNoDaemonError,
   httpGetJson,
   httpPostJson,
+  describeDaemonError,
 } from "./_daemon-helpers.js"
 import { waitForPolicy } from "./_policy-wait.js"
 import { parseDuration, type ParsedDuration } from "../util/duration.js"
@@ -201,7 +202,7 @@ async function runAttach(args: readonly string[]): Promise<number> {
   })
 
   const fail = (msg: string): number => {
-    process.stderr.write(`agentproto policy attach: ${msg}\n`)
+    process.stderr.write(`agentproto policy attach: ${describeDaemonError(msg)}\n`)
     return 2
   }
 
@@ -527,7 +528,7 @@ async function runAck(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto policy ack: no policy "${policyId}".\n`)
       return 3
     }
-    process.stderr.write(`agentproto policy ack: ${msg}\n`)
+    process.stderr.write(`agentproto policy ack: ${describeDaemonError(msg)}\n`)
     return 1
   }
 
@@ -642,7 +643,7 @@ async function runCancel(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto policy cancel: no policy "${policyId}".\n`)
       return 3
     }
-    process.stderr.write(`agentproto policy cancel: ${msg}\n`)
+    process.stderr.write(`agentproto policy cancel: ${describeDaemonError(msg)}\n`)
     return 1
   }
 
