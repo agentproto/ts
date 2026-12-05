@@ -135,7 +135,8 @@ export async function runSetupWizard(opts: WizardOptions, deps: WizardDeps): Pro
     io.log.step(`${step.title}\n${checks.filter((c) => !settled(c)).map(checkLine).join("\n")}`)
     const actions = step.plan ? await step.plan(checks, ctx, previous) : []
     if (actions.length === 0) {
-      io.log.info("Nothing to change automatically here — see the fixes above.")
+      const why = step.noActionReason ? await step.noActionReason(checks, ctx, previous) : null
+      io.log.info(why ?? "Nothing to change automatically here — see the fixes above.")
       continue
     }
 
