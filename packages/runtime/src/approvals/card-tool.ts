@@ -27,6 +27,7 @@ import { CardTicketError, type ApprovalRecord } from "./types.js"
 import type { ApprovalsEngine } from "./engine.js"
 import { UI_CARD_CHANNEL } from "./registry.js"
 import { approvalCardResourceUri } from "./card.js"
+import { approvalOriginSchema } from "./origin.js"
 
 const cardDecideInputSchema = z.object({
   approvalId: z.string().min(1),
@@ -132,6 +133,10 @@ const cardListItemSchema = z.object({
   kind: z.string(),
   content: cardListContentSchema,
   requestedBy: z.string(),
+  /** The session the approval is asked for, when one is recorded. */
+  originSessionId: z.string().optional(),
+  /** Its origin chain (lineage, workflow, cron), when one is recorded. */
+  origin: approvalOriginSchema.optional(),
   status: z.string(),
   /** The approval's own expiry. Never the ticket's. */
   expiresAt: z.string().optional(),
@@ -196,6 +201,8 @@ function cardListDriver(): DriverHandle {
             // when the preview itself carries one.
             content: reachContentFromPreview(record.preview, ""),
             requestedBy: requestedByText(record),
+            ...(record.originSessionId !== undefined ? { originSessionId: record.originSessionId } : {}),
+            ...(record.origin !== undefined ? { origin: record.origin } : {}),
             status: engine.get(record.id)?.status ?? record.status,
             ...(record.expiresAt !== undefined ? { expiresAt: record.expiresAt } : {}),
             ...(ticket !== undefined ? { ticket } : {}),

@@ -428,8 +428,17 @@ export interface PairingRegistry {
    *  empty `newName`. */
   rename(idOrName: string, newName: string): Promise<boolean>
   /** Drop a pairing by fingerprint or name; stops its rendezvous connections.
-   *  Returns false when nothing matched. */
-  revoke(idOrName: string): Promise<boolean>
+   *  Returns false when nothing matched. By default a tombstone keeps
+   *  answering the client with `pairing_revoked` for `revokedGraceMs`; with
+   *  `{ force: true }` no tombstone is kept (and an existing one matching
+   *  `idOrName` is purged, see `purgeRevoked`). */
+  revoke(idOrName: string, opts?: RevokeOptions): Promise<boolean>
+  /** Drop tombstones of revoked pairings right away: the one matching
+   *  `idOrName` (fingerprint or name), or every one when omitted. Their
+   *  rendezvous connections close immediately; a client that comes back just
+   *  sees the daemon as unreachable. Returns the purged fingerprints. Optional
+   *  so test doubles need not implement it. */
+  purgeRevoked?(idOrName?: string): Promise<string[]>
   /** Is a channel (offer or reconnect) currently served for this fingerprint? */
   isOnline(fingerprint: string): boolean
   /** Entry counts of the registry's in-memory state (pairings, tombstones,
@@ -441,6 +450,13 @@ export interface PairingRegistry {
   startAutoconnect(): Promise<void>
   /** Tear down every offer + reconnect connection and served channel. */
   shutdown(): Promise<void>
+}
+
+/** Options of `PairingRegistry.revoke`. */
+export interface RevokeOptions {
+  /** Skip the tombstone: the pairing is forgotten at once and nothing keeps
+   *  parking on its routes. Its client is no longer told `pairing_revoked`. */
+  force?: boolean
 }
 
 /** What `mintLocalDevice` hands back. `bearer` is shown ONCE to the caller
@@ -897,6 +913,18 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     await loop.done.catch(() => {})
   }
 
+  /**
+   * "Equal jitter": half the backoff, plus a random share of the other half.
+   * Every standing loop (two epochs per pairing, plus recovery) fails at the
+   * same instant when the network or the broker blips; without jitter they
+   * all re-dial in lockstep, and with a dozen pairings each burst is enough
+   * to trip the broker's per-IP upgrade limit (429), which keeps them failing
+   * together on every retry.
+   */
+  function jittered(ms: number): number {
+    return ms / 2 + Math.random() * (ms / 2)
+  }
+
   async function runLoop(spec: LoopSpec, signal: AbortSignal): Promise<void> {
     let backoff = reconnectMinMs
     while (!signal.aborted && spec.shouldContinue()) {
@@ -911,7 +939,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
           `[pairing] dial ${spec.key} failed: ${errMsg(err)}`,
         )
         if (line) log(line)
-        await sleep(backoff, signal)
+        await sleep(jittered(backoff), signal)
         backoff = Math.min(backoff * 2, reconnectMaxMs)
         continue
       }
@@ -921,7 +949,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
       // handshake would sit out its whole timeout. Treat it as a failed dial.
       if (!sink.isOpen) {
         if (signal.aborted) break
-        await sleep(backoff, signal)
+        await sleep(jittered(backoff), signal)
         backoff = Math.min(backoff * 2, reconnectMaxMs)
         continue
       }
@@ -1023,7 +1051,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
             )
             if (line) log(line)
           }
-          await sleep(backoff, signal)
+          await sleep(jittered(backoff), signal)
           backoff = Math.min(backoff * 2, reconnectMaxMs)
           continue
         }
@@ -1035,7 +1063,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
           log(`[pairing] told a pair/v1 client on ${spec.key} to re-pair`)
           // Not a success: keep backing off so a v1 client (or anyone replaying
           // a v1 hello) can't spin this loop.
-          await sleep(backoff, signal)
+          await sleep(jittered(backoff), signal)
           backoff = Math.min(backoff * 2, reconnectMaxMs)
           continue
         }
@@ -1425,8 +1453,36 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
 
   // ── revocation ─────────────────────────────────────────────────
 
-  async function revoke(idOrName: string): Promise<boolean> {
+  /** Tombstones matching a fingerprint or name (all of them for `undefined`). */
+  function findTombstones(idOrName: string | undefined): RevokedPairingRecord[] {
+    if (idOrName === undefined) return Array.from(revoked.values())
+    const exact = revoked.get(idOrName)
+    if (exact) return [exact]
+    return Array.from(revoked.values()).filter(rec => rec.name === idOrName)
+  }
+
+  async function stopTombstoneLoops(fingerprint: string): Promise<void> {
+    await stopLoop(`revoked:${fingerprint}:cur`)
+    await stopLoop(`revoked:${fingerprint}:prev`)
+    await stopLoop(`revoked:${fingerprint}:recover`)
+  }
+
+  async function purgeRevoked(idOrName?: string): Promise<string[]> {
     await ensureLoaded()
+    const targets = findTombstones(idOrName)
+    if (targets.length === 0) return []
+    for (const rec of targets) revoked.delete(rec.fingerprint)
+    await persist()
+    for (const rec of targets) {
+      await stopTombstoneLoops(rec.fingerprint)
+      log(`[pairing] purged revoked ${rec.fingerprint} (${rec.name})`)
+    }
+    return targets.map(rec => rec.fingerprint)
+  }
+
+  async function revoke(idOrName: string, opts: RevokeOptions = {}): Promise<boolean> {
+    await ensureLoaded()
+    const force = opts.force === true
     let target: PairingRecord | undefined = pairings.get(idOrName)
     if (!target) {
       for (const rec of pairings.values()) {
@@ -1437,9 +1493,12 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
       }
     }
     if (!target) {
+      // A forced revoke of an already revoked pairing drops its tombstone; a
+      // local device with the same name is still revoked below.
+      const purgedTombstone = force && (await purgeRevoked(idOrName)).length > 0
       await refreshLocalDevices()
       const device = findLocalDevice(idOrName)
-      if (!device) return false
+      if (!device) return purgedTombstone
       // No tombstone, no loops: a local device never rendezvoused. The map is
       // updated before this resolves, so the next verify already rejects it.
       await mutateLocal(() => void localDevices.delete(device.fingerprint))
@@ -1450,7 +1509,11 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     let tombstone: RevokedPairingRecord | null = null
     // No tombstone for a legacy (v1) pairing: its client can only be told to
     // re-pair (see "Legacy"), which a v1 client can't act on as "revoked".
-    if (revokedGraceMs > 0 && !target.legacy) {
+    if (force && revoked.has(target.fingerprint)) {
+      revoked.delete(target.fingerprint)
+      await stopTombstoneLoops(target.fingerprint)
+    }
+    if (!force && revokedGraceMs > 0 && !target.legacy) {
       const at = now()
       const expiresAt = at + revokedGraceMs
       const routes: RevokedPairingRecord["routes"] = []
@@ -1475,7 +1538,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     await stopLoop(`pair:${target.fingerprint}:prev`, REVOKED)
     await stopLoop(`recover:${target.fingerprint}`, REVOKED)
     if (tombstone) startTombstoneLoops(tombstone)
-    log(`[pairing] revoked ${target.fingerprint} (${target.name})`)
+    log(`[pairing] revoked ${target.fingerprint} (${target.name})${force ? " (forced, no tombstone)" : ""}`)
     return true
   }
 
@@ -1693,6 +1756,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     declinePending,
     rename: renamePairing,
     revoke,
+    purgeRevoked,
     isOnline,
     memoryStats,
     startAutoconnect,

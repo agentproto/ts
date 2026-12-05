@@ -380,23 +380,35 @@ export function createAgentCliRuntime(
         if (authSpec.credential === undefined && !authSpec.loginFile) {
           const slug = definition.id
           const providerLabel = definition.provider ?? "<provider>"
-          const configBlock =
-            `{"defaults":{"adapters":{"${slug}":{"auth":{"mode":"api-key"}}}}}` +
-            ` in ~/.agentproto/config.json`
+          // Each path lists the exact commands, in order, that make the
+          // host resolve a credential for this harness:
+          // - subscription: `defaults.harnesses.<slug>.auth.source =
+          //   "claude-code-oauth"` reads the local Claude Code login fresh on
+          //   every spawn (so Claude Code must be installed and logged in);
+          // - api-key: `auth provider set … --harness <slug>` stores the key
+          //   AND writes `defaults.harnesses.<slug>.auth.mode = "api-key"`,
+          //   without which the stored key is never consulted.
+          // The host re-reads config.json on every spawn: no restart needed.
+          const subscriptionSteps =
+            `install Claude Code (\`npm i -g @anthropic-ai/claude-code\`), run \`claude\` once and log in, ` +
+            `then run \`agentproto config set defaults.harnesses.${slug}.auth.source claude-code-oauth\``
+          const apiKeyCommand = `\`agentproto auth provider set ${providerLabel} <api-key> --harness ${slug}\``
           const storeHint = authSpec.ignoredApiKeyInStore
-            ? ` (providers.json already has a stored key for ${providerLabel} — ignored until that block exists)`
+            ? ` (providers.json already has a stored key for ${providerLabel}, ignored until ` +
+              `\`agentproto config set defaults.harnesses.${slug}.auth.mode api-key\` turns it on)`
             : ""
+          const shellNote = "API keys exported in your shell are never used."
           const supportsSub = !!definition.authSubscription
           const message =
             authSpec.neitherConfigured && supportsSub
-              ? `agent-cli '${slug}': no billing auth. Subscription → \`claude setup-token\`. ` +
-                `Api-key → \`agentproto auth provider set ${providerLabel} sk-…\`${storeHint}. ` +
-                `Add ${configBlock}. Never inherited from the shell.`
+              ? `agent-cli '${slug}': no billing credential configured. Set up one of:\n` +
+                `  1. Subscription (Claude Pro/Max): ${subscriptionSteps}.\n` +
+                `  2. API key: run ${apiKeyCommand}${storeHint}.\n` +
+                shellNote
               : authSpec.mode === "subscription"
-                ? `agent-cli '${slug}': run \`claude setup-token\` and configure the result — ` +
-                  `bills the Max/Pro subscription, not API credits. Never inherited from the shell.`
-                : `agent-cli '${slug}': run \`agentproto auth provider set ${providerLabel} sk-…\`` +
-                  `${storeHint}, then add ${configBlock}. Never inherited from the shell.`
+                ? `agent-cli '${slug}': subscription mode is configured but no subscription credential resolved. ` +
+                  `To bill the Pro/Max subscription (not API credits): ${subscriptionSteps}. ${shellNote}`
+                : `agent-cli '${slug}': no API key configured. Run ${apiKeyCommand}${storeHint}. ${shellNote}`
           throw new RuntimeConfigError("missing_auth_credential", "opts.auth.credential", message)
         }
         // Everything below is keyed to an INJECTED credential — a login-file

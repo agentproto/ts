@@ -1,0 +1,430 @@
+/**
+ * Direct tests for `handleApprovals` (approvals/http.ts): route dispatch,
+ * body validation, the web_click and adapter decide gates, the link mode,
+ * and the error → status mapping. Driven with a stub engine and in-memory
+ * request/response doubles, so no daemon or store is involved.
+ */
+import { Readable } from "node:stream"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { handleApprovals, type ApprovalsHttpAuth } from "../approvals/http.js"
+import type { ApprovalsEngine } from "../approvals/engine.js"
+import { ApprovalError, ApprovalNotPendingError } from "../approvals/types.js"
+import type { AppLinkApprovalRequest } from "../app-link-gate.js"
+
+interface FakeRes {
+  status?: number
+  headers?: Record<string, unknown>
+  body?: string
+}
+
+function fakeReq(opts: {
+  method: string
+  url: string
+  body?: unknown
+  headers?: Record<string, string>
+}): IncomingMessage {
+  const chunks = opts.body === undefined ? [] : [Buffer.from(JSON.stringify(opts.body), "utf8")]
+  const req = Readable.from(chunks) as unknown as IncomingMessage
+  Object.assign(req, {
+    method: opts.method,
+    url: opts.url,
+    headers: opts.headers ?? {},
+    socket: { remoteAddress: "127.0.0.1" },
+  })
+  return req
+}
+
+function fakeRes(): { res: ServerResponse; out: FakeRes } {
+  const out: FakeRes = {}
+  const res = {
+    writeHead(status: number, headers: Record<string, unknown>) {
+      out.status = status
+      out.headers = headers
+      return res
+    },
+    end(body?: string) {
+      out.body = body
+    },
+  }
+  return { res: res as unknown as ServerResponse, out }
+}
+
+function parsed(out: FakeRes): Record<string, unknown> {
+  return JSON.parse(out.body ?? "null") as Record<string, unknown>
+}
+
+function stubEngine() {
+  return {
+    list: vi.fn((_filter?: unknown) => [{ id: "a1" }]),
+    request: vi.fn((input: Record<string, unknown>, _requester: unknown) => ({ id: "a1", ...input })),
+    get: vi.fn((id: string): Record<string, unknown> | undefined => (id === "a1" ? { id: "a1", status: "pending", channels: ["web_click", "telegram"] } : undefined)),
+    decideByChannel: vi.fn(async (id: string, decision: string, channel: string, _meta: unknown) => ({ id, status: decision === "approve" ? "approved" : "denied", channel })),
+    wait: vi.fn(async (id: string, _timeoutMs: number) => (id === "a1" ? { id: "a1" } : undefined)),
+    consume: vi.fn((id: string, _requester: unknown, _payload: unknown) => ({ id, status: "consumed" })),
+    cancel: vi.fn(async (id: string, _requester: unknown, _opts?: unknown) => ({ id, status: "cancelled" })),
+  }
+}
+
+type Stub = ReturnType<typeof stubEngine>
+
+async function call(
+  engine: Stub,
+  auth: ApprovalsHttpAuth,
+  opts: { method: string; url: string; body?: unknown; headers?: Record<string, string> },
+): Promise<{ handled: boolean; out: FakeRes }> {
+  const { res, out } = fakeRes()
+  const path = opts.url.split("?")[0] ?? opts.url
+  const handled = await handleApprovals(fakeReq(opts), res, path, engine as unknown as ApprovalsEngine, auth)
+  return { handled, out }
+}
+
+const baseAuth: ApprovalsHttpAuth = { token: "tok", webOrigins: ["https://ui.example"] }
+
+let engine: Stub
+beforeEach(() => {
+  engine = stubEngine()
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe("GET /approvals", () => {
+  it("passes a known status filter through", async () => {
+    const { out } = await call(engine, baseAuth, { method: "GET", url: "/approvals?status=pending" })
+    expect(out.status).toBe(200)
+    expect(engine.list).toHaveBeenCalledWith({ status: "pending" })
+    expect(parsed(out)).toEqual({ approvals: [{ id: "a1" }] })
+  })
+  it("ignores an unknown status", async () => {
+    await call(engine, baseAuth, { method: "GET", url: "/approvals?status=bogus" })
+    expect(engine.list).toHaveBeenCalledWith(undefined)
+  })
+})
+
+describe("POST /approvals", () => {
+  it("rejects a body without kind, title or payload", async () => {
+    const { out } = await call(engine, baseAuth, { method: "POST", url: "/approvals", body: { kind: "k", title: "t" } })
+    expect(out.status).toBe(400)
+    expect(parsed(out).error).toBe("invalid_body")
+    expect(engine.request).not.toHaveBeenCalled()
+  })
+
+  it("rejects an invalid reach", async () => {
+    const { out } = await call(engine, baseAuth, {
+      method: "POST",
+      url: "/approvals",
+      body: { kind: "k", title: "t", payload: {}, reach: { urgency: "later" } },
+    })
+    expect(out.status).toBe(400)
+    expect(parsed(out).error).toBe("invalid_reach")
+  })
+
+  it("creates the request as the operator with wake and reach", async () => {
+    const { out } = await call(engine, baseAuth, {
+      method: "POST",
+      url: "/approvals",
+      body: {
+        kind: "k",
+        title: "t",
+        preview: "p",
+        payload: { x: 1 },
+        taskId: "task-1",
+        wake: { sessionId: " sess_1 ", agent: "" },
+        reach: { urgency: "now" },
+      },
+    })
+    expect(out.status).toBe(201)
+    expect(engine.request).toHaveBeenCalledWith(
+      {
+        kind: "k",
+        title: "t",
+        preview: "p",
+        payload: { x: 1 },
+        taskId: "task-1",
+        wake: { sessionId: "sess_1" },
+        reach: { urgency: "now" },
+      },
+      { operator: true },
+    )
+  })
+
+  it("accepts reach: false", async () => {
+    await call(engine, baseAuth, { method: "POST", url: "/approvals", body: { kind: "k", title: "t", payload: 1, reach: false } })
+    expect(engine.request.mock.calls[0]?.[0]).toMatchObject({ reach: false })
+  })
+
+  it("maps an engine throw to 400 with its message", async () => {
+    engine.request.mockImplementation(() => {
+      throw new Error("bad kind")
+    })
+    const { out } = await call(engine, baseAuth, { method: "POST", url: "/approvals", body: { kind: "k", title: "t", payload: 1 } })
+    expect(out.status).toBe(400)
+    expect(parsed(out)).toEqual({ error: "bad kind" })
+  })
+})
+
+describe("POST /approvals/:id/decision (web_click)", () => {
+  const goodHeaders = { origin: "https://ui.example", authorization: "Bearer tok" }
+
+  it("403s without an allowlisted Origin, before the token", async () => {
+    const { out } = await call(engine, baseAuth, {
+      method: "POST",
+      url: "/approvals/a1/decision",
+      body: { decision: "approve" },
+      headers: { authorization: "Bearer tok" },
+    })
+    expect(out.status).toBe(403)
+    expect(parsed(out).error).toBe("forbidden_origin")
+    expect(engine.decideByChannel).not.toHaveBeenCalled()
+  })
+
+  it("401s with a wrong token", async () => {
+    const { out } = await call(engine, baseAuth, {
+      method: "POST",
+      url: "/approvals/a1/decision",
+      body: { decision: "approve" },
+      headers: { origin: "https://ui.example", authorization: "Bearer nope" },
+    })
+    expect(out.status).toBe(401)
+  })
+
+  it("401s when the daemon has no token", async () => {
+    const { out } = await call(engine, { webOrigins: ["https://ui.example"] }, {
+      method: "POST",
+      url: "/approvals/a1/decision",
+      body: { decision: "approve" },
+      headers: goodHeaders,
+    })
+    expect(out.status).toBe(401)
+  })
+
+  it("400s on an invalid decision", async () => {
+    const { out } = await call(engine, baseAuth, {
+      method: "POST",
+      url: "/approvals/a1/decision",
+      body: { decision: "maybe" },
+      headers: goodHeaders,
+    })
+    expect(out.status).toBe(400)
+    expect(parsed(out).error).toBe("invalid_decision")
+  })
+
+  it("decides as web_click with the request metadata", async () => {
+    const { out } = await call(engine, baseAuth, {
+      method: "POST",
+      url: "/approvals/a1/decision",
+      body: { decision: "deny" },
+      headers: { ...goodHeaders, "user-agent": "ua/1" },
+    })
+    expect(out.status).toBe(200)
+    expect(engine.decideByChannel).toHaveBeenCalledWith("a1", "deny", "web_click", {
+      ipAddress: "127.0.0.1",
+      userAgent: "ua/1",
+    })
+  })
+
+  it("maps engine errors to statuses", async () => {
+    engine.decideByChannel.mockRejectedValueOnce(new ApprovalError("approval_not_found", "nope"))
+    let r = await call(engine, baseAuth, { method: "POST", url: "/approvals/zz/decision", body: { decision: "approve" }, headers: goodHeaders })
+    expect(r.out.status).toBe(404)
+    expect(parsed(r.out)).toEqual({ error: "approval_not_found", message: "nope" })
+
+    engine.decideByChannel.mockRejectedValueOnce(new ApprovalNotPendingError("approved"))
+    r = await call(engine, baseAuth, { method: "POST", url: "/approvals/a1/decision", body: { decision: "approve" }, headers: goodHeaders })
+    expect(r.out.status).toBe(409)
+    expect(parsed(r.out).error).toBe("not_pending")
+
+    engine.decideByChannel.mockRejectedValueOnce(new Error("boom"))
+    r = await call(engine, baseAuth, { method: "POST", url: "/approvals/a1/decision", body: { decision: "approve" }, headers: goodHeaders })
+    expect(r.out.status).toBe(400)
+    expect(parsed(r.out)).toEqual({ error: "boom" })
+  })
+})
+
+describe("POST /approvals/:id/decision/:channel (adapter)", () => {
+  it("403s for a channel with no registered surface", async () => {
+    const { out } = await call(engine, baseAuth, {
+      method: "POST",
+      url: "/approvals/a1/decision/telegram",
+      body: { decision: "approve" },
+      headers: { authorization: "Bearer s3cret" },
+    })
+    expect(out.status).toBe(403)
+    expect(parsed(out).error).toBe("forbidden_channel")
+  })
+
+  it("403s for a surface without a secret", async () => {
+    const auth = { ...baseAuth, adapterSurfaces: [{ channel: "telegram" }] }
+    const { out } = await call(engine, auth, {
+      method: "POST",
+      url: "/approvals/a1/decision/telegram",
+      body: { decision: "approve" },
+      headers: { authorization: "Bearer undefined" },
+    })
+    expect(out.status).toBe(403)
+  })
+
+  it("403s forbidden_actor when verifyActor returns nothing", async () => {
+    const auth = { ...baseAuth, adapterSurfaces: [{ channel: "telegram", secret: "s3cret", verifyActor: () => undefined }] }
+    const { out } = await call(engine, auth, {
+      method: "POST",
+      url: "/approvals/a1/decision/telegram",
+      body: { decision: "approve" },
+      headers: { authorization: "Bearer s3cret" },
+    })
+    expect(out.status).toBe(403)
+    expect(parsed(out)).toEqual({ error: "forbidden_actor" })
+    expect(engine.decideByChannel).not.toHaveBeenCalled()
+  })
+
+  it("decides as the channel with the verified actor", async () => {
+    const verifyActor = vi.fn(() => "user-7")
+    const auth = { ...baseAuth, adapterSurfaces: [{ channel: "telegram", secret: "s3cret", verifyActor }] }
+    const { out } = await call(engine, auth, {
+      method: "POST",
+      url: "/approvals/a1/decision/telegram",
+      body: { decision: "approve", from: 7 },
+      headers: { authorization: "Bearer s3cret" },
+    })
+    expect(out.status).toBe(200)
+    expect(verifyActor).toHaveBeenCalledWith({ decision: "approve", from: 7 }, { approvalId: "a1", decision: "approve" })
+    expect(engine.decideByChannel).toHaveBeenCalledWith("a1", "approve", "telegram", {
+      ipAddress: "127.0.0.1",
+      userAgent: "unknown",
+      actorId: "user-7",
+    })
+  })
+})
+
+describe("GET /approvals/:id/wait", () => {
+  it("caps the timeout at 45s and defaults invalid values", async () => {
+    await call(engine, baseAuth, { method: "GET", url: "/approvals/a1/wait?timeoutMs=999999" })
+    expect(engine.wait).toHaveBeenLastCalledWith("a1", 45_000)
+    await call(engine, baseAuth, { method: "GET", url: "/approvals/a1/wait?timeoutMs=-5" })
+    expect(engine.wait).toHaveBeenLastCalledWith("a1", 45_000)
+    await call(engine, baseAuth, { method: "GET", url: "/approvals/a1/wait?timeoutMs=1000" })
+    expect(engine.wait).toHaveBeenLastCalledWith("a1", 1000)
+  })
+  it("404s an unknown approval", async () => {
+    const { out } = await call(engine, baseAuth, { method: "GET", url: "/approvals/zz/wait" })
+    expect(out.status).toBe(404)
+    expect(parsed(out)).toEqual({ error: "approval_not_found", approvalId: "zz" })
+  })
+})
+
+describe("POST /approvals/:id/consume and /cancel", () => {
+  it("consume requires a payload", async () => {
+    const { out } = await call(engine, baseAuth, { method: "POST", url: "/approvals/a1/consume", body: {} })
+    expect(out.status).toBe(400)
+    expect(parsed(out).error).toBe("invalid_body")
+  })
+  it("consume passes the payload as the operator", async () => {
+    const { out } = await call(engine, baseAuth, { method: "POST", url: "/approvals/a1/consume", body: { payload: { x: 1 } } })
+    expect(out.status).toBe(200)
+    expect(engine.consume).toHaveBeenCalledWith("a1", { operator: true }, { x: 1 })
+  })
+  it("consume maps ApprovalError codes", async () => {
+    engine.consume.mockImplementation(() => {
+      throw new ApprovalError("payload_mismatch", "differs")
+    })
+    let r = await call(engine, baseAuth, { method: "POST", url: "/approvals/a1/consume", body: { payload: 1 } })
+    expect(r.out.status).toBe(400)
+    engine.consume.mockImplementation(() => {
+      throw new ApprovalError("approval_expired", "late")
+    })
+    r = await call(engine, baseAuth, { method: "POST", url: "/approvals/a1/consume", body: { payload: 1 } })
+    expect(r.out.status).toBe(409)
+    engine.consume.mockImplementation(() => {
+      throw new ApprovalError("not_requester", "who")
+    })
+    r = await call(engine, baseAuth, { method: "POST", url: "/approvals/a1/consume", body: { payload: 1 } })
+    expect(r.out.status).toBe(403)
+  })
+  it("cancel forwards supersedeBy", async () => {
+    await call(engine, baseAuth, { method: "POST", url: "/approvals/a1/cancel", body: { supersedeBy: "a2" } })
+    expect(engine.cancel).toHaveBeenCalledWith("a1", { operator: true }, { supersedeBy: "a2" })
+    await call(engine, baseAuth, { method: "POST", url: "/approvals/a1/cancel" })
+    expect(engine.cancel).toHaveBeenLastCalledWith("a1", { operator: true }, undefined)
+  })
+})
+
+describe("GET /approvals/:id and fallthrough", () => {
+  it("returns the record or 404", async () => {
+    let r = await call(engine, baseAuth, { method: "GET", url: "/approvals/a1" })
+    expect(r.out.status).toBe(200)
+    r = await call(engine, baseAuth, { method: "GET", url: "/approvals/zz" })
+    expect(r.out.status).toBe(404)
+  })
+  it("405s a wrong method on a known route", async () => {
+    const r = await call(engine, baseAuth, { method: "DELETE", url: "/approvals/a1" })
+    expect(r.handled).toBe(true)
+    expect(r.out.status).toBe(405)
+  })
+  it("does not handle other paths", async () => {
+    const r = await call(engine, baseAuth, { method: "GET", url: "/elsewhere" })
+    expect(r.handled).toBe(false)
+    expect(r.out.status).toBeUndefined()
+  })
+})
+
+describe("link mode", () => {
+  function link(action: "read" | "decide", over: Record<string, unknown> = {}): AppLinkApprovalRequest {
+    return {
+      action,
+      approvalId: "a1",
+      auth: { appId: "app", telegramUserId: "42", claims: { approvalId: "a1" } },
+      actorId: "42",
+      ...over,
+    } as unknown as AppLinkApprovalRequest
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+
+  it("refuses a link whose claim names another approval", async () => {
+    const auth = { ...baseAuth, link: link("read", { approvalId: "a2" }), linkActorIds: ["42"] }
+    const { out } = await call(engine, auth, { method: "GET", url: "/approvals/a2" })
+    expect(out.status).toBe(403)
+    expect(parsed(out)).toEqual({ error: "approval_link_forbidden" })
+  })
+
+  it("refuses an actor that is not allowlisted", async () => {
+    const auth = { ...baseAuth, link: link("read"), linkActorIds: ["7"] }
+    const { out } = await call(engine, auth, { method: "GET", url: "/approvals/a1" })
+    expect(out.status).toBe(403)
+  })
+
+  it("reads the claimed approval", async () => {
+    const auth = { ...baseAuth, link: link("read"), linkActorIds: ["42"] }
+    const { out } = await call(engine, auth, { method: "GET", url: "/approvals/a1" })
+    expect(out.status).toBe(200)
+    expect(parsed(out).id).toBe("a1")
+  })
+
+  it("refuses a decide without a link channel", async () => {
+    const auth = { ...baseAuth, link: link("decide"), linkActorIds: ["42"] }
+    const { out } = await call(engine, auth, { method: "POST", url: "/approvals/a1/decision", body: { decision: "approve" } })
+    expect(out.status).toBe(403)
+    expect(engine.decideByChannel).not.toHaveBeenCalled()
+  })
+
+  it("decides as the link channel with the actor", async () => {
+    const auth = { ...baseAuth, link: link("decide"), linkActorIds: ["42"], linkChannel: "telegram" }
+    const { out } = await call(engine, auth, { method: "POST", url: "/approvals/a1/decision", body: { decision: "approve" } })
+    expect(out.status).toBe(200)
+    expect(engine.decideByChannel).toHaveBeenCalledWith("a1", "approve", "telegram", {
+      ipAddress: "127.0.0.1",
+      userAgent: "unknown",
+      actorId: "42",
+    })
+  })
+
+  it("400s an invalid link decision", async () => {
+    const auth = { ...baseAuth, link: link("decide"), linkActorIds: ["42"], linkChannel: "telegram" }
+    const { out } = await call(engine, auth, { method: "POST", url: "/approvals/a1/decision", body: { decision: "x" } })
+    expect(out.status).toBe(400)
+  })
+})

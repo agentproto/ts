@@ -58,7 +58,8 @@ Usage:
   agentproto pair pending [--json]
   agentproto pair confirm <code|fingerprint>
   agentproto pair decline <code|fingerprint>
-  agentproto pair revoke <fingerprint|name>
+  agentproto pair revoke <fingerprint|name> [--force]
+  agentproto pair purge  --revoked [<fingerprint|name>]
   agentproto pair exec   <fingerprint|name> -- <verb> [args…]
   agentproto pair --help
 
@@ -84,6 +85,11 @@ Usage:
   decline Drop a pending pairing without saving it. Takes the short code or
           full fingerprint, never the client name.
   revoke  Daemon side: drop a pairing so the client can no longer reconnect.
+          For about two weeks a tombstone still answers that client "revoked"
+          (and keeps its rendezvous connections). --force keeps no tombstone,
+          and deletes the tombstone of an already revoked pairing.
+  purge   Daemon side, with --revoked: delete tombstones now, every one or the
+          one named, closing their rendezvous connections.
   exec    Client side: run any agentproto verb against the paired daemon over the
           E2E channel (e.g. \`agentproto pair exec my-laptop -- sessions ls\`).
 `
@@ -111,6 +117,8 @@ export async function runPair(args: readonly string[]): Promise<number> {
     case "revoke":
     case "rm":
       return runRevoke(args.slice(1))
+    case "purge":
+      return runPurge(args.slice(1))
     case "exec":
       return runExec(args.slice(1))
     case undefined:
@@ -118,7 +126,7 @@ export async function runPair(args: readonly string[]): Promise<number> {
       return 0
     default:
       process.stderr.write(
-        `agentproto pair: unknown subcommand "${sub}"\n  Known: offer | accept | ls | pending | confirm | decline | revoke | exec\n`,
+        `agentproto pair: unknown subcommand "${sub}"\n  Known: offer | accept | ls | pending | confirm | decline | revoke | purge | exec\n`,
       )
       return 2
   }
@@ -526,12 +534,13 @@ async function clientRows(): Promise<PairingRow[]> {
 // ── revoke ───────────────────────────────────────────────────────
 
 async function runRevoke(args: readonly string[]): Promise<number> {
-  const { positionals } = parseArgs({
+  const { positionals, values } = parseArgs({
     args: [...args],
     allowPositionals: true,
     strict: true,
-    options: {},
+    options: { force: { type: "boolean" } },
   })
+  const force = values.force === true
   const target = positionals[0]
   if (!target) {
     process.stderr.write(`agentproto pair revoke: missing <fingerprint|name>.\n`)
@@ -555,7 +564,10 @@ async function runRevoke(args: readonly string[]): Promise<number> {
   }
 
   try {
-    await httpDelete(`${report.found.url}/pairings/${encodeURIComponent(target)}`, report.found.token)
+    await httpDelete(
+      `${report.found.url}/pairings/${encodeURIComponent(target)}${force ? "?force=1" : ""}`,
+      report.found.token,
+    )
   } catch (err) {
     process.stderr.write(
       `agentproto pair revoke: ${err instanceof Error ? err.message : String(err)}\n`,
@@ -564,7 +576,55 @@ async function runRevoke(args: readonly string[]): Promise<number> {
   }
   // Best-effort: also drop the client-side record if it lives here.
   await removeClientPairing(target).catch(() => {})
-  process.stdout.write(`Revoked pairing "${target}".\n`)
+  process.stdout.write(`Revoked pairing "${target}"${force ? " (forced: no tombstone kept)" : ""}.\n`)
+  return 0
+}
+
+// ── purge ────────────────────────────────────────────────────────
+
+async function runPurge(args: readonly string[]): Promise<number> {
+  const { positionals, values } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    strict: true,
+    options: { revoked: { type: "boolean" }, json: { type: "boolean" } },
+  })
+  if (!values.revoked) {
+    process.stderr.write(`agentproto pair purge: say what to purge: --revoked\n`)
+    return 2
+  }
+  const target = positionals[0]
+  const report = await discoverDaemon()
+  if (!report.found) {
+    printNoDaemonError(report, "agentproto pair purge")
+    return 2
+  }
+  let purged: string[]
+  try {
+    const result = await httpPostJson<{ ok: boolean; purged?: string[] }>(
+      `${report.found.url}/pairings/purge-revoked`,
+      target ? { target } : {},
+      report.found.token,
+    )
+    purged = result.purged ?? []
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    if (target && message.startsWith("HTTP 404")) {
+      process.stderr.write(`agentproto pair purge: no revoked pairing matched "${target}"\n`)
+      return 1
+    }
+    process.stderr.write(`agentproto pair purge: ${message}\n`)
+    return 1
+  }
+  if (values.json) {
+    process.stdout.write(`${JSON.stringify({ purged })}\n`)
+    return 0
+  }
+  process.stdout.write(
+    purged.length === 0
+      ? `No revoked pairing to purge.\n`
+      : `Purged ${purged.length} revoked pairing(s):\n${purged.map(fp => `  ${fp}\n`).join("")}`,
+  )
   return 0
 }
 

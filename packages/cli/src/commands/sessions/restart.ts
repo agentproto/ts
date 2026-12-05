@@ -21,6 +21,7 @@ import {
   httpPostJson,
   httpGetJson,
   type DaemonEndpoint,
+  describeDaemonError,
 } from "../_daemon-helpers.js"
 import { describeRestartFailure, explain401, runAttach } from "../sessions.js"
 
@@ -239,7 +240,7 @@ export async function runRestart(args: readonly string[]): Promise<number> {
       )
       return 2
     }
-    process.stderr.write(`agentproto sessions restart: ${msg}\n`)
+    process.stderr.write(`agentproto sessions restart: ${describeDaemonError(msg)}\n`)
     return 1
   }
 

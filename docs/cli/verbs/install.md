@@ -179,9 +179,9 @@ See [`../concepts/runtime-profiles.md`](../concepts/runtime-profiles.md).
 
 ```bash
 # First-time setup
-npm i -g @agentproto/cli @agentproto/adapter-claude-code
-agentproto install claude-code
-agentproto run claude-code -p "hello"
+npm i -g @agentproto/cli
+agentproto install claude-code     # runs npm i -g @agentproto/adapter-claude-code + the ACP bridge
+agentproto run claude-code -p "hello"   # needs a credential: see ../getting-started.md
 
 # Multiple adapters
 agentproto install hermes

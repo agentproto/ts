@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { createRequire } from "node:module"
 import { promises as fs } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   resolveAdapter,
+  isBrowserServiceAdapter,
   listInstalledAdapters,
   listAdaptersWithCatalog,
   toAuthDescriptor,
@@ -812,5 +813,27 @@ describe("listInstalledAdapters — deprecation projection", () => {
     expect(adapters.find((adapter) => adapter.slug === "gemini")?.deprecated).toEqual(handle.deprecated)
     const catalog = await listAdaptersWithCatalog(CATALOG)
     expect(catalog.find((adapter) => adapter.slug === "gemini")?.deprecated).toEqual(handle.deprecated)
+  })
+})
+
+describe("listInstalledAdapters — bundled browser service adapters", () => {
+  it("treats a browser service adapter without an AgentCliHandle as expected, not broken", () => {
+    const err = "agentproto: adapter '@agentproto/adapter-browser' does not export an AgentCliHandle (looked for export 'browser', 'default', or 'handle')."
+    expect(isBrowserServiceAdapter("browser", err)).toBe(true)
+    expect(isBrowserServiceAdapter("browser-chrome", err)).toBe(true)
+    // Any other adapter, or another failure, still counts as broken.
+    expect(isBrowserServiceAdapter("claude-code", err)).toBe(false)
+    expect(isBrowserServiceAdapter("browser", "SyntaxError: Unexpected token")).toBe(false)
+  })
+
+  it("prints no 'skipping adapter' warning for the browser adapters the CLI ships with", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      await listInstalledAdapters()
+      const lines = warn.mock.calls.map(args => String(args[0]))
+      expect(lines.filter(l => /skipping adapter 'browser/.test(l))).toEqual([])
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

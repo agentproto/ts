@@ -3231,6 +3231,9 @@ importers:
       '@agentproto/app-client':
         specifier: workspace:*
         version: link:../app-client
+      '@agentproto/apps':
+        specifier: workspace:*
+        version: link:../apps
       '@agentproto/tooling':
         specifier: workspace:*
         version: link:../tooling
