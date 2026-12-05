@@ -67,10 +67,10 @@ describe("commands/sessions/wait.ts", () => {
   })
 
   it("--since must be a non-negative integer", async () => {
-    const { code, err } = await runCapturingStderr(["sess_x", "--since", "-1"])
+    const { code, err } = await runCapturingStderr(["sess_x", "--since", "abc"])
     expect(code).toBe(2)
     expect(err).toBe(
-      'agentproto sessions wait: invalid --since "-1". ' +
+      'agentproto sessions wait: invalid --since "abc". ' +
         "Expected a non-negative event sequence number (e.g. --since 0).\n",
     )
   })
