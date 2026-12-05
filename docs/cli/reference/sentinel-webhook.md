@@ -152,12 +152,16 @@ outbox row before dispatch. The file is `~/.agentproto/sentinel-webhook-outbox.j
 OutboxRow {
   sentinelId, requestId, eventId,
   bodyBytes,       // exact bytes to send (serialized once)
-  cursor: null,    // v1: non-replayable
+  cursor,          // envelope watermark in the poll/stream format (null without a journal binding)
+  seq,             // journal position (absent without a journal binding)
   deliveryState,   // persisted DeliveryState
   status: pending | delivered | dead
 }
 ```
 
+- `cursor` is a watermark, not the row's own position: everything at or before
+  it is delivered, or was refused by the receiver (`410`/`413`). A still-pending
+  row, or one that died after its retries, holds the watermark back.
 - A row is unique per `(sentinelId, eventId)`; a duplicate event never creates a
   second row.
 - The underlying sentinel event is marked seen only after the row reaches a
@@ -195,7 +199,15 @@ for that sentinel). `GET /sentinels/:id` does not carry it.
 - `attempts`: attempts spent on the most recent row.
 - `dead`: number of `dead` rows the outbox still holds.
 
-The `events/subscribe` result is unchanged.
+When the watched event type has a journal binding (one `events/poll` can
+replay), the `events/subscribe` result also carries a `cursor` and, when the
+client supplied one that cannot be fully honoured, `truncated: true`. The
+`cursor` is the subscription's current watermark. Subscribing with a `cursor`
+replays the journaled events after it through the outbox, in order and with
+their original event ids; a cursor from a replaced journal, or one older than
+the journal's retained range, answers `truncated: true`. Without a journal
+binding the result keeps `cursor: null`, and any supplied cursor answers
+`truncated: true`.
 
 ## Expiry
 
