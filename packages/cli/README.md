@@ -8,58 +8,103 @@ npm install -g @agentproto/cli
 
 This installs the `agentproto` executable on your `PATH`.
 
+## Quick start
+
+Before you start: Node.js 20.9 or newer, and the coding agent itself,
+installed and logged in. For Claude Code that is the `claude` binary
+(`npm i -g @anthropic-ai/claude-code`, then run `claude` once to log in).
+`agentproto install claude-code` installs only the agentproto adapter and
+its ACP bridge, not `claude`.
+
+The shortest path is the wizard, then the read-only check:
+
+```bash
+agentproto setup     # guided first run; --dry-run shows the plan and changes nothing
+agentproto doctor    # read-only check, with the command that fixes each gap
+```
+
+Or step by step:
+
+```bash
+# 1. install the claude-code adapter (once per adapter)
+agentproto install claude-code
+
+# 2. start the daemon. It stays in the foreground (Ctrl-C stops it);
+#    `agentproto daemon install` runs it as a service instead.
+agentproto serve
+```
+
+In a second terminal:
+
+```bash
+# 3. give claude-code a credential. A new install has none, and agentproto
+#    never takes it from your shell: the first session fails with
+#    `missing_auth_credential` until you do one of these.
+#    a) an Anthropic API key:
+agentproto auth provider set anthropic <your-api-key>
+#    b) or a Claude subscription, through your `claude` login:
+agentproto config set defaults.harnesses.claude-code.auth.mode subscription
+agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth
+
+# 4. check, then start a first session
+agentproto doctor
+agentproto sessions start claude-code --cwd . --prompt "summarise this repo"
+agentproto sessions --watch
+```
+
+The [getting started guide](https://github.com/agentproto/ts/blob/main/docs/cli/getting-started.md)
+explains each step, the other credential options (a `claude setup-token`
+token, an auth profile), and what to do with the messages you may see on
+the way, such as the npm warning about the `node-pty` install script.
+
 ## Verbs
 
+The main verbs. `agentproto --help` prints the full usage; `--version`
+prints the package version.
+
 ```text
-agentproto auth         <login|status|logout> [--host <url>]        authenticate against a remote host
-agentproto config       <show|path|get|set|unset|edit>              read/write ~/.agentproto/config.json
-agentproto app          <init|validate|pack|unpack|serve|build|dev|install|resync|list|catalog|uninstall|update|store|tunnel>  package, serve, install or browse agentproto apps
-agentproto daemon       <install|uninstall|start|restart|stop|status|logs>  manage launchd/systemd service
-agentproto install      <slug> [--force] [--dry-run] [--allow-unverified]  install an adapter's underlying CLI
-agentproto plugins      <list|show|install|uninstall|enable|disable> manage runtime plugins
+agentproto setup        [--yes] [--dry-run] [--only <step>...] [--skip <step>...]  onboarding wizard
 agentproto setup        <slug> [--force] [--dry-run] [--only ...]   re-run an adapter's setup steps
+agentproto onboard      [--yes] [--no-skills] [--skills <slug>]     alias of `agentproto setup`
+agentproto doctor       [--json] [--fix] [--only <step>...] [--skip <step>...]  read-only check of this install
+agentproto install      <slug> [--force] [--dry-run] [--skip-setup] [--allow-unverified]  install an adapter
+agentproto adapters     <list|show|outdated|install|uninstall|enable|disable>  manage installed adapters
+agentproto harness      <outdated|check|upgrade>                    freshness + upgrades of the spawned agent CLIs
+agentproto auth         <login|status|logout|provider|profile|discover|…>  host tokens, provider API keys, auth profiles
+agentproto config       <show|path|get|set|unset|edit>              read/write ~/.agentproto/config.json
+agentproto daemon       <install|uninstall|start|restart|stop|status|logs>  run the daemon as a service
+agentproto serve        [--port <n>] [--workspace <dir>] [--connect <wss>]  local daemon (foreground)
+agentproto workspace    <add|list|remove|use|remote|check>          register spawn workspaces; check a workspace/v2 tree
+agentproto sessions     [start|terminal|mirror|prompt|story|export|stop|report|...]  browse / control live sessions
 agentproto run          <slug> [--cwd <dir>] [--prompt <text>]      spawn the adapter, dispatch one turn, exit
 agentproto chat         <adapter> [--model <id>] [--cwd <dir>]      interactive chat
 agentproto chat-tui     <adapter> [--model <id>] [--cwd <dir>]      interactive TUI chat
-agentproto models       [adapter] [--json]                          runnable models + provider-key status
+agentproto models       [adapter] [--json]                          models per adapter + provider-key status
 agentproto run-swarm    --manifest <path> [--once] [--interval ...]  run a swarm manifest
-agentproto serve        [--port <n>] [--workspace <dir>] [--connect <wss>]  local daemon
-agentproto workspace    <add|list|remove|use|remote|check>          register spawn workspaces; check a workspace/v2 tree
-agentproto sessions     [start|terminal|mirror|prompt|stop|report|...]     browse / control live sessions
+agentproto app          <init|validate|pack|unpack|serve|build|dev|install|resync|list|data|catalog|uninstall|update|store|tunnel>  package, serve, install or browse agentproto apps
 agentproto browser      <install|start|list|stop|status>            manage browser sessions
-agentproto tunnel       <create|list|stop|revoke|status>                   public URL tunnels
+agentproto tunnel       <create|list|stop|revoke|status|…>          public URL tunnels
+agentproto remote       <enable|disable|status>                     publish this gateway to the internet
 agentproto provider-preset list [--json]                            provider gateway definitions
-agentproto preset       <list|show|add|delete>                       saved user spawn configurations
+agentproto preset       <list|show|resolve|add|delete>              saved user spawn configurations
 agentproto mcp-bridge                                               stdio MCP proxy to daemon /mcp
-agentproto mcp-bridge --import <alias|importId>                     stdio proxy to ONE imported MCP (e.g. bureau), native tool names
+agentproto mcp-bridge --import <alias|importId>                     stdio proxy to ONE imported MCP, native tool names
 agentproto install-mcp  [--agent <name>...] [--all] [--yes]         register daemon MCP with coding CLIs
-agentproto onboard      [--yes] [--no-skills] [--skills <slug>]     first-run setup
 agentproto cron         <add|list|remove|run>                       recurring daemon jobs
-agentproto worktree     <ls|new|rm|archive|gc>                       git worktree lifecycle
+agentproto worktree     <ls|new|rm|archive|gc>                      git worktree lifecycle
 agentproto policy       <attach|status|wait|ack|ls|cancel>          completion-policy CLI (shell/judge gates)
-agentproto permissions  <ls|approve|deny|watch>                           held tool-permission requests
+agentproto permissions  <ls|approve|deny|watch>                     held tool-permission requests
 agentproto acp          <ls|add|rm>                                 generic ACP agent registry
 agentproto pair         <offer|accept|ls|revoke|exec>               pairing over a rendezvous broker
-agentproto rendezvous   serve [--port <n>] [--host <ip>]           run a rendezvous broker
+agentproto devices      <list|rename|revoke>                        paired devices
+agentproto rendezvous   serve [--port <n>] [--host <ip>]            run a rendezvous broker
+agentproto help         <tool> [--topic <section>]                  long-form MCP tool docs, no daemon needed
 ```
 
-> `agentproto --help` prints the full usage; `--version` prints the package version.
-
-## Quick start
-
-```bash
-# 1. Install an adapter (one-time, per slug).
-npm i -g @agentproto/adapter-claude-code
-
-# 2. One-shot: get a single turn back and exit.
-agentproto run claude-code --cwd . --prompt "summarise this repo"
-
-# 3. Daemon: keep the gateway alive so you can drive sessions over HTTP / MCP / WS.
-agentproto serve &
-
-# 4. Spawn a real terminal under PTY and attach to it.
-agentproto sessions terminal --name claude-tui --attach -- claude
-```
+Other verbs (`host`, `usage`, `quota`, `accounts`, `brain`, `sentinel`,
+`hook`, `conversation`, `pack`, `branch`, `review`, `workflow`, `maintain`,
+`steward`, `task`, `sandbox`, `agent`, `catalog`, `llm`, `mcp`, `mcp-app`,
+`settings`) are listed by `agentproto --help`.
 
 ## `run` — one-shot
 
@@ -116,7 +161,7 @@ Schema (all fields optional; see [`docs/cli/reference/config-schema.md`](../../d
 
 ```jsonc
 {
-  "plugins": ["@acme/agentproto-bridge"],
+  "adapters": ["@agentproto/adapter-claude-code"],   // enabled adapters (`agentproto adapters enable`)
   "profileAliases": { "acme": "@acme/runtime-profile-acme" },
   "corpusPresetPackages": ["@agentproto/corpus-presets"],
   "daemon": {

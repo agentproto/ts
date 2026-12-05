@@ -5,9 +5,17 @@ agentproto models [adapter] [--json]
 ```
 
 Lists every model declared by installed agent adapters, annotating each
-with its provider and whether a provider API key is configured (✓
-runnable, or ✗ missing key). Prices — when known — come from
+with its provider and whether a provider API key was found (✓ key found,
+✗ no key). Prices — when known — come from
 `@agentproto/model-catalog` ($ per 1M input/output tokens).
+
+A ✓ only means a key for the model's provider is set in your shell
+environment (e.g. `ANTHROPIC_API_KEY`) or stored in
+`~/.agentproto/providers.json` (for `copilot-cli`, which handles its own
+login, ✓ means the adapter is ready). It is not a launch check: a subscription
+login is not counted, and some adapters never read a key from the shell
+(claude-code needs the credential setup described in
+[Getting started](../getting-started.md#4-give-claude-code-a-credential)).
 
 If no installed adapter declares a model list, the command prints
 `no adapters installed — try: agentproto install claude-code`.
