@@ -1403,10 +1403,11 @@ export async function listAdaptersWithCatalog(
     // something runnable instead of a bare status.
     const authHint =
       !stale && e.status === "available" && e.info?.authRequired === true
-        ? `no billing credential configured — run \`claude setup-token\` (subscription) or ` +
-          `\`agentproto auth provider set ${e.info?.provider ?? "<provider>"} sk-…\` (api-key), ` +
-          `then add {"defaults":{"adapters":{"${e.slug}":{"auth":{"mode":"api-key"}}}}} to ` +
-          `~/.agentproto/config.json`
+        ? `no billing credential configured — API key: ` +
+          `\`agentproto auth provider set ${e.info?.provider ?? "<provider>"} <api-key> --harness ${e.slug}\`; ` +
+          `subscription: log in to the harness CLI, then ` +
+          `\`agentproto config set defaults.harnesses.${e.slug}.auth.source claude-code-oauth\` ` +
+          `(see \`agentproto auth --help\`)`
         : undefined
     return {
       slug: e.slug,
