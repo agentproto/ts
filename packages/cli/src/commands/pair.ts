@@ -608,7 +608,12 @@ async function runPurge(args: readonly string[]): Promise<number> {
     )
     purged = result.purged ?? []
   } catch (err) {
-    process.stderr.write(`agentproto pair purge: ${err instanceof Error ? err.message : String(err)}\n`)
+    const message = err instanceof Error ? err.message : String(err)
+    if (target && message.startsWith("HTTP 404")) {
+      process.stderr.write(`agentproto pair purge: no revoked pairing matched "${target}"\n`)
+      return 1
+    }
+    process.stderr.write(`agentproto pair purge: ${message}\n`)
     return 1
   }
   if (values.json) {

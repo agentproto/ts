@@ -1480,14 +1480,13 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
         }
       }
     }
-    // A forced revoke of an already revoked pairing drops its tombstone.
-    if (!target && force && findTombstones(idOrName).length > 0) {
-      return (await purgeRevoked(idOrName)).length > 0
-    }
     if (!target) {
+      // A forced revoke of an already revoked pairing drops its tombstone; a
+      // local device with the same name is still revoked below.
+      const purgedTombstone = force && (await purgeRevoked(idOrName)).length > 0
       await refreshLocalDevices()
       const device = findLocalDevice(idOrName)
-      if (!device) return false
+      if (!device) return purgedTombstone
       // No tombstone, no loops: a local device never rendezvoused. The map is
       // updated before this resolves, so the next verify already rejects it.
       await mutateLocal(() => void localDevices.delete(device.fingerprint))
