@@ -862,6 +862,8 @@ describe("ApprovalsEngine: origin chain (resolveOrigin)", () => {
     expect(record.originSessionId).toBe("sess_leaf")
     expect("origin" in record).toBe(false)
     failing.dispose()
+  })
+})
 
 describe("ApprovalsEngine: default lifetime (approvals.defaultTtlMs)", () => {
   const OPERATOR = { operator: true } as const
