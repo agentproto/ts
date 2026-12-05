@@ -39,4 +39,48 @@ describe("commands/daemon/windows.ts", () => {
       '"C:\\Users\\u\\.agentproto\\agentproto-daemon.cmd"',
     )
   })
+
+  it("renders the launcher .cmd with chcp, cd and merged redirection", () => {
+    expect(
+      windows.renderWinDaemonScript(["C:\\node.exe", "C:\\my cli\\cli.mjs", "serve"], "C:\\u\\daemon.log"),
+    ).toBe(
+      '@echo off\nchcp 65001 > nul\ncd /d "%USERPROFILE%"\n' +
+        'C:\\node.exe "C:\\my cli\\cli.mjs" serve >> "C:\\u\\daemon.log" 2>&1\n',
+    )
+    expect(windows.renderWinDaemonScript(["a\"b"], "log", "C:\\work dir")).toBe(
+      '@echo off\nchcp 65001 > nul\ncd /d "C:\\work dir"\n"a""b" >> "log" 2>&1\n',
+    )
+  })
+
+  it("renders the Startup shim and the /TR payload", () => {
+    expect(windows.renderWinStartupShim("C:\\u\\launcher.cmd")).toBe('@echo off\ncall "C:\\u\\launcher.cmd"\n')
+    expect(windows.renderWinStartupShim('a"b')).toBe('@echo off\ncall "a""b"\n')
+    expect(windows.renderSchtasksTr('a"b')).toBe('"a\\"b"')
+  })
+
+  it("derives the launcher and Startup paths", () => {
+    expect(windows.schtasksTaskScriptPath("/h")).toMatch(/[\\/]\.agentproto[\\/]agentproto-daemon\.cmd$/)
+    expect(windows.winStartupScriptPath("/h", "/roam")).toMatch(
+      /^[\\/]roam[\\/]Microsoft[\\/]Windows[\\/]Start Menu[\\/]Programs[\\/]Startup[\\/]agentproto-daemon\.cmd$/,
+    )
+  })
+
+  it("execution-policy helpers switch to the .cmd shim only when scripts are blocked", () => {
+    expect(windows.winExecutionPolicyBlocksScripts(" Restricted\r\n")).toBe(true)
+    expect(windows.winExecutionPolicyBlocksScripts("AllSigned")).toBe(true)
+    expect(windows.winExecutionPolicyBlocksScripts("RemoteSigned")).toBe(false)
+    expect(windows.winExecutionPolicyBlocksScripts(null)).toBe(false)
+    expect(windows.winDaemonInstallCommand("Restricted")).toBe("agentproto.cmd daemon install")
+    expect(windows.winDaemonInstallCommand("Bypass")).toBe("agentproto daemon install")
+    expect(windows.winDaemonShimCommand("agentproto.cmd daemon start", "Restricted")).toBe("agentproto.cmd daemon start")
+    expect(windows.winDaemonShimCommand("agentprotox start", "Restricted")).toBe("agentprotox start")
+  })
+
+  it("winSchtasksTaskAbsent recognises 'not found' only, in English and French", () => {
+    const r = (code: number, stderr: string) => ({ code, stdout: "", stderr })
+    expect(windows.winSchtasksTaskAbsent(r(0, "cannot find the file specified"))).toBe(false)
+    expect(windows.winSchtasksTaskAbsent(r(1, "ERROR: The system cannot find the file specified."))).toBe(true)
+    expect(windows.winSchtasksTaskAbsent(r(1, "ERREUR : Le système ne peut pas trouver le fichier spécifié."))).toBe(true)
+    expect(windows.winSchtasksTaskAbsent(r(1, "ERROR: Access is denied."))).toBe(false)
+  })
 })
