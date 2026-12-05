@@ -7,7 +7,8 @@ agentproto pair ls     [--json]
 agentproto pair pending [--json]
 agentproto pair confirm <code|fingerprint>
 agentproto pair decline <code|fingerprint>
-agentproto pair revoke <fingerprint|name>
+agentproto pair revoke <fingerprint|name> [--force]
+agentproto pair purge  --revoked [<fingerprint|name>]
 agentproto pair exec   <fingerprint|name> -- <verb> [args…]
 ```
 
@@ -248,6 +249,27 @@ such window: its client can only be told to re-pair.
 
 ```bash
 agentproto pair revoke my-laptop
+```
+
+The tombstone costs two standing rendezvous connections per revoked pairing
+(three with a recovery registration) for those 14 days. To skip it, pass
+`--force`: the pairing is forgotten at once, nothing keeps parking on its
+routes, and its client just sees the daemon as unreachable. `--force` on an
+already revoked pairing deletes its tombstone.
+
+```bash
+agentproto pair revoke my-laptop --force
+```
+
+## `purge --revoked` — daemon side
+
+Delete tombstones now, closing their rendezvous connections: every one, or
+only the one named (fingerprint or name). Prints the purged fingerprints
+(`--json` for `{ "purged": [...] }`).
+
+```bash
+agentproto pair purge --revoked
+agentproto pair purge --revoked old-phone
 ```
 
 ## `exec` — client routing
