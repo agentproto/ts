@@ -84,6 +84,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         "`status` (`pending`, `approved`, `denied`, `expired`, `consumed` or `cancelled`) and, once decided, `decision.decision`, `decision.channel` and `decision.decidedAt`.",
       pitfalls: [
         "Expiry is lazy: a pending record past its `expiresAt` reads as `expired` the next time anything looks at it.",
+        "A request made without `expiresAt` gets one from the daemon (7 days after the request by default, `approvals.defaultTtlMs`); pass your own to choose.",
       ],
       aip: [7],
     },
@@ -154,7 +155,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         "The cancelled record, or `{ error, message }` with `error` `approval_not_found`, `not_requester` or `approval_not_pending`.",
       pitfalls: [
         "Only a `pending` request can be cancelled; an approved, denied, expired or consumed one is refused as `approval_not_pending` and never altered.",
-        "Only the requester may cancel. Cancelling is not a decision and signs nothing; a cancelled request can never be decided or consumed.",
+        "From this tool only the requester may cancel (the local operator can also withdraw any pending request over `POST /approvals/:id/cancel`). Cancelling is not a decision and signs nothing; a cancelled request can never be decided or consumed.",
         "`supersedeBy` is recorded as given and not checked against an existing request.",
       ],
       aip: [7],

@@ -321,7 +321,8 @@ describe("approval_card_list tool", () => {
       expect(items.find(i => i.id === b)).toMatchObject({ title: "Pay invoice 42", requestedBy: "operator" })
       for (const item of items) {
         expect(item.ticket).toBeTruthy()
-        expect(item.expiresAt).toBeUndefined()
+        // The approval's own expiry (the default lifetime here), never the ticket's.
+        expect(item.expiresAt).toBe(engine.get(item.id)?.expiresAt)
       }
       expect(items[0]!.ticket).not.toBe(items[1]!.ticket)
       await client.close()

@@ -72,6 +72,14 @@ function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined): 
   }
 }
 
+/** Whether the request presents a valid link-session token at all, on any
+ *  route. An operator-only approvals route (`POST /approvals/:id/cancel`)
+ *  refuses such a request outright: a link proves one human for one
+ *  approval's read and decide, never the operator. */
+export function presentsAppLinkSession(req: IncomingMessage, keyPath?: string): boolean {
+  return resolveSessionAuth(req, keyPath) !== undefined
+}
+
 /** A valid link-session token scoped to exactly `appId`'s own tool-call
  *  route — used both by `tunnelBearerAllowed` and by the tool-call route's
  *  own browser/bearer gates. */

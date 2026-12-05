@@ -231,6 +231,7 @@ import {
   SESSION_READ_RE,
   isSameOriginRequest,
   logAppLinkAccess,
+  presentsAppLinkSession,
 } from "./app-link-gate.js"
 import { authorizeAppLink } from "./app-link-auth.js"
 import type { TelegramBotCredsStore } from "./telegram-bot-creds.js"
@@ -6626,6 +6627,10 @@ export async function startHttpServer(
             ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}),
             ...(opts.sessions
               ? { sessionExists: (id: string) => opts.sessions?.get(id) !== undefined }
+              : {}),
+            ...(!approvalLink && /^\/approvals\/[^/]+\/cancel$/.test(path) &&
+            presentsAppLinkSession(req, opts.appLinkKeyPath)
+              ? { presentsLinkSession: true }
               : {}),
           })
           if (handled) return

@@ -53,6 +53,7 @@ import {
   type AppLinkApprovalRequest,
 } from "../app-link-gate.js"
 import {
+  APPROVAL_CANCEL_REASON_MAX,
   ApprovalError,
   ApprovalNotPendingError,
   parseApprovalStatus,
@@ -110,6 +111,10 @@ export interface ApprovalsHttpAuth {
    *  example at boot, does not). Absent ⇒ `POST /approvals`'s
    *  `originSessionId` is checked for shape only. */
   sessionExists?: (id: string) => boolean
+  /** The request presents a valid link-session token (`presentsAppLinkSession`,
+   *  resolved by the caller). `POST /approvals/:id/cancel` then refuses: a
+   *  link is never the operator, so it can never cancel. */
+  presentsLinkSession?: boolean
 }
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -606,15 +611,33 @@ export async function handleApprovals(
     return true
   }
 
-  // POST /approvals/:id/cancel — the producer cancels its own pending
-  // request (`supersedeBy` optional). Same caller identity as consume.
+  // POST /approvals/:id/cancel — the local operator principal withdraws a
+  // pending request: its own, or one a session made (so a stale request can
+  // always be cleared). `supersedeBy` and a short `reason` are optional. A
+  // request carrying a link-session token is refused before anything else.
   const cancelMatch = path.match(/^\/approvals\/([^/]+)\/cancel$/)
   if (cancelMatch && req.method === "POST") {
+    if (auth.presentsLinkSession) {
+      json(res, 403, { error: "approval_link_forbidden" })
+      return true
+    }
     const id = decodeURIComponent(cancelMatch[1] ?? "")
     const body = await readJsonBody(req)
     const supersedeBy = isJsonRecord(body) && typeof body.supersedeBy === "string" ? body.supersedeBy : undefined
+    const reason = isJsonRecord(body) ? body.reason : undefined
+    if (reason !== undefined && (typeof reason !== "string" || reason.length > APPROVAL_CANCEL_REASON_MAX)) {
+      json(res, 400, {
+        error: "invalid_reason",
+        message: `reason must be a string of at most ${APPROVAL_CANCEL_REASON_MAX} characters`,
+      })
+      return true
+    }
     try {
-      const record = await engine.cancel(id, requester, supersedeBy ? { supersedeBy } : undefined)
+      const record = await engine.cancel(id, requester, {
+        ...(supersedeBy ? { supersedeBy } : {}),
+        ...(typeof reason === "string" ? { reason } : {}),
+        operatorOverride: true,
+      })
       json(res, 200, record)
     } catch (err) {
       if (err instanceof ApprovalError) json(res, errorStatus(err.code), { error: err.code, message: err.message })

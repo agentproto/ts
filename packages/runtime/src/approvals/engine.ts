@@ -66,7 +66,9 @@ import {
   readReachReceipts,
 } from "./store.js"
 import {
+  APPROVAL_CANCEL_REASON_MAX,
   CARD_TICKET_TTL_MS,
+  DEFAULT_APPROVAL_TTL_MS,
   ApprovalError,
   ApprovalNotPendingError,
   CardTicketError,
@@ -126,6 +128,24 @@ export interface ApprovalsEngineOptions {
    *  once per request; its answer is frozen on the record. Absent ⇒ no
    *  `origin` is recorded. */
   resolveOrigin?: (sessionId: string) => ApprovalOrigin | undefined
+  /** Lifetime of a request that names no `expiresAt`, in ms
+   *  (`approvals.defaultTtlMs`). Absent ⇒ {@link DEFAULT_APPROVAL_TTL_MS};
+   *  0 or less ⇒ no default, such a request stays pending until decided or
+   *  cancelled. Also applied to a record already stored without
+   *  `expiresAt`: it expires at `requestedAt` + this. */
+  defaultTtlMs?: number
+}
+
+export interface ApprovalCancelOptions {
+  /** Id of the replacement request. */
+  supersedeBy?: string
+  /** Why it is cancelled; trimmed and cut to
+   *  {@link APPROVAL_CANCEL_REASON_MAX} characters. */
+  reason?: string
+  /** The caller is the local operator principal of `POST
+   *  /approvals/:id/cancel`: it may cancel any pending approval, whoever
+   *  requested it. Honoured only with an operator requester. */
+  operatorOverride?: boolean
 }
 
 /** Same requester? Used by `consume`'s `not_requester` check — the
@@ -218,7 +238,7 @@ export interface ApprovalsEngine {
    *  announced cards are closed. Refuses a request that is not pending
    *  (`approval_not_pending`) and one the caller did not create
    *  (`not_requester`); an existing decision is never altered. */
-  cancel(id: string, requester: ApprovalRequester, opts?: { supersedeBy?: string }): Promise<ApprovalRecord>
+  cancel(id: string, requester: ApprovalRequester, opts?: ApprovalCancelOptions): Promise<ApprovalRecord>
   dispose(): void
 }
 
@@ -234,6 +254,16 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   }
 
   const { ticketChannel } = opts
+  const defaultTtlMs = opts.defaultTtlMs ?? DEFAULT_APPROVAL_TTL_MS
+  /** When a pending record lapses: its own `expiresAt`, else (a request
+   *  that named none, older records included) `requestedAt` + the default
+   *  lifetime. `undefined` ⇒ never. */
+  const expiryMs = (record: ApprovalRecord): number | undefined => {
+    if (record.expiresAt) return Date.parse(record.expiresAt)
+    if (defaultTtlMs <= 0) return undefined
+    const requested = Date.parse(record.requestedAt)
+    return Number.isFinite(requested) ? requested + defaultTtlMs : undefined
+  }
   const approvals = loadAllApprovals(homeDir)
   const cardTickets = loadAllCardTickets(homeDir)
   const waiters = new Map<string, Array<(record: ApprovalRecord) => void>>()
@@ -267,6 +297,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       sessionEvents.emit({
         type,
         ...(record.supersedeBy ? { supersedeBy: record.supersedeBy } : {}),
+        ...(record.cancelReason ? { reason: record.cancelReason } : {}),
         ...base,
       })
     } else {
@@ -279,7 +310,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
    *  Called at the top of every read/mutate entry point. */
   const checkExpiry = (record: ApprovalRecord): ApprovalRecord => {
     if (record.status !== "pending") return record
-    if (!record.expiresAt || Date.parse(record.expiresAt) > Date.now()) return record
+    const lapse = expiryMs(record)
+    if (lapse === undefined || lapse > Date.now()) return record
     const expired: ApprovalRecord = { ...record, status: "expired" }
     approvals.set(record.id, expired)
     writeApprovalRecord(homeDir, expired)
@@ -301,7 +333,11 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         : enabledChannels
     const canonicalJson = canonicalPayloadFor(input.payload)
     const payloadHash = sha256Hex(canonicalJson)
-    const now = new Date().toISOString()
+    const nowMs = Date.now()
+    const now = new Date(nowMs).toISOString()
+    // An explicit `expiresAt` always wins; otherwise the default lifetime.
+    const expiresAt =
+      input.expiresAt ?? (defaultTtlMs > 0 ? new Date(nowMs + defaultTtlMs).toISOString() : undefined)
     // A session asks for itself; only an operator (a producer over HTTP) may
     // name the session it relays for.
     const originSessionId = "sessionId" in requester ? requester.sessionId : input.originSessionId
@@ -331,7 +367,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...(input.appId ? { appId: input.appId } : {}),
       channels: requestedChannels,
       requestedAt: now,
-      ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+      ...(expiresAt ? { expiresAt } : {}),
       ...(input.reach !== undefined ? { reach: input.reach } : {}),
     }
     writePayload(homeDir, id, canonicalJson)
@@ -545,23 +581,28 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   const cancel = async (
     id: string,
     requester: ApprovalRequester,
-    opts?: { supersedeBy?: string },
+    opts?: ApprovalCancelOptions,
   ): Promise<ApprovalRecord> => {
     // Synchronous transition, like `decideCore`: no await before the write.
     const existing = liveGet(id)
     if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
-    if (!sameRequester(existing.requestedBy, requester)) {
+    // The local operator principal may withdraw anyone's pending request; a
+    // session still only its own (`approval_cancel` never sets the override).
+    const operatorOverride = opts?.operatorOverride === true && "operator" in requester
+    if (!operatorOverride && !sameRequester(existing.requestedBy, requester)) {
       throw new ApprovalError("not_requester", `approval ${id} was not requested by this caller`)
     }
     if (existing.status !== "pending") {
       throw new ApprovalError("approval_not_pending", `approval ${id} is "${existing.status}", not pending`)
     }
     const supersedeBy = opts?.supersedeBy?.trim() || undefined
+    const cancelReason = opts?.reason?.trim().slice(0, APPROVAL_CANCEL_REASON_MAX) || undefined
     const record: ApprovalRecord = {
       ...existing,
       status: "cancelled",
       cancelledAt: new Date().toISOString(),
       ...(supersedeBy ? { supersedeBy } : {}),
+      ...(cancelReason ? { cancelReason } : {}),
     }
     approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
@@ -576,7 +617,13 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       // The audit grammar is `<entity>.<verb>` (like `approval.denied`): the
       // spec's `approval:cancelled` is this event's name on the session bus.
       action: "approval.cancelled",
-      payload: { approvalId: record.id, ...(supersedeBy ? { supersedeBy } : {}) },
+      payload: {
+        approvalId: record.id,
+        ...(supersedeBy ? { supersedeBy } : {}),
+        ...(cancelReason ? { reason: cancelReason } : {}),
+        // Withdrawn by the operator on a request it did not make.
+        ...(operatorOverride && !sameRequester(existing.requestedBy, requester) ? { byOperator: true } : {}),
+      },
     })
     return record
   }

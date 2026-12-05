@@ -236,6 +236,18 @@ describe("secret and lockout classification", () => {
     expect(validateConfig({ approvals: { humanTelegramIds: ["nope"] } }).ok).toBe(false)
   })
 
+  it("registers approvals.defaultTtlMs as a restart-applied, owner-only lifetime (0 = off, default 7 days)", () => {
+    expect(findConfigKey("approvals.defaultTtlMs")).toMatchObject({ apply: "restart", writable: false, default: 604800000 })
+    for (const ok of [0, 60000, 604800000]) {
+      expect(validateConfigKeyType("approvals.defaultTtlMs", ok).ok, String(ok)).toBe(true)
+    }
+    for (const bad of [-1, 1.5, "7d", null]) {
+      expect(validateConfigKeyType("approvals.defaultTtlMs", bad).ok, JSON.stringify(bad)).toBe(false)
+    }
+    expect(validateConfig({ approvals: { defaultTtlMs: 0 } }).ok).toBe(true)
+    expect(validateConfig({ approvals: { defaultTtlMs: -5 } }).ok).toBe(false)
+  })
+
   it("registers reach.routes.* as a restart-applied, non-writable route whose webhook secret is redacted", () => {
     const entry = findConfigKey("reach.routes.owner")
     expect(entry).toMatchObject({ path: "reach.routes.*", apply: "restart", writable: false, secretFields: ["secret", "accessToken"] })

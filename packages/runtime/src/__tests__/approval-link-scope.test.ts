@@ -347,6 +347,29 @@ describe("approval link: every other /approvals route stays behind the tunnel be
   })
 })
 
+describe("approval link: never cancels", () => {
+  it("POST /approvals/:id/cancel with the owner's link token is refused over the tunnel and on loopback; the approval stays pending", async () => {
+    await withServer([OWNER_TG], async base => {
+      const a = requestApproval()
+      const cancel = (headers: Record<string, string>) =>
+        fetch(`${base}/approvals/${a.id}/cancel`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${ownerToken(a.id)}`, "content-type": "application/json", ...headers },
+          body: JSON.stringify({ reason: "from a link" }),
+        })
+      // Over the tunnel: the link token does not pass the tunnel gate here.
+      const remote = await cancel(FORWARDED)
+      expect(remote.status).toBe(401)
+      // On loopback (no tunnel gate): the operator-only route still refuses a link.
+      const local = await cancel({})
+      expect(local.status).toBe(403)
+      expect(await local.json()).toEqual(FORBIDDEN)
+      expect(engine.get(a.id)?.status).toBe("pending")
+      expect(events.some(e => e.type === "approval:cancelled")).toBe(false)
+    })
+  })
+})
+
 describe("approval link: the bot bridge is unchanged", () => {
   it("the telegramBotSecret bearer still decides on loopback, with no Telegram id recorded", async () => {
     await withServer([OWNER_TG], async base => {

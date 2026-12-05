@@ -281,7 +281,7 @@ describe("Approvals HTTP: request / list / get / consume", () => {
     })
   })
 
-  it("POST /approvals/:id/cancel: 200 cancelled, 409 on re-cancel, 403 for a foreign requester", async () => {
+  it("POST /approvals/:id/cancel: 200 cancelled, 409 on re-cancel, and the operator may cancel a session's request", async () => {
     await withServer([], async (base, engine) => {
       const mine = engine.request({ kind: "send", title: "Send", preview: {}, payload: { x: 1 } }, { operator: true })
       const foreign = engine.request(
@@ -300,9 +300,29 @@ describe("Approvals HTTP: request / list / get / consume", () => {
       const again = await post(mine.id, {})
       expect(again.status).toBe(409)
       expect(((await again.json()) as { error: string }).error).toBe("approval_not_pending")
-      const denied = await post(foreign.id, {})
-      expect(denied.status).toBe(403)
-      expect(engine.get(foreign.id)?.status).toBe("pending")
+      const byOperator = await post(foreign.id, { reason: "  stale request, superseded by hand  " })
+      expect(byOperator.status).toBe(200)
+      expect(await byOperator.json()).toMatchObject({
+        status: "cancelled",
+        cancelReason: "stale request, superseded by hand",
+        requestedBy: { sessionId: "sess_other" },
+      })
+    })
+  })
+
+  it("POST /approvals/:id/cancel refuses a reason that is not a short string, and cancels nothing", async () => {
+    await withServer([], async (base, engine) => {
+      const record = engine.request({ kind: "send", title: "Send", preview: {}, payload: { x: 1 } }, { sessionId: "sess_other" })
+      for (const reason of [7, null, { text: "x" }, "x".repeat(501)]) {
+        const res = await fetch(`${base}/approvals/${record.id}/cancel`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ reason }),
+        })
+        expect(res.status, JSON.stringify(reason).slice(0, 20)).toBe(400)
+        expect(((await res.json()) as { error: string }).error).toBe("invalid_reason")
+      }
+      expect(engine.get(record.id)?.status).toBe("pending")
     })
   })
 

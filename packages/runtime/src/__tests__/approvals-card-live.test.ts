@@ -296,6 +296,15 @@ describe("deciding from the page", () => {
 
 describe("expiry text shows the approval's own expiry only", () => {
   it("an approval with no expiresAt renders no expiry text", async () => {
+    // Only reachable with the default lifetime off (approvals.defaultTtlMs: 0).
+    engine.dispose()
+    engine = createApprovalsEngine({
+      homeDir: home,
+      sessionEvents: createSessionEventBus(),
+      channels: [UI_CARD_CHANNEL],
+      ticketChannel: UI_CARD_CHANNEL,
+      defaultTtlMs: 0,
+    })
     request("No expiry")
     const { client, callTool } = await cardsHost()
     const page = runCardPage(await readCardHtml(client, APPROVAL_PENDING_RESOURCE_URI), { callTool })
