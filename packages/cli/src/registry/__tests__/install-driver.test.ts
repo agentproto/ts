@@ -222,10 +222,12 @@ describe("installAdapter", () => {
     // resolve an adapter literally named "install" and fail with exit 1 for
     // every first-party daemon/UI install.
     const result = await installAdapter("antigravity")
-    expect(vi.mocked(runInstall)).toHaveBeenCalledWith([
-      "antigravity",
-      "--allow-unverified",
-    ])
+    // `nextSteps: false`: the daemon route prints no "Next:" lines (they
+    // are advice for a person at a terminal, not for the daemon's log).
+    expect(vi.mocked(runInstall)).toHaveBeenCalledWith(
+      ["antigravity", "--allow-unverified"],
+      { nextSteps: false },
+    )
     expect(result.ok).toBe(true)
     expect(result.command).toBe(
       "agentproto install antigravity --allow-unverified",
