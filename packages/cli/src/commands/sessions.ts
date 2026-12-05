@@ -5483,6 +5483,7 @@ async function executeRestartWithFallback(
 import {
   fitRow,
   padEndVisible,
+  renderDetail,
   renderSidebar,
   shortTime,
   summariseEvent,
