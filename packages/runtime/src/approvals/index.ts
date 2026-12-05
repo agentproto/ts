@@ -2,13 +2,16 @@ export {
   createApprovalsEngine,
   type ApprovalsEngine,
   type ApprovalsEngineOptions,
+  type ApprovalCancelOptions,
   type ApprovalRequestInput,
   type ApprovalListFilter,
   type ApprovalDecideEvidence,
 } from "./engine.js"
 export {
   APPROVAL_STATUSES,
+  APPROVAL_CANCEL_REASON_MAX,
   CARD_TICKET_TTL_MS,
+  DEFAULT_APPROVAL_TTL_MS,
   parseApprovalStatus,
   ApprovalError,
   ApprovalNotPendingError,

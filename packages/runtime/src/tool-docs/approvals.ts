@@ -55,7 +55,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`id` (for every later call), `status`, `payloadHash` (sha256 hex of the canonical payload), `channels` (who may decide), `expiresAt` and `_meta.ui.resourceUri` while pending. From a daemon-spawned session, also `originSessionId` (always your own session) and, when the daemon knows it, `origin` (your parent and root sessions, the workflow run or cron job you run for).",
+        "`id` (for every later call), `status`, `payloadHash` (sha256 hex of the canonical payload), `channels` (who may decide), `expiresAt` (yours, or one the daemon sets when you give none: 7 days after the request by default, `approvals.defaultTtlMs`) and `_meta.ui.resourceUri` while pending. From a daemon-spawned session, also `originSessionId` (always your own session) and, when the daemon knows it, `origin` (your parent and root sessions, the workflow run or cron job you run for).",
       pitfalls: [
         "Only `payload` is pinned and hashed: `title` and `preview` are display text and are not covered by the digest, so put everything the action depends on in `payload`.",
         "`payload` is hashed as canonical JSON (object keys sorted, array order kept), so key order does not matter but values and array order do.",
@@ -154,7 +154,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         "The cancelled record, or `{ error, message }` with `error` `approval_not_found`, `not_requester` or `approval_not_pending`.",
       pitfalls: [
         "Only a `pending` request can be cancelled; an approved, denied, expired or consumed one is refused as `approval_not_pending` and never altered.",
-        "Only the requester may cancel. Cancelling is not a decision and signs nothing; a cancelled request can never be decided or consumed.",
+        "From this tool only the requester may cancel (the local operator can also withdraw any pending request over `POST /approvals/:id/cancel`). Cancelling is not a decision and signs nothing; a cancelled request can never be decided or consumed.",
         "`supersedeBy` is recorded as given and not checked against an existing request.",
       ],
       aip: [7],

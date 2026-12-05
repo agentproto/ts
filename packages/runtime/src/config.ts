@@ -696,6 +696,13 @@ export interface ApprovalsConfig {
    * approval elicitation is produced.
    */
   uiBaseUrl?: string
+  /**
+   * Lifetime of a pending approval that names no `expiresAt`, in ms from its
+   * request; an explicit `expiresAt` always wins, and records already stored
+   * without one get the same lifetime. 0 = none (pending until decided or
+   * cancelled). Default 7 days (`DEFAULT_APPROVAL_TTL_MS`). Read at boot.
+   */
+  defaultTtlMs?: number
 }
 
 /**

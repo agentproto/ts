@@ -123,7 +123,18 @@ export interface ApprovalRecord {
   cancelledAt?: string
   /** Id of the replacement request, when the cancel named one. */
   supersedeBy?: string
+  /** Why it was cancelled, when the cancel said (trimmed, at most
+   *  {@link APPROVAL_CANCEL_REASON_MAX} characters). */
+  cancelReason?: string
 }
+
+/** Longest `reason` a cancel may carry. */
+export const APPROVAL_CANCEL_REASON_MAX = 500
+
+/** Lifetime given to a request that names no `expiresAt`: 7 days. The host
+ *  overrides it with `approvals.defaultTtlMs`; 0 keeps such a request
+ *  pending until decided or cancelled. */
+export const DEFAULT_APPROVAL_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 /** Stable error codes for `approval_consume` / the HTTP twin. */
 export type ApprovalErrorCode =

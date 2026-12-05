@@ -864,3 +864,136 @@ describe("ApprovalsEngine: origin chain (resolveOrigin)", () => {
     failing.dispose()
   })
 })
+
+describe("ApprovalsEngine: default lifetime (approvals.defaultTtlMs)", () => {
+  const OPERATOR = { operator: true } as const
+  const payload = { x: 1 }
+  const DAY = 24 * 60 * 60 * 1000
+
+  /** A record stored by an older daemon: no `expiresAt` at all. */
+  function writeLegacyPending(id: string, requestedAt: string): void {
+    mkdirSync(join(home, id))
+    writeFileSync(
+      join(home, id, "request.json"),
+      JSON.stringify({
+        id,
+        kind: "send",
+        title: "Legacy",
+        preview: {},
+        payloadHash: payloadSha256(payload),
+        status: "pending",
+        requestedBy: { sessionId: "sess_old" },
+        channels: ["ui_card"],
+        requestedAt,
+      }),
+      "utf8",
+    )
+    writeFileSync(join(home, id, "payload.json"), canonicalPayloadFor(payload), "utf8")
+  }
+
+  it("gives a request without expiresAt requestedAt + 7 days by default", () => {
+    const record = engine.request({ kind: "send", title: "Send", preview, payload }, OPERATOR)
+    expect(Date.parse(record.expiresAt!) - Date.parse(record.requestedAt)).toBe(7 * DAY)
+  })
+
+  it("an explicit expiresAt always wins, even a later one", () => {
+    const later = new Date(Date.now() + 30 * DAY).toISOString()
+    const record = engine.request({ kind: "send", title: "Send", preview, payload, expiresAt: later }, OPERATOR)
+    expect(record.expiresAt).toBe(later)
+  })
+
+  it("uses the configured lifetime, and 0 keeps the old behaviour (no expiry)", () => {
+    const short = createApprovalsEngine({ homeDir: join(home, "short"), sessionEvents: createSessionEventBus(), defaultTtlMs: 60_000 })
+    const r = short.request({ kind: "send", title: "Send", preview, payload }, OPERATOR)
+    expect(Date.parse(r.expiresAt!) - Date.parse(r.requestedAt)).toBe(60_000)
+    short.dispose()
+    const off = createApprovalsEngine({ homeDir: join(home, "off"), sessionEvents: createSessionEventBus(), defaultTtlMs: 0 })
+    const o = off.request({ kind: "send", title: "Send", preview, payload }, OPERATOR)
+    expect(o.expiresAt).toBeUndefined()
+    expect(off.get(o.id)?.status).toBe("pending")
+    off.dispose()
+  })
+
+  it("a stored record without expiresAt older than the lifetime expires on the next read: event only, nothing signed", () => {
+    const id = "apr_legacy_no_expiry"
+    writeLegacyPending(id, new Date(Date.now() - 42 * DAY).toISOString())
+    const bus = createSessionEventBus()
+    const seen: SessionEvent[] = []
+    bus.onAny(e => seen.push(e))
+    const reborn = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL] })
+    const record = reborn.get(id)!
+    expect(record.status).toBe("expired")
+    expect(record.decision).toBeUndefined()
+    expect(record.expiresAt).toBeUndefined()
+    expect(seen.map(e => e.type)).toEqual(["approval:expired"])
+    expect(existsSync(join(home, id, "signature.json"))).toBe(false)
+    expect(existsSync(join(home, "audit", "audit-log.jsonl"))).toBe(false)
+    // Persisted: a later daemon reads it expired too.
+    const again = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus() })
+    expect(again.get(id)?.status).toBe("expired")
+    again.dispose()
+    reborn.dispose()
+  })
+
+  it("a recent stored record without expiresAt stays pending, and with the lifetime off any one does", () => {
+    writeLegacyPending("apr_legacy_recent", new Date(Date.now() - DAY).toISOString())
+    writeLegacyPending("apr_legacy_old", new Date(Date.now() - 42 * DAY).toISOString())
+    const reborn = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), defaultTtlMs: 0 })
+    expect(reborn.get("apr_legacy_old")?.status).toBe("pending")
+    reborn.dispose()
+    const withDefault = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus() })
+    expect(withDefault.get("apr_legacy_recent")?.status).toBe("pending")
+    withDefault.dispose()
+  })
+})
+
+describe("ApprovalsEngine: operator cancel and cancel reason", () => {
+  const OPERATOR = { operator: true } as const
+  const payload = { x: 1 }
+  const bySession = () => engine.request({ kind: "send", title: "Send", preview, payload }, { sessionId: "sess_abc" })
+
+  it("the operator override cancels a session's pending request, with its reason on record, event and audit", async () => {
+    const { id } = bySession()
+    const cancelled = await engine.cancel(id, OPERATOR, { reason: "  left pending for weeks  ", operatorOverride: true })
+    expect(cancelled.status).toBe("cancelled")
+    expect(cancelled.cancelReason).toBe("left pending for weeks")
+    expect(cancelled.requestedBy).toEqual({ sessionId: "sess_abc" })
+    expect(cancelled.decision).toBeUndefined()
+    expect(existsSync(join(home, id, "signature.json"))).toBe(false)
+    expect(events.find(e => e.type === "approval:cancelled")).toMatchObject({ approvalId: id, reason: "left pending for weeks" })
+    const log = readFileSync(join(home, "audit", "audit-log.jsonl"), "utf8")
+    expect(log).toContain("left pending for weeks")
+    expect(log).toContain('"byOperator":true')
+    expect(log).toContain('"actorKind":"operator"')
+  })
+
+  it("without the override the operator still can not cancel a session's request", async () => {
+    const { id } = bySession()
+    await expect(engine.cancel(id, OPERATOR)).rejects.toMatchObject({ code: "not_requester" })
+    expect(engine.get(id)?.status).toBe("pending")
+  })
+
+  it("a session can never use the override on another session's request", async () => {
+    const { id } = bySession()
+    await expect(engine.cancel(id, { sessionId: "sess_other" }, { operatorOverride: true })).rejects.toMatchObject({
+      code: "not_requester",
+    })
+    expect(engine.get(id)?.status).toBe("pending")
+  })
+
+  it("the override never touches a decided request, and consume is unchanged", async () => {
+    const { id } = bySession()
+    await engine.decideByChannel(id, "deny", WEB_CLICK_CHANNEL, { ipAddress: "x", userAgent: "x" })
+    await expect(engine.cancel(id, OPERATOR, { operatorOverride: true })).rejects.toMatchObject({ code: "approval_not_pending" })
+    expect(engine.get(id)?.status).toBe("denied")
+  })
+
+  it("cuts a long reason and drops a blank one", async () => {
+    const a = bySession()
+    const long = await engine.cancel(a.id, { sessionId: "sess_abc" }, { reason: "x".repeat(800) })
+    expect(long.cancelReason).toHaveLength(500)
+    const b = bySession()
+    const blank = await engine.cancel(b.id, { sessionId: "sess_abc" }, { reason: "   " })
+    expect("cancelReason" in blank).toBe(false)
+  })
+})

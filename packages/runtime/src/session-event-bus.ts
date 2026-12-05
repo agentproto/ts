@@ -1367,6 +1367,8 @@ export interface ApprovalCancelledEvent {
   type: "approval:cancelled"
   approvalId: string
   supersedeBy?: string
+  /** Why it was cancelled, when the cancel said. */
+  reason?: string
   taskId?: string
   ts: string
 }

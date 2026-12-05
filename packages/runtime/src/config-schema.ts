@@ -16,6 +16,7 @@
 import { CODEX_DESKTOP_THREAD_ID } from "./codex-desktop-wake.js"
 import { trustedSendersSchema } from "./desktop-trusted-senders.js"
 import { z } from "zod"
+import { DEFAULT_APPROVAL_TTL_MS } from "./approvals/types.js"
 import type { Grant } from "@agentproto/policy"
 import { CatalogProviderSchema } from "@agentproto/model-catalog"
 import { sentinelRoutesSchema, sentinelRoutingModeSchema } from "@agentproto/sentinel"
@@ -597,6 +598,7 @@ const approvalsConfigSchema: z.ZodType<ApprovalsConfig> = z
     telegramAttachments: z.boolean().optional(),
     humanTelegramIds: z.array(telegramUserIdString).optional(),
     uiBaseUrl: z.url({ protocol: /^https?$/ }).optional(),
+    defaultTtlMs: z.number().int().min(0).optional(),
   })
   .passthrough()
 
@@ -1432,6 +1434,16 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     section: "daemon",
     label: "Approval page base URL",
     help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. The Telegram approval card also links it: a card that announces the page (a cut, more sections or links) or that needs it (preview presentation \"webview\", or files the chat does not receive) carries a Voir button to it. Without it, such a request is not left without a path: the full text is sent in successive Telegram messages, closed by the native Approve / Refuse. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
+  },
+  {
+    path: "approvals.defaultTtlMs",
+    schema: z.number().int().min(0),
+    apply: "restart",
+    writable: false,
+    section: "daemon",
+    label: "Approval default lifetime (ms)",
+    help: "How long a pending approval that names no expiresAt stays open before it expires, counted from its request. An explicit expiresAt always wins. Also applies to approvals already stored without one: they expire at their request time plus this value, on the next read. 0 keeps them pending until a human decides or the operator cancels. Default 604800000 (7 days). Owner-only: an agent session cannot shorten how long a human has to decide.",
+    default: DEFAULT_APPROVAL_TTL_MS,
   },
   {
     path: "approvals.humanTelegramIds",

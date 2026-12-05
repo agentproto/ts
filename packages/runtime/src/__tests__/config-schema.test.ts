@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest"
+import { DEFAULT_APPROVAL_TTL_MS } from "../approvals/types.js"
 import {
   agentprotoConfigSchema,
   findConfigKey,
@@ -234,6 +235,19 @@ describe("secret and lockout classification", () => {
     expect(validateConfigKeyValue("approvals.humanTelegramIds", ["4242"]).ok).toBe(false)
     expect(validateConfig({ approvals: { humanTelegramIds: ["4242"] } }).ok).toBe(true)
     expect(validateConfig({ approvals: { humanTelegramIds: ["nope"] } }).ok).toBe(false)
+  })
+
+  it("registers approvals.defaultTtlMs as a restart-applied, owner-only lifetime (0 = off, default 7 days)", () => {
+    expect(findConfigKey("approvals.defaultTtlMs")).toMatchObject({ apply: "restart", writable: false, default: DEFAULT_APPROVAL_TTL_MS })
+    expect(DEFAULT_APPROVAL_TTL_MS).toBe(7 * 24 * 60 * 60 * 1000)
+    for (const ok of [0, 60000, 604800000]) {
+      expect(validateConfigKeyType("approvals.defaultTtlMs", ok).ok, String(ok)).toBe(true)
+    }
+    for (const bad of [-1, 1.5, "7d", null]) {
+      expect(validateConfigKeyType("approvals.defaultTtlMs", bad).ok, JSON.stringify(bad)).toBe(false)
+    }
+    expect(validateConfig({ approvals: { defaultTtlMs: 0 } }).ok).toBe(true)
+    expect(validateConfig({ approvals: { defaultTtlMs: -5 } }).ok).toBe(false)
   })
 
   it("registers reach.routes.* as a restart-applied, non-writable route whose webhook secret is redacted", () => {
