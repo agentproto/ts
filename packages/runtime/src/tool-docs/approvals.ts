@@ -55,11 +55,10 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`id` (for every later call), `status`, `payloadHash` (sha256 hex of the canonical payload), `channels` (who may decide), `expiresAt` and `_meta.ui.resourceUri` while pending. From a daemon-spawned session, also `originSessionId` (always your own session) and, when the daemon knows it, `origin` (your parent and root sessions, the workflow run or cron job you run for).",
+        "`id` (for every later call), `status`, `payloadHash` (sha256 hex of the canonical payload), `channels` (who may decide), `expiresAt` (yours, or one the daemon sets when you give none: 7 days after the request by default, `approvals.defaultTtlMs`) and `_meta.ui.resourceUri` while pending. From a daemon-spawned session, also `originSessionId` (always your own session) and, when the daemon knows it, `origin` (your parent and root sessions, the workflow run or cron job you run for).",
       pitfalls: [
         "Only `payload` is pinned and hashed: `title` and `preview` are display text and are not covered by the digest, so put everything the action depends on in `payload`.",
         "`payload` is hashed as canonical JSON (object keys sorted, array order kept), so key order does not matter but values and array order do.",
-        "A request made without `expiresAt` gets one from the daemon (7 days after the request by default, `approvals.defaultTtlMs`); pass your own to choose.",
         "`wake: true` only has an effect when the call comes from a daemon-spawned session; from the operator or an unidentified client it is ignored.",
         "`reach.urgency` accepts `normal` or `digest` here; `false` makes the daemon send no announcement, so the owner is not told unless they open the card themselves.",
         "A request whose `kind` is the created-tool class gets its title and preview rewritten by the daemon from the tool's files, and is refused when the surface has no workspace.",
