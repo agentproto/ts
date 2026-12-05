@@ -205,7 +205,7 @@ function runInstallBounded(
       settled = true
       resolve({ code: -1, timedOut: true })
     }, timeoutMs)
-    runInstall(args)
+    runInstall(args, { nextSteps: false })
       .then((code) => {
         if (settled) return
         settled = true

@@ -50,6 +50,10 @@ export interface OnboardingStep {
    * this wizard pass, keyed by step id. Never called by `doctor`.
    */
   plan?(checks: StepCheck[], ctx: StepContext, previous: ReadonlyMap<string, StepCheck[]>): Promise<SetupAction[]>
+  /** Why `plan` proposed nothing, with the command to run, printed by the
+   *  wizard instead of its generic "nothing to change" line. `null` keeps
+   *  the generic line. Never called by `doctor`. */
+  noActionReason?(checks: StepCheck[], ctx: StepContext, previous: ReadonlyMap<string, StepCheck[]>): Promise<string | null>
   /** A reason the wizard cannot continue past this step (e.g. Node too old),
    *  or `null`. */
   stopIf?(checks: StepCheck[]): string | null

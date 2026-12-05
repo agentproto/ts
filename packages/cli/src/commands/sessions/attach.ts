@@ -14,6 +14,7 @@ import {
   httpGetJson,
   humaniseDelta,
   type DaemonEndpoint,
+  describeDaemonError,
 } from "../_daemon-helpers.js"
 import { attachMode, type AttachOpts } from "../sessions.js"
 
@@ -51,7 +52,7 @@ export async function runMirror(args: readonly string[]): Promise<number> {
       )
       return 2
     }
-    process.stderr.write(`agentproto sessions mirror: ${msg}\n`)
+    process.stderr.write(`agentproto sessions mirror: ${describeDaemonError(msg)}\n`)
     return 1
   }
   // Pre-attach status check — the underlying PTY process is gone for
@@ -168,7 +169,7 @@ export async function runAttach(opts: AttachOpts): Promise<number> {
       )
       return 2
     }
-    process.stderr.write(`agentproto sessions --attach: ${msg}\n`)
+    process.stderr.write(`agentproto sessions --attach: ${describeDaemonError(msg)}\n`)
     return 1
   }
   if (

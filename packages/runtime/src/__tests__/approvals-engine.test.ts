@@ -770,3 +770,97 @@ describe("ApprovalsEngine: cancellation (pending -> cancelled)", () => {
     reborn.dispose()
   })
 })
+
+describe("ApprovalsEngine: originSessionId (the session an approval is asked for)", () => {
+  const payload = { to: "a@example.invalid", subject: "hi" }
+  const OPERATOR = { operator: true } as const
+
+  it("records the producer's origin session for an operator request, requestedBy unchanged", () => {
+    const record = engine.request({ kind: "send", title: "Send", preview, payload, originSessionId: "sess_app1" }, OPERATOR)
+    expect(record.originSessionId).toBe("sess_app1")
+    expect(record.requestedBy).toEqual(OPERATOR)
+  })
+
+  it("a session requester always records its own id; it can not name another session", () => {
+    const own = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
+    expect(own.originSessionId).toBe("sess_abc")
+    const forged = engine.request(
+      { kind: "send", title: "Send", preview, payload, originSessionId: "sess_someone_else" },
+      requester,
+    )
+    expect(forged.originSessionId).toBe("sess_abc")
+    expect(forged.requestedBy).toEqual(requester)
+  })
+
+  it("stays absent when no session is involved", () => {
+    const record = engine.request({ kind: "send", title: "Send", preview, payload }, OPERATOR)
+    expect(record.originSessionId).toBeUndefined()
+    expect("originSessionId" in record).toBe(false)
+  })
+
+  it("does not widen consume or cancel: the operator still owns an app-opened request", async () => {
+    const record = engine.request({ kind: "send", title: "Send", preview, payload, originSessionId: "sess_app1" }, OPERATOR)
+    await expect(engine.cancel(record.id, { sessionId: "sess_app1" })).rejects.toMatchObject({ code: "not_requester" })
+    const cancelled = await engine.cancel(record.id, OPERATOR)
+    expect(cancelled.status).toBe("cancelled")
+    expect(cancelled.originSessionId).toBe("sess_app1")
+  })
+
+  it("is persisted and survives a restart", () => {
+    const record = engine.request({ kind: "send", title: "Send", preview, payload, originSessionId: "sess_app1" }, OPERATOR)
+    const reborn = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL] })
+    expect(reborn.get(record.id)?.originSessionId).toBe("sess_app1")
+    reborn.dispose()
+  })
+})
+
+describe("ApprovalsEngine: origin chain (resolveOrigin)", () => {
+  const payload = { x: 1 }
+  const chain = { parentSessionId: "sess_parent", rootSessionId: "sess_root", workflow: { id: "wf-a", runId: "run_1" } }
+
+  it("resolves the chain of the origin session once, from the host, and freezes it", () => {
+    const seen: string[] = []
+    let answer: typeof chain | undefined = chain
+    const withOrigin = createApprovalsEngine({
+      homeDir: join(home, "with-origin"),
+      sessionEvents: createSessionEventBus(),
+      channels: [UI_CARD_CHANNEL],
+      resolveOrigin: id => {
+        seen.push(id)
+        return answer
+      },
+    })
+    const bySession = withOrigin.request({ kind: "send", title: "Send", preview, payload }, { sessionId: "sess_leaf" })
+    const byApp = withOrigin.request(
+      { kind: "send", title: "Send", preview, payload, originSessionId: "sess_leaf2" },
+      { operator: true },
+    )
+    const noSession = withOrigin.request({ kind: "send", title: "Send", preview, payload }, { operator: true })
+    expect(seen).toEqual(["sess_leaf", "sess_leaf2"])
+    expect(bySession.origin).toEqual(chain)
+    expect(byApp.origin).toEqual(chain)
+    expect(noSession.origin).toBeUndefined()
+    answer = undefined
+    expect(withOrigin.get(bySession.id)?.origin).toEqual(chain)
+    withOrigin.dispose()
+    const reborn = createApprovalsEngine({ homeDir: join(home, "with-origin"), sessionEvents: createSessionEventBus() })
+    expect(reborn.get(byApp.id)?.origin).toEqual(chain)
+    reborn.dispose()
+  })
+
+  it("a failing lookup records no origin and never blocks the request", () => {
+    const failing = createApprovalsEngine({
+      homeDir: join(home, "failing-origin"),
+      sessionEvents: createSessionEventBus(),
+      channels: [UI_CARD_CHANNEL],
+      resolveOrigin: () => {
+        throw new Error("registry unavailable")
+      },
+    })
+    const record = failing.request({ kind: "send", title: "Send", preview, payload }, { sessionId: "sess_leaf" })
+    expect(record.status).toBe("pending")
+    expect(record.originSessionId).toBe("sess_leaf")
+    expect("origin" in record).toBe(false)
+    failing.dispose()
+  })
+})

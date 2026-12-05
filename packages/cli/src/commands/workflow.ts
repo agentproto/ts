@@ -43,6 +43,7 @@ import {
   printNoDaemonError,
   httpGetJson,
   httpPostJson,
+  describeDaemonError,
 } from "./_daemon-helpers.js"
 import type { DaemonEndpoint } from "./_daemon-helpers.js"
 import { heavyWorkflowBlockReason, readGuardState } from "./host-guard.js"
@@ -278,7 +279,7 @@ async function runStart(args: readonly string[]): Promise<number> {
     },
   })
   const fail = (msg: string): number => {
-    process.stderr.write(`agentproto workflow start: ${msg}\n`)
+    process.stderr.write(`agentproto workflow start: ${describeDaemonError(msg)}\n`)
     return 2
   }
   const blocked = await hostGuardBlock("agentproto workflow start", values.force === true)
@@ -436,7 +437,7 @@ async function runStatus(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto workflow status: no run "${runId}".\n  Try: agentproto workflow list\n`)
       return 3
     }
-    process.stderr.write(`agentproto workflow status: ${msg}\n`)
+    process.stderr.write(`agentproto workflow status: ${describeDaemonError(msg)}\n`)
     return 1
   }
   return printRun(run, Boolean(values.json))
@@ -522,7 +523,7 @@ async function runCancel(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto workflow cancel: no run "${runId}".\n  Try: agentproto workflow list\n`)
       return 3
     }
-    process.stderr.write(`agentproto workflow cancel: ${msg}\n`)
+    process.stderr.write(`agentproto workflow cancel: ${describeDaemonError(msg)}\n`)
     return 1
   }
   if (values.json) {

@@ -20,15 +20,11 @@ import { interpretVersionCheck } from "../../commands/install.js"
 import { fetchHealth } from "../../commands/daemon.js"
 import type { OnboardingStep, StepCheck, StepContext } from "../types.js"
 import { readManifestVersion } from "./_util.js"
+// Missing companion CLI ⇒ the bridge is spawnable but not really usable ⇒ `warn`.
+import { COMPANION_CLIS } from "./companion-clis.js"
 
 const PROBE_TIMEOUT_MS = 8_000
 
-/** Harness CLIs an npx-spawned bridge drives (login, credentials). Missing
- *  one leaves the bridge spawnable but not really usable ⇒ `warn`. */
-const COMPANION_CLIS: Readonly<Record<string, { bin: string; install: string }>> = {
-  "claude-code": { bin: "claude", install: "npm i -g @anthropic-ai/claude-code" },
-  codex: { bin: "codex", install: "npm i -g @openai/codex" },
-}
 
 /** Probes that run a toolchain binary, not the harness's own — their
  *  version says nothing about the harness. */

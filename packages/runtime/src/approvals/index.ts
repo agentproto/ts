@@ -19,6 +19,7 @@ export {
   type ApprovalRequester,
   type ApprovalRecord,
   type ApprovalDecisionRecord,
+  type ApprovalOrigin,
   type ApprovalWakeTarget,
   type ApprovalReachOption,
   type ReachReceiptEntry,
@@ -67,3 +68,4 @@ export { renderApprovalCardHtml, approvalCardResourceUri } from "./card.js"
 export { resolveApprovalsGovernanceConfig } from "./governance.js"
 export { defaultApprovalsHomeDir } from "./store.js"
 export { canonicalPayloadFor, payloadSha256 } from "./canonical.js"
+export { resolveApprovalOrigin, type OriginSessionView } from "./origin.js"

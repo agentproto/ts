@@ -55,7 +55,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`id` (for every later call), `status`, `payloadHash` (sha256 hex of the canonical payload), `channels` (who may decide), `expiresAt` and `_meta.ui.resourceUri` while pending.",
+        "`id` (for every later call), `status`, `payloadHash` (sha256 hex of the canonical payload), `channels` (who may decide), `expiresAt` and `_meta.ui.resourceUri` while pending. From a daemon-spawned session, also `originSessionId` (always your own session) and, when the daemon knows it, `origin` (your parent and root sessions, the workflow run or cron job you run for).",
       pitfalls: [
         "Only `payload` is pinned and hashed: `title` and `preview` are display text and are not covered by the digest, so put everything the action depends on in `payload`.",
         "`payload` is hashed as canonical JSON (object keys sorted, array order kept), so key order does not matter but values and array order do.",

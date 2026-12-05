@@ -4,6 +4,7 @@ export {
   PAIRINGS_VERSION,
   PAIRING_REVOKED_CODE,
   type PairingRegistry,
+  type RevokeOptions,
   type PairingHostRegistry,
   type PairingRegistryDeps,
   type PairingRecord,
