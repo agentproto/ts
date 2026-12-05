@@ -32,17 +32,38 @@
  * creates the GitHub releases (`--after-publish` logs those without a
  * warning, since they are expected).
  *
+ * Registry lag: npm can take minutes to show a version it accepted. Release
+ * run 47137007411 (2026-12-03) published at 15:28-15:30, but
+ * @agentproto/runtime@6.11.0 only read as live at 15:37; this script, checking
+ * each package once, had passed it at 15:36 and skipped it as "not on npm",
+ * so 31 published versions were left without a tag. With --packages-file (the
+ * `name@version` list the publish worked from), a version from that list that
+ * reads missing is re-checked for a few rounds before it counts as missing,
+ * and is then reported instead of skipped silently. Versions outside the list
+ * are checked once, as before.
+ *
+ * Tagging: the tag is annotated, so git needs a committer identity. The
+ * workflow sets one in its Publish step, which is skipped when a preflight
+ * fails; this script falls back to the github-actions bot identity when none
+ * is configured, reuses a local tag that `changeset publish` already created,
+ * and reports a failed `git tag` with git's own error instead of pushing a tag
+ * that does not exist (runs 47146770641 onwards: three "src refspec ... does
+ * not match any" retries per package, the real error hidden).
+ *
  * Usage:
  *   node scripts/reconcile-release-tags.mjs
  *   node scripts/reconcile-release-tags.mjs --dry-run
- *   node scripts/reconcile-release-tags.mjs --after-publish
+ *   node scripts/reconcile-release-tags.mjs --after-publish [--packages-file <file>]
  *
  * Env:
  *   GH_TOKEN or GITHUB_TOKEN — required (gh CLI + git push over https)
+ *   RECONCILE_SETTLE_ROUNDS / RECONCILE_SETTLE_MS — registry-lag re-checks for
+ *     the --packages-file versions (default 20 rounds, 30 s apart)
  *
  * Exit codes:
  *   0 — nothing to do, or everything missing was successfully recovered
- *   1 — at least one missing tag could not be recovered after retries
+ *   1 — at least one missing tag could not be recovered (tag creation or push
+ *       failed), or a version from --packages-file never showed up on npm
  *
  * Writes `recovered=true|false` to $GITHUB_OUTPUT when that env var is set
  * (true iff at least one tag was actually recreated this run) — downstream
@@ -53,19 +74,28 @@
 import { execSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, appendFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
-const DRY_RUN = process.argv.includes('--dry-run')
-// The Release workflow's publish job tags through this script on purpose
-// (`changeset publish` only tags locally), so a missing tag right after a
-// publish is expected there: log it plainly instead of warning on every
-// package of the release.
-const AFTER_PUBLISH = process.argv.includes('--after-publish')
+import { parseVersionList, versionState } from './check-npm-published.mjs'
+
+export const BOT_NAME = 'github-actions[bot]'
+export const BOT_EMAIL = '41898282+github-actions[bot]@users.noreply.github.com'
+
+/** A non-negative integer from `raw`, or `fallback` when unset or malformed (a NaN would silently disable the re-checks). */
+export function envCount(raw, fallback) {
+  if (raw == null || String(raw).trim() === '') return fallback
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 0 ? n : fallback
+}
+
+const SETTLE_ROUNDS = envCount(process.env.RECONCILE_SETTLE_ROUNDS, 20)
+const SETTLE_MS = envCount(process.env.RECONCILE_SETTLE_MS, 30_000)
 
 function sh(cmd, opts = {}) {
   return execSync(cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts })
 }
 
-function trySh(cmd, opts = {}) {
+export function trySh(cmd, opts = {}) {
   try {
     return { ok: true, out: sh(cmd, opts) }
   } catch (err) {
@@ -84,6 +114,21 @@ function workspacePackageDirs() {
     }
   }
   return dirs
+}
+
+/** Public, changesets-versioned workspace packages: [{ dir, name, version }]. */
+function releasablePackages() {
+  const out = []
+  for (const dir of workspacePackageDirs()) {
+    const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'))
+    if (pkg.private) continue
+    // No CHANGELOG.md means changesets has never versioned this package —
+    // e.g. packages/agentproto-placeholder, a manually-published npm
+    // name-squat with no release history. Not ours to tag.
+    if (!existsSync(path.join(dir, 'CHANGELOG.md'))) continue
+    out.push({ dir, name: pkg.name, version: pkg.version })
+  }
+  return out
 }
 
 function changelogSection(dir, version) {
@@ -105,67 +150,148 @@ function changelogSection(dir, version) {
   return start === -1 ? '' : lines.slice(start, end).join('\n').trim()
 }
 
-async function main() {
+/**
+ * Makes sure the annotated tag exists locally. Reuses one `changeset publish`
+ * already created; otherwise creates it on HEAD, with the bot identity when
+ * git has none configured (the Publish step that sets it may have been
+ * skipped). Returns { ok, created, error }.
+ */
+export function ensureLocalTag(tag, run = trySh) {
+  if (run(`git rev-parse -q --verify "refs/tags/${tag}"`).ok) return { ok: true, created: false }
+  const hasIdentity = run('git config user.name').ok && run('git config user.email').ok
+  const identity = hasIdentity ? '' : `-c user.name="${BOT_NAME}" -c user.email="${BOT_EMAIL}" `
+  const res = run(`git ${identity}tag -a "${tag}" -m "${tag}" HEAD`)
+  if (!res.ok) return { ok: false, created: false, error: res.out.trim() }
+  return { ok: true, created: true }
+}
+
+/**
+ * Which `candidates` are live on npm. Versions in `settle` (the ones this run
+ * published) that read missing are re-checked `rounds` times, `waitMs` apart,
+ * since npm can show a fresh version minutes after accepting it; the rest are
+ * checked once. `onLive` fires as soon as a version reads live, so tagging
+ * overlaps the wait. Returns { live, missing, unknown } as `name@version` keys.
+ */
+export async function findLive(
+  candidates,
+  { settle = new Set(), stateOf, rounds = SETTLE_ROUNDS, waitMs = SETTLE_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log, onLive = async () => {} } = {},
+) {
+  const live = []
+  const unknown = []
+  let todo = candidates
+  for (let round = 0; todo.length > 0; round++) {
+    if (round > 0) {
+      log(`  ${todo.length} published version(s) not visible on npm yet, re-checking in ${Math.round(waitMs / 1000)}s (${round}/${rounds}, registry lag)`)
+      await sleep(waitMs)
+    }
+    const next = []
+    for (const c of todo) {
+      const key = `${c.name}@${c.version}`
+      const state = await stateOf(c)
+      if (state === 'published') {
+        live.push(key)
+        await onLive(c)
+      } else if (settle.has(key) && round < rounds) {
+        next.push(c)
+      } else if (state === 'unknown') {
+        unknown.push(key)
+      }
+    }
+    todo = next
+  }
+  const missing = candidates.map((c) => `${c.name}@${c.version}`).filter((k) => settle.has(k) && !live.includes(k) && !unknown.includes(k))
+  return { live, missing, unknown }
+}
+
+/**
+ * Tags, pushes and releases one version that is live on npm. Returns
+ * 'recovered' | 'failed' | 'dry-run'.
+ */
+export async function tagAndRelease(c, { dryRun = false, afterPublish = false, run = trySh, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log, readNotes = changelogSection } = {}) {
+  const tag = `${c.name}@${c.version}`
+  log(afterPublish ? `${tag} is live on npm: tagging and releasing` : `::warning::${tag} missing on remote despite being live on npm — recreating`)
+  if (dryRun) {
+    log(`  (dry-run) would tag + push + release ${tag}`)
+    return 'dry-run'
+  }
+
+  const local = ensureLocalTag(tag, run)
+  if (!local.ok) {
+    log(`::error::could not create the tag ${tag}: ${local.error}`)
+    return 'failed'
+  }
+
+  let pushed = false
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const push = run(`git push origin "refs/tags/${tag}"`)
+    if (push.ok) {
+      pushed = true
+      break
+    }
+    log(`  push attempt ${attempt}/3 failed for ${tag}: ${push.out.trim()}`)
+    if (attempt < 3) await sleep(attempt * 5000)
+  }
+  if (!pushed) {
+    log(`::error::failed to push ${tag} after 3 attempts — needs manual attention`)
+    return 'failed'
+  }
+
+  if (run(`gh release view "${tag}"`).ok) return 'recovered'
+  const notesFile = `/tmp/release-notes-${c.name.replace(/[^a-z0-9]/gi, '-')}.md`
+  writeFileSync(notesFile, readNotes(c.dir, c.version))
+  const release = run(`gh release create "${tag}" --title "${tag}" --notes-file "${notesFile}"`)
+  if (!release.ok) log(`::warning::tag ${tag} pushed, but release creation failed: ${release.out.trim()}`)
+  return 'recovered'
+}
+
+/**
+ * Reconciles `packages` ([{ dir, name, version }]). `published` is the list
+ * of `name@version` this run published (the registry-lag set). Returns
+ * { recovered, hadFailure }.
+ */
+export async function reconcile(packages, { published = [], dryRun = false, afterPublish = false, run = trySh, stateOf, sleep, log = console.log, rounds, waitMs, readNotes } = {}) {
+  const candidates = packages.filter((c) => !run(`git ls-remote --exit-code --tags origin "refs/tags/${c.name}@${c.version}"`).ok)
   let recovered = false
   let hadFailure = false
-
-  for (const dir of workspacePackageDirs()) {
-    const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'))
-    if (pkg.private) continue
-    // No CHANGELOG.md means changesets has never versioned this package —
-    // e.g. packages/agentproto-placeholder, a manually-published npm
-    // name-squat with no release history. Not ours to tag.
-    if (!existsSync(path.join(dir, 'CHANGELOG.md'))) continue
-    const tag = `${pkg.name}@${pkg.version}`
-
-    const remoteHasTag = trySh(`git ls-remote --exit-code --tags origin "refs/tags/${tag}"`).ok
-    if (remoteHasTag) continue
-
-    const npmHasVersion = trySh(`npm view "${tag}" version`).ok
-    if (!npmHasVersion) continue // never published (or not yet) — not ours to fix
-
-    console.log(
-      AFTER_PUBLISH
-        ? `${tag} is live on npm: tagging and releasing`
-        : `::warning::${tag} missing on remote despite being live on npm — recreating`,
-    )
-    if (DRY_RUN) {
-      console.log(`  (dry-run) would tag + push + release ${tag}`)
-      continue
-    }
-
-    trySh(`git tag -a "${tag}" -m "${tag}" HEAD`)
-
-    let pushed = false
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      const push = trySh(`git push origin "refs/tags/${tag}"`)
-      if (push.ok) {
-        pushed = true
-        break
-      }
-      console.log(`  push attempt ${attempt}/3 failed for ${tag}: ${push.out.trim()}`)
-      if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 5000))
-    }
-
-    if (!pushed) {
-      console.log(`::error::failed to push ${tag} after 3 attempts — needs manual attention`)
-      hadFailure = true
-      continue
-    }
-
-    recovered = true
-
-    const releaseExists = trySh(`gh release view "${tag}"`).ok
-    if (releaseExists) continue
-
-    const notes = changelogSection(dir, pkg.version)
-    const notesFile = `/tmp/release-notes-${pkg.name.replace(/[^a-z0-9]/gi, '-')}.md`
-    writeFileSync(notesFile, notes)
-    const release = trySh(`gh release create "${tag}" --title "${tag}" --notes-file "${notesFile}"`)
-    if (!release.ok) {
-      console.log(`::warning::tag ${tag} pushed, but release creation failed: ${release.out.trim()}`)
-    }
+  const { missing, unknown } = await findLive(candidates, {
+    settle: new Set(published),
+    stateOf: stateOf ?? (async (c) => (await versionState(c)).state),
+    rounds,
+    waitMs,
+    sleep,
+    log,
+    onLive: async (c) => {
+      const outcome = await tagAndRelease(c, { dryRun, afterPublish, run, sleep, log, readNotes })
+      if (outcome === 'recovered') recovered = true
+      if (outcome === 'failed') hadFailure = true
+    },
+  })
+  for (const key of missing) {
+    log(`::error::${key} was in this run's publish list but is still not on npm: not tagged. Once npm shows it, re-run the Release workflow to tag it.`)
+    hadFailure = true
   }
+  for (const key of unknown) log(`::warning::could not tell whether ${key} is on npm: not tagged this run`)
+  return { recovered, hadFailure }
+}
+
+async function main() {
+  const args = process.argv.slice(2)
+  const fileIdx = args.indexOf('--packages-file')
+  const file = fileIdx >= 0 ? args[fileIdx + 1] : null
+  if (fileIdx >= 0 && !(file && existsSync(file))) {
+    console.log(`::warning::--packages-file ${file ?? '(no path)'} not found: versions npm has not shown yet will be skipped, not waited for`)
+  }
+  const published = file && existsSync(file) ? parseVersionList(readFileSync(file, 'utf8')).map((v) => `${v.name}@${v.version}`) : []
+
+  const { recovered, hadFailure } = await reconcile(releasablePackages(), {
+    published,
+    dryRun: args.includes('--dry-run'),
+    // The Release workflow's publish job tags through this script on purpose
+    // (`changeset publish` only tags locally), so a missing tag right after a
+    // publish is expected there: log it plainly instead of warning on every
+    // package of the release.
+    afterPublish: args.includes('--after-publish'),
+  })
 
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(process.env.GITHUB_OUTPUT, `recovered=${recovered}\n`)
@@ -174,4 +300,4 @@ async function main() {
   process.exit(hadFailure ? 1 : 0)
 }
 
-main()
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main()

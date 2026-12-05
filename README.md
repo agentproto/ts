@@ -47,32 +47,60 @@ early; see "What's live vs. roadmap" below.
 
 ## Quick start
 
-Install, daemon start and adapter install were tested on a clean HOME and npm
-prefix (macOS arm64, Node 24, `@agentproto/cli` from npm). The first session
-stopped at the missing credential (step 3), so steps 3 to 4 and the gate below
-follow the CLI's own error text and docs, not a full run with a model.
+Before you start: Node.js 20.9 or newer, and the coding agent itself,
+installed and logged in. For Claude Code that is the `claude` binary
+(`npm i -g @anthropic-ai/claude-code`, then run `claude` once to log in);
+`agentproto install claude-code` installs only the agentproto adapter and
+its ACP bridge, not `claude`.
+
+The shortest path is the wizard, then the read-only check:
 
 ```bash
-# 1. install the CLI and the adapter for the agent you want to drive
 npm i -g @agentproto/cli
-agentproto install claude-code   # installs the adapter package and its ACP bridge
+agentproto setup     # guided first run; --dry-run shows the plan and changes nothing
+agentproto doctor    # read-only check, with the command that fixes each gap
+```
 
-# 2. start the daemon (foreground, http://127.0.0.1:18790 by default)
+Or step by step:
+
+```bash
+# 1. install the CLI and the claude-code adapter
+npm i -g @agentproto/cli
+agentproto install claude-code
+
+# 2. start the daemon. It stays in the foreground (Ctrl-C stops it);
+#    `agentproto daemon install` runs it as a service instead.
 agentproto serve
 ```
 
 In a second terminal:
 
 ```bash
-# 3. give the adapter a credential. A new install has none and the first
-#    session fails with `missing_auth_credential` until you do one of:
-claude setup-token                          # Claude subscription
-agentproto auth provider set anthropic <your-api-key>   # or an API key
+# 3. give claude-code a credential. A new install has none, and agentproto
+#    never takes it from your shell: the first session fails with
+#    `missing_auth_credential` until you do one of these.
+#    a) an Anthropic API key:
+agentproto auth provider set anthropic <your-api-key>
+#    b) or a Claude subscription, through your `claude` login:
+agentproto config set defaults.harnesses.claude-code.auth.mode subscription
+agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth
 
-# 4. first session
+# 4. check, then start a first session
+agentproto doctor
 agentproto sessions start claude-code --cwd . --prompt "refactor the payments module"
 agentproto sessions --watch
 ```
+
+[docs/cli/getting-started.md](./docs/cli/getting-started.md) explains each
+step, the other credential options (a `claude setup-token` token, an auth
+profile), and what to do with the messages you may see on the way.
+
+Tested on a clean HOME and npm prefix with `@agentproto/cli` 1.42.0 from
+npm (macOS arm64, Node 24): `npm i -g`, `agentproto install claude-code`,
+`agentproto serve`, `agentproto doctor` and `agentproto sessions terminal`.
+A first turn with a model was not replayed (no credential on the test
+machine), so step 3 and the gate below follow the code and the CLI's own
+messages, not a full run.
 
 Then gate it. A gate fires when the session's turn ends, so attach it
 before the turn ends, or send another prompt afterwards
