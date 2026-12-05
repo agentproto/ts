@@ -112,6 +112,17 @@ Examples:
   agentproto install runtime-profile/standard  # drops .claude/ swarm scaffolding into the cwd
 `
 
+/** `agentproto install <slug>` for a slug that is neither installed nor in
+ *  the bundled catalog. Exported for tests. */
+export function unknownAdapterSlugMessage(slug: string): string {
+  const known = CATALOG.filter((e) => e.type === "agent-cli" && e.packageName).map((e) => e.slug)
+  return (
+    `agentproto install: unknown adapter '${slug}'.\n` +
+    `  Known adapters: ${known.join(", ")}\n` +
+    `  Also accepted: runtime-profile/<name>, skill/<name>. See: agentproto install --help\n`
+  )
+}
+
 export async function runInstall(args: readonly string[]): Promise<number> {
   // Print a combined usage for all three flag surfaces — the slug decides
   // which parser (and which flag set) actually applies below, so `--help`
@@ -195,7 +206,13 @@ export async function runInstall(args: readonly string[]): Promise<number> {
   } catch (err) {
     if (!isMissingAdapterPackageError(err, slug)) throw err
     const catalogEntry = CATALOG.find((e) => e.slug === slug)
-    if (!catalogEntry?.packageName) throw err
+    if (!catalogEntry?.packageName) {
+      // Not installed AND not in the bundled catalog: almost always a typo.
+      // A short message with the known slugs, not a stack trace telling the
+      // user to `npm i -g` a package that does not exist.
+      process.stderr.write(unknownAdapterSlugMessage(slug))
+      return 2
+    }
 
     if (values["dry-run"]) {
       process.stdout.write(

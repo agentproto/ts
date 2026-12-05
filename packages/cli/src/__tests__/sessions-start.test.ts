@@ -533,6 +533,31 @@ describe("agentproto sessions start — --access-profile / --worktree flags", ()
     expect(err).toContain("access_profile_not_found")
     expect(err).toContain("no auth profile")
   })
+
+  it("prints a missing-credential failure as readable steps, not raw JSON", async () => {
+    httpPostJson.mockRejectedValue(
+      new Error(
+        "HTTP 500: " +
+          JSON.stringify({
+            error: "agent_spawn_failed",
+            message:
+              "agent_start: spawn failed — [missing_auth_credential at opts.auth.credential] " +
+              "agent-cli 'claude-code': no billing credential configured. Set up one of:\n" +
+              "  1. Subscription (Claude Pro/Max): install Claude Code.\n" +
+              "  2. API key: run `agentproto auth provider set anthropic <api-key> --harness claude-code`.",
+          }),
+      ),
+    )
+    const code = await runSessions(["start", "claude-code"])
+    expect(code).toBe(1)
+    const err = stderrChunks.join("")
+    expect(err).toContain(
+      "agentproto sessions start: agent-cli 'claude-code': no billing credential configured. Set up one of:\n  1. Subscription",
+    )
+    expect(err).not.toContain("HTTP 500:")
+    expect(err).not.toContain('{"error"')
+    expect(err).toContain("(agent_spawn_failed, missing_auth_credential, HTTP 500)")
+  })
 })
 
 describe("agentproto sessions start — --profile (short alias of --access-profile)", () => {

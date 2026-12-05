@@ -75,9 +75,11 @@ import { runSettings } from "./commands/settings.js"
 import { runMcp } from "./commands/mcp.js"
 import { runHelp } from "./commands/help.js"
 import { cliFreshnessLine } from "./registry/freshness.js"
+import { NEW_HERE_BLOCK, unrecognisedArgumentsMessage } from "./top-level-messages.js"
 
 const USAGE = `agentproto — AIP-45 agent CLI host
 
+${NEW_HERE_BLOCK}
 Usage:
   agentproto auth      <login|status|logout> [--host <url>] [--label <name>]
   agentproto config    <show|path|get|set|unset|edit> [args]
@@ -367,9 +369,7 @@ async function main(argv: readonly string[]): Promise<number> {
       process.stdout.write(USAGE)
       return 0
     }
-    process.stderr.write(
-      `agentproto: unrecognised argument(s): ${argv.join(" ")}\n\n${USAGE}`
-    )
+    process.stderr.write(unrecognisedArgumentsMessage(argv))
     return 2
   }
 

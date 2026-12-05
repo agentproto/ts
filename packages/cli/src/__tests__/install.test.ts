@@ -240,6 +240,23 @@ describe("agentproto install — adapter package bootstrap", () => {
     io.restore()
   })
 
+  it("an unknown slug gets a short message listing the known adapters — no stack, no fake npm package", async () => {
+    resolveAdapterMock.mockRejectedValue(missingPackageError("nimporte"))
+    spawnExits(0)
+    const io = captureStdio()
+
+    const code = await runInstall(["nimporte"])
+    io.restore()
+    expect(code).toBe(2)
+    expect(spawnMock).not.toHaveBeenCalled()
+    const stderr = io.err.join("")
+    expect(stderr).toMatch(/^agentproto install: unknown adapter 'nimporte'\.\n/)
+    expect(stderr).toMatch(/Known adapters: .*claude-code.*codex/)
+    expect(stderr).toContain("See: agentproto install --help")
+    expect(stderr).not.toContain("npm i -g @agentproto/adapter-nimporte")
+    expect(stderr).not.toMatch(/\n\s+at /)
+  })
+
   it("rethrows non-missing-package errors unchanged (no bootstrap attempt)", async () => {
     resolveAdapterMock.mockRejectedValue(
       new Error("agentproto: invalid adapter slug 'BadSlug'")

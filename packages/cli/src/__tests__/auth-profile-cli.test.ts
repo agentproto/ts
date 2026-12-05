@@ -30,6 +30,8 @@ import {
   setDiscoverCredentialsForTests,
   setSecretInputStream,
 } from "../commands/auth.js"
+import type { discoverCredentials } from "@agentproto/runtime/credential-discovery"
+import { quietKeychainLookup } from "../util/quiet-keychain.js"
 
 // authProfilesPath() resolves under os.homedir() → $HOME on POSIX (same
 // isolation auth-profile-refresh-models.test.ts uses) — a temp HOME keeps
@@ -420,6 +422,18 @@ describe("agentproto auth discover", () => {
     const text = out.join("")
     expect(text).toContain("claude-code")
     expect(text).toContain("import: agentproto auth profile import claude-code anthropic")
+  })
+
+  it("passes the quiet keychain lookup, so `security`'s stderr never reaches the terminal", async () => {
+    let deps: Parameters<typeof discoverCredentials>[0] | undefined
+    setDiscoverCredentialsForTests(d => {
+      deps = d
+      return []
+    })
+    const { restore } = capture()
+    await runAuth(["discover"])
+    restore()
+    expect(deps?.keychainLookup).toBe(quietKeychainLookup)
   })
 
   it("--json emits a credentials array without any secret value", async () => {

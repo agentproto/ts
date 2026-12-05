@@ -272,7 +272,9 @@ describe("claude-code auth — mechanical resolved-spec application", () => {
       ).rejects.toThrow(RuntimeConfigError)
       await expect(
         runtime.start({ cwd: "/scratch", auth: subSpec({}) }),
-      ).rejects.toThrow(/run `claude setup-token`/)
+      ).rejects.toThrow(
+        /npm i -g @anthropic-ai\/claude-code.*run `claude` once and log in.*agentproto config set defaults\.harnesses\.claude-code\.auth\.source claude-code-oauth/s,
+      )
       expect(spawnCalls).toHaveLength(0)
     } finally {
       if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY
@@ -298,7 +300,7 @@ describe("claude-code auth — mechanical resolved-spec application", () => {
         auth: subSpec({ explicit: false, neitherConfigured: true }),
       }),
     ).rejects.toThrow(
-      /claude setup-token.*agentproto auth provider set anthropic.*defaults.*claude-code.*auth.*mode/s,
+      /no billing credential configured\. Set up one of:\n  1\. Subscription \(Claude Pro\/Max\): install Claude Code \(`npm i -g @anthropic-ai\/claude-code`\), run `claude` once and log in, then run `agentproto config set defaults\.harnesses\.claude-code\.auth\.source claude-code-oauth`\.\n  2\. API key: run `agentproto auth provider set anthropic <api-key> --harness claude-code`\.\nAPI keys exported in your shell are never used\./,
     )
     expect(spawnCalls).toHaveLength(0)
   })
@@ -311,7 +313,9 @@ describe("claude-code auth — mechanical resolved-spec application", () => {
         cwd: "/scratch",
         auth: subSpec({ explicit: false, neitherConfigured: true, ignoredApiKeyInStore: true }),
       }),
-    ).rejects.toThrow(/providers\.json already has a stored key for anthropic — ignored until that block exists/)
+    ).rejects.toThrow(
+      /providers\.json already has a stored key for anthropic, ignored until `agentproto config set defaults\.harnesses\.claude-code\.auth\.mode api-key` turns it on/,
+    )
     expect(spawnCalls).toHaveLength(0)
   })
 
@@ -320,7 +324,7 @@ describe("claude-code auth — mechanical resolved-spec application", () => {
     const runtime = createAgentCliRuntime(handle)
     await expect(
       runtime.start({ cwd: "/scratch", auth: apiKeySpec({}) }),
-    ).rejects.toThrow(/agentproto auth provider set anthropic.*defaults.*claude-code.*auth.*mode/s)
+    ).rejects.toThrow(/no API key configured\. Run `agentproto auth provider set anthropic <api-key> --harness claude-code`\./)
   })
 
   it("does not scrub ANTHROPIC_BASE_URL when a gateway mode explicitly sets it", async () => {

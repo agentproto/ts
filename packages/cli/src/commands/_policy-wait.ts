@@ -9,7 +9,7 @@
  * another file, which would otherwise make this untestable without a real
  * daemon.
  */
-import { httpGetJson, type DaemonEndpoint } from "./_daemon-helpers.js"
+import { httpGetJson, type DaemonEndpoint, describeDaemonError } from "./_daemon-helpers.js"
 import { formatDuration } from "../util/duration.js"
 
 /**
@@ -89,7 +89,7 @@ export async function waitForPolicy(opts: {
         process.stderr.write(`${verb}: daemon does not expose the policy wait endpoint (${msg}).\n`)
         return 3
       }
-      process.stderr.write(`${verb}: ${msg}\n`)
+      process.stderr.write(`${verb}: ${describeDaemonError(msg)}\n`)
       return 3
     }
     if (result.timedOut === true) continue
