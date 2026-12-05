@@ -52,7 +52,7 @@ vi.mock("../registry/install-hint.js", async importOriginal => {
   return { ...actual, commandOnPath: commandOnPathMock }
 })
 
-import { runInstall } from "../commands/install.js"
+import { installNextSteps, runInstall } from "../commands/install.js"
 
 /** A minimal fake AgentCliHandle with no install steps — the bootstrap path
  *  only needs `handle.install` and `handle.version_check` to be readable. */
@@ -238,6 +238,23 @@ describe("agentproto install — adapter package bootstrap", () => {
     expect(stderr).toMatch(/valid package\.json export/)
     expect(stderr).not.toMatch(/install manually/)
     io.restore()
+  })
+
+  it("an unknown slug gets a short message listing the known adapters — no stack, no fake npm package", async () => {
+    resolveAdapterMock.mockRejectedValue(missingPackageError("nimporte"))
+    spawnExits(0)
+    const io = captureStdio()
+
+    const code = await runInstall(["nimporte"])
+    io.restore()
+    expect(code).toBe(2)
+    expect(spawnMock).not.toHaveBeenCalled()
+    const stderr = io.err.join("")
+    expect(stderr).toMatch(/^agentproto install: unknown adapter 'nimporte'\.\n/)
+    expect(stderr).toMatch(/Known adapters: .*claude-code.*codex/)
+    expect(stderr).toContain("See: agentproto install --help")
+    expect(stderr).not.toContain("npm i -g @agentproto/adapter-nimporte")
+    expect(stderr).not.toMatch(/\n\s+at /)
   })
 
   it("rethrows non-missing-package errors unchanged (no bootstrap attempt)", async () => {
@@ -562,5 +579,56 @@ describe("agentproto install — enables the adapter (install == adapters instal
     expect(() => readConfig()).toThrow()
     expect(io.out.join("")).toMatch(/would enable '@agentproto\/adapter-claude-code'/)
     io.restore()
+  })
+})
+
+describe("agentproto install — next steps after a successful install", () => {
+  it("prints Next: serve, auth, doctor", async () => {
+    resolveAdapterMock.mockResolvedValue(fakeHandle("claude-code"))
+    binOnPathMock.mockResolvedValue(true)
+    const io = captureStdio()
+
+    const code = await runInstall(["claude-code"])
+    io.restore()
+
+    expect(code).toBe(0)
+    const stdout = io.out.join("")
+    expect(stdout).toContain("Next:\n")
+    expect(stdout).toContain("  agentproto serve ")
+    expect(stdout).toContain("  agentproto auth --help ")
+    expect(stdout).toContain("  agentproto doctor ")
+    expect(stdout).not.toContain("is not on PATH")
+  })
+
+  it("claude-code without `claude` on PATH: warns with doctor's fix command", async () => {
+    resolveAdapterMock.mockResolvedValue(fakeHandle("claude-code"))
+    binOnPathMock.mockResolvedValue(false)
+    const io = captureStdio()
+
+    const code = await runInstall(["claude-code"])
+    io.restore()
+
+    expect(code).toBe(0)
+    expect(binOnPathMock).toHaveBeenCalledWith("claude")
+    expect(io.out.join("")).toContain(
+      "`claude` is not on PATH. The 'claude-code' adapter needs it. Install it: npm i -g @anthropic-ai/claude-code",
+    )
+  })
+
+  it("no Next lines on --dry-run, nor when the caller asks for none (setup wizard)", async () => {
+    resolveAdapterMock.mockResolvedValue(fakeHandle("claude-code"))
+    const io = captureStdio()
+
+    await runInstall(["claude-code", "--dry-run"])
+    await runInstall(["claude-code"], { nextSteps: false })
+    io.restore()
+
+    expect(io.out.join("")).not.toContain("Next:")
+  })
+
+  it("installNextSteps: no warning line for an adapter with no companion CLI", () => {
+    const text = installNextSteps("opencode")
+    expect(text.startsWith("Next:\n")).toBe(true)
+    expect(text.trim().split("\n")).toHaveLength(4)
   })
 })

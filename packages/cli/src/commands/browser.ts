@@ -41,6 +41,7 @@ import {
   httpPostJson,
   httpGetJson,
   humaniseDelta,
+  describeDaemonError,
 } from "./_daemon-helpers.js"
 import { browserAdapters, getBrowserAdapter } from "@agentproto/adapter-browser"
 import { runSteps, loadLedger } from "../lib/setup-prompts.js"
@@ -277,7 +278,7 @@ async function runBrowserStart(args: readonly string[]): Promise<number> {
           `~/.agentproto/runtime.json matches the running daemon.\n`,
       )
     } else {
-      process.stderr.write(`agentproto browser start: ${msg}\n`)
+      process.stderr.write(`agentproto browser start: ${describeDaemonError(msg)}\n`)
     }
     return 1
   }
@@ -353,7 +354,7 @@ async function runBrowserStop(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto browser stop: no session "${id}".\n`)
       return 2
     }
-    process.stderr.write(`agentproto browser stop: ${msg}\n`)
+    process.stderr.write(`agentproto browser stop: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -477,7 +478,7 @@ async function runBrowserStatus(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto browser status: no session "${id}".\n`)
       return 2
     }
-    process.stderr.write(`agentproto browser status: ${msg}\n`)
+    process.stderr.write(`agentproto browser status: ${describeDaemonError(msg)}\n`)
     return 1
   }
 

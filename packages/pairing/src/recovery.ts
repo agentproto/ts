@@ -15,9 +15,12 @@
  *   - The recovery handshake generates a fresh key (pair root), and announces
  *     the NEXT secret in the same sealed hello. The daemon swaps both in one
  *     step: old key invalid, old secret spent.
- *   - Write-ahead: the next secret is stored BEFORE dialing (`pending`), so a
- *     crash between the daemon's rotation and our own write loses nothing; the
- *     following attempt tries `secret`, then the `pending` ones.
+ *   - Write-ahead: the next secret is stored BEFORE the hello that announces
+ *     it is sent (`pending`), so a crash between the daemon's rotation and our
+ *     own write loses nothing; the following attempt tries `secret`, then the
+ *     `pending` ones. It is written only once a broker socket is open: an
+ *     attempt that cannot even reach the rendezvous (DNS, reset, 429) cannot
+ *     make the daemon rotate, so it must not push older secrets out.
  *   - Everything stays pinned: the record's X25519 key must hash to the daemon
  *     fingerprint, and the daemon's Ed25519 signature is verified by the
  *     handshake against the record's key.
@@ -63,7 +66,15 @@ export interface RecoveryStore {
   delete(fingerprint: string): Promise<void>
 }
 
-const MAX_PENDING = 2
+/**
+ * How many announced-but-unconfirmed secrets are kept. The daemon rotates to
+ * the one announced by the attempt it processed, so dropping that secret
+ * makes the record useless for good. Each attempt whose hello may have been
+ * sent adds one, so a short list lost the live secret after a couple of
+ * retries against a slow daemon (its reply lost, the next attempts timing
+ * out). 16 x 43 chars still fits a cookie with room to spare.
+ */
+export const MAX_PENDING = 16
 
 /** 256 random bits, base64url. */
 export function generateRecoverySecret(): string {
@@ -210,9 +221,15 @@ export async function recoverPairing(record: RecoveryRecord, opts: RecoverOption
   const now = opts.now ?? Date.now
   const nextSecret = generateRecoverySecret()
   const next = await recoveryRegistration(nextSecret)
-  // Write-ahead, before anything is sent.
   const candidates = [record.secret, ...(record.pending ?? [])]
-  await opts.recoveryStore.put({ ...record, pending: [...(record.pending ?? []), nextSecret].slice(-MAX_PENDING) })
+  // Write-ahead, before the first hello that announces `nextSecret` is sent —
+  // and only then: see "Write-ahead" above.
+  let announced = false
+  const writeAhead = async (): Promise<void> => {
+    if (announced) return
+    await opts.recoveryStore.put({ ...record, pending: [...(record.pending ?? []), nextSecret].slice(-MAX_PENDING) })
+    announced = true
+  }
 
   let lastErr: unknown
   for (const secret of candidates) {
@@ -227,6 +244,7 @@ export async function recoverPairing(record: RecoveryRecord, opts: RecoverOption
         clientName: record.clientName,
         WebSocket: WebSocketImpl,
         recovery: next,
+        beforeHello: writeAhead,
         ...(opts.dialTimeoutMs !== undefined ? { dialTimeoutMs: opts.dialTimeoutMs } : {}),
         ...(opts.handshakeTimeoutMs !== undefined ? { handshakeTimeoutMs: opts.handshakeTimeoutMs } : {}),
         ...(opts.greetingTimeoutMs !== undefined ? { greetingTimeoutMs: opts.greetingTimeoutMs } : {}),

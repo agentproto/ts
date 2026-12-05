@@ -185,12 +185,20 @@ export function registerPairingTools(
       target: z
         .string()
         .describe("The pairing's fingerprint or name (see pair_list)."),
+      force: z
+        .boolean()
+        .optional()
+        .describe(
+          "Delete outright: keep no tombstone (by default one answers the client " +
+            "`pairing_revoked` for ~2 weeks and keeps its rendezvous connections), and " +
+            "drop the tombstone of an already revoked pairing matching `target`.",
+        ),
     },
-    async ({ target }) => {
-      const revoked = await registry.revoke(target)
+    async ({ target, force }) => {
+      const revoked = await registry.revoke(target, force ? { force: true } : undefined)
       return text(
         revoked
-          ? { ok: true, revoked: target }
+          ? { ok: true, revoked: target, ...(force ? { force: true } : {}) }
           : { ok: false, message: `no pairing matched "${target}"` },
       )
     },

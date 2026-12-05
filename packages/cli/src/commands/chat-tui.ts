@@ -41,6 +41,7 @@ import {
   printNoDaemonError,
   httpPostJson,
   type DaemonEndpoint,
+  describeDaemonError,
 } from "./_daemon-helpers.js"
 import { classifyChatLine } from "./chat.js"
 
@@ -640,7 +641,7 @@ export async function runChatTui(args: readonly string[]): Promise<number> {
           "or run from a workspace whose .agentproto/runtime.json carries it.\n",
       )
     } else {
-      process.stderr.write(`agentproto chat-tui: ${msg}\n`)
+      process.stderr.write(`agentproto chat-tui: ${describeDaemonError(msg)}\n`)
     }
     return 1
   }

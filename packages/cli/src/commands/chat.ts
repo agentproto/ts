@@ -28,6 +28,7 @@ import {
   printNoDaemonError,
   httpPostJson,
   type DaemonEndpoint,
+  describeDaemonError,
 } from "./_daemon-helpers.js"
 
 const USAGE = `agentproto chat — interactive REPL on a daemon agent session
@@ -164,7 +165,7 @@ export async function runChat(args: readonly string[]): Promise<number> {
           "or run from a workspace whose .agentproto/runtime.json carries it.\n",
       )
     } else {
-      process.stderr.write(`agentproto chat: ${msg}\n`)
+      process.stderr.write(`agentproto chat: ${describeDaemonError(msg)}\n`)
     }
     return 1
   }
@@ -292,7 +293,7 @@ function driveChat(opts: DriveOpts): Promise<number> {
       httpPostJson(`${endpoint.url}/sessions/${desc.id}/prompt`, { prompt: text }, endpoint.token)
         .catch((err: unknown) => {
           const msg = err instanceof Error ? err.message : String(err)
-          process.stderr.write(`\nagentproto chat: prompt failed: ${msg}\n`)
+          process.stderr.write(`\nagentproto chat: prompt failed: ${describeDaemonError(msg)}\n`)
           turnInFlight = false
           rl.resume()
           rl.prompt()

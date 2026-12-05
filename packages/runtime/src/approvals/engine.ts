@@ -73,6 +73,7 @@ import {
   type AdapterStateEntry,
   type ApprovalChannel,
   type ApprovalDecision,
+  type ApprovalOrigin,
   type ApprovalReachOption,
   type ApprovalRecord,
   type ApprovalRequester,
@@ -99,6 +100,11 @@ export interface ApprovalRequestInput {
   wake?: ApprovalWakeTarget
   /** REACH opt-out or urgency, stored on the record as given. */
   reach?: ApprovalReachOption
+  /** The session the request is made on behalf of (a producer app relaying
+   *  for the session that called its tool). Honoured only for an operator
+   *  requester: a session requester's record always carries its own id, so
+   *  a session can never name another one. Validated by the caller. */
+  originSessionId?: string
 }
 
 export interface ApprovalsEngineOptions {
@@ -115,6 +121,11 @@ export interface ApprovalsEngineOptions {
   channels?: readonly string[]
   /** The channel whose decisions require an engine-issued one-time ticket. */
   ticketChannel?: string
+  /** Resolve the origin chain of the session a request is asked for (the
+   *  host wires `resolveApprovalOrigin` over its sessions registry). Called
+   *  once per request; its answer is frozen on the record. Absent ⇒ no
+   *  `origin` is recorded. */
+  resolveOrigin?: (sessionId: string) => ApprovalOrigin | undefined
 }
 
 /** Same requester? Used by `consume`'s `not_requester` check — the
@@ -291,6 +302,19 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     const canonicalJson = canonicalPayloadFor(input.payload)
     const payloadHash = sha256Hex(canonicalJson)
     const now = new Date().toISOString()
+    // A session asks for itself; only an operator (a producer over HTTP) may
+    // name the session it relays for.
+    const originSessionId = "sessionId" in requester ? requester.sessionId : input.originSessionId
+    // The rest of the chain is the daemon's own knowledge, never the caller's.
+    let origin: ApprovalOrigin | undefined
+    if (originSessionId && opts.resolveOrigin) {
+      try {
+        origin = opts.resolveOrigin(originSessionId)
+      } catch {
+        // Provenance is informational: a lookup failure never blocks a request.
+        origin = undefined
+      }
+    }
 
     const record: ApprovalRecord = {
       id,
@@ -300,6 +324,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       payloadHash,
       status: "pending",
       requestedBy: requester,
+      ...(originSessionId ? { originSessionId } : {}),
+      ...(origin ? { origin } : {}),
       ...(input.wake ? { wake: input.wake } : {}),
       ...(input.taskId ? { taskId: input.taskId } : {}),
       ...(input.appId ? { appId: input.appId } : {}),

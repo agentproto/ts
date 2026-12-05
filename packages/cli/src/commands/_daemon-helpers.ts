@@ -272,6 +272,47 @@ export function formatHttpError(status: number, raw: string): Error {
   return new Error(`HTTP ${status}: ${body}`)
 }
 
+/**
+ * Turn a daemon HTTP error message (the `HTTP <status>: <json>` string
+ * {@link formatHttpError} builds) into the line a person reads: the daemon's
+ * own `message` first, unescaped, then the error code(s) and the status on a
+ * trailing line so they stay visible for bug reports.
+ *
+ * Display-only: `formatHttpError` keeps the raw body in `err.message`
+ * because callers parse it (error-code special cases, `--json` output), so
+ * apply this where the error is printed for a human. Anything that is not a
+ * daemon JSON error with a usable `message` is returned unchanged.
+ *
+ * A driver config error the daemon wraps as
+ * `agent_start: spawn failed — [<code> at <path>] <text>` is unwrapped to
+ * `<text>`, its `<code>` joining the trailing line.
+ */
+export function describeDaemonError(msg: string): string {
+  const m = /^HTTP (\d{3}):\s*([\s\S]*)$/.exec(msg)
+  if (!m) return msg
+  let body: { error?: unknown; message?: unknown }
+  try {
+    body = JSON.parse(m[2]!.trim()) as { error?: unknown; message?: unknown }
+  } catch {
+    return msg
+  }
+  if (!body || typeof body !== "object") return msg
+  if (typeof body.message !== "string" || body.message.trim() === "") return msg
+  let text = body.message.trim()
+  const codes: string[] = []
+  if (typeof body.error === "string" && body.error) codes.push(body.error)
+  else if (body.error && typeof body.error === "object") {
+    const code = (body.error as { code?: unknown }).code
+    if (typeof code === "string" && code) codes.push(code)
+  }
+  const wrapped = /^agent_start: spawn failed — \[([A-Za-z0-9_.-]+) at [^\]]*\]\s*/.exec(text)
+  if (wrapped && wrapped[0].length < text.length) {
+    if (!codes.includes(wrapped[1]!)) codes.push(wrapped[1]!)
+    text = text.slice(wrapped[0].length)
+  }
+  return `${text}\n  (${[...codes, `HTTP ${m[1]}`].join(", ")})`
+}
+
 export function httpPostJson<T>(
   url: string,
   body: unknown,

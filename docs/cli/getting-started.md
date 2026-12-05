@@ -1,10 +1,235 @@
 # Getting started
 
+This page takes you from `npm i -g @agentproto/cli` to a first agent
+session. The examples use Claude Code (`claude-code`), the adapter most
+people start with.
+
+## Before you start
+
+- **Node.js 20.9 or newer.** Check with `node --version`.
+- **The coding agent itself, installed and logged in.** agentproto starts
+  coding agents; it does not ship them. For Claude Code, install the
+  `claude` binary and log in once:
+
+  ```bash
+  npm i -g @anthropic-ai/claude-code
+  claude          # follow its login prompt, then exit
+  ```
+
+  `agentproto install claude-code` (step 2 below) installs the agentproto
+  adapter and its ACP bridge. It does **not** install `claude`.
+- **A way to pay for the model:** a Claude subscription (Pro or Max) or an
+  Anthropic API key. Step 4 shows how to hand either one to agentproto.
+
+## Shortest path: `agentproto setup` and `agentproto doctor`
+
+```bash
+npm i -g @agentproto/cli
+cd /path/to/your/project
+agentproto setup            # guided wizard; --dry-run shows the plan and changes nothing
+agentproto doctor           # read-only check, with the command that fixes each gap
+```
+
+The wizard checks what `agentproto doctor` checks and offers only what is
+missing: it registers the current directory as a workspace, installs and
+starts the daemon as a login service, installs agent adapters, imports the
+logins it finds and can store an API key, registers the agentproto MCP
+server with your coding clients, installs the skill pack, and runs a short
+test session. Use `--skip daemon` if you do not want a login service. See
+[`verbs/setup.md`](./verbs/setup.md) and [`verbs/doctor.md`](./verbs/doctor.md).
+
+Read step 4 below even if you use the wizard: a login it imports becomes an
+auth profile, and a profile is only used when you name it.
+
+## First session, step by step
+
+### 1. Install the CLI
+
+```bash
+npm i -g @agentproto/cli
+agentproto --version
+```
+
+npm 11 or newer may warn that the install script of `node-pty` is not
+allowed. That only affects PTY terminal sessions; see
+[If something goes wrong](#if-something-goes-wrong).
+
+### 2. Install the adapter
+
+```bash
+agentproto install claude-code
+```
+
+You need this once per adapter: the CLI does not include the adapter
+packages. It runs `npm i -g @agentproto/adapter-claude-code`, installs the
+ACP bridge (`@agentclientprotocol/claude-agent-acp`), and enables the
+adapter. `agentproto adapters list` shows what is installed.
+
+### 3. Start the daemon
+
+```bash
+agentproto serve
+```
+
+`serve` runs in the foreground and keeps that terminal busy (Ctrl-C stops
+it). It listens on `http://127.0.0.1:18790` by default. Open a second
+terminal for the next steps.
+
+To run it in the background instead, install it as a service (macOS
+launchd, Linux `systemd --user`, Windows Task Scheduler):
+
+```bash
+agentproto daemon install
+agentproto daemon status
+```
+
+See [`verbs/serve.md`](./verbs/serve.md) and [`verbs/daemon.md`](./verbs/daemon.md).
+
+### 4. Give claude-code a credential
+
+A new install has none. agentproto never takes a Claude credential from
+your shell environment, so the first session fails with
+`missing_auth_credential` until you do **one** of the following.
+
+**Anthropic API key.**
+
+```bash
+agentproto auth provider set anthropic <your-api-key>
+```
+
+This stores the key in `~/.agentproto/providers.json` (mode 0600) and
+turns on API-key billing for claude-code (`defaults.harnesses.claude-code.auth.mode`
+in `~/.agentproto/config.json`). If the daemon is running, the CLI asks it
+to reload the key.
+
+**Claude subscription, through your Claude Code login.** Log in with
+`claude` first (see [Before you start](#before-you-start)), then:
+
+```bash
+agentproto config set defaults.harnesses.claude-code.auth.mode subscription
+agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth
+```
+
+At every session start agentproto reads a fresh token from the Claude Code
+login (the macOS Keychain item `Claude Code-credentials`, or
+`~/.claude/.credentials.json`). This bills your subscription, not API
+credits.
+
+**Claude subscription, with a long-lived token.** `claude setup-token`
+prints a token. Store it in an auth profile; the command asks for the token
+at a hidden prompt, so it never lands in your shell history:
+
+```bash
+claude setup-token
+agentproto auth profile create my-claude anthropic --method oauth-bearer
+```
+
+Then name the profile when you start a session:
+`--access-profile my-claude`.
+
+**A login the wizard or `auth discover` found.** `agentproto setup` and
+`agentproto auth profile import claude-code anthropic` turn your Claude
+Code login into a profile named `claude-code-anthropic`. Name it when you
+start a session: `--access-profile claude-code-anthropic`.
+
+The daemon reads `config.json` at every session start, so these changes
+need no restart.
+
+`agentproto models` lists the models of each installed adapter. A ✓ only
+means a key for that model's provider was found, in
+`~/.agentproto/providers.json` or in your shell environment. It is not a
+launch check: a subscription is not counted, and claude-code ignores keys
+in your shell. Trust step 6, not the ✓.
+
+### 5. Check the install
+
+```bash
+agentproto doctor
+```
+
+Most lines marked `!` or `✗` come with a `→ fix:` command. Sections
+marked `(optional)` are not needed for a first session, with one
+exception: `Auth (optional)` is optional for doctor, but claude-code needs
+the credential from step 4. On a new install, `Registered workspaces` is marked `✗`: run its fix
+(`agentproto workspace add . --slug <name>`) from your project directory.
+Attach `agentproto doctor --json` to bug reports.
+
+### 6. Start a first session
+
+```bash
+cd /path/to/your/project
+agentproto sessions start claude-code --cwd . --prompt "summarise this repo"
+agentproto sessions --watch            # live dashboard, q to quit
+```
+
+Add `--access-profile <id>` to `sessions start` if you chose a profile in
+step 4. `agentproto sessions` lists sessions with their ids;
+`agentproto sessions story <id>` prints one session's timeline, and
+`agentproto sessions prompt <id> --prompt "..."` sends a follow-up. See
+[`verbs/sessions.md`](./verbs/sessions.md).
+
+## If something goes wrong
+
+**npm warns about `node-pty` during install:**
+
+```text
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   node-pty@1.1.0 (install: node scripts/prebuild.js || node-gyp rebuild; postinstall: node scripts/post-install.js)
+```
+
+`node-pty` is an optional dependency used only for PTY terminal sessions
+(`agentproto sessions terminal`); agent sessions do not need it. If
+`agentproto doctor` shows `✓ Terminal sessions  available (node-pty)`,
+there is nothing to do. If it shows `unavailable` and you need terminal
+sessions, reinstall with the script allowed:
+`npm i -g --allow-scripts=node-pty @agentproto/cli`.
+
+**`no daemon found`:**
+
+```text
+agentproto sessions: no daemon found.
+  Start one with `agentproto serve` or set AGENTPROTO_DAEMON_URL.
+```
+
+No daemon is running. Run `agentproto serve` in another terminal, or
+`agentproto daemon install` (step 3).
+
+**`doctor` says `claude` is not on PATH:**
+
+```text
+! Claude Code  ACP bridge via npx (v0.114.0, fetched on first spawn), but `claude` is not on PATH
+    → fix: npm i -g @anthropic-ai/claude-code
+```
+
+The adapter is installed but Claude Code is not. Run the fix, then log in
+with `claude` (see [Before you start](#before-you-start)).
+
+**`missing_auth_credential` when starting a session:**
+
+```text
+agentproto sessions start: agent-cli 'claude-code': no billing credential configured. Set up one of:
+  1. Subscription (Claude Pro/Max): install Claude Code (`npm i -g @anthropic-ai/claude-code`), run `claude` once and log in, then run `agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth`.
+  2. API key: run `agentproto auth provider set anthropic <api-key> --harness claude-code`.
+API keys exported in your shell are never used.
+  (agent_spawn_failed, missing_auth_credential, HTTP 500)
+```
+
+claude-code has no credential. Run one of the two commands the message
+lists (the same as step 4); no daemon restart is needed.
+
+**`Authentication required` from `agentproto run`:** same cause and same
+fix as `missing_auth_credential`.
+
+**`security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.`**
+(macOS, printed by `doctor`, `setup` or `auth discover`): agentproto looked
+for a Claude Code login in the Keychain and found none. No action needed
+unless you expected a login there.
+
 ## One-line install
 
-Prefer to skip the manual steps? Two bootstrap scripts take a fresh machine
-from zero to a working agentproto (Node check/install, the CLI, the daemon,
-`agentproto doctor`) non-interactively:
+Two bootstrap scripts take a fresh machine to a working agentproto (Node
+check/install, the CLI, the daemon, `agentproto doctor`)
+non-interactively:
 
 ```bash
 # macOS / linux
@@ -18,72 +243,15 @@ irm https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/insta
 
 Both are idempotent (safe to run twice, never downgrade an existing valid
 Node), install nothing but Node and the CLI, and print the manual command on
-every failure path.
+every failure path. They do not install the coding agent or give it a
+credential: do steps 2 and 4 above afterwards.
 
-## From npm install to working setup
+## Call agentproto from your coding client (MCP)
 
-From `npm install` to a working install — daemon running, an agent harness
-ready, your coding client wired to agentproto over MCP, skills installed —
-with one command: `agentproto setup`. The manual path is kept below for
-when you want to do (or understand) each step yourself.
-
-> Looking for the other direction — agentproto **driving** Claude Code,
-> Codex, or Hermes as an adapter instead of being called by them — see
-> [`verbs/install.md`](./verbs/install.md) and
-> [`verbs/run.md`](./verbs/run.md). This walkthrough is: your existing
-> coding CLI calls **into** agentproto over MCP.
-
-## 1. Install the CLI
-
-```bash
-npm i -g @agentproto/cli
-agentproto --version
-```
-
-Requires Node.js ≥ 20.9.0. The binary is named `agentproto`; `--help`
-(no args, or `-h`) prints the full verb list.
-
-## 2. Run the setup wizard
-
-```bash
-cd /path/to/your/project
-agentproto setup
-```
-
-It checks everything `agentproto doctor` checks, proposes only what's
-missing, and applies your choices with the same verbs you'd run by hand:
-
-| Step | What it offers |
-|------|----------------|
-| preflight | Stops on a too-old Node; offers a CLI update |
-| workspace | Registers the current directory when none is registered |
-| daemon | Installs + starts the background service (macOS launchd, Windows scheduled task), or starts `serve` on Linux |
-| agents | Installs agent harnesses (claude-code pre-selected on a fresh machine) |
-| auth | Imports the logins/keys it finds; optionally adds an API key |
-| clients | Registers the MCP server with detected coding clients |
-| skills | Installs / refreshes the agentproto skill pack |
-| first-run | A 20-second test session on your best harness |
-
-Re-running resumes: steps that are already fine are skipped. Useful flags:
-`--dry-run` (show the plan, change nothing), `--yes` (take the defaults,
-unattended — never applies secrets), `--only`/`--skip <step>`. See
-[`verbs/setup.md`](./verbs/setup.md).
-
-### Check your install: `agentproto doctor`
-
-```bash
-agentproto doctor
-```
-
-The same checklist as the wizard, read-only — Node, workspace, daemon,
-agent harnesses, auth, MCP clients, skills — with the exact command to fix
-each gap. Re-run it anytime; attach `agentproto doctor --json` to bug
-reports. See [`verbs/doctor.md`](./verbs/doctor.md).
-
-## Manual install
-
-The same result, one verb at a time — what `agentproto setup` runs for
-you.
+The steps above have agentproto **drive** Claude Code. This section is the
+other direction: your coding client calls **into** agentproto over MCP.
+`agentproto setup` does it for you; here it is one verb at a time. The
+daemon must be running (step 3).
 
 ### Register your workspace
 
@@ -97,38 +265,6 @@ agentproto workspace list
 ```
 
 See [`verbs/workspace.md`](./verbs/workspace.md).
-
-### Start the daemon
-
-The daemon boots a local HTTP gateway — sessions, MCP, events — bound
-to the workspace you just registered.
-
-On **macOS** and **Windows**, let the OS keep it running in the
-background (`agentproto daemon install` — launchd plist on macOS, a
-per-user scheduled task at logon on Windows):
-
-```bash
-agentproto daemon install
-```
-
-On **Linux** (or anywhere, one-off), run `serve` in the foreground or
-detached:
-
-```bash
-agentproto serve --workspace /path/to/your/project
-```
-
-This runs in the foreground (Ctrl-C to stop) — good for a first run.
-It writes `<workspace>/.agentproto/runtime.json` with the live port and
-a per-boot bearer token; MCP tool calls from `127.0.0.1`/`localhost`
-don't need that token, it's only required for mutating HTTP routes
-called from a non-localhost origin.
-
-For an always-on background service instead (macOS launchd today), see
-[`verbs/daemon.md`](./verbs/daemon.md) — same binary, same flags, just
-supervised by the OS.
-
-Leave the daemon running and open a second terminal for the next steps.
 
 ### Register the MCP server in Claude Code (project-scoped)
 

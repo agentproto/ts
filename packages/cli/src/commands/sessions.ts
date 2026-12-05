@@ -62,6 +62,7 @@ import {
   httpDelete,
   humaniseDelta,
   type DaemonEndpoint,
+  describeDaemonError,
 } from "./_daemon-helpers.js"
 import { harnessFlag } from "../util/harness-flag.js"
 import { waitForPolicy } from "./_policy-wait.js"
@@ -72,6 +73,39 @@ import {
   type StatsMode,
 } from "./sessions-stats.js"
 import { renderSessionReportText } from "./sessions-report.js"
+import {
+  attachMode,
+  decodeWatchKey,
+  isStaleRunning,
+  isTerminalSession,
+  pad,
+  parseFieldList,
+  printProjectedTable,
+  printTable,
+  provisioningLabel,
+  sessionRowLabel,
+  sortPinnedFirst,
+  statusColour,
+  statusLabel,
+  terminalKindMark,
+  truncate,
+  type PresenceRenderSession,
+} from "./sessions/table.js"
+export {
+  attachMode,
+  decodeWatchKey,
+  isStaleRunning,
+  isTerminalSession,
+  provisioningLabel,
+  sessionRowLabel,
+  sortPinnedFirst,
+  statusBadge,
+  statusColour,
+  statusLabel,
+  terminalKindMark,
+  type PresenceRenderSession,
+  type WatchKeyAction,
+} from "./sessions/table.js"
 import { parseDuration, formatDuration } from "../util/duration.js"
 import {
   hasResumeStrategy,
@@ -93,8 +127,6 @@ import {
   buildSessionRecap,
   defaultTranscriptBaseDir,
   deriveIndexFromTranscript,
-  launchedByOf,
-  launchedByText,
   readAllSessionIndexes,
   readSessionIndex,
   searchSessionIndexes,
@@ -1444,7 +1476,9 @@ async function runStart(args: readonly string[]): Promise<number> {
  * JSON blob; here we surface the daemon's own `message` (which already names
  * the profile, adapter, route, and billed endpoint) inside a hint that tells
  * the caller the flag they passed (`--access-profile`) is what's being
- * rejected and where to look for eligible profiles. Any other failure is
+ * rejected and where to look for eligible profiles. Any other daemon JSON
+ * error is rendered by `describeDaemonError` (its `message` first, the codes
+ * and status last — e.g. the missing-credential hint); a non-JSON failure is
  * returned unchanged.
  */
 export function describeSpawnFailure(msg: string): string {
@@ -1471,7 +1505,7 @@ export function describeSpawnFailure(msg: string): string {
       "to let the daemon pick its default profile."
     )
   }
-  return msg
+  return describeDaemonError(msg)
 }
 
 /**
@@ -1615,7 +1649,7 @@ async function runPrompt(args: readonly string[]): Promise<number> {
       )
       return 1
     }
-    process.stderr.write(`agentproto sessions prompt: ${msg}\n`)
+    process.stderr.write(`agentproto sessions prompt: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -1684,7 +1718,7 @@ async function runShow(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto sessions show: no session "${id}".\n`)
       return 2
     }
-    process.stderr.write(`agentproto sessions show: ${msg}\n`)
+    process.stderr.write(`agentproto sessions show: ${describeDaemonError(msg)}\n`)
     return 1
   }
   if (values.json) {
@@ -2025,7 +2059,7 @@ async function runStop(args: readonly string[]): Promise<number> {
       )
       return 2
     }
-    process.stderr.write(`agentproto sessions stop: ${msg}\n`)
+    process.stderr.write(`agentproto sessions stop: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -2102,7 +2136,7 @@ async function runPin(args: readonly string[], pinned: boolean): Promise<number>
       )
       return 2
     }
-    process.stderr.write(`agentproto sessions ${verb}: ${msg}\n`)
+    process.stderr.write(`agentproto sessions ${verb}: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -2191,7 +2225,7 @@ async function runContinueInterrupted(args: readonly string[]): Promise<number> 
       process.stderr.write((await explain401(endpoint, verb)) + "\n")
       return 1
     }
-    process.stderr.write(`${verb}: ${msg}\n`)
+    process.stderr.write(`${verb}: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -2281,7 +2315,7 @@ async function runGc(args: readonly string[]): Promise<number> {
         process.stderr.write((await explain401(endpoint, "agentproto sessions gc")) + "\n")
         return 1
       }
-      process.stderr.write(`agentproto sessions gc: ${msg}\n`)
+      process.stderr.write(`agentproto sessions gc: ${describeDaemonError(msg)}\n`)
       return 1
     }
   }
@@ -2312,7 +2346,7 @@ async function runGc(args: readonly string[]): Promise<number> {
         process.stderr.write((await explain401(endpoint, "agentproto sessions gc")) + "\n")
         return 1
       }
-      process.stderr.write(`agentproto sessions gc: ${msg}\n`)
+      process.stderr.write(`agentproto sessions gc: ${describeDaemonError(msg)}\n`)
       return 1
     }
   }
@@ -2341,7 +2375,7 @@ async function runGc(args: readonly string[]): Promise<number> {
       )
       return 1
     }
-    process.stderr.write(`agentproto sessions gc: ${msg}\n`)
+    process.stderr.write(`agentproto sessions gc: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -2471,7 +2505,7 @@ async function runQueue(args: readonly string[]): Promise<number> {
         )
         return 1
       }
-      process.stderr.write(`agentproto sessions queue: ${msg}\n`)
+      process.stderr.write(`agentproto sessions queue: ${describeDaemonError(msg)}\n`)
       return 1
     }
     if (!values.json) {
@@ -2509,313 +2543,15 @@ async function runQueue(args: readonly string[]): Promise<number> {
   return 0
 }
 
-const CHECKPOINT_USAGE = `Usage:
-  agentproto sessions checkpoint <id-or-name> [--note "<text>"] [--json]
-
-Build and persist a structured context-continuity checkpoint for an agent
-session, and print the path of the file it was written to
-(~/.agentproto/sessions/<session-id>/checkpoints/<checkpoint-id>.json).
-The session itself is not modified and its transcript is preserved.
-
-Options:
-  --note "<text>"   operator notes recorded in the checkpoint (decisions,
-                    constraints) — they travel with it to the next agent
-  --json            print the full daemon response ({checkpointId, path,
-                    checkpoint})
-`
-
-const HANDOFF_USAGE = `Usage:
-  agentproto sessions handoff <id-or-name> --to <harness> [--model <id>]
-                              [--profile <ref>] [--note "<text>"] [--dry-run] [--json]
-
-Hand a session's work to another harness without losing state: write a
-checkpoint of the source session, then start a NEW session on <harness> whose
-first prompt is that checkpoint. The source session is left as-is, linked to
-the new one via continuedTo (and the new one carries continuedFrom + handoff).
-
-Options:
-  --to <harness>    target harness slug, e.g. codex, opencode, claude-code (required)
-  --model <id>      model for the new session (default: carried from the source)
-  --profile <ref>   auth profile (billing wallet) for the new session
-                    (alias: --access-profile, the flag sessions start uses)
-  --note "<text>"   operator notes appended to the checkpoint
-  --dry-run         print the checkpoint that would be handed over; nothing is
-                    written, nothing is spawned. FIRST validates the same
-                    eligibility chain the real handoff enforces — the target
-                    harness resolves, and the access profile the new session
-                    would use (given via --profile, or inherited from the
-                    source) is eligible for the target adapter+route and
-                    allows the model — and fails with the same error the real
-                    run would give. The content is an approximate extraction
-                    from the transcript: the source session is only asked to
-                    summarise itself on the real handoff
-  --json            print the full daemon response
-`
-
-const MIGRATE_USAGE = `Usage:
-  agentproto sessions migrate <id-or-name> [--sandbox <provider>] [--model <id>]
-                              [--profile <ref>] [--json]
-
-Resume a sandbox session on a NEW box. The daemon takes a final checkpoint of
-the old box when it is still alive (else uses the last recorded one), boots a
-fresh box from the same workspace remote, restores the work branch plus the
-uncommitted snapshot, carries the transcript over via a context checkpoint,
-and finally stops the old box. Adapter, model and profile are kept unless
-overridden.
-
-Options:
-  --sandbox <provider>   provider for the new box (default: same as the old one)
-  --model <id>           model for the new session (default: carried over)
-  --profile <ref>        auth profile (billing wallet) for the new session
-  --json                 print the full daemon response
-`
-
-/** Shown when an older daemon's dry-run response carries no `approximateNote`. */
-const HANDOFF_DRY_RUN_FALLBACK_NOTE =
-  "approximate content: a dry run does not prompt the source session; the real handoff asks it to summarise itself first."
-
-/** Pretty-print a daemon error from a checkpoint/handoff POST. */
-function reportHandoffError(verb: string, id: string, err: unknown): number {
-  const msg = err instanceof Error ? err.message : String(err)
-  if (/HTTP 404/.test(msg) && /no_such_session/.test(msg)) {
-    process.stderr.write(`agentproto sessions ${verb}: no session "${id}".\n`)
-    return 2
-  }
-  // The daemon's structured spawn refusals (HTTP 400 access_profile_* on
-  // handoff/checkpoint — the dry-run eligibility gate fails with these
-  // BEFORE any preview) are reframed with the same actionable hint
-  // `sessions start` prints: code first, the daemon's own message (which
-  // names the eligible stored profiles), then the flag guidance.
-  process.stderr.write(`agentproto sessions ${verb}: ${describeSpawnFailure(msg)}\n`)
-  return 1
-}
-
-function parseCheckpointArgs(args: readonly string[]) {
-  return parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    strict: true,
-    options: { note: { type: "string" }, json: { type: "boolean" } },
-  })
-}
-
-function parseMigrateArgs(args: readonly string[]) {
-  return parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    strict: true,
-    options: {
-      sandbox: { type: "string" },
-      model: { type: "string" },
-      profile: { type: "string" },
-      json: { type: "boolean" },
-    },
-  })
-}
-
-function parseHandoffArgs(args: readonly string[]) {
-  return parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    strict: true,
-    options: {
-      to: { type: "string" },
-      model: { type: "string" },
-      profile: { type: "string" },
-      "access-profile": { type: "string" },
-      note: { type: "string" },
-      "dry-run": { type: "boolean" },
-      json: { type: "boolean" },
-    },
-  })
-}
-
-/**
- * `agentproto sessions checkpoint <id-or-name> [--note] [--json]` —
- * `POST /sessions/:id/checkpoint`.
- */
-async function runCheckpoint(args: readonly string[]): Promise<number> {
-  let parsed: ReturnType<typeof parseCheckpointArgs>
-  try {
-    parsed = parseCheckpointArgs(args)
-  } catch (err) {
-    process.stderr.write(`agentproto sessions checkpoint: ${err instanceof Error ? err.message : String(err)}\n`)
-    return 2
-  }
-  const { values, positionals } = parsed
-  const id = positionals[0]
-  if (!id || positionals.length > 1) {
-    process.stderr.write(
-      "agentproto sessions checkpoint: expected exactly one session id.\n" +
-        '  Try: agentproto sessions checkpoint <id-or-name> [--note "<text>"]\n',
-    )
-    return 2
-  }
-  const report = await discoverDaemon()
-  if (!report.found) {
-    printNoDaemonError(report, "agentproto sessions checkpoint")
-    return 2
-  }
-  const endpoint = report.found
-  try {
-    const r = await httpPostJson<{ checkpointId: string; path: string }>(
-      `${endpoint.url}/sessions/${encodeURIComponent(id)}/checkpoint`,
-      values.note !== undefined ? { notes: values.note } : {},
-      endpoint.token,
-    )
-    if (values.json) {
-      process.stdout.write(JSON.stringify(r, null, 2) + "\n")
-    } else {
-      process.stdout.write(`agentproto sessions checkpoint: ${r.checkpointId}\n  ${r.path}\n`)
-    }
-    return 0
-  } catch (err) {
-    return reportHandoffError("checkpoint", id, err)
-  }
-}
-
-/**
- * `agentproto sessions handoff <id-or-name> --to <harness> [...]` —
- * `POST /sessions/:id/handoff`.
- */
-async function runHandoff(args: readonly string[]): Promise<number> {
-  let parsed: ReturnType<typeof parseHandoffArgs>
-  try {
-    parsed = parseHandoffArgs(args)
-  } catch (err) {
-    process.stderr.write(`agentproto sessions handoff: ${err instanceof Error ? err.message : String(err)}\n`)
-    return 2
-  }
-  const { values, positionals } = parsed
-  const id = positionals[0]
-  if (!id || positionals.length > 1) {
-    process.stderr.write(
-      "agentproto sessions handoff: expected exactly one session id.\n" +
-        "  Try: agentproto sessions handoff <id-or-name> --to codex [--dry-run]\n",
-    )
-    return 2
-  }
-  if (!values.to) {
-    process.stderr.write(
-      "agentproto sessions handoff: --to <harness> is required.\n" +
-        "  Try: agentproto sessions handoff " + id + " --to codex\n",
-    )
-    return 2
-  }
-  // `--access-profile` is the long alias of `--profile` — the same flag
-  // `sessions start` uses, so one spelling works on every session verb.
-  // Same value twice is fine; conflicting values are a usage error.
-  if (
-    values.profile !== undefined &&
-    values["access-profile"] !== undefined &&
-    values.profile !== values["access-profile"]
-  ) {
-    process.stderr.write(
-      "agentproto sessions handoff: --profile and --access-profile are the same flag; pass only one value.\n",
-    )
-    return 2
-  }
-  const profileRef = values.profile ?? values["access-profile"]
-  const report = await discoverDaemon()
-  if (!report.found) {
-    printNoDaemonError(report, "agentproto sessions handoff")
-    return 2
-  }
-  const endpoint = report.found
-  // `--access-profile` is the long alias of `--profile` (validated up front)
-  // `sessions start` uses, so one spelling works on every session verb.
-  const body = {
-    to: values.to,
-    ...(values.model ? { model: values.model } : {}),
-    ...(profileRef ? { access: { profileRef } } : {}),
-    ...(values.note !== undefined ? { notes: values.note } : {}),
-    ...(values["dry-run"] ? { dryRun: true } : {}),
-  }
-  try {
-    const r = await httpPostJson<Record<string, unknown>>(
-      `${endpoint.url}/sessions/${encodeURIComponent(id)}/handoff`,
-      body,
-      endpoint.token,
-    )
-    if (values.json) {
-      process.stdout.write(JSON.stringify(r, null, 2) + "\n")
-      return 0
-    }
-    if (r.dryRun === true) {
-      const ckpt = r.checkpoint as { checkpointId?: string; checkpointPath?: string }
-      process.stdout.write(
-        `agentproto sessions handoff (dry run): ${id} → ${values.to}\n` +
-          `  nothing written, nothing spawned. Would write: ${ckpt.checkpointPath ?? "(unknown)"}\n` +
-          `  ${String(r.approximateNote ?? HANDOFF_DRY_RUN_FALLBACK_NOTE)}\n\n` +
-          `${String(r.prompt)}\n`,
-      )
-      return 0
-    }
-    const handoff = r.handoff as { fromHarness?: string; toHarness?: string } | undefined
-    process.stdout.write(
-      `agentproto sessions handoff: ${String(r.continuedFrom)} (${handoff?.fromHarness ?? "?"}) → ` +
-        `${String(r.continuedTo)} (${handoff?.toHarness ?? values.to})\n` +
-        `  checkpoint: ${String(r.path)}\n`,
-    )
-    return 0
-  } catch (err) {
-    return reportHandoffError("handoff", id, err)
-  }
-}
-
-/**
- * `agentproto sessions migrate <id-or-name> [...]` — `POST /sessions/:id/migrate`.
- */
-async function runMigrate(args: readonly string[]): Promise<number> {
-  let parsed: ReturnType<typeof parseMigrateArgs>
-  try {
-    parsed = parseMigrateArgs(args)
-  } catch (err) {
-    process.stderr.write(`agentproto sessions migrate: ${err instanceof Error ? err.message : String(err)}\n`)
-    return 2
-  }
-  const { values, positionals } = parsed
-  const id = positionals[0]
-  if (!id || positionals.length > 1) {
-    process.stderr.write(
-      "agentproto sessions migrate: expected exactly one session id.\n" +
-        "  Try: agentproto sessions migrate <id-or-name> [--sandbox e2b]\n",
-    )
-    return 2
-  }
-  const report = await discoverDaemon()
-  if (!report.found) {
-    printNoDaemonError(report, "agentproto sessions migrate")
-    return 2
-  }
-  const endpoint = report.found
-  const body = {
-    ...(values.sandbox ? { sandbox: values.sandbox } : {}),
-    ...(values.model ? { model: values.model } : {}),
-    ...(values.profile ? { profile: values.profile } : {}),
-  }
-  try {
-    const r = await httpPostJson<Record<string, unknown>>(
-      `${endpoint.url}/sessions/${encodeURIComponent(id)}/migrate`,
-      body,
-      endpoint.token,
-    )
-    if (values.json) {
-      process.stdout.write(JSON.stringify(r, null, 2) + "\n")
-      return 0
-    }
-    const restore = r.restore as { source?: string; snapshot?: string } | undefined
-    process.stdout.write(
-      `agentproto sessions migrate: ${String(r.migratedFrom)} → ${String(r.migratedTo)}\n` +
-        `  new box: ${String(r.sandboxProvider ?? "?")} ${String(r.sandboxId ?? "")}\n` +
-        `  branch: ${String(r.branch)}  (restored from ${restore?.source ?? "?"} checkpoint, snapshot ${restore?.snapshot ?? "?"})\n` +
-        `  old box ${r.oldSessionKilled === true ? "stopped" : "left as-is"}\n`,
-    )
-    return 0
-  } catch (err) {
-    return reportHandoffError("migrate", id, err)
-  }
-}
+// `sessions checkpoint | handoff | migrate`: see ./sessions/handoff.ts.
+import {
+  CHECKPOINT_USAGE,
+  HANDOFF_USAGE,
+  MIGRATE_USAGE,
+  runCheckpoint,
+  runHandoff,
+  runMigrate,
+} from "./sessions/handoff.js"
 
 /** One message in `GET /sessions/:id/inbox` (a `SessionMessage`). */
 interface InboxViewItem {
@@ -3130,7 +2866,7 @@ async function runTerminal(args: readonly string[]): Promise<number> {
         (await explain401(endpoint, "agentproto sessions terminal")) + "\n",
       )
     } else {
-      process.stderr.write(`agentproto sessions terminal: ${msg}\n`)
+      process.stderr.write(`agentproto sessions terminal: ${describeDaemonError(msg)}\n`)
     }
     return 1
   }
@@ -3228,10 +2964,10 @@ async function runExport(args: readonly string[]): Promise<number> {
       return 2
     }
     if (/HTTP 422/.test(msg)) {
-      process.stderr.write(`agentproto sessions export: ${msg}\n`)
+      process.stderr.write(`agentproto sessions export: ${describeDaemonError(msg)}\n`)
       return 1
     }
-    process.stderr.write(`agentproto sessions export: ${msg}\n`)
+    process.stderr.write(`agentproto sessions export: ${describeDaemonError(msg)}\n`)
     return 1
   }
 
@@ -3326,10 +3062,10 @@ async function runStory(args: readonly string[]): Promise<number> {
       return 2
     }
     if (/HTTP 422/.test(msg)) {
-      process.stderr.write(`agentproto sessions story: ${msg}\n`)
+      process.stderr.write(`agentproto sessions story: ${describeDaemonError(msg)}\n`)
       return 1
     }
-    process.stderr.write(`agentproto sessions story: ${msg}\n`)
+    process.stderr.write(`agentproto sessions story: ${describeDaemonError(msg)}\n`)
     return 1
   }
 
@@ -3484,415 +3220,6 @@ async function fetchSessionsPage<T = SessionDescriptor>(
 
 async function fetchSessions(baseUrl: string, query?: string): Promise<SessionDescriptor[]> {
   return (await fetchSessionsPage(baseUrl, query)).sessions
-}
-
-/** Wide enough for a realistic branch-shaped worktree name
- *  (`session-worktree-identity`, 25) without letting one outlier push COMMAND
- *  off the terminal. The column sizes to its widest row, so this is only a
- *  ceiling, not the usual width. */
-const WORKTREE_COL_MAX = 32
-
-/** A session's worktree as a table cell: the leaf directory name, which is
- *  what identifies a worktree to a human (`session-worktree-identity`) —
- *  the full path and the generation id are in the DETAIL pane and `--json`.
- *  See `SessionDescriptor.worktreePath`. */
-function worktreeCell(s: SessionDescriptor): string {
-  return s.worktreePath ? truncate(basename(s.worktreePath), WORKTREE_COL_MAX) : "—"
-}
-
-/** QUEUED column cell — "N queued", or blank when nothing is waiting. */
-function queuedCell(s: SessionDescriptor): string {
-  const n = s.queuedPrompts ?? 0
-  return n > 0 ? `${n} queued` : ""
-}
-
-/** Ceiling for the LAUNCHED BY cell: long parent ids and labels must not
- *  push COMMAND off the terminal. */
-const LAUNCHED_BY_COL_MAX = 40
-
-/** LAUNCHED BY column text: the derived "who launched this" text, with a
- *  parent's label resolved from the SAME list (only when that row is present
- *  and its label is non-empty). Empty when no provenance field is set. */
-function launchedByCell(s: SessionDescriptor, rows: readonly SessionDescriptor[]): string {
-  return launchedByText(launchedByOf(s), id => {
-    const match = rows.find(r => r.id === id)
-    return match?.label !== undefined && match.label !== "" ? match.label : undefined
-  })
-}
-
-/** Pinned sessions first; within the pinned group, the daemon's stored
- *  `pinnedOrder` asc (missing `pinnedOrder` last — legacy rows keep their
- *  incoming relative order); the non-pinned group is untouched. A stable
- *  sort on these keys (`Array.prototype.sort` is guaranteed stable since
- *  ES2019). Exported for direct unit coverage. */
-export function sortPinnedFirst(rows: readonly SessionDescriptor[]): SessionDescriptor[] {
-  return rows
-    .slice()
-    .sort((a, b) => {
-      const ap = a.pinned === true
-      const bp = b.pinned === true
-      if (ap !== bp) return ap ? -1 : 1
-      if (!ap) return 0
-      const ao = a.pinnedOrder ?? Number.POSITIVE_INFINITY
-      const bo = b.pinnedOrder ?? Number.POSITIVE_INFINITY
-      return ao - bo
-    })
-}
-
-/** `--fields a,b,c` → ["a","b","c"]; blanks dropped, repeats collapsed. */
-function parseFieldList(raw: string | undefined): string[] {
-  const names = (raw ?? "")
-    .split(",")
-    .map(s => s.trim())
-    .filter(s => s.length > 0)
-  return [...new Set(names)]
-}
-
-function projectedCell(value: unknown): string {
-  if (value === undefined || value === null) return "-"
-  if (typeof value === "object") return JSON.stringify(value)
-  return String(value)
-}
-
-/** Plain table for rows the daemon projected with `?fields=`: exactly the
- *  requested columns in the requested order. Projected rows are not full
- *  `SessionDescriptor`s, so `printTable` can't render them. */
-function printProjectedTable(rows: readonly Record<string, unknown>[], fields: readonly string[]): void {
-  if (rows.length === 0) {
-    process.stdout.write("No sessions.\n")
-    return
-  }
-  const cells = rows.map(r => fields.map(f => projectedCell(r[f])))
-  const widths = fields.map((f, i) => Math.max(f.length, ...cells.map(c => c[i]!.length)))
-  const line = (parts: readonly string[]): string =>
-    parts
-      .map((p, i) => pad(p, widths[i]!))
-      .join("  ")
-      .trimEnd()
-  process.stdout.write(`\x1b[2m${line(fields.map(f => f.toUpperCase()))}\x1b[0m\n`)
-  for (const c of cells) process.stdout.write(line(c) + "\n")
-}
-
-function printTable(rows: SessionDescriptor[], attentionDelaySec?: number): void {
-  if (rows.length === 0) {
-    process.stdout.write("No sessions.\n")
-    return
-  }
-  // Pinned sessions surface at the top of the table — see sortPinnedFirst.
-  const sorted = sortPinnedFirst(rows)
-  // The WORKTREE column earns its width only when something is actually in a
-  // worktree — a column of em-dashes is noise for the (common) case of a
-  // daemon whose sessions all run in plain checkouts.
-  const showWorktree = sorted.some(r => r.worktreePath !== undefined)
-  // A session is only "N queued"-worthy once something actually sits in its
-  // prompt FIFO — a column of dashes is noise for the common no-queue case.
-  const showQueued = sorted.some(r => (r.queuedPrompts ?? 0) > 0)
-  // LAUNCHED BY earns its width only when some row actually names a launcher
-  // (parent, caller, operator or origin): otherwise the table stays exactly
-  // what it was before the column existed.
-  const launchedByTexts = sorted.map(r => launchedByCell(r, sorted))
-  const showLaunchedBy = launchedByTexts.some(t => t !== "")
-  const widths = {
-    pin: 3,
-    id: Math.max(...sorted.map(r => r.id.length), 4),
-    kind: Math.max(...sorted.map(r => r.kind.length), 4),
-    workspace: Math.max(...sorted.map(r => r.workspaceSlug.length), 9),
-    worktree: Math.max(...sorted.map(r => worktreeCell(r).length), 8),
-    queued: showQueued ? Math.max(...sorted.map(r => queuedCell(r).length), 6) : 0,
-    status: Math.max(...sorted.map(r => statusLabel(r, attentionDelaySec).length), 8),
-    age: 8,
-    launchedBy: showLaunchedBy
-      ? Math.max(
-          "LAUNCHED BY".length,
-          ...launchedByTexts.map(t => (t !== "" ? truncate(t, LAUNCHED_BY_COL_MAX) : "-").length),
-        )
-      : 0,
-  }
-  const header =
-    pad("PIN", widths.pin) +
-    "  " +
-    pad("ID", widths.id) +
-    "  " +
-    pad("KIND", widths.kind) +
-    "  " +
-    pad("WORKSPACE", widths.workspace) +
-    "  " +
-    (showWorktree ? pad("WORKTREE", widths.worktree) + "  " : "") +
-    (showQueued ? pad("QUEUED", widths.queued) + "  " : "") +
-    pad("STATUS", widths.status) +
-    "  " +
-    pad("AGE", widths.age) +
-    "  " +
-    (showLaunchedBy ? pad("LAUNCHED BY", widths.launchedBy) + "  " : "") +
-    "COMMAND"
-  process.stdout.write(`\x1b[2m${header}\x1b[0m\n`)
-  const now = Date.now()
-  for (const [i, r] of sorted.entries()) {
-    const age = humaniseDelta(now - new Date(r.startedAt).getTime())
-    const tone = statusColour(r, attentionDelaySec)
-    const launchedBy = launchedByTexts[i]!
-    process.stdout.write(
-      pad(r.pinned === true ? "●" : "", widths.pin) +
-        "  " +
-        pad(r.id, widths.id) +
-        "  " +
-        pad(terminalKindMark(r) || r.kind, widths.kind) +
-        "  " +
-        pad(r.workspaceSlug, widths.workspace) +
-        "  " +
-        (showWorktree ? pad(worktreeCell(r), widths.worktree) + "  " : "") +
-        (showQueued ? `\x1b[33m${pad(queuedCell(r), widths.queued)}\x1b[0m  ` : "") +
-        `${tone}${pad(statusLabel(r, attentionDelaySec), widths.status)}\x1b[0m` +
-        "  " +
-        pad(age, widths.age) +
-        "  " +
-        (showLaunchedBy
-          ? pad(launchedBy !== "" ? truncate(launchedBy, LAUNCHED_BY_COL_MAX) : "-", widths.launchedBy) + "  "
-          : "") +
-        truncate(r.command, 60) +
-        "\n"
-    )
-  }
-}
-
-/** True when the descriptor claims `status: "running"` but the underlying
- *  OS process is confirmed gone (`processAlive` computed fresh from the pid
- *  at read time — see `stampProcessAlive` in runtime/sessions.ts). Happens
- *  when a daemon restart reaps the child without the registry catching up;
- *  surfaced distinctly everywhere status is rendered so it never reads as a
- *  healthy session. */
-export function isStaleRunning(
-  s: { status?: string; processAlive?: boolean },
-): boolean {
-  return s.status === "running" && s.processAlive === false
-}
-
-/** Single-character badge for the session's presence state, driven by the
- *  shared dashboard classifier (`presenceFor` in @agentproto/runtime/session-
- *  presence) — the SAME source the VS Code tree/panel render from, so the two
- *  can no longer drift. Busy/just-finished → ● (running), active children or
- *  background tasks pending → ◐ (tending), something waiting on the human →
- *  ?/! / ✗ (attention), nothing → ○ (quiet). Plus the stale-running ⚠ which
- *  is purely a dead-pid lifecycle flag the classifier doesn't know about.
- *
- *  Empty string for a terminal (non-running) session — the STATUS column shows
- *  the raw `status` word for those instead.
- */
-export type PresenceRenderSession = {
-  status?: string
-  processAlive?: boolean
-  busy?: boolean
-  awaitingInput?: boolean
-  awaitingPermission?: boolean
-  childrenBusy?: number
-  pendingBgTasks?: number
-  lastActivityAt?: string
-  lastOutputAt?: string
-  lastTurnErroredAt?: string
-  exitCode?: number
-  /** Worktree-provisioning progress of a `starting` row (daemon-wide
-   *  provisioning queue) — see `SessionDescriptor.provisioning`. */
-  provisioning?: {
-    state: "queued" | "running"
-    position?: number
-    phase?: string
-    startedAt?: string
-  }
-}
-
-/** Short provisioning suffix for a `starting` row: `queued #2` while waiting
- *  for a heavy-phase slot, else the phase it is executing (`deps`). Empty when
- *  the row carries no provisioning info. */
-export function provisioningLabel(p: PresenceRenderSession["provisioning"]): string {
-  if (!p) return ""
-  if (p.state === "queued") return p.position !== undefined ? `queued #${p.position}` : "queued"
-  return p.phase ?? "provisioning"
-}
-
-export function statusBadge(
-  s: PresenceRenderSession,
-  attentionDelaySec?: number,
-): string {
-  if (isStaleRunning(s)) return "⚠" // ⚠ — running, but the pid is dead
-  if (s.status !== "running" && s.status !== "starting") return ""
-  const presence = presenceFor(s, { attentionDelaySec })
-  switch (presence) {
-    case "running":
-      return "●" // ● — turning, or just finished (inside the grace window)
-    case "tending":
-      return "◐" // ◐ — idle but busy through children / background tasks
-    case "attention":
-      if (s.awaitingPermission) return "!" // ! — held permission awaiting decide
-      if (s.awaitingInput) return "?" // ? — blocked on the user
-      if (s.lastTurnErroredAt) return "✗" // ✗ — last turn failed in-band
-      return "!" // terminal-error fold-in — colour carries the warning
-    case "quiet":
-      return "○" // ○ — parked, nothing new
-    default:
-      return ""
-  }
-}
-
-/** STATUS column/field text — presence badge for a live session, else the
- *  raw lifecycle `status` word for a terminal one. */
-export function statusLabel(
-  s: PresenceRenderSession,
-  attentionDelaySec?: number,
-): string {
-  if (s.status !== "running" && s.status !== "starting") return s.status ?? ""
-  if (s.status === "starting" && s.provisioning) {
-    return `starting ${provisioningLabel(s.provisioning)}`
-  }
-  const badge = statusBadge(s, attentionDelaySec)
-  return badge ? `${s.status} ${badge}` : s.status ?? ""
-}
-
-export function statusColour(
-  s: PresenceRenderSession,
-  attentionDelaySec?: number,
-): string {
-  if (isStaleRunning(s)) return "\x1b[33m" // amber — "running" contradicted by a dead pid
-  if (s.status !== "running") {
-    switch (s.status) {
-      case "starting":
-        return "\x1b[33m" // yellow
-      case "exited":
-        return "\x1b[2m" // dim
-      case "killed":
-      case "error":
-        return "\x1b[31m" // red
-      default:
-        return ""
-    }
-  }
-  // Live agent-cli session (status stays "running" across turns) — colour by
-  // the presence axis, so a parked session reads grey, not healthy-green.
-  switch (presenceFor(s, { attentionDelaySec })) {
-    case "running":
-    case "tending":
-      return "\x1b[32m" // green — in motion, leave alone
-    case "attention":
-      return "\x1b[33m" // amber — needs a look
-    case "quiet":
-      return "\x1b[2m" // dim — parked, nothing new
-    default:
-      return ""
-  }
-}
-
-/** True when a session carries a real PTY — the `kind: "terminal"`,
- *  `pty: true` case that must surface in the list as an attachable
- *  interactive terminal rather than a bare row. `pty` is the stronger
- *  signal (it's what actually selects the WS pty transport), so either
- *  flag marks it. */
-export function isTerminalSession(
-  s: Pick<SessionDescriptor, "kind" | "pty">,
-): boolean {
-  return s.kind === "terminal" || s.pty === true
-}
-
-/** Row label for the interactive lists: a human-given `name` outranks
- *  everything; a terminal session with no name is labelled by the
- *  command it actually ran (`claude --resume …`) instead of its opaque
- *  id — which is what makes supervisors launched via `claude --resume`
- *  recognisable at a glance. Anything else falls back to the id. */
-export function sessionRowLabel(
-  s: Pick<SessionDescriptor, "kind" | "pty" | "name" | "command" | "id">,
-): string {
-  if (s.name) return s.name
-  if (isTerminalSession(s) && s.command) return s.command
-  return s.id
-}
-
-/** Simplest possible rendering of the "Terminal"/"PTY" identification
- *  for the flat tables — a short, sharply visible marker for terminal
- *  sessions, empty for the agent-cli rows that show a KIND column
- *  already. Returns plain ASCII (no colour) so it composes with the
- *  caller's own wrapping. */
-export function terminalKindMark(
-  s: Pick<SessionDescriptor, "kind" | "pty">,
-): string {
-  if (isTerminalSession(s)) return s.pty ? "PTY" : "TERM"
-  return ""
-}
-
-/** Which attach transport a session needs. Enter routes to the same
- *  `runAttach` for every kind; this is the pure decision that makes a
- *  `kind: "terminal", pty: true` session land on the interactive PTY
- *  attach (WS /sessions/:id/pty) instead of the line-based SSE stream.
- *  Exported so the "Enter on terminal attaches the PTY" behaviour is
- *  unit-testable without driving a terminal. */
-export function attachMode(
-  s: Pick<SessionDescriptor, "pty">,
-): "pty" | "sse" {
-  return s.pty === true ? "pty" : "sse"
-}
-
-/** Normalised action decoded from a single watch-list keypress. Both
- *  watch loops (the 3-pane `--watch` and the flat `--simple`) share it
- *  so the touch→action mapping (Enter = attach, `s` = story, …) is one
- *  tested source of truth instead of two hand-rolled if-chains.
- *
- *  Enter is decoded to `{ kind: "attach" }` unconditionally — the
- *  terminal-vs-agent-cli split happens downstream in `attachMode`/
- *  `runAttach`, which is what makes Enter on a `kind: "terminal"`
- *  session open the PTY directly.
- */
-export type WatchKeyAction =
-  | { kind: "up" }
-  | { kind: "down" }
-  | { kind: "attach" }
-  | { kind: "story" }
-  | { kind: "mirror" }
-  | { kind: "restart" }
-  | { kind: "kill" }
-  | { kind: "forget" }
-  | { kind: "refresh" }
-  | { kind: "quit" }
-  | null
-
-/** Decode a single-char (or single arrow-sequence) keypress into a
- *  `WatchKeyAction`. Returns null for anything unrecognised — callers
- *  silently discard it. Ctrl-C (`\x03`) and `q` both quit. */
-export function decodeWatchKey(key: string): WatchKeyAction {
-  switch (key) {
-    case "\x1b[A":
-    case "k":
-      return { kind: "up" }
-    case "\x1b[B":
-    case "j":
-      return { kind: "down" }
-    case "\r":
-    case "\n":
-      return { kind: "attach" }
-    case "s":
-      return { kind: "story" }
-    case "m":
-      return { kind: "mirror" }
-    case "R":
-      return { kind: "restart" }
-    case "K":
-      return { kind: "kill" }
-    case "d":
-      return { kind: "forget" }
-    case "r":
-      return { kind: "refresh" }
-    case "q":
-    case "\x03":
-      return { kind: "quit" }
-    default:
-      return null
-  }
-}
-
-function pad(s: string, n: number): string {
-  if (s.length >= n) return s
-  return s + " ".repeat(n - s.length)
-}
-
-function truncate(s: string, n: number): string {
-  if (s.length <= n) return s
-  return s.slice(0, n - 1) + "…"
 }
 
 /**
@@ -4813,264 +4140,19 @@ async function executeRestartWithFallback(
   }
 }
 
-function renderSidebar(
-  rows: SessionDescriptor[],
-  cursor: number,
-  width: number,
-  height: number,
-  c: Record<string, string>,
-  statusTone: (s: PresenceRenderSession) => string,
-  attentionDelaySec?: number,
-): string[] {
-  const out: string[] = []
-  out.push(`${c.bold}SESSIONS${c.reset} ${c.dim}(${rows.length})${c.reset}`)
-  out.push("")
-  if (rows.length === 0) {
-    out.push(`${c.dim}  (none — spawn one)${c.reset}`)
-  } else {
-    const now = Date.now()
-    for (let i = 0; i < rows.length && out.length < height; i++) {
-      const r = rows[i]!
-      const selected = i === cursor
-      const marker = selected ? `${c.cyan}▸${c.reset}` : " "
-      const ptyBadge = r.pty
-        ? `${c.green}PTY${c.reset}`
-        : `${c.dim}   ${c.reset}`
-      const label = sessionRowLabel(r)
-      const tone = statusTone(r)
-      const age = humaniseDelta(now - new Date(r.startedAt).getTime())
-      const labelTrunc = truncate(label, 18)
-      const line =
-        `${marker} ${ptyBadge} ${labelTrunc.padEnd(18)} ${tone}${statusLabel(r, attentionDelaySec).padEnd(7)}${c.reset} ${c.dim}${age.padStart(4)}${c.reset}`
-      out.push(selected ? line : line)
-    }
-  }
-  while (out.length < height) out.push("")
-  void width
-  return out.slice(0, height)
-}
-
-export function renderDetail(
-  s: SessionDescriptor | undefined,
-  width: number,
-  height: number,
-  c: Record<string, string>,
-  preview: string[] | undefined,
-): string[] {
-  const out: string[] = []
-  if (!s) {
-    out.push(`${c.bold}DETAIL${c.reset}`)
-    out.push("")
-    out.push(`${c.dim}  no session selected${c.reset}`)
-  } else {
-    const now = Date.now()
-    out.push(`${c.bold}DETAIL${c.reset}`)
-    out.push("")
-    const kw = (k: string): string => `${c.dim}${k.padEnd(10)}${c.reset}`
-    out.push(`  ${kw("id")} ${s.id}`)
-    if (s.name) out.push(`  ${kw("name")} ${c.bold}${s.name}${c.reset}`)
-    out.push(`  ${kw("kind")} ${s.kind}${s.pty ? ` ${c.green}(pty)${c.reset}` : ""}`)
-    const stale = isStaleRunning(s)
-    out.push(
-      `  ${kw("status")} ${stale ? c.amber : ""}${s.status}${
-        stale ? ` ⚠ dead pid${c.reset}` : ""
-      }`,
-    )
-    const turnsDone = s.turnsCompleted ?? 0
-    out.push(
-      `  ${kw("activity")} ${
-        s.awaitingPermission
-          ? `${c.amber}! permission held${c.reset}`
-          : s.busy
-          ? `${c.green}● busy${c.reset}`
-          : s.awaitingInput
-            ? `${c.amber}? awaiting input${c.reset}`
-            : turnsDone > 0
-              ? `${c.dim}○ idle (${turnsDone} turn${turnsDone === 1 ? "" : "s"} done)${c.reset}`
-              : `${c.dim}idle${c.reset}`
-      }`,
-    )
-    // Usage line — same cost/token/context data MCP's session_usage and
-    // agent_sessions_list already expose over JSON, surfaced here so the
-    // interactive dashboard doesn't force a drop to --json for it.
-    // Omitted entirely (not zeroed) when the adapter hasn't reported any
-    // usage yet — see SessionDescriptor.costUsd's doc comment.
-    const usageParts: string[] = []
-    if (s.costUsd !== undefined) usageParts.push(`$${s.costUsd.toFixed(4)}`)
-    if (s.tokensIn !== undefined || s.tokensOut !== undefined) {
-      usageParts.push(`${s.tokensIn ?? 0} in / ${s.tokensOut ?? 0} out tok`)
-    }
-    if (s.contextUsed !== undefined && s.contextSize !== undefined && s.contextSize > 0) {
-      usageParts.push(
-        `ctx ${Math.round((s.contextUsed / s.contextSize) * 100)}%`,
-      )
-    }
-    if (usageParts.length > 0) {
-      out.push(`  ${kw("usage")} ${c.dim}${usageParts.join(" · ")}${c.reset}`)
-    }
-    out.push(`  ${kw("workspace")} ${s.workspaceSlug}`)
-    if (s.cwd) out.push(`  ${kw("cwd")} ${c.dim}${truncate(s.cwd, width - 14)}${c.reset}`)
-    // Which worktree the agent is in — the edge recorded at spawn (see
-    // SessionDescriptor.worktreePath), not re-derived from `cwd` here: the
-    // worktree may already be gone. The id pins the generation and is absent
-    // for a worktree made by a bare `git worktree add`; `cwd` above carries
-    // the exact directory when it's a subdir of the root shown here.
-    if (s.worktreePath) {
-      out.push(
-        `  ${kw("worktree")} ${truncate(basename(s.worktreePath), width - 14)}` +
-          (s.worktreeId ? ` ${c.dim}${s.worktreeId}${c.reset}` : ""),
-      )
-    }
-    out.push(`  ${kw("command")} ${c.dim}${truncate(s.command, width - 14)}${c.reset}`)
-    out.push(`  ${kw("pid")} ${s.pid ?? "—"}`)
-    out.push(`  ${kw("started")} ${humaniseDelta(now - new Date(s.startedAt).getTime())} ago`)
-    if (s.lastOutputAt)
-      out.push(
-        `  ${kw("last out")} ${humaniseDelta(now - new Date(s.lastOutputAt).getTime())} ago`,
-      )
-    if (s.exitCode !== undefined)
-      out.push(`  ${kw("exit code")} ${s.exitCode}`)
-
-    // Resume info — captured ids so the user can verify the
-    // continuity machinery actually saw what it needed. claudeResumeId
-    // is the most-useful one (provider-native resume); ACP id is the
-    // fallback. Both displayed when present.
-    if (s.adapterSlug) {
-      out.push(`  ${kw("adapter")} ${s.adapterSlug}`)
-    }
-    // Verifiability: the resolved billing-auth mode + a non-secret
-    // credential fingerprint (never the raw secret) — see
-    // `credentialFingerprint` in @agentproto/runtime's spawn-defaults.ts.
-    // Absent for adapters that don't resolve an explicit credential.
-    if (s.auth) {
-      out.push(`  ${kw("auth")} ${c.dim}${s.auth.fingerprint}${c.reset}`)
-    }
-    if (s.adapterSessionId) {
-      out.push(
-        `  ${kw("acp id")} ${c.dim}${truncate(s.adapterSessionId, width - 14)}${c.reset}`,
-      )
-    }
-    if (s.resumeMetadata) {
-      for (const [k, v] of Object.entries(s.resumeMetadata)) {
-        out.push(
-          `  ${kw(shortKey(k))} ${c.green}${truncate(String(v), width - 14)}${c.reset}`,
-        )
-      }
-    }
-
-    out.push("")
-    if (s.status === "running" || s.status === "starting") {
-      const isTerm = isTerminalSession(s)
-      out.push(
-        `  ${c.dim}Enter to attach${isTerm ? ` (PTY)` : ""} · s story${c.reset}`,
-      )
-    } else if (
-      s.status === "exited" ||
-      s.status === "killed" ||
-      s.status === "error"
-    ) {
-      out.push(`  ${c.dim}R to restart${c.reset}`)
-    }
-
-    // Preview: last N lines from the session's ring buffer, fetched
-    // by the dashboard in the background. Helps the user see what
-    // the session was doing without committing to an attach.
-    if (preview && preview.length > 0) {
-      out.push("")
-      out.push(`  ${c.dim}── recent output ──${c.reset}`)
-      for (const line of preview) {
-        out.push(`  ${c.dim}${truncate(line, width - 4)}${c.reset}`)
-      }
-    }
-  }
-  while (out.length < height) out.push("")
-  return out.slice(0, height)
-}
-
-/** Compact display label for resumeMetadata keys. */
-function shortKey(k: string): string {
-  // claudeResumeId → "claude id", hermesResumeId → "hermes id", …
-  const m = k.match(/^([a-z]+)ResumeId$/i)
-  return m ? `${m[1]!.toLowerCase()} id` : k
-}
-
-/**
- * Reduce a RuntimeEvent to a one-liner for the events strip. Returns
- * null for events we don't want to surface (heartbeat-error spam,
- * etc).
- */
-function summariseEvent(ev: Record<string, unknown>): string | null {
-  const type = typeof ev.type === "string" ? ev.type : "?"
-  switch (type) {
-    case "boot":
-      return `boot · ${(ev.workspace as string | undefined)?.split("/").pop() ?? "?"}`
-    case "remote-log":
-      return `tunnel: ${truncate(String(ev.line ?? ""), 60)}`
-    case "session-spawn":
-      return `spawn ${ev.id ?? "?"}`
-    case "session-exit":
-      return `exit ${ev.id ?? "?"} (${ev.exitCode ?? "?"})`
-    case "heartbeat-error":
-      return `heartbeat error ${truncate(String(ev.error ?? ""), 40)}`
-    default:
-      return `${type}`
-  }
-}
-
-function shortTime(iso: string): string {
-  try {
-    const d = new Date(iso)
-    return `${d.getHours().toString().padStart(2, "0")}:${d.getMinutes().toString().padStart(2, "0")}:${d.getSeconds().toString().padStart(2, "0")}`
-  } catch {
-    return "??:??:??"
-  }
-}
-
-/**
- * Build a left/right justified row that NEVER overflows `cols`. When
- * left + right would exceed the width, the right side is dropped
- * first (it's metadata — keep the title). When even the left side
- * is too wide, truncate with `…`. Without this, the row wraps and
- * pushes the rest of the screen down by a line.
- */
-function fitRow(left: string, right: string, cols: number): string {
-  const leftLen = stripAnsi(left).length
-  const rightLen = stripAnsi(right).length
-  if (leftLen + 1 + rightLen <= cols) {
-    return left + " ".repeat(cols - leftLen - rightLen) + right
-  }
-  if (leftLen <= cols) {
-    return left + " ".repeat(Math.max(0, cols - leftLen))
-  }
-  return truncateAnsi(left, cols)
-}
-
-/**
- * Right-pad a possibly-ANSI-containing string to a target VISIBLE
- * width. Plain `String.prototype.padEnd` counts ANSI escape bytes
- * as visible characters, which pushes the next column right of its
- * intended position by however many bytes of color codes are in the
- * string. This helper counts visible chars only.
- */
-function padEndVisible(s: string, width: number): string {
-  const visible = stripAnsi(s).length
-  if (visible >= width) return s
-  return s + " ".repeat(width - visible)
-}
-
-function truncateAnsi(s: string, max: number): string {
-  // ANSI escapes are zero-width so truncation should account for them.
-  // Simple approach: strip, count visible, slice raw to roughly the
-  // same prefix. Good enough for header / footer fixed strings.
-  const visible = stripAnsi(s).length
-  if (visible <= max) return s
-  // Pessimistic: just cut to `max` chars; rare case anyway.
-  return s.slice(0, max - 1) + "…"
-}
-
-function stripAnsi(s: string): string {
-  return s.replace(/\x1b\[[0-9;]*m/g, "")
-}
+// Dashboard pane rendering + ANSI helpers: see ./sessions/detail-render.ts.
+import {
+  fitRow,
+  padEndVisible,
+  renderDetail,
+  renderSidebar,
+  shortTime,
+  summariseEvent,
+  truncateAnsi,
+} from "./sessions/detail-render.js"
+export { renderDetail } from "./sessions/detail-render.js"
+// Shared with ./sessions/detail-render.ts.
+export { truncate }
 
 interface AttachOpts {
   endpoint: DaemonEndpoint
@@ -5162,7 +4244,7 @@ async function runRestart(args: readonly string[]): Promise<number> {
       )
       return 2
     }
-    process.stderr.write(`agentproto sessions restart: ${msg}\n`)
+    process.stderr.write(`agentproto sessions restart: ${describeDaemonError(msg)}\n`)
     return 1
   }
 
@@ -5515,7 +4597,7 @@ async function runMirror(args: readonly string[]): Promise<number> {
       )
       return 2
     }
-    process.stderr.write(`agentproto sessions mirror: ${msg}\n`)
+    process.stderr.write(`agentproto sessions mirror: ${describeDaemonError(msg)}\n`)
     return 1
   }
   // Pre-attach status check — the underlying PTY process is gone for
@@ -5632,7 +4714,7 @@ async function runAttach(opts: AttachOpts): Promise<number> {
       )
       return 2
     }
-    process.stderr.write(`agentproto sessions --attach: ${msg}\n`)
+    process.stderr.write(`agentproto sessions --attach: ${describeDaemonError(msg)}\n`)
     return 1
   }
   if (

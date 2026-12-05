@@ -10,6 +10,7 @@ import {
   printNoDaemonError,
   httpGetJson,
   type DaemonEndpoint,
+  describeDaemonError,
 } from "../_daemon-helpers.js"
 import { waitForPolicy } from "../_policy-wait.js"
 import { parseDuration, formatDuration } from "../../util/duration.js"
@@ -105,7 +106,7 @@ export async function runWait(args: readonly string[]): Promise<number> {
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      process.stderr.write(`agentproto sessions wait: ${msg}\n`)
+      process.stderr.write(`agentproto sessions wait: ${describeDaemonError(msg)}\n`)
       return null
     }
   })()
@@ -283,7 +284,7 @@ async function runWaitSession(opts: {
         process.stderr.write(`agentproto sessions wait: no session "${idOrName}".\n`)
         return 3
       }
-      process.stderr.write(`agentproto sessions wait: ${msg}\n`)
+      process.stderr.write(`agentproto sessions wait: ${describeDaemonError(msg)}\n`)
       return 3
     }
     // Nothing this wait could ever resolve on by blocking: no turn in
@@ -393,7 +394,7 @@ async function runWaitSession(opts: {
         )
         return 3
       }
-      process.stderr.write(`agentproto sessions wait: ${msg}\n`)
+      process.stderr.write(`agentproto sessions wait: ${describeDaemonError(msg)}\n`)
       return 3
     }
     if (signal?.aborted) return -1

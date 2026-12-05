@@ -1001,6 +1001,21 @@ function spawnEnforcedPosturesField(id: string): { spawnEnforcedPostures?: strin
   return postures.length > 0 ? { spawnEnforcedPostures: [...postures] } : {}
 }
 
+/**
+ * `@agentproto/adapter-browser` and its `adapter-browser-*` siblings are
+ * browser SERVICE adapters (process handles for a browser), installed with
+ * the CLI itself. They share the `adapter-` prefix the agent-CLI walker
+ * scans, but export no AgentCliHandle by design — so "does not export an
+ * AgentCliHandle" from one of them is the expected shape, not a broken
+ * install. Any other import failure from them still warns.
+ */
+export function isBrowserServiceAdapter(slug: string, importError: string): boolean {
+  return (
+    (slug === "browser" || slug.startsWith("browser-")) &&
+    importError.includes("does not export an AgentCliHandle")
+  )
+}
+
 export async function listInstalledAdapters(opts?: {
   /** Override the search root. Defaults to walking up from the cli
    *  package's own location until we hit a `node_modules/@agentproto`. */
@@ -1048,6 +1063,10 @@ export async function listInstalledAdapters(opts?: {
             msg.includes(`@agentproto/harness-${slug}`))
         ) {
           notImportable.push(slug)
+        } else if (isBrowserServiceAdapter(slug, msg)) {
+          // Not an agent CLI at all: the browser service adapters ship with
+          // the CLI and share the `adapter-` prefix, so the walker finds
+          // them. Nothing is broken, nothing to warn about.
         } else {
           console.warn(
             `[agentproto/cli] listInstalledAdapters: skipping adapter '${slug}' — the package is on disk but cannot be imported ` +
@@ -1384,10 +1403,11 @@ export async function listAdaptersWithCatalog(
     // something runnable instead of a bare status.
     const authHint =
       !stale && e.status === "available" && e.info?.authRequired === true
-        ? `no billing credential configured — run \`claude setup-token\` (subscription) or ` +
-          `\`agentproto auth provider set ${e.info?.provider ?? "<provider>"} sk-…\` (api-key), ` +
-          `then add {"defaults":{"adapters":{"${e.slug}":{"auth":{"mode":"api-key"}}}}} to ` +
-          `~/.agentproto/config.json`
+        ? `no billing credential configured — API key: ` +
+          `\`agentproto auth provider set ${e.info?.provider ?? "<provider>"} <api-key> --harness ${e.slug}\`; ` +
+          `subscription: log in to the harness CLI, then ` +
+          `\`agentproto config set defaults.harnesses.${e.slug}.auth.source claude-code-oauth\` ` +
+          `(see \`agentproto auth --help\`)`
         : undefined
     return {
       slug: e.slug,

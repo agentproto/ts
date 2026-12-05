@@ -48,6 +48,7 @@ import {
   printNoDaemonError,
   httpGetJson,
   httpPostJson,
+  describeDaemonError,
 } from "./_daemon-helpers.js"
 
 export async function runLlm(args: readonly string[]): Promise<number> {
@@ -738,7 +739,7 @@ async function runGatewayStatus(args: readonly string[]): Promise<number> {
       )
       return 2
     }
-    process.stderr.write(`agentproto llm gateway status: ${msg}\n`)
+    process.stderr.write(`agentproto llm gateway status: ${describeDaemonError(msg)}\n`)
     return 1
   }
 
@@ -776,7 +777,7 @@ async function runGatewayRestart(args: readonly string[]): Promise<number> {
       )
       return 2
     }
-    process.stderr.write(`agentproto llm gateway restart: ${msg}\n`)
+    process.stderr.write(`agentproto llm gateway restart: ${describeDaemonError(msg)}\n`)
     return 1
   }
 

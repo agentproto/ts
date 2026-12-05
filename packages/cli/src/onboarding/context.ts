@@ -14,6 +14,7 @@ import { loadConfig } from "@agentproto/runtime/config"
 import { loadWorkspacesConfig } from "@agentproto/runtime/workspaces-config"
 import { fetchLatestCliVersion } from "@agentproto/runtime/release-check"
 import { discoverCredentials } from "@agentproto/runtime/credential-discovery"
+import { quietKeychainLookup } from "../util/quiet-keychain.js"
 import { readPairingsSnapshot, readHostsSnapshot } from "@agentproto/runtime"
 import { listAuthProfiles } from "@agentproto/auth"
 import { globalNodeModulesDir, probeLoginShellPath } from "../commands/daemon.js"
@@ -156,7 +157,7 @@ export function createStepContext(cliVersion: string): StepContext {
         }
       },
       listAuthProfiles: () => listAuthProfiles(),
-      discoverCredentials: async () => discoverCredentials(),
+      discoverCredentials: async () => discoverCredentials({ keychainLookup: quietKeychainLookup }),
       detectClients: () => detectAgents(),
       loadMcpInstallState: () => loadInstallState(),
       loadDevices: async () => {

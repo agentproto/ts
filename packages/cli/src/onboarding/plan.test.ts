@@ -11,7 +11,7 @@ import { agentsStep } from "./steps/agents.js"
 import { authStep } from "./steps/auth.js"
 import { clientsStep } from "./steps/clients.js"
 import { skillsStep } from "./steps/skills.js"
-import { firstRunStep, pickHarness } from "./steps/first-run.js"
+import { firstRunBlockedReason, firstRunStep, pickHarness } from "./steps/first-run.js"
 import type { OnboardingStep, SetupAction, StepCheck } from "./types.js"
 import { HOME, createFakeContext, createFakeFs, healthyFiles } from "./__fixtures__/fake-context.js"
 import { createFakeSetup } from "./__fixtures__/fake-setup.js"
@@ -304,6 +304,40 @@ describe("first-run", () => {
     expect(fake.calls).toEqual(["firstRun claude-code"])
     expect(fake.logs).toContain("message hello from the agent")
     expect(r.detail).toContain("/apps/@agentproto/sessions-panel/ui")
+  })
+
+  it("no usable harness ⇒ not offered, and the wizard is told why with the fix", async () => {
+    const checks = await firstRunStep.detect(ctx)
+    const previous = new Map([
+      [
+        "agents",
+        [
+          {
+            id: "agents.claude-code",
+            title: "Claude Code",
+            status: "warn" as const,
+            detail: "ACP bridge via npx, but `claude` is not on PATH",
+            fix: "npm i -g @anthropic-ai/claude-code",
+          },
+        ],
+      ],
+    ])
+    expect(await planOf(firstRunStep, checks, previous)).toEqual([])
+    const why = await firstRunStep.noActionReason?.(checks, ctx, previous)
+    expect(why).toContain("No test session: no agent harness is ready")
+    expect(why).toContain("Claude Code: ACP bridge via npx, but `claude` is not on PATH → npm i -g @anthropic-ai/claude-code")
+    expect(why).toContain("agentproto auth --help")
+  })
+
+  it("a usable harness ⇒ no blocked reason (the action is offered instead)", async () => {
+    const checks = await firstRunStep.detect(ctx)
+    const previous = new Map([["agents", [{ id: "agents.claude-code", title: "", status: "ok" as const }]]])
+    expect(await firstRunStep.noActionReason?.(checks, ctx, previous)).toBeNull()
+  })
+
+  it("no harness installed at all ⇒ the reason names `agentproto install claude-code`", () => {
+    const why = firstRunBlockedReason([{ id: "agents.none", title: "Agent harnesses", status: "missing" }])
+    expect(why).toContain("Install one: agentproto install claude-code")
   })
 
   it("a passed run in the ledger ⇒ ok, not offered again", async () => {

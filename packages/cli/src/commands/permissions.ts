@@ -32,6 +32,7 @@ import {
   httpGetJson,
   httpPostJson,
   humaniseDelta,
+  describeDaemonError,
 } from "./_daemon-helpers.js"
 import { parseDuration, formatDuration } from "../util/duration.js"
 import {
@@ -306,7 +307,7 @@ async function runAnswer(args: readonly string[]): Promise<number> {
     },
   })
   const fail = (msg: string): number => {
-    process.stderr.write(`agentproto permissions answer: ${msg}\n`)
+    process.stderr.write(`agentproto permissions answer: ${describeDaemonError(msg)}\n`)
     return 2
   }
   const id = positionals[0]
@@ -472,7 +473,7 @@ async function runWatch(args: readonly string[]): Promise<number> {
   })
 
   const fail = (msg: string): number => {
-    process.stderr.write(`agentproto permissions watch: ${msg}\n`)
+    process.stderr.write(`agentproto permissions watch: ${describeDaemonError(msg)}\n`)
     return 2
   }
 
@@ -544,7 +545,7 @@ async function runWatch(args: readonly string[]): Promise<number> {
   const counters = { approved: 0, denied: 0, errors: 0 }
 
   const warn = (msg: string): void => {
-    process.stderr.write(`agentproto permissions watch: ${msg}\n`)
+    process.stderr.write(`agentproto permissions watch: ${describeDaemonError(msg)}\n`)
   }
   const emit = (event: Record<string, unknown>, humanLine: string): void => {
     if (jsonMode) {

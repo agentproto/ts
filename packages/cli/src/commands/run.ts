@@ -369,10 +369,11 @@ function printPretty(ev: StreamEvent): void {
       // user guess. Cold-install audit papercut, 2026-08-07.
       if (/\b(?:authentication|not authenticated|credentials?)\b/i.test(ev.error.message)) {
         process.stderr.write(
-          `\x1b[2mhint: no credential configured? Log in with your agent ` +
-            `CLI (e.g. \`claude setup-token\` for a Claude subscription), or ` +
-            `set an API key: \`agentproto auth provider set <provider> ` +
-            `<api-key>\`. \`agentproto models\` shows what's runnable.\x1b[0m\n`,
+          `\x1b[2mhint: no credential configured? Set an API key: ` +
+            `\`agentproto auth provider set <provider> <api-key> --harness <slug>\`, ` +
+            `or use your Claude subscription: log in to Claude Code, then ` +
+            `\`agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth\`. ` +
+            `\`agentproto auth --help\` has both. \`agentproto models\` shows what's runnable.\x1b[0m\n`,
         )
       }
       // Attached child stderr (added by define-agent-cli) — usually

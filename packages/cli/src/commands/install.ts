@@ -48,6 +48,7 @@ import { runSetup } from "./setup.js"
 import { runInstallProfile } from "./install-profile.js"
 import { runInstallSkill } from "./install-skill.js"
 import { binOnPath } from "../registry/acp-generic.js"
+import { COMPANION_CLIS } from "../onboarding/steps/companion-clis.js"
 import {
   addAdapterToConfig,
   setAdapterAuthMode,
@@ -112,7 +113,55 @@ Examples:
   agentproto install runtime-profile/standard  # drops .claude/ swarm scaffolding into the cwd
 `
 
-export async function runInstall(args: readonly string[]): Promise<number> {
+/** `agentproto install <slug>` for a slug that is neither installed nor in
+ *  the bundled catalog. Exported for tests. */
+export function unknownAdapterSlugMessage(slug: string): string {
+  const known = CATALOG.filter((e) => e.type === "agent-cli" && e.packageName).map((e) => e.slug)
+  return (
+    `agentproto install: unknown adapter '${slug}'.\n` +
+    `  Known adapters: ${known.join(", ")}\n` +
+    `  Also accepted: runtime-profile/<name>, skill/<name>. See: agentproto install --help\n`
+  )
+}
+
+/**
+ * What to do after `agentproto install <slug>` succeeds: start the daemon,
+ * give the agent a credential, check the install. `missing` is the harness
+ * CLI the adapter drives when it is not on PATH (same table and fix command
+ * as `agentproto doctor`). Exported for tests.
+ */
+export function installNextSteps(
+  slug: string,
+  missing?: { bin: string; install: string },
+): string {
+  const warn = missing
+    ? `agentproto: ⚠ \`${missing.bin}\` is not on PATH. The '${slug}' adapter needs it. Install it: ${missing.install}\n`
+    : ""
+  return (
+    warn +
+    "Next:\n" +
+    "  agentproto serve         start the daemon (leave it running in its own terminal)\n" +
+    "  agentproto auth --help   give the agent a credential (API key or subscription)\n" +
+    "  agentproto doctor        check what works and what is missing\n"
+  )
+}
+
+/** The harness CLI `slug` drives, when it is NOT on PATH; else undefined. */
+async function missingCompanionCli(
+  slug: string,
+): Promise<{ bin: string; install: string } | undefined> {
+  const companion = COMPANION_CLIS[slug]
+  if (!companion) return undefined
+  return (await binOnPath(companion.bin)) ? undefined : companion
+}
+
+export async function runInstall(
+  args: readonly string[],
+  /** `nextSteps: false` drops the closing "Next:" lines (the setup wizard
+   *  prints its own next steps). */
+  opts: { nextSteps?: boolean } = {},
+): Promise<number> {
+  const showNext = opts.nextSteps !== false
   // Print a combined usage for all three flag surfaces — the slug decides
   // which parser (and which flag set) actually applies below, so `--help`
   // must show all of them, labelled by surface.
@@ -195,7 +244,13 @@ export async function runInstall(args: readonly string[]): Promise<number> {
   } catch (err) {
     if (!isMissingAdapterPackageError(err, slug)) throw err
     const catalogEntry = CATALOG.find((e) => e.slug === slug)
-    if (!catalogEntry?.packageName) throw err
+    if (!catalogEntry?.packageName) {
+      // Not installed AND not in the bundled catalog: almost always a typo.
+      // A short message with the known slugs, not a stack trace telling the
+      // user to `npm i -g` a package that does not exist.
+      process.stderr.write(unknownAdapterSlugMessage(slug))
+      return 2
+    }
 
     if (values["dry-run"]) {
       process.stdout.write(
@@ -229,6 +284,9 @@ export async function runInstall(args: readonly string[]): Promise<number> {
     process.stderr.write(
       `agentproto install: adapter '${slug}' declares no install steps.\n`
     )
+    if (showNext && !values["dry-run"]) {
+      process.stdout.write(installNextSteps(slug, await missingCompanionCli(slug)))
+    }
     return 0
   }
 
@@ -314,6 +372,9 @@ export async function runInstall(args: readonly string[]): Promise<number> {
     if (setupCode !== 0) return setupCode
   }
 
+  if (showNext && !values["dry-run"]) {
+    process.stdout.write(installNextSteps(slug, await missingCompanionCli(slug)))
+  }
   return 0
 }
 

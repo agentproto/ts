@@ -25,6 +25,23 @@ export function pickHarness(agentChecks: readonly StepCheck[]): string | null {
   return PREFERRED_HARNESSES.find((s) => usable.includes(s)) ?? usable[0] ?? null
 }
 
+/**
+ * Why no test session is offered (no harness passed its checks), with the
+ * fix of each harness that is almost ready (e.g. Claude Code without
+ * `claude` on PATH), or the install command when none is installed.
+ */
+export function firstRunBlockedReason(agentChecks: readonly StepCheck[]): string {
+  const fixes = agentChecks
+    .filter((c) => c.status !== "ok" && c.status !== "skipped" && c.fix)
+    .map((c) => `  ${c.title}: ${c.detail ?? "not ready"} → ${c.fix}`)
+  const lines = [
+    "No test session: no agent harness is ready to run here yet.",
+    ...(fixes.length > 0 ? fixes : ["  Install one: agentproto install claude-code"]),
+    "Then give it a credential (see `agentproto auth --help`) and run `agentproto setup` again.",
+  ]
+  return lines.join("\n")
+}
+
 export const firstRunStep: OnboardingStep = {
   id: "first-run",
   title: "First run",
@@ -35,6 +52,11 @@ export const firstRunStep: OnboardingStep = {
     return entry?.status === "ok"
       ? [{ id: "first-run.session", title: "Test session", status: "ok", detail: `passed ${entry.at}` }]
       : [{ id: "first-run.session", title: "Test session", status: "warn", detail: "not run yet" }]
+  },
+  async noActionReason(checks, ctx, previous) {
+    if (checks.every((c) => c.status === "ok")) return null
+    const agentChecks = previous.get("agents") ?? (await agentsStep.detect(ctx))
+    return pickHarness(agentChecks) ? null : firstRunBlockedReason(agentChecks)
   },
   async plan(checks, ctx, previous) {
     if (checks.every((c) => c.status === "ok")) return []

@@ -23,6 +23,7 @@ import {
   httpGetJson,
   httpDelete,
   humaniseDelta,
+  describeDaemonError,
 } from "./_daemon-helpers.js"
 
 const USAGE = `agentproto sentinel — watch GitHub subjects (or another session's lifecycle), deliver events into a session's inbox
@@ -315,7 +316,7 @@ async function runRm(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto sentinel rm: no sentinel "${id}" — try \`agentproto sentinel list\`\n`)
       return 2
     }
-    process.stderr.write(`agentproto sentinel rm: ${msg}\n`)
+    process.stderr.write(`agentproto sentinel rm: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -374,7 +375,7 @@ async function runStatus(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto sentinel status: no sentinel "${id}" — try \`agentproto sentinel list\`\n`)
       return 2
     }
-    process.stderr.write(`agentproto sentinel status: ${msg}\n`)
+    process.stderr.write(`agentproto sentinel status: ${describeDaemonError(msg)}\n`)
     return 1
   }
 

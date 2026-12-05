@@ -13,6 +13,7 @@ import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
+  describeDaemonError,
   formatHttpError,
   httpDelete,
   httpGetJson,
@@ -120,5 +121,54 @@ describe("httpGetJson — abort signal", () => {
     setTimeout(() => controller.abort(), 10)
 
     await expect(pending).rejects.toMatchObject({ name: "AbortError" })
+  })
+})
+
+describe("describeDaemonError — readable daemon errors", () => {
+  // What the daemon returns today for `sessions start claude-code` with no
+  // credential: the driver's multi-line hint wrapped in `agent_start: spawn
+  // failed — [<code> at <path>]`, inside a JSON body.
+  const HINT =
+    "agent-cli 'claude-code': no billing credential configured. Set up one of:\n" +
+    "  1. Subscription (Claude Pro/Max): install Claude Code, then run `agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth`.\n" +
+    "  2. API key: run `agentproto auth provider set anthropic <api-key> --harness claude-code`.\n" +
+    "API keys exported in your shell are never used."
+  const RAW = formatHttpError(
+    500,
+    JSON.stringify({
+      error: "agent_spawn_failed",
+      message: `agent_start: spawn failed — [missing_auth_credential at opts.auth.credential] ${HINT}`,
+    }),
+  ).message
+
+  it("prints the message first, unescaped, with no JSON and no leading HTTP status", () => {
+    const out = describeDaemonError(RAW)
+    expect(out.startsWith("agent-cli 'claude-code': no billing credential configured.")).toBe(true)
+    expect(out).not.toContain('{"error"')
+    expect(out).not.toContain('\\"')
+    expect(out).toContain("\n  1. Subscription")
+    expect(out).toContain("\n  2. API key")
+  })
+
+  it("keeps the error codes and the status visible on a trailing line", () => {
+    expect(describeDaemonError(RAW)).toBe(
+      `${HINT}\n  (agent_spawn_failed, missing_auth_credential, HTTP 500)`,
+    )
+  })
+
+  it("renders a plain daemon error as its message plus code and status", () => {
+    const raw = formatHttpError(404, JSON.stringify({ error: "unknown_adapter", message: "no adapter 'nope'." })).message
+    expect(describeDaemonError(raw)).toBe("no adapter 'nope'.\n  (unknown_adapter, HTTP 404)")
+  })
+
+  it("reads a typed `{error:{code}}` payload's code", () => {
+    const raw = formatHttpError(409, JSON.stringify({ error: { code: "box_gone" }, message: "the box is gone." })).message
+    expect(describeDaemonError(raw)).toBe("the box is gone.\n  (box_gone, HTTP 409)")
+  })
+
+  it("leaves anything else unchanged", () => {
+    expect(describeDaemonError("HTTP 404: not found")).toBe("HTTP 404: not found")
+    expect(describeDaemonError('HTTP 404: {"error":"no_such_session"}')).toBe('HTTP 404: {"error":"no_such_session"}')
+    expect(describeDaemonError("connect ECONNREFUSED 127.0.0.1:1")).toBe("connect ECONNREFUSED 127.0.0.1:1")
   })
 })
