@@ -1,5 +1,38 @@
 # @agentproto/adapter-mastra-agent
 
+## 0.8.11
+
+### Patch Changes
+
+- Updated dependencies [dcb57e2]
+- Updated dependencies [433736f]
+- Updated dependencies [cc32ec4]
+- Updated dependencies [5a4953d]
+- Updated dependencies [981a662]
+- Updated dependencies [a77f252]
+- Updated dependencies [a9c5361]
+- Updated dependencies [151bc76]
+- Updated dependencies [79207f7]
+- Updated dependencies [2fafc42]
+- Updated dependencies [6d4b5a0]
+- Updated dependencies [7408112]
+- Updated dependencies [f33304f]
+- Updated dependencies [0b9637c]
+- Updated dependencies [a3ab2ab]
+- Updated dependencies [3ac22a2]
+- Updated dependencies [805a8cb]
+- Updated dependencies [fe5c22d]
+- Updated dependencies [190573b]
+- Updated dependencies [d77f2c8]
+- Updated dependencies [0989bd4]
+- Updated dependencies [142d66a]
+- Updated dependencies [424a8a1]
+- Updated dependencies [6ea03a8]
+- Updated dependencies [a2abe08]
+- Updated dependencies [a27d228]
+  - @agentproto/runtime@6.12.0
+  - @agentproto/harness@4.5.1
+
 ## 0.8.10
 
 ### Patch Changes

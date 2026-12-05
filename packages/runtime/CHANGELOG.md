@@ -1,5 +1,68 @@
 # @agentproto/runtime
 
+## 6.12.0
+
+### Minor Changes
+
+- 433736f: Approvals no longer stay pending forever, and the operator can clear a stale one. A request without `expiresAt` now gets `requestedAt` + `approvals.defaultTtlMs` (new owner-only config key, default 7 days, 0 turns it off); an explicit `expiresAt` always wins. Behaviour change: approvals already stored without `expiresAt` are treated the same way, so a pending one older than the lifetime expires on its next read, through the usual lazy expiry (an `approval:expired` event, no signature, no decision). `POST /approvals/:id/cancel` now lets the local operator cancel any pending approval, including one a session requested (it used to answer `not_requester`), and accepts an optional `reason` (at most 500 characters, else `400 invalid_reason`) stored as `cancelReason` and carried by the `approval:cancelled` event and the audit entry. A request carrying an approval link token is refused on that route. A session's `approval_cancel` and every `consume` keep their same-requester rule. `ApprovalsEngine.cancel` takes `reason` and `operatorOverride` options, and `createApprovalsEngine` a `defaultTtlMs` option.
+- cc32ec4: An approval now records the session it is asked for, as `originSessionId`, so a decision page can lead the human back to that conversation. A session that calls `approval_request` always gets its own id (the tool takes no such argument, and the engine ignores one for a session requester). A producer calling `POST /approvals` on behalf of a session passes `originSessionId` in the body: a malformed id is refused with `400 invalid_origin_session`, and a session the daemon does not know with `400 unknown_origin_session`. `requestedBy` is unchanged (an HTTP request stays `{ operator: true }`, which alone may consume or cancel it). The field is returned by `GET /approvals/:id`, an approval link's read, `approval_get` and the approval card lists, and becomes the REACH message's `source.sessionId`. The daemon also freezes the origin chain of that session as `origin` (its `parentSessionId`, its lineage's `rootSessionId`, the `workflow: { id, runId }` it runs for, the `cron: { id }` that spawned it), resolved from the sessions registry at request time and never read from the request body; `createApprovalsEngine` takes a `resolveOrigin` option for it, and `resolveApprovalOrigin` is exported. Older records have neither field. A bundled app TOOL.md CLI driver called by a session now also receives `AGENTPROTO_CALLER_SESSION_ID` when it lists that name in `sandbox.env.pass`, the env twin of the `x-agentproto-caller-session` header an app's loopback MCP server already receives.
+- 151bc76: Delete revoked pairings outright.
+
+  - `PairingRegistry.revoke(idOrName, { force: true })` keeps no tombstone; on an already revoked pairing it deletes the tombstone. New `purgeRevoked(idOrName?)` drops one or every tombstone at once. Either way the rendezvous connections the tombstone kept open close immediately.
+  - Daemon: `DELETE /pairings/:fingerprint?force=1` and `POST /pairings/purge-revoked` (`{ target? }`); the `pair_revoke` tool takes `force`.
+  - CLI: `agentproto pair revoke <fp|name> --force` and `agentproto pair purge --revoked [<fp|name>]`.
+
+- a2abe08: The MCP Skills extension now filters by caller, using the AIP-53 access classes. An imported skill carries an optional `access` (`read`, `write` or `approve`, set with `skill_import {access}` or in `imported-skills.json`); no `access` means `read`, so skills already imported keep being served to every caller. On `/mcp`, `skills/list`, `skills/get` and `resources/read` of `skill://` files serve a `write` or `approve` skill only to a session whose AGENT.md lists `skill.<name>` in the `allow` of its `agentproto` tools item. A session deny grant on `agentproto/skill.<name>` hides the skill whatever its class. A `skill.<name>` entry never scopes the session's daemon tools: it is dropped from the gateway `allowTools`/`denyTools`, and an item made only of skill names (an `allow` of skills, or a `deny` of skills with no `allow`) is neutral for tool admission: it neither widens nor narrows what other items admit, and an agent with no other tools item keeps all its tools. A skill the caller may not see is absent from the list, and get/read answer as for an unknown name. `createSkillsCatalog` takes `caller` and `callerFilter` options; `registerServedSkills` defaults to `aip53SkillFilter`.
+- a27d228: Webhook subscriptions now carry the same cursor as `events/poll` and `events/stream`, and can be replayed from it.
+
+  Each delivered envelope and each `events/subscribe` answer holds a cursor in the poll format: a watermark that never passes a delivery still pending or dead after its retries. Subscribing (or refreshing) with a cursor from any mode replays the journal after it through the outbox, in order and under the original event ids, so a receiver that dedups by id sees no duplicates. A refresh with an old cursor does not resend what was delivered. The binding is stored next to the journal and survives a restart. Event types without a journal keep `cursor: null`.
+
+### Patch Changes
+
+- dcb57e2: Warn when an app declares a `data` block but none of its scripts read `AGENTPROTO_APP_DATA_DIR`.
+
+  An app whose scripts compute their own data folder keeps writing to the old place after its data dir is relocated. `agentproto app validate` now reports a warning for it, and `app_install` adds it to the install warnings. Nothing is blocked; apps without scripts are not flagged.
+
+- 981a662: A cron prompt job that fires while its target session is mid-turn no longer drops the tick. The prompt is queued and delivered when the turn ends, with a per-slot dedupe key so one slot never queues twice, and the run is recorded as "tick queued". A job that auto-pauses now tells the session its prompt targets when it has no owner session, instead of staying silent.
+- a77f252: Align the approvals HTTP handler test with the operator cancel: `POST /approvals/:id/cancel` now always passes `operatorOverride: true` to the engine.
+- a9c5361: The `go-free` and `free-sonnet` model-role presets now point at the OpenCode Go free model that the catalog currently lists (`opencode-go/beam-contributor`); the preset test checks the catalog price instead of a `-free` id suffix.
+- 79207f7: Add an opt-in cross-implementation interop check of the MCP Events extension (SEP-3415 / AIP-76): a raw 2026-07-28 JSON-RPC client (`probe.mjs`) against a FastMCP server, plus a FastMCP client (`fm_client.py`) against the daemon's `/mcp`. Test-only; skipped unless `FASTMCP_EVENTS_PYTHON` points at a Python with `fastmcp_events` installed.
+- 2fafc42: Add direct unit tests for the approvals HTTP handler (route dispatch, body
+  validation, web_click and adapter decide gates, link mode, error mapping) and
+  for the pure helpers of the modern human gate (client elicitation capabilities,
+  secret guides, flat form schema validation/coercion, approval URL building,
+  elicit-result parsing, and the subtree / self-approval boundary).
+- 6d4b5a0: Add direct unit tests for pure helpers that were previously exercised only indirectly through full HTTP/workflow runs: the A2A task builders (`negotiateVersion`, `resolveExposedSkill`, `buildTask`, `buildWorkflowTask`, `mapAppArtifact`, `unwrapToolResult`), `stageValidateVerdict`'s state/approval/counter/audit branches, and `reviewLedgerView`'s filter, range resolution, subtree expansion, running rows and compact projection. Test-only.
+- 7408112: Internal refactor, no behavior change: move the pluggable adapter contract types (`AgentAdapterResolver`, `AdapterListEntry`, `AdapterCapabilitiesLister`, `AgentAdapterInstaller`, `CatalogModelsLister`, …) out of `http-server.ts` into `http-adapter-types.ts`, and the bearer auth options and helpers (`AuthOptions`, `AuthSource`, `bearerTokenMatches`, `bearerFromHeader`) into `http-auth.ts`. All names stay re-exported from `http-server.ts`.
+- f33304f: Internal refactor, no behavior change: move the app UI serving routes (`/apps/:appId/ui` page, web manifest and icons, UI assets, iframe-embed checks, external blobs, store redirect helpers) out of `http-server.ts` into `http-app-ui.ts`. The public names stay re-exported from `http-server.ts`.
+- 0b9637c: Internal refactor, no behavior change: move the inbound push ingress handlers (`journaledInbound`, `handleNativeInbound`, `handleProviderInbound`) out of `http-server.ts` into `http-inbound.ts`, and the request-body readers (`readJsonBody`, `readBoundedJson`, `readRawBody`) into `http-request-body.ts`.
+- a3ab2ab: Internal refactor, no behavior change: move the `WS /sessions/:id/pty` bridge (`rejectUpgrade`, `handlePtyWebSocket`, the PTY backpressure helpers) out of `http-server.ts` into `http-pty-websocket.ts`, and the session streaming helpers (`deliverRecordsExactlyOnce`, the AI UI message stream writer, transcript seq/record readers, `sendJsonNegotiated`) into `http-session-streams.ts`. The public names stay re-exported from `http-server.ts`.
+- 3ac22a2: Internal refactor, no behavior change: move the `RuntimeHttpServerOptions` interface out of `http-server.ts` into `http-server-options.ts`. It stays re-exported from `http-server.ts`.
+- 805a8cb: Internal refactor, no behavior change: move the HTTP spawn-body mapping (`buildSpawnSessionHttpArgs`, its per-field parsers and the spawn-failure status table) out of `http-server.ts` into `http-spawn-args.ts`, and the JSON record guards into `http-json-guards.ts` (`buildSpawnSessionHttpArgs` stays re-exported from `http-server.ts`).
+- fe5c22d: Internal refactor, no behavior change: move the `SessionDescriptor` interface out of `sessions.ts` into `session-descriptor.ts`. It stays re-exported from `sessions.ts`.
+- 190573b: Internal refactor, no behavior change: move the session env/header/meta constants (`SESSION_ID_ENV`, `WORKSPACE_SLUG_ENV`, `CALLER_SESSION_ID_HEADER`, …) out of `sessions.ts` into `session-env.ts`, and the session kind/status/phase types with `SessionNotAliveError`, `SessionRetiredError` and `retiredErrorWire` into `session-errors.ts`. All names stay re-exported from `sessions.ts`.
+- d77f2c8: Internal refactor, no behavior change: move the prompt queue and messaging types and helpers (`QueuedPrompt`, `EnqueuePromptResult`, prompt tickets, `previewPrompt`, `promptOriginLabel`, inbox and dedupe bounds, `migratePendingChildNotices`, `pendingPromptViews`) out of `sessions.ts` into `session-prompt-queue.ts`. The public names stay re-exported from `sessions.ts`.
+- 0989bd4: Internal refactor, no behavior change: move the in-place resume eligibility and restart-policy helpers and types (`isResumable`, `canResume`, `isProviderBoxSession`, `MAX_RESUME_ATTEMPTS`, `ResumeDisabledError`, `RestartPolicy`, `SANDBOX_GONE_DEFAULT_RESTART_POLICY`, the eager resume and retirement outcome types) out of `sessions.ts` into `session-resume.ts`. The public names stay re-exported from `sessions.ts`.
+- 142d66a: Internal refactor, no behavior change: move the `AgentStreamEvent` type and its pure stream-event helpers out of `sessions.ts` into `session-stream-event.ts` (re-exported from `sessions.ts`).
+- 424a8a1: Internal refactor, no behavior change: move `SessionSummary`, `toSessionSummary`, `isShellOnlyRow` and `stampHarness` out of `sessions.ts` into `session-summary.ts`. The public names stay re-exported from `sessions.ts`.
+- 6ea03a8: Internal refactor, no behavior change: move the bracketed-paste helpers, `hasVisiblePaint`, ANSI stripping and the heuristic clarifying-question detector out of `sessions.ts` into `session-terminal-output.ts` (re-exported from `sessions.ts`).
+- Updated dependencies [dcb57e2]
+- Updated dependencies [a9c5361]
+- Updated dependencies [5a4953d]
+- Updated dependencies [ee3f36d]
+- Updated dependencies [151bc76]
+- Updated dependencies [4d43dd6]
+- Updated dependencies [a27d228]
+  - @agentproto/app@2.10.1
+  - @agentproto/model-catalog@0.17.3
+  - @agentproto/harness@4.5.1
+  - @agentproto/mcp-app-host@0.2.3
+  - @agentproto/pairing-host@0.6.0
+  - @agentproto/sentinel@0.9.0
+  - @agentproto/apps@0.29.1
+  - @agentproto/providers-store@0.4.13
+  - @agentproto/inference-endpoint@1.0.12
+
 ## 6.11.0
 
 ### Minor Changes

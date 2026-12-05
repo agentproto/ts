@@ -1,5 +1,63 @@
 # @agentproto/cli
 
+## 1.43.0
+
+### Minor Changes
+
+- 151bc76: Delete revoked pairings outright.
+
+  - `PairingRegistry.revoke(idOrName, { force: true })` keeps no tombstone; on an already revoked pairing it deletes the tombstone. New `purgeRevoked(idOrName?)` drops one or every tombstone at once. Either way the rendezvous connections the tombstone kept open close immediately.
+  - Daemon: `DELETE /pairings/:fingerprint?force=1` and `POST /pairings/purge-revoked` (`{ target? }`); the `pair_revoke` tool takes `force`.
+  - CLI: `agentproto pair revoke <fp|name> --force` and `agentproto pair purge --revoked [<fp|name>]`.
+
+### Patch Changes
+
+- dcb57e2: Warn when an app declares a `data` block but none of its scripts read `AGENTPROTO_APP_DATA_DIR`.
+
+  An app whose scripts compute their own data folder keeps writing to the old place after its data dir is relocated. `agentproto app validate` now reports a warning for it, and `app_install` adds it to the install warnings. Nothing is blocked; apps without scripts are not flagged.
+
+- 0d044d0: Internal refactor: move the Linux (systemd --user / pidfile fallback) branch of `agentproto daemon` into `commands/daemon/linux.ts`. No behavior change.
+- 061b644: Internal refactor: move the Windows (Task Scheduler / Startup-folder fallback) branch of `agentproto daemon` into `commands/daemon/windows.ts`. No behavior change.
+- 5a4953d: Clearer messages on a first run.
+
+  - A daemon error is printed as its message, with the error code and HTTP status on a second line, instead of the raw `HTTP 500: {"error":…}` JSON body. `--json` output is unchanged.
+  - The missing-credential error for claude-code lists the two ways to fix it (subscription or API key) with the exact commands, in order.
+  - `agentproto` with an unknown argument prints the error and points to `agentproto --help` instead of the full usage. The usage starts with a short "New here?" block naming `agentproto setup` and `agentproto doctor`.
+  - `agentproto install <unknown slug>` prints the known adapters instead of a stack trace.
+  - `agentproto adapters list` no longer warns about the browser adapters that ship with the CLI.
+  - `doctor`, `setup` and `auth discover` no longer print the macOS `security: … could not be found in the keychain` line when no Claude Code login exists.
+  - `agentproto auth --help` says what the verb manages (provider API keys, auth profiles, host login) and opens with the two first-run credential commands. A test checks that `--help` on every `auth profile` sub-verb prints before any stdin or keychain read.
+  - `agentproto install <adapter>` ends with "Next:" lines (`agentproto serve`, `agentproto auth --help`, `agentproto doctor`) and, for claude-code, warns when `claude` is not on PATH with the same fix command as `doctor`.
+  - `agentproto setup`: when the first-run test session is not offered, the "First run" step says why (no harness ready) and gives the fix, instead of "Nothing to change automatically here".
+  - The credential hints of `agentproto run` and `agentproto adapters list` give the same commands as the missing-credential error, instead of `claude setup-token` alone.
+
+- 4eb30cc: Internal refactor: move the `AGENTPROTO_JOIN` box-side wiring and the rendezvous dialer of `agentproto serve` into `commands/serve/join.ts`, and its env-over-config interval resolvers into `commands/serve/env-resolvers.ts`. No behavior change.
+- 69fee68: Internal refactor: move `agentproto sessions mirror` and the interactive session attach (SSE and PTY) into `commands/sessions/attach.ts`. No behavior change.
+- 2247c4f: Internal refactor: move the `agentproto sessions --watch` dashboard pane rendering (sidebar, DETAIL pane, ANSI width helpers) into `commands/sessions/detail-render.ts`. No behavior change.
+- 5485e7c: Internal refactor: move `agentproto sessions export` and `agentproto sessions story` into `commands/sessions/export.ts`. No behavior change.
+- 52b98c7: Internal refactor: move `agentproto sessions checkpoint`, `handoff` and `migrate` into `commands/sessions/handoff.ts`. No behavior change.
+- 618527a: Internal refactor: move `agentproto sessions restart` and the dashboard inline restart into `commands/sessions/restart.ts`. No behavior change.
+- 7d99102: Internal refactor: move the `agentproto sessions` list-table and status-badge rendering into `commands/sessions/table.ts`. No behavior change.
+- a1a7d6a: Internal refactor: move `agentproto sessions wait` (single, multi-session and policy waits) into `commands/sessions/wait.ts`. No behavior change.
+- cfec9e3: Rewrite the README quick start: one first-run path from `npm i -g @agentproto/cli` to a first session.
+
+  The README now lists the prerequisites (Node 20.9 or newer, and the `claude` binary, which `agentproto install claude-code` does not install), puts `agentproto setup` and `agentproto doctor` first, and gives the exact commands that give claude-code a credential (an API key with `agentproto auth provider set anthropic`, or a Claude subscription through `defaults.harnesses.claude-code.auth`). The verb table matches `agentproto --help` again: `plugins` is gone, `adapters`, `doctor`, `harness`, `remote`, `devices` and `help` are listed.
+
+- 564fb76: Add direct tests for the `agentproto doctor` hook-PATH check (`commands/doctor-hook-path.ts`): the login-shell lookup success, the warn path with an export line and an absolute-path proposal, the warn path when the binary resolves nowhere, quoting of paths with spaces, and the no-settings / no-bare-hook-command short circuits. Test-only.
+- Updated dependencies [dcb57e2]
+- Updated dependencies [a9c5361]
+- Updated dependencies [5a4953d]
+- Updated dependencies [151bc76]
+- Updated dependencies [4d43dd6]
+- Updated dependencies [a27d228]
+  - @agentproto/app@2.10.1
+  - @agentproto/model-catalog@0.17.3
+  - @agentproto/harness@4.5.1
+  - @agentproto/pairing-host@0.6.0
+  - @agentproto/sentinel@0.9.0
+  - @agentproto/apps@0.29.1
+  - @agentproto/inference-endpoint@1.0.12
+
 ## 1.42.0
 
 ### Minor Changes

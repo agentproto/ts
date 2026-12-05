@@ -1,5 +1,12 @@
 # @agentproto/apps
 
+## 0.29.1
+
+### Patch Changes
+
+- Updated dependencies [dcb57e2]
+  - @agentproto/app@2.10.1
+
 ## 0.29.0
 
 ### Minor Changes
