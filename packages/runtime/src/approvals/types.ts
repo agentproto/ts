@@ -54,6 +54,19 @@ export interface ApprovalWakeTarget {
  *  has no `reach.routes`. */
 export type ApprovalReachOption = false | { urgency: "now" | "normal" | "digest" }
 
+/** The origin chain of an approval's `originSessionId`. */
+export interface ApprovalOrigin {
+  /** The origin session's direct parent (its spawner). */
+  parentSessionId?: string
+  /** The top of its lineage, when that is not the session itself. */
+  rootSessionId?: string
+  /** The workflow run whose step session it is, or descends from. */
+  workflow?: { id: string; runId?: string }
+  /** The cron job that spawned it, or an ancestor. No run id: a cron run is
+   *  recorded only once the run is over. */
+  cron?: { id: string }
+}
+
 export interface ApprovalDecisionRecord {
   decision: "approved" | "denied"
   channel: ApprovalChannel
@@ -80,6 +93,19 @@ export interface ApprovalRecord {
   payloadHash: string
   status: ApprovalStatus
   requestedBy: ApprovalRequester
+  /** The session this approval is asked FOR, so a decision page can lead
+   *  the human back to that conversation. A session requester's own id when
+   *  a session opened it; the session a producer named (`POST /approvals`
+   *  `originSessionId`) when an app opened it on a session's behalf. Purely
+   *  informational: `requestedBy` alone decides who may consume or cancel.
+   *  Absent when no session is involved, and on every older record. */
+  originSessionId?: string
+  /** What the daemon knew about `originSessionId` when the request was
+   *  made (its lineage, the workflow or cron it runs for), resolved from the
+   *  sessions registry and frozen. Never taken from a caller. Absent when
+   *  there is nothing beyond the session itself, and on every older
+   *  record. See `approvals/origin.ts`. */
+  origin?: ApprovalOrigin
   /** Opt-in: re-prompt this session or agent when a human decides. */
   wake?: ApprovalWakeTarget
   taskId?: string

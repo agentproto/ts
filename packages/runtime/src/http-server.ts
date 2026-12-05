@@ -6624,6 +6624,9 @@ export async function startHttpServer(
               : {}),
             linkActorIds: opts.approvalsHumanTelegramIds ?? [],
             ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}),
+            ...(opts.sessions
+              ? { sessionExists: (id: string) => opts.sessions?.get(id) !== undefined }
+              : {}),
           })
           if (handled) return
         }

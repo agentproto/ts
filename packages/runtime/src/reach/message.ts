@@ -15,7 +15,10 @@ export function approvalDedupeKey(approvalId: string): string {
 }
 
 export function buildApprovalReachMessage(record: ApprovalRecord): ReachMessage {
-  const sessionId = "sessionId" in record.requestedBy ? record.requestedBy.sessionId : undefined
+  // The session asked for: the recorded origin (an app relaying for a
+  // session), else the requesting session of an older record.
+  const sessionId =
+    record.originSessionId ?? ("sessionId" in record.requestedBy ? record.requestedBy.sessionId : undefined)
   return {
     ...reachContentFromPreview(record.preview, record.title),
     intent: "ask",
