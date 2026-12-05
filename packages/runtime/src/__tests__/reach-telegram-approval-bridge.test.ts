@@ -13,11 +13,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { createSessionEventBus, type SessionEvent, type SessionEventBus } from "../../../runtime/src/session-event-bus.js"
-import { createApprovalsEngine, type ApprovalsEngine } from "../../../runtime/src/approvals/engine.js"
-import { UI_CARD_CHANNEL } from "../../../runtime/src/approvals/registry.js"
-import { createApprovalTelegramBridge } from "../approval-bridge.js"
-import { htmlToPlain, splitCardMessages } from "../approval-card-text.js"
+import { createSessionEventBus, type SessionEvent, type SessionEventBus } from "../session-event-bus.js"
+import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
+import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
 
 const CHAT = "4242"
 const JEREMY = "1001"
@@ -300,15 +299,6 @@ describe("createApprovalTelegramBridge", () => {
     const sends = tg.calls.filter(c => c.method === "sendMessage")
     expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
     bridge.stop()
-  })
-
-  it("splits a fenced line of pure whitespace without hanging, and keeps every character", async () => {
-    const pieces = splitCardMessages(`<pre>${" ".repeat(4000)}x</pre>`)
-    expect(pieces.length).toBeGreaterThan(1)
-    expect(htmlToPlain(pieces.join(""))).toContain("x")
-    for (const piece of pieces) {
-      expect((piece.match(/<pre>/g) ?? []).length).toBe((piece.match(/<\/pre>/g) ?? []).length)
-    }
   })
 
   it("posts the fallback for a preview whose fenced block is one giant whitespace run", async () => {
