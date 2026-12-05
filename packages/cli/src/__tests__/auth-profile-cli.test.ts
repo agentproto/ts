@@ -502,6 +502,65 @@ describe("agentproto auth — subcommand help", () => {
   }
 })
 
+describe("agentproto auth — help is instant", () => {
+  // A first-time user ran `agentproto auth profile create --help` and saw
+  // nothing until the command was killed. --help/-h must print before any
+  // stdin, keychain or network read: stdin here is a stream that never ends,
+  // so a read would hang the test instead of returning.
+  for (const sub of [
+    "create",
+    "list",
+    "rm",
+    "import",
+    "set-models",
+    "set-enabled",
+    "refresh-models",
+  ]) {
+    for (const flag of ["--help", "-h"]) {
+      it(`profile ${sub} ${flag} prints usage without reading stdin or the keychain`, async () => {
+        const never = new PassThrough()
+        setSecretInputStream(never)
+        const read = vi.spyOn(KeychainStore.prototype, "read").mockResolvedValue(undefined)
+        const { out, restore } = capture()
+        try {
+          const code = await runAuth(["profile", sub, flag])
+          expect(code).toBe(0)
+        } finally {
+          restore()
+          setSecretInputStream(undefined)
+        }
+        expect(out.join("")).toContain("agentproto auth —")
+        expect(read).not.toHaveBeenCalled()
+      })
+    }
+  }
+})
+
+describe("agentproto auth --help — title and first run", () => {
+  it("says what the verb manages, not only host login", async () => {
+    const { out, restore } = capture()
+    const code = await runAuth(["--help"])
+    restore()
+    expect(code).toBe(0)
+    const first = out.join("").split("\n")[0]
+    expect(first).toBe(
+      "agentproto auth — credentials: provider API keys, auth profiles, host login tokens",
+    )
+  })
+
+  it("names the two first-run commands of the missing-credential message", async () => {
+    const { out, restore } = capture()
+    await runAuth(["--help"])
+    restore()
+    const text = out.join("")
+    expect(text).toContain("First run:")
+    expect(text).toContain("agentproto auth provider set anthropic <api-key> --harness claude-code")
+    expect(text).toContain(
+      "agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth",
+    )
+  })
+})
+
 describe("agentproto auth profile import", () => {
   it("rejects an unknown origin before any store write", async () => {
     const { writes } = spyOnKeychain()
