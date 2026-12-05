@@ -55,9 +55,11 @@ describe("DaemonUpstream", () => {
     const lines: string[] = []
     const up = new DaemonUpstream("http://127.0.0.1:1/mcp", "daemon-url", {}, 20, l => lines.push(l))
     expect(await up.probeOnce()).toBe(false)
-    expect(lines).toHaveLength(1)
-    expect(lines[0]!.startsWith("agentproto mcp-bridge: failed to connect to daemon at daemon-url, ")).toBe(true)
-    expect(lines[0]!.endsWith("Is the daemon running? Start it: agentproto serve")).toBe(true)
+    // The transport may also log its own error line first; the probe's
+    // verdict is the "failed to connect" line.
+    const verdict = lines.find(l => l.startsWith("agentproto mcp-bridge: failed to connect to daemon at daemon-url, "))
+    expect(verdict).toBeDefined()
+    expect(verdict!.endsWith("Is the daemon running? Start it: agentproto serve")).toBe(true)
   })
 })
 
