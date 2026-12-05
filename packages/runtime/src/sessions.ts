@@ -38,7 +38,7 @@ import type { PrFooterState } from "./pr-provenance-stamp.js"
 import { computeAgentRoleRefresh, renderRoleUpdateNotice } from "./agent-role-refresh.js"
 import type { AgentManifestRefError } from "./spawn-agent-manifest.js"
 import { encodeCloudSessionMeta, resolveCloudResumeId } from "@agentproto/cloud-agent"
-import { codexDesktopThreadId, createCodexDesktopWake, type CodexDesktopWakeOptions, type CodexDesktopWakeOutcome } from "./codex-desktop-wake.js"
+import { codexDesktopThreadId, createCodexDesktopWake, type CodexDesktopWakeOptions } from "./codex-desktop-wake.js"
 import {
   CONVERSATION_STORES,
   conversationTerminalSlugFor,
@@ -933,416 +933,70 @@ export interface SessionWatcherInfo {
   since: string
 }
 
-/** One event in a coalesced follow digest, as plain JSON. Everything
- *  `formatFollowDigest` needs is captured at classification time:
- *  identifiers plus the already-resolved excerpt text, so a merged digest
- *  never has to re-read a live session or its transcript after a restart. */
-export interface DigestEntry {
-  sessionId: string
-  event: string
-  ts: string
-  label?: string
-  cwd?: string
-  detail?: string
-  key?: string
-  boardId?: string
-  taskId?: string
-  awaitingInput?: boolean
-  empty?: boolean
-  /** `turn-end`: the agent acked its wake as an explicit no-op. */
-  silent?: boolean
-  /** `exited`: the source declared this success informational (fyi). */
-  fyi?: boolean
-  reason?: string
-  /** The level-3 pin this entry carried when it was produced. */
-  floor?: import("@agentproto/delivery").Floor
-  /** Already-resolved excerpt text for this event. */
-  text?: string
-}
-
-/** The persisted body of a follow digest queued behind a busy follower. */
-export interface QueuedDigest {
-  entries: DigestEntry[]
-  /** Events dropped by the merge cap, oldest first. */
-  omitted: number
-}
-
-/** One prompt waiting in `SessionDescriptor.promptQueue` — see that
- *  field's doc for the FIFO/force ordering contract. */
-export interface QueuedPrompt {
-  /** Stable id, assigned at queue time (by the HTTP layer for
-   *  `POST /sessions/:id/prompt`'s `queue` arm so the caller can echo it
-   *  straight back in the response, or minted here for any other
-   *  caller). Used by `removeQueuedPrompt` to cancel this one item
-   *  before it dispatches. */
-  id: string
-  /** Same shape `runAgentTurn`'s `message` parameter accepts — a raw
-   *  string or an ACP content block/array. */
-  message: unknown
-  /** ISO 8601 timestamp this item was queued. */
-  queuedAt: string
-  /** Same as `enqueuePrompt`'s `opts.source` — carried through to the
-   *  turn this item eventually becomes (transcript provenance). */
-  source?: string
-  /** Who/what queued this, for the AFTER-THE-FACT queue UI — DISTINCT
-   *  from `source` (transcript provenance). Set from `enqueuePrompt`'s
-   *  `opts.origin` at the enqueue site so a human session-operator, an
-   *  agent session (`agent_prompt`), and a child's report (`message_parent`)
-   *  are cleanly separable when someone inspects the queue later across a
-   *  daemon restart. Absent for legacy queued items — `promptOriginLabel`
-   *  falls back to `source`, then `"user"`. */
-  origin?: string
-  /** Set when this item is a typed inter-session message (`message_parent`,
-   *  …) rather than a prompt: the daemon-attested envelope. `message` then
-   *  only carries `envelope.text` (for `previewPrompt`); the turn is built
-   *  from the envelope — rendered as an `<agentproto-message>` tag, recorded
-   *  as a `session-message` transcript record, and coalesced with any
-   *  envelope items queued right behind it (never with a plain prompt). */
-  envelope?: SessionMessage
-  /** Opt-in (`enqueuePrompt` `opts.steer`): this item may be injected into
-   *  the target's RUNNING turn at the next safe point instead of waiting for
-   *  the turn to end — only when the agent advertises steering. Plain
-   *  (non-envelope), non-child prompts only. */
-  steer?: boolean
-  /** ISO 8601 deadline (`deliverWithin`): past it, the pending-prompt sweep
-   *  force-delivers this item per {@link deliverVia}. */
-  deliverBy?: string
-  /** How the sweep forces delivery at {@link deliverBy}: `steer` (inject,
-   *  else stay queued), `interrupt` (cancel the turn and run it now), or
-   *  `auto` (steer when the agent can, else interrupt). Default `auto`. */
-  deliverVia?: "auto" | "steer" | "interrupt"
-  /** ISO 8601 — when the staleness notice for this item was sent (once). */
-  staleNotifiedAt?: string
-  /** Items sharing a key collapse: a newer enqueue with the same key
-   *  replaces this item in place (message/envelope/queuedAt updated, id and
-   *  position kept). */
-  coalesceKey?: string
-  /** How many enqueues have collapsed into this item (absent ⇒ 1 — never
-   *  coalesced). Lets a queue UI show "x3". */
-  coalescedCount?: number
-  /** Retry-safe admission key that queued this item (`enqueuePrompt`'s
-   *  `opts.dedupeKey`). Retained on the item so a duplicate result can
-   *  echo its `queueId` while it still waits; a later coalesce-in-place
-   *  merge keeps the original item's key untouched. */
-  dedupeKey?: string
-  /** Follow-digest payload carried across a replace-in-place merge. Plain
-   *  JSON so it survives the promptQueue persist/restore round-trip. */
-  digest?: QueuedDigest
-}
-
-/** What `enqueuePrompt` resolved to — lets a caller (e.g. MCP `agent_prompt`)
- *  tell the user whether the prompt was delivered/started now or PARKED behind
- *  an in-flight turn. `queued: true` fires ONLY on the mid-turn queue arm
- *  (`opts.queue` true, session busy, no `interrupt`): the prompt sits in
- *  `promptQueue` and won't run until the current turn ends. Every other path —
- *  idle dispatch, an interrupt that redirected the live turn, a structured-
- *  question answer — resolves `queued: false`. */
-export interface EnqueuePromptResult {
-  /** Legacy: true ONLY when the prompt is parked in `promptQueue` (not yet
-   *  delivered). Prefer `delivery` / `pending`. */
-  queued: boolean
-  /** `delivered` — started as a turn (idle target, or an interrupt);
-   *  `steered` — injected into the running turn; `queued-mid-turn` — parked
-   *  until the current turn ends (or a steer / `deliverWithin` fires);
-   *  `duplicate`: a prompt with the same `dedupeKey` was already accepted
-   *  inside the window; nothing was delivered or queued.
-   *  `delivery` / `pending` are always set by the registry; optional here so
-   *  structural stand-ins that only know `queued` still type-check. */
-  delivery?: PromptDelivery
-  /** ISO 8601 delivery time, when already delivered. */
-  deliveredAt?: string
-  /** True while the prompt has NOT reached the target yet. */
-  pending?: boolean
-  /** Id of the parked item (`delivery: "queued-mid-turn"`). */
-  queueId?: string
-  /** `true` when a prompt with the same `dedupeKey` was already accepted
-   *  inside the window; nothing was delivered or queued. */
-  duplicate?: true
-}
-
-export type PromptDelivery = "delivered" | "steered" | "queued-mid-turn" | "duplicate"
-
-/**
- * Lifecycle of one prompt ticket (`enqueuePrompt`'s `opts.promptId`), the stable
- * handle a caller reserves for a prompt before it is accepted. Tickets are
- * observed through {@link SessionsRegistry.onPromptTicket}; an id that was
- * never passed as a ticket produces no event.
- *
- *  - `started`: the ticket's turn began (it left the queue, or was delivered at once).
- *  - `steered`: the ticket was injected into the turn already running; it ends with that turn.
- *  - `ended`: the turn the ticket belonged to ended (`interrupted` when it was cancelled).
- *  - `dropped`: the ticket left the queue, or was cancelled, without ever starting a turn
- *    (`superseded`: a first-turn reservation whose turn ran under its own ticket instead).
- */
-export type PromptTicketEvent =
-  | { type: "started"; sessionId: string; promptId: string }
-  | { type: "steered"; sessionId: string; promptId: string }
-  | { type: "ended"; sessionId: string; promptId: string; interrupted: boolean; reason?: string }
-  | {
-      type: "dropped"
-      sessionId: string
-      promptId: string
-      cause: "removed" | "cancelled" | "answered-question" | "dispatch-failed" | "superseded"
-    }
-
-/** Where a prompt ticket stands right now. `unknown` = never seen, already ended or dropped. */
-export type PromptTicketState = "queued" | "in-flight" | "unknown"
-
-/**
- * Short text preview of a queued `QueuedPrompt.message` (raw string OR an
- * ACP content block / array — the same shape `runAgentTurn`'s `message`
- * accepts). Flattens text out of content-block arrays and truncates to a
- * sane single line so a queue UI can show "what's waiting" without the
- * full payload. Shared by the daemon's `session_queue_list` verb + HTTP
- * route (the single producer), which the CLI and VS Code panel consume —
- * it lives here (not duplicated) so no consumer re-implements it.
- */
-export function previewPrompt(message: unknown, maxLength = 80): string {
-  let text: string
-  if (typeof message === "string") {
-    text = message
-  } else if (Array.isArray(message)) {
-    text = message
-      .map(block => textOfContentBlock(block))
-      .filter(Boolean)
-      .join("\n")
-  } else if (message !== null && typeof message === "object") {
-    text = textOfContentBlock(message)
-  } else {
-    text = ""
-  }
-  const single = text.replace(/\s+/g, " ").trim()
-  if (!single) return "[non-text content]"
-  return single.length > maxLength ? `${single.slice(0, maxLength - 1)}…` : single
-}
-
-/** Extract the human-readable text of a single ACP content block, or empty
- *  string when it has none (tool-use, images, results, …). */
-function textOfContentBlock(block: unknown): string {
-  if (block === null || typeof block !== "object") return ""
-  const b = block as { type?: unknown; text?: unknown; name?: unknown }
-  if (b.text !== undefined && typeof b.text === "string") return b.text
-  if (b.type === "text" && typeof (block as { text?: unknown }).text === "string") {
-    return (block as { text: string }).text
-  }
-  return ""
-}
-
-/**
- * Human-readable label for a queued item's origin — "who put this in the
- * queue". Blanks a code (`"user"`, `"agent:<sessionId>"`,
- * `"child:<sessionId>"`) into display text; falls back to `source`, then
- * `"user"` (the historical default for any item that predates `origin`).
- */
-export function promptOriginLabel(item: { source?: string; origin?: string }): string {
-  const code = item.origin ?? item.source ?? "user"
-  if (code === "user") return "user"
-  if (code.startsWith("agent:")) return `agent ${code.slice("agent:".length)}`
-  if (code.startsWith("child:")) return `child ${code.slice("child:".length)}`
-  return code
-}
-
-/** True for a turn a CHILD session authored (`message_parent` report or a
- *  `[child-crashed]` notice — `source:"child:<sessionId>"`). Such a turn is
- *  never matched as the answer to a structured question (only the human
- *  answers those) — a child whose report happens to read `keep-going` must
- *  not decide the parent's context-continuity prompt. */
-export function isChildPromptSource(source: string | undefined): boolean {
-  return source?.startsWith("child:") === true
-}
-
-/**
- * True for the runtime's OWN autocompact prompts (the compaction command
- * and the resume prompt that follows it). They never consume the pending
- * autocompact note: the compaction is the thing the note is about, and the
- * resume prompt already cites the transcript path and the lookup tools.
- */
-export function isRuntimeAutoCompactSource(source: string | undefined): boolean {
-  return source === "runtime:auto-compact" || source === "runtime:auto-compact-resume"
-}
-
-/** Source/origin stamped on notices migrated out of the retired
- *  `pendingChildCrashNotices` field — the sending child's id wasn't
- *  recorded there, only baked into the notice text. */
-export const LEGACY_CHILD_NOTICE_SOURCE = "child:legacy"
-
-/** Bound on `SessionDescriptor.inbox` (un-consumed messages). */
-export const INBOX_CAP = 200
-/** Absolute ceiling for the inbox when every entry is a protected
- *  (blocker/question) message — the soft cap may be exceeded up to here. */
-export const INBOX_HARD_CAP = INBOX_CAP * 2
-
-/** Bound on `SessionDescriptor.promptDedupe` (accepted prompt dedupe keys). */
-export const PROMPT_DEDUPE_MAX = 128
-
-/** Prompt dedupe keys older than this are ignored, and dropped on the next
- *  record (`SessionDescriptor.promptDedupe`). 24 hours. */
-export const PROMPT_DEDUPE_TTL_MS = 86_400_000
-
-/** R3 — a burst of `steer` messages must not thrash a recipient: at most
- *  one steer per recipient per this window; the excess is delivered as
- *  `next-turn` (and coalesces with its neighbours at turn-end). */
-export const STEER_MIN_INTERVAL_MS = 10_000
-
-/** Poll cadence for a live session's usage reader (`armUsageRefresh`).
- *  Hermes' state.db and opencode's broker db refresh continuously while the
- *  CLI works, so a few seconds keeps `session_list` / `session_usage`
- *  near-real-time without hammering either store. */
-export const USAGE_REFRESH_INTERVAL_MS = 5_000
-
-/** True when `key` was accepted inside the window ending at `now`. */
-function findPromptDedupe(
-  entries: Array<{ key: string; at: string }> | undefined,
-  key: string,
-  now: number,
-): boolean {
-  if (!entries?.length) return false
-  return entries.some(entry => {
-    if (entry.key !== key) return false
-    const at = Date.parse(entry.at)
-    return Number.isFinite(at) && now - at <= PROMPT_DEDUPE_TTL_MS
-  })
-}
-
-/** Record an accepted key: drop TTL-expired entries, append, evict oldest
- *  past the bound, then replace the descriptor field with a NEW array. */
-function recordPromptDedupe(desc: SessionDescriptor, key: string, now: number): void {
-  const kept = (desc.promptDedupe ?? []).filter(entry => {
-    const at = Date.parse(entry.at)
-    return Number.isFinite(at) && now - at <= PROMPT_DEDUPE_TTL_MS
-  })
-  kept.push({ key, at: new Date(now).toISOString() })
-  while (kept.length > PROMPT_DEDUPE_MAX) kept.shift()
-  desc.promptDedupe = kept
-}
-
-/** What `sendMessage` did with a message — truthful, per AIP-46. */
-export interface SendMessageResult {
-  messageId: string
-  /** Set when the message already reached the recipient's context (a
-   *  waiter, a dispatched turn, an interrupt, or an external Claude Code
-   *  socket wake) or was parked for the hook (`via: "inbox"`); `null` while
-   *  it's queued behind a busy turn. */
-  delivered: { via: MessageDeliveryVia } | null
-  queued: boolean
-  urgencyApplied: MessageUrgency
-  /** Set when the message was REFUSED and went nowhere (`delivered` is
-   *  `null`, `queued` is `false`): the recipient's inbox is entirely
-   *  un-consumed blocker/question messages and this one is noise. */
-  refused?: "inbox-full"
-  /** External Claude Code rows only: what the opt-in `claude-socket` wake
-   *  adapter did with this message. Absent for every other kind, and when the
-   *  feature is off. `written` means the socket delivered it (`delivered` is
-   *  `via: "socket"`, nothing is parked); a skipped or failed wake falls back
-   *  to the inbox and `reason` records why. */
-  wake?: ClaudeSocketWakeOutcome
-  /** The wake notification result; the actual message remains in the inbox. */
-  desktopWake?: CodexDesktopWakeOutcome
-}
-
-export interface WaitForMessagesResult {
-  messages: SessionMessage[]
-  timedOut: boolean
-}
-
-/**
- * Boot migration for the retired `SessionDescriptor.pendingChildCrashNotices`
- * field: a snapshot written by an older daemon can still carry notices that
- * were waiting to be string-prepended onto the next prompt. Move each onto
- * the END of `promptQueue` as its own child-sourced item (so it's delivered
- * as a separate turn like every live report now is) and drop the field.
- * Mutates `desc` in place; no-op when there's nothing to migrate.
- */
-export function migratePendingChildNotices(desc: SessionDescriptor): void {
-  const pending = desc.pendingChildCrashNotices
-  if (pending === undefined) return
-  delete desc.pendingChildCrashNotices
-  if (!pending.length) return
-  const queuedAt = new Date().toISOString()
-  const migrated: QueuedPrompt[] = pending
-    .filter((n): n is string => typeof n === "string" && n.length > 0)
-    .map(message => ({
-      id: `q_${randomUUID().slice(0, 8)}`,
-      message,
-      queuedAt,
-      source: LEGACY_CHILD_NOTICE_SOURCE,
-      origin: LEGACY_CHILD_NOTICE_SOURCE,
-    }))
-  desc.promptQueue = [...(desc.promptQueue ?? []), ...migrated]
-}
-
-/** One entry in the after-the-fact queue listing (`listQueuedPrompts` /
- *  `session_queue_list` / `GET /sessions/:id/queue`). `position` is the
- *  array index (0 = next to dispatch). */
-export interface QueuedPromptView {
-  id: string
-  /** Human-readable origin — who queued this ("user", "agent <id>", "child <id>"). */
-  origin: string
-  /** Short single-line text preview of the message. */
-  preview: string
-  /** ISO 8601 timestamp the item was queued. */
-  queuedAt: string
-  position: number
-  /** How many enqueues collapsed into this item — absent when it was never
-   *  coalesced (a UI can show "x3"). */
-  coalescedCount?: number
-  /** Retry-safe key carried on the waiting item, when one was supplied. */
-  dedupeKey?: string
-}
-
-/** One prompt still waiting to reach a session, with its age — the
- *  `pendingPrompts` field on `session_list` / `session_recap` so a sender (or
- *  a supervisor reading a truncated list) sees a stuck delivery. `stale` is
- *  set once it has waited past the staleness threshold. */
-export interface PendingPromptView {
-  id: string
-  /** Same label as `QueuedPromptView.origin`. */
-  origin: string
-  preview: string
-  queuedAt: string
-  /** Milliseconds since `queuedAt` at read time. */
-  ageMs: number
-  stale?: true
-  /** ISO 8601 `deliverWithin` deadline, when one was set. */
-  deliverBy?: string
-}
-
-/** Tally of one `sweepPendingPrompts` pass. */
-export interface PendingPromptSweepSummary {
-  /** Prompts newly reported stale (sender notified). */
-  stale: number
-  /** Prompts force-delivered because their `deliverWithin` deadline passed. */
-  forced: number
-  ids: string[]
-}
-
-/** Daemon default for how long a prompt may sit queued before it is
- *  reported stuck (`defaults.messaging.pendingPromptStaleMinutes`). */
-export const DEFAULT_PENDING_PROMPT_STALE_MS = 5 * 60_000
-
-/** Default liveness window for an `external` session (one the daemon did not
- *  spawn): alive while its last MCP request / inbox poll is this recent. */
-export const DEFAULT_EXTERNAL_SESSION_LIVENESS_MS = 30 * 60_000
-
-/** Project a prompt queue into age-stamped {@link PendingPromptView}s. */
-export function pendingPromptViews(
-  queue: readonly QueuedPrompt[] | undefined,
-  now: number = Date.now(),
-  staleMs: number = DEFAULT_PENDING_PROMPT_STALE_MS,
-): PendingPromptView[] {
-  return (queue ?? []).map(p => {
-    const ageMs = Math.max(0, now - Date.parse(p.queuedAt))
-    return {
-      id: p.id,
-      origin: promptOriginLabel(p),
-      preview: previewPrompt(p.message),
-      queuedAt: p.queuedAt,
-      ageMs,
-      ...(ageMs >= staleMs ? { stale: true as const } : {}),
-      ...(p.deliverBy ? { deliverBy: p.deliverBy } : {}),
-    }
-  })
-}
+import {
+  DEFAULT_EXTERNAL_SESSION_LIVENESS_MS,
+  DEFAULT_PENDING_PROMPT_STALE_MS,
+  INBOX_CAP,
+  INBOX_HARD_CAP,
+  LEGACY_CHILD_NOTICE_SOURCE,
+  PROMPT_DEDUPE_MAX,
+  PROMPT_DEDUPE_TTL_MS,
+  STEER_MIN_INTERVAL_MS,
+  USAGE_REFRESH_INTERVAL_MS,
+  findPromptDedupe,
+  isChildPromptSource,
+  isRuntimeAutoCompactSource,
+  migratePendingChildNotices,
+  pendingPromptViews,
+  previewPrompt,
+  promptOriginLabel,
+  recordPromptDedupe,
+} from "./session-prompt-queue.js"
+import type {
+  DigestEntry,
+  EnqueuePromptResult,
+  PendingPromptSweepSummary,
+  PendingPromptView,
+  PromptDelivery,
+  PromptTicketEvent,
+  PromptTicketState,
+  QueuedDigest,
+  QueuedPrompt,
+  QueuedPromptView,
+  SendMessageResult,
+  WaitForMessagesResult,
+} from "./session-prompt-queue.js"
+export {
+  DEFAULT_EXTERNAL_SESSION_LIVENESS_MS,
+  DEFAULT_PENDING_PROMPT_STALE_MS,
+  INBOX_CAP,
+  INBOX_HARD_CAP,
+  LEGACY_CHILD_NOTICE_SOURCE,
+  PROMPT_DEDUPE_MAX,
+  PROMPT_DEDUPE_TTL_MS,
+  STEER_MIN_INTERVAL_MS,
+  USAGE_REFRESH_INTERVAL_MS,
+  isChildPromptSource,
+  isRuntimeAutoCompactSource,
+  migratePendingChildNotices,
+  pendingPromptViews,
+  previewPrompt,
+  promptOriginLabel,
+} from "./session-prompt-queue.js"
+export type {
+  DigestEntry,
+  EnqueuePromptResult,
+  PendingPromptSweepSummary,
+  PendingPromptView,
+  PromptDelivery,
+  PromptTicketEvent,
+  PromptTicketState,
+  QueuedDigest,
+  QueuedPrompt,
+  QueuedPromptView,
+  SendMessageResult,
+  WaitForMessagesResult,
+} from "./session-prompt-queue.js"
 
 /** Provenance stamped onto a `session_continue_fresh` target by
  *  {@link SessionDescriptor.handoff} — which harness the checkpoint moved
