@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest"
+import { DEFAULT_APPROVAL_TTL_MS } from "../approvals/types.js"
 import {
   agentprotoConfigSchema,
   findConfigKey,
@@ -237,7 +238,8 @@ describe("secret and lockout classification", () => {
   })
 
   it("registers approvals.defaultTtlMs as a restart-applied, owner-only lifetime (0 = off, default 7 days)", () => {
-    expect(findConfigKey("approvals.defaultTtlMs")).toMatchObject({ apply: "restart", writable: false, default: 604800000 })
+    expect(findConfigKey("approvals.defaultTtlMs")).toMatchObject({ apply: "restart", writable: false, default: DEFAULT_APPROVAL_TTL_MS })
+    expect(DEFAULT_APPROVAL_TTL_MS).toBe(7 * 24 * 60 * 60 * 1000)
     for (const ok of [0, 60000, 604800000]) {
       expect(validateConfigKeyType("approvals.defaultTtlMs", ok).ok, String(ok)).toBe(true)
     }

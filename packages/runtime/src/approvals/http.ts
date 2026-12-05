@@ -625,7 +625,8 @@ export async function handleApprovals(
     const body = await readJsonBody(req)
     const supersedeBy = isJsonRecord(body) && typeof body.supersedeBy === "string" ? body.supersedeBy : undefined
     const reason = isJsonRecord(body) ? body.reason : undefined
-    if (reason !== undefined && (typeof reason !== "string" || reason.length > APPROVAL_CANCEL_REASON_MAX)) {
+    // Measured trimmed, the way the engine stores it.
+    if (reason !== undefined && (typeof reason !== "string" || reason.trim().length > APPROVAL_CANCEL_REASON_MAX)) {
       json(res, 400, {
         error: "invalid_reason",
         message: `reason must be a string of at most ${APPROVAL_CANCEL_REASON_MAX} characters`,

@@ -16,6 +16,7 @@
 import { CODEX_DESKTOP_THREAD_ID } from "./codex-desktop-wake.js"
 import { trustedSendersSchema } from "./desktop-trusted-senders.js"
 import { z } from "zod"
+import { DEFAULT_APPROVAL_TTL_MS } from "./approvals/types.js"
 import type { Grant } from "@agentproto/policy"
 import { CatalogProviderSchema } from "@agentproto/model-catalog"
 import { sentinelRoutesSchema, sentinelRoutingModeSchema } from "@agentproto/sentinel"
@@ -1442,7 +1443,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     section: "daemon",
     label: "Approval default lifetime (ms)",
     help: "How long a pending approval that names no expiresAt stays open before it expires, counted from its request. An explicit expiresAt always wins. Also applies to approvals already stored without one: they expire at their request time plus this value, on the next read. 0 keeps them pending until a human decides or the operator cancels. Default 604800000 (7 days). Owner-only: an agent session cannot shorten how long a human has to decide.",
-    default: 604800000,
+    default: DEFAULT_APPROVAL_TTL_MS,
   },
   {
     path: "approvals.humanTelegramIds",

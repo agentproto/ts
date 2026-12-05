@@ -95,13 +95,20 @@ default off: such a request stays pending until decided or cancelled.
 `POST /approvals/:id/cancel` (local operator: loopback, or the daemon bearer
 over a tunnel) withdraws any pending approval, whoever requested it, so a
 stale one can always be cleared. The body takes an optional `supersedeBy` and
-an optional `reason` (a string of at most 500 characters, else
+an optional `reason` (a string of at most 500 characters once trimmed, else
 `400 invalid_reason`), stored as `cancelReason` and carried by the
 `approval:cancelled` event and the audit entry (which also marks
 `byOperator` when the operator withdrew a session's request). A request that
 carries an approval link token is refused with `403 approval_link_forbidden`:
 a link never cancels. A session's `approval_cancel` still only cancels its own
 requests.
+
+This is broader than the old same-requester rule, on purpose: any caller the
+daemon treats as the operator (a local process on loopback, as for `/tasks`
+and `/policies`, or a holder of the daemon bearer) can withdraw any pending
+approval, including one gating a send or a spend. Withdrawing only ever moves
+a request away from authorization (nothing is signed, nothing can be consumed
+afterwards), but it does stop the gated action until it is requested again.
 
 ## Approval links
 
