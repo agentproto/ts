@@ -1859,6 +1859,7 @@ import {
   HOST_SWEEP_INTERVAL_MS,
   JOIN_GOODBYE_TOTAL_MS,
   joinAsBox,
+  type JoinHandle,
 } from "./serve/join.js"
 
 /**

@@ -143,7 +143,7 @@ export async function joinAsBox(token: string, pairingRegistry: PairingRegistry)
 }
 
 /** Handle for a completed `AGENTPROTO_JOIN` registration. */
-interface JoinHandle {
+export interface JoinHandle {
   /** Ask the daemon we joined to capture our final session output; call once,
    *  just before exiting. Rejects if it can't be reached in time. */
   goodbye(): Promise<void>
