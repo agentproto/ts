@@ -13,12 +13,13 @@ import type { AddressInfo } from "node:net"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createRuntimeEvents } from "../events.js"
 import { startHttpServer } from "../http-server.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
+import { resolveApprovalOrigin } from "../approvals/origin.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
@@ -39,10 +40,11 @@ const ALLOWED_ORIGIN = "https://approve.example.invalid"
 
 async function withServer(
   webOrigins: readonly string[],
-  fn: (base: string, engine: ApprovalsEngine) => Promise<void>,
+  fn: (base: string, engine: ApprovalsEngine, registry: SessionsRegistry) => Promise<void>,
   adapterSecret?: string,
 ): Promise<void> {
   const bus = createSessionEventBus()
+  const registry = createSessionsRegistry({ persist: false, transcriptDir: join(home, "sessions") })
   engine = createApprovalsEngine({
     homeDir: home,
     sessionEvents: bus,
@@ -51,8 +53,9 @@ async function withServer(
       ...(webOrigins.length > 0 ? [WEB_CLICK_CHANNEL] : []),
       ...(adapterSecret !== undefined ? ["telegram"] : []),
     ],
+    // Same wiring as the daemon (index.ts).
+    resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => registry.get(id)),
   })
-  const registry = createSessionsRegistry({ persist: false, transcriptDir: join(home, "sessions") })
   const port = await freePort()
   const http = await startHttpServer({
     port,
@@ -71,7 +74,7 @@ async function withServer(
     ],
   })
   try {
-    await fn(`http://127.0.0.1:${port}`, engine)
+    await fn(`http://127.0.0.1:${port}`, engine, registry)
   } finally {
     await http.stop()
     registry.shutdown()
@@ -139,6 +142,115 @@ describe("Approvals HTTP: request / list / get / consume", () => {
         expect(((await res.json()) as { error: string }).error).toBe("invalid_reach")
       }
       expect(engine.list()).toHaveLength(4)
+    })
+  })
+
+  it("POST /approvals records originSessionId for a known session, requestedBy stays the operator", async () => {
+    await withServer([], async (base, engine, registry) => {
+      const session = registry.recordCommand({
+        workspaceSlug: "default",
+        cwd: home,
+        command: "echo",
+        args: ["hi"],
+        exitCode: 0,
+        signal: null,
+        durationMs: 1,
+        stdout: "hi",
+        stderr: "",
+        origin: "command_execute",
+      })
+      const res = await fetch(`${base}/approvals`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "send", title: "Send", preview: {}, payload: { x: 1 }, originSessionId: session.id }),
+      })
+      expect(res.status).toBe(201)
+      const created = (await res.json()) as { id: string; originSessionId?: string; requestedBy: unknown }
+      expect(created.originSessionId).toBe(session.id)
+      expect(created.requestedBy).toEqual({ operator: true })
+
+      const got = (await (await fetch(`${base}/approvals/${created.id}`)).json()) as { originSessionId?: string }
+      expect(got.originSessionId).toBe(session.id)
+      expect(engine.get(created.id)?.originSessionId).toBe(session.id)
+
+      // The producer still owns it: an operator cancel over HTTP succeeds.
+      const cancel = await fetch(`${base}/approvals/${created.id}/cancel`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      })
+      expect(cancel.status).toBe(200)
+    })
+  })
+
+  it("POST /approvals records the origin chain from the registry and ignores a forged one in the body", async () => {
+    await withServer([], async (base, engine, registry) => {
+      const command = (extra: { parentSessionId?: string; origin?: string }) =>
+        registry.recordCommand({
+          workspaceSlug: "default",
+          cwd: home,
+          command: "echo",
+          args: ["hi"],
+          exitCode: 0,
+          signal: null,
+          durationMs: 1,
+          stdout: "hi",
+          stderr: "",
+          origin: "command_execute",
+          ...extra,
+        })
+      const root = command({ origin: "cron:nightly" })
+      const parent = command({ parentSessionId: root.id })
+      const leaf = command({ parentSessionId: parent.id })
+      const res = await fetch(`${base}/approvals`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "send",
+          title: "Send",
+          preview: {},
+          payload: { x: 1 },
+          originSessionId: leaf.id,
+          // A producer can not set the chain: only originSessionId is read.
+          origin: { parentSessionId: "sess_forged", workflow: { id: "wf-forged" } },
+        }),
+      })
+      expect(res.status).toBe(201)
+      const created = (await res.json()) as { id: string; origin?: unknown }
+      const expected = { parentSessionId: parent.id, rootSessionId: root.id, cron: { id: "nightly" } }
+      expect(created.origin).toEqual(expected)
+      const got = (await (await fetch(`${base}/approvals/${created.id}`)).json()) as { origin?: unknown }
+      expect(got.origin).toEqual(expected)
+      expect(engine.get(created.id)?.origin).toEqual(expected)
+    })
+  })
+
+  it("POST /approvals refuses a malformed or unknown originSessionId and creates nothing", async () => {
+    await withServer([], async (base, engine) => {
+      const post = (originSessionId: unknown) =>
+        fetch(`${base}/approvals`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "send", title: "Send", preview: {}, payload: { x: 1 }, originSessionId }),
+        })
+      for (const bad of ["", "not-a-session", "sess_", "sess_a/b", `sess_${"a".repeat(65)}`, 7, null, { id: "sess_a" }]) {
+        const res = await post(bad)
+        expect(res.status).toBe(400)
+        expect(((await res.json()) as { error: string }).error).toBe("invalid_origin_session")
+      }
+      const unknown = await post("sess_ghost123")
+      expect(unknown.status).toBe(400)
+      expect(((await unknown.json()) as { error: string }).error).toBe("unknown_origin_session")
+      expect(engine.list()).toHaveLength(0)
+
+      // Absent stays absent.
+      const plain = await fetch(`${base}/approvals`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "send", title: "Send", preview: {}, payload: { x: 1 } }),
+      })
+      expect(plain.status).toBe(201)
+      expect(((await plain.json()) as { originSessionId?: string }).originSessionId).toBeUndefined()
     })
   })
 

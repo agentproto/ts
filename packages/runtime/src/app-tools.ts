@@ -79,7 +79,7 @@ import {
 } from "./app-services.js"
 import { APP_SERVICE_PUBLIC_URL_ENV, isExposedService, type AppServiceExposer, type AppServiceExposure } from "./app-service-expose.js"
 import type { SessionsRegistry } from "./sessions.js"
-import { APP_DATA_DIR_ENV } from "./sessions.js"
+import { APP_CALLER_SESSION_ENV, APP_DATA_DIR_ENV } from "./sessions.js"
 import type { AgentAdapterResolver } from "./http-server.js"
 import type { WorkflowRunner } from "./workflow-runner.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./app-registry.js"
@@ -877,9 +877,9 @@ function parseLinkClaimRef(claimRef: string): string | undefined {
  * Run one of the app's OWN bundled TOOL.md contracts through its DRIVER.md
  * implementations (AIP-30 `runTool`). `found: false` when the app bundles no
  * such tool. Re-read from disk per call: the compiled handles are not
- * persisted on the InstalledApp record. The registered data dir reaches the
- * driver (only if it declares the name in sandbox.env.pass):
- * docs/design/app-bundled-tool-data-dir.md.
+ * persisted on the InstalledApp record. The registered data dir and the
+ * calling session reach the driver (only if it declares the name in
+ * sandbox.env.pass): docs/design/app-bundled-tool-data-dir.md.
  */
 async function runBundledAppTool(
   appDir: string,
@@ -887,16 +887,21 @@ async function runBundledAppTool(
   args: Record<string, unknown>,
   appDataDir?: string,
   secrets?: Record<string, string>,
+  callerSessionId?: string,
 ): Promise<{ found: false } | { found: true; output: unknown }> {
   const bundled = await loadAppBundledTools(appDir)
   const bundledTool = bundled.tools.find(t => t.id === toolId)
   if (!bundledTool) return { found: false }
+  const hostEnv: Record<string, string> = {
+    ...(appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: appDataDir } : {}),
+    ...(callerSessionId !== undefined ? { [APP_CALLER_SESSION_ENV]: callerSessionId } : {}),
+  }
   const output = await runTool({
     tool: bundledTool,
     candidates: bundled.drivers,
     input: args,
     ...(secrets !== undefined ? { secrets } : {}),
-    ...(appDataDir !== undefined ? { hostEnv: { AGENTPROTO_APP_DATA_DIR: appDataDir } } : {}),
+    ...(Object.keys(hostEnv).length > 0 ? { hostEnv } : {}),
   })
   return { found: true, output }
 }
@@ -1024,7 +1029,14 @@ async function dispatchAllowlistedAppTool(
       const resolvedSecrets = deps.resolveSecrets
         ? await deps.resolveSecrets(input.tool, input.appId)
         : deps.secrets
-      const bundled = await runBundledAppTool(appDir, input.tool, args, appDataDir, resolvedSecrets)
+      const bundled = await runBundledAppTool(
+        appDir,
+        input.tool,
+        args,
+        appDataDir,
+        resolvedSecrets,
+        deps.caller?.sessionId,
+      )
       if (bundled.found) return textResult(bundled.output)
     }
     if (!deps.dispatchTool) return notEnabled("app_tool_call")
@@ -1202,7 +1214,14 @@ async function dispatchExposedEntry(
     const resolvedSecrets = deps.resolveSecrets
       ? await deps.resolveSecrets(entry.id, input.appId)
       : deps.secrets
-    const bundled = await runBundledAppTool(installed.dir, entry.id, args, installed.dataDir, resolvedSecrets)
+    const bundled = await runBundledAppTool(
+      installed.dir,
+      entry.id,
+      args,
+      installed.dataDir,
+      resolvedSecrets,
+      deps.caller?.sessionId,
+    )
     if (!bundled.found) return { result: errorResult(`app "${input.appId}" bundles no TOOL.md "${entry.id}" any more.`) }
     return { result: textResult(bundled.output) }
   } catch (err) {

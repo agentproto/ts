@@ -33,6 +33,51 @@ The `web_click` channel (the fallback card in a composer dock, decided through
 `approvals.webOrigins` in the daemon config. The `ui_card` channel always
 works and needs no origin configuration.
 
+## The session an approval is asked for (`originSessionId`)
+
+A record carries `originSessionId`, the session the approval is asked for, so
+a decision page can lead the human back to that conversation. It is set two
+ways:
+
+- A session that calls `approval_request` gets its own id, always. The tool
+  has no such argument, and the engine ignores one for a session requester,
+  so a model can not name another session.
+- A producer (an app) calling `POST /approvals` for a session that called one
+  of its tools passes `originSessionId` in the body. It must look like a
+  session id (`sess_` followed by up to 64 letters, digits, `_` or `-`),
+  otherwise the request is refused with `400 invalid_origin_session`; a
+  session the daemon does not know (ended sessions count as known) is
+  refused with `400 unknown_origin_session`.
+
+The field never changes `requestedBy`: an HTTP request stays
+`{ operator: true }`, and only that requester may consume or cancel it. It is
+returned as is by `GET /approvals/:id` (an approval link included),
+`approval_get`, and the approval card lists, and becomes the REACH message's
+`source.sessionId`. Records written before it existed have no such field.
+
+The daemon also freezes the origin chain of that session on the record, as
+`origin`, resolved from its sessions registry at request time (never from the
+request body, so a producer can not forge it):
+
+- `parentSessionId`: the session's direct parent;
+- `rootSessionId`: the top of its lineage, when that is not the session
+  itself;
+- `workflow: { id, runId }`: the workflow run whose step session it is, or
+  descends from (the `meta.workflowId` / `meta.workflowRunId` step sessions
+  carry);
+- `cron: { id }`: the cron job that spawned it, or an ancestor (the
+  `cron:<jobId>` origin of an agent-action cron spawn). There is no cron run
+  id: the cron ledger records a run only once it is over.
+
+`origin` is absent when the daemon knows nothing beyond the session itself,
+and on older records. It is returned by the same reads as `originSessionId`.
+
+How an app learns the calling session: an app's MCP server reached over
+loopback receives the `x-agentproto-caller-session` header on each call; a
+bundled TOOL.md CLI driver receives `AGENTPROTO_CALLER_SESSION_ID` when it
+lists that name in `sandbox.env.pass`
+(`docs/design/app-bundled-tool-data-dir.md`).
+
 ## Approval links
 
 A Telegram-opened app page can read and decide ONE approval with an AIP-53

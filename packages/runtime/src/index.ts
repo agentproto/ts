@@ -381,6 +381,7 @@ import { loadFooterSkipRepos } from "./pr-provenance-skip.js"
 import { createActivityProjector, type PrResolution, type PrStateResolver } from "./activities.js"
 import { createTaskLedger } from "./task-ledger.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.js"
+import { resolveApprovalOrigin } from "./approvals/origin.js"
 import type { ApprovalSurfaceRegistration } from "./approvals/registry.js"
 import { resolveApprovalSurfaces } from "./approvals/surfaces.js"
 import { telegramApprovalFacts, telegramApprovalSurfaces } from "./reach/telegram-approval-surfaces.js"
@@ -4206,6 +4207,7 @@ export async function createGateway(
     channels: approvalWiring.channels,
     ...(approvalWiring.ticketChannel ? { ticketChannel: approvalWiring.ticketChannel } : {}),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
+    resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
   })
 
   // Supervisor crash-notification (crash-detect PR-4). Opt-in per child

@@ -1117,6 +1117,14 @@ export const APP_ID_ENV = "AGENTPROTO_APP_ID"
  *  (AIP-53 data-plan amendment). Absent on any child started outside an
  *  installed app. */
 export const APP_DATA_DIR_ENV = "AGENTPROTO_APP_DATA_DIR"
+/** The session a bundled app TOOL.md runs for (`app_tool_call` / an
+ *  exposed tool called by a session), handed to the tool's driver as
+ *  `runTool`'s `hostEnv`. A CLI driver receives it only when its
+ *  `sandbox.env.pass` declares the name, like `AGENTPROTO_APP_DATA_DIR`.
+ *  The env twin of the `x-agentproto-caller-session` header an app's
+ *  loopback MCP server already gets; an app copies it into
+ *  `POST /approvals`'s `originSessionId`. Absent when no session called. */
+export const APP_CALLER_SESSION_ENV = "AGENTPROTO_CALLER_SESSION_ID"
 /** Descriptor `meta` key carrying the app data dir an `app_run` spawn was
  *  handed, so a restart or a continue-fresh can re-assert
  *  `AGENTPROTO_APP_DATA_DIR` on the respawned child. Stamped from the

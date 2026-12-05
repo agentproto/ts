@@ -24,6 +24,7 @@ import {
   renderPendingApprovalsHtml,
 } from "./card.js"
 import type { ApprovalsEngine } from "./engine.js"
+import { approvalOriginSchema } from "./origin.js"
 
 const pendingInputSchema = z.object({})
 type PendingInput = z.infer<typeof pendingInputSchema>
@@ -33,6 +34,10 @@ const pendingItemSchema = z.object({
   title: z.string(),
   kind: z.string(),
   requestedBy: z.string(),
+  /** The session the approval is asked for, when one is recorded. */
+  originSessionId: z.string().optional(),
+  /** Its origin chain (lineage, workflow, cron), when one is recorded. */
+  origin: approvalOriginSchema.optional(),
   expiresAt: z.string().optional(),
 })
 const pendingOutputSchema = z.object({
@@ -74,6 +79,8 @@ function pendingDriver(): DriverHandle {
           title: record.title,
           kind: record.kind,
           requestedBy: requestedByText(record),
+          ...(record.originSessionId !== undefined ? { originSessionId: record.originSessionId } : {}),
+          ...(record.origin !== undefined ? { origin: record.origin } : {}),
           ...(record.expiresAt !== undefined ? { expiresAt: record.expiresAt } : {}),
         }))
         return { count: pending.length, pending }

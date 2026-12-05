@@ -34,7 +34,10 @@
  * Mirrors `handleTasks`/`handlePermissions`'s shape in `http-server.ts`.
  * An HTTP caller has no MCP session identity, so every request/consume
  * made through this surface is `{operator: true}` — same convention as
- * `/tasks`, `/policies`.
+ * `/tasks`, `/policies`. A producer acting for a session (an app whose tool
+ * that session called) names it in `POST /approvals`'s optional
+ * `originSessionId`; it is recorded for the decision page only and never
+ * changes `requestedBy`, so consume and cancel stay the operator's.
  */
 
 import { createReadStream } from "node:fs"
@@ -102,6 +105,10 @@ export interface ApprovalsHttpAuth {
   /** The folder an approval's files are relative to (the one resolver every
    *  renderer uses too). Absent ⇒ every name is a `no-folder` problem. */
   attachmentDir?: (record: ApprovalRecord) => string | undefined | Promise<string | undefined>
+  /** Whether the daemon knows this session id (the sessions registry,
+   *  ended sessions included). Absent ⇒ `POST /approvals`'s
+   *  `originSessionId` is checked for shape only. */
+  sessionExists?: (id: string) => boolean
 }
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -384,6 +391,26 @@ function parseReach(value: unknown): { ok: true; reach?: ApprovalReachOption } |
   return { ok: false }
 }
 
+/** The registry's session id shape (`sess_` + a suffix, `mintSessionId`),
+ *  bounded so a body can not store an arbitrary string. */
+const ORIGIN_SESSION_ID_RE = /^sess_[A-Za-z0-9_-]{1,64}$/
+
+/** `originSessionId` on `POST /approvals`: absent, or a session id of the
+ *  registry's shape that the daemon knows (when it can tell). */
+function parseOriginSessionId(
+  value: unknown,
+  sessionExists: ApprovalsHttpAuth["sessionExists"],
+): { ok: true; originSessionId?: string } | { ok: false; error: string; message: string } {
+  if (value === undefined) return { ok: true }
+  if (typeof value !== "string" || !ORIGIN_SESSION_ID_RE.test(value)) {
+    return { ok: false, error: "invalid_origin_session", message: 'originSessionId must be a session id ("sess_…")' }
+  }
+  if (sessionExists && !sessionExists(value)) {
+    return { ok: false, error: "unknown_origin_session", message: `no session ${value}` }
+  }
+  return { ok: true, originSessionId: value }
+}
+
 export async function handleApprovals(
   req: IncomingMessage,
   res: ServerResponse,
@@ -426,6 +453,11 @@ export async function handleApprovals(
       })
       return true
     }
+    const originSession = parseOriginSessionId(body.originSessionId, auth.sessionExists)
+    if (!originSession.ok) {
+      json(res, 400, { error: originSession.error, message: originSession.message })
+      return true
+    }
     try {
       const record = engine.request(
         {
@@ -438,6 +470,7 @@ export async function handleApprovals(
           ...(typeof body.expiresAt === "string" ? { expiresAt: body.expiresAt } : {}),
           ...(wake ? { wake } : {}),
           ...(reach.reach !== undefined ? { reach: reach.reach } : {}),
+          ...(originSession.originSessionId ? { originSessionId: originSession.originSessionId } : {}),
         },
         requester,
       )
