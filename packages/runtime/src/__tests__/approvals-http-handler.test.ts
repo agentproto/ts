@@ -342,11 +342,11 @@ describe("POST /approvals/:id/consume and /cancel", () => {
     r = await call(engine, baseAuth, { method: "POST", url: "/approvals/a1/consume", body: { payload: 1 } })
     expect(r.out.status).toBe(403)
   })
-  it("cancel forwards supersedeBy", async () => {
+  it("cancel forwards supersedeBy as an operator override", async () => {
     await call(engine, baseAuth, { method: "POST", url: "/approvals/a1/cancel", body: { supersedeBy: "a2" } })
-    expect(engine.cancel).toHaveBeenCalledWith("a1", { operator: true }, { supersedeBy: "a2" })
+    expect(engine.cancel).toHaveBeenCalledWith("a1", { operator: true }, { supersedeBy: "a2", operatorOverride: true })
     await call(engine, baseAuth, { method: "POST", url: "/approvals/a1/cancel" })
-    expect(engine.cancel).toHaveBeenLastCalledWith("a1", { operator: true }, undefined)
+    expect(engine.cancel).toHaveBeenLastCalledWith("a1", { operator: true }, { operatorOverride: true })
   })
 })
 
