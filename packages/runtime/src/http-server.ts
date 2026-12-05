@@ -13791,7 +13791,9 @@ function enrichPermission(
  *   GET    /pairings/pending       → { pending: [...] } (awaiting confirm)
  *   POST   /pairings/confirm       → { target } promote a pending pairing
  *   POST   /pairings/decline       → { target } drop a pending pairing
- *   DELETE /pairings/:fingerprint  → revoke by fingerprint (or name)
+ *   DELETE /pairings/:fingerprint  → revoke by fingerprint (or name);
+ *                                    `?force=1` keeps no tombstone
+ *   POST   /pairings/purge-revoked → { target? } drop tombstones now (one, or all)
  *
  * Mirrors the MCP `pair_offer` / `pair_list` / `pair_revoke` tools over the same
  * registry. Imitates the /permissions surface from #308.
@@ -13886,15 +13888,34 @@ async function handlePairings(
     return true
   }
 
+  if (path === "/pairings/purge-revoked" && req.method === "POST") {
+    if (!registry.purgeRevoked) {
+      json(501, { error: "not_supported", message: "this pairing registry cannot purge revoked pairings" })
+      return true
+    }
+    const body = await readJsonBody(req)
+    const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {}
+    const target = typeof b.target === "string" && b.target.trim() ? b.target.trim() : undefined
+    const purged = await registry.purgeRevoked(target)
+    if (target && purged.length === 0) {
+      json(404, { error: "not_found", message: `no revoked pairing matched "${target}"` })
+      return true
+    }
+    json(200, { ok: true, purged })
+    return true
+  }
+
   const fpMatch = path.match(/^\/pairings\/([^/]+)$/)
   if (fpMatch && req.method === "DELETE") {
     const target = decodeURIComponent(fpMatch[1] ?? "")
-    const revoked = await registry.revoke(target)
+    const forceParam = new URL(req.url ?? "/", "http://localhost").searchParams.get("force")
+    const force = forceParam === "1" || forceParam === "true"
+    const revoked = await registry.revoke(target, force ? { force: true } : undefined)
     if (!revoked) {
       json(404, { error: "not_found", message: `no pairing matched "${target}"` })
       return true
     }
-    json(200, { ok: true, revoked: target })
+    json(200, { ok: true, revoked: target, ...(force ? { force: true } : {}) })
     return true
   }
 
@@ -13910,7 +13931,7 @@ async function handlePairings(
       error: "method_not_allowed",
       message:
         "POST /pairings/offer · GET /pairings · GET /pairings/pending · " +
-        "POST /pairings/confirm · POST /pairings/decline · DELETE /pairings/:fingerprint",
+        "POST /pairings/confirm · POST /pairings/decline · DELETE /pairings/:fingerprint[?force=1] · POST /pairings/purge-revoked",
     })
     return true
   }
