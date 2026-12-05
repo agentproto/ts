@@ -209,7 +209,7 @@ export async function currentTranscriptSeq(id: string): Promise<number> {
  *  `seq > since` (seeked via the offset index). Tolerates a
  *  missing file (yields nothing) — unlike /events/stream's 404-on-ENOENT, a
  *  chat against a session with no transcript yet is a live-only stream. */
-async function* transcriptDiskRecords(
+export async function* transcriptDiskRecords(
   id: string,
   since: number,
 ): AsyncGenerator<Record<string, unknown>> {
