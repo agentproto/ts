@@ -32,4 +32,52 @@ describe("commands/sessions/wait.ts", () => {
     }
     expect(chunks.join("")).toContain('invalid --until "bogus"')
   })
+
+  async function runCapturingStderr(args: string[]): Promise<{ code: number; err: string }> {
+    const chunks: string[] = []
+    const orig = process.stderr.write.bind(process.stderr)
+    process.stderr.write = ((c: string | Uint8Array) => {
+      chunks.push(String(c))
+      return true
+    }) as typeof process.stderr.write
+    try {
+      const code = await wait.runWait(args)
+      return { code, err: chunks.join("") }
+    } finally {
+      process.stderr.write = orig
+    }
+  }
+
+  it("missing session and policy id prints the usage hints", async () => {
+    const { code, err } = await runCapturingStderr([])
+    expect(code).toBe(2)
+    expect(err).toBe(
+      "agentproto sessions wait: missing session id or policy id.\n" +
+        "  Try: agentproto sessions wait <id-or-name>\n" +
+        "       agentproto sessions wait <id-or-name> --until turn-end --timeout 30000\n" +
+        "       agentproto sessions wait <id1> <id2> [--any]\n" +
+        "       agentproto sessions wait --policy <policyId> --timeout 60000\n",
+    )
+  })
+
+  it("--policy refuses more than one positional", async () => {
+    const { code, err } = await runCapturingStderr(["--policy", "pol_1", "a", "b", "c"])
+    expect(code).toBe(2)
+    expect(err).toBe("agentproto sessions wait: unexpected extra positionals: b c\n")
+  })
+
+  it("--since must be a non-negative integer", async () => {
+    const { code, err } = await runCapturingStderr(["sess_x", "--since", "-1"])
+    expect(code).toBe(2)
+    expect(err).toBe(
+      'agentproto sessions wait: invalid --since "-1". ' +
+        "Expected a non-negative event sequence number (e.g. --since 0).\n",
+    )
+  })
+
+  it("unknown flags are reported by the parser", async () => {
+    const { code, err } = await runCapturingStderr(["sess_x", "--bogus"])
+    expect(code).toBe(2)
+    expect(err.startsWith("agentproto sessions wait: ")).toBe(true)
+  })
 })
