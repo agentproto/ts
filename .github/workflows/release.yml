@@ -357,14 +357,25 @@ jobs:
       # behind (GitHub has rejected tag bursts mid-push: "fatal error in
       # commit_refs", 2026-07-16, 15 of 98). `recovered=true` when it created
       # any, which opens the post-release job. `if: always()` so it also
-      # repairs after a failed publish.
+      # repairs after a failed publish. When the publish ran, the list it
+      # worked from goes along: npm can show a fresh version minutes after
+      # accepting it, so the script waits for those instead of skipping them
+      # as unpublished (2026-12-03: 31 published versions left untagged). It
+      # needs no git identity from the Publish step (skipped when a preflight
+      # fails): it falls back to the bot identity itself.
       - name: Tag and release what npm has
         id: reconcile
         if: always()
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/reconcile-release-tags.mjs --after-publish
+          PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+        run: |
+          if [ "$PUBLISH_OUTCOME" = success ] || [ "$PUBLISH_OUTCOME" = failure ]; then
+            node scripts/reconcile-release-tags.mjs --after-publish --packages-file "$PENDING_FILE"
+          else
+            node scripts/reconcile-release-tags.mjs --after-publish
+          fi
 
       # Red when a version this run had to publish is still not on npm after
       # the registry has had time to settle, or was published without a
