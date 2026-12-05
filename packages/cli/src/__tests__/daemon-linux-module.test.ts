@@ -37,4 +37,75 @@ describe("commands/daemon/linux.ts", () => {
     expect(linux.renderLingerNote(true)).toBe("")
     expect(linux.renderLingerNote(false)).toContain("loginctl enable-linger")
   })
+
+  it("renders the systemd unit body", () => {
+    const unit = linux.renderSystemdUnit({
+      fullArgv: ["/usr/bin/node", "/opt/my cli/cli.mjs", "serve", "--port", "18790"],
+      logPath: "/home/u/.agentproto/daemon.log",
+      path: "/usr/local/bin:/usr/bin",
+      home: "/home/u",
+    })
+    const lines = unit.split("\n")
+    expect(lines[0]).toBe("[Unit]")
+    expect(lines).toContain("Description=agentproto daemon")
+    expect(lines).toContain("Type=simple")
+    expect(lines).toContain("WorkingDirectory=/home/u")
+    expect(lines).toContain("Environment=PATH=/usr/local/bin:/usr/bin")
+    expect(lines).toContain("Environment=HOME=/home/u")
+    expect(lines).toContain('ExecStart=/usr/bin/node "/opt/my cli/cli.mjs" serve --port 18790')
+    expect(lines).toContain("Restart=on-failure")
+    expect(lines).toContain("RestartSec=2")
+    expect(lines).toContain("StandardOutput=append:/home/u/.agentproto/daemon.log")
+    expect(lines).toContain("StandardError=append:/home/u/.agentproto/daemon.log")
+    expect(lines).toContain("WantedBy=default.target")
+    expect(unit.endsWith("WantedBy=default.target\n")).toBe(true)
+    expect(linux.extractUnitPathValue(unit)).toBe("/usr/local/bin:/usr/bin")
+  })
+
+  it("quotes a PATH with spaces and honours workingDir", () => {
+    const unit = linux.renderSystemdUnit({
+      fullArgv: ["node", "cli.mjs", "serve"],
+      logPath: "log",
+      path: "/a b:/c",
+      home: "/home/u",
+      workingDir: "/work",
+    })
+    expect(unit).toContain('Environment="PATH=/a b:/c"\n')
+    expect(unit).toContain("WorkingDirectory=/work\n")
+    expect(linux.extractUnitPathValue(unit)).toBe("/a b:/c")
+  })
+
+  it("systemdQuote escapes backslashes and quotes, and empties to \"\"", () => {
+    expect(linux.systemdQuote("")).toBe('""')
+    expect(linux.systemdQuote("a\\b")).toBe('"a\\\\b"')
+    expect(linux.systemdQuote('say "hi"')).toBe('"say \\"hi\\""')
+  })
+
+  it("derives paths under the given home", () => {
+    expect(linux.systemdUnitPath("/home/u")).toBe("/home/u/.config/systemd/user/agentproto.service")
+    expect(linux.linuxPidfilePath("/home/u")).toBe("/home/u/.agentproto/agentproto-daemon.pid")
+  })
+
+  it("detectLinuxDaemonMode: systemd only on a clean show-environment", async () => {
+    const calls: string[][] = []
+    const ok: linux.LinuxExecFn = async (cmd, args) => {
+      calls.push([cmd, ...args])
+      return { code: 0, stdout: "", stderr: "" }
+    }
+    expect(await linux.detectLinuxDaemonMode(ok)).toBe("systemd")
+    expect(calls).toEqual([["systemctl", "--user", "show-environment"]])
+    expect(await linux.detectLinuxDaemonMode(async () => ({ code: 1, stdout: "", stderr: "Failed to connect to bus" }))).toBe("pidfile")
+    expect(await linux.detectLinuxDaemonMode(async () => {
+      throw new Error("boom")
+    })).toBe("pidfile")
+  })
+
+  it("detectSystemdLinger reads Linger=yes|no, null when unknown", async () => {
+    const out = (stdout: string, code = 0): linux.LinuxExecFn => async () => ({ code, stdout, stderr: "" })
+    expect(await linux.detectSystemdLinger(out("Linger=yes\n"), "u")).toBe(true)
+    expect(await linux.detectSystemdLinger(out("Linger=no\n"), "u")).toBe(false)
+    expect(await linux.detectSystemdLinger(out("", 1), "u")).toBeNull()
+    expect(await linux.detectSystemdLinger(out("Other=1\n"), "u")).toBeNull()
+    expect(await linux.detectSystemdLinger(out("Linger=yes\n"), "")).toBeNull()
+  })
 })
