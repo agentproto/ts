@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { BOT_EMAIL, BOT_NAME, ensureLocalTag, findLive, reconcile, trySh } from './reconcile-release-tags.mjs'
+import { BOT_EMAIL, BOT_NAME, ensureLocalTag, envCount, findLive, reconcile, trySh } from './reconcile-release-tags.mjs'
 
 const noSleep = async () => {}
 const quiet = () => {}
@@ -154,4 +154,14 @@ test('the Release workflow hands the publish list to the reconcile step only whe
   assert.ok(step, 'reconcile step not found')
   assert.match(step, /PUBLISH_OUTCOME: \$\{\{ steps\.publish\.outcome \}\}/)
   assert.match(step, /reconcile-release-tags\.mjs --after-publish --packages-file "\$PENDING_FILE"/)
+})
+
+test('envCount falls back on a malformed or unset value instead of yielding NaN', () => {
+  assert.equal(envCount(undefined, 20), 20)
+  assert.equal(envCount('', 20), 20)
+  assert.equal(envCount('abc', 20), 20)
+  assert.equal(envCount('-1', 20), 20)
+  assert.equal(envCount('1.5', 20), 20)
+  assert.equal(envCount('0', 20), 0)
+  assert.equal(envCount('5', 20), 5)
 })

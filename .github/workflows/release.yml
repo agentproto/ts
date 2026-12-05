@@ -360,7 +360,9 @@ jobs:
       # repairs after a failed publish. When the publish ran, the list it
       # worked from goes along: npm can show a fresh version minutes after
       # accepting it, so the script waits for those instead of skipping them
-      # as unpublished (2026-12-03: 31 published versions left untagged). It
+      # as unpublished (2026-12-03: 31 published versions left untagged); on a
+      # failed publish that wait (up to 10 min) runs out on the versions npm
+      # refused, an accepted cost on an already-red run. It
       # needs no git identity from the Publish step (skipped when a preflight
       # fails): it falls back to the bot identity itself.
       - name: Tag and release what npm has

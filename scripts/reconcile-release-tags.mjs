@@ -80,8 +80,16 @@ import { parseVersionList, versionState } from './check-npm-published.mjs'
 
 export const BOT_NAME = 'github-actions[bot]'
 export const BOT_EMAIL = '41898282+github-actions[bot]@users.noreply.github.com'
-const SETTLE_ROUNDS = Number(process.env.RECONCILE_SETTLE_ROUNDS ?? 20)
-const SETTLE_MS = Number(process.env.RECONCILE_SETTLE_MS ?? 30_000)
+
+/** A non-negative integer from `raw`, or `fallback` when unset or malformed (a NaN would silently disable the re-checks). */
+export function envCount(raw, fallback) {
+  if (raw == null || String(raw).trim() === '') return fallback
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 0 ? n : fallback
+}
+
+const SETTLE_ROUNDS = envCount(process.env.RECONCILE_SETTLE_ROUNDS, 20)
+const SETTLE_MS = envCount(process.env.RECONCILE_SETTLE_MS, 30_000)
 
 function sh(cmd, opts = {}) {
   return execSync(cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts })
@@ -270,6 +278,9 @@ async function main() {
   const args = process.argv.slice(2)
   const fileIdx = args.indexOf('--packages-file')
   const file = fileIdx >= 0 ? args[fileIdx + 1] : null
+  if (fileIdx >= 0 && !(file && existsSync(file))) {
+    console.log(`::warning::--packages-file ${file ?? '(no path)'} not found: versions npm has not shown yet will be skipped, not waited for`)
+  }
   const published = file && existsSync(file) ? parseVersionList(readFileSync(file, 'utf8')).map((v) => `${v.name}@${v.version}`) : []
 
   const { recovered, hadFailure } = await reconcile(releasablePackages(), {
