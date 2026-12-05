@@ -102,6 +102,7 @@ async function setup(opts: {
   appRegistry?: AppRegistry
   dispatchTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>
   callImportedTool?: (alias: string, tool: string, args: Record<string, unknown>) => Promise<unknown>
+  callerSessionId?: string
   catalogPath?: string
   loadCatalogConfig?: () => Promise<{ catalog?: { sources?: { url: string }[]; defaultSource?: string | false } }>
   remoteCatalog?: RegisterAppToolsOptions["remoteCatalog"]
@@ -158,6 +159,7 @@ async function setup(opts: {
     ...(resolveAgentAdapter ? { resolveAgentAdapter } : {}),
     ...(opts.dispatchTool ? { dispatchTool: opts.dispatchTool } : {}),
     ...(opts.callImportedTool ? { callImportedTool: opts.callImportedTool } : {}),
+    ...(opts.callerSessionId ? { callerSessionId: opts.callerSessionId } : {}),
     ...(opts.catalogPath ? { catalogPath: opts.catalogPath } : {}),
     // Never read the developer's real ~/.agentproto/config.json, and never
     // hit the real default catalog over the network unless a test opts in
@@ -2718,6 +2720,15 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
       delete process.env[NAME]
       const appRegistry = await buildWhoApp([NAME])
       expect(await callWho(appRegistry, "sess_caller1")).toEqual({ caller: "sess_caller1" })
+    })
+
+    it("the MCP app_tool_call verb hands over the session of its /mcp connection", async () => {
+      delete process.env[NAME]
+      const appRegistry = await buildWhoApp([NAME])
+      const { client } = await setup({ appRegistry, callerSessionId: "sess_mcp_caller" })
+      const res = await client.callTool({ name: "app_tool_call", arguments: { appId: "@test/who-app", tool: "who", args: {} } })
+      expect(isError(res)).toBe(false)
+      expect(parseToolJson(res)).toEqual({ caller: "sess_mcp_caller" })
     })
 
     it("no calling session, or a driver that does not declare it: nothing", async () => {

@@ -47,7 +47,8 @@ worktree's tracked `data/`, not the real data.
    closure), so a bundled CLI driver sees the same `AGENTPROTO_APP_DATA_DIR`
    from a workflow step as from the gateway. An unowned workflow compiles
    without one, exactly as before.
-8. When a session is the caller (an exposed tool a session called, or the
+8. When a session is the caller (an exposed tool a session called, the
+   `app_tool_call` MCP verb on a session's `/mcp` connection, or the
    `POST /apps/:appId/tool-call` twin with a caller session), the same
    `hostEnv` also carries `AGENTPROTO_CALLER_SESSION_ID=<session id>`, under
    the same opt-in rule: only a driver that lists it in

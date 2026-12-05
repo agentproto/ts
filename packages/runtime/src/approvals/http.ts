@@ -105,8 +105,9 @@ export interface ApprovalsHttpAuth {
   /** The folder an approval's files are relative to (the one resolver every
    *  renderer uses too). Absent ⇒ every name is a `no-folder` problem. */
   attachmentDir?: (record: ApprovalRecord) => string | undefined | Promise<string | undefined>
-  /** Whether the daemon knows this session id (the sessions registry,
-   *  ended sessions included). Absent ⇒ `POST /approvals`'s
+  /** Whether the daemon's sessions registry holds this session id (a row
+   *  ended but still in the registry counts; one the registry dropped, for
+   *  example at boot, does not). Absent ⇒ `POST /approvals`'s
    *  `originSessionId` is checked for shape only. */
   sessionExists?: (id: string) => boolean
 }
@@ -391,9 +392,12 @@ function parseReach(value: unknown): { ok: true; reach?: ApprovalReachOption } |
   return { ok: false }
 }
 
-/** The registry's session id shape (`sess_` + a suffix, `mintSessionId`),
- *  bounded so a body can not store an arbitrary string. */
-const ORIGIN_SESSION_ID_RE = /^sess_[A-Za-z0-9_-]{1,64}$/
+/** A session id as the registry holds one: a daemon id (`sess_…`,
+ *  `mintSessionId`) or an external caller's row (`cc:<id>`, a Codex thread
+ *  id), which is what an app receives as its caller session. Bounded so a
+ *  body can not store an arbitrary string; whether the id is real is the
+ *  registry's answer (`sessionExists`). */
+const ORIGIN_SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
 
 /** `originSessionId` on `POST /approvals`: absent, or a session id of the
  *  registry's shape that the daemon knows (when it can tell). */
@@ -403,7 +407,7 @@ function parseOriginSessionId(
 ): { ok: true; originSessionId?: string } | { ok: false; error: string; message: string } {
   if (value === undefined) return { ok: true }
   if (typeof value !== "string" || !ORIGIN_SESSION_ID_RE.test(value)) {
-    return { ok: false, error: "invalid_origin_session", message: 'originSessionId must be a session id ("sess_…")' }
+    return { ok: false, error: "invalid_origin_session", message: "originSessionId must be a session id" }
   }
   if (sessionExists && !sessionExists(value)) {
     return { ok: false, error: "unknown_origin_session", message: `no session ${value}` }

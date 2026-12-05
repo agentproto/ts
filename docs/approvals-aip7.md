@@ -44,10 +44,13 @@ ways:
   so a model can not name another session.
 - A producer (an app) calling `POST /approvals` for a session that called one
   of its tools passes `originSessionId` in the body. It must look like a
-  session id (`sess_` followed by up to 64 letters, digits, `_` or `-`),
-  otherwise the request is refused with `400 invalid_origin_session`; a
-  session the daemon does not know (ended sessions count as known) is
-  refused with `400 unknown_origin_session`.
+  session id (a daemon `sess_…` id or an external caller's row such as
+  `cc:<id>`: up to 128 letters, digits, `_`, `.`, `:` or `-`, starting with a
+  letter or digit), otherwise the request is refused with
+  `400 invalid_origin_session`; an id the daemon's sessions registry does
+  not hold is refused with `400 unknown_origin_session` (an ended session
+  still in the registry counts as known, one the registry dropped does
+  not).
 
 The field never changes `requestedBy`: an HTTP request stays
 `{ operator: true }`, and only that requester may consume or cancel it. It is

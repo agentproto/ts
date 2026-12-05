@@ -233,14 +233,17 @@ describe("Approvals HTTP: request / list / get / consume", () => {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ kind: "send", title: "Send", preview: {}, payload: { x: 1 }, originSessionId }),
         })
-      for (const bad of ["", "not-a-session", "sess_", "sess_a/b", `sess_${"a".repeat(65)}`, 7, null, { id: "sess_a" }]) {
+      for (const bad of ["", "sess_a/b", "a b", "-sess", `sess_${"a".repeat(130)}`, 7, null, { id: "sess_a" }]) {
         const res = await post(bad)
         expect(res.status).toBe(400)
         expect(((await res.json()) as { error: string }).error).toBe("invalid_origin_session")
       }
-      const unknown = await post("sess_ghost123")
-      expect(unknown.status).toBe(400)
-      expect(((await unknown.json()) as { error: string }).error).toBe("unknown_origin_session")
+      // Well formed (a daemon id, an external caller's row) but not in the registry.
+      for (const ghost of ["sess_ghost123", "cc:0f3e2a91-ghost"]) {
+        const unknown = await post(ghost)
+        expect(unknown.status).toBe(400)
+        expect(((await unknown.json()) as { error: string }).error).toBe("unknown_origin_session")
+      }
       expect(engine.list()).toHaveLength(0)
 
       // Absent stays absent.

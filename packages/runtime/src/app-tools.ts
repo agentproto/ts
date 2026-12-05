@@ -1653,6 +1653,11 @@ export interface RegisterAppToolsOptions {
    *  session-tools.ts, same `mcpProxy.callTool` underneath). Omitted →
    *  `app_tool_call` errors "not enabled" for those ids. */
   callImportedTool?: (alias: string, tool: string, args: Record<string, unknown>) => Promise<unknown>
+  /** The session calling over this `/mcp` connection (`?callerSessionId=`,
+   *  same trust rules as the other tools). `app_tool_call` hands it to a
+   *  bundled TOOL.md driver as `AGENTPROTO_CALLER_SESSION_ID`. Absent ⇒ the
+   *  operator, and no such variable. */
+  callerSessionId?: string
   /** Absolute path to the app catalog JSON file read by `app_catalog`.
    *  Defaults to `~/.agentproto/app-catalog.json`. Missing file → empty
    *  catalog (never an error). */
@@ -4246,6 +4251,7 @@ export function registerAppTools(
       performAppToolCall(appRegistry, input, {
         ...(dispatchTool ? { dispatchTool } : {}),
         ...(callImportedTool ? { callImportedTool } : {}),
+        ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId } } : {}),
       }),
   )
 
