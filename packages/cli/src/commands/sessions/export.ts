@@ -8,6 +8,7 @@ import {
   discoverDaemon,
   printNoDaemonError,
   httpGetJson,
+  describeDaemonError,
 } from "../_daemon-helpers.js"
 import { harnessFlag } from "../../util/harness-flag.js"
 import {
@@ -91,10 +92,10 @@ export async function runExport(args: readonly string[]): Promise<number> {
       return 2
     }
     if (/HTTP 422/.test(msg)) {
-      process.stderr.write(`agentproto sessions export: ${msg}\n`)
+      process.stderr.write(`agentproto sessions export: ${describeDaemonError(msg)}\n`)
       return 1
     }
-    process.stderr.write(`agentproto sessions export: ${msg}\n`)
+    process.stderr.write(`agentproto sessions export: ${describeDaemonError(msg)}\n`)
     return 1
   }
 
@@ -189,10 +190,10 @@ export async function runStory(args: readonly string[]): Promise<number> {
       return 2
     }
     if (/HTTP 422/.test(msg)) {
-      process.stderr.write(`agentproto sessions story: ${msg}\n`)
+      process.stderr.write(`agentproto sessions story: ${describeDaemonError(msg)}\n`)
       return 1
     }
-    process.stderr.write(`agentproto sessions story: ${msg}\n`)
+    process.stderr.write(`agentproto sessions story: ${describeDaemonError(msg)}\n`)
     return 1
   }
 

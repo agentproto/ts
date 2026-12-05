@@ -153,10 +153,15 @@ export const pairingToolDoc = defineToolFamilyDoc({
           args: { target: "my-laptop" },
           outcome: "Returns `{ ok: true, revoked: \"my-laptop\" }`; its channels close and it is removed from the persisted pairings.",
         },
+        {
+          label: "Delete a pairing outright, tombstone included",
+          args: { target: "my-laptop", force: true },
+          outcome: "Returns `{ ok: true, revoked: \"my-laptop\", force: true }`; nothing keeps parking on its rendezvous routes.",
+        },
       ],
       returns: "`ok`; when nothing matched, `message`.",
       pitfalls: [
-        "A revoked client that retries is told it was unpaired instead of seeing the daemon as offline, for about two weeks.",
+        "A revoked client that retries is told it was unpaired instead of seeing the daemon as offline, for about two weeks (the tombstone keeps its rendezvous connections open meanwhile). `force: true` skips that, or drops an existing tombstone.",
         "`device_revoke` has the same effect for a client device.",
       ],
       aip: [59],

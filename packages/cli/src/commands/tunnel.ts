@@ -26,6 +26,7 @@ import {
   httpGetJson,
   humaniseDelta,
   httpDelete,
+  describeDaemonError,
 } from "./_daemon-helpers.js"
 
 const USAGE = `agentproto tunnel — manage public cloudflared tunnels
@@ -332,7 +333,7 @@ async function runStop(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto tunnel stop: no tunnel "${id}" — try \`agentproto tunnel list\`\n`)
       return 2
     }
-    process.stderr.write(`agentproto tunnel stop: ${msg}\n`)
+    process.stderr.write(`agentproto tunnel stop: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -382,7 +383,7 @@ async function runPurge(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto tunnel purge: no tunnel "${id}" — try \`agentproto tunnel list\`\n`)
       return 2
     }
-    process.stderr.write(`agentproto tunnel purge: ${msg}\n`)
+    process.stderr.write(`agentproto tunnel purge: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -589,7 +590,7 @@ async function runRevoke(args: readonly string[]): Promise<number> {
     return 0
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    process.stderr.write(`agentproto tunnel revoke: ${msg}\n`)
+    process.stderr.write(`agentproto tunnel revoke: ${describeDaemonError(msg)}\n`)
     return 1
   }
 }
@@ -633,7 +634,7 @@ async function runStatus(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto tunnel status: no tunnel "${id}" — try \`agentproto tunnel list\`\n`)
       return 2
     }
-    process.stderr.write(`agentproto tunnel status: ${msg}\n`)
+    process.stderr.write(`agentproto tunnel status: ${describeDaemonError(msg)}\n`)
     return 1
   }
 

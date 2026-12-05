@@ -22,6 +22,7 @@ import { defineWorkflow } from "@agentproto/workflow"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { compileWorkflow, runWorkflow, type AgentStep } from "@agentproto/workflow-runtime"
 import {
+  performAppToolCall,
   registerAppTools,
   type RegisterAppToolsOptions,
   resolveAgentRefsForWorkflow,
@@ -101,6 +102,7 @@ async function setup(opts: {
   appRegistry?: AppRegistry
   dispatchTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>
   callImportedTool?: (alias: string, tool: string, args: Record<string, unknown>) => Promise<unknown>
+  callerSessionId?: string
   catalogPath?: string
   loadCatalogConfig?: () => Promise<{ catalog?: { sources?: { url: string }[]; defaultSource?: string | false } }>
   remoteCatalog?: RegisterAppToolsOptions["remoteCatalog"]
@@ -157,6 +159,7 @@ async function setup(opts: {
     ...(resolveAgentAdapter ? { resolveAgentAdapter } : {}),
     ...(opts.dispatchTool ? { dispatchTool: opts.dispatchTool } : {}),
     ...(opts.callImportedTool ? { callImportedTool: opts.callImportedTool } : {}),
+    ...(opts.callerSessionId ? { callerSessionId: opts.callerSessionId } : {}),
     ...(opts.catalogPath ? { catalogPath: opts.catalogPath } : {}),
     // Never read the developer's real ~/.agentproto/config.json, and never
     // hit the real default catalog over the network unless a test opts in
@@ -2649,6 +2652,89 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
       delete process.env[NAME]
       await buildDataDirApp([NAME])
       expect(await callWhere(undefined)).toEqual({ dataDir: null })
+    })
+  })
+
+  describe("calling session of a bundled CLI tool (AGENTPROTO_CALLER_SESSION_ID)", () => {
+    const NAME = "AGENTPROTO_CALLER_SESSION_ID"
+    const ambient = process.env[NAME]
+    afterEach(() => {
+      if (ambient === undefined) delete process.env[NAME]
+      else process.env[NAME] = ambient
+    })
+
+    async function buildWhoApp(pass: string[]): Promise<AppRegistry> {
+      await writeBundledManifest(dir, "tools", "who", "TOOL.md", {
+        schema: "agentproto/tool/v1",
+        id: "who",
+        name: "Who",
+        description: "Reports the calling session the subprocess sees.",
+        version: "1.0.0",
+        inputs: { type: "object", properties: {} },
+        outputs: { type: "object", required: ["caller"], properties: { caller: { type: ["string", "null"] } } },
+      })
+      await writeBundledManifest(dir, "drivers", "who-cli", "DRIVER.md", {
+        schema: "agentproto/driver/v1",
+        id: "who-cli",
+        name: "Who CLI Driver",
+        description: "Echoes AGENTPROTO_CALLER_SESSION_ID.",
+        version: "1.0.0",
+        kind: "cli",
+        implements: [
+          {
+            tool: "who",
+            version: "*",
+            metadata: {
+              cli: {
+                argv: ["-e", "console.log(JSON.stringify({caller: process.env.AGENTPROTO_CALLER_SESSION_ID ?? null}))"],
+                outputFormat: "json",
+              },
+            },
+          },
+        ],
+        metadata: { cli: { bin: process.execPath, sandbox: { env: { pass } } } },
+      })
+      const appRegistry = createAppRegistry()
+      appRegistry.upsertApp({
+        appId: "@test/who-app",
+        dir,
+        agents: [],
+        workflows: [],
+        unvalidatedAgentTools: [],
+        ui: { path: join(dir, "index.html"), tools: ["who"] },
+      })
+      return appRegistry
+    }
+
+    const callWho = async (appRegistry: AppRegistry, sessionId?: string): Promise<unknown> => {
+      const res = await performAppToolCall(
+        appRegistry,
+        { appId: "@test/who-app", tool: "who", args: {} },
+        sessionId !== undefined ? { caller: { sessionId } } : {},
+      )
+      expect(isError(res)).toBe(false)
+      return parseToolJson(res)
+    }
+
+    it("hands the calling session to a driver that declares the variable", async () => {
+      delete process.env[NAME]
+      const appRegistry = await buildWhoApp([NAME])
+      expect(await callWho(appRegistry, "sess_caller1")).toEqual({ caller: "sess_caller1" })
+    })
+
+    it("the MCP app_tool_call verb hands over the session of its /mcp connection", async () => {
+      delete process.env[NAME]
+      const appRegistry = await buildWhoApp([NAME])
+      const { client } = await setup({ appRegistry, callerSessionId: "sess_mcp_caller" })
+      const res = await client.callTool({ name: "app_tool_call", arguments: { appId: "@test/who-app", tool: "who", args: {} } })
+      expect(isError(res)).toBe(false)
+      expect(parseToolJson(res)).toEqual({ caller: "sess_mcp_caller" })
+    })
+
+    it("no calling session, or a driver that does not declare it: nothing", async () => {
+      delete process.env[NAME]
+      expect(await callWho(await buildWhoApp([NAME]))).toEqual({ caller: null })
+      expect(await callWho(await buildWhoApp(["PATH"]), "sess_caller1")).toEqual({ caller: null })
     })
   })
 
