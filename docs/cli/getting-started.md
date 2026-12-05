@@ -221,9 +221,10 @@ lists (the same as step 4); no daemon restart is needed.
 fix as `missing_auth_credential`.
 
 **`security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.`**
-(macOS, printed by `doctor`, `setup` or `auth discover`): agentproto looked
-for a Claude Code login in the Keychain and found none. No action needed
-unless you expected a login there.
+(macOS): `security` found no Claude Code login in the Keychain. `doctor`,
+`setup` and `auth discover` capture this and no longer print it; agentproto
+treats it as "no credential" and continues. No action needed unless you
+expected a login there.
 
 ## One-line install
 
