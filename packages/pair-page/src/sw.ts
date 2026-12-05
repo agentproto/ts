@@ -65,10 +65,17 @@ const store = scopeCredentialStore(createIndexedDbCredentialStore(), pageMode(se
 // The redundant recovery copies (cookie read through `cookieStore` where the
 // worker has it, plus IndexedDB). See lib/recovery.ts.
 const recoveries = pageRecoveryStore({ document: null, scopeUrl: self.registration.scope })
-/** After a failed recovery attempt, wait this long before dialing again (every
- *  fetch would otherwise retry it). */
-const RECOVERY_RETRY_MS = 60_000
+/** After a failed recovery attempt, wait before dialing again (every fetch and
+ *  every status poll would otherwise retry it): 1 min, doubling up to 15 min,
+ *  reset by a success. Each attempt that reaches the broker spends one slot of
+ *  the record's write-ahead list, so a daemon that stays unreachable for hours
+ *  must not be retried every minute. */
+const RECOVERY_RETRY_MIN_MS = 60_000
+const RECOVERY_RETRY_MAX_MS = 15 * 60_000
 let recoveryFailedAt = 0
+let recoveryFailures = 0
+const recoveryRetryMs = (): number =>
+  Math.min(RECOVERY_RETRY_MIN_MS * 2 ** Math.max(0, recoveryFailures - 1), RECOVERY_RETRY_MAX_MS)
 let client: TunnelClient | null = null
 let building: Promise<TunnelClient> | null = null
 let notPaired = false
@@ -87,7 +94,7 @@ function getClient(): Promise<TunnelClient> {
     let credential = isPairingId(id) ? await store.get(id) : undefined
     // The browser lost its key but may still hold the recovery secret: get the
     // pairing back through the daemon, with no QR (a fresh key, a renewed secret).
-    if (!credential && isPairingId(id) && Date.now() - recoveryFailedAt > RECOVERY_RETRY_MS) {
+    if (!credential && isPairingId(id) && Date.now() - recoveryFailedAt > recoveryRetryMs()) {
       credential = await tryRecover()
     }
     notPaired = !credential
@@ -115,14 +122,20 @@ async function tryRecover(): Promise<PairCredential | undefined> {
   try {
     const record = await recoveries.get(id)
     if (!record) return undefined
-    return await recoverPairing(record, {
+    const credential = await recoverPairing(record, {
       recoveryStore: recoveries,
       store,
       dialTimeoutMs: 6_000,
-      handshakeTimeoutMs: 6_000,
-      greetingTimeoutMs: 6_000,
+      // A busy daemon can take a while to answer; giving up early only
+      // spends a write-ahead slot for nothing.
+      handshakeTimeoutMs: 20_000,
+      greetingTimeoutMs: 10_000,
     })
+    recoveryFailedAt = 0
+    recoveryFailures = 0
+    return credential
   } catch (err) {
+    recoveryFailures += 1
     recoveryFailedAt = Date.now()
     // The daemon says this device is unpaired: nothing to recover, and the
     // record must not keep retrying.
@@ -261,6 +274,9 @@ self.addEventListener("message", event => {
       event.waitUntil(getClient().then(reply, reply))
       break
     case "agentproto-pair:reconnect":
+      // An explicit retry (button, network back) may try recovery right away;
+      // the backoff itself keeps growing until a success.
+      recoveryFailedAt = 0
       client?.reconnect()
       event.waitUntil(getClient().then(reply, reply))
       break

@@ -897,6 +897,18 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     await loop.done.catch(() => {})
   }
 
+  /**
+   * "Equal jitter": half the backoff, plus a random share of the other half.
+   * Every standing loop (two epochs per pairing, plus recovery) fails at the
+   * same instant when the network or the broker blips; without jitter they
+   * all re-dial in lockstep, and with a dozen pairings each burst is enough
+   * to trip the broker's per-IP upgrade limit (429), which keeps them failing
+   * together on every retry.
+   */
+  function jittered(ms: number): number {
+    return ms / 2 + Math.random() * (ms / 2)
+  }
+
   async function runLoop(spec: LoopSpec, signal: AbortSignal): Promise<void> {
     let backoff = reconnectMinMs
     while (!signal.aborted && spec.shouldContinue()) {
@@ -911,7 +923,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
           `[pairing] dial ${spec.key} failed: ${errMsg(err)}`,
         )
         if (line) log(line)
-        await sleep(backoff, signal)
+        await sleep(jittered(backoff), signal)
         backoff = Math.min(backoff * 2, reconnectMaxMs)
         continue
       }
@@ -921,7 +933,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
       // handshake would sit out its whole timeout. Treat it as a failed dial.
       if (!sink.isOpen) {
         if (signal.aborted) break
-        await sleep(backoff, signal)
+        await sleep(jittered(backoff), signal)
         backoff = Math.min(backoff * 2, reconnectMaxMs)
         continue
       }
@@ -1023,7 +1035,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
             )
             if (line) log(line)
           }
-          await sleep(backoff, signal)
+          await sleep(jittered(backoff), signal)
           backoff = Math.min(backoff * 2, reconnectMaxMs)
           continue
         }
@@ -1035,7 +1047,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
           log(`[pairing] told a pair/v1 client on ${spec.key} to re-pair`)
           // Not a success: keep backing off so a v1 client (or anyone replaying
           // a v1 hello) can't spin this loop.
-          await sleep(backoff, signal)
+          await sleep(jittered(backoff), signal)
           backoff = Math.min(backoff * 2, reconnectMaxMs)
           continue
         }
