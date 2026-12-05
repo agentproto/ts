@@ -128,6 +128,11 @@ export interface OpenChannelParams extends ChannelTimeouts {
   /** `navigator.storage.persisted()` for the daemon's diagnostic log. Default:
    *  read it here; left out of the hello when unknown. */
   persisted?: PersistedState | "unknown"
+  /** Runs once the broker socket is open, before the hello is built and sent.
+   *  Nothing has reached the daemon yet, so a caller can defer work that only
+   *  matters if the hello may be processed (recovery's write-ahead). A throw
+   *  closes the socket and fails the attempt. */
+  beforeHello?: () => Promise<void>
 }
 
 /** `navigator.storage.persisted()` as the hello reports it. `undefined` when
@@ -181,6 +186,7 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenedChan
   let session: PairingSession | null = null
   let clientFingerprint = ""
   try {
+    if (params.beforeHello) await params.beforeHello()
     const persisted = params.persisted === undefined ? await readPersisted() : params.persisted
     const started = await startClientHandshake({
       daemonX25519Pub: params.daemonX25519Pub,

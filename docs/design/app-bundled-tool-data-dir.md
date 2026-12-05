@@ -32,8 +32,9 @@ worktree's tracked `data/`, not the real data.
    the daemon process. Any other variable (for example `CRM_DATA_DIR`) keeps
    today's behaviour: passed from the daemon environment when listed, and an
    app that ranks it above `AGENTPROTO_APP_DATA_DIR` keeps that precedence.
-4. Nothing else is added: no secret, no path other than `dataDir`, no
-   environment for drivers of other kinds (http, mcp, browser).
+4. Nothing else is added (apart from the calling session, item 8): no
+   secret, no path other than `dataDir`, no environment for drivers of other
+   kinds (http, mcp, browser).
 5. When the installed app has no `dataDir` (record without one), nothing is
    injected: behaviour identical to today.
 6. The mechanism is a typed, non-secret channel (`hostEnv`) distinct from
@@ -46,6 +47,16 @@ worktree's tracked `data/`, not the real data.
    closure), so a bundled CLI driver sees the same `AGENTPROTO_APP_DATA_DIR`
    from a workflow step as from the gateway. An unowned workflow compiles
    without one, exactly as before.
+8. When a session is the caller (an exposed tool a session called, the
+   `app_tool_call` MCP verb on a session's `/mcp` connection, or the
+   `POST /apps/:appId/tool-call` twin with a caller session), the same
+   `hostEnv` also carries `AGENTPROTO_CALLER_SESSION_ID=<session id>`, under
+   the same opt-in rule: only a driver that lists it in
+   `metadata.cli.sandbox.env.pass` receives it. It is the env twin of the
+   `x-agentproto-caller-session` header an app's loopback MCP server already
+   receives per call, so an app can copy it into `POST /approvals`'s
+   `originSessionId` (`docs/approvals-aip7.md`). No caller session, nothing
+   is injected.
 
 ## Out of scope and guard rails
 

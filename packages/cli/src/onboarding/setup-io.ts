@@ -147,7 +147,7 @@ function realVerbs(cwd: string): SetupVerbs {
       return runDaemon(args)
     },
     ensureDaemon: () => ensureDaemon(true),
-    install: (args) => runInstall(args),
+    install: (args) => runInstall(args, { nextSteps: false }),
     auth: (args) => runAuth(args),
     installMcp: (args) => runInstallMcp(args),
     installSkill: (slug, args) => runInstallSkill(slug, args),

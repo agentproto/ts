@@ -16,7 +16,7 @@ import { connect, type TunnelClient, type StateChange } from "../client.js"
 import { createMemoryCredentialStore, type PairCredential } from "../credential.js"
 import { TunnelClientError } from "../errors.js"
 import { inspectOffer, pairFromOffer } from "../pair.js"
-import { createMemoryRecoveryStore, recoverPairing } from "../recovery.js"
+import { createMemoryRecoveryStore, MAX_PENDING, recoverPairing, type RecoveryRecord } from "../recovery.js"
 import { bigBody, countingWebSocket, readAll, sha256, startDaemon, type Daemon } from "./harness.js"
 
 const FAST = { reconnectMinMs: 50, reconnectMaxMs: 200, handshakeTimeoutMs: 3_000, greetingTimeoutMs: 3_000 }
@@ -506,6 +506,84 @@ describe("recoverPairing", () => {
       code: "revoked",
     })
     expect(await recoveryStore.get(pending.recovery!.fingerprint)).toBeUndefined()
+  }, 30_000)
+})
+
+describe("recoverPairing write-ahead", () => {
+  /** A broker that cannot be reached at all: every dial errors right away. */
+  class UnreachableWebSocket extends EventTarget {
+    readyState = 3
+    constructor(_url: string) {
+      super()
+      setTimeout(() => this.dispatchEvent(new Event("error")), 0)
+    }
+    close(): void {}
+    send(): void {}
+  }
+
+  it("spends no pending slot on attempts that never reach the rendezvous", async () => {
+    const d = await startDaemon({ autoConfirmPending: true })
+    daemon = d
+    const { WebSocket } = countingWebSocket()
+    const pending = await pairFromOffer(await d.offer(), {
+      WebSocket,
+      clientName: "phone@test",
+      recoveryStore: createMemoryRecoveryStore(),
+    })
+    await pending.confirm()
+    await vi.waitFor(() => expect(d.rendezvous.stats.parked).toBeGreaterThanOrEqual(2))
+
+    const record: RecoveryRecord = pending.recovery!
+    const recoveryStore = createMemoryRecoveryStore([record])
+    // Many more failed attempts than the pending list holds: none may write.
+    for (let i = 0; i < MAX_PENDING + 3; i++) {
+      await expect(
+        recoverPairing((await recoveryStore.get(record.fingerprint))!, {
+          recoveryStore,
+          WebSocket: UnreachableWebSocket as unknown as typeof globalThis.WebSocket,
+          dialTimeoutMs: 500,
+        }),
+      ).rejects.toMatchObject({ code: "offline" })
+    }
+    expect((await recoveryStore.get(record.fingerprint))?.pending).toBeUndefined()
+
+    // The untouched record still recovers once the rendezvous is back.
+    const store = createMemoryCredentialStore()
+    const recovered = await recoverPairing((await recoveryStore.get(record.fingerprint))!, {
+      recoveryStore,
+      store,
+      WebSocket,
+      ...FAST,
+    })
+    expect(recovered.fingerprint).toBe(record.fingerprint)
+  }, 30_000)
+
+  it("still writes the announced secret ahead when the hello may reach the daemon", async () => {
+    const d = await startDaemon({ autoConfirmPending: true })
+    daemon = d
+    const { WebSocket } = countingWebSocket()
+    const pending = await pairFromOffer(await d.offer(), {
+      WebSocket,
+      clientName: "phone@test",
+      recoveryStore: createMemoryRecoveryStore(),
+    })
+    await pending.confirm()
+    await vi.waitFor(() => expect(d.rendezvous.stats.parked).toBeGreaterThanOrEqual(2))
+
+    // A secret the daemon never registered: the broker socket opens, the hello
+    // goes out, nobody answers on that route.
+    const record: RecoveryRecord = { ...pending.recovery!, secret: "A".repeat(43) }
+    const recoveryStore = createMemoryRecoveryStore([record])
+    await expect(
+      recoverPairing(record, {
+        recoveryStore,
+        WebSocket,
+        dialTimeoutMs: 1_000,
+        handshakeTimeoutMs: 500,
+        greetingTimeoutMs: 500,
+      }),
+    ).rejects.toMatchObject({ code: "offline" })
+    expect((await recoveryStore.get(record.fingerprint))?.pending).toHaveLength(1)
   }, 30_000)
 })
 

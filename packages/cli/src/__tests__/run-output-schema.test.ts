@@ -194,8 +194,13 @@ describe("agentproto run — authentication guidance", () => {
     const code = await runRun(["claude-code", "-p", "hello"])
 
     expect(code).toBe(1)
-    expect(stderr.join("")).toContain("claude setup-token")
-    expect(stderr.join("")).toContain("agentproto auth provider set")
+    expect(stderr.join("")).toContain("agentproto auth provider set <provider> <api-key> --harness <slug>")
+    expect(stderr.join("")).toContain(
+      "agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth",
+    )
+    // `claude setup-token` alone left a fresh machine stuck: `claude` is not
+    // installed there, and nothing said where the token goes.
+    expect(stderr.join("")).not.toContain("claude setup-token")
   })
 
   it("does not print credential guidance for an unrelated error", async () => {

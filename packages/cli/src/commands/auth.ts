@@ -105,6 +105,7 @@ import {
 } from "../util/agentproto-config.js"
 import { discoverDaemon } from "./_daemon-helpers.js"
 import { harnessFlags } from "../util/harness-flag.js"
+import { quietKeychainLookup } from "../util/quiet-keychain.js"
 import { describeExpiry, profileStatuses } from "../reauth/auth-status.js"
 import { runAuthReauth } from "../reauth/run.js"
 
@@ -151,11 +152,17 @@ export async function runAuth(args: readonly string[]): Promise<number> {
   }
 }
 
-const USAGE = `agentproto auth — host-binding tokens (RFC 8628 device flow)
+const USAGE = `agentproto auth — credentials: provider API keys, auth profiles, host login tokens
+
+First run: give the agent a credential, one of
+  agentproto auth provider set anthropic <api-key> --harness claude-code
+  agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth
+      (the second uses your Claude Code login: install Claude Code, run \`claude\` once and log in first)
 
 Usage:
   agentproto auth login   [--host <url>] [--label <name>] [--no-browser]
                           [--scope <scopes>]
+                          — host-binding token (RFC 8628 device flow)
   agentproto auth status  [--host <url>] [--json]
                           — host tokens, plus each profile's expiresAt and
                             state (ok | expiring | expired | unknown)
@@ -1665,6 +1672,7 @@ async function runAuthDiscover(args: readonly string[]): Promise<number> {
   let found: DiscoveredCredential[]
   try {
     found = discoverCredentialsImpl({
+      keychainLookup: quietKeychainLookup,
       warn: msg =>
         process.stderr.write(`agentproto auth discover: ⚠ ${msg}\n`),
     })
