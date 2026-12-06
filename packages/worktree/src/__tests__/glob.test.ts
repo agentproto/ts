@@ -17,6 +17,24 @@ describe("expandGlob", () => {
     }
   })
 
+  it("resolves a literal pattern with a direct stat, without walking sibling trees", async () => {
+    const root = await mkdtemp(join(tmpdir(), "glob-literal-"))
+    cleanupPaths.push(root)
+    await mkdir(join(root, ".claude"), { recursive: true })
+    await writeFile(join(root, ".env"), "A=1\n")
+    await writeFile(join(root, ".claude", "settings.local.json"), "{}\n")
+    await mkdir(join(root, "sub"), { recursive: true })
+    await writeFile(join(root, "sub", ".env"), "B=1\n")
+
+    expect(await expandGlob(root, ".env")).toEqual([".env"])
+    expect(await expandGlob(root, ".claude/settings.local.json")).toEqual([
+      ".claude/settings.local.json",
+    ])
+    expect(await expandGlob(root, "missing.txt")).toEqual([])
+    expect(await expandGlob(root, ".claude")).toEqual([])
+    expect(await expandGlob(root, "node_modules/x/.env")).toEqual([])
+  })
+
   it("matches a top-level no-slash pattern without crashing on a large node_modules tree, and skips it entirely", async () => {
     const root = await mkdtemp(join(tmpdir(), "glob-largerepo-"))
     cleanupPaths.push(root)
