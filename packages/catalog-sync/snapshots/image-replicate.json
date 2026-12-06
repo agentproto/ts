@@ -432,7 +432,7 @@
       "owner": "ideogram-ai",
       "is_official": true,
       "paper_url": "https://ideogram.ai/",
-      "run_count": 2195839,
+      "run_count": 2195870,
       "url": "https://replicate.com/ideogram-ai/ideogram-v2a",
       "visibility": "public",
       "weights_url": null
@@ -865,7 +865,7 @@
       "owner": "ideogram-ai",
       "is_official": true,
       "paper_url": "https://ideogram.ai/",
-      "run_count": 392884,
+      "run_count": 392888,
       "url": "https://replicate.com/ideogram-ai/ideogram-v2a-turbo",
       "visibility": "public",
       "weights_url": null
@@ -1125,7 +1125,7 @@
       "owner": "minimax",
       "is_official": true,
       "paper_url": null,
-      "run_count": 3363835,
+      "run_count": 3404648,
       "url": "https://replicate.com/minimax/image-01",
       "visibility": "public",
       "weights_url": null
@@ -1469,7 +1469,7 @@
       "owner": "bytedance",
       "is_official": true,
       "paper_url": "https://arxiv.org/pdf/2504.11346",
-      "run_count": 3412252,
+      "run_count": 3412264,
       "url": "https://replicate.com/bytedance/seedream-3",
       "visibility": "public",
       "weights_url": null
@@ -1774,666 +1774,8 @@
       "owner": "kwaivgi",
       "is_official": true,
       "paper_url": null,
-      "run_count": 681,
+      "run_count": 795,
       "url": "https://replicate.com/kwaivgi/kling-v4-image",
-      "visibility": "public",
-      "weights_url": null
-    },
-    {
-      "cover_image_url": "https://tjzk.replicate.delivery/models_models_featured_image/74be8de0-7f2e-4db9-8bf5-4eb208f4f50a/replicate-prediction-9_4J6lsXk.jpg",
-      "created_at": "2024-12-05T15:17:52.527323Z",
-      "default_example": {
-        "completed_at": "2025-01-14T10:54:13.860974Z",
-        "created_at": "2025-01-14T10:54:02.563000Z",
-        "data_removed": false,
-        "error": null,
-        "id": "b099xz7k8drge0cmchs91wpm8w",
-        "input": {
-          "prompt": "chrome sports car by the sea",
-          "aspect_ratio": "16:9",
-          "image_reference_weight": 0.85,
-          "style_reference_weight": 0.85
-        },
-        "is_free_trial_prediction": false,
-        "logs": "Using seed: 1676474656\nRunning prediction... \nGenerating image...\nModerating content...\nModeration complete in 0.23sec\nDreaming...\nCompleted...\nGenerated image in 11.00sec\nDownloading 1567900 bytes\nDownloaded 1.50MB in 0.25sec",
-        "metrics": {
-          "image_count": 1,
-          "predict_time": 11.290539499,
-          "total_time": 11.297974
-        },
-        "model": "luma/photon",
-        "output": "https://replicate.delivery/czjl/bN35SK7p4yqNAxfG9Tgak5YuyfvTcGiAbqPltpbKEc0VRfJoA/tmp95lh8mhu.jpg",
-        "source": "web",
-        "started_at": "2025-01-14T10:54:02.570435Z",
-        "status": "succeeded",
-        "urls": {
-          "stream": "https://stream.replicate.com/v1/files/fddq-dtgfun7flkg4v2xnr4sfndxfvnjjxopcytefcpg5laubmigqycia",
-          "get": "https://api.replicate.com/v1/predictions/b099xz7k8drge0cmchs91wpm8w",
-          "cancel": "https://api.replicate.com/v1/predictions/b099xz7k8drge0cmchs91wpm8w/cancel"
-        },
-        "version": "hidden"
-      },
-      "description": "High-quality image generation model optimized for creative professional workflows and ultra-high fidelity outputs",
-      "github_url": null,
-      "latest_version": {
-        "id": "fe142c037cf359764f2058c3a42ef0dc750d908311d02868cbc7769fe800b648",
-        "created_at": "2024-12-05T16:53:21.259316Z",
-        "cog_version": "0.10.0-alpha27",
-        "openapi_schema": {
-          "info": {
-            "title": "Cog",
-            "version": "0.1.0"
-          },
-          "paths": {},
-          "openapi": "3.0.2",
-          "components": {
-            "schemas": {
-              "Input": {
-                "type": "object",
-                "title": "Input",
-                "required": [
-                  "prompt"
-                ],
-                "properties": {
-                  "seed": {
-                    "type": "integer",
-                    "title": "Seed",
-                    "x-order": 7,
-                    "description": "Random seed. Set for reproducible generation"
-                  },
-                  "prompt": {
-                    "type": "string",
-                    "title": "Prompt",
-                    "x-order": 0,
-                    "description": "Text prompt for image generation"
-                  },
-                  "aspect_ratio": {
-                    "allOf": [
-                      {
-                        "$ref": "#/components/schemas/aspect_ratio"
-                      }
-                    ],
-                    "default": "16:9",
-                    "x-order": 1,
-                    "description": "Aspect ratio of the generated image"
-                  },
-                  "image_reference_url": {
-                    "type": "string",
-                    "title": "Image Reference Url",
-                    "x-order": 2,
-                    "description": "URL of a reference image to guide generation"
-                  },
-                  "style_reference_url": {
-                    "type": "string",
-                    "title": "Style Reference Url",
-                    "x-order": 4,
-                    "description": "URL of a style reference image"
-                  },
-                  "image_reference_weight": {
-                    "type": "number",
-                    "title": "Image Reference Weight",
-                    "default": 0.85,
-                    "maximum": 1,
-                    "minimum": 0,
-                    "x-order": 3,
-                    "description": "Weight of the reference image. Larger values will make the reference image have a stronger influence on the generated image."
-                  },
-                  "style_reference_weight": {
-                    "type": "number",
-                    "title": "Style Reference Weight",
-                    "default": 0.85,
-                    "maximum": 1,
-                    "minimum": 0,
-                    "x-order": 5,
-                    "description": "Weight of the style reference image"
-                  },
-                  "character_reference_url": {
-                    "type": "string",
-                    "title": "Character Reference Url",
-                    "x-order": 6,
-                    "description": "URL of a character reference image"
-                  }
-                }
-              },
-              "Output": {
-                "type": "string",
-                "title": "Output",
-                "format": "uri"
-              },
-              "Status": {
-                "enum": [
-                  "starting",
-                  "processing",
-                  "succeeded",
-                  "canceled",
-                  "failed"
-                ],
-                "type": "string",
-                "title": "Status",
-                "description": "An enumeration."
-              },
-              "WebhookEvent": {
-                "enum": [
-                  "start",
-                  "output",
-                  "logs",
-                  "completed"
-                ],
-                "type": "string",
-                "title": "WebhookEvent",
-                "description": "An enumeration."
-              },
-              "aspect_ratio": {
-                "enum": [
-                  "1:1",
-                  "3:4",
-                  "4:3",
-                  "9:16",
-                  "16:9",
-                  "9:21",
-                  "21:9"
-                ],
-                "type": "string",
-                "title": "aspect_ratio",
-                "description": "An enumeration."
-              },
-              "ValidationError": {
-                "type": "object",
-                "title": "ValidationError",
-                "required": [
-                  "loc",
-                  "msg",
-                  "type"
-                ],
-                "properties": {
-                  "loc": {
-                    "type": "array",
-                    "items": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "integer"
-                        }
-                      ]
-                    },
-                    "title": "Location"
-                  },
-                  "msg": {
-                    "type": "string",
-                    "title": "Message"
-                  },
-                  "type": {
-                    "type": "string",
-                    "title": "Error Type"
-                  }
-                }
-              },
-              "PredictionRequest": {
-                "type": "object",
-                "title": "PredictionRequest",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "title": "Id"
-                  },
-                  "input": {
-                    "$ref": "#/components/schemas/Input"
-                  },
-                  "webhook": {
-                    "type": "string",
-                    "title": "Webhook",
-                    "format": "uri",
-                    "maxLength": 65536,
-                    "minLength": 1
-                  },
-                  "created_at": {
-                    "type": "string",
-                    "title": "Created At",
-                    "format": "date-time"
-                  },
-                  "output_file_prefix": {
-                    "type": "string",
-                    "title": "Output File Prefix"
-                  },
-                  "webhook_events_filter": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/WebhookEvent"
-                    },
-                    "default": [
-                      "start",
-                      "output",
-                      "logs",
-                      "completed"
-                    ]
-                  }
-                }
-              },
-              "PredictionResponse": {
-                "type": "object",
-                "title": "PredictionResponse",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "title": "Id"
-                  },
-                  "logs": {
-                    "type": "string",
-                    "title": "Logs",
-                    "default": ""
-                  },
-                  "error": {
-                    "type": "string",
-                    "title": "Error"
-                  },
-                  "input": {
-                    "$ref": "#/components/schemas/Input"
-                  },
-                  "output": {
-                    "$ref": "#/components/schemas/Output"
-                  },
-                  "status": {
-                    "$ref": "#/components/schemas/Status"
-                  },
-                  "metrics": {
-                    "type": "object",
-                    "title": "Metrics"
-                  },
-                  "version": {
-                    "type": "string",
-                    "title": "Version"
-                  },
-                  "created_at": {
-                    "type": "string",
-                    "title": "Created At",
-                    "format": "date-time"
-                  },
-                  "started_at": {
-                    "type": "string",
-                    "title": "Started At",
-                    "format": "date-time"
-                  },
-                  "completed_at": {
-                    "type": "string",
-                    "title": "Completed At",
-                    "format": "date-time"
-                  }
-                }
-              },
-              "HTTPValidationError": {
-                "type": "object",
-                "title": "HTTPValidationError",
-                "properties": {
-                  "detail": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/ValidationError"
-                    },
-                    "title": "Detail"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "license_url": "https://lumalabs.ai/dream-machine/api/terms",
-      "name": "photon",
-      "owner": "luma",
-      "is_official": true,
-      "paper_url": null,
-      "run_count": 3336028,
-      "url": "https://replicate.com/luma/photon",
-      "visibility": "public",
-      "weights_url": null
-    },
-    {
-      "cover_image_url": "https://tjzk.replicate.delivery/models_models_featured_image/8459f7e9-7445-4046-82aa-917a0f561b80/tmpyf9dx02r.webp",
-      "created_at": "2024-12-05T15:18:04.364421Z",
-      "default_example": {
-        "completed_at": "2024-12-05T17:31:08.851099Z",
-        "created_at": "2024-12-05T17:31:01.819000Z",
-        "data_removed": false,
-        "error": null,
-        "id": "356ctt877drgc0ckjzgazxegtw",
-        "input": {
-          "prompt": "A train car is engulfed in a massive explosion, with flames and smoke billowing into the sky as debris flies in all directions, cinematic photograph, explosive action, high contrast, dynamic lighting.",
-          "aspect_ratio": "16:9",
-          "image_reference_weight": 0.85,
-          "style_reference_weight": 0.85
-        },
-        "is_free_trial_prediction": false,
-        "logs": "Using seed: 16612\nRunning prediction... \nGenerating...\nGenerated image in 6.6sec\nDownloading 1281581 bytes\nDownloaded 1.22MB in 0.33sec",
-        "metrics": {
-          "image_count": 1,
-          "predict_time": 7.02267228,
-          "total_time": 7.032099
-        },
-        "model": "luma/photon-flash",
-        "output": "https://replicate.delivery/czjl/6iZ89qakg74mCVjFYeDk0GljoYQReoV0k7WwSjxXmCLcV53TA/tmpyf9dx02r.jpg",
-        "source": "web",
-        "started_at": "2024-12-05T17:31:01.828427Z",
-        "status": "succeeded",
-        "urls": {
-          "stream": "https://stream.replicate.com/v1/files/fddq-meqo6r3jznulzojhwpk2axmslpkdq23dkhaf2vombsbpcwvhhova",
-          "get": "https://api.replicate.com/v1/predictions/356ctt877drgc0ckjzgazxegtw",
-          "cancel": "https://api.replicate.com/v1/predictions/356ctt877drgc0ckjzgazxegtw/cancel"
-        },
-        "version": "hidden"
-      },
-      "description": "Accelerated variant of Photon prioritizing speed while maintaining quality",
-      "github_url": null,
-      "latest_version": {
-        "id": "8cee7d47f81d8f4f77c1aec44ffb3d1ce09d36388db637ceaa8a6cbcf30b63e1",
-        "created_at": "2025-11-07T13:21:22.987691Z",
-        "cog_version": "0.16.8",
-        "openapi_schema": {
-          "info": {
-            "title": "Cog",
-            "version": "0.1.0"
-          },
-          "paths": {},
-          "openapi": "3.0.2",
-          "components": {
-            "schemas": {
-              "Input": {
-                "type": "object",
-                "title": "Input",
-                "required": [
-                  "prompt"
-                ],
-                "properties": {
-                  "seed": {
-                    "type": "integer",
-                    "title": "Seed",
-                    "description": "Random seed. Set for reproducible generation"
-                  },
-                  "prompt": {
-                    "type": "string",
-                    "title": "Prompt",
-                    "description": "Text prompt for image generation"
-                  },
-                  "aspect_ratio": {
-                    "allOf": [
-                      {
-                        "$ref": "#/components/schemas/aspect_ratio"
-                      }
-                    ],
-                    "default": "16:9",
-                    "x-order": 1,
-                    "description": "Aspect ratio of the generated image"
-                  },
-                  "image_reference": {
-                    "type": "string",
-                    "title": "Image Reference",
-                    "format": "uri",
-                    "description": "Reference image to guide generation"
-                  },
-                  "style_reference": {
-                    "type": "string",
-                    "title": "Style Reference",
-                    "format": "uri",
-                    "description": "Style reference image to guide generation"
-                  },
-                  "character_reference": {
-                    "type": "string",
-                    "title": "Character Reference",
-                    "format": "uri",
-                    "description": "Character reference image to guide generation"
-                  },
-                  "image_reference_url": {
-                    "type": "string",
-                    "title": "Image Reference Url",
-                    "deprecated": true,
-                    "description": "Deprecated: Use image_reference instead"
-                  },
-                  "style_reference_url": {
-                    "type": "string",
-                    "title": "Style Reference Url",
-                    "deprecated": true,
-                    "description": "Deprecated: Use style_reference instead"
-                  },
-                  "image_reference_weight": {
-                    "type": "number",
-                    "title": "Image Reference Weight",
-                    "default": 0.85,
-                    "maximum": 1,
-                    "minimum": 0,
-                    "description": "Weight of the reference image. Larger values will make the reference image have a stronger influence on the generated image."
-                  },
-                  "style_reference_weight": {
-                    "type": "number",
-                    "title": "Style Reference Weight",
-                    "default": 0.85,
-                    "maximum": 1,
-                    "minimum": 0,
-                    "description": "Weight of the style reference image"
-                  },
-                  "character_reference_url": {
-                    "type": "string",
-                    "title": "Character Reference Url",
-                    "deprecated": true,
-                    "description": "Deprecated: Use character_reference instead"
-                  }
-                }
-              },
-              "Output": {
-                "type": "string",
-                "title": "Output",
-                "format": "uri"
-              },
-              "Status": {
-                "enum": [
-                  "starting",
-                  "processing",
-                  "succeeded",
-                  "canceled",
-                  "failed"
-                ],
-                "type": "string",
-                "title": "Status",
-                "description": "An enumeration."
-              },
-              "WebhookEvent": {
-                "enum": [
-                  "start",
-                  "output",
-                  "logs",
-                  "completed"
-                ],
-                "type": "string",
-                "title": "WebhookEvent",
-                "description": "An enumeration."
-              },
-              "aspect_ratio": {
-                "enum": [
-                  "1:1",
-                  "3:4",
-                  "4:3",
-                  "9:16",
-                  "16:9",
-                  "9:21",
-                  "21:9"
-                ],
-                "type": "string",
-                "title": "aspect_ratio",
-                "description": "An enumeration."
-              },
-              "ValidationError": {
-                "type": "object",
-                "title": "ValidationError",
-                "required": [
-                  "loc",
-                  "msg",
-                  "type"
-                ],
-                "properties": {
-                  "loc": {
-                    "type": "array",
-                    "items": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "integer"
-                        }
-                      ]
-                    },
-                    "title": "Location"
-                  },
-                  "msg": {
-                    "type": "string",
-                    "title": "Message"
-                  },
-                  "type": {
-                    "type": "string",
-                    "title": "Error Type"
-                  }
-                }
-              },
-              "PredictionRequest": {
-                "type": "object",
-                "title": "PredictionRequest",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "title": "Id",
-                    "nullable": true
-                  },
-                  "input": {
-                    "$ref": "#/components/schemas/Input",
-                    "nullable": true
-                  },
-                  "context": {
-                    "type": "object",
-                    "title": "Context",
-                    "nullable": true,
-                    "additionalProperties": {
-                      "type": "string"
-                    }
-                  },
-                  "webhook": {
-                    "type": "string",
-                    "title": "Webhook",
-                    "format": "uri",
-                    "nullable": true,
-                    "maxLength": 65536,
-                    "minLength": 1
-                  },
-                  "created_at": {
-                    "type": "string",
-                    "title": "Created At",
-                    "format": "date-time",
-                    "nullable": true
-                  },
-                  "output_file_prefix": {
-                    "type": "string",
-                    "title": "Output File Prefix",
-                    "nullable": true
-                  },
-                  "webhook_events_filter": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/WebhookEvent"
-                    },
-                    "default": [
-                      "start",
-                      "output",
-                      "logs",
-                      "completed"
-                    ],
-                    "nullable": true
-                  }
-                }
-              },
-              "PredictionResponse": {
-                "type": "object",
-                "title": "PredictionResponse",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "title": "Id",
-                    "nullable": true
-                  },
-                  "logs": {
-                    "type": "string",
-                    "title": "Logs",
-                    "default": ""
-                  },
-                  "error": {
-                    "type": "string",
-                    "title": "Error",
-                    "nullable": true
-                  },
-                  "input": {
-                    "$ref": "#/components/schemas/Input",
-                    "nullable": true
-                  },
-                  "output": {
-                    "$ref": "#/components/schemas/Output"
-                  },
-                  "status": {
-                    "$ref": "#/components/schemas/Status",
-                    "nullable": true
-                  },
-                  "metrics": {
-                    "type": "object",
-                    "title": "Metrics",
-                    "nullable": true,
-                    "additionalProperties": true
-                  },
-                  "version": {
-                    "type": "string",
-                    "title": "Version",
-                    "nullable": true
-                  },
-                  "created_at": {
-                    "type": "string",
-                    "title": "Created At",
-                    "format": "date-time",
-                    "nullable": true
-                  },
-                  "started_at": {
-                    "type": "string",
-                    "title": "Started At",
-                    "format": "date-time",
-                    "nullable": true
-                  },
-                  "completed_at": {
-                    "type": "string",
-                    "title": "Completed At",
-                    "format": "date-time",
-                    "nullable": true
-                  }
-                }
-              },
-              "HTTPValidationError": {
-                "type": "object",
-                "title": "HTTPValidationError",
-                "properties": {
-                  "detail": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/ValidationError"
-                    },
-                    "title": "Detail"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "license_url": "https://lumalabs.ai/dream-machine/api/terms",
-      "name": "photon-flash",
-      "owner": "luma",
-      "is_official": true,
-      "paper_url": null,
-      "run_count": 2606372,
-      "url": "https://replicate.com/luma/photon-flash",
       "visibility": "public",
       "weights_url": null
     },
@@ -3105,7 +2447,7 @@
       "owner": "nvidia",
       "is_official": false,
       "paper_url": "https://arxiv.org/abs/2503.09641",
-      "run_count": 1134447,
+      "run_count": 1134454,
       "url": "https://replicate.com/nvidia/sana-sprint-1.6b",
       "visibility": "public",
       "weights_url": "https://huggingface.co/Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers"
@@ -3760,7 +3102,7 @@
       "owner": "prunaai",
       "is_official": true,
       "paper_url": null,
-      "run_count": 8560514,
+      "run_count": 8560979,
       "url": "https://replicate.com/prunaai/hidream-l1-fast",
       "visibility": "public",
       "weights_url": "https://huggingface.co/HiDream-ai/HiDream-I1-Fast"
@@ -4082,7 +3424,7 @@
       "owner": "prunaai",
       "is_official": true,
       "paper_url": "https://bfl.ai/announcements/24-08-01-bfl",
-      "run_count": 46134345,
+      "run_count": 46172191,
       "url": "https://replicate.com/prunaai/flux-fast",
       "visibility": "public",
       "weights_url": "https://huggingface.co/black-forest-labs/FLUX.1-dev"
@@ -4948,7 +4290,7 @@
       "owner": "ideogram-ai",
       "is_official": true,
       "paper_url": "https://about.ideogram.ai/3.0",
-      "run_count": 2392896,
+      "run_count": 2393211,
       "url": "https://replicate.com/ideogram-ai/ideogram-v3-quality",
       "visibility": "public",
       "weights_url": null
@@ -5494,7 +4836,7 @@
       "owner": "ideogram-ai",
       "is_official": true,
       "paper_url": "https://about.ideogram.ai/3.0",
-      "run_count": 506189,
+      "run_count": 506289,
       "url": "https://replicate.com/ideogram-ai/ideogram-v3-balanced",
       "visibility": "public",
       "weights_url": null
@@ -5962,7 +5304,7 @@
       "owner": "black-forest-labs",
       "is_official": true,
       "paper_url": null,
-      "run_count": 6387076,
+      "run_count": 6395284,
       "url": "https://replicate.com/black-forest-labs/flux-dev-lora",
       "visibility": "public",
       "weights_url": "https://huggingface.co/black-forest-labs/FLUX.1-dev"
@@ -6242,7 +5584,7 @@
       "owner": "bria",
       "is_official": true,
       "paper_url": "https://f4e04.share-eu1.hsforms.com/2nS45z_zIQu-3YKtbRbrKPQ?utm_campaign=125033698-3.2%20T2I%20Release&utm_medium=email&_hsmi=112237510&utm_content=112237510&utm_source=hs_automation",
-      "run_count": 173824,
+      "run_count": 173831,
       "url": "https://replicate.com/bria/image-3.2",
       "visibility": "public",
       "weights_url": "https://huggingface.co/briaai/BRIA-3.2"
@@ -6587,7 +5929,7 @@
       "owner": "black-forest-labs",
       "is_official": true,
       "paper_url": null,
-      "run_count": 54783273,
+      "run_count": 54807191,
       "url": "https://replicate.com/black-forest-labs/flux-kontext-pro",
       "visibility": "public",
       "weights_url": "https://huggingface.co/black-forest-labs"
@@ -6932,7 +6274,7 @@
       "owner": "black-forest-labs",
       "is_official": true,
       "paper_url": null,
-      "run_count": 12787935,
+      "run_count": 12796193,
       "url": "https://replicate.com/black-forest-labs/flux-kontext-max",
       "visibility": "public",
       "weights_url": "https://huggingface.co/black-forest-labs"
@@ -7263,7 +6605,7 @@
       "owner": "prunaai",
       "is_official": true,
       "paper_url": null,
-      "run_count": 1286057,
+      "run_count": 1287259,
       "url": "https://replicate.com/prunaai/wan-2.2-image",
       "visibility": "public",
       "weights_url": null
@@ -7527,7 +6869,7 @@
       "owner": "google",
       "is_official": true,
       "paper_url": null,
-      "run_count": 124545750,
+      "run_count": 124629827,
       "url": "https://replicate.com/google/nano-banana",
       "visibility": "public",
       "weights_url": null
@@ -7855,7 +7197,7 @@
       "owner": "wan-video",
       "is_official": true,
       "paper_url": null,
-      "run_count": 295578,
+      "run_count": 298988,
       "url": "https://replicate.com/wan-video/wan-2.7-image",
       "visibility": "public",
       "weights_url": null
@@ -8242,7 +7584,7 @@
       "owner": "black-forest-labs",
       "is_official": true,
       "paper_url": null,
-      "run_count": 39875754,
+      "run_count": 40105210,
       "url": "https://replicate.com/black-forest-labs/flux-2-klein-4b",
       "visibility": "public",
       "weights_url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B"
@@ -8574,7 +7916,7 @@
       "owner": "bria",
       "is_official": true,
       "paper_url": null,
-      "run_count": 15998,
+      "run_count": 16009,
       "url": "https://replicate.com/bria/fibo",
       "visibility": "public",
       "weights_url": "https://huggingface.co/briaai/FIBO"
@@ -8925,7 +8267,7 @@
       "owner": "tencent",
       "is_official": true,
       "paper_url": "https://arxiv.org/abs/2509.23951",
-      "run_count": 103129,
+      "run_count": 103154,
       "url": "https://replicate.com/tencent/hunyuan-image-3",
       "visibility": "public",
       "weights_url": "https://huggingface.co/tencent/HunyuanImage-3.0"
@@ -9234,7 +8576,7 @@
       "owner": "krea",
       "is_official": true,
       "paper_url": null,
-      "run_count": 38761,
+      "run_count": 40293,
       "url": "https://replicate.com/krea/krea-3",
       "visibility": "public",
       "weights_url": null
@@ -9621,7 +8963,7 @@
       "owner": "bytedance",
       "is_official": true,
       "paper_url": null,
-      "run_count": 40748049,
+      "run_count": 40822358,
       "url": "https://replicate.com/bytedance/seedream-4",
       "visibility": "public",
       "weights_url": null
@@ -9981,7 +9323,7 @@
       "owner": "prunaai",
       "is_official": true,
       "paper_url": null,
-      "run_count": 61166669,
+      "run_count": 61313160,
       "url": "https://replicate.com/prunaai/z-image-turbo",
       "visibility": "public",
       "weights_url": null
@@ -10316,7 +9658,7 @@
       "owner": "leonardoai",
       "is_official": true,
       "paper_url": "https://leonardo.ai/news/lucid-origin-ai-image-model/",
-      "run_count": 302450,
+      "run_count": 302562,
       "url": "https://replicate.com/leonardoai/lucid-origin",
       "visibility": "public",
       "weights_url": null
@@ -10651,7 +9993,7 @@
       "owner": "wan-video",
       "is_official": true,
       "paper_url": null,
-      "run_count": 626184,
+      "run_count": 630434,
       "url": "https://replicate.com/wan-video/wan-2.7-image-pro",
       "visibility": "public",
       "weights_url": null
@@ -10916,7 +10258,7 @@
       "owner": "recraft-ai",
       "is_official": true,
       "paper_url": "https://www.recraft.ai/blog/introducing-recraft-v4-design-taste-meets-image-generation",
-      "run_count": 26109,
+      "run_count": 26145,
       "url": "https://replicate.com/recraft-ai/recraft-v4-pro",
       "visibility": "public",
       "weights_url": null
@@ -11160,7 +10502,7 @@
       "owner": "xai",
       "is_official": true,
       "paper_url": null,
-      "run_count": 7340360,
+      "run_count": 7392446,
       "url": "https://replicate.com/xai/grok-imagine-image",
       "visibility": "public",
       "weights_url": null
@@ -11534,7 +10876,7 @@
       "owner": "bytedance",
       "is_official": true,
       "paper_url": null,
-      "run_count": 3701658,
+      "run_count": 3707350,
       "url": "https://replicate.com/bytedance/seedream-5-lite",
       "visibility": "public",
       "weights_url": null
@@ -11908,7 +11250,7 @@
       "owner": "openai",
       "is_official": true,
       "paper_url": null,
-      "run_count": 37724515,
+      "run_count": 38081913,
       "url": "https://replicate.com/openai/gpt-image-2",
       "visibility": "public",
       "weights_url": null
@@ -12173,7 +11515,7 @@
       "owner": "recraft-ai",
       "is_official": true,
       "paper_url": "https://www.recraft.ai/blog/introducing-recraft-v4-design-taste-meets-image-generation",
-      "run_count": 73078,
+      "run_count": 73689,
       "url": "https://replicate.com/recraft-ai/recraft-v4-svg",
       "visibility": "public",
       "weights_url": null
@@ -12593,7 +11935,7 @@
       "owner": "sourceful",
       "is_official": true,
       "paper_url": null,
-      "run_count": 27120,
+      "run_count": 27160,
       "url": "https://replicate.com/sourceful/riverflow-2.0-pro",
       "visibility": "public",
       "weights_url": null
@@ -12920,7 +12262,7 @@
       "owner": "bytedance",
       "is_official": true,
       "paper_url": null,
-      "run_count": 37992251,
+      "run_count": 38035487,
       "url": "https://replicate.com/bytedance/seedream-4.5",
       "visibility": "public",
       "weights_url": null
@@ -13244,7 +12586,7 @@
       "owner": "recraft-ai",
       "is_official": true,
       "paper_url": "https://www.recraft.ai/blog/introducing-recraft-v4-design-taste-meets-image-generation",
-      "run_count": 1087,
+      "run_count": 1098,
       "url": "https://replicate.com/recraft-ai/recraft-v4-styles-pro-svg",
       "visibility": "public",
       "weights_url": null
@@ -13540,7 +12882,7 @@
       "owner": "ideogram-ai",
       "is_official": true,
       "paper_url": null,
-      "run_count": 11670,
+      "run_count": 12084,
       "url": "https://replicate.com/ideogram-ai/ideogram-4-5",
       "visibility": "public",
       "weights_url": null
@@ -13976,7 +13318,7 @@
       "owner": "openai",
       "is_official": true,
       "paper_url": null,
-      "run_count": 104809,
+      "run_count": 113795,
       "url": "https://replicate.com/openai/gpt-image-2.6-flare",
       "visibility": "public",
       "weights_url": null
@@ -14241,7 +13583,7 @@
       "owner": "recraft-ai",
       "is_official": true,
       "paper_url": "https://www.recraft.ai/blog/introducing-recraft-v4-design-taste-meets-image-generation",
-      "run_count": 12403,
+      "run_count": 12424,
       "url": "https://replicate.com/recraft-ai/recraft-v4-pro-svg",
       "visibility": "public",
       "weights_url": null
@@ -14552,7 +13894,7 @@
       "owner": "google",
       "is_official": true,
       "paper_url": null,
-      "run_count": 39383981,
+      "run_count": 39457838,
       "url": "https://replicate.com/google/nano-banana-pro",
       "visibility": "public",
       "weights_url": null
@@ -14985,7 +14327,7 @@
       "owner": "openai",
       "is_official": true,
       "paper_url": null,
-      "run_count": 175375,
+      "run_count": 192219,
       "url": "https://replicate.com/openai/gpt-image-2.6-sunburst",
       "visibility": "public",
       "weights_url": null
@@ -15285,7 +14627,7 @@
       "owner": "prunaai",
       "is_official": true,
       "paper_url": null,
-      "run_count": 355841,
+      "run_count": 356453,
       "url": "https://replicate.com/prunaai/p-image-lora",
       "visibility": "public",
       "weights_url": null
@@ -15532,7 +14874,7 @@
       "owner": "quiverai",
       "is_official": true,
       "paper_url": null,
-      "run_count": 373,
+      "run_count": 376,
       "url": "https://replicate.com/quiverai/arrow-1.1-max",
       "visibility": "public",
       "weights_url": null
@@ -15779,7 +15121,7 @@
       "owner": "quiverai",
       "is_official": true,
       "paper_url": null,
-      "run_count": 329,
+      "run_count": 332,
       "url": "https://replicate.com/quiverai/arrow-1.1",
       "visibility": "public",
       "weights_url": null
@@ -16100,7 +15442,7 @@
       "owner": "black-forest-labs",
       "is_official": true,
       "paper_url": null,
-      "run_count": 635779,
+      "run_count": 680945,
       "url": "https://replicate.com/black-forest-labs/flux-3-image",
       "visibility": "public",
       "weights_url": null
@@ -16405,7 +15747,7 @@
       "owner": "google",
       "is_official": true,
       "paper_url": null,
-      "run_count": 2598346,
+      "run_count": 2719645,
       "url": "https://replicate.com/google/nano-banana-2.1",
       "visibility": "public",
       "weights_url": null
@@ -16804,7 +16146,7 @@
       "owner": "ai-forever",
       "is_official": false,
       "paper_url": null,
-      "run_count": 6181761,
+      "run_count": 6181762,
       "url": "https://replicate.com/ai-forever/kandinsky-2",
       "visibility": "public",
       "weights_url": null
@@ -17198,7 +16540,7 @@
       "owner": "black-forest-labs",
       "is_official": true,
       "paper_url": null,
-      "run_count": 12950981,
+      "run_count": 12980662,
       "url": "https://replicate.com/black-forest-labs/flux-2-pro",
       "visibility": "public",
       "weights_url": null
@@ -17617,7 +16959,7 @@
       "owner": "black-forest-labs",
       "is_official": true,
       "paper_url": null,
-      "run_count": 509610,
+      "run_count": 510382,
       "url": "https://replicate.com/black-forest-labs/flux-2-flex",
       "visibility": "public",
       "weights_url": null
@@ -18163,7 +17505,7 @@
       "owner": "ideogram-ai",
       "is_official": true,
       "paper_url": "https://about.ideogram.ai/3.0",
-      "run_count": 9654975,
+      "run_count": 9657420,
       "url": "https://replicate.com/ideogram-ai/ideogram-v3-turbo",
       "visibility": "public",
       "weights_url": null
@@ -18461,7 +17803,7 @@
       "owner": "google",
       "is_official": true,
       "paper_url": null,
-      "run_count": 23249570,
+      "run_count": 23336114,
       "url": "https://replicate.com/google/nano-banana-2",
       "visibility": "public",
       "weights_url": null
@@ -18854,7 +18196,7 @@
       "owner": "lucataco",
       "is_official": false,
       "paper_url": "https://arxiv.org/abs/2305.15798",
-      "run_count": 1053835,
+      "run_count": 1053843,
       "url": "https://replicate.com/lucataco/ssd-1b",
       "visibility": "public",
       "weights_url": null
@@ -19367,7 +18709,7 @@
       "owner": "comfyui",
       "is_official": false,
       "paper_url": "https://github.com/replicate/cog-comfyui",
-      "run_count": 9371237,
+      "run_count": 9385128,
       "url": "https://replicate.com/comfyui/any-comfyui-workflow",
       "visibility": "public",
       "weights_url": null
@@ -19785,7 +19127,7 @@
       "owner": "black-forest-labs",
       "is_official": true,
       "paper_url": null,
-      "run_count": 53448736,
+      "run_count": 53466341,
       "url": "https://replicate.com/black-forest-labs/flux-dev",
       "visibility": "public",
       "weights_url": "https://huggingface.co/black-forest-labs/FLUX.1-dev"
@@ -20233,7 +19575,7 @@
       "owner": "ideogram-ai",
       "is_official": true,
       "paper_url": "https://ideogram.ai/",
-      "run_count": 2933158,
+      "run_count": 2933245,
       "url": "https://replicate.com/ideogram-ai/ideogram-v2-turbo",
       "visibility": "public",
       "weights_url": "https://ideogram.ai/"
@@ -20695,7 +20037,7 @@
       "owner": "qwen",
       "is_official": true,
       "paper_url": "https://qianwen-res.oss-cn-beijing.aliyuncs.com/Qwen-Image/Qwen_Image.pdf",
-      "run_count": 2085443,
+      "run_count": 2087199,
       "url": "https://replicate.com/qwen/qwen-image",
       "visibility": "public",
       "weights_url": "https://huggingface.co/Qwen/Qwen-Image"
@@ -20998,7 +20340,7 @@
       "owner": "prunaai",
       "is_official": true,
       "paper_url": null,
-      "run_count": 26504638,
+      "run_count": 26685444,
       "url": "https://replicate.com/prunaai/p-image",
       "visibility": "public",
       "weights_url": null
@@ -21365,7 +20707,7 @@
       "owner": "datacte",
       "is_official": false,
       "paper_url": null,
-      "run_count": 6509486,
+      "run_count": 6510195,
       "url": "https://replicate.com/datacte/proteus-v0.3",
       "visibility": "public",
       "weights_url": "https://huggingface.co/dataautogpt3/ProteusV0.3"
@@ -21730,7 +21072,7 @@
       "owner": "ai-forever",
       "is_official": false,
       "paper_url": null,
-      "run_count": 10092984,
+      "run_count": 10092991,
       "url": "https://replicate.com/ai-forever/kandinsky-2.2",
       "visibility": "public",
       "weights_url": null
@@ -22149,7 +21491,7 @@
       "owner": "fofr",
       "is_official": false,
       "paper_url": null,
-      "run_count": 12514182,
+      "run_count": 12514435,
       "url": "https://replicate.com/fofr/sdxl-emoji",
       "visibility": "public",
       "weights_url": null
@@ -22489,7 +21831,7 @@
       "owner": "bytedance",
       "is_official": false,
       "paper_url": "https://huggingface.co/ByteDance/SDXL-Lightning/resolve/main/sdxl_lightning_report.pdf",
-      "run_count": 1041595501,
+      "run_count": 1041671767,
       "url": "https://replicate.com/bytedance/sdxl-lightning-4step",
       "visibility": "public",
       "weights_url": "https://huggingface.co/ByteDance/SDXL-Lightning"
@@ -22937,7 +22279,7 @@
       "owner": "ideogram-ai",
       "is_official": true,
       "paper_url": "https://ideogram.ai/",
-      "run_count": 2879896,
+      "run_count": 2880079,
       "url": "https://replicate.com/ideogram-ai/ideogram-v2",
       "visibility": "public",
       "weights_url": "https://ideogram.ai/"
@@ -23566,7 +22908,7 @@
       "owner": "sdxl-based",
       "is_official": false,
       "paper_url": "https://huggingface.co/SG161222/RealVisXL_V3.0",
-      "run_count": 2576452,
+      "run_count": 2577311,
       "url": "https://replicate.com/sdxl-based/realvisxl-v3-multi-controlnet-lora",
       "visibility": "public",
       "weights_url": null
@@ -23955,7 +23297,7 @@
       "owner": "black-forest-labs",
       "is_official": true,
       "paper_url": null,
-      "run_count": 14237706,
+      "run_count": 14238275,
       "url": "https://replicate.com/black-forest-labs/flux-pro",
       "visibility": "public",
       "weights_url": null
@@ -24267,7 +23609,7 @@
       "owner": "tstramer",
       "is_official": false,
       "paper_url": null,
-      "run_count": 2375432,
+      "run_count": 2375434,
       "url": "https://replicate.com/tstramer/material-diffusion",
       "visibility": "public",
       "weights_url": null
@@ -24665,7 +24007,7 @@
       "owner": "fermatresearch",
       "is_official": false,
       "paper_url": null,
-      "run_count": 1024189,
+      "run_count": 1024237,
       "url": "https://replicate.com/fermatresearch/sdxl-controlnet-lora",
       "visibility": "public",
       "weights_url": null
@@ -24975,7 +24317,7 @@
       "owner": "lucataco",
       "is_official": false,
       "paper_url": "https://huggingface.co/SG161222/Realistic_Vision_V5.1_noVAE",
-      "run_count": 4319895,
+      "run_count": 4319981,
       "url": "https://replicate.com/lucataco/realistic-vision-v5.1",
       "visibility": "public",
       "weights_url": "https://huggingface.co/SG161222/Realistic_Vision_V5.1_noVAE"
@@ -25686,7 +25028,7 @@
       "owner": "stability-ai",
       "is_official": false,
       "paper_url": "https://arxiv.org/abs/2307.01952",
-      "run_count": 86626304,
+      "run_count": 86634769,
       "url": "https://replicate.com/stability-ai/sdxl",
       "visibility": "public",
       "weights_url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0"
@@ -26039,7 +25381,7 @@
       "owner": "stability-ai",
       "is_official": true,
       "paper_url": "https://arxiv.org/abs/2403.03206",
-      "run_count": 2154829,
+      "run_count": 2155257,
       "url": "https://replicate.com/stability-ai/stable-diffusion-3.5-large",
       "visibility": "public",
       "weights_url": "https://huggingface.co/stabilityai/stable-diffusion-3.5-large"
@@ -26394,7 +25736,7 @@
       "owner": "black-forest-labs",
       "is_official": true,
       "paper_url": "https://blackforestlabs.ai/flux-1-1-ultra/",
-      "run_count": 21537672,
+      "run_count": 21543623,
       "url": "https://replicate.com/black-forest-labs/flux-1.1-pro-ultra",
       "visibility": "public",
       "weights_url": null
@@ -26787,7 +26129,7 @@
       "owner": "black-forest-labs",
       "is_official": true,
       "paper_url": null,
-      "run_count": 4326795,
+      "run_count": 4330071,
       "url": "https://replicate.com/black-forest-labs/flux-2-max",
       "visibility": "public",
       "weights_url": null
@@ -27163,7 +26505,7 @@
       "owner": "stability-ai",
       "is_official": false,
       "paper_url": "https://arxiv.org/abs/2112.10752",
-      "run_count": 111156353,
+      "run_count": 111157770,
       "url": "https://replicate.com/stability-ai/stable-diffusion",
       "visibility": "public",
       "weights_url": null
@@ -27481,7 +26823,7 @@
       "owner": "fofr",
       "is_official": false,
       "paper_url": null,
-      "run_count": 2655825,
+      "run_count": 2658378,
       "url": "https://replicate.com/fofr/sticker-maker",
       "visibility": "public",
       "weights_url": null
@@ -27852,7 +27194,7 @@
       "owner": "playgroundai",
       "is_official": false,
       "paper_url": "https://arxiv.org/abs/2206.00364",
-      "run_count": 3320761,
+      "run_count": 3321037,
       "url": "https://replicate.com/playgroundai/playground-v2.5-1024px-aesthetic",
       "visibility": "public",
       "weights_url": "https://huggingface.co/playgroundai/playground-v2.5-1024px-aesthetic"
@@ -28185,7 +27527,7 @@
       "owner": "jagilley",
       "is_official": false,
       "paper_url": null,
-      "run_count": 38358559,
+      "run_count": 38358593,
       "url": "https://replicate.com/jagilley/controlnet-scribble",
       "visibility": "public",
       "weights_url": null
@@ -28815,7 +28157,7 @@
       "owner": "fofr",
       "is_official": false,
       "paper_url": null,
-      "run_count": 234394,
+      "run_count": 234405,
       "url": "https://replicate.com/fofr/sdxl-multi-controlnet-lora",
       "visibility": "public",
       "weights_url": null
@@ -29228,7 +28570,7 @@
       "owner": "fofr",
       "is_official": false,
       "paper_url": null,
-      "run_count": 1597508,
+      "run_count": 1597736,
       "url": "https://replicate.com/fofr/latent-consistency-model",
       "visibility": "public",
       "weights_url": null
@@ -29570,7 +28912,7 @@
       "owner": "lucataco",
       "is_official": false,
       "paper_url": null,
-      "run_count": 233461,
+      "run_count": 233470,
       "url": "https://replicate.com/lucataco/dreamshaper-xl-turbo",
       "visibility": "public",
       "weights_url": null
@@ -29936,7 +29278,7 @@
       "owner": "lucataco",
       "is_official": false,
       "paper_url": null,
-      "run_count": 134249,
+      "run_count": 134282,
       "url": "https://replicate.com/lucataco/open-dalle-v1.1",
       "visibility": "public",
       "weights_url": null
@@ -30705,7 +30047,7 @@
       "owner": "datacte",
       "is_official": false,
       "paper_url": null,
-      "run_count": 12914568,
+      "run_count": 12914751,
       "url": "https://replicate.com/datacte/proteus-v0.2",
       "visibility": "public",
       "weights_url": null
@@ -31058,7 +30400,7 @@
       "owner": "stability-ai",
       "is_official": true,
       "paper_url": "https://arxiv.org/abs/2403.03206",
-      "run_count": 125763,
+      "run_count": 125806,
       "url": "https://replicate.com/stability-ai/stable-diffusion-3.5-medium",
       "visibility": "public",
       "weights_url": "https://huggingface.co/stabilityai/stable-diffusion-3.5-medium"
@@ -31446,7 +30788,7 @@
       "owner": "black-forest-labs",
       "is_official": true,
       "paper_url": null,
-      "run_count": 703987749,
+      "run_count": 704258580,
       "url": "https://replicate.com/black-forest-labs/flux-schnell",
       "visibility": "public",
       "weights_url": "https://huggingface.co/black-forest-labs/FLUX.1-schnell"
@@ -31799,7 +31141,7 @@
       "owner": "stability-ai",
       "is_official": true,
       "paper_url": "https://arxiv.org/abs/2403.03206",
-      "run_count": 1154818,
+      "run_count": 1154967,
       "url": "https://replicate.com/stability-ai/stable-diffusion-3.5-large-turbo",
       "visibility": "public",
       "weights_url": "https://huggingface.co/stabilityai/stable-diffusion-3.5-large-turbo"
@@ -32167,7 +31509,7 @@
       "owner": "recraft-ai",
       "is_official": true,
       "paper_url": "https://recraft.ai",
-      "run_count": 8802151,
+      "run_count": 8803738,
       "url": "https://replicate.com/recraft-ai/recraft-v3",
       "visibility": "public",
       "weights_url": null
@@ -32521,7 +31863,7 @@
       "owner": "recraft-ai",
       "is_official": true,
       "paper_url": "https://recraft.ai",
-      "run_count": 483902,
+      "run_count": 484267,
       "url": "https://replicate.com/recraft-ai/recraft-v3-svg",
       "visibility": "public",
       "weights_url": null
@@ -32840,7 +32182,7 @@
       "owner": "nvidia",
       "is_official": false,
       "paper_url": "https://arxiv.org/abs/2410.10629",
-      "run_count": 267462,
+      "run_count": 267560,
       "url": "https://replicate.com/nvidia/sana",
       "visibility": "public",
       "weights_url": "https://huggingface.co/Efficient-Large-Model/Sana_1600M_1024px"

@@ -1,4 +1,4 @@
-// GENERATED FILE — do not edit; regenerate with scripts/catalog-sync/sync-anthropic.mjs (data: live api.anthropic.com/v1/models + platform.claude.com pricing page, OpenRouter fallback per row, synced 2026-12-03T22:44:20.088Z)
+// GENERATED FILE — do not edit; regenerate with scripts/catalog-sync/sync-anthropic.mjs (data: llm-anthropic.json snapshot (ANTHROPIC_API_KEY unavailable) + platform.claude.com pricing page, OpenRouter fallback per row, synced 2026-12-06T11:31:24.368Z)
 
 export const ANTHROPIC_GENERATED_PRICING = {
   "claude-fable-5": { inputPer1M: 10, outputPer1M: 50, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, priceSource: "anthropic", vendor: "anthropic", provider: "anthropic" },

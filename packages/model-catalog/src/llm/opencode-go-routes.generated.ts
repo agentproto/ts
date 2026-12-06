@@ -276,6 +276,13 @@ export const OPENCODE_GO_ROUTES: Record<string, LLMPricing> = {
     vendor: "opencode",
     provider: "opencode-go",
   },
+  "opencode-go/subq-savant-1.4-free": {
+    inputPer1M: 0,
+    outputPer1M: 0,
+    addedAt: "2026-12-06",
+    vendor: "opencode",
+    provider: "opencode-go",
+  },
 }
 
 /**
