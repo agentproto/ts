@@ -718,6 +718,54 @@ describe("CronScheduler", () => {
     }
   })
 
+  it("run() — prompt-session queues the tick when sendPrompt reports mid-turn despite a stale idle flag", async () => {
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    const { registry, sendPrompt, enqueuePrompt } = makeMockRegistry({ processAlive: true, busy: false })
+    sendPrompt.mockRejectedValue(new Error('sendPrompt: session "sess_race" is mid-turn'))
+    const sessionEvents = createSessionEventBus()
+    const scheduler = createCronScheduler({ sessionEvents, registry, workspace })
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "prompt-session", sessionId: "sess_race", prompt: "status?" },
+      })
+      const result = await scheduler.run(job.id)
+      expect(result).toBeDefined()
+      expect(result!.ok).toBe(true)
+      expect(result!.summary).toMatch(/busy.*tick queued/)
+      expect(enqueuePrompt).toHaveBeenCalledWith(
+        "sess_race",
+        "status?",
+        expect.objectContaining({ queue: true, source: "cron" }),
+      )
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("run() — prompt-session still fails on a sendPrompt error that is not mid-turn", async () => {
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    const { registry, sendPrompt, enqueuePrompt } = makeMockRegistry({ processAlive: true, busy: false })
+    sendPrompt.mockRejectedValue(new Error("boom"))
+    const sessionEvents = createSessionEventBus()
+    const scheduler = createCronScheduler({ sessionEvents, registry, workspace })
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "prompt-session", sessionId: "sess_err", prompt: "status?" },
+      })
+      const result = await scheduler.run(job.id)
+      expect(result!.ok).toBe(false)
+      expect(enqueuePrompt).not.toHaveBeenCalled()
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
   it("run() — prompt-session auto-resumes a dead session and self-heals action.sessionId", async () => {
     const workspace = makeTmpWorkspace()
     tmpDirs.push(workspace)
