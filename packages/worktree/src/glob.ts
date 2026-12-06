@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises"
+import { lstat, readdir } from "node:fs/promises"
 import { join, posix } from "node:path"
 
 function escapeSegment(seg: string): string {
@@ -67,6 +67,31 @@ async function walk(root: string, dirRel: string): Promise<string[]> {
 
 /** Expand a glob against `root`, returning root-relative posix paths of matching files. */
 export async function expandGlob(root: string, pattern: string): Promise<string[]> {
+  // Fast path: a pattern with no wildcard names exactly one file. Stat it
+  // instead of walking the tree — a bare `.env` has an empty base directory,
+  // so the walk below would otherwise enumerate EVERY file in the repo (and
+  // each literal pattern repeats it). Same results as the walk: a regular
+  // file only (symlinks not followed), never under `.git` or `node_modules`.
+  const segs = pattern.split("/")
+  const literal = segs.every((s) => !/[*?]/.test(s) && s !== "" && s !== "." && s !== "..")
+  if (literal) {
+    if (segs.some((s) => s === ".git" || s === "node_modules")) return []
+    try {
+      // lstat every path component, not just the last one: the walk never
+      // descends into a symlinked directory, so a symlinked ancestor must
+      // yield no match here either (it could point outside the checkout).
+      let acc = ""
+      for (let i = 0; i < segs.length; i++) {
+        acc = acc ? `${acc}/${segs[i]}` : segs[i]!
+        const st = await lstat(join(root, acc))
+        if (st.isSymbolicLink()) return []
+        if (i < segs.length - 1 ? !st.isDirectory() : !st.isFile()) return []
+      }
+      return [pattern]
+    } catch {
+      return []
+    }
+  }
   const regex = globToRegExp(pattern)
   const base = globBaseDir(pattern)
   const candidates = await walk(root, base)
