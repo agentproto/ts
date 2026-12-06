@@ -77,7 +77,17 @@ export async function expandGlob(root: string, pattern: string): Promise<string[
   if (literal) {
     if (segs.some((s) => s === ".git" || s === "node_modules")) return []
     try {
-      return (await lstat(join(root, pattern))).isFile() ? [pattern] : []
+      // lstat every path component, not just the last one: the walk never
+      // descends into a symlinked directory, so a symlinked ancestor must
+      // yield no match here either (it could point outside the checkout).
+      let acc = ""
+      for (let i = 0; i < segs.length; i++) {
+        acc = acc ? `${acc}/${segs[i]}` : segs[i]!
+        const st = await lstat(join(root, acc))
+        if (st.isSymbolicLink()) return []
+        if (i < segs.length - 1 ? !st.isDirectory() : !st.isFile()) return []
+      }
+      return [pattern]
     } catch {
       return []
     }

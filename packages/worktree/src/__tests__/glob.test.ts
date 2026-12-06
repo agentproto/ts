@@ -33,6 +33,13 @@ describe("expandGlob", () => {
     expect(await expandGlob(root, "missing.txt")).toEqual([])
     expect(await expandGlob(root, ".claude")).toEqual([])
     expect(await expandGlob(root, "node_modules/x/.env")).toEqual([])
+
+    // A symlinked ancestor directory is never followed (the walk does not either).
+    const outside = await mkdtemp(join(tmpdir(), "glob-outside-"))
+    cleanupPaths.push(outside)
+    await writeFile(join(outside, "settings.local.json"), "{}\n")
+    await symlink(outside, join(root, ".linked"))
+    expect(await expandGlob(root, ".linked/settings.local.json")).toEqual([])
   })
 
   it("matches a top-level no-slash pattern without crashing on a large node_modules tree, and skips it entirely", async () => {
