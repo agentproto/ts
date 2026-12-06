@@ -938,7 +938,7 @@ jobs:
       - name: Fill PR description (if empty + enabled)
         env:
           GH_TOKEN: ${{ steps.setup.outputs.token }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           AUTO=$(node -p "String((require('./.github/agentic-review.json').describe||{}).auto ?? '')" 2>/dev/null || echo "")
@@ -1731,7 +1731,7 @@ jobs:
       # has-fallback-account is a step output rather than an inline secret
       # test. Gated to auth-mode=='subscription': the fallback secret is
       # specifically a second OAuth token, so under api-key billing it would
-      # resolve to the exact same ANTHROPIC_API_KEY as the primary attempt
+      # resolve to the exact same credential as the primary attempt
       # (write-config.mjs only reads the credential matching auth-mode) and
       # just re-run the identical failure for free.
       #
@@ -3453,7 +3453,7 @@ jobs:
           steps.gate.outputs.action == 'arm'
         env:
           GH_TOKEN: ${{ steps.setup.outputs.token }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
         run: |

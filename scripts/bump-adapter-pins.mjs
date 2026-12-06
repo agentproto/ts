@@ -268,7 +268,7 @@ export function renderBody(plan, { runUrl = null } = {}) {
   lines.push("")
   lines.push("### Credentials the conformance job can use")
   lines.push("")
-  lines.push("Repo secrets read by `Harness conformance`: `ANTHROPIC_API_KEY` (claude-code, mastracode),")
+  lines.push("Repo secrets read by `Harness conformance`: `CLAUDE_CODE_OAUTH_TOKEN` (claude-code),")
   lines.push("`E2B_API_KEY` (the sandbox). opencode needs none: it runs on free models listed by the")
   lines.push("pinned opencode. An adapter without its secret or lane is reported as")
   lines.push("`skipped: no credential` in the job summary, which is NOT a pass.")

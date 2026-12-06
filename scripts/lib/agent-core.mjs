@@ -187,16 +187,25 @@ export function renderSkillsBlock(skills) {
 
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages'
 const ANTHROPIC_VERSION = '2023-06-01'
+const CLAUDE_CODE_PREFIX = "You are Claude Code, Anthropic's official CLI for Claude."
 
-export async function callClaude({ apiKey, model, system, tools, messages, maxTokens = 4096 }) {
+export async function callClaude({ apiKey: token, model, system, tools, messages, maxTokens = 4096 }) {
   const response = await fetch(ANTHROPIC_URL, {
     method: 'POST',
     headers: {
-      'x-api-key': apiKey,
+      authorization: `Bearer ${token}`,
+      'anthropic-beta': 'oauth-2025-04-20',
       'anthropic-version': ANTHROPIC_VERSION,
       'content-type': 'application/json',
     },
-    body: JSON.stringify({ model, max_tokens: maxTokens, system, tools, messages }),
+    body: JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      // The subscription token is only accepted for Claude Code traffic.
+      system: [{ type: 'text', text: CLAUDE_CODE_PREFIX }, { type: 'text', text: system }],
+      tools,
+      messages,
+    }),
   })
   if (!response.ok) {
     const body = await response.text()

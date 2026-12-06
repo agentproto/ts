@@ -188,21 +188,13 @@ export function mastracodeAppDataDir(runId) {
  * dir) into an e2b box. Without the fresh dir, a stored claude-max login
  * takes precedence and the turn fails on an exhausted pool.
  */
-export function mastracodeLane(anthropic) {
-  if (!anthropic) return { adapter: "mastracode", skip: "no credential: ANTHROPIC_API_KEY is not set" }
-  return {
-    adapter: "mastracode",
-    model: "anthropic/claude-haiku-5-5",
-    altModel: "anthropic/claude-sonnet-5-5",
-    auth: { mode: "api-key", apiKey: anthropic },
-    badAuth: { auth: { mode: "api-key", apiKey: BAD_ANTHROPIC_KEY } },
-    passthrough: ["ANTHROPIC_API_KEY", "MASTRA_APP_DATA_DIR"],
-  }
+export function mastracodeLane() {
+  return { adapter: "mastracode", skip: "no credential: mastracode needs an Anthropic API key and CI authenticates with the subscription token only" }
 }
 
 /** Lane = how this adapter is driven in this run, or why it cannot run. */
 async function buildLane(slug, env) {
-  const anthropic = env.ANTHROPIC_API_KEY
+  const oauth = env.CLAUDE_CODE_OAUTH_TOKEN
   switch (slug) {
     case "opencode": {
       const handle = await loadHandle(slug)
@@ -221,17 +213,17 @@ async function buildLane(slug, env) {
       }
     }
     case "claude-code":
-      if (!anthropic) return { adapter: slug, skip: "no credential: ANTHROPIC_API_KEY is not set" }
+      if (!oauth) return { adapter: slug, skip: "no credential: CLAUDE_CODE_OAUTH_TOKEN is not set" }
       return {
         adapter: slug,
         model: "claude-haiku-5-5",
         altModel: "claude-sonnet-5-5",
-        auth: { mode: "api-key", apiKey: anthropic },
-        badAuth: { auth: { mode: "api-key", apiKey: BAD_ANTHROPIC_KEY } },
-        passthrough: ["ANTHROPIC_API_KEY"],
+        auth: { mode: "subscription", token: oauth },
+        badAuth: { auth: { mode: "subscription", token: BAD_ANTHROPIC_KEY } },
+        passthrough: ["CLAUDE_CODE_OAUTH_TOKEN"],
       }
     case "mastracode":
-      return mastracodeLane(anthropic)
+      return mastracodeLane()
     default:
       return { adapter: slug, skip: `no conformance lane for ${slug} yet (delivery step 4)` }
   }
@@ -414,7 +406,7 @@ async function main() {
     // Fresh per run, so a stored claude-max OAuth login (auth.json) can never
     // shadow the API key mastracodeLane injects. Created by mastracode itself.
     MASTRA_APP_DATA_DIR: mastracodeAppDataDir(runId),
-    ...(process.env.ANTHROPIC_API_KEY ? { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY } : {}),
+    ...(process.env.CLAUDE_CODE_OAUTH_TOKEN ? { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : {}),
   }
   const prefix = join(home, ".npm-global")
   const localEnv = { ...baseEnv, HOME: home, npm_config_prefix: prefix, PATH: `${join(prefix, "bin")}:${baseEnv.PATH}` }

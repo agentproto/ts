@@ -47,7 +47,7 @@ const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '')
 const DIFF_LIMIT = 16_000
 const run = (c) => execSync(c, { cwd: ROOT, encoding: 'utf8' }).trim()
 
-// The judge engine. Defaults to "cloud" (needs ANTHROPIC_API_KEY) — how CI runs
+// The judge engine. Defaults to "cloud" (needs CLAUDE_CODE_OAUTH_TOKEN) — how CI runs
 // it. Set MAINTAINER_ENGINE=local to use the Claude Code CLI for a hand-run.
 const ENGINE = process.env.MAINTAINER_ENGINE || 'cloud'
 

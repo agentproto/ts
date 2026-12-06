@@ -14,7 +14,7 @@
  *   @agentproto-bot <free text>  interpret and act (defaults to proposing a PR)
  *
  * Env (from the workflow):
- *   ANTHROPIC_API_KEY, GITHUB_TOKEN  — required
+ *   CLAUDE_CODE_OAUTH_TOKEN, GITHUB_TOKEN  — required
  *   COMMENT_BODY                     — the triggering comment
  *   PR_NUMBER / ISSUE_NUMBER         — whichever applies (one is set)
  *
@@ -28,7 +28,7 @@ import {
 } from './lib/agent-core.mjs'
 import { buildToolset } from './lib/tools.mjs'
 
-const apiKey = process.env.ANTHROPIC_API_KEY
+const apiKey = process.env.CLAUDE_CODE_OAUTH_TOKEN
 const COMMENT_BODY = process.env.COMMENT_BODY ?? ''
 const PR_NUMBER = process.env.PR_NUMBER || null
 const ISSUE_NUMBER = process.env.ISSUE_NUMBER || null
@@ -39,7 +39,7 @@ const ISSUE_NUMBER = process.env.ISSUE_NUMBER || null
 // this script's runner-side agent loop. Needs no API key (no LLM call).
 const PARSE_ONLY = process.argv.includes('--parse-only')
 
-if (!apiKey && !PARSE_ONLY) { console.error('Error: ANTHROPIC_API_KEY is required.'); process.exit(1) }
+if (!apiKey && !PARSE_ONLY) { console.error('Error: CLAUDE_CODE_OAUTH_TOKEN is required.'); process.exit(1) }
 
 const config = loadConfig()
 const KNOWN_VERBS = ['review', 'fix', 'pr', 'implement', 'triage', 'wiki', 'explain', 'help']
@@ -188,7 +188,7 @@ switch (parsed.verb) {
 
   case 'review': {
     if (!PR_NUMBER) { postComment('`/review` only works on a pull request.'); break }
-    // Fail closed: review-pr.mjs bills ANTHROPIC_API_KEY (pay-per-token). Reviews
+    // Fail closed: review-pr.mjs is a direct model loop. Reviews
     // run only through the sandboxed subscription lane (ci-reviewer / agent-command.yml).
     postComment('`/review` runs on the Claude-subscription sandbox lane only; it is unavailable here (no metered-key fallback). Check that `reviewerSandbox` or `reviewerPlacement` is configured in `.github/agentic-review.json`.')
     break

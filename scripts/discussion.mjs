@@ -9,7 +9,7 @@
  * Discussions are GraphQL-only; the bot needs the GitHub App permission
  * "Discussions: Read & write".
  *
- * Env: ANTHROPIC_API_KEY, GH_TOKEN/GITHUB_TOKEN, GITHUB_REPOSITORY,
+ * Env: CLAUDE_CODE_OAUTH_TOKEN, GH_TOKEN/GITHUB_TOKEN, GITHUB_REPOSITORY,
  *      DISCUSSION_NUMBER, DISCUSSION_NODE_ID, EVENT, COMMENT_BODY (comment only).
  */
 
@@ -18,13 +18,13 @@ import {
 } from './lib/agent-core.mjs'
 import { buildToolset } from './lib/tools.mjs'
 
-const apiKey = process.env.ANTHROPIC_API_KEY
+const apiKey = process.env.CLAUDE_CODE_OAUTH_TOKEN
 const EVENT = process.env.EVENT ?? 'discussion'
 const DISCUSSION_NUMBER = process.env.DISCUSSION_NUMBER
 const DISCUSSION_NODE_ID = process.env.DISCUSSION_NODE_ID
 const COMMENT_BODY = process.env.COMMENT_BODY ?? ''
 
-if (!apiKey) { console.error('Error: ANTHROPIC_API_KEY is required.'); process.exit(1) }
+if (!apiKey) { console.error('Error: CLAUDE_CODE_OAUTH_TOKEN is required.'); process.exit(1) }
 if (!DISCUSSION_NUMBER || !DISCUSSION_NODE_ID) {
   console.error('Error: DISCUSSION_NUMBER and DISCUSSION_NODE_ID are required.'); process.exit(1)
 }
