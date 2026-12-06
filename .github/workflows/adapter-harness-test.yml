@@ -58,26 +58,6 @@ jobs:
             key-ref: CLAUDE_CODE_OAUTH_TOKEN
             provider-key-env: ''
             config: subscription (CLAUDE_CODE_OAUTH_TOKEN) — known auth-required empty turn headless
-          - slug: claude-code-apikey
-            name: claude-code / api-key
-            adapter: claude-code
-            auth-mode: api-key
-            model: ''
-            base-url: ''
-            thinking: ''
-            key-ref: ANTHROPIC_API_KEY
-            provider-key-env: ''
-            config: api-key (ANTHROPIC_API_KEY)
-          - slug: claude-sdk-apikey
-            name: claude-sdk / api-key
-            adapter: claude-sdk
-            auth-mode: api-key
-            model: ''
-            base-url: ''
-            thinking: ''
-            key-ref: ANTHROPIC_API_KEY
-            provider-key-env: ''
-            config: api-key (ANTHROPIC_API_KEY)
           # ── claude-sdk via Moonshot (Kimi) gateway ───────────────────
           # base_url makes the runtime skip native billing-auth; the Moonshot
           # bearer rides the daemon env as ANTHROPIC_AUTH_TOKEN (provider-key-env),
@@ -125,37 +105,6 @@ jobs:
             key-ref: CLAUDE_CODE_OAUTH_TOKEN
             provider-key-env: ''
             config: subscription (CLAUDE_CODE_OAUTH_TOKEN) — pi has no authSubscription, expect unsupported_auth_mode
-          - slug: pi-anthropic-apikey
-            name: pi / anthropic api-key
-            adapter: pi
-            auth-mode: api-key
-            model: ''
-            base-url: ''
-            thinking: ''
-            key-ref: ANTHROPIC_API_KEY
-            provider-key-env: ''
-            config: api-key (ANTHROPIC_API_KEY), default model anthropic/claude-sonnet-5-5
-          # ── mastracode (both variants) ───────────────────────────────
-          - slug: mastracode-apikey
-            name: mastracode / anthropic api-key
-            adapter: mastracode
-            auth-mode: api-key
-            model: ''
-            base-url: ''
-            thinking: ''
-            key-ref: ANTHROPIC_API_KEY
-            provider-key-env: ''
-            config: api-key (ANTHROPIC_API_KEY), default model anthropic/claude-sonnet-5-5
-          - slug: mastracode-inprocess-apikey
-            name: mastracode-inprocess / anthropic api-key
-            adapter: mastracode-inprocess
-            auth-mode: api-key
-            model: ''
-            base-url: ''
-            thinking: ''
-            key-ref: ANTHROPIC_API_KEY
-            provider-key-env: ''
-            config: api-key (ANTHROPIC_API_KEY), default model anthropic/claude-sonnet-5-5
           # ── mastra-agent Kimi via Groq ───────────────────────────────
           # mastra-agent routes `provider/model` through Mastra's gateway; it has
           # NO Moonshot-direct provider wiring and no OpenRouter key is available,
@@ -225,7 +174,6 @@ jobs:
           # inline selectors never collide. A blank secret (e.g. codex) resolves
           # to '' and the row fails-reports on missing auth.
           oauth-token: ${{ matrix.key-ref == 'CLAUDE_CODE_OAUTH_TOKEN' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          api-key: ${{ matrix.key-ref == 'ANTHROPIC_API_KEY' && secrets.ANTHROPIC_API_KEY || '' }}
           provider-key: ${{ (matrix.key-ref == 'MOONSHOT_API_KEY' && secrets.MOONSHOT_API_KEY) || (matrix.key-ref == 'GROQ_API_KEY' && secrets.GROQ_API_KEY) || '' }}
           provider-key-env: ${{ matrix.provider-key-env }}
           model: ${{ matrix.model }}

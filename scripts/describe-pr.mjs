@@ -9,7 +9,7 @@
  *
  *   node scripts/describe-pr.mjs --pr <n> [--force]
  *
- * Env: GH_TOKEN (post), ANTHROPIC_API_KEY (cloud engine). PR_NUMBER as fallback.
+ * Env: GH_TOKEN (post), CLAUDE_CODE_OAUTH_TOKEN (cloud engine). PR_NUMBER as fallback.
  */
 
 import { execFileSync, execSync } from 'node:child_process'

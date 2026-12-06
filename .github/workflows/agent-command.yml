@@ -226,7 +226,7 @@ jobs:
           adapter: ${{ steps.compose.outputs.adapter }}
           auth-mode: ${{ steps.compose.outputs.auth_mode }}
           # Claude subscription only: no api-key / provider-key is passed, so
-          # neither ANTHROPIC_API_KEY nor OPENROUTER_API_KEY can fund the lane.
+          # no provider API key can fund the lane.
           oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           model: ${{ steps.compose.outputs.model }}
           e2b-api-key: ${{ secrets.E2B_API_KEY }}
@@ -251,8 +251,8 @@ jobs:
       # unconfigured or failed.
       - name: Run agent command
         id: run
-        # `/review` never falls back to this loop (it bills ANTHROPIC_API_KEY,
-        # pay-per-token): a failed sandbox review stays failed.
+        # `/review` never falls back to this loop (it is a direct
+        # model loop): a failed sandbox review stays failed.
         if: |
           always() &&
           steps.parse.outputs.verb != 'review' &&
@@ -260,7 +260,7 @@ jobs:
            steps.sandbox-verb.outcome == 'failure' ||
            steps.sandbox-verb.outputs.status == 'failed')
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           GH_TOKEN: ${{ steps.bot.outputs.token || secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ steps.bot.outputs.token || secrets.GITHUB_TOKEN }}
           COMMENT_BODY: ${{ github.event.comment.body }}

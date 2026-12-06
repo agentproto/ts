@@ -7,7 +7,7 @@
  *
  * Thin entry over scripts/lib (shared loop, tools, config, skills).
  *
- * Env: ANTHROPIC_API_KEY, GITHUB_TOKEN, ISSUE_NUMBER (all required).
+ * Env: CLAUDE_CODE_OAUTH_TOKEN, GITHUB_TOKEN, ISSUE_NUMBER (all required).
  */
 
 import {
@@ -15,10 +15,10 @@ import {
 } from './lib/agent-core.mjs'
 import { buildToolset } from './lib/tools.mjs'
 
-const apiKey = process.env.ANTHROPIC_API_KEY
+const apiKey = process.env.CLAUDE_CODE_OAUTH_TOKEN
 const ISSUE_NUMBER = process.env.ISSUE_NUMBER
 
-if (!apiKey) { console.error('Error: ANTHROPIC_API_KEY is required.'); process.exit(1) }
+if (!apiKey) { console.error('Error: CLAUDE_CODE_OAUTH_TOKEN is required.'); process.exit(1) }
 if (!ISSUE_NUMBER) { console.error('Error: ISSUE_NUMBER is required.'); process.exit(1) }
 
 const config = loadConfig()

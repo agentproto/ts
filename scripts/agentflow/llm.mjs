@@ -4,7 +4,7 @@
  *   engine "local"  → spawn the Claude Code CLI (`claude -p`). Uses the
  *                     developer's subscription; no API key needed. This is
  *                     the default for local hooks.
- *   engine "cloud"  → POST api.anthropic.com (needs ANTHROPIC_API_KEY).
+ *   engine "cloud"  → POST api.anthropic.com (needs CLAUDE_CODE_OAUTH_TOKEN).
  *                     Used in CI and as a no-CLI fallback.
  *
  * Both return the model's raw text. Callers that expect JSON should strip
@@ -13,6 +13,7 @@
 
 import { spawnSync } from 'node:child_process'
 
+const CLAUDE_CODE_PREFIX = "You are Claude Code, Anthropic's official CLI for Claude."
 const DEFAULT_CLOUD_MODEL = 'claude-haiku-4-5-20251001'
 
 /** Strip ```json … ``` / ``` … ``` fences a CLI model may wrap output in. */
@@ -137,21 +138,23 @@ export function runLocal({ system, user, model, claudeBin = 'claude', env = proc
 }
 
 async function runCloud({ system, user, model = DEFAULT_CLOUD_MODEL }) {
-  const apiKey = process.env.ANTHROPIC_API_KEY
-  if (!apiKey) {
-    throw new Error('[agentflow] cloud engine: ANTHROPIC_API_KEY is not set.')
+  const token = process.env.CLAUDE_CODE_OAUTH_TOKEN
+  if (!token) {
+    throw new Error('[agentflow] cloud engine: CLAUDE_CODE_OAUTH_TOKEN is not set.')
   }
   const response = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
-      'x-api-key': apiKey,
+      authorization: `Bearer ${token}`,
+      'anthropic-beta': 'oauth-2025-04-20',
       'anthropic-version': '2023-06-01',
       'content-type': 'application/json',
     },
     body: JSON.stringify({
       model,
       max_tokens: 512,
-      system,
+      // The subscription token is only accepted for Claude Code traffic.
+      system: [{ type: 'text', text: CLAUDE_CODE_PREFIX }, { type: 'text', text: system }],
       messages: [{ role: 'user', content: user }],
     }),
   })

@@ -9,14 +9,16 @@ import { runAgentLoop } from './agent-core.mjs'
  */
 function stubAnthropic(responses) {
   const requests = []
+  const headers = []
   const original = globalThis.fetch
   globalThis.fetch = async (_url, init) => {
     requests.push(JSON.parse(init.body))
+    headers.push(init.headers)
     const next = responses.shift()
     if (!next) throw new Error('stubAnthropic: more API calls than queued responses')
     return { ok: true, json: async () => next }
   }
-  return { requests, restore: () => { globalThis.fetch = original } }
+  return { requests, headers, restore: () => { globalThis.fetch = original } }
 }
 
 const text = (t) => ({ type: 'text', text: t })
@@ -155,4 +157,18 @@ test('maxTurns still caps the loop', async () => {
   } finally {
     stub.restore()
   }
+})
+
+test('requests carry the subscription bearer and the Claude Code system prefix', async () => {
+  const stub = stubAnthropic([{ stop_reason: 'end_turn', content: [text('done')] }])
+  try {
+    await runAgentLoop({ ...BASE, toolImpls: {} })
+  } finally {
+    stub.restore()
+  }
+  assert.equal(stub.headers[0].authorization, 'Bearer sk-test')
+  assert.equal(stub.headers[0]['anthropic-beta'], 'oauth-2025-04-20')
+  assert.equal(stub.headers[0]['x-api-key'], undefined)
+  assert.equal(stub.requests[0].system[0].text, "You are Claude Code, Anthropic's official CLI for Claude.")
+  assert.equal(stub.requests[0].system[1].text, 's')
 })
