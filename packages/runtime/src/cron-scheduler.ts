@@ -899,6 +899,31 @@ export function createCronScheduler(opts: {
     return `re-prompted session ${sessionId}`
   }
 
+  /**
+   * Sends the prompt, but when two ticks target the same session within the
+   * same few milliseconds the busy flag the caller read can be stale: the
+   * first tick has already started its turn while the flag is not yet set.
+   * `sendPrompt` then refuses with a "mid-turn" error. That is the same
+   * situation as a busy session, so park the tick in the queue instead of
+   * failing the job. Returns the queued summary, or undefined when the
+   * prompt was sent directly.
+   */
+  const sendPromptOrQueue = async (
+    job: CronJob,
+    sessionId: string,
+    prompt: string,
+  ): Promise<string | undefined> => {
+    try {
+      await registry.sendPrompt(sessionId, prompt, { source: "cron" })
+      return undefined
+    } catch (err) {
+      if (err instanceof Error && /is mid-turn/.test(err.message)) {
+        return await queueBusyTick(job, sessionId, prompt)
+      }
+      throw err
+    }
+  }
+
   const executeAction = async (
     job: CronJob,
   ): Promise<{ ok: boolean; summary: string; sessionId?: string; observe?: boolean }> => {
@@ -1016,7 +1041,15 @@ export function createCronScheduler(opts: {
             summary: `agent label '${label}' → ${queued}`,
           }
         }
-        await registry.sendPrompt(target.desc.id, action.prompt, { source: "cron" })
+        const queuedLate = await sendPromptOrQueue(job, target.desc.id, action.prompt)
+        if (queuedLate) {
+          return {
+            ok: true,
+            sessionId: target.desc.id,
+            observe: false,
+            summary: `agent label '${label}' → ${queuedLate}`,
+          }
+        }
         return {
           ok: true,
           sessionId: target.desc.id,
@@ -1096,7 +1129,8 @@ export function createCronScheduler(opts: {
       // Same underlying call as the agent_prompt MCP tool / POST
       // /sessions/:id/prompt — re-prompts the existing session in place
       // rather than spawning a new one.
-      await registry.sendPrompt(action.sessionId!, action.prompt, { source: "cron" })
+      const queuedLate = await sendPromptOrQueue(job, action.sessionId!, action.prompt)
+      if (queuedLate) return { ok: true, summary: queuedLate }
       return {
         ok: true,
         summary: `re-prompted session ${action.sessionId}`,
