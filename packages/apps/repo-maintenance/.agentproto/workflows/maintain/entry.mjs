@@ -76,8 +76,11 @@ export function isEmptyTurnError(error) {
   return /\bempty turn\b/i.test(String(error ?? ""))
 }
 
-/** Where the probe turn runs: it reads nothing, so any existing directory. */
-const PROBE_CWD = tmpdir()
+/** Where the probe turn runs: it reads nothing. NOT the bare OS tmp dir — that
+ *  is outside the app boundary and the spawn was refused (`app_boundary_cwd_outside`).
+ *  This empty leaf under the review root must match `reviewProbeDir()` in
+ *  `@agentproto/runtime` (review-worktree.ts), which creates it and allows it. */
+const PROBE_CWD = join(tmpdir(), "agentproto-maintain-review", ".probe")
 const PROBE_PROMPT = "Pre-flight check of the review model. Reply with the single word OK. Do not call any tool."
 
 /** One probe target per model role the queue will use: `{ role, model,

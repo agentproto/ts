@@ -13,6 +13,8 @@ import {
   addReviewWorktree,
   ownerRepoOfReviewWorktree,
   removeReviewWorktrees,
+  reviewProbeDir,
+  reviewProbeReadZone,
   reviewWorktreeRoot,
 } from "../review-worktree.js"
 
@@ -91,5 +93,16 @@ describe("review worktrees", () => {
       removeReviewWorktrees({ repoRoot: repo, paths: [join(reviewWorktreeRoot(), "..", "x")] }),
     ).rejects.toThrow(/direct child/)
     expect(existsSync(join(repo, "wip.txt"))).toBe(true)
+  })
+})
+
+describe("review probe dir", () => {
+  it("is an empty leaf under the review root, created on demand, and allowed only for that exact path", () => {
+    const zone = reviewProbeReadZone(reviewProbeDir())
+    expect(zone).toBeDefined()
+    expect(existsSync(reviewProbeDir())).toBe(true)
+    expect(reviewProbeReadZone(tmpdir())).toBeUndefined()
+    expect(reviewProbeReadZone(reviewWorktreeRoot())).toBeUndefined()
+    expect(reviewProbeReadZone(join(reviewProbeDir(), "sub"))).toBeUndefined()
   })
 })

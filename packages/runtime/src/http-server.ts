@@ -92,6 +92,7 @@ import {
   parseSessionListFilterParams,
   sortNewestActivityFirst,
 } from "./session-list-filters.js"
+import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "./worktree-gc-jobs.js"
 import { resolveCodexThreadClaim } from "./codex-caller-claim.js"
 import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "./sessions.js"
 import {
@@ -3752,6 +3753,19 @@ export async function startHttpServer(
           return
         }
 
+        const worktreeGcJobMatch = path.match(/^\/worktrees\/gc\/jobs\/([^/]+)$/)
+        if (worktreeGcJobMatch && req.method === "GET") {
+          const view = await worktreeGcJobView(decodeURIComponent(worktreeGcJobMatch[1]!))
+          if (!view) {
+            res.writeHead(404, { "content-type": "application/json" })
+            res.end(JSON.stringify({ error: "worktree_gc_job_not_found" }))
+            return
+          }
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify(view))
+          return
+        }
+
         if (path === "/worktrees/gc" && req.method === "POST") {
           if (guardBrowserOrigin(req, res)) return
           // Transport twin of `GET /worktrees`, over the `gc` engine
@@ -3827,7 +3841,7 @@ export async function startHttpServer(
             return
           }
           try {
-            const result = await opts.runWorktreeGc({
+            const runGc = () => opts.runWorktreeGc!({
               repoRoot: resolved.repoRoot,
               apply,
               salvageDirty,
@@ -3849,6 +3863,16 @@ export async function startHttpServer(
                 ? { reviewedPaths: obj.reviewedPaths.filter((p): p is string => typeof p === "string") }
                 : {}),
             })
+            // `wait: false` ⇒ return a jobId at once (202) and let the caller
+            // poll GET /worktrees/gc/jobs/:id — a caller with a hard request
+            // deadline (cron curl) can no longer lose a big repo's run.
+            if ("wait" in obj && (obj.wait === false || obj.wait === "false")) {
+              const { job } = worktreeGcJobs.start(runGc)
+              res.writeHead(202, { "content-type": "application/json" })
+              res.end(JSON.stringify(worktreeGcBackgroundView(job)))
+              return
+            }
+            const result = await runGc()
             res.writeHead(200, { "content-type": "application/json" })
             res.end(JSON.stringify(result))
           } catch (err) {

@@ -44,7 +44,7 @@ import {
   unenforceableWarning,
   type AppBoundary,
 } from "./app-boundary.js"
-import { reviewWorktreeReadZones } from "./review-worktree.js"
+import { reviewProbeReadZone, reviewWorktreeReadZones } from "./review-worktree.js"
 
 /** Prompt provenance for workflow steps — classified as automated (`isAutomatedPromptSource`)
  *  so a step never revives a retired session. */
@@ -72,6 +72,10 @@ const TRANSPORT_CLOSED_RE = /\bACP connection closed\b/i
  * stash, checkout or commit in the shared repo. Any other cwd → unchanged.
  */
 export function withReviewWorktreeZones(boundary: AppBoundary, cwd: string): AppBoundary {
+  const probeZone = reviewProbeReadZone(cwd)
+  if (probeZone !== undefined) {
+    return boundary.readOnly.includes(probeZone) ? boundary : { ...boundary, readOnly: [...boundary.readOnly, probeZone] }
+  }
   const zones = reviewWorktreeReadZones(cwd)
   if (!zones) return boundary
   const extra = [zones.worktree, zones.gitCommonDir].filter(z => !boundary.readOnly.includes(z))
