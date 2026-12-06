@@ -15,9 +15,15 @@
  * enforcement path, not two.
  *
  * SKIPPED FIRES: if the daemon was down past a fire time, the skipped
- * executions are NOT backfilled. Recurring jobs resume from "now";
- * one-shot jobs that were missed while the daemon was down are fired
- * immediately on the next tick after restart.
+ * executions are NOT backfilled one by one. One-shot jobs that were missed
+ * while the daemon was down are fired immediately on the next tick after
+ * restart. A recurring `command` / `tool` job (maintenance-style, no agent
+ * spawned) that missed its slot by at most {@link DEFAULT_CATCH_UP_WINDOW_MS}
+ * is CAUGHT UP: it fires ONCE on the first tick (however many slots were
+ * missed), then resumes its normal schedule. Other recurring kinds resume
+ * from "now" unless the job sets `catchUp: true`; `catchUp: false` opts any
+ * job out. (A machine that merely sleeps never needed this: the process is
+ * alive, so the first tick after wake already fires the overdue slot.)
  *
  * PERSISTENCE: `~/.agentproto/cron-jobs.json` and its `.runs.json` ledger,
  * each saved by atomic write-tmp+rename. The ledger retains the last 50
@@ -313,6 +319,15 @@ export interface CronJob {
    */
   runTimeoutMs?: number
   /**
+   * Missed-fire catch-up for a RECURRING job whose slot passed while the
+   * daemon was down. Unset: on for `command` / `tool` actions, off for
+   * actions that spawn or prompt an agent. `true` / `false` force it.
+   * A caught-up job fires once on the first tick after load.
+   */
+  catchUp?: boolean
+  /** Longest lateness (ms) still caught up; defaults to {@link DEFAULT_CATCH_UP_WINDOW_MS}. */
+  catchUpWindowMs?: number
+  /**
    * Session id the job belongs to — the creating session's
    * `?callerSessionId=` (a cron job a live agent re-arms for itself). The
    * scheduler deactivates (or relinks to the successor of) a job whose owner
@@ -540,6 +555,20 @@ const DEFAULT_PERSIST_PATH = (): string =>
   join(homedir(), ".agentproto", "cron-jobs.json")
 
 const TICK_INTERVAL_MS = 20_000
+
+/** A missed recurring slot older than this is not caught up (14 days — the
+ *  23/11 → 04/12 outage was ~11.7 days). */
+export const DEFAULT_CATCH_UP_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
+
+/** Should a recurring job whose stored `nextRunAt` already passed (daemon
+ *  down) fire once at load instead of skipping to its next slot? */
+export function shouldCatchUpMissedFire(job: CronJob, storedNext: Date, now: Date): boolean {
+  if (!job.recurring || job.catchUp === false) return false
+  const defaultOn = job.action.kind === "command" || job.action.kind === "tool"
+  if (!(job.catchUp === true || defaultOn)) return false
+  const lateness = now.getTime() - storedNext.getTime()
+  return lateness >= 0 && lateness <= (job.catchUpWindowMs ?? DEFAULT_CATCH_UP_WINDOW_MS)
+}
 const MAX_RUNS_PER_JOB = 50
 
 function ledgerPath(persistPath: string): string {
@@ -749,7 +778,11 @@ export function createCronScheduler(opts: {
       // *after now*, not an immediate fire. Skipped executions during
       // downtime are intentionally not backfilled (documented behaviour).
       const storedNext = state.job.nextRunAt ? new Date(state.job.nextRunAt) : null
-      if (!storedNext || storedNext <= new Date()) {
+      const loadedAt = new Date()
+      if (storedNext && storedNext <= loadedAt && shouldCatchUpMissedFire(state.job, storedNext, loadedAt)) {
+        // Keep the overdue slot: the first tick fires it once, `fireJob`
+        // then advances `nextRunAt` to the next scheduled occurrence.
+      } else if (!storedNext || storedNext <= loadedAt) {
         const next = nextFireDate(inst)
         state.job.nextRunAt = next?.toISOString()
       }
