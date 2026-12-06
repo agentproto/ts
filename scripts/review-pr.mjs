@@ -11,7 +11,7 @@
  *   node scripts/review-pr.mjs --pr 23 --dry-run  # analyze only, print
  *   node scripts/review-pr.mjs --dry-run          # review current branch vs main
  *
- * Env: ANTHROPIC_API_KEY (required), GITHUB_TOKEN (for posting), PR_NUMBER.
+ * Env: CLAUDE_CODE_OAUTH_TOKEN (required), GITHUB_TOKEN (for posting), PR_NUMBER.
  */
 
 import {
@@ -29,9 +29,9 @@ if (!DRY_RUN && !PR_NUMBER) {
   process.exit(1)
 }
 
-const apiKey = process.env.ANTHROPIC_API_KEY
+const apiKey = process.env.CLAUDE_CODE_OAUTH_TOKEN
 if (!apiKey) {
-  console.error('Error: ANTHROPIC_API_KEY is not set.')
+  console.error('Error: CLAUDE_CODE_OAUTH_TOKEN is not set.')
   process.exit(1)
 }
 

@@ -12,7 +12,7 @@
  * Thin entry over scripts/lib (shared loop, tools, config, skills).
  *
  * Usage: node scripts/apply-review.mjs [--delivery commit|pr]
- * Env: ANTHROPIC_API_KEY, GITHUB_TOKEN, PR_NUMBER (all required).
+ * Env: CLAUDE_CODE_OAUTH_TOKEN, GITHUB_TOKEN, PR_NUMBER (all required).
  *
  * Exit codes:
  *   0 — changes applied (commit mode) / PR opened (pr mode) / loop exhausted
@@ -28,10 +28,10 @@ import { buildToolset } from './lib/tools.mjs'
 const args = process.argv.slice(2)
 const delIdx = args.indexOf('--delivery')
 const PR_NUMBER = process.env.PR_NUMBER
-const apiKey = process.env.ANTHROPIC_API_KEY
+const apiKey = process.env.CLAUDE_CODE_OAUTH_TOKEN
 
 if (!PR_NUMBER) { console.error('Error: PR_NUMBER env var is required.'); process.exit(1) }
-if (!apiKey) { console.error('Error: ANTHROPIC_API_KEY env var is required.'); process.exit(1) }
+if (!apiKey) { console.error('Error: CLAUDE_CODE_OAUTH_TOKEN env var is required.'); process.exit(1) }
 
 const config = loadConfig()
 const cmd = resolveCommandConfig(config, 'fix')

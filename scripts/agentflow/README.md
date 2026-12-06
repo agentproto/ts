@@ -17,7 +17,7 @@ pipeline.
 | engine   | what runs                                                                             | diff cap                     | needs                                                     |
 | -------- | -------------------------------------------------------------------------------------- | ----------------------------- | ---------------------------------------------------------- |
 | `local`  | single-shot judge over the diff (`primitives/review.mjs#reviewDiff`), Claude Code CLI  | `DIFF_CAP` (16k chars)         | Claude Code CLI (subscription)                              |
-| `cloud`  | same single-shot judge, via `api.anthropic.com`                                       | `DIFF_CAP` (16k chars)         | `ANTHROPIC_API_KEY`                                          |
+| `cloud`  | same single-shot judge, via `api.anthropic.com`                                       | `DIFF_CAP` (16k chars)         | `CLAUDE_CODE_OAUTH_TOKEN`                                    |
 | `daemon` | the SAME agentic review CI runs — `.github/agentproto-workflows/pr-review/WORKFLOW.md`, `placement: "local"`, full tool access (reads the live checkout, greps, follows references) | none — the agent reads the checkout itself | `agentproto serve` running locally (default port 18790) |
 
 ## Config (deep-merged, later wins)

@@ -20,9 +20,9 @@
  *                catalog refresh: deepseek-v4.1-flash-free, mimo-v2.6-flash-free
  *                (with big-pickle as a last-resort zero-priced fallback).
  *                No credential: free models take none.
- *   claude-code  claude-haiku-5-5 (switch: claude-sonnet-5-5), ANTHROPIC_API_KEY.
+ *   claude-code  claude-haiku-5-5 (switch: claude-sonnet-5-5), CLAUDE_CODE_OAUTH_TOKEN.
  *   mastracode   anthropic/claude-haiku-5-5 (switch: anthropic/claude-sonnet-5-5),
- *                ANTHROPIC_API_KEY.
+ *                skipped: it needs an API key.
  * A lane without its credential is reported `skipped`, never run on another key.
  *
  * Usage:

@@ -3,8 +3,8 @@
  * Auto-generate a changeset by asking Claude to analyse the git diff.
  *
  * Usage:
- *   node scripts/auto-changeset.mjs          # uses ANTHROPIC_API_KEY from env
- *   ANTHROPIC_API_KEY=sk-... node scripts/auto-changeset.mjs
+ *   node scripts/auto-changeset.mjs          # uses CLAUDE_CODE_OAUTH_TOKEN from env
+ *   CLAUDE_CODE_OAUTH_TOKEN=sk-... node scripts/auto-changeset.mjs
  *
  * The script:
  *   1. Finds all @agentproto/* packages touched since origin/main
