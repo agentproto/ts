@@ -3869,7 +3869,7 @@ export async function startHttpServer(
             if ("wait" in obj && (obj.wait === false || obj.wait === "false")) {
               const { job } = worktreeGcJobs.start(runGc)
               res.writeHead(202, { "content-type": "application/json" })
-              res.end(JSON.stringify(worktreeGcBackgroundView(job)))
+              res.end(JSON.stringify({ ...worktreeGcBackgroundView(job), poll: { method: "GET", path: `/worktrees/gc/jobs/${job.id}` } }))
               return
             }
             const result = await runGc()
