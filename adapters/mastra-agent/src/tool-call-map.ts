@@ -122,11 +122,18 @@ export function createEventMapper(): (
         return text ? { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } : null
       }
       case "message_update": {
-        if (!assistant.has(event.id)) return null
-        if (event.event.type !== "text-delta" || !event.event.delta) return null
+        // `@mastra/core` changed this event's shape across releases: newer
+        // versions emit compact `{ id, event }` deltas, older ones carry the
+        // whole `{ message }`. Read it structurally so the adapter type-checks
+        // (and builds its .d.ts) against whichever version a consumer resolves.
+        // Older shapes carry no delta and map to nothing.
+        const update = event as unknown as { id?: string; event?: { type?: string; delta?: string } }
+        if (!update.id || !assistant.has(update.id)) return null
+        const delta = update.event
+        if (!delta || delta.type !== "text-delta" || !delta.delta) return null
         return {
           sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: event.event.delta },
+          content: { type: "text", text: delta.delta },
         }
       }
       case "tool_start": {
