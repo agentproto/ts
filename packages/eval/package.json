@@ -53,6 +53,7 @@
   },
   "dependencies": {
     "@agentproto/driver": "workspace:*",
+    "@agentproto/jury": "workspace:*",
     "@agentproto/telemetry": "workspace:*",
     "@agentproto/tool": "workspace:*",
     "@agentproto/workflow-runtime": "workspace:*",

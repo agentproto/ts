@@ -75,6 +75,14 @@ export {
   type LlmJudgeBinding,
 } from "./judge.js"
 
+export {
+  juryJudge,
+  type JuryJudgeFn,
+  type JuryJudgeOptions,
+  type JuryJudgeVerdict,
+  type JuryCriterionOutcome,
+} from "./jury-judge.js"
+
 export { EVAL_EVENT_SCHEMA, type EvalEvent } from "./events.js"
 
 export {
