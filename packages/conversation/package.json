@@ -38,6 +38,7 @@
     "dist",
     "README.md",
     "CONTRACT.md",
+    "examples",
     "LICENSE"
   ],
   "publishConfig": {
