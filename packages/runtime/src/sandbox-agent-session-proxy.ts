@@ -32,6 +32,7 @@ import type {
   AgentStreamEvent,
   SandboxDetachRecord,
   SandboxReattachProbe,
+  SetSessionModelResult,
 } from "./sessions.js"
 import { DEFAULT_CHECKPOINT_DEADLINE_MS, DEFAULT_CHECKPOINT_INTERVAL_MS, DISK_GUARD_MIN_FREE_FRACTION,   DISK_GUARD_PROBE_TIMEOUT_MS, buildDiskFreeCommand, diskFreeFraction, isFullyDelivered, parseDiskFree, rescueWarranted, type SandboxCheckpointerRunOpts, type SandboxDeliveryRecord } from "./sandbox-delivery.js"
 import { buildWorktreeRemoveCommand } from "./sandbox-workspace-remote.js"
@@ -264,7 +265,9 @@ export interface SandboxAgentSessionProxyOpts {
     | "mcpUrl"
     | "exec"
   > &
-    Partial<Pick<SandboxAgentSessionHost, "close" | "extendTimeout" | "lifetimeMs" | "authHeaders">>
+    Partial<
+      Pick<SandboxAgentSessionHost, "close" | "extendTimeout" | "lifetimeMs" | "authHeaders" | "setModel">
+    >
   /** Session id on the BOX's own daemon (from `host.start(...)`) — NOT this
    *  proxy's local session id (the registry mints its own on `spawnAgent`). */
   remoteSessionId: string
@@ -1472,6 +1475,18 @@ export function createSandboxAgentSessionProxy(
       } catch (err) {
         cancelRequested = false
         throw err
+      }
+    },
+
+    /** Forward a live model switch to the box daemon's own session
+     *  (`agent_set_model`), the same MCP channel `cancel` uses. A host
+     *  without it, or a transport failure, is a soft rejection. */
+    async setModel(modelId: string): Promise<SetSessionModelResult> {
+      if (closed || detached || !host.setModel) return { applied: false, reason: "not-supported" }
+      try {
+        return await host.setModel(remoteSessionId, modelId)
+      } catch (err) {
+        return { applied: false, reason: err instanceof Error ? err.message : String(err) }
       }
     },
 

@@ -748,3 +748,28 @@ describe("sandbox proxy — an interrupted turn ends cancelled (#3081)", () => {
     expect(await turn).toEqual([{ kind: "turn-end", reason: "completed" }])
   })
 })
+
+describe("sandbox proxy — setModel", () => {
+  it("forwards the switch to the box session through the host", async () => {
+    const setModel = vi.fn(async () => ({ applied: true, model: "claude-haiku-4-5" }))
+    const proxy = createSandboxAgentSessionProxy({
+      host: makeHost({ setModel }),
+      remoteSessionId: "remote_1",
+    })
+    expect(await proxy.setModel?.("claude-haiku-4-5")).toEqual({ applied: true, model: "claude-haiku-4-5" })
+    expect(setModel).toHaveBeenCalledWith("remote_1", "claude-haiku-4-5")
+  })
+
+  it("reports not-supported when the host cannot forward it", async () => {
+    const proxy = createSandboxAgentSessionProxy({ host: makeHost(), remoteSessionId: "remote_1" })
+    expect(await proxy.setModel?.("m")).toEqual({ applied: false, reason: "not-supported" })
+  })
+
+  it("turns a transport failure into a soft rejection", async () => {
+    const proxy = createSandboxAgentSessionProxy({
+      host: makeHost({ setModel: vi.fn(async () => { throw new Error("box unreachable") }) }),
+      remoteSessionId: "remote_1",
+    })
+    expect(await proxy.setModel?.("m")).toEqual({ applied: false, reason: "box unreachable" })
+  })
+})
