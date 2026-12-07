@@ -1895,10 +1895,38 @@
           "cache_read": 0
         }
       },
+      "subq-savant-1.4-free": {
+        "id": "subq-savant-1.4-free",
+        "name": "SubQ Savant 1.4 Free",
+        "family": "subq-savant",
+        "release_date": "2026-12-04",
+        "status": "beta",
+        "provider": {
+          "npm": "@ai-sdk/openai"
+        },
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cache_read": 0
+        }
+      },
       "tidepool-alpha-free": {
         "id": "tidepool-alpha-free",
         "name": "Tidepool Alpha Free",
         "release_date": "2026-11-18",
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cache_read": 0
+        }
+      },
+      "tinsel-alpha-free": {
+        "id": "tinsel-alpha-free",
+        "name": "Tinsel Alpha Free",
+        "release_date": "2026-12-04",
+        "provider": {
+          "npm": "@ai-sdk/openai"
+        },
         "cost": {
           "input": 0,
           "output": 0,

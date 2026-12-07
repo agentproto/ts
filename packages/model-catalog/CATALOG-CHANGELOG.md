@@ -747,3 +747,26 @@ for that.
 
 ### llm:openai
 - Removed: gpt-4-turbo:batch, gpt-4.1-nano:batch, gpt-5-image-mini, o3-mini:batch, o4-mini:batch
+
+## 2026-12-06
+
+### llm:openrouter
+- Added: anthropic/claude-mythos-5, anthropic/claude-mythos-5.1, anthropic/claude-mythos-5.2, openai/gpt-5.6-cyber, qwen/qwen4-35b-a3b, tngtech/deepseek-r1t2-chimera
+- Removed: anthracite-org/magnum-v4-72b, mancer/weaver, mistralai/devstral-2512, mistralai/mistral-large, mistralai/mistral-large-2407, mistralai/mistral-saba, mistralai/mixtral-8x22b-instruct, openai/gpt-3.5-turbo-0613, openai/gpt-3.5-turbo-16k, openai/gpt-4, undi95/remm-slerp-l2-13b
+
+### llm:requesty
+- Added: bedrock/glm-5.4@us-east-1, bedrock/glm-5.4@us-east-2, bedrock/glm-5.4@us-west-1, bedrock/glm-5.4@us-west-2, doubleword/ergo-1.0, doubleword/ergo-1.0:flex, tensorx/qwen4-35b-a3b
+
+### llm:opencode-go
+- Added: opencode-go/subq-savant-1.4-free
+
+### llm:opencode-zen
+- Added: opencode/subq-savant-1.4-free, opencode/tinsel-alpha-free
+
+### llm:huggingface
+- Added: Qwen/Qwen4-35B-A3B, tngtech/DeepSeek-TNG-R1T2-Chimera
+- Removed: Qwen/Qwen3.8-Flash-Next, Undi95/ReMM-SLERP-L2-13B, anthracite-org/magnum-v4-72b
+
+### llm:openai
+- Added: gpt-5.6-cyber
+- Removed: gpt-3.5-turbo-0613, gpt-3.5-turbo-16k, gpt-4
