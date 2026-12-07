@@ -144,7 +144,9 @@ export interface ConnectOptions {
   /** Mock tool handlers for standalone mode (plain `vite dev`, file://).
    *  A called tool with no handler rejects with McpToolError. */
   standaloneTools?: Readonly<Record<string, StandaloneToolHandler>>
-  /** Longest message `sendMessage` accepts, in characters. Default 8000. */
+  /** Longest message `sendMessage` accepts, in UTF-16 code units (JS
+   *  `string.length`; an emoji counts 2). Positive integer, else the
+   *  default of 8000 applies. */
   maxMessageLength?: number
 }
 
@@ -317,11 +319,17 @@ function createHostConnection(bridge: McpAppBridge, maxMessageLength: number): M
     },
     canDraftMessage: canDraft,
     async sendMessage(text: string, options?: SendMessageOptions): Promise<MessageMode> {
+      // No receiver beats any text validation: report that first.
+      if (!bridge.sendMessage) {
+        throw new McpMessageError(
+          "unsupported",
+          typeof text === "string" ? text.length : 0,
+          maxMessageLength,
+          "host bridge has no sendMessage",
+        )
+      }
       const draft = options?.preferDraft === true && canDraft()
       const params = buildMessageParams(text, draft, maxMessageLength)
-      if (!bridge.sendMessage) {
-        throw new McpMessageError("unsupported", text.length, maxMessageLength, "host bridge has no sendMessage")
-      }
       await bridge.sendMessage(params)
       return draft ? "draft" : "send"
     },
@@ -387,8 +395,7 @@ function createFallbackConnection(
     },
     canDraftMessage: () => false,
     async sendMessage(text: string): Promise<MessageMode> {
-      buildMessageParams(text, false, maxMessageLength)
-      throw new McpMessageError("unsupported", text.length, maxMessageLength, "no host to receive a message")
+      throw new McpMessageError("unsupported", typeof text === "string" ? text.length : 0, maxMessageLength, "no host to receive a message")
     },
     onTeardown(cb: () => void): void {
       if (typeof window !== "undefined") window.addEventListener("beforeunload", cb)
@@ -410,7 +417,10 @@ function createFallbackConnection(
 export async function connectMcpApp(options: ConnectOptions = {}): Promise<McpConnection> {
   const bridgeRoute = options.bridgeRoute ?? DEFAULT_BRIDGE_ROUTE
   const standaloneTools = options.standaloneTools ?? {}
-  const maxMessageLength = options.maxMessageLength ?? DEFAULT_MAX_MESSAGE_LENGTH
+  const maxMessageLength =
+    Number.isInteger(options.maxMessageLength) && (options.maxMessageLength as number) > 0
+      ? (options.maxMessageLength as number)
+      : DEFAULT_MAX_MESSAGE_LENGTH
 
   const host = typeof window !== "undefined" ? window.McpApp : undefined
   if (host) {

@@ -78,6 +78,17 @@ describe("sendMessage", () => {
     await expect(conn.sendMessage("a".repeat(8000))).resolves.toBe("send")
     await expect(conn.sendMessage("a".repeat(8001))).rejects.toBeInstanceOf(McpMessageError)
   })
+  it("reports unsupported before validating text when the bridge cannot send", async () => {
+    window.McpApp = { connect: () => Promise.resolve({} as McpAppBridge) }
+    await expect((await connectMcpApp()).sendMessage("")).rejects.toMatchObject({ reason: "unsupported" })
+  })
+  it("falls back to the default limit for an invalid maxMessageLength", async () => {
+    host({})
+    for (const bad of [0, -3, 1.5, Number.NaN]) {
+      const conn = await connectMcpApp({ maxMessageLength: bad })
+      await expect(conn.sendMessage("hello")).resolves.toBe("send")
+    }
+  })
   it("rejects empty text", async () => {
     host({})
     await expect((await connectMcpApp()).sendMessage("  ")).rejects.toMatchObject({ reason: "empty", length: 2 })

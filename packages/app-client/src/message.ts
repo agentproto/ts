@@ -39,7 +39,7 @@ export class McpMessageError extends Error {
     super(
       detail ??
         (reason === "too-long"
-          ? `message is ${length} characters, over the ${limit}-character limit`
+          ? `message is ${length} UTF-16 code units, over the ${limit} limit`
           : "message is empty"),
     )
     this.name = "McpMessageError"
