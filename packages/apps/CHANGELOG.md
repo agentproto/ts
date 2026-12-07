@@ -1,5 +1,11 @@
 # @agentproto/apps
 
+## 0.29.2
+
+### Patch Changes
+
+- 1a092d4: Maintenance reliability (follow-up to the worktree-gc / maintain-workflow / cron catch-up change): the repo-maintenance app's maintain workflow entry now runs its pre-flight probe turn from the review-root probe directory, so the app package is bumped alongside `@agentproto/runtime`.
+
 ## 0.29.1
 
 ### Patch Changes

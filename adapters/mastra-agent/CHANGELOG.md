@@ -1,5 +1,16 @@
 # @agentproto/adapter-mastra-agent
 
+## 0.8.12
+
+### Patch Changes
+
+- 6dee0b2: The Mastra adapter's event mapper now reads `message_update` events structurally, so it type-checks and builds its declaration files against both the compact `{ id, event }` shape (newer `@mastra/core`) and the older `{ message }` shape. Previously a consumer that resolved an older `@mastra/core` failed the adapter's `.d.ts` build with TS2339 errors.
+- Updated dependencies [c5f0c0c]
+- Updated dependencies [1a092d4]
+- Updated dependencies [c921665]
+- Updated dependencies [1a092d4]
+  - @agentproto/runtime@6.13.0
+
 ## 0.8.11
 
 ### Patch Changes
