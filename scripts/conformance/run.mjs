@@ -21,7 +21,7 @@
  *                (with big-pickle as a last-resort zero-priced fallback).
  *                No credential: free models take none.
  *   claude-code  claude-haiku-5-5 (switch: claude-sonnet-5-5), CLAUDE_CODE_OAUTH_TOKEN.
- *   mastracode   openrouter/anthropic/claude-sonnet-5.5 (switch: a cheap non-Anthropic model),
+ *   mastracode   openrouter/z-ai/glm-5.3-flash (switch: openrouter/deepseek/deepseek-v4.1-flash-1017),
  *                OPENROUTER_API_KEY; skipped without it.
  * A lane without its credential is reported `skipped`, never run on another key.
  *
@@ -188,9 +188,9 @@ export function mastracodeAppDataDir(runId) {
 }
 
 /**
- * The mastracode lane: Claude Sonnet through OpenRouter on `OPENROUTER_API_KEY`
- * (no Haiku; the second model for the live switch is a cheap non-Anthropic
- * one). `auth` is explicit, like claude-code, so the key is injected
+ * The mastracode lane: a low-priced tool-calling model through OpenRouter on
+ * `OPENROUTER_API_KEY` (no Haiku; the second model for the live switch is
+ * another low-priced one). `auth` is explicit, like claude-code, so the key is injected
  * deterministically instead of relying on ambient env; `passthrough` carries it
  * (and the fresh app data dir) into an e2b box. Without the fresh dir, a stored
  * claude-max login takes precedence over the key. No key: the lane is skipped,
@@ -202,15 +202,17 @@ export function mastracodeLane(env = {}) {
   }
   return {
     adapter: "mastracode",
-    model: "openrouter/anthropic/claude-sonnet-5.5",
-    altModel: "openrouter/google/gemini-3.5-flash-lite",
+    // Low-priced tool-calling models: OpenRouter reserves max output x output
+    // price per request (mastracode sends no max_tokens), so a cheap model keeps
+    // the reserve far below the account balance.
+    model: "openrouter/z-ai/glm-5.3-flash",
+    altModel: "openrouter/deepseek/deepseek-v4.1-flash-1017",
     auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
     badAuth: { auth: { mode: "api-key", apiKey: "sk-or-v1-conformance-invalid-key-000000000000000000000000000000" } },
     passthrough: ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"],
-    // Per-session cost cap. The suite-wide default ($0.25) was sized for Haiku
-    // and free models; a Sonnet session on mastracode (large system prompt per
-    // turn) crosses it after a few turns, and the daemon then kills the session
-    // ("cost-cap-exceeded"), so every later prompt failed with "not alive".
+    // Per-session cost cap. mastracode's large system prompt per turn can cross
+    // the suite-wide default ($0.25) over a long lane, and the daemon then kills
+    // the session ("cost-cap-exceeded"), so every later prompt fails with "not alive".
     maxCostUsd: MASTRACODE_MAX_COST_USD,
   }
 }
