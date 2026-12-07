@@ -21,8 +21,8 @@
  *                (with big-pickle as a last-resort zero-priced fallback).
  *                No credential: free models take none.
  *   claude-code  claude-haiku-5-5 (switch: claude-sonnet-5-5), CLAUDE_CODE_OAUTH_TOKEN.
- *   mastracode   anthropic/claude-haiku-5-5 (switch: anthropic/claude-sonnet-5-5),
- *                skipped: it needs an API key.
+ *   mastracode   openrouter/anthropic/claude-sonnet-5.5 (switch: a cheap non-Anthropic model),
+ *                OPENROUTER_API_KEY; skipped without it.
  * A lane without its credential is reported `skipped`, never run on another key.
  *
  * Usage:
@@ -187,37 +187,26 @@ export function mastracodeAppDataDir(runId) {
 }
 
 /**
- * The mastracode lane: Haiku over an API key, from the first of
- * ANTHROPIC_API_KEY (direct) or OPENROUTER_API_KEY (same model through
- * OpenRouter). `auth` is explicit, like claude-code, so the key is injected
+ * The mastracode lane: Claude Sonnet through OpenRouter on `OPENROUTER_API_KEY`
+ * (no Haiku; the second model for the live switch is a cheap non-Anthropic
+ * one). `auth` is explicit, like claude-code, so the key is injected
  * deterministically instead of relying on ambient env; `passthrough` carries it
  * (and the fresh app data dir) into an e2b box. Without the fresh dir, a stored
- * claude-max login takes precedence and the turn fails on an exhausted pool.
- * No key: the lane is skipped, never run on another credential.
+ * claude-max login takes precedence over the key. No key: the lane is skipped,
+ * never run on another credential.
  */
 export function mastracodeLane(env = {}) {
-  const common = { adapter: "mastracode" }
-  if (env.ANTHROPIC_API_KEY) {
-    return {
-      ...common,
-      model: "anthropic/claude-haiku-5-5",
-      altModel: "anthropic/claude-sonnet-5-5",
-      auth: { mode: "api-key", apiKey: env.ANTHROPIC_API_KEY },
-      badAuth: { auth: { mode: "api-key", apiKey: BAD_ANTHROPIC_KEY } },
-      passthrough: ["ANTHROPIC_API_KEY", "MASTRA_APP_DATA_DIR"],
-    }
+  if (!env.OPENROUTER_API_KEY) {
+    return { adapter: "mastracode", skip: "no credential: OPENROUTER_API_KEY is not set for the mastracode lane" }
   }
-  if (env.OPENROUTER_API_KEY) {
-    return {
-      ...common,
-      model: "openrouter/anthropic/claude-haiku-5-5",
-      altModel: "openrouter/anthropic/claude-sonnet-5-5",
-      auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
-      badAuth: { auth: { mode: "api-key", apiKey: "sk-or-v1-conformance-invalid-key-000000000000000000000000000000" } },
-      passthrough: ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"],
-    }
+  return {
+    adapter: "mastracode",
+    model: "openrouter/anthropic/claude-sonnet-5.5",
+    altModel: "openrouter/google/gemini-3.5-flash-lite",
+    auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
+    badAuth: { auth: { mode: "api-key", apiKey: "sk-or-v1-conformance-invalid-key-000000000000000000000000000000" } },
+    passthrough: ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"],
   }
-  return { ...common, skip: "no credential: neither ANTHROPIC_API_KEY nor OPENROUTER_API_KEY is set for the mastracode lane" }
 }
 
 /** Lane = how this adapter is driven in this run, or why it cannot run. */
@@ -443,7 +432,6 @@ async function main() {
     MASTRA_APP_DATA_DIR: mastracodeAppDataDir(runId),
     ...(process.env.CLAUDE_CODE_OAUTH_TOKEN ? { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : {}),
     ...(process.env.OPENCODE_GO_API_KEY ? { OPENCODE_GO_API_KEY: process.env.OPENCODE_GO_API_KEY } : {}),
-    ...(process.env.ANTHROPIC_API_KEY ? { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY } : {}),
     ...(process.env.OPENROUTER_API_KEY ? { OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY } : {}),
   }
   const prefix = join(home, ".npm-global")
