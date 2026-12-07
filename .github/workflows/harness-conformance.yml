@@ -8,7 +8,7 @@ name: Harness conformance
 #
 # Scope (step 1): T0 boot, T1 one turn, T2 session, for claude-code (Haiku,
 # CLAUDE_CODE_OAUTH_TOKEN), opencode (free models only, no credential) and
-# mastracode (skipped: it needs an API key). It replaces the one-turn PONG smoke
+# mastracode (needs an API key: OPENROUTER_API_KEY, else skipped). It replaces the one-turn PONG smoke
 # that adapter-pin-smoke.yml used to run: there is one suite.
 #
 # Each adapter is a lane with its own e2b box and isolated cwd/sessions; the
@@ -149,6 +149,12 @@ jobs:
           SCENARIOS: ${{ inputs.scenarios }}
           E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # opencode lane: a Go key reaches the Go route's own free ids (the Zen
+          # free allowance is per IP and shared CI IPs exhaust it). Unset: the
+          # anonymous Zen free ladder.
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
+          # mastracode lane: Claude Sonnet through OpenRouter. Unset: skipped.
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           CONFORMANCE_WORK_DIR: ${{ runner.temp }}
           # One box per adapter lane; lanes run concurrently up to this cap.
           CONFORMANCE_LANE_CONCURRENCY: "3"

@@ -16,13 +16,13 @@
  * Lanes (cheapest tool-capable model per harness, never a paid fallback on
  * the free lane). Lanes run concurrently (one e2b box each); scenarios within
  * a lane stay serial because they share sessions and order (see RUN_ORDER).
- *   opencode     free models only, first one the PINNED opencode lists after a
+ *   opencode     free models only (Go free ids when OPENCODE_GO_API_KEY is set), first one the PINNED opencode lists after a
  *                catalog refresh: deepseek-v4.1-flash-free, mimo-v2.6-flash-free
  *                (with big-pickle as a last-resort zero-priced fallback).
  *                No credential: free models take none.
  *   claude-code  claude-haiku-5-5 (switch: claude-sonnet-5-5), CLAUDE_CODE_OAUTH_TOKEN.
- *   mastracode   anthropic/claude-haiku-5-5 (switch: anthropic/claude-sonnet-5-5),
- *                skipped: it needs an API key.
+ *   mastracode   openrouter/anthropic/claude-sonnet-5.5 (switch: a cheap non-Anthropic model),
+ *                OPENROUTER_API_KEY; skipped without it.
  * A lane without its credential is reported `skipped`, never run on another key.
  *
  * Usage:
@@ -72,6 +72,11 @@ const execFileAsync = promisify(execFile)
 // opencode no longer lists is skipped, and `freeLadder` still falls back to
 // the first zero-priced model it does list (e.g. big-pickle).
 export const OPENCODE_FREE_LADDER = ["opencode/deepseek-v4.1-flash-free", "opencode/mimo-v2.6-flash-free"]
+// The Go route's own free ids. The Zen free limit is per IP and shared by every
+// key and model, and shared CI/box IPs exhaust it; the Go route has a separate
+// free allowance that a Go key reaches. `freeLadder` falls back to the first
+// zero-priced id the pinned opencode lists when these drift.
+export const OPENCODE_GO_FREE_LADDER = ["opencode-go/iceman-contributor-free", "opencode-go/subq-savant-1.4-free"]
 const BAD_ANTHROPIC_KEY = "sk-ant-api03-conformance-invalid-key-0000000000000000000000000000000000000000"
 
 /**
@@ -160,13 +165,13 @@ function basePinVersion(baseRef, slug, pkg) {
   }
 }
 
-async function opencodeFreeModels(env, pin) {
-  const { stdout } = await execFileAsync("npx", ["-y", `${pin.package}@${pin.version}`, "models", "opencode", "--refresh", "--verbose"], {
+async function opencodeFreeModels(env, pin, provider = "opencode", ladder = OPENCODE_FREE_LADDER) {
+  const { stdout } = await execFileAsync("npx", ["-y", `${pin.package}@${pin.version}`, "models", provider, "--refresh", "--verbose"], {
     env,
     timeout: 180_000,
     maxBuffer: 64 * 1024 * 1024,
   })
-  return freeLadder(stdout)
+  return freeLadder(stdout, ladder)
 }
 
 /**
@@ -182,14 +187,26 @@ export function mastracodeAppDataDir(runId) {
 }
 
 /**
- * The mastracode lane: Anthropic Haiku over the API key. `auth` is explicit,
- * like claude-code, so the key is injected deterministically instead of
- * relying on ambient env; `passthrough` carries it (and the fresh app data
- * dir) into an e2b box. Without the fresh dir, a stored claude-max login
- * takes precedence and the turn fails on an exhausted pool.
+ * The mastracode lane: Claude Sonnet through OpenRouter on `OPENROUTER_API_KEY`
+ * (no Haiku; the second model for the live switch is a cheap non-Anthropic
+ * one). `auth` is explicit, like claude-code, so the key is injected
+ * deterministically instead of relying on ambient env; `passthrough` carries it
+ * (and the fresh app data dir) into an e2b box. Without the fresh dir, a stored
+ * claude-max login takes precedence over the key. No key: the lane is skipped,
+ * never run on another credential.
  */
-export function mastracodeLane() {
-  return { adapter: "mastracode", skip: "no credential: mastracode needs an Anthropic API key and CI authenticates with the subscription token only" }
+export function mastracodeLane(env = {}) {
+  if (!env.OPENROUTER_API_KEY) {
+    return { adapter: "mastracode", skip: "no credential: OPENROUTER_API_KEY is not set for the mastracode lane" }
+  }
+  return {
+    adapter: "mastracode",
+    model: "openrouter/anthropic/claude-sonnet-5.5",
+    altModel: "openrouter/google/gemini-3.5-flash-lite",
+    auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
+    badAuth: { auth: { mode: "api-key", apiKey: "sk-or-v1-conformance-invalid-key-000000000000000000000000000000" } },
+    passthrough: ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"],
+  }
 }
 
 /** Lane = how this adapter is driven in this run, or why it cannot run. */
@@ -199,15 +216,22 @@ async function buildLane(slug, env) {
     case "opencode": {
       const handle = await loadHandle(slug)
       const pin = manifestCapabilities(handle).npmPin
-      const models = await opencodeFreeModels(env, pin)
+      // With a Go key the lane runs on the Go route's own free ids (a separate
+      // allowance from the per-IP Zen one); without it, the anonymous Zen free
+      // ladder, which shared IPs can exhaust (the cells are then `skipped`).
+      const goKey = env.OPENCODE_GO_API_KEY
+      const models = goKey
+        ? await opencodeFreeModels({ ...env, OPENCODE_API_KEY: goKey }, pin, "opencode-go", OPENCODE_GO_FREE_LADDER)
+        : await opencodeFreeModels(env, pin)
       if (models.length === 0) return { adapter: slug, skip: "no free model from the ladder is listed by the pinned opencode" }
       return {
         adapter: slug,
         model: models[0],
         altModel: models[1] ?? null,
-        // Free models take no credential: the lane sends none (a key would
-        // only add a way to fail, and is never needed for a free model).
+        // Free ids only: the Go key never funds a paid id (the ladder and the
+        // `-free` filter in `freeLadder` keep it so).
         freeLane: true,
+        ...(goKey ? { auth: { mode: "api-key", apiKey: goKey } } : {}),
         passthrough: [],
         badAuth: { auth: { mode: "api-key", apiKey: "sk-conformance-invalid-opencode-key" } },
       }
@@ -223,7 +247,7 @@ async function buildLane(slug, env) {
         passthrough: ["CLAUDE_CODE_OAUTH_TOKEN"],
       }
     case "mastracode":
-      return mastracodeLane()
+      return mastracodeLane(env)
     default:
       return { adapter: slug, skip: `no conformance lane for ${slug} yet (delivery step 4)` }
   }
@@ -407,6 +431,8 @@ async function main() {
     // shadow the API key mastracodeLane injects. Created by mastracode itself.
     MASTRA_APP_DATA_DIR: mastracodeAppDataDir(runId),
     ...(process.env.CLAUDE_CODE_OAUTH_TOKEN ? { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : {}),
+    ...(process.env.OPENCODE_GO_API_KEY ? { OPENCODE_GO_API_KEY: process.env.OPENCODE_GO_API_KEY } : {}),
+    ...(process.env.OPENROUTER_API_KEY ? { OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY } : {}),
   }
   const prefix = join(home, ".npm-global")
   const localEnv = { ...baseEnv, HOME: home, npm_config_prefix: prefix, PATH: `${join(prefix, "bin")}:${baseEnv.PATH}` }
