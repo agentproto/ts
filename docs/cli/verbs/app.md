@@ -577,7 +577,14 @@ Exit `0` iff ALL of:
    printed verbatim and its exit code propagated: with no other findings,
    `validate` exits with the verify command's own exit code.
 
-Findings print one per line as `[error] <scope>: <message>` on stderr.
+When APP.md declares a `data` block, `validate` also emits a `[warning]` if
+the app's scripts build their own data folder and none reads
+`AGENTPROTO_APP_DATA_DIR`. The daemon passes the resolved data dir in that
+variable, so such scripts keep writing to the old place after relocation.
+Warnings do not affect the exit code.
+
+Findings print one per line as `[error]` or `[warning]` followed by
+`<scope>: <message>` on stderr.
 `--json` prints `{ ok, findings: [{scope, level, message}] }` on stdout;
 exit `0` iff `ok`.
 

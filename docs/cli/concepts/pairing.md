@@ -197,6 +197,10 @@ rate limiting, single-use tokens, constant-time token compare. Self-hostable via
   - It can't elicit the signal either: a route is never accepted as proof.
   - A revoked legacy (`pair/v1`) pairing gets no tombstone; its client can
     only be told to re-pair.
+  - `pair revoke <fp|name> --force` keeps no tombstone (on an already revoked
+    pairing it deletes the tombstone), and `pair purge --revoked [<fp|name>]`
+    drops one or every tombstone. Either way the open rendezvous connections
+    the tombstone kept close immediately.
 - `pair exec <name> -- <verb>` routes any verb over the pairing (the P2 client
   routing seam — a loopback bridge that a child `agentproto <verb>` drives via
   `AGENTPROTO_DAEMON_URL`).
@@ -204,8 +208,9 @@ rate limiting, single-use tokens, constant-time token compare. Self-hostable via
 MCP tools mirror the daemon-side verbs: `pair_offer`, `pair_list`,
 `pair_revoke`, plus `pair_pending` / `pair_confirm` / `pair_decline` for the
 confirmation gate. REST routes: `POST /pairings/offer`, `GET /pairings`,
-`DELETE /pairings/:fp`, plus `GET /pairings/pending`, `POST /pairings/confirm`,
-`POST /pairings/decline`.
+`DELETE /pairings/:fp` (`?force=1` keeps no tombstone), plus
+`GET /pairings/pending`, `POST /pairings/confirm`, `POST /pairings/decline`,
+`POST /pairings/purge-revoked`. `pair_revoke` takes `force`.
 
 ### Persistence, reconnect epochs, autoconnect
 
