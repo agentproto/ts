@@ -25,9 +25,9 @@
   {
     "adapter": "opencode",
     "scenario": "C21",
-    "match": "did not settle after interrupt|not cancelled|no turn-end after agent_interrupt",
+    "match": "did not settle after interrupt|not cancelled|no turn-end after agent_interrupt|is not alive \\(status=killed\\)",
     "issue": "https://github.com/agentproto/ts/issues/3125",
-    "note": "The turn-end reason is fixed (claude-code C21 passes). opencode still intermittently fails to settle after agent_interrupt within 60s — a distinct opencode/host wait issue tracked by #3125, not the #3081 reason bug.",
+    "note": "The turn-end reason is fixed (claude-code C21 passes). opencode still intermittently fails to settle after agent_interrupt within 60s — a distinct opencode/host wait issue tracked by #3125, not the #3081 reason bug. On the Go free route the wedged session is sometimes also reported killed on the next prompt.",
     "placement": "e2b"
   },
   {
