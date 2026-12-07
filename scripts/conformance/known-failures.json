@@ -15,6 +15,14 @@
     "placement": "e2b"
   },
   {
+    "adapter": "opencode",
+    "scenario": "C24",
+    "match": "was not applied",
+    "issue": "https://github.com/agentproto/ts/issues/3083",
+    "note": "The sandbox session proxy has no setModel: agent_set_model returns applied:false not-supported.",
+    "placement": "e2b"
+  },
+  {
     "adapter": "mastracode",
     "scenario": "C21",
     "match": "not cancelled|no turn-end after agent_interrupt",
