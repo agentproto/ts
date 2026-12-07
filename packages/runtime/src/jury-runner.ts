@@ -161,7 +161,8 @@ export function createJuryRunner(deps: JuryRunnerDeps): JuryRunner {
   }
 
   async function load(id: string): Promise<JuryRun | undefined> {
-    if (!/^[A-Za-z0-9._-]+$/.test(id)) return undefined
+    // `.` and `..` match the character class but name the state directory or its parent.
+    if (!/^[A-Za-z0-9._-]+$/.test(id) || id === "." || id === "..") return undefined
     try {
       return JSON.parse(await readFile(runFile(id), "utf8")) as JuryRun
     } catch {

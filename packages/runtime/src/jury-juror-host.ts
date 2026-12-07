@@ -20,6 +20,7 @@ import type { AuthProfile } from "@agentproto/auth"
 import type { JuriesFile } from "./jury-config.js"
 import {
   createSeatHost,
+  type SeatHost,
   isClaudeSeat,
   KeyedSemaphore,
   seatOpenRouterViolation,
@@ -44,6 +45,8 @@ export function jurorOpenRouterViolation(
 }
 
 export interface JurorHostDeps extends Omit<SeatHostDeps, "getLimits"> {
+  /** The daemon-wide seat host, so juries and conversations share one per-profile ceiling. Built from the deps when absent. */
+  seatHost?: SeatHost
   /** The host's limits, read per call so a file edit applies without a restart. */
   getLimits: () => Promise<Pick<JuriesFile, "maxConcurrentPerProfile" | "profileLimits">>
 }
@@ -71,7 +74,7 @@ export interface JurorHost {
 }
 
 export function createJurorHost(deps: JurorHostDeps): JurorHost {
-  const seats = createSeatHost(deps)
+  const seats = deps.seatHost ?? createSeatHost(deps)
   return {
     inUse: (profile) => seats.inUse(profile),
     forRun(run) {

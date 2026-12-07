@@ -4198,6 +4198,25 @@ export async function createGateway(
   // journal of each run lives under ~/.agentproto/juries (a throwaway temp
   // dir when `persist` is off). A run a previous daemon left `running` is
   // marked `interrupted` here, so `jury_run { resume }` can continue it.
+  // ONE seat host for the daemon: juries and conversations share its per-profile
+  // ceiling (and wallet cooldowns), so together they never exceed the limit.
+  const seatHost = createSeatHost({
+    registry: sessions,
+    sessionEvents,
+    eventRing,
+    resolveAgentAdapter: opts.resolveAgentAdapter ?? (async () => { throw new Error("no agent adapter resolver is wired on this daemon") }),
+    getLimits: async () => {
+      try {
+        return await loadJuriesFile()
+      } catch {
+        return { maxConcurrentPerProfile: DEFAULT_MAX_CONCURRENT_PER_PROFILE, profileLimits: {} }
+      }
+    },
+    spawnDeps: {
+      resolveSandboxProvider: resolveSandboxProviderResolved,
+      ...(opts.listCatalogModels ? { listCatalogModels: opts.listCatalogModels } : {}),
+    },
+  })
   const juryRunner = createJuryRunner({
     stateDir: persist ? defaultJuryStateDir() : join(tmpdir(), `agentproto-juries-${process.pid}-${randomUUID()}`),
     loadFile: () => loadJuriesFile(),
@@ -4213,10 +4232,7 @@ export async function createGateway(
           return { maxConcurrentPerProfile: DEFAULT_MAX_CONCURRENT_PER_PROFILE, profileLimits: {} }
         }
       },
-      spawnDeps: {
-        resolveSandboxProvider: resolveSandboxProviderResolved,
-        ...(opts.listCatalogModels ? { listCatalogModels: opts.listCatalogModels } : {}),
-      },
+      seatHost,
     }),
   })
   void juryRunner.recoverInterrupted().catch(() => undefined)
@@ -4227,23 +4243,7 @@ export async function createGateway(
   // previous daemon left `running` or `open` is marked `interrupted` here.
   const conversationRunner = createConversationRunner({
     stateDir: persist ? defaultConversationStateDir() : join(tmpdir(), `agentproto-conversations-${process.pid}-${randomUUID()}`),
-    host: createSeatHost({
-      registry: sessions,
-      sessionEvents,
-      eventRing,
-      resolveAgentAdapter: opts.resolveAgentAdapter ?? (async () => { throw new Error("no agent adapter resolver is wired on this daemon") }),
-      getLimits: async () => {
-        try {
-          return await loadJuriesFile()
-        } catch {
-          return { maxConcurrentPerProfile: DEFAULT_MAX_CONCURRENT_PER_PROFILE, profileLimits: {} }
-        }
-      },
-      spawnDeps: {
-        resolveSandboxProvider: resolveSandboxProviderResolved,
-        ...(opts.listCatalogModels ? { listCatalogModels: opts.listCatalogModels } : {}),
-      },
-    }),
+    host: seatHost,
   })
   void conversationRunner.recoverInterrupted().catch(() => undefined)
 

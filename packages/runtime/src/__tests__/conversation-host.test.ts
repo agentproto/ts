@@ -19,7 +19,9 @@ import type { AgentAdapterResolver } from "../http-server.js"
 import { createSeatHost } from "../conversation-seat-host.js"
 import { createConversationRunner, createFloorRule, defaultConversationStateDir, type ConversationRun, type ConversationRunner } from "../conversation-runner.js"
 import { registerConversationTools } from "../conversation-tools.js"
-import { createFileJournal } from "../jury-runner.js"
+import { createFileJournal, createJuryRunner } from "../jury-runner.js"
+import { createJurorHost } from "../jury-juror-host.js"
+import { parseJuriesFile } from "../jury-config.js"
 
 vi.setConfig({ testTimeout: 30_000 })
 
@@ -66,6 +68,7 @@ function setup(plans: Record<string, Plan>, stateDirName = "conversations-state"
   const spawned: Array<Record<string, unknown>> = []
   const cwdListings: Record<string, string[]> = {}
   const turns: Record<string, number> = {}
+  const live = { now: 0, max: 0 }
   const resolveAgentAdapter: AgentAdapterResolver = async () => ({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     startSession: (async (opts: Record<string, unknown>) => {
@@ -81,6 +84,9 @@ function setup(plans: Record<string, Plan>, stateDirName = "conversations-state"
           const text = typeof message === "string" ? message : JSON.stringify(message)
           prompts.push({ model, text })
           const n = (turns[model] = (turns[model] ?? 0) + 1)
+          live.now++
+          live.max = Math.max(live.max, live.now)
+          try {
           if (plan.hangOnTurn === n) {
             await closed
             return
@@ -88,6 +94,9 @@ function setup(plans: Record<string, Plan>, stateDirName = "conversations-state"
           if (plan.delayMs) await new Promise((r) => setTimeout(r, plan.delayMs))
           yield { kind: "text-delta", text: plan.replies[Math.min(n, plan.replies.length) - 1] ?? "ok" }
           yield { kind: "turn-end", reason: "completed" }
+          } finally {
+            live.now--
+          }
         },
         async cancel() {
           release?.()
@@ -117,7 +126,7 @@ function setup(plans: Record<string, Plan>, stateDirName = "conversations-state"
   })
   const stateDir = join(home, stateDirName)
   const runner = createConversationRunner({ stateDir, host })
-  return { registry, runner, prompts, spawned, cwdListings, stateDir, host, resolveAgentAdapter, sessionEvents, eventRing }
+  return { registry, runner, prompts, spawned, cwdListings, stateDir, host, resolveAgentAdapter, sessionEvents, eventRing, live }
 }
 
 const settled = async (runner: ConversationRunner, run: ConversationRun): Promise<ConversationRun> => (await runner.wait(run.conversationId))!
@@ -254,6 +263,46 @@ describe("conversation host: seats are child sessions", () => {
     registry.shutdown()
   })
 
+  it("a jury and a conversation on the same access profile together never exceed the per-profile ceiling", async () => {
+    const ballot = JSON.stringify({ scores: [{ criterion: "quality", score: 3, reason: "a reason" }] })
+    // One model for every seat: they all queue on the same slot key (`fake:shared`).
+    const { registry, runner, host, live, sessionEvents, eventRing, resolveAgentAdapter } = setup({ shared: { replies: [ballot], delayMs: 120 } })
+    // The daemon builds ONE seat host and hands it to both runners.
+    const jurors = createJurorHost({
+      registry,
+      sessionEvents,
+      eventRing,
+      resolveAgentAdapter,
+      getLimits: async () => ({ maxConcurrentPerProfile: 2, profileLimits: {} }),
+      seatHost: host,
+      spawnDeps: { loadDefaultsConfig: async () => undefined, loadRoleRegistry: async () => ({}) },
+    })
+    const jury = createJuryRunner({ stateDir: join(home, "juries-state"), host: jurors, loadFile: async () => parseJuriesFile({}) })
+    const sharedModel = { model: "shared" }
+    const juryRun = await jury.start({
+      request: {
+        subject: { title: "Invented subject", sensitivity: "public", parts: [{ id: "p1", kind: "text", text: "A short invented paragraph." }] },
+        criteria: [{ id: "quality", label: "Quality", scale: { min: 1, max: 5 } }],
+        jurors: ["j1", "j2", "j3"].map((id) => ({ id, harness: "fake", exposure: "third-party", role: "juror", ...sharedModel })),
+        protocol: { kind: "blind-only", minJurors: 2 },
+      } as never,
+    })
+    const convRun = await runner.start({
+      request: REQUEST({
+        participants: [participant("a", sharedModel), participant("b", sharedModel)],
+        stop: { maxTurns: 4, turnTimeoutMs: 20_000, totalTimeoutMs: 60_000 },
+      }),
+    })
+    await Promise.all([jury.wait(juryRun.juryId), runner.wait(convRun.conversationId)])
+    expect((await jury.get(juryRun.juryId))?.status).toBe("done")
+    expect((await runner.get(convRun.conversationId))?.status).toBe("done")
+    // three jurors alone would be held to 2 by the ceiling; one more seat from the
+    // conversation must not push the total past it
+    expect(live.max).toBeLessThanOrEqual(2)
+    expect(live.max).toBe(2)
+    registry.shutdown()
+  })
+
   it("never runs more seats at once on one access profile than the ceiling", async () => {
     const { registry, runner } = setup({ a: { replies: ["a"], delayMs: 50 }, b: { replies: ["b"], delayMs: 50 } })
     const run = await settled(runner, await runner.start({ request: REQUEST() }))
@@ -347,6 +396,25 @@ describe("one daemon file journal for both schedulers", () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe("state ids", () => {
+  it("does not read `.` or `..` as a conversation or a jury id", async () => {
+    const { registry, runner, host, sessionEvents, eventRing, resolveAgentAdapter } = setup({})
+    void runner
+    const stateDir = join(home, "ids-state")
+    const conv = createConversationRunner({ stateDir, host })
+    const jury = createJuryRunner({ stateDir, host: createJurorHost({ registry, sessionEvents, eventRing, resolveAgentAdapter, getLimits: async () => ({ maxConcurrentPerProfile: 2, profileLimits: {} }), seatHost: host }), loadFile: async () => parseJuriesFile({}) })
+    // a run.json one level up and in the state directory itself: what `..` and `.` would reach
+    await mkdir(stateDir, { recursive: true })
+    const planted = JSON.stringify({ conversationId: "planted", juryId: "planted", status: "done", startedAt: "2026-01-01T00:00:00Z" })
+    await import("node:fs/promises").then((fs) => Promise.all([fs.writeFile(join(stateDir, "run.json"), planted), fs.writeFile(join(home, "run.json"), planted)]))
+    for (const id of [".", ".."]) {
+      expect(await conv.get(id)).toBeUndefined()
+      expect(await jury.get(id)).toBeUndefined()
+    }
+    registry.shutdown()
   })
 })
 
