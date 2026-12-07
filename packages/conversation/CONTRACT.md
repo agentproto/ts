@@ -32,7 +32,8 @@ decides what answers.
 ## 1. Where it lives, and why
 
 `packages/conversation`, a new package, pure like `@agentproto/jury`: its only
-runtime dependency is `zod`. No command launching, no filesystem access (the
+runtime dependency is `zod` (declared with the core, together with `src` and the build; the
+placeholder `package.json` carries none yet). No command launching, no filesystem access (the
 journal is a port; a file-backed journal belongs to the host).
 
 | Place considered | Verdict | Reason |
@@ -471,7 +472,7 @@ the code** it covers.
 | 3 | **Stop at the ceilings**: `max-turns` stops after exactly `maxTurns` replies; `max-spend` stops once metered spend reaches the cap, and a subscription participant adds nothing; `total-timeout` abandons the reply in flight |
 | 4 | **Participant dropped on the way**: a participant that fails after its retry leaves with its class, at its `seq`; alternation goes on among the rest; with fewer than `minParticipants` left the run ends with `no-participants` |
 | 5 | **Resume after interruption**: a run interrupted mid-thread, resumed with the same journal, calls no participant for the replies already journalled, passes `freshSession: true` and the whole thread, and ends with the same thread as an uninterrupted run |
-| 6 | **One file journal for both schedulers**: the daemon's file journal (not only the memory one) serves a `rounds` run and a `turns` run; each is read back and resumed from it; a `turns` journal given to `rounds` (and the reverse) is refused with `journal-mismatch` |
+| 6 | **One file journal for both schedulers**: a file-backed `JournalPort` (the package ships none, so the test suite carries a small test-only one with the same one-JSON-line-per-turn and torn-last-line behaviour as the daemon's `createFileJournal`; the same test is repeated at step 2 against the daemon's own) (not only the memory one) serves a `rounds` run and a `turns` run; each is read back and resumed from it; a `turns` journal given to `rounds` (and the reverse) is refused with `journal-mismatch` |
 | 7 | **The jury's tests unchanged**: `jury.test.ts` and `rounds.test.ts` pass with no edit, the jury importing `rounds` from the package through its re-export |
 | 8 | **Privacy**: a `private` subject is never sent to a participant outside `allowExposure` (the fake records what it was sent: nothing); a `public` one ignores `allowExposure`; `partial: false` refuses the whole open |
 | 9 | **Step by step**: `propose` leaves the journal untouched; `replace` and `withdraw` journal a `retracted` turn the other participants never see, and the next call of the speaker carries `amendment`; `hold` / `say` / `release` are journalled and survive a resume; a second `propose` while one is pending fails with `pending-proposal` |
