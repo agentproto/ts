@@ -1,0 +1,26 @@
+---
+id: write-rule
+title: Write your splitting rule
+duration_min: 10
+led_by: agent
+understands: A rule is a sentence anyone could apply the same way.
+writes:
+  - id: rule
+    type: text
+    frame: "Here is my rule: …"
+    required: true
+prompt: null
+agent_instruction: Ask the learner to write their own splitting rule in the card. Do not suggest wording.
+agent_instruction_after_write: Turn the learner's rule into a short program and run it on the sample expenses.
+control:
+  type: judge
+  input: rule
+  rubric: The rule says how a shared amount is divided between people.
+  criteria:
+    - { id: split, text: The rule states how the amount is divided, hint: Say who pays which part. }
+  hints:
+    - Say how the amount is divided between people.
+---
+Write one sentence that says how a shared bill is divided.
+
+<Field id="rule" />

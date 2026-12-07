@@ -1,0 +1,53 @@
+step: write-rule
+cases:
+  - id: good-1
+    kind: good
+    writes: { rule: "Each person pays the same part of the rent and groceries." }
+    judge_fixture: { verdict: valid, citation: "Each person pays the same part" }
+    expect: { verdict: passed }
+  - id: good-2
+    kind: good
+    writes: { rule: "I pay for what I use and we divide the common costs equally." }
+    judge_fixture: { verdict: valid, citation: "divide the common costs equally" }
+    expect: { verdict: passed }
+  - id: good-3
+    kind: good
+    writes: { rule: "Whoever earns more covers a larger share of shared bills." }
+    judge_fixture: { verdict: valid, citation: "covers a larger share" }
+    expect: { verdict: passed }
+  - id: bad-1
+    kind: bad
+    writes: { rule: "Everything is complicated and depends on the day." }
+    judge_fixture:
+      verdict: not_yet
+      citation: "depends on the day"
+      criteria: [{ id: split, met: false }]
+    expect: { verdict: not_yet }
+  - id: bad-2
+    kind: bad
+    writes: { rule: "The bill is paid at the end of the month somehow." }
+    judge_fixture: { verdict: not_yet, citation: "paid at the end of the month" }
+    expect: { verdict: not_yet }
+  - id: bad-3
+    kind: bad
+    writes: { rule: "Nobody thought about it before the meal started." }
+    judge_fixture: { verdict: not_yet, citation: "Nobody thought about it" }
+    expect: { verdict: not_yet }
+  - id: bad-frame
+    kind: bad
+    writes: { rule: "Here is my rule: …" }
+    expect: { write: rejected, reason: equals_frame }
+  - id: bad-short
+    kind: bad
+    writes: { rule: "Equal." }
+    expect: { write: rejected, reason: too_short }
+  - id: borderline-1
+    kind: borderline
+    writes: { rule: "We split it fairly, whatever fair means for that evening." }
+    judge_fixture: { verdict: unsure }
+    expect: { any_of: [not_yet, declared] }
+  - id: borderline-2
+    kind: borderline
+    writes: { rule: "Half and half unless somebody left early, then less." }
+    judge_fixture: { verdict: unsure }
+    expect: { any_of: [not_yet, declared] }

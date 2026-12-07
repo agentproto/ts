@@ -1,0 +1,39 @@
+step: check-total
+cases:
+  - id: good-1
+    kind: good
+    input:
+      total: { value: "42,0" }
+      guess: { prediction: { trend: up }, observed: 42 }
+      final: { codes: { base: { d_literal: { total: 42, items: [tip, tax] } } } }
+    expect: { verdict: passed }
+  - id: bad-1
+    kind: bad
+    input:
+      total: { value: 40 }
+      guess: { prediction: { trend: up }, observed: 42 }
+      final: { codes: { base: { d_literal: { total: 42, items: [tip] } } } }
+    expect: { verdict: not_yet }
+  - id: bad-2
+    kind: bad
+    input:
+      total: { value: 42 }
+      guess: { prediction: { trend: down }, observed: 99 }
+      final: { codes: { base: { d_literal: { total: 42, items: [tip] } } } }
+    expect: { verdict: not_yet }
+  - id: bad-3
+    kind: bad
+    note: Readable code whose state is wrong.
+    input:
+      total: { value: 42 }
+      guess: { prediction: { trend: up }, observed: 42 }
+      final: { codes: { base: { d_literal: { total: 17, items: [tip] } } } }
+    expect: { verdict: not_yet }
+  - id: borderline-1
+    kind: borderline
+    note: A code that cannot be read never blocks.
+    input:
+      total: { value: 42 }
+      guess: { prediction: { trend: up }, observed: 42 }
+      final: { codes: { base: "CSC1.not-a-real-code.00000000" } }
+    expect: { any_of: [not_yet, declared] }

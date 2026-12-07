@@ -1,0 +1,20 @@
+step: sort-expenses
+cases:
+  - id: good-1
+    kind: good
+    input:
+      sort: { placement: { groceries: shared, headphones: personal, rent: shared } }
+      why: { selected: [use] }
+    expect: { verdict: passed }
+  - id: bad-1
+    kind: bad
+    input:
+      sort: { placement: { groceries: personal, headphones: personal, rent: shared } }
+      why: { selected: [use] }
+    expect: { verdict: not_yet }
+  - id: bad-2
+    kind: bad
+    input:
+      sort: { placement: { groceries: shared, headphones: personal, rent: shared } }
+      why: { selected: [price] }
+    expect: { verdict: not_yet }

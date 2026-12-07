@@ -1,0 +1,37 @@
+---
+id: sort-expenses
+title: Sort the expenses
+duration_min: 5
+understands: A shared expense and a personal one are not split the same way.
+agent_instruction: Invite the learner to sort the cards on their own, then answer the question below. Do not give the placement.
+control:
+  - id: sort
+    type: cards
+    items:
+      - { id: groceries, label: Groceries for the whole flat }
+      - { id: headphones, label: A new pair of headphones }
+      - { id: rent, label: The monthly rent }
+    buckets:
+      - { id: shared, label: Shared }
+      - { id: personal, label: Personal }
+    expected: { groceries: shared, headphones: personal, rent: shared }
+    reveal_wrong: count
+    hints:
+      - Ask yourself who uses the item.
+      - One of the three belongs to a single person.
+  - id: why
+    type: choice
+    options:
+      - { id: use, label: It depends on who uses the expense }
+      - { id: price, label: It depends only on the price }
+    correct: [use]
+    hints:
+      - Look again at how you sorted the cards.
+---
+Sort each expense, then say what decides where it goes.
+
+<Cards control="sort" />
+
+<Choice control="why" />
+
+<Hint>Think about who benefits from the expense.</Hint>

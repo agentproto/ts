@@ -1,0 +1,49 @@
+---
+id: check-total
+title: Check the total
+duration_min: 10
+agent_instruction: Let the learner use the tool in the block, then wait for the check button.
+blocks:
+  - id: tool
+    file: blocks/tool.html
+    emits:
+      code_kind: state
+      schema: blocks/state.schema.json
+control:
+  - id: total
+    type: number
+    expected: { file: exemple/data.json, pointer: /share }
+    tolerance: 0.01
+    unit: EUR
+    hints:
+      - Recompute the share of one person.
+  - id: guess
+    type: prediction
+    items:
+      - { id: trend, label: Will the share go up or down if a person leaves?, kind: direction, options: [up, down] }
+    reveal: Now run the tool and read the result.
+    observed:
+      expected: 42
+      tolerance: 1
+    expected_prediction: { trend: up }
+    hints:
+      - Read the number the tool shows.
+  - id: final
+    type: state-code
+    codes:
+      - id: base
+        label: Code of the finished tool
+        assertions:
+          - { path: /total, op: approx, ref: { file: exemple/data.json, pointer: /share }, tolerance: 0.01 }
+          - { path: /items, op: contains, value: tip }
+          - { path: /note, op: absent }
+    hints:
+      - Copy the code the tool shows after you finish.
+  - id: tried
+    type: declare
+    blocking: false
+    label: I tried the tool myself
+---
+Use the tool, then paste its code.
+
+<Block id="tool" />

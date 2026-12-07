@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "required": ["total", "items"],
+  "properties": {
+    "total": { "type": "number" },
+    "items": { "type": "array", "items": { "type": "string" } },
+    "note": { "type": "string" }
+  }
+}
