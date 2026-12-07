@@ -347,7 +347,7 @@ test('the policy is a superset of the box default: transient classes, maxRetries
     for (const cls of TRANSIENT) assert.equal(policy.on.includes(cls), true, cls)
     assert.equal(policy.maxRetries, 6)
     assert.deepEqual(policy.rotateOn, TRANSIENT)
-    assert.equal(policy.rotate.length, 3)
+    assert.equal(policy.rotate.length, 2)
   })
 })
 

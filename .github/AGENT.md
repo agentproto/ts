@@ -3,9 +3,9 @@
 The repo ships an AI agent that reviews PRs, fixes review comments, opens PRs,
 and answers questions. Driven by GitHub Actions + agentproto's agent lanes.
 The automatic review and auto-fix run on the free OpenCode Zen routes
-(`opencode/deepseek-v4.1-flash-free` primary, `opencode/mimo-v2.6-flash-free`
-fallback): free by default, with no Anthropic key and no paid Go subscription
-key. Two entry surfaces share one core.
+(`opencode/deepseek-v4.1-flash-free`, then a free-to-free preset chain, with
+`opencode-go/deepseek-v4.1-flash` only as the turn-retry usage-limit fallback):
+free by default, with no Anthropic key. Two entry surfaces share one core.
 
 ## Surfaces
 

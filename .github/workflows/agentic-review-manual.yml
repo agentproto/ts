@@ -71,7 +71,7 @@ jobs:
           echo "auth-mode=$(printf '%s' "$CONFIG" | jq -r .reviewerAuthMode)" >> "$GITHUB_OUTPUT"
           echo "model=$(printf '%s' "$CONFIG" | jq -r .reviewerModel)" >> "$GITHUB_OUTPUT"
 
-      - name: Run the normal PR workflow with MiMo free
+      - name: Run the normal PR workflow with DeepSeek free
         id: manual-review
         uses: ./.github/actions/agentproto-run
         env:
