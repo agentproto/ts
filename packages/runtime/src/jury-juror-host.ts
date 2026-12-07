@@ -13,6 +13,9 @@
  * and `dedupe: false`; the working directory is `subject.root` when the
  * subject has files, else a scratch directory owned by the run.
  *
+ * The workspace RULES.md is NOT injected into a juror session: it is the
+ * operator's own standing text, not something to hand to a third-party model.
+ *
  * Guards, all answered as a dropped juror of class `policy` or `spawn`
  * BEFORE anything is sent:
  *   - a Claude juror routed through OpenRouter is refused (Claude always goes
@@ -309,7 +312,15 @@ export function createJurorHost(deps: JurorHostDeps): JurorHost {
               archive(state.sessionId)
             }
             const spawned = await spawnAgentSession(
-              { ...deps.spawnDeps, registry, resolveAgentAdapter: deps.resolveAgentAdapter },
+              {
+                ...deps.spawnDeps,
+                registry,
+                resolveAgentAdapter: deps.resolveAgentAdapter,
+                // The workspace RULES.md is the operator's standing discipline
+                // (and may hold personal facts); a juror, often a third-party
+                // model, gets only the jury's own instructions.
+                resolveWorkspaceRules: async () => ({}),
+              },
               {
                 ...fields,
                 cwd: await workdir(),

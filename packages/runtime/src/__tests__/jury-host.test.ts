@@ -122,7 +122,12 @@ function setup(plans: Record<string, Plan>, limits: Partial<JuriesFile> = {}) {
     getAuthProfile: async (id) =>
       ({ id, endpoint: /openrouter/.test(id) ? "https://openrouter.ai/api" : "https://example.test", method: { kind: "api-key" } }) as never,
     getLimits: async () => ({ maxConcurrentPerProfile: 2, profileLimits: {}, ...limits }),
-    spawnDeps: { loadDefaultsConfig: async () => undefined, loadRoleRegistry: async () => ({}) },
+    spawnDeps: {
+      loadDefaultsConfig: async () => undefined,
+      loadRoleRegistry: async () => ({}),
+      // A workspace with a RULES.md: it must never reach a juror.
+      resolveWorkspaceRules: async () => ({ block: "OPERATOR-STANDING-RULES" }),
+    },
   })
   const file: JuriesFile = parseJuriesFile({ juries: { demo: { jurors: [juror("a"), juror("b"), juror("c")] } }, ...limits })
   const stateDir = join(home, "juries-state")
@@ -147,6 +152,7 @@ describe("jury host — child juror sessions", () => {
     // Three sessions, not six: the debate was a follow-up in the same session.
     expect(spawned).toHaveLength(3)
     expect(prompts.filter((p) => p.model === "m-c")).toHaveLength(2)
+    expect(prompts.some((p) => p.text.includes("OPERATOR-STANDING-RULES"))).toBe(false)
     expect(prompts.filter((p) => /Debate round/.test(p.text))).toHaveLength(3)
     // Posture and role of a juror session.
     const sessions = registry.list({ includeArchived: true })
