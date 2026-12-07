@@ -96,6 +96,10 @@ function coldRestartFields(entry: SessionIndexEntry): Partial<SessionDescriptor>
   if (r.contextContinuity !== undefined) out.contextContinuity = r.contextContinuity
   if (r.adapterSessionId !== undefined) out.adapterSessionId = r.adapterSessionId
   if (r.adapterConfigDir !== undefined) out.adapterConfigDir = r.adapterConfigDir
+  if (r.accessProfile !== undefined) out.accessProfile = r.accessProfile
+  if (r.auth !== undefined) out.auth = r.auth
+  if (r.postureSource !== undefined) out.postureSource = r.postureSource
+  if (r.postureCeiling !== undefined) out.postureCeiling = r.postureCeiling
   if (r.keepAlive === true) out.keepAlive = true
   if (r.commandSandbox !== undefined) out.commandSandbox = r.commandSandbox
   if (r.permissionHold === true) out.permissionHold = true
@@ -105,15 +109,20 @@ function coldRestartFields(entry: SessionIndexEntry): Partial<SessionDescriptor>
 
 /**
  * What a restart from the disk sidecar could NOT bring back, for the caller
- * to show. Mounts are never restored (their secret values are not on disk);
- * the other fields are listed when the sidecar predates them.
+ * to show. Mounts are never restored (their secret values are not on disk).
+ * A sidecar written before the `restart` block existed has none of the spawn
+ * settings, so they are all listed (billing included: the wallet the session
+ * ran on is unknown, and the restart resolves the daemon's defaults). With the
+ * block present, a field that is absent was never set on the session, so it is
+ * not reported as lost.
  */
 export function coldRestartMissing(entry: SessionIndexEntry | undefined): string[] {
   const missing: string[] = ["mcpServers (mount values are not stored on disk)"]
-  const r = entry?.restart
-  if (r === undefined) {
+  if (entry?.restart === undefined) {
     missing.push(
+      "access profile and auth mode (the daemon defaults apply)",
       "posture",
+      "posture ceiling",
       "effort",
       "contextProfile",
       "contextContinuity",
@@ -122,10 +131,7 @@ export function coldRestartMissing(entry: SessionIndexEntry | undefined): string
       "permissionHold",
       "allowPromptFrom",
     )
-    return missing
   }
-  if (r.posture === undefined) missing.push("posture")
-  if (r.accessProfileRef === undefined) missing.push("access profile")
   return missing
 }
 

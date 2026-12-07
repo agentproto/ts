@@ -257,6 +257,13 @@ export async function runRestart(args: readonly string[]): Promise<number> {
     )
     return 2
   }
+  if (unknownToRegistry && values["prefer-native-terminal"] === true) {
+    process.stderr.write(
+      `agentproto sessions restart: "${id}" is not in the daemon registry; a native-terminal restart needs its descriptor. ` +
+        "Drop --prefer-native-terminal to restart it from the disk index.\n",
+    )
+    return 2
+  }
   const daemonRestart = prev.kind === "agent-cli" && values["prefer-native-terminal"] !== true
   if (!daemonRestart && (values.model || values["access-profile"])) {
     process.stderr.write("agentproto sessions restart: model and access-profile overrides require an agent-cli restart.\n")

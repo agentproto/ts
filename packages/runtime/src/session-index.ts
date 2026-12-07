@@ -28,7 +28,7 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, re
 import { readFile, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { defaultTranscriptBaseDir, sessionEventsPath, sessionTranscriptDir } from "./transcript-writer.js"
-import type { PendingPromptView, SessionDescriptor } from "./sessions.js"
+import type { PendingPromptView, SessionAccessProfileEcho, SessionAuthEcho, SessionDescriptor } from "./sessions.js"
 
 /** Hard cap on `lastUserPrompt.text`, in characters. */
 export const INDEX_MAX_PROMPT = 500
@@ -53,7 +53,14 @@ export interface SessionIndexRestartConfig {
   harness?: string
   contextProfile?: unknown
   contextContinuity?: unknown
-  accessProfileRef?: string
+  /** The access profile and auth echoes the session ran on (public echoes:
+   *  a profile reference and a credential fingerprint, never a credential). A
+   *  cold restart re-applies them, so it never resumes on another wallet. */
+  accessProfile?: SessionAccessProfileEcho
+  auth?: SessionAuthEcho
+  /** The posture provenance a restart clamps against. */
+  postureSource?: "agent"
+  postureCeiling?: unknown
   keepAlive?: boolean
   commandSandbox?: "off" | "workspace" | "strict"
   permissionHold?: boolean
@@ -171,7 +178,10 @@ export function indexEntryFromDescriptor(
   if (desc.harness !== undefined) restart.harness = desc.harness
   if (desc.contextProfile !== undefined) restart.contextProfile = desc.contextProfile
   if (desc.contextContinuity !== undefined) restart.contextContinuity = desc.contextContinuity
-  if (desc.accessProfile?.profileRef !== undefined) restart.accessProfileRef = desc.accessProfile.profileRef
+  if (desc.accessProfile !== undefined) restart.accessProfile = desc.accessProfile
+  if (desc.auth !== undefined) restart.auth = desc.auth
+  if (desc.postureSource !== undefined) restart.postureSource = desc.postureSource
+  if (desc.postureCeiling !== undefined) restart.postureCeiling = desc.postureCeiling
   if (desc.keepAlive === true) restart.keepAlive = true
   if (desc.commandSandbox !== undefined) restart.commandSandbox = desc.commandSandbox
   if (desc.permissionHold === true) restart.permissionHold = true
