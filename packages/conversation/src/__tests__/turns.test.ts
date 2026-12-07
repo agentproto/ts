@@ -412,6 +412,23 @@ describe("review follow-ups", () => {
     expect(journal.turns.filter((t) => t.meta?.kind === "stop")).toHaveLength(1)
   })
 
+  it("leaves no abort listener behind on a shared signal after normal calls", async () => {
+    const ctrl = new AbortController()
+    let added = 0
+    let removed = 0
+    const add = ctrl.signal.addEventListener.bind(ctrl.signal)
+    const remove = ctrl.signal.removeEventListener.bind(ctrl.signal)
+    ctrl.signal.addEventListener = ((...a: Parameters<typeof add>) => (added++, add(...a))) as typeof add
+    ctrl.signal.removeEventListener = ((...a: Parameters<typeof remove>) => (removed++, remove(...a))) as typeof remove
+    await runTurns(base({ stop: { maxTurns: 4, turnTimeoutMs: 1000, totalTimeoutMs: 10_000 } }), {
+      port: createFakeParticipant({ a: say("a"), b: say("b") }),
+      journal: createMemoryJournal(),
+      signal: ctrl.signal,
+    })
+    expect(added).toBeGreaterThan(0)
+    expect(removed).toBe(added)
+  })
+
   it("interrupts promptly when the signal fires, even if the port ignores it", async () => {
     const ctrl = new AbortController()
     const started = Date.now()

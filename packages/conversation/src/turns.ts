@@ -446,11 +446,17 @@ export async function createConversation(request: ConversationRequest, deps: Con
     deps.signal?.addEventListener("abort", onAbort, { once: true })
     let timer: ReturnType<typeof setTimeout> | undefined
     let timedOut = false
+    let onExternalAbort: (() => void) | undefined
     try {
       const call = port.call({ ...base, retry, timeoutMs, signal: ctrl.signal })
       const aborted = new Promise<ParticipantReply>((resolve) => {
-        if (deps.signal?.aborted) resolve({ ok: false, class: "spawn", message: "aborted" })
-        else deps.signal?.addEventListener("abort", () => resolve({ ok: false, class: "spawn", message: "aborted" }), { once: true })
+        if (!deps.signal) return
+        if (deps.signal.aborted) {
+          resolve({ ok: false, class: "spawn", message: "aborted" })
+          return
+        }
+        onExternalAbort = () => resolve({ ok: false, class: "spawn", message: "aborted" })
+        deps.signal.addEventListener("abort", onExternalAbort, { once: true })
       })
       const limit = new Promise<ParticipantReply>((resolve) => {
         timer = setTimeout(() => {
@@ -472,6 +478,7 @@ export async function createConversation(request: ConversationRequest, deps: Con
     } finally {
       if (timer) clearTimeout(timer)
       deps.signal?.removeEventListener("abort", onAbort)
+      if (onExternalAbort) deps.signal?.removeEventListener("abort", onExternalAbort)
     }
   }
 
