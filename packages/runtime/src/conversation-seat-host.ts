@@ -229,8 +229,6 @@ type SeatState = {
   reported: { usd: number; tokensIn: number; tokensOut: number }
 }
 
-const safeName = (id: string): string => id.replace(/[^A-Za-z0-9._-]/g, "_")
-
 /** Write a seat's package into `dir`, and nothing else; paths stay inside `dir`. */
 export async function writeSeatPackage(dir: string, pkg: SeatPackage): Promise<void> {
   await mkdir(dir, { recursive: true })
@@ -298,7 +296,11 @@ export function createSeatHost(deps: SeatHostDeps): SeatHost {
         const known = seatDirs.get(c.seatId)
         if (known) return known
         scratch ??= await mkdtemp(join(tmpdir(), "agp-seats-"))
-        const dir = join(scratch, safeName(c.seatId))
+        // The directory name never comes from the seat id (lossy, and `.` / `..` / `a b` vs `a_b` would
+        // escape or collide): it is positional, and must be a strict child of the run's scratch root.
+        const dir = join(scratch, `seat-${seatDirs.size + 1}`)
+        const root = resolve(scratch)
+        if (resolve(dir) === root || !resolve(dir).startsWith(root + sep)) throw new Error("seat directory is not inside the run's scratch directory")
         await writeSeatPackage(dir, c.package ?? { instructions: "", context: "" })
         seatDirs.set(c.seatId, dir)
         return dir

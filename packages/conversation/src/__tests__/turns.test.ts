@@ -446,6 +446,23 @@ describe("review follow-ups", () => {
 })
 
 describe("request validation", () => {
+  it("refuses participant ids that could escape or collide as a path or a label", async () => {
+    for (const bad of [".", "..", "a/b", "a\\b", "a b", ".hidden", "-x", "", "x".repeat(65)]) {
+      await expect(
+        createConversation(base({ participants: [participant(bad), participant("b")] }), { port: createFakeParticipant({}), journal: createMemoryJournal() }),
+        `id ${JSON.stringify(bad)}`
+      ).rejects.toMatchObject({ code: "invalid-request" })
+    }
+    await expect(
+      createConversation(base({ order: ["a", "../b"] }), { port: createFakeParticipant({}), journal: createMemoryJournal() })
+    ).rejects.toMatchObject({ code: "invalid-request" })
+    for (const good of ["a", "participant-a", "P_1", "x.y", "9"]) {
+      await expect(
+        createConversation(base({ participants: [participant(good), participant("zz")] }), { port: createFakeParticipant({}), journal: createMemoryJournal() })
+      ).resolves.toBeDefined()
+    }
+  })
+
   it("refuses an invalid request with a code", async () => {
     await expect(
       createConversation(base({ participants: [participant("a")] }), { port: createFakeParticipant({}), journal: createMemoryJournal() })

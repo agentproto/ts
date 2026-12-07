@@ -3,6 +3,12 @@ import { EXPOSURES } from "./types.js"
 
 const id = z.string().min(1)
 
+/** A participant id is a short, plain token: it becomes a label, a journal key and (in a host) a path
+ *  segment. No separator, no dot-only name, no leading dot. */
+const participantId = z
+  .string()
+  .regex(/^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/, "a participant id is 1 to 64 characters of letters, digits, `_`, `.` and `-`, not starting with `.` or `-`")
+
 const relativePath = z
   .string()
   .min(1)
@@ -12,7 +18,7 @@ const relativePath = z
 
 export const ParticipantSpecSchema = z
   .object({
-    id,
+    id: participantId,
     label: z.string().optional(),
     instructions: z.string(),
     context: z.string(),
@@ -36,7 +42,7 @@ export const StopSchema = z.object({
   totalTimeoutMs: z.number().int().positive(),
 })
 
-export const OrderSchema = z.union([z.literal("alternate"), z.literal("floor"), z.array(id).min(1)])
+export const OrderSchema = z.union([z.literal("alternate"), z.literal("floor"), z.array(participantId).min(1)])
 
 export const ConversationSubjectSchema = z.object({
   title: z.string().optional(),

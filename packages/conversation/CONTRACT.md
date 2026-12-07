@@ -131,7 +131,7 @@ Rules:
 | `minParticipants` | Fewest active participants for the conversation to go on. Default `2` |
 | `batchId` | Optional label grouping several conversations run together (host-side spending cap) |
 
-Ids are unique. A request has the same hygiene as a jury request: nothing in
+Ids are unique, and a participant `id` is 1 to 64 characters of letters, digits, `_`, `.` and `-`, not starting with `.` or `-`: it is used as a label, as a journal key and, in a host, as the basis of a directory, so a separator or a dot-only name is refused with `invalid-request`. A request has the same hygiene as a jury request: nothing in
 it names a key; the host resolves `profile` and `spawnPreset`.
 
 ### 5.2 Order

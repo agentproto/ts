@@ -44,6 +44,7 @@ export function conversationRunView(run: ConversationRun, opts: { full?: boolean
     sessionIds: run.sessionIds,
     journalPath: run.journalPath,
     ...(run.error ? { error: run.error } : {}),
+    ...(run.closeReason ? { closeReason: run.closeReason } : {}),
     ...(run.report ? { stopReason: run.report.stopReason } : {}),
     ...(run.report && opts.full !== false ? { report: run.report } : {}),
   }
@@ -132,10 +133,10 @@ export function registerConversationTools(server: McpServer, opts: RegisterConve
     "conversation_close",
     "Close an open conversation (stop reason `caller-closed` unless a rule already ended it): the seat " +
       "sessions are killed and the full report (thread, cost per participant, dropped participants, stop reason) is returned.",
-    { conversationId: z.string(), reason: z.string().optional().describe("Free text, kept in the run record.") },
-    async ({ conversationId }) => {
+    { conversationId: z.string(), reason: z.string().optional().describe("Free text, kept in the run record (`closeReason`).") },
+    async ({ conversationId, reason }) => {
       try {
-        return jsonContent(conversationRunView(await runner.close(conversationId)))
+        return jsonContent(conversationRunView(await runner.close(conversationId, reason)))
       } catch (err) {
         return failure(err)
       }

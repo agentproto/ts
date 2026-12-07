@@ -187,6 +187,38 @@ describe("conversation host: seats are child sessions", () => {
     registry.shutdown()
   })
 
+  it("gives every seat its own directory inside the run's scratch root, whatever its id looks like", async () => {
+    const { registry, host, spawned } = setup({ x: { replies: ["ok"] } })
+    const port = host.forRun({ runId: "run-dirs", mode: "seat" })
+    // Ids the request schema refuses, handed to the host directly: it must hold on its own.
+    const ids = [".", "..", "a b", "a_b", "a/b", "../escape"]
+    for (const seatId of ids) {
+      const reply = await port.call({
+        seatId,
+        spec: { id: seatId, harness: "fake", model: "m-x" },
+        prompt: "go",
+        context: "ctx",
+        freshSession: true,
+        package: { instructions: `instructions of ${seatId}`, context: `context of ${seatId}`, files: [{ path: "notes.txt", text: `files of ${seatId}` }] },
+      })
+      expect(reply.ok).toBe(true)
+    }
+    const dirs = spawned.map((s) => String(s.cwd))
+    expect(new Set(dirs).size).toBe(ids.length)
+    const root = dirs[0]!.slice(0, dirs[0]!.lastIndexOf("/"))
+    for (const dir of dirs) {
+      expect(dir.startsWith(root + "/")).toBe(true)
+      expect(dir.slice(root.length + 1)).toMatch(/^seat-\d+$/)
+    }
+    // each directory holds its own package, no other seat's
+    for (const [i, seatId] of ids.entries()) {
+      expect(await readFile(join(dirs[i]!, "instructions.md"), "utf8")).toBe(`instructions of ${seatId}`)
+      expect(await readFile(join(dirs[i]!, "notes.txt"), "utf8")).toBe(`files of ${seatId}`)
+    }
+    await port.close()
+    registry.shutdown()
+  })
+
   it("refuses a Claude seat routed through OpenRouter, before anything is sent", async () => {
     const { registry, runner, spawned } = setup({ a: { replies: ["a1"] }, b: { replies: ["b1"] } })
     const claude = participant("c", { harness: "claude-code", model: "anthropic/claude-sonnet", profile: "openrouter-main", exposure: "first-party" })
@@ -386,7 +418,9 @@ describe("conversation tools", () => {
 
     const status = (await fake.call("conversation_status", { conversationId: id })).body
     expect(status).toMatchObject({ status: "open", turnsCompleted: 1 })
-    const closed = (await fake.call("conversation_close", { conversationId: id })).body as { report: { stopReason: string; thread: unknown[] } }
+    const closed = (await fake.call("conversation_close", { conversationId: id, reason: "checked by hand" })).body as { closeReason: string; report: { stopReason: string; thread: unknown[] } }
+    expect(closed.closeReason).toBe("checked by hand")
+    expect(((await fake.call("conversation_status", { conversationId: id })).body as { closeReason?: string }).closeReason).toBe("checked by hand")
     expect(closed.report.stopReason).toBe("caller-closed")
     expect(closed.report.thread).toHaveLength(1)
     // the journal keeps the original as retracted

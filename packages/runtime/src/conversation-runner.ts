@@ -71,6 +71,8 @@ export interface ConversationRun {
   report?: ConversationReport
   error?: string
   resumed?: boolean
+  /** Free text given to `conversation_close`. */
+  closeReason?: string
 }
 
 export interface StartConversationInput {
@@ -163,7 +165,7 @@ export interface ConversationRunner {
   /** Live state of an open step-by-step conversation (undefined when not open). */
   state(conversationId: string): ReturnType<Conversation["state"]> | undefined
   /** Close a step-by-step conversation (or stop a one-go one) and return its report. */
-  close(conversationId: string): Promise<ConversationRun>
+  close(conversationId: string, reason?: string): Promise<ConversationRun>
   get(conversationId: string): Promise<ConversationRun | undefined>
   list(): Promise<ConversationRun[]>
   /** Resolves when a one-go run settles (immediately for a settled or unknown id). */
@@ -481,8 +483,9 @@ export function createConversationRunner(deps: ConversationRunnerDeps): Conversa
     open,
     turn,
     state: (id) => live.get(id)?.conversation?.state(),
-    async close(id) {
+    async close(id, reason) {
       const entry = live.get(id)
+      if (entry && reason) entry.run.closeReason = reason
       if (entry?.conversation) return finishStep(entry as Live & { conversation: Conversation }, "done")
       if (entry) {
         entry.abort.abort()
