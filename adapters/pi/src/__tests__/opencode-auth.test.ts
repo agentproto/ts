@@ -22,7 +22,7 @@ const SECRET = "console-bearer-SECRET-value"
 
 /** The org block the opencode console sub-account resolution hands the spawn
  *  (adapters/opencode/src/subaccounts.ts → `OPENCODE_CONFIG_CONTENT`). */
-function goSubaccountEnv(orgId = "org_hodl"): Record<string, string> {
+function goSubaccountEnv(orgId = "org_example"): Record<string, string> {
   return {
     OPENCODE_CONSOLE_TOKEN: SECRET,
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
@@ -112,7 +112,7 @@ describe("buildOpencodeProviderOverrides", () => {
       providers: {
         "opencode-go": {
           apiKey: "${OPENCODE_CONSOLE_TOKEN}",
-          headers: { "x-opencode-org-id": "org_hodl" },
+          headers: { "x-opencode-org-id": "org_example" },
         },
       },
     })
@@ -217,7 +217,7 @@ describe("adapter-pi client: Go console-org spawn", () => {
       providers: {
         "opencode-go": {
           apiKey: "${OPENCODE_CONSOLE_TOKEN}",
-          headers: { "x-opencode-org-id": "org_hodl" },
+          headers: { "x-opencode-org-id": "org_example" },
         },
       },
     })

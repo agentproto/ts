@@ -54,11 +54,11 @@ describe("account slots", () => {
     clock = T0
     health = createAccountHealthStore({ dir, now: () => clock })
     slots = {
-      "opencode-go": ["ws01", "ws003", "hodl"],
+      "opencode-go": ["ws01", "ws003", "example-acct"],
       "claude-primary": "sub-a",
       "claude-secondary": "sub-b",
     }
-    profiles = { ws01: {}, ws003: {}, hodl: {}, "sub-a": {}, "sub-b": {} }
+    profiles = { ws01: {}, ws003: {}, "example-acct": {}, "sub-a": {}, "sub-b": {} }
   })
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
@@ -78,7 +78,7 @@ describe("account slots", () => {
   it("skips missing and disabled accounts of a multi-account slot instead of failing", async () => {
     profiles.ws01 = { disabled: true }
     delete profiles.ws003
-    expect((await resolveProfileRef("slot:opencode-go", deps())).profileRef).toBe("hodl")
+    expect((await resolveProfileRef("slot:opencode-go", deps())).profileRef).toBe("example-acct")
   })
 
   it("skips an account whose model allow-list refuses the requested model", async () => {
@@ -90,13 +90,13 @@ describe("account slots", () => {
   it("every account exhausted: a typed account_slot_exhausted with the nearest retryAfter, never a spent account", async () => {
     await health.mark("ws01", { reason: "402", until: T0 + 30 * H, untilBasis: "observed" })
     await health.mark("ws003", { reason: "402", until: T0 + 5 * H, untilBasis: "observed" })
-    await health.mark("hodl", { reason: "402", until: T0 + 9 * H, untilBasis: "observed" })
+    await health.mark("example-acct", { reason: "402", until: T0 + 9 * H, untilBasis: "observed" })
     const err = await resolveProfileRef("slot:opencode-go", deps()).catch(e => e)
     expect(err).toBeInstanceOf(AccountSlotExhaustedError)
     expect(err).toBeInstanceOf(AccountSlotError)
     expect(err.code).toBe("account_slot_exhausted")
     expect(err.retryAfter).toBe(new Date(T0 + 5 * H).toISOString())
-    expect(err.accounts.map((a: { profileRef: string }) => a.profileRef).sort()).toEqual(["hodl", "ws003", "ws01"])
+    expect(err.accounts.map((a: { profileRef: string }) => a.profileRef).sort()).toEqual(["example-acct", "ws003", "ws01"])
     expect(err.message).toMatch(/every account of the slot is exhausted/)
   })
 
@@ -130,9 +130,9 @@ describe("account slots", () => {
   it("a multi-account slot whose accounts are all disabled or missing says so (no silent fallback)", async () => {
     profiles.ws01 = { disabled: true }
     profiles.ws003 = { disabled: true }
-    delete profiles.hodl
+    delete profiles["example-acct"]
     await expect(resolveProfileRef("slot:opencode-go", deps())).rejects.toThrow(
-      /no account of the slot is usable \(ws01: disabled; ws003: disabled; hodl: missing\)/,
+      /no account of the slot is usable \(ws01: disabled; ws003: disabled; example-acct: missing\)/,
     )
   })
 
@@ -157,7 +157,7 @@ describe("account slots", () => {
   })
 
   it("swap refuses a multi-account slot (it names one account per slot)", () => {
-    slots = { ...slots, "opencode-go-primary": ["ws01", "ws003"], "opencode-go-secondary": "hodl" }
+    slots = { ...slots, "opencode-go-primary": ["ws01", "ws003"], "opencode-go-secondary": "example-acct" }
     expect(() => planAccountSlotSwap(slots, "opencode-go")).toThrow(/must each name ONE account/)
     expect(planAccountSlotSwap(slots, "claude").arriving).toBe("sub-b")
   })
@@ -174,7 +174,7 @@ describe("account slots", () => {
     expect(slot.accounts?.map(a => [a.profileRef, a.health?.state])).toEqual([
       ["ws01", "exhausted"],
       ["ws003", undefined],
-      ["hodl", undefined],
+      ["example-acct", undefined],
     ])
     expect(slot.aliveSessions).toEqual([{ id: "s1", label: "s1", via: "slot" }])
     const single = rows.find(r => r.slot === "claude-primary")!
@@ -183,9 +183,9 @@ describe("account slots", () => {
 
   describe("prefer", () => {
     it("puts the account at the head of the slot, the rest keep their order", () => {
-      const plan = planAccountSlotPrefer(slots, "opencode-go", "hodl")
+      const plan = planAccountSlotPrefer(slots, "opencode-go", "example-acct")
       expect(plan.departing).toBe("ws01")
-      expect(plan.after["opencode-go"]).toEqual(["hodl", "ws01", "ws003"])
+      expect(plan.after["opencode-go"]).toEqual(["example-acct", "ws01", "ws003"])
     })
 
     it("a profile outside the slot is added at the head; a slot ref is refused", () => {
@@ -193,17 +193,17 @@ describe("account slots", () => {
         "new",
         "ws01",
         "ws003",
-        "hodl",
+        "example-acct",
       ])
       expect(() => planAccountSlotPrefer(slots, "opencode-go", "slot:claude-primary")).toThrow(/slot lists real auth profiles/)
       expect(() => planAccountSlotPrefer(slots, "missing", "x")).toThrow(/not defined/)
     })
 
     it("selects the alive sessions that are not on the new head", () => {
-      const plan = planAccountSlotPrefer(slots, "opencode-go", "hodl")
+      const plan = planAccountSlotPrefer(slots, "opencode-go", "example-acct")
       const sessions = [
         { id: "a", kind: "agent-cli", status: "running", accessSlot: "opencode-go", accessProfile: { profileRef: "ws01" } },
-        { id: "b", kind: "agent-cli", status: "running", accessSlot: "opencode-go", accessProfile: { profileRef: "hodl" } },
+        { id: "b", kind: "agent-cli", status: "running", accessSlot: "opencode-go", accessProfile: { profileRef: "example-acct" } },
         { id: "c", kind: "agent-cli", status: "exited", accessSlot: "opencode-go", accessProfile: { profileRef: "ws01" } },
         { id: "d", kind: "agent-cli", status: "running", accessProfile: { profileRef: "ws003" } },
         { id: "e", kind: "agent-cli", status: "running", accessProfile: { profileRef: "elsewhere" } },
@@ -217,7 +217,7 @@ describe("account slots", () => {
       await mkdir(dir, { recursive: true })
       await writeFile(path, JSON.stringify({ accountSlots: slots }))
       await applyAccountSlotPrefer(planAccountSlotPrefer(slots, "opencode-go", "ws003"), path)
-      expect(JSON.parse(await readFile(path, "utf8")).accountSlots["opencode-go"]).toEqual(["ws003", "ws01", "hodl"])
+      expect(JSON.parse(await readFile(path, "utf8")).accountSlots["opencode-go"]).toEqual(["ws003", "ws01", "example-acct"])
     })
   })
 
