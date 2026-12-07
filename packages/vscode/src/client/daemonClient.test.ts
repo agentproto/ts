@@ -1225,7 +1225,7 @@ describe.skipIf(!canBindLoopback)("DaemonClient — URL + auth header mapping", 
         ...filler,
         { vendor: "anthropic", product: "claude-opus-4-8", route: "anthropic", ref: "anthropic/claude-opus-4-8", baseUrl: null, pricing: { inPer1M: 15, outPer1M: 75 }, runnable: true, eligibleProfiles: ["claude-subs"], adapterModes: [], adapters: ["claude-code"], curated: true, multiModel: false },
         { vendor: "anthropic", product: "claude-opus-4-8", route: "anthropic-api", ref: "anthropic/claude-opus-4-8", baseUrl: "https://api.anthropic.com", pricing: { inPer1M: 15, outPer1M: 75 }, runnable: true, eligibleProfiles: ["anthropic-dev", "claude-subs"], adapterModes: [], adapters: ["claude-code", "opencode"], curated: true, multiModel: false },
-        { vendor: "opencode", product: "grok-4.5", route: "opencode-zen", ref: "xai/grok-4.5@opencode-zen", baseUrl: "https://api.zen", pricing: null, runnable: true, eligibleProfiles: ["opencode-zen-ws00", "opencode-zen-ws02"], adapterModes: ["opencode-zen"], adapters: ["opencode"], curated: true, multiModel: false },
+        { vendor: "opencode", product: "grok-4.5", route: "opencode-zen", ref: "xai/grok-4.5@opencode-zen", baseUrl: "https://api.zen", pricing: null, runnable: true, eligibleProfiles: ["example-zen-ws00", "example-zen-ws02"], adapterModes: ["opencode-zen"], adapters: ["opencode"], curated: true, multiModel: false },
       ]
     }
     const catalog = await client().catalogModels()
@@ -1249,7 +1249,7 @@ describe.skipIf(!canBindLoopback)("DaemonClient — URL + auth header mapping", 
     // And the zen profiles on the paged opencode row (bug a, second wallet).
     const zen = catalog.vendors.find(v => v.vendor === "opencode")?.products.flatMap(p => p.routes)
     expect(zen?.find(r => r.route === "opencode-zen")?.eligibleProfiles)
-      .toEqual(["opencode-zen-ws00", "opencode-zen-ws02"])
+      .toEqual(["example-zen-ws00", "example-zen-ws02"])
   })
 
   it("catalogModels() THROWS on a truncated paged response (never silently renests to an empty catalog)", async () => {

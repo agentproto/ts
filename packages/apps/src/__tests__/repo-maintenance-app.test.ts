@@ -175,14 +175,14 @@ describe("repo-maintenance app", () => {
       const { smallAccess, smallRoute, retryAccess, retryRoute } = await load()
       const steps = {
         modelRoles: {
-          profiles: { "review.small": "opencode-developerws003", "review.large": "opencode-developerws003" },
+          profiles: { "review.small": "my-profile", "review.large": "my-profile" },
           routes: { "review.small": "opencode-go", "review.large": "opencode-go" },
         },
       }
-      expect(smallAccess({ input: {}, steps, item: { residualFileCount: 1 } })).toEqual({ profileRef: "opencode-developerws003" })
-      expect(smallAccess({ input: {}, steps, item: { residualFileCount: 9 } })).toEqual({ profileRef: "opencode-developerws003" })
+      expect(smallAccess({ input: {}, steps, item: { residualFileCount: 1 } })).toEqual({ profileRef: "my-profile" })
+      expect(smallAccess({ input: {}, steps, item: { residualFileCount: 9 } })).toEqual({ profileRef: "my-profile" })
       expect(smallRoute({ input: {}, steps, item: { residualFileCount: 1 } })).toBe("opencode-go")
-      expect(retryAccess({ input: {}, steps })).toEqual({ profileRef: "opencode-developerws003" })
+      expect(retryAccess({ input: {}, steps })).toEqual({ profileRef: "my-profile" })
       expect(retryRoute({ input: {}, steps })).toBe("opencode-go")
     })
 

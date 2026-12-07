@@ -33,7 +33,7 @@ function row(over: Record<string, unknown> = {}) {
     id: (over.id as string) ?? "s1",
     label: (over.id as string) ?? "s1",
     status: "running",
-    origin: "model-bench",
+    origin: "benchmark-harness",
     cwd: "/work/a",
     model: "claude-sonnet-5",
     lastActivityAt: "2026-10-10T08:00:00Z",
@@ -115,17 +115,17 @@ describe("rules validator", () => {
 
 describe("rules matcher", () => {
   const rules = (list: unknown[]) => A.validateRules(list).rules
-  const facts = { origin: "model-bench", label: "Bench run 4", cwd: "/work/Bench", model: "gpt-5:free", idleMinutes: 90, class: "judge", state: "live", verdict: "done", confident: true, errorKind: "quota", transient: true }
+  const facts = { origin: "benchmark-harness", label: "Bench run 4", cwd: "/work/Bench", model: "gpt-5:free", idleMinutes: 90, class: "judge", state: "live", verdict: "done", confident: true, errorKind: "quota", transient: true }
 
   it("globs are case-insensitive, except cwd", () => {
-    expect(A.matchRule(rules([{ id: "o", when: { origin: "MODEL-*" }, action: "keep" }]), facts)?.id).toBe("o")
+    expect(A.matchRule(rules([{ id: "o", when: { origin: "BENCHMARK-*" }, action: "keep" }]), facts)?.id).toBe("o")
     expect(A.matchRule(rules([{ id: "l", when: { label: "bench*" }, action: "keep" }]), facts)?.id).toBe("l")
     expect(A.matchRule(rules([{ id: "c", when: { cwd: "/work/bench" }, action: "keep" }]), facts)).toBeNull()
     expect(A.matchRule(rules([{ id: "c", when: { cwd: "/work/Bench" }, action: "keep" }]), facts)?.id).toBe("c")
   })
   it("a list is any-of, several keys are all-of", () => {
-    expect(A.matchRule(rules([{ id: "x", when: { origin: ["cron", "model-bench"], model: "*:free" }, action: "keep" }]), facts)?.id).toBe("x")
-    expect(A.matchRule(rules([{ id: "y", when: { origin: "model-bench", model: "*:paid" }, action: "keep" }]), facts)).toBeNull()
+    expect(A.matchRule(rules([{ id: "x", when: { origin: ["cron", "benchmark-harness"], model: "*:free" }, action: "keep" }]), facts)?.id).toBe("x")
+    expect(A.matchRule(rules([{ id: "y", when: { origin: "benchmark-harness", model: "*:paid" }, action: "keep" }]), facts)).toBeNull()
   })
   it("numeric tests: bare number, comparison, range, min/max", () => {
     const m = (spec: unknown) => A.matchRule(rules([{ id: "n", when: { idleMinutes: spec }, action: "keep" }]), facts) !== null
@@ -137,8 +137,8 @@ describe("rules matcher", () => {
   })
   it("first match wins", () => {
     const r = rules([
-      { id: "first", when: { origin: "model-bench" }, action: "close-abandoned" },
-      { id: "second", when: { origin: "model-bench" }, action: "keep" },
+      { id: "first", when: { origin: "benchmark-harness" }, action: "close-abandoned" },
+      { id: "second", when: { origin: "benchmark-harness" }, action: "keep" },
     ])
     expect(A.matchRule(r, facts)?.id).toBe("first")
   })
@@ -183,8 +183,8 @@ describe("vocabulary: every action comes out of the default policy", () => {
     expect(A.decideAction(f({ class: "archive", state: "ended" })).action).toBe("archive")
   })
   it("a custom rule runs before the defaults; skip keeps", () => {
-    const rules = A.validateRules([{ id: "bench", when: { origin: "model-bench" }, action: "skip" }]).rules
-    const d = A.decideAction(f({ class: "close", origin: "model-bench" }), rules)
+    const rules = A.validateRules([{ id: "bench", when: { origin: "benchmark-harness" }, action: "skip" }]).rules
+    const d = A.decideAction(f({ class: "close", origin: "benchmark-harness" }), rules)
     expect(d).toMatchObject({ action: "keep", skipped: true, ruleId: "bench" })
   })
   it("a custom relaunch rule overrides mark-failed", () => {
@@ -288,8 +288,8 @@ describe("snapshot", () => {
   })
 
   it("custom rules apply at classify time", () => {
-    const rules = A.validateRules([{ id: "bench", when: { origin: "model-bench" }, action: "close-abandoned" }], "file.yaml")
-    const s = snap([row({ id: "b", origin: "model-bench" })], { candidates: { close: [{ sessionId: "b", origin: "model-bench" }], stuck: [], judge: [], judgeOverflow: [] }, rules })
+    const rules = A.validateRules([{ id: "bench", when: { origin: "benchmark-harness" }, action: "close-abandoned" }], "file.yaml")
+    const s = snap([row({ id: "b", origin: "benchmark-harness" })], { candidates: { close: [{ sessionId: "b", origin: "benchmark-harness" }], stuck: [], judge: [], judgeOverflow: [] }, rules })
     expect(s.sessions[0]).toMatchObject({ action: "close-abandoned", ruleId: "bench", ruleSource: "custom" })
     expect(s.rules).toEqual({ source: "file.yaml", count: 1 })
   })
@@ -566,8 +566,8 @@ describe("relaunch gates: superseded, owned by a run, recency", () => {
 
   it("isOwnedByRun: owner origins and any machine session with a parent; never a user session", () => {
     for (const origin of ["review", "gate", "workflow", "cron", "cron:daily", "routine:x", "webhook"]) expect(A.isOwnedByRun({ origin }, "closable")).toBe(true)
-    expect(A.isOwnedByRun({ origin: "model-bench", parentSessionId: "p" }, "closable")).toBe(true)
-    expect(A.isOwnedByRun({ origin: "model-bench" }, "closable")).toBe(false)
+    expect(A.isOwnedByRun({ origin: "benchmark-harness", parentSessionId: "p" }, "closable")).toBe(true)
+    expect(A.isOwnedByRun({ origin: "benchmark-harness" }, "closable")).toBe(false)
     expect(A.isOwnedByRun({ origin: "review", parentSessionId: "p" }, "user")).toBe(false)
   })
 

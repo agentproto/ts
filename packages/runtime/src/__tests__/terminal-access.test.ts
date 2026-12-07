@@ -112,7 +112,7 @@ describe("resolveTerminalAccess", () => {
       const resolveProfile = vi.fn(async () => ({ ok: false as const, code: "x", message: "m" })) as unknown as typeof resolveAccessProfileAuth
       await resolveTerminalAccess({
         argv,
-        profileRef: "anthropic-sub-hodl",
+        profileRef: "my-claude-sub",
         resolveAgentAdapter: async () => adapter,
         resolveProfile,
       })

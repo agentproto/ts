@@ -126,7 +126,7 @@ export const CANDIDATES = {
    */
   sandboxGlmFlash: {
     model: "opencode-go/glm-5.3-flash",
-    profileRef: "opencode-developerws003",
+    profileRef: "slot:opencode-go",
     free: false,
     place: "sandbox",
     posture: "bypass",
@@ -134,7 +134,7 @@ export const CANDIDATES = {
   /** Local glm 5.3 flash (OpenCode Go subscription). */
   localGlmFlash: {
     model: "opencode-go/glm-5.3-flash",
-    profileRef: "opencode-developerws003",
+    profileRef: "slot:opencode-go",
     free: false,
     place: "local",
     posture: "bypass",
@@ -142,7 +142,7 @@ export const CANDIDATES = {
   /** Local deepseek 4.1 flash free. */
   localDeepseekFree: {
     model: "opencode/deepseek-v4.1-flash-free",
-    profileRef: "opencode-api-zen-ws03",
+    profileRef: "slot:opencode-zen",
     free: true,
     place: "local",
     posture: "bypass",
@@ -150,7 +150,7 @@ export const CANDIDATES = {
   /** Same free model inside the box: the overflow target of the free cap. */
   sandboxDeepseekFree: {
     model: "opencode/deepseek-v4.1-flash-free",
-    profileRef: "opencode-api-zen-ws03",
+    profileRef: "slot:opencode-zen",
     free: true,
     place: "sandbox",
     posture: "bypass",
@@ -158,7 +158,7 @@ export const CANDIDATES = {
   /** Local paid glm 5.3 (OpenCode Go route), no per-IP limit, spends. */
   localPaidStrong: {
     model: "opencode-go/glm-5.3",
-    profileRef: "opencode-developerws003",
+    profileRef: "slot:opencode-go",
     free: false,
     place: "local",
     posture: "bypass",
@@ -166,7 +166,7 @@ export const CANDIDATES = {
   /** Sandbox paid glm 5.3, same as local paid, off the local IP. */
   sandboxPaidStrong: {
     model: "opencode-go/glm-5.3",
-    profileRef: "opencode-developerws003",
+    profileRef: "slot:opencode-go",
     free: false,
     place: "sandbox",
     posture: "bypass",
@@ -174,7 +174,7 @@ export const CANDIDATES = {
   /** Reviewer: paid deepseek v4 pro, read-only. */
   reviewerPaid: {
     model: "opencode-go/deepseek-v4-pro",
-    profileRef: "opencode-developerws003",
+    profileRef: "slot:opencode-go",
     free: false,
     place: "sandbox",
     posture: "read-only",
@@ -182,7 +182,7 @@ export const CANDIDATES = {
   /** Reviewer cheap alternative (Go subscription), read-only, sandbox-safe. */
   reviewerFlash: {
     model: "opencode-go/glm-5.3-flash",
-    profileRef: "opencode-developerws003",
+    profileRef: "slot:opencode-go",
     free: false,
     place: "sandbox",
     posture: "read-only",

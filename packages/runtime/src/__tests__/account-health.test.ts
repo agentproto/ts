@@ -46,12 +46,12 @@ describe("account-health store", () => {
   it("marks an account exhausted with the provider's until, persisted 0600", async () => {
     const until = T0 + 33 * H
     const view = await markAccountExhausted(
-      "opencode-ws01",
+      "example-ws01",
       { reason: "usage limit reached (weekly)", until, untilBasis: "observed" },
       opts(),
     )
     expect(view).toMatchObject({
-      profileRef: "opencode-ws01",
+      profileRef: "example-ws01",
       state: "exhausted",
       until: new Date(until).toISOString(),
       untilBasis: "observed",
@@ -59,9 +59,9 @@ describe("account-health store", () => {
     })
     const raw = JSON.parse(await readFile(accountHealthPath(opts()), "utf8"))
     expect(raw.version).toBe(1)
-    expect(raw.accounts["opencode-ws01"].untilBasis).toBe("observed")
+    expect(raw.accounts["example-ws01"].untilBasis).toBe("observed")
     expect(((await stat(accountHealthPath(opts()))).mode & 0o777).toString(8)).toBe("600")
-    expect(isAccountClosed(await accountHealthOf("opencode-ws01", opts()))).toBe(true)
+    expect(isAccountClosed(await accountHealthOf("example-ws01", opts()))).toBe(true)
     expect(await accountHealthOf("someone-else", opts())).toBeUndefined()
   })
 

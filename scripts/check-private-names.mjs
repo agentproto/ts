@@ -17,10 +17,16 @@ import { fileURLToPath } from "node:url"
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, "..")
 
+/** Normalise an exception entry (plain path or `{ path, added, reason }`) to its path. */
+export function exceptionPath(entry) {
+  if (typeof entry === "string") return entry
+  return entry?.path
+}
+
 /** Pure core: returns `[{file, line, text, name}]` for every match. */
 export function findViolations({ files, readText, names, exceptions = [] }) {
   const res = names.map(n => ({ n, re: new RegExp(n, "i") }))
-  const allowed = new Set(exceptions)
+  const allowed = new Set(exceptions.map(exceptionPath).filter(Boolean))
   const out = []
   for (const file of files) {
     if (allowed.has(file)) continue

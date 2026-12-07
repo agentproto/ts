@@ -23,7 +23,7 @@ choice to one place, `accountSlots` in `~/.agentproto/config.json`:
 
 ```json
 "accountSlots": {
-  "claude-primary":   "anthropic-sub-hodl",
+  "claude-primary":   "my-claude-sub",
   "claude-secondary": "claude-team"
 }
 ```
@@ -40,7 +40,7 @@ restart or fallback uses it; there is never a silent fallback to some other
 account. Set one slot with:
 
 ```bash
-agentproto config set accountSlots.claude-primary anthropic-sub-hodl
+agentproto config set accountSlots.claude-primary my-claude-sub
 ```
 
 A session records the real profile it bills (`accessProfile`, unchanged for
@@ -52,8 +52,8 @@ A slot can list several accounts, in order, instead of naming one:
 
 ```json
 "accountSlots": {
-  "opencode-go":    ["opencode-ws01", "opencode-developerws003", "opencode-hodl-ws01"],
-  "claude-primary": "anthropic-sub-hodl"
+  "opencode-go":    ["example-ws01", "my-profile", "example-ws-primary"],
+  "claude-primary": "my-claude-sub"
 }
 ```
 
@@ -84,8 +84,8 @@ holds real profiles only, never `slot:` refs, and lists each account once
 ## `prefer <slot> <profile>`
 
 ```bash
-agentproto accounts prefer opencode-go opencode-hodl-ws01 --dry-run
-agentproto accounts prefer opencode-go opencode-hodl-ws01 --move-alive
+agentproto accounts prefer opencode-go example-ws-primary --dry-run
+agentproto accounts prefer opencode-go example-ws-primary --move-alive
 ```
 
 Puts `<profile>` at the head of the slot `<slot>`; the others keep their order.
@@ -102,7 +102,7 @@ A profile outside the slot is added at the head.
 ```bash
 agentproto accounts health
 agentproto accounts health --json
-agentproto accounts health --clear opencode-ws01
+agentproto accounts health --clear example-ws01
 ```
 
 The daemon keeps a circuit breaker per REAL account in

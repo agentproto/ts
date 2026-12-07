@@ -100,7 +100,7 @@ describe("turnRetry controller writes account health", () => {
       agentSession: scripted(opts.scripts),
       adapterSlug: "opencode",
       model: "opencode-go/deepseek-v4.1-flash",
-      accessProfile: { profileRef: opts.profileRef ?? "opencode-ws01", endpoint: "opencode-go", method: "api-key" },
+      accessProfile: { profileRef: opts.profileRef ?? "example-ws01", endpoint: "opencode-go", method: "api-key" },
       ...(opts.withPolicy === false
         ? {}
         : { turnRetry: resolveTurnRetryPolicy({ on: ["rate-limit"], baseDelayMs: 5, factor: 1, maxDelayMs: 5 }) }),
@@ -120,30 +120,30 @@ describe("turnRetry controller writes account health", () => {
   it("closes the billed account until the provider's own reset time", async () => {
     const h = harness({ scripts: [fail(GO_WEEKLY)] })
     await h.registry.sendPrompt(h.desc.id, "go")
-    await until(async () => (await h.store.get("opencode-ws01")) !== undefined, "health mark")
-    const view = await h.store.get("opencode-ws01")
+    await until(async () => (await h.store.get("example-ws01")) !== undefined, "health mark")
+    const view = await h.store.get("example-ws01")
     expect(view).toMatchObject({
       state: "exhausted",
       untilBasis: "observed",
       until: new Date(T0 + 33 * H).toISOString(),
       strikes: 1,
     })
-    expect(h.notices.join("\n")).toMatch(/account "opencode-ws01" marked exhausted/)
+    expect(h.notices.join("\n")).toMatch(/account "example-ws01" marked exhausted/)
     h.done()
   })
 
   it("falls back to the strike backoff when the message names no time", async () => {
     const h = harness({ scripts: [fail(GO_NO_TIME)] })
     await h.registry.sendPrompt(h.desc.id, "go")
-    await until(async () => (await h.store.get("opencode-ws01")) !== undefined, "health mark")
-    expect(await h.store.get("opencode-ws01")).toMatchObject({ untilBasis: "estimated", strikes: 1 })
+    await until(async () => (await h.store.get("example-ws01")) !== undefined, "health mark")
+    expect(await h.store.get("example-ws01")).toMatchObject({ untilBasis: "estimated", strikes: 1 })
     h.done()
   })
 
   it("marks the account even for a session with no turnRetry policy", async () => {
     const h = harness({ scripts: [fail(GO_WEEKLY)], withPolicy: false })
     await h.registry.sendPrompt(h.desc.id, "go")
-    await until(async () => (await h.store.get("opencode-ws01")) !== undefined, "health mark")
+    await until(async () => (await h.store.get("example-ws01")) !== undefined, "health mark")
     h.done()
   })
 
@@ -159,9 +159,9 @@ describe("turnRetry controller writes account health", () => {
 
   it("a clean turn reopens the account", async () => {
     const h = harness({ scripts: [ok] })
-    await h.store.mark("opencode-ws01", { reason: "earlier cap" })
+    await h.store.mark("example-ws01", { reason: "earlier cap" })
     await h.registry.sendPrompt(h.desc.id, "go")
-    await until(async () => (await h.store.get("opencode-ws01")) === undefined, "health cleared")
+    await until(async () => (await h.store.get("example-ws01")) === undefined, "health cleared")
     h.done()
   })
 })
@@ -200,12 +200,12 @@ describe("an empty wallet is an exhausted account (brique 2)", () => {
       agentSession: scripted([fail(message)]),
       adapterSlug: "opencode",
       model: "opencode-go/deepseek-v4.1-flash",
-      accessProfile: { profileRef: "opencode-ws003", endpoint: "opencode-go", method: "api-key" },
+      accessProfile: { profileRef: "example-ws003", endpoint: "opencode-go", method: "api-key" },
       turnRetry: resolveTurnRetryPolicy({ on: ["usage-limit"] }),
     })
     await registry.sendPrompt(desc.id, "go")
-    await until(async () => (await store.get("opencode-ws003")) !== undefined, "health mark")
-    expect(await store.get("opencode-ws003")).toMatchObject({ state: "exhausted", untilBasis: "estimated", strikes: 1 })
+    await until(async () => (await store.get("example-ws003")) !== undefined, "health mark")
+    expect(await store.get("example-ws003")).toMatchObject({ state: "exhausted", untilBasis: "estimated", strikes: 1 })
     controller.dispose()
     registry.shutdown()
   })
@@ -234,7 +234,7 @@ describe("an empty wallet is an exhausted account (brique 2)", () => {
       cwd: "/tmp",
       agentSession: scripted([fail("401 Unauthorized: invalid x-api-key")]),
       adapterSlug: "opencode",
-      accessProfile: { profileRef: "opencode-ws003", endpoint: "opencode-go", method: "api-key" },
+      accessProfile: { profileRef: "example-ws003", endpoint: "opencode-go", method: "api-key" },
       turnRetry: resolveTurnRetryPolicy({ on: ["usage-limit"] }),
     })
     await registry.sendPrompt(desc.id, "go")

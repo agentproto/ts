@@ -223,7 +223,7 @@ describe("withEligibleAccess (model switch across routes)", () => {
         products: [
           {
             product: "deepseek-v4.1-flash-free",
-            routes: [route("opencode", ["opencode-api-zen-ws02"]), route("opencode-go", ["opencode-ws01", "opencode-go-api"])],
+            routes: [route("opencode", ["example-api-zen-ws02"]), route("opencode-go", ["example-ws01", "opencode-go-api"])],
           },
         ],
       },
@@ -231,16 +231,16 @@ describe("withEligibleAccess (model switch across routes)", () => {
   } as unknown as CatalogModelsResponse
   const session = {
     model: "opencode/deepseek-v4.1-flash-free",
-    accessProfile: { profileRef: "opencode-api-zen-ws02" },
+    accessProfile: { profileRef: "example-api-zen-ws02" },
   } as unknown as SessionDescriptor
 
   it("auto-picks the first eligible profile when the route changes", () => {
     const r = withEligibleAccess({ model: "opencode-go/deepseek-v4.1-flash-free" }, session, zenGoCatalog)
     expect(r.override).toEqual({
       model: "opencode-go/deepseek-v4.1-flash-free",
-      access: { profileRef: "opencode-ws01" },
+      access: { profileRef: "example-ws01" },
     })
-    expect(r.autoPickedProfile).toBe("opencode-ws01")
+    expect(r.autoPickedProfile).toBe("example-ws01")
   })
 
   it("keeps the attached profile when it is eligible on the target route", () => {
@@ -264,11 +264,11 @@ describe("applyAccessProfile: the chosen profile becomes a restart-with-override
   it("offers only zero-cost Go models for a zero-cost Zen session changing to Go WS03", () => {
     const goCatalog: CatalogModelsResponse = {
       vendors: [{ vendor: "opencode", products: [{ product: "beam", routes: [
-        { route: "opencode-go", ref: "opencode-go/beam-free", baseUrl: null, pricing: null, runnable: true, eligibleProfiles: ["opencode-developerws003"], adapterModes: [], adapters: ["opencode"], curated: true },
-        { route: "opencode-go", ref: "opencode-go/deepseek-v4.1-flash", baseUrl: null, pricing: null, runnable: true, eligibleProfiles: ["opencode-developerws003"], adapterModes: [], adapters: ["opencode"], curated: true },
+        { route: "opencode-go", ref: "opencode-go/beam-free", baseUrl: null, pricing: null, runnable: true, eligibleProfiles: ["my-profile"], adapterModes: [], adapters: ["opencode"], curated: true },
+        { route: "opencode-go", ref: "opencode-go/deepseek-v4.1-flash", baseUrl: null, pricing: null, runnable: true, eligibleProfiles: ["my-profile"], adapterModes: [], adapters: ["opencode"], curated: true },
       ] }] }],
     }
-    expect(modelsForAccessProfile(goCatalog, "opencode-developerws003", true)).toEqual(["opencode-go/beam-free"])
+    expect(modelsForAccessProfile(goCatalog, "my-profile", true)).toEqual(["opencode-go/beam-free"])
   })
 
   it("restarts with the selected model and account together", async () => {
@@ -276,10 +276,10 @@ describe("applyAccessProfile: the chosen profile becomes a restart-with-override
     await applyAccessProfile({
       applier: { async restartSessionWithOverride(_id, overrides) { calls.push(overrides); return { id: "sess_new", resumedFrom: "sess_1" } } },
       sessionId: "sess_1",
-      profileRef: "opencode-developerws003",
+      profileRef: "my-profile",
       model: "opencode-go/beam-free",
     })
-    expect(calls).toEqual([{ model: "opencode-go/beam-free", access: { profileRef: "opencode-developerws003" } }])
+    expect(calls).toEqual([{ model: "opencode-go/beam-free", access: { profileRef: "my-profile" } }])
   })
 
   it("restarts the session onto the profile (POST /sessions/:id/restart, access.profileRef)", async () => {

@@ -48,7 +48,7 @@ describe("agentproto accounts health / prefer / slots", () => {
     replies.account_health_list = {
       accounts: [
         {
-          profileRef: "opencode-ws01",
+          profileRef: "example-ws01",
           state: "exhausted",
           until: "2026-11-16T19:00:00.000Z",
           untilBasis: "observed",
@@ -56,21 +56,21 @@ describe("agentproto accounts health / prefer / slots", () => {
           strikes: 1,
           slots: ["opencode-go"],
         },
-        { profileRef: "opencode-hodl", state: "ok", slots: ["opencode-go"] },
+        { profileRef: "example-profile", state: "ok", slots: ["opencode-go"] },
       ],
     }
     expect(await runAccounts(["health"])).toBe(0)
     expect(calls).toEqual([{ name: "account_health_list", arguments: {} }])
     const text = out.join("")
-    expect(text).toContain("opencode-ws01: exhausted until 2026-11-16T19:00:00.000Z (observed, strike 1) [slot opencode-go]")
-    expect(text).toContain("opencode-hodl: ok [slot opencode-go]")
+    expect(text).toContain("example-ws01: exhausted until 2026-11-16T19:00:00.000Z (observed, strike 1) [slot opencode-go]")
+    expect(text).toContain("example-profile: ok [slot opencode-go]")
   })
 
   it("health --clear reopens an account through account_health_clear", async () => {
-    replies.account_health_clear = { profileRef: "opencode-ws01", cleared: true }
-    expect(await runAccounts(["health", "--clear", "opencode-ws01"])).toBe(0)
-    expect(calls).toEqual([{ name: "account_health_clear", arguments: { profileRef: "opencode-ws01" } }])
-    expect(out.join("")).toContain("opencode-ws01 reopened")
+    replies.account_health_clear = { profileRef: "example-ws01", cleared: true }
+    expect(await runAccounts(["health", "--clear", "example-ws01"])).toBe(0)
+    expect(calls).toEqual([{ name: "account_health_clear", arguments: { profileRef: "example-ws01" } }])
+    expect(out.join("")).toContain("example-ws01 reopened")
   })
 
   it("prefer puts an account at the head of a multi-account slot and passes the flags", async () => {

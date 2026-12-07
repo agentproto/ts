@@ -6107,7 +6107,7 @@ describe("resolveAccessProfileAuth — opencode console org profile on the Zen r
 // must fail with the command that fixes it, never a bare 403.
 describe("resolveAccessProfileAuth — parent account needs a re-login", () => {
   const profile: AuthProfile = {
-    id: "opencode-ws01",
+    id: "example-ws01",
     endpoint: "opencode-go",
     method: "api-key",
     source: "opencode-console",
@@ -6118,7 +6118,7 @@ describe("resolveAccessProfileAuth — parent account needs a re-login", () => {
   })
 
   it("surfaces the reauth command in the message and as details.reauth", async () => {
-    const command = "agentproto auth reauth opencode-ws01"
+    const command = "agentproto auth reauth example-ws01"
     registerSubaccountProvider({
       id: "opencode-console-test",
       source: "opencode-console",
@@ -6128,7 +6128,7 @@ describe("resolveAccessProfileAuth — parent account needs a re-login", () => {
         throw new AuthReauthRequiredError(
           {
             command,
-            profile: "opencode-ws01",
+            profile: "example-ws01",
             source: "opencode-console",
             reason: "expired",
             parent: { label: "user@example.test", expiredAt: 1_700_000_000_000 },
@@ -6137,10 +6137,10 @@ describe("resolveAccessProfileAuth — parent account needs a re-login", () => {
         )
       },
     })
-    authProfileState.profiles = { "opencode-ws01": profile }
+    authProfileState.profiles = { "example-ws01": profile }
     const result = await resolveAccessProfileAuth({
       adapter: "opencode",
-      profileRef: "opencode-ws01",
+      profileRef: "example-ws01",
       authDescriptor: { modelDerivedApiKey: true },
       model: "opencode-go/kimi-k2.7",
     })
@@ -6151,7 +6151,7 @@ describe("resolveAccessProfileAuth — parent account needs a re-login", () => {
     expect(result.message).not.toMatch(/\b403\b/)
     expect(result.details?.reauth).toEqual({
       command,
-      profile: "opencode-ws01",
+      profile: "example-ws01",
       source: "opencode-console",
       reason: "expired",
       parent: { label: "user@example.test", expiredAt: 1_700_000_000_000 },

@@ -242,16 +242,16 @@ describe("box credential relay: a box-side nested spawn bills a host-owned profi
   })
 
   it("resolves the profile on the host and launches the nested child with its credential", async () => {
-    pinProfile("opencode-api-zen-ws00")
-    await seatSupervisor(["opencode-api-zen-ws00"])
+    pinProfile("example-api-zen-ws00")
+    await seatSupervisor(["example-api-zen-ws00"])
 
-    const result = await nestedSpawn("opencode-api-zen-ws00")
+    const result = await nestedSpawn("example-api-zen-ws00")
 
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(boxStarts[0]?.auth).toMatchObject({ mode: "api-key", credential: SCOPED_TOKEN, setEnv: "FAKE_CONSOLE_TOKEN" })
     // The descriptor carries the non-secret echo only.
-    expect(result.descriptor.accessProfile?.profileRef).toBe("opencode-api-zen-ws00")
+    expect(result.descriptor.accessProfile?.profileRef).toBe("example-api-zen-ws00")
     expect(JSON.stringify(result.descriptor)).not.toContain(SCOPED_TOKEN)
   })
 
@@ -290,7 +290,7 @@ describe("box credential relay: a box-side nested spawn bills a host-owned profi
   })
 
   it("a box supervisor with no relay still gets the plain error plus the fix", async () => {
-    pinProfile("opencode-api-zen-ws00")
+    pinProfile("example-api-zen-ws00")
     supervisorId = boxRegistry.spawnAgent({
       workspaceSlug: "w",
       cwd: boxDir,
@@ -307,12 +307,12 @@ describe("box credential relay: a box-side nested spawn bills a host-owned profi
       depth: 0,
     }).id
 
-    const result = await nestedSpawn("opencode-api-zen-ws00")
+    const result = await nestedSpawn("example-api-zen-ws00")
 
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(result.code).toBe("access_profile_not_found")
-    expect(result.message).toContain('no auth profile "opencode-api-zen-ws00" found')
+    expect(result.message).toContain('no auth profile "example-api-zen-ws00" found')
     expect(result.message).toContain('reuse: "<boxId>"')
     expect(boxStarts).toHaveLength(0)
   })

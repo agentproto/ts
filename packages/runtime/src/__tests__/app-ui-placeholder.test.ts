@@ -16,17 +16,17 @@ import {
 
 describe("renderAppUiBuildingHtml", () => {
   it("carries the building status marker", () => {
-    const html = renderAppUiBuildingHtml({ appName: "Model Bench", startedAt: Date.now() })
+    const html = renderAppUiBuildingHtml({ appName: "Benchmark App", startedAt: Date.now() })
     expect(html).toContain(APP_UI_BUILDING_STATUS_ATTR)
   })
 
   it("includes a meta refresh so the standalone HTTP page re-navigates on its own", () => {
-    const html = renderAppUiBuildingHtml({ appName: "Model Bench", startedAt: Date.now() })
+    const html = renderAppUiBuildingHtml({ appName: "Benchmark App", startedAt: Date.now() })
     expect(html).toMatch(/<meta http-equiv="refresh" content="\d+">/)
   })
 
   it("actively reloads an HTTP host when embedded browsers ignore meta refresh", () => {
-    const html = renderAppUiBuildingHtml({ appName: "Model Bench", startedAt: Date.now() })
+    const html = renderAppUiBuildingHtml({ appName: "Benchmark App", startedAt: Date.now() })
     expect(html).toContain('window.location.protocol === "http:"')
     expect(html).toContain("window.location.reload()")
   })
@@ -60,15 +60,15 @@ describe("renderAppUiBuildingHtml", () => {
 
 describe("renderAppUiErrorHtml", () => {
   it("carries no building status marker and no meta refresh", () => {
-    const html = renderAppUiErrorHtml({ appName: "Model Bench", message: "boom" })
+    const html = renderAppUiErrorHtml({ appName: "Benchmark App", message: "boom" })
     expect(html).not.toContain(APP_UI_BUILDING_STATUS_ATTR)
     expect(html).not.toMatch(/<meta http-equiv="refresh"/)
   })
 
   it("never emits the message as raw JSON — the bug this replaces", () => {
     const html = renderAppUiErrorHtml({
-      appName: "@acme/model-bench",
-      message: 'could not read app "@acme/model-bench"\'s ui html at "/x/index.html": ENOENT',
+      appName: "@acme/benchmark-harness",
+      message: 'could not read app "@acme/benchmark-harness"\'s ui html at "/x/index.html": ENOENT',
       detailPath: "/x/index.html",
     })
     // The literal `{"error":...}` shape that used to be the page body.

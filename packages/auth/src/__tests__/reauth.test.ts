@@ -38,7 +38,7 @@ describe("deriveAuthState", () => {
 
 describe("reauthCommand / reauthHintOf", () => {
   it("quotes only a target that needs it", () => {
-    expect(reauthCommand("opencode-ws01")).toBe("agentproto auth reauth opencode-ws01")
+    expect(reauthCommand("example-ws01")).toBe("agentproto auth reauth example-ws01")
     expect(reauthCommand("my profile")).toBe('agentproto auth reauth "my profile"')
   })
   it("reads the hint of a typed error", () => {

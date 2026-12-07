@@ -13,7 +13,7 @@ export const DEFAULT_USER_ORIGINS = ["chat-starter", "vscode"]
  *  harness or scheduler stamps instead of a human. `cron:*` matches every
  *  cron-spawned job (`origin: "cron:<jobId>"`) and bare `cron` the scheduler's
  *  command sessions; `routine:*` routine-registrar fires; `gate` supervision
- *  gates; `webhook` the inbound watcher; `model-bench*` the model-bench
+ *  gates; `webhook` the inbound watcher; `benchmark-harness*` the benchmark
  *  harness (and its smoketest); `orchestrator` / `orchestrator:*` and
  *  `app-service:*` are roots
  *  owned by their respective runtimes. A root with NO origin, or `cli`/`vscode`/
@@ -26,7 +26,7 @@ export const DEFAULT_CLOSABLE_ORIGINS = [
   "workflow",
   "review",
   "webhook",
-  "model-bench*",
+  "benchmark-harness*",
   "orchestrator",
   "orchestrator:*",
   "app-service:*",
@@ -68,7 +68,7 @@ export function resolveOriginPolicy(policy) {
 /** The origin class of a candidate:
  *  - `"user"` — human-launched: a `userOrigins` match, OR a root with no
  *    origin and no parent. FLAG ONLY, never close.
- *  - `"closable"` — a `closableOrigins` match (cron, routine, gate, workflow, review, webhook, model-bench) or an executor
+ *  - `"closable"` — a `closableOrigins` match (cron, routine, gate, workflow, review, webhook, benchmark-harness) or an executor
  *    (has a `parentSessionId`). Close allowed under the current rules.
  *  `userOrigins` wins over both `closableOrigins` and the executor rule, so a
  *  `vscode` executor is still user-origin. An unrecognized root origin is

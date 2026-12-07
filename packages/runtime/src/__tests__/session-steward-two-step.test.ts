@@ -179,11 +179,11 @@ function fixture() {
   const rows: Row[] = [
     liveRow(SELF),
     liveRow("close_1"),
-    { ...b1Row("b1_quota"), origin: "model-bench" },
+    { ...b1Row("b1_quota"), origin: "benchmark-harness" },
     b1Row("b1_logic", "TypeError: cannot read properties of undefined"),
     liveRow("judge_done"),
     liveRow("judge_chat", { origin: "chat-starter" }),
-    liveRow("model_bench_1", { origin: "model-bench", tokensIn: 0, tokensOut: 0, turnsCompleted: 0 }),
+    liveRow("bench_run_1", { origin: "benchmark-harness", tokensIn: 0, tokensOut: 0, turnsCompleted: 0 }),
     liveRow("old_ended", { status: "exited", endedAt: minutesAgo(60 * 30), lastActivityAt: minutesAgo(60 * 30), outcome: { verdict: "done" } }),
     liveRow("pinned_1", { pinned: true }),
   ]
@@ -260,11 +260,11 @@ describe("classify", () => {
     expect(out.summary.statuses.applied).toBe(1)
   })
 
-  it("B2: model-bench is a machine origin — closable, never treated as a user session", async () => {
+  it("B2: benchmark-harness is a machine origin — closable, never treated as a user session", async () => {
     const f = fixture()
     const w = world({ ...f, jev: jevFor })
     await classify(w)
-    const bench = actionOf(snapshotOf(w), "model_bench_1")
+    const bench = actionOf(snapshotOf(w), "bench_run_1")
     expect(bench.originClass).not.toBe("user")
     expect(bench.action).not.toBe("needs-input")
   })
@@ -309,8 +309,8 @@ describe("classify", () => {
   it("custom rules re-route a session and record the rule id", async () => {
     const f = fixture()
     const w = world({ ...f, jev: jevFor })
-    await classify(w, { rules: { version: 1, rules: [{ id: "bench-archive", when: { origin: "model-bench" }, action: "archive" }] } })
-    expect(actionOf(snapshotOf(w), "model_bench_1")).toMatchObject({ action: "archive", ruleId: "bench-archive", ruleSource: "custom" })
+    await classify(w, { rules: { version: 1, rules: [{ id: "bench-archive", when: { origin: "benchmark-harness" }, action: "archive" }] } })
+    expect(actionOf(snapshotOf(w), "bench_run_1")).toMatchObject({ action: "archive", ruleId: "bench-archive", ruleSource: "custom" })
   })
 
   it("--apply (one-shot) classifies and acts in the same run", async () => {
@@ -436,7 +436,7 @@ describe("act", () => {
 /** A machine session (no owner run) whose only turn failed on quota. */
 const benchFailed = (id: string, extra: Row = {}): Row =>
   liveRow(id, {
-    origin: "model-bench",
+    origin: "benchmark-harness",
     tokensIn: 0,
     tokensOut: 0,
     turnsCompleted: 0,
@@ -491,7 +491,7 @@ describe("classify — relaunch is only for work that is not superseded, not own
       endedBench("o_review", "review:repo:glm", 90, { origin: "review" }),
       endedBench("o_gate", "gate:abc", 90, { origin: "gate" }),
       endedBench("o_cron", "cron-job", 90, { origin: "cron:daily" }),
-      endedBench("o_child", "child-task", 90, { origin: "model-bench", parentSessionId: "run_1" }),
+      endedBench("o_child", "child-task", 90, { origin: "benchmark-harness", parentSessionId: "run_1" }),
       endedBench("o_free", "free-task", 90),
     ])
     for (const id of ["o_review", "o_gate", "o_cron", "o_child"]) {

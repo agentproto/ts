@@ -127,7 +127,7 @@ describe("accountSlots config key", () => {
   it("is registered so config_set accountSlots.<slot> is a known, writable key", () => {
     const entry = findConfigKey("accountSlots.claude-primary")
     expect(entry).toMatchObject({ path: "accountSlots.*", writable: true, apply: "hot" })
-    expect(validateConfigKeyValue("accountSlots.claude-primary", "anthropic-sub-hodl").ok).toBe(true)
+    expect(validateConfigKeyValue("accountSlots.claude-primary", "my-claude-sub").ok).toBe(true)
     expect(findConfigKey("accountSlots")).toMatchObject({ writable: true })
   })
 

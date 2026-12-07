@@ -700,7 +700,7 @@ describe("createAuthProfile", () => {
     ])
     const created = await createAuthProfile(
       {
-        id: "anthropic-sub-work",
+        id: "my-claude-sub",
         endpoint: "anthropic",
         method: "oauth-bearer",
         credential: "work-token",
@@ -708,7 +708,7 @@ describe("createAuthProfile", () => {
       deps,
     )
     // Distinct slot → the first profile's secret is not clobbered.
-    expect(created.credentialRef).toBe("agentproto.auth.anthropic.sub.anthropic-sub-work")
+    expect(created.credentialRef).toBe("agentproto.auth.anthropic.sub.my-claude-sub")
     expect(await store.read({ path: created.credentialRef! })).toEqual({
       value: "work-token",
       kind: "oat",

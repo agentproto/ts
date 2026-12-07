@@ -1,5 +1,5 @@
 {
-  "$comment": "Names of private products and repositories guarded in this public repository. Each entry is a case-insensitive regular expression. `exceptions` lists temporary repo-relative file exemptions for pre-existing mentions outside the wallet, to be removed as those files are cleaned; each exempt file is skipped entirely.",
+  "$comment": "Names of private products, repositories, app names and access-profile names guarded in this public repository. Each entry is a case-insensitive regular expression. `exceptions` lists temporary repo-relative file exemptions for pre-existing mentions outside the wallet, to be removed as those files are cleaned; each exempt file is skipped entirely. An entry may be a plain path, or an object `{ path, added, reason }` for a real functional datum that cannot be renamed (dated, with the reason it is kept).",
   "names": [
     "simone",
     "agentik[-_ ]studio",
@@ -10,7 +10,7 @@
     "katchy",
     "guilde",
     "REGLAGES-VOIX",
-    "(claude|cc|max)-subs-agentik",
+    "-subs-agentik",
     "max-agentik",
     "anthropic-api-local-dev-agentik",
     "openagentik",
@@ -18,7 +18,16 @@
     "seo[-_](crew|auditor)",
     "@agentik/writer",
     "job[-_ ]?kit",
-    "agstudio"
+    "agstudio",
+    "anthropic-sub-",
+    "[a-z0-9-]+-hodl(-[a-z0-9]+)?",
+    "hodl-ws\\d+",
+    "opencode-(developer)?ws\\d+",
+    "opencode-[a-z0-9-]+-ws\\d+",
+    "codex-(perso|agentik)",
+    "meeting[-_ ]?simulator",
+    "landing[-_ ]?desk",
+    "model[-_ ]?bench"
   ],
   "exceptions": [
     "adapters/browser/CHANGELOG.md",

@@ -80,7 +80,7 @@ function consoleFetch(owns: Record<string, string[]>) {
   })
 }
 
-const profileFor = (orgId: string, id = "opencode-ws01"): AuthProfile => ({
+const profileFor = (orgId: string, id = "example-ws01"): AuthProfile => ({
   id,
   endpoint: "opencode-go",
   method: "api-key",
@@ -140,7 +140,7 @@ describe("opencode console reauth adapter", () => {
       expect(st.expiresAt).toBe(new Date(A.expiry - 46 * HOUR).toISOString())
       expect(st.parent).toEqual({ source: "opencode-console", id: A.id, label: A.email, loggedIn: true })
       expect(JSON.stringify(st)).not.toContain(A.token)
-      const other = await profileAuthStatus(profileFor("org_b", "opencode-ws02"), { now: NOW })
+      const other = await profileAuthStatus(profileFor("org_b", "example-ws02"), { now: NOW })
       expect(other.state).toBe("ok")
       expect(other.parent?.id).toBe(B.id)
     } finally {

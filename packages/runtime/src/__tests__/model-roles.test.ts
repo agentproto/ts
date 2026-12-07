@@ -192,7 +192,7 @@ describe("model_roles tool + config_set", () => {
   it("exposes each role's profile and route as flat maps alongside models/adapters", async () => {
     const cfg: AgentprotoConfig = {
       models: {
-        "review.small": { model: "opencode-go/deepseek-v4.1-flash", profile: "opencode-developerws003", route: "opencode-go" },
+        "review.small": { model: "opencode-go/deepseek-v4.1-flash", profile: "my-profile", route: "opencode-go" },
         "review.large": { model: "openrouter/z-ai/glm-5.3-flash", route: "openrouter" },
       },
     }
@@ -201,7 +201,7 @@ describe("model_roles tool + config_set", () => {
       { roles: ["review.small", "review.large"] },
       { loadCfg: () => loadConfig(configPath), resolveRoot: async () => undefined },
     )
-    expect(out.profiles).toEqual({ "review.small": "opencode-developerws003" })
+    expect(out.profiles).toEqual({ "review.small": "my-profile" })
     expect(out.routes).toEqual({ "review.small": "opencode-go", "review.large": "openrouter" })
   })
 
