@@ -1,0 +1,21 @@
+{
+  "name": "@agentproto/jury",
+  "version": "0.0.0",
+  "private": true,
+  "description": "@agentproto/jury \u2014 the jury primitive. Placeholder until the core lands; the interface is CONTRACT.md.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "keywords": [
+    "agentproto",
+    "jury",
+    "juror",
+    "ballot",
+    "consensus"
+  ],
+  "homepage": "https://agentproto.sh",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/agentproto/ts",
+    "directory": "packages/jury"
+  }
+}
