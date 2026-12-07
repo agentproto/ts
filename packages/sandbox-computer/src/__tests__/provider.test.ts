@@ -1054,3 +1054,46 @@ describe("computerSandboxProvider.boot diagnostics on a failed running box", () 
     expect(controller.removed).toHaveLength(1)
   }, 20_000)
 })
+
+describe("computerSandboxProvider retainOnLastStop", () => {
+  let controller: FakeController
+  beforeEach(async () => {
+    controller = new FakeController({ token: SERVICE_TOKEN })
+    await controller.start()
+  })
+  afterEach(async () => {
+    await controller.stop()
+  })
+
+  it("default: the last stop removes the box", async () => {
+    const booted = await computerSandboxProvider.boot(spec(controller.url), bootOpts)
+    await booted.stop()
+    expect(controller.removed).toContain(booted.sandboxId)
+    expect(controller.suspended).not.toContain(booted.sandboxId)
+  })
+
+  it("retainOnLastStop: the last stop suspends instead of removing", async () => {
+    const booted = await computerSandboxProvider.boot(spec(controller.url, { retainOnLastStop: true }), bootOpts)
+    await booted.stop()
+    expect(controller.suspended).toContain(booted.sandboxId)
+    expect(controller.removed).not.toContain(booted.sandboxId)
+  })
+
+  it("retainOnLastStop: a stop that is not the last one does neither", async () => {
+    const booted = await computerSandboxProvider.boot(
+      spec(controller.url, { retainOnLastStop: true, maxSessions: 2 }),
+      bootOpts,
+    )
+    const client = new ComputerControllerClient({ baseUrl: controller.url, token: SERVICE_TOKEN, tenantId: "tenant-a" })
+    await client.attach(booted.sandboxId, { holder: "sess-peer" })
+    await booted.stop()
+    expect(controller.suspended).not.toContain(booted.sandboxId)
+    expect(controller.removed).not.toContain(booted.sandboxId)
+  })
+
+  it("only a literal true enables it", async () => {
+    const booted = await computerSandboxProvider.boot(spec(controller.url, { retainOnLastStop: "yes" }), bootOpts)
+    await booted.stop()
+    expect(controller.removed).toContain(booted.sandboxId)
+  })
+})

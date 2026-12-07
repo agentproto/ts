@@ -33,6 +33,7 @@ provider's `setup` (stored creds), plus env fallbacks:
 | `egress` | — | none | Allowlist forwarded as the create body's `egress.allow`: entries `"host"`, `"host:port"` (port defaults to 443) or `{host, port?}`. The reference controller denies ALL egress, DNS included, when this is absent, so the on-boot `npm i -g @agentproto/cli` needs at least `registry.npmjs.org`. |
 | `egressIp` | — | `"shared"` | Egress IP selection forwarded as create `egressIp` (AIP-36 v1.3): `"shared"` (default, omitted from the create body so older controllers keep working), `"auto"`, `"dedicated"`, or a 1-8 character lowercase alphanumeric pool slot id. Also accepted from the spec-level `network.egressIp`; precedence: `config.egressIp` wins when set, otherwise `network.egressIp` applies, and `"shared"` is the default. A spec-level `network.egressIp` of `"shared"` counts as unset, so a conflict is only rejected before any controller call when both sides set different non-`"shared"` values. The booted handle reports the controller's `egressIp: {id, publicIp} | null` on boot and connect. With `"auto"`, and a cooldown view in the boot options (`SandboxBootOpts.egressHealth`, which the runtime's egress health ledger fills for a spawn that names a model), the provider reads `GET /v1/egress-pool` and names an explicit healthy slot (least loaded first) instead of sending `auto`, moving to the next one if the controller refuses a slot as dedicated or full. A fleet treats a named slot as a pin on the host that owns it, so a `fleet-capacity` refusal of a named slot (the fleet's `reason` names the shortfall, e.g. `memory`, `cpus` or `egress-slot-unavailable`) means that host is full: the provider skips the remaining slots of that host (the fleet's pool entries carry `hostId`; without it the next slot is tried) and tries a slot on another host, and once none is left sends plain `auto`, which the fleet places host-first, before the ordinary fleet-capacity wait. Each skip is logged as a boot line. A `no-active-host` refusal is not skipped, since no other slot can relieve it. If every slot's address is cooling down for the model it throws `SandboxEgressAllCoolingError` (`sandbox_egress_all_cooling`) without creating a box. An unreadable pool falls back to the controller's own `auto`. `provider.egressPool(spec)` lists the slots and their public addresses. |
 | `template` | — | `agentproto-workstation` | Controller template id. The reference controller's stock registry currently only ships `base`/`node`/`browser` — point this at whatever template id your controller advertises (or ask the controller admin to register a workstation template). |
+| `retainOnLastStop` | — | `false` | When the last attached session stops, suspend the computer (snapshot + stop) instead of deleting it, so `connect()` resumes the same box. A suspended box keeps its snapshot on the host until resumed or removed. |
 | `cpus`, `memoryMiB`, `rootDiskMiB` | — | — | Resource limits forwarded to create. |
 | `ttlSeconds` | — | — | Computer TTL sent as create `ttl`. |
 | `maxSessions` | — | `1` | How many sessions THIS process may map onto one computer. |
@@ -119,7 +120,7 @@ this flag yet. `config.maxSessions` is forwarded at create (the controller
 sizes the computer's CPU and RAM for it) and counted by the controller: boot
 and connect attach a session, pause and stop detach it, and a connect past the
 cap is refused — except a re-connect by the same `sessionHolder`, which is
-idempotent and keeps its slot. The last session to stop removes the computer.
+idempotent and keeps its slot. The last session to stop removes the computer, unless `retainOnLastStop` is set: it then suspends it.
 A controller without the attach routes falls back to a per-process count.
 
 ## Capacity and egress errors
@@ -181,10 +182,12 @@ const booted = await computerSandboxProvider.boot(
 
 - **No attach expiry**: an attach whose process died is not detected by the
   controller; an operator clears it with a forced delete.
-- **`resume` renames the computer**: a suspend→restore cycle rebuilds the
-  box under a new generated id. The provider aliases old→new in-process; the
-  session ledger may still record the pre-suspend id, so an `attach` after a
-  cross-process restore requires the NEW id.
+- **`resume` id**: the reference controller keeps the API id stable across a
+  suspend→restore cycle (only its internal sandbox name changes), so the id
+  a ledger recorded stays valid. The provider still follows a different id
+  returned by another controller through an in-process alias; a ledger that
+  recorded a pre-suspend id against such a controller needs the NEW id after
+  a cross-process restore.
 - **No generic port-publish API**: only the browser template's CDP relay
   gets a host-side published port. `mcpUrl` therefore defaults to the
   computer's own name (`http://<name>:<port>`) or a `gatewayUrl` template —
