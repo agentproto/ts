@@ -124,8 +124,15 @@ test("mapLimit preserves input order and never exceeds its concurrency cap", asy
   )
 })
 
-test("mastracode lane is skipped: CI holds no Anthropic API key", () => {
+test("mastracode lane: skipped without a key, Anthropic key preferred over OpenRouter", () => {
   assert.match(mastracodeLane().skip, /^no credential:/)
+  const direct = mastracodeLane({ ANTHROPIC_API_KEY: "k1", OPENROUTER_API_KEY: "k2" })
+  assert.equal(direct.model, "anthropic/claude-haiku-5-5")
+  assert.equal(direct.auth.apiKey, "k1")
+  assert.ok(direct.passthrough.includes("MASTRA_APP_DATA_DIR"))
+  const routed = mastracodeLane({ OPENROUTER_API_KEY: "k2" })
+  assert.equal(routed.model, "openrouter/anthropic/claude-haiku-5-5")
+  assert.deepEqual(routed.passthrough, ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"])
   assert.equal(mastracodeAppDataDir("abc"), "/tmp/agentproto-mastracode-conformance-abc")
   assert.notEqual(mastracodeAppDataDir("abc"), mastracodeAppDataDir("def"))
 })
