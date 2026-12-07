@@ -1,20 +1,11 @@
 import { z } from "zod"
+import { EXPOSURES, type DropClass } from "@agentproto/conversation"
 
 export const PROTOCOL_VERSION = 1
 
-export const EXPOSURES = ["local", "first-party", "third-party"] as const
-export type Exposure = (typeof EXPOSURES)[number]
-
-export const DROP_CLASSES = [
-  "spawn",
-  "empty",
-  "timeout",
-  "invalid-json",
-  "schema",
-  "unreadable",
-  "policy",
-] as const
-export type DropClass = (typeof DROP_CLASSES)[number]
+// Shared vocabulary, owned by @agentproto/conversation and re-exported unchanged.
+export { EXPOSURES, DROP_CLASSES } from "@agentproto/conversation"
+export type { DropClass, Exposure, JournalPort, JournalTurn, JournalTurnInput } from "@agentproto/conversation"
 
 const id = z.string().min(1)
 
@@ -207,24 +198,4 @@ export type JurorReply =
 
 export interface JurorPort {
   call(call: JurorCall): Promise<JurorReply>
-}
-
-// ── Journal (shape of the AIP-48 conversation substrate) ──
-
-export type JournalTurn = {
-  readonly id: string
-  readonly participantId: string
-  readonly content: string
-  readonly timestamp: string
-  readonly meta?: Readonly<Record<string, unknown>>
-}
-
-export type JournalTurnInput = Omit<JournalTurn, "id" | "timestamp"> & { readonly timestamp?: string }
-
-export interface JournalPort {
-  readonly kind: string
-  /** Where the journal lives, when it has a location worth reporting. */
-  readonly location?: string
-  append(turn: JournalTurnInput): Promise<JournalTurn>
-  read(since?: string): Promise<readonly JournalTurn[]>
 }
