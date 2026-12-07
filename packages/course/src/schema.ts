@@ -234,7 +234,7 @@ export const ExampleCase = z.strictObject({
     })
     .refine((e) => e.verdict !== undefined || e.any_of !== undefined || e.write !== undefined, "expect needs verdict, any_of or write"),
   /** Hints recorded alongside the case; they never change a verdict. */
-  events: z.array(z.strictObject({ event: z.literal("prompt_inserted"), text: z.string() })).optional(),
+  events: z.array(z.strictObject({ kind: z.literal("event").optional(), event: z.literal("prompt_inserted"), text: z.string() })).optional(),
   note: z.string().optional(),
 })
 export type ExampleCase = z.infer<typeof ExampleCase>

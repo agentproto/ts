@@ -159,7 +159,7 @@ describe("examples review", () => {
   it("declare / human steps: the good case is declared, no bad case required", async () => {
     const s = scratch()
     s.edit("etapes/03-check-total.mdx", (t) => t.replace(/^control:[\s\S]*?(?=^---$)/m, "control:\n  type: declare\n  label: I did it\n"))
-    s.write("exemples-reponses/check-total.yaml", "step: check-total\ncases:\n  - id: good-1\n    kind: good\n    input: { declared: true }\n    expect: { verdict: declared, reason: self_declared }\n    events: [{ event: prompt_inserted, text: hi }]\n")
+    s.write("exemples-reponses/check-total.yaml", "step: check-total\ncases:\n  - id: good-1\n    kind: good\n    input: { declared: true }\n    expect: { verdict: declared, reason: self_declared }\n    events: [{ kind: event, event: prompt_inserted, text: hi }]\n")
     const ok = await validateCourse(s.dir)
     expect(ok.issues.filter((i) => i.severity === "error")).toEqual([])
     s.write("exemples-reponses/check-total.yaml", "step: check-total\ncases:\n  - id: good-1\n    kind: good\n    input: { declared: true }\n    expect: { verdict: passed }\n")

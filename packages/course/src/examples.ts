@@ -196,7 +196,7 @@ export async function replayExamples(course: LoadedCourse, opts: ReplayOptions =
           source = "fixture"
         } else {
           outcome.status = "skipped"
-          outcome.detail = "no judge and no judge_fixture"
+          outcome.detail = "juge non branché (no judge and no judge_fixture)"
           if (opts.requireJudge) err(`case "${c.id}": skipped (a judge is required)`)
           continue
         }
