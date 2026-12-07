@@ -96,7 +96,7 @@ ignores it.
 
 | `meta.kind` | Written by | Content |
 |---|---|---|
-| `open` | `turns` | First turn of a `turns` run: fingerprint of participants, order, subject and stop rules, protocol version. `content` is empty |
+| `open` | `turns` | First turn of a `turns` run: fingerprint of participants, order, subject, `allowExposure` and opening text, protocol version. The stop rules are left out of it on purpose: a resume may raise them (section 10). `content` is empty |
 | `reply` | `turns` | A reply entered into the thread. `participantId` is the speaker. `meta`: `seq` (1-based position in the thread), `cost`, `sessionId`, `transcriptPath`, `source` (`"participant"` or `"caller"`, section 7), `edited: true` when the caller replaced it |
 | `retracted` | `turns` | A proposal or a replaced reply that did not enter the thread: kept for audit, **never shown to any participant** and never counted in the thread |
 | `drop` | `turns` | A participant left: `meta.class`, `meta.seq` (the turn it failed at), `meta.message?` |
@@ -178,6 +178,10 @@ each reply enters the thread, in this order:
 participant taken over by the caller). A turn that ends in a drop does not
 count. `turnTimeoutMs` is the time allowed for one participant to answer one
 call.
+`totalTimeoutMs` is measured per run of the conversation and carried across
+a resume only for a conversation that was **closed** (the duration recorded in
+its `stop` turn is added back); a conversation that was interrupted writes no
+`stop` turn, so its clock starts again at zero on resume.
 
 A conversation stopped by `max-spend` is not `interrupted`: calling again with
 `resume` and a higher `maxSpendUsd` replays the journal for free and goes on,
@@ -387,7 +391,7 @@ content? }`. `action` is one of:
 
 | `action` | Needs | Effect |
 |---|---|---|
-| `propose` (default) | `speaker` for `"floor"`; optional otherwise | The next speaker answers; returns `{ proposal: { proposalId, speaker, seq, content, cost, sessionId } , pending: true }`. Nothing entered into the thread yet |
+| `propose` (default) | `speaker` for `"floor"`; optional otherwise | The next speaker answers; returns `{ proposal: { proposalId, speaker, seq, content, cost, sessionId } , pending: true }`, or, when the speaker failed after its retry and left, `{ dropped: { participantId, class, message? } }`. Nothing entered into the thread yet |
 | `accept` | `proposalId` | Enters the pending reply. Returns `{ seq, stopReason?, spentUsd, turnsByParticipant }` |
 | `replace` | `proposalId`, `content` | Enters `content` instead; the original is journalled as `retracted` |
 | `withdraw` | `proposalId` | Enters nothing; original journalled as `retracted` |
