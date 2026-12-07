@@ -79,7 +79,54 @@ export function sessionDescriptorFromIndexEntry(entry: SessionIndexEntry): Sessi
     ...(entry.costUsd !== undefined ? { costUsd: entry.costUsd } : {}),
     ...(entry.lastTurnReason !== undefined ? { lastTurnReason: entry.lastTurnReason } : {}),
     ...(entry.archived === true ? { archived: true } : {}),
+    ...coldRestartFields(entry),
   }
+}
+
+/** The spawn settings the sidecar kept (see `SessionIndexRestartConfig`),
+ *  back on descriptor fields so a cold restart re-applies them. */
+function coldRestartFields(entry: SessionIndexEntry): Partial<SessionDescriptor> {
+  const r = entry.restart
+  if (!r) return {}
+  const out: Record<string, unknown> = {}
+  if (r.posture !== undefined) out.posture = r.posture
+  if (r.effort !== undefined) out.effort = r.effort
+  if (r.harness !== undefined) out.harness = r.harness
+  if (r.contextProfile !== undefined) out.contextProfile = r.contextProfile
+  if (r.contextContinuity !== undefined) out.contextContinuity = r.contextContinuity
+  if (r.adapterSessionId !== undefined) out.adapterSessionId = r.adapterSessionId
+  if (r.adapterConfigDir !== undefined) out.adapterConfigDir = r.adapterConfigDir
+  if (r.keepAlive === true) out.keepAlive = true
+  if (r.commandSandbox !== undefined) out.commandSandbox = r.commandSandbox
+  if (r.permissionHold === true) out.permissionHold = true
+  if (r.allowPromptFrom?.length) out.allowPromptFrom = [...r.allowPromptFrom]
+  return out as Partial<SessionDescriptor>
+}
+
+/**
+ * What a restart from the disk sidecar could NOT bring back, for the caller
+ * to show. Mounts are never restored (their secret values are not on disk);
+ * the other fields are listed when the sidecar predates them.
+ */
+export function coldRestartMissing(entry: SessionIndexEntry | undefined): string[] {
+  const missing: string[] = ["mcpServers (mount values are not stored on disk)"]
+  const r = entry?.restart
+  if (r === undefined) {
+    missing.push(
+      "posture",
+      "effort",
+      "contextProfile",
+      "contextContinuity",
+      "keepAlive",
+      "commandSandbox",
+      "permissionHold",
+      "allowPromptFrom",
+    )
+    return missing
+  }
+  if (r.posture === undefined) missing.push("posture")
+  if (r.accessProfileRef === undefined) missing.push("access profile")
+  return missing
 }
 
 interface ColdCache {
@@ -137,6 +184,12 @@ function isSafeSessionDirName(id: string): boolean {
  * missing), never the full scan. Path-like ids (`../x`) are rejected: the
  * input is caller-supplied and becomes a path segment.
  */
+/** The raw sidecar of one cold session (same id-safety rule as below). */
+export function coldSessionIndexEntry(idOrName: string, baseDir?: string): SessionIndexEntry | undefined {
+  if (!isSafeSessionDirName(idOrName)) return undefined
+  return readSessionIndex(idOrName, baseDir)
+}
+
 export function coldSessionDescriptor(
   idOrName: string,
   baseDir?: string,

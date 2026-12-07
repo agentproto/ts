@@ -326,7 +326,7 @@ import {
   enrichRollupWithAccountCredits,
   enrichRollupWithProviderQuota,
 } from "./usage-rollup-service.js"
-import { readConversation } from "./conversation-read.js"
+import { readConversation, resolveRestartTarget } from "./conversation-read.js"
 import { mimeTypeForExtension, sessionAttachmentsDir, sessionEventsPath } from "./transcript-writer.js"
 import { listSessionArtifacts, resolveArtifactPath, resolveSiteFile } from "./session-artifacts.js"
 import { createReadStream, existsSync } from "node:fs"
@@ -8324,11 +8324,23 @@ code { color: #9ad; }
       })
       return true
     }
-    const prev = registry.findByIdOrName(id)
-    if (!prev) {
+    // A session the in-memory registry no longer holds (older than its
+    // history window, or reaped) still has its sidecar and conversation link
+    // on disk: restart from those, and say what the disk could not give back.
+    const target = await resolveRestartTarget(registry, id)
+    if (target.kind === "not-resumable") {
+      json(409, {
+        error: "cold_session_not_resumable",
+        message: `session "${id}" is on disk but cannot be resumed: ${target.reason}.`,
+      })
+      return true
+    }
+    if (target.kind === "none") {
       json(404, { error: "no_session", message: `no session "${id}" found` })
       return true
     }
+    const prev = target.prev
+    const coldRestore = target.kind === "disk" ? { from: "disk" as const, notRestored: target.notRestored } : undefined
     if (!prev.adapterSlug) {
       const invalid = new RestartOverrideError(
         "restart-with-override only applies to agent-cli sessions " +
@@ -8426,6 +8438,7 @@ code { color: #9ad; }
         ...(restarted.resumeFallback ? { resumeFallback: true } : {}),
         ...(restarted.handoff ? { handoff: restarted.handoff } : {}),
         ...(rearmedCrons.length > 0 ? { rearmedCrons } : {}),
+        ...(coldRestore ? { coldRestore } : {}),
       })
     } catch (err) {
       // A coded failure goes out as `{error:{code,reason,action,message},

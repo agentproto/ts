@@ -40,6 +40,32 @@ export const INDEX_TAIL_BYTES = 256 * 1024
 /** Default page size for `sessions find` / `session_search`. */
 export const INDEX_DEFAULT_LIMIT = 20
 
+/**
+ * Spawn settings a cold restart needs and the rest of the sidecar does not
+ * carry. Written with every sidecar refresh, so a session that already runs
+ * gets them at its next write. Deliberately NO secret material: mounts are
+ * kept by name only (their env and header values are never written to this
+ * file), so a cold restart cannot restore them and says so.
+ */
+export interface SessionIndexRestartConfig {
+  posture?: unknown
+  effort?: string
+  harness?: string
+  contextProfile?: unknown
+  contextContinuity?: unknown
+  accessProfileRef?: string
+  keepAlive?: boolean
+  commandSandbox?: "off" | "workspace" | "strict"
+  permissionHold?: boolean
+  allowPromptFrom?: string[]
+  /** The adapter's own conversation id and config dir: what a cold restart
+   *  resumes from. Not secret. */
+  adapterSessionId?: string
+  adapterConfigDir?: string
+  /** Names of the MCP mounts the session was started with (no values). */
+  mountNames?: string[]
+}
+
 /** The compact sidecar shape. Every field is optional except `id`/`kind`/
  *  `status`/`alive`/`startedAt`, so a recovered-from-jsonl entry can be
  *  partial without lying about what it knows. */
@@ -70,6 +96,9 @@ export interface SessionIndexEntry {
   lastOutputText?: string
   turnsCompleted?: number
   costUsd?: number
+  /** See {@link SessionIndexRestartConfig}. Absent on a sidecar written by an
+   *  older daemon. */
+  restart?: SessionIndexRestartConfig
 }
 
 /** One user prompt recovered from a transcript tail. */
@@ -136,6 +165,21 @@ export function indexEntryFromDescriptor(
   if (desc.turnsCompleted !== undefined) entry.turnsCompleted = desc.turnsCompleted
   if (desc.costUsd !== undefined) entry.costUsd = desc.costUsd
   if (desc.archived === true) entry.archived = true
+  const restart: SessionIndexRestartConfig = {}
+  if (desc.posture !== undefined) restart.posture = desc.posture
+  if (desc.effort !== undefined) restart.effort = desc.effort
+  if (desc.harness !== undefined) restart.harness = desc.harness
+  if (desc.contextProfile !== undefined) restart.contextProfile = desc.contextProfile
+  if (desc.contextContinuity !== undefined) restart.contextContinuity = desc.contextContinuity
+  if (desc.accessProfile?.profileRef !== undefined) restart.accessProfileRef = desc.accessProfile.profileRef
+  if (desc.keepAlive === true) restart.keepAlive = true
+  if (desc.commandSandbox !== undefined) restart.commandSandbox = desc.commandSandbox
+  if (desc.permissionHold === true) restart.permissionHold = true
+  if (desc.allowPromptFrom?.length) restart.allowPromptFrom = [...desc.allowPromptFrom]
+  if (desc.adapterSessionId !== undefined) restart.adapterSessionId = desc.adapterSessionId
+  if (desc.adapterConfigDir !== undefined) restart.adapterConfigDir = desc.adapterConfigDir
+  if (desc.mcpServers?.length) restart.mountNames = desc.mcpServers.map(m => m.name)
+  if (Object.keys(restart).length > 0) entry.restart = restart
   const prompt = extra?.lastUserPrompt
   if (prompt && prompt.text.trim()) {
     entry.lastUserPrompt = { ts: prompt.ts, text: capText(prompt.text, INDEX_MAX_PROMPT) }

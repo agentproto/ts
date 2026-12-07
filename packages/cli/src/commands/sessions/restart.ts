@@ -228,6 +228,11 @@ export async function runRestart(args: readonly string[]): Promise<number> {
 
   // Fetch the (possibly historical) descriptor.
   let prev: SessionDescriptor
+  // The daemon's memory registry may no longer hold an old session that is
+  // still on disk. The daemon's restart route reads the disk index for it,
+  // so a 404 here is not final: ask the route, which answers 404 itself when
+  // the session is unknown everywhere.
+  let unknownToRegistry = false
   try {
     prev = await httpGetJson<SessionDescriptor>(
       `${endpoint.url}/sessions/${encodeURIComponent(id)}`,
@@ -235,13 +240,12 @@ export async function runRestart(args: readonly string[]): Promise<number> {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     if (/HTTP 404/.test(msg)) {
-      process.stderr.write(
-        `agentproto sessions restart: no session "${id}" found in registry or history.\n`,
-      )
-      return 2
+      unknownToRegistry = true
+      prev = { id, kind: "agent-cli" } as unknown as SessionDescriptor
+    } else {
+      process.stderr.write(`agentproto sessions restart: ${describeDaemonError(msg)}\n`)
+      return 1
     }
-    process.stderr.write(`agentproto sessions restart: ${describeDaemonError(msg)}\n`)
-    return 1
   }
 
   let autoCompactAtTokens: number | undefined
@@ -308,6 +312,12 @@ export async function runRestart(args: readonly string[]): Promise<number> {
       )
       return 1
     }
+    if (unknownToRegistry && /HTTP 404/.test(msg)) {
+      process.stderr.write(
+        `agentproto sessions restart: no session "${id}" found in registry, history or on disk.\n`,
+      )
+      return 2
+    }
     // Adapter doesn't know the resume id, or died mid-resume — retry
     // without it (see `RESUME_CONNECTION_LOST_RE`'s doc).
     if (
@@ -347,6 +357,14 @@ export async function runRestart(args: readonly string[]): Promise<number> {
       `agentproto sessions restart: spawned ${next.id}` +
         `${next.name ? ` (${next.name})` : ""} — ${next.command}\n` +
         `  (${lineage} from ${prev.id})\n`,
+    )
+  }
+
+  const coldRestore = (next as unknown as { coldRestore?: { notRestored?: string[] } }).coldRestore
+  if (coldRestore && !values.json) {
+    process.stdout.write(
+      "  restarted from the disk index (the daemon no longer held this session).\n" +
+        `  not restored: ${(coldRestore.notRestored ?? []).join(", ") || "nothing"}\n`,
     )
   }
 

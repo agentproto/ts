@@ -15,7 +15,7 @@ import { z } from "zod"
 import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
 import { sessionRefSchema } from "./session-ref.js"
 import { CONVERSATION_STORES, type ConversationCandidate } from "./conversation-store.js"
-import { coldSessionDescriptor } from "./session-cold-list.js"
+import { coldRestartMissing, coldSessionDescriptor, coldSessionIndexEntry } from "./session-cold-list.js"
 import { locateConversationBySessionId } from "./conversation-index.js"
 import { BUCKETS_ROOT, listBuckets } from "./workspace-buckets.js"
 import {
@@ -236,7 +236,7 @@ function windowSession(
  * its "not found" answer. `idOrName` must be a session id here: names are
  * registry-assigned and a cold row never has one.
  */
-async function resolveColdSession(
+export async function resolveColdSession(
   idOrName: string,
   registry: SessionsRegistry,
 ): Promise<SessionDescriptor | undefined> {
@@ -256,6 +256,33 @@ async function resolveColdSession(
     ...(record?.adapterConfigDir ? { adapterConfigDir: record.adapterConfigDir } : {}),
     ...(record?.cwd && !cold.cwd ? { cwd: record.cwd } : {}),
     ...(located?.workspace ? { workspaceSlug: located.workspace } : {}),
+  }
+}
+
+/** What `POST /sessions/:id/restart` restarts from: the registry row, else
+ *  the disk sidecar of a session the registry no longer holds (with the list
+ *  of settings the disk could not give back), else nothing. */
+export type RestartTarget =
+  | { kind: "registry"; prev: SessionDescriptor }
+  | { kind: "disk"; prev: SessionDescriptor; notRestored: string[] }
+  | { kind: "not-resumable"; reason: string }
+  | { kind: "none" }
+
+export async function resolveRestartTarget(
+  registry: SessionsRegistry,
+  idOrName: string,
+): Promise<RestartTarget> {
+  const live = registry.findByIdOrName(idOrName)
+  if (live) return { kind: "registry", prev: live }
+  const fromDisk = await resolveColdSession(idOrName, registry)
+  if (!fromDisk) return { kind: "none" }
+  if (fromDisk.kind !== "agent-cli") return { kind: "not-resumable", reason: "it is not an agent session" }
+  if (!fromDisk.adapterSlug) return { kind: "not-resumable", reason: "no adapter is recorded for it" }
+  if (!fromDisk.adapterSessionId) return { kind: "not-resumable", reason: "no conversation id is recorded for it" }
+  return {
+    kind: "disk",
+    prev: fromDisk,
+    notRestored: coldRestartMissing(coldSessionIndexEntry(fromDisk.id, registry.transcriptBaseDir)),
   }
 }
 
