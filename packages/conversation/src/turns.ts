@@ -381,6 +381,7 @@ export async function createConversation(request: ConversationRequest, deps: Con
   let interrupted = false
   let proposalCount = 0
   let closedReport: ConversationReport | undefined
+  let closing: Promise<ConversationReport> | undefined
 
   const spentUsd = () => {
     let sum = 0
@@ -658,8 +659,14 @@ export async function createConversation(request: ConversationRequest, deps: Con
       }
     },
 
-    async close() {
-      if (closedReport) return closedReport
+    close() {
+      closing ??= doClose()
+      return closing
+    },
+  }
+
+  async function doClose(): Promise<ConversationReport> {
+    {
       if (pending) await retract(takePending(pending.proposalId), "withdrawn")
       if (interrupted) stopReason = "interrupted"
       else if (!stopReason) stopReason = "caller-closed"
@@ -690,7 +697,7 @@ export async function createConversation(request: ConversationRequest, deps: Con
         resumed,
       }
       return closedReport
-    },
+    }
   }
 
   function takePending(proposalId: string): Pending {

@@ -407,8 +407,10 @@ describe("review follow-ups", () => {
   it("closes once: a second close returns the same report and writes one stop turn", async () => {
     const journal = createMemoryJournal()
     const conv = await createConversation(base(), { port: createFakeParticipant({}), journal })
-    const first = await conv.close()
+    const [first] = await Promise.all([conv.close(), conv.close()])
     expect(await conv.close()).toBe(first)
+    const [x, y] = await Promise.all([conv.close(), conv.close()])
+    expect(x).toBe(y)
     expect(journal.turns.filter((t) => t.meta?.kind === "stop")).toHaveLength(1)
   })
 
