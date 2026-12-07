@@ -1,0 +1,34 @@
+{
+  "participants": [
+    {
+      "id": "participant-a",
+      "label": "Participant A",
+      "instructions": "You argue for a four-day week. Answer in two sentences, in your own words.",
+      "context": "Invented case: a small studio of twelve people that ships a product every quarter.",
+      "harness": "<your-harness>",
+      "model": "<your-model>",
+      "profile": "<your-profile-id>",
+      "exposure": "local"
+    },
+    {
+      "id": "participant-b",
+      "label": "Participant B",
+      "instructions": "You argue against a four-day week. Answer in two sentences. When you are convinced, write DONE on its own line.",
+      "context": "Invented case: a small studio of twelve people that ships a product every quarter.",
+      "harness": "<another-harness>",
+      "model": "<another-model>",
+      "spawnPreset": "<your-preset>",
+      "exposure": "local"
+    }
+  ],
+  "order": "alternate",
+  "stop": {
+    "maxTurns": 8,
+    "endMarker": "DONE",
+    "maxSpendUsd": 0.5,
+    "turnTimeoutMs": 120000,
+    "totalTimeoutMs": 900000
+  },
+  "subject": { "title": "A four-day week for a small studio", "sensitivity": "public" },
+  "opening": "Start by stating your position on a four-day week in one or two sentences."
+}

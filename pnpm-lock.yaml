@@ -4392,6 +4392,9 @@ importers:
       '@agentproto/command-sandbox':
         specifier: workspace:*
         version: link:../command-sandbox
+      '@agentproto/conversation':
+        specifier: workspace:*
+        version: link:../conversation
       '@agentproto/decision':
         specifier: workspace:*
         version: link:../decision

@@ -274,6 +274,7 @@
     "@agentproto/clerk": "workspace:*",
     "@agentproto/cloud-agent": "workspace:*",
     "@agentproto/command-sandbox": "workspace:*",
+    "@agentproto/conversation": "workspace:*",
     "@agentproto/decision": "workspace:*",
     "@agentproto/delivery": "workspace:*",
     "@agentproto/delivery-github": "workspace:*",

@@ -35,6 +35,7 @@ import { prToolDoc } from "./pr.js"
 import { quotaToolDoc } from "./quota.js"
 import { reviewToolDoc } from "./review.js"
 import { juryToolDoc } from "./jury.js"
+import { peerConversationToolDoc } from "./peer-conversation.js"
 import { tasksToolDoc } from "./tasks.js"
 import { sentinelToolDoc } from "./sentinel.js"
 import { commandsToolDoc } from "./commands.js"
@@ -123,6 +124,7 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   quotaToolDoc,
   reviewToolDoc,
   juryToolDoc,
+  peerConversationToolDoc,
   sessionArtifactsToolDoc,
   sessionControlToolDoc,
   sessionFollowsToolDoc,

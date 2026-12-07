@@ -149,8 +149,9 @@ it names a key; the host resolves `profile` and `spawnPreset`.
   ships the rule as a port only. A host may offer named rules; the daemon offers
   `"least-spoken"` (default: the active participant that has spoken least,
   ties broken by list order), `"round-robin"`, and `{ moderator: id }` (the
-  moderator participant's reply must contain a line `NEXT: <id>`; anything
-  else is a `schema` drop of the moderator). In step-by-step mode the caller is
+  moderator speaks, names the next speaker with a line `NEXT: <id>`, that
+  participant speaks, and the moderator takes the floor again; a moderator reply
+  that names nobody valid ends the conversation with `floor-closed`). In step-by-step mode the caller is
   the rule: it names the speaker in each `conversation_turn` (section 7).
 
 The first speaker is the first listed participant (the first of the list for
@@ -254,8 +255,7 @@ The same classes, with the same meaning, as the jury's juror outcome classes
 | `policy` | Excluded before any sending: exposure not allowed, or a refused routing |
 
 A free-text reply cannot be `invalid-json` or `schema`: those classes are used
-only where a structured answer is required (the `{ moderator }` rule, and
-`rounds`). One retry, asking for the same thing again and nothing more, applies
+only where a structured answer is required (`rounds`). One retry, asking for the same thing again and nothing more, applies
 to `empty`, `timeout`, `invalid-json` and `schema`; `spawn`, `unreadable` and
 `policy` are final at once. A participant that fails after its retry leaves
 with that class, at that `seq`, and the thread goes on without it.
@@ -410,10 +410,11 @@ resumed.
 
 ### In one go
 
-`conversation_run`: `{ request, resume?, wait?, maxSpendUsd?, batchMaxSpendUsd? }`
+`conversation_run`: `{ request, resume?, floor?, wait?, maxSpendUsd?, batchMaxSpendUsd? }`
 → returns `{ conversationId, status: "running" }` at once; `wait: true` blocks
 until the report. `order` defaults to `"alternate"`; `"floor"` requires a
-named rule (`"least-spoken"` by default, `"round-robin"`, `{ moderator }`).
+named rule, given as `floor` (`"least-spoken"` by default, `"round-robin"`,
+`{ moderator: <id> }`).
 `batchMaxSpendUsd` caps the metered spend of the whole `request.batchId` and
 lowers each conversation's own cap.
 
