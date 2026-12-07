@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { AgentCliModelEntry } from "@agentproto/harness"
-import { listOpencodeAnthropicModelRefs } from "@agentproto/model-catalog/llm"
+import { DEFAULT_ANTHROPIC_MODEL, listOpencodeAnthropicModelRefs } from "@agentproto/model-catalog/llm"
 import { claudeCode } from "../index.js"
 
 describe("claude-code curated models", () => {
@@ -70,7 +70,7 @@ describe("claude-code curated models", () => {
     })
   })
 
-  it("does NOT change the default model", () => {
-    expect(claudeCode.models?.default).toBe("claude-sonnet-5")
+  it("declares the platform-wide Anthropic default", () => {
+    expect(claudeCode.models?.default).toBe(DEFAULT_ANTHROPIC_MODEL)
   })
 })

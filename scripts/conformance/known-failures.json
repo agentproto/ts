@@ -47,13 +47,6 @@
     "placement": "e2b"
   },
   {
-    "adapter": "claude-code",
-    "scenario": "C12",
-    "match": "not the declared default",
-    "issue": "https://github.com/agentproto/ts/issues/3085",
-    "note": "A model-less spawn runs claude-opus-5-5, not the declared default."
-  },
-  {
     "adapter": "mastracode",
     "scenario": "C12",
     "match": "without reporting its model",
