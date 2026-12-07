@@ -80,7 +80,7 @@ export function buildMessageParams(
   maxLength: number,
 ): { content: Array<{ type: "text"; text: string }>; _meta?: Record<string, unknown> } {
   if (typeof text !== "string" || text.trim().length === 0) {
-    throw new McpMessageError("empty", 0, maxLength)
+    throw new McpMessageError("empty", typeof text === "string" ? text.length : 0, maxLength)
   }
   if (text.length > maxLength) throw new McpMessageError("too-long", text.length, maxLength)
   const content: Array<{ type: "text"; text: string }> = [{ type: "text", text }]

@@ -80,7 +80,7 @@ describe("sendMessage", () => {
   })
   it("rejects empty text", async () => {
     host({})
-    await expect((await connectMcpApp()).sendMessage("  ")).rejects.toMatchObject({ reason: "empty" })
+    await expect((await connectMcpApp()).sendMessage("  ")).rejects.toMatchObject({ reason: "empty", length: 2 })
   })
   it("rejects when the bridge has no sendMessage, and in standalone mode", async () => {
     window.McpApp = { connect: () => Promise.resolve({} as McpAppBridge) }
