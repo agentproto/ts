@@ -1,8 +1,14 @@
 # `@agentproto/jury` — contract
 
-Status: draft, version 1. This file is the interface of the jury primitive. The
-package (`@agentproto/jury`), the daemon host and every consumer cite it; a
+Status: draft, version 1. This file is the interface of the jury primitive and
+it is design-first: the package `@agentproto/jury` is not published yet (the
+directory holds a private placeholder until the core lands in a following
+change). The core, the daemon host and every consumer will cite this file; a
 change to a field, a status or a rule starts here.
+
+Governing spec: the jury is meant to be an extension of AIP-24 (Assembly), to
+be proposed as an amendment once two consumers run on this code. There is no
+separate jury AIP.
 
 A **jury** is a small panel of independent jurors that score one subject
 against a list of criteria. Jurors first score **blind**, then see each other's
@@ -34,7 +40,7 @@ specs. The same goes for `chair`'s output: it is a ballot, not a verdict.
 |---|---|
 | `subject` | `title`; `parts` (each `{ id, kind: "text" \| "file" \| "image", label?, text?, path? }`); optional `context`; `sensitivity` (`"public"` or `"private"`); optional `root`. Text is given inline. A file or an image is given as a path relative to `root`, which becomes the working directory of the juror sessions; the host checks that every path exists before launching anyone. A juror that cannot read a part says so (`unreadable`): its ballot is invalid, it does not score blind a subject it has not seen |
 | `criteria` | At least one entry: `id`, `label`, optional `description`, `scale` (`min`, `max`, `step` default 1; 0 to 1 is a binary criterion), optional `anchors` (a description per level), `evidence`: `"quote"` (a quotation from the text parts), `"region"` (a described area of an image) or `"none"` |
-| `jury` or `jurors` | Either `jury`, the name of a jury defined in a host-local file the host resolves before calling the core, or `jurors`, the inline list. A juror is `{ id, harness?, model?, profile?, spawnPreset?, effort?, family?, role?, exposure? }`. `profile` is an opaque string: the core never reads it, the host passes it at launch. `spawnPreset` names an existing single-launch preset. `role` is `"juror"` (default) or `"chair"`. `exposure` is `"local"`, `"first-party"` or `"third-party"` (default `"third-party"`). A request never carries a key or a secret |
+| `jury` or `jurors` | Either `jury`, the name of a jury defined in a host-local file the host resolves before calling the core, or `jurors`, the inline list. A juror is `{ id, harness?, model?, profile?, spawnPreset?, effort?, family?, role?, exposure? }`. `profile` is an opaque string: the core never reads it, the host passes it at launch. `spawnPreset` names an existing single-launch preset. `role` is `"juror"` (default) or `"chair"`. `exposure` is `"local"`, `"first-party"` or `"third-party"` (default `"third-party"`, the most restrictive; see section 6 for how it interacts with `allowExposure`). A request never carries a key or a secret |
 | `protocol` | See below |
 | `facts` | Results of scripted checks made by the app, given to the jurors as established facts (`{ id, text }[]`) |
 | `exclude` | Models or families to leave out of the jury (typically the author of the subject), matched against a juror's `model` and `family` |
@@ -61,17 +67,18 @@ before the request is built. The core only sees the already-cleaned subject.
 | `reasonMaxChars` | `280` | Cap applied to every reason shown to another juror |
 
 Which model, access profile and spending cap a deployment really uses is local
-host configuration. The repository carries only a neutral example
-(`examples/juries.example.json`).
+host configuration. The repository will carry only a neutral example,
+`packages/jury/examples/juries.example.json`, which arrives with the core (it
+is not part of this contract-only change).
 
 ## 3. `JuryReport`
 
 | Field | Content |
 |---|---|
-| `status` | `consensus`: every criterion has `agreed: true`. `partial`: at least one, not all. `split`: none. `incomplete`: fewer than `minJurors` valid jurors, whatever else happened. `interrupted`: the run was aborted or ran out of total time; it can be resumed (section 7) |
+| `status` | `consensus`: every criterion has `agreed: true`. `partial`: at least one, not all. `split`: none. `incomplete`: fewer than `minJurors` valid jurors, whatever else happened. `interrupted`: the run was aborted or ran out of total time; it can be resumed (section 7). The chair never counts toward `minJurors` |
 | `blind` | Per juror and per criterion: score, reason, quotations and their check. Round zero, never modified afterwards |
 | `debate` | Per round and per juror: criterion, `keep` or `revise`, score, argument, and the juror answered |
-| `final` | Per criterion: `score: number \| null` (`null` when there is no agreement, including on a binary criterion), `agreed`, `method` (`consensus`, `vote`, `chair`, or `null`), `range`, `dissent` |
+| `final` | Per criterion: `score: number \| null` (`null` when there is no agreement, including on a binary criterion), `agreed`, `method` (`consensus`, `vote`, `chair`, or `null`), `range`, `dissent`. `method` is `"consensus"` whenever the remaining jurors' scores are within `tolerance`, whichever round that happens at, including the blind round and including in the `vote` and `chair` variants; `"vote"` and `"chair"` appear only when that rule settled a criterion that was still open, so they never appear in `blind-only`. `null` means not agreed |
 | `changes` | One entry per score change: juror, criterion, from, to, round, reason, `unexplained` flag, the juror it moved toward |
 | `influence` | Per criterion, who moved toward whom; how many moves went toward the juror with the longest reason |
 | `reference` | Mean and median of the blind scores, for comparison only. Never a result |
@@ -81,7 +88,7 @@ host configuration. The repository carries only a neutral example
 | `dropped` | Jurors that left, with the round and a class (section 4) |
 | `recipients` | The jurors that received the subject, with their exposure |
 | `journal` | Location of the journal, when the journal port has one |
-| `stopReason` | Present when a rule other than agreement or `maxRounds` ended the run (`"cost-cap"`, `"no-movement"`) |
+| `stopReason` | Present when a rule other than agreement or `maxRounds` ended the run `"no-movement"` (nobody changed a score during a round) or `"cost-cap"` (the spending cap was reached). Neither changes `status`: it is computed from what is settled at that point, and criteria still open are disagreements. A run stopped by `"cost-cap"` is not `interrupted`; calling again with `resume` and a higher `maxCostUsd` replays the journal for free and continues the debate, while with the same cap it stops again at once |
 
 ## 4. Juror outcome classes
 
@@ -105,6 +112,11 @@ Rules:
 - Reading is tolerant: JSON inside a code fence, or surrounded by prose, is
   accepted. An unreadable or invalid answer gets **one** retry that asks for
   the same table again and nothing more. The retry applies at every round.
+- If the chair fails (any class above, including `policy`), nothing is invented:
+  the criteria still open keep `score: null`, `agreed: false`, `method: null`
+  and stay in `disagreements`; the chair is listed in `dropped`. The status is
+  computed as usual from the criteria that did settle, and is not `incomplete`
+  on that account, because the chair does not count toward `minJurors`.
 - A juror that leaves at round 1 or 2 keeps its blind ballot in `blind` for the
   trace but is out of the computation of `final`: agreement is among the
   remaining jurors. If fewer than `minJurors` remain the status is
@@ -158,8 +170,15 @@ Rules:
 Every juror carries an `exposure`. A `private` subject is sent only to jurors
 whose exposure is in `protocol.allowExposure`; any other juror leaves with the
 class `policy` before anything is sent. The report lists the recipients. A
-`public` subject goes to every juror. The host additionally refuses to route a
+`public` subject goes to every juror and ignores `allowExposure`. The host additionally refuses to route a
 Claude juror through an aggregator key; that check lives in the host, not here.
+
+Defaults interact: a juror without an explicit `exposure` is `third-party`,
+and `allowExposure` defaults to `["local"]`. A `private` subject with default
+settings therefore reaches only jurors explicitly marked `local`; every other
+juror leaves with `policy`, and if fewer than `minJurors` remain the status is
+`incomplete`. That is the safe behaviour, not a bug: widen `allowExposure` or
+set the jurors' `exposure` on purpose.
 
 ## 7. Journal and resume
 
