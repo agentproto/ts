@@ -1103,9 +1103,10 @@ describe("computerSandboxProvider retainOnLastStop", () => {
       spec(controller.url, { retainOnLastStop: true }),
       bootOpts,
     )
-    expect(again.sandboxId).toBe(first.sandboxId)
+    // Resuming a suspended box adopts the controller's new id.
     await again.stop()
-    expect(controller.suspended).toContain(first.sandboxId)
+    expect(controller.suspended).toContain(again.sandboxId)
+    expect(controller.removed).not.toContain(again.sandboxId)
     expect(controller.removed).not.toContain(first.sandboxId)
   })
 
@@ -1114,7 +1115,8 @@ describe("computerSandboxProvider retainOnLastStop", () => {
     await first.pause!()
     const again = await computerSandboxProvider.connect!(first.sandboxId, spec(controller.url), bootOpts)
     await again.stop()
-    expect(controller.removed).toContain(first.sandboxId)
+    expect(controller.removed).toContain(again.sandboxId)
+    expect(controller.suspended).not.toContain(again.sandboxId)
   })
 
   it("only a literal true enables it", async () => {

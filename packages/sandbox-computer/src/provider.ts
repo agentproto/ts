@@ -2153,7 +2153,13 @@ async function wrapBox(
       if (config.retainOnLastStop === true) {
         // Keep the box: suspend (snapshot + stop) so connect() resumes it.
         // Aliases and the probe config stay, the id remains addressable.
-        await client.suspend(id)
+        try {
+          await client.suspend(id)
+        } catch (err) {
+          // A box that already vanished (TTL, external delete) has nothing
+          // left to suspend: not an error at stop time.
+          if (!(err instanceof ComputerApiError && err.status === 404)) throw err
+        }
         return
       }
       await client.remove(id)
