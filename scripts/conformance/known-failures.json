@@ -102,29 +102,5 @@
     "match": "exited with code 1",
     "issue": "https://github.com/agentproto/ts/issues/3155",
     "note": "The mastracode adapter exits before any model turn; reproduces on main."
-  },
-  {
-    "adapter": "mastracode",
-    "scenario": "C20",
-    "match": "is not alive \\(status=killed\\)",
-    "issue": "https://github.com/agentproto/ts/issues/3155",
-    "note": "The mastracode session is killed before the scenario's prompt in the box (first revealed once the lane ran on an OpenRouter key); tracked with the other mastracode adapter failures.",
-    "placement": "e2b"
-  },
-  {
-    "adapter": "mastracode",
-    "scenario": "C21",
-    "match": "is not alive \\(status=killed\\)",
-    "issue": "https://github.com/agentproto/ts/issues/3155",
-    "note": "The mastracode session is killed before the scenario's prompt in the box (first revealed once the lane ran on an OpenRouter key); tracked with the other mastracode adapter failures.",
-    "placement": "e2b"
-  },
-  {
-    "adapter": "mastracode",
-    "scenario": "C22",
-    "match": "is not alive \\(status=killed\\)",
-    "issue": "https://github.com/agentproto/ts/issues/3155",
-    "note": "The mastracode session is killed before the scenario's prompt in the box (first revealed once the lane ran on an OpenRouter key); tracked with the other mastracode adapter failures.",
-    "placement": "e2b"
   }
 ]

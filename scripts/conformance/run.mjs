@@ -77,6 +77,7 @@ export const OPENCODE_FREE_LADDER = ["opencode/deepseek-v4.1-flash-free", "openc
 // free allowance that a Go key reaches. `freeLadder` falls back to the first
 // zero-priced id the pinned opencode lists when these drift.
 export const OPENCODE_GO_FREE_LADDER = ["opencode-go/iceman-contributor-free", "opencode-go/subq-savant-1.4-free"]
+export const MASTRACODE_MAX_COST_USD = 1
 const BAD_ANTHROPIC_KEY = "sk-ant-api03-conformance-invalid-key-0000000000000000000000000000000000000000"
 
 /**
@@ -206,6 +207,11 @@ export function mastracodeLane(env = {}) {
     auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
     badAuth: { auth: { mode: "api-key", apiKey: "sk-or-v1-conformance-invalid-key-000000000000000000000000000000" } },
     passthrough: ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"],
+    // Per-session cost cap. The suite-wide default ($0.25) was sized for Haiku
+    // and free models; a Sonnet session on mastracode (large system prompt per
+    // turn) crosses it after a few turns, and the daemon then kills the session
+    // ("cost-cap-exceeded"), so every later prompt failed with "not alive".
+    maxCostUsd: MASTRACODE_MAX_COST_USD,
   }
 }
 
@@ -277,7 +283,7 @@ async function runLane({ args, daemon, lane, env, localEnv, bundle, runId }) {
     handle,
     caps,
     runId,
-    maxCostUsd: args.maxCostUsd,
+    maxCostUsd: lane.maxCostUsd ?? args.maxCostUsd,
     shared: {},
     sessions: [],
     record,
