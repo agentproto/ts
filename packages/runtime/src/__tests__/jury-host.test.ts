@@ -151,6 +151,7 @@ describe("jury host — child juror sessions", () => {
     expect(report.journal).toBe(run.journalPath)
     // Three sessions, not six: the debate was a follow-up in the same session.
     expect(spawned).toHaveLength(3)
+    expect(spawned.every((o) => JSON.stringify(o.mcpServers ?? []) === "[]")).toBe(true)
     expect(prompts.filter((p) => p.model === "m-c")).toHaveLength(2)
     expect(prompts.some((p) => p.text.includes("OPERATOR-STANDING-RULES"))).toBe(false)
     expect(prompts.filter((p) => /Debate round/.test(p.text))).toHaveLength(3)

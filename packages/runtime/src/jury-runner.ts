@@ -49,6 +49,8 @@ export interface JuryRun {
   request: JuryRequest
   /** The effective per-jury spending ceiling (after the batch ceiling). */
   maxCostUsd?: number
+  /** Metered spend so far (USD), refreshed as rounds are journaled. */
+  spentUsd?: number
   /** Session ids launched so far (live view while running). */
   sessionIds: string[]
   /** How many complete rounds the journal holds. */
@@ -140,7 +142,7 @@ export function createJuryRunner(deps: JuryRunnerDeps): JuryRunner {
   const stateDir = deps.stateDir ?? defaultJuryStateDir()
   const runCore = deps.run ?? runJury
   const live = new Map<string, { run: JuryRun; done: Promise<void>; abort: AbortController }>()
-  /** Highest `batchMaxCostUsd` seen per batch in this process. */
+  /** Smallest batch ceiling seen per batch in this process (it only shrinks). */
   const batchCaps = new Map<string, number>()
 
   const dirOf = (id: string) => join(stateDir, id)
@@ -162,13 +164,17 @@ export function createJuryRunner(deps: JuryRunnerDeps): JuryRunner {
     }
   }
 
-  /** Spent so far in a batch: settled runs' reports, plus the ceiling each
-   *  still-running run was granted (it may yet spend all of it). */
+  /** Spent so far in a batch by the OTHER runs: settled runs' reports and the
+   *  spend journaled so far by running ones. The ceiling is checked when a jury
+   *  starts and handed to it as its own cap, so several juries running at once
+   *  can together overshoot by the rounds they have in flight — it is not a
+   *  worst-case reservation (that would let a finite batch run one jury at a
+   *  time). */
   async function batchSpent(batchId: string, except: string): Promise<number> {
     let spent = 0
     for (const run of await listRuns()) {
       if (run.batchId !== batchId || run.juryId === except) continue
-      if (run.status === "running" && live.has(run.juryId)) spent += run.maxCostUsd ?? 0
+      if (run.status === "running" && live.has(run.juryId)) spent += run.spentUsd ?? 0
       else spent += run.report?.cost.totalUsd ?? 0
     }
     return spent
@@ -192,6 +198,7 @@ export function createJuryRunner(deps: JuryRunnerDeps): JuryRunner {
     let juryId: string
     let request: JuryRequest
     let resumed = false
+    let priorCap: number | undefined
     if (input.resume) {
       juryId = input.resume
       if (live.has(juryId)) throw new JuryRequestError(`jury ${juryId} is still running`)
@@ -199,6 +206,7 @@ export function createJuryRunner(deps: JuryRunnerDeps): JuryRunner {
       if (!prior) throw new JuryRequestError(`no jury ${juryId} to resume (state: ${stateDir})`)
       if (prior.status === "done") throw new JuryRequestError(`jury ${juryId} is already complete; start a new one`)
       request = prior.request
+      priorCap = prior.maxCostUsd
       resumed = true
     } else {
       if (!input.request) throw new JuryRequestError("jury_run needs `request` (or `resume`)")
@@ -226,6 +234,9 @@ export function createJuryRunner(deps: JuryRunnerDeps): JuryRunner {
         maxCostUsd = maxCostUsd === undefined ? left : Math.min(maxCostUsd, left)
       }
     }
+    // A resumed run never gets more headroom than it was first granted.
+    if (resumed && maxCostUsd !== undefined && priorCap !== undefined) maxCostUsd = Math.min(maxCostUsd, priorCap)
+    else if (resumed && maxCostUsd === undefined) maxCostUsd = priorCap
     const effective: JuryRequest = {
       ...request,
       protocol: { ...(request.protocol ?? {}), ...(maxCostUsd !== undefined ? { maxCostUsd } : {}) } as JuryRequest["protocol"],
@@ -265,6 +276,8 @@ export function createJuryRunner(deps: JuryRunnerDeps): JuryRunner {
         const t = await journal.append(turn)
         run.roundsCompleted = journal.turns.filter((x) => x.meta?.kind === "round-end").length
         run.sessionIds = port.sessionIds()
+        const cost = (turn.meta?.cost as { usd?: number } | undefined)?.usd
+        if (typeof cost === "number") run.spentUsd = (run.spentUsd ?? 0) + cost
         await persist(run).catch(() => undefined)
         return t
       },

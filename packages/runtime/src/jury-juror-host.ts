@@ -10,7 +10,8 @@
  * that is sent the full context again, which the core always supplies.
  *
  * Jurors spawn with role `executor`, `posture: "read-only"`, `worktree: false`
- * and `dedupe: false`; the working directory is `subject.root` when the
+ * and `dedupe: false`, on the lean context profile with no skills, bundles or
+ * MCP servers; the working directory is `subject.root` when the
  * subject has files, else a scratch directory owned by the run.
  *
  * The workspace RULES.md is NOT injected into a juror session: it is the
@@ -329,6 +330,14 @@ export function createJurorHost(deps: JurorHostDeps): JurorHost {
                 role: "executor",
                 origin: "jury",
                 posture: "read-only",
+                // Leanest context the runtime allows: a juror needs neither
+                // the daemon's MCP tools, nor skills, nor bundles (measured on
+                // an opencode juror: ~151k tokens at open, ~6k like this).
+                contextProfile: "lean",
+                skills: [],
+                bundles: [],
+                mcpServers: [],
+                daemonMount: false,
                 worktree: false,
                 dedupe: false,
                 ...(spec.effort ? { effort: spec.effort } : {}),
