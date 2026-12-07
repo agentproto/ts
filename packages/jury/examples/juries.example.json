@@ -1,0 +1,21 @@
+{
+  "$comment": "Neutral example of a host-local juries file. Copy it to your own configuration and replace the placeholders; real profile ids never belong in the repository.",
+  "maxConcurrentPerProfile": 2,
+  "juries": {
+    "default": {
+      "protocol": { "kind": "deliberation", "maxRounds": 2, "tolerance": 0, "escalate": "always", "minJurors": 2 },
+      "jurors": [
+        { "id": "juror-a", "harness": "<harness>", "model": "<model-a>", "profile": "<your-profile-id>", "family": "family-1", "exposure": "third-party" },
+        { "id": "juror-b", "harness": "<harness>", "model": "<model-b>", "profile": "<your-profile-id>", "family": "family-2", "exposure": "third-party" },
+        { "id": "juror-c", "harness": "<harness>", "model": "<model-c>", "profile": "<your-other-profile-id>", "family": "family-3", "exposure": "first-party" }
+      ]
+    },
+    "batch": {
+      "protocol": { "kind": "blind-only", "escalate": "on-disagreement", "escalateThreshold": 1, "maxCostUsd": 0.5 },
+      "jurors": [
+        { "id": "juror-a", "harness": "<harness>", "model": "<model-a>", "profile": "<your-profile-id>", "exposure": "third-party" },
+        { "id": "juror-b", "harness": "<harness>", "model": "<model-b>", "profile": "<your-profile-id>", "exposure": "third-party" }
+      ]
+    }
+  }
+}
