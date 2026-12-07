@@ -1,4 +1,5 @@
 ---
+"@agentproto/jury": patch
 "@agentproto/runtime": minor
 "@agentproto/cli": minor
 ---
