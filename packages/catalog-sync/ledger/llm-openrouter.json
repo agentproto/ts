@@ -55,6 +55,7 @@
   "anthropic/claude-sonnet-5:batch": "2026-06-30",
   "arcee-ai/trinity-large-thinking": "2026-04-01",
   "baidu/ernie-4.5-vl-424b-a47b": "2025-06-30",
+  "baidu/ernie-5.5-flash-preview": "2026-11-10",
   "baidu/ernie-light-dt-1.0-intl": "2026-11-10",
   "bytedance-seed/seed-1.6": "2025-12-23",
   "bytedance-seed/seed-1.6-flash": "2025-12-23",

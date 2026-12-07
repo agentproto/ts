@@ -400,6 +400,17 @@
           "cache_read": 0
         }
       },
+      "deepseek-v4.1-flash-ultra-fast": {
+        "id": "deepseek-v4.1-flash-ultra-fast",
+        "name": "DeepSeek V4.1 Flash Ultra Fast",
+        "family": "deepseek-flash",
+        "release_date": "2026-12-07",
+        "cost": {
+          "input": 1.2,
+          "output": 4.8,
+          "cache_read": 0.024
+        }
+      },
       "exo-free": {
         "id": "exo-free",
         "name": "Exo Free",
