@@ -211,6 +211,14 @@ interface ComputerSandboxConfig {
   /** How many sessions this process may map onto one computer. Default 1. */
   maxSessions?: number
   /**
+   * When the LAST attached session stops, suspend the computer (full
+   * snapshot + stop) instead of deleting it, so a later `connect()` resumes
+   * the same box and its disk. Default false: the last session out removes
+   * the computer, as before. A suspended box holds a snapshot on the host
+   * until it is resumed or removed (`remove`, `force` for the gc).
+   */
+  retainOnLastStop?: boolean
+  /**
    * Stable holder identity sent on attach/detach (the controller of PR
    * agentproto/ts "feat(sandbox-computer): send a stable session holder on
    * attach and relayed requests" makes a re-attach by the same holder
@@ -413,6 +421,7 @@ function readComputerConfig(spec: SandboxSpec): ComputerSandboxConfig {
     egress: parseEgress(config.egress),
     egressIp: configEgressIp ?? specEgressIp,
     maxSessions: int(config.maxSessions),
+    retainOnLastStop: config.retainOnLastStop === true ? true : undefined,
     sessionHolder: resolveSessionHolder(config),
     port: int(config.port),
     workspace: str(config.workspace),
@@ -2140,6 +2149,18 @@ async function wrapBox(
       // otherwise.
       if (remaining === undefined) {
         throw new Error(`computer ${id}: could not release the controller session slot, computer left in place`)
+      }
+      if (config.retainOnLastStop === true) {
+        // Keep the box: suspend (snapshot + stop) so connect() resumes it.
+        // Aliases and the probe config stay, the id remains addressable.
+        try {
+          await client.suspend(id)
+        } catch (err) {
+          // A box that already vanished (TTL, external delete) has nothing
+          // left to suspend: not an error at stop time.
+          if (!(err instanceof ComputerApiError && err.status === 404)) throw err
+        }
+        return
       }
       await client.remove(id)
       // Free the per-process bookkeeping: session slot (done above), any
