@@ -545,7 +545,7 @@ jobs:
       # Each free lane's OpenCode credential is chosen by the resolved model's
       # route: opencode-go/* uses a Go-subscription key (OPENCODE_GO_API_KEY_HODL,
       # then OPENCODE_GO_API_KEY, falling back to WS03 which holds Go credit),
-      # opencode/* uses a Zen key (primary HODL/WS03/base, fallback WS03 first). The default chain is MiMo v2.6 Flash then Step 5
+      # opencode/* uses a Zen key (primary HODL/WS03/base, fallback WS03 first). The default chain is DeepSeek v4.1 Flash (free, then Go) then Step 5
       # Preview, but it is the ordered preset list that decides.
       # Each lane is followed by `release-notes.mjs --check`, which asks GitHub
       # whether a consolidated release already carries THIS batch's marker; the
@@ -801,7 +801,7 @@ jobs:
           body: |
             Automated doc-drift check after the latest release, via
             `scripts/docs-check.mjs` using the selected release-agent backend
-            (OpenCode MiMo → Step 5, then Claude Sonnet, or Claude Code Cloud).
+            (OpenCode DeepSeek → Step 5, then Claude Sonnet, or Claude Code Cloud).
 
             The agent compared each published package's CHANGELOG entry
             against `docs/**`, the root `README.md`, and per-package

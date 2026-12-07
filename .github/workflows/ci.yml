@@ -1237,7 +1237,7 @@ jobs:
         id: config
         if: steps.prstate.outputs.skip != 'true'
         env:
-          AGENT_REVIEW_PRESETS: opencode-deepseek-free,opencode-mimo-free
+          AGENT_REVIEW_PRESETS: opencode-deepseek-free,opencode-step5-free
         run: |
           if [ -f .github/agentic-review.json ]; then
             CONFIG=$(node scripts/resolve-agent-action.mjs review --review-config)

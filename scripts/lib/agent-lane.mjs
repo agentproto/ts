@@ -32,7 +32,7 @@ export const AUTO_ORDER = ['opencode-free', 'subscription', 'subscription-fallba
 export const OPENROUTER_ANTHROPIC_BASE_URL = 'https://openrouter.ai/api'
 
 export const DEFAULT_MODELS = {
-  'opencode-free': 'opencode/mimo-v2.6-flash-free',
+  'opencode-free': 'opencode/deepseek-v4.1-flash-free',
   subscription: 'claude-sonnet-5-5',
   'subscription-fallback': 'claude-sonnet-5-5',
   openrouter: 'z-ai/glm-5.3-flash',

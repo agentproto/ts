@@ -12,7 +12,7 @@
  * invents new doc files — only existing ones are in scope.
  *
  * Supports OpenCode's free-model lane as well as the legacy Claude Agent SDK
- * lanes. The release workflow uses the shared `opencode-free` preset (MiMo,
+ * lanes. The release workflow uses the shared `opencode-free` preset (DeepSeek,
  * then Step 5), so routine doc maintenance does not consume Anthropic spend.
  *
  * The workflow step that runs this script is responsible for diffing the

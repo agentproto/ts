@@ -47,7 +47,7 @@ test('opencode-free lane keeps only the OpenCode key and permits an explicit mod
   assert.equal(r.env.OPENCODE_API_KEY, 'oc-key')
   assert.equal(r.env.ANTHROPIC_API_KEY, undefined)
   assert.equal(r.env.CLAUDE_CODE_OAUTH_TOKEN, undefined)
-  assert.equal(r.model, 'opencode/mimo-v2.6-flash-free')
+  assert.equal(r.model, 'opencode/deepseek-v4.1-flash-free')
   assert.equal(
     resolveLane('opencode-free', EVERYTHING, { model: 'opencode/claude-sonnet-5-5' }).model,
     'opencode/claude-sonnet-5-5',
