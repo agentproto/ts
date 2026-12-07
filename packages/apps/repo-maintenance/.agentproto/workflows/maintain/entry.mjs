@@ -44,7 +44,7 @@ export function reviewModel(b, role) {
 export function reviewAdapter(b, role) {
   return b.steps?.modelRoles?.adapters?.[role] || undefined
 }
-/** Named billing profile for `role` (e.g. `opencode-developerws003`), as the
+/** Named billing profile for `role` (e.g. `my-profile`), as the
  *  `modelRoles` step resolved it. Passed to the reviewer spawn as
  *  `access.profileRef`, so the reviewer bills that profile instead of the
  *  daemon's ambient credential. Undefined leaves the spawn's own default. */

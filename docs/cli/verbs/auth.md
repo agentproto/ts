@@ -249,7 +249,7 @@ refresh).
 
 ```bash
 agentproto auth subaccounts list opencode-console           # an account (provider source)
-agentproto auth subaccounts list opencode-ws01 --json       # or an existing profile id
+agentproto auth subaccounts list example-ws01 --json       # or an existing profile id
 agentproto auth subaccounts list opencode-console --create --prefix opencode
 ```
 

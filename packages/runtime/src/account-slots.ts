@@ -7,7 +7,7 @@
  *
  * ```json
  * "accountSlots": {
- *   "claude-primary": "anthropic-sub-hodl",
+ *   "claude-primary": "my-claude-sub",
  *   "claude-secondary": "claude-team"
  * }
  * ```
@@ -16,8 +16,8 @@
  *
  * ```json
  * "accountSlots": {
- *   "opencode-go": ["opencode-ws01", "opencode-developerws003", "opencode-hodl-ws01"],
- *   "claude-primary": "anthropic-sub-hodl"
+ *   "opencode-go": ["example-ws01", "my-profile", "example-ws-primary"],
+ *   "claude-primary": "my-claude-sub"
  * }
  * ```
  *

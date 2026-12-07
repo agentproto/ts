@@ -38,7 +38,7 @@ describe("account health MCP tools", () => {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "agp-health-tools-"))
     store = createAccountHealthStore({ dir, now: () => T0 })
-    slots = { "opencode-go": ["ws01", "ws003", "hodl"], "claude-primary": "sub-a" }
+    slots = { "opencode-go": ["ws01", "ws003", "example-acct"], "claude-primary": "sub-a" }
     written = undefined
     restarts.length = 0
     sessions = [
@@ -102,10 +102,10 @@ describe("account health MCP tools", () => {
     await store.mark("ws01", { reason: "Insufficient balance", until: T0 + 30 * H, untilBasis: "observed" })
     await store.mark("ws003", { reason: "402" }) // backoff
     const { accounts } = await call("account_health_list")
-    expect(accounts.map((a: { profileRef: string }) => a.profileRef)).toEqual(["ws003", "ws01", "hodl", "sub-a"])
+    expect(accounts.map((a: { profileRef: string }) => a.profileRef)).toEqual(["ws003", "ws01", "example-acct", "sub-a"])
     expect(accounts[0]).toMatchObject({ state: "exhausted", untilBasis: "estimated", strikes: 1, slots: ["opencode-go"] })
     expect(accounts[1]).toMatchObject({ state: "exhausted", untilBasis: "observed", until: new Date(T0 + 30 * H).toISOString() })
-    expect(accounts.find((a: { profileRef: string }) => a.profileRef === "hodl")).toMatchObject({ state: "ok" })
+    expect(accounts.find((a: { profileRef: string }) => a.profileRef === "example-acct")).toMatchObject({ state: "ok" })
     expect(accounts.find((a: { profileRef: string }) => a.profileRef === "sub-a").quota.windows["5h"]).toMatchObject({ remaining: 0 })
   })
 
@@ -126,13 +126,13 @@ describe("account health MCP tools", () => {
   })
 
   it("account_slots_prefer reorders the slot, and with moveAlive restarts sessions off the old head", async () => {
-    const dry = await call("account_slots_prefer", { slot: "opencode-go", profile: "hodl", dryRun: true, moveAlive: true })
-    expect(dry).toMatchObject({ dryRun: true, before: ["ws01", "ws003", "hodl"], after: ["hodl", "ws01", "ws003"] })
+    const dry = await call("account_slots_prefer", { slot: "opencode-go", profile: "example-acct", dryRun: true, moveAlive: true })
+    expect(dry).toMatchObject({ dryRun: true, before: ["ws01", "ws003", "example-acct"], after: ["example-acct", "ws01", "ws003"] })
     expect(dry.moved).toEqual([{ from: "s-ws01", label: "s-ws01" }])
     expect(written).toBeUndefined()
 
-    const real = await call("account_slots_prefer", { slot: "opencode-go", profile: "hodl", moveAlive: true })
-    expect(written?.after["opencode-go"]).toEqual(["hodl", "ws01", "ws003"])
+    const real = await call("account_slots_prefer", { slot: "opencode-go", profile: "example-acct", moveAlive: true })
+    expect(written?.after["opencode-go"]).toEqual(["example-acct", "ws01", "ws003"])
     expect(real.moved).toEqual([{ from: "s-ws01", to: "s-ws01-next", label: "s-ws01" }])
     expect(restarts).toEqual([{ id: "s-ws01", access: { profileRef: "slot:opencode-go" } }])
   })

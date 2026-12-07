@@ -466,7 +466,7 @@ describe("lazy in-place resume — billing-auth threading (wired hook)", () => {
       model: "opencode-go/beam-free",
       route: { gateway: "opencode-go" },
       accessProfile: {
-        profileRef: "opencode-developerws003",
+        profileRef: "my-profile",
         label: "opencode-console: DeveloperWs003",
         endpoint: "opencode-go",
         method: "api-key",
@@ -480,7 +480,7 @@ describe("lazy in-place resume — billing-auth threading (wired hook)", () => {
       },
     })
     const profile: AuthProfile = {
-      id: "opencode-developerws003",
+      id: "my-profile",
       endpoint: "opencode-go",
       method: "api-key",
       credentialRef: "agentproto.auth.opencode-go.key",

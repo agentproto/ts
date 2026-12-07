@@ -90,17 +90,17 @@ characters per token), prompt "Reply with exactly: OK. Do not use any tool.":
 
 | Variant (cwd, mount)                                   | Request body | ~Tokens |
 |--------------------------------------------------------|-------------:|--------:|
-| Before: `model-bench` (under `demo-app`), global opencode config | 548,771 chars | ~137k |
+| Before: `benchmark-harness` (under `demo-app`), global opencode config | 548,771 chars | ~137k |
 | Before: empty temp dir, global opencode config         | 455,232 | ~114k |
-| Clean `HOME`, `model-bench` (AGENTS.md + skills)       | 129,642 | ~32k |
+| Clean `HOME`, `benchmark-harness` (AGENTS.md + skills)       | 129,642 | ~32k |
 | Clean `HOME`, empty temp dir (opencode's own floor)    |  33,379 | ~8.3k |
 | Clean `HOME`, empty dir, `daemonMount` eager (280 tools) | 428,530 | ~107k |
 | Clean `HOME`, empty dir, `daemonMount` + `deferredTools` |  96,608 | ~24k |
-| After: executor default (`lean`), `model-bench`        |  33,751 | ~8.4k |
+| After: executor default (`lean`), `benchmark-harness`        |  33,751 | ~8.4k |
 | After: executor default (`lean`) + `daemonMount` (deferred, opt-in) | 67,385 | ~17k |
 
 Real counts, same probe on `opencode-go/longcat-2.5-preview-free` in
-`model-bench` (the provider's reported `tokensIn`): 140,909 with
+`benchmark-harness` (the provider's reported `tokensIn`): 140,909 with
 `contextProfile: "full"` (reproduces the original 140,903), 7,672 with the
 `lean` default.
 
@@ -221,7 +221,7 @@ registered by the CLI at start-up.
 ```bash
 agentproto auth subaccounts list opencode-console                    # list the orgs of every stored console login (expired or failing non-active logins are skipped)
 agentproto auth subaccounts list opencode-console --create --prefix opencode   # -> opencode-<org-name> profiles
-agentproto auth profile create opencode-ws01 --endpoint opencode-go \
+agentproto auth profile create example-ws01 --endpoint opencode-go \
   --method api-key --source opencode-console --subaccount org:<orgId>
 ```
 

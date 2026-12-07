@@ -92,7 +92,7 @@ describe("opencode console sub-account provider", () => {
     registerSubaccountProvider(createOpencodeSubaccountProvider())
     try {
       const migrated = migrateLegacySubaccountProfile({
-        id: "opencode-ws01",
+        id: "example-ws01",
         endpoint: "opencode-go",
         method: "api-key",
         source: "opencode-console:org_01ABC",
@@ -122,7 +122,7 @@ describe("opencode console sub-account provider", () => {
     const f = track(await makeDb({ expiry: NOW - 1000 }))
     const fetchSpy = vi.fn()
     await expect(
-      resolveOpencodeConsoleOrg("org_a", "opencode-ws01", { dbPath: f.dbPath, now: () => NOW, fetch: fetchSpy }),
+      resolveOpencodeConsoleOrg("org_a", "example-ws01", { dbPath: f.dbPath, now: () => NOW, fetch: fetchSpy }),
     ).rejects.toThrow(/expired/)
     expect(fetchSpy).not.toHaveBeenCalled()
   })
@@ -182,7 +182,7 @@ describe("opencode console sub-account provider", () => {
     const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
       jsonResponse({ config: { provider } }),
     )
-    const out = await resolveOpencodeConsoleOrg("org_b", "opencode-ws02", {
+    const out = await resolveOpencodeConsoleOrg("org_b", "example-ws02", {
       dbPath: f.dbPath,
       now: () => NOW,
       fetch: fetchMock as unknown as typeof fetch,
@@ -198,13 +198,13 @@ describe("opencode console sub-account provider", () => {
   it("names the profile and org when the config fetch fails, without leaking the token", async () => {
     const f = track(await makeDb())
     const fetchMock = vi.fn(async () => jsonResponse({ error: "forbidden" }, 403))
-    const err = (await resolveOpencodeConsoleOrg("org_zzz", "opencode-ws09", {
+    const err = (await resolveOpencodeConsoleOrg("org_zzz", "example-ws09", {
       dbPath: f.dbPath,
       now: () => NOW,
       fetch: fetchMock as unknown as typeof fetch,
     }).catch((e: unknown) => e as Error)) as Error
     expect(err).toBeInstanceOf(SubaccountError)
-    expect(err.message).toMatch(/opencode-ws09/)
+    expect(err.message).toMatch(/example-ws09/)
     expect(err.message).toMatch(/org_zzz/)
     expect(err.message).toMatch(/403/)
     expect(err.message).not.toContain(TOKEN)
@@ -214,7 +214,7 @@ describe("opencode console sub-account provider", () => {
     const f = track(await makeDb())
     const fetchMock = vi.fn(async () => jsonResponse({ config: {} }))
     await expect(
-      resolveOpencodeConsoleOrg("org_a", "opencode-ws01", {
+      resolveOpencodeConsoleOrg("org_a", "example-ws01", {
         dbPath: f.dbPath,
         now: () => NOW,
         fetch: fetchMock as unknown as typeof fetch,
@@ -246,7 +246,7 @@ describe("opencode console sub-account provider", () => {
       fetch: fetchMock as unknown as typeof fetch,
     }).resolve(
       {
-        id: "opencode-ws02",
+        id: "example-ws02",
         endpoint: "opencode-go",
         method: "api-key",
         source: "opencode-console",
@@ -282,7 +282,7 @@ describe("opencode console sub-account provider", () => {
       }
       return jsonResponse({}, 404)
     })
-    const out = await resolveOpencodeConsoleOrg("org_b", "opencode-ws02", {
+    const out = await resolveOpencodeConsoleOrg("org_b", "example-ws02", {
       dbPath: f.dbPath,
       now: () => NOW,
       fetch: fetchMock as unknown as typeof fetch,
@@ -307,7 +307,7 @@ describe("opencode console sub-account provider", () => {
       }
       return jsonResponse({}, 404)
     })
-    const out = await resolveOpencodeConsoleOrg("org_a", "opencode-ws01", {
+    const out = await resolveOpencodeConsoleOrg("org_a", "example-ws01", {
       dbPath: f.dbPath,
       now: () => NOW,
       fetch: fetchMock as unknown as typeof fetch,
@@ -326,7 +326,7 @@ describe("opencode console sub-account provider", () => {
       }
       return jsonResponse({}, 404)
     })
-    const err = (await resolveOpencodeConsoleOrg("org_z", "opencode-ws09", {
+    const err = (await resolveOpencodeConsoleOrg("org_z", "example-ws09", {
       dbPath: f.dbPath,
       now: () => NOW,
       fetch: fetchMock as unknown as typeof fetch,
@@ -358,7 +358,7 @@ describe("opencode console sub-account provider", () => {
       }
       return jsonResponse({}, 404)
     })
-    const out = await resolveOpencodeConsoleOrg("org_b", "opencode-ws03", {
+    const out = await resolveOpencodeConsoleOrg("org_b", "example-ws03", {
       dbPath: f.dbPath,
       now: () => NOW,
       fetch: fetchMock as unknown as typeof fetch,
@@ -376,7 +376,7 @@ describe("opencode console sub-account provider", () => {
       }
       return jsonResponse({ config: { provider: { "opencode-go": {} } } })
     })
-    const out = await resolveOpencodeConsoleOrg("org_b", "opencode-ws02", {
+    const out = await resolveOpencodeConsoleOrg("org_b", "example-ws02", {
       dbPath: f.dbPath,
       now: () => NOW,
       fetch: fetchMock as unknown as typeof fetch,
@@ -387,7 +387,7 @@ describe("opencode console sub-account provider", () => {
   it("(g) /api/orgs fails on every account: the error lists them and holds no token", async () => {
     const f = track(await makeDb({ accounts: 2, activeId: "acc_1" }))
     const fetchMock = vi.fn(async () => jsonResponse({ error: "boom" }, 500))
-    const err = (await resolveOpencodeConsoleOrg("org_b", "opencode-ws02", {
+    const err = (await resolveOpencodeConsoleOrg("org_b", "example-ws02", {
       dbPath: f.dbPath,
       now: () => NOW,
       fetch: fetchMock as unknown as typeof fetch,
@@ -403,7 +403,7 @@ describe("opencode console sub-account provider", () => {
   it("(h) a single expired account keeps the explicit expired-session message", async () => {
     const f = track(await makeDb({ expiry: NOW - 1000 }))
     await expect(
-      resolveOpencodeConsoleOrg("org_a", "opencode-ws01", { dbPath: f.dbPath, now: () => NOW, fetch: vi.fn() }),
+      resolveOpencodeConsoleOrg("org_a", "example-ws01", { dbPath: f.dbPath, now: () => NOW, fetch: vi.fn() }),
     ).rejects.toThrow(/session for user1@example\.test expired at/)
   })
 
@@ -464,7 +464,7 @@ describe("opencode console sub-account provider", () => {
     const f = track(await makeDb({ accounts: 1 }))
     const provider = { "opencode-go": {} }
     const fetchMock = vi.fn(async () => jsonResponse({ config: { provider } }))
-    const out = await resolveOpencodeConsoleOrg("org_a", "opencode-ws01", {
+    const out = await resolveOpencodeConsoleOrg("org_a", "example-ws01", {
       dbPath: f.dbPath,
       now: () => NOW,
       fetch: fetchMock as unknown as typeof fetch,
@@ -504,7 +504,7 @@ describe("opencode console sub-account provider", () => {
     it("active = the other login: the profile still gets the token of the login that owns its org", async () => {
       const f = track(await makeDb({ accounts: 2, activeId: "acc_2" }))
       const fetchMock = consoleFetch()
-      expect((await run("org_a", "opencode-ws01", f, fetchMock)).credential).toBe(TOKEN)
+      expect((await run("org_a", "example-ws01", f, fetchMock)).credential).toBe(TOKEN)
       expect((await run("org_b", "opencode-ws-b", f, fetchMock)).credential).toBe("st_OTHER_2")
     })
 
@@ -512,14 +512,14 @@ describe("opencode console sub-account provider", () => {
       const f = track(await makeDb({ accounts: 2, activeId: "acc_2" }))
       const fetchMock = consoleFetch()
       // the daemon saw acc_1 while its session was still valid ...
-      await run("org_a", "opencode-ws01", f, fetchMock)
+      await run("org_a", "example-ws01", f, fetchMock)
       await setExpiry(f.dbPath, "acc_1", NOW - 1000)
       fetchMock.mockClear()
-      const err = (await run("org_a", "opencode-ws01", f, fetchMock).catch((e: unknown) => e)) as OpencodeAccountExpiredError
+      const err = (await run("org_a", "example-ws01", f, fetchMock).catch((e: unknown) => e)) as OpencodeAccountExpiredError
       expect(err).toBeInstanceOf(OpencodeAccountExpiredError)
       expect(err).toBeInstanceOf(SubaccountError)
       expect(err.name).toBe("SubaccountError")
-      expect(err.profileId).toBe("opencode-ws01")
+      expect(err.profileId).toBe("example-ws01")
       expect(err.orgId).toBe("org_a")
       expect(err.accounts).toEqual([{ id: "acc_1", email: "user1@example.test", expiresAt: NOW - 1000 }])
       expect(err.message).toContain("user1@example.test")
@@ -534,7 +534,7 @@ describe("opencode console sub-account provider", () => {
     it("owner expired and never seen valid: reports the expired login as the likely owner, not a bare 403", async () => {
       const f = track(await makeDb({ accounts: 2, activeId: "acc_2" }))
       await setExpiry(f.dbPath, "acc_1", NOW - 1000)
-      const err = (await run("org_a", "opencode-ws01", f, consoleFetch()).catch((e: unknown) => e)) as Error
+      const err = (await run("org_a", "example-ws01", f, consoleFetch()).catch((e: unknown) => e)) as Error
       expect(err).toBeInstanceOf(OpencodeAccountExpiredError)
       expect(err.message).toContain("user1@example.test")
       expect(err.message).toContain(new Date(NOW - 1000).toISOString())
@@ -543,13 +543,13 @@ describe("opencode console sub-account provider", () => {
 
     it("no login owns the sub-account: typed error names profile, sub-account and the parent emails tried", async () => {
       const f = track(await makeDb({ accounts: 2, activeId: "acc_2" }))
-      const err = (await run("org_z", "opencode-ws09", f, consoleFetch()).catch((e: unknown) => e)) as OpencodeOrgOwnerNotFoundError
+      const err = (await run("org_z", "example-ws09", f, consoleFetch()).catch((e: unknown) => e)) as OpencodeOrgOwnerNotFoundError
       expect(err).toBeInstanceOf(OpencodeOrgOwnerNotFoundError)
       expect(err).toBeInstanceOf(SubaccountError)
-      expect(err.profileId).toBe("opencode-ws09")
+      expect(err.profileId).toBe("example-ws09")
       expect(err.orgId).toBe("org_z")
       expect(err.tried).toEqual(["user1@example.test", "user2@example.test"])
-      expect(err.message).toMatch(/opencode-ws09/)
+      expect(err.message).toMatch(/example-ws09/)
       expect(err.message).toMatch(/org_z/)
       expect(err.message).toMatch(/user1@example\.test.*user2@example\.test/)
       expect(err.message).toMatch(/log in/i)
@@ -560,8 +560,8 @@ describe("opencode console sub-account provider", () => {
     it("caches each login's org list: a second resolve does not call /api/orgs again", async () => {
       const f = track(await makeDb({ accounts: 2, activeId: "acc_2" }))
       const fetchMock = consoleFetch()
-      await run("org_a", "opencode-ws01", f, fetchMock)
-      await run("org_a", "opencode-ws01", f, fetchMock)
+      await run("org_a", "example-ws01", f, fetchMock)
+      await run("org_a", "example-ws01", f, fetchMock)
       await run("org_b", "opencode-ws-b", f, fetchMock)
       const orgsCalls = fetchMock.mock.calls.filter(c => String(c[0]).endsWith("/api/orgs"))
       expect(orgsCalls.length).toBe(2)
@@ -590,7 +590,7 @@ describe("opencode console sub-account provider", () => {
 
     it("never writes account_state while picking the owner", async () => {
       const f = track(await makeDb({ accounts: 2, activeId: "acc_2" }))
-      await run("org_a", "opencode-ws01", f, consoleFetch())
+      await run("org_a", "example-ws01", f, consoleFetch())
       const specifier = ["node", "sqlite"].join(":")
       const { DatabaseSync } = (await import(specifier)) as typeof import("node:sqlite")
       const db = new DatabaseSync(f.dbPath, { readOnly: true })
@@ -617,13 +617,13 @@ describe("opencode console: a login that needs redoing names the command that fi
 
   it("an expired parent session: the message and details.reauth carry `agentproto auth reauth <profile>`", async () => {
     const f = track(await makeDb({ expiry: NOW - 1000 }))
-    const err = (await resolveOpencodeConsoleOrg("org_a", "opencode-ws01", deps(f)).catch((e: unknown) => e)) as Error
-    expect(err.message).toContain("`agentproto auth reauth opencode-ws01`")
+    const err = (await resolveOpencodeConsoleOrg("org_a", "example-ws01", deps(f)).catch((e: unknown) => e)) as Error
+    expect(err.message).toContain("`agentproto auth reauth example-ws01`")
     expect(err.message).toMatch(/one re-login of the parent account fixes every sub-account/)
     expect(err.message).not.toMatch(/\b403\b/)
     expect(reauthHintOf(err)).toMatchObject({
-      command: "agentproto auth reauth opencode-ws01",
-      profile: "opencode-ws01",
+      command: "agentproto auth reauth example-ws01",
+      profile: "example-ws01",
       source: "opencode-console",
       reason: "expired",
       parent: { id: "acc_1", label: "user1@example.test", expiredAt: NOW - 1000 },
@@ -652,42 +652,42 @@ describe("opencode console: a login that needs redoing names the command that fi
     const fetchMock = vi.fn(async (url: string | URL | Request) =>
       String(url).endsWith("/api/orgs") ? jsonResponse([{ id: "org_other" }]) : jsonResponse({}, 404),
     )
-    const err = (await resolveOpencodeConsoleOrg("org_z", "opencode-ws09", deps(f, fetchMock)).catch(
+    const err = (await resolveOpencodeConsoleOrg("org_z", "example-ws09", deps(f, fetchMock)).catch(
       (e: unknown) => e,
     )) as OpencodeOrgOwnerNotFoundError
     expect(err).toBeInstanceOf(OpencodeOrgOwnerNotFoundError)
     expect(reauthHintOf(err)).toMatchObject({
-      command: "agentproto auth reauth opencode-ws09",
+      command: "agentproto auth reauth example-ws09",
       reason: "missing",
-      profile: "opencode-ws09",
+      profile: "example-ws09",
     })
-    expect(err.message).toContain("agentproto auth reauth opencode-ws09")
+    expect(err.message).toContain("agentproto auth reauth example-ws09")
   })
 
   it("the console rejects the stored session (401/403 on the config fetch): rejected, not a bare 403", async () => {
     const f = track(await makeDb())
     const fetchMock = vi.fn(async () => jsonResponse({ error: "forbidden" }, 403))
-    const err = (await resolveOpencodeConsoleOrg("org_a", "opencode-ws01", deps(f, fetchMock)).catch(
+    const err = (await resolveOpencodeConsoleOrg("org_a", "example-ws01", deps(f, fetchMock)).catch(
       (e: unknown) => e,
     )) as Error
-    expect(reauthHintOf(err)).toMatchObject({ command: "agentproto auth reauth opencode-ws01", reason: "rejected" })
-    expect(err.message).toContain("`agentproto auth reauth opencode-ws01`")
+    expect(reauthHintOf(err)).toMatchObject({ command: "agentproto auth reauth example-ws01", reason: "rejected" })
+    expect(err.message).toContain("`agentproto auth reauth example-ws01`")
     expect(err.message).not.toContain(TOKEN)
   })
 
   it("every login is refused by /api/orgs: rejected with the command", async () => {
     const f = track(await makeDb({ accounts: 2, activeId: "acc_1" }))
     const fetchMock = vi.fn(async () => jsonResponse({ error: "unauthorized" }, 401))
-    const err = (await resolveOpencodeConsoleOrg("org_b", "opencode-ws02", deps(f, fetchMock)).catch(
+    const err = (await resolveOpencodeConsoleOrg("org_b", "example-ws02", deps(f, fetchMock)).catch(
       (e: unknown) => e,
     )) as Error
-    expect(reauthHintOf(err)).toMatchObject({ command: "agentproto auth reauth opencode-ws02", reason: "rejected" })
+    expect(reauthHintOf(err)).toMatchObject({ command: "agentproto auth reauth example-ws02", reason: "rejected" })
   })
 
   it("a failure a re-login cannot fix carries no reauth hint (network down)", async () => {
     const f = track(await makeDb({ accounts: 2, activeId: "acc_1" }))
     const fetchMock = vi.fn(async () => jsonResponse({ error: "boom" }, 500))
-    const err = (await resolveOpencodeConsoleOrg("org_b", "opencode-ws02", deps(f, fetchMock)).catch(
+    const err = (await resolveOpencodeConsoleOrg("org_b", "example-ws02", deps(f, fetchMock)).catch(
       (e: unknown) => e,
     )) as Error
     expect(err).toBeInstanceOf(SubaccountError)

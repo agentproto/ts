@@ -25,11 +25,11 @@ target:
     # Scheduled run: keep only snapshots/latest.json, not one file per run.
     history: false
     # Custom rules (optional): pass an already-parsed object, e.g.
-    #   rules: { version: 1, rules: [{ id: bench, when: { origin: model-bench }, action: close-abandoned }] }
+    #   rules: { version: 1, rules: [{ id: bench, when: { origin: benchmark-harness }, action: close-abandoned }] }
     # Origin policy (the committed default): never close a human's session.
     # `chat-starter`/`vscode` (and any root with no origin and no parent) are
     # FLAG-ONLY; every machine stamp (`cron*`, `routine:*`, `gate`, `workflow`,
-    # `review`, `webhook`, `model-bench*`) and executors (a session with a
+    # `review`, `webhook`, `benchmark-harness*`) and executors (a session with a
     # parentSessionId) stay closeable. A trailing `*` is a prefix wildcard.
     userOrigins: ["chat-starter", "vscode"]
 retry:
@@ -80,7 +80,7 @@ Every action is bounded by the candidate's `origin` (pure `boundByOrigin`,
   `origin` and no `parentSessionId` (a human launched it). A would-be close
   becomes a `needs-input` flag.
 - **Close allowed:** every machine stamp — `cron` / `cron:*`, `routine:*`,
-  `gate`, `workflow`, `review`, `webhook`, `model-bench*` (incl. its smoketest)
+  `gate`, `workflow`, `review`, `webhook`, `benchmark-harness*` (incl. its smoketest)
   — and executors (a session with a `parentSessionId`). `closableOrigins`
   overrides this list.
 

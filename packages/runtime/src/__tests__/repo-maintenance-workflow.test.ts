@@ -1651,7 +1651,7 @@ describe("repo-maintenance maintain workflow — reviewer models come from model
   }
 
   it("passes the resolved role profile (as access.profileRef) and route to every reviewer spawn", async () => {
-    const profile = "opencode-developerws003"
+    const profile = "my-profile"
     const model = "opencode-go/deepseek-v4.1-flash"
     daemonModels = {
       "review.small": { model, profile, route: "opencode-go" },

@@ -63,7 +63,7 @@ the `userOrigins` / `closableOrigins` inputs:
   as a `needs-input` flag with reason `flag (origine utilisateur)`.
 - **Close allowed:** every origin a harness or scheduler stamps — `cron` /
   `cron:*`, `routine:*`, `gate`, `workflow` (step sessions), `review`
-  (reviewer lanes), `webhook`, `model-bench*` (the bench harness and its
+  (reviewer lanes), `webhook`, `benchmark-harness*` (the bench harness and its
   smoketest), `orchestrator` / `orchestrator:*`, `app-service:*` — and executors (a
   session with a `parentSessionId`). Orchestrator and app service owners stamp
   those origins at spawn; display labels are never used as authorization
@@ -130,7 +130,7 @@ plus an optional custom file (`.agentproto/steward-rules.yaml`, or
 version: 1
 rules:
   - id: bench-leftovers
-    when: { origin: "model-bench*", idleMinutes: ">=60" }
+    when: { origin: "benchmark-harness*", idleMinutes: ">=60" }
     action: close-abandoned
     reason: bench harness leftover
   - id: leave-my-research-alone

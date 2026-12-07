@@ -1921,7 +1921,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     section: "wallets",
     label: "Account slot",
     help:
-      "The real auth-profile id this slot points at (e.g. accountSlots.claude-primary = anthropic-sub-hodl), or " +
+      "The real auth-profile id this slot points at (e.g. accountSlots.claude-primary = my-claude-sub), or " +
       "an ordered list of ids (a multi-account slot). Read at each spawn, restart and turnRetry fallback.",
   },
 

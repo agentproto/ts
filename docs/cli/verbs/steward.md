@@ -87,7 +87,7 @@ A rules file is data. First match wins, then the built-in defaults:
 version: 1
 rules:
   - id: bench-leftovers
-    when: { origin: "model-bench*", idleMinutes: ">=60" }
+    when: { origin: "benchmark-harness*", idleMinutes: ">=60" }
     action: close-abandoned
     reason: bench harness leftover
   - id: leave-my-research-alone

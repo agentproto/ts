@@ -1027,11 +1027,11 @@ describe("usage-limit wallet naming", () => {
   it("tags a usage-limit error with the profile (and label) that was billed, once", async () => {
     const { tagLimitErrorWithWallet } = await import("../session-end-reason.js")
     const tagged = tagLimitErrorWithWallet("Go usage limit exceeded", {
-      profileRef: "opencode-ws01",
+      profileRef: "example-ws01",
       label: "opencode console: Ws01",
     })
     expect(tagged).toBe(
-      'Go usage limit exceeded [wallet: profile "opencode-ws01" — opencode console: Ws01]',
+      'Go usage limit exceeded [wallet: profile "example-ws01" — opencode console: Ws01]',
     )
     expect(tagLimitErrorWithWallet(tagged, { profileRef: "other" })).toBe(tagged)
   })

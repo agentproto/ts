@@ -36,7 +36,7 @@ describe("sessions restart keeps the billing route", () => {
       cwd: process.cwd(),
       model: "opencode-go/beam-free",
       route: { gateway: "opencode-go" },
-      accessProfile: { profileRef: "opencode-developerws003", endpoint: "opencode-go", method: "api-key" },
+      accessProfile: { profileRef: "my-profile", endpoint: "opencode-go", method: "api-key" },
       modelPolicy: { allow: ["zero-cost"] },
       parentSessionId: "sess_parent",
       contextContinuity: { mode: "auto", autoCompactAtTokens: 150000 },
@@ -67,13 +67,13 @@ describe("sessions restart keeps the billing route", () => {
   it("changes Zen to Go with model and account in one validated restart", async () => {
     expect(await runSessions([
       "restart", "sess_old", "--model", "opencode-go/beam-free",
-      "--access-profile", "opencode-developerws003",
+      "--access-profile", "my-profile",
     ])).toBe(0)
     expect(httpPostJson).toHaveBeenCalledWith(
       "http://127.0.0.1:18790/sessions/sess_old/restart",
       {
         model: "opencode-go/beam-free",
-        access: { profileRef: "opencode-developerws003" },
+        access: { profileRef: "my-profile" },
         contextContinuity: { mode: "auto", autoCompactAtTokens: 150000 },
       },
       "tok",

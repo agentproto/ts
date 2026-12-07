@@ -49,12 +49,12 @@ function assertNoNetworkSurface(html: string): void {
 
 describe("renderAppUiBuildingHtml under the VS Code webview CSP", () => {
   it("carries no network surface at all", () => {
-    assertNoNetworkSurface(renderAppUiBuildingHtml({ appName: "Model Bench", startedAt: Date.now() }))
+    assertNoNetworkSurface(renderAppUiBuildingHtml({ appName: "Benchmark App", startedAt: Date.now() }))
   })
 
   it("runs its inline script and ticks the elapsed counter with no globals beyond a bare DOM", async () => {
     const startedAt = Date.now() - 5_000
-    const window = render(renderAppUiBuildingHtml({ appName: "Model Bench", startedAt }))
+    const window = render(renderAppUiBuildingHtml({ appName: "Benchmark App", startedAt }))
     const el = () => window.document.getElementById("agentproto-elapsed")
     // The script runs synchronously on parse — already past "elapsed 0s".
     expect(el()?.textContent).toMatch(/^elapsed \d+s$/)
@@ -65,19 +65,19 @@ describe("renderAppUiBuildingHtml under the VS Code webview CSP", () => {
 
   it("shows the app name and, when given one, the build log tail", () => {
     const window = render(
-      renderAppUiBuildingHtml({ appName: "Model Bench", startedAt: Date.now(), logTail: "vite building...\n42%" }),
+      renderAppUiBuildingHtml({ appName: "Benchmark App", startedAt: Date.now(), logTail: "vite building...\n42%" }),
     )
-    expect(window.document.body.textContent).toContain("Model Bench")
+    expect(window.document.body.textContent).toContain("Benchmark App")
     expect(window.document.body.textContent).toContain("vite building")
   })
 
   it("carries the building status marker appPanel.logic.ts polls on", () => {
-    const html = renderAppUiBuildingHtml({ appName: "Model Bench", startedAt: Date.now() })
+    const html = renderAppUiBuildingHtml({ appName: "Benchmark App", startedAt: Date.now() })
     expect(html).toContain('data-agentproto-ui-status="building"')
   })
 
   it("keeps meta refresh as the no-script fallback without adding a fetch surface", () => {
-    const window = render(renderAppUiBuildingHtml({ appName: "Model Bench", startedAt: Date.now() }))
+    const window = render(renderAppUiBuildingHtml({ appName: "Benchmark App", startedAt: Date.now() }))
     const meta = window.document.querySelector('meta[http-equiv="refresh"]')
     expect(meta?.getAttribute("content")).toMatch(/^\d+$/)
   })
@@ -86,26 +86,26 @@ describe("renderAppUiBuildingHtml under the VS Code webview CSP", () => {
 describe("renderAppUiErrorHtml under the VS Code webview CSP", () => {
   it("carries no network surface at all", () => {
     assertNoNetworkSurface(
-      renderAppUiErrorHtml({ appName: "Model Bench", message: "ui bundle is missing", detailPath: "/tmp/x/index.html" }),
+      renderAppUiErrorHtml({ appName: "Benchmark App", message: "ui bundle is missing", detailPath: "/tmp/x/index.html" }),
     )
   })
 
   it("never auto-refreshes — a failed build must not be retried on a timer", () => {
-    const window = render(renderAppUiErrorHtml({ appName: "Model Bench", message: "boom" }))
+    const window = render(renderAppUiErrorHtml({ appName: "Benchmark App", message: "boom" }))
     expect(window.document.querySelector('meta[http-equiv="refresh"]')).toBeNull()
   })
 
   it("carries no building-status marker", () => {
-    const html = renderAppUiErrorHtml({ appName: "Model Bench", message: "boom" })
+    const html = renderAppUiErrorHtml({ appName: "Benchmark App", message: "boom" })
     expect(html).not.toContain('data-agentproto-ui-status="building"')
   })
 
   it("renders the message, the detail path, and a log tail as visible text, never as raw JSON", () => {
     const window = render(
       renderAppUiErrorHtml({
-        appName: "Model Bench",
-        message: 'could not read app "@acme/model-bench"\'s ui html',
-        detailPath: "/Users/x/apps/model-bench/.agentproto/ui/index.html",
+        appName: "Benchmark App",
+        message: 'could not read app "@acme/benchmark-harness"\'s ui html',
+        detailPath: "/Users/x/apps/benchmark-harness/.agentproto/ui/index.html",
         logTail: "Error: ENOENT: no such file or directory",
       }),
     )

@@ -21,6 +21,25 @@ const plan = resolveUsagePlan("pr-fix", { freeLocalInUse: 0 })
 // plan.spawn is the complete agent_start input
 ```
 
+### Auth slots
+
+The shipped candidates bill through account slots, never a concrete profile
+id: `slot:opencode-go` and `slot:opencode-zen`. Both slots must exist in the
+daemon's `accountSlots` config, each mapped to the operator's own auth
+profiles, or a spawn resolving through them fails. A neutral example:
+
+```json
+{
+  "accountSlots": {
+    "opencode-go": ["my-go-profile"],
+    "opencode-zen": ["my-zen-profile"]
+  }
+}
+```
+
+A slot may also be an ordered list of profiles; the first healthy, eligible
+account wins.
+
 House rules enforced by the resolver:
 
 - Sensitive usages (`deploy`) never resolve to a free model and refuse a
