@@ -259,6 +259,8 @@ export function createJuryRunner(deps: JuryRunnerDeps): JuryRunner {
       request,
       ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
       sessionIds: [],
+      // A resumed run already spent what its replayed rounds cost.
+      spentUsd: journal.turns.reduce((sum, t) => sum + ((t.meta?.cost as { usd?: number } | undefined)?.usd ?? 0), 0),
       roundsCompleted: journal.turns.filter((t) => t.meta?.kind === "round-end").length,
       journalPath,
       ...(resumed ? { resumed: true } : {}),

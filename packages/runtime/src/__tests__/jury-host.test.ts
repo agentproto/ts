@@ -263,7 +263,10 @@ describe("jury host — child juror sessions", () => {
     // A new daemon: same state dir, jurors that answer now.
     const fresh = setup({ a: { blind: 3 }, b: { blind: 3 }, c: { blind: 4, debate: 3 } })
     const runner2 = createJuryRunner({ stateDir: hang.stateDir, host: fresh.host, loadFile: async () => parseJuriesFile({}) })
-    const resumed = await settled(runner2, await runner2.start({ resume: started.juryId }))
+    const priorSpent = journal.reduce((n, l) => n + (JSON.parse(l).meta?.cost?.usd ?? 0), 0)
+    const resumedStart = await runner2.start({ resume: started.juryId })
+    expect(resumedStart.spentUsd).toBe(priorSpent)
+    const resumed = await settled(runner2, resumedStart)
     expect(resumed.status).toBe("done")
     expect(resumed.resumed).toBe(true)
     expect((resumed.report as JuryReport).status).toBe("consensus")
