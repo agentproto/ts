@@ -42,7 +42,8 @@ import {
 import type { SeatHost } from "./conversation-seat-host.js"
 import { createFileJournal } from "./jury-runner.js"
 
-export const defaultConversationStateDir = (): string => join(homedir(), ".agentproto", "conversations")
+export const defaultConversationStateDir = (): string =>
+  join(process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"), "conversations")
 
 export type ConversationRunStatus = "running" | "open" | "done" | "failed" | "cancelled" | "interrupted"
 

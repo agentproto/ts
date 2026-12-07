@@ -17,7 +17,7 @@ import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { createSeatHost } from "../conversation-seat-host.js"
-import { createConversationRunner, createFloorRule, type ConversationRun, type ConversationRunner } from "../conversation-runner.js"
+import { createConversationRunner, createFloorRule, defaultConversationStateDir, type ConversationRun, type ConversationRunner } from "../conversation-runner.js"
 import { registerConversationTools } from "../conversation-tools.js"
 import { createFileJournal } from "../jury-runner.js"
 
@@ -314,6 +314,19 @@ describe("one daemon file journal for both schedulers", () => {
       expect(createMemoryJournal().kind).toBe("memory")
     } finally {
       await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("state directory", () => {
+  it("follows AGENTPROTO_HOME, so a test daemon never writes into the main state", () => {
+    const prev = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = join(home, "other-home")
+    try {
+      expect(defaultConversationStateDir()).toBe(join(home, "other-home", "conversations"))
+    } finally {
+      if (prev === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prev
     }
   })
 })
