@@ -618,7 +618,7 @@ export async function c13Usage(ctx) {
   return pass(evidence)
 }
 
-const AUTH_ERROR = /(401|403|unauthori[sz]ed|authenticat|invalid.{0,20}(api.?key|key|token|credential)|api.?key|permission denied|forbidden|credential)/i
+const AUTH_ERROR = /(401|403|unauthori[sz]ed|authenticat|invalid.{0,20}(api.?key|key|token|credential)|api.?key|permission denied|forbidden|credential|user not found)/i
 
 export async function c14BadCredential(ctx) {
   if (!ctx.lane.badAuth) return { status: "skipped", reason: "no way to inject a per-session wrong credential for this lane" }
