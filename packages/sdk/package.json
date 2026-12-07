@@ -154,7 +154,7 @@
     "@agentproto/workflow-runtime": "workspace:*",
     "@types/node": "^25.9.12",
     "rollup": "4.69.1",
-    "rollup-plugin-dts": "^6",
+    "rollup-plugin-dts": "^6.5.1",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"
