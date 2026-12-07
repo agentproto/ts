@@ -192,6 +192,8 @@ export const StepHeader = z.strictObject({
   understands: z.string().max(300).optional(),
   writes: z.array(Write).default([]),
   prompt: z.string().max(8000).nullable().default(null),
+  /** Text write that receives the completed prompt inside the card when the host cannot drop a draft. */
+  prompt_write: Slug.optional(),
   blocks: z.array(BlockRef).default([]),
   agent_instruction: z.string().optional(),
   agent_instruction_after_write: z.string().optional(),

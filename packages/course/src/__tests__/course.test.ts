@@ -73,6 +73,10 @@ describe("authoring rules", () => {
   it("R2: a required write needs agent_instruction_after_write", () => {
     expect(codes(lint((s) => s.edit("etapes/02-write-rule.mdx", (t) => t.replace(/agent_instruction_after_write:.*\n/, ""))))).toContain("R2")
   })
+  it("prompt_write must name a text write of the step", () => {
+    expect(codes(lint((s) => s.edit("etapes/02-write-rule.mdx", (t) => t.replace("prompt: null", "prompt_write: rule"))))).toEqual([])
+    expect(codes(lint((s) => s.edit("etapes/02-write-rule.mdx", (t) => t.replace("prompt: null", "prompt_write: ghost"))))).toContain("reference")
+  })
   it("R4: a blocking control needs a hint", () => {
     expect(codes(lint((s) => s.edit("etapes/03-check-total.mdx", (t) => t.replace(/    hints:\n      - Recompute the share of one person.\n/, ""))))).toContain("R4")
   })

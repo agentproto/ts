@@ -97,8 +97,12 @@ export function lintCourse(course: LoadedCourse): Issue[] {
       if (h.prompt !== null && !frames.includes(h.prompt)) err("R1", "a step with a required write: prompt must be null or exactly the empty frame of a write")
       if (!h.agent_instruction_after_write) err("R2", "a step with a required write needs agent_instruction_after_write")
     }
-    // R3
-    if (h.writes.some((w) => w.type === "drawing" && w.required) && controls.some((c) => c.type === "judge")) err("R3", "a required drawing cannot be judged")
+    // prompt_write names a text write (R1 and R2 then apply when it is required)
+    if (h.prompt_write !== undefined) {
+      const w = writes.get(h.prompt_write)
+      if (!w) err("reference", `prompt_write "${h.prompt_write}" is not a write of the step`)
+      else if (w.type !== "text") err("reference", `prompt_write "${h.prompt_write}" must be a text write`)
+    }
     // R5
     if (h.led_by === "agent" && !h.agent_instruction) err("R5", "led_by agent requires agent_instruction")
 
