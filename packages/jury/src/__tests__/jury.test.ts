@@ -258,6 +258,14 @@ describe("variants", () => {
     expect(report.status).toBe("partial")
   })
 
+  it("tells jurors that only the parts are quotable, not the context", async () => {
+    const port = fakePort({ "juror-a": () => blindOf(3), "juror-b": () => blindOf(3) })
+    const request = makeRequest(["juror-a", "juror-b"])
+    request.subject.context = "some background"
+    await runJury(request, { juror: port })
+    expect(port.calls[0]?.prompt).toContain("do not quote it): some background")
+  })
+
   it("does not leak abort listeners across calls", async () => {
     const proto = EventTarget.prototype
     const add = proto.addEventListener

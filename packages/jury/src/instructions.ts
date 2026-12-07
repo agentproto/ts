@@ -13,7 +13,7 @@ function criterionText(c: Criterion): string {
 
 export function subjectBlock(req: ResolvedJuryRequest): string {
   const out = [`Subject: ${req.subject.title}`]
-  if (req.subject.context) out.push(`Context: ${req.subject.context}`)
+  if (req.subject.context) out.push(`Context (background only, not part of the subject: do not quote it): ${req.subject.context}`)
   for (const p of req.subject.parts) {
     const head = `--- part ${p.id}${p.label ? ` (${p.label})` : ""} ---`
     out.push(p.kind === "text" ? `${head}\n${p.text}` : `${head}\n[${p.kind} at ${p.path} — open it from the working directory]`)
