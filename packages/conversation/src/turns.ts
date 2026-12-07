@@ -665,39 +665,39 @@ export async function createConversation(request: ConversationRequest, deps: Con
     },
   }
 
+  // A rejected close stays cached on purpose: a close that failed midway must not be retried,
+  // a retry could write the `stop` turn twice.
   async function doClose(): Promise<ConversationReport> {
-    {
-      if (pending) await retract(takePending(pending.proposalId), "withdrawn")
-      if (interrupted) stopReason = "interrupted"
-      else if (!stopReason) stopReason = "caller-closed"
-      if (!interrupted) {
-        await append(SYSTEM, "", { kind: "stop", stopReason, durationMs: elapsed() - elapsedBefore })
-      }
-      const byParticipant: Record<string, ParticipantCost> = {}
-      let total = emptyCost()
-      for (const [id, c] of costBy) {
-        byParticipant[id] = c
-        total = addCost(total, c)
-      }
-      closedReport = {
-        status: interrupted ? "interrupted" : "done",
-        stopReason,
-        thread: [...thread],
-        cost: { byParticipant, total, durationMs: elapsed() },
-        traces: {
-          sessionIds: Object.fromEntries(sessions),
-          transcriptPaths: Object.fromEntries(transcripts),
-          fingerprint,
-          protocolVersion: PROTOCOL_VERSION,
-        },
-        dropped: [...dropped],
-        recipients,
-        turnsByParticipant: spokenBefore(),
-        ...(journal.location ? { journal: journal.location } : {}),
-        resumed,
-      }
-      return closedReport
+    if (pending) await retract(takePending(pending.proposalId), "withdrawn")
+    if (interrupted) stopReason = "interrupted"
+    else if (!stopReason) stopReason = "caller-closed"
+    if (!interrupted) {
+      await append(SYSTEM, "", { kind: "stop", stopReason, durationMs: elapsed() - elapsedBefore })
     }
+    const byParticipant: Record<string, ParticipantCost> = {}
+    let total = emptyCost()
+    for (const [id, c] of costBy) {
+      byParticipant[id] = c
+      total = addCost(total, c)
+    }
+    closedReport = {
+      status: interrupted ? "interrupted" : "done",
+      stopReason,
+      thread: [...thread],
+      cost: { byParticipant, total, durationMs: elapsed() },
+      traces: {
+        sessionIds: Object.fromEntries(sessions),
+        transcriptPaths: Object.fromEntries(transcripts),
+        fingerprint,
+        protocolVersion: PROTOCOL_VERSION,
+      },
+      dropped: [...dropped],
+      recipients,
+      turnsByParticipant: spokenBefore(),
+      ...(journal.location ? { journal: journal.location } : {}),
+      resumed,
+    }
+    return closedReport
   }
 
   function takePending(proposalId: string): Pending {
