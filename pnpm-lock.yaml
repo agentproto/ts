@@ -2704,6 +2704,9 @@ importers:
       '@agentproto/driver':
         specifier: workspace:*
         version: link:../driver/core
+      '@agentproto/jury':
+        specifier: workspace:*
+        version: link:../jury
       '@agentproto/telemetry':
         specifier: workspace:*
         version: link:../telemetry
