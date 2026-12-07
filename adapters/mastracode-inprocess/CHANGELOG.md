@@ -1,5 +1,12 @@
 # @agentproto/adapter-mastracode-inprocess
 
+## 0.6.11
+
+### Patch Changes
+
+- Updated dependencies [af78dae]
+  - @agentproto/model-catalog@0.17.4
+
 ## 0.6.10
 
 ### Patch Changes

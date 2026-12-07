@@ -1,5 +1,24 @@
 # @agentproto/cli
 
+## 1.43.1
+
+### Patch Changes
+
+- c921665: `POST /sessions/:id/restart` (and so `agentproto sessions restart <id>`) now restarts a session the daemon's in-memory registry no longer holds, from its disk sidecar (`sessions/<id>/index.json`) and the conversation link index, instead of answering "no session found". The adapter conversation is resumed. The sidecar now also records the spawn settings a restart needs (posture, effort, harness, context profile and continuity, access profile reference, keep-alive, command sandbox, permission hold, prompt allow-list, adapter conversation id and config dir, and the mount names only, never their env or header values). The response carries `coldRestore: { from: "disk", notRestored: [...] }` naming what the disk could not give back (mounts always; the other settings for a sidecar written before this change), and the CLI prints it. A session on disk with no recorded conversation id answers `409 cold_session_not_resumable`; a session unknown everywhere still answers 404.
+- Updated dependencies [af78dae]
+- Updated dependencies [0b08d37]
+- Updated dependencies [1a092d4]
+- Updated dependencies [6a8970b]
+- Updated dependencies [aed5434]
+  - @agentproto/model-catalog@0.17.4
+  - @agentproto/sandbox-computer@0.9.0
+  - @agentproto/apps@0.29.2
+  - @agentproto/worktree@0.25.1
+  - @agentproto/inference-endpoint@1.0.13
+  - @agentproto/sandbox-box@0.2.50
+  - @agentproto/sandbox-e2b@0.12.1
+  - @agentproto/sandbox-instabox@0.2.17
+
 ## 1.43.0
 
 ### Minor Changes

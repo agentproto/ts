@@ -1,5 +1,16 @@
 # @agentproto/sandbox-computer
 
+## 0.9.0
+
+### Minor Changes
+
+- 6a8970b: Add `retainOnLastStop`: when the last attached session stops, suspend the computer instead of deleting it, so a later connect resumes the same box. Off by default. README: the reference controller keeps the API id stable across resume. The handle returned by `connect()` honours it as well, so a reconnected session that is the last to stop suspends the box.
+
+### Patch Changes
+
+- 0b08d37: In `daemonRoute` mode, fail the boot right after the box is running when the controller published no host port for the daemon's guest port (a template such as `node` or `base` publishes none). Before, the install ran, the daemon reported healthy, and then every relayed request answered `404 no daemon port published`, which surfaced as an opaque session kill; the error now names the cause and the box is reclaimed.
+  - @agentproto/sandbox@1.0.9
+
 ## 0.8.8
 
 ### Patch Changes

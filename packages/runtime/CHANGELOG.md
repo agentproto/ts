@@ -1,5 +1,25 @@
 # @agentproto/runtime
 
+## 6.13.0
+
+### Minor Changes
+
+- c921665: `POST /sessions/:id/restart` (and so `agentproto sessions restart <id>`) now restarts a session the daemon's in-memory registry no longer holds, from its disk sidecar (`sessions/<id>/index.json`) and the conversation link index, instead of answering "no session found". The adapter conversation is resumed. The sidecar now also records the spawn settings a restart needs (posture, effort, harness, context profile and continuity, access profile reference, keep-alive, command sandbox, permission hold, prompt allow-list, adapter conversation id and config dir, and the mount names only, never their env or header values). The response carries `coldRestore: { from: "disk", notRestored: [...] }` naming what the disk could not give back (mounts always; the other settings for a sidecar written before this change), and the CLI prints it. A session on disk with no recorded conversation id answers `409 cold_session_not_resumable`; a session unknown everywhere still answers 404.
+
+### Patch Changes
+
+- c5f0c0c: Cron `prompt-session` jobs no longer fail when two jobs target the same session within the same few milliseconds. If `sendPrompt` reports the session is mid-turn after the busy flag was read as idle, the tick is now parked in the session's prompt queue (same as a tick that lands on a busy session) instead of erroring and counting toward auto-pause.
+- 1a092d4: Maintenance reliability (follow-up to the worktree-gc / maintain-workflow / cron catch-up change): the repo-maintenance app's maintain workflow entry now runs its pre-flight probe turn from the review-root probe directory, so the app package is bumped alongside `@agentproto/runtime`.
+- 1a092d4: Maintenance reliability. `POST /worktrees/gc` accepts `wait: false` and answers 202 with a `jobId` at once; poll `GET /worktrees/gc/jobs/:id` (same job registry as the `worktree_gc` MCP tool), so a caller with a hard request deadline no longer loses a large repo's run. The maintain workflow's pre-flight probe turn now runs in an empty directory under the review root that the app boundary allows read-only, instead of the bare OS tmp dir, which was refused with `app_boundary_cwd_outside` and failed the whole run. A recurring `command` / `tool` cron job whose slot passed while the daemon was down now fires once after restart instead of skipping to its next slot (window 14 days; the persisted `catchUp` / `catchUpWindowMs` job fields can force or disable it, they are not yet exposed by `cron_create` / `cron_update`).
+- Updated dependencies [af78dae]
+- Updated dependencies [1a092d4]
+  - @agentproto/model-catalog@0.17.4
+  - @agentproto/apps@0.29.2
+  - @agentproto/providers-store@0.4.14
+  - @agentproto/mcp-app-host@0.2.3
+  - @agentproto/sandbox@1.0.9
+  - @agentproto/inference-endpoint@1.0.13
+
 ## 6.12.0
 
 ### Minor Changes
