@@ -27,8 +27,8 @@ import type { EventRing } from "./event-ring.js"
 import type { AgentAdapterResolver } from "./http-server.js"
 import { spawnAgentSession, cleanAgentLines, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "./session-spawn.js"
 import { monitorSessionWait } from "./orchestration-tools.js"
-import { getHarnessPreset, type HarnessPreset } from "./harness-preset-store.js"
-import { getUserPreset, type UserPreset } from "./user-presets.js"
+import type { HarnessPreset } from "./harness-preset-store.js"
+import type { UserPreset } from "./user-presets.js"
 import type { ReviewerRunResult, ReviewerSessionHost } from "./review-runner.js"
 import { parseAgentLaneReport, type LaneFallback, type LaneRecovery, type LaneSharedExecution } from "@agentproto/review"
 import {
@@ -37,7 +37,6 @@ import {
   RECOVERY_MIN_EVIDENCE_CHARS,
   RECOVERY_STEP_MAX_MS,
   RECOVERY_STEP_MIN_MS,
-  analyzeReviewerTranscript,
   boundEvidence,
   boundText,
   buildFollowUpPrompt,
@@ -51,7 +50,28 @@ import {
 } from "./review-verdict-recovery.js"
 import { getAuthProfile, type AuthProfile } from "@agentproto/auth"
 import { shareKeyOf } from "./review-execution-share.js"
-import { openEventRecords } from "./events-jsonl-reader.js"
+import {
+  clip,
+  createWalletCooldowns,
+  isRetryableTurnError,
+  openRouterHits,
+  readSessionTurn,
+  resolveReviewerPreset,
+  reviewerModel,
+  reviewerProfileRef,
+  WALLET_EXHAUSTED_COOLDOWN_MS,
+  WALLET_RATE_LIMIT_COOLDOWN_MS,
+} from "./session-host-shared.js"
+
+// Re-exported: these used to live here and are imported from this module.
+export {
+  isRetryableTurnError,
+  resolveReviewerPreset,
+  reviewerModel,
+  reviewerProfileRef,
+  WALLET_EXHAUSTED_COOLDOWN_MS,
+  WALLET_RATE_LIMIT_COOLDOWN_MS,
+}
 
 export interface DaemonReviewerHostDeps {
   registry: SessionsRegistry
@@ -94,58 +114,6 @@ export interface ReviewRecoveryConfig {
 export const DEFAULT_LANE_RETRIES = 1
 const MAX_LANE_RETRIES = 5
 
-/** An errored turn whose text says the retry cannot help: bad credentials, an
- *  exhausted quota, an unknown model. Everything else that ends a turn in
- *  `error` — a dropped socket, a 5xx, an overloaded provider, or an error with
- *  no text at all — is worth one more attempt. */
-const PERMANENT_ERROR_RE =
-  /\b(401|403|404)\b|unauthori[sz]ed|forbidden|authentication|invalid[^.]{0,20}(api[ -]?key|credential|token|model)|usage limit|quota|insufficient|billing|model[^.]{0,30}not (found|supported)/i
-
-export function isRetryableTurnError(message: string | undefined): boolean {
-  return !message || !PERMANENT_ERROR_RE.test(message)
-}
-
-/** How long to wait for the transcript writer's async flush to land a `turn-end` record. */
-const TRANSCRIPT_FLUSH_WAIT_MS = 3_000
-const TRANSCRIPT_POLL_MS = 50
-
-const clip = (text: string, max = 300): string => {
-  const one = text.replace(/\s+/g, " ").trim()
-  return one.length > max ? `${one.slice(0, max)}…` : one
-}
-
-/** Cooldown before a profile whose wallet a provider declared EMPTY is worth
- *  spawning against again. A spent usage limit / quota / balance does not
- *  refill mid-run; a rate limit does, quickly. */
-export const WALLET_EXHAUSTED_COOLDOWN_MS = 15 * 60_000
-export const WALLET_RATE_LIMIT_COOLDOWN_MS = 60_000
-
-/** An error saying the AUTH PROFILE's wallet is empty — the next spawn
- *  against the same profile fails the same way, so skip it (let the lane's
- *  `fallbackPresets` chain advance) instead of burning a process + a
- *  transcript dir on a reviewer that cannot run. Narrower than
- *  {@link PERMANENT_ERROR_RE}: this is not "don't retry the turn", it is
- *  "don't touch this wallet again for a while". */
-const WALLET_EXHAUSTED_RE =
-  /usage limit (reached|exceeded)|quota exceeded|insufficient(?: [a-z]+){0,2} (credit|balance|funds)|rate limit exceeded/i
-const RATE_LIMIT_RE = /rate limit exceeded/i
-
-/** The auth profile a resolved preset would spawn under — harness presets
- *  put it in `access.profileRef` directly; user presets nest it in their own
- *  `access.profileRef`. */
-export function reviewerProfileRef(fields: Pick<SpawnAgentSessionInput, "access" | "preset">): string | undefined {
-  const userPreset = fields.preset as UserPreset | undefined
-  return fields.access?.profileRef ?? userPreset?.access?.profileRef
-}
-
-/** The model a resolved preset would run — the spawn `model` when the preset
- *  carried one (harness presets project `defaultModel` into it), else the
- *  user preset's own. */
-export function reviewerModel(fields: Pick<SpawnAgentSessionInput, "model" | "preset">): string | undefined {
-  const userPreset = fields.preset as UserPreset | undefined
-  return fields.model ?? userPreset?.model
-}
-
 interface AttemptOutcome {
   result: ReviewerRunResult
   /** The reviewer's turn ended in a transient error — another attempt may succeed. */
@@ -158,8 +126,6 @@ interface AttemptOutcome {
   fallbackable: boolean
 }
 
-const OPENROUTER_RE = /openrouter/i
-
 /** Fail closed: a review lane must never bill OpenRouter (pay-per-token
  *  credit). Returns a human-readable refusal when the resolved lane would
  *  route there — via the model id, the preset, or the auth profile's billing
@@ -169,44 +135,11 @@ export async function reviewerOpenRouterViolation(
   spawnFields: Pick<SpawnAgentSessionInput, "adapter" | "model" | "access" | "preset">,
   lookup: (id: string) => Promise<AuthProfile | undefined> = getAuthProfile,
 ): Promise<string | undefined> {
-  const model = reviewerModel(spawnFields)
-  const profileRef = reviewerProfileRef(spawnFields)
-  let profile: AuthProfile | undefined
-  if (profileRef) {
-    try {
-      profile = await lookup(profileRef)
-    } catch (err) {
-      // Can't prove the billing endpoint: refuse rather than guess.
-      return `review lane refused: could not read auth profile '${profileRef}' to verify it does not bill OpenRouter (${err instanceof Error ? err.message : String(err)}).`
-    }
-  }
-  const hits: string[] = []
-  if (OPENROUTER_RE.test(presetId)) hits.push(`preset '${presetId}'`)
-  if (model && OPENROUTER_RE.test(model)) hits.push(`model '${model}'`)
-  if (profileRef && OPENROUTER_RE.test(profileRef)) hits.push(`auth profile '${profileRef}'`)
-  if (profile && OPENROUTER_RE.test(profile.endpoint)) hits.push(`auth profile '${profile.id}' (billing endpoint '${profile.endpoint}')`)
+  const { hits, error } = await openRouterHits(presetId, spawnFields, lookup)
+  // Can't prove the billing endpoint: refuse rather than guess.
+  if (error) return `review lane refused: ${error}`
   if (hits.length === 0) return undefined
   return `review lane refused: ${hits.join(", ")} would bill OpenRouter, which is disabled for code reviews. Use a different preset (e.g. opencode-default-go, or a Claude-subscription preset such as claude-team).`
-}
-
-/** Resolve a lane's `preset` to spawn fields — harness preset first, then a
- *  user preset. `undefined` when neither store knows the id. */
-export async function resolveReviewerPreset(
-  preset: string,
-  lookups: Pick<DaemonReviewerHostDeps, "getHarnessPreset" | "getUserPreset"> = {},
-): Promise<Pick<SpawnAgentSessionInput, "adapter" | "model" | "access" | "preset"> | undefined> {
-  const harness = await (lookups.getHarnessPreset ?? getHarnessPreset)(preset)
-  if (harness) {
-    return {
-      adapter: harness.harnessSlug,
-      ...(harness.defaultModel !== undefined ? { model: harness.defaultModel } : {}),
-      ...(harness.profileRef !== undefined ? { access: { profileRef: harness.profileRef } } : {}),
-    }
-  }
-  const user = await (lookups.getUserPreset ?? getUserPreset)(preset)
-  const adapter = user?.harness ?? user?.adapter
-  if (user && adapter) return { adapter, preset: user }
-  return undefined
 }
 
 const stableStringify = (value: unknown): string =>
@@ -240,56 +173,12 @@ export function createDaemonReviewerHost(deps: DaemonReviewerHostDeps): Reviewer
   const maxRetries = Math.min(MAX_LANE_RETRIES, Math.max(0, Math.floor(deps.laneRetries ?? DEFAULT_LANE_RETRIES)))
   const now = deps.now ?? Date.now
 
-  /** Cooldown key → `{ until, error }`: a wallet a provider has already
-   *  declared empty (or a model it is currently rate-limiting). Two key
-   *  shapes, deliberately: `${profileRef}` for wallet exhaustion — a spent
-   *  usage limit / quota / insufficient balance drains the WHOLE profile —
-   *  and `${profileRef}::${model}` for a rate limit, which is per MODEL:
-   *  several free models share one profile on purpose (opencode-zen-free's
-   *  mimo/step5/nemotron), and a lane chain falls back ACROSS them, so a
-   *  rate limit on one must not skip its siblings. Per HOST instance — the
-   *  daemon builds one host for its singleton review runner (`index.ts`), so
-   *  this map is shared across every review lane and every review run in the
-   *  process. Entries expire by `until`; keys are bounded by the auth store
-   *  × the models lanes actually run, so the map cannot grow without limit. */
-  const exhaustedProfiles = new Map<string, { until: number; error: string }>()
-
-  /** A failed attempt whose error says the wallet is empty (or the model is
-   *  rate-limited) → cool the right key down so later lanes skip it. No-op
-   *  for a failure with no profile behind it, or one whose text isn't
-   *  wallet-shaped. */
-  const noteWalletExhausted = (profileRef: string | undefined, model: string | undefined, error: string | undefined) => {
-    if (!profileRef || !error || !WALLET_EXHAUSTED_RE.test(error)) return
-    const rateLimited = RATE_LIMIT_RE.test(error)
-    const key = rateLimited ? `${profileRef}::${model ?? ""}` : profileRef
-    const cooldownMs = rateLimited ? WALLET_RATE_LIMIT_COOLDOWN_MS : WALLET_EXHAUSTED_COOLDOWN_MS
-    exhaustedProfiles.set(key, { until: now() + cooldownMs, error: clip(error) })
-  }
-
-  /** The live cooldown on `key`, if any — expired entries are dropped here,
-   *  so a profile/model is tried again the moment its cooldown ends. */
-  const cooldownFor = (key: string | undefined): { until: number; error: string } | undefined => {
-    if (!key) return undefined
-    const hit = exhaustedProfiles.get(key)
-    if (!hit) return undefined
-    if (hit.until <= now()) {
-      exhaustedProfiles.delete(key)
-      return undefined
-    }
-    return hit
-  }
-
-  /** The cooldown blocking THIS attempt, if any: the whole profile first
-   *  (wallet drained), then this profile's MODEL bucket (rate limit). */
-  const blockedCooldown = (
-    profileRef: string | undefined,
-    model: string | undefined,
-  ): { until: number; error: string; perModel: boolean } | undefined => {
-    const whole = cooldownFor(profileRef)
-    if (whole) return { ...whole, perModel: false }
-    const perModel = cooldownFor(profileRef === undefined ? undefined : `${profileRef}::${model ?? ""}`)
-    return perModel ? { ...perModel, perModel: true } : undefined
-  }
+  /** Wallet cooldowns (see `createWalletCooldowns`): per HOST instance — the
+   *  daemon builds one host for its singleton review runner, so the book is
+   *  shared across every review lane and run in the process. */
+  const cooldowns = createWalletCooldowns(now)
+  const noteWalletExhausted = cooldowns.note
+  const blockedCooldown = cooldowns.blocked
 
   const readLines = (sessionId: string): string[] => {
     const lines: string[] = []
@@ -447,31 +336,11 @@ export function createDaemonReviewerHost(deps: DaemonReviewerHostDeps): Reviewer
     | { state: "recovered"; recovery: LaneRecovery }
     | { state: "unrecovered"; recovery: LaneRecovery }
 
-  /** The reviewer's typed transcript (`events.jsonl`) for its latest turn,
-   *  or `undefined` when provenance cannot be established — no transcript
-   *  file, or no `turn-end` record yet (the writer flushes asynchronously, so
-   *  it is polled briefly, never past the deadline or a cancel). */
-  const readTranscript = async (
+  const readTranscript = (
     sessionId: string,
     deadline: number,
     signal: AbortSignal | undefined,
-  ): Promise<ReviewerTranscript | undefined> => {
-    const path = registry.get(sessionId)?.eventsPath
-    if (!path) return undefined
-    const until = Math.min(deadline, Date.now() + TRANSCRIPT_FLUSH_WAIT_MS)
-    for (;;) {
-      try {
-        const records: Record<string, unknown>[] = []
-        for await (const rec of await openEventRecords(path, 0)) records.push(rec)
-        const transcript = analyzeReviewerTranscript(records)
-        if (transcript.turnEnded) return transcript
-      } catch {
-        // not on disk yet
-      }
-      if (signal?.aborted || Date.now() >= until) return undefined
-      await new Promise((resolve) => setTimeout(resolve, TRANSCRIPT_POLL_MS))
-    }
-  }
+  ): Promise<ReviewerTranscript | undefined> => readSessionTurn(registry, sessionId, deadline, signal)
 
   /** The verdict file is checked here — at turn end, while the reviewer
    *  session is still alive. Valid ⇒ nothing to do. Otherwise, all inside the

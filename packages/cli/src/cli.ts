@@ -61,6 +61,7 @@ import { runBranch } from "./commands/branch.js"
 import { runPolicy } from "./commands/policy.js"
 import { runWorkflow } from "./commands/workflow.js"
 import { runReview } from "./commands/review.js"
+import { runJury } from "./commands/jury.js"
 import { runMaintain } from "./commands/maintain.js"
 import { runSteward } from "./commands/steward.js"
 import { runTask } from "./commands/task.js"
@@ -194,6 +195,10 @@ Usage:
                        run a REVIEW.md binding; exit 0 pass / 1 block / 2 incomplete / 3 could not run
   agentproto review    verify [<attestation|dir>] [--if-exported]   verify an exported attestation
   agentproto review    init [--ci github]   scaffold REVIEW.md + pre-push hook (+ Actions shim)
+  agentproto jury      run --request <file.json> [--jury <name>] [--wait] [--json]
+                       run a jury (blind scores, reveal, bounded debate); --resume <juryId> continues one
+  agentproto jury      status [<juryId>] [--json]   read one run, or list recent runs
+  agentproto jury      cancel <juryId> [--json]     stop a running jury (kills its juror sessions)
   agentproto workflow  start --workflow-id <id> --stages-json <json|@file> [--cwd <dir>] [--json]
   agentproto workflow  run-file <path> [--input-json <json|@file>] [--cwd <dir>] [--json]
   agentproto workflow  status <runId> [--json]
@@ -325,6 +330,7 @@ const VERBS = new Set([
   "policy",
   "workflow",
   "review",
+  "jury",
   "maintain",
   "steward",
   "task",
@@ -474,6 +480,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return runPolicy(rest)
     case "review":
       return runReview(rest)
+    case "jury":
+      return runJury(rest)
     case "workflow":
       return runWorkflow(rest)
     case "maintain":

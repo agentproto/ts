@@ -354,6 +354,10 @@ import { createReviewRunner } from "./review-runner.js"
 import { createReviewLedger } from "./review-ledger.js"
 import { createDaemonReviewerHost } from "./review-reviewer-host.js"
 import { registerReviewTools, reviewLedgerView } from "./review-tools.js"
+import { createJurorHost } from "./jury-juror-host.js"
+import { createJuryRunner, defaultJuryStateDir } from "./jury-runner.js"
+import { loadJuriesFile, DEFAULT_MAX_CONCURRENT_PER_PROFILE } from "./jury-config.js"
+import { registerJuryTools } from "./jury-tools.js"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { withDeferredTools } from "./deferred-tools.js"
 export { resolveDeferredToolsGatewayOption, type DeferredToolsConfig } from "./deferred-tools.js"
@@ -700,6 +704,13 @@ export type { GhRunner, PrLookupErrorCode } from "./review-pr.js"
 export { createDaemonReviewerHost, resolveReviewerPreset } from "./review-reviewer-host.js"
 export type { DaemonReviewerHostDeps } from "./review-reviewer-host.js"
 export { registerReviewTools } from "./review-tools.js"
+export { registerJuryTools, juryRunView } from "./jury-tools.js"
+export { createJuryRunner, createFileJournal, defaultJuryStateDir } from "./jury-runner.js"
+export type { JuryRun, JuryRunner, JuryRunnerDeps, JuryRunStatus, StartJuryInput } from "./jury-runner.js"
+export { createJurorHost, jurorOpenRouterViolation, KeyedSemaphore } from "./jury-juror-host.js"
+export type { JurorHost, JurorHostDeps, RunJurorPort } from "./jury-juror-host.js"
+export { defaultJuriesPath, loadJuriesFile, parseJuriesFile, resolveJuryRequest, JuryConfigError } from "./jury-config.js"
+export type { JuriesFile } from "./jury-config.js"
 export type { RegisterReviewToolsOptions } from "./review-tools.js"
 export {
   createTaskLedger,
@@ -4166,6 +4177,34 @@ export async function createGateway(
       : {}),
   })
 
+  // Jury runner — singleton per daemon (jury-runner.ts), shared across all
+  // MCP connections like `reviewRunner`. Jurors run as child sessions; the
+  // journal of each run lives under ~/.agentproto/juries (a throwaway temp
+  // dir when `persist` is off). A run a previous daemon left `running` is
+  // marked `interrupted` here, so `jury_run { resume }` can continue it.
+  const juryRunner = createJuryRunner({
+    stateDir: persist ? defaultJuryStateDir() : join(tmpdir(), `agentproto-juries-${process.pid}-${randomUUID()}`),
+    loadFile: () => loadJuriesFile(),
+    host: createJurorHost({
+      registry: sessions,
+      sessionEvents,
+      eventRing,
+      resolveAgentAdapter: opts.resolveAgentAdapter ?? (async () => { throw new Error("no agent adapter resolver is wired on this daemon") }),
+      getLimits: async () => {
+        try {
+          return await loadJuriesFile()
+        } catch {
+          return { maxConcurrentPerProfile: DEFAULT_MAX_CONCURRENT_PER_PROFILE, profileLimits: {} }
+        }
+      },
+      spawnDeps: {
+        resolveSandboxProvider: resolveSandboxProviderResolved,
+        ...(opts.listCatalogModels ? { listCatalogModels: opts.listCatalogModels } : {}),
+      },
+    }),
+  })
+  void juryRunner.recoverInterrupted().catch(() => undefined)
+
   // Task ledger — the multi-party write-model over declared intent
   // (task-ledger.ts). Declared after `sessions` (board resolution walks
   // lineage) and `supervisor` (Tier-1 done runs its gate through the real
@@ -5353,6 +5392,12 @@ export async function createGateway(
       // use, over the full (includeArchived) list so an archived ancestor
       // never severs the parent→child graph the BFS walks.
       resolveSubtree: sessionId => [...collectSubtree(sessionId, sessions.list({ includeArchived: true }))],
+    })
+    // Jury primitive (@agentproto/jury) — jury_run/status/cancel over the
+    // gateway-singleton runner above; the calling session parents the jurors.
+    registerJuryTools(server, {
+      runner: juryRunner,
+      ...(callerSessionId ? { callerSessionId } : {}),
     })
     // @agentproto/app app lifecycle — install/list/run/status/stop
     // (app-tools.ts). `resolveAgentAdapter` gates the adapter-resolves check

@@ -4397,6 +4397,9 @@ importers:
       '@agentproto/inference-endpoint':
         specifier: workspace:*
         version: link:../inference-endpoint
+      '@agentproto/jury':
+        specifier: workspace:*
+        version: link:../jury
       '@agentproto/lifecycle':
         specifier: workspace:*
         version: link:../lifecycle
