@@ -53,8 +53,8 @@
     "@agentproto/harness": "workspace:*",
     "@agentproto/model-catalog": "workspace:*",
     "@agentproto/provider-kit": "workspace:*",
-    "@mastra/core": "1.86.0",
-    "mastracode": "0.50.3"
+    "@mastra/core": "1.87.0",
+    "mastracode": "0.51.0"
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",

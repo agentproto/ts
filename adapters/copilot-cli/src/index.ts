@@ -70,7 +70,7 @@ export const copilotCli: AgentCliHandle = defineHarness({
   // set; `--stdio` is passed explicitly to disambiguate from TCP `--port`).
   bin_args: ["--acp", "--stdio"],
   install: [
-    { method: "npm", package: "@github/copilot@1.0.118", global: true },
+    { method: "npm", package: "@github/copilot@1.0.122", global: true },
     { method: "brew", package: "copilot-cli" },
     { method: "curl", url: "https://gh.io/copilot-install" },
   ],
@@ -83,7 +83,7 @@ export const copilotCli: AgentCliHandle = defineHarness({
     // --stdio` answers `initialize` with protocolVersion 1 and loadSession.
     cmd: "copilot --version",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: ">=1.0.118",
+    range: ">=1.0.122",
     timeout_ms: 15_000,
   },
   // npm is the first declared install channel, so the npm shape is the

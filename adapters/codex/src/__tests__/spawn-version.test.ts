@@ -7,11 +7,11 @@ describe("codex spawn version", () => {
     expect(codex.bin).toBe("npx")
     expect(codex.bin_args).toEqual([
       "-y",
-      "@agentclientprotocol/codex-acp@2.12.1",
+      "@agentclientprotocol/codex-acp@2.13.0",
     ])
     expect(codex.install).toContainEqual({
       method: "npm",
-      package: "@agentclientprotocol/codex-acp@2.12.1",
+      package: "@agentclientprotocol/codex-acp@2.13.0",
       global: true,
     })
   })

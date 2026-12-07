@@ -135,7 +135,7 @@ export const pi: AgentCliHandle = defineHarness({
   // `pi --mode rpc`.
   bin: "pi",
   install: [
-    { method: "npm", package: "@earendil-works/pi-coding-agent@1.7.0", global: true },
+    { method: "npm", package: "@earendil-works/pi-coding-agent@1.8.0", global: true },
     { method: "curl", url: "https://pi.dev/install.sh" },
   ],
   version_check: {
@@ -151,7 +151,7 @@ export const pi: AgentCliHandle = defineHarness({
     // pi-events.ts reads.
     cmd: "pi --version",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: ">=1.7.0",
+    range: ">=1.8.0",
     timeout_ms: 15_000,
   },
   // The npm -g package is the declared upgrade channel (the curl installer
