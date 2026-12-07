@@ -9,7 +9,7 @@ afterEach(() => {
 })
 
 function host(caps: unknown, extra: Partial<McpAppBridge> = {}) {
-  const sendMessage = vi.fn(() => Promise.resolve({}))
+  const sendMessage = vi.fn((_params: unknown) => Promise.resolve({}))
   window.McpApp = {
     connect: () =>
       Promise.resolve({ sendMessage, getHostCapabilities: () => caps, ...extra } as unknown as McpAppBridge),
