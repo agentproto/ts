@@ -145,14 +145,14 @@
             "arena": "models",
             "category": "image",
             "elo": 1378,
-            "win_rate": 56.7,
+            "win_rate": 56.6,
             "rank": 3
           },
           {
             "arena": "models",
             "category": "imageediting",
             "elo": 1324,
-            "win_rate": 60.8,
+            "win_rate": 60.9,
             "rank": 3
           }
         ]
@@ -218,8 +218,8 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1342,
-            "win_rate": 63.4,
+            "elo": 1343,
+            "win_rate": 63.6,
             "rank": 1
           }
         ]
@@ -1249,14 +1249,14 @@
             "arena": "models",
             "category": "image",
             "elo": 1365,
-            "win_rate": 58.3,
+            "win_rate": 58.2,
             "rank": 4
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1273,
-            "win_rate": 51.2,
+            "elo": 1274,
+            "win_rate": 51.3,
             "rank": 6
           },
           {
@@ -1330,14 +1330,14 @@
             "arena": "models",
             "category": "image",
             "elo": 1350,
-            "win_rate": 57.3,
+            "win_rate": 57.2,
             "rank": 5
           },
           {
             "arena": "models",
             "category": "imageediting",
             "elo": 1283,
-            "win_rate": 55.9,
+            "win_rate": 55.8,
             "rank": 4
           },
           {
@@ -3288,7 +3288,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1106,
+            "elo": 1107,
             "win_rate": 38.6,
             "rank": 14
           },
@@ -3565,7 +3565,7 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1161,
+            "elo": 1160,
             "win_rate": 46.5,
             "rank": 8
           }

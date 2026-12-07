@@ -228,6 +228,7 @@
         "name": "Hy3",
         "family": "hy",
         "release_date": "2026-07-06",
+        "status": "deprecated",
         "cost": {
           "input": 0.14,
           "output": 0.58,
@@ -261,6 +262,7 @@
         "name": "Hy4 preview",
         "family": "hy",
         "release_date": "2026-08-28",
+        "status": "deprecated",
         "cost": {
           "input": 0.834,
           "output": 2.501,

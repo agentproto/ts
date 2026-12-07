@@ -770,3 +770,17 @@ for that.
 ### llm:openai
 - Added: gpt-5.6-cyber
 - Removed: gpt-3.5-turbo-0613, gpt-3.5-turbo-16k, gpt-4
+
+## 2026-12-07
+
+### llm:openrouter
+- Added: baidu/ernie-5.5-flash-preview, inclusionai/ling-3.2-flash
+
+### llm:opencode-go
+- Removed: opencode-go/hy3, opencode-go/hy4-preview
+
+### llm:opencode-zen
+- Added: opencode/deepseek-v4.1-flash-ultra-fast
+
+### llm:huggingface
+- Added: deepseek-ai/DeepSeek-V3-0324
