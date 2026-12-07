@@ -255,6 +255,36 @@ describe("POST /worktrees/gc — HTTP route", () => {
     }
   })
 
+  it("wait:false answers 202 + a jobId at once; GET /worktrees/gc/jobs/:id goes running → done", async () => {
+    let release!: (r: WorktreeGcResult) => void
+    const gate = new Promise<WorktreeGcResult>(res => {
+      release = res
+    })
+    const http = await start(() => gate)
+    const base = `http://127.0.0.1:${http.url.split(":").pop()}`
+    try {
+      const res = await post(http, { repoRoot: "/repo", apply: true, wait: false })
+      expect(res.status).toBe(202)
+      const started = (await res.json()) as { jobId: string; status: string }
+      expect(started.status).toBe("running")
+      expect(started.jobId).toMatch(/^wgc_[0-9a-f]{8}$/)
+      const running = (await (await fetch(`${base}/worktrees/gc/jobs/${started.jobId}`)).json()) as { status: string }
+      expect(running.status).toBe("running")
+      release(APPLY_RESULT)
+      let view: { status: string; result?: unknown } = running
+      for (let i = 0; i < 200 && view.status === "running"; i++) {
+        await new Promise(r => setTimeout(r, 10))
+        view = (await (await fetch(`${base}/worktrees/gc/jobs/${started.jobId}`)).json()) as typeof view
+      }
+      expect(view.status).toBe("done")
+      expect(view.result).toEqual(APPLY_RESULT)
+      expect((await fetch(`${base}/worktrees/gc/jobs/wgc_00000000`)).status).toBe(404)
+    } finally {
+      release(APPLY_RESULT)
+      await http.stop()
+    }
+  })
+
   it("500 with the message when the runner throws", async () => {
     const runner: WorktreeGcRunner = async () => {
       throw new Error("forge offline")

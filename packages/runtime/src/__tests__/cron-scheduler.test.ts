@@ -1441,4 +1441,32 @@ describe("CronScheduler — run health", () => {
       second.shutdown()
     }
   })
+
+  it("catch-up — a recurring command job that missed its slot while down is kept due; an agent job is not", async () => {
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    const { writeFileSync } = await import("node:fs")
+    const persistPath = join(workspace, "cron-jobs.json")
+    const old = new Date(Date.now() - 280 * 3600 * 1000).toISOString()
+    const base = { schedule: "0 4 * * *", recurring: true, active: true, createdAt: old, nextRunAt: old }
+    writeFileSync(persistPath, JSON.stringify([
+      { ...base, id: "cron_cmd", label: "cmd", action: { kind: "command", command: "echo", args: [] } },
+      { ...base, id: "cron_tool", label: "tool", action: { kind: "tool", tool: "x", inputs: {} } },
+      { ...base, id: "cron_opt_out", label: "opt-out", catchUp: false, action: { kind: "command", command: "echo", args: [] } },
+      { ...base, id: "cron_agent", label: "agent", action: { kind: "prompt-session", sessionId: "sess_x", prompt: "hi" } },
+      { ...base, id: "cron_agent_in", label: "agent-in", catchUp: true, action: { kind: "prompt-session", sessionId: "sess_x", prompt: "hi" } },
+      { ...base, id: "cron_too_old", label: "too-old", catchUpWindowMs: 3600_000, action: { kind: "command", command: "echo", args: [] } },
+    ]))
+    const deps = makeDeps(workspace)
+    const s = createCronScheduler({ ...deps, workspace, persistPath, persist: true })
+    const byId = new Map((await s.list()).map(j => [j.id, j]))
+    const due = (id: string) => new Date(byId.get(id)!.nextRunAt!).getTime() <= Date.now()
+    expect(due("cron_cmd")).toBe(true)
+    expect(due("cron_tool")).toBe(true)
+    expect(due("cron_agent_in")).toBe(true)
+    expect(due("cron_opt_out")).toBe(false)
+    expect(due("cron_agent")).toBe(false)
+    expect(due("cron_too_old")).toBe(false)
+    s.shutdown()
+  })
 })

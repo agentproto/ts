@@ -713,6 +713,7 @@ describe("computerSandboxProvider shared sessions", () => {
       spec(controller.url, { maxSessions: 2, sessionHolder: "sess_a" }),
       bootOpts,
     )
+    controller.options.publishedPorts = [{ host: 24680, guest: 18790 }]
     const unbuildable = { ...spec(controller.url, { maxSessions: 2, sessionHolder: "sess_b", daemonRoute: true }), extraPorts: [9000] }
     await expect(computerSandboxProvider.connect!(first.sandboxId, unbuildable, bootOpts)).rejects.toThrow(
       /daemonRoute mode can only reach/,
@@ -732,6 +733,7 @@ describe("computerSandboxProvider shared sessions", () => {
   })
 
   it("a boot whose handle cannot be built removes the computer it created", async () => {
+    controller.options.publishedPorts = [{ host: 24680, guest: 18790 }]
     const unbuildable = { ...spec(controller.url, { daemonRoute: true }), extraPorts: [9000] }
     await expect(computerSandboxProvider.boot(unbuildable, bootOpts)).rejects.toThrow(/daemonRoute mode can only reach/)
     expect(controller.removed).toHaveLength(1)
@@ -839,6 +841,7 @@ describe("computerSandboxProvider shared sessions", () => {
   })
 
   it("daemonRoute relays every request with the holder header, HTTP and upgrade", async () => {
+    controller.options.publishedPorts = [{ host: 24680, guest: 18790 }]
     const booted = await computerSandboxProvider.boot(
       spec(controller.url, { daemonRoute: true, sessionHolder: "sess_holder_1" }),
       bootOpts,

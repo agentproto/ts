@@ -1610,6 +1610,17 @@ async function bootOnClient(
     boxRunning = true
     bootLog(`computer ${sandboxId} running`)
     published = created.ports?.length ? created.ports : (status.ports ?? [])
+    // In daemonRoute mode the controller relays to the host port it published
+    // for the daemon's guest port. A template that publishes none answers
+    // every relayed request with a 404 once the box is up, long after the
+    // install: fail now, before spending the boot, and name the cause.
+    if (config.routeHeaders !== undefined && !published.some((p) => p.guest === port)) {
+      throw new Error(
+        `@agentproto/sandbox-computer: daemonRoute needs the controller to publish guest port ${port}, but ` +
+          `it published none on computer "${sandboxId}" (published: ${JSON.stringify(published)}). ` +
+          "Use a template that publishes the daemon port (the default workstation template does).",
+      )
+    }
     const mcpOrigin = new URL(boxUrl(sandboxId, port, config.gatewayUrl, published)).origin
     throwIfBootCancelled(opts.signal, sandboxId)
     daemonToken = await withinDeadline("daemon healthy", () =>

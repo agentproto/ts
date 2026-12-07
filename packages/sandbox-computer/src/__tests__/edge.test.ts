@@ -141,7 +141,7 @@ describe("daemon route mode", () => {
       saved[k] = process.env[k]
       delete process.env[k]
     }
-    controller = new FakeController({ token: SERVICE_TOKEN })
+    controller = new FakeController({ token: SERVICE_TOKEN, publishedPorts: [{ host: 24680, guest: 18790 }] })
     await controller.start()
   })
   afterEach(async () => {
@@ -204,6 +204,14 @@ describe("daemon route mode", () => {
     expect(booted.mcpUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/)
     expect(booted.authHeaders).toEqual({ Authorization: `Bearer ${booted.token}` })
     await booted.stop()
+  })
+
+  it("fails the boot and reclaims the computer when the controller published no daemon port", async () => {
+    controller.options.publishedPorts = []
+    await expect(
+      computerSandboxProvider.boot(spec(controller.url, { daemonRoute: true }), bootOpts),
+    ).rejects.toThrow(/daemonRoute needs the controller to publish guest port 18790/)
+    expect(controller.removed).toHaveLength(1)
   })
 
   it("rejects an explicit gatewayUrl alongside daemonRoute as conflicting config", async () => {

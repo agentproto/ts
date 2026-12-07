@@ -26,6 +26,28 @@ export function reviewWorktreeRoot(): string {
   return join(tmpdir(), "agentproto-maintain-review")
 }
 
+/** `<reviewWorktreeRoot>/.probe` — the empty directory the maintain workflow's
+ *  pre-flight probe turn runs in (it reads nothing). Dot-prefixed, so it is
+ *  never a review worktree (`assertReviewWorktreePath` refuses it) and the
+ *  worktree reaper never mistakes it for one. Its path must match
+ *  `PROBE_CWD` in the repo-maintenance workflow entry. */
+export function reviewProbeDir(): string {
+  return join(reviewWorktreeRoot(), ".probe")
+}
+
+/**
+ * The single read-only zone the probe turn needs: {@link reviewProbeDir}
+ * itself (created on demand), and only when `path` IS that directory. The OS
+ * tmp dir the probe used to run in is outside every app zone, so the spawn
+ * was refused with `app_boundary_cwd_outside`; widening to the whole tmp dir
+ * would expose every other tmp file, so the zone is the one empty leaf.
+ */
+export function reviewProbeReadZone(path: string): string | undefined {
+  if (resolve(path) !== resolve(reviewProbeDir())) return undefined
+  mkdirSync(reviewProbeDir(), { recursive: true })
+  return canonical(reviewProbeDir())
+}
+
 function git(cwd: string, args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((done) => {
     execFile("git", ["-C", cwd, ...args], { maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {

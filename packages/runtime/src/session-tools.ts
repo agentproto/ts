@@ -237,7 +237,8 @@ import {
   type WorktreeStatusLister,
   type WorktreeStatusView,
 } from "./worktree-status.js"
-import { livingSessionCwds, parseExpectedPlan, type WorktreeGcResult, type WorktreeGcRunner } from "./worktree-gc.js"
+import { livingSessionCwds, parseExpectedPlan, type WorktreeGcRunner } from "./worktree-gc.js"
+import { worktreeGcJobs, worktreeGcBackgroundView } from "./worktree-gc-jobs.js"
 import {
   createBackgroundJobRegistry,
   timedOutWaiting,
@@ -1331,10 +1332,6 @@ const sandboxCheckpointGcJobs = createBackgroundJobRegistry<SandboxCheckpointGcR
   idPrefix: "scg_",
   defaultDir: join(homedir(), ".agentproto", "sandbox-checkpoint-gc", "jobs"),
 })
-const worktreeGcJobs = createBackgroundJobRegistry<WorktreeGcResult>({
-  idPrefix: "wgc_",
-  defaultDir: join(homedir(), ".agentproto", "worktree-gc", "jobs"),
-})
 interface SessionWrapupPlanResult {
   entries: SessionWrapupEntry[]
   totals: Partial<Record<SessionWrapupClass, number>>
@@ -1445,15 +1442,6 @@ const sandboxCheckpointGcDoneView = (
     ? { applySummary: result.applySummary ?? summarizeSandboxCheckpointGcApply(result) }
     : {}),
 })
-
-const worktreeGcBackgroundView = (job: BackgroundJob<WorktreeGcResult>): object =>
-  worktreeGcJobs.backgroundView(job, {
-    tool: "worktree_gc_status",
-    hint:
-      "Running in the background (it keeps going even if you never poll). " +
-      "Call worktree_gc_status with this jobId about every 30 s; when done it " +
-      "returns the same result worktree_gc returns inline.",
-  })
 
 const sessionWrapupApplyBackgroundView = (job: BackgroundJob<SessionWrapupApplyResult>): object =>
   sessionWrapupApplyJobs.backgroundView(job, {
