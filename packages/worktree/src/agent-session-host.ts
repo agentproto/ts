@@ -28,6 +28,8 @@ export type DaemonClient = Pick<
   /** `session_usage` — optional so pre-existing fakes/clients without it still
    *  satisfy the type; the host simply exposes no `usage` then. */
   usage?: HarnessClient["usage"]
+  /** `agent_set_model` — optional for the same reason as `usage`. */
+  setModel?: HarnessClient["setModel"]
 }
 
 export interface DaemonAgentSessionHost extends AgentSessionHost {
@@ -64,6 +66,13 @@ export interface DaemonAgentSessionHost extends AgentSessionHost {
    *  inherits it, which is how a sandboxed session's cost/tokens/model reach
    *  the HOST daemon's descriptor (the proxy's text stream carries none). */
   usage?(sessionId: string): Promise<SessionUsageSnapshot>
+  /** Switch a live session's model on this daemon (`agent_set_model`) —
+   *  present when the underlying client can do it. Resolves
+   *  `{applied:false, reason}` rather than throwing on a rejected switch. */
+  setModel?(
+    sessionId: string,
+    model: string,
+  ): Promise<{ applied: boolean; model?: string; reason?: string }>
 }
 
 /**
@@ -159,6 +168,13 @@ export function makeDaemonAgentSessionHost(client: DaemonClient): DaemonAgentSes
       return client.currentEventsCursor()
     },
 
+    ...(typeof client.setModel === "function"
+      ? {
+          async setModel(sessionId: string, model: string) {
+            return client.setModel!(sessionId, model)
+          },
+        }
+      : {}),
     ...(typeof client.usage === "function"
       ? {
           async usage(sessionId: string): Promise<SessionUsageSnapshot> {

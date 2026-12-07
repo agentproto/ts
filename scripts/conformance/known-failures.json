@@ -7,22 +7,6 @@
     "note": "A model-less opencode spawn runs opencode's own default model instead of the declared default: it either loops without a turn-end or completes without reporting the model."
   },
   {
-    "adapter": "claude-code",
-    "scenario": "C24",
-    "match": "was not applied",
-    "issue": "https://github.com/agentproto/ts/issues/3083",
-    "note": "The sandbox session proxy has no setModel: agent_set_model returns applied:false not-supported.",
-    "placement": "e2b"
-  },
-  {
-    "adapter": "opencode",
-    "scenario": "C24",
-    "match": "was not applied",
-    "issue": "https://github.com/agentproto/ts/issues/3083",
-    "note": "The sandbox session proxy has no setModel: agent_set_model returns applied:false not-supported.",
-    "placement": "e2b"
-  },
-  {
     "adapter": "opencode",
     "scenario": "C21",
     "match": "did not settle after interrupt|not cancelled|no turn-end after agent_interrupt",

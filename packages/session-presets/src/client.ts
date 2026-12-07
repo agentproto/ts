@@ -131,6 +131,25 @@ export class HarnessClient {
     return { wasBusy: res.wasBusy === true }
   }
 
+  /**
+   * Switch the model of a live session via `agent_set_model`. Never throws on
+   * a rejected switch: the daemon answers `{applied:false, reason}`.
+   */
+  async setModel(
+    sessionId: string,
+    model: string,
+  ): Promise<{ applied: boolean; model?: string; reason?: string }> {
+    const res = await this.#call<{ applied?: boolean; model?: string; reason?: string }>(
+      "agent_set_model",
+      { sessionId, model },
+    )
+    return {
+      applied: res.applied === true,
+      ...(typeof res.model === "string" ? { model: res.model } : {}),
+      ...(typeof res.reason === "string" ? { reason: res.reason } : {}),
+    }
+  }
+
   /** Usage accounting via `session_usage` — model, cumulative USD cost, token
    *  counts, context window, and where the cost came from. This is how a
    *  sandbox's HOST daemon learns what the box's session spent: the sandbox
