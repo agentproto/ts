@@ -686,6 +686,7 @@ async function interruptOn(ctx, s) {
     },
   })
   const evidence = { turnEnds: turn.turnEnds, interruptedAfterFirstDelta: interruptedAt !== null }
+  if (turn.errors) evidence.turnError = firstErrorLine(turn.errors)
   if (interruptedAt === null) return fail(turnFailure(turn) ?? "the turn streamed no text to interrupt", evidence)
   if (turn.callbackError) return fail(`agent_interrupt failed, the turn was not cancelled: ${turn.callbackError}`, evidence)
   if (turn.timedOut) return fail("no turn-end after agent_interrupt", evidence)

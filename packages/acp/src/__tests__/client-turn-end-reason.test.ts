@@ -87,3 +87,45 @@ describe("createAcpClient — stopReason → turn-end reason mapping", () => {
     expect(await turnEndReasonFor(undefined)).toBe("error")
   })
 })
+
+describe("createAcpClient — a host cancel ends the turn cancelled", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockInitialize.mockResolvedValue({ agentCapabilities: {} })
+    mockNewSession.mockResolvedValue({ sessionId: "sess-cancel" })
+    mockLoadSession.mockResolvedValue({})
+    mockSetSessionConfigOption.mockResolvedValue({})
+    mockCancel.mockResolvedValue({})
+  })
+
+  async function cancelledTurn(settle: (rej: (e: unknown) => void, res: (v: unknown) => void) => void) {
+    let reject!: (e: unknown) => void
+    let resolve!: (v: unknown) => void
+    mockPrompt.mockReturnValueOnce(new Promise((res, rej) => { resolve = res; reject = rej }))
+    const client = await createAcpClient({ ...fakeStreams() })
+    const session = await client.newSession({ cwd: "/tmp" })
+    const iter = session.prompt({ messages: [{ type: "text", text: "go" }] })[Symbol.asyncIterator]()
+    const next = iter.next()
+    await session.cancel()
+    settle(reject, resolve)
+    return ((await next).value as { kind: string; reason?: string })
+  }
+
+  it("maps a prompt rejected after the cancel to cancelled, not error", async () => {
+    const ev = await cancelledTurn((rej) => rej(new Error("The operation was aborted")))
+    expect(ev).toMatchObject({ kind: "turn-end", reason: "cancelled" })
+  })
+
+  it("maps a refusal answered after the cancel to cancelled", async () => {
+    const ev = await cancelledTurn((_rej, res) => res({ stopReason: "refusal" }))
+    expect(ev).toMatchObject({ kind: "turn-end", reason: "cancelled" })
+  })
+
+  it("still reports a rejection with no cancel as an error", async () => {
+    mockPrompt.mockRejectedValueOnce(new Error("boom"))
+    const client = await createAcpClient({ ...fakeStreams() })
+    const session = await client.newSession({ cwd: "/tmp" })
+    const iter = session.prompt({ messages: [{ type: "text", text: "go" }] })[Symbol.asyncIterator]()
+    expect(((await iter.next()).value as { kind: string }).kind).toBe("error")
+  })
+})

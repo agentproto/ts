@@ -580,6 +580,9 @@ interface SessionState {
    * notification is liveness evidence for.
    */
   resetWatchdogTimer?: () => void
+  /** The host called `cancel()` (or aborted the prompt's signal) while this
+   *  turn's `session/prompt` was in flight. Reset when a prompt starts. */
+  cancelRequested?: boolean
   /** Snapshot of `AcpClientSession.availableConfigOptions` — see there. */
   configOptions: SessionConfigOption[]
   /** Snapshot of `AcpClientSession.availableModes` — see there. */
@@ -1018,6 +1021,7 @@ function buildSession(
         )
       }
       state.active = true
+      state.cancelRequested = false
       state.done = false
       state.events.length = 0
 
@@ -1185,6 +1189,10 @@ function buildSession(
             sessionId,
             reason:
               (stopReason === "cancelled" && "cancelled") ||
+              // A prompt the host cancelled that resolves with a non-standard
+              // stop reason (e.g. `refusal` after the agent's own abort) is
+              // still a cancelled turn.
+              (state.cancelRequested && (stopReason === "refusal" || stopReason === undefined) && "cancelled") ||
               (stopReason === "max_tokens" && "max_turns") ||
               (stopReason === "max_turn_requests" && "max_turns") ||
               (stopReason === "end_turn" && "completed") ||
@@ -1199,6 +1207,20 @@ function buildSession(
                 `turn-idle watchdog already synthesized a turn-end — ignoring late error:`,
               err instanceof Error ? err.message : err,
             )
+            return
+          }
+          // The host cancelled this turn and the agent answered the abort by
+          // failing the prompt request (some agents, opencode among them,
+          // reject `session/prompt` when their own abort fires instead of
+          // answering `stopReason: "cancelled"`). The turn WAS cancelled:
+          // report that, not an error.
+          if (state.cancelRequested) {
+            console.warn(
+              `[acp] session ${sessionId}: connection.prompt() rejected after a host cancel — ` +
+                `reporting the turn as cancelled:`,
+              err instanceof Error ? err.message : err,
+            )
+            enqueue(state, { kind: "turn-end", sessionId, reason: "cancelled" })
             return
           }
           // A server-side throw during the turn arrives as a JSON-RPC
@@ -1228,6 +1250,7 @@ function buildSession(
         input.signal.addEventListener(
           "abort",
           () => {
+            if (state.active) state.cancelRequested = true
             void connection.cancel({ sessionId } as never)
           },
           { once: true },
@@ -1239,6 +1262,7 @@ function buildSession(
     },
     async cancel() {
       if (!state.active) return
+      state.cancelRequested = true
       await connection.cancel({ sessionId } as never)
       onActivity?.()
     },
