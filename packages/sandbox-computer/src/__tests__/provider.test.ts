@@ -1094,6 +1094,29 @@ describe("computerSandboxProvider retainOnLastStop", () => {
     expect(controller.removed).not.toContain(booted.sandboxId)
   })
 
+  it("reuse: a session that reconnects with retainOnLastStop suspends the box when it stops", async () => {
+    const first = await computerSandboxProvider.boot(spec(controller.url), bootOpts)
+    await first.pause!()
+    controller.suspended.length = 0
+    const again = await computerSandboxProvider.connect!(
+      first.sandboxId,
+      spec(controller.url, { retainOnLastStop: true }),
+      bootOpts,
+    )
+    expect(again.sandboxId).toBe(first.sandboxId)
+    await again.stop()
+    expect(controller.suspended).toContain(first.sandboxId)
+    expect(controller.removed).not.toContain(first.sandboxId)
+  })
+
+  it("reuse: without retainOnLastStop a reconnected session removes the box on stop, as before", async () => {
+    const first = await computerSandboxProvider.boot(spec(controller.url), bootOpts)
+    await first.pause!()
+    const again = await computerSandboxProvider.connect!(first.sandboxId, spec(controller.url), bootOpts)
+    await again.stop()
+    expect(controller.removed).toContain(first.sandboxId)
+  })
+
   it("only a literal true enables it", async () => {
     const booted = await computerSandboxProvider.boot(spec(controller.url, { retainOnLastStop: "yes" }), bootOpts)
     await booted.stop()
