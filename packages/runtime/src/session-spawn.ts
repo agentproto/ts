@@ -5948,7 +5948,21 @@ async function spawnAgentSessionOnce(
   try {
     launchConfig = buildRouteAwareLaunchConfig({
       adapter: input.adapter,
-      model: input.model,
+      // A model-less spawn of a fixed-provider adapter (claude-code, codex…)
+      // runs the manifest's DECLARED default, not whatever the vendor CLI
+      // would pick for the account (which can be a pricier model than the one
+      // the manifest, the policy gate and the descriptor all assume). Adapters
+      // whose default is routed (`vendor/model@route`) or derived from the
+      // model id keep their own resolution: that default needs a route the
+      // spawn has not chosen.
+      model:
+        input.model ??
+        (resolved?.defaultModel &&
+        resolved.routeSelection !== "derived-from-model" &&
+        resolved.authDescriptor?.provider &&
+        !/[/@]/.test(resolved.defaultModel)
+          ? resolved.defaultModel
+          : undefined),
       // The caller's explicit route, else the access-profile fallback's
       // resolved gateway — so a profile-resolved gateway spawn builds the
       // SAME launch config an explicit `route: {gateway}` spawn would

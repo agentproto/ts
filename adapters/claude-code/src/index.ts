@@ -13,6 +13,7 @@ import { ANTHROPIC_CORE_SCRUB_ENV } from "@agentproto/provider-presets"
 import {
   listNativeModelIds,
   listOpencodeAnthropicModelRefs,
+  DEFAULT_ANTHROPIC_MODEL,
 } from "@agentproto/model-catalog/llm"
 import { claudeCodeNativeHooks } from "./native-hooks.js"
 
@@ -198,7 +199,7 @@ export const claudeCode: AgentCliHandle = defineHarness({
   // `base_url` / `auth_token` options (below) until the catalog route
   // apply-path lands.
   models: {
-    default: "claude-sonnet-5",
+    default: DEFAULT_ANTHROPIC_MODEL,
     allowed: [
       // Native Anthropic — every id the catalog's own `/v1/models` sync
       // currently carries for this provider (see NATIVE_ANTHROPIC_MODELS
@@ -374,7 +375,7 @@ export const claudeCode: AgentCliHandle = defineHarness({
       type: "string" as const,
       description:
         "Anthropic model ID or wrapper alias (e.g. 'claude-opus-4-8', " +
-        "'claude-sonnet-5', 'sonnet', 'opus'). Set via ANTHROPIC_MODEL env " +
+        "'claude-sonnet-5-5', 'sonnet', 'opus'). Set via ANTHROPIC_MODEL env " +
         "var so the claude binary uses it directly. Omit to use the claude-code default.",
       env: { ANTHROPIC_MODEL: "{value}" },
     },
