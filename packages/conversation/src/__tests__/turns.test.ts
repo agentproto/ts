@@ -388,6 +388,44 @@ describe("step by step", () => {
   })
 })
 
+describe("review follow-ups", () => {
+  it("reports total-timeout after an accepted reply that crossed the budget, in step mode", async () => {
+    let clock = 0
+    const journal = createMemoryJournal()
+    const conv = await createConversation(base({ stop: { maxTurns: 10, turnTimeoutMs: 1000, totalTimeoutMs: 100 } }), {
+      port: createFakeParticipant({ a: ["a-1"], b: ["b-1"] }),
+      journal,
+      now: () => clock,
+    })
+    const p = await conv.propose()
+    clock = 150
+    await conv.accept((p as { proposalId: string }).proposalId)
+    expect(conv.state()).toMatchObject({ status: "stopped", stopReason: "total-timeout" })
+    expect((await conv.close()).stopReason).toBe("total-timeout")
+  })
+
+  it("closes once: a second close returns the same report and writes one stop turn", async () => {
+    const journal = createMemoryJournal()
+    const conv = await createConversation(base(), { port: createFakeParticipant({}), journal })
+    const first = await conv.close()
+    expect(await conv.close()).toBe(first)
+    expect(journal.turns.filter((t) => t.meta?.kind === "stop")).toHaveLength(1)
+  })
+
+  it("interrupts promptly when the signal fires, even if the port ignores it", async () => {
+    const ctrl = new AbortController()
+    const started = Date.now()
+    setTimeout(() => ctrl.abort(), 20)
+    const report = await runTurns(base({ stop: { maxTurns: 4, turnTimeoutMs: 5000, totalTimeoutMs: 10_000 } }), {
+      port: createFakeParticipant({ a: [{ hang: true }], b: say("b") }),
+      journal: createMemoryJournal(),
+      signal: ctrl.signal,
+    })
+    expect(report.status).toBe("interrupted")
+    expect(Date.now() - started).toBeLessThan(2000)
+  })
+})
+
 describe("request validation", () => {
   it("refuses an invalid request with a code", async () => {
     await expect(

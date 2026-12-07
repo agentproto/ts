@@ -380,6 +380,7 @@ export async function createConversation(request: ConversationRequest, deps: Con
   let stopReason: StopReason | undefined
   let interrupted = false
   let proposalCount = 0
+  let closedReport: ConversationReport | undefined
 
   const spentUsd = () => {
     let sum = 0
@@ -394,6 +395,7 @@ export async function createConversation(request: ConversationRequest, deps: Con
     if (req.stop.endMarker && last && last.content.includes(req.stop.endMarker)) stopReason = "end-marker"
     else if (req.stop.maxSpendUsd !== undefined && spentUsd() >= req.stop.maxSpendUsd) stopReason = "max-spend"
     else if (thread.length >= req.stop.maxTurns) stopReason = "max-turns"
+    else if (elapsed() >= req.stop.totalTimeoutMs) stopReason = "total-timeout"
     else if (activeIds().length < req.minParticipants) stopReason = "no-participants"
   }
   evaluate()
@@ -446,6 +448,10 @@ export async function createConversation(request: ConversationRequest, deps: Con
     let timedOut = false
     try {
       const call = port.call({ ...base, retry, timeoutMs, signal: ctrl.signal })
+      const aborted = new Promise<ParticipantReply>((resolve) => {
+        if (deps.signal?.aborted) resolve({ ok: false, class: "spawn", message: "aborted" })
+        else deps.signal?.addEventListener("abort", () => resolve({ ok: false, class: "spawn", message: "aborted" }), { once: true })
+      })
       const limit = new Promise<ParticipantReply>((resolve) => {
         timer = setTimeout(() => {
           timedOut = true
@@ -460,6 +466,7 @@ export async function createConversation(request: ConversationRequest, deps: Con
           message: err instanceof Error ? err.message : String(err),
         })),
         limit,
+        aborted,
       ])
       return { reply, totalHit: timedOut && totalBinds }
     } finally {
@@ -645,6 +652,7 @@ export async function createConversation(request: ConversationRequest, deps: Con
     },
 
     async close() {
+      if (closedReport) return closedReport
       if (pending) await retract(takePending(pending.proposalId), "withdrawn")
       if (interrupted) stopReason = "interrupted"
       else if (!stopReason) stopReason = "caller-closed"
@@ -657,7 +665,7 @@ export async function createConversation(request: ConversationRequest, deps: Con
         byParticipant[id] = c
         total = addCost(total, c)
       }
-      return {
+      closedReport = {
         status: interrupted ? "interrupted" : "done",
         stopReason,
         thread: [...thread],
@@ -674,6 +682,7 @@ export async function createConversation(request: ConversationRequest, deps: Con
         ...(journal.location ? { journal: journal.location } : {}),
         resumed,
       }
+      return closedReport
     },
   }
 

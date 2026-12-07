@@ -178,6 +178,10 @@ each reply enters the thread, in this order:
 participant taken over by the caller). A turn that ends in a drop does not
 count. `turnTimeoutMs` is the time allowed for one participant to answer one
 call.
+`totalTimeoutMs` is measured per run of the conversation and carried across
+a resume only for a conversation that was **closed** (the duration recorded in
+its `stop` turn is added back); a conversation that was interrupted writes no
+`stop` turn, so its clock starts again at zero on resume.
 
 A conversation stopped by `max-spend` is not `interrupted`: calling again with
 `resume` and a higher `maxSpendUsd` replays the journal for free and goes on,
