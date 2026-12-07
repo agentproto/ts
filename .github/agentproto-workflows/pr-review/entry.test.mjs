@@ -563,7 +563,7 @@ const ladderPresets = Object.entries(reviewConfig.agentPresets ?? {})
 const GO_ENV = { OPENCODE_GO_API_KEY: 'go-key', AGENT_ALLOWED_METERED_MODELS: FLASH }
 
 test('agentic-review.json: one 3-rung ladder at the top level, inherited by every opencode preset', () => {
-  assert.equal(ladderPresets.length, 5)
+  assert.equal(ladderPresets.length, 4)
   assert.equal(reviewConfig.reviewerSandbox, undefined, 'a ladder is exclusive with reviewerSandbox')
   for (const [name, preset] of ladderPresets) {
     assert.equal(reviewConfig.agentPresets[name].reviewerPlacement, undefined, `${name} redeclares the ladder`)
@@ -599,7 +599,6 @@ test('agentic-review.json: computer rungs ask for a distinct egress IP and the r
 
 const TRANSIENT = ['rate-limit', 'upstream-5xx', 'no-output-stall']
 const FREE_ROTATION = [
-  { model: 'opencode/mimo-v2.6-flash-free' },
   { model: 'opencode/deepseek-v4.1-flash-free' },
   { model: 'opencode-go/glm-5.3-flash' },
 ]

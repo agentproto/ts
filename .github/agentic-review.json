@@ -72,7 +72,7 @@
     "opencode-go-deepseek-flash": {
       "reviewerAdapter": "opencode",
       "reviewerAuthMode": "api-key",
-      "reviewerModel": "opencode-go/deepseek-v4.1-flash",
+      "reviewerModel": "opencode/deepseek-v4.1-flash-free",
       "reviewerSandboxEnv": [
         "OPENCODE_API_KEY",
         "GITHUB_TOKEN"
