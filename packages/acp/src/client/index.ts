@@ -243,6 +243,17 @@ export interface AcpClientOptions {
    */
   orphanedPromptTimeoutMs?: number
   /**
+   * Cancel grace (default {@link DEFAULT_CANCEL_GRACE_MS}; `0` disables). After
+   * the host cancels an in-flight prompt the agent is expected to answer
+   * `session/prompt` (normally `stopReason: "cancelled"`). An agent that never
+   * answers leaves the turn open forever, so the session never settles and
+   * every later prompt is refused as in-flight. When the prompt is still
+   * unanswered this many ms after the cancel, the client ends the turn
+   * `cancelled` itself and frees the session; a late answer from the agent is
+   * ignored.
+   */
+  cancelGraceMs?: number
+  /**
    * Bounded retry for a connect-time model apply (`session/set_config_option`
    * `configId:"model"`) the server rejects TRANSIENTLY — a 429 / rate limit /
    * "Couldn't confirm model" from the wrapper's validation probe. The probe
@@ -266,6 +277,8 @@ export interface AcpClientOptions {
 }
 
 export const DEFAULT_ORPHANED_PROMPT_TIMEOUT_MS = 60_000
+/** How long a cancelled prompt may stay unanswered before the client ends the turn itself. */
+export const DEFAULT_CANCEL_GRACE_MS = 10_000
 
 /**
  * How long a concurrent-prompt steer waits for a fast rejection before it
@@ -598,6 +611,12 @@ interface SessionState {
   outOfTurnListeners: Set<(event: StreamEvent) => void>
   /** See `AcpClientOptions.orphanedPromptTimeoutMs`. */
   orphanedPromptTimeoutMs: number
+  /** See `AcpClientOptions.cancelGraceMs`. */
+  cancelGraceMs: number
+  /** Set by `prompt()` for the in-flight turn: arms the cancel-grace timer. */
+  onCancelRequested?: () => void
+  /** Counts prompts, so a late settle of an abandoned one cannot touch the next. */
+  turnSeq?: number
   /** Set by `prompt()` for the in-flight turn: sees every incoming update
    *  (translated, or null) to drive orphaned-prompt recovery. */
   observeTurnUpdate?: (event: StreamEvent | null) => void
@@ -849,6 +868,7 @@ export async function createAcpClient(
         outOfTurnListeners: new Set(),
         orphanedPromptTimeoutMs:
           options.orphanedPromptTimeoutMs ?? DEFAULT_ORPHANED_PROMPT_TIMEOUT_MS,
+        cancelGraceMs: options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS,
       }
       sessions.set(sessionId, state)
       const { modelApplyRejection } = await applyConfigOptions(sessionId, params, configOptions)
@@ -899,6 +919,7 @@ export async function createAcpClient(
         outOfTurnListeners: new Set(),
         orphanedPromptTimeoutMs:
           options.orphanedPromptTimeoutMs ?? DEFAULT_ORPHANED_PROMPT_TIMEOUT_MS,
+        cancelGraceMs: options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS,
       }
       sessions.set(params.sessionId, state)
       // Re-assert the operator's model/effort/mode on the RESUMED session — a
@@ -1020,6 +1041,35 @@ function buildSession(
       state.active = true
       state.done = false
       state.events.length = 0
+      const turnId = (state.turnSeq = (state.turnSeq ?? 0) + 1)
+      let cancelGraceTimer: ReturnType<typeof setTimeout> | undefined
+      let cancelGraceFired = false
+      const clearCancelGraceTimer = () => {
+        if (cancelGraceTimer) clearTimeout(cancelGraceTimer)
+        cancelGraceTimer = undefined
+      }
+      state.onCancelRequested = () => {
+        if (state.cancelGraceMs <= 0 || cancelGraceTimer || cancelGraceFired) return
+        cancelGraceTimer = setTimeout(() => {
+          cancelGraceTimer = undefined
+          if (state.turnSeq !== turnId || state.done) return
+          cancelGraceFired = true
+          watchdogFired = true // ignore the late answer of the abandoned prompt
+          clearWatchdogTimer()
+          console.warn(
+            `[acp] session ${sessionId}: prompt still unanswered ${state.cancelGraceMs}ms after a host cancel — ending the turn cancelled.`,
+          )
+          state.active = false
+          state.done = true
+          state.resetWatchdogTimer = undefined
+          state.observeTurnUpdate = undefined
+          state.onCancelRequested = undefined
+          clearOrphanTimer()
+          enqueue(state, { kind: "turn-end", sessionId, reason: "cancelled" })
+          flush(state)
+        }, state.cancelGraceMs)
+        cancelGraceTimer.unref?.()
+      }
 
       const iter = makeIterator(state)
 
@@ -1215,10 +1265,16 @@ function buildSession(
           })
         })
         .finally(() => {
+          clearCancelGraceTimer()
+          // An abandoned prompt (cancel grace) settling late must not touch the
+          // turn that replaced it.
+          if (state.turnSeq !== turnId) return
+          if (cancelGraceFired) return
           state.active = false
           state.done = true
           state.resetWatchdogTimer = undefined
           state.observeTurnUpdate = undefined
+          state.onCancelRequested = undefined
           clearWatchdogTimer()
           clearOrphanTimer()
           flush(state)
@@ -1228,6 +1284,7 @@ function buildSession(
         input.signal.addEventListener(
           "abort",
           () => {
+            state.onCancelRequested?.()
             void connection.cancel({ sessionId } as never)
           },
           { once: true },
@@ -1239,6 +1296,7 @@ function buildSession(
     },
     async cancel() {
       if (!state.active) return
+      state.onCancelRequested?.()
       await connection.cancel({ sessionId } as never)
       onActivity?.()
     },
