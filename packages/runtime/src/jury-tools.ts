@@ -64,6 +64,11 @@ export function registerJuryTools(server: McpServer, opts: RegisterJuryToolsOpti
         "The jury request ({ subject, criteria, jury | jurors, protocol?, facts?, exclude?, batchId? }; validated by the core after the jury name is resolved). Omit only with `resume`. A Claude juror routed through OpenRouter is refused; a `private` subject goes only to jurors whose `exposure` is in `protocol.allowExposure`.",
       ),
       resume: z.string().optional().describe("A `juryId` to continue from its journal."),
+      maxCostUsd: z
+        .number()
+        .positive()
+        .optional()
+        .describe("Per-jury spending ceiling (USD). With `resume` it replaces the ceiling the run was first granted: how a run stopped by `cost-cap` is continued."),
       batchMaxCostUsd: z
         .number()
         .positive()
@@ -76,6 +81,7 @@ export function registerJuryTools(server: McpServer, opts: RegisterJuryToolsOpti
         const run = await runner.start({
           ...(input.request ? { request: input.request as unknown as JuryRequest } : {}),
           ...(input.resume ? { resume: input.resume } : {}),
+          ...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
           ...(input.batchMaxCostUsd !== undefined ? { batchMaxCostUsd: input.batchMaxCostUsd } : {}),
           ...(callerSessionId ? { parentSessionId: callerSessionId } : {}),
         })

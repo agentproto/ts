@@ -292,6 +292,26 @@ describe("jury host — child juror sessions", () => {
     registry.shutdown()
   })
 
+  it("a resumed run can be given a higher per-jury ceiling, and keeps its first one otherwise", async () => {
+    const { registry, host, stateDir } = setup({})
+    const seen: Array<number | undefined> = []
+    const runner = createJuryRunner({
+      stateDir: join(stateDir, "cap"),
+      host,
+      loadFile: async () => parseJuriesFile({}),
+      run: async (req) => {
+        seen.push(req.protocol?.maxCostUsd)
+        return { status: "interrupted", cost: { totalUsd: 0.1 } } as unknown as JuryReport
+      },
+    })
+    const first = await settled(runner, await runner.start({ request: REQUEST([juror("a"), juror("b")], {}, { maxCostUsd: 0.2 }) }))
+    expect(first.status).toBe("interrupted")
+    await settled(runner, await runner.start({ resume: first.juryId }))
+    await settled(runner, await runner.start({ resume: first.juryId, maxCostUsd: 1 }))
+    expect(seen).toEqual([0.2, 0.2, 1])
+    registry.shutdown()
+  })
+
   it("an unknown jury name is a clear error that lists the known names", async () => {
     const { registry, runner } = setup({})
     const request = REQUEST([juror("a")])

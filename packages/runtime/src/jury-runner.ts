@@ -66,6 +66,11 @@ export interface StartJuryInput {
   request?: JuryRequest
   /** Continue an interrupted, cancelled or failed run from its journal. */
   resume?: string
+  /** Per-jury spending ceiling, USD. On `resume` it replaces the ceiling the run
+   *  was first granted (how a run stopped by `cost-cap` is continued); without
+   *  it a resumed run keeps at most its first ceiling. Still lowered to what the
+   *  batch has left. */
+  maxCostUsd?: number
   /** Host-side ceiling for the whole `batchId`, USD (metered billing). */
   batchMaxCostUsd?: number
   parentSessionId?: string
@@ -224,7 +229,7 @@ export function createJuryRunner(deps: JuryRunnerDeps): JuryRunner {
     const batchId = parsed.data.batchId
 
     // Spending ceilings: the request's own, lowered to what the batch has left.
-    let maxCostUsd = parsed.data.protocol.maxCostUsd
+    let maxCostUsd = input.maxCostUsd ?? parsed.data.protocol.maxCostUsd
     if (batchId) {
       const cap = Math.min(...[input.batchMaxCostUsd, batchCaps.get(batchId), file.maxCostUsdPerBatch].filter((v): v is number => v !== undefined), Number.POSITIVE_INFINITY)
       if (Number.isFinite(cap)) {
@@ -235,8 +240,9 @@ export function createJuryRunner(deps: JuryRunnerDeps): JuryRunner {
       }
     }
     // A resumed run never gets more headroom than it was first granted.
-    if (resumed && maxCostUsd !== undefined && priorCap !== undefined) maxCostUsd = Math.min(maxCostUsd, priorCap)
-    else if (resumed && maxCostUsd === undefined) maxCostUsd = priorCap
+    if (resumed && input.maxCostUsd === undefined) {
+      maxCostUsd = maxCostUsd !== undefined && priorCap !== undefined ? Math.min(maxCostUsd, priorCap) : (maxCostUsd ?? priorCap)
+    }
     const effective: JuryRequest = {
       ...request,
       protocol: { ...(request.protocol ?? {}), ...(maxCostUsd !== undefined ? { maxCostUsd } : {}) } as JuryRequest["protocol"],
