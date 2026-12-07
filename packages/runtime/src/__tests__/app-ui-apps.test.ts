@@ -979,3 +979,36 @@ describe("display-mode script injection", () => {
     expect(injectMcpAppBridge(html)).not.toContain("installDisplayMode =")
   })
 })
+
+describe("MCP_APP_BRIDGE_SCRIPT ui/message and host capabilities", () => {
+  async function connectWithCaps(bridge: BridgeHarness, hostCapabilities: Record<string, unknown>) {
+    const pending = bridge.mcpApp.connect()
+    const init = bridge.posted.find(m => m.method === "ui/initialize")
+    bridge.deliver({ jsonrpc: "2.0", id: init?.id, result: { hostContext: {}, hostCapabilities } })
+    return pending
+  }
+
+  it("exposes the hostCapabilities of the ui/initialize result", async () => {
+    const bridge = loadPostMessageBridge()
+    const caps = { "openai/message.draft": true }
+    const conn = await connectWithCaps(bridge, caps)
+    expect((conn.getHostCapabilities as () => unknown)()).toEqual(caps)
+  })
+
+  it("getHostCapabilities is null when the host sends none", async () => {
+    const conn = await connectWith(loadPostMessageBridge(), {})
+    expect((conn.getHostCapabilities as () => unknown)()).toBeNull()
+  })
+
+  it("forwards _meta on ui/message and omits it when absent", async () => {
+    const bridge = loadPostMessageBridge()
+    const conn = await connectWith(bridge, {})
+    const send = conn.sendMessage as (p: unknown) => Promise<unknown>
+    const content = [{ type: "text", text: "hi" }]
+    void send({ content, _meta: { "openai/message": { send: false } } })
+    void send("plain")
+    const msgs = bridge.posted.filter(m => m.method === "ui/message")
+    expect(msgs[0]?.params).toEqual({ role: "user", content, _meta: { "openai/message": { send: false } } })
+    expect(msgs[1]?.params).toEqual({ role: "user", content: [{ type: "text", text: "plain" }] })
+  })
+})

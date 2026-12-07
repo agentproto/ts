@@ -56,7 +56,10 @@ interface UiHtmlCache {
  *
  * Bridge surface:
  * - `callTool(name, args)` — JSON-RPC `tools/call`
- * - `sendMessage(content)` — JSON-RPC `ui/message`
+ * - `sendMessage(content | {content, _meta?})` — JSON-RPC `ui/message`;
+ *   `_meta` is forwarded as-is (host extensions such as draft-not-send).
+ * - `getHostCapabilities()` — `hostCapabilities` from the `ui/initialize`
+ *   result (`null` before connect; `{}` standalone).
  * - `updateModelContext({content?, structuredContent?})` — JSON-RPC
  *   `ui/update-model-context`; each call replaces the previous context.
  * - `openLink(url)` — JSON-RPC `ui/open-link` {url}
@@ -88,7 +91,7 @@ export const MCP_APP_BRIDGE_SCRIPT = `<script>
   window.__AGENTPROTO_UI_TRANSPORT__ = "mcp";
   if (window.McpApp) return;
   var nextId = 1, pending = {}, teardownCbs = [];
-  var hostContext = null, hostContextCbs = [];
+  var hostContext = null, hostContextCbs = [], hostCapabilities = null;
   var toolInput = null, toolInputCbs = [];
   function post(m) { window.parent.postMessage(m, "*"); }
   function getHostContext() { return hostContext; }
@@ -188,6 +191,7 @@ export const MCP_APP_BRIDGE_SCRIPT = `<script>
         // notifying the host, so the toggle renders in the right place on
         // its first paint rather than after a host-context-changed.
         if (result && result.hostContext) setHostContext(result.hostContext);
+        hostCapabilities = (result && result.hostCapabilities) || null;
         post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
         var displayMode = installDisplayMode((opts && opts.displayToggle) ? { toggle: opts.displayToggle } : null);
         window.McpApp.displayMode = displayMode;
@@ -196,12 +200,16 @@ export const MCP_APP_BRIDGE_SCRIPT = `<script>
           sendMessage: function (p) {
             var params = typeof p === "string" ? { content: p } : (p || {});
             var content = typeof params.content === "string" ? [{ type: "text", text: params.content }] : (params.content || []);
-            return request("ui/message", { role: "user", content: content });
+            var msg = { role: "user", content: content };
+            // Host extensions ride in _meta (e.g. the draft-not-send flag).
+            if (params._meta && typeof params._meta === "object") msg._meta = params._meta;
+            return request("ui/message", msg);
           },
           updateModelContext: function (p) { return request("ui/update-model-context", p || {}); },
           openLink: function (url) { return request("ui/open-link", { url: url }); },
           onTeardown: function (cb) { teardownCbs.push(cb); },
           getHostContext: getHostContext,
+          getHostCapabilities: function () { return hostCapabilities; },
           onHostContext: onHostContext,
           getToolInput: getToolInput,
           onToolInput: onToolInput,
@@ -354,6 +362,7 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
         },
         onTeardown: function () {},
         getHostContext: function () { return hostContext; },
+        getHostCapabilities: function () { return {}; },
         onHostContext: function (cb) { try { cb(hostContext); } catch (_) {} },
         // No host to notify tool input in standalone mode — a browser tab
         // navigates via location.hash instead (see @agentproto/config's ui.ts).

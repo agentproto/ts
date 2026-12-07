@@ -42,6 +42,14 @@ export interface McpAppBridge {
   updateModelContext(ctx: Record<string, unknown>): Promise<unknown>
   openLink(url: string): Promise<unknown>
   onTeardown(cb: () => void): void
+  /** JSON-RPC `ui/message`. `_meta` is forwarded as-is. Optional: a bridge
+   *  without it makes `sendMessage` reject with an `McpMessageError`. */
+  sendMessage?(params: {
+    content: Array<{ type: "text"; text: string }>
+    _meta?: Record<string, unknown>
+  }): Promise<unknown>
+  /** Host capabilities from the `ui/initialize` result. */
+  getHostCapabilities?(): unknown
 }
 
 export type McpConnectionMode = "host" | "bridge" | "standalone"
@@ -52,6 +60,15 @@ export interface McpToolResultEnvelope {
   structuredContent?: Record<string, unknown>
   content?: ReadonlyArray<{ type: string; text?: string }>
 }
+
+import {
+  buildMessageParams,
+  DEFAULT_MAX_MESSAGE_LENGTH,
+  hostCanDraft,
+  McpMessageError,
+  type MessageMode,
+  type SendMessageOptions,
+} from "./message.js"
 
 export class McpToolError extends Error {
   readonly toolName: string
@@ -127,6 +144,10 @@ export interface ConnectOptions {
   /** Mock tool handlers for standalone mode (plain `vite dev`, file://).
    *  A called tool with no handler rejects with McpToolError. */
   standaloneTools?: Readonly<Record<string, StandaloneToolHandler>>
+  /** Longest message `sendMessage` accepts, in UTF-16 code units (JS
+   *  `string.length`; an emoji counts 2). Positive integer, else the
+   *  default of 8000 applies. */
+  maxMessageLength?: number
 }
 
 export interface McpConnection {
@@ -139,6 +160,15 @@ export interface McpConnection {
   callTool<TResult>(name: string, args?: Record<string, unknown>): Promise<TResult>
   updateModelContext(ctx: Record<string, unknown>): Promise<void>
   openLink(url: string): Promise<void>
+  /** Post `text` as a user message (`ui/message`). Resolves with the mode
+   *  really used: `"draft"` (text in the composer, not sent) or `"send"`.
+   *  `preferDraft` only drafts when {@link canDraftMessage}; otherwise the
+   *  host sends. Rejects with {@link McpMessageError} for empty or over-limit
+   *  text, or when there is no host to receive it. Call from a user gesture
+   *  (a click): hosts may refuse otherwise. */
+  sendMessage(text: string, options?: SendMessageOptions): Promise<MessageMode>
+  /** Whether the host advertises composer drafts (`openai/message.draft`). */
+  canDraftMessage(): boolean
   onTeardown(cb: () => void): void
   /** Fires once if the connection downgrades bridge → standalone. */
   onModeChange(cb: (mode: McpConnectionMode) => void): void
@@ -273,7 +303,8 @@ async function fetchBridgeEnvelope(
 
 /** `mode: "host"` connection — a thin pass-through to the injected/panel
  *  bridge. Host mode is terminal: it never downgrades. */
-function createHostConnection(bridge: McpAppBridge): McpConnection {
+function createHostConnection(bridge: McpAppBridge, maxMessageLength: number): McpConnection {
+  const canDraft = (): boolean => hostCanDraft(bridge.getHostCapabilities?.())
   return {
     mode: "host",
     async callTool<TResult>(name: string, args?: Record<string, unknown>): Promise<TResult> {
@@ -285,6 +316,22 @@ function createHostConnection(bridge: McpAppBridge): McpConnection {
     },
     async openLink(url: string): Promise<void> {
       await bridge.openLink(url)
+    },
+    canDraftMessage: canDraft,
+    async sendMessage(text: string, options?: SendMessageOptions): Promise<MessageMode> {
+      // No receiver beats any text validation: report that first.
+      if (!bridge.sendMessage) {
+        throw new McpMessageError(
+          "unsupported",
+          typeof text === "string" ? text.length : 0,
+          maxMessageLength,
+          "host bridge has no sendMessage",
+        )
+      }
+      const draft = options?.preferDraft === true && canDraft()
+      const params = buildMessageParams(text, draft, maxMessageLength)
+      await bridge.sendMessage(params)
+      return draft ? "draft" : "send"
     },
     onTeardown(cb: () => void): void {
       bridge.onTeardown(cb)
@@ -301,6 +348,7 @@ function createHostConnection(bridge: McpAppBridge): McpConnection {
 function createFallbackConnection(
   bridgeRoute: string,
   standaloneTools: Readonly<Record<string, StandaloneToolHandler>>,
+  maxMessageLength: number,
 ): McpConnection {
   let mode: McpConnectionMode = "bridge"
   let bridgeConfirmed = false
@@ -345,6 +393,10 @@ function createFallbackConnection(
     async openLink(url: string): Promise<void> {
       if (typeof window !== "undefined") window.open(url, "_blank")
     },
+    canDraftMessage: () => false,
+    async sendMessage(text: string): Promise<MessageMode> {
+      throw new McpMessageError("unsupported", typeof text === "string" ? text.length : 0, maxMessageLength, "no host to receive a message")
+    },
     onTeardown(cb: () => void): void {
       if (typeof window !== "undefined") window.addEventListener("beforeunload", cb)
     },
@@ -365,13 +417,24 @@ function createFallbackConnection(
 export async function connectMcpApp(options: ConnectOptions = {}): Promise<McpConnection> {
   const bridgeRoute = options.bridgeRoute ?? DEFAULT_BRIDGE_ROUTE
   const standaloneTools = options.standaloneTools ?? {}
+  const maxMessageLength =
+    Number.isInteger(options.maxMessageLength) && (options.maxMessageLength as number) > 0
+      ? (options.maxMessageLength as number)
+      : DEFAULT_MAX_MESSAGE_LENGTH
 
   const host = typeof window !== "undefined" ? window.McpApp : undefined
   if (host) {
     const bridge = await host.connect()
-    return createHostConnection(bridge)
+    return createHostConnection(bridge, maxMessageLength)
   }
-  return createFallbackConnection(bridgeRoute, standaloneTools)
+  return createFallbackConnection(bridgeRoute, standaloneTools, maxMessageLength)
 }
 
 export { pageAll, type PageAllOptions } from "./page-all.js"
+export {
+  DEFAULT_MAX_MESSAGE_LENGTH,
+  hostCanDraft,
+  McpMessageError,
+  type MessageMode,
+  type SendMessageOptions,
+} from "./message.js"
