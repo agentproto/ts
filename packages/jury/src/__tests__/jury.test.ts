@@ -207,6 +207,52 @@ describe("variants", () => {
     expect(report.blind["juror-chair"]).toBeUndefined()
   })
 
+  it("leaves criteria open, without throwing, when the chair is removed by policy", async () => {
+    const port = fakePort({ "juror-a": juror(1), "juror-b": juror(5), "juror-chair": () => "never called" })
+    const build = () => {
+      const r = makeRequest(["juror-a", "juror-b"], { kind: "chair", maxRounds: 0 })
+      r.jurors = [...(r.jurors ?? []), { id: "juror-chair", role: "chair", model: "model-x", exposure: "third-party" }]
+      return r
+    }
+    const excluded = build()
+    excluded.exclude = ["model-x"]
+    const r1 = await runJury(excluded, { juror: port })
+    expect(r1.dropped).toMatchObject([{ jurorId: "juror-chair", class: "policy" }])
+    expect(r1.final.find((f) => f.criterion === "accuracy")).toMatchObject({ score: null, agreed: false, method: null })
+    expect(r1.status).toBe("partial")
+
+    const priv = build()
+    priv.subject.sensitivity = "private"
+    priv.jurors = priv.jurors?.map((j) => (j.id === "juror-chair" ? j : { ...j, exposure: "local" as const }))
+    const r2 = await runJury(priv, { juror: port }) // default allowExposure: local only
+    expect(r2.dropped).toMatchObject([{ jurorId: "juror-chair", class: "policy" }])
+    expect(r2.final.find((f) => f.criterion === "accuracy")?.agreed).toBe(false)
+    expect(port.calls.some((c) => c.jurorId === "juror-chair")).toBe(false)
+  })
+
+  it("does not leak abort listeners across calls", async () => {
+    const proto = EventTarget.prototype
+    const add = proto.addEventListener
+    const remove = proto.removeEventListener
+    let live = 0
+    proto.addEventListener = function (this: EventTarget, type: string, ...rest: never[]) {
+      if (type === "abort") live++
+      return (add as (...a: unknown[]) => void).call(this, type, ...rest)
+    } as never
+    proto.removeEventListener = function (this: EventTarget, type: string, ...rest: never[]) {
+      if (type === "abort") live--
+      return (remove as (...a: unknown[]) => void).call(this, type, ...rest)
+    } as never
+    try {
+      const port = fakePort({ "juror-a": juror(2), "juror-b": juror(2), "juror-c": juror(2) })
+      await runJury(makeRequest(["juror-a", "juror-b", "juror-c"]), { juror: port })
+    } finally {
+      proto.addEventListener = add
+      proto.removeEventListener = remove
+    }
+    expect(live).toBe(0)
+  })
+
   it("blind-only stops after the blind round and says what would escalate", async () => {
     const port = fakePort({ "juror-a": juror(1), "juror-b": juror(5) })
     const report = await runJury(

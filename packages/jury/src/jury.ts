@@ -199,10 +199,12 @@ export async function runJury(request: JuryRequest, opts: RunJuryOptions): Promi
       const forward = () => ac.abort()
       master.signal.addEventListener("abort", forward)
       let timer: ReturnType<typeof setTimeout> | undefined
+      let onAbort: (() => void) | undefined
       const guards: Promise<JurorReply>[] = [
-        new Promise((res) =>
-          master.signal.addEventListener("abort", () => res({ ok: false, class: "spawn", message: "aborted" }))
-        ),
+        new Promise((res) => {
+          onAbort = () => res({ ok: false, class: "spawn", message: "aborted" })
+          master.signal.addEventListener("abort", onAbort)
+        }),
       ]
       if (protocol.roundTimeoutMs) {
         guards.push(
@@ -222,6 +224,7 @@ export async function runJury(request: JuryRequest, opts: RunJuryOptions): Promi
       } finally {
         if (timer) clearTimeout(timer)
         master.signal.removeEventListener("abort", forward)
+        if (onAbort) master.signal.removeEventListener("abort", onAbort)
       }
     }
 
@@ -419,10 +422,11 @@ export async function runJury(request: JuryRequest, opts: RunJuryOptions): Promi
 
     // ── chair ──
     const rulings = new Map<string, number>()
+    // A chair removed by policy is already in `dropped`: the open criteria stay disagreements.
     if (kind === "chair" && !interrupted && enough()) {
       const open = criteria.filter((c) => !resolveConsensus(scoresOf(view, active, c.id), protocol.tolerance).agreed).map((c) => c.id)
-      if (open.length > 0 && !overCap()) {
-        const spec = chair as JurorSpec
+      if (open.length > 0 && chair && !overCap()) {
+        const spec = chair
         const round = protocol.maxRounds + 1
         const run = await runRounds({
           participants: [spec.id],
