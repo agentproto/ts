@@ -58,6 +58,8 @@ export type RoundsInput = {
   }) => boolean
   readonly journal: JournalPort
   readonly signal?: AbortSignal
+  /** Called with each complete round, live or replayed, before `stop`. */
+  readonly onRound?: (record: RoundRecord) => void
   /** Extra meta stamped on every turn of these rounds. */
   readonly meta?: Readonly<Record<string, unknown>>
 }
@@ -76,11 +78,11 @@ export async function runRounds(input: RoundsInput): Promise<RoundsResult> {
   const existing = await journal.read()
   const scope = input.meta ?? {}
   const sameScope = (t: JournalTurn) => Object.entries(scope).every(([k, v]) => t.meta?.[k] === v)
-  const completed = new Set(
-    existing
-      .filter((t) => t.meta?.kind === ROUND_END && sameScope(t))
-      .map((t) => t.meta?.round as number)
-  )
+  // round number -> the attempt that completed it (the latest round-end wins)
+  const completed = new Map<number, unknown>()
+  for (const t of existing) {
+    if (t.meta?.kind === ROUND_END && sameScope(t)) completed.set(t.meta?.round as number, t.meta?.attempt)
+  }
   let active = [...input.participants]
   const history: JournalTurn[] = []
   const rounds: RoundRecord[] = []
@@ -96,7 +98,12 @@ export async function runRounds(input: RoundsInput): Promise<RoundsResult> {
     }
     let record: RoundRecord
     if (completed.has(round)) {
-      const inRound = existing.filter((t) => t.meta?.round === round && sameScope(t))
+      // Only the turns of the attempt that completed the round: a partial
+      // earlier attempt left in the journal is ignored.
+      const attempt = completed.get(round)
+      const inRound = existing.filter(
+        (t) => t.meta?.round === round && sameScope(t) && t.meta?.attempt === attempt
+      )
       const turns = inRound.filter((t) => t.meta?.kind === "response")
       const dropped = inRound
         .filter((t) => t.meta?.kind === "drop")
@@ -139,11 +146,12 @@ export async function runRounds(input: RoundsInput): Promise<RoundsResult> {
         stoppedBy = "interrupted"
         break
       }
+      const attempt = globalThis.crypto.randomUUID()
       const turns: JournalTurn[] = []
       const dropped: RoundRecord["dropped"][number][] = []
       for (const { participantId, out } of settled) {
         if (isDrop(out)) {
-          const meta = { ...out.meta, ...scope, kind: "drop", round, reason: out.dropped, ...(out.class ? { class: out.class } : {}) }
+          const meta = { ...out.meta, ...scope, kind: "drop", round, attempt, reason: out.dropped, ...(out.class ? { class: out.class } : {}) }
           dropped.push({ participantId, reason: out.dropped, ...(out.class ? { class: out.class } : {}), meta })
           await journal.append({ participantId, content: "", meta })
         } else {
@@ -151,7 +159,7 @@ export async function runRounds(input: RoundsInput): Promise<RoundsResult> {
             await journal.append({
               participantId,
               content: out.content,
-              meta: { ...out.meta, ...scope, kind: "response", round },
+              meta: { ...out.meta, ...scope, kind: "response", round, attempt },
             })
           )
         }
@@ -159,11 +167,12 @@ export async function runRounds(input: RoundsInput): Promise<RoundsResult> {
       await journal.append({
         participantId: "jury",
         content: "",
-        meta: { ...scope, kind: ROUND_END, round, participants: active },
+        meta: { ...scope, kind: ROUND_END, round, attempt, participants: active },
       })
       record = { round, turns, dropped, replayed: false }
     }
     rounds.push(record)
+    input.onRound?.(record)
     history.push(...record.turns)
     previous = record.turns
     const gone = new Set(record.dropped.map((d) => d.participantId))

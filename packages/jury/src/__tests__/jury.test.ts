@@ -230,6 +230,34 @@ describe("variants", () => {
     expect(port.calls.some((c) => c.jurorId === "juror-chair")).toBe(false)
   })
 
+  it("stops the debate when the spending cap is crossed mid-debate", async () => {
+    const toggler = (start: number) => {
+      let current = start
+      return (call: { phase: string; prompt: string }) => {
+        if (call.phase === "blind") return { ok: true as const, text: blindOf(start), cost: { usd: 0.0001, billing: "metered" as const } }
+        const next = current === 1 ? 2 : 1
+        const text = debateText(call.prompt, (cid) =>
+          cid === "accuracy" ? { action: "revise", score: (current = next), argument: "moving" } : { action: "keep", score: 3 }
+        )
+        return { ok: true as const, text, cost: { usd: 0.5, billing: "metered" as const } }
+      }
+    }
+    const still = (start: number) => (call: { phase: string; prompt: string }) =>
+      call.phase === "blind"
+        ? { ok: true as const, text: blindOf(start), cost: { usd: 0.0001, billing: "metered" as const } }
+        : {
+            ok: true as const,
+            text: debateText(call.prompt, (cid) => ({ action: "keep", score: cid === "accuracy" ? start : 3 })),
+            cost: { usd: 0.5, billing: "metered" as const },
+          }
+    const port = fakePort({ "juror-a": toggler(1), "juror-b": still(5), "juror-c": still(4) })
+    const report = await runJury(makeRequest(["juror-a", "juror-b", "juror-c"], { maxRounds: 3, maxCostUsd: 0.001 }), { juror: port })
+    expect(report.stopReason).toBe("cost-cap")
+    expect(report.debate).toHaveLength(1)
+    expect(report.cost.totalUsd).toBeGreaterThan(1)
+    expect(report.status).toBe("partial")
+  })
+
   it("does not leak abort listeners across calls", async () => {
     const proto = EventTarget.prototype
     const add = proto.addEventListener

@@ -64,4 +64,20 @@ describe("rounds", () => {
     expect(calls).toBe(2) // only round 2 re-run, for two participants
     expect(second.rounds.map((r) => r.replayed)).toEqual([true, false])
   })
+
+  it("replays only the turns of the attempt that completed a round", async () => {
+    const journal = createMemoryJournal()
+    await journal.append({ participantId: "x", content: "stale", meta: { kind: "response", round: 1, attempt: "old" } })
+    const input = {
+      participants: ["x", "y"],
+      firstRound: 1,
+      maxRounds: 1,
+      journal,
+      respond: async ({ participantId }: { participantId: string }) => ({ content: `fresh-${participantId}` }),
+    }
+    await runRounds(input)
+    const again = await runRounds(input)
+    expect(again.rounds[0]?.replayed).toBe(true)
+    expect(again.rounds[0]?.turns.map((t) => t.content)).toEqual(["fresh-x", "fresh-y"])
+  })
 })

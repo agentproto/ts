@@ -374,6 +374,8 @@ export async function runJury(request: JuryRequest, opts: RunJuryOptions): Promi
         journal,
         signal: master.signal,
         meta: { phase: "debate" },
+        // Count each round's cost as soon as it completes, so the cap can stop the debate.
+        onRound: (record) => records.push(record),
         respond: async (ctx) => {
           const v = applyDebate(baseView, ctx.history)
           const open = debatable(v, ctx.active)
@@ -409,7 +411,6 @@ export async function runJury(request: JuryRequest, opts: RunJuryOptions): Promi
         },
       })
       debateRecords.push(...run.rounds)
-      records.push(...run.rounds)
       if (run.stoppedBy === "interrupted") interrupted = true
       active = [...run.active]
       view = applyDebate(baseView, run.rounds.flatMap((r) => r.turns))
