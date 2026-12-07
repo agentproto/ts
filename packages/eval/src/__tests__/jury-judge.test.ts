@@ -128,4 +128,21 @@ describe("juryJudge", () => {
     expect(verdict).toMatchObject({ agreed: false, score: null })
     expect(verdict.report.status).toBe("incomplete")
   })
+
+  it("does not call a vote or chair ruling an agreement", async () => {
+    const port = fakePort({
+      "juror-a": stubborn({ overall: 2 }),
+      "juror-b": stubborn({ overall: 9 }),
+      "juror-c": stubborn({ overall: 9 }),
+    })
+    const verdict = await juryJudge({
+      juror: port,
+      jurors,
+      protocol: { kind: "vote", maxRounds: 0 },
+      sensitivity: "public",
+    })({ output: "x", criteria: "y" })
+    // the vote settles on 9, but two-against-one is a ruling, not agreement
+    expect(verdict.report.final[0]).toMatchObject({ method: "vote", score: 9 })
+    expect(verdict).toMatchObject({ agreed: false, score: null, passed: false })
+  })
 })

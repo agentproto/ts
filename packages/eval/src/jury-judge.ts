@@ -17,6 +17,15 @@ import type { JudgeFn, JudgeVerdict } from "./judge.js"
  * when the jurors did not agree, the verdict says so (`agreed: false`,
  * `score: null`) and carries no averaged value. `value` is then a placeholder
  * `0` with `passed: false`, never a score — read `agreed` before `value`.
+ *
+ * Only `consensus` counts as agreement: a criterion settled by a `vote` or a
+ * `chair` protocol (a ruling over remaining dissent) is reported as not agreed;
+ * its ruling stays in `report.final`.
+ *
+ * Composed through `llmJudge` / `makeLlmJudgeDriver`, which only keep
+ * `value`, `passed` and `rationale`, a split jury looks like a score of 0
+ * except for the `NO AGREEMENT` rationale: when it matters, call the judge
+ * directly and read `agreed` / `report`.
  */
 
 /** Default scale of the single criterion built from the free-form `criteria` string. */
@@ -39,7 +48,7 @@ export interface JuryCriterionOutcome {
 export interface JuryJudgeVerdict extends JudgeVerdict {
   /**
    * True only when every criterion was settled by the remaining jurors
-   * (report status `consensus`). When false, `value` is the placeholder 0.
+   * (every criterion settled by `consensus`). When false, `value` is the placeholder 0.
    */
   readonly agreed: boolean
   /**
@@ -129,7 +138,12 @@ export function juryJudge(opts: JuryJudgeOptions): JuryJudgeFn {
 
     const outcomes: JuryCriterionOutcome[] = grid.map((c) => {
       const entry = report.final.find((f) => f.criterion === c.id)
-      const raw = entry?.agreed && entry.score !== null ? entry.score : null
+      // A vote or a chair settles a criterion the jurors still disagreed on:
+      // that is a ruling, not agreement, so only `consensus` counts here.
+      const raw =
+        entry?.agreed && entry.method === "consensus" && entry.score !== null
+          ? entry.score
+          : null
       return {
         criterion: c.id,
         rawScore: raw,

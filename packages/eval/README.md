@@ -267,6 +267,13 @@ toVitest(
 - `llmJudge` — convenience: build a ready-to-use `ScorerBinding` around a judge
 - `JudgeFn`, `JudgeVerdict`, `judgeVerdictSchema`, `LlmJudgeInput`,
   `MakeLlmJudgeDriverOptions`, `LlmJudgeBinding`
+- `juryJudge` — a `JudgeFn` backed by a `@agentproto/jury` jury (injected
+  `JurorPort`). Only a `consensus` counts as agreement; otherwise the verdict
+  has `agreed: false`, `score: null`, `value: 0` (a placeholder) and the full
+  report. Via `llmJudge` / the driver only `value`/`passed`/`rationale`
+  survive (rationale starts `NO AGREEMENT`): call it directly to read `agreed`.
+  Types: `JuryJudgeFn`, `JuryJudgeOptions`, `JuryJudgeVerdict`,
+  `JuryCriterionOutcome`
 - `textStatsTool` / `textStatsImpl` — plus pure helpers `bulletsRatio`,
   `firstPersonRatio`, `questionRate`, `meanSentenceLength`, `splitSentences`,
   `computeTextStats` (`TextStats`, `LengthBand`)
