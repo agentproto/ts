@@ -113,3 +113,6 @@ packages/vscode/*.vsix
 # dir across worktrees; never commit its artifacts)
 .turbo-shared-cache
 packages/collect/.test-stores
+
+# Local agent worktrees, never tracked
+_agentproto-worktrees/
