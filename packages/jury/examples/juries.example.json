@@ -1,6 +1,8 @@
 {
   "$comment": "Neutral example of a host-local juries file. Copy it to your own configuration and replace the placeholders; real profile ids never belong in the repository.",
   "maxConcurrentPerProfile": 2,
+  "profileLimits": { "<your-profile-id>": 2 },
+  "maxCostUsdPerBatch": 5,
   "juries": {
     "default": {
       "protocol": { "kind": "deliberation", "maxRounds": 2, "tolerance": 0, "escalate": "always", "minJurors": 2 },

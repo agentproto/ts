@@ -285,6 +285,7 @@
     "@agentproto/governance-engine": "workspace:*",
     "@agentproto/harness": "workspace:*",
     "@agentproto/inference-endpoint": "workspace:*",
+    "@agentproto/jury": "workspace:*",
     "@agentproto/lifecycle": "workspace:*",
     "@agentproto/manifest": "workspace:*",
     "@agentproto/mcp-app-host": "workspace:*",
