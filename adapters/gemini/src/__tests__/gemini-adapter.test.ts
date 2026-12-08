@@ -29,7 +29,7 @@ describe("gemini manifest", () => {
 
   it("installs via the Google Gemini CLI npm package", () => {
     expect(gemini.install).toEqual([
-      { method: "npm", package: "@google/gemini-cli@0.71.1", global: true },
+      { method: "npm", package: "@google/gemini-cli@0.72.1", global: true },
     ])
   })
 

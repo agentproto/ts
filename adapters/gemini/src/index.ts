@@ -5,7 +5,7 @@
  * The Gemini CLI is an open-source terminal agent that speaks the Agent Client
  * Protocol when launched with `--acp` (`--experimental-acp` is a deprecated
  * alias since the CLI renamed the flag). Install it with
- * `npm i -g @google/gemini-cli@0.71.1`, then:
+ * `npm i -g @google/gemini-cli@0.72.1`, then:
  *
  *   import { gemini, geminiRuntime } from "@agentproto/adapter-gemini"
  *   const session = await geminiRuntime().start({
@@ -54,14 +54,14 @@ export const gemini: AgentCliHandle = defineHarness({
   install: [
     {
       method: "npm",
-      package: "@google/gemini-cli@0.71.1",
+      package: "@google/gemini-cli@0.72.1",
       global: true,
     },
   ],
   version_check: {
     cmd: "gemini --version",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: ">=0.71.1",
+    range: ">=0.72.1",
     timeout_ms: 15_000,
   },
   // `install[]` is the global npm package, so the npm shape is the whole
