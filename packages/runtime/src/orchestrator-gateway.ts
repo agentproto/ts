@@ -19,6 +19,7 @@
  *     a verified scope.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { randomBytes } from "node:crypto"
 import type { Grant } from "@agentproto/policy"
 import {
@@ -28,7 +29,6 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -294,7 +294,7 @@ interface PersistedScopeFile {
  */
 export function orchestratorScopesFile(): string {
   return resolve(
-    process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"),
+    agentprotoHome(),
     "orchestrator-scopes.json",
   )
 }

@@ -37,11 +37,11 @@
  * naming the path rather than a bare 404.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
 import type { Dirent, Stats } from "node:fs"
-import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { AppUiBuildConfig } from "@agentproto/app"
 
@@ -304,7 +304,7 @@ interface AppUiBuildStamp {
  *  over the absolute `uiPath`, the same key single-flight uses. */
 export function appUiBuildStampPath(uiPath: string): string {
   const abs = resolve(uiPath)
-  const home = process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto")
+  const home = agentprotoHome()
   const name = basename(dirname(dirname(dirname(abs)))).replace(/[^A-Za-z0-9._-]+/g, "-") || "app"
   const hash = createHash("sha1").update(abs).digest("hex").slice(0, 12)
   return join(home, "state", "app-ui-build", `${name}-${hash}.json`)
@@ -350,7 +350,7 @@ const LOG_TAIL_LINES = 40
  *  the same folder name never share a log. */
 export function appUiBuildLogPath(appDir: string): string {
   const abs = resolve(appDir)
-  const home = process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto")
+  const home = agentprotoHome()
   const name = basename(abs).replace(/[^A-Za-z0-9._-]+/g, "-") || "app"
   const hash = createHash("sha1").update(abs).digest("hex").slice(0, 12)
   return join(home, "logs", "app-ui-build", `${name}-${hash}.log`)

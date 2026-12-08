@@ -36,7 +36,7 @@ export interface DpapiDeps {
 
 /** Storage root: `{home}/.agentproto/keychain-dpapi/`. */
 export function dpapiDir(deps?: DpapiDeps): string {
-  return join(deps?.home ?? homedir(), ".agentproto", "keychain-dpapi")
+  return join(deps?.home ? join(deps.home, ".agentproto") : process.env.AGENTPROTO_HOME || join(homedir(), ".agentproto"), "keychain-dpapi")
 }
 
 const FILE_HASH = (service: string, account: string): string =>

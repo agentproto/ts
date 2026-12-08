@@ -86,7 +86,7 @@ function emptyFile(): ProvidersFile {
 }
 
 export function providersPath(): string {
-  return resolve(homedir(), ".agentproto", "providers.json")
+  return resolve(process.env.AGENTPROTO_HOME || resolve(homedir(), ".agentproto"), "providers.json")
 }
 
 /** Resolve the env-var name for a provider (canonical map, else
@@ -141,7 +141,7 @@ export async function getProviderKey(provider: string): Promise<string | undefin
 }
 
 async function writeProviders(file: ProvidersFile): Promise<void> {
-  const dir = join(homedir(), ".agentproto")
+  const dir = join(process.env.AGENTPROTO_HOME || join(homedir(), ".agentproto"))
   await mkdir(dir, { recursive: true })
   // mode 0600 so other local users can't read the keys.
   await writeFile(providersPath(), JSON.stringify(file, null, 2) + "\n", {

@@ -14,14 +14,14 @@
  * in a JSON config.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { readFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { z } from "zod"
 import { CatalogProviderSchema } from "@agentproto/model-catalog"
 import type { CustomRouteConfig } from "@agentproto/model-catalog/route-identity"
 
-const routesFilePath = (): string => resolve(homedir(), ".agentproto", "routes.json")
+const routesFilePath = (): string => resolve(agentprotoHome(), "routes.json")
 
 const customRouteConfigSchema: z.ZodType<CustomRouteConfig> = z.object({
   label: z.string().optional(),

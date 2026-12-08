@@ -18,6 +18,7 @@
  * `agent-cli` sessions' `runAgentTurn`.
  */
 
+import { agentprotoHome, expandHomePath } from "./agentproto-home.js"
 import { createHash } from "node:crypto"
 import {
   createWriteStream,
@@ -61,13 +62,14 @@ export function setDefaultSessionsBaseDir(dir: string | undefined): void {
     defaultSessionsBaseDir = undefined
     return
   }
-  defaultSessionsBaseDir = isAbsolute(dir) ? dir : join(homedir(), dir)
+  const expanded = expandHomePath(dir)
+  defaultSessionsBaseDir = isAbsolute(expanded) ? expanded : join(homedir(), expanded)
 }
 
 /** The effective default base dir — the configured one, or the hardcoded
  *  `~/.agentproto/sessions`. */
 export function defaultTranscriptBaseDir(): string {
-  return defaultSessionsBaseDir ?? join(homedir(), ".agentproto", "sessions")
+  return defaultSessionsBaseDir ?? join(agentprotoHome(), "sessions")
 }
 
 export function sessionTranscriptDir(sessionId: string, baseDir?: string): string {

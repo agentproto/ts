@@ -33,9 +33,9 @@
  * re-implementing the state.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { exec } from "node:child_process"
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { parseDuration } from "./heartbeat.js"
 import {
@@ -131,7 +131,7 @@ function defaultRunner(): AppBackupRunner {
 }
 
 function daemonHome(): string {
-  return process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto")
+  return agentprotoHome()
 }
 
 function defaultStatePath(): string {

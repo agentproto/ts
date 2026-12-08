@@ -18,8 +18,8 @@
  * shouldn't take down the swarm.
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { readFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { loadAdapterFromManifest } from "./manifest-loader.js"
 
@@ -60,6 +60,6 @@ export async function loadAdapters(moduleIds: readonly string[]): Promise<void> 
 }
 
 function configPath(): string {
-  const base = process.env["AGENTPROTO_HOME"] ?? join(homedir(), ".agentproto")
+  const base = agentprotoHome()
   return join(base, "config.json")
 }

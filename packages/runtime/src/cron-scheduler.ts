@@ -45,8 +45,8 @@
  * session_events_poll / session_monitor — no separate notification path.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { randomUUID } from "node:crypto"
-import { homedir } from "node:os"
 import { join, dirname, basename } from "node:path"
 import {
   mkdirSync,
@@ -552,7 +552,7 @@ interface JobState {
 // ── Factory ──────────────────────────────────────────────────────────
 
 const DEFAULT_PERSIST_PATH = (): string =>
-  join(homedir(), ".agentproto", "cron-jobs.json")
+  join(agentprotoHome(), "cron-jobs.json")
 
 const TICK_INTERVAL_MS = 20_000
 

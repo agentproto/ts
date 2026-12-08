@@ -14,8 +14,9 @@
  * is refused (nothing is ever approved by default).
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { existsSync, readFileSync } from "node:fs"
-import { homedir, hostname } from "node:os"
+import { hostname } from "node:os"
 import { join } from "node:path"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
@@ -151,7 +152,7 @@ export async function handleDeviceRoute(
   }
 
   if (hit.route === "assetlinks") {
-    const file = deps.assetLinksPath ?? join(process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"), "assetlinks.json")
+    const file = deps.assetLinksPath ?? join(agentprotoHome(), "assetlinks.json")
     if (!existsSync(file)) {
       json(res, 404, { error: "not_found" })
       return true

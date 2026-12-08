@@ -12,8 +12,8 @@
  * `pending` row never started. `done` and `dead` are terminal and never leave.
  */
 
+import { agentprotoHome } from "../agentproto-home.js"
 import { resolve, join } from "node:path"
-import { homedir } from "node:os"
 
 import { createDurableRowFile, oldestTerminalKey } from "../durable-row-file.js"
 import { redactUrls } from "../webhook-egress/delivery.js"
@@ -112,10 +112,6 @@ export interface ReactionReceiptStoreOptions {
 // ── Constants ─────────────────────────────────────────────────────────
 
 const LOG_PREFIX = "[reaction-receipts]"
-
-function agentprotoHome(): string {
-  return process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto")
-}
 
 /** One receipt file per served workspace bucket, so daemons serving different buckets never share a file. */
 export function reactionReceiptsPathForBucket(bucket: string): string {

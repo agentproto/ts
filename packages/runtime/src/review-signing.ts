@@ -18,9 +18,10 @@
  * an unsigned attestation + a reason (never thrown).
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { execFile } from "node:child_process"
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
-import { homedir, hostname, tmpdir } from "node:os"
+import { hostname, tmpdir } from "node:os"
 import { join } from "node:path"
 import { canonicalAttestationBytes, type Attestation, type Attestor } from "@agentproto/review"
 
@@ -28,7 +29,7 @@ import { canonicalAttestationBytes, type Attestation, type Attestor } from "@age
  *  any other SSHSIG use of the same key (git commit signing, SSH auth). */
 export const SIGN_NAMESPACE = "agentproto-review"
 
-export const defaultReviewKeysDir = (): string => join(homedir(), ".agentproto", "keys")
+export const defaultReviewKeysDir = (): string => join(agentprotoHome(), "keys")
 
 const errMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 const isNotFound = (err: unknown): boolean => (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT"

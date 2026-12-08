@@ -47,8 +47,8 @@
  * health probes -- is the shared {@link CloudflaredRunner}.
  */
 
+import { agentprotoHome } from "../agentproto-home.js"
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
 import type { FetchLike } from "./cloudflare-api.js"
@@ -196,7 +196,7 @@ export function fileSessionStore(path: string): OidcSessionStore {
 }
 
 function defaultSessionPath(home?: string): string {
-  const base = home ?? process.env["AGENTPROTO_HOME"] ?? join(homedir(), ".agentproto")
+  const base = home ?? agentprotoHome()
   return join(base, "tunnel-sessions", `${CLOUDFLARE_PROVISIONED_SLUG}.json`)
 }
 

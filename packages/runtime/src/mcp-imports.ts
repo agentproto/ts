@@ -30,15 +30,15 @@
  * stops listing it as "available to import."
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, resolve as resolvePath } from "node:path"
 import type { DiscoveredMcp } from "./mcp-discovery.js"
 import type { SessionDescriptor } from "./sessions.js"
 
 export const IMPORTED_MCPS_PATH = (): string =>
-  resolvePath(process.env.AGENTPROTO_HOME ?? resolvePath(homedir(), ".agentproto"), "imported-mcps.json")
+  resolvePath(agentprotoHome(), "imported-mcps.json")
 
 export const IMPORTED_MCPS_VERSION = 1 as const
 
@@ -305,8 +305,10 @@ export async function saveImportedMcps(
   config: ImportedMcpsConfig,
   path: string = IMPORTED_MCPS_PATH()
 ): Promise<void> {
-  const defaultPath = resolvePath(homedir(), ".agentproto", "imported-mcps.json")
-  if (resolvePath(path) === defaultPath && config.imports.some(entry => entry.id.startsWith("fixture:"))) {
+  const defaultPath = resolvePath(agentprotoHome(), "imported-mcps.json")
+  // The guard protects the user's own store: an explicit AGENTPROTO_HOME is a test/second home.
+  const ownHome = (process.env.AGENTPROTO_HOME ?? "").trim() !== ""
+  if (!ownHome && resolvePath(path) === defaultPath && config.imports.some(entry => entry.id.startsWith("fixture:"))) {
     throw new Error("Refusing to write MCP fixtures to the user import store. Use a temporary AGENTPROTO_HOME.")
   }
   await fs.mkdir(dirname(path), { recursive: true })

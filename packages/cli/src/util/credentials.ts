@@ -33,8 +33,8 @@
  * private and skip chmod. Never log the token contents.
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { mkdir, readFile, writeFile, chmod, unlink } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join, dirname } from "node:path"
 
 export interface HostCredential {
@@ -70,7 +70,7 @@ interface CredentialsFile {
 const FILE_VERSION = 1 as const
 
 export function credentialsPath(): string {
-  const base = process.env["AGENTPROTO_HOME"] ?? join(homedir(), ".agentproto")
+  const base = agentprotoHome()
   return join(base, "credentials.json")
 }
 

@@ -10,8 +10,8 @@
  * round-trip against a temp directory.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { z } from "zod"
 import type { CatalogSnapshot } from "@agentproto/model-intel"
@@ -41,7 +41,7 @@ export interface CatalogSnapshotStoreOptions {
 }
 
 function catalogDir(opts?: CatalogSnapshotStoreOptions): string {
-  return opts?.dir ?? resolve(homedir(), ".agentproto")
+  return opts?.dir ?? agentprotoHome()
 }
 
 function catalogPath(opts?: CatalogSnapshotStoreOptions): string {

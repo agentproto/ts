@@ -8,7 +8,7 @@
 
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
-import { homedir, tmpdir } from "node:os"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import matter from "gray-matter"
@@ -50,14 +50,14 @@ afterAll(async () => {
 
 beforeEach(async () => {
   workspace = await mkdtemp(join(home, "ws-"))
-  await rm(join(homedir(), ".agentproto", "config.json"), { force: true })
-  await rm(join(homedir(), ".agentproto", "apps.json"), { force: true })
+  await rm(join(process.env.AGENTPROTO_HOME as string, "config.json"), { force: true })
+  await rm(join(process.env.AGENTPROTO_HOME as string, "apps.json"), { force: true })
   // AIP-53 markers: the installed apps resolve their data dir on the data
   // plan's default root (under this suite's stubbed $HOME); initialize it
   // (as an operator does once per host) so the availability guard serves
   // them through the exposed-tool routes.
   const { initDataRoot } = await import("../app-data-markers.js")
-  initDataRoot(join(homedir(), ".agentproto", "app-data"))
+  initDataRoot(join(process.env.AGENTPROTO_HOME as string, "app-data"))
   const { createGateway } = await import("../index.js")
   gateway = await createGateway({
     workspace,
@@ -223,8 +223,8 @@ const appList = async () =>
   }>
 
 async function setMode(mode: string): Promise<void> {
-  await mkdir(join(homedir(), ".agentproto"), { recursive: true })
-  await writeFile(join(homedir(), ".agentproto", "config.json"), JSON.stringify({ defaults: { apps: { exposedTools: mode } } }))
+  await mkdir(process.env.AGENTPROTO_HOME as string, { recursive: true })
+  await writeFile(join(process.env.AGENTPROTO_HOME as string, "config.json"), JSON.stringify({ defaults: { apps: { exposedTools: mode } } }))
 }
 
 function spawnCaller(extra: Record<string, unknown> = {}): string {

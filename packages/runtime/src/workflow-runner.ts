@@ -31,6 +31,7 @@
  * no persistPath is supplied) so unit tests never touch ~/.agentproto/.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { createHash, randomUUID } from "node:crypto"
 import { homedir } from "node:os"
 import { join, dirname, basename, isAbsolute, resolve as resolvePath } from "node:path"
@@ -790,7 +791,7 @@ function findStepDef(defs: readonly WorkflowStage[], stepId: string): WorkflowSt
 // ── Factory ──────────────────────────────────────────────────────────
 
 const DEFAULT_PERSIST_PATH = (): string =>
-  join(homedir(), ".agentproto", "workflow-runs.json")
+  join(agentprotoHome(), "workflow-runs.json")
 
 // AIP-58 §2 owner-liveness — see `createWorkflowRunner`'s `leaseTtlMs`/
 // `heartbeatIntervalMs` doc comments for the rationale behind these values.

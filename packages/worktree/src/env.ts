@@ -186,7 +186,7 @@ export function resolveWorktreesTurboCacheDir(): string {
   if (pinned) return resolve(pinned)
   const ambient = process.env.TURBO_CACHE_DIR
   if (ambient) return ambient
-  return join(homedir(), ".agentproto", "turbo-cache")
+  return join(process.env.AGENTPROTO_HOME || join(homedir(), ".agentproto"), "turbo-cache")
 }
 
 /** Explicit override for {@link resolveWorktreesTurboConcurrency}, a

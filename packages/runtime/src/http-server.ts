@@ -20,6 +20,7 @@
  * tool calls become a real use case.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { execFile } from "node:child_process"
 import "./sentinel-platform.js"
 
@@ -50,7 +51,6 @@ import {
 } from "./mcp-modern/index.js"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { createMcpAppSandbox, parseRegistration, type McpAppSandboxOptions } from "./mcp-app-sandbox.js"
-import { homedir } from "node:os"
 import { Readable } from "node:stream"
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web"
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
@@ -648,10 +648,6 @@ export type {
   AgentAdapterResolver,
   CatalogModelsLister,
 } from "./http-adapter-types.js"
-
-function agentprotoHome(): string {
-  return process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto")
-}
 
 function urgencyLevel(urgency: MessageUrgency): Level {
   if (urgency === "fyi") return 1

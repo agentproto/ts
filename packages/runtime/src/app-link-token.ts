@@ -29,13 +29,13 @@
  * minus the `ssh-keygen` shellout (a plain HMAC needs no asymmetric key).
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { randomBytes, createHmac, timingSafeEqual } from "node:crypto"
 import { mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
 export function defaultAppLinkKeyPath(): string {
-  return join(homedir(), ".agentproto", "keys", "app_link_hmac")
+  return join(agentprotoHome(), "keys", "app_link_hmac")
 }
 
 let cachedKey: Buffer | undefined

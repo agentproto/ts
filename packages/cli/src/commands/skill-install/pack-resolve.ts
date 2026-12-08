@@ -22,6 +22,7 @@
  * resolve the published pack out of the box with no `--pack`.
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { readdir, readFile, stat } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -245,7 +246,7 @@ export async function resolveSkillPackDir(
   }
 
   const spec = parsePackSpec(pack)
-  const packsDir = join(homedir(), ".agentproto", "packs")
+  const packsDir = join(agentprotoHome(), "packs")
 
   if (spec.kind === "local") {
     return expanded

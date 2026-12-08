@@ -9,9 +9,9 @@
  *   with `input_unavailable` rather than pretending the parked entity still exists.
  */
 
+import { agentprotoHome } from "../agentproto-home.js"
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
 
 export type MrtrEntityKind = "permission" | "approval" | "question" | "run-input"
@@ -112,7 +112,7 @@ export interface MrtrStateStoreOptions {
 }
 
 export function defaultMrtrStateDir(): string {
-  return join(homedir(), ".agentproto", "mcp-mrtr")
+  return join(agentprotoHome(), "mcp-mrtr")
 }
 
 /** Deterministic sorted-key JSON serialization for canonical argument hashing. */

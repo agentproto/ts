@@ -13,6 +13,7 @@
  * for fs/exec.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { readGhJournal } from "./gh-call-journal.js"
 import { describeDesktopRows, type DesktopRowInfo } from "./desktop-row-info.js"
 import type { DesktopListOptions } from "./desktop-conversations.js"
@@ -269,7 +270,6 @@ import {
   type SandboxCheckpointGcRunner,
 } from "./sandbox-checkpoint-gc.js"
 import { basename, join } from "node:path"
-import { homedir } from "node:os"
 import {
   ALLOWLIST_REL,
   TERMINAL_GATE_ENV,
@@ -1326,11 +1326,11 @@ export const compactSessionItemWithProvenance = (
 // connection McpServers); the machinery is in `./background-jobs.ts`.
 const branchGcJobs = createBackgroundJobRegistry<BranchGcResult>({
   idPrefix: "bgc_",
-  defaultDir: join(homedir(), ".agentproto", "branch-gc", "jobs"),
+  defaultDir: join(agentprotoHome(), "branch-gc", "jobs"),
 })
 const sandboxCheckpointGcJobs = createBackgroundJobRegistry<SandboxCheckpointGcResult>({
   idPrefix: "scg_",
-  defaultDir: join(homedir(), ".agentproto", "sandbox-checkpoint-gc", "jobs"),
+  defaultDir: join(agentprotoHome(), "sandbox-checkpoint-gc", "jobs"),
 })
 interface SessionWrapupPlanResult {
   entries: SessionWrapupEntry[]
@@ -1338,7 +1338,7 @@ interface SessionWrapupPlanResult {
 }
 const sessionWrapupJobs = createBackgroundJobRegistry<SessionWrapupPlanResult>({
   idPrefix: "swp_",
-  defaultDir: join(homedir(), ".agentproto", "session-wrapup", "jobs"),
+  defaultDir: join(agentprotoHome(), "session-wrapup", "jobs"),
 })
 
 interface SessionWrapupApplyResult {
@@ -1346,7 +1346,7 @@ interface SessionWrapupApplyResult {
 }
 const sessionWrapupApplyJobs = createBackgroundJobRegistry<SessionWrapupApplyResult>({
   idPrefix: "swa_",
-  defaultDir: join(homedir(), ".agentproto", "session-wrapup", "apply-jobs"),
+  defaultDir: join(agentprotoHome(), "session-wrapup", "apply-jobs"),
 })
 
 /** Default window `worktree_gc` / `session_wrapup_plan` block for before

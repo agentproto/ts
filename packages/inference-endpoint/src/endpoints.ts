@@ -201,7 +201,7 @@ export function parseEndpointsConfig(parsed: unknown): ParsedEndpointsResult {
 export function resolveEndpointsFilePath(): string {
   const override = process.env.LLM_ENDPOINT_ENDPOINTS_FILE?.trim();
   if (override) return override;
-  return resolvePath(homedir(), '.agentproto', 'llm-endpoints.json');
+  return resolvePath(process.env.AGENTPROTO_HOME || resolvePath(homedir(), '.agentproto'), 'llm-endpoints.json');
 }
 
 export interface EndpointsFileLoad extends ParsedEndpointsResult {

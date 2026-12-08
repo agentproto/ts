@@ -26,8 +26,8 @@
  * setting a nonsensical link; the store stays a dumb, decoupled key→value map.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import type { AuthProfile } from "@agentproto/auth"
 
@@ -83,7 +83,7 @@ function emptyFile(): LlmEndpointLinksFile {
 }
 
 export function llmEndpointLinksPath(): string {
-  return resolve(homedir(), ".agentproto", "llm-endpoint-links.json")
+  return resolve(agentprotoHome(), "llm-endpoint-links.json")
 }
 
 export async function loadLlmEndpointLinks(): Promise<LlmEndpointLinksFile> {
@@ -115,7 +115,7 @@ export async function loadLlmEndpointLinks(): Promise<LlmEndpointLinksFile> {
 }
 
 async function writeLlmEndpointLinks(file: LlmEndpointLinksFile): Promise<void> {
-  const dir = join(homedir(), ".agentproto")
+  const dir = agentprotoHome()
   await mkdir(dir, { recursive: true })
   // mode 0600 to match the sibling stores (providers.json / auth-profiles.json)
   // even though this file holds no secret — same-user-only is the house style.

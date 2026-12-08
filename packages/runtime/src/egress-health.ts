@@ -14,8 +14,8 @@
  * spawn or a turn.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, resolve } from "node:path"
 import type { SandboxEgressCooldown, SandboxEgressHealthView } from "@agentproto/sandbox"
 
@@ -34,7 +34,7 @@ export const DEFAULT_EGRESS_COOLDOWN_MS: Record<EgressHealthErrorClass, number> 
 export const MAX_EGRESS_COOLDOWN_MS = 6 * 60 * 60_000
 
 export const egressHealthPath = (): string =>
-  process.env.AGENTPROTO_EGRESS_HEALTH ?? resolve(homedir(), ".agentproto", "egress-health.json")
+  process.env.AGENTPROTO_EGRESS_HEALTH ?? resolve(agentprotoHome(), "egress-health.json")
 
 export interface EgressCooldownRecord {
   publicIp: string

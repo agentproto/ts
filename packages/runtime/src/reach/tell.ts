@@ -12,9 +12,9 @@
  * check and the send are atomic for it.
  */
 
+import { agentprotoHome } from "../agentproto-home.js"
 import { randomUUID } from "node:crypto"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { isAcknowledged, type ReachAdapter, type ReachMessage, type ReachReceipt } from "@agentproto/reach"
 
@@ -29,7 +29,7 @@ export const REACH_TELL_MAX_TEXT = 4000
 
 /** `<agentproto home>/reach`, honouring `AGENTPROTO_HOME` like `http-server.ts`. */
 export function resolveReachTellDir(): string {
-  return join(process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"), "reach")
+  return join(agentprotoHome(), "reach")
 }
 
 export interface ReachTellInput {

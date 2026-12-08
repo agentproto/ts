@@ -17,6 +17,7 @@
  * The calling session (AGENTPROTO_SESSION_ID) is passed as `callerSessionId`
  * so a run never judges its own caller.
  */
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { parseArgs } from "node:util"
 import { createRequire } from "node:module"
 import { existsSync, readFileSync } from "node:fs"
@@ -284,9 +285,10 @@ const AUTO_RULE_NAMES = ["steward-rules.yaml", "steward-rules.yml", "steward-rul
 export function loadStewardRules(explicit: string | undefined, opts: { cwd?: string; home?: string } = {}): RulesLoad {
 	const cwd = opts.cwd ?? process.cwd()
 	const home = opts.home ?? homedir()
+	const stateBase = opts.home ? join(home, ".agentproto") : agentprotoHome()
 	let path = explicit ? resolve(cwd, explicit) : undefined
 	if (!path) {
-		for (const base of [join(cwd, ".agentproto"), join(home, ".agentproto")]) {
+		for (const base of [join(cwd, ".agentproto"), stateBase]) {
 			const hit = AUTO_RULE_NAMES.map((n) => join(base, n)).find((p) => existsSync(p))
 			if (hit) {
 				path = hit

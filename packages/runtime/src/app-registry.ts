@@ -5,8 +5,8 @@
  * OFF by default so unit tests never touch ~/.agentproto/.
  */
 
-import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
+import { randomUUID } from "node:crypto"
 import { join, dirname, resolve } from "node:path"
 import { mkdirSync, readFileSync, existsSync, writeFileSync, renameSync } from "node:fs"
 import type { AppEventDecl, AppExposes, AppRequirement, OpenAIAppUiExtension } from "@agentproto/app"
@@ -423,7 +423,9 @@ export interface AppRegistry {
   listApplied(scopeId?: string): AppliedMount[]
 }
 
-const DEFAULT_PERSIST_PATH = (): string => join(homedir(), ".agentproto", "apps.json")
+// Not the shared `agentprotoHome()`: see the note in app-data-plan.ts (test-setup import chain).
+const DEFAULT_PERSIST_PATH = (): string =>
+  join((process.env.AGENTPROTO_HOME ?? "").trim() !== "" ? resolve(process.env.AGENTPROTO_HOME as string) : join(homedir(), ".agentproto"), "apps.json")
 
 /** Runs persisted before the AIP-58 §2 status set carry `ended`/`stopped` —
  *  map them onto `succeeded`/`cancelled` so every reader sees one vocabulary. */

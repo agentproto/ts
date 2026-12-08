@@ -21,6 +21,7 @@
  * adapter's own already-installed package by its `packageName`.
  */
 
+import { agentprotoHome, expandHomePath } from "./agentproto-home.js"
 import { readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
@@ -289,11 +290,7 @@ async function buildMcpInventory(
 
 // ── skills block ───────────────────────────────────────────────────────
 
-function expandHome(p: string): string {
-  if (p === "~") return homedir()
-  if (p.startsWith("~/")) return join(homedir(), p.slice(2))
-  return p
-}
+const expandHome = expandHomePath
 
 async function listSubdirs(dir: string): Promise<string[]> {
   try {
@@ -314,7 +311,7 @@ async function packSkills(packDir: string): Promise<string[]> {
 }
 
 async function scanInstalledPacks(): Promise<SkillPackInventoryEntry[]> {
-  const packsDir = join(homedir(), ".agentproto", "packs")
+  const packsDir = join(agentprotoHome(), "packs")
   let entries: string[]
   try {
     entries = await readdir(packsDir)

@@ -27,19 +27,19 @@
  * to decide whether a re-copy is needed.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { createHash, randomBytes } from "node:crypto"
 import { promises as fs } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path"
 import matter from "gray-matter"
 import { z } from "zod"
 
 export const IMPORTED_SKILLS_PATH = (): string =>
-  resolvePath(homedir(), ".agentproto", "imported-skills.json")
+  resolvePath(agentprotoHome(), "imported-skills.json")
 
 /** Root holding one copied folder per import (`<root>/<id>/SKILL.md`). */
 export const IMPORTED_SKILLS_ROOT = (): string =>
-  resolvePath(homedir(), ".agentproto", "skills")
+  resolvePath(agentprotoHome(), "skills")
 
 export const IMPORTED_SKILLS_VERSION = 1 as const
 

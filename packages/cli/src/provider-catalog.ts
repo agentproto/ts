@@ -16,9 +16,9 @@
  * live overlay and the committed baseline are always shape-compatible.
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { createHash } from "node:crypto"
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 
 import {
@@ -110,7 +110,7 @@ export function hasProviderCatalog(provider: string): boolean {
 // ── Paths ─────────────────────────────────────────────────────────────────
 
 export function catalogCacheDir(): string {
-  return resolve(homedir(), ".agentproto", "catalog")
+  return resolve(agentprotoHome(), "catalog")
 }
 
 export function catalogCachePath(id: string): string {

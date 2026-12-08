@@ -20,8 +20,8 @@
  * `auth login`, not this store.
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { defineAuthProvider, type AuthProviderHandle } from "@agentproto/auth"
 
@@ -53,7 +53,7 @@ function emptyFile(): AuthProvidersFile {
 }
 
 export function authProvidersPath(): string {
-  return resolve(homedir(), ".agentproto", "auth-providers.json")
+  return resolve(agentprotoHome(), "auth-providers.json")
 }
 
 /**
@@ -104,7 +104,7 @@ export async function loadAuthProviders(): Promise<AuthProvidersFile> {
 }
 
 async function writeAuthProviders(file: AuthProvidersFile): Promise<void> {
-  const dir = join(homedir(), ".agentproto")
+  const dir = agentprotoHome()
   await mkdir(dir, { recursive: true })
   // 0600 — same-user-only; this file is metadata but stays private by default.
   await writeFile(authProvidersPath(), JSON.stringify(file, null, 2) + "\n", {

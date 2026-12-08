@@ -27,8 +27,8 @@
  * between them.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { lstat, readdir, realpath, rm } from "node:fs/promises"
-import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { readSessionCacheManifest, safeRelativeCachePath } from "@agentproto/harness"
 import { protectedIds, TERMINAL_STATUSES } from "./session-retention.js"
@@ -56,7 +56,7 @@ export const LEGACY_CACHE_PATHS: readonly string[] = [
 
 /** Root of the per-session adapter config dirs (`adapterConfigDirFor`). */
 export function defaultAdapterConfigBaseDir(): string {
-  return resolve(homedir(), ".agentproto", "adapter-config")
+  return resolve(agentprotoHome(), "adapter-config")
 }
 
 export interface AdapterCacheRetentionRegistry {

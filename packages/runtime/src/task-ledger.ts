@@ -85,8 +85,8 @@
  * turn-end-based auto-completion: a turn ending is not a task being done.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { randomUUID } from "node:crypto"
-import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import {
   existsSync,
@@ -562,7 +562,7 @@ export interface TaskLedger {
 // ── Persistence helpers ──────────────────────────────────────────────
 
 const DEFAULT_PERSIST_PATH = (): string =>
-  join(homedir(), ".agentproto", "tasks.json")
+  join(agentprotoHome(), "tasks.json")
 
 const PERSIST_DEBOUNCE_MS = 1_500
 

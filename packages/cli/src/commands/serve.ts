@@ -34,6 +34,7 @@
  * memory). The token is the only access control today.
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { parseArgs } from "node:util"
 import { hostname, userInfo } from "node:os"
 import { resolve as resolvePath } from "node:path"
@@ -130,7 +131,7 @@ import { setGhExecutor } from "@agentproto/worktree"
 import { CatalogProviderSchema, type CatalogProvider } from "@agentproto/model-catalog"
 import { loadOrCreateIdentity } from "@agentproto/secrets/identity"
 import { buildDaemonTunnelServerOptions, pairingPublicBase } from "../util/tunnel-serve.js"
-import { homedir } from "node:os"
+
 import { join as joinPath } from "node:path"
 import {
   CredentialBroker,
@@ -465,10 +466,8 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // only processes in that group whose parent is 1, then record this
   // instance's own identity for the next start. Best-effort: neither step
   // ever gates boot.
-  const agentprotoHome =
-    process.env.AGENTPROTO_HOME ?? joinPath(homedir(), ".agentproto")
   try {
-    const previous = readDaemonProcessRecord(agentprotoHome, opts.port)
+    const previous = readDaemonProcessRecord(agentprotoHome(), opts.port)
     if (previous) {
       reapOrphanedProcessGroup(previous, {
         currentPid: process.pid,
@@ -856,8 +855,8 @@ export async function runServe(args: readonly string[]): Promise<number> {
     return { close: () => server.close() }
   }
   const pairingRegistry: PairingRegistry = createPairingRegistry({
-    loadIdentity: () => loadOrCreateIdentity(joinPath(agentprotoHome, "identity.json")),
-    pairingsPath: joinPath(agentprotoHome, "pairings.json"),
+    loadIdentity: () => loadOrCreateIdentity(joinPath(agentprotoHome(), "identity.json")),
+    pairingsPath: joinPath(agentprotoHome(), "pairings.json"),
     // Pass `pairing.rendezvous` through verbatim, including "" — the registry
     // treats an explicit "" as an opt-out from the hosted default (an absent
     // key falls back to it). Coercing "" away here would silently re-enable it.
@@ -878,7 +877,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // this side; `clientName` is just a self-reported label, same as `pair
   // accept`).
   const hostRegistry: HostRegistry = createHostRegistry({
-    hostsPath: joinPath(agentprotoHome, "hosts.json"),
+    hostsPath: joinPath(agentprotoHome(), "hosts.json"),
     dial: daemonDialRendezvous,
     log: line => process.stderr.write(`${color.dim}${line}${color.reset}\n`),
     ...envMs("AGENTPROTO_HOST_ENDED_TTL_MS", "endedTtlMs"),
@@ -897,8 +896,8 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // back to back). Same `daemonDialRendezvous`/identity/rendezvous wiring as
   // `pairingRegistry` above.
   const joinTokenRegistry: JoinTokenRegistry = createJoinTokenRegistry({
-    loadIdentity: () => loadOrCreateIdentity(joinPath(agentprotoHome, "identity.json")),
-    joinTokensPath: joinPath(agentprotoHome, "join-tokens.json"),
+    loadIdentity: () => loadOrCreateIdentity(joinPath(agentprotoHome(), "identity.json")),
+    joinTokensPath: joinPath(agentprotoHome(), "join-tokens.json"),
     ...(cfgPairing.rendezvous !== undefined
       ? { defaultRendezvousUrl: cfgPairing.rendezvous }
       : {}),
@@ -1143,7 +1142,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // `serve` that defers to an incumbent never overwrites the live daemon's
   // record (that would lose the group a later crash needs reaped).
   writeDaemonProcessRecord(
-    agentprotoHome,
+    agentprotoHome(),
     opts.port,
     { pid: process.pid, pgid: resolveProcessGroupId(process.pid) },
     { log: line => process.stderr.write(`${color.dim}${line}${color.reset}\n`) },
@@ -1456,7 +1455,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
     // discover it as a "live daemon". Best-effort — the next boot
     // would clean it up anyway via the sweep above.
     await unlinkRuntimeMeta(opts.workspace, opts.port).catch(() => undefined)
-    unlinkDaemonProcessRecord(agentprotoHome, opts.port)
+    unlinkDaemonProcessRecord(agentprotoHome(), opts.port)
     process.exit(0)
   }
   process.once("SIGINT", () => void shutdown("SIGINT"))
@@ -1520,7 +1519,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
       aborter.abort()
       await gateway.stop().catch(() => undefined)
       await unlinkRuntimeMeta(opts.workspace, opts.port).catch(() => undefined)
-      unlinkDaemonProcessRecord(agentprotoHome, opts.port)
+      unlinkDaemonProcessRecord(agentprotoHome(), opts.port)
     }
     return 0
   }

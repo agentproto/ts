@@ -32,8 +32,8 @@
  * array, shared with `defineApp`/`loadAppHandle`.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { parseServiceList, type AppService } from "@agentproto/app"
 
@@ -168,7 +168,7 @@ export interface AppServiceStore {
   removeForApp(appId: string): number
 }
 
-const DEFAULT_SERVICE_STORE_PATH = (): string => join(homedir(), ".agentproto", "app-services.json")
+const DEFAULT_SERVICE_STORE_PATH = (): string => join(agentprotoHome(), "app-services.json")
 
 function loadServiceState(persistPath: string): AppServiceStoreState {
   const empty: AppServiceStoreState = { version: 1, owners: [] }

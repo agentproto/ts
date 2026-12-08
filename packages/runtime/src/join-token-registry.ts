@@ -63,9 +63,9 @@
  * from on every boot, not a password to be hashed.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { randomBytes, createHmac, timingSafeEqual } from "node:crypto"
 import { mkdir, readFile, writeFile, chmod, rename } from "node:fs/promises"
-import { homedir } from "node:os"
 import { dirname, join, basename } from "node:path"
 import { daemonHandshakeOverSink, type FrameSink, type E2eFrameSink } from "@agentproto/acp/tunnel"
 import {
@@ -213,7 +213,7 @@ export interface JoinTokenRegistry {
 }
 
 function defaultJoinTokensPath(): string {
-  return join(homedir(), ".agentproto", "join-tokens.json")
+  return join(agentprotoHome(), "join-tokens.json")
 }
 
 function b64url(bytes: Buffer): string {

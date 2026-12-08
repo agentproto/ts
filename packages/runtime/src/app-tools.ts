@@ -19,10 +19,11 @@
  * step at a time.
  */
 
+import { agentprotoHome, expandHomePath } from "./agentproto-home.js"
 import { getDeviceAccessStore } from "./device-access.js"
 import { existsSync } from "node:fs"
 import { cp, mkdir, readFile, readdir, stat } from "node:fs/promises"
-import { homedir } from "node:os"
+
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import matter from "gray-matter"
 import { z } from "zod"
@@ -1680,8 +1681,7 @@ export interface RegisterAppToolsOptions {
  *  string passes through untouched — `resolve()` below handles relative
  *  segments. */
 function expandHome(raw: string): string {
-  if (raw === "~") return homedir()
-  if (raw.startsWith("~/")) return join(homedir(), raw.slice(2))
+  if (raw === "~" || raw.startsWith("~/")) return expandHomePath(raw)
   return raw
 }
 
@@ -2866,11 +2866,11 @@ export function registerAppTools(
   }
 
   const appsDir =
-    opts.appsDir ?? join(dirname(opts.persistPath ?? join(homedir(), ".agentproto", "apps.json")), "apps")
+    opts.appsDir ?? join(dirname(opts.persistPath ?? join(agentprotoHome(), "apps.json")), "apps")
 
   const catalogCacheDir =
     opts.catalogCacheDir ??
-    join(dirname(opts.persistPath ?? join(homedir(), ".agentproto", "apps.json")), "cache", "catalog")
+    join(dirname(opts.persistPath ?? join(agentprotoHome(), "apps.json")), "cache", "catalog")
   const remoteCatalog = opts.remoteCatalog ?? createRemoteCatalogClient({ cacheDir: catalogCacheDir })
   const loadCatalogConfig = opts.loadCatalogConfig ?? (() => loadConfig())
   const fallbackCatalogEntries = opts.fallbackCatalogEntries ?? FIRST_PARTY_CATALOG_ENTRIES

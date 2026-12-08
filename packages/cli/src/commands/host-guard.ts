@@ -62,9 +62,9 @@
  * host verdict — read the verdict from the log/`--json`), 2 when the daemon
  * or health sample is unavailable, 64 on bad usage.
  */
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { execFile } from "node:child_process"
 import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { parseArgs, promisify } from "node:util"
 import type { HostLoadReport, HostProcess, SessionDescriptor } from "@agentproto/runtime"
@@ -79,9 +79,9 @@ import {
 } from "./host-health.js"
 
 export const GUARD_ESCALATION_LABEL = "host-guard-escalation"
-export const DEFAULT_GUARD_LOG_PATH = join(homedir(), ".agentproto", "host-guard.log")
-export const DEFAULT_GUARD_STATE_PATH = join(homedir(), ".agentproto", "host-guard", "state.json")
-export const DEFAULT_GUARD_LEVEL_PATH = join(homedir(), ".agentproto", "host-guard", "level.json")
+export const DEFAULT_GUARD_LOG_PATH = join(agentprotoHome(), "host-guard.log")
+export const DEFAULT_GUARD_STATE_PATH = join(agentprotoHome(), "host-guard", "state.json")
+export const DEFAULT_GUARD_LEVEL_PATH = join(agentprotoHome(), "host-guard", "level.json")
 
 /** Default delay before a host that stays CRIT is escalated again (2 h). */
 export const DEFAULT_RENOTIFY_AFTER_MIN = 120

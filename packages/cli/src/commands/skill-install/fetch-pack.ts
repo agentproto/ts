@@ -37,8 +37,9 @@
  * at the npm path rather than caching an unusable pack.
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises"
-import { homedir, tmpdir } from "node:os"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { spawn } from "node:child_process"
 
@@ -48,7 +49,7 @@ import { freshCopyDir, isSymlink, pathExists } from "./shared.js"
 
 /** Central pack store root: `~/.agentproto/packs`. */
 export function packsRoot(): string {
-  return join(homedir(), ".agentproto", "packs")
+  return join(agentprotoHome(), "packs")
 }
 
 // ── --pack spec grammar ──────────────────────────────────────────────────

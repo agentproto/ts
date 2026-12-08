@@ -6,8 +6,8 @@
  * private saved combination of the orthogonal session-config axes.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { z } from "zod"
 import type {
@@ -227,7 +227,7 @@ function emptyFile(): UserPresetsFile {
 }
 
 export function userPresetsPath(): string {
-  return resolve(homedir(), ".agentproto", "presets.json")
+  return resolve(agentprotoHome(), "presets.json")
 }
 
 /** Missing or malformed user config is treated as empty — a bad preset must
@@ -242,7 +242,7 @@ export async function loadUserPresets(): Promise<UserPresetsFile> {
 }
 
 async function writeUserPresets(file: UserPresetsFile): Promise<void> {
-  const dir = join(homedir(), ".agentproto")
+  const dir = agentprotoHome()
   await mkdir(dir, { recursive: true })
   await writeFile(userPresetsPath(), JSON.stringify(file, null, 2) + "\n", {
     encoding: "utf8",

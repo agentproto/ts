@@ -32,8 +32,8 @@
  * 2026-08-14 registry-wipe write-up in `workspace-buckets.ts`).
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 
 /** Lifecycle states a ledger row can carry. `"gone"` is stamped when the
@@ -104,7 +104,7 @@ export interface SandboxLedgerSnapshot {
  *  the path (tests, and a caller that wants a workspace-scoped ledger). */
 export const sandboxLedgerPath = (): string =>
   process.env.AGENTPROTO_SANDBOX_LEDGER ??
-  resolve(homedir(), ".agentproto", "sandboxes.json")
+  resolve(agentprotoHome(), "sandboxes.json")
 
 /** Monotonic per-process tmp suffix — same rationale as
  *  `workspace-buckets.ts`'s `tmpSeq` (pid alone is NOT unique within one

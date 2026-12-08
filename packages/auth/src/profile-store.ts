@@ -80,7 +80,7 @@ function emptyFile(): AuthProfilesFile {
 }
 
 export function authProfilesPath(): string {
-  return resolve(homedir(), ".agentproto", "auth-profiles.json")
+  return resolve(process.env.AGENTPROTO_HOME || resolve(homedir(), ".agentproto"), "auth-profiles.json")
 }
 
 export async function loadAuthProfiles(): Promise<AuthProfilesFile> {
@@ -93,7 +93,7 @@ export async function loadAuthProfiles(): Promise<AuthProfilesFile> {
 }
 
 async function writeAuthProfiles(file: AuthProfilesFile): Promise<void> {
-  const dir = join(homedir(), ".agentproto")
+  const dir = join(process.env.AGENTPROTO_HOME || join(homedir(), ".agentproto"))
   await mkdir(dir, { recursive: true })
   // mode 0600 so other local users can't read the profile metadata.
   const diskFile = {

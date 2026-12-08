@@ -9,7 +9,7 @@
  * survives a daemon restart.
  */
 
-import { homedir } from "node:os"
+import { agentprotoHome } from "../agentproto-home.js"
 import { join } from "node:path"
 import {
   existsSync,
@@ -31,7 +31,7 @@ import type {
 } from "./types.js"
 
 export function defaultApprovalsHomeDir(): string {
-  return join(homedir(), ".agentproto", "approvals")
+  return join(agentprotoHome(), "approvals")
 }
 
 function writeJsonAtomic(path: string, data: unknown): void {
