@@ -4,6 +4,8 @@ export const CONVERSATION_ERROR_CODES = [
   "conversation-stopped",
   "pending-proposal",
   "no-pending-proposal",
+  "revision-limit",
+  "revision-failed",
   "unknown-participant",
   "speaker-required",
   "not-held",

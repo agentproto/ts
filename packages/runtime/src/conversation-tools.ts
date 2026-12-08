@@ -3,7 +3,7 @@
  *
  * Step by step (the caller decides after every reply):
  *   conversation_open   open a conversation → `conversationId`
- *   conversation_turn   propose / accept / replace / withdraw / say / hold / release
+ *   conversation_turn   propose / accept / replace / revise / withdraw / say / hold / release
  *   conversation_close  end it and read the report
  * In one go:
  *   conversation_run     run to a stop reason (`wait: true` blocks for the report)
@@ -75,10 +75,12 @@ export function registerConversationTools(server: McpServer, opts: RegisterConve
       request: z.record(z.string(), z.unknown()).optional().describe("The ConversationRequest. Omit only with `resume` (then it may carry only a higher `stop`)."),
       resume: z.string().optional().describe("A `conversationId` to reopen from its journal."),
       maxSpendUsd: z.number().positive().optional().describe("Spending ceiling (USD, metered billing); with `resume` it replaces the first one."),
+      maxRevisions: z.number().int().min(0).max(20).optional().describe("Most `revise` calls per turn (default 3; 0 turns revision off)."),
     },
     async (input) => {
       try {
         const run = await runner.open({
+          ...(input.maxRevisions !== undefined ? { maxRevisionsPerTurn: input.maxRevisions } : {}),
           ...(input.request ? { request: input.request as unknown as ConversationRequest } : {}),
           ...(input.resume ? { resume: input.resume } : {}),
           ...(input.maxSpendUsd !== undefined ? { maxSpendUsd: input.maxSpendUsd } : {}),
@@ -109,16 +111,21 @@ export function registerConversationTools(server: McpServer, opts: RegisterConve
     "Drive an open conversation. `action` (default `propose`): `propose` makes the next speaker answer and " +
       "returns its reply WITHOUT entering it into the thread (name the `speaker` under `floor` order); " +
       "`accept` / `replace` (with `content`) / `withdraw` settle that proposal by `proposalId` (a replaced or " +
-      "withdrawn original is kept in the journal as `retracted` and never shown to the others); `hold` takes over a " +
+      "withdrawn original is kept in the journal as `retracted` and never shown to the others); `revise` (with " +
+      "`proposalId` and `instruction`) asks the same participant, in the same session, to rewrite its proposal following " +
+      "the instruction: you get a new `proposalId` to settle, the original is journalled `retracted` (`revised`); if the " +
+      "rewrite fails (`revision-failed`) the original stays pending, and the number of revisions per turn is capped " +
+      "(`revision-limit`, set by `maxRevisions` on `conversation_open`, default 3); `hold` takes over a " +
       "participant, `say` (with `speaker` and `content`) speaks for a held one, `release` gives it back. One " +
       "proposal at a time. Every answer carries `status`, `stopReason` when the conversation stopped, `spentUsd` " +
       "and the last replies.",
     {
       conversationId: z.string(),
-      action: z.enum(["propose", "accept", "replace", "withdraw", "say", "hold", "release"]).optional(),
+      action: z.enum(["propose", "accept", "replace", "revise", "withdraw", "say", "hold", "release"]).optional(),
       speaker: z.string().optional(),
       proposalId: z.string().optional(),
       content: z.string().optional(),
+      instruction: z.string().optional().describe("With `revise`: what the participant should change."),
     },
     async (input) => {
       try {
