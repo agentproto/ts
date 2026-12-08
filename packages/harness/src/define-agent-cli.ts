@@ -5,7 +5,11 @@ import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { createDoctype } from "@agentproto/doctype"
 import { agentCliFrontmatterSchema } from "./schema.js"
-import { createAcpProtocolArm } from "./protocol/acp-client.js"
+import {
+  createAcpProtocolArm,
+  createPlanModePermissionHandler,
+  type AcpPermissionHandler,
+} from "./protocol/acp-client.js"
 import { createPrintSession } from "./protocol/print-arm.js"
 import { createProprietaryProtocolArm } from "./protocol/proprietary.js"
 import { composeSpawn, RuntimeConfigError } from "./manifest/compose.js"
@@ -1075,6 +1079,10 @@ export function createAgentCliRuntime(
         // plan-exit request and let the session write despite `plan`.
         permissionMode === "plan" ? "plan" : config?.mode,
         opts?.permissionHold ?? false,
+        // An MCP tool the operator granted by name stays usable in plan.
+        permissionMode === "plan" || config?.mode === "plan"
+          ? createPlanModePermissionHandler(opts?.permissionAllow)
+          : undefined,
       )
       arm._stderrTail = () => stderrBuf.join("\n")
       arm._onStderrLine = listener => {
@@ -1344,6 +1352,7 @@ async function buildProtocolArm(
   cwd: string,
   requestedMode?: string,
   permissionHold?: boolean,
+  onPermissionRequest?: AcpPermissionHandler,
 ): Promise<AgentCliClient> {
   switch (def.protocol) {
     case "acp":
@@ -1355,6 +1364,7 @@ async function buildProtocolArm(
         cwd,
         clientInfo: { name: def.id, version: def.version },
         requestedMode,
+        ...(onPermissionRequest ? { onPermissionRequest } : {}),
         ...(permissionHold ? { permissionHold: true } : {}),
         ...(def.capabilities?.steeringViaConcurrentPrompt
           ? { concurrentPromptSteering: true }

@@ -50,6 +50,7 @@ export interface AcpPermissionRequestParams {
     title?: string | null
     kind?: string | null
     rawInput?: unknown
+    _meta?: unknown
   }
   options?: Array<{ optionId: string; name?: string; kind?: string }>
 }
@@ -145,6 +146,41 @@ export const planModePermissionHandler: AcpPermissionHandler = params => {
   return reject
     ? { outcome: { outcome: "selected", optionId: reject.optionId } }
     : { outcome: { outcome: "cancelled" } }
+}
+
+/** The MCP tool name Claude Code's ACP wrapper reports in
+ *  `_meta.claudeCode.toolName`. Deliberately no fallback to `title`: a display
+ *  title is not an identity, and plan is a no-side-effect boundary. */
+function permissionToolName(toolCall: AcpPermissionRequestParams["toolCall"]): string | undefined {
+  const meta = toolCall?._meta as { claudeCode?: { toolName?: unknown } } | undefined
+  const name = meta?.claudeCode?.toolName
+  return typeof name === "string" && name.length > 0 ? name : undefined
+}
+
+/**
+ * Plan-mode handler that also approves the MCP tools an operator granted by
+ * name. `allow` is the session's Claude Code allow rules
+ * (`defaults.permissionGrants`); only exact `mcp__<server>__<tool>` rules and
+ * `mcp__<server>` server-wide rules count. Everything else behaves exactly
+ * like {@link planModePermissionHandler}: a request is never approved because
+ * of a Bash/Write/Edit rule, so plan still means no file or command side
+ * effect. Without this, an MCP tool (ACP kind `other`) was always rejected in
+ * plan, even one the operator had explicitly granted.
+ */
+export function createPlanModePermissionHandler(allow: readonly string[] | undefined): AcpPermissionHandler {
+  const mcpRules = (allow ?? []).filter(r => r.startsWith("mcp__") && !r.includes("("))
+  if (mcpRules.length === 0) return planModePermissionHandler
+  return params => {
+    const name = permissionToolName(params.toolCall)
+    if (
+      name?.startsWith("mcp__") &&
+      params.options?.length &&
+      mcpRules.some(r => r === name || name.startsWith(`${r}__`))
+    ) {
+      return autoAllowPermissionHandler(params)
+    }
+    return planModePermissionHandler(params)
+  }
 }
 
 /** Picks the safe default permission handler for a requested AIP-45
