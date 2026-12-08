@@ -124,14 +124,16 @@ test("mapLimit preserves input order and never exceeds its concurrency cap", asy
   )
 })
 
-test("mastracode lane: skipped without the OpenRouter key, a cheap model through OpenRouter with it", () => {
+test("mastracode lane: skipped without the Go key, a free OpenCode Go model with it", () => {
   assert.match(mastracodeLane().skip, /^no credential:/)
-  const lane = mastracodeLane({ OPENROUTER_API_KEY: "k2" })
-  assert.equal(lane.model, "openrouter/z-ai/glm-5.3-flash")
+  const lane = mastracodeLane({ OPENCODE_GO_API_KEY: "k2" })
+  assert.equal(lane.model, "opencode-go/iceman-contributor-free")
+  assert.equal(lane.altModel, "opencode-go/subq-savant-1.4-free")
+  assert.ok(lane.model.endsWith("-free") && lane.altModel.endsWith("-free"))
   assert.notEqual(lane.altModel, lane.model)
   assert.ok(!/haiku/i.test(JSON.stringify(lane)))
   assert.ok(lane.maxCostUsd > 0.25, "the lane needs more than the suite-wide per-session cap")
-  assert.deepEqual(lane.passthrough, ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"])
+  assert.deepEqual(lane.passthrough, ["OPENCODE_API_KEY", "MASTRA_APP_DATA_DIR"])
   assert.equal(mastracodeAppDataDir("abc"), "/tmp/agentproto-mastracode-conformance-abc")
   assert.notEqual(mastracodeAppDataDir("abc"), mastracodeAppDataDir("def"))
 })
