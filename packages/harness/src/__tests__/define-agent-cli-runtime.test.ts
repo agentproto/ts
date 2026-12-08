@@ -61,6 +61,7 @@ let armCancelCalls: string[] = []
 let armSendTurnIds: string[] = []
 
 vi.mock("../protocol/acp-client.js", () => ({
+  createPlanModePermissionHandler: vi.fn(() => undefined),
   createAcpProtocolArm: vi.fn((armOpts: { requestedMode?: string }) => {
     capturedArmOptions = armOpts
     const arm: AgentCliClient = {
