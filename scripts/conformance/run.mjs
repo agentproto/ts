@@ -21,8 +21,8 @@
  *                (with big-pickle as a last-resort zero-priced fallback).
  *                No credential: free models take none.
  *   claude-code  claude-haiku-5-5 (switch: claude-sonnet-5-5), CLAUDE_CODE_OAUTH_TOKEN.
- *   mastracode   the first two ids of OPENCODE_GO_FREE_LADDER (iceman-contributor-free, switch subq-savant-1.4-free),
- *                OPENCODE_GO_API_KEY (free Go ids); skipped without it.
+ *   mastracode   openrouter/qwen/qwen3.7-flash (switch: openrouter/qwen/qwen3-coder-30b-a3b-instruct),
+ *                OPENROUTER_API_KEY; skipped without it. Cheap open-weight tool-calling models, never Claude.
  * A lane without its credential is reported `skipped`, never run on another key.
  *
  * Usage:
@@ -78,6 +78,9 @@ export const OPENCODE_FREE_LADDER = ["opencode/deepseek-v4.1-flash-free", "openc
 // zero-priced id the pinned opencode lists when these drift.
 export const OPENCODE_GO_FREE_LADDER = ["opencode-go/iceman-contributor-free", "opencode-go/subq-savant-1.4-free"]
 export const MASTRACODE_MAX_COST_USD = 1
+// ~$0.03 in / $0.13 out per million tokens, and ~$0.07 / $0.28.
+export const MASTRACODE_MODEL = "openrouter/qwen/qwen3.7-flash"
+export const MASTRACODE_ALT_MODEL = "openrouter/qwen/qwen3-coder-30b-a3b-instruct"
 const BAD_ANTHROPIC_KEY = "sk-ant-api03-conformance-invalid-key-0000000000000000000000000000000000000000"
 
 /**
@@ -178,8 +181,9 @@ async function opencodeFreeModels(env, pin, provider = "opencode", ladder = OPEN
 /**
  * Fresh, empty mastracode app data dir for a run. mastracode reads its
  * credentials from `<appDataDir>/auth.json` and its provider resolver PREFERS
- * a stored claude-max OAuth login over ANTHROPIC_API_KEY, so a box or machine
- * with an exhausted subscription login never reaches the API key. Pointing
+ * a stored claude-max OAuth login over an API key (ANTHROPIC_API_KEY, and the
+ * OPENROUTER_API_KEY this lane uses), so a box or machine with an exhausted
+ * subscription login never reaches the API key. Pointing
  * MASTRA_APP_DATA_DIR here (no auth.json) forces the API-key path. A literal
  * /tmp path, because the same value has to be valid inside an e2b box too.
  */
@@ -188,27 +192,28 @@ export function mastracodeAppDataDir(runId) {
 }
 
 /**
- * The mastracode lane: free ids of the OpenCode Go route (mastracode routes by
- * the `<provider>/<id>` prefix and reads `OPENCODE_API_KEY`), on the Go key
- * `OPENCODE_GO_API_KEY`. The Go route has its own free allowance, so the lane
- * never spends credit and never touches an OpenRouter account's data policy.
- * `passthrough` carries the key (as `OPENCODE_API_KEY`) and the fresh app data
- * dir into an e2b box; without the fresh dir a stored claude-max login takes
- * precedence over the key. No Go key: the lane is skipped, never run on
- * another credential.
+ * The mastracode lane: very low-priced open-weight tool-calling Qwen models
+ * through OpenRouter (mastracode routes by the `<provider>/<id>` prefix and
+ * reads `OPENROUTER_API_KEY`); the second model is for the live switch. No
+ * Claude model. `auth` is explicit, like claude-code, so the key is injected
+ * deterministically instead of relying on ambient env; `passthrough` carries it
+ * (and the fresh app data dir) into an e2b box. Without the fresh dir, a stored
+ * claude-max login takes precedence over the key. No key: the lane is skipped,
+ * never run on another credential.
  */
 export function mastracodeLane(env = {}) {
-  if (!env.OPENCODE_GO_API_KEY) {
-    return { adapter: "mastracode", skip: "no credential: OPENCODE_GO_API_KEY is not set for the mastracode lane" }
+  if (!env.OPENROUTER_API_KEY) {
+    return { adapter: "mastracode", skip: "no credential: OPENROUTER_API_KEY is not set for the mastracode lane" }
   }
   return {
     adapter: "mastracode",
-    model: OPENCODE_GO_FREE_LADDER[0],
-    altModel: OPENCODE_GO_FREE_LADDER[1],
-    freeLane: true,
-    auth: { mode: "api-key", apiKey: env.OPENCODE_GO_API_KEY },
-    badAuth: { auth: { mode: "api-key", apiKey: "sk-conformance-invalid-opencode-key" } },
-    passthrough: ["OPENCODE_API_KEY", "MASTRA_APP_DATA_DIR"],
+    // OpenRouter reserves max output x output price per request (mastracode
+    // sends no max_tokens), so a cheap model keeps the reserve far below the balance.
+    model: MASTRACODE_MODEL,
+    altModel: MASTRACODE_ALT_MODEL,
+    auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
+    badAuth: { auth: { mode: "api-key", apiKey: "sk-or-v1-" + "0".repeat(64) } },
+    passthrough: ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"],
     // Per-session cost cap. mastracode's large system prompt per turn can cross
     // the suite-wide default ($0.25) over a long lane, and the daemon then kills
     // the session ("cost-cap-exceeded"), so every later prompt fails with "not alive".
@@ -439,7 +444,7 @@ async function main() {
     MASTRA_APP_DATA_DIR: mastracodeAppDataDir(runId),
     ...(process.env.CLAUDE_CODE_OAUTH_TOKEN ? { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : {}),
     ...(process.env.OPENCODE_GO_API_KEY ? { OPENCODE_GO_API_KEY: process.env.OPENCODE_GO_API_KEY } : {}),
-    ...(process.env.OPENCODE_GO_API_KEY ? { OPENCODE_API_KEY: process.env.OPENCODE_GO_API_KEY } : {}),
+    ...(process.env.OPENROUTER_API_KEY ? { OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY } : {}),
   }
   const prefix = join(home, ".npm-global")
   const localEnv = { ...baseEnv, HOME: home, npm_config_prefix: prefix, PATH: `${join(prefix, "bin")}:${baseEnv.PATH}` }
