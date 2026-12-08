@@ -50,6 +50,7 @@ export interface AcpPermissionRequestParams {
     title?: string | null
     kind?: string | null
     rawInput?: unknown
+    _meta?: unknown
   }
   options?: Array<{ optionId: string; name?: string; kind?: string }>
 }
@@ -147,13 +148,13 @@ export const planModePermissionHandler: AcpPermissionHandler = params => {
     : { outcome: { outcome: "cancelled" } }
 }
 
-/** The MCP tool name a permission request is about, when Claude Code's ACP
- *  wrapper says so: `_meta.claudeCode.toolName`, else the call title. */
-function permissionToolName(toolCall: { title?: string | null; _meta?: unknown } | undefined): string | undefined {
+/** The MCP tool name Claude Code's ACP wrapper reports in
+ *  `_meta.claudeCode.toolName`. Deliberately no fallback to `title`: a display
+ *  title is not an identity, and plan is a no-side-effect boundary. */
+function permissionToolName(toolCall: AcpPermissionRequestParams["toolCall"]): string | undefined {
   const meta = toolCall?._meta as { claudeCode?: { toolName?: unknown } } | undefined
-  const fromMeta = meta?.claudeCode?.toolName
-  if (typeof fromMeta === "string" && fromMeta.length > 0) return fromMeta
-  return typeof toolCall?.title === "string" && toolCall.title.length > 0 ? toolCall.title : undefined
+  const name = meta?.claudeCode?.toolName
+  return typeof name === "string" && name.length > 0 ? name : undefined
 }
 
 /**
@@ -170,7 +171,7 @@ export function createPlanModePermissionHandler(allow: readonly string[] | undef
   const mcpRules = (allow ?? []).filter(r => r.startsWith("mcp__") && !r.includes("("))
   if (mcpRules.length === 0) return planModePermissionHandler
   return params => {
-    const name = permissionToolName(params.toolCall as { title?: string | null; _meta?: unknown } | undefined)
+    const name = permissionToolName(params.toolCall)
     if (
       name?.startsWith("mcp__") &&
       params.options?.length &&

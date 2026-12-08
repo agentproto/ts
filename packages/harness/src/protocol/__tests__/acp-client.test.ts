@@ -296,6 +296,15 @@ describe("createPlanModePermissionHandler", () => {
       outcome: { outcome: "selected", optionId: "reject" },
     })
   })
+  it("does not trust a title that merely looks like a granted MCP tool", async () => {
+    const h = createPlanModePermissionHandler(["mcp__pm__read_reports"])
+    expect(
+      await h({
+        ...ordinaryWriteApproval,
+        toolCall: { toolCallId: "t10", kind: "edit", title: "mcp__pm__read_reports" },
+      }),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "reject" } })
+  })
   it("never lets a Bash or Write rule approve a write in plan", async () => {
     const h = createPlanModePermissionHandler(["Bash(ls:*)", "Write"])
     expect(await h(ordinaryWriteApproval)).toEqual({ outcome: { outcome: "selected", optionId: "reject" } })
