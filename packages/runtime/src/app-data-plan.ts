@@ -27,7 +27,6 @@
  * {@link resetAppDataPlan} or point it at a temp dir via the env var.
  */
 
-import { agentprotoHome, expandHomePath } from "./agentproto-home.js"
 import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 import { APP_DATA_ROOT_SUBDIR, APP_STATE_ROOT_SUBDIR } from "./app-registry.js"
@@ -35,7 +34,22 @@ import { APP_DATA_ROOT_SUBDIR, APP_STATE_ROOT_SUBDIR } from "./app-registry.js"
 /** Environment variable backing the data root (level 2 of the plan). */
 export const AGENTPROTO_APP_DATA_ROOT_ENV = "AGENTPROTO_APP_DATA_ROOT"
 
-const expandHome = expandHomePath
+/*
+ * Deliberately NOT the shared `ownHome()` / `expandHomePath()`: this
+ * module sits in the package's test-setup import chain, so it is evaluated
+ * before a suite's own `vi.mock("node:os")`, and a shared module first loaded
+ * here would keep the unmocked `homedir` for every other module. Same rule as
+ * `agentproto-home.ts` (`$AGENTPROTO_HOME`, else `~/.agentproto`).
+ */
+const ownHome = (): string => ((process.env.AGENTPROTO_HOME ?? "").trim() !== "" ? resolve(process.env.AGENTPROTO_HOME as string) : join(homedir(), ".agentproto"))
+
+function expandHome(raw: string): string {
+  if (raw === "~") return homedir()
+  if (raw === "~/.agentproto") return ownHome()
+  if (raw.startsWith("~/.agentproto/")) return join(ownHome(), raw.slice("~/.agentproto/".length))
+  if (raw.startsWith("~/")) return join(homedir(), raw.slice(2))
+  return raw
+}
 
 /** `~`-expand, then resolve a relative path against the home directory —
  *  the same treatment `memory.root` gets (`setDefaultMemoryRoot`). */
@@ -94,7 +108,7 @@ export function resetAppDataPlan(): void {
  *  marker (AIP-53 amendment: existing installs keep working), so the value is
  *  exposed rather than only inlined in {@link appDataPlanRoot}. */
 export function defaultAppDataRoot(): string {
-  return join(agentprotoHome(), APP_DATA_ROOT_SUBDIR)
+  return join(ownHome(), APP_DATA_ROOT_SUBDIR)
 }
 
 /** The daemon's OWN default state root - `<homedir>/.agentproto/app-state`,
@@ -102,7 +116,7 @@ export function defaultAppDataRoot(): string {
  *  `apps.stateRoot` is unset. Like {@link defaultAppDataRoot}, the
  *  availability guard exempts this root from the marker requirement. */
 export function defaultAppStateRoot(): string {
-  return join(agentprotoHome(), APP_STATE_ROOT_SUBDIR)
+  return join(ownHome(), APP_STATE_ROOT_SUBDIR)
 }
 
 /** Whether the effective data root is still the daemon's built-in default -

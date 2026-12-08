@@ -306,7 +306,9 @@ export async function saveImportedMcps(
   path: string = IMPORTED_MCPS_PATH()
 ): Promise<void> {
   const defaultPath = resolvePath(agentprotoHome(), "imported-mcps.json")
-  if (resolvePath(path) === defaultPath && config.imports.some(entry => entry.id.startsWith("fixture:"))) {
+  // The guard protects the user's own store: an explicit AGENTPROTO_HOME is a test/second home.
+  const ownHome = (process.env.AGENTPROTO_HOME ?? "").trim() !== ""
+  if (!ownHome && resolvePath(path) === defaultPath && config.imports.some(entry => entry.id.startsWith("fixture:"))) {
     throw new Error("Refusing to write MCP fixtures to the user import store. Use a temporary AGENTPROTO_HOME.")
   }
   await fs.mkdir(dirname(path), { recursive: true })

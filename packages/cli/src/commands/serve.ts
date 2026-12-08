@@ -1142,7 +1142,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // `serve` that defers to an incumbent never overwrites the live daemon's
   // record (that would lose the group a later crash needs reaped).
   writeDaemonProcessRecord(
-    agentprotoHome,
+    agentprotoHome(),
     opts.port,
     { pid: process.pid, pgid: resolveProcessGroupId(process.pid) },
     { log: line => process.stderr.write(`${color.dim}${line}${color.reset}\n`) },
@@ -1455,7 +1455,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
     // discover it as a "live daemon". Best-effort — the next boot
     // would clean it up anyway via the sweep above.
     await unlinkRuntimeMeta(opts.workspace, opts.port).catch(() => undefined)
-    unlinkDaemonProcessRecord(agentprotoHome, opts.port)
+    unlinkDaemonProcessRecord(agentprotoHome(), opts.port)
     process.exit(0)
   }
   process.once("SIGINT", () => void shutdown("SIGINT"))
@@ -1519,7 +1519,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
       aborter.abort()
       await gateway.stop().catch(() => undefined)
       await unlinkRuntimeMeta(opts.workspace, opts.port).catch(() => undefined)
-      unlinkDaemonProcessRecord(agentprotoHome, opts.port)
+      unlinkDaemonProcessRecord(agentprotoHome(), opts.port)
     }
     return 0
   }

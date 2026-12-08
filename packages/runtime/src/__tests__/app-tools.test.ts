@@ -1511,6 +1511,8 @@ describe("app_run: the AGENT.md reaches every harness (AIP-42 projection)", () =
     const home = await mkdtemp(join(tmpdir(), "app-run-imports-"))
     const prevHome = process.env.AGENTPROTO_HOME
     process.env.AGENTPROTO_HOME = home
+    // the data plan's default root follows AGENTPROTO_HOME: initialize it, as an operator would
+    initDataRoot(join(home, "app-data"))
     try {
       const { saveImportedMcps } = await import("../mcp-imports.js")
       await saveImportedMcps({
