@@ -682,6 +682,16 @@ daemon so those spawn fields survive. Both require an agent-cli
 restart (a PTY/command restart with them exits non-zero). A restart
 carrying either flag re-resolves auth like any other config change.
 
+**Sessions the daemon no longer holds.** A session missing from the daemon's
+in-memory registry is restarted from its disk sidecar
+(`sessions/<id>/index.json`) and the conversation link index, resuming the
+adapter conversation. The response carries
+`coldRestore: { from: "disk", notRestored: [...] }` naming what the disk could
+not give back (mounts always; other settings for a sidecar written by an older
+version), and the CLI prints it. A session on disk with no recorded
+conversation id answers `409 cold_session_not_resumable`; one unknown
+everywhere still answers 404.
+
 **Restart-with-override (MCP/HTTP).** The `session_restart` MCP tool (and the
 `POST /sessions/:id/restart` route) accept per-axis overrides — `model`,
 `effort`, `posture`, `route`, `access.profileRef`, and `contextProfile` (plus a
