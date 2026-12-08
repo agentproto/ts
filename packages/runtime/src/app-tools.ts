@@ -3690,7 +3690,7 @@ export function registerAppTools(
               : {}),
             ...(projected.warnings.length > 0 ? { harnessWarnings: projected.warnings } : {}),
             ...(input.access ? { access: input.access } : {}),
-            ...(input.bundles !== undefined && input.bundles.length > 0 ? { bundles: input.bundles } : {}),
+            ...(input.bundles !== undefined ? { bundles: input.bundles } : {}),
             appId: app.appId,
             // The app's RESOLVED data dir (AIP-53 data plan): forwarded to the
             // child as AGENTPROTO_APP_DATA_DIR - the same path the app_data_*
