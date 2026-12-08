@@ -124,10 +124,11 @@ test("mapLimit preserves input order and never exceeds its concurrency cap", asy
   )
 })
 
-test("mastracode lane: skipped without the OpenRouter key, a cheap model through OpenRouter with it", () => {
+test("mastracode lane: skipped without the OpenRouter key, a free model through OpenRouter with it", () => {
   assert.match(mastracodeLane().skip, /^no credential:/)
   const lane = mastracodeLane({ OPENROUTER_API_KEY: "k2" })
-  assert.equal(lane.model, "openrouter/z-ai/glm-5.3-flash")
+  assert.equal(lane.model, "openrouter/nvidia/nemotron-3.5-lightning:free")
+  assert.ok(lane.model.endsWith(":free") && lane.altModel.endsWith(":free"))
   assert.notEqual(lane.altModel, lane.model)
   assert.ok(!/haiku/i.test(JSON.stringify(lane)))
   assert.ok(lane.maxCostUsd > 0.25, "the lane needs more than the suite-wide per-session cap")

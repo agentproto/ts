@@ -153,7 +153,7 @@ jobs:
           # free allowance is per IP and shared CI IPs exhaust it). Unset: the
           # anonymous Zen free ladder.
           OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
-          # mastracode lane: Claude Sonnet through OpenRouter. Unset: skipped.
+          # mastracode lane: free (:free) OpenRouter models. Unset: skipped.
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           CONFORMANCE_WORK_DIR: ${{ runner.temp }}
           # One box per adapter lane; lanes run concurrently up to this cap.

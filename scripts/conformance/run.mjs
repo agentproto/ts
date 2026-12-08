@@ -21,7 +21,7 @@
  *                (with big-pickle as a last-resort zero-priced fallback).
  *                No credential: free models take none.
  *   claude-code  claude-haiku-5-5 (switch: claude-sonnet-5-5), CLAUDE_CODE_OAUTH_TOKEN.
- *   mastracode   openrouter/z-ai/glm-5.3-flash (switch: openrouter/deepseek/deepseek-v4.1-flash-1017),
+ *   mastracode   openrouter/nvidia/nemotron-3.5-lightning:free (switch: openrouter/nvidia/nemotron-3.5-super-vl:free),
  *                OPENROUTER_API_KEY; skipped without it.
  * A lane without its credential is reported `skipped`, never run on another key.
  *
@@ -202,11 +202,11 @@ export function mastracodeLane(env = {}) {
   }
   return {
     adapter: "mastracode",
-    // Low-priced tool-calling models: OpenRouter reserves max output x output
-    // price per request (mastracode sends no max_tokens), so a cheap model keeps
-    // the reserve far below the account balance.
-    model: "openrouter/z-ai/glm-5.3-flash",
-    altModel: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    // Free (`:free`) tool-calling models: CI never spends credit, and a
+    // metered model fails with 402 "Insufficient credits" as soon as the
+    // account balance runs out.
+    model: "openrouter/nvidia/nemotron-3.5-lightning:free",
+    altModel: "openrouter/nvidia/nemotron-3.5-super-vl:free",
     auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
     badAuth: { auth: { mode: "api-key", apiKey: "sk-or-v1-conformance-invalid-key-000000000000000000000000000000" } },
     passthrough: ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"],
