@@ -21,7 +21,7 @@
  *                (with big-pickle as a last-resort zero-priced fallback).
  *                No credential: free models take none.
  *   claude-code  claude-haiku-5-5 (switch: claude-sonnet-5-5), CLAUDE_CODE_OAUTH_TOKEN.
- *   mastracode   opencode-go/iceman-contributor-free (switch: opencode-go/hungerg-free),
+ *   mastracode   the first two ids of OPENCODE_GO_FREE_LADDER (iceman-contributor-free, switch subq-savant-1.4-free),
  *                OPENCODE_GO_API_KEY (free Go ids); skipped without it.
  * A lane without its credential is reported `skipped`, never run on another key.
  *
@@ -203,8 +203,8 @@ export function mastracodeLane(env = {}) {
   }
   return {
     adapter: "mastracode",
-    model: "opencode-go/iceman-contributor-free",
-    altModel: "opencode-go/hungerg-free",
+    model: OPENCODE_GO_FREE_LADDER[0],
+    altModel: OPENCODE_GO_FREE_LADDER[1],
     freeLane: true,
     auth: { mode: "api-key", apiKey: env.OPENCODE_GO_API_KEY },
     badAuth: { auth: { mode: "api-key", apiKey: "sk-conformance-invalid-opencode-key" } },

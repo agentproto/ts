@@ -128,6 +128,7 @@ test("mastracode lane: skipped without the Go key, a free OpenCode Go model with
   assert.match(mastracodeLane().skip, /^no credential:/)
   const lane = mastracodeLane({ OPENCODE_GO_API_KEY: "k2" })
   assert.equal(lane.model, "opencode-go/iceman-contributor-free")
+  assert.equal(lane.altModel, "opencode-go/subq-savant-1.4-free")
   assert.ok(lane.model.endsWith("-free") && lane.altModel.endsWith("-free"))
   assert.notEqual(lane.altModel, lane.model)
   assert.ok(!/haiku/i.test(JSON.stringify(lane)))
