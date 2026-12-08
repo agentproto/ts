@@ -3498,6 +3498,15 @@ export function registerAppTools(
             "(see `agent_start.access`) — e.g. `{ profileRef: \"claude-team\" }` " +
             "when the adapter's default credential profile is disabled on this host.",
         ),
+      bundles: z
+        .array(z.string())
+        .optional()
+        .describe(
+          "Capability bundle ids (`bundle_list`) to attach to every spawn, exactly like " +
+            "`agent_start.bundles`: each expands to imported MCP servers (mounted as native " +
+            "MCP servers) and skills. Use it when an app's agents need an MCP server the app " +
+            "does not mount itself, e.g. a mail or browser server.",
+        ),
     },
     async input => {
       if (!resolveAgentAdapter) return notEnabled("app_run")
@@ -3681,6 +3690,7 @@ export function registerAppTools(
               : {}),
             ...(projected.warnings.length > 0 ? { harnessWarnings: projected.warnings } : {}),
             ...(input.access ? { access: input.access } : {}),
+            ...(input.bundles !== undefined ? { bundles: input.bundles } : {}),
             appId: app.appId,
             // The app's RESOLVED data dir (AIP-53 data plan): forwarded to the
             // child as AGENTPROTO_APP_DATA_DIR - the same path the app_data_*

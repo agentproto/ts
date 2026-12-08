@@ -1444,6 +1444,41 @@ describe("app_run: multi-adapter support (P7 deliverable 2)", () => {
       else process.env.HOME = prevHome
     }
   })
+
+  it("app_run threads `bundles` to every spawn: the bundle's skills reach the session", async () => {
+    await buildFixtureApp(dir, { toolId: "known_tool" })
+    const startSession = fakeStartSession()
+    const resolveAgentAdapter: AgentAdapterResolver = async slug =>
+      slug === "claude-code"
+        ? { startSession, commandPreview: "mock-claude-code", declaredOptions: [{ id: "skills", type: "string" }] }
+        : null
+    const { client } = await setup({ resolveAgentAdapter, startSession })
+    await client.callTool({ name: "app_install", arguments: { dir } })
+    // A private daemon home, so the bundle file is read from a test directory, never the machine's.
+    const prevHome = process.env.AGENTPROTO_HOME
+    const home = await mkdtemp(join(tmpdir(), "app-run-bundles-home-"))
+    process.env.AGENTPROTO_HOME = home
+    try {
+      await writeFile(
+        join(home, "bundles.json"),
+        JSON.stringify({
+          version: 1,
+          bundles: [{ id: "extra-skill", label: "Extra skill", mcpImports: [], skills: ["dataviz"] }],
+        }),
+        "utf8",
+      )
+      await client.callTool({
+        name: "app_run",
+        arguments: { appId: "@test/fixture-app", adapter: "claude-code", bundles: ["extra-skill"] },
+      })
+      const spawnArgs = startSession.mock.calls[0]![0] as { options?: { skills?: string } }
+      expect(spawnArgs.options?.skills).toContain("dataviz")
+    } finally {
+      if (prevHome === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prevHome
+      await rm(home, { recursive: true, force: true })
+    }
+  })
 })
 
 describe("app_run: the AGENT.md reaches every harness (AIP-42 projection)", () => {
