@@ -62,7 +62,7 @@
     "@agentproto/tool": "workspace:*",
     "@agentproto/tooling": "workspace:*",
     "@types/node": "^25.9.12",
-    "ai": "^6.0.339",
+    "ai": "^6.0.344",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7",
