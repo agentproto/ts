@@ -30,6 +30,7 @@ import { createAcpClient } from "@agentproto/acp/client"
 import {
   createAcpProtocolArm,
   planModePermissionHandler,
+  createPlanModePermissionHandler,
   type AcpPermissionHandler,
 } from "../acp-client.js"
 
@@ -269,6 +270,35 @@ describe("planModePermissionHandler", () => {
   it("returns cancelled when no options are offered at all", async () => {
     const outcome = await planModePermissionHandler({ sessionId: "sess-1" })
     expect(outcome).toEqual({ outcome: { outcome: "cancelled" } })
+  })
+})
+
+describe("createPlanModePermissionHandler", () => {
+  const mcpCall = (toolName: string) => ({
+    ...ordinaryWriteApproval,
+    toolCall: { toolCallId: "t9", kind: "other", title: toolName, _meta: { claudeCode: { toolName } } },
+  })
+  it("approves an MCP tool granted by exact name", async () => {
+    const h = createPlanModePermissionHandler(["mcp__pm__read_reports"])
+    expect(await h(mcpCall("mcp__pm__read_reports"))).toEqual({
+      outcome: { outcome: "selected", optionId: "allow_always" },
+    })
+  })
+  it("approves any tool of a server granted server-wide", async () => {
+    const h = createPlanModePermissionHandler(["mcp__pm"])
+    expect(await h(mcpCall("mcp__pm__anything"))).toEqual({
+      outcome: { outcome: "selected", optionId: "allow_always" },
+    })
+  })
+  it("still rejects an MCP tool that is not granted", async () => {
+    const h = createPlanModePermissionHandler(["mcp__pm__read_reports"])
+    expect(await h(mcpCall("mcp__pm__write_things"))).toEqual({
+      outcome: { outcome: "selected", optionId: "reject" },
+    })
+  })
+  it("never lets a Bash or Write rule approve a write in plan", async () => {
+    const h = createPlanModePermissionHandler(["Bash(ls:*)", "Write"])
+    expect(await h(ordinaryWriteApproval)).toEqual({ outcome: { outcome: "selected", optionId: "reject" } })
   })
 })
 

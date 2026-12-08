@@ -72,6 +72,7 @@ export {
   createAcpProtocolArm,
   autoAllowPermissionHandler,
   planModePermissionHandler,
+  createPlanModePermissionHandler,
   type AcpPermissionHandler,
   type AcpPermissionOutcome,
   type AcpPermissionRequestParams,

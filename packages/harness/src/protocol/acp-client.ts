@@ -147,6 +147,41 @@ export const planModePermissionHandler: AcpPermissionHandler = params => {
     : { outcome: { outcome: "cancelled" } }
 }
 
+/** The MCP tool name a permission request is about, when Claude Code's ACP
+ *  wrapper says so: `_meta.claudeCode.toolName`, else the call title. */
+function permissionToolName(toolCall: { title?: string | null; _meta?: unknown } | undefined): string | undefined {
+  const meta = toolCall?._meta as { claudeCode?: { toolName?: unknown } } | undefined
+  const fromMeta = meta?.claudeCode?.toolName
+  if (typeof fromMeta === "string" && fromMeta.length > 0) return fromMeta
+  return typeof toolCall?.title === "string" && toolCall.title.length > 0 ? toolCall.title : undefined
+}
+
+/**
+ * Plan-mode handler that also approves the MCP tools an operator granted by
+ * name. `allow` is the session's Claude Code allow rules
+ * (`defaults.permissionGrants`); only exact `mcp__<server>__<tool>` rules and
+ * `mcp__<server>` server-wide rules count. Everything else behaves exactly
+ * like {@link planModePermissionHandler}: a request is never approved because
+ * of a Bash/Write/Edit rule, so plan still means no file or command side
+ * effect. Without this, an MCP tool (ACP kind `other`) was always rejected in
+ * plan, even one the operator had explicitly granted.
+ */
+export function createPlanModePermissionHandler(allow: readonly string[] | undefined): AcpPermissionHandler {
+  const mcpRules = (allow ?? []).filter(r => r.startsWith("mcp__") && !r.includes("("))
+  if (mcpRules.length === 0) return planModePermissionHandler
+  return params => {
+    const name = permissionToolName(params.toolCall as { title?: string | null; _meta?: unknown } | undefined)
+    if (
+      name?.startsWith("mcp__") &&
+      params.options?.length &&
+      mcpRules.some(r => r === name || name.startsWith(`${r}__`))
+    ) {
+      return autoAllowPermissionHandler(params)
+    }
+    return planModePermissionHandler(params)
+  }
+}
+
 /** Picks the safe default permission handler for a requested AIP-45
  *  mode when the caller didn't supply their own `onPermissionRequest`.
  *  Only `"plan"` gets special handling today — other modes (accept-edits,
