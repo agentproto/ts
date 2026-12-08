@@ -256,7 +256,7 @@ export async function resolveMaintainRepos(
 			? normalizeExtraRoots(extra.extraRoots, home)
 			: normalizeExtraRoots(
 					[
-						extra.worktreesRoot ?? configuredWorktreesRoot(config, { ...(extra.env ? { env: extra.env } : {}), home }),
+						extra.worktreesRoot ?? configuredWorktreesRoot(config, { ...(extra.env ? { env: extra.env } : {}), ...(extra.home ? { home: extra.home } : {}) }),
 						...(config?.worktrees?.extraRoots ?? []),
 						...(extra.extraRoots ?? []),
 					],

@@ -17,6 +17,7 @@ import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
+import { configuredWorktreesRoot, resolveMaintainRepos } from "../maintain-repos.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
 import { traceFs, type FsTouch, type FsTrace } from "./helpers/fs-trace.js"
 
@@ -103,6 +104,18 @@ describe("AGENTPROTO_HOME resolution", () => {
     expect(expandHomePath("~/.agentproto")).toBe(ownHome)
     expect(expandHomePath("~/.claude/x")).toBe(join(defaultHome, ".claude", "x"))
     expect(expandHomePath("/abs")).toBe("/abs")
+  })
+})
+
+describe("maintain follows the daemon home", () => {
+  it("looks for worktrees and the workspace registry under AGENTPROTO_HOME, not the default home", async () => {
+    expect(configuredWorktreesRoot(undefined)).toBe(join(ownHome, "worktrees"))
+    // resolveMaintainRepos with no injected `home` (the daemon's maintain_run path)
+    await mkdir(join(ownHome, "worktrees"))
+    await writeFile(join(ownHome, "workspaces.json"), JSON.stringify({ version: 1, workspaces: [] }))
+    const resolved = await resolveMaintainRepos({ maintain: { all: true } } as never, { resolveRepoRoot: async () => undefined } as never)
+    expect(resolved.scannedRoots.map((r) => relative(ownHome, r))).toContain("worktrees")
+    expect(JSON.stringify(resolved)).not.toContain(defaultHome)
   })
 })
 

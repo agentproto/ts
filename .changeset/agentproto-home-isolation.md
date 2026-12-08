@@ -1,5 +1,5 @@
 ---
-"@agentproto/runtime": patch
+"@agentproto/runtime": minor
 "@agentproto/cli": patch
 "@agentproto/auth": patch
 "@agentproto/providers-store": patch
