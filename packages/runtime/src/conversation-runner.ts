@@ -85,6 +85,8 @@ export interface StartConversationInput {
   maxSpendUsd?: number
   /** Host-side ceiling for the whole `batchId`, USD (metered billing). */
   batchMaxSpendUsd?: number
+  /** Step by step: most `revise` calls per turn (default 3). */
+  maxRevisionsPerTurn?: number
   parentSessionId?: string
 }
 
@@ -146,7 +148,7 @@ function seatParticipantPort(port: ReturnType<SeatHost["forRun"]>): ParticipantP
   }
 }
 
-export type TurnAction = "propose" | "accept" | "replace" | "withdraw" | "say" | "hold" | "release"
+export type TurnAction = "propose" | "accept" | "replace" | "withdraw" | "revise" | "say" | "hold" | "release"
 
 export interface ConversationTurnInput {
   conversationId: string
@@ -154,6 +156,8 @@ export interface ConversationTurnInput {
   speaker?: string
   proposalId?: string
   content?: string
+  /** For `revise`: what the participant should change in its proposed reply. */
+  instruction?: string
 }
 
 export interface ConversationRunner {
@@ -373,6 +377,7 @@ export function createConversationRunner(deps: ConversationRunnerDeps): Conversa
         port: seatParticipantPort(seatPort),
         journal: watched,
         signal: abort.signal,
+        ...(input.maxRevisionsPerTurn !== undefined ? { maxRevisionsPerTurn: input.maxRevisionsPerTurn } : {}),
       })
     } catch (err) {
       await seatPort.close().catch(() => undefined)
@@ -429,6 +434,21 @@ export function createConversationRunner(deps: ConversationRunnerDeps): Conversa
       case "replace": {
         const r = await conv.replace(need(input.proposalId, "proposalId"), need(input.content, "content"))
         result = { seq: r.seq }
+        break
+      }
+      case "revise": {
+        const out = await conv.revise(need(input.proposalId, "proposalId"), need(input.instruction, "instruction"))
+        result = {
+          proposal: {
+            proposalId: out.proposalId,
+            speaker: out.speaker,
+            seq: out.seq,
+            content: out.content,
+            ...(out.cost ? { cost: out.cost } : {}),
+            ...(out.sessionId ? { sessionId: out.sessionId } : {}),
+          },
+          pending: true,
+        }
         break
       }
       case "withdraw":

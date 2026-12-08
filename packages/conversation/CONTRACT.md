@@ -98,7 +98,7 @@ ignores it.
 |---|---|---|
 | `open` | `turns` | First turn of a `turns` run: fingerprint of participants, order, subject, `allowExposure` and opening text, protocol version. The stop rules are left out of it on purpose: a resume may raise them (section 10). `content` is empty |
 | `reply` | `turns` | A reply entered into the thread. `participantId` is the speaker. `meta`: `seq` (1-based position in the thread), `cost`, `sessionId`, `transcriptPath`, `source` (`"participant"` or `"caller"`, section 7), `edited: true` when the caller replaced it |
-| `retracted` | `turns` | A proposal or a replaced reply that did not enter the thread: kept for audit, **never shown to any participant** and never counted in the thread |
+| `retracted` | `turns` | A proposal or a replaced reply that did not enter the thread: kept for audit, **never shown to any participant** and never counted in the thread. `meta`: `seq`, `reason` (`replaced`, `withdrawn` or `revised`), `cost`, and `instruction` for `revised` |
 | `drop` | `turns` | A participant left: `meta.class`, `meta.seq` (the turn it failed at), `meta.message?` |
 | `hold` / `release` | `turns` | The caller took over a participant, or gave it back (section 7) |
 | `stop` | `turns` | Last turn of a finished run: `meta.stopReason` |
@@ -203,9 +203,11 @@ replies since the participant's last call, each labelled with its speaker's
 `label` or `id`), `context` (instructions, subject and the full thread so far),
 `freshSession` (true on the first call of this run for this participant, and
 after a resume), `retry` (true on the one retry), optional `amendment`
-(`{ kind: "replaced", replacement } | { kind: "withdrawn" }`, set on the call
-that follows a reply the caller replaced or withdrew; the participant is told
-its last reply was replaced by that text, or was not heard), `timeoutMs`,
+(`{ kind: "replaced", replacement } | { kind: "withdrawn" } | { kind: "revision", instruction, previous }`;
+the first two are set on the call that follows a reply the caller replaced or
+withdrew, the participant being told its last reply was replaced by that text,
+or was not heard; `revision` is set on the call that IS a rewrite request, see
+section 7), `timeoutMs`,
 `signal`.
 
 A host that runs a stateful session sends `context` only when `freshSession` is
@@ -268,7 +270,7 @@ The core has two entry points over the same state and the same journal.
   conversation runs to a stop reason alone.
 - **Step by step**: `createConversation(request, deps)` returns a handle with
   `propose(speaker?)`, `accept(proposalId)`, `replace(proposalId, content)`,
-  `withdraw(proposalId)`, `say(participantId, content)`, `hold(participantId)`,
+  `revise(proposalId, instruction)`, `withdraw(proposalId)`, `say(participantId, content)`, `hold(participantId)`,
   `release(participantId)`, `state()` and `close()`. The caller decides after
   every reply.
 
@@ -285,6 +287,25 @@ Step-by-step rules:
   `retracted`. After a `replace` or a `withdraw` the speaker's **next** call
   carries `amendment` (section 5.4); the other participants only ever see what
   entered the thread. The proposal's cost is spent and counted either way.
+- **Revise.** `revise(proposalId, instruction)` asks the **same participant**
+  (same session on a stateful host: `freshSession` is false) to rewrite the
+  pending proposal following the caller's `instruction`. The call carries
+  `amendment: { kind: "revision", instruction, previous }`; the prompt asks for
+  a rewrite and no new replies are sent with it. On success the original is
+  journalled `retracted` with `reason: "revised"` and the `instruction`, and a
+  **new** proposal (new `proposalId`, same slot `seq`) is pending, still to be
+  accepted, replaced, withdrawn or revised again; the other participants never
+  see the original or the instructions. The original is journalled only once
+  the rewrite arrived, so an interruption in the middle of a revision leaves the
+  journal as if the revision had not started (on resume the turn is simply
+  asked again). On failure (after the usual single retry of an empty, late or
+  malformed answer) the original **stays pending** and `revise` fails with
+  `revision-failed`; the caller may accept, replace, withdraw or try again. The
+  cost of every attempt is counted. **Bound:** at most
+  `maxRevisionsPerTurn` attempts per turn (`ConversationDeps`, default 3; `0`
+  turns revision off); past it `revise` fails with `revision-limit`. Failed
+  attempts count; on resume the count is rebuilt from the journalled `revised`
+  turns of the slot being asked.
 - **Take over a participant.** `hold(id)` makes the caller speak for that
   participant: the port is not called for it, `say(id, content)` enters its
   replies (`source: "caller"`, cost zero), and the other participants see them
@@ -394,6 +415,7 @@ content? }`. `action` is one of:
 | `propose` (default) | `speaker` for `"floor"`; optional otherwise | The next speaker answers; returns `{ proposal: { proposalId, speaker, seq, content, cost, sessionId } , pending: true }`, or, when the speaker failed after its retry and left, `{ dropped: { participantId, class, message? } }`. Nothing entered into the thread yet |
 | `accept` | `proposalId` | Enters the pending reply. Returns `{ seq, stopReason?, spentUsd, turnsByParticipant }` |
 | `replace` | `proposalId`, `content` | Enters `content` instead; the original is journalled as `retracted` |
+| `revise` | `proposalId`, `instruction` | The same participant rewrites its proposal following `instruction`; returns `{ proposal, pending: true }` with a new `proposalId` (the original is journalled `retracted`, `revised`). On `revision-failed` the original stays pending. Bounded by `maxRevisions` of `conversation_open` (default 3) |
 | `withdraw` | `proposalId` | Enters nothing; original journalled as `retracted` |
 | `say` | `speaker`, `content` | Enters a reply as that participant, which must be held |
 | `hold` / `release` | `speaker` | Takes over a participant, or gives it back |
@@ -434,7 +456,9 @@ resumable.
 | `unknown-conversation` | No such `conversationId` |
 | `conversation-stopped` | `propose` or `say` after a stop reason was set |
 | `pending-proposal` | `propose` while another proposal waits |
-| `no-pending-proposal` | `accept`, `replace` or `withdraw` with no pending proposal, or a stale `proposalId` |
+| `no-pending-proposal` | `accept`, `replace`, `revise` or `withdraw` with no pending proposal, or a stale `proposalId` |
+| `revision-limit` | `revise` past the per-turn bound (`maxRevisions`) |
+| `revision-failed` | `revise` whose rewrite failed or came back empty; the original is still pending |
 | `unknown-participant` | `speaker` is not a participant, or it has left |
 | `speaker-required` | `propose` under `"floor"` without a `speaker` |
 | `not-held` | `say` for a participant the caller has not taken over |
@@ -480,7 +504,7 @@ the code** it covers.
 | 6 | **One file journal for both schedulers**: a file-backed `JournalPort` (the package ships none, so the test suite carries a small test-only one with the same one-JSON-line-per-turn and torn-last-line behaviour as the daemon's `createFileJournal`; the same test is repeated at step 2 against the daemon's own) (not only the memory one) serves a `rounds` run and a `turns` run; each is read back and resumed from it; a `turns` journal given to `rounds` (and the reverse) is refused with `journal-mismatch` |
 | 7 | **The jury's tests unchanged**: `jury.test.ts` and `rounds.test.ts` pass with no edit, the jury importing `rounds` from the package through its re-export |
 | 8 | **Privacy**: a `private` subject is never sent to a participant outside `allowExposure` (the fake records what it was sent: nothing); a `public` one ignores `allowExposure`; `partial: false` refuses the whole open |
-| 9 | **Step by step**: `propose` leaves the journal untouched; `replace` and `withdraw` journal a `retracted` turn the other participants never see, and the next call of the speaker carries `amendment`; `hold` / `say` / `release` are journalled and survive a resume; a second `propose` while one is pending fails with `pending-proposal` |
+| 9 | **Step by step**: `propose` leaves the journal untouched; `replace`, `revise` and `withdraw` journal a `retracted` turn the other participants never see, and the next call of the speaker carries `amendment`; `hold` / `say` / `release` are journalled and survive a resume; a second `propose` while one is pending fails with `pending-proposal` |
 
 At step 2 (seat host and tools), outside this package: two agents of different
 families hold a real conversation on an invented subject; a seat cannot write a

@@ -497,6 +497,32 @@ describe("conversation tools", () => {
     registry.shutdown()
   })
 
+  it("revises a proposal in the same seat session, bounded by maxRevisions, then settles it", async () => {
+    const { registry, runner, prompts, spawned } = setup({ a: { replies: ["a draft", "a rewritten", "a again"] }, b: { replies: ["b one"] } })
+    const fake = fakeServer()
+    registerConversationTools(fake.server, { runner })
+    const opened = await fake.call("conversation_open", { request: REQUEST({ order: undefined }), maxRevisions: 1 })
+    const id = opened.body.conversationId as string
+    const turn = async (input: Record<string, unknown>) => fake.call("conversation_turn", { conversationId: id, ...input })
+    const first = (await turn({ speaker: "a" })).body as { proposal: { proposalId: string } }
+    expect((await turn({ action: "revise", proposalId: first.proposal.proposalId })).body).toMatchObject({ error: expect.stringContaining("instruction") })
+    const revised = (await turn({ action: "revise", proposalId: first.proposal.proposalId, instruction: "make it shorter" })).body as {
+      pending: boolean
+      proposal: { proposalId: string; content: string; seq: number }
+    }
+    expect(revised).toMatchObject({ pending: true, proposal: { content: "a rewritten", seq: 1 } })
+    expect(revised.proposal.proposalId).not.toBe(first.proposal.proposalId)
+    // the same seat session answered twice: one spawn for a, the instruction reached it
+    expect(spawned.filter((o) => o.model === "m-a")).toHaveLength(1)
+    expect(prompts.filter((p) => p.model === "m-a").map((p) => p.text).at(-1)).toContain("make it shorter")
+    expect((await turn({ action: "revise", proposalId: revised.proposal.proposalId, instruction: "again" })).body).toMatchObject({ code: "revision-limit" })
+    expect((await turn({ action: "accept", proposalId: revised.proposal.proposalId })).body).toMatchObject({ seq: 1, thread: [{ content: "a rewritten" }] })
+    const closed = (await fake.call("conversation_close", { conversationId: id })).body as { journalPath: string }
+    const journal = (await readFile(closed.journalPath, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l))
+    expect(journal.find((t) => t.meta.kind === "retracted")).toMatchObject({ participantId: "a", content: "a draft", meta: { reason: "revised", instruction: "make it shorter" } })
+    registry.shutdown()
+  })
+
   it("runs in one go with wait, and refuses an invalid request with a code", async () => {
     const { registry, runner } = setup({ a: { replies: ["a1"] }, b: { replies: ["b1"] } })
     const fake = fakeServer()

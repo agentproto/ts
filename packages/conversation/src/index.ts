@@ -22,6 +22,7 @@ export {
 } from "./request.js"
 export {
   conversationFingerprint,
+  DEFAULT_MAX_REVISIONS_PER_TURN,
   createConversation,
   runTurns,
   STOP_REASONS,

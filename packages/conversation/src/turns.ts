@@ -43,7 +43,11 @@ export type ParticipantCall = {
   /** True on the one retry of an empty, late or malformed answer. */
   readonly retry: boolean
   /** Set on the call that follows a reply the caller replaced or withdrew. */
-  readonly amendment?: { readonly kind: "replaced"; readonly replacement: string } | { readonly kind: "withdrawn" }
+  readonly amendment?:
+    | { readonly kind: "replaced"; readonly replacement: string }
+    | { readonly kind: "withdrawn" }
+    /** The call IS a rewrite request: `previous` is the reply to redo, `instruction` the caller's guidance. */
+    | { readonly kind: "revision"; readonly instruction: string; readonly previous: string }
   readonly timeoutMs?: number
   readonly signal?: AbortSignal
 }
@@ -149,7 +153,11 @@ export type ConversationDeps = {
   readonly floor?: FloorRule
   readonly signal?: AbortSignal
   readonly now?: () => number
+  /** Most `revise` calls on one turn's proposal (default 3). A resume keeps the ones already journalled. */
+  readonly maxRevisionsPerTurn?: number
 }
+
+export const DEFAULT_MAX_REVISIONS_PER_TURN = 3
 
 export interface Conversation {
   /** The next speaker answers; nothing enters the thread or the journal yet. */
@@ -157,6 +165,13 @@ export interface Conversation {
   accept(proposalId: string): Promise<ThreadReply>
   replace(proposalId: string, content: string): Promise<ThreadReply>
   withdraw(proposalId: string): Promise<void>
+  /**
+   * Ask the same participant (same session) to rewrite the pending proposal following `instruction`.
+   * On success the original is journalled `retracted` (reason `revised`) and a new proposal (new
+   * `proposalId`, same slot) is pending. On failure the original stays pending, so the caller can
+   * accept, replace, withdraw or revise again; the attempt still counts against the bound.
+   */
+  revise(proposalId: string, instruction: string): Promise<Proposal>
   /** Enter a reply as a held participant. */
   say(participantId: string, content: string): Promise<ThreadReply>
   hold(participantId: string): Promise<void>
@@ -301,6 +316,8 @@ export async function createConversation(request: ConversationRequest, deps: Con
     for (const r of thread) n[r.participantId] = (n[r.participantId] ?? 0) + 1
     return n
   }
+  const revisionsBySeq = new Map<number, number>()
+  const maxRevisions = deps.maxRevisionsPerTurn ?? DEFAULT_MAX_REVISIONS_PER_TURN
   const sequence: readonly string[] = Array.isArray(req.order) ? req.order : req.participants.map((p) => p.id)
   let cursor = 0
   let lastSpeaker: string | undefined
@@ -338,6 +355,10 @@ export async function createConversation(request: ConversationRequest, deps: Con
       note(t.participantId, t.meta)
     } else if (kind === "retracted") {
       note(t.participantId, t.meta)
+      if (t.meta?.reason === "revised") {
+        const at = Number(t.meta?.seq ?? 0)
+        revisionsBySeq.set(at, (revisionsBySeq.get(at) ?? 0) + 1)
+      }
     } else if (kind === "drop") {
       dropped.push({
         participantId: t.participantId,
@@ -619,6 +640,82 @@ export async function createConversation(request: ConversationRequest, deps: Con
       amendments.set(p.speaker, { kind: "withdrawn" })
     },
 
+    async revise(proposalId, instruction) {
+      ensureOpen()
+      if (!pending || pending.proposalId !== proposalId) {
+        throw new ConversationError("no-pending-proposal", `no pending proposal ${proposalId}`)
+      }
+      const p = pending
+      const text = instruction.trim()
+      if (text === "") throw new ConversationError("invalid-request", "`instruction` must not be empty")
+      const used = revisionsBySeq.get(p.seq) ?? 0
+      if (used >= maxRevisions) {
+        throw new ConversationError("revision-limit", `${p.speaker} was already asked ${used} time(s) to rewrite turn ${p.seq} (max ${maxRevisions}): accept, replace or withdraw`)
+      }
+      if (deps.signal?.aborted) {
+        interrupted = true
+        throw new ConversationError("interrupted", "the conversation was interrupted")
+      }
+      if (elapsed() >= req.stop.totalTimeoutMs) {
+        stopReason = "total-timeout"
+        throw new ConversationError("conversation-stopped", "the conversation stopped: total-timeout")
+      }
+      const spec = specs.get(p.speaker) as ParticipantSpec
+      revisionsBySeq.set(p.seq, used + 1)
+      const callBase = {
+        participantId: p.speaker,
+        spec,
+        seq: p.seq,
+        prompt: `Rewrite your last reply, taking this into account: ${text}`,
+        incoming: [],
+        context: contextFor(spec),
+        freshSession: false,
+        amendment: { kind: "revision" as const, instruction: text, previous: p.content },
+      }
+      let attempt = await callOnce(spec, callBase, false)
+      let spent: ParticipantCost | undefined = attempt.reply.cost
+      if (!attempt.reply.ok && RETRYABLE.has(attempt.reply.class) && !attempt.totalHit && !deps.signal?.aborted) {
+        const second = await callOnce(spec, callBase, true)
+        spent = spent ? addCost(spent, second.reply.cost) : second.reply.cost
+        attempt = second
+      }
+      if (deps.signal?.aborted) {
+        interrupted = true
+        throw new ConversationError("interrupted", "the conversation was interrupted")
+      }
+      if (attempt.totalHit) {
+        stopReason = "total-timeout"
+        throw new ConversationError("conversation-stopped", "the conversation stopped: total-timeout")
+      }
+      const reply = attempt.reply
+      if (!reply.ok || reply.text.trim() === "") {
+        // The original stays pending; what the failed attempt cost is kept with it.
+        if (spent) p.cost = addCost(p.cost ?? emptyCost(), spent)
+        const why = !reply.ok ? `${reply.class}${reply.message ? `: ${reply.message}` : ""}` : "the participant answered nothing"
+        throw new ConversationError("revision-failed", `${p.speaker} could not rewrite its reply (${why}); the original is still pending`)
+      }
+      // Journal the original only now: a crash before this line leaves the journal as if nothing happened.
+      await retract(p, "revised", { instruction: text })
+      pending = {
+        proposalId: `proposal-${++proposalCount}`,
+        speaker: p.speaker,
+        seq: p.seq,
+        content: reply.text,
+        ...(spent ? { cost: spent } : {}),
+        ...(reply.sessionId ? { sessionId: reply.sessionId } : {}),
+        ...(reply.transcriptPath ? { transcriptPath: reply.transcriptPath } : {}),
+      }
+      return {
+        kind: "proposal",
+        proposalId: pending.proposalId,
+        speaker: p.speaker,
+        seq: p.seq,
+        content: reply.text,
+        ...(pending.cost ? { cost: pending.cost } : {}),
+        ...(pending.sessionId ? { sessionId: pending.sessionId } : {}),
+      }
+    },
+
     async say(participantId, content) {
       ensureOpen()
       if (!specs.has(participantId) || gone.has(participantId)) {
@@ -709,8 +806,8 @@ export async function createConversation(request: ConversationRequest, deps: Con
     return p
   }
 
-  async function retract(p: Pending, reason: "replaced" | "withdrawn"): Promise<void> {
-    const meta = { kind: "retracted", seq: p.seq, reason, ...(p.cost ? { cost: p.cost } : {}) }
+  async function retract(p: Pending, reason: "replaced" | "withdrawn" | "revised", extra: Record<string, unknown> = {}): Promise<void> {
+    const meta = { kind: "retracted", seq: p.seq, reason, ...extra, ...(p.cost ? { cost: p.cost } : {}) }
     note(p.speaker, meta)
     await append(p.speaker, p.content, meta)
   }

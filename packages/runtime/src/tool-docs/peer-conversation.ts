@@ -29,7 +29,7 @@ export const peerConversationToolDoc = defineToolFamilyDoc({
   ],
   workflow: [
     "In one go: call `conversation_run` with a `request`; it returns `conversationId` at once. Poll `conversation_status` until `status` leaves `running`, then read `report.thread` and `report.stopReason`.",
-    "Step by step: call `conversation_open`, then `conversation_turn` (`propose`, then `accept`, `replace` or `withdraw` with the returned `proposalId`) until a stop reason shows, then `conversation_close`.",
+    "Step by step: call `conversation_open`, then `conversation_turn` (`propose`, then `accept`, `replace`, `revise` (with an `instruction`) or `withdraw` with the returned `proposalId`) until a stop reason shows, then `conversation_close`.",
     "To stop one, call `conversation_cancel`; to continue an `interrupted`, `cancelled` or `failed` one, call `conversation_run` or `conversation_open` with `resume: <conversationId>`.",
   ],
   cliCommands: [],
@@ -74,6 +74,7 @@ export const peerConversationToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "One proposal at a time (`pending-proposal`); settle it before asking anyone else.",
         "A replaced or withdrawn reply is kept in the journal as `retracted`, never shown to the other participants; its author is told on its next turn.",
+        "`revise` asks the same participant, in the same session, to rewrite its proposal following your `instruction`: you get a new `proposalId` to settle, the original is journalled `retracted` (`revised`). If the rewrite fails (`revision-failed`) the original stays pending; `maxRevisions` on `conversation_open` (default 3) bounds the attempts per turn (`revision-limit`).",
         "A participant that fails after one retry leaves the conversation: `propose` answers `dropped` with its class.",
         "`say` works only on a participant you took with `hold` (`not-held` otherwise).",
       ],
