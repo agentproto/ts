@@ -98,6 +98,7 @@ ignores it.
 |---|---|---|
 | `open` | `turns` | First turn of a `turns` run: fingerprint of participants, order, subject, `allowExposure` and opening text, protocol version. The stop rules are left out of it on purpose: a resume may raise them (section 10). `content` is empty |
 | `reply` | `turns` | A reply entered into the thread. `participantId` is the speaker. `meta`: `seq` (1-based position in the thread), `cost`, `sessionId`, `transcriptPath`, `source` (`"participant"` or `"caller"`, section 7), `edited: true` when the caller replaced it |
+| `revision-failed` | `turns` | A `revise` whose rewrite failed; the original stays pending. `meta`: `seq`, `class`, `message`, `cost`. Counted against the per-turn revision bound on resume |
 | `retracted` | `turns` | A proposal or a replaced reply that did not enter the thread: kept for audit, **never shown to any participant** and never counted in the thread. `meta`: `seq`, `reason` (`replaced`, `withdrawn` or `revised`), `cost`, and `instruction` for `revised` |
 | `drop` | `turns` | A participant left: `meta.class`, `meta.seq` (the turn it failed at), `meta.message?` |
 | `hold` / `release` | `turns` | The caller took over a participant, or gave it back (section 7) |
@@ -304,8 +305,9 @@ Step-by-step rules:
   cost of every attempt is counted. **Bound:** at most
   `maxRevisionsPerTurn` attempts per turn (`ConversationDeps`, default 3; `0`
   turns revision off); past it `revise` fails with `revision-limit`. Failed
-  attempts count; on resume the count is rebuilt from the journalled `revised`
-  turns of the slot being asked.
+  attempts count and are journalled (`revision-failed`, with `seq`, `class`,
+  `message`, `cost`); on resume the count is rebuilt from the journalled `revised`
+  and `revision-failed` turns of the slot being asked.
 - **Take over a participant.** `hold(id)` makes the caller speak for that
   participant: the port is not called for it, `say(id, content)` enters its
   replies (`source: "caller"`, cost zero), and the other participants see them

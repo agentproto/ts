@@ -359,6 +359,10 @@ export async function createConversation(request: ConversationRequest, deps: Con
         const at = Number(t.meta?.seq ?? 0)
         revisionsBySeq.set(at, (revisionsBySeq.get(at) ?? 0) + 1)
       }
+    } else if (kind === "revision-failed") {
+      note(t.participantId, t.meta)
+      const at = Number(t.meta?.seq ?? 0)
+      revisionsBySeq.set(at, (revisionsBySeq.get(at) ?? 0) + 1)
     } else if (kind === "drop") {
       dropped.push({
         participantId: t.participantId,
@@ -689,9 +693,14 @@ export async function createConversation(request: ConversationRequest, deps: Con
       }
       const reply = attempt.reply
       if (!reply.ok || reply.text.trim() === "") {
-        // The original stays pending; what the failed attempt cost is kept with it.
-        if (spent) p.cost = addCost(p.cost ?? emptyCost(), spent)
-        const why = !reply.ok ? `${reply.class}${reply.message ? `: ${reply.message}` : ""}` : "the participant answered nothing"
+        // The original stays pending. The attempt is journalled (it counts against the bound across a
+        // resume) and its cost is counted now.
+        const cls = !reply.ok ? reply.class : "empty"
+        const msg = !reply.ok ? reply.message : "the participant answered nothing"
+        const failMeta = { kind: "revision-failed", seq: p.seq, class: cls, ...(msg ? { message: msg } : {}), ...(spent ? { cost: spent } : {}) }
+        note(p.speaker, failMeta)
+        await append(p.speaker, "", failMeta)
+        const why = `${cls}${msg ? `: ${msg}` : ""}`
         throw new ConversationError("revision-failed", `${p.speaker} could not rewrite its reply (${why}); the original is still pending`)
       }
       // Journal the original only now: a crash before this line leaves the journal as if nothing happened.
@@ -806,7 +815,7 @@ export async function createConversation(request: ConversationRequest, deps: Con
     return p
   }
 
-  async function retract(p: Pending, reason: "replaced" | "withdrawn" | "revised", extra: Record<string, unknown> = {}): Promise<void> {
+  async function retract(p: Pending, reason: "replaced" | "withdrawn" | "revised", extra: { instruction?: string } = {}): Promise<void> {
     const meta = { kind: "retracted", seq: p.seq, reason, ...extra, ...(p.cost ? { cost: p.cost } : {}) }
     note(p.speaker, meta)
     await append(p.speaker, p.content, meta)

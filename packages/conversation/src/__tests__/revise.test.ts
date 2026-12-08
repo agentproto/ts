@@ -49,7 +49,7 @@ describe("step by step: revise", () => {
     await expect(conv.revise(p1.proposalId, "again")).rejects.toMatchObject({ code: "revision-failed" })
     await expect(conv.revise(p1.proposalId, "once more")).rejects.toMatchObject({ code: "revision-failed" })
     expect(conv.state().pending).toEqual({ proposalId: p1.proposalId, speaker: "a" })
-    expect(journal.turns.map((t) => t.meta?.kind)).toEqual(["open"])
+    expect(journal.turns.map((t) => t.meta?.kind)).toEqual(["open", "revision-failed", "revision-failed"])
     const r = await conv.replace(p1.proposalId, "by hand")
     expect(r.content).toBe("by hand")
     expect(journal.turns.at(-2)).toMatchObject({ content: "a-draft", meta: { kind: "retracted", reason: "replaced" } })
@@ -117,5 +117,22 @@ describe("step by step: revise", () => {
     expect(q.seq).toBe(1)
     await expect(resumed.revise(q.proposalId, "twice")).rejects.toMatchObject({ code: "revision-limit" })
     expect((await resumed.accept(q.proposalId)).content).toBe("a-2")
+  })
+})
+
+describe("step by step: failed revisions survive a resume", () => {
+  it("journals a failed attempt, which counts against the bound after a restart", async () => {
+    const journal = createMemoryJournal()
+    const first = await createConversation(base(), { port: createFakeParticipant({ a: ["a-0", { fail: "spawn", message: "boom" }] }), journal, maxRevisionsPerTurn: 1 })
+    const p = prop(await first.propose("a"))
+    await expect(first.revise(p.proposalId, "once")).rejects.toMatchObject({ code: "revision-failed" })
+    expect(journal.turns.at(-1)).toMatchObject({ participantId: "a", meta: { kind: "revision-failed", seq: 1, class: "spawn", message: "boom" } })
+    // the daemon restarts: the pending proposal is gone, the failed attempt is not
+    const port2 = createFakeParticipant({ a: ["a-1", "a-2"] })
+    const resumed = await createConversation(base(), { port: port2, journal, maxRevisionsPerTurn: 1 })
+    const q = prop(await resumed.propose("a"))
+    await expect(resumed.revise(q.proposalId, "twice")).rejects.toMatchObject({ code: "revision-limit" })
+    expect(port2.calls).toHaveLength(1)
+    expect((await resumed.accept(q.proposalId)).content).toBe("a-1")
   })
 })
