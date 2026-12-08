@@ -10,6 +10,7 @@
  * derived from a session id.
  */
 
+import { agentprotoHome } from "../agentproto-home.js"
 import { randomBytes } from "node:crypto"
 import {
   closeSync,
@@ -22,7 +23,6 @@ import {
   rmSync,
   writeSync,
 } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { mintSessionId, type SessionDescriptor, type SessionsRegistry } from "../sessions.js"
 import type { TurnTaskReservation } from "../turn-task-context.js"
@@ -123,7 +123,7 @@ export interface TurnTaskLedger {
 }
 
 export function defaultTurnTaskLedgerDir(): string {
-  return join(homedir(), ".agentproto", "mcp-tasks")
+  return join(agentprotoHome(), "mcp-tasks")
 }
 
 export function createTurnTaskLedger(opts: { dir?: string; now?: () => number } = {}): TurnTaskLedger {

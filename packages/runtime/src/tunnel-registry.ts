@@ -20,6 +20,7 @@
  * sessions.ts).
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { randomUUID } from "node:crypto"
 import { chmodSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs"
 import { mkdir } from "node:fs/promises"
@@ -247,7 +248,7 @@ export interface TunnelRegistryOptions {
 }
 
 const TUNNELS_FILE_PATH = (): string =>
-  resolve(homedir(), ".agentproto", "tunnels.json")
+  resolve(agentprotoHome(), "tunnels.json")
 
 const HISTORY_CAP = 50
 

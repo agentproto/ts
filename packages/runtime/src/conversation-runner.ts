@@ -21,9 +21,9 @@
  * `open({ resume })` continue one from its journal, in fresh sessions.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { randomUUID } from "node:crypto"
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import {
   ConversationError,
@@ -43,7 +43,7 @@ import type { SeatHost } from "./conversation-seat-host.js"
 import { createFileJournal } from "./jury-runner.js"
 
 export const defaultConversationStateDir = (): string =>
-  join(process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"), "conversations")
+  join(agentprotoHome(), "conversations")
 
 export type ConversationRunStatus = "running" | "open" | "done" | "failed" | "cancelled" | "interrupted"
 

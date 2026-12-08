@@ -14,9 +14,9 @@
  * in `device-access.json` (0600) and show up in the daemon's device list.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import type { IncomingMessage } from "node:http"
 
@@ -95,7 +95,7 @@ export interface DeviceAccessStoreOptions {
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex")
 
 export function defaultDeviceAccessPath(): string {
-  return join(process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"), "device-access.json")
+  return join(agentprotoHome(), "device-access.json")
 }
 
 /** Normalise what a person typed or a link carried. */

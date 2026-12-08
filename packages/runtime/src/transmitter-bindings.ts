@@ -8,8 +8,8 @@
  * (loadCursors/schedulePersist/flushSync).
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { resolve, dirname } from "node:path"
-import { homedir } from "node:os"
 import { readFileSync, promises as fsp } from "node:fs"
 import type { OutboundProvider } from "./outbound-adapters.js"
 
@@ -43,7 +43,7 @@ export interface TransmitterBindingStore {
 // ── Constants ─────────────────────────────────────────────────────────
 
 export const BINDINGS_FILE_PATH = (): string =>
-  resolve(homedir(), ".agentproto", "transmitter-bindings.json")
+  resolve(agentprotoHome(), "transmitter-bindings.json")
 
 const PERSIST_DEBOUNCE_MS = 1_500
 

@@ -20,6 +20,7 @@
  *   - acme-web Active tab (session cards + terminal viewer)
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import type {
   AcpMcpServer,
   AcpPermissionResolution,
@@ -267,7 +268,7 @@ import {
   type TranscriptPrompt,
 } from "./session-index.js"
 import { basename, dirname, join, resolve } from "node:path"
-import { homedir } from "node:os"
+
 import { randomUUID } from "node:crypto"
 import { formatUncommittedRescueNotice } from "./sandbox-delivery.js"
 import type { SandboxCheckpointConfig, SandboxDeliveryRecord, SandboxDeliveryTarget } from "./sandbox-delivery.js"
@@ -645,7 +646,7 @@ function releaseBlockedOn(desc: SessionDescriptor): void {
 }
 
 export const SESSIONS_FILE_PATH = (): string =>
-  resolve(homedir(), ".agentproto", "sessions.json")
+  resolve(agentprotoHome(), "sessions.json")
 
 /** Mint a session id in the registry's own format. Exported so a spawner
  *  (session-spawn.ts) can pre-generate one BEFORE the child session starts —
@@ -669,7 +670,7 @@ export function mintSessionId(): string {
  * content a dead lineage's dir lists in its session cache manifest.
  */
 export function adapterConfigDirFor(sessionId: string): string {
-  return resolve(homedir(), ".agentproto", "adapter-config", sessionId)
+  return resolve(agentprotoHome(), "adapter-config", sessionId)
 }
 
 import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./session-env.js"

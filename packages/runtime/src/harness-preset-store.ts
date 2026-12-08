@@ -27,9 +27,9 @@
  * to `@agentproto/auth`'s `getAuthProfile`.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { AccountSlotError, isSlotRef, resolveProfileRef, type AccountSlots } from "./account-slots.js"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { z } from "zod"
 import { getAuthProfile, type AuthProfile } from "@agentproto/auth"
@@ -113,7 +113,7 @@ function emptyFile(): HarnessPresetsFile {
 }
 
 export function harnessPresetsPath(): string {
-  return resolve(homedir(), ".agentproto", "harness-presets.json")
+  return resolve(agentprotoHome(), "harness-presets.json")
 }
 
 /** Missing or malformed config is treated as empty — a bad preset file must
@@ -127,7 +127,7 @@ export async function loadHarnessPresets(): Promise<HarnessPresetsFile> {
 }
 
 async function writeHarnessPresets(file: HarnessPresetsFile): Promise<void> {
-  const dir = join(homedir(), ".agentproto")
+  const dir = agentprotoHome()
   await mkdir(dir, { recursive: true })
   // mode 0600 to match the sibling stores even though this file holds no
   // secret — same-user-only is the house style.

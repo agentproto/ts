@@ -10,8 +10,9 @@
  * ever adding the adapter, so `adapters list` said "no adapters enabled").
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
+
 import { dirname, join } from "node:path"
 
 export interface AdapterDefaults {
@@ -38,7 +39,7 @@ export interface AgentprotoConfig {
  *  Note: `AGENTPROTO_HOME` is honored by the CLI only; the runtime's
  *  `loadConfig` and `providers-store` read `homedir()` directly. */
 export function configPath(): string {
-  const base = process.env["AGENTPROTO_HOME"] ?? join(homedir(), ".agentproto")
+  const base = agentprotoHome()
   return join(base, "config.json")
 }
 

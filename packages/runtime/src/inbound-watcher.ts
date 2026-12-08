@@ -22,9 +22,9 @@
  * + sync flush at shutdown), matching the supervisor.ts pattern.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { randomUUID } from "node:crypto"
 import { resolve, dirname } from "node:path"
-import { homedir } from "node:os"
 import { mkdirSync, writeFileSync, readFileSync, promises as fsp } from "node:fs"
 import type { McpProxyRegistry } from "./mcp-proxy.js"
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "./sessions.js"
@@ -136,7 +136,7 @@ interface WatcherState {
 }
 
 export const CURSORS_FILE_PATH = (): string =>
-  resolve(homedir(), ".agentproto", "agentpush-cursors.json")
+  resolve(agentprotoHome(), "agentpush-cursors.json")
 
 const PERSIST_DEBOUNCE_MS = 1_500
 

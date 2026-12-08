@@ -23,6 +23,7 @@
  * model so every source produces identical rendering logic.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { createReadStream, existsSync, promises as fs, type Dirent } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -1805,7 +1806,7 @@ interface MastraMessageRow {
 }
 
 function mastracodeInprocessDbPath(): string {
-  const home = process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto")
+  const home = agentprotoHome()
   return join(home, "mastracode-inprocess", "storage.db")
 }
 

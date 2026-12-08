@@ -28,9 +28,9 @@
  * schedule that can be every 20 minutes.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import type { SessionEvent, SessionAwaitingQuestion } from "./session-event-bus.js"
 import { decodeWhsecSecret, signWebhook } from "./webhook-egress/signing.js"
@@ -111,7 +111,7 @@ export function createWebhookNotifier(opts?: {
     let fileUrl: string | undefined
     let fileSecret: string | undefined
     try {
-      const path = join(homedir(), ".agentproto", "notify.json")
+      const path = join(agentprotoHome(), "notify.json")
       const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown
       if (parsed && typeof parsed === "object" && "url" in parsed) {
         const { url, secret } = parsed as { url: unknown; secret?: unknown }

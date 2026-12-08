@@ -57,9 +57,10 @@
  * negative — do not read this module as an isolation control.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { promises as fsp } from "node:fs"
-import { homedir } from "node:os"
+
 import { join, resolve } from "node:path"
 
 import { loadWorkspacesConfigSync } from "./workspaces-config.js"
@@ -79,12 +80,12 @@ export const DEFAULT_BUCKET = "default"
 /** Root of the per-workspace state buckets. Sibling of the
  *  `workspaces.json` registry that names them. */
 export const BUCKETS_ROOT = (): string =>
-  resolve(homedir(), ".agentproto", "workspaces")
+  resolve(agentprotoHome(), "workspaces")
 
 /** The pre-partition global snapshot. Still read (to migrate from) and
  *  never written after the split — see `migrateLegacySessionsFile`. */
 export const LEGACY_SESSIONS_FILE = (): string =>
-  resolve(homedir(), ".agentproto", "sessions.json")
+  resolve(agentprotoHome(), "sessions.json")
 
 /** Marker recording that the legacy split already ran. Its presence —
  *  not the legacy file's absence — is what makes migration

@@ -45,6 +45,7 @@
  * Agent names: claude, cursor, codex, claude-desktop, aider, windsurf, hermes
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { spawn } from "node:child_process"
 import { promises as fs, realpathSync } from "node:fs"
 import { homedir, platform } from "node:os"
@@ -102,7 +103,7 @@ export interface AgentDetection {
 
 export const DEFAULT_PORT = 18790
 export const SERVER_NAME = "agentproto"
-const STATE_FILE = join(homedir(), ".agentproto", "install-state.json")
+const STATE_FILE = join(agentprotoHome(), "install-state.json")
 
 const USAGE = `agentproto install-mcp — register the daemon's MCP server with coding CLIs
 

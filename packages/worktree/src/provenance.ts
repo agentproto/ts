@@ -55,11 +55,11 @@ import { execArgv } from "./exec.js"
 /** The pre-partition global snapshot. Still read — it holds every session
  *  from before the split and the runtime leaves it intact — but no longer
  *  written. See this file's header. */
-export const SESSIONS_FILE_PATH = (): string => resolve(homedir(), ".agentproto", "sessions.json")
+export const SESSIONS_FILE_PATH = (): string => resolve(process.env.AGENTPROTO_HOME || resolve(homedir(), ".agentproto"), "sessions.json")
 
 /** Root of the runtime's per-workspace state buckets (AIP-46 §Layout):
  *  `<root>/<slug>/sessions.json`. */
-export const SESSIONS_BUCKETS_ROOT = (): string => resolve(homedir(), ".agentproto", "workspaces")
+export const SESSIONS_BUCKETS_ROOT = (): string => resolve(process.env.AGENTPROTO_HOME || resolve(homedir(), ".agentproto"), "workspaces")
 
 /** The subset of `SessionDescriptor` (`packages/runtime/src/sessions.ts`) provenance needs. */
 const sessionRefSchema = z.object({

@@ -28,8 +28,8 @@
  * `~/.agentproto`.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import {
   ledgerKeyOf,
@@ -125,7 +125,7 @@ export const withPrStatus =
   (snapshot: PrStatusSnapshot) =>
   (a: LedgerAnnotations): LedgerAnnotations => ({ ...a, prStatus: [...(a.prStatus ?? []), snapshot] })
 
-export const defaultReviewLedgerRoot = (): string => join(homedir(), ".agentproto", "reviews")
+export const defaultReviewLedgerRoot = (): string => join(agentprotoHome(), "reviews")
 
 /** Filesystem-safe slug of a normalized repo remote
  *  (`github.com/agentproto/ts` → `github.com_agentproto_ts`). */

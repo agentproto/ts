@@ -17,8 +17,8 @@
  * the compacted form no longer fits).
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { resolve, dirname } from "node:path"
-import { homedir } from "node:os"
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 
 export type InboundErrorOrigin = "daemon" | "caller" | "none"
@@ -63,7 +63,7 @@ const COMPACT_AFTER_MS = 24 * 3_600_000
 const DEFAULT_MAX_BYTES = 8 * 1_024 * 1_024
 
 export const INBOUND_JOURNAL_PATH = (): string =>
-  resolve(homedir(), ".agentproto", "inbound-journal.jsonl")
+  resolve(agentprotoHome(), "inbound-journal.jsonl")
 
 export interface InboundJournalOptions {
   filePath?: string

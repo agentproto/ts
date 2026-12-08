@@ -20,8 +20,9 @@
  *    can never overlap.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdirSync, readFileSync } from "node:fs"
-import { freemem, homedir } from "node:os"
+import { freemem } from "node:os"
 import { join } from "node:path"
 import { constants as perfConstants, PerformanceObserver } from "node:perf_hooks"
 import { writeHeapSnapshot } from "node:v8"
@@ -198,7 +199,7 @@ export const HEAP_SNAPSHOT_WARNING =
   "no request, session event or timer is served meanwhile, and the file is about the heap's size."
 
 export function defaultHeapSnapshotDir(): string {
-  return join(homedir(), ".agentproto", "heap-snapshots")
+  return join(agentprotoHome(), "heap-snapshots")
 }
 
 /** Where cgroup v2 exposes this process's memory controller. */

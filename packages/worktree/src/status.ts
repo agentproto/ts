@@ -342,7 +342,7 @@ export type VerdictMemoRecord = z.infer<typeof verdictMemoRecordSchema>
 
 const verdictMemoFileSchema = z.object({ entries: z.array(verdictMemoRecordSchema) })
 
-export const VERDICT_MEMO_PATH = (): string => resolve(homedir(), ".agentproto", "worktree-verdicts.json")
+export const VERDICT_MEMO_PATH = (): string => resolve(process.env.AGENTPROTO_HOME || resolve(homedir(), ".agentproto"), "worktree-verdicts.json")
 
 /**
  * NUL joins the parts because it cannot occur in a repo name, a git ref, or a

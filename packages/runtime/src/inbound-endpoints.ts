@@ -10,8 +10,8 @@
  * does not re-accept a redelivered id.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { resolve, dirname } from "node:path"
-import { homedir } from "node:os"
 import { readFileSync, mkdirSync, writeFileSync, appendFileSync, renameSync, chmodSync, promises as fsp } from "node:fs"
 import type { InboundProvider } from "./inbound-adapters.js"
 import type { InboundRouteMode } from "./inbound-router.js"
@@ -77,7 +77,7 @@ export function isUnsignedLegacyEndpoint(e: InboundEndpoint): boolean {
 // ── Constants ─────────────────────────────────────────────────────────
 
 export const ENDPOINTS_FILE_PATH = (): string =>
-  resolve(homedir(), ".agentproto", "inbound-endpoints.json")
+  resolve(agentprotoHome(), "inbound-endpoints.json")
 
 const PERSIST_DEBOUNCE_MS = 1_500
 

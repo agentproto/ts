@@ -37,6 +37,7 @@
  * than failing; an explicit `--port` that's taken is a hard error.
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { createHash } from "node:crypto"
 import { createServer } from "node:http"
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -79,10 +80,9 @@ import { enforceAccess, isLoopbackHost as isLoopbackHostName, resolveAccessToken
 
 // ── installed-app registry (shared with daemon's ~/.agentproto/apps.json) ──
 
-import { homedir } from "node:os"
 import { existsSync, readFileSync } from "node:fs"
 
-const APPS_JSON_PATH = join(homedir(), ".agentproto", "apps.json")
+const APPS_JSON_PATH = join(agentprotoHome(), "apps.json")
 
 interface AppsJsonFile {
   apps?: { appId: string; dir: string; dataDir?: string }[]
@@ -1007,7 +1007,7 @@ export function applyCors(req: IncomingMessage, res: ServerResponse): void {
 
 /** Where a generated access token lives by default: the daemon state dir, never the app dir (which can be a served docroot or a git checkout). */
 function defaultAccessTokenFile(key: string): string {
-  const home = process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto")
+  const home = agentprotoHome()
   return join(home, "app-serve", `${createHash("sha256").update(key).digest("hex").slice(0, 16)}.token`)
 }
 

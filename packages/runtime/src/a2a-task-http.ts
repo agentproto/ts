@@ -29,8 +29,8 @@
  * origin guard) is applied by the dispatch block in http-server.ts.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { randomUUID } from "node:crypto"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { loadAppHandle } from "@agentproto/app"
@@ -216,7 +216,7 @@ export async function handleA2aTaskRequest(
     return true
   }
 
-  const stateDir = deps.stateDir ?? join(homedir(), ".agentproto")
+  const stateDir = deps.stateDir ?? agentprotoHome()
   const ledger: A2aTaskLedger = createA2aTaskLedger(join(stateDir, "a2a-tasks"))
   const configs: A2aPushConfigStore = createA2aPushConfigStore(join(stateDir, "a2a-tasks"))
   // One push watcher per task, in memory for this daemon's lifetime (never

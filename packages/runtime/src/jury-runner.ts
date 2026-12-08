@@ -18,9 +18,9 @@
  * those `interrupted`. `start({ resume })` continues one from its journal.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { randomUUID } from "node:crypto"
 import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import {
   JuryRequestError,
@@ -35,7 +35,7 @@ import {
 import { JuryConfigError, resolveJuryRequest, type JuriesFile } from "./jury-config.js"
 import type { JurorHost } from "./jury-juror-host.js"
 
-export const defaultJuryStateDir = (): string => join(homedir(), ".agentproto", "juries")
+export const defaultJuryStateDir = (): string => join(agentprotoHome(), "juries")
 
 export type JuryRunStatus = "running" | "done" | "failed" | "cancelled" | "interrupted"
 

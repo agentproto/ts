@@ -12,8 +12,8 @@
  * without telling anyone.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { z } from "zod"
 import {
@@ -104,7 +104,7 @@ export class ModelListStoreError extends Error {
 }
 
 export function modelListsPath(): string {
-  return resolve(homedir(), ".agentproto", "model-lists.json")
+  return resolve(agentprotoHome(), "model-lists.json")
 }
 
 function seedFile(): ModelListsFile {
@@ -138,7 +138,7 @@ function withMissingSeeds(file: ModelListsFile): {
 }
 
 async function writeModelLists(file: ModelListsFile): Promise<void> {
-  const dir = join(homedir(), ".agentproto")
+  const dir = agentprotoHome()
   await mkdir(dir, { recursive: true })
   await writeFile(modelListsPath(), JSON.stringify(file, null, 2) + "\n", {
     encoding: "utf8",

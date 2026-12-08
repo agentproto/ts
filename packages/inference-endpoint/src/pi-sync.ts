@@ -76,7 +76,7 @@ export function resolvePiModelsFilePath(): string {
 export function resolvePiLedgerFilePath(): string {
   const override = process.env.AGENTPROTO_PI_LEDGER_FILE?.trim();
   if (override) return override;
-  return join(homedir(), '.agentproto', 'pi-models-managed.json');
+  return join(process.env.AGENTPROTO_HOME || join(homedir(), '.agentproto'), 'pi-models-managed.json');
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

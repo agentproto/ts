@@ -26,6 +26,7 @@ export default createTsupConfig({
     heartbeat: "src/heartbeat.ts",
     "workspace-fs": "src/workspace-fs.ts",
     "workspaces-config": "src/workspaces-config.ts",
+    "agentproto-home": "src/agentproto-home.ts",
     config: "src/config.ts",
     "config-schema": "src/config-schema.ts",
     "maintain-repos": "src/maintain-repos.ts",

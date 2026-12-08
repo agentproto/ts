@@ -31,8 +31,8 @@
  *   GET  /sessions/:id           status descriptor
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { parseArgs } from "node:util"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import type { SessionDescriptor } from "@agentproto/runtime"
 import {
@@ -104,7 +104,7 @@ export async function runBrowser(args: readonly string[]): Promise<number> {
 // ── ledger helpers ────────────────────────────────────────────────────────────
 
 function browserAdapterLedgerPath(adapterId: string): string {
-  const base = process.env["AGENTPROTO_HOME"] ?? join(homedir(), ".agentproto")
+  const base = agentprotoHome()
   return join(base, "browser-adapters", `${adapterId}.json`)
 }
 

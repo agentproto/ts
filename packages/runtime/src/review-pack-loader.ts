@@ -38,15 +38,16 @@
  * see its doc comment.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { execFile } from "node:child_process"
 import { createRequire } from "node:module"
 import { mkdir, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises"
 import { existsSync } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { GitPackRefError, parseGitPackRef, parsePackManifest, type PackLoader, type PackSource } from "@agentproto/review"
 
-export const defaultReviewPackCacheDir = (): string => join(homedir(), ".agentproto", "review-packs")
+export const defaultReviewPackCacheDir = (): string => join(agentprotoHome(), "review-packs")
 
 function execFileP(
   bin: string,

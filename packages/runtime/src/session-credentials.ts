@@ -25,9 +25,9 @@
  *    the registry no longer knows.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 /** Header carrying the raw session token on a daemon mount. */
@@ -42,7 +42,7 @@ export const SESSION_CREDENTIALS_FILE = "session-credentials.json"
 /** Default persist location, `<AGENTPROTO_HOME|~/.agentproto>/session-credentials.json`,
  *  the same home-dir resolution as `orchestratorScopesFile()`. */
 export function sessionCredentialsFile(): string {
-  return resolve(process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"), SESSION_CREDENTIALS_FILE)
+  return resolve(agentprotoHome(), SESSION_CREDENTIALS_FILE)
 }
 
 /** The record a token stands for. Holds the HASH only. */

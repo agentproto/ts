@@ -25,14 +25,14 @@
  * ({@link stopSessionProcess}) takes every effect as an injectable dep.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { appendFile, mkdir } from "node:fs/promises"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import type { ProcRow } from "./process-stats.js"
 
 /** Default log of every stop attempt. */
 export function defaultStopProcessLogPath(): string {
-  return join(process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"), "host-stop-process.log")
+  return join(agentprotoHome(), "host-stop-process.log")
 }
 
 /** How long a SIGTERM'd process gets before SIGKILL. */

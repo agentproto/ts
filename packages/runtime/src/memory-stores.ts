@@ -10,6 +10,7 @@
  * names a files root.
  */
 
+import { agentprotoHome, expandHomePath } from "./agentproto-home.js"
 import { loadConfig } from "./config.js"
 import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
@@ -25,11 +26,7 @@ export type AgentMemoryBinding = Pick<MemoryConfig, "enabled" | "store" | "ancho
 
 let configuredRoot: string | undefined
 
-function expandHome(dir: string): string {
-  if (dir === "~") return homedir()
-  if (dir.startsWith("~/")) return join(homedir(), dir.slice(2))
-  return dir
-}
+const expandHome = expandHomePath
 
 /** Point the default store at `dir`. Called once at daemon boot from the
  *  loaded config (`memory.root`); `undefined` restores the hardcoded
@@ -46,7 +43,7 @@ export function setDefaultMemoryRoot(dir: string | undefined): void {
 
 /** The daemon's default store root: `memory.root`, else `~/.agentproto/memory`. */
 export function defaultMemoryRoot(): string {
-  return configuredRoot ?? join(homedir(), ".agentproto", "memory")
+  return configuredRoot ?? join(agentprotoHome(), "memory")
 }
 
 /**

@@ -17,7 +17,7 @@
  * `runSetupCommand()` — CLI verb (`agentproto setup <slug>`).
  */
 
-import { homedir } from "node:os"
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { platform } from "node:os"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
@@ -567,6 +567,6 @@ export async function runSetupCommand(args: readonly string[]): Promise<number> 
 // ── ledger path helper (kept for backward compat; used by other callers) ────
 
 export function ledgerPathFor(slug: string): string {
-  const base = process.env["AGENTPROTO_HOME"] ?? join(homedir(), ".agentproto")
+  const base = agentprotoHome()
   return join(base, "setup", `${slug}.json`)
 }

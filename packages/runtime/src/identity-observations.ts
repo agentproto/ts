@@ -16,8 +16,8 @@
  * is not version 1 or has no `since`.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 /** How a caller identified itself on one request. */
@@ -59,7 +59,7 @@ export const IDENTITY_ROUTES_MAX = 64
 /** Default persist location, `<AGENTPROTO_HOME|~/.agentproto>/identity-observations.json`,
  *  the same home-dir resolution as `sessionCredentialsFile()`. */
 export function identityObservationsFile(): string {
-  return resolve(process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"), IDENTITY_OBSERVATIONS_FILE)
+  return resolve(agentprotoHome(), IDENTITY_OBSERVATIONS_FILE)
 }
 
 export function emptyIdentityCounters(): IdentityCounters {

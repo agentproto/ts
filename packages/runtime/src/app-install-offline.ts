@@ -5,14 +5,14 @@
  * bare `{appId, dir, dataDir}` that a later daemon would choke on.
  */
 
-import { homedir } from "node:os"
+import { agentprotoHome } from "./agentproto-home.js"
 import { join } from "node:path"
 import { createAppRegistry, type InstalledApp } from "./app-registry.js"
 import { performInstall } from "./app-tools.js"
 import { setAppDataPlan, configuredAppStateRoot } from "./app-data-plan.js"
 import { loadConfig } from "./config.js"
 
-export const defaultAppsJsonPath = (): string => join(homedir(), ".agentproto", "apps.json")
+export const defaultAppsJsonPath = (): string => join(agentprotoHome(), "apps.json")
 
 export async function installAppDirOffline(
   dir: string,

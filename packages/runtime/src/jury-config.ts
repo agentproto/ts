@@ -11,8 +11,8 @@
  * pure core, which refuses an unresolved name.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { readFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { JurorSpecSchema, type JuryRequest, type JurorSpec } from "@agentproto/jury"
@@ -46,7 +46,7 @@ export const JuriesFileSchema = z.object({
 
 export type JuriesFile = z.output<typeof JuriesFileSchema>
 
-export const defaultJuriesPath = (): string => join(homedir(), ".agentproto", "juries.json")
+export const defaultJuriesPath = (): string => join(agentprotoHome(), "juries.json")
 
 /** Validate an already-parsed file. */
 export function parseJuriesFile(raw: unknown): JuriesFile {

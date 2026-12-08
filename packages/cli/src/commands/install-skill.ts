@@ -34,6 +34,7 @@
  *                     not an error.
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { join, normalize } from "node:path"
 import { parseArgs } from "node:util"
 import { homedir } from "node:os"
@@ -219,7 +220,7 @@ function packNotFoundMessage(packArg: string | undefined): string {
   if (packArg) {
     return (
       `agentproto install skill: could not resolve pack '${packArg}'. Looked for:\n` +
-      `  ${join(homedir(), ".agentproto", "packs", packArg)}\n` +
+      `  ${join(agentprotoHome(), "packs", packArg)}\n` +
       `  <repoRoot>/.skills/${packArg}\n` +
       `  @agentproto/skill-pack-${packArg} (npm)\n` +
       `  @<scope>/agentproto-skill-pack-${packArg} (npm)\n`

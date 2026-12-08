@@ -8,10 +8,10 @@
  * local ledger so re-runs can be idempotent and detect drift.
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { readFile, writeFile, mkdir, stat, chmod } from "node:fs/promises"
 import { dirname, resolve as resolvePath, join } from "node:path"
 import { createHash } from "node:crypto"
-import { homedir } from "node:os"
 import { parseArgs } from "node:util"
 
 type Strategy = "overwrite" | "preserve" | "merge-json-deep" | "append"
@@ -368,7 +368,7 @@ async function ensureDir(dir: string): Promise<void> {
 }
 
 function ledgerPathFor(profileName: string): string {
-  return join(homedir(), ".agentproto", "profiles", `${profileName}.json`)
+  return join(agentprotoHome(), "profiles", `${profileName}.json`)
 }
 
 async function loadLedger(path: string): Promise<Ledger | null> {
@@ -395,7 +395,7 @@ async function saveLedger(path: string, ledger: Ledger): Promise<void> {
  */
 async function readProfileAlias(profileName: string): Promise<string | null> {
   const base =
-    process.env["AGENTPROTO_HOME"] ?? join(homedir(), ".agentproto")
+    agentprotoHome()
   const path = join(base, "config.json")
   try {
     const raw = await readFile(path, "utf8")

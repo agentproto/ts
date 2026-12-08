@@ -30,8 +30,8 @@
  * round-trip against a temp directory.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { z } from "zod"
 
@@ -83,7 +83,7 @@ export interface AccountHealthOptions {
 }
 
 function healthDir(opts?: AccountHealthOptions): string {
-  return opts?.dir ?? resolve(homedir(), ".agentproto")
+  return opts?.dir ?? agentprotoHome()
 }
 
 export function accountHealthPath(opts?: AccountHealthOptions): string {

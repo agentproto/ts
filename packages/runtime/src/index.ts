@@ -15,6 +15,7 @@
  * server.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { createLivenessTickGuard } from "./liveness-tick-guard.js"
 import { heapLogIntervalFromEnv, startHeapMonitor, writeHeapSnapshotGuarded } from "./heap-diagnostics.js"
 import { eventsIndexCacheSize } from "./events-jsonl-reader.js"
@@ -22,7 +23,7 @@ import { sweepSessionBrowser } from "./browser-mount.js"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdtempSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
-import { homedir, hostname, tmpdir } from "node:os"
+import { hostname, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createMcpServer, registerEventsMethods } from "@agentproto/mcp-server"
 import type { DoctypeSpec } from "@agentproto/manifest"
@@ -3018,7 +3019,7 @@ export async function createGateway(
   const sentinelCredsStore = makeSentinelCredsStore()
   // `events/poll`: a durable journal fed by shared, idle-released provider watches (never the webhook outbox).
   const pollJournal = createPollJournal({
-    dir: join(process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"), "mcp-events", "poll"),
+    dir: join(agentprotoHome(), "mcp-events", "poll"),
   })
   const pollLeases = createPollLeaseManager({
     journal: pollJournal,
@@ -3033,7 +3034,7 @@ export async function createGateway(
   // Webhook subscriptions share that journal: cursor in each delivery, replay from a cursor on subscribe.
   const webhookCursors = createWebhookCursors({
     journal: pollJournal,
-    file: join(process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"), "mcp-events", "webhook-bindings.json"),
+    file: join(agentprotoHome(), "mcp-events", "webhook-bindings.json"),
     outbox: {
       rows: () => sentinelRuntime.webhookOutbox.rows(),
       enqueueReplay: input => sentinelRuntime.webhookOutbox.enqueueReplay(input),

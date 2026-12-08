@@ -42,9 +42,9 @@
  * driving it against a FAKE `gh` — no real `gh` required (see the tests).
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdir, writeFile, chmod } from "node:fs/promises"
 import { delimiter, join, resolve } from "node:path"
-import { homedir } from "node:os"
 
 import { MARKER } from "./pr-provenance.js"
 import { GH_BUCKET_TABLE } from "./gh-buckets.js"
@@ -97,7 +97,7 @@ export const GH_COUNT_DEFAULT_MAX_BYTES = 32 * 1024 * 1024
 
 /** Default journal: one JSON object per line, appended by every shimmed `gh`. */
 export function defaultGhCountLogPath(): string {
-  return join(homedir(), ".agentproto", "gh-calls.jsonl")
+  return join(agentprotoHome(), "gh-calls.jsonl")
 }
 
 /** Resolve the counting opt-in from the env. Never throws; default OFF. */
@@ -631,7 +631,7 @@ function restoreFooter(kept) {
 /** Where the shim directory lives by default — a sibling of the other
  *  `~/.agentproto/` runtime dirs. */
 export function defaultGhShimBaseDir(): string {
-  return join(homedir(), ".agentproto", "shims")
+  return join(agentprotoHome(), "shims")
 }
 
 // Memoize per (baseDir, nodePath) so repeated spawns don't rewrite the file.

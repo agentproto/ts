@@ -10,7 +10,7 @@
  * gateway-verified caller identity and the session tree.
  */
 
-import { homedir } from "node:os"
+import { agentprotoHome } from "./agentproto-home.js"
 import { join } from "node:path"
 
 import { z } from "zod"
@@ -488,7 +488,7 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
               : "delivered"
     appendLedgerLine(
       opts.ledgerPath ??
-        join(process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"), DELIVERY_LEDGER_FILE),
+        join(agentprotoHome(), DELIVERY_LEDGER_FILE),
       {
         ts: new Date().toISOString(),
         producer: "message",

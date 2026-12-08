@@ -53,9 +53,9 @@
  * its nested spawns bill those host profiles.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { createHash, randomBytes } from "node:crypto"
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { DELIVERY_LEDGER_FILE, appendLedgerLine } from "@agentproto/delivery/ledger-writer"
 import { type LedgerLine, type LedgerOutcome, type Level, shadowDeliveryGrant } from "@agentproto/delivery"
@@ -153,10 +153,6 @@ export const PARENT_RELAY_URL_ENV = "AGENTPROTO_PARENT_RELAY_URL"
  *  host daemon restart does not turn every live box's relay into
  *  `relay_token_unknown`. Holds HASHES only (never a raw token), mode 0600. */
 export const PARENT_RELAY_GRANTS_FILE = "parent-relay-grants.json"
-
-function agentprotoHome(): string {
-  return process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto")
-}
 
 function urgencyLevel(urgency: MessageUrgency): Level {
   if (urgency === "fyi") return 1

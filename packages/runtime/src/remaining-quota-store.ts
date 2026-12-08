@@ -14,8 +14,8 @@
  * a temp directory instead of the real home path.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { z } from "zod"
 import type { RemainingQuota } from "./remaining-quota.js"
@@ -60,7 +60,7 @@ export interface QuotaStoreOptions {
 }
 
 function quotaDir(opts?: QuotaStoreOptions): string {
-  return opts?.dir ?? resolve(homedir(), ".agentproto")
+  return opts?.dir ?? agentprotoHome()
 }
 
 function quotaPath(opts?: QuotaStoreOptions): string {

@@ -14,9 +14,9 @@
  * cached on disk so `app_catalog` keeps working offline.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { createHash } from "node:crypto"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import type { AppSource } from "./app-registry.js"
@@ -198,7 +198,7 @@ export const DEFAULT_CATALOG_SOURCE_URL = "https://agentproto.sh/catalog/v1/apps
 const EMPTY_CATALOG: AppCatalogFile = { apps: [] }
 
 export function defaultAppCatalogPath(): string {
-  return join(homedir(), ".agentproto", "app-catalog.json")
+  return join(agentprotoHome(), "app-catalog.json")
 }
 
 /**

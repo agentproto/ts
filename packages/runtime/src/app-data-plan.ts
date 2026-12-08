@@ -27,6 +27,7 @@
  * {@link resetAppDataPlan} or point it at a temp dir via the env var.
  */
 
+import { agentprotoHome, expandHomePath } from "./agentproto-home.js"
 import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 import { APP_DATA_ROOT_SUBDIR, APP_STATE_ROOT_SUBDIR } from "./app-registry.js"
@@ -34,11 +35,7 @@ import { APP_DATA_ROOT_SUBDIR, APP_STATE_ROOT_SUBDIR } from "./app-registry.js"
 /** Environment variable backing the data root (level 2 of the plan). */
 export const AGENTPROTO_APP_DATA_ROOT_ENV = "AGENTPROTO_APP_DATA_ROOT"
 
-function expandHome(raw: string): string {
-  if (raw === "~") return homedir()
-  if (raw.startsWith("~/")) return join(homedir(), raw.slice(2))
-  return raw
-}
+const expandHome = expandHomePath
 
 /** `~`-expand, then resolve a relative path against the home directory —
  *  the same treatment `memory.root` gets (`setDefaultMemoryRoot`). */
@@ -97,7 +94,7 @@ export function resetAppDataPlan(): void {
  *  marker (AIP-53 amendment: existing installs keep working), so the value is
  *  exposed rather than only inlined in {@link appDataPlanRoot}. */
 export function defaultAppDataRoot(): string {
-  return join(homedir(), ".agentproto", APP_DATA_ROOT_SUBDIR)
+  return join(agentprotoHome(), APP_DATA_ROOT_SUBDIR)
 }
 
 /** The daemon's OWN default state root - `<homedir>/.agentproto/app-state`,
@@ -105,7 +102,7 @@ export function defaultAppDataRoot(): string {
  *  `apps.stateRoot` is unset. Like {@link defaultAppDataRoot}, the
  *  availability guard exempts this root from the marker requirement. */
 export function defaultAppStateRoot(): string {
-  return join(homedir(), ".agentproto", APP_STATE_ROOT_SUBDIR)
+  return join(agentprotoHome(), APP_STATE_ROOT_SUBDIR)
 }
 
 /** Whether the effective data root is still the daemon's built-in default -

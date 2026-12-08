@@ -85,6 +85,11 @@
       "import": "./dist/workspaces-config.mjs",
       "default": "./dist/workspaces-config.mjs"
     },
+    "./agentproto-home": {
+      "types": "./dist/agentproto-home.d.ts",
+      "import": "./dist/agentproto-home.mjs",
+      "default": "./dist/agentproto-home.mjs"
+    },
     "./config": {
       "types": "./dist/config.d.ts",
       "import": "./dist/config.mjs",

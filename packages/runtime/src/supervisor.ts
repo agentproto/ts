@@ -109,9 +109,9 @@
  * carried on policy:passed / policy:failed events.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { randomUUID } from "node:crypto"
 import { basename, dirname } from "node:path"
-import { homedir } from "node:os"
 import { resolve } from "node:path"
 import {
   mkdirSync,
@@ -667,7 +667,7 @@ const PERSIST_DEBOUNCE_MS = 1_500
 const DEFAULT_CONCURRENCY_CAP = 8
 
 export const POLICIES_FILE_PATH = (): string =>
-  resolve(homedir(), ".agentproto", "policies.json")
+  resolve(agentprotoHome(), "policies.json")
 
 // ── Factory ──────────────────────────────────────────────────────────
 

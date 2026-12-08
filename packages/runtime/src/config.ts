@@ -25,9 +25,9 @@
  * here; credentials stay in credentials.json (mode 0600).
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { promises as fs } from "node:fs"
 import { createHash } from "node:crypto"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import type { SpawnDefaultsConfig } from "./spawn-defaults.js"
 import { adapterDeprecation } from "./harness-alias.js"
@@ -1253,7 +1253,7 @@ export interface AgentprotoConfig {
 }
 
 export const CONFIG_FILE_PATH = (): string =>
-  join(homedir(), ".agentproto", "config.json")
+  join(agentprotoHome(), "config.json")
 
 /**
  * Drop any `acpAgents` entries that aren't a shape we can turn into a

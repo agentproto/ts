@@ -20,8 +20,8 @@
  * future fields go on top, never break v1 readers.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { promises as fs, readFileSync, realpathSync } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, isAbsolute, resolve } from "node:path"
 import type { CloudRemotePort } from "@agentproto/cloud-agent"
 
@@ -80,7 +80,7 @@ export interface WorkspacesConfig {
 }
 
 export const DEFAULT_CONFIG_DIR = (): string =>
-  resolve(homedir(), ".agentproto")
+  agentprotoHome()
 export const DEFAULT_CONFIG_PATH = (): string =>
   resolve(DEFAULT_CONFIG_DIR(), "workspaces.json")
 

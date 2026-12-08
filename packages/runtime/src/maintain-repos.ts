@@ -18,6 +18,7 @@
  * main checkout dropped inside the root), is skipped, not guessed at.
  */
 
+import { agentprotoPath } from "./agentproto-home.js"
 import { spawnSync } from "node:child_process"
 import { readdir, readFile, stat, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -61,7 +62,7 @@ export function configuredWorktreesRoot(
 	const fromEnv = env["AGENTPROTO_WORKTREES_ROOT"]
 	if (fromEnv) return resolve(fromEnv)
 	if (config?.worktrees?.root) return expandHome(config.worktrees.root, home)
-	return join(home, ".agentproto", "worktrees")
+	return opts.home ? join(home, ".agentproto", "worktrees") : agentprotoPath("worktrees")
 }
 
 /**
@@ -268,7 +269,7 @@ export async function resolveMaintainRepos(
 		let entries: readonly WorkspaceEntry[] = []
 		if (extra.workspaces) entries = extra.workspaces
 		else {
-			const registryPath = join(home, ".agentproto", "workspaces.json")
+			const registryPath = extra.home ? join(home, ".agentproto", "workspaces.json") : agentprotoPath("workspaces.json")
 			try {
 				entries = (await loadWorkspacesConfig(registryPath)).workspaces
 			} catch (err) {

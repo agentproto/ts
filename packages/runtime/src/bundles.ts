@@ -8,8 +8,8 @@
  * (MCP tools, HTTP routes) goes through (`saveBundle`).
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { promises as fs } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, resolve as resolvePath } from "node:path"
 import { z } from "zod"
 import { loadImportedMcps, type ImportedMcpsConfig } from "./mcp-imports.js"
@@ -116,7 +116,7 @@ export function effectiveBundles(
     : [...userBundles, builtinBrowserBundle(proxyImport, imported)]
 }
 
-export const BUNDLES_PATH = (): string => resolvePath(homedir(), ".agentproto", "bundles.json")
+export const BUNDLES_PATH = (): string => resolvePath(agentprotoHome(), "bundles.json")
 
 function emptyFile(): BundlesFile {
   return { version: 1, bundles: [] }

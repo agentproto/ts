@@ -31,9 +31,9 @@
  * events are not silently lost. The follow record is always kept.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
-import { homedir } from "node:os"
 
 import { DELIVERY_LEDGER_FILE, appendLedgerLine } from "@agentproto/delivery/ledger-writer"
 import {
@@ -607,10 +607,6 @@ export function mergeQueuedDigests(existing: QueuedDigest | undefined, incoming:
 }
 
 // ── Wiring ───────────────────────────────────────────────────────────
-
-function agentprotoHome(): string {
-  return process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto")
-}
 
 const describeError = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 

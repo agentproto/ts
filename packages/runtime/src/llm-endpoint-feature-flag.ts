@@ -12,8 +12,8 @@
  * fills in the gap when the operator left the flag unset.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { readFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { listLlmEndpointLinks } from "./llm-endpoint-links-store.js"
 import { loadOperatorRoutes } from "./routes-config.js"
@@ -30,7 +30,7 @@ import { loadOperatorRoutes } from "./routes-config.js"
  */
 async function hasNamedLlmEndpoints(): Promise<boolean> {
   const override = process.env.LLM_ENDPOINT_ENDPOINTS_FILE?.trim()
-  const path = override && override.length > 0 ? override : join(homedir(), ".agentproto", "llm-endpoints.json")
+  const path = override && override.length > 0 ? override : join(agentprotoHome(), "llm-endpoints.json")
   try {
     const raw = await readFile(path, "utf8")
     const parsed = JSON.parse(raw) as { endpoints?: unknown }

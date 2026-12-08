@@ -19,9 +19,9 @@
  * signature.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
 import type { IngressState, IngressStatus, IngressView, OriginLiveness } from "@agentproto/sentinel"
@@ -43,7 +43,7 @@ export interface IngressIdentity {
   probeKey: string
 }
 
-const identityPath = (): string => join(process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto"), "ingress-identity.json")
+const identityPath = (): string => join(agentprotoHome(), "ingress-identity.json")
 
 /** Load (or create, mode 0600) this daemon's ingress identity. */
 export function loadIngressIdentity(path: string = identityPath()): IngressIdentity {

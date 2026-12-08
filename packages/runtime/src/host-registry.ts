@@ -73,8 +73,9 @@
  * is never ended or deleted; `list()` only flags it `stale`.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdir, readFile, writeFile, chmod, rename } from "node:fs/promises"
-import { homedir, hostname } from "node:os"
+import { hostname } from "node:os"
 import { dirname, join, basename } from "node:path"
 import {
   createTunnelClient,
@@ -422,7 +423,7 @@ export interface HostRegistry {
 }
 
 function defaultHostsPath(): string {
-  return join(homedir(), ".agentproto", "hosts.json")
+  return join(agentprotoHome(), "hosts.json")
 }
 
 /** `/sessions` or `/sessions/...` exactly — not a loose prefix match, so a

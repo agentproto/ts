@@ -38,11 +38,11 @@
  * `worktree.cleanup` with both discard flags granted, so nothing still on
  * disk is lost to the removal.
  */
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { parseArgs } from "node:util"
 import { randomUUID } from "node:crypto"
 import { resolve, dirname, basename, join } from "node:path"
 import { existsSync, readdirSync } from "node:fs"
-import { homedir } from "node:os"
 import { discoverDaemon, httpGetJson } from "./_daemon-helpers.js"
 import { execFile, spawnSync } from "node:child_process"
 import { runTool } from "@agentproto/driver"
@@ -467,7 +467,7 @@ export async function resolveWorktreesRoot(flag: string | undefined, configPath?
   if (envRoot) return resolve(envRoot)
   const cfg = await loadConfig(configPath)
   if (cfg.worktrees?.root) return resolve(cfg.worktrees.root)
-  return join(homedir(), ".agentproto", "worktrees")
+  return join(agentprotoHome(), "worktrees")
 }
 
 /**

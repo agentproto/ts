@@ -19,8 +19,8 @@
  * accept` against the same daemon replaces the legacy record (same fingerprint).
  */
 
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { mkdir, readFile, writeFile, chmod, unlink } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join, dirname } from "node:path"
 
 export interface ClientPairing {
@@ -56,7 +56,7 @@ const FILE_VERSION = 2 as const
 const LEGACY_FILE_VERSION = 1
 
 export function clientPairingsPath(): string {
-  const base = process.env["AGENTPROTO_HOME"] ?? join(homedir(), ".agentproto")
+  const base = agentprotoHome()
   return join(base, "pair-credentials.json")
 }
 

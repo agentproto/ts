@@ -2853,7 +2853,7 @@ export interface BranchGcApplyResult {
   bundle?: string | null
 }
 
-export const BRANCH_GC_STATE_DIR = (): string => resolve(homedir(), ".agentproto", "branch-gc")
+export const BRANCH_GC_STATE_DIR = (): string => resolve(process.env.AGENTPROTO_HOME || resolve(homedir(), ".agentproto"), "branch-gc")
 
 export interface BranchGcRestoreEntry {
   kind: BranchRefKind
@@ -3575,7 +3575,7 @@ export interface BranchVerdictStore {
 /** NUL-joined like the worktree verdict memo — cannot occur in a repo label or a sha. */
 const verdictKey = (repo: string, sha: string): string => `${repo}\u0000${sha}`
 
-export const BRANCH_VERDICTS_PATH = (): string => resolve(homedir(), ".agentproto", "branch-gc-verdicts.json")
+export const BRANCH_VERDICTS_PATH = (): string => resolve(process.env.AGENTPROTO_HOME || resolve(homedir(), ".agentproto"), "branch-gc-verdicts.json")
 
 const verdictRecordSchema = z.intersection(
   branchVerdictSchema,

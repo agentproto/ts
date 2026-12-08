@@ -23,7 +23,7 @@ import { listPreciousIgnoredEntries } from "./ignored-artifacts.js"
 import type { BranchDeletionDecision } from "./branch-deletion.js"
 import { computeProvenance, type ProvenanceInfo } from "./provenance.js"
 
-export const SALVAGE_ROOT = (): string => resolve(homedir(), ".agentproto", "worktree-salvage")
+export const SALVAGE_ROOT = (): string => resolve(process.env.AGENTPROTO_HOME || resolve(homedir(), ".agentproto"), "worktree-salvage")
 
 export interface SalvageManifest {
   repo: string

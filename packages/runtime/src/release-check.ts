@@ -26,8 +26,9 @@
  *    "update dispo" off a stale number.
  */
 
+import { agentprotoPath } from "./agentproto-home.js"
 import { promises as fs } from "node:fs"
-import { homedir } from "node:os"
+
 import { dirname, join } from "node:path"
 
 /** Cache file version — bump when the on-disk shape changes. */
@@ -190,8 +191,8 @@ const CLI_PACKAGE = "@agentproto/cli"
 const NPM_LATEST_URL = `https://registry.npmjs.org/${CLI_PACKAGE.replace("/", "%2F")}/latest`
 
 /** `~/.agentproto/release-check.json`. */
-export function releaseCheckCachePath(home: string = homedir()): string {
-  return join(home, ".agentproto", "release-check.json")
+export function releaseCheckCachePath(home?: string): string {
+  return home === undefined ? agentprotoPath("release-check.json") : join(home, ".agentproto", "release-check.json")
 }
 
 export interface FetchLatestCli {

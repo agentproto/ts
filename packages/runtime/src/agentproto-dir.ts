@@ -34,8 +34,8 @@
  * spawn vector.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 
 export interface RuntimeMeta {
@@ -98,7 +98,7 @@ export async function writeRuntimeMeta(
 /** `~/.agentproto/daemons/` — the central, workspace-independent daemon
  *  registry. Each live daemon owns one `<port>.json` here. */
 export function daemonRegistryDir(): string {
-  return resolve(homedir(), ".agentproto", "daemons")
+  return resolve(agentprotoHome(), "daemons")
 }
 
 function daemonRegistryPath(port: number): string {

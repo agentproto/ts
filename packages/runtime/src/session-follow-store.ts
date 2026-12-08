@@ -12,8 +12,8 @@
  * longer exists is KEPT — the follower may be revived.
  */
 
+import { agentprotoHome } from "./agentproto-home.js"
 import { resolve, dirname, join } from "node:path"
-import { homedir } from "node:os"
 import { readFileSync, mkdirSync, writeFileSync, chmodSync, renameSync, promises as fsp } from "node:fs"
 import { ulid } from "./app-state.js"
 import { normalizeExpiresAt } from "./expires-at.js"
@@ -143,10 +143,6 @@ export interface SessionFollowStore {
 }
 
 // ── Constants ─────────────────────────────────────────────────────────
-
-function agentprotoHome(): string {
-  return process.env.AGENTPROTO_HOME ?? join(homedir(), ".agentproto")
-}
 
 export const FOLLOWS_FILE_PATH = (): string => resolve(agentprotoHome(), "follows.json")
 

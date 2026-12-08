@@ -79,7 +79,7 @@ const PRUNE_AFTER_MS = 29 * 24 * 60 * 60 * 1000;
 const DEFAULT_LOCAL_QUEUE_CONCURRENCY = 4;
 
 function stateDir(): string {
-  return process.env.LLM_ENDPOINT_STATE_DIR || path.join(homedir(), '.agentproto', 'llm-endpoint');
+  return process.env.LLM_ENDPOINT_STATE_DIR || path.join(process.env.AGENTPROTO_HOME || path.join(homedir(), '.agentproto'), 'llm-endpoint');
 }
 
 function batchConcurrency(): number {
