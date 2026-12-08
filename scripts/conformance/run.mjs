@@ -181,8 +181,9 @@ async function opencodeFreeModels(env, pin, provider = "opencode", ladder = OPEN
 /**
  * Fresh, empty mastracode app data dir for a run. mastracode reads its
  * credentials from `<appDataDir>/auth.json` and its provider resolver PREFERS
- * a stored claude-max OAuth login over ANTHROPIC_API_KEY, so a box or machine
- * with an exhausted subscription login never reaches the API key. Pointing
+ * a stored claude-max OAuth login over an API key (ANTHROPIC_API_KEY, and the
+ * OPENROUTER_API_KEY this lane uses), so a box or machine with an exhausted
+ * subscription login never reaches the API key. Pointing
  * MASTRA_APP_DATA_DIR here (no auth.json) forces the API-key path. A literal
  * /tmp path, because the same value has to be valid inside an e2b box too.
  */
@@ -211,7 +212,7 @@ export function mastracodeLane(env = {}) {
     model: MASTRACODE_MODEL,
     altModel: MASTRACODE_ALT_MODEL,
     auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
-    badAuth: { auth: { mode: "api-key", apiKey: "sk-or-v1-conformance-invalid-key-000000000000000000000000000000" } },
+    badAuth: { auth: { mode: "api-key", apiKey: "sk-or-v1-" + "0".repeat(64) } },
     passthrough: ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"],
     // Per-session cost cap. mastracode's large system prompt per turn can cross
     // the suite-wide default ($0.25) over a long lane, and the daemon then kills
