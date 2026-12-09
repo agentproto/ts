@@ -72,6 +72,30 @@ export interface ProxyEgressRequestOptions {
    *  exactly the right surface (agent learns the secret isn't allowed
    *  via the upstream's own auth-failure response). */
   resolver: SecretResolver
+  /** Per-secret provider binding (typically fed from the secret's
+   *  `EgressSubstituteExposure.intendedProviders`). Returns the egress
+   *  provider ids the secret may be sent to, or `undefined` when the
+   *  secret declares none.
+   *
+   *  When it returns a list, the placeholder is substituted ONLY if the
+   *  request's `providerId` is in it; otherwise the whole request is
+   *  refused with `EgressError("provider_not_allowed")` (fail-closed).
+   *  This stops a compromised agent from replaying a placeholder against
+   *  an upstream it was not meant for to exfiltrate the real value.
+   *
+   *  Omitted / `undefined` result = legacy behavior (substitute for any
+   *  upstream) unless `requireIntendedProviders` is set. */
+  intendedProviders?: (
+    name: string
+  ) => string[] | undefined | Promise<string[] | undefined>
+  /** Secure-by-default switch for new hosts: also refuse secrets that
+   *  declare no intended providers. Default `false` so existing
+   *  deployments keep working; enable once every egress-substitute
+   *  secret declares its providers. */
+  requireIntendedProviders?: boolean
+  /** Audit hook called before a refusal. Receives the placeholder name
+   *  and provider id only, never the secret value. */
+  onDenied?: (event: { name: string; providerId: string }) => void
 }
 
 /**
@@ -97,6 +121,26 @@ export async function proxyEgressRequest(
 
   const url = buildUpstreamUrl(provider, opts.request.path, opts.request.search)
 
+  const providerId = opts.request.providerId
+  const guardedResolver: SecretResolver = async (name) => {
+    const allowed = opts.intendedProviders
+      ? await opts.intendedProviders(name)
+      : undefined
+    const permitted = allowed
+      ? allowed.includes(providerId)
+      : !opts.requireIntendedProviders
+    if (!permitted) {
+      opts.onDenied?.({ name, providerId })
+      // Name + provider only. The resolver is never called, so the
+      // secret is not even decrypted for this upstream.
+      throw new EgressError(
+        "provider_not_allowed",
+        `Secret '${name}' is not allowed for egress provider '${providerId}'.`
+      )
+    }
+    return opts.resolver(name)
+  }
+
   // Substitute headers. Body left as-is for v0.
   const rewrittenHeaders: Record<string, string> = {}
   const allRecords: SubstitutionRecord[] = []
@@ -105,7 +149,7 @@ export async function proxyEgressRequest(
     // upstream. Standard reverse-proxy hygiene.
     if (HOP_BY_HOP.has(name.toLowerCase())) continue
     try {
-      const result = await substituteSecrets(value, opts.resolver)
+      const result = await substituteSecrets(value, guardedResolver)
       rewrittenHeaders[name] = result.output
       allRecords.push(...result.replacements)
     } catch (err: unknown) {
@@ -165,6 +209,7 @@ const HOP_BY_HOP = new Set([
  *   - `unknown_provider`        — providerId not in allowlist
  *   - `secret_value_empty`      — resolver returned an empty value
  *   - `secret_value_unsafe`     — resolved value contained CR/LF/NUL
+ *   - `provider_not_allowed`    — secret not bound to this upstream
  *   - `invalid_placeholder_name`— placeholder name failed regex
  */
 export class EgressError extends Error {
