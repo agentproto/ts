@@ -88,9 +88,11 @@ export function resolveSpawnAuthIntent(
   if (!isRecord(auth)) return { warnings }
 
   const aliases: { key: (typeof AUTH_PROFILE_ALIAS_KEYS)[number]; value: string }[] = []
+  const presentAliasKeys: string[] = []
   for (const key of AUTH_PROFILE_ALIAS_KEYS) {
     const raw = auth[key]
     if (raw === undefined) continue
+    presentAliasKeys.push(key)
     if (typeof raw === "string" && raw.trim().length > 0) {
       aliases.push({ key, value: raw })
     } else {
@@ -118,6 +120,17 @@ export function resolveSpawnAuthIntent(
           `("${alias.value}") name different billing profiles — pass only \`access.profileRef\`.`,
       }
     }
+    // An ordered `profileRefs` list outranks a single `profileRef` in the
+    // resolver, so folding a single alias next to it would bill the list
+    // while the warning claimed the alias was applied. Refuse instead.
+    if (access?.profileRef === undefined && (access?.profileRefs?.length ?? 0) > 0) {
+      return {
+        warnings,
+        error:
+          `\`access.profileRefs\` is an ordered list and \`auth.${alias.key}\` names a ` +
+          "single billing profile — put the profile in `access.profileRefs`, or drop the alias.",
+      }
+    }
     if (access?.profileRef === undefined) {
       nextAccess = { ...(access ?? {}), profileRef: alias.value }
     }
@@ -136,13 +149,14 @@ export function resolveSpawnAuthIntent(
     )
   }
 
-  // Strip the alias and unknown keys so neither reaches an adapter as if it
-  // were a credential setting. Keep the caller's object identity when clean.
-  if (aliases.length === 0 && unknown.length === 0) {
+  // Strip every alias key (valid or malformed) and unknown keys so none
+  // reaches an adapter as if it were a credential setting. Keep the caller's
+  // object identity when clean.
+  if (presentAliasKeys.length === 0 && unknown.length === 0) {
     return { warnings, ...(access !== undefined ? { access } : {}) }
   }
   const nextAuth = { ...auth }
-  for (const key of AUTH_PROFILE_ALIAS_KEYS) delete nextAuth[key]
+  for (const key of presentAliasKeys) delete nextAuth[key]
   for (const key of unknown) delete nextAuth[key]
   return {
     auth: nextAuth,

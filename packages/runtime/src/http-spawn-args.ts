@@ -651,6 +651,14 @@ function parseAuthField(
   const profile = typeof obj.profile === "string" && obj.profile.length > 0 ? obj.profile : undefined
   const profileRef =
     typeof obj.profileRef === "string" && obj.profileRef.length > 0 ? obj.profileRef : undefined
+  // Forward the other credential keys the MCP `agent_start` route already
+  // honors, so a valid `auth.source` / `auth.provider` is not silently dropped
+  // here while `unknownAuthKeys` treats it as known.
+  const source = typeof obj.source === "string" ? obj.source : undefined
+  const provider =
+    typeof obj.provider === "string" && obj.provider.length > 0
+      ? (obj.provider as DefaultsAdapterAuthConfig["provider"])
+      : undefined
   const credentialEnv = typeof obj.credentialEnv === "string" ? obj.credentialEnv : undefined
   const rawExtra = obj.extraEnv
   const extraEnv =
@@ -667,6 +675,8 @@ function parseAuthField(
     ...(apiKey !== undefined ? { apiKey } : {}),
     ...(profile !== undefined ? { profile } : {}),
     ...(profileRef !== undefined ? { profileRef } : {}),
+    ...(source !== undefined ? { source } : {}),
+    ...(provider !== undefined ? { provider } : {}),
     ...(credentialEnv !== undefined ? { credentialEnv } : {}),
     ...(extraEnv !== undefined ? { extraEnv } : {}),
     ...(obj.isolateDataHome === false ? { isolateDataHome: false } : {}),

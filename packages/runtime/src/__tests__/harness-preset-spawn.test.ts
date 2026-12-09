@@ -435,6 +435,23 @@ describe("spawnAgentSession — harness default preset fallback", () => {
     expect(startSession).not.toHaveBeenCalled()
   })
 
+  it("refuses an auth alias alongside an ordered access.profileRefs list", async () => {
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const deps = depsWithProvider("openrouter", startSession)
+
+    const result = await spawnAgentSession(deps, {
+      adapter: "hermes",
+      cwd: "/tmp",
+      access: { profileRefs: ["openrouter-pinned"] },
+      auth: { profile: "openrouter-cheap" } as any,
+    })
+    expect(result.ok).toBe(false)
+    if (result.ok) throw new Error("expected refusal")
+    expect(result.code).toBe("access_profile_conflict")
+    expect(result.message).toContain("access.profileRefs")
+    expect(startSession).not.toHaveBeenCalled()
+  })
+
   it("warns about an unknown auth key and still applies the profile alias", async () => {
     authProfileState.profiles["openrouter-cheap"] = eligibleProfile()
     authProfileState.keychain["or/key"] = "sk-or-test"

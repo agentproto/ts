@@ -1139,6 +1139,15 @@ describe("POST /sessions/agent — auth field (parseAuthField)", () => {
     expect((args.harnessWarnings ?? []).join(" ")).toContain("`smuggled`")
   })
 
+  it("forwards auth.source / auth.provider, like the MCP agent_start route", () => {
+    const args = buildSpawnSessionHttpArgs(
+      { auth: { source: "claude-code-oauth", provider: "anthropic" } },
+      "claude-code",
+    )
+    expect(args.auth).toEqual({ source: "claude-code-oauth", provider: "anthropic" })
+    expect((args.harnessWarnings ?? []).join(" ")).not.toContain("source")
+  })
+
   it("forwards the deprecated auth.profile alias so the spawn core can apply it", () => {
     // The spawn core folds it into access.profileRef and warns; the HTTP field
     // parser must not silently drop it (that produced a wrong-account bill).
