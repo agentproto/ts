@@ -1,5 +1,13 @@
 # @agentproto/catalog-sync
 
+## 0.10.8
+
+### Patch Changes
+
+- d0dd0df: Sync generated catalog data from the pinned provider sources.
+- Updated dependencies [d0dd0df]
+  - @agentproto/model-catalog@0.17.5
+
 ## 0.10.7
 
 ### Patch Changes

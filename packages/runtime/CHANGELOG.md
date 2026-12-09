@@ -1,5 +1,54 @@
 # @agentproto/runtime
 
+## 6.14.0
+
+### Minor Changes
+
+- c64c93a: A daemon started with its own `AGENTPROTO_HOME` (a test daemon, a second install) no longer reads or writes the default `~/.agentproto`. Every state path (sessions, sandbox ledger, workspaces and their `RULES.md`, brain ingestion inputs, config, credentials stores, worktree state, the `~/.agentproto/...` defaults of `memory.root`, `sessions.eventsDir`, `apps.dataRoot`...) now derives from one resolved home (`agentprotoHome()`, exported as `@agentproto/runtime/agentproto-home`). The deliberate sharing of other tools' own config and credentials under the user's home (`~/.claude`, `~/.codex`...) stays read-only and is listed explicitly in the isolation test.
+- af50e41: `connectMcpApp()` connections gain `sendMessage(text, { preferDraft })` (`ui/message`) and `canDraftMessage()`. The call resolves with the mode really used, `"draft"` (text left in the composer, on hosts that advertise `openai/message.draft`) or `"send"`, and rejects with `McpMessageError` for empty or over-limit text (default 8000 UTF-16 code units, `maxMessageLength` option) or when no host can receive it. The bridge type gains optional `sendMessage` and `getHostCapabilities`. The `window.McpApp` bridge the runtime injects now forwards `_meta` on `ui/message` and exposes `getHostCapabilities()` (the `ui/initialize` result's `hostCapabilities`).
+- a16a7da: `app_run` accepts `bundles`, the same capability bundle ids as `agent_start.bundles`. Each id expands to imported MCP servers and skills on every agent the run spawns, so an app whose agents need an MCP server the app does not mount itself (a mail or browser server, for instance) can run through `app_run` instead of hand-written `agent_start` calls.
+- c8e8ad6: Step by step, the caller can now ask a participant to rewrite its proposed reply: `conversation_turn { action: "revise", proposalId, instruction }` asks the same participant, in the same session, to redo it following the instruction. The original is journalled `retracted` (`revised`) and a new proposal is left to accept; if the rewrite fails the original stays pending. Revisions per turn are bounded (`maxRevisions` on `conversation_open`, default 3; `revision-limit` / `revision-failed` error codes).
+- 7b40d59: The daemon hosts conversations between agents. The juror host is generalised into a seat host (`createSeatHost`): a juror is now one case of a seat, and every seat starts read-only, with no daemon tool, no skill, the workspace rules not injected, and a temporary directory that holds only its own package; a Claude seat routed through OpenRouter is refused. New tools `conversation_open`, `conversation_turn` and `conversation_close` (step by step: the caller can replace or withdraw a reply before it enters the thread, and take over a participant) and `conversation_run`, `conversation_status` and `conversation_cancel` (in one go), on the same file journal as the jury, with resume after a daemon restart. `@agentproto/conversation` gains a neutral example and a contract clarification (the `moderator` floor rule, the `floor` argument of `conversation_run`), and a participant id is now 1 to 64 characters of letters, digits, `_`, `.` and `-` (no separator, no dot-only name), because a host derives a directory from it.
+- fcc7e99: Jury host in the daemon: `jury_run`, `jury_status` and `jury_cancel` run a `@agentproto/jury` jury with each juror as a child session (executor role, read-only, no worktree) kept for the whole run, so the reveal and the debate are follow-up prompts in the same session. A named jury, the per-profile ceiling on simultaneous jurors (2 by default) and the batch spending ceiling come from `~/.agentproto/juries.json`; a Claude juror routed through OpenRouter and a private subject sent to a juror whose exposure is not allowed are refused before anything is sent. Runs keep a journal on disk, a daemon restart marks a running jury `interrupted`, and `jury_run` with `resume` continues from the last complete round. The review host's shared pieces (preset resolution, OpenRouter check, wallet cooldowns, transcript read) moved to a shared module the review keeps using. New CLI verb: `agentproto jury run|status|cancel`.
+
+### Patch Changes
+
+- 011984f: A model-less spawn of a fixed-provider adapter now runs the manifest's declared default model instead of whatever the vendor CLI picks for the account. The claude-code manifest default is repointed at the platform-wide Anthropic default (`claude-sonnet-5-5`) instead of the stale `claude-sonnet-5`.
+- b37c62f: Widen `check-private-names` to guard operator access-profile names and private
+  app names, and neutralize the examples, tests and shipped defaults that leaked
+  them. The guard's exception list now also accepts dated entries with a reason,
+  for a real functional datum that cannot be renamed.
+- 57ee077: `agent_set_model` now reaches sandboxed sessions: the host forwards a live model switch to the box daemon's own session (the same channel as `agent_interrupt`) instead of answering `not-supported`, so the next turn in a box runs the new model.
+- e24c060: Weekly dependency refresh (minor-patch).
+- Updated dependencies [b56dc35]
+- Updated dependencies [c64c93a]
+- Updated dependencies [af50e41]
+- Updated dependencies [d0dd0df]
+- Updated dependencies [d79f008]
+- Updated dependencies [c8e8ad6]
+- Updated dependencies [7b40d59]
+- Updated dependencies [6b10f8a]
+- Updated dependencies [fcc7e99]
+- Updated dependencies [6feca8c]
+- Updated dependencies [b37c62f]
+- Updated dependencies [e24c060]
+  - @agentproto/acp@0.17.1
+  - @agentproto/auth@2.1.4
+  - @agentproto/providers-store@0.4.15
+  - @agentproto/inference-endpoint@1.0.14
+  - @agentproto/app-client@0.7.0
+  - @agentproto/model-catalog@0.17.5
+  - @agentproto/conversation@0.1.0
+  - @agentproto/jury@0.1.0
+  - @agentproto/harness@4.5.2
+  - @agentproto/apps@0.29.3
+  - @agentproto/pairing-host@0.6.1
+  - @agentproto/secrets@2.3.2
+  - @agentproto/sandbox@1.0.10
+  - @agentproto/mcp-app-host@0.2.3
+  - @agentproto/eval-reporters@0.2.39
+  - @agentproto/telemetry-langfuse@0.2.37
+
 ## 6.13.0
 
 ### Minor Changes

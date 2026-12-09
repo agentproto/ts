@@ -1,5 +1,14 @@
 # @agentproto/adapter-hermes
 
+## 0.6.10
+
+### Patch Changes
+
+- Updated dependencies [d0dd0df]
+- Updated dependencies [6feca8c]
+  - @agentproto/model-catalog@0.17.5
+  - @agentproto/harness@4.5.2
+
 ## 0.6.9
 
 ### Patch Changes

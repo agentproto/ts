@@ -1,5 +1,14 @@
 # @agentproto/usage-presets
 
+## 0.1.4
+
+### Patch Changes
+
+- b37c62f: Widen `check-private-names` to guard operator access-profile names and private
+  app names, and neutralize the examples, tests and shipped defaults that leaked
+  them. The guard's exception list now also accepts dated entries with a reason,
+  for a real functional datum that cannot be renamed.
+
 ## 0.1.3
 
 ### Patch Changes

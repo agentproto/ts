@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/conversation",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "@agentproto/conversation — ordered speech between agents, on one journal. Two schedulers: simultaneous rounds and speaking turns (alternate, fixed list or one-at-a-time floor), with stop rules, per-participant cost, dropped-participant classes and resume. Pure: the participant and the journal are injected ports, no filesystem, network or session I/O.",
   "keywords": [
     "agentproto",

@@ -1,5 +1,16 @@
 # @agentproto/adapter-claude-code
 
+## 2.9.10
+
+### Patch Changes
+
+- 8cb97cc: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- 011984f: A model-less spawn of a fixed-provider adapter now runs the manifest's declared default model instead of whatever the vendor CLI picks for the account. The claude-code manifest default is repointed at the platform-wide Anthropic default (`claude-sonnet-5-5`) instead of the stale `claude-sonnet-5`.
+- Updated dependencies [d0dd0df]
+- Updated dependencies [6feca8c]
+  - @agentproto/model-catalog@0.17.5
+  - @agentproto/harness@4.5.2
+
 ## 2.9.9
 
 ### Patch Changes

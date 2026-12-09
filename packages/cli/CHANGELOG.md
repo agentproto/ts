@@ -1,5 +1,43 @@
 # @agentproto/cli
 
+## 1.44.0
+
+### Minor Changes
+
+- fcc7e99: Jury host in the daemon: `jury_run`, `jury_status` and `jury_cancel` run a `@agentproto/jury` jury with each juror as a child session (executor role, read-only, no worktree) kept for the whole run, so the reveal and the debate are follow-up prompts in the same session. A named jury, the per-profile ceiling on simultaneous jurors (2 by default) and the batch spending ceiling come from `~/.agentproto/juries.json`; a Claude juror routed through OpenRouter and a private subject sent to a juror whose exposure is not allowed are refused before anything is sent. Runs keep a journal on disk, a daemon restart marks a running jury `interrupted`, and `jury_run` with `resume` continues from the last complete round. The review host's shared pieces (preset resolution, OpenRouter check, wallet cooldowns, transcript read) moved to a shared module the review keeps using. New CLI verb: `agentproto jury run|status|cancel`.
+
+### Patch Changes
+
+- c64c93a: A daemon started with its own `AGENTPROTO_HOME` (a test daemon, a second install) no longer reads or writes the default `~/.agentproto`. Every state path (sessions, sandbox ledger, workspaces and their `RULES.md`, brain ingestion inputs, config, credentials stores, worktree state, the `~/.agentproto/...` defaults of `memory.root`, `sessions.eventsDir`, `apps.dataRoot`...) now derives from one resolved home (`agentprotoHome()`, exported as `@agentproto/runtime/agentproto-home`). The deliberate sharing of other tools' own config and credentials under the user's home (`~/.claude`, `~/.codex`...) stays read-only and is listed explicitly in the isolation test.
+- b37c62f: Widen `check-private-names` to guard operator access-profile names and private
+  app names, and neutralize the examples, tests and shipped defaults that leaked
+  them. The guard's exception list now also accepts dated entries with a reason,
+  for a real functional datum that cannot be renamed.
+- Updated dependencies [b56dc35]
+- Updated dependencies [c64c93a]
+- Updated dependencies [af50e41]
+- Updated dependencies [d0dd0df]
+- Updated dependencies [6feca8c]
+- Updated dependencies [b37c62f]
+- Updated dependencies [57ee077]
+- Updated dependencies [e24c060]
+  - @agentproto/acp@0.17.1
+  - @agentproto/auth@2.1.4
+  - @agentproto/inference-endpoint@1.0.14
+  - @agentproto/worktree@0.25.2
+  - @agentproto/app-client@0.7.0
+  - @agentproto/model-catalog@0.17.5
+  - @agentproto/harness@4.5.2
+  - @agentproto/apps@0.29.3
+  - @agentproto/usage-presets@0.1.4
+  - @agentproto/pairing-host@0.6.1
+  - @agentproto/secrets@2.3.2
+  - create-agentproto-app@0.4.1
+  - @agentproto/sandbox-box@0.2.51
+  - @agentproto/sandbox-computer@0.9.1
+  - @agentproto/sandbox-e2b@0.12.2
+  - @agentproto/sandbox-instabox@0.2.18
+
 ## 1.43.1
 
 ### Patch Changes

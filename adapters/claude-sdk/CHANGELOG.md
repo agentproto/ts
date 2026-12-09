@@ -1,5 +1,15 @@
 # @agentproto/adapter-claude-sdk
 
+## 0.7.47
+
+### Patch Changes
+
+- 8cb97cc: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- Updated dependencies [d0dd0df]
+- Updated dependencies [6feca8c]
+  - @agentproto/model-catalog@0.17.5
+  - @agentproto/harness@4.5.2
+
 ## 0.7.46
 
 ### Patch Changes

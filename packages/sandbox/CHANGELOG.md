@@ -1,5 +1,14 @@
 # @agentproto/sandbox
 
+## 1.0.10
+
+### Patch Changes
+
+- Updated dependencies [c64c93a]
+- Updated dependencies [57ee077]
+  - @agentproto/worktree@0.25.2
+  - @agentproto/secrets@2.3.2
+
 ## 1.0.9
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @agentproto/telemetry-langfuse
 
+## 0.2.37
+
+### Patch Changes
+
+- Updated dependencies [fcecda5]
+  - @agentproto/eval@1.1.0
+
 ## 0.2.36
 
 ### Patch Changes
