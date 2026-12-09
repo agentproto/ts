@@ -1130,12 +1130,34 @@ describe("POST /sessions/agent — auth field (parseAuthField)", () => {
     expect(args.auth).toEqual({ mode: "subscription" })
   })
 
-  it("drops an unknown auth key instead of forwarding it across the wire", () => {
+  it("drops an unknown auth key instead of forwarding it across the wire, and warns", () => {
     const args = buildSpawnSessionHttpArgs(
       { auth: { mode: "api-key", apiKey: "sk-x", smuggled: 1 } },
       "claude-code",
     )
     expect(args.auth).toEqual({ mode: "api-key", apiKey: "sk-x" })
+    expect((args.harnessWarnings ?? []).join(" ")).toContain("`smuggled`")
+  })
+
+  it("forwards auth.source / auth.provider, like the MCP agent_start route", () => {
+    const args = buildSpawnSessionHttpArgs(
+      { auth: { source: "claude-code-oauth", provider: "anthropic" } },
+      "claude-code",
+    )
+    expect(args.auth).toEqual({ source: "claude-code-oauth", provider: "anthropic" })
+    expect((args.harnessWarnings ?? []).join(" ")).not.toContain("source")
+  })
+
+  it("forwards the deprecated auth.profile alias so the spawn core can apply it", () => {
+    // The spawn core folds it into access.profileRef and warns; the HTTP field
+    // parser must not silently drop it (that produced a wrong-account bill).
+    const args = buildSpawnSessionHttpArgs(
+      { auth: { profile: "team-billing-profile" } },
+      "claude-code",
+    )
+    expect(args.auth).toEqual({ profile: "team-billing-profile" })
+    // `profile` is a recognized alias, not an "unknown" key.
+    expect((args.harnessWarnings ?? []).join(" ")).not.toContain("team-billing-profile")
   })
 })
 

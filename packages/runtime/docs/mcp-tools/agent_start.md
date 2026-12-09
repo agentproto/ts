@@ -332,6 +332,12 @@ any spawn with no trusted caller are never gated. A session with no
 recorded profile has an empty set of its own, so under `enforce` it may
 name only the shared profiles.
 
+`auth.profile` / `auth.profileRef` are deprecated aliases of
+`access.profileRef` (see [`auth`](#auth)); naming two different profiles at
+once is refused with `access_profile_conflict`. When this block names no
+profile and the spawn therefore bills through the harness default preset,
+the spawn result carries a warning saying which preset and profile applied.
+
 ## inference
 
 Bind this spawn to a local/LAN inference endpoint instead of a cloud model.
@@ -381,6 +387,15 @@ this vocabulary ignore this field entirely. `source: "claude-code-oauth"`
 (subscription mode, opt-in) instead reads the bearer FRESH on every spawn
 from the local Claude Code login (Keychain / ~/.claude/.credentials.json) —
 effectively self-refreshing; an explicit `token` still wins over it.
+
+This block NEVER selects a billing profile. `auth.profile` and
+`auth.profileRef` are accepted only as deprecated aliases for
+`access.profileRef` (applied when `access.profileRef` is absent) and add a
+warning to the spawn result; use `access.profileRef` instead. If
+`access.profileRef` and an alias name different profiles, the spawn is
+refused with `access_profile_conflict` rather than silently billing one of
+them. Any other unknown `auth` key is ignored with a warning — the block
+carries credential settings only.
 
 ## mcpServers
 
