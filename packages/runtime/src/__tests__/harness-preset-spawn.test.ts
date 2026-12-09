@@ -129,6 +129,10 @@ describe("spawnAgentSession — harness default preset fallback", () => {
     expect(result.descriptor.accessProfile).toMatchObject({ profileRef: "openrouter-cheap" })
     // The default preset was consulted under the harness slug.
     expect(getDefaultHarnessPreset).toHaveBeenCalledWith("hermes")
+    // ...and the account's origin is now explicit in the caller-visible
+    // warnings (it used to be visible only in the descriptor).
+    expect((result.warnings ?? []).join(" ")).toContain('default preset "hm-cheap"')
+    expect((result.warnings ?? []).join(" ")).toContain('"openrouter-cheap"')
   })
 
   it("claude-code-cloud default with no profile and no model: no access, no model", async () => {
@@ -382,6 +386,70 @@ describe("spawnAgentSession — harness default preset fallback", () => {
     if (result.ok) throw new Error("expected failure")
     expect(result.message).toMatch(/"hm-slot".*or-primary.*not defined/)
     expect(startSession).not.toHaveBeenCalled()
+  })
+
+  it("folds an `auth.profile` alias into access.profileRef and warns", async () => {
+    // The harness default is a DIFFERENT profile: the alias must win, so the
+    // default preset must never be consulted.
+    presetState.value = {
+      id: "hm-cheap",
+      harnessSlug: "hermes",
+      name: "Cheap",
+      profileRef: "openrouter-default",
+      defaultModel: "z-ai/glm-5.2",
+      isDefault: true,
+    }
+    authProfileState.profiles["openrouter-cheap"] = eligibleProfile()
+    authProfileState.keychain["or/key"] = "sk-or-test"
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const deps = depsWithProvider("openrouter", startSession)
+
+    const result = await spawnAgentSession(deps, {
+      adapter: "hermes",
+      cwd: "/tmp",
+      auth: { profile: "openrouter-cheap" } as any,
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(`expected spawn, got ${result.code}`)
+    expect(result.descriptor.accessProfile).toMatchObject({ profileRef: "openrouter-cheap" })
+    expect(getDefaultHarnessPreset).not.toHaveBeenCalled()
+    expect((result.warnings ?? []).join(" ")).toContain("deprecated alias")
+    expect((result.warnings ?? []).join(" ")).toContain('"openrouter-cheap"')
+  })
+
+  it("refuses two different profiles named at once (access vs auth alias)", async () => {
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const deps = depsWithProvider("openrouter", startSession)
+
+    const result = await spawnAgentSession(deps, {
+      adapter: "hermes",
+      cwd: "/tmp",
+      access: { profileRef: "openrouter-pinned" },
+      auth: { profile: "openrouter-cheap" } as any,
+    })
+    expect(result.ok).toBe(false)
+    if (result.ok) throw new Error("expected refusal")
+    expect(result.code).toBe("access_profile_conflict")
+    expect(result.message).toContain("openrouter-pinned")
+    expect(result.message).toContain("openrouter-cheap")
+    expect(startSession).not.toHaveBeenCalled()
+  })
+
+  it("warns about an unknown auth key and still applies the profile alias", async () => {
+    authProfileState.profiles["openrouter-cheap"] = eligibleProfile()
+    authProfileState.keychain["or/key"] = "sk-or-test"
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const deps = depsWithProvider("openrouter", startSession)
+
+    const result = await spawnAgentSession(deps, {
+      adapter: "hermes",
+      cwd: "/tmp",
+      auth: { profile: "openrouter-cheap", smuggled: 1 } as any,
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(`expected spawn, got ${result.code}`)
+    expect(result.descriptor.accessProfile).toMatchObject({ profileRef: "openrouter-cheap" })
+    expect((result.warnings ?? []).join(" ")).toContain("`smuggled`")
   })
 
   it("fails early, before spawning, when the default preset's profile no longer exists", async () => {

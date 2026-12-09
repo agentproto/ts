@@ -24,6 +24,7 @@ import { sandboxSpecWithReuseSchema } from "./sandbox-spec-schema.js"
 import type { SandboxSpecInput, SpawnAgentSessionInput } from "./session-spawn.js"
 import type { RestartPolicy } from "./sessions.js"
 import type { DefaultsAdapterAuthConfig } from "./spawn-defaults.js"
+import { unknownAuthKeys } from "./spawn-auth-intent.js"
 import {
   attachFieldSchema,
   commandSandboxSchema,
@@ -302,6 +303,19 @@ export function buildSpawnSessionHttpArgs(
           : []),
         ...(typeof b.adapter === "string" ? [`POST /sessions/agent: ${ADAPTER_FIELD_DEPRECATION}`] : []),
       ]
+      // `parseAuthField` drops unknown `auth` keys before the spawn core sees
+      // them, so report them here: a caller that guessed `auth.profile` (now a
+      // recognized alias) or any other stray key gets a visible notice rather
+      // than a silent billing fallback.
+      const unknownAuth = unknownAuthKeys(typeof b.auth === "string" ? tryParseJson(b.auth) : b.auth)
+      if (unknownAuth.length > 0) {
+        harnessWarnings.push(
+          `POST /sessions/agent: unknown \`auth\` key(s) ignored: ${unknownAuth
+            .map(key => `\`${key}\``)
+            .join(", ")}. The \`auth\` block carries credential settings only; use ` +
+            "`access.profileRef` to select a billing profile.",
+        )
+      }
       return harnessWarnings.length > 0 ? { harnessWarnings } : {}
     })(),
     ...(typeof b.promptAppend === "string" ? { promptAppend: b.promptAppend } : {}),
@@ -486,6 +500,7 @@ export function spawnFailureStatus(code: string): number {
     code === "device_bridge_workspace_unknown" ||
     code === "access_profile_not_found" ||
     code === "access_profile_ineligible" ||
+    code === "access_profile_conflict" ||
     code === "sandbox_cwd_invalid" ||
     code === "sandbox_preflight_invalid" ||
     code === "sandbox_spec_invalid" ||
@@ -622,13 +637,20 @@ function parseOptionsField(
  *  smuggle anything unexpected into the resolved spawn config. */
 function parseAuthField(
   raw: unknown,
-): DefaultsAdapterAuthConfig | undefined {
+): (DefaultsAdapterAuthConfig & { profile?: string; profileRef?: string }) | undefined {
   const value = typeof raw === "string" ? tryParseJson(raw) : raw
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
   const obj = value as Record<string, unknown>
   const mode = obj.mode === "subscription" || obj.mode === "api-key" ? obj.mode : undefined
   const token = typeof obj.token === "string" ? obj.token : undefined
   const apiKey = typeof obj.apiKey === "string" ? obj.apiKey : undefined
+  // The deprecated auth-profile aliases the spawn core folds into
+  // `access.profileRef` — kept so the HTTP route does not silently drop an
+  // account the caller meant to pin. Any OTHER unknown key is still dropped
+  // (and reported as a warning by the caller, see `unknownAuthKeys`).
+  const profile = typeof obj.profile === "string" && obj.profile.length > 0 ? obj.profile : undefined
+  const profileRef =
+    typeof obj.profileRef === "string" && obj.profileRef.length > 0 ? obj.profileRef : undefined
   const credentialEnv = typeof obj.credentialEnv === "string" ? obj.credentialEnv : undefined
   const rawExtra = obj.extraEnv
   const extraEnv =
@@ -643,6 +665,8 @@ function parseAuthField(
     ...(mode ? { mode } : {}),
     ...(token !== undefined ? { token } : {}),
     ...(apiKey !== undefined ? { apiKey } : {}),
+    ...(profile !== undefined ? { profile } : {}),
+    ...(profileRef !== undefined ? { profileRef } : {}),
     ...(credentialEnv !== undefined ? { credentialEnv } : {}),
     ...(extraEnv !== undefined ? { extraEnv } : {}),
     ...(obj.isolateDataHome === false ? { isolateDataHome: false } : {}),

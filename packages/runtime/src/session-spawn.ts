@@ -60,6 +60,7 @@ import {
 } from "./workspaces-config.js"
 import { loadConfig } from "./config.js"
 import { recordSandboxSpawnAuth } from "./sandbox-spawn-auth.js"
+import { resolveSpawnAuthIntent } from "./spawn-auth-intent.js"
 import { resolveWorktreeIdentity } from "./worktree-identity.js"
 import type { OrchestratorScope } from "./orchestrator-gateway.js"
 import type { WebhookNotifier } from "./webhook-notifier.js"
@@ -2754,6 +2755,7 @@ export type SpawnAgentSessionResult =
         | "auth_source_unresolved"
         | "access_profile_not_found"
         | "access_profile_ineligible"
+        | "access_profile_conflict"
         | "account_slot_unresolved"
         | "account_slot_exhausted"
         | "harness_preset_profile_unavailable"
@@ -3063,6 +3065,28 @@ async function spawnAgentSessionOnce(
   input: SpawnAgentSessionInput,
 ): Promise<SpawnAgentSessionResult> {
   const reactionStamp = reactionSpawnStamp(input.origin)
+  // Fold `auth.profile` / `auth.profileRef` (the deprecated spellings callers
+  // guessed) into `access.profileRef` BEFORE any preset resolution reads it,
+  // so an intended billing profile can never be silently replaced by the
+  // harness default while a stray `auth` key rides along ignored. A request
+  // naming two different profiles is refused rather than guessed.
+  const authIntent = resolveSpawnAuthIntent(input.auth, input.access)
+  if (authIntent.error) {
+    return {
+      ok: false,
+      code: "access_profile_conflict",
+      message: `agent_start: ${authIntent.error}`,
+    }
+  }
+  if (authIntent.auth !== undefined || authIntent.access !== undefined) {
+    input = {
+      ...input,
+      ...(authIntent.auth !== undefined
+        ? { auth: authIntent.auth as unknown as DefaultsAdapterAuthConfig }
+        : {}),
+      ...(authIntent.access !== undefined ? { access: authIntent.access } : {}),
+    }
+  }
   // The auth profiles the REQUEST names, captured before preset expansion
   // replaces `input.access` with a layered value (harness preset, session
   // preset, AGENT.md manifest, config). The profile gate evaluates only what
@@ -3278,6 +3302,10 @@ async function spawnAgentSessionOnce(
         }
       : undefined
   let pinnedProfile: string | undefined
+  /** Set when the harness default preset supplies the billing account: the
+   *  spawn applies it silently by design, so this notice makes the origin
+   *  explicit in the caller-visible warnings. */
+  let harnessDefaultPresetNotice: string | undefined
   try {
     pinnedProfile = resolveWith().config.access?.profileRef
   } catch (err) {
@@ -3331,6 +3359,12 @@ async function spawnAgentSessionOnce(
         ...(preset.profileRef !== undefined ? { access: { profileRef: preset.profileRef } } : {}),
         ...(preset.defaultModel !== undefined ? { model: preset.defaultModel } : {}),
         turnRetry: preset.turnRetry,
+      }
+      if (presetProfileRef !== undefined) {
+        harnessDefaultPresetNotice =
+          `agent_start: no \`access.profileRef\` was supplied — billing through the harness ` +
+          `default preset "${preset.id}" → profile "${presetProfileRef}". Pass ` +
+          "`access.profileRef` to choose the account explicitly."
       }
     }
   }
@@ -3870,6 +3904,11 @@ async function spawnAgentSessionOnce(
   // Non-fatal spawn-time notices, surfaced on the success result (`warnings`)
   // AND logged. Populated by the worktree decision below (shared-dirty-cwd).
   const spawnWarnings: string[] = [...(input.harnessWarnings ?? [])]
+  // Auth-intent notices (deprecated alias, dropped unknown `auth` keys) and
+  // the harness default preset's account, so the caller can see where billing
+  // landed instead of discovering it from the descriptor only.
+  for (const warning of authIntent.warnings) spawnWarnings.push(`agent_start: ${warning}`)
+  if (harnessDefaultPresetNotice) spawnWarnings.push(harnessDefaultPresetNotice)
   // The caller's OWN AIP-42 manifest identity, captured when the spawn names
   // one (`agentId`/`agentPath`). Recorded on the descriptor `meta` below so
   // the gateway can bind a per-caller grant check (`create_tool`/`delete_tool`)
