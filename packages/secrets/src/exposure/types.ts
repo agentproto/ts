@@ -85,10 +85,14 @@ export interface EgressSubstituteExposure {
    *  is declared egress-aware but rejected by the resolver until an
    *  admin opts in. */
   allowedByDefault: boolean
-  /** Audit / UX hint — the providers this secret is *meant* for. NOT
-   *  enforced at egress (proxy substitutes any matching placeholder
-   *  regardless of upstream); the field exists so UIs can surface
-   *  "this secret is for OpenAI" without parsing the slug. */
+  /** Egress provider ids this secret may be sent to. Enforced by
+   *  `proxyEgressRequest` when the host wires it via its
+   *  `intendedProviders` option: a placeholder aimed at any other
+   *  upstream is refused (fail-closed, `provider_not_allowed`).
+   *  The AIP-19 draft schema still words this as a hint; enforcement is
+   *  opt-in per host (the proxy option), not implied by the field alone.
+   *  Omitted or empty = legacy permissive behavior (any upstream) unless the host
+   *  sets `requireIntendedProviders`; declare it on every secret. */
   intendedProviders?: string[]
 }
 
