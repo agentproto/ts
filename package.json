@@ -92,7 +92,8 @@
       "source-map-js": ">=1.2.2 <2",
       "shell-quote": ">=1.11.0 <2",
       "proxy-addr": ">=2.0.8 <3",
-      "tinypool": ">=2.1.2 <3"
+      "tinypool": ">=2.1.2 <3",
+      "tar": ">=8.0.0 <9"
     },
     "onlyBuiltDependencies": [
       "@google/genai",
