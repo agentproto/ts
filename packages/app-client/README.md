@@ -43,6 +43,10 @@ conn.onModeChange((mode) => console.log("downgraded to", mode))
 await conn.updateModelContext({ currentView: "list" })
 await conn.openLink("https://example.com")
 conn.onTeardown(() => cleanupSubscriptions())
+
+// Draft into the host composer when it can, otherwise send.
+const mode = await conn.sendMessage("Summarise this view", { preferDraft: conn.canDraftMessage() })
+console.log("message went as", mode) // "draft" | "send"
 ```
 
 `callTool<TResult>()` unwraps the raw MCP `tools/call` result: an
@@ -50,6 +54,14 @@ conn.onTeardown(() => cleanupSubscriptions())
 present; otherwise the first text content block is `JSON.parse`d when
 possible, else returned as a string; no content resolves to `{}`. The
 caller supplies `TResult` — there's no runtime shape validation.
+
+`sendMessage(text, { preferDraft })` sends a user turn through `ui/message`
+and resolves with the mode really used: `"draft"` when the host advertises
+`openai/message.draft` and you asked for a draft, otherwise `"send"`.
+`canDraftMessage()` tells you which before you word the button. Empty or
+over-limit text (default 8000 UTF-16 code units, set `maxMessageLength` on
+`connectMcpApp()` to change it) rejects with `McpMessageError`; on a host
+with no message channel it also rejects with `reason: "unsupported"`.
 
 ## Usage — React (`@agentproto/app-client/react`)
 

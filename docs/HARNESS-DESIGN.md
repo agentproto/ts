@@ -48,7 +48,7 @@ Adapters live in top-level `adapters/`. The `adapter` field of
 
 | Slug | Package | Kind | Default model | `model` handling |
 | --- | --- | --- | --- | --- |
-| `claude-code` | `@agentproto/adapter-claude-code` | ACP | `claude-sonnet-5` | applied via ACP `session/set_config_option` after `newSession` (NOT a CLI flag). Allowed: `claude-sonnet-5`, `claude-opus-4-8`, `claude-haiku-4-5`, `claude-fable-5`, `kimi-k2.7-code`, `z-ai/glm-5.2`, `deepseek/deepseek-v4-pro`, `moonshotai/kimi-k2`, `sference/thinkingcap-qwen3.6-27b`, `sference/glm-5.2` |
+| `claude-code` | `@agentproto/adapter-claude-code` | ACP | `claude-sonnet-5-5` | applied via ACP `session/set_config_option` after `newSession` (NOT a CLI flag). Allowed: `claude-sonnet-5-5`, `claude-sonnet-5`, `claude-opus-4-8`, `claude-haiku-4-5`, `claude-fable-5`, `kimi-k2.7-code`, `z-ai/glm-5.2`, `deepseek/deepseek-v4-pro`, `moonshotai/kimi-k2`, `sference/thinkingcap-qwen3.6-27b`, `sference/glm-5.2` |
 | `hermes` | `@agentproto/adapter-hermes` | ACP | `z-ai/glm-5.2` | provider-prefixed string; routed via OpenRouter/OpenAI per `models.env`. Applied via a `/model <id>` control turn after `newSession` (`models.apply: "command"`). Allowed: `z-ai/glm-5.2`, `deepseek/deepseek-v4-pro`, `meta-llama/llama-3.3-70b`, `openai/gpt-4` |
 | `opencode` | `@agentproto/adapter-opencode` | ACP | — | `--model {value}` (CLI), supports `openrouter/<provider>/<model>` |
 | `codex` | `@agentproto/adapter-codex` | ACP | `gpt-5-codex` | `--model {value}`, enum |

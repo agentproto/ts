@@ -102,7 +102,7 @@ agentproto help         <tool> [--topic <section>]                  long-form MC
 ```
 
 Other verbs (`host`, `usage`, `quota`, `accounts`, `brain`, `sentinel`,
-`hook`, `conversation`, `pack`, `branch`, `review`, `workflow`, `maintain`,
+`hook`, `conversation`, `jury`, `pack`, `branch`, `review`, `workflow`, `maintain`,
 `steward`, `task`, `sandbox`, `agent`, `catalog`, `llm`, `mcp`, `mcp-app`,
 `settings`) are listed by `agentproto --help`.
 
