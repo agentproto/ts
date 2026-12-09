@@ -1,5 +1,11 @@
 # @agentproto/adapter-ai-sdk
 
+## 0.1.24
+
+### Patch Changes
+
+- e24c060: Weekly dependency refresh (minor-patch).
+
 ## 0.1.23
 
 ### Patch Changes

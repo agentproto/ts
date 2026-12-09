@@ -1,5 +1,13 @@
 # create-agentproto-app
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [af50e41]
+- Updated dependencies [e24c060]
+  - @agentproto/app-client@0.7.0
+
 ## 0.4.0
 
 ### Minor Changes

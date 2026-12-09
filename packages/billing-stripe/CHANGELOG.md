@@ -1,5 +1,11 @@
 # @agentproto/billing-stripe
 
+## 0.1.4
+
+### Patch Changes
+
+- e24c060: Weekly dependency refresh (minor-patch).
+
 ## 0.1.3
 
 ### Patch Changes

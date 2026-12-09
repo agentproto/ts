@@ -1,5 +1,12 @@
 # @agentproto/adapter-grok-cli
 
+## 0.2.40
+
+### Patch Changes
+
+- Updated dependencies [6feca8c]
+  - @agentproto/harness@4.5.2
+
 ## 0.2.39
 
 ### Patch Changes

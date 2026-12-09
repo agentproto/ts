@@ -1,5 +1,25 @@
 # @agentproto/adapter-mastra-agent
 
+## 0.8.13
+
+### Patch Changes
+
+- 8cb97cc: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- c33a858: Weekly dependency refresh (minor-patch).
+- Updated dependencies [c64c93a]
+- Updated dependencies [af50e41]
+- Updated dependencies [a16a7da]
+- Updated dependencies [c8e8ad6]
+- Updated dependencies [7b40d59]
+- Updated dependencies [fcc7e99]
+- Updated dependencies [011984f]
+- Updated dependencies [6feca8c]
+- Updated dependencies [b37c62f]
+- Updated dependencies [57ee077]
+- Updated dependencies [e24c060]
+  - @agentproto/runtime@6.14.0
+  - @agentproto/harness@4.5.2
+
 ## 0.8.12
 
 ### Patch Changes

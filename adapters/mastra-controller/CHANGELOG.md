@@ -1,5 +1,13 @@
 # @agentproto/adapter-mastra-controller
 
+## 0.2.9
+
+### Patch Changes
+
+- 8cb97cc: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- Updated dependencies [6feca8c]
+  - @agentproto/harness@4.5.2
+
 ## 0.2.8
 
 ### Patch Changes

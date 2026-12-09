@@ -1,5 +1,11 @@
 # @agentproto/sandbox-e2b
 
+## 0.12.2
+
+### Patch Changes
+
+- @agentproto/sandbox@1.0.10
+
 ## 0.12.1
 
 ### Patch Changes

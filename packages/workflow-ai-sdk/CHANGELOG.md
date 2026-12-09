@@ -1,5 +1,11 @@
 # @agentproto/workflow-ai-sdk
 
+## 0.1.33
+
+### Patch Changes
+
+- e24c060: Weekly dependency refresh (minor-patch).
+
 ## 0.1.32
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/jury",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "@agentproto/jury — the jury primitive. Independent jurors score a subject against criteria, blind first, then see each other's anonymised scores and debate for a bounded number of rounds; the report states, per criterion, a score the remaining jurors agree on or an explicit disagreement, never an average presented as agreement. Pure: the juror is an injected port, no filesystem, network or session I/O.",
   "keywords": [
     "agentproto",

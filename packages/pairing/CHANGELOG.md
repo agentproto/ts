@@ -1,5 +1,13 @@
 # @agentproto/pair-client
 
+## 1.4.2
+
+### Patch Changes
+
+- Updated dependencies [b56dc35]
+  - @agentproto/acp@0.17.1
+  - @agentproto/secrets@2.3.2
+
 ## 1.4.1
 
 ### Patch Changes

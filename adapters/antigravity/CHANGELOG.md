@@ -1,5 +1,12 @@
 # @agentproto/adapter-antigravity
 
+## 1.0.8
+
+### Patch Changes
+
+- Updated dependencies [6feca8c]
+  - @agentproto/harness@4.5.2
+
 ## 1.0.7
 
 ### Patch Changes

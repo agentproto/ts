@@ -1,5 +1,13 @@
 # @agentproto/eval-reporters
 
+## 0.2.39
+
+### Patch Changes
+
+- Updated dependencies [fcecda5]
+  - @agentproto/eval@1.1.0
+  - @agentproto/telemetry-langfuse@0.2.37
+
 ## 0.2.38
 
 ### Patch Changes

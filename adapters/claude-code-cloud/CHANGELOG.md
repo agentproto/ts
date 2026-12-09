@@ -1,5 +1,14 @@
 # @agentproto/adapter-claude-code-cloud
 
+## 0.3.17
+
+### Patch Changes
+
+- Updated dependencies [8cb97cc]
+- Updated dependencies [6feca8c]
+  - @agentproto/adapter-claude-sdk@0.7.47
+  - @agentproto/harness@4.5.2
+
 ## 0.3.16
 
 ### Patch Changes

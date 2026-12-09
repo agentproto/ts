@@ -1,5 +1,12 @@
 # @agentproto/secrets
 
+## 2.3.2
+
+### Patch Changes
+
+- Updated dependencies [c64c93a]
+  - @agentproto/auth@2.1.4
+
 ## 2.3.1
 
 ### Patch Changes
