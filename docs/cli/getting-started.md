@@ -197,7 +197,7 @@ No daemon is running. Run `agentproto serve` in another terminal, or
 **`doctor` says `claude` is not on PATH:**
 
 ```text
-! Claude Code  ACP bridge via npx (v0.114.0, fetched on first spawn), but `claude` is not on PATH
+! Claude Code  ACP bridge via npx (v0.115.1, fetched on first spawn), but `claude` is not on PATH
     → fix: npm i -g @anthropic-ai/claude-code
 ```
 

@@ -112,7 +112,8 @@ curl -s -X POST $DAEMON/sessions/agent \
 
 The MCP equivalent is `agent_start({ adapter, bundles: ["research"] })`. The
 `agentproto sessions start` command has no `--bundles` flag yet, so use the
-default mount from step 1, or call the route or tool above.
+default mount from step 1, or call the route or tool above. `app_run` takes the
+same `bundles` ids and attaches them to every agent the run spawns.
 
 Each imported MCP reaches the agent as its own server with its native tool
 names, through the daemon at `/mcp/imported/<id>`. The daemon keeps the

@@ -26,9 +26,10 @@ session:
   idle_timeout_ms: 1800000
   context_carryover: true
 models:
-  default: claude-sonnet-5
+  default: claude-sonnet-5-5
   allowed:
     # Native Anthropic models
+    - { id: claude-sonnet-5-5, provider: anthropic }
     - { id: claude-sonnet-5, provider: anthropic }
     - { id: claude-opus-4-8, provider: anthropic }
     - { id: claude-haiku-4-5, provider: anthropic }
@@ -103,7 +104,7 @@ options:
   - id: model
     type: string
     description: >-
-      Anthropic model ID or wrapper alias (e.g. 'claude-sonnet-5', 'sonnet',
+      Anthropic model ID or wrapper alias (e.g. 'claude-sonnet-5-5', 'sonnet',
       'opus'), applied via ACP session/set_config_option after the session is
       created. An id the wrapper can't resolve is warned about and ignored
       (the session keeps the claude-code default). Omit to use the default.
