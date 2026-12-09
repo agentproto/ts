@@ -83,7 +83,8 @@ export interface ProxyEgressRequestOptions {
    *  This stops a compromised agent from replaying a placeholder against
    *  an upstream it was not meant for to exfiltrate the real value.
    *
-   *  Omitted / `undefined` result = legacy behavior (substitute for any
+   *  Omitted / `undefined` / empty list (the schema default) = "declares
+   *  nothing": legacy behavior (substitute for any
    *  upstream) unless `requireIntendedProviders` is set. */
   intendedProviders?: (
     name: string
@@ -126,13 +127,13 @@ export async function proxyEgressRequest(
     const allowed = opts.intendedProviders
       ? await opts.intendedProviders(name)
       : undefined
-    const permitted = allowed
+    const permitted = allowed && allowed.length > 0
       ? allowed.includes(providerId)
       : !opts.requireIntendedProviders
     if (!permitted) {
       opts.onDenied?.({ name, providerId })
-      // Name + provider only. The resolver is never called, so the
-      // secret is not even decrypted for this upstream.
+      // Name + provider only. The resolver is not called for this
+      // placeholder (an allowed sibling in the same header may still be).
       throw new EgressError(
         "provider_not_allowed",
         `Secret '${name}' is not allowed for egress provider '${providerId}'.`

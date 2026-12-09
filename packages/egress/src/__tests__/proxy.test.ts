@@ -73,4 +73,12 @@ describe("intendedProviders enforcement", () => {
       })
     ).rejects.toMatchObject({ code: "provider_not_allowed" })
   })
+
+  it("treats an omitted option and an empty list as legacy", async () => {
+    const base = { request: req("b"), providers, resolver }
+    const none = await proxyEgressRequest(base)
+    expect(none.headers.authorization).toBe("Bearer real-secret")
+    const empty = await proxyEgressRequest({ ...base, intendedProviders: () => [] })
+    expect(empty.headers.authorization).toBe("Bearer real-secret")
+  })
 })

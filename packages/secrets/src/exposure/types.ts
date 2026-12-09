@@ -89,7 +89,9 @@ export interface EgressSubstituteExposure {
    *  `proxyEgressRequest` when the host wires it via its
    *  `intendedProviders` option: a placeholder aimed at any other
    *  upstream is refused (fail-closed, `provider_not_allowed`).
-   *  Omitted = legacy permissive behavior (any upstream) unless the host
+   *  The AIP-19 draft schema still words this as a hint; enforcement is
+   *  opt-in per host (the proxy option), not implied by the field alone.
+   *  Omitted or empty = legacy permissive behavior (any upstream) unless the host
    *  sets `requireIntendedProviders`; declare it on every secret. */
   intendedProviders?: string[]
 }
