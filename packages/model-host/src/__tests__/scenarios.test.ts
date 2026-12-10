@@ -126,13 +126,13 @@ describe("ensureReady: the S1 lessons in the wake loop", () => {
     expect(st.phase).toBe("standby")
   })
 
-  it("repeats the ignored first ping", async () => {
+  it("repeats the ignored first pings (503 + Retry-After is not a failure) until the target wakes", async () => {
     const s = setup({ [L40S.id]: { kind: "ignore_pings", ignored: 2, initSeconds: 10, startSeconds: 10 } })
     lease(s)
-    // the driver throws wake_in_progress on ignored pings: ensureReady must surface it only if it cannot recover
-    await expect(
-      ensureReady({ driver: s.driver, target: L40S, book: s.book, clock: s.clock, requestId: "r", queueTimeoutSeconds: 600 }),
-    ).rejects.toMatchObject({ code: "wake_in_progress" })
+    const r = await ensureReady({ driver: s.driver, target: L40S, book: s.book, clock: s.clock, requestId: "r", queueTimeoutSeconds: 600 })
+    expect(r.pings).toBeGreaterThanOrEqual(3)
+    expect(s.driver.stats(L40S).wakes).toBe(1)
+    expect((await s.driver.state(L40S)).phase).toBe("ready")
   })
 
   it("quota, unqualified and network failures surface typed, never hang", async () => {

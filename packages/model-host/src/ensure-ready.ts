@@ -86,7 +86,13 @@ export async function ensureReady(o: EnsureReadyOptions): Promise<EnsureReadyRes
     )
     for (const a of actions) {
       if (a.kind === "wake_ping") {
-        await o.driver.wakePing(o.target, { requestId: o.requestId })
+        try {
+          await o.driver.wakePing(o.target, { requestId: o.requestId })
+        } catch (e) {
+          // A sleeping target answering 503 + Retry-After means "I am waking up" (measured: one ping
+          // may be ignored). That is not a failure: the ping is repeated at the next due time.
+          if (!(e instanceof ModelHostError && e.code === "wake_in_progress")) throw e
+        }
         lastPing = now
         pings++
       } else if (a.kind === "set_min_replicas") {
