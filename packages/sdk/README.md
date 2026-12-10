@@ -5,14 +5,29 @@ harnesses, plugins and app UIs. Each concern has its own subpath, so an import
 only loads what it names.
 
 ```sh
-npm i @agentproto/sdk
+npm i @agentproto/sdk zod
 ```
 
-> Status: not published yet (`"private": true`). It becomes the one library
-> package agentproto publishes, next to `@agentproto/cli`, the harnesses
-> (`@agentproto/harness-<slug>`) and the skill packs. The packages it is built
-> from (`@agentproto/tool`, `@agentproto/driver`, ...) become internal and are
-> bundled into it.
+```ts
+import { defineTool } from "@agentproto/sdk/tool"
+import { z } from "zod"
+
+export default defineTool({
+  id: "echo",
+  description: "Returns its input verbatim.",
+  inputSchema: z.object({ message: z.string() }),
+  outputSchema: z.object({ echo: z.string() }),
+  mutates: [],
+  approval: "auto",
+  execute: async ({ input }) => ({ echo: input.message }),
+})
+```
+
+Every subpath is ESM with bundled types; import only the subpath you need. It is
+the one library package agentproto publishes, next to `@agentproto/cli`, the
+harnesses (`@agentproto/harness-<slug>`) and the skill packs: the packages it is
+built from (`@agentproto/tool`, `@agentproto/driver`, ...) are internal and
+bundled into it.
 
 ## Subpaths
 
