@@ -132,6 +132,11 @@ describe("empty ladder -> the closed error that fits", () => {
     const rule: PlacementRule = { ...RULE, dataClass: "restricted" }
     expect(() => planOrThrow(rule, [L40S], ctx())).toThrowError(expect.objectContaining({ code: "data_class_forbidden" }))
   })
+  it("only resting targets -> transient capacity_unavailable, not a rule error", () => {
+    expect(() => planOrThrow(RULE, [H100], ctx({ restingPairs: new Set(["prov-a/r1/h100"]) }))).toThrowError(
+      expect.objectContaining({ code: "capacity_unavailable" }),
+    )
+  })
   it("mixed or no targets -> policy_violation", () => {
     expect(emptyLadderError(planPlacement({ ...RULE, dataLocation: "france" }, [CARD], ctx()))).toBeInstanceOf(ModelHostError)
     expect(() => planOrThrow({ ...RULE, dataLocation: "france" }, [CARD], ctx())).toThrowError(expect.objectContaining({ code: "policy_violation" }))

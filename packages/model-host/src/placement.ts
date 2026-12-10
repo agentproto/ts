@@ -204,6 +204,8 @@ export function emptyLadderError(plan: PlacementPlan): ModelHostError {
   if (plan.refusals.length === 0) return new ModelHostError("policy_violation", { detail: "no target declared" })
   if (codes.size === 1 && codes.has("unqualified")) return new ModelHostError("unqualified_target", { detail })
   if (codes.size === 1 && codes.has("data_class")) return new ModelHostError("data_class_forbidden", { detail })
+  // Every target is only resting after recent failures: transient, try again shortly.
+  if (codes.size === 1 && codes.has("resting")) return new ModelHostError("capacity_unavailable", { detail })
   return new ModelHostError("policy_violation", { detail })
 }
 

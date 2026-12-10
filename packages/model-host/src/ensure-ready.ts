@@ -22,6 +22,7 @@ export const systemClock: Clock = {
 export interface EnsureReadyOptions {
   driver: ServeDriver
   target: Target
+  /** Leases in `book` are keyed on `target.id` (not on the deployment reference). */
   book: LeaseBook
   clock: Clock
   requestId: string

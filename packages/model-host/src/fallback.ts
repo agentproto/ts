@@ -101,10 +101,10 @@ export async function wakeWithFallback(o: FallbackOptions): Promise<WakeSuccess>
 }
 
 function withTrace(e: ModelHostError, trace: WakeTraceEntry[]): ModelHostError {
-  ;(e as ModelHostError & { trace?: WakeTraceEntry[] }).trace = trace
+  e.trace = trace
   return e
 }
 
 export function traceOf(e: unknown): WakeTraceEntry[] {
-  return ((e as { trace?: WakeTraceEntry[] })?.trace ?? []) as WakeTraceEntry[]
+  return (e as { trace?: WakeTraceEntry[] })?.trace ?? []
 }

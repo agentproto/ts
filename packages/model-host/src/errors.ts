@@ -72,6 +72,8 @@ export class ModelHostError extends Error {
   readonly retryAfterSeconds?: number
   readonly targetId?: string
   readonly detail?: string
+  /** Wake attempts made before failing, set by the fallback loop. */
+  trace?: import("./fallback").WakeTraceEntry[]
 
   constructor(
     code: ErrorCode,
