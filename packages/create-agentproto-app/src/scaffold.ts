@@ -19,18 +19,19 @@ import { slugify, titleCase } from "./slug.js"
 const TEMPLATES_ROOT = fileURLToPath(new URL("../templates", import.meta.url))
 
 /**
- * `@agentproto/sdk` is bundled into scaffolded apps' `ui/` as a normal npm
- * dependency. Its version is baked in at build time (tsup `define`, read from
- * the SDK's own package.json), so a scaffolded app starts on the SDK release
- * this scaffolder was built against. The fallback only applies when the module
- * runs unbuilt without the define.
+ * Scaffolded apps depend on `@agentproto/sdk` as a normal npm dependency. Its
+ * version is baked in at build time (tsup `define`, read from the SDK's own
+ * package.json), so a scaffolded app starts on the SDK release this scaffolder
+ * was built against. Running the module without the define is a build error,
+ * not something to paper over with a stale version.
  */
 declare const __SDK_VERSION_DEFINE__: string | undefined
 
-const FALLBACK_SDK_VERSION = "0.1.0"
-
 function resolveSdkVersion(): string {
-  return typeof __SDK_VERSION_DEFINE__ === "string" ? __SDK_VERSION_DEFINE__ : FALLBACK_SDK_VERSION
+  if (typeof __SDK_VERSION_DEFINE__ !== "string") {
+    throw new Error("create-agentproto-app: SDK version not injected at build time")
+  }
+  return __SDK_VERSION_DEFINE__
 }
 
 export type ScaffoldTemplate = "react-ts" | "vanilla" | "book" | "trame"
