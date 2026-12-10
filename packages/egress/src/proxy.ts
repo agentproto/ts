@@ -12,6 +12,7 @@
  */
 
 import {
+  SECRET_PLACEHOLDER_PATTERN,
   substituteSecrets,
   SecretSubstitutionError,
   type SecretResolver,
@@ -94,6 +95,15 @@ export interface ProxyEgressRequestOptions {
    *  deployments keep working; enable once every egress-substitute
    *  secret declares its providers. */
   requireIntendedProviders?: boolean
+  /** Per-secret declared locations, with an implicit maximum of one occurrence.
+   *  Returns the header names (compared case-insensitively) in which the placeholder may appear, or
+   *  `undefined` when the secret declares none (legacy: any header, any number).
+   *
+   *  When it returns a list, a placeholder of that secret found in any other
+   *  header, or more than once in the whole request, refuses the request with
+   *  `EgressError("location_not_allowed" | "too_many_occurrences")` BEFORE any
+   *  value is resolved. Closes the "duplicate fake in a second header" hole. */
+  locations?: (name: string) => string[] | undefined | Promise<string[] | undefined>
   /** Audit hook called before a refusal. Receives the placeholder name
    *  and provider id only, never the secret value. */
   onDenied?: (event: { name: string; providerId: string }) => void
@@ -140,6 +150,36 @@ export async function proxyEgressRequest(
       )
     }
     return opts.resolver(name)
+  }
+
+  if (opts.locations) {
+    const seen = new Map<string, number>()
+    for (const [hname, hvalue] of Object.entries(opts.request.headers)) {
+      if (HOP_BY_HOP.has(hname.toLowerCase())) continue
+      const scan = new RegExp(SECRET_PLACEHOLDER_PATTERN.source, "g")
+      let m: RegExpExecArray | null
+      while ((m = scan.exec(hvalue)) !== null) {
+        const name = m[1]!
+        const where = await opts.locations(name)
+        if (!where) continue
+        const n = (seen.get(name) ?? 0) + 1
+        seen.set(name, n)
+        if (!where.some((w) => w.toLowerCase() === hname.toLowerCase())) {
+          opts.onDenied?.({ name, providerId })
+          throw new EgressError(
+            "location_not_allowed",
+            `Secret '${name}' is not allowed in header '${hname.toLowerCase()}'.`
+          )
+        }
+        if (n > 1) {
+          opts.onDenied?.({ name, providerId })
+          throw new EgressError(
+            "too_many_occurrences",
+            `Secret '${name}' appears more than once in the request.`
+          )
+        }
+      }
+    }
   }
 
   // Substitute headers. Body left as-is for v0.
@@ -212,6 +252,8 @@ const HOP_BY_HOP = new Set([
  *   - `secret_value_unsafe`     — resolved value contained CR/LF/NUL
  *   - `provider_not_allowed`    — secret not bound to this upstream
  *   - `invalid_placeholder_name`— placeholder name failed regex
+ *   - `location_not_allowed`    — placeholder in a header not declared for it
+ *   - `too_many_occurrences`    — placeholder more than once in the request
  */
 export class EgressError extends Error {
   readonly code: string
