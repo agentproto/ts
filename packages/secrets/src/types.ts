@@ -27,7 +27,7 @@ export type SecretEntry = {
   /**
    * Value shape. 'opaque' = single string. 'oauth' = { accessToken, refreshToken, expiresAt }. 'keypair' = { public, private }. 'json' = arbitrary structured.
    */
-  kind?: "opaque" | "oauth" | "keypair" | "json"
+  kind?: "opaque" | "oauth" | "keypair" | "json" | "composite"
   /**
    * Vault URI (optional). Default: host-resolved by slug. Setting it explicitly exposes infra topology and SHOULD be reviewer-audited.
    */
@@ -57,7 +57,7 @@ export type SecretEntry = {
   /**
    * Value shape. 'opaque' = single string. 'oauth' = { accessToken, refreshToken, expiresAt }. 'keypair' = { public, private }. 'json' = arbitrary structured.
    */
-  kind?: "opaque" | "oauth" | "keypair" | "json"
+  kind?: "opaque" | "oauth" | "keypair" | "json" | "composite"
   /**
    * Vault URI (optional). Default: host-resolved by slug. Setting it explicitly exposes infra topology and SHOULD be reviewer-audited.
    */

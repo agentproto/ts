@@ -147,3 +147,21 @@ describe("blind-only: never an env fallback", () => {
     }
   })
 })
+
+describe("secrets/v2 — review follow-ups", () => {
+  it("allowHosts wildcard needs >= 2 labels (never a whole TLD)", () => {
+    const ok = (h: string) => validateSecretsV2({ ...base(), egressPolicy: { allowHosts: [h] } })
+    expect(() => ok("*.example.com")).not.toThrow()
+    expect(() => ok("api.example.com:8443")).not.toThrow()
+    expect(() => ok("*.com")).toThrow(SecretsV2Error)
+    expect(() => ok("*.io")).toThrow(SecretsV2Error)
+  })
+  it("validateSecretsV2 requires the schema: secrets/v2 declaration", () => {
+    const { schema: _s, ...undeclared } = base()
+    expect(() => validateSecretsV2(undeclared)).toThrow(/secrets\/v2/)
+  })
+  it("composite is an accepted kind in the authored TS type", () => {
+    const e: import("../../types.js").SecretEntry = { slug: "aws-demo", name: "x", description: "x", kind: "composite" }
+    expect(e.kind).toBe("composite")
+  })
+})

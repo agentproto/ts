@@ -21,7 +21,9 @@ export const FORBIDDEN_VALUE_FIELDS = [
   "token",
 ] as const
 
-const HOST_RE = /^(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$/
+/** host[:port]; a leading `*.` needs >= 2 labels after it (never a whole TLD), same rule as origins. */
+const HOST_RE =
+  /^(\*\.[a-z0-9-]+\.[a-z0-9.-]*[a-z0-9]|[a-z0-9]([a-z0-9.-]*[a-z0-9])?)(:[0-9]{1,5})?$/
 /** scheme + host[:port], no path. `*.` needs >= 2 labels after it and never matches the bare domain. */
 const ORIGIN_RE =
   /^https?:\/\/(\*\.[a-z0-9-]+\.[a-z0-9.-]*[a-z0-9]|[a-z0-9]([a-z0-9.-]*[a-z0-9])?)(:[0-9]{1,5})?$/
@@ -97,6 +99,8 @@ export const secretEntryV2Schema = z
 
 export const secretsFrontmatterV2Schema = z
   .object({
+    /** Identifier carried by authored definitions (`defineSecrets`); not required in a manifest. */
+    id: z.string().optional(),
     schema: z.literal(SECRETS_V2_SCHEMA_ID).optional(),
     egressPolicy: egressPolicySchema.optional(),
     secrets: z.array(secretEntryV2Schema).min(1),
@@ -187,6 +191,9 @@ function crossFieldIssues(fm: SecretsFrontmatterV2): string[] {
  * listing every issue; returns the typed frontmatter otherwise.
  */
 export function validateSecretsV2(raw: unknown): SecretsFrontmatterV2 {
+  if ((raw as { schema?: unknown } | null)?.schema !== SECRETS_V2_SCHEMA_ID) {
+    throw new SecretsV2Error([`schema: must be "${SECRETS_V2_SCHEMA_ID}"`])
+  }
   const forbidden: string[] = []
   const entries = (raw as { secrets?: unknown } | null)?.secrets
   if (Array.isArray(entries)) entries.forEach((e, i) => findForbidden(e, `secrets[${i}]`, forbidden))
