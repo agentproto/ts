@@ -42,7 +42,6 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@agentproto/app-client": "workspace:*",
     "gray-matter": "^4.0.3"
   },
   "devDependencies": {

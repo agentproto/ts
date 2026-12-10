@@ -113,25 +113,24 @@ describe("scaffoldApp", () => {
 
     const files = await readAllFiles(target)
     for (const [path, contents] of files) {
-      expect(path, `token left in path ${path}`).not.toMatch(/__APP_(ID|NAME|SLUG|CLIENT_VERSION)__/)
-      expect(contents, `token left in ${path}`).not.toMatch(/__APP_(ID|NAME|SLUG|CLIENT_VERSION)__/)
+      expect(path, `token left in path ${path}`).not.toMatch(/__APP_(ID|NAME|SLUG)__|__SDK_VERSION__/)
+      expect(contents, `token left in ${path}`).not.toMatch(/__APP_(ID|NAME|SLUG)__|__SDK_VERSION__/)
     }
   })
 
-  it("stamps ui/package.json's @agentproto/app-client dep with the installed version", async () => {
+  it("stamps ui/package.json's @agentproto/sdk dep with the SDK version", async () => {
     const root = await mktmp()
     const target = join(root, "version-stamp")
     const outcome = await scaffoldApp({ targetDir: target })
     expect(outcome.ok).toBe(true)
 
     const { fileURLToPath } = await import("node:url")
-    const appClientPkgPath = fileURLToPath(
-      new URL("../../../app-client/package.json", import.meta.url),
-    )
-    const appClientVersion = JSON.parse(await readFile(appClientPkgPath, "utf8")).version
+    const sdkPkgPath = fileURLToPath(new URL("../../../sdk/package.json", import.meta.url))
+    const sdkVersion = JSON.parse(await readFile(sdkPkgPath, "utf8")).version
 
     const uiPkg = JSON.parse(await readFile(join(target, "ui", "package.json"), "utf8"))
-    expect(uiPkg.dependencies["@agentproto/app-client"]).toBe(`^${appClientVersion}`)
+    expect(uiPkg.dependencies["@agentproto/sdk"]).toBe(`^${sdkVersion}`)
+    expect(uiPkg.dependencies["@agentproto/app-client"]).toBeUndefined()
   })
 
   it("substitutes __APP_ID__/__APP_NAME__/__APP_SLUG__ with the resolved values", async () => {
@@ -279,8 +278,8 @@ describe("scaffoldApp with --template vanilla", () => {
 
     const files = await readAllFiles(target)
     for (const [path, contents] of files) {
-      expect(path, `token left in path ${path}`).not.toMatch(/__APP_(ID|NAME|SLUG|CLIENT_VERSION)__/)
-      expect(contents, `token left in ${path}`).not.toMatch(/__APP_(ID|NAME|SLUG|CLIENT_VERSION)__/)
+      expect(path, `token left in path ${path}`).not.toMatch(/__APP_(ID|NAME|SLUG)__|__SDK_VERSION__/)
+      expect(contents, `token left in ${path}`).not.toMatch(/__APP_(ID|NAME|SLUG)__|__SDK_VERSION__/)
     }
   })
 
@@ -359,8 +358,8 @@ describe("scaffoldApp with --template book", () => {
 
     const files = await readAllFiles(target)
     for (const [path, contents] of files) {
-      expect(path, `token left in path ${path}`).not.toMatch(/__APP_(ID|NAME|SLUG|CLIENT_VERSION)__/)
-      expect(contents, `token left in ${path}`).not.toMatch(/__APP_(ID|NAME|SLUG|CLIENT_VERSION)__/)
+      expect(path, `token left in path ${path}`).not.toMatch(/__APP_(ID|NAME|SLUG)__|__SDK_VERSION__/)
+      expect(contents, `token left in ${path}`).not.toMatch(/__APP_(ID|NAME|SLUG)__|__SDK_VERSION__/)
     }
   })
 

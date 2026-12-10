@@ -1,4 +1,4 @@
-import { useMcpConnection, useMcpTool } from "@agentproto/app-client/react"
+import { useMcpConnection, useMcpTool } from "@agentproto/sdk/client/react"
 
 interface AppStatus {
   running: boolean

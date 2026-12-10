@@ -5,7 +5,7 @@
  * the UI still renders with representative data instead of erroring.
  */
 
-import type { StandaloneToolHandler } from "@agentproto/app-client"
+import type { StandaloneToolHandler } from "@agentproto/sdk/client"
 
 export const standaloneTools: Readonly<Record<string, StandaloneToolHandler>> = {
   app_status: () => ({

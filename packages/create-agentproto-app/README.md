@@ -2,7 +2,7 @@
 
 Scaffold an agentproto agent app: the `.agentproto/` shell (`APP.md`, one
 agent, one workflow) plus a `ui/` project — Vite + TanStack Router (hash
-history) + TanStack Query + [`@agentproto/app-client`](../app-client) — that
+history) + TanStack Query + [`@agentproto/sdk`](../sdk) (`/client`) — that
 builds to static files in `.agentproto/ui/`.
 
 ## Usage
