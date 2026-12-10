@@ -105,7 +105,13 @@ export class LocalBrokerAdmin implements BrokerAdmin {
     return res.text
       .split("\n")
       .filter(Boolean)
-      .map((l) => JSON.parse(l) as AuditLine)
+      .map((l) => {
+        try {
+          return JSON.parse(l) as AuditLine
+        } catch {
+          throw new BrokerError("internal", "audit log line is not valid JSON")
+        }
+      })
   }
 
   /** The hash chain is verified by the daemon and published on the agent socket's status (read-only). */

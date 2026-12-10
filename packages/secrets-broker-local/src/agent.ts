@@ -36,7 +36,7 @@ export function toAgentSecretMeta(a: Record<string, unknown>): SecretMeta {
   return {
     name: String(a.name),
     ...(a.profile ? { profile: String(a.profile) } : {}),
-    ...(a.signature ? { mode: "sign" as const } : {}),
+    mode: a.signature ? ("sign" as const) : ("inject" as const),
     origins: (a.origins as string[]) ?? [],
     methods: (a.methods as string[]) ?? [],
     ...(a.path_prefixes ? { paths: a.path_prefixes as string[] } : {}),
@@ -78,7 +78,8 @@ export class LocalBrokerAgent implements BrokerAgent {
     if (path.basename(real) !== "agent.sock") {
       throw new BrokerError("plane_violation", "agent socket path resolves to a non agent.sock target")
     }
-    return this.socketPath
+    // Connect to the path that was verified, not the original (closes the check/connect swap window).
+    return real
   }
 
   async requestAccess(i: RequestAccessInput): Promise<AccessRequest> {

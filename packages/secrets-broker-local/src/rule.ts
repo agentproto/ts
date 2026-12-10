@@ -1,3 +1,4 @@
+import { BrokerError } from "@agentproto/secrets/broker"
 import type { Egress } from "@agentproto/secrets/v2"
 
 /** The daemon's rule format (snake_case). */
@@ -12,6 +13,14 @@ export interface DaemonRule {
 
 /** secrets/v2 `egress` -> daemon rule. maxOccurrences is fixed at 1 in v2. */
 export function egressToRule(e: Egress): DaemonRule {
+  // Sealed import is inject-only: refuse shapes this adapter would otherwise drop silently.
+  const unsupported: string[] = []
+  if (e.mode === "sign" || e.sign) unsupported.push("sign")
+  if (e.parts?.length) unsupported.push("parts")
+  if (e.fake?.form === "placeholder") unsupported.push("fake.form=placeholder")
+  if (unsupported.length) {
+    throw new BrokerError("invalid_argument", `importSealed supports inject rules only (unsupported: ${unsupported.join(", ")})`)
+  }
   return {
     allowed_origins: [...e.origins],
     ...(e.methods?.length ? { methods: [...e.methods] } : {}),
