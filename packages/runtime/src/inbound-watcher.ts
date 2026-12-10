@@ -28,6 +28,7 @@ import { resolve, dirname } from "node:path"
 import { mkdirSync, writeFileSync, readFileSync, promises as fsp } from "node:fs"
 import type { McpProxyRegistry } from "./mcp-proxy.js"
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "./sessions.js"
+import { withCommandGuardEnv } from "./command-guard-shim.js"
 import type { AgentAdapterResolver } from "./http-server.js"
 import {
   routeInboundMessage,
@@ -282,10 +283,10 @@ export function createInboundWatcher(opts: {
         cwd: state.input.cwd,
         configDir: adapterConfigDirFor(contactSessionId),
         ...(mcpServers ? { mcpServers } : {}),
-        env: {
+        env: await withCommandGuardEnv({
           [SESSION_ID_ENV]: contactSessionId,
           [WORKSPACE_SLUG_ENV]: "default",
-        },
+        }),
       })
 
       const labelParts = ["inbound", state.watcherId, contactRef]

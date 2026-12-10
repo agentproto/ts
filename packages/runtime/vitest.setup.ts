@@ -16,6 +16,7 @@ import { initDataRoot } from "./src/app-data-markers.js"
 // suites that need a specific fixture layout still set up their own temp
 // `$HOME` (this just supplies the default so no suite has to opt in).
 let prevHome: string | undefined
+let prevCommandGuard: string | undefined
 let home: string
 
 // The AIP-53 forbidden-locations control (src/app-data-location.ts) refuses
@@ -30,6 +31,11 @@ setDataLocationTempRoots([])
 
 beforeEach(async () => {
   prevHome = process.env.HOME
+  // The command guard PATH shims are written under the agentproto home on the
+  // first spawn, which is real fs work inside fake-timer suites. Spawn tests
+  // run without the shim; command-guard-shim.test.ts drives it explicitly.
+  prevCommandGuard = process.env.AGENTPROTO_COMMAND_GUARD
+  process.env.AGENTPROTO_COMMAND_GUARD = "off"
   home = await mkdtemp(join(tmpdir(), "agp-runtime-test-home-"))
   process.env.HOME = home
   // AIP-53 markers: the default data root (`~/.agentproto/app-data`) and
@@ -48,6 +54,8 @@ beforeEach(async () => {
 afterEach(async () => {
   if (prevHome === undefined) delete process.env.HOME
   else process.env.HOME = prevHome
+  if (prevCommandGuard === undefined) delete process.env.AGENTPROTO_COMMAND_GUARD
+  else process.env.AGENTPROTO_COMMAND_GUARD = prevCommandGuard
   // maxRetries/retryDelay: a just-finished test can leave an async write
   // (session persistence, a background adapter) still landing a file under
   // `home` — a bare recursive rm can lose that race with ENOTEMPTY. Node's

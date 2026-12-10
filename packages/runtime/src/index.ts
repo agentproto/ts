@@ -16,6 +16,7 @@
  */
 
 import { agentprotoHome } from "./agentproto-home.js"
+import { withCommandGuardEnv } from "./command-guard-shim.js"
 import { createLivenessTickGuard } from "./liveness-tick-guard.js"
 import { heapLogIntervalFromEnv, startHeapMonitor, writeHeapSnapshotGuarded } from "./heap-diagnostics.js"
 import { eventsIndexCacheSize } from "./events-jsonl-reader.js"
@@ -3470,11 +3471,11 @@ export async function createGateway(
                 // `session_restart` this revives the SAME descriptor row, not
                 // a fresh one — `descriptor.id` never changes across this
                 // call, so the identity env carries forward unchanged.
-                env: {
+                env: await withCommandGuardEnv({
                   [SESSION_ID_ENV]: descriptor.id,
                   [WORKSPACE_SLUG_ENV]: descriptor.workspaceSlug,
                   ...resumeCloudEnv,
-                },
+                }),
               })
             } catch (err) {
               console.warn(
