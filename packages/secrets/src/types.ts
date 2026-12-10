@@ -121,6 +121,10 @@ export type AccessEntry1 =
  * Validates the YAML frontmatter portion of an AIP-19 SECRETS.md manifest. The manifest declares secret slugs + access policy + audit metadata. Values are NEVER stored in the manifest.
  */
 export interface SecretsDefinition {
+  /** `secrets/v2` opts in to the egress block (see `@agentproto/secrets/v2`). Absent = v1. */
+  schema?: "secrets/v2"
+  /** v2 only: session defaults for unknown hosts. */
+  egressPolicy?: { unknownHosts?: "closed" | "open"; allowHosts?: string[]; sessionTtl?: string }
   /**
    * @minItems 1
    */
