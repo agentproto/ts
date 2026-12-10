@@ -18,6 +18,7 @@ import matter from "gray-matter"
 import { secretsFrontmatterSchema, type SecretsFrontmatter } from "../schema.js"
 import { defineSecrets } from "../define-secrets.js"
 import type { SecretsDefinition, SecretsHandle } from "../types.js"
+import { isSecretsV2, validateSecretsV2, v1SmuggledV2Issues } from "../v2/schema.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/secrets/manifest" or directly from "@@agentproto/secrets/schema".
@@ -32,6 +33,14 @@ export function parseSecretsManifest(source: string): SecretsManifest {
   const parsed = matter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseSecretsManifest: missing or empty frontmatter")
+  }
+  if (isSecretsV2(parsed.data)) {
+    // secrets/v2: typed validation (egress, egressPolicy, composite, forbidden value fields).
+    return { frontmatter: validateSecretsV2(parsed.data) as unknown as SecretsFrontmatter, body: parsed.content }
+  }
+  const smuggled = v1SmuggledV2Issues(parsed.data)
+  if (smuggled.length) {
+    throw new Error(`parseSecretsManifest: invalid frontmatter — ${smuggled.join("; ")}`)
   }
   const result = secretsFrontmatterSchema.safeParse(parsed.data)
   if (!result.success) {

@@ -1,5 +1,6 @@
 import { createDoctype } from "@agentproto/doctype"
 import { secretsFrontmatterSchema } from "./schema.js"
+import { isSecretsV2, validateSecretsV2, v1SmuggledV2Issues } from "./v2/schema.js"
 import type { SecretsDefinition, SecretsHandle } from "./types.js"
 
 /**
@@ -24,6 +25,12 @@ export const defineSecrets = createDoctype<SecretsDefinition, SecretsHandle>({
   name: "secrets",
   readDescription: false,
   validate(def) {
+    if (isSecretsV2(def)) {
+      validateSecretsV2(def)
+      return
+    }
+    const smuggled = v1SmuggledV2Issues(def)
+    if (smuggled.length) throw new Error(`defineSecrets (AIP-19): ${smuggled.join("; ")}`)
     const result = secretsFrontmatterSchema.safeParse(def)
     if (!result.success) {
       throw new Error(
