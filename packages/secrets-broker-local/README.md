@@ -1,0 +1,24 @@
+# @agentproto/secrets-broker-local
+
+Implements the `Broker` contract of `@agentproto/secrets/broker` against a local
+blind-secrets broker daemon, over its two unix sockets:
+
+| Plane | Socket | Client | Can do |
+|---|---|---|---|
+| admin | `<state>/admin.sock` | `LocalBrokerAdmin` | everything (sessions, import, decide, lock…) |
+| agent | `<state>/agent.sock` | `LocalBrokerAgent` | status, sanitized list, audit tail, request access / poll a request |
+
+A `LocalBrokerAgent` is built from the agent socket path only and refuses an
+`admin.sock` path (`BrokerError("plane_violation")`); the daemon additionally
+exposes no admin route on the agent socket. `LocalBroker` bundles both for a
+runtime adapter that holds the admin right.
+
+No operation here ever returns or accepts a secret value in clear: values travel
+only as `seal v1` envelopes (`@agentproto/secrets/seal`) into `importSealed`.
+
+```ts
+import { LocalBroker } from "@agentproto/secrets-broker-local"
+const broker = new LocalBroker({ stateDir: "/path/to/state" })
+const s = await broker.openSession({ label: "agent-run", ttlSec: 3600 })
+// s.env: VAR -> fake token (the only token an agent ever holds)
+```
