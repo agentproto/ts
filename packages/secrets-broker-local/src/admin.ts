@@ -73,12 +73,12 @@ export class LocalBrokerAdmin implements BrokerAdmin {
     for (const sec of secrets) {
       if (sec.env_var && sec.fake) env[sec.env_var] = sec.fake
       for (const p of sec.parts ?? []) if (p.env_var) env[p.env_var] = p.fake
-      relay[sec.name] = `http://${st.listen}/relay/${sec.name.toLowerCase()}/`
+      relay[sec.name] = `http://${st.listen}/relay/${encodeURIComponent(sec.name.toLowerCase())}/`
     }
     return {
       sessionId: s.session_id,
       expires: s.expires,
-      proxyUrl: `http://session:${s.session_id}@${st.listen}`,
+      proxyUrl: `http://session:${encodeURIComponent(s.session_id)}@${st.listen}`,
       relay,
       caBundlePath: path.join(this.stateDir, "ca.pem"),
       env,
@@ -100,7 +100,7 @@ export class LocalBrokerAdmin implements BrokerAdmin {
   }
 
   async auditTail(n: number): Promise<AuditLine[]> {
-    const res = await unixRequest(this.adminSocket, { method: "GET", path: `/v1/log?n=${Math.max(1, n | 0)}` })
+    const res = await unixRequest(this.adminSocket, { method: "GET", path: `/v1/log?n=${Math.min(1000, Math.max(1, n | 0))}` })
     if (res.status !== 200) throw new BrokerError("internal", `audit tail failed (HTTP ${res.status})`, res.status)
     return res.text
       .split("\n")
@@ -139,7 +139,7 @@ export class LocalBrokerAdmin implements BrokerAdmin {
   }
 
   async listRequests(status: AccessRequestStatus | "all" = "all"): Promise<AccessRequest[]> {
-    const l = await this.j<Array<Record<string, unknown>>>("GET", `/v1/requests?status=${status}`)
+    const l = await this.j<Array<Record<string, unknown>>>("GET", `/v1/requests?status=${encodeURIComponent(status)}`)
     return l.map(toRequest)
   }
 

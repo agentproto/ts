@@ -1,3 +1,4 @@
+import fs from "node:fs"
 import path from "node:path"
 import {
   BrokerError,
@@ -58,10 +59,30 @@ export class LocalBrokerAgent implements BrokerAgent {
       )
     }
     this.socketPath = opts.agentSocket
+    this.checkedSocket()
+  }
+
+  /**
+   * Re-verified before every call: the path must resolve (symlinks followed) to a
+   * socket still named `agent.sock`, never to an admin socket planted behind a link.
+   * A path that does not exist yet is accepted on its name alone; the daemon also
+   * exposes no admin route on this socket, which is the real enforcement.
+   */
+  private checkedSocket(): string {
+    let real = this.socketPath
+    try {
+      real = fs.realpathSync(this.socketPath)
+    } catch {
+      /* not created yet */
+    }
+    if (path.basename(real) !== "agent.sock") {
+      throw new BrokerError("plane_violation", "agent socket path resolves to a non agent.sock target")
+    }
+    return this.socketPath
   }
 
   async requestAccess(i: RequestAccessInput): Promise<AccessRequest> {
-    const r = await unixJson<Record<string, unknown>>(this.socketPath, {
+    const r = await unixJson<Record<string, unknown>>(this.checkedSocket(), {opaqueErrors: true,
       method: "POST",
       path: "/v1/requests",
       headers: { "content-type": "application/json" },
@@ -78,7 +99,7 @@ export class LocalBrokerAgent implements BrokerAgent {
 
   async requestStatus(id: string): Promise<AccessRequest> {
     return toRequest(
-      await unixJson<Record<string, unknown>>(this.socketPath, {
+      await unixJson<Record<string, unknown>>(this.checkedSocket(), {opaqueErrors: true,
         method: "GET",
         path: `/v1/requests/${encodeURIComponent(id)}`,
       }),
@@ -87,7 +108,7 @@ export class LocalBrokerAgent implements BrokerAgent {
 
   /** Read-only views the agent socket serves. */
   async status(): Promise<AgentStatus> {
-    const s = await unixJson<Record<string, any>>(this.socketPath, { method: "GET", path: "/v1/status" })
+    const s = await unixJson<Record<string, any>>(this.checkedSocket(), { opaqueErrors: true, method: "GET", path: "/v1/status" })
     return {
       locked: !!s.locked,
       secrets: s.secrets,
@@ -97,11 +118,11 @@ export class LocalBrokerAgent implements BrokerAgent {
     }
   }
   async listSecrets(): Promise<SecretMeta[]> {
-    const l = await unixJson<Array<Record<string, unknown>> | null>(this.socketPath, { method: "GET", path: "/v1/secrets" })
+    const l = await unixJson<Array<Record<string, unknown>> | null>(this.checkedSocket(), { opaqueErrors: true, method: "GET", path: "/v1/secrets" })
     return (l ?? []).map(toAgentSecretMeta)
   }
   async auditTail(n: number): Promise<AuditLine[]> {
-    return unixJson<AuditLine[]>(this.socketPath, { method: "GET", path: `/v1/log?n=${Math.min(100, Math.max(1, n | 0))}` })
+    return unixJson<AuditLine[]>(this.checkedSocket(), { opaqueErrors: true, method: "GET", path: `/v1/log?n=${Math.min(100, Math.max(1, n | 0))}` })
   }
 }
 
