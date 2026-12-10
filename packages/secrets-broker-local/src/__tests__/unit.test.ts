@@ -51,9 +51,9 @@ describe("unix http client", () => {
     await expect(unixJson(sock, { method: "GET", path: "/unlocked-note" })).rejects.toMatchObject({ code: "invalid_argument" })
   })
   it("opaque errors never carry the daemon text", async () => {
-    const e = await unixJson(sock, { method: "GET", path: "/echo", opaqueErrors: true }).catch((x: unknown) => x as Error)
+    const e: unknown = await unixJson(sock, { method: "GET", path: "/echo", opaqueErrors: true }).catch((x: unknown) => x)
     expect(e).toBeInstanceOf(BrokerError)
-    expect(String(e.message)).not.toContain("TEST_CANARY")
+    expect(String((e as Error).message)).not.toContain("TEST_CANARY")
   })
   it("caps the response size", async () => {
     await expect(unixRequest(sock, { method: "GET", path: "/big", maxBytes: 1024 })).rejects.toMatchObject({ code: "internal" })
@@ -62,8 +62,8 @@ describe("unix http client", () => {
     await expect(unixRequest(sock, { method: "GET", path: "/cut" })).rejects.toBeInstanceOf(BrokerError)
   })
   it("transport errors expose the code, not the socket path", async () => {
-    const e = await unixRequest(path.join(dir, "missing.sock"), { method: "GET", path: "/" }).catch((x: unknown) => x as Error)
-    expect(String(e.message)).not.toContain(dir)
+    const e: unknown = await unixRequest(path.join(dir, "missing.sock"), { method: "GET", path: "/" }).catch((x: unknown) => x)
+    expect(String((e as Error).message)).not.toContain(dir)
   })
 })
 
