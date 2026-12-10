@@ -115,6 +115,23 @@ describe("declared locations and single occurrence", () => {
     })
     expect(legacy.headers["x-a"]).toBe(REAL)
   })
+  it("mixed-case declared names match, and an empty declaration refuses everywhere (fail-closed)", async () => {
+    const ok = await proxyEgressRequest({
+      request: mk("good", { authorization: `Bearer ${P}` }),
+      providers,
+      resolver,
+      locations: () => ["Authorization"],
+    })
+    expect(ok.headers.authorization).toBe(`Bearer ${REAL}`)
+    await expect(
+      proxyEgressRequest({
+        request: mk("good", { authorization: `Bearer ${P}` }),
+        providers,
+        resolver,
+        locations: () => [],
+      }),
+    ).rejects.toMatchObject({ code: "location_not_allowed" })
+  })
   it("CRLF in a real value is refused", async () => {
     await expect(
       proxyEgressRequest({

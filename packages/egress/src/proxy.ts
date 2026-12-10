@@ -95,8 +95,8 @@ export interface ProxyEgressRequestOptions {
    *  deployments keep working; enable once every egress-substitute
    *  secret declares its providers. */
   requireIntendedProviders?: boolean
-  /** Per-secret declared locations (AIP-19 v2 `locations` + `maxOccurrences: 1`).
-   *  Returns the lowercase header names in which the placeholder may appear, or
+  /** Per-secret declared locations, with an implicit maximum of one occurrence.
+   *  Returns the header names (compared case-insensitively) in which the placeholder may appear, or
    *  `undefined` when the secret declares none (legacy: any header, any number).
    *
    *  When it returns a list, a placeholder of that secret found in any other
@@ -164,7 +164,7 @@ export async function proxyEgressRequest(
         if (!where) continue
         const n = (seen.get(name) ?? 0) + 1
         seen.set(name, n)
-        if (!where.includes(hname.toLowerCase())) {
+        if (!where.some((w) => w.toLowerCase() === hname.toLowerCase())) {
           opts.onDenied?.({ name, providerId })
           throw new EgressError(
             "location_not_allowed",
