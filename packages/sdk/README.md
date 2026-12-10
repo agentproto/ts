@@ -60,7 +60,12 @@ change in a minor release.
 ## Peer dependencies
 
 The SDK never bundles a third-party library a user is likely to have their own
-copy of. Optional peers, needed only by the subpath that uses them:
+copy of.
+
+- `zod` (v4, required): the schemas you pass to `defineTool` and friends are
+  built with your own `zod`, so the SDK must run against the same copy.
+
+Optional peers, needed only by the subpath that uses them:
 
 - `react`, `@tanstack/react-query`: `/client/react`
 - `@mastra/core`: `/mastra`
@@ -70,5 +75,6 @@ copy of. Optional peers, needed only by the subpath that uses them:
 `tsup` bundles every `@agentproto/*` module into `dist/` with shared chunks (two
 subpaths that both use the tool core share one copy of it, so `instanceof`
 and module state stay consistent across them). Type declarations inline the
-`@agentproto/*` types. `scripts/check-bundle-externals.mjs` fails the build if
-`dist/` still imports an internal package.
+`@agentproto/*` types. `scripts/check-dist.mjs` (which wraps the repo-wide
+`scripts/check-bundle-externals.mjs`) fails the build if `dist/` still imports
+an internal package or an undeclared library.
