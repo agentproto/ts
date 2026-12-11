@@ -31,6 +31,8 @@
 #   --min-node <v>      minimum Node version to accept (default 20.9)
 #   --app <spec>        also run `agentproto app install <spec>`
 #   --app-sha256 <hex>  checksum passed to `app install --sha256`
+#   --force             reinstall the CLI even if the installed version is current
+#                       (or AGENTPROTO_FORCE=1)
 #   --uninstall         stop + remove the daemon service, ~/.agentproto/{node,npm,bin}
 #                       and the PATH block; only if this script installed them
 #                       (marker ~/.agentproto/.installed-by-bootstrap)
@@ -78,10 +80,11 @@ step_done() {
 
 usage() {
   cat <<'USAGE'
-install.sh [--min-node <v>] [--app <spec> [--app-sha256 <hex>]] | --uninstall [--purge-data]
+install.sh [--force] [--min-node <v>] [--app <spec> [--app-sha256 <hex>]] | --uninstall [--purge-data]
   --min-node <v>      minimum Node version to accept (default 20.9)
   --app <spec>        also run `agentproto app install <spec>`
   --app-sha256 <hex>  checksum passed to `app install --sha256`
+  --force             reinstall the CLI even if it is already current
   --uninstall         remove the service, ~/.agentproto/{node,npm,bin} and the PATH block
                       (only if this script installed them)
   --purge-data        with --uninstall: also delete all of ~/.agentproto
@@ -119,7 +122,7 @@ add_path_block() {
   local f="$1"
   if grep -Fq "$BLOCK_BEGIN" "$f" 2>/dev/null; then return 0; fi
   touch "$f"
-  printf '\n%s\nexport PATH="$HOME/.agentproto/bin:$PATH"\n%s\n' "$BLOCK_BEGIN" "$BLOCK_END" >>"$f"
+  printf '\n%s\nexport PATH="$HOME/.agentproto/bin:$HOME/.agentproto/npm/bin:$PATH"\n%s\n' "$BLOCK_BEGIN" "$BLOCK_END" >>"$f"
   printf '    PATH block added to %s\n' "$f"
 }
 
@@ -193,7 +196,7 @@ do_uninstall() {
   while IFS= read -r f; do remove_path_block "$f"; done < <(
     printf '%s\n' "$HOME/.zprofile" "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.profile" "$HOME/.bash_profile"
   )
-  rm -f "$MARKER"
+  rm -f "$MARKER" "$AP/.cli-spec-sha256"
   if [ "$PURGE" = 1 ]; then
     step purge "Deleting ALL agentproto data (--purge-data): config, logs, state" "rm -rf ~/.agentproto"
     case "$AP" in
@@ -269,14 +272,47 @@ ensure_node() {
   info "Node $(node -v) ready"
 }
 
+# Version of the CLI already installed in the prefix ("" when none).
+installed_cli_version() {
+  local pj="$AP/npm/lib/node_modules/@agentproto/cli/package.json"
+  [ -x "$AP/npm/bin/agentproto" ] && [ -f "$pj" ] || return 0
+  sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$pj" | head -1
+}
+
+# Why the CLI install can be skipped ("" = it cannot). One cheap check, no npm i:
+#   default spec   -> installed version == `npm view @agentproto/cli version`
+#   local .tgz     -> SHA-256 of the file == the one remembered at install time
+#   anything else (URL, dist-tag, range) is always reinstalled.
+cli_skip_reason() {
+  local spec="$1" have want
+  [ "${FORCE:-0}" = 1 ] && return 0
+  have="$(installed_cli_version)"
+  [ -n "$have" ] || return 0
+  if [ "$spec" = "@agentproto/cli" ]; then
+    want="$(npm view @agentproto/cli version 2>/dev/null | tail -1 || true)"
+    if [ -n "$want" ] && [ "$want" = "$have" ]; then printf 'version %s is already the latest' "$have"; fi
+  elif [ -f "$spec" ] && [ -f "$AP/.cli-spec-sha256" ]; then
+    want="$(sha256_of "$spec")"
+    if [ "$want" = "$(cat "$AP/.cli-spec-sha256")" ]; then printf 'version %s was installed from this same file' "$have"; fi
+  fi
+}
+
 install_cli() {
-  local spec="${AGENTPROTO_CLI_SPEC:-@agentproto/cli}"
-  step cli "Installing the agentproto CLI into ~/.agentproto/npm (user-owned, no sudo, npmrc untouched)" \
-    "npm i -g --prefix \"\$HOME/.agentproto/npm\" $spec"
+  local spec="${AGENTPROTO_CLI_SPEC:-@agentproto/cli}" skip
+  skip="$(cli_skip_reason "$spec")"
+  if [ -n "$skip" ]; then
+    step cli "agentproto CLI already installed ($skip) — nothing to install (--force to reinstall)"
+  else
+    step cli "Installing the agentproto CLI into ~/.agentproto/npm (user-owned, no sudo, npmrc untouched)" \
+      "npm i -g --prefix \"\$HOME/.agentproto/npm\" $spec"
+  fi
   mkdir -p "$AP/npm" "$AP/bin"
-  npm i -g --prefix "$AP/npm" "$spec" || die \
-    "npm i -g --prefix $AP/npm $spec failed." \
-    "Run it by hand to see the full npm error: npm i -g --prefix \"\$HOME/.agentproto/npm\" $spec"
+  if [ -z "$skip" ]; then
+    npm i -g --prefix "$AP/npm" "$spec" || die \
+      "npm i -g --prefix $AP/npm $spec failed." \
+      "Run it by hand to see the full npm error: npm i -g --prefix \"\$HOME/.agentproto/npm\" $spec"
+    if [ -f "$spec" ]; then sha256_of "$spec" >"$AP/.cli-spec-sha256"; else rm -f "$AP/.cli-spec-sha256"; fi
+  fi
   local f
   for f in "$AP"/npm/bin/*; do
     if [ -e "$f" ] || [ -L "$f" ]; then ln -sf "$f" "$AP/bin/$(basename "$f")"; fi
@@ -296,7 +332,7 @@ install_cli() {
 }
 
 setup_path() {
-  step path "Putting ~/.agentproto/bin on PATH for new terminals (marked block, never duplicated)" \
+  step path "Putting ~/.agentproto/bin and ~/.agentproto/npm/bin on PATH for new terminals (marked block, never duplicated)" \
     "append '$BLOCK_BEGIN … $BLOCK_END' to your shell profiles"
   local f
   while IFS= read -r f; do add_path_block "$f"; done < <(profile_files)
@@ -365,6 +401,7 @@ main() {
   APP_SPEC=""
   APP_SHA=""
   UNINSTALL=0
+  FORCE="${AGENTPROTO_FORCE:-0}"
   PURGE=0
   TMP_DIR=""
   while [ $# -gt 0 ]; do
@@ -375,6 +412,7 @@ main() {
       --app=*) APP_SPEC="${1#*=}"; shift ;;
       --app-sha256) [ $# -ge 2 ] || die "--app-sha256 needs a hex digest." "install.sh --app <spec> --app-sha256 <hex>"; APP_SHA="$2"; shift 2 ;;
       --app-sha256=*) APP_SHA="${1#*=}"; shift ;;
+      --force) FORCE=1; shift ;;
       --uninstall) UNINSTALL=1; shift ;;
       --purge-data) PURGE=1; shift ;;
       -h | --help) usage; return 0 ;;
