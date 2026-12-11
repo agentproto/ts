@@ -28,6 +28,6 @@ test("the manual review passes the paid-rung key and allowlist to the agentproto
   const run = stepsOf(read("agentic-review-manual.yml")).find((s) => s.includes("uses: ./.github/actions/agentproto-run"))
   assert.ok(run, "agentproto-run step not found")
   const env = run.slice(0, run.indexOf("        with:"))
-  assert.match(env, /OPENCODE_GO_API_KEY: \$\{\{ secrets\.OPENCODE_GO_API_KEY \}\}/)
+  assert.match(env, /OPENCODE_GO_API_KEY: \$\{\{ \(secrets\.OPENCODE_GO_API_KEY_HODL \|\| secrets\.OPENCODE_GO_API_KEY_WS01 \|\| secrets\.OPENCODE_GO_API_KEY\) \}\}/)
   assert.match(env, /AGENT_ALLOWED_METERED_MODELS: \$\{\{ vars\.AGENT_ALLOWED_METERED_MODELS \}\}/)
 })

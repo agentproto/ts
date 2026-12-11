@@ -170,7 +170,7 @@ from a flow.
   review ladders it comes after `OPENCODE_GO_API_KEY` and the Zen keys; on the
   single-key `api-key` input of an `opencode-go/*` lane it is still read before
   `OPENCODE_GO_API_KEY`.
-- `secrets.OPENCODE_GO_API_KEY`: Go subscription key. It is the FIRST rung of
+- `secrets.OPENCODE_GO_API_KEY`: Go subscription key (DeveloperWs003 workspace, its allowance ran out on 2026-12-11, so it is the last Go key read: `OPENCODE_GO_API_KEY_HODL`, then `OPENCODE_GO_API_KEY_WS01`, then this one). The Go keys form the FIRST rung of
   the review credential ladders (`credential-ladder` in ci.yml and
   agentic-review-manual.yml, as `OPENCODE_GO_API_KEY_DEFAULT`), ahead of the Zen
   keys, because the free Zen ids answer FreeUsageLimitError on every Zen key
