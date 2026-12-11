@@ -175,6 +175,23 @@ describe("follow-up ledger: bounded postponement over the lineage", () => {
     expectCode(() => ledger.redate(again.id, { to: { in: "P2D" }, reason: "r3" }, agentA), "redate_limit")
   })
 
+  it("with two closed predecessors inserted out of chronological order, the most recently closed one wins", () => {
+    const ledger = make()
+    // Both open at once, so they start two distinct lineages; A is stored first.
+    const a = ledger.open({ kind: "commitment", title: "Ship the fix", due: { in: "P1D" } }, agentA)
+    const b = ledger.open({ kind: "commitment", title: "Ship the fix", due: { in: "P1D" } }, agentA)
+    expect(a.lineage).not.toBe(b.lineage)
+    ledger.redate(b.id, { to: { in: "P2D" }, reason: "r1" }, agentA)
+    clock += 60_000
+    ledger.close(a.id, { outcome: "released", reason: "older close" }, agentA) // stored first, closed first
+    clock += 60_000
+    ledger.close(b.id, { outcome: "released", reason: "newer close" }, agentA) // stored second, closed last
+    clock += 60_000
+    const again = ledger.open({ kind: "commitment", title: "Ship the fix", due: { in: "P1D" } }, agentA)
+    expect(again.lineage).toBe(b.lineage)
+    expect(again.redates).toBe(1)
+  })
+
   it("outside the window the same title starts a fresh lineage", () => {
     const ledger = make()
     const first = ledger.open({ kind: "commitment", title: "Ship the fix", due: { in: "P1D" } }, agentA)

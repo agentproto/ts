@@ -340,17 +340,19 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
         let latest = -1
         for (const f of byId.values()) {
           if (
-            f.kind === "commitment" &&
-            f.owner === owner &&
-            f.state === "closed" &&
-            (f.outcome === "released" || f.outcome === "superseded") &&
-            f.closedAt !== undefined &&
-            Date.parse(f.closedAt) >= since &&
-            normTitle(f.title) === want &&
-            Date.parse(f.closedAt) > latest
+            f.kind !== "commitment" ||
+            f.owner !== owner ||
+            f.state !== "closed" ||
+            (f.outcome !== "released" && f.outcome !== "superseded") ||
+            f.closedAt === undefined ||
+            normTitle(f.title) !== want
           ) {
+            continue
+          }
+          const closedMs = Date.parse(f.closedAt)
+          if (closedMs >= since && closedMs > latest) {
             lineage = f.lineage
-            latest = Date.parse(f.closedAt)
+            latest = closedMs
           }
         }
       }
