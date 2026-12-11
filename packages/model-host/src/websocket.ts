@@ -30,6 +30,11 @@ export type WebSocketFactory = (url: string, init: { headers: Record<string, str
 
 const OPEN = 1
 
+/**
+ * Relies on the runtime's `WebSocket` constructor honouring a `{ headers }` second argument
+ * (Node's global does). A browser constructor would treat it as subprotocols and drop the
+ * token: pass `webSocketImpl` there.
+ */
 export const defaultWebSocketFactory: WebSocketFactory = (url, init) => {
   const Impl = (globalThis as { WebSocket?: new (u: string, o?: unknown) => WebSocketLike }).WebSocket
   if (!Impl) throw new ModelHostError("invalid_request", { message: "no WebSocket implementation available; pass webSocketImpl" })
@@ -58,7 +63,11 @@ export interface WebSocketTransportOptions {
   /** Sent as `Authorization: Bearer` in the handshake. Never part of the URL. */
   token?: string
   webSocketImpl?: WebSocketFactory
-  /** When set, sessions are exclusive: one at a time, freed on disconnection and on idleness. */
+  /**
+   * When set, sessions are exclusive: one at a time, freed on disconnection and on idleness.
+   * Keep the gate's idle timeout well above `connectTimeoutMs`: a bail whose handshake outlasts
+   * it is free for another caller before the session opens.
+   */
   bail?: BailGate
   /** Give up the handshake after this long. Default 15 000 ms. */
   connectTimeoutMs?: number
@@ -105,6 +114,7 @@ export function createWebSocketTransport(opts: WebSocketTransportOptions): WebSo
   const factory = opts.webSocketImpl ?? defaultWebSocketFactory
   const now = opts.nowMs ?? (() => Date.now())
   const connectTimeoutMs = opts.connectTimeoutMs ?? 15_000
+  if (!(connectTimeoutMs > 0)) throw new RangeError("connectTimeoutMs must be > 0")
   const gate = opts.bail
 
   return {
@@ -144,6 +154,8 @@ export function createWebSocketTransport(opts: WebSocketTransportOptions): WebSo
         free()
         throw e instanceof ModelHostError ? e : new ModelHostError("network_error", { cause: e, message: "WebSocket connection failed" })
       }
+      // The idle clock runs from the open session, not from the acquire: a slow handshake must not eat it.
+      if (gate && bail) gate.touch(bail.id, now())
       return makeSession(ws, bail, gate, now)
     },
   }
@@ -152,7 +164,10 @@ export function createWebSocketTransport(opts: WebSocketTransportOptions): WebSo
 function waitOpen(ws: WebSocketLike, timeoutMs: number): Promise<void> {
   return new Promise((resolve, reject) => {
     if (ws.readyState === OPEN) return resolve()
+    // Listeners cannot be removed from the minimal socket type: a flag makes them inert once settled.
+    let settled = false
     const timer = setTimeout(() => {
+      settled = true
       try {
         ws.close()
       } catch {
@@ -161,14 +176,20 @@ function waitOpen(ws: WebSocketLike, timeoutMs: number): Promise<void> {
       reject(new ModelHostError("network_error", { message: `WebSocket handshake timed out after ${timeoutMs} ms` }))
     }, timeoutMs)
     ws.addEventListener("open", () => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
       resolve()
     })
     ws.addEventListener("error", () => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
       reject(new ModelHostError("network_error", { message: "WebSocket handshake failed" }))
     })
     ws.addEventListener("close", () => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
       reject(new ModelHostError("network_error", { message: "WebSocket closed during the handshake" }))
     })

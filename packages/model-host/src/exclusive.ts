@@ -8,7 +8,8 @@
  * disconnection of its session, or when it has been idle for too long, so a
  * crashed client can never lock a target forever.
  *
- * Pure: time is an argument, nothing here reads a clock or starts a timer.
+ * Time is an argument: nothing here starts a timer or reads a clock, except the default id
+ * generator, which stamps ids with `Date.now()` (inject `newId` to avoid it).
  */
 
 export interface Bail {

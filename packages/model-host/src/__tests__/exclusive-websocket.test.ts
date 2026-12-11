@@ -249,6 +249,31 @@ describe("WebSocket transport", () => {
     expect(bail.current(Date.now())).toBeUndefined()
   })
 
+  it("the idle clock starts when the session opens, not when the bail was taken", async () => {
+    const bail = new BailGate({ idleTimeoutSeconds: 10 })
+    const sockets: FakeSocket[] = []
+    const t = createWebSocketTransport({
+      baseUrl: "wss://model.example",
+      bail,
+      webSocketImpl: (url, init) => {
+        const s = new FakeSocket(url, init.headers)
+        sockets.push(s)
+        setTimeout(() => s.open(), 8_000) // slow handshake, close to the idle timeout
+        return s
+      },
+    })
+    const p = t.open({ path: "/s", holder: "a" })
+    await vi.advanceTimersByTimeAsync(8_000)
+    const s = await p
+    await vi.advanceTimersByTimeAsync(9_000) // 17 s after the acquire, 9 s after the open
+    expect(bail.current(Date.now())?.holder).toBe("a")
+    s.close()
+  })
+
+  it("refuses a non-positive connect timeout", () => {
+    expect(() => createWebSocketTransport({ baseUrl: "wss://model.example", connectTimeoutMs: 0 })).toThrow(RangeError)
+  })
+
   it("without a gate, sessions are not exclusive", async () => {
     const { t } = harness({ bail: undefined })
     await t.open({ path: "/s", holder: "a" })
