@@ -5463,6 +5463,16 @@ export async function startHttpServer(
           if (handled) return
         }
 
+        // Read-only report of the action gate's journal (`would_deny` / `deny`).
+        if (path === "/action-decisions" && (req.method ?? "GET") === "GET") {
+          const qs = new URLSearchParams((req.url ?? "").split("?")[1] ?? "")
+          const asked = Number(qs.get("windowMs") ?? 24 * 3600 * 1000)
+          const windowMs = Number.isFinite(asked) && asked > 0 ? asked : 24 * 3600 * 1000
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ mode: resolveActionGateMode(), ...readActionReport(windowMs) }))
+          return
+        }
+
         // Permission inbox routes — GET /permissions (list pending across all
         // permission-hold sessions), POST /permissions/:id (approve/deny).
         // Mirrors the MCP `permissions_list` / `permissions_respond` tools —
@@ -11170,18 +11180,6 @@ async function handlePermissions(
   const json = (status: number, body: unknown): void => {
     res.writeHead(status, { "content-type": "application/json" })
     res.end(JSON.stringify(body))
-  }
-
-  if (path === "/action-decisions" && req.method === "GET") {
-    // Read-only report of the action gate's journal (`would_deny` / `deny` entries).
-    const reqUrl = req.url ?? ""
-    const qs = new URLSearchParams(reqUrl.includes("?") ? reqUrl.slice(reqUrl.indexOf("?") + 1) : "")
-    const windowMs = Number(qs.get("windowMs") ?? 24 * 3600 * 1000)
-    json(200, {
-      mode: resolveActionGateMode(),
-      ...readActionReport(Number.isFinite(windowMs) && windowMs > 0 ? windowMs : 24 * 3600 * 1000),
-    })
-    return true
   }
 
   if (path === "/permissions" && req.method === "GET") {

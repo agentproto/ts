@@ -21,10 +21,14 @@
  * Mode. `observe` (default) never changes what a site does: a call that
  * `enforce` would refuse is recorded as `would_deny` in a JSONL journal and
  * passes. `enforce` makes the same decision blocking. Nothing enables
- * `enforce` by default; `AGENTPROTO_ACTION_GATE=enforce` is the switch.
+ * `enforce` by default; `AGENTPROTO_ACTION_GATE=enforce` is the switch. The
+ * registry ships empty: until tools declare their actions, `enforce` refuses
+ * every undeclared effectful call, which is what the `observe` journal lists.
+ * The file journal writes a repeated (kind, site, tool, session) once a minute
+ * and stops at 10 MB.
  */
 
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import { agentprotoHome } from "./agentproto-home.js"
@@ -117,10 +121,32 @@ export function defaultActionJournalPath(): string {
   return join(agentprotoHome(), "action-decisions.jsonl")
 }
 
+/** Stop writing past this size; a journal that needs more should be read and rotated. */
+const JOURNAL_MAX_BYTES = 10 * 1024 * 1024
+/** The same (kind, site, tool, session) is written once per window. */
+const JOURNAL_DEDUPE_MS = 60_000
+
 export function createFileActionJournal(path = defaultActionJournalPath()): ActionJournal {
+  const lastWritten = new Map<string, number>()
+  let bytes: number | undefined
   return {
     append(entry) {
       try {
+        const key = `${entry.kind}|${entry.site}|${entry.tool}|${entry.session ?? ""}`
+        const at = Date.parse(entry.t)
+        const prev = lastWritten.get(key)
+        if (prev !== undefined && at - prev < JOURNAL_DEDUPE_MS) return
+        if (lastWritten.size > 5000) lastWritten.clear()
+        bytes ??= (() => {
+          try {
+            return statSync(path).size
+          } catch {
+            return 0
+          }
+        })()
+        if (bytes > JOURNAL_MAX_BYTES) return
+        lastWritten.set(key, at)
+        bytes += Buffer.byteLength(JSON.stringify(entry)) + 1
         mkdirSync(dirname(path), { recursive: true })
         appendFileSync(path, `${JSON.stringify(entry)}\n`)
       } catch {

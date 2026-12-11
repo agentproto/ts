@@ -135,7 +135,7 @@ describe("the three sites share the decision", () => {
     await handlers.get("t")!()
     await guardFor(gate)({ alias: "a", toolName: "t", args: {} })
     await authorizeAppTool(appTool([]), "a", {}, { actionGate: gate })
-    expect(decide.mock.calls.map(c => (c[0] as { site: string }).site)).toEqual(["native", "imported", "app"])
+    expect((decide.mock.calls as unknown as Array<[{ site: string }]>).map(c => c[0].site)).toEqual(["native", "imported", "app"])
   })
 })
 
@@ -154,6 +154,13 @@ describe("journal and report", () => {
     expect(report.total).toBe(2)
     expect(report.byKind).toEqual({ would_deny: 2 })
     expect(report.byTool["mail/send"]).toBe(1)
+  })
+
+  it("writes a repeated entry once per window", () => {
+    const path = join(dir, "dedupe.jsonl")
+    const gate = createActionGate({ mode: "observe", journal: createFileActionJournal(path) })
+    for (let i = 0; i < 5; i++) gate.decide({ site: "imported", tool: "mail/send", callerSessionId: "s1" })
+    expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(1)
   })
 
   it("skips torn lines and entries outside the window", () => {
