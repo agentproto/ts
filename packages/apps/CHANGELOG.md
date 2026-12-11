@@ -1,5 +1,12 @@
 # @agentproto/apps
 
+## 0.29.4
+
+### Patch Changes
+
+- Updated dependencies [0994a9b]
+  - @agentproto/app-client@0.7.1
+
 ## 0.29.3
 
 ### Patch Changes
