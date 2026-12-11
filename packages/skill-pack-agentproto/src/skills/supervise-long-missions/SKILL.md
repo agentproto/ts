@@ -16,6 +16,9 @@ owns the mechanics; open it for tool signatures and recipes.
 | A shared board with claim semantics for workers | `ap-tasks` |
 | Spend tracking and windowed cost estimates | `ap-models-auth` |
 | Cleanup when the mission ends | `ap-lifecycle` |
+| Dated commitments and human waits that survive my session | `ap-followups` |
+
+For how to conduct yourself over a long mission (promises, waiting, proof, when to ask a human), see `proactivity`.
 
 Playbooks that assemble these steps end-to-end:
 

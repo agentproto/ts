@@ -52,6 +52,7 @@ commands, cron, task boards, completion policies, apps, and workflows.
 | Long mission needing durable waiting or check-ins | `supervise-long-missions` |
 | Cheap code workers instead of expensive Claude | `cheap-coders` |
 | Extend agentproto (apps, workflows, MCP, adapters) | `extend-agentproto` |
+| Keep promises, wait on events, close loops with proof, decide when to ask a human, find the next useful work | `proactivity` |
 | Run a whole process start-to-finish | a `pb-*` playbook below |
 
 ## Skill index
