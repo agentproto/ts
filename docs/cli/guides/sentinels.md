@@ -30,10 +30,10 @@ To add a provider for another system, see
    This auto-watch is gated by (in order):
    - **Per-spawn opt-out.** `agent_start`'s `sentinel: false` disables it for
      that one session, regardless of the daemon config.
-   - **`config.sentinel.autoWatchPrs`.** Unset, it defaults to `true` only
-     when `local-gh` is usable (the host's `gh` CLI is authenticated) -
-     otherwise `false`, logged once. Set it explicitly to override the
-     probe:
+   - **`config.sentinel.autoWatchPrs`.** Unset, it defaults to `true`,
+     whatever the host's `gh` auth state (a host without a working `gh`
+     just sees the watch back off and report the error). Only an explicit
+     `false` turns it off:
      ```bash
      agentproto config set sentinel.autoWatchPrs true
      ```

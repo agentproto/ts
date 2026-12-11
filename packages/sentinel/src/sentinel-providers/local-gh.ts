@@ -17,9 +17,9 @@
  * in handle.state": since `poll()` cannot persist `state`, the actual
  * snapshot (not just a hash of it) has to travel through `cursor` instead.
  *
- * First poll always establishes the baseline with zero emitted events —
- * `diffSnapshots` only fires when there IS a previous snapshot to compare
- * against.
+ * First poll establishes the baseline: history (reviews, closes, passes) is
+ * silent, but checks ALREADY failing on an open PR are emitted once — a red
+ * that predates the watch is still news to the watcher.
  *
  * A new `headSha` between two snapshots (a push) resets the check baseline
  * to empty and emits a `github.pull_request.synchronize` event — otherwise a
@@ -34,7 +34,9 @@
  * one: new PRs (`pull_request.opened`), draft -> ready
  * (`pull_request.ready_for_review`), CI verdicts (`check_suite.completed`, one
  * per head once the checks settle or the first failure), reviews, and
- * merge/close (`pull_request.closed`). One GraphQL call per repo per tick, so
+ * merge/close (`pull_request.closed`), plus failed workflow runs outside a PR
+ * (`workflow_run.completed`: dispatch, push, schedule; one `gh run list` per
+ * tick). One GraphQL call per repo per tick, so
  * the cost does not grow with the number of open PRs. It must use
  * `until: never` (a merged PR must not end the watch). The first poll only
  * records what exists - no events for pre-existing PRs.
@@ -112,6 +114,7 @@ export const GITHUB_REPO_DEFAULT_TYPES: readonly string[] = [
   "github.pull_request.opened",
   "github.pull_request.ready_for_review",
   "github.check_suite.completed",
+  "github.workflow_run.completed",
   "github.pull_request_review.submitted",
   "github.pull_request.closed",
 ]
@@ -135,6 +138,9 @@ interface LocalGhCursorState {
   /** Repo scope: ISO time of the baseline poll; PRs created before it are
    *  history, never "opened" news. */
   baselinedAt?: string
+  /** Repo scope: ids of failed non-PR workflow runs already reported (or
+   *  present at baseline), newest last, capped. */
+  runsReported?: number[]
   snapshot?: PrStatusSnapshot
   consecutiveFailures: number
   /** A terminal `pull_request.closed` event has been emitted for the current
@@ -157,6 +163,7 @@ function parseCursorState(cursor: string | undefined): LocalGhCursorState {
       ...(parsed.snapshot ? { snapshot: parsed.snapshot } : {}),
       ...(parsed.repoPrs ? { repoPrs: parsed.repoPrs } : {}),
       ...(parsed.baselinedAt ? { baselinedAt: parsed.baselinedAt } : {}),
+      ...(Array.isArray(parsed.runsReported) ? { runsReported: parsed.runsReported } : {}),
       ...(parsed.closedEmitted !== undefined ? { closedEmitted: parsed.closedEmitted } : {}),
       ...(parsed.lastError ? { lastError: parsed.lastError } : {}),
       ...(parsed.nextRetryAtMs !== undefined ? { nextRetryAtMs: parsed.nextRetryAtMs } : {}),
@@ -260,18 +267,23 @@ function diffSnapshots(
   current: PrStatusSnapshot,
   ctx: { repo: string; number: number; subject: string },
 ): SentinelEvent[] {
-  if (!previous) return []
+  // Baseline poll: history (reviews, closes, passes) stays silent, but a check
+  // that is ALREADY failing is news the watcher never saw — emit it once
+  // (the id is per head + failure set, so a later poll can't repeat it).
+  const baseline = !previous
+  // A baseline on an already-closed PR has nothing left to fix: stay silent.
+  if (baseline && current.state !== "open") return []
   const events: SentinelEvent[] = []
   const subjects = subjectsForPr(ctx.repo, ctx.number)
   const prTag = `${ctx.repo}#${ctx.number}`
 
-  if (previous.state !== current.state && current.state !== "open") {
+  if (previous && previous.state !== current.state && current.state !== "open") {
     events.push(closedEvent(current, ctx, false))
   }
 
   // GitHub's reviews endpoint returns the full, append-only history — a
   // "new" review is everything past what the previous snapshot already saw.
-  const newReviews = current.reviews.slice(previous.reviews.length)
+  const newReviews = previous ? current.reviews.slice(previous.reviews.length) : []
   for (const review of newReviews) {
     events.push(
       makeEvent({
@@ -300,8 +312,9 @@ function diffSnapshots(
   // as a non-terminal event so a caller watching only for "PR moved" sees it
   // even when no check finishes between polls.
   const headChanged =
+    previous !== undefined &&
     previous.headSha !== undefined && current.headSha !== undefined && previous.headSha !== current.headSha
-  const checksBaseline = headChanged ? [] : (previous.checks ?? [])
+  const checksBaseline = headChanged ? [] : (previous?.checks ?? [])
 
   if (headChanged) {
     const shortSha = current.headSha!.slice(0, 7)
@@ -362,7 +375,7 @@ function diffSnapshots(
         summary: `CI failing on ${prTag}${sha7 ? ` (${sha7})` : ""}: ${checkNamesForSummary(names)}`,
       }),
     )
-  } else if (allDone && nowCompleted.length > 0) {
+  } else if (!baseline && allDone && nowCompleted.length > 0) {
     const conclusion = rollupConclusion(all.map(c => c.conclusion))
     events.push(
       makeEvent({
@@ -683,6 +696,98 @@ function diffRepo(
   return { events, repoPrs: next, baselinedAt }
 }
 
+// ── Workflow runs outside a PR (workflow_dispatch, push, schedule) ───────
+
+const RUN_FAILURES = new Set(["failure", "timed_out", "startup_failure"])
+const RUNS_REPORTED_CAP = 200
+
+interface FailedRun {
+  id: number
+  workflow: string
+  event: string
+  branch: string
+  headSha: string
+  url: string
+  conclusion: string
+  createdAt: string
+}
+
+/** Completed, failed workflow runs NOT tied to a pull request. Runs on a PR
+ *  are already covered by the PR's own check verdict. */
+async function fetchFailedRuns(gh: GhRunner, repo: string): Promise<FailedRun[]> {
+  const out = await gh([
+    "run", "list", "-R", repo, "--limit", "30",
+    "--json", "databaseId,workflowName,conclusion,event,headBranch,headSha,url,createdAt,status",
+  ])
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(out)
+  } catch {
+    throw new Error(`gh run list for ${repo} returned non-JSON output`)
+  }
+  if (!Array.isArray(parsed)) throw new Error(`gh run list for ${repo} returned no runs`)
+  const runs: FailedRun[] = []
+  for (const r of parsed as Array<Record<string, unknown>>) {
+    const conclusion = typeof r.conclusion === "string" ? r.conclusion.toLowerCase() : ""
+    const event = typeof r.event === "string" ? r.event : ""
+    if (typeof r.databaseId !== "number" || !RUN_FAILURES.has(conclusion)) continue
+    if (event === "pull_request" || event === "pull_request_target") continue
+    runs.push({
+      id: r.databaseId,
+      workflow: typeof r.workflowName === "string" ? r.workflowName : "",
+      event,
+      branch: typeof r.headBranch === "string" ? r.headBranch : "",
+      headSha: typeof r.headSha === "string" ? r.headSha : "",
+      url: typeof r.url === "string" ? r.url : "",
+      conclusion,
+      createdAt: typeof r.createdAt === "string" ? r.createdAt : "",
+    })
+  }
+  return runs
+}
+
+/** Baseline (`reported` undefined): everything present is history. Later
+ *  polls: a failed run not yet reported is news. */
+function diffRuns(
+  reported: readonly number[] | undefined,
+  runs: readonly FailedRun[],
+  repo: string,
+  fetchedAt: string,
+): { events: SentinelEvent[]; reported: number[] } {
+  const known = new Set(reported ?? [])
+  const events: SentinelEvent[] = []
+  const subject = `github:${repo}`
+  for (const run of [...runs].sort((a, b) => a.id - b.id)) {
+    if (known.has(run.id)) continue
+    known.add(run.id)
+    if (!reported) continue
+    const tag = `${run.workflow || "workflow"} #${run.id}`
+    events.push(
+      makeEvent({
+        idParts: [repo, "run", String(run.id)],
+        type: "github.workflow_run.completed",
+        subject,
+        subjects: [subject],
+        terminal: false,
+        time: fetchedAt,
+        data: {
+          action: "completed",
+          conclusion: run.conclusion,
+          repo,
+          runId: run.id,
+          workflow: run.workflow,
+          event: run.event,
+          branch: run.branch,
+          headSha: run.headSha,
+          url: run.url,
+        },
+        summary: `${run.workflow || "Workflow"} ${run.conclusion} on ${repo}${run.branch ? `@${run.branch}` : ""} (${run.event || "run"}): ${tag}${run.url ? ` ${run.url}` : ""}`,
+      }),
+    )
+  }
+  return { events, reported: [...known].sort((a, b) => a - b).slice(-RUNS_REPORTED_CAP) }
+}
+
 // ── Provider ──────────────────────────────────────────────────────────
 
 export interface LocalGhProviderOptions {
@@ -807,11 +912,23 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
           const prs = await fetchRepoPrs(gh, identity.repo, () => new Date(nowMs()))
           const fetchedAt = new Date(nowMs()).toISOString()
           const diffed = diffRepo(cursorState, prs, identity.repo, fetchedAt)
+          // Non-PR failed runs ride the same tick. A failure to list runs
+          // must not lose the PR diff: keep the previous run cursor and retry.
+          let runEvents: SentinelEvent[] = []
+          let runsReported = cursorState.runsReported
+          try {
+            const ran = diffRuns(cursorState.runsReported, await fetchFailedRuns(gh, identity.repo), identity.repo, fetchedAt)
+            runEvents = ran.events
+            runsReported = ran.reported
+          } catch {
+            // best-effort
+          }
           return {
-            events: diffed.events,
+            events: [...diffed.events, ...runEvents],
             cursor: serializeCursorState({
               repoPrs: diffed.repoPrs,
               baselinedAt: diffed.baselinedAt,
+              ...(runsReported ? { runsReported } : {}),
               consecutiveFailures: 0,
               nextRetryAtMs: nowMs() + minPollIntervalMs,
             }),
@@ -824,6 +941,7 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
             cursor: serializeCursorState({
               ...(cursorState.repoPrs ? { repoPrs: cursorState.repoPrs } : {}),
               ...(cursorState.baselinedAt ? { baselinedAt: cursorState.baselinedAt } : {}),
+              ...(cursorState.runsReported ? { runsReported: cursorState.runsReported } : {}),
               consecutiveFailures: failures,
               lastError: err instanceof Error ? err.message : String(err),
               nextRetryAtMs: nowMs() + backoffMs,

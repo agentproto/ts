@@ -27,6 +27,47 @@ function resolverFor(provider: SentinelProviderHandle) {
     slug === provider.slug ? provider : null
 }
 
+describe("sentinel auto-link: workflow dispatch", () => {
+  it("watches failed non-PR runs of the dispatched repo for the session, once", async () => {
+    const store = createSentinelStore({ persist: false })
+    const provider = createFakeSentinelProvider({ slug: LOCAL_GH_SLUG })
+    const linker = createSentinelAutoLinker({
+      store,
+      resolveProvider: resolverFor(provider),
+      autoWatchPrs: async () => true,
+      resolveSessionRepo: async () => "acme/widgets",
+      now: () => 1_000,
+    })
+
+    await linker.linkDispatchNow("sess_1", {}, {})
+    await linker.linkDispatchNow("sess_1", {}, {})
+
+    const sentinels = store.list()
+    expect(sentinels).toHaveLength(1)
+    const s = sentinels[0]!
+    expect(s.spec.match).toEqual([{ subject: "github:acme/widgets", types: ["github.workflow_run.completed"] }])
+    expect(s.spec.target).toEqual({ kind: "session", sessionId: "sess_1", urgency: "next-turn" })
+    expect(s.spec.until).toEqual({ kind: "at", ms: 1_000 + 6 * 60 * 60_000 })
+    expect(s.spec.label).toBe("auto:runs:acme/widgets")
+  })
+
+  it("an explicit -R repo wins, and opt-out / autoWatchPrs:false create nothing", async () => {
+    const store = createSentinelStore({ persist: false })
+    const provider = createFakeSentinelProvider({ slug: LOCAL_GH_SLUG })
+    const on = createSentinelAutoLinker({ store, resolveProvider: resolverFor(provider), autoWatchPrs: async () => true })
+    await on.linkDispatchNow("sess_1", {}, { sentinelAutoWatch: false })
+    expect(store.list()).toHaveLength(0)
+    await on.linkDispatchNow("sess_1", {}, {}) // no repo resolvable
+    expect(store.list()).toHaveLength(0)
+    await on.linkDispatchNow("sess_1", { repo: "acme/gadgets" }, {})
+    expect(store.list().map(x => x.spec.match[0]!.subject)).toEqual(["github:acme/gadgets"])
+
+    const off = createSentinelAutoLinker({ store, resolveProvider: resolverFor(provider), autoWatchPrs: async () => false })
+    await off.linkDispatchNow("sess_2", { repo: "acme/widgets" }, {})
+    expect(store.list()).toHaveLength(1)
+  })
+})
+
 describe("sentinel auto-link", () => {
   it("an executor-opened PR creates exactly one sentinel", async () => {
     const store = createSentinelStore({ persist: false })

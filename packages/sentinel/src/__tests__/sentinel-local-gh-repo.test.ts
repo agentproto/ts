@@ -44,9 +44,28 @@ function pr(number: number, over: Partial<FakePr> = {}): FakePr {
   }
 }
 
-function fakeGh(prs: FakePr[], calls?: string[][]): GhRunner {
+interface FakeRun {
+  databaseId: number
+  workflowName: string
+  conclusion: string | null
+  event: string
+  headBranch: string
+}
+
+function fakeGh(prs: FakePr[], calls?: string[][], runs: FakeRun[] = []): GhRunner {
   return async args => {
     calls?.push([...args])
+    if (args[0] === "run" && args[1] === "list") {
+      return JSON.stringify(
+        runs.map(r => ({
+          ...r,
+          headSha: "abc1234",
+          url: `https://github.com/${REPO}/actions/runs/${r.databaseId}`,
+          createdAt: "2026-10-05T12:00:00Z",
+          status: r.conclusion === null ? "in_progress" : "completed",
+        })),
+      )
+    }
     if (args[0] !== "api" || args[1] !== "graphql") throw new Error(`fakeGh: unexpected ${args.join(" ")}`)
     return JSON.stringify({
       data: {
@@ -135,9 +154,35 @@ describe("local-gh repo scope", () => {
     const handle = await provider.create(repoSpec(), DELIVERY)
     const first = await step(provider, handle)
     expect(first.types).toEqual([])
-    expect(calls).toHaveLength(1)
+    expect(calls.filter(c => c[0] === "api")).toHaveLength(1)
     const second = await step(provider, first.handle)
     expect(second.types).toEqual([])
+  })
+
+  it("reports a failed non-PR workflow run once; baseline runs and PR runs stay silent", async () => {
+    let now = Date.parse("2026-10-05T12:00:00Z")
+    const runs: FakeRun[] = [
+      { databaseId: 1, workflowName: "Conformance", conclusion: "failure", event: "workflow_dispatch", headBranch: "main" },
+    ]
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh([], undefined, runs), nowMs: () => now })
+    let handle = await provider.create(repoSpec(), DELIVERY)
+    const baseline = await step(provider, handle)
+    expect(baseline.types).toEqual([]) // pre-existing red is history
+    handle = baseline.handle
+
+    now += 60_000
+    runs.push(
+      { databaseId: 2, workflowName: "Conformance", conclusion: "failure", event: "workflow_dispatch", headBranch: "main" },
+      { databaseId: 3, workflowName: "CI", conclusion: "failure", event: "pull_request", headBranch: "feat" },
+      { databaseId: 4, workflowName: "CI", conclusion: "success", event: "push", headBranch: "main" },
+    )
+    const next = await step(provider, handle)
+    expect(next.types).toEqual(["github.workflow_run.completed#undefined"])
+    expect(next.events[0]!.data).toMatchObject({ runId: 2, workflow: "Conformance", branch: "main", conclusion: "failure" })
+
+    now += 60_000
+    const again = await step(provider, next.handle)
+    expect(again.types).toEqual([])
   })
 
   it("reports a new PR, draft -> ready, the CI verdict once per head, a review, and the merge", async () => {

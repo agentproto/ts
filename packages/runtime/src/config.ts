@@ -800,10 +800,10 @@ export interface SentinelConfig {
   /** Auto-watch a PR when a session opens one (`recordOpenedPr`, fed by
    *  `command_execute`'s stamper and the reconciler's tool-call and
    *  branch→PR lanes; PRs merely mentioned in a session's output are not
-   *  auto-watched). When unset, the daemon defaults to `true` only when the
-   *  `local-gh` provider is available (i.e. `gh auth status` succeeds) —
-   *  otherwise `false`, logged once. Explicitly setting this always wins
-   *  over that probe. Per-spawn opt-out: `agent_start.sentinel: false`. */
+   *  auto-watched). Also arms a failed-run watch (outside PRs) for a session
+   *  that dispatches a workflow. When unset it defaults to `true`, whatever
+   *  the `gh` auth state — only an explicit `false` turns it off. Per-spawn
+   *  opt-out: `agent_start.sentinel: false`. */
   autoWatchPrs?: boolean
   /** Urgency the auto-created PR sentinel delivers at (`fyi` | `next-turn` |
    *  `steer` | `interrupt`). Default `"next-turn"`. Read per PR, so a

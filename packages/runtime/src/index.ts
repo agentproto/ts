@@ -262,7 +262,6 @@ import { makePublicUrlResolver, setSentinelIngress, setSentinelPublicUrlSource }
 import { bindIngressRefresh, createIngressGuard, createProbeResponder, loadIngressIdentity } from "./ingress-guard.js"
 import { builtinProviderCapabilities } from "./remote-providers/registry.js"
 import { LOCAL_GH_SLUG } from "@agentproto/sentinel"
-import { AGENTPUSH_SLUG } from "@agentproto/sentinel"
 import { sentinelRoutesConfigFrom, type SentinelRoutingDeps } from "@agentproto/sentinel"
 import {
   registerSentinelCoalesceRule,
@@ -1362,7 +1361,7 @@ import { registerPresetTools } from "./preset-tools.js"
 import { createWorkspaceFs, type WorkspaceFs } from "./workspace-fs.js"
 import { DELEGATION_TOOL_NAMES } from "./role.js"
 
-import { startGhReconciler } from "./gh-runner.js"
+import { runGh, startGhReconciler } from "./gh-runner.js"
 import "./sentinel-platform.js"
 
 export type { ConversationStore, ConversationMeta, ConversationTurn } from "./conversations.js"
@@ -3115,30 +3114,13 @@ export async function createGateway(
 
   // `config.sentinel.autoWatchPrs` resolver — read fresh on every opened PR
   // (never cached), same read-per-call discipline as
-  // `resolveMessagingDefaults`. Unset in config ⇒ default true only when
-  // `local-gh` (`gh auth status` succeeds) or `agentpush` (API key set) is
-  // actually usable, else false
-  // with a one-line log so a laptop with no `gh` auth doesn't silently
-  // watch nothing without explanation.
-  let loggedNoAutoWatchDefault = false
+  // `resolveMessagingDefaults`. Unset in config ⇒ true: the default no longer
+  // depends on the `gh` auth state observed when the PR opens (or at boot). A
+  // host without a usable `gh` simply has its watch back off and report the
+  // error through `sentinel_list`; only an explicit `false` disables it.
   const resolveAutoWatchPrs = async (): Promise<boolean> => {
     const cfg = await loadConfig().catch((): { sentinel?: { autoWatchPrs?: boolean } } => ({}))
-    if (cfg.sentinel?.autoWatchPrs !== undefined) return cfg.sentinel.autoWatchPrs
-    const provider = await resolveSentinelProviderResolved(LOCAL_GH_SLUG)
-    let ok = provider ? await provider.check() : false
-    if (!ok) {
-      // agentpush (when set up) can watch PRs without a local `gh`.
-      const push = await resolveSentinelProviderResolved(AGENTPUSH_SLUG)
-      ok = push ? await push.check().catch(() => false) : false
-    }
-    if (!ok && !loggedNoAutoWatchDefault) {
-      loggedNoAutoWatchDefault = true
-      console.warn(
-        "[sentinel-autolink] local-gh unavailable (gh not authenticated?) — " +
-          "sentinel.autoWatchPrs defaults to false; set it explicitly to override.",
-      )
-    }
-    return ok
+    return cfg.sentinel?.autoWatchPrs ?? true
   }
   const resolveAutoWatchUrgency = async (): Promise<MessageUrgency> => {
     const cfg = await loadConfig().catch((): { sentinel?: { autoWatchUrgency?: unknown } } => ({}))
@@ -3163,6 +3145,18 @@ export async function createGateway(
   }
   const sentinelAutoLinker = createSentinelAutoLinker({
     store: sentinelStore,
+    // `gh workflow run` without `-R`: the repo of the session's checkout.
+    resolveSessionRepo: async id => {
+      const cwd = sessionsRef?.get(id)?.cwd
+      if (!cwd) return undefined
+      const res = await runGh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], {
+        caller: "sentinel:autolink",
+        cwd,
+        timeoutMs: 15_000,
+      })
+      const repo = res.exitCode === 0 ? res.stdout.trim() : ""
+      return repo || undefined
+    },
     resolveProvider: resolveSentinelProviderResolved,
     autoWatchPrs: resolveAutoWatchPrs,
     autoWatchUrgency: resolveAutoWatchUrgency,
@@ -3313,6 +3307,7 @@ export async function createGateway(
       }
       : {}),
     onOpenedPr: sentinelAutoLinker.onOpenedPr,
+    onWorkflowDispatched: sentinelAutoLinker.onWorkflowDispatched,
     ...(daemonConfig.sessions?.eventsDir
       ? { transcriptDir: defaultTranscriptBaseDir() }
       : {}),

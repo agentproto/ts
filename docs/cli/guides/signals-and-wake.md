@@ -95,8 +95,7 @@ labelled `auto:pr#<N>` (default PR type set, `until: subject_terminal`).
   different adapters), so concurrent or repeated links no longer create
   identical twins.
 - **Gates**, in order: `agent_start sentinel: false` for that session, then
-  `sentinel.autoWatchPrs` (unset: on only when `local-gh` or `agentpush` is
-  usable). A PR url that merely appears in a session's output is never
+  `sentinel.autoWatchPrs` (unset: on). A PR url that merely appears in a session's output is never
   auto-watched.
 - **Urgency** is `sentinel.autoWatchUrgency`, default `next-turn`.
 - **Provider** follows the auto-select order below. If the selected provider
