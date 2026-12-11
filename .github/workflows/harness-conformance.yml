@@ -7,7 +7,7 @@ name: Harness conformance
 # CLI, and the matrix says which commit and harness version the box ran).
 #
 # Scope (step 1): T0 boot, T1 one turn, T2 session, for claude-code (Haiku,
-# CLAUDE_CODE_OAUTH_TOKEN), opencode and mastracode (both OPENROUTER_API_KEY, else
+# CLAUDE_CODE_OAUTH_TOKEN), opencode and mastracode (the key follows the model prefix, else
 # skipped). The model of each lane is set in scripts/conformance/model-lists.json. It replaces the one-turn PONG smoke
 # that adapter-pin-smoke.yml used to run: there is one suite.
 #
