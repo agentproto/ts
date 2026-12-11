@@ -77,12 +77,13 @@ export const approvalsToolDoc = defineToolFamilyDoc({
           label: "Read the current state of one approval",
           args: { id: "apr_0123456789abcdef0123" },
           outcome:
-            "Returns the record (`status`, `decision`, `consumedAt`, `cancelledAt`, `supersedeBy`) or `{ error: \"approval_not_found\" }`.",
+            "Returns the record (`status`, `decision`, `consumedAt`, `cancelledAt`, `supersedeBy`), the exact pinned `payload` and its `contentSha256`, or `{ error: \"approval_not_found\" }`.",
         },
       ],
       returns:
-        "`status` (`pending`, `approved`, `denied`, `expired`, `consumed` or `cancelled`) and, once decided, `decision.decision`, `decision.channel` and `decision.decidedAt`.",
+        "`status` (`pending`, `approved`, `denied`, `expired`, `consumed` or `cancelled`) and, once decided, `decision.decision`, `decision.channel` and `decision.decidedAt`. Also `payload` (the exact content a human approves) and `contentSha256`.",
       pitfalls: [
+        "A payload over 64000 characters comes back as a cut string with `payloadTruncated: true`; `contentSha256` still covers the full payload. `approval_wait` does not carry the payload.",
         "Expiry is lazy: a pending record past its `expiresAt` reads as `expired` the next time anything looks at it.",
       ],
       aip: [7],

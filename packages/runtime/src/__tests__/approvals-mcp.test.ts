@@ -92,6 +92,8 @@ describe("Approvals MCP: model-visible tools", () => {
 
     const got = parse(await client.callTool({ name: "approval_get", arguments: { id } }))
     expect(got.id).toBe(id)
+    expect(got.payload).toEqual({ to: "a@b.invalid", amount: 10 })
+    expect(got.contentSha256).toBe(requested.payloadHash)
 
     // No model-callable tool can decide it — approve directly on the
     // engine (standing in for a human channel) before consuming.
@@ -104,6 +106,22 @@ describe("Approvals MCP: model-visible tools", () => {
       }),
     )
     expect(consumed.status).toBe("consumed")
+  })
+
+  it("approval_get cuts an oversized payload and says so, hash still covers the full one", async () => {
+    client = await connectClient()
+    const big = { text: "x".repeat(70_000) }
+    const requested = parse(
+      await client.callTool({
+        name: "approval_request",
+        arguments: { kind: "send", title: "Big", preview: {}, payload: big },
+      }),
+    )
+    const got = parse(await client.callTool({ name: "approval_get", arguments: { id: requested.id } }))
+    expect(got.payloadTruncated).toBe(true)
+    expect(typeof got.payload).toBe("string")
+    expect((got.payload as string).length).toBe(64_000)
+    expect(got.contentSha256).toBe(requested.payloadHash)
   })
 
   it("a session caller (callerSessionId) can only consume its own request", async () => {
