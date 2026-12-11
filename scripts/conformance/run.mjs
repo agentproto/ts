@@ -13,21 +13,21 @@
  *   --placement local  sessions run on this machine (debugging); same
  *                      scenarios, same result file.
  *
- * Lanes. Each lane's models come from ./models.json (one place; a repo
+ * Lanes. Each lane's models come from ./model-lists.json (one place; a repo
  * variable CONFORMANCE_MODEL_<LANE> / CONFORMANCE_ALT_MODEL_<LANE> overrides
  * it). Lanes run concurrently (one e2b box each); scenarios within a lane stay
  * serial because they share sessions and order (see RUN_ORDER).
  *   opencode     OPENROUTER_API_KEY (the model's provider prefix picks the key).
  *   claude-code  CLAUDE_CODE_OAUTH_TOKEN.
  *   mastracode   OPENROUTER_API_KEY; the print adapter, Claude models never.
- * `--free-models` swaps the opencode lane for whichever zero-priced models the
- * pinned opencode lists at that moment (on demand only, informative, unstable).
+ * `--zero-cost` swaps the opencode lane for whichever zero-priced models the
+ * pinned opencode lists at that moment (selector conformance-zero-cost; on demand only, informative, unstable).
  * A lane without its credential is reported `skipped`, never run on another key.
  *
  * Usage:
  *   node scripts/conformance/run.mjs --placement e2b|local
  *     [--adapters opencode,claude-code,mastracode] [--scenarios C10,C11 | --tiers T0,T1,T2]
- *     [--bumped opencode] [--free-models] [--base-ref origin/main] [--out conformance-result.json]
+ *     [--bumped opencode] [--zero-cost] [--base-ref origin/main] [--out conformance-result.json]
  *     [--max-cost-usd 0.25] [--lane-concurrency 3] [--bundle <dir>] [--keep-home]
  *
  * `--lane-concurrency` (env CONFORMANCE_LANE_CONCURRENCY, default 3) caps how
@@ -62,11 +62,11 @@ import {
 import { startDaemon } from "./daemon.mjs"
 import { RUN_ORDER, SCENARIO_FUNCTIONS, execWhereSessionRuns } from "./scenarios.mjs"
 import { parseAdapterSource } from "../check-adapter-pins.mjs"
-import { laneModels } from "./models.mjs"
+import { laneModels, zeroCostClause } from "./models.mjs"
 
 const execFileAsync = promisify(execFile)
 
-// Which model each lane drives lives in ./models.json (see models.mjs); a repo
+// Which model each lane drives lives in ./model-lists.json (see models.mjs); a repo
 // variable can override it per lane. No model id is written in this file.
 export const MASTRACODE_MAX_COST_USD = 1
 const BAD_ANTHROPIC_KEY = "sk-ant-api03-conformance-invalid-key-0000000000000000000000000000000000000000"
@@ -102,10 +102,10 @@ export async function mapLimit(items, limit, fn) {
 /**
  * Zero-priced models listed by the pinned opencode's refreshed catalog (from
  * `opencode models <provider> --verbose`), sorted, at most `limit`. Only used
- * by the on-demand `--free-models` run: what is free changes all the time, so
+ * by the on-demand `--zero-cost` run: which models are priced at zero changes all the time, so
  * nothing is listed in this repo, the catalog decides. Pure.
  */
-export function catalogFreeModels(verboseModels, limit = 2) {
+export function catalogZeroCostModels(verboseModels, limit = 2) {
   const lines = String(verboseModels).split("\n")
   const found = []
   for (let i = 0; i < lines.length; i++) {
@@ -145,7 +145,7 @@ function parseArgs(argv) {
     baseRef: flag("--base-ref"),
     out: resolve(flag("--out", "conformance-result.json")),
     maxCostUsd: Number(flag("--max-cost-usd", "0.25")),
-    freeModels: argv.includes("--free-models"),
+    zeroCost: argv.includes("--zero-cost"),
     laneConcurrency: Number(flag("--lane-concurrency", process.env.CONFORMANCE_LANE_CONCURRENCY ?? "3")),
     bundleDir: flag("--bundle"),
     keepHome: argv.includes("--keep-home"),
@@ -170,13 +170,13 @@ function basePinVersion(baseRef, slug, pkg) {
   }
 }
 
-async function opencodeCatalogFreeModels(env, pin, provider = "opencode") {
+async function opencodeCatalogZeroCostModels(env, pin, provider = "opencode") {
   const { stdout } = await execFileAsync("npx", ["-y", `${pin.package}@${pin.version}`, "models", provider, "--refresh", "--verbose"], {
     env,
     timeout: 180_000,
     maxBuffer: 64 * 1024 * 1024,
   })
-  return catalogFreeModels(stdout)
+  return catalogZeroCostModels(stdout)
 }
 
 /**
@@ -193,7 +193,7 @@ export function mastracodeAppDataDir(runId) {
 }
 
 /**
- * The mastracode lane: the models of ./models.json through OpenRouter (mastracode routes by the `<provider>/<id>` prefix and
+ * The mastracode lane: the models of ./model-lists.json through OpenRouter (mastracode routes by the `<provider>/<id>` prefix and
  * reads `OPENROUTER_API_KEY`); the second model is for the live switch. No
  * Claude model. `auth` is explicit, like claude-code, so the key is injected
  * deterministically instead of relying on ambient env; `passthrough` carries it
@@ -228,16 +228,17 @@ export function mastracodeLane(env = {}, models = laneModels("mastracode", env))
 }
 
 /**
- * The on-demand free-models lane (workflow_dispatch `free_models`): whichever
+ * The on-demand zero-cost lane (workflow_dispatch `zero_cost_models`): whichever
  * zero-priced models the pinned opencode lists right now. This set changes all
  * the time and the routes are rate limited per IP, so the run is informative,
  * never a gate. A Go key reaches the Go route's separate allowance.
  */
-async function opencodeFreeLane(env) {
+async function opencodeZeroCostLane(env) {
+  zeroCostClause() // the selector says what the run asks the catalog for
   const handle = await loadHandle("opencode")
   const pin = manifestCapabilities(handle).npmPin
   const goKey = env.OPENCODE_GO_API_KEY
-  const models = goKey ? await opencodeCatalogFreeModels({ ...env, OPENCODE_API_KEY: goKey }, pin, "opencode-go") : await opencodeCatalogFreeModels(env, pin)
+  const models = goKey ? await opencodeCatalogZeroCostModels({ ...env, OPENCODE_API_KEY: goKey }, pin, "opencode-go") : await opencodeCatalogZeroCostModels(env, pin)
   if (models.length === 0) return { adapter: "opencode", skip: "the pinned opencode lists no zero-priced model right now" }
   return {
     adapter: "opencode",
@@ -512,7 +513,7 @@ async function main() {
     // each pin once into the run's own npm prefix. Installs stay serial so the
     // shared prefix has no concurrent npm writers.
     const lanes = await mapLimit(args.adapters, args.laneConcurrency, (slug) =>
-      buildLane(slug, baseEnv, { freeModels: args.freeModels }).catch((error) => ({ adapter: slug, skip: `lane setup failed: ${firstErrorLine(error.message)}` })),
+      buildLane(slug, baseEnv, { zeroCost: args.zeroCost }).catch((error) => ({ adapter: slug, skip: `lane setup failed: ${firstErrorLine(error.message)}` })),
     )
     if (args.placement === "local") {
       for (const lane of lanes) {
@@ -574,8 +575,8 @@ async function main() {
   result.gate = { ...gateVerdict(result.cells, args.bumped), bumped: args.bumped }
   validateResult(result)
   writeFileSync(args.out, `${JSON.stringify(result, null, 2)}\n`)
-  const note = args.freeModels
-    ? "\n> Free models run (on demand). The set of free models changes all the time and their routes are rate limited: treat this result as unstable and informative, never as a gate.\n"
+  const note = args.zeroCost
+    ? "\n> Zero-cost models run (on demand). The set of zero-cost models changes all the time and their routes are rate limited: treat this result as unstable and informative, never as a gate.\n"
     : ""
   const md = renderMatrix(result) + note
   console.log(md)

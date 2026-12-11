@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { closure } from "./bundle.mjs"
-import { laneModels, loadModelConfig } from "./models.mjs"
-import { catalogFreeModels, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
+import { laneModels, loadModelLists, zeroCostClause } from "./models.mjs"
+import { catalogZeroCostModels, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
 import { capOpenRouterOutput } from "./mastracode-openrouter-cap.mjs"
 import { firstErrorLine } from "./contract.mjs"
 import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
@@ -107,9 +107,9 @@ test("model ids compare across provider prefixes and routes", () => {
 test("the on-demand free-models run lists only zero-priced models the pinned catalog reports, sorted, capped", () => {
   const block = (id, input, status = "active") => `${id}\n${JSON.stringify({ id, status, cost: { input, output: input } }, null, 2)}\n`
   const listing = [block("p/zeta", 0), block("p/alpha", 0), block("p/paid-model", 3), block("p/old", 0, "deprecated"), block("p/mid", 0)].join("")
-  assert.deepEqual(catalogFreeModels(listing), ["p/alpha", "p/mid"])
-  assert.deepEqual(catalogFreeModels(listing, 5), ["p/alpha", "p/mid", "p/zeta"])
-  assert.deepEqual(catalogFreeModels(block("p/paid-model", 3)), [])
+  assert.deepEqual(catalogZeroCostModels(listing), ["p/alpha", "p/mid"])
+  assert.deepEqual(catalogZeroCostModels(listing, 5), ["p/alpha", "p/mid", "p/zeta"])
+  assert.deepEqual(catalogZeroCostModels(block("p/paid-model", 3)), [])
 })
 
 test("mapLimit preserves input order and never exceeds its concurrency cap", async () => {
@@ -234,17 +234,18 @@ test("posture evidence lists tool calls, permission requests and the session mod
   assert.equal(e.session.postureEnforcement, "spawn-config")
 })
 
-test("lane models come from models.json, a repo variable overrides one lane, and no lane id says free", () => {
-  const config = { lanes: { opencode: { model: "a/b", altModel: "a/c" }, "claude-code": { model: "x" } } }
-  assert.deepEqual(laneModels("opencode", {}, config), { model: "a/b", altModel: "a/c" })
-  assert.deepEqual(laneModels("claude-code", {}, config), { model: "x", altModel: null })
-  assert.deepEqual(laneModels("claude-code", { CONFORMANCE_MODEL_CLAUDE_CODE: "y", CONFORMANCE_ALT_MODEL_CLAUDE_CODE: "z" }, config), { model: "y", altModel: "z" })
-  assert.deepEqual(laneModels("opencode", { CONFORMANCE_MODEL_OPENCODE: "" }, config), { model: "a/b", altModel: "a/c" })
-  assert.throws(() => laneModels("nope", {}, config), /no model configured/)
-  const real = loadModelConfig()
+test("lane models are AIP-43 selector pins, a repo variable overrides one lane, and no id says whether it is free", () => {
+  const doc = { lists: [{ id: "conformance-opencode", family: "model", ids: ["a/b", "a/c"] }, { id: "conformance-claude-code", family: "model", ids: ["x"] }] }
+  assert.deepEqual(laneModels("opencode", {}, doc), { model: "a/b", altModel: "a/c" })
+  assert.deepEqual(laneModels("claude-code", {}, doc), { model: "x", altModel: null })
+  assert.deepEqual(laneModels("claude-code", { CONFORMANCE_MODEL_CLAUDE_CODE: "y", CONFORMANCE_ALT_MODEL_CLAUDE_CODE: "z" }, doc), { model: "y", altModel: "z" })
+  assert.deepEqual(laneModels("opencode", { CONFORMANCE_MODEL_OPENCODE: "" }, doc), { model: "a/b", altModel: "a/c" })
+  assert.throws(() => laneModels("nope", {}, doc), /no model for lane nope/)
+  const real = loadModelLists()
   for (const lane of ["opencode", "claude-code", "mastracode"]) {
     const m = laneModels(lane, {}, real)
-    assert.ok(m.model && m.altModel && m.model !== m.altModel, lane)
-    assert.ok(!/free/i.test(`${m.model} ${m.altModel}`), `${lane} model ids must not say whether they are free`)
+    assert.ok(m.model && m.model !== m.altModel, lane)
+    assert.ok(!/free/i.test(`${m.model} ${m.altModel}`), `${lane}: a model id must not say whether it is free`)
   }
+  assert.deepEqual(zeroCostClause(real), { kind: "tag", value: "price:zero" })
 })

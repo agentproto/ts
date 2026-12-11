@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "$comment": "Saved selectors of family \"model\" (AIP-43 saved selectors, the same document as ~/.agentproto/model-lists.json). Each lane has one selector `conformance-<lane>`: ids[0] is the model the lane drives, ids[1] the model of its live-switch scenario. A repo variable CONFORMANCE_MODEL_<LANE> / CONFORMANCE_ALT_MODEL_<LANE> overrides one lane for one run. `conformance-zero-cost` is read only by the manual zero-cost run, which asks the pinned opencode catalog for the models priced at zero at that moment. The opencode lane's provider prefix says which secret funds it (opencode-go: OPENCODE_GO_API_KEY, openrouter: OPENROUTER_API_KEY).",
+  "lists": [
+    {
+      "id": "conformance-opencode",
+      "family": "model",
+      "label": "Conformance lane: opencode",
+      "ids": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "order": "listed",
+      "rotation": "priority"
+    },
+    {
+      "id": "conformance-claude-code",
+      "family": "model",
+      "label": "Conformance lane: claude-code",
+      "ids": [
+        "claude-haiku-5-5",
+        "claude-sonnet-5-5"
+      ],
+      "order": "listed",
+      "rotation": "priority"
+    },
+    {
+      "id": "conformance-mastracode",
+      "family": "model",
+      "label": "Conformance lane: mastracode",
+      "ids": [
+        "openrouter/qwen/qwen3.7-flash",
+        "openrouter/qwen/qwen3-coder-30b-a3b-instruct"
+      ],
+      "order": "listed",
+      "rotation": "priority"
+    },
+    {
+      "id": "conformance-zero-cost",
+      "family": "model",
+      "label": "Zero-cost models (manual run only)",
+      "include": [
+        {
+          "kind": "tag",
+          "value": "price:zero"
+        }
+      ]
+    }
+  ]
+}

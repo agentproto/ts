@@ -8,7 +8,7 @@ name: Harness conformance
 #
 # Scope (step 1): T0 boot, T1 one turn, T2 session, for claude-code (Haiku,
 # CLAUDE_CODE_OAUTH_TOKEN), opencode and mastracode (both OPENROUTER_API_KEY, else
-# skipped). The model of each lane is set in scripts/conformance/models.json. It replaces the one-turn PONG smoke
+# skipped). The model of each lane is set in scripts/conformance/model-lists.json. It replaces the one-turn PONG smoke
 # that adapter-pin-smoke.yml used to run: there is one suite.
 #
 # Each adapter is a lane with its own e2b box and isolated cwd/sessions; the
@@ -45,8 +45,8 @@ on:
         description: "Comma separated scenario ids (empty = T0, T1, T2)"
         required: false
         default: ""
-      free_models:
-        description: "Also run the on-demand free-models lane (the zero-priced models the pinned opencode lists right now). Unstable by nature, never blocking."
+      zero_cost_models:
+        description: "Also run the on-demand zero-cost lane (the models priced at zero in the pinned opencode catalog right now). The set changes all the time; unstable by nature, never blocking."
         type: boolean
         default: false
 
@@ -153,9 +153,12 @@ jobs:
           SCENARIOS: ${{ inputs.scenarios }}
           E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # opencode and mastracode lanes: models through OpenRouter. Unset: skipped.
+          # The secret that funds a lane's model follows the model's provider
+          # prefix (opencode-go: the Go key, openrouter: the OpenRouter key).
+          # No key: the lane is skipped.
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          # Models come from scripts/conformance/models.json; a repo variable
+          # Models come from scripts/conformance/model-lists.json; a repo variable
           # overrides one lane for every run (unset: the file's entry).
           CONFORMANCE_MODEL_OPENCODE: ${{ vars.CONFORMANCE_MODEL_OPENCODE }}
           CONFORMANCE_ALT_MODEL_OPENCODE: ${{ vars.CONFORMANCE_ALT_MODEL_OPENCODE }}
@@ -182,13 +185,13 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  conformance-free-models:
-    name: Free models (on demand, not a gate)
+  conformance-zero-cost-models:
+    name: Zero-cost models (on demand, not a gate)
     needs: plan
     continue-on-error: true
     # Secrets are not exposed to fork PRs: the suite cannot boot a box there.
     # Only on a manual dispatch that asks for it. Never part of the gate.
-    if: github.event_name == 'workflow_dispatch' && inputs.free_models
+    if: github.event_name == 'workflow_dispatch' && inputs.zero_cost_models
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -222,7 +225,7 @@ jobs:
           # One box per adapter lane; lanes run concurrently up to this cap.
           CONFORMANCE_LANE_CONCURRENCY: "3"
         run: |
-          ARGS=(--placement e2b --adapters opencode --free-models --base-ref origin/main --out conformance-free-models-result.json)
+          ARGS=(--placement e2b --adapters opencode --zero-cost --base-ref origin/main --out conformance-zero-cost-models-result.json)
           git fetch --no-tags --depth=1 origin main
           node scripts/conformance/run.mjs "${ARGS[@]}"
 
@@ -230,8 +233,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: conformance-free-models-result
-          path: conformance-free-models-result.json
+          name: conformance-zero-cost-models-result
+          path: conformance-zero-cost-models-result.json
           if-no-files-found: warn
           retention-days: 30
 
