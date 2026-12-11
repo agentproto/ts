@@ -20,6 +20,15 @@
 import type { LLMPricing } from "./catalog.js"
 
 export const OPENCODE_ZEN_ROUTES: Record<string, LLMPricing> = {
+  "opencode/amazon-ergo-1.0": {
+    inputPer1M: 1.1,
+    outputPer1M: 3.3,
+    cacheReadMultiplier: 0.03,
+    cacheWriteMultiplier: 1.25,
+    addedAt: "2026-12-01",
+    vendor: "opencode",
+    provider: "opencode",
+  },
   "opencode/big-pickle": {
     inputPer1M: 0,
     outputPer1M: 0,
@@ -126,15 +135,6 @@ export const OPENCODE_ZEN_ROUTES: Record<string, LLMPricing> = {
     vendor: "anthropic",
     provider: "opencode",
   },
-  "opencode/claude-sonnet-4-5": {
-    inputPer1M: 3,
-    outputPer1M: 15,
-    cacheReadMultiplier: 0.1,
-    cacheWriteMultiplier: 1.25,
-    addedAt: "2025-09-29",
-    vendor: "anthropic",
-    provider: "opencode",
-  },
   "opencode/claude-sonnet-4-6": {
     inputPer1M: 3,
     outputPer1M: 15,
@@ -193,10 +193,10 @@ export const OPENCODE_ZEN_ROUTES: Record<string, LLMPricing> = {
     vendor: "deepseek",
     provider: "opencode",
   },
-  "opencode/flint-40b-free": {
+  "opencode/flint-v1.1-free": {
     inputPer1M: 0,
     outputPer1M: 0,
-    addedAt: "2026-10-21",
+    addedAt: "2026-12-02",
     vendor: "opencode",
     provider: "opencode",
   },
@@ -617,6 +617,13 @@ export const OPENCODE_ZEN_ROUTES: Record<string, LLMPricing> = {
     vendor: "opencode",
     provider: "opencode",
   },
+  "opencode/muse-ember-1.1-free": {
+    inputPer1M: 0,
+    outputPer1M: 0,
+    addedAt: "2026-12-08",
+    vendor: "opencode",
+    provider: "opencode",
+  },
   "opencode/muse-spark-1.2": {
     inputPer1M: 1.25,
     outputPer1M: 4.25,
@@ -691,6 +698,15 @@ export const OPENCODE_ZEN_ROUTES: Record<string, LLMPricing> = {
     vendor: "qwen",
     provider: "opencode",
   },
+  "opencode/qwen3.8-omni-flash": {
+    inputPer1M: 0.113,
+    outputPer1M: 0.382,
+    cacheReadMultiplier: 0.123894,
+    cacheWriteMultiplier: 1,
+    addedAt: "2026-09-17",
+    vendor: "qwen",
+    provider: "opencode",
+  },
   "opencode/seaglass-alpha-free": {
     inputPer1M: 0,
     outputPer1M: 0,
@@ -709,13 +725,6 @@ export const OPENCODE_ZEN_ROUTES: Record<string, LLMPricing> = {
     inputPer1M: 0,
     outputPer1M: 0,
     addedAt: "2026-11-18",
-    vendor: "opencode",
-    provider: "opencode",
-  },
-  "opencode/tinsel-alpha-free": {
-    inputPer1M: 0,
-    outputPer1M: 0,
-    addedAt: "2026-12-04",
     vendor: "opencode",
     provider: "opencode",
   },
@@ -742,7 +751,6 @@ export const OPENCODE_ZEN_ANTHROPIC_MODELS: readonly string[] = [
   "claude-opus-4-8",
   "claude-opus-5",
   "claude-opus-5-5",
-  "claude-sonnet-4-5",
   "claude-sonnet-4-6",
   "claude-sonnet-5",
   "claude-sonnet-5-5",

@@ -18,6 +18,37 @@ const x = defineSecrets({
 })
 ```
 
+## `secrets/v2`
+
+A manifest opts into the newer schema by declaring `schema: secrets/v2` in its
+frontmatter. v2 adds a typed `egress` block per secret (origins, methods, paths,
+header `locations`, `sign`/`parts` for composite credentials), a top-level
+`egressPolicy`, and `kind: composite`. It still never holds a value: any
+value-carrying field name (`value`, `plaintext`, `ciphertext`, `secret`, `data`,
+`key`, `token`) is refused at every depth. A v1 manifest is unchanged, and cannot
+carry `egress`, `egressPolicy` or `kind: composite` without the v2 declaration.
+
+```ts
+import { parseSecretsV2Manifest } from "@agentproto/secrets/v2"
+
+const { frontmatter, body } = parseSecretsV2Manifest(source)
+```
+
+An `egress` secret with no `metadata.bindings.env` is **blind-only**: a host must
+never deliver its value as an environment variable.
+
+## `@agentproto/secrets/broker`
+
+The transport-neutral broker contract: the `Broker` interface (admin plus agent
+planes), `BrokerError`, and the access-request types. Nothing in it carries a
+real value. A concrete transport lives in its own package, e.g.
+[`@agentproto/secrets-broker-local`](../secrets-broker-local) for the local
+unix-socket broker daemon.
+
+```ts
+import { BrokerError, type Broker } from "@agentproto/secrets/broker"
+```
+
 ## `capture` — vault a CLI's own OAuth login locally
 
 `agentproto-secrets capture [--provider <recipe>] [--vault-dir <dir>]` reads a
@@ -51,6 +82,12 @@ guard and handle each with one switch case:
 | `file` | a file written into the workspace |
 | `egress-substitute` | a `$$SECRET[NAME]$$` placeholder substituted on egress |
 | `mcp-header` | an HTTP **auth header** on an MCP server's transport |
+
+`EgressSubstituteExposure` also carries optional `intendedProviders`: the egress
+provider ids this secret may be sent to. `@agentproto/egress`'s
+`proxyEgressRequest` enforces it when the host wires the matching
+`intendedProviders` option (opt-in per host); a placeholder aimed at any other
+upstream is refused.
 
 ```ts
 import { isExposureKind, type SecretExposure } from "@agentproto/secrets/exposure"

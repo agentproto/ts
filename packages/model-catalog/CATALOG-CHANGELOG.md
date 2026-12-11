@@ -784,3 +784,27 @@ for that.
 
 ### llm:huggingface
 - Added: deepseek-ai/DeepSeek-V3-0324
+
+## 2026-12-11
+
+### llm:openrouter
+- Added: amazon/ergo-1.0:tee, google/gemini-3.1-flash-lite-image:batch, google/gemini-nano-banana-2.1:batch, google/gemini-nano-banana-3, google/gemma-4-26b-a4b-it:tee, google/gemma-4-31b-it:tee, qwen/qwen3.5-27b:tee, qwen/qwen3.6-27b:tee, qwen/qwen3.8-27b:tee, qwen/qwen4-35b-a3b:tee, thinkingmachines/inkling-2-mini:tee, z-ai/glm-5.1:tee
+- Removed: amazon/nova-premier-v1, tencent/hy3, tencent/hy4-preview
+
+### llm:requesty
+- Added: google/gemini-nano-banana-2.1, google/gemini-nano-banana-3, meta/muse-ember-1.1, together/step-5, vertex/gemini-nano-banana-2.1, vertex/gemini-nano-banana-3
+- Removed: together/deepseek-v4-pro-0813
+
+### llm:opencode-go
+- Added: opencode-go/muse-ember-1.1-free
+
+### llm:opencode-zen
+- Added: opencode/amazon-ergo-1.0, opencode/flint-v1.1-free, opencode/muse-ember-1.1-free, opencode/qwen3.8-omni-flash
+- Removed: opencode/claude-sonnet-4-5, opencode/flint-40b-free, opencode/tinsel-alpha-free
+
+### llm:huggingface
+- Added: Qwen/Qwen3.8-Flash-Next
+- Removed: XiaomiMiMo/MiMo-V2.6-Flash-MOPD
+
+### image:openrouter
+- Added: google/gemini-3.1-flash-lite-image:batch, google/gemini-nano-banana-2.1:batch, google/gemini-nano-banana-3, openai/gpt-image-2.5-flare:batch, openai/gpt-image-2.5-sunburst:batch, openai/gpt-image-2.6-flare:batch, openai/gpt-image-2.6-sunburst:batch, x-ai/grok-imagine-image-2.0:batch

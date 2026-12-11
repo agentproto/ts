@@ -77,14 +77,15 @@ export function summarizeTurn(records) {
   const errors = records.filter((r) => r.kind === "error")
   const usage = records.filter((r) => r.kind === "usage_update" || r.kind === "usage_snapshot")
   const models = usage.map((r) => r.model).filter(Boolean)
-  // A protocol arm reports its CLI's own stderr alongside the exit message
-  // (print-arm.ts attaches it as error.data.stderr); put it first so
-  // firstErrorLine surfaces the real cause instead of "exited with code 1".
+  // Preserve stderr for retry classification. Put a structured provider error
+  // before stderr progress messages, unless the protocol only has an exit code.
   const errorText = errors
     .map((e) => {
       const message = e.error?.message ?? e.message ?? JSON.stringify(e.error ?? e)
       const stderr = typeof e.error?.data?.stderr === "string" ? e.error.data.stderr : ""
-      return stderr ? `${stderr}\n${message}` : message
+      if (!stderr) return message
+      if (/^(?:\w+ exited with code \d+|Unknown error)$/.test(message)) return `${stderr}\n${message}`
+      return `Error: ${message}\n${stderr}`
     })
     .join("\n")
   return {

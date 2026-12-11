@@ -1,6 +1,87 @@
 {
   "data": [
     {
+      "id": "google/gemini-nano-banana-3",
+      "canonical_slug": "google/gemini-nano-banana-3-20261208",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "Google: Nano Banana 3",
+      "created": 1796749366,
+      "description": "Nano Banana 3 (Gemini Nano Banana 3) is Google's image generation and editing model, succeeding Nano Banana 2.1. It accepts text and image inputs and returns images with optional text....",
+      "context_length": 131072,
+      "architecture": {
+        "modality": "text+image->text+image",
+        "input_modalities": [
+          "image",
+          "text"
+        ],
+        "output_modalities": [
+          "image",
+          "text"
+        ],
+        "tokenizer": "Gemini",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0.0000015",
+        "completion": "0.0000075",
+        "image_output": "0.00003",
+        "web_search": "0.014"
+      },
+      "top_provider": {
+        "context_length": 131072,
+        "max_completion_tokens": 65536,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "include_reasoning",
+        "max_tokens",
+        "reasoning",
+        "reasoning_effort",
+        "seed",
+        "temperature",
+        "tool_choice",
+        "tools",
+        "top_p"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/google/gemini-nano-banana-3-20261208/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/chat/completions",
+        "/api/v1/completions",
+        "/api/v1/messages",
+        "/api/v1/responses",
+        "/api/v1/images"
+      ],
+      "benchmarks": {
+        "design_arena": [
+          {
+            "arena": "models",
+            "category": "image",
+            "elo": 1380,
+            "win_rate": 63.1,
+            "rank": 3
+          }
+        ]
+      },
+      "reasoning": {
+        "mandatory": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "high",
+          "minimal",
+          "none"
+        ],
+        "default_effort": "minimal"
+      }
+    },
+    {
       "id": "recraft/recraft-v2",
       "canonical_slug": "recraft/recraft-v2-20261203",
       "hugging_face_id": null,
@@ -145,14 +226,14 @@
             "arena": "models",
             "category": "image",
             "elo": 1378,
-            "win_rate": 56.6,
-            "rank": 3
+            "win_rate": 56.7,
+            "rank": 4
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1324,
-            "win_rate": 60.9,
+            "elo": 1327,
+            "win_rate": 61.3,
             "rank": 3
           }
         ]
@@ -211,15 +292,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1403,
-            "win_rate": 59.9,
+            "elo": 1401,
+            "win_rate": 59.8,
             "rank": 2
           },
           {
             "arena": "models",
             "category": "imageediting",
             "elo": 1343,
-            "win_rate": 63.6,
+            "win_rate": 63.4,
             "rank": 1
           }
         ]
@@ -514,6 +595,57 @@
       ]
     },
     {
+      "id": "openai/gpt-image-2.6-sunburst:batch",
+      "canonical_slug": "openai/gpt-image-2.6-sunburst-20261104",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "OpenAI: GPT Image 2.6 Sunburst (batch)",
+      "created": 1793835357,
+      "description": "GPT Image 2.6 Sunburst is OpenAI's image generation and editing model optimized for detail: dense compositions, text-heavy layouts, and edits that keep details consistent from one edit to the next...",
+      "context_length": 400000,
+      "architecture": {
+        "modality": "text+image->image",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "output_modalities": [
+          "image"
+        ],
+        "tokenizer": "GPT",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.000004",
+        "image_output": "0.000015",
+        "input_cache_read": "0.000001",
+        "input_cache_write": "0.000005"
+      },
+      "top_provider": {
+        "context_length": 400000,
+        "max_completion_tokens": 360000,
+        "is_moderated": true
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "response_format",
+        "seed",
+        "structured_outputs"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/openai/gpt-image-2.6-sunburst-20261104/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/batches"
+      ]
+    },
+    {
       "id": "openai/gpt-image-2.6-flare",
       "canonical_slug": "openai/gpt-image-2.6-flare-20261104",
       "hugging_face_id": null,
@@ -562,6 +694,57 @@
       },
       "endpoints": [
         "/api/v1/images"
+      ]
+    },
+    {
+      "id": "openai/gpt-image-2.6-flare:batch",
+      "canonical_slug": "openai/gpt-image-2.6-flare-20261104",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "OpenAI: GPT Image 2.6 Flare (batch)",
+      "created": 1793835351,
+      "description": "GPT Image 2.6 Flare is OpenAI's image generation and editing model optimized for speed: fast iteration and interactive text-to-image and image-to-image workflows, generating about 50% faster than GPT Image 2.5....",
+      "context_length": 400000,
+      "architecture": {
+        "modality": "text+image->image",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "output_modalities": [
+          "image"
+        ],
+        "tokenizer": "GPT",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.000004",
+        "image_output": "0.000015",
+        "input_cache_read": "0.000001",
+        "input_cache_write": "0.000005"
+      },
+      "top_provider": {
+        "context_length": 400000,
+        "max_completion_tokens": 360000,
+        "is_moderated": true
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "response_format",
+        "seed",
+        "structured_outputs"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/openai/gpt-image-2.6-flare-20261104/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/batches"
       ]
     },
     {
@@ -902,6 +1085,76 @@
       }
     },
     {
+      "id": "google/gemini-nano-banana-2.1:batch",
+      "canonical_slug": "google/gemini-nano-banana-2.1-20261006",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "Google: Nano Banana 2.1 (batch)",
+      "created": 1791300825,
+      "description": "Nano Banana 2.1 (Gemini Nano Banana 2.1) is Google's image generation and editing model on the Flash tier, succeeding Nano Banana 2 and Nano Banana Pro. It improves product recontextualization,...",
+      "context_length": 65536,
+      "architecture": {
+        "modality": "text+image->text+image",
+        "input_modalities": [
+          "image",
+          "text"
+        ],
+        "output_modalities": [
+          "image",
+          "text"
+        ],
+        "tokenizer": "Gemini",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0.00000075",
+        "completion": "0.00000375",
+        "image_output": "0.000015",
+        "web_search": "0.014",
+        "input_cache_read": "0.000000075",
+        "input_cache_write": "0"
+      },
+      "top_provider": {
+        "context_length": 65536,
+        "max_completion_tokens": 58982,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "include_reasoning",
+        "max_tokens",
+        "reasoning",
+        "reasoning_effort",
+        "response_format",
+        "seed",
+        "structured_outputs",
+        "temperature",
+        "tool_choice",
+        "tools",
+        "top_p"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/google/gemini-nano-banana-2.1-20261006/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/batches"
+      ],
+      "reasoning": {
+        "mandatory": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "high",
+          "minimal",
+          "none"
+        ],
+        "default_effort": "minimal"
+      }
+    },
+    {
       "id": "tencent/hy-image-v3.5-preview",
       "canonical_slug": "tencent/hy-image-v3.5-preview-20260922",
       "hugging_face_id": null,
@@ -1139,6 +1392,57 @@
       ]
     },
     {
+      "id": "openai/gpt-image-2.5-sunburst:batch",
+      "canonical_slug": "openai/gpt-image-2.5-sunburst-20260908",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "OpenAI: GPT Image 2.5 Sunburst (batch)",
+      "created": 1788916368,
+      "description": "GPT Image 2.5 Sunburst is an image generation and editing model from OpenAI, positioned as the precision-oriented tier of the GPT Image 2.5 series. It is suited to detailed creative...",
+      "context_length": 400000,
+      "architecture": {
+        "modality": "text+image->image",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "output_modalities": [
+          "image"
+        ],
+        "tokenizer": "GPT",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.000004",
+        "image_output": "0.000015",
+        "input_cache_read": "0.000001",
+        "input_cache_write": "0.000004"
+      },
+      "top_provider": {
+        "context_length": 400000,
+        "max_completion_tokens": 360000,
+        "is_moderated": true
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "response_format",
+        "seed",
+        "structured_outputs"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/openai/gpt-image-2.5-sunburst-20260908/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/batches"
+      ]
+    },
+    {
       "id": "openai/gpt-image-2.5-flare",
       "canonical_slug": "openai/gpt-image-2.5-flare-20260908",
       "hugging_face_id": null,
@@ -1186,6 +1490,57 @@
       },
       "endpoints": [
         "/api/v1/images"
+      ]
+    },
+    {
+      "id": "openai/gpt-image-2.5-flare:batch",
+      "canonical_slug": "openai/gpt-image-2.5-flare-20260908",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "OpenAI: GPT Image 2.5 Flare (batch)",
+      "created": 1788916350,
+      "description": "GPT Image 2.5 Flare is an image generation and editing model from OpenAI, positioned as the speed-oriented tier of the GPT Image 2.5 series. It is suited to high-volume everyday...",
+      "context_length": 400000,
+      "architecture": {
+        "modality": "text+image->image",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "output_modalities": [
+          "image"
+        ],
+        "tokenizer": "GPT",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.000004",
+        "image_output": "0.000015",
+        "input_cache_read": "0.000001",
+        "input_cache_write": "0.000004"
+      },
+      "top_provider": {
+        "context_length": 400000,
+        "max_completion_tokens": 360000,
+        "is_moderated": true
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "response_format",
+        "seed",
+        "structured_outputs"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/openai/gpt-image-2.5-flare-20260908/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/batches"
       ]
     },
     {
@@ -1248,15 +1603,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1365,
-            "win_rate": 58.2,
-            "rank": 4
+            "elo": 1364,
+            "win_rate": 58.1,
+            "rank": 5
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1274,
-            "win_rate": 51.3,
+            "elo": 1272,
+            "win_rate": 51.1,
             "rank": 6
           },
           {
@@ -1329,15 +1684,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1350,
-            "win_rate": 57.2,
-            "rank": 5
+            "elo": 1349,
+            "win_rate": 57.1,
+            "rank": 6
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1283,
-            "win_rate": 55.8,
+            "elo": 1282,
+            "win_rate": 55.7,
             "rank": 4
           },
           {
@@ -1745,6 +2100,60 @@
       ]
     },
     {
+      "id": "x-ai/grok-imagine-image-2.0:batch",
+      "canonical_slug": "x-ai/grok-imagine-image-2.0-20260811",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "xAI: Grok Imagine Image 2.0 (batch)",
+      "created": 1786486044,
+      "description": "Grok Imagine Image 2.0 is an image generation and editing model from xAI. It is suited for creating images from text prompts and editing images from references, with low and...",
+      "context_length": 65536,
+      "architecture": {
+        "modality": "text+image->image",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "output_modalities": [
+          "image"
+        ],
+        "tokenizer": "Grok",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0",
+        "image": "0.01",
+        "image_token": "0.00000958083832335329",
+        "image_output": "0.00000958083832335329"
+      },
+      "top_provider": {
+        "context_length": 65536,
+        "max_completion_tokens": 58982,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "logprobs",
+        "max_tokens",
+        "response_format",
+        "seed",
+        "temperature",
+        "top_logprobs",
+        "top_p"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/x-ai/grok-imagine-image-2.0-20260811/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/batches"
+      ]
+    },
+    {
       "id": "qwen/qwen-image-3",
       "canonical_slug": "qwen/qwen-image-3-20260805",
       "hugging_face_id": null,
@@ -2055,6 +2464,73 @@
       }
     },
     {
+      "id": "google/gemini-3.1-flash-lite-image:batch",
+      "canonical_slug": "google/gemini-3.1-flash-lite-image-20260630",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "Google: Nano Banana 2 Lite (Gemini 3.1 Flash Lite Image) (batch)",
+      "created": 1782837225,
+      "description": "Nano Banana 2 Lite (Gemini 3.1 Flash Lite Image) is Google's fastest, most cost-efficient Gemini image model, built for high-velocity developer pipelines and rapid-fire visual exploration. It delivers text-to-image generation...",
+      "context_length": 65536,
+      "architecture": {
+        "modality": "text+image->text+image",
+        "input_modalities": [
+          "image",
+          "text"
+        ],
+        "output_modalities": [
+          "image",
+          "text"
+        ],
+        "tokenizer": "Gemini",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0.000000125",
+        "completion": "0.00000075",
+        "image_output": "0.000015",
+        "web_search": "0.014",
+        "input_cache_read": "0.0000000125",
+        "input_cache_write": "0"
+      },
+      "top_provider": {
+        "context_length": 65536,
+        "max_completion_tokens": 58982,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "include_reasoning",
+        "max_tokens",
+        "reasoning",
+        "reasoning_effort",
+        "response_format",
+        "seed",
+        "temperature",
+        "top_p"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": "2025-01-01",
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/google/gemini-3.1-flash-lite-image-20260630/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/batches"
+      ],
+      "reasoning": {
+        "mandatory": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "high",
+          "minimal",
+          "none"
+        ],
+        "default_effort": "minimal"
+      }
+    },
+    {
       "id": "openai/gpt-image-2",
       "canonical_slug": "openai/gpt-image-2",
       "hugging_face_id": null,
@@ -2312,7 +2788,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1404,
+            "elo": 1403,
             "win_rate": 67.9,
             "rank": 1
           },
@@ -3107,7 +3583,7 @@
             "category": "image",
             "elo": 1319,
             "win_rate": 65.1,
-            "rank": 6
+            "rank": 7
           },
           {
             "arena": "models",
@@ -3288,9 +3764,9 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1107,
+            "elo": 1106,
             "win_rate": 38.6,
-            "rank": 14
+            "rank": 15
           },
           {
             "arena": "models",
@@ -3476,9 +3952,9 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1243,
-            "win_rate": 54.7,
-            "rank": 9
+            "elo": 1242,
+            "win_rate": 54.6,
+            "rank": 10
           },
           {
             "arena": "models",
@@ -3551,9 +4027,9 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1239,
+            "elo": 1238,
             "win_rate": 49,
-            "rank": 10
+            "rank": 11
           },
           {
             "arena": "models",
@@ -3565,7 +4041,7 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1160,
+            "elo": 1161,
             "win_rate": 46.5,
             "rank": 8
           }
@@ -3655,7 +4131,7 @@
             "category": "image",
             "elo": 1286,
             "win_rate": 62.1,
-            "rank": 7
+            "rank": 8
           },
           {
             "arena": "models",
@@ -3758,7 +4234,7 @@
             "category": "image",
             "elo": 1234,
             "win_rate": 53.9,
-            "rank": 11
+            "rank": 12
           },
           {
             "arena": "models",
@@ -3852,9 +4328,9 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1229,
+            "elo": 1228,
             "win_rate": 55.6,
-            "rank": 12
+            "rank": 13
           },
           {
             "arena": "models",
@@ -4091,7 +4567,7 @@
       ]
     }
   ],
-  "total_count": 70,
+  "total_count": 78,
   "links": {
     "next": null
   }

@@ -42,6 +42,12 @@ const result = await proxyEgressRequest({
   },
   providers: COMMON_EGRESS_PROVIDERS,
   resolver: async (name) => yourVault.lookup(guildId, name),
+  // Optional hardening: bind each secret to the upstreams and headers it may use.
+  intendedProviders: async (name) => yourVault.providersFor(guildId, name),
+  locations: async (name) => yourVault.locationsFor(guildId, name),
+  requireIntendedProviders: true,
+  onDenied: ({ name, providerId }) =>
+    yourAudit.denied({ guildId, secretName: name, providerId }),
 })
 
 const upstream = await fetch(result.url, {
@@ -58,11 +64,30 @@ for (const r of result.substitutions) {
 return upstream
 ```
 
+### Hardening the proxy
+
+`proxyEgressRequest` takes two optional per-secret lookups so a compromised agent
+cannot replay a placeholder where it does not belong:
+
+- **`intendedProviders(name)`** — the upstream provider ids the secret may be
+  sent to. A placeholder aimed anywhere else is refused (fail-closed,
+  `provider_not_allowed`) before its value is resolved. Secrets that declare
+  none keep the legacy permissive behavior unless `requireIntendedProviders` is
+  set, which refuses them too.
+- **`locations(name)`** — the header names (case-insensitive) the placeholder may
+  appear in. A placeholder in any other header is refused (`location_not_allowed`),
+  and a second occurrence in the whole request is refused
+  (`too_many_occurrences`), both before any value is resolved. Secrets that
+  declare no locations keep the legacy behavior (any header, any number).
+
+`onDenied` is called before either refusal with the placeholder name and provider
+id only — never the resolved value.
+
 ## Modules
 
 - **`./modes`** — `EgressModeRegistry` + `DEFAULT_EGRESS_MODES`
 - **`./providers`** — `EgressProvider` + `COMMON_EGRESS_PROVIDERS` (openai, anthropic) + `composeEgressProviders` for extending
-- **`./proxy`** — `proxyEgressRequest` + `EgressError`
+- **`./proxy`** — `proxyEgressRequest` + `EgressError` (codes include `provider_not_allowed`, `location_not_allowed` and `too_many_occurrences`)
 
 ## Related
 

@@ -71,9 +71,21 @@
     "hash": "e8c8659d2f21bb7d62d2f9dbd0993dd85b2c5ae3d8282b671b16e93dd4366ad3",
     "fetchedAt": "2026-11-02"
   },
+  "google/gemini-3.1-flash-lite-image:batch": {
+    "hash": "d31c4403cfa8039d806c937bd1c0d658299273c73284071bb797013f04173f3b",
+    "fetchedAt": "2026-12-11"
+  },
   "google/gemini-nano-banana-2.1": {
     "hash": "e8c8659d2f21bb7d62d2f9dbd0993dd85b2c5ae3d8282b671b16e93dd4366ad3",
     "fetchedAt": "2026-11-02"
+  },
+  "google/gemini-nano-banana-2.1:batch": {
+    "hash": "d31c4403cfa8039d806c937bd1c0d658299273c73284071bb797013f04173f3b",
+    "fetchedAt": "2026-12-11"
+  },
+  "google/gemini-nano-banana-3": {
+    "hash": "e8c8659d2f21bb7d62d2f9dbd0993dd85b2c5ae3d8282b671b16e93dd4366ad3",
+    "fetchedAt": "2026-12-11"
   },
   "krea/k3-edit": {
     "hash": "de59f82cb20d738253b3e98fdfbdcd5f888a2db7f4c6406ddfa5536fe1711ddd",
@@ -135,17 +147,33 @@
     "hash": "e8c8659d2f21bb7d62d2f9dbd0993dd85b2c5ae3d8282b671b16e93dd4366ad3",
     "fetchedAt": "2026-11-02"
   },
+  "openai/gpt-image-2.5-flare:batch": {
+    "hash": "d31c4403cfa8039d806c937bd1c0d658299273c73284071bb797013f04173f3b",
+    "fetchedAt": "2026-12-11"
+  },
   "openai/gpt-image-2.5-sunburst": {
     "hash": "e8c8659d2f21bb7d62d2f9dbd0993dd85b2c5ae3d8282b671b16e93dd4366ad3",
     "fetchedAt": "2026-11-02"
+  },
+  "openai/gpt-image-2.5-sunburst:batch": {
+    "hash": "d31c4403cfa8039d806c937bd1c0d658299273c73284071bb797013f04173f3b",
+    "fetchedAt": "2026-12-11"
   },
   "openai/gpt-image-2.6-flare": {
     "hash": "e8c8659d2f21bb7d62d2f9dbd0993dd85b2c5ae3d8282b671b16e93dd4366ad3",
     "fetchedAt": "2026-11-05"
   },
+  "openai/gpt-image-2.6-flare:batch": {
+    "hash": "d31c4403cfa8039d806c937bd1c0d658299273c73284071bb797013f04173f3b",
+    "fetchedAt": "2026-12-11"
+  },
   "openai/gpt-image-2.6-sunburst": {
     "hash": "e8c8659d2f21bb7d62d2f9dbd0993dd85b2c5ae3d8282b671b16e93dd4366ad3",
     "fetchedAt": "2026-11-05"
+  },
+  "openai/gpt-image-2.6-sunburst:batch": {
+    "hash": "d31c4403cfa8039d806c937bd1c0d658299273c73284071bb797013f04173f3b",
+    "fetchedAt": "2026-12-11"
   },
   "qwen/qwen-image-2.1-pro": {
     "hash": "c79f91765668a3844459fd4d46412d8d083b2082688f9e3155a0de7ee14e8db9",
@@ -266,5 +294,9 @@
   "x-ai/grok-imagine-image-2.0": {
     "hash": "d931f861318d02f4070d77351cc2256ca68f56efbf2921a57cee3635f1c1f1ce",
     "fetchedAt": "2026-11-02"
+  },
+  "x-ai/grok-imagine-image-2.0:batch": {
+    "hash": "d931f861318d02f4070d77351cc2256ca68f56efbf2921a57cee3635f1c1f1ce",
+    "fetchedAt": "2026-12-11"
   }
 }

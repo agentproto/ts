@@ -78,7 +78,8 @@ export const OPENCODE_FREE_LADDER = ["opencode/deepseek-v4.1-flash-free", "openc
 // zero-priced id the pinned opencode lists when these drift.
 export const OPENCODE_GO_FREE_LADDER = ["opencode-go/iceman-contributor-free", "opencode-go/subq-savant-1.4-free"]
 export const MASTRACODE_MAX_COST_USD = 1
-// ~$0.03 in / $0.13 out per million tokens, and ~$0.07 / $0.28.
+// The tool schemas require the long-context Flash endpoint. Bound its
+// OpenRouter output reservation with the conformance preload below.
 export const MASTRACODE_MODEL = "openrouter/qwen/qwen3.7-flash"
 export const MASTRACODE_ALT_MODEL = "openrouter/qwen/qwen3-coder-30b-a3b-instruct"
 const BAD_ANTHROPIC_KEY = "sk-ant-api03-conformance-invalid-key-0000000000000000000000000000000000000000"
@@ -213,7 +214,13 @@ export function mastracodeLane(env = {}) {
     altModel: MASTRACODE_ALT_MODEL,
     auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
     badAuth: { auth: { mode: "api-key", apiKey: "sk-or-v1-" + "0".repeat(64) } },
-    passthrough: ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"],
+    passthrough: [
+      "OPENROUTER_API_KEY",
+      "MASTRA_APP_DATA_DIR",
+      "MASTRACODE_DISABLE_OBSERVATIONAL_MEMORY",
+      "MASTRACODE_DISABLE_TITLE_GENERATION",
+      "NODE_OPTIONS",
+    ],
     // Per-session cost cap. mastracode's large system prompt per turn can cross
     // the suite-wide default ($0.25) over a long lane, and the daemon then kills
     // the session ("cost-cap-exceeded"), so every later prompt fails with "not alive".
@@ -446,6 +453,12 @@ async function main() {
     // Fresh per run, so a stored claude-max OAuth login (auth.json) can never
     // shadow the API key mastracodeLane injects. Created by mastracode itself.
     MASTRA_APP_DATA_DIR: mastracodeAppDataDir(runId),
+    // The conformance turns exercise the chat model and transcript history.
+    // MastraCode's background observer and title model make separate requests
+    // with their own output budgets, outside the lane's model selection.
+    MASTRACODE_DISABLE_OBSERVATIONAL_MEMORY: "1",
+    MASTRACODE_DISABLE_TITLE_GENERATION: "1",
+    NODE_OPTIONS: `--import=data:text/javascript;base64,${readFileSync(new URL("./mastracode-openrouter-cap.mjs", import.meta.url)).toString("base64")}`,
     ...(process.env.CLAUDE_CODE_OAUTH_TOKEN ? { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : {}),
     ...(process.env.OPENCODE_GO_API_KEY ? { OPENCODE_GO_API_KEY: process.env.OPENCODE_GO_API_KEY } : {}),
     ...(process.env.OPENROUTER_API_KEY ? { OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY } : {}),
