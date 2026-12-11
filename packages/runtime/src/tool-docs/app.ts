@@ -376,6 +376,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "`tool` must be in the app's `ui.tools` allowlist; anything else is refused.",
         "`app_link_mint` can never be called this way, even if listed.",
+        "Bundled tools respect their declared approval class. Calls that need human approval are refused when the approvals engine is unavailable; named policies fail closed until a policy resolver is configured.",
         "Under a scoped link token the app's `ui.toolScope` entries are the whole allowlist and pin some arguments.",
         "Called from a session, the session reaches the app: an imported tool receives it as the `x-agentproto-caller-session` header, and a bundled TOOL.md CLI driver as `AGENTPROTO_CALLER_SESSION_ID` when it lists that name in `sandbox.env.pass`.",
       ],

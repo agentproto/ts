@@ -42,6 +42,7 @@ import type { AgentRefResolution } from "@agentproto/workflow-runtime"
 import { APP_UI_DISCOVERY_TOOLS } from "@agentproto/app-client/runner-select"
 import type { ToolHandle } from "@agentproto/tool"
 import { runTool } from "@agentproto/driver"
+import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./app-tool-approval.js"
 import { createDaemonToolRegistry, type AppToolRegistry } from "./workflow-tool-registry.js"
 import { spawnAgentSession } from "./session-spawn.js"
 import {
@@ -592,6 +593,8 @@ function notEnabled(tool: string): ReturnType<typeof errorResult> {
 }
 
 export interface AppToolCallDeps {
+  approvals?: AppToolApprovals
+  toolApprovalPolicy?: ToolApprovalPolicy
   dispatchTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>
   /** `callerSessionId` is the calling session, forwarded to the imported MCP
    *  server (Bureau binds tab ownership to it). */
@@ -889,10 +892,12 @@ async function runBundledAppTool(
   appDataDir?: string,
   secrets?: Record<string, string>,
   callerSessionId?: string,
+  approvalContext?: { appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy },
 ): Promise<{ found: false } | { found: true; output: unknown }> {
   const bundled = await loadAppBundledTools(appDir)
   const bundledTool = bundled.tools.find(t => t.id === toolId)
   if (!bundledTool) return { found: false }
+  await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, { approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId })
   const hostEnv: Record<string, string> = {
     ...(appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: appDataDir } : {}),
     ...(callerSessionId !== undefined ? { [APP_CALLER_SESSION_ENV]: callerSessionId } : {}),
@@ -1037,6 +1042,7 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
+        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy },
       )
       if (bundled.found) return textResult(bundled.output)
     }
@@ -1159,7 +1165,7 @@ function exposedCallRefusal(
 export async function performExposedToolCall(
   appRegistry: AppRegistry,
   input: { appId: string; id: string; args?: Record<string, unknown> },
-  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets">,
+  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy">,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult> | CallToolResult> {
   const out = await dispatchExposedEntry(appRegistry, input, deps)
   if (!("imported" in out)) return out.result
@@ -1190,7 +1196,7 @@ function argsDeclaredBy(
 async function dispatchExposedEntry(
   appRegistry: AppRegistry,
   input: { appId: string; id: string; args?: Record<string, unknown> },
-  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets">,
+  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy">,
 ): Promise<{ result: ReturnType<typeof textResult> | ReturnType<typeof errorResult> } | { imported: unknown }> {
   const installed = appRegistry.getApp(input.appId)
   const entry = installed?.exposes?.tools?.find(t => t.id === input.id)
@@ -1222,6 +1228,7 @@ async function dispatchExposedEntry(
       installed.dataDir,
       resolvedSecrets,
       deps.caller?.sessionId,
+      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy },
     )
     if (!bundled.found) return { result: errorResult(`app "${input.appId}" bundles no TOOL.md "${entry.id}" any more.`) }
     return { result: textResult(bundled.output) }
@@ -1562,6 +1569,8 @@ async function readAppRefs(
 }
 
 export interface RegisterAppToolsOptions {
+  approvals?: AppToolApprovals
+  toolApprovalPolicy?: ToolApprovalPolicy
   /** The daemon's own workspace root — hidden from `app_run` sessions (see
    *  `app-boundary.ts`). */
   daemonWorkspace?: string
@@ -4262,6 +4271,8 @@ export function registerAppTools(
         ...(dispatchTool ? { dispatchTool } : {}),
         ...(callImportedTool ? { callImportedTool } : {}),
         ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId } } : {}),
+        ...(opts.approvals ? { approvals: opts.approvals } : {}),
+        ...(opts.toolApprovalPolicy ? { toolApprovalPolicy: opts.toolApprovalPolicy } : {}),
       }),
   )
 

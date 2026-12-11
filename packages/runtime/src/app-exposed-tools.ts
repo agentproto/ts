@@ -52,6 +52,8 @@ export interface ImportedToolMeta {
 
 export interface RegisterExposedAppToolsOptions {
   readonly appRegistry: AppRegistry
+  readonly approvals?: AppToolCallDeps["approvals"]
+  readonly toolApprovalPolicy?: AppToolCallDeps["toolApprovalPolicy"]
   readonly mode: ExposedToolsMode
   /** The caller session, its AGENT.md `exposedToolOptIn` and its app's
    *  `requires.apps` grants. Absent for a host call. The session id also
@@ -129,6 +131,8 @@ export async function registerExposedAppTools(
             {
               ...(opts.callImportedTool ? { callImportedTool: opts.callImportedTool } : {}),
               ...(opts.caller ? { caller: opts.caller } : {}),
+              ...(opts.approvals ? { approvals: opts.approvals } : {}),
+              ...(opts.toolApprovalPolicy ? { toolApprovalPolicy: opts.toolApprovalPolicy } : {}),
             },
           ),
       )

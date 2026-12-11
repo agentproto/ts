@@ -5457,6 +5457,7 @@ export async function createGateway(
     // same lazy internal-server reach-in `dispatchTool` uses).
     registerAppTools(server, {
       registry: sessions,
+      approvals: approvalsEngine,
       listRegisteredToolIds,
       appRegistry,
       importStore: { load: () => loadImportedMcps(), save: config => saveImportedMcps(config), lock: withImportsLock },
@@ -5671,6 +5672,7 @@ export async function createGateway(
     // grants of the app whose own agent the caller is. Read fresh per request.
     await registerExposedAppTools(server, {
       appRegistry,
+      approvals: approvalsEngine,
       mode: await resolveExposedToolsMode(),
       ...(callerSessionId
         ? {
@@ -6242,7 +6244,7 @@ export async function createGateway(
     // Same dispatch pair registerAppTools gets above — the REST
     // /apps/:appId/tool-call twin must run the exact chain the MCP
     // app_tool_call verb runs.
-    appToolCallDeps: { dispatchTool, callImportedTool: callImportedAppTool },
+    appToolCallDeps: { dispatchTool, callImportedTool: callImportedAppTool, approvals: approvalsEngine },
     sessionScreencast,
     // AIP-53 link-token scoping: backs `POST /apps/:appId/link-auth`
     // (app-link-auth.ts) — the same store `telegram_bot_token_set`/
