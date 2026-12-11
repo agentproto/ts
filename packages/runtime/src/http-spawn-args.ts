@@ -19,6 +19,7 @@ import { isStringRecord } from "./http-json-guards.js"
 import { tryParseJson } from "./json-tolerant.js"
 import { modelPolicyInputSchema, normalizeModelPolicy } from "./model-policy.js"
 import { MAX_PLACEMENT_RUNGS, placementInputSchema } from "./placement-ladder.js"
+import { secretsInputSchema } from "./secret-session.js"
 import { DEFAULT_APP_SERVE_PORT, parseJsonRecordText, type SandboxAppServeSpec } from "./sandbox-app-serve.js"
 import { sandboxSpecWithReuseSchema } from "./sandbox-spec-schema.js"
 import type { SandboxSpecInput, SpawnAgentSessionInput } from "./session-spawn.js"
@@ -183,6 +184,12 @@ export function buildSpawnSessionHttpArgs(
       : undefined
   const placementField: Pick<SpawnAgentSessionInput, "placement"> =
     placementParsed !== undefined ? { placement: placementParsed } : {}
+  // Blind secrets: the HTTP twin of `agent_start.secrets`. A malformed value is
+  // refused up front by `invalidSpawnHttpField`, never silently dropped.
+  const secretsParsed =
+    b.secrets !== undefined && b.secrets !== null ? parseWithJsonTolerance(secretsInputSchema, b.secrets) : undefined
+  const secretsField: Pick<SpawnAgentSessionInput, "secrets"> =
+    secretsParsed !== undefined ? { secrets: secretsParsed } : {}
   const modelPolicyParsed =
     b.modelPolicy !== undefined ? normalizeModelPolicy(parseWithJsonTolerance(modelPolicyInputSchema, b.modelPolicy)) : undefined
   const modelPolicyField: Pick<SpawnAgentSessionInput, "modelPolicy"> =
@@ -446,6 +453,7 @@ export function buildSpawnSessionHttpArgs(
       : {}),
     ...preflightField,
     ...placementField,
+    ...secretsField,
     // WP3 in-box app serve — the HTTP twin of the MCP `agent_start` tool's
     // `appServe` field. Accepts an object or a JSON-stringified one; requires
     // `dir` (and an integer `port` when given).
@@ -472,7 +480,7 @@ export function withHttpCaller<T extends object>(
  *  `POST /sessions/agent` and `POST /sessions/:id/handoff`. */
 export function spawnFailureStatus(code: string): number {
   if (code === "adapter_not_found" || code === "no_cwd") return 404
-  if (code === "orchestrator_not_enabled") return 501
+  if (code === "orchestrator_not_enabled" || code === "secrets_not_enabled") return 501
   if (
     code === "orchestrator_max_depth_exceeded" ||
     code === "orchestrator_child_quota_exceeded" ||
@@ -485,6 +493,8 @@ export function spawnFailureStatus(code: string): number {
   // The box booted but cannot do what the spawn needs from where it sits: not
   // a caller mistake, and a different placement may work.
   if (code === "sandbox_preflight_failed" || code === "sandbox_placement_exhausted") return 502
+  // The broker rejected the blind-secrets session (unknown name, locked vault, unreachable).
+  if (code === "secrets_open_failed") return 502
   // Every egress address is cooling down for the model: nothing to boot right now.
   if (code === "sandbox_egress_all_cooling") return 503
   if (code === "auth_profile_denied") return 403
@@ -508,6 +518,7 @@ export function spawnFailureStatus(code: string): number {
     code === "device_spawn_unreachable" ||
     code === "device_offline" ||
     code === "cloud_spawn_refused" ||
+    code === "secrets_unsupported_target" ||
     code === "model_policy_refused" ||
     code === "session_preset_invalid" ||
     code === "operator_unresolvable"
@@ -904,6 +915,16 @@ export function invalidSpawnHttpField(
         error: "placement_invalid",
         message: "placement and sandbox are mutually exclusive; put the sandbox on a ladder rung.",
       }
+    }
+  }
+  if (
+    b.secrets !== undefined &&
+    b.secrets !== null &&
+    parseWithJsonTolerance(secretsInputSchema, b.secrets) === undefined
+  ) {
+    return {
+      error: "secrets_invalid",
+      message: 'secrets must be { mode: "blind", allow: [secret names], allowHosts?: [hosts] }; unknown keys are rejected.',
     }
   }
   if (

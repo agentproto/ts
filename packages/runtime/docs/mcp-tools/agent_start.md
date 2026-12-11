@@ -1371,6 +1371,25 @@ checkpoint is restored onto this spawn's checkout
 the session explicitly; `label`/`taskId` correlate with the dead sessions
 carrying that label. A live session is never resumed.
 
+## secrets
+
+Blind secrets for a LOCAL spawn: `{ mode: "blind", allow: ["<secret name>", ...], allowHosts?: ["<host>", ...] }`.
+The daemon asks the configured secrets broker for a session limited to the
+`allow` names and hands the agent only fake tokens (same shape as the real
+key, useless elsewhere) in its environment, plus `HTTPS_PROXY`/`HTTP_PROXY`
+and the CA bundle variables. The real value is substituted by the broker on
+the wire, only toward the hosts and methods the secret's rule allows (reads by
+default; a write waits for a human approval). The broker session is revoked
+when the session exits, crashes or fails to start.
+
+Refused with `secrets_not_enabled` when no broker is configured
+(`AGENTPROTO_SECRETS_BROKER_DIR` names the broker's state directory), with
+`secrets_unsupported_target` for `sandbox`, `cloud` or device spawns, and with
+`secrets_open_failed` when the broker rejects the session (unknown name, locked
+vault, unreachable broker); the same field is accepted on `POST /sessions/agent`. An empty `allow` opens a session with no secrets. Without `allowHosts`
+other hosts pass through untouched; with it the session is closed to every
+other host (the harness's own API host must then be listed).
+
 ## deviceBridge
 
 DAEMON-INTERNAL. Set by the controller's device-sandbox bridge when this spawn

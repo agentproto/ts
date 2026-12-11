@@ -40,6 +40,19 @@ export function toSecretMeta(s: DaemonSecret): SecretMeta {
   }
 }
 
+/** Narrow the stored secrets to the requested names (undefined = all). Unknown name = refusal. */
+export function selectSecrets(stored: DaemonSecret[], names: string[] | undefined): DaemonSecret[] {
+  if (names === undefined) return stored
+  const byName = new Map(stored.map((s) => [s.name, s]))
+  const out: DaemonSecret[] = []
+  for (const n of new Set(names)) {
+    const hit = byName.get(n)
+    if (!hit) throw new BrokerError("not_found", "a requested secret is not stored")
+    out.push(hit)
+  }
+  return out
+}
+
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64")
 const goDuration = (sec: number) => `${Math.max(1, Math.round(sec * 1000))}ms`
 
@@ -65,23 +78,32 @@ export class LocalBrokerAdmin implements BrokerAdmin {
     const q = new URLSearchParams({ label: i.label, ttl: goDuration(i.ttlSec ?? 3600) })
     if ((i.mode ?? "closed") === "closed") q.set("closed", "1")
     if (i.allowHosts?.length) q.set("allow", i.allowHosts.join(","))
-    const s = await this.j<{ session_id: string; expires: string }>("POST", `/v1/sessions?${q}`)
+    // Resolve the selection BEFORE opening the session: an unknown name must
+    // not leave a live session behind.
+    const stored = (await this.j<DaemonSecret[] | null>("GET", "/v1/secrets")) ?? []
+    const secrets = selectSecrets(stored, i.secrets)
     const st = await this.j<{ listen: string }>("GET", "/v1/status")
-    const secrets = (await this.j<DaemonSecret[] | null>("GET", "/v1/secrets")) ?? []
-    const env: Record<string, string> = {}
-    const relay: Record<string, string> = {}
-    for (const sec of secrets) {
-      if (sec.env_var && sec.fake) env[sec.env_var] = sec.fake
-      for (const p of sec.parts ?? []) if (p.env_var) env[p.env_var] = p.fake
-      relay[sec.name] = `http://${st.listen}/relay/${encodeURIComponent(sec.name.toLowerCase())}/`
-    }
-    return {
-      sessionId: s.session_id,
-      expires: s.expires,
-      proxyUrl: `http://session:${encodeURIComponent(s.session_id)}@${st.listen}`,
-      relay,
-      caBundlePath: path.join(this.stateDir, "ca.pem"),
-      env,
+    const s = await this.j<{ session_id: string; expires: string }>("POST", `/v1/sessions?${q}`)
+    try {
+      const env: Record<string, string> = {}
+      const relay: Record<string, string> = {}
+      for (const sec of secrets) {
+        if (sec.env_var && sec.fake) env[sec.env_var] = sec.fake
+        for (const p of sec.parts ?? []) if (p.env_var) env[p.env_var] = p.fake
+        relay[sec.name] = `http://${st.listen}/relay/${encodeURIComponent(sec.name.toLowerCase())}/`
+      }
+      return {
+        sessionId: s.session_id,
+        expires: s.expires,
+        proxyUrl: `http://session:${encodeURIComponent(s.session_id)}@${st.listen}`,
+        relay,
+        caBundlePath: path.join(this.stateDir, "ca.pem"),
+        env,
+      }
+    } catch (err) {
+      // The session exists on the daemon but the caller never learns its id: close it here.
+      await this.revokeSession(s.session_id).catch(() => undefined)
+      throw err
     }
   }
 

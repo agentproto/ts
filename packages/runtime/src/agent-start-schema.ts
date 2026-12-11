@@ -28,6 +28,7 @@ import {
 } from "./spawn-field-schemas.js"
 import { decodeWhsecSecret } from "./webhook-egress/signing.js"
 import { opaqueSchema } from "./tool-schema-opaque.js"
+import { secretsInputSchema } from "./secret-session.js"
 
 /** MCP clients commonly stringify scalar arguments ("true"/"false"/"42").
  *  These coercers let a flag work whether the client sends a real JSON
@@ -456,6 +457,9 @@ export const agentStartInputShape = {
   )
     .optional()
     .describe(help("resumeFrom")),
+  secrets: jsonTolerant(opaque(secretsInputSchema))
+    .optional()
+    .describe(help("secrets")),
   cloud: z
     .string()
     .min(1)

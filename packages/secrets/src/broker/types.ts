@@ -34,6 +34,11 @@ export interface OpenSessionInput {
   ttlSec?: number
   mode?: "closed" | "open"
   allowHosts?: string[]
+  /**
+   * Secret names this session may hold fakes for. Omitted = every stored
+   * secret; an empty list = none. A name that is not stored is refused.
+   */
+  secrets?: string[]
 }
 
 export interface BrokerSession {

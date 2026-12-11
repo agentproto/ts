@@ -9,8 +9,6 @@ export interface UnixRequest {
   timeoutMs?: number
   /** Cap on the response body (default 8 MiB). */
   maxBytes?: number
-  /** Never copy the daemon's text into the error message (agent plane). */
-  opaqueErrors?: boolean
 }
 
 export interface UnixResponse {
@@ -25,15 +23,17 @@ export function unixRequest(socketPath: string, r: UnixRequest): Promise<UnixRes
     const maxBytes = r.maxBytes ?? 8 * 1024 * 1024
     const deadlineMs = (r.timeoutMs ?? 10_000) * 3
     let settled = false
+    let req: http.ClientRequest | undefined
     const fail = (e: BrokerError) => {
       if (settled) return
       settled = true
       clearTimeout(deadline)
-      req.destroy()
+      req?.destroy()
       reject(e)
     }
     const deadline = setTimeout(() => fail(new BrokerError("unavailable", "broker request deadline exceeded")), deadlineMs)
-    const req = http.request(
+    try {
+      req = http.request(
       {
         socketPath,
         method: r.method,
@@ -62,13 +62,18 @@ export function unixRequest(socketPath: string, r: UnixRequest): Promise<UnixRes
         })
       },
     )
-    req.on("timeout", () => req.destroy(new Error("timeout")))
+    const sent = req
+    sent.on("timeout", () => sent.destroy(new Error("timeout")))
     // Transport errors expose the error code only, never a path or message text.
-    req.on("error", (e: NodeJS.ErrnoException) =>
+    sent.on("error", (e: NodeJS.ErrnoException) =>
       fail(new BrokerError("unavailable", `broker socket unreachable (${e.code ?? "error"})`)),
     )
-    if (body) req.write(body)
-    req.end()
+    if (body) sent.write(body)
+    sent.end()
+    } catch {
+      // e.g. an invalid header value: http.request throws synchronously, before any socket exists.
+      fail(new BrokerError("invalid_argument", "broker request could not be built"))
+    }
   })
 }
 
@@ -82,7 +87,11 @@ function codeFor(status: number, message: string): BrokerErrorCode {
   return "invalid_argument"
 }
 
-/** JSON call; non-2xx become `BrokerError` carrying the daemon's message (never a value). */
+/**
+ * JSON call; non-2xx become `BrokerError`. The daemon's text is read only to pick a
+ * code and is never copied into the error: the message is fixed per status, so a
+ * value echoed by the daemon cannot reach a caller or a log through it.
+ */
 export async function unixJson<T>(socketPath: string, r: UnixRequest): Promise<T> {
   const res = await unixRequest(socketPath, r)
   let parsed: unknown
@@ -96,9 +105,7 @@ export async function unixJson<T>(socketPath: string, r: UnixRequest): Promise<T
       parsed && typeof parsed === "object" && "error" in parsed ? String((parsed as { error: unknown }).error) : ""
     const msg: string = fromBody || res.text.slice(0, 200) || `HTTP ${res.status}`
     const code = codeFor(res.status, msg)
-    // eslint-disable-next-line no-control-regex
-    const shown = r.opaqueErrors ? `broker refused the request (HTTP ${res.status})` : msg.slice(0, 200).replace(/[\u0000-\u001f\u007f]/g, " ")
-    throw new BrokerError(code, shown, res.status)
+    throw new BrokerError(code, `broker refused the request (${code}, HTTP ${res.status})`, res.status)
   }
   if (parsed === undefined) throw new BrokerError("internal", "broker returned non-JSON", res.status)
   return parsed as T

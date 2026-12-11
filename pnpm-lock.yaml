@@ -4516,6 +4516,9 @@ importers:
       '@agentproto/secrets':
         specifier: workspace:*
         version: link:../secrets
+      '@agentproto/secrets-broker-local':
+        specifier: workspace:*
+        version: link:../secrets-broker-local
       '@agentproto/sentinel':
         specifier: workspace:*
         version: link:../sentinel
