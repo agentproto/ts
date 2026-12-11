@@ -23,6 +23,7 @@ import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { compileWorkflow, runWorkflow, type AgentStep } from "@agentproto/workflow-runtime"
 import {
   performAppToolCall,
+  performExposedToolCall,
   registerAppTools,
   type RegisterAppToolsOptions,
   resolveAgentRefsForWorkflow,
@@ -2482,6 +2483,7 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
       name: "Greet",
       description: "Greets a name.",
       version: "1.0.0",
+      approval: "auto",
       inputs: {
         type: "object",
         required: ["name"],
@@ -2528,9 +2530,10 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     appRegistry: AppRegistry,
     handle: Awaited<ReturnType<typeof loadWorkflowHandle>>,
     dispatchTool: (name: string, inputs: Record<string, unknown>) => Promise<unknown>,
+    approvalDeps: Parameters<typeof resolveAppToolsForWorkflow>[3] = {},
   ) {
     const daemonRegistry = createDaemonToolRegistry(handle, dispatchTool)
-    const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id)
+    const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, undefined, approvalDeps)
     const merged = mergeAppAndDaemonToolRegistry(daemonRegistry, appRegistryEntry)
     return compileWorkflow(handle, merged)
   }
@@ -2565,6 +2568,100 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     expect(isError(res)).toBe(false)
     expect(parseToolJson(res)).toEqual({ greeting: "hello, World" })
     expect(dispatchTool).not.toHaveBeenCalled()
+  })
+
+  it("refuses an approval-gated bundled tool when no approval engine is available", async () => {
+    await buildBundledApp()
+    const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
+    const manifest = matter(await readFile(toolPath, "utf8"))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({ appId: "@test/bundled-tools-app", dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html"), tools: ["greet"] } })
+    const result = await performAppToolCall(appRegistry, { appId: "@test/bundled-tools-app", tool: "greet", args: { name: "World" } }, {})
+    expect(isError(result)).toBe(true)
+    expect(JSON.stringify(result)).toMatch(/approval/i)
+    await expect(readFile(markerPath(), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("runs an approval-gated bundled tool only after consuming an approval bound to its input", async () => {
+    await buildBundledApp()
+    const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
+    const manifest = matter(await readFile(toolPath, "utf8"))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({ appId: "@test/bundled-tools-app", dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html"), tools: ["greet"] } })
+    const request = vi.fn(() => ({ id: "approval-1", status: "pending" }))
+    const wait = vi.fn(async () => ({ id: "approval-1", status: "approved" }))
+    const consume = vi.fn()
+    const approvals = { request, wait, consume } as unknown as NonNullable<import("../app-tools.js").AppToolCallDeps["approvals"]>
+    const args = { name: "World", apiToken: "private-value" }
+    const result = await performAppToolCall(appRegistry, { appId: "@test/bundled-tools-app", tool: "greet", args }, { approvals })
+    expect(isError(result)).toBe(false)
+    expect(await readFile(markerPath(), "utf8")).toBe("spawned")
+    expect(request).toHaveBeenCalledOnce()
+    expect(wait).toHaveBeenCalledOnce()
+    expect(consume).toHaveBeenCalledOnce()
+    expect(JSON.stringify(request.mock.calls)).not.toContain("private-value")
+  })
+
+  it("cancels a bundled tool when the caller disconnects during approval", async () => {
+    await buildBundledApp()
+    const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
+    const manifest = matter(await readFile(toolPath, "utf8"))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({ appId: "@test/bundled-tools-app", dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html"), tools: ["greet"] } })
+    let entered!: () => void
+    const requested = new Promise<void>(resolve => { entered = resolve })
+    const consume = vi.fn()
+    const approvals = { request: () => { entered(); return { id: "approval", status: "pending" as const } }, wait: () => new Promise<undefined>(() => {}), consume }
+    const abort = new AbortController()
+    const result = performAppToolCall(appRegistry, { appId: "@test/bundled-tools-app", tool: "greet", args: { name: "World" } }, { approvals, signal: abort.signal })
+    await requested
+    abort.abort()
+    expect(JSON.stringify(await result)).toMatch(/cancelled/)
+    expect(consume).not.toHaveBeenCalled()
+    await expect(readFile(markerPath(), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("uses the configured approval deadline for a bundled call", async () => {
+    await buildBundledApp()
+    const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
+    const manifest = matter(await readFile(toolPath, "utf8"))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({ appId: "@test/bundled-tools-app", dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html"), tools: ["greet"] } })
+    const approvals = { request: () => ({ id: "approval", status: "pending" as const }), wait: vi.fn(), consume: vi.fn() }
+    const result = await performAppToolCall(appRegistry, { appId: "@test/bundled-tools-app", tool: "greet", args: { name: "World" } }, { approvals, approvalTimeoutMs: 0 })
+    expect(JSON.stringify(result)).toMatch(/timed out/)
+    expect(approvals.consume).not.toHaveBeenCalled()
+    await expect(readFile(markerPath(), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("refuses an unresolved named policy without invoking the driver", async () => {
+    await buildBundledApp()
+    const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
+    const manifest = matter(await readFile(toolPath, "utf8"))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "policy:example" }))
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({ appId: "@test/bundled-tools-app", dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html"), tools: ["greet"] } })
+    const result = await performAppToolCall(appRegistry, { appId: "@test/bundled-tools-app", tool: "greet", args: { name: "World" } }, {})
+    expect(isError(result)).toBe(true)
+    expect(JSON.stringify(result)).toMatch(/policy.*not configured/i)
+    await expect(readFile(markerPath(), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("enforces the same gate on an exposed bundled tool", async () => {
+    await buildBundledApp()
+    const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
+    const manifest = matter(await readFile(toolPath, "utf8"))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({ appId: "@test/bundled-tools-app", dir, agents: [], workflows: [], unvalidatedAgentTools: [], exposes: { prefix: "sample", agents: [], workflows: [], tools: [{ id: "greet", access: "write", description: "Sample action." }] } })
+    const result = await performExposedToolCall(appRegistry, { appId: "@test/bundled-tools-app", id: "greet", args: { name: "World" } }, {})
+    expect(isError(result)).toBe(true)
+    expect(JSON.stringify(result)).toMatch(/approval/i)
+    await expect(readFile(markerPath(), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it("G1: an allowlisted id that is NOT a bundled tool still goes to dispatchTool", async () => {
@@ -2791,6 +2888,35 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     const { output } = await runWorkflow({ workflow: compiled, input: { name: "World" } })
     expect((output as { ok: boolean }).ok).toBe(true)
     expect(daemonCalls).toEqual(["known_tool"])
+  })
+
+  it("refuses an approval-gated bundled tool in a workflow without an approval engine", async () => {
+    await buildBundledApp()
+    const { client, appRegistry } = await setup()
+    const installed = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir } }))
+    const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
+    const manifest = matter(await readFile(toolPath, "utf8"))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
+    const handle = await loadWorkflowHandle(installed.workflows[0].path as string)
+    const compiled = await compileInstalledWorkflow(appRegistry, handle, async () => ({ content: [{ type: "text" as const, text: "{}" }] }))
+    await expect(runWorkflow({ workflow: compiled, input: { name: "World" } })).rejects.toThrow(/approval/i)
+    await expect(readFile(markerPath(), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("runs an approval-gated workflow tool only after consuming an approval", async () => {
+    await buildBundledApp()
+    const { client, appRegistry } = await setup()
+    const installed = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir } }))
+    const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
+    const manifest = matter(await readFile(toolPath, "utf8"))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
+    const handle = await loadWorkflowHandle(installed.workflows[0].path as string)
+    const consume = vi.fn()
+    const approvals = { request: () => ({ id: "approval", status: "approved" as const }), wait: vi.fn(), consume }
+    const compiled = await compileInstalledWorkflow(appRegistry, handle, async () => ({ content: [{ type: "text" as const, text: "{}" }] }), { approvals })
+    await runWorkflow({ workflow: compiled, input: { name: "World" } })
+    expect(consume).toHaveBeenCalledOnce()
+    expect(await readFile(markerPath(), "utf8")).toBe("spawned")
   })
 
   it("rejects input that fails the TOOL.md contract schema before the process spawns", async () => {
