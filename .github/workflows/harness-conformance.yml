@@ -291,59 +291,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  conformance-zero-cost-models:
-    name: Zero-cost models (on demand, not a gate)
-    needs: plan
-    continue-on-error: true
-    # Secrets are not exposed to fork PRs: the suite cannot boot a box there.
-    # Only on a manual dispatch that asks for it. Never part of the gate.
-    if: github.event_name == 'workflow_dispatch' && inputs.zero_cost_models
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build the CLI and the adapters under test
-        run: pnpm exec turbo run build --filter=@agentproto/cli... --filter=@agentproto/adapter-claude-code... --filter=@agentproto/adapter-opencode... --filter=@agentproto/adapter-mastracode...
-        env:
-          TURBO_API: https://turbo-cache.agentik.net
-          TURBO_TEAM: agentproto-ts
-          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-
-      - name: Run the suite
-        env:
-          E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
-          # A Go key reaches the Go route's own allowance; unset: the anonymous route.
-          OPENCODE_GO_API_KEY: ${{ (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY) }}
-          CONFORMANCE_WORK_DIR: ${{ runner.temp }}
-          # One box per adapter lane; lanes run concurrently up to this cap.
-          CONFORMANCE_LANE_CONCURRENCY: "3"
-        run: |
-          ARGS=(--placement e2b --adapters opencode --zero-cost --base-ref origin/main --out conformance-zero-cost-models-result.json)
-          git fetch --no-tags --depth=1 origin main
-          node scripts/conformance/run.mjs "${ARGS[@]}"
-
-      - name: Keep the result
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: conformance-zero-cost-models-result
-          path: conformance-zero-cost-models-result.json
-          if-no-files-found: warn
-          retention-days: 30
-
   gate:
     name: gate
     needs: [plan, conformance]

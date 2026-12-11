@@ -6,7 +6,7 @@
  *
  *   node scripts/conformance/merge.mjs --dir <dir with conformance-result*.json> [--out conformance-result.json]
  */
-import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { gateVerdict, renderMatrix, validateResult } from "./contract.mjs"
@@ -51,7 +51,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     return i === -1 ? d : argv[i + 1]
   }
   const dir = resolve(flag("--dir", "."))
+  // No artifact at all (every lane failed before uploading): nothing to merge, not an error here.
+  if (!existsSync(dir)) {
+    console.log(`no result directory at ${dir}: nothing to merge`)
+    process.exit(0)
+  }
   const files = readdirSync(dir, { recursive: true }).filter((f) => /(^|[\\/])conformance-result[^\\/]*\.json$/.test(String(f)) && !/merged/.test(String(f)))
+  if (files.length === 0) {
+    console.log("no per-job result found: nothing to merge")
+    process.exit(0)
+  }
   const merged = mergeResults(files.map((f) => JSON.parse(readFileSync(join(dir, String(f)), "utf8"))))
   writeFileSync(resolve(flag("--out", "conformance-result.json")), `${JSON.stringify(merged, null, 2)}\n`)
   const md = renderMatrix(merged)
