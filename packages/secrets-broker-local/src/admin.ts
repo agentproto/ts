@@ -82,22 +82,28 @@ export class LocalBrokerAdmin implements BrokerAdmin {
     // not leave a live session behind.
     const stored = (await this.j<DaemonSecret[] | null>("GET", "/v1/secrets")) ?? []
     const secrets = selectSecrets(stored, i.secrets)
-    const s = await this.j<{ session_id: string; expires: string }>("POST", `/v1/sessions?${q}`)
     const st = await this.j<{ listen: string }>("GET", "/v1/status")
-    const env: Record<string, string> = {}
-    const relay: Record<string, string> = {}
-    for (const sec of secrets) {
-      if (sec.env_var && sec.fake) env[sec.env_var] = sec.fake
-      for (const p of sec.parts ?? []) if (p.env_var) env[p.env_var] = p.fake
-      relay[sec.name] = `http://${st.listen}/relay/${encodeURIComponent(sec.name.toLowerCase())}/`
-    }
-    return {
-      sessionId: s.session_id,
-      expires: s.expires,
-      proxyUrl: `http://session:${encodeURIComponent(s.session_id)}@${st.listen}`,
-      relay,
-      caBundlePath: path.join(this.stateDir, "ca.pem"),
-      env,
+    const s = await this.j<{ session_id: string; expires: string }>("POST", `/v1/sessions?${q}`)
+    try {
+      const env: Record<string, string> = {}
+      const relay: Record<string, string> = {}
+      for (const sec of secrets) {
+        if (sec.env_var && sec.fake) env[sec.env_var] = sec.fake
+        for (const p of sec.parts ?? []) if (p.env_var) env[p.env_var] = p.fake
+        relay[sec.name] = `http://${st.listen}/relay/${encodeURIComponent(sec.name.toLowerCase())}/`
+      }
+      return {
+        sessionId: s.session_id,
+        expires: s.expires,
+        proxyUrl: `http://session:${encodeURIComponent(s.session_id)}@${st.listen}`,
+        relay,
+        caBundlePath: path.join(this.stateDir, "ca.pem"),
+        env,
+      }
+    } catch (err) {
+      // The session exists on the daemon but the caller never learns its id: close it here.
+      await this.revokeSession(s.session_id).catch(() => undefined)
+      throw err
     }
   }
 

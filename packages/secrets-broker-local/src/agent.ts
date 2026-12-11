@@ -31,6 +31,12 @@ const toRequest = (r: Record<string, unknown>): AccessRequest => ({
   ...(r.note ? { note: String(r.note) } : {}),
 })
 
+/** A part is listed by name only; an object entry never passes through whole (it could carry a fake). */
+function partName(p: unknown): string {
+  if (p && typeof p === "object" && "name" in p) return String((p as { name: unknown }).name)
+  return String(p)
+}
+
 /** Maps the agent-socket's sanitized secret listing (no value, no fake) to `SecretMeta`. */
 export function toAgentSecretMeta(a: Record<string, unknown>): SecretMeta {
   return {
@@ -40,8 +46,8 @@ export function toAgentSecretMeta(a: Record<string, unknown>): SecretMeta {
     origins: (a.origins as string[]) ?? [],
     methods: (a.methods as string[]) ?? [],
     ...(a.path_prefixes ? { paths: a.path_prefixes as string[] } : {}),
-    ...(a.parts ? { parts: a.parts as string[] } : {}),
-    ...(a.env_vars ? { envVars: a.env_vars as string[] } : {}),
+    ...(Array.isArray(a.parts) ? { parts: a.parts.map(partName) } : {}),
+    ...(Array.isArray(a.env_vars) ? { envVars: a.env_vars.map((v) => String(v)) } : {}),
   }
 }
 
@@ -64,9 +70,12 @@ export class LocalBrokerAgent implements BrokerAgent {
 
   /**
    * Re-verified before every call: the path must resolve (symlinks followed) to a
-   * socket still named `agent.sock`, never to an admin socket planted behind a link.
-   * A path that does not exist yet is accepted on its name alone; the daemon also
-   * exposes no admin route on this socket, which is the real enforcement.
+   * socket named `agent.sock`, owned by this user, in a directory that no other user
+   * can write. This narrows, but does not close, the window between the check and the
+   * connect (a pathname is not a pinned handle) and cannot tell which plane serves the
+   * socket: the real separation is the daemon exposing no admin route on agent.sock
+   * and the state directory's permissions. A path that does not exist yet is accepted
+   * on its name alone.
    */
   private checkedSocket(): string {
     let real = this.socketPath
@@ -78,8 +87,26 @@ export class LocalBrokerAgent implements BrokerAgent {
     if (path.basename(real) !== "agent.sock") {
       throw new BrokerError("plane_violation", "agent socket path resolves to a non agent.sock target")
     }
+    this.assertTrustedLocation(real)
     // Connect to the path that was verified, not the original (closes the check/connect swap window).
     return real
+  }
+
+  /** Existing socket: a socket file owned by this user, in a directory owned by this user and not group/other-writable. */
+  private assertTrustedLocation(real: string): void {
+    if (typeof process.getuid !== "function") return
+    let st: fs.Stats
+    let dir: fs.Stats
+    try {
+      st = fs.lstatSync(real)
+      dir = fs.statSync(path.dirname(real))
+    } catch {
+      return // not created yet
+    }
+    const me = process.getuid()
+    if (!st.isSocket() || st.uid !== me || dir.uid !== me || (dir.mode & 0o022) !== 0) {
+      throw new BrokerError("plane_violation", "agent socket is not a user-owned socket in a private directory")
+    }
   }
 
   async requestAccess(i: RequestAccessInput): Promise<AccessRequest> {

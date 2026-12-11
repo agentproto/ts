@@ -107,3 +107,16 @@ describe("selectSecrets", () => {
     expect(String((err as Error).message)).not.toContain("TEST_CANARY")
   })
 })
+
+describe("request lifecycle", () => {
+  it("a synchronous request build failure rejects and leaves no timer to crash later", async () => {
+    await expect(
+      unixRequest(sock, { method: "POST", path: "/x", headers: { "x-bad": "a\nb" }, timeoutMs: 50 }),
+    ).rejects.toMatchObject({ code: "invalid_argument" })
+    await new Promise((r) => setTimeout(r, 200))
+  })
+  it("admin errors never carry the daemon's text either", async () => {
+    const e: unknown = await unixJson(sock, { method: "GET", path: "/echo" }).catch((x: unknown) => x)
+    expect(String((e as Error).message)).not.toContain("TEST_CANARY")
+  })
+})
