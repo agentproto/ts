@@ -25,7 +25,12 @@
  * returns a clear error result rather than crashing when it isn't.
  *
  * Usage:
- *   agentproto mcp-app <appId>
+ *   agentproto mcp-app <appId> [--ensure-daemon]
+ *
+ * `--ensure-daemon`: the tool list still needs no daemon. At the first tool
+ * call, if the daemon is unreachable, `agentproto daemon start` is launched
+ * once (detached, machine-wide lock) and `GET /health` is awaited up to 20 s;
+ * past that the call returns an error naming the command to run.
  *
  * Configuration:
  *   AGENTPROTO_DAEMON_URL  — daemon base URL override (e.g.
@@ -49,11 +54,12 @@ import { EXPOSED_TOOL_ACCESS, type AppExposedToolAccess } from "@agentproto/app"
 import { loadConfig } from "@agentproto/runtime/config"
 import { findInstalledAppDir, readDeclaredExposedTools, readDeclaredUITools } from "../app-serve.js"
 import { runMcpAppHttp } from "./mcp-app-http.js"
+import { ensureDaemon } from "./ensure-daemon.js"
 
 const USAGE = `agentproto mcp-app <appId> — stdio MCP server scoped to one installed app
 
 Usage:
-  agentproto mcp-app <appId> [--access read[,write][,approve]]
+  agentproto mcp-app <appId> [--access read[,write][,approve]] [--ensure-daemon]
   agentproto mcp-app --http <appDir> [--port N] [--host H] [--tenants <file.json>]
       standalone streamable-HTTP MCP App: the app's own bundled tools + its UI, no daemon
 
@@ -68,23 +74,29 @@ mcp-app refuses to serve an app with neither rather than falling back to
 exposing every daemon tool.
 
 The daemon (\`agentproto serve\`) does not need to be running to start this
-process — only to actually dispatch a tool call.
+process — only to actually dispatch a tool call. With \`--ensure-daemon\`, the
+first tool call that finds the daemon down launches \`agentproto daemon start\`
+once (detached) and waits up to 20 s for GET /health, else returns an error
+naming the command to run.
 `
 
 function parseArgs(args: readonly string[]): {
   appId?: string
   access: Set<AppExposedToolAccess>
   warnings: string[]
+  ensureDaemon: boolean
   error?: string
 } {
   const warnings: string[] = []
+  let ensure = false
   let appId: string | undefined
   let accessRaw = "read"
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
-    if (a === "--access") {
+    if (a === "--ensure-daemon") ensure = true
+    else if (a === "--access") {
       const v = args[++i]
-      if (v === undefined) return { access: new Set(), warnings, error: "--access needs a value" }
+      if (v === undefined) return { access: new Set(), warnings, ensureDaemon: ensure, error: "--access needs a value" }
       accessRaw = v
     } else if (a.startsWith("--access=")) accessRaw = a.slice("--access=".length)
     else if (a.startsWith("-")) warnings.push(`ignoring unknown flag ${a}`)
@@ -94,11 +106,11 @@ function parseArgs(args: readonly string[]): {
   const access = new Set<AppExposedToolAccess>()
   for (const part of accessRaw.split(",")) {
     if (!EXPOSED_TOOL_ACCESS.includes(part as AppExposedToolAccess)) {
-      return { access, warnings, error: `--access takes ${EXPOSED_TOOL_ACCESS.join(", ")} (comma-separated), got "${part}"` }
+      return { access, warnings, ensureDaemon: ensure, error: `--access takes ${EXPOSED_TOOL_ACCESS.join(", ")} (comma-separated), got "${part}"` }
     }
     access.add(part as AppExposedToolAccess)
   }
-  return { ...(appId !== undefined ? { appId } : {}), access, warnings }
+  return { ...(appId !== undefined ? { appId } : {}), access, warnings, ensureDaemon: ensure }
 }
 
 /** A JSON-Schema object's properties as a zod raw shape; undefined when it is not a flat object schema. */
@@ -176,7 +188,9 @@ export async function runMcpApp(args: readonly string[]): Promise<number> {
     )
   }
 
-  const toolCallUrl = `${await resolveDaemonBaseUrl()}/apps/${encodeURIComponent(appId)}/tool-call`
+  const daemonBase = await resolveDaemonBaseUrl()
+  const ensure = parsed.ensureDaemon ? () => ensureDaemon(daemonBase) : undefined
+  const toolCallUrl = `${daemonBase}/apps/${encodeURIComponent(appId)}/tool-call`
 
   const server = new McpServer({ name: `agentproto-mcp-app-${appId}`, version: "0.1.0" })
 
@@ -195,7 +209,7 @@ export async function runMcpApp(args: readonly string[]): Promise<number> {
         shape ?? GENERIC_ARGS_SHAPE,
         entry.access === "read" ? { readOnlyHint: true } : { destructiveHint: true },
         async (input: Record<string, unknown>) =>
-          callScopedTool(toolCallUrl, entry.id, shape ? input : ((input.args as Record<string, unknown> | undefined) ?? {})),
+          callScopedTool(toolCallUrl, entry.id, shape ? input : ((input.args as Record<string, unknown> | undefined) ?? {}), process.env, ensure),
       )
       served++
     }
@@ -206,7 +220,7 @@ export async function runMcpApp(args: readonly string[]): Promise<number> {
         `Scoped proxy for installed app "${appId}"'s "${toolName}" tool (see the app's ui.tools allowlist).`,
         GENERIC_ARGS_SHAPE,
         async (input: Record<string, unknown>) =>
-          callScopedTool(toolCallUrl, toolName, (input.args as Record<string, unknown> | undefined) ?? {}),
+          callScopedTool(toolCallUrl, toolName, (input.args as Record<string, unknown> | undefined) ?? {}, process.env, ensure),
       )
       served++
     }
@@ -259,19 +273,26 @@ export async function callScopedTool(
   tool: string,
   args: Record<string, unknown>,
   env: NodeJS.ProcessEnv = process.env,
+  /** `--ensure-daemon`: launch the daemon when unreachable; resolves once healthy. */
+  ensure?: () => Promise<{ ok: true } | { ok: false; message: string }>,
 ): Promise<CallToolResult> {
   // The calling session, when this server runs inside one: the route needs it
   // for a write/approve tool and forwards it to an imported tool.
   const headers: Record<string, string> = { "content-type": "application/json" }
   const self = env.AGENTPROTO_SESSION_ID?.trim()
   if (self) headers["x-agentproto-caller-session-id"] = self
+  const post = (): Promise<Response> =>
+    fetch(url, { method: "POST", headers, body: JSON.stringify({ tool, args }) })
   let response: Response
   try {
-    response = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ tool, args }),
-    })
+    try {
+      response = await post()
+    } catch (err) {
+      if (!ensure) throw err
+      const ready = await ensure()
+      if (!ready.ok) return errorResult(ready.message)
+      response = await post()
+    }
   } catch (err) {
     return errorResult(
       `could not reach the daemon at ${url}: ${err instanceof Error ? err.message : String(err)}. ` +

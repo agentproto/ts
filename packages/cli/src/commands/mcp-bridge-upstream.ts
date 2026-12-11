@@ -52,10 +52,13 @@ export class DaemonUpstream {
     private readonly headers: Record<string, string>,
     private readonly readyMs: number,
     private readonly log: (line: string) => void,
+    /** `--ensure-daemon`: called once from `start()`; the retry loop carries on regardless. */
+    private readonly ensure?: () => Promise<unknown>,
   ) {}
 
   /** Start the background connect/retry loop. Returns at once. */
   start(): void {
+    if (this.ensure) void this.ensure().catch(() => {})
     void this.loop()
   }
 

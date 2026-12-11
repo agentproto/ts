@@ -1,13 +1,23 @@
 # `agentproto mcp-bridge`
 
 ```text
-agentproto mcp-bridge [--import <alias|importId>]
+agentproto mcp-bridge [--import <alias|importId>] [--ensure-daemon]
 ```
 
 A stdio MCP server that proxies to the daemon's HTTP `/mcp` orchestration
 endpoint. Stdio-only MCP clients (Codex, Cursor, Claude Desktop, Hermes)
 can use AgentProto's orchestration tools through this bridge — no
 third-party bridge needed.
+
+## `--ensure-daemon`: start the daemon when it is down
+
+The bridge already answers `initialize` before the daemon is up and retries
+in the background. With `--ensure-daemon` it also checks `GET /health` on the
+daemon's origin at startup and, if that fails, launches `agentproto daemon
+start` once: detached (`detached`, `stdio: ignore`, `unref`, so it outlives the
+MCP host), behind a machine-wide lock file (`~/.agentproto/ensure-daemon.lock`,
+so several clients start one daemon). A healthy daemon on the port means no
+launch. The retry loop carries on either way.
 
 ## `--import <alias|importId>`: one imported MCP server
 

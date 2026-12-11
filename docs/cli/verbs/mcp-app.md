@@ -1,7 +1,7 @@
 # `agentproto mcp-app`
 
 ```text
-agentproto mcp-app <appId> [--access read[,write][,approve]]
+agentproto mcp-app <appId> [--access read[,write][,approve]] [--ensure-daemon]
 agentproto mcp-app --http <appDir> [--port N] [--host H] [--tenants <file.json>]
 ```
 
@@ -217,3 +217,12 @@ the caller to a tenant slug). Built in: `Host`/`Origin` are checked against the
 loopback names when bound to loopback (DNS-rebinding guard; `allowedHosts` in the
 programmatic API for other binds), request bodies are capped at 1 MiB, and only
 `POST` is served.
+
+## `--ensure-daemon`
+
+The tool list never needs the daemon. With `--ensure-daemon`, the first tool
+call that finds the daemon unreachable launches `agentproto daemon start`
+once (detached, machine-wide lock `~/.agentproto/ensure-daemon.lock`), waits up
+to 20 s for `GET /health`, then runs the call. If the daemon is still down the
+call returns an error naming `agentproto daemon start`. A healthy daemon is
+never restarted or duplicated.
