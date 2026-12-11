@@ -488,6 +488,20 @@ export function detectShellPrCreate(
   return last
 }
 
+/**
+ * Did this shell call dispatch a GitHub workflow (`gh workflow run`)? Same
+ * quoting discipline as {@link detectShellPrCreate}. Returns the `-R/--repo`
+ * target when the command names one (else the caller resolves the session
+ * cwd's repo), or null when it isn't a dispatch.
+ */
+export function detectShellWorkflowDispatch(command: string | undefined): { repo?: string } | null {
+  if (!command) return null
+  const unquoted = command.replace(/'[^']*'/g, " ").replace(/"(?:[^"\\]|\\.)*"/g, " ")
+  if (!/(^|[\s;&|({])gh\s+workflow\s+run(\s|$)/.test(unquoted)) return null
+  const flag = /(?:^|\s)(?:-R|--repo)(?:\s+|=)([\w.-]+\/[\w.-]+)/.exec(command)
+  return flag ? { repo: flag[1]! } : {}
+}
+
 /** `session.cwd == cwd || one contains the other` — the executor's cwd is
  *  usually the worktree root while the command may run in a subdir (or vice
  *  versa), so containment is checked in both directions. */

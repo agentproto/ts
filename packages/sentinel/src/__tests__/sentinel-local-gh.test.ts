@@ -143,6 +143,32 @@ describe("localGhSentinelProvider", () => {
     expect(result.cursor).not.toBe(handle.cursor)
   })
 
+  it("a check already failing at the baseline poll is reported once", async () => {
+    const state: FakeGhState = {
+      number: 42,
+      state: "open",
+      merged: false,
+      headSha: "sha1",
+      reviews: [],
+      checks: [
+        { name: "lint", conclusion: "failure" },
+        { name: "unit", conclusion: "success" },
+      ],
+    }
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
+    let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
+
+    const baseline = await provider.poll!(handle, 50)
+    expect(baseline.events).toHaveLength(1)
+    expect(baseline.events[0]!.type).toBe("github.check_suite.completed")
+    expect(baseline.events[0]!.data.conclusion).toBe("failure")
+    expect(baseline.events[0]!.summary).toContain("lint")
+    handle = { ...handle, cursor: baseline.cursor }
+
+    const again = await provider.poll!(handle, 50)
+    expect(again.events).toEqual([])
+  })
+
   it("a check-run completing produces exactly one check_suite.completed event", async () => {
     const state: FakeGhState = {
       number: 42,

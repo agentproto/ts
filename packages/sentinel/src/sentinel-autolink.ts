@@ -17,6 +17,11 @@
  * read-per-call discipline as `messaging-defaults.ts` — a `config_set`
  * takes effect on the very next PR, no restart).
  *
+ * Workflow dispatch: a session that runs `gh workflow run` (seen mid-turn in
+ * its transcript) also gets a repo-scope watch limited to
+ * `github.workflow_run.completed`, so a failed run outside any PR (dispatch,
+ * push on the default branch) reaches it. The watch expires after a few hours.
+ *
  * Idempotent: `recordOpenedPr` itself only fires this hook once per
  * genuinely NEW PR url (its own dedupe guard), and this module additionally
  * checks the store AND an in-flight claim set for an existing watch on the same
@@ -95,6 +100,12 @@ export interface SentinelAutoLinkOptions {
   /** The live supervisor of a session (its recorded parent), or undefined.
    *  The daemon wires the parent when it is running. Defaults to none. */
   resolveParentSession?: (sessionId: string) => string | undefined
+  /** Repo (`owner/name`) a session works in, for a dispatch that names none
+   *  (`gh workflow run` without `-R`). Absent/undefined ⇒ nothing to watch. */
+  resolveSessionRepo?: (sessionId: string) => Promise<string | undefined>
+  /** How long a dispatch-armed run watch lives. Default 6h. */
+  runWatchTtlMs?: number
+  now?: () => number
 }
 
 export interface SentinelAutoLinker {
@@ -103,6 +114,11 @@ export interface SentinelAutoLinker {
   /** Same logic as `onOpenedPr`, awaitable — for tests and any caller that
    *  wants to know when auto-link finished rather than fire-and-forget. */
   linkNow: (sessionId: string, input: RecordOpenedPrInput, desc: AutoLinkSession) => Promise<void>
+  /** Wire this as `createSessionsRegistry`'s `onWorkflowDispatched` option:
+   *  the dispatching session (and its live supervisor) is told when a
+   *  workflow run on that repo outside a PR fails. */
+  onWorkflowDispatched: (sessionId: string, dispatch: { repo?: string }, desc: AutoLinkSession) => void
+  linkDispatchNow: (sessionId: string, dispatch: { repo?: string }, desc: AutoLinkSession) => Promise<void>
 }
 
 export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): SentinelAutoLinker {
@@ -149,6 +165,66 @@ export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): Sentine
       await watchPending(subject, parsed.number, pending)
     } finally {
       for (const key of claimed) inFlight.delete(key)
+    }
+  }
+
+  const linkDispatch = async (
+    recordedOn: string,
+    dispatch: { repo?: string },
+    desc: AutoLinkSession,
+  ): Promise<void> => {
+    if (desc.sentinelAutoWatch === false) return
+    const sessionId = opts.resolveTargetSession?.(recordedOn) ?? recordedOn
+    if (!(await opts.autoWatchPrs())) return
+    const repo = dispatch.repo ?? (await opts.resolveSessionRepo?.(sessionId))
+    if (!repo || !/^[^/#*\s]+\/[^/#*\s]+$/.test(repo)) return
+    const subject = `github:${repo}`
+    const now = (opts.now ?? Date.now)()
+    const parentId = opts.resolveParentSession?.(sessionId)
+    const owners = parentId && parentId !== sessionId ? [sessionId, parentId] : [sessionId]
+    const live = (owner: string): boolean =>
+      opts.store
+        .list()
+        .some(
+          s =>
+            s.status === "active" &&
+            s.spec.target.kind === "session" &&
+            s.spec.target.sessionId === owner &&
+            s.spec.match.some(m => m.subject === subject),
+        )
+    const pending = owners.filter(o => !live(o) && !inFlight.has(`${subject}\u0000${o}`))
+    if (pending.length === 0) return
+    const keys = pending.map(o => `${subject}\u0000${o}`)
+    for (const k of keys) inFlight.add(k)
+    try {
+      const urgency = (await opts.autoWatchUrgency?.()) ?? "next-turn"
+      // Workflow runs outside a PR are only seen by the local-gh repo poll.
+      const provider = await opts.resolveProvider(LOCAL_GH_SLUG)
+      if (!provider) {
+        log(`[sentinel-autolink] provider "${LOCAL_GH_SLUG}" unavailable — not watching runs of ${repo}`)
+        return
+      }
+      for (const owner of pending) {
+        const spec: SentinelSpec = {
+          match: singleMatch(subject, ["github.workflow_run.completed"]),
+          until: { kind: "at", ms: now + (opts.runWatchTtlMs ?? 6 * 60 * 60_000) },
+          target: { kind: "session", sessionId: owner, urgency },
+          provider: LOCAL_GH_SLUG,
+          label: `auto:runs:${repo}`,
+          group: owner,
+        }
+        const id = mintSentinelId()
+        try {
+          const handle = await provider.create(spec, deliveryPreferenceFor(provider, opts.activeIntervalMs ?? 15_000), {
+            sentinelId: id,
+          })
+          opts.store.create({ id, spec, provider: LOCAL_GH_SLUG, handle })
+        } catch (err) {
+          log(`[sentinel-autolink] failed to watch runs of ${repo}: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+    } finally {
+      for (const k of keys) inFlight.delete(k)
     }
   }
 
@@ -202,5 +278,11 @@ export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): Sentine
       )
     },
     linkNow: link,
+    onWorkflowDispatched(sessionId, dispatch, desc) {
+      void linkDispatch(sessionId, dispatch, desc).catch(err =>
+        log(`[sentinel-autolink] unhandled dispatch error for ${sessionId}: ${err instanceof Error ? err.message : String(err)}`),
+      )
+    },
+    linkDispatchNow: linkDispatch,
   }
 }

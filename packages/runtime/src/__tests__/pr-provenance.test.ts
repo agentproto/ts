@@ -22,6 +22,7 @@ import {
   MARKER,
   parseGhPrCreate,
   detectShellPrCreate,
+  detectShellWorkflowDispatch,
   hasProvenanceFooter,
   footerSessionId,
   footerAuthors,
@@ -693,5 +694,19 @@ describe("footer authorship comparison", () => {
       kind: "PR",
     })
     expect(footerIsRicherThan(footer, footer)).toBe(false)
+  })
+})
+
+describe("detectShellWorkflowDispatch", () => {
+  it("detects gh workflow run, with or without -R", () => {
+    expect(detectShellWorkflowDispatch("gh workflow run conformance.yml")).toEqual({})
+    expect(detectShellWorkflowDispatch("cd x && gh workflow run ci.yml -R acme/widgets -f a=b")).toEqual({ repo: "acme/widgets" })
+    expect(detectShellWorkflowDispatch("gh workflow run ci.yml --repo=acme/widgets")).toEqual({ repo: "acme/widgets" })
+  })
+  it("ignores other commands and quoted mentions", () => {
+    expect(detectShellWorkflowDispatch("gh workflow list")).toBeNull()
+    expect(detectShellWorkflowDispatch("gh run list")).toBeNull()
+    expect(detectShellWorkflowDispatch('echo "gh workflow run x"')).toBeNull()
+    expect(detectShellWorkflowDispatch(undefined)).toBeNull()
   })
 })

@@ -3877,6 +3877,10 @@ export function createSessionsRegistry(opts?: {
    *  a throw here is caught and logged, never propagated. `desc` is the
    *  session's descriptor AFTER the PR was recorded. */
   onOpenedPr?: (sessionId: string, input: RecordOpenedPrInput, desc: SessionDescriptor) => void
+  /** Fired mid-turn when a session's shell dispatches a workflow
+   *  (`gh workflow run`) — the sentinel auto-link uses it to watch the repo's
+   *  failed runs for that session. Best-effort; a throw is swallowed. */
+  onWorkflowDispatched?: (sessionId: string, dispatch: { repo?: string }, desc: SessionDescriptor) => void
   /** Override the persistence path — tests pin a tmpdir.
    *
    *  Setting this also opts OUT of per-workspace partitioning: it names
@@ -4078,7 +4082,16 @@ export function createSessionsRegistry(opts?: {
   // than partitioning them. Tracked as follow-up; `bucketTranscriptDir`
   // holds the path rule for it.
   const transcriptBaseDir = opts?.transcriptDir ?? join(dirname(legacyPath), "sessions")
-  const baseTranscriptWriter = createTranscriptWriter({ baseDir: transcriptBaseDir })
+  // Late-bound: the registry object doesn't exist yet when the writer is built.
+  const onPrCreatedBox: { fn?: (sessionId: string, pr: { url: string; number: number }) => void } = {}
+  const baseTranscriptWriter = createTranscriptWriter({
+    baseDir: transcriptBaseDir,
+    onPrCreated: (sessionId, pr) => onPrCreatedBox.fn?.(sessionId, pr),
+    onWorkflowDispatched: (sessionId, dispatch) => {
+      const desc = sessions.get(sessionId)?.desc
+      if (desc) opts?.onWorkflowDispatched?.(sessionId, dispatch, desc)
+    },
+  })
   // Sibling writer for PTY (`terminal`) sessions — same per-id directory,
   // a `terminal.jsonl` file instead of `events.jsonl` since raw bytes
   // (not structured StreamEvents) are what a PTY has to persist.
@@ -14163,6 +14176,17 @@ export function createSessionsRegistry(opts?: {
       cancelDaemonGatePermissions("shutdown")
       shutdownImpl()
     },
+  }
+
+  // Mid-turn PR creation (shell `gh pr create` seen in the transcript): record
+  // it now so the sentinel auto-link arms immediately instead of at turn-end.
+  onPrCreatedBox.fn = (sessionId, pr) => {
+    const desc = sessions.get(sessionId)?.desc
+    registry.recordOpenedPr(sessionId, {
+      adapter: desc?.harness ?? desc?.adapterSlug ?? "gh",
+      number: pr.number,
+      url: pr.url,
+    })
   }
 
   return registry

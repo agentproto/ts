@@ -1817,8 +1817,8 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     section: "advanced",
     label: "Sentinel auto-watch PRs",
     help:
-      "Create a sentinel automatically when a session opens a PR. Unset: true only when local-gh " +
-      "(gh auth status) or agentpush (API key) is usable. Per-spawn opt-out: agent_start sentinel: false.",
+      "Create a sentinel automatically when a session opens a PR (and, on a workflow dispatch, for failed runs " +
+      "outside a PR). Unset: true, independent of the gh auth state. Per-spawn opt-out: agent_start sentinel: false.",
   },
   {
     path: "sentinel.autoWatchUrgency",

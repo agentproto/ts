@@ -34,7 +34,7 @@ import type { SessionMessageSentRecord, SessionObserver } from "./session-observ
 import type { SessionMessage } from "./session-message.js"
 import type { AgentStreamEvent } from "./sessions.js"
 import { extractCommandArgs } from "./tool-call-record.js"
-import { detectShellPrCreate } from "./pr-provenance.js"
+import { detectShellPrCreate, detectShellWorkflowDispatch } from "./pr-provenance.js"
 import { pickUsageDetail, type SessionUsage } from "./usage.js"
 import type { McpAppToolCallRecord } from "./mcp-apps-host.js"
 
@@ -388,7 +388,16 @@ interface WriterState {
   toolCallMeta: Map<string, { toolName: string; arguments: unknown; startedAt: number }>
 }
 
-export function createTranscriptWriter(opts?: { baseDir?: string }): TranscriptWriter {
+export function createTranscriptWriter(opts?: {
+  baseDir?: string
+  /** Fired the moment a successful shell `gh pr create` result is seen, i.e.
+   *  mid-turn — the registry uses it to record the PR (and so arm the
+   *  sentinel auto-link) without waiting for the turn-end reconciler. */
+  onPrCreated?: (sessionId: string, pr: { url: string; number: number }) => void
+  /** Fired when a successful shell `gh workflow run` result is seen. `repo` is
+   *  set only when the command named one (`-R owner/name`). */
+  onWorkflowDispatched?: (sessionId: string, dispatch: { repo?: string }) => void
+}): TranscriptWriter {
   const baseDir = opts?.baseDir
   const states = new Map<string, WriterState>()
   const listeners = new Map<string, Set<(record: Record<string, unknown>) => void>>()
@@ -725,6 +734,22 @@ export function createTranscriptWriter(opts?: { baseDir?: string }): TranscriptW
             ...(meta ? { durationMs: Date.now() - meta.startedAt } : {}),
             ...(createdPr ? { createdPrUrl: createdPr.url, createdPrNumber: createdPr.number } : {}),
           })
+          const dispatched =
+            (evt.isError ?? false) ? null : detectShellWorkflowDispatch(command ?? meta?.toolName)
+          if (dispatched) {
+            try {
+              opts?.onWorkflowDispatched?.(sessionId, dispatched)
+            } catch {
+              // best-effort: never break transcript writing
+            }
+          }
+          if (createdPr) {
+            try {
+              opts?.onPrCreated?.(sessionId, createdPr)
+            } catch {
+              // best-effort: never break transcript writing
+            }
+          }
           break
         }
         case "agent-prompt":
