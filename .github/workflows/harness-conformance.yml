@@ -273,7 +273,7 @@ jobs:
         env:
           E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
           # A Go key reaches the Go route's own allowance; unset: the anonymous route.
-          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY_WS01 }}
           CONFORMANCE_WORK_DIR: ${{ runner.temp }}
           # One box per adapter lane; lanes run concurrently up to this cap.
           CONFORMANCE_LANE_CONCURRENCY: "3"
