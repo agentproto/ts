@@ -8,7 +8,8 @@
  * Left out on purpose although their name looks like a read: `file_read`,
  * `app_external_read`, `mcp_app_ui_read` (they reach outside the daemon's own
  * state), `auth_profile_refresh_models` and `auth_profile_set_models` (they
- * write), `decision_collect_evidence` and `session_events_poll` (not audited).
+ * write), `session_flag_status` (the only write path for awaitingInput), `quota_status`
+ * (closes an exhausted account in the account-health file), `decision_collect_evidence` and `session_events_poll` (not audited).
  */
 export const READ_ONLY_NATIVE_TOOLS: readonly string[] = [
   "account_health_list",
@@ -75,7 +76,6 @@ export const READ_ONLY_NATIVE_TOOLS: readonly string[] = [
   "permissions_list",
   "policy_list",
   "policy_status",
-  "quota_status",
   "remote_status",
   "review_status",
   "role_list",
@@ -94,7 +94,6 @@ export const READ_ONLY_NATIVE_TOOLS: readonly string[] = [
   "session_commands",
   "session_context_status",
   "session_evidence",
-  "session_flag_status",
   "session_follows",
   "session_labels",
   "session_list",

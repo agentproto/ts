@@ -11,7 +11,7 @@ describe("default read-only declarations", () => {
   })
 
   it("keeps the audited exclusions out", () => {
-    for (const n of ["file_read", "auth_profile_set_models", "cron_create", "agent_kill"]) {
+    for (const n of ["file_read", "auth_profile_set_models", "cron_create", "agent_kill", "session_flag_status", "quota_status", "app_external_read", "mcp_app_ui_read", "auth_profile_refresh_models", "decision_collect_evidence", "session_events_poll"]) {
       expect(READ_ONLY_NATIVE_TOOLS).not.toContain(n)
     }
   })
