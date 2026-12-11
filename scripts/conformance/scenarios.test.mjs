@@ -145,6 +145,20 @@ test("MastraCode caps only OpenRouter chat POSTs and preserves smaller limits", 
   assert.equal(fetch(chat, post({ max_tokens: 65536 })).max_tokens, 4096)
   assert.equal(fetch(chat, post({ max_tokens: 128 })).max_tokens, 128)
   assert.equal(fetch("https://example.test/chat/completions", post({ max_tokens: 65536 })).max_tokens, 65536)
+  const description = "Instructions. ".repeat(20)
+  const tool = {
+    type: "function",
+    function: {
+      name: "test_tool",
+      description,
+      parameters: { properties: { description: { type: "string", description } }, required: ["description"] },
+    },
+  }
+  const compact = fetch(chat, post({ tools: [tool] })).tools[0].function
+  assert.equal(compact.description, description.slice(0, 120))
+  assert.equal(compact.name, "test_tool")
+  assert.deepEqual(compact.parameters.required, ["description"])
+  assert.deepEqual(compact.parameters.properties.description, { type: "string", description: description.slice(0, 120) })
 })
 
 test("mastracode lane: skipped without the OpenRouter key, a cheap Qwen model through OpenRouter with it", () => {
