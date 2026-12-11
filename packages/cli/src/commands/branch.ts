@@ -60,7 +60,8 @@ const USAGE = `agentproto branch — classify and clean up a repo's branches
 Usage:
   agentproto branch gc           [--repo <dir>] [--base <ref>] [--scopes local,remote,orphan]
                                  [--min-age-days N] [--include-reviewed] [--min-line-coverage PCT]
-                                 [--require-operator-below-guard] [--anchor <sha>] [--apply] [--json]
+                                 [--require-operator-below-guard] [--anchor <sha>]
+                                 [--max-fetch-age-hours N] [--apply] [--json]
   agentproto branch gc approve   <sha|branch>... --by <name> [--note <text>] [--repo <dir>]
                                  [--dry-run] [--json]
   agentproto branch gc restore   <restore-log> [--repo <dir>] [--sha <sha>...] [--local-only]
@@ -70,7 +71,8 @@ Usage:
 
   gc            Classify every local branch, base-remote branch (refs/remotes/<remote>)
                 and orphan tracking ref (refs/remotes/<ns>/* of a removed remote) against
-                --base (default origin/main):
+                --base (default: the remote's default branch, origin/HEAD, else
+                origin/main or origin/master when they exist; none ⇒ refused with the reason):
                   reclaim  work provably in base: pr-merged (tip == the head commit
                            of a merged PR, an ancestor of it, or every tip commit
                            patch-equivalent to a merged PR commit), merged (ancestor), squash-merged
@@ -82,7 +84,10 @@ Usage:
                   review   unmerged, older than --min-age-days (default 3), unprotected
                   hold     base/protected names, branches checked out in a worktree and
                            their remote twin, open PR heads, everything local/remote when
-                           the open-PR check is unavailable, young unmerged refs
+                           the open-PR check is unavailable, young unmerged refs,
+                           every remote ref when the base remote's fetch failed or
+                           was skipped with FETCH_HEAD older than --max-fetch-age-hours
+                           (default 24): stale-remote-refs
                 DRY RUN by default. --apply deletes reclaim entries of the kinds named by
                 --scopes (required with --apply), re-classifying each one right before it
                 is deleted, and writes a restore log (sha + re-create command per ref)
@@ -179,6 +184,7 @@ async function planFor(repoRoot: string, opts: {
   minLineCoverage?: number
   requireOperatorBelowGuard?: boolean
   anchor?: string
+  maxFetchAgeHours?: number
 }): Promise<BranchGcPlan> {
   const forge = await createForgeClient(repoRoot)
   return planBranchGc({
@@ -193,6 +199,7 @@ async function planFor(repoRoot: string, opts: {
     ...(opts.minLineCoverage !== undefined ? { minLineCoverage: opts.minLineCoverage } : {}),
     ...(opts.requireOperatorBelowGuard ? { requireOperatorBelowGuard: true } : {}),
     ...(opts.anchor ? { anchor: opts.anchor } : {}),
+    ...(opts.maxFetchAgeHours !== undefined ? { maxFetchAgeHours: opts.maxFetchAgeHours } : {}),
   })
 }
 
@@ -210,6 +217,7 @@ async function runBranchGcCommand(args: readonly string[]): Promise<number> {
       "min-line-coverage": { type: "string" },
       "require-operator-below-guard": { type: "boolean" },
       anchor: { type: "string" },
+      "max-fetch-age-hours": { type: "string" },
       apply: { type: "boolean" },
       json: { type: "boolean" },
     },
@@ -222,10 +230,18 @@ async function runBranchGcCommand(args: readonly string[]): Promise<number> {
   let scopes: BranchRefKind[] | undefined
   let minAgeDays: number | undefined
   let minLineCoverage: number | undefined
+  let maxFetchAgeHours: number | undefined
   try {
     scopes = parseScopes(values.scopes)
     minAgeDays = parseMinAge(values["min-age-days"])
     minLineCoverage = parseMinLineCoverage(values["min-line-coverage"])
+    const rawFetchAge = values["max-fetch-age-hours"]
+    if (rawFetchAge !== undefined) {
+      maxFetchAgeHours = Number(rawFetchAge)
+      if (!Number.isFinite(maxFetchAgeHours) || maxFetchAgeHours < 0) {
+        throw new Error(`--max-fetch-age-hours must be a non-negative number, got "${rawFetchAge}"`)
+      }
+    }
   } catch (err) {
     process.stderr.write(`agentproto branch gc: ${err instanceof Error ? err.message : String(err)}\n`)
     return 2
@@ -242,6 +258,7 @@ async function runBranchGcCommand(args: readonly string[]): Promise<number> {
     ...(minLineCoverage !== undefined ? { minLineCoverage } : {}),
     ...(values["require-operator-below-guard"] ? { requireOperatorBelowGuard: true } : {}),
     ...(values.anchor ? { anchor: values.anchor } : {}),
+    ...(maxFetchAgeHours !== undefined ? { maxFetchAgeHours } : {}),
   })
   const summary = summarizeBranchGcPlan(plan)
   if (!values.apply) {
@@ -433,7 +450,11 @@ function printPlan(plan: BranchGcPlan, summary: BranchGcSummary): void {
   process.stdout.write(
     `base ${plan.base} @ ${plan.baseSha.slice(0, 10)}` +
       (plan.anchor ? `  anchor ${plan.anchor.slice(0, 10)}` : "") +
-      `  PR check: ${plan.prCheck.available ? "ok" : `unavailable (${plan.prCheck.reason ?? "unknown"})`}\n\n`,
+      `  PR check: ${plan.prCheck.available ? "ok" : `unavailable (${plan.prCheck.reason ?? "unknown"})`}\n` +
+      (plan.remoteFreshness && !plan.remoteFreshness.fresh
+        ? `remote refs held (stale-remote-refs): ${plan.remoteFreshness.reason ?? "stale"}\n`
+        : "") +
+      "\n",
   )
   for (const e of plan.entries.filter((x) => x.class !== "reclaim").sort((a, b) => a.ageDays - b.ageDays)) {
     process.stdout.write(`${e.kind.padEnd(6)}  ${e.name.padEnd(48)}  ${String(e.ageDays).padStart(4)}d  ${entryAction(e)}\n`)
@@ -489,7 +510,7 @@ function printOutcomes(outcomes: readonly BranchGcApplyOutcome[], restoreLog: st
  * boundary already enforces dry-run-by-default and scopes-on-apply).
  */
 export function makeBranchGcRunner(): BranchGcRunner {
-  return async ({ repoRoot: candidate, apply, base, scopes, minAgeDays, includeReviewed, minLineCoverage, requireOperatorBelowGuard, anchor }) => {
+  return async ({ repoRoot: candidate, apply, base, scopes, minAgeDays, includeReviewed, minLineCoverage, requireOperatorBelowGuard, anchor, maxFetchAgeHours }) => {
     const repoRoot = repoRootOf(resolve(candidate))
     if (!repoRoot) throw new Error(`branch_gc: "${candidate}" is not inside a git repository.`)
     const plan = await planFor(repoRoot, {
@@ -500,6 +521,7 @@ export function makeBranchGcRunner(): BranchGcRunner {
       ...(minLineCoverage !== undefined ? { minLineCoverage } : {}),
       ...(requireOperatorBelowGuard ? { requireOperatorBelowGuard: true } : {}),
       ...(anchor ? { anchor } : {}),
+      ...(maxFetchAgeHours !== undefined ? { maxFetchAgeHours } : {}),
     })
     const summary = summarizeBranchGcPlan(plan)
     if (!apply) return { mode: "plan", plan, summary }

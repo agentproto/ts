@@ -40,8 +40,12 @@ describe("repo-maintenance app", () => {
     expect(stepIds).toEqual([
       "modelRoles:tool",
       "worktreeGcPlan:tool",
-      "branchGcPlan:tool",
-      "checkpointGcPlan:tool",
+      "planTargets:transform",
+      "branchGcPlanTry:map",
+      "branchGcPlan:transform",
+      "checkpointGcPlanTry:map",
+      "checkpointGcPlan:transform",
+      "gcPlanStatus:transform",
       "reviewQueue:transform",
       "reviewCandidatesPlanned:transform",
       "reviewProbeTargets:transform",
@@ -51,16 +55,20 @@ describe("repo-maintenance app", () => {
       "reviewWorktreePaths:transform",
       "review:map",
       "reviewCleanup:tool",
-      "branchGcVerify:tool",
+      "branchGcVerifyTry:map",
+      "branchGcVerify:transform",
       "salvageFollowUp:transform",
       "gaps:transform",
       "verdictLookupTips:transform",
       "verdictRecords:map",
       "reviewedWorktreePaths:transform",
       "worktreeGcApply:tool",
-      "branchGcApply:tool",
-      "checkpointGcApply:tool",
+      "branchGcApplyTry:map",
+      "branchGcApply:transform",
+      "checkpointGcApplyTry:map",
+      "checkpointGcApply:transform",
       "runHealth:transform",
+      "partFailures:transform",
       "report:transform",
       "notifyPlan:transform",
       "shouldNotify:transform",
@@ -103,7 +111,10 @@ describe("repo-maintenance app", () => {
     const [workflow] = app.workflows
     const inputs = (workflow as unknown as { inputs: Record<string, { default?: unknown }> }).inputs
     expect(inputs.applyReviewed?.default).toBe(false)
-    const applyStep = workflow!.steps.find(s => s.id === "branchGcApply") as { inputs: Record<string, unknown> }
+    const applyMap = workflow!.steps.find(s => s.id === "branchGcApplyTry") as unknown as {
+      steps: Array<{ id: string; inputs: Record<string, unknown> }>
+    }
+    const applyStep = applyMap.steps.find(s => s.id === "branchGcApplyCall")!
     expect(applyStep.inputs.includeReviewed).toBe("$input.applyReviewed")
   })
 

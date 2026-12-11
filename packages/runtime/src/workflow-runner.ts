@@ -795,6 +795,10 @@ const DEFAULT_PERSIST_PATH = (): string =>
 
 // AIP-58 §2 owner-liveness — see `createWorkflowRunner`'s `leaseTtlMs`/
 // `heartbeatIntervalMs` doc comments for the rationale behind these values.
+/** Default {@link createWorkflowRunner}'s `resumeInterruptedDelayMs`. */
+export const DEFAULT_RESUME_INTERRUPTED_DELAY_MS = 30_000
+/** Default {@link createWorkflowRunner}'s `maxAutoResumes`. */
+export const DEFAULT_MAX_AUTO_RESUMES = 3
 const DEFAULT_LEASE_TTL_MS = 60_000
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000
 /** Floor between two full rewrites of the runs file for non-status changes. */
@@ -915,6 +919,9 @@ const approvalRequestedMs = (run: WorkflowRun): number =>
 interface LoadedStore {
   /** Runs that stay resident: parked approvals / suspends (as slim envelopes). */
   runs: Map<string, RunState>
+  /** Runs this boot just failed as `host-interrupted` whose workflow opted
+   *  into `resumeOnRestart`, oldest first: the factory retries them. */
+  resumable: string[]
   /** Every other run, as slim summaries — insertion order is oldest first. */
   summaries: Map<string, WorkflowRun>
 }
@@ -938,6 +945,7 @@ function loadStore(args: {
   const { persistPath, dir, runsRoot, limits } = args
   const runs = new Map<string, RunState>()
   const loaded: WorkflowRun[] = []
+  const resumable: Array<{ runId: string; startedAt: string }> = []
 
   try {
     const migration = migrateLegacyRuns({ persistPath, dir, runsRoot, limits })
@@ -982,6 +990,7 @@ function loadStore(args: {
           type: "run.failed",
           data: { code: "host-interrupted", message: full.error },
         })
+        if (full.resumeOnRestart === true) resumable.push({ runId: full.runId, startedAt: full.startedAt })
       }
       // F44b: whether the run was ALREADY terminal on disk (e.g. `cancelled` —
       // see `finalizeStuckSteps`'s doc) or just corrected to `failed` above,
@@ -1039,7 +1048,8 @@ function loadStore(args: {
     if (Date.parse(run.endedAt ?? run.startedAt) < cutoff) continue
     summaries.set(run.runId, run)
   }
-  return { runs, summaries }
+  resumable.sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
+  return { runs, summaries, resumable: resumable.map(r => r.runId) }
 }
 
 function fireNotifyUrl(run: WorkflowRun): void {
@@ -2229,6 +2239,17 @@ export function createWorkflowRunner(opts: {
   /** Clock override for lease timestamps AND `sweep()`'s "now" — tests only;
    *  defaults to `() => new Date()`. */
   now?: () => Date
+  /** Retry, after boot, every run the restart interrupted whose workflow set
+   *  `resumeOnRestart: true` (see {@link WorkflowRun.resumeOnRestart}).
+   *  Default true; persisting runners only (nothing is reloaded otherwise). */
+  resumeInterruptedRuns?: boolean
+  /** Wait this long after boot before those retries, so the host finishes
+   *  wiring its tools first. Default {@link DEFAULT_RESUME_INTERRUPTED_DELAY_MS}. */
+  resumeInterruptedDelayMs?: number
+  /** Stop auto-resuming a lineage once this many runs in a row ended
+   *  `host-interrupted` (a run that dies with the daemon every time must not
+   *  loop). Default {@link DEFAULT_MAX_AUTO_RESUMES}. */
+  maxAutoResumes?: number
 }): WorkflowRunner {
   const { registry, sessionEvents, resolveAgentAdapter, compileWorkflow } = opts
   const persistPath = opts.persistPath ?? DEFAULT_PERSIST_PATH()
@@ -2301,7 +2322,7 @@ export function createWorkflowRunner(opts: {
         approvalTtlMs,
         nowMs: now().getTime(),
       })
-    : { runs: new Map<string, RunState>(), summaries: new Map<string, WorkflowRun>() }
+    : { runs: new Map<string, RunState>(), summaries: new Map<string, WorkflowRun>(), resumable: [] }
   const runs = loaded.runs
   const summaries = loaded.summaries
   const hydrated = new Map<string, WorkflowRun>()
@@ -2752,7 +2773,7 @@ export function createWorkflowRunner(opts: {
 
   // ── Public interface ───────────────────────────────────────────────
 
-  return {
+  const runner: WorkflowRunner = {
     start: async (input) => {
       const runId = `wfrun_${randomUUID()}`
       // AIP-58 §4 — allocated BEFORE the run record so `workspace` is
@@ -2973,6 +2994,7 @@ export function createWorkflowRunner(opts: {
         // exact WORKFLOW.md after a daemon restart (see `WorkflowRun.path`'s
         // own doc comment).
         path: args.path,
+        ...(workflow.resumeOnRestart === true ? { resumeOnRestart: true } : {}),
         ...(args.input !== undefined ? { input: args.input } : {}),
         ...(workspaceSlug !== undefined ? { workspaceSlug } : {}),
         ...(args.callerSessionId !== undefined ? { callerSessionId: args.callerSessionId } : {}),
@@ -3403,6 +3425,7 @@ export function createWorkflowRunner(opts: {
         status: "running",
         startedAt: new Date().toISOString(),
         retryOf: originalRunId,
+        ...(orig.resumeOnRestart === true || runtimeWorkflow.resumeOnRestart === true ? { resumeOnRestart: true } : {}),
         stages: displayStages,
         ...(orig.cwd !== undefined ? { cwd: orig.cwd } : {}),
         ...(workspace !== undefined ? { workspace: runWorkspacePaths(workspace, runId).root } : {}),
@@ -3593,4 +3616,53 @@ export function createWorkflowRunner(opts: {
       return { ok: true, entry, content: truncated ? full.subarray(0, MAX_READ_ARTIFACT_BYTES) : full, truncated }
     },
   }
+
+  // ── Auto-resume of interrupted runs ─────────────────────────────────
+  //
+  // A run the restart interrupted (loadStore failed it `host-interrupted`)
+  // whose workflow set `resumeOnRestart` is retried once the host had time
+  // to wire its tools: `retry()` replays every step the run completed and
+  // runs the interrupted one onward again. A lineage that keeps dying with
+  // the daemon stops after `maxAutoResumes` interrupted runs in a row.
+  const maxAutoResumes = opts.maxAutoResumes ?? DEFAULT_MAX_AUTO_RESUMES
+  const interruptedInARow = (runId: string): number => {
+    let n = 0
+    const seen = new Set<string>()
+    let current: string | undefined = runId
+    while (current !== undefined && !seen.has(current)) {
+      seen.add(current)
+      const r: WorkflowRun | undefined = runs.get(current)?.run ?? summaries.get(current) ?? loadFull(current)
+      if (!r || r.errorCode !== "host-interrupted") break
+      n++
+      current = r.retryOf
+    }
+    return n
+  }
+  if (shouldPersist && opts.resumeInterruptedRuns !== false && loaded.resumable.length > 0) {
+    const resumeAll = async (): Promise<void> => {
+      for (const runId of loaded.resumable) {
+        if (disposed) return
+        const streak = interruptedInARow(runId)
+        if (streak > maxAutoResumes) {
+          console.warn(
+            `[workflow-runner] not resuming ${runId}: ${streak} runs in a row of this lineage were interrupted by a daemon restart (limit ${maxAutoResumes}); retry it by hand with workflow_retry`,
+          )
+          continue
+        }
+        try {
+          const res = await runner.retry(runId)
+          if (res.ok) console.warn(`[workflow-runner] resumed ${runId} (interrupted by daemon restart) as ${res.run.runId}`)
+          else console.warn(`[workflow-runner] could not resume ${runId}: ${res.message}`)
+        } catch (err) {
+          console.warn(`[workflow-runner] could not resume ${runId}: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+    }
+    const delay = opts.resumeInterruptedDelayMs ?? DEFAULT_RESUME_INTERRUPTED_DELAY_MS
+    const timer = setTimeout(() => void resumeAll(), Math.max(0, delay))
+    timer.unref?.()
+    unsubscribers.push(() => clearTimeout(timer))
+  }
+
+  return runner
 }

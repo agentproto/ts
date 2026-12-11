@@ -181,29 +181,69 @@ steps:
       apply: false
       wait: true
 
-  - id: branchGcPlan
-    kind: tool
-    name: Plan branch gc
-    tool: branch_gc
-    inputs:
-      repoRoot: $input.repoRoot
-      workspaceSlug: $input.workspaceSlug
-      apply: false
-      includeReviewed: false
-      full: true
+  - id: planTargets
+    kind: transform
+    name: One item for each tolerant plan map
+    description: >-
+      Entry-based. The branch and checkpoint plans run as the only item of a
+      map with `onError: collect`, so a failed plan (a refused `ls-remote
+      origin`, a repo with no resolvable base) is recorded and reported
+      instead of stopping the worktree gc and the report.
 
-  - id: checkpointGcPlan
-    kind: tool
-    name: Plan sandbox checkpoint gc
+  - id: branchGcPlanTry
+    kind: map
+    name: Plan branch gc (tolerant)
+    description: >-
+      No `base`: branch_gc takes the remote's default branch (`origin/HEAD`)
+      and fails with a clear `no base` reason when a repo has none.
+    over: $steps.planTargets
+    onError: collect
+    steps:
+      - id: branchGcPlanCall
+        kind: tool
+        tool: branch_gc
+        inputs:
+          repoRoot: $input.repoRoot
+          workspaceSlug: $input.workspaceSlug
+          apply: false
+          includeReviewed: false
+          full: true
+
+  - id: branchGcPlan
+    kind: transform
+    name: Branch gc plan, or the reason it failed
+    description: Entry-based - see entry.mjs's tolerantOutcome.
+
+  - id: checkpointGcPlanTry
+    kind: map
+    name: Plan sandbox checkpoint gc (tolerant)
     description: >-
       Always a dry run: classifies the stale `agentproto-checkpoint/*` refs a
       dead sandbox left on the remote as safe / keep / unknown.
-    tool: sandbox_checkpoint_gc
-    inputs:
-      repoRoot: $input.repoRoot
-      workspaceSlug: $input.workspaceSlug
-      apply: false
-      wait: true
+    over: $steps.planTargets
+    onError: collect
+    steps:
+      - id: checkpointGcPlanCall
+        kind: tool
+        tool: sandbox_checkpoint_gc
+        inputs:
+          repoRoot: $input.repoRoot
+          workspaceSlug: $input.workspaceSlug
+          apply: false
+          wait: true
+
+  - id: checkpointGcPlan
+    kind: transform
+    name: Checkpoint gc plan, or the reason it failed
+    description: Entry-based - see entry.mjs's tolerantOutcome.
+
+  - id: gcPlanStatus
+    kind: transform
+    name: Repo root and which verify/apply calls run
+    description: >-
+      Entry-based. A failed branch plan skips branchGcVerify and
+      branchGcApply; a failed checkpoint plan skips checkpointGcApply. The
+      other parts always run.
 
   - id: reviewQueue
     kind: transform
@@ -310,20 +350,31 @@ steps:
       block runs the same removal again whatever happens (failure, cancel).
     tool: branch_gc_review_worktree
     inputs:
-      repoRoot: $steps.branchGcPlan.plan.repoRoot
+      repoRoot: $steps.gcPlanStatus.repoRoot
+      workspaceSlug: $input.workspaceSlug
       action: remove
       paths: $steps.reviewWorktreePaths
 
+  - id: branchGcVerifyTry
+    kind: map
+    name: Re-plan to pick up recorded verdicts (tolerant)
+    over: $steps.gcPlanStatus.branchTargets
+    onError: collect
+    steps:
+      - id: branchGcVerifyCall
+        kind: tool
+        tool: branch_gc
+        inputs:
+          repoRoot: $input.repoRoot
+          workspaceSlug: $input.workspaceSlug
+          apply: false
+          includeReviewed: false
+          full: true
+
   - id: branchGcVerify
-    kind: tool
-    name: Re-plan to pick up recorded verdicts
-    tool: branch_gc
-    inputs:
-      repoRoot: $input.repoRoot
-      workspaceSlug: $input.workspaceSlug
-      apply: false
-      includeReviewed: false
-      full: true
+    kind: transform
+    name: Verify plan, or the reason it failed / was skipped
+    description: Entry-based - see entry.mjs's tolerantOutcome.
 
   - id: salvageFollowUp
     kind: transform
@@ -385,44 +436,71 @@ steps:
       reviewedPaths: $steps.reviewedWorktreePaths
       wait: true
 
-  - id: branchGcApply
-    kind: tool
-    name: Apply branch gc (reclaim only unless applyReviewed)
+  - id: branchGcApplyTry
+    kind: map
+    name: Apply branch gc (reclaim only unless applyReviewed; tolerant)
     description: >-
       `apply` is $input.applyMerged — a dry-run plan again when false.
       `includeReviewed` is $input.applyReviewed: only with `applyMerged` and
       `applyReviewed` true does an agreed `review`-class verdict get applied,
       and branch_gc's line-coverage guard (default 95%) can still refuse it
       when its verified-pr pass (off with requireOperatorBelowGuard) cannot
-      prove it either.
-    tool: branch_gc
-    inputs:
-      repoRoot: $input.repoRoot
-      workspaceSlug: $input.workspaceSlug
-      apply: $input.applyMerged
-      includeReviewed: $input.applyReviewed
-      requireOperatorBelowGuard: $input.requireOperatorBelowGuard
-      scopes: [local, remote, orphan]
-      full: true
+      prove it either. branch_gc re-plans on apply and re-classifies every
+      entry right before deleting it. Skipped when the branch plan failed.
+    over: $steps.gcPlanStatus.branchTargets
+    onError: collect
+    steps:
+      - id: branchGcApplyCall
+        kind: tool
+        tool: branch_gc
+        inputs:
+          repoRoot: $input.repoRoot
+          workspaceSlug: $input.workspaceSlug
+          apply: $input.applyMerged
+          includeReviewed: $input.applyReviewed
+          requireOperatorBelowGuard: $input.requireOperatorBelowGuard
+          scopes: [local, remote, orphan]
+          full: true
 
-  - id: checkpointGcApply
-    kind: tool
-    name: Apply sandbox checkpoint gc
+  - id: branchGcApply
+    kind: transform
+    name: Branch gc apply result, or the reason it failed / was skipped
+    description: Entry-based - see entry.mjs's tolerantOutcome.
+
+  - id: checkpointGcApplyTry
+    kind: map
+    name: Apply sandbox checkpoint gc (tolerant)
     description: >-
       `apply` is $input.applyMerged — a dry-run plan again when false. On
       apply the engine re-plans and re-classifies every ref immediately
       before deleting it, so a stale plan never deletes changed work.
-    tool: sandbox_checkpoint_gc
-    inputs:
-      repoRoot: $input.repoRoot
-      workspaceSlug: $input.workspaceSlug
-      apply: $input.applyMerged
-      wait: true
+      Skipped when the checkpoint plan failed.
+    over: $steps.gcPlanStatus.checkpointTargets
+    onError: collect
+    steps:
+      - id: checkpointGcApplyCall
+        kind: tool
+        tool: sandbox_checkpoint_gc
+        inputs:
+          repoRoot: $input.repoRoot
+          workspaceSlug: $input.workspaceSlug
+          apply: $input.applyMerged
+          wait: true
+
+  - id: checkpointGcApply
+    kind: transform
+    name: Checkpoint gc apply result, or the reason it failed / was skipped
+    description: Entry-based - see entry.mjs's tolerantOutcome.
 
   - id: runHealth
     kind: transform
     name: Probe outcome and share of empty reviewer turns
     description: Entry-based - see entry.mjs's computeRunHealth.
+
+  - id: partFailures
+    kind: transform
+    name: Parts that failed or were skipped, and why
+    description: Entry-based - listed at the top of the report and in the run output.
 
   - id: report
     kind: transform
@@ -531,6 +609,7 @@ result:
   branchGcApply: $steps.branchGcApply
   worktreeGcApply: $steps.worktreeGcApply
   checkpointGcApply: $steps.checkpointGcApply
+  failures: $steps.partFailures
 ---
 
 # Repo Maintenance — `maintain` workflow
@@ -544,6 +623,21 @@ model otherwise) → verify every candidate got a verdict → optionally apply
 Entry-based (`entry.mjs`) for one reason: `review`'s per-candidate `model`
 selector is a real run-time function, which only the entry-loader path can
 carry (see the description above and entry.mjs's own docblock).
+
+## Partial failures and restarts
+
+The branch and checkpoint plans, and the verify/apply calls that depend on
+them, run as the only item of a collecting map: when one fails (a refused
+`ls-remote origin`, a repo whose base does not resolve), the worktree gc and
+the report still run, the dependent calls are skipped, and the report opens
+with a "Partial failures" section naming each failed part and its error (also
+in the run output's `failures`, and the notification goes out).
+
+The entry sets `resumeOnRestart: true`: a run a daemon restart interrupts is
+retried at the next boot (`workflow_retry` semantics: completed steps replay
+from the run's journal, the interrupted one onward runs again). Every plan is
+a dry run, and every apply re-classifies each entry right before touching it,
+so a replayed plan never deletes from stale state.
 
 ## Review worktrees
 

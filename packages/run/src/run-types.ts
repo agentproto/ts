@@ -167,6 +167,12 @@ export interface WorkflowRun {
    *  `workflow_list` show the lineage without a caller having to page the
    *  event log. Mirrored onto `run.created`'s `data.retryOf` either way. */
   retryOf?: string
+  /** Copied from the workflow's own `resumeOnRestart: true`: when a daemon
+   *  restart interrupts this run (`errorCode: "host-interrupted"`), the next
+   *  boot retries it automatically (`retry()`: completed steps replay from
+   *  the journal, the interrupted step onward runs again). Carried onto that
+   *  retry. Absent ⇒ an interrupted run stays failed. */
+  resumeOnRestart?: boolean
   /** The workflow's own `$input` binding, when this run has one
    *  (`startFromFile`-originated runs only - `start()`'s `WorkflowStage[]`
    *  path has no `$input` binding, see `translateStages`). Persisted (not
