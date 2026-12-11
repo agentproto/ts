@@ -22,7 +22,6 @@ import {
   type ActionJournalEntry,
   type ActionGateMode,
 } from "../action-gate.js"
-import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
 import { READ_ONLY_NATIVE_TOOLS } from "../default-action-declarations.js"
 import { authorizeAppTool } from "../app-tool-approval.js"
 import { createImportedCallGuard } from "../imported-call-gate.js"
