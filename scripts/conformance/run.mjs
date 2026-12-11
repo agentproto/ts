@@ -305,6 +305,10 @@ async function runLane({ args, daemon, lane, env, localEnv, bundle, runId }) {
         sandbox: {
           provider: "e2b",
           config: {
+            // By alias, not by the CLI's baked id: an id only exists in the
+            // E2B workspace that built it, an alias resolves in the workspace
+            // the E2B_API_KEY belongs to. Override with CONFORMANCE_E2B_TEMPLATE.
+            template: process.env.CONFORMANCE_E2B_TEMPLATE || "agentproto-workstation",
             updateCliOnBoot: false,
             restartDaemon: true,
             timeoutMs: 45 * 60_000,

@@ -441,6 +441,7 @@ import {
   resolveGhCount,
   defaultGhCountLogPath,
 } from "./gh-provenance-shim.js"
+import { withCommandGuardEnv } from "./command-guard-shim.js"
 import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "./pr-provenance-skip.js"
 import { prefixPrompt } from "./agent-projection.js"
 import { stripOwner } from "@agentproto/app"
@@ -6402,7 +6403,7 @@ async function spawnAgentSessionOnce(
       // default) specifically so it's known here, before the child ever
       // exec's. `agent_start` has no caller-facing `env` passthrough to
       // collide with, so this is the entire env for this spawn.
-      return {
+      return withCommandGuardEnv({
         // Provenance shim env FIRST (PATH + adapter/model) so the identity
         // vars below always win — they must never be forgeable or shadowed,
         // and `ghProvenanceEnv` never carries an identity var anyway.
@@ -6431,7 +6432,7 @@ async function spawnAgentSessionOnce(
               ...cloudRepoEnv,
             }
           : {}),
-      }
+      })
     }
     // The driver start options for a LOCAL spawn, built here ONCE for both
     // the async-worktree branch below and the synchronous one (E77). The two

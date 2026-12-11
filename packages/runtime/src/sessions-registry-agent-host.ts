@@ -9,6 +9,7 @@
  */
 
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, SessionNotAliveError, WORKSPACE_SLUG_ENV, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, type SessionsRegistry } from "./sessions.js"
+import { withCommandGuardEnv } from "./command-guard-shim.js"
 import type { SessionEventBus } from "./session-event-bus.js"
 import type { AgentAdapterResolver } from "./http-server.js"
 import { AgentSessionLostError } from "@agentproto/workflow-runtime"
@@ -600,7 +601,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       ...(fsZones ? { fsZones } : {}),
       ...(isolateHostContext ? { isolateHostContext: true } : {}),
       configDir: adapterConfigDirFor(stepSessionId),
-      env: {
+      env: await withCommandGuardEnv({
         [SESSION_ID_ENV]: stepSessionId,
         [WORKSPACE_SLUG_ENV]: workspaceSlug,
         // The owning app's resolved data dir (AIP-53 data plan): a step
@@ -608,7 +609,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
         // `<appDir>/data`. Beside the identity vars, so the ambient
         // environment can never shadow it.
         ...(this.opts?.appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: this.opts.appDataDir } : {}),
-      },
+      }),
       ...(harnessOptions !== undefined ? { options: harnessOptions } : {}),
       ...(harness?.model !== undefined ? { model: harness.model } : {}),
       ...(harness?.effort !== undefined ? { effort: harness.effort } : {}),
