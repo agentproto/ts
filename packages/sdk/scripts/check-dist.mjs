@@ -3,8 +3,7 @@
  * Last step of `pnpm build`: the built SDK may only import what npm installs
  * next to it. Any @agentproto/* import left in dist/ (JS or .d.ts) means a
  * module escaped bundling; any undeclared third-party import is missing for
- * users. Uses the repo-wide scanner (scripts/check-bundle-externals.mjs), which
- * skips private packages, so the SDK checks itself while it is still private.
+ * users. Uses the repo-wide scanner (scripts/check-bundle-externals.mjs).
  */
 import { readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"

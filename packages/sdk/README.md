@@ -5,14 +5,29 @@ harnesses, plugins and app UIs. Each concern has its own subpath, so an import
 only loads what it names.
 
 ```sh
-npm i @agentproto/sdk
+npm i @agentproto/sdk zod
 ```
 
-> Status: not published yet (`"private": true`). It becomes the one library
-> package agentproto publishes, next to `@agentproto/cli`, the harnesses
-> (`@agentproto/harness-<slug>`) and the skill packs. The packages it is built
-> from (`@agentproto/tool`, `@agentproto/driver`, ...) become internal and are
-> bundled into it.
+```ts
+import { defineTool } from "@agentproto/sdk/tool"
+import { z } from "zod"
+
+export default defineTool({
+  id: "echo",
+  description: "Returns its input verbatim.",
+  inputSchema: z.object({ message: z.string() }),
+  outputSchema: z.object({ echo: z.string() }),
+  mutates: [],
+  approval: "auto",
+  execute: async ({ input }) => ({ echo: input.message }),
+})
+```
+
+Every subpath is ESM with bundled types; import only the subpath you need. It is
+the one library package agentproto publishes, next to `@agentproto/cli`, the
+harnesses (`@agentproto/harness-<slug>`) and the skill packs: the packages it is
+built from (`@agentproto/tool`, `@agentproto/driver`, ...) are internal and
+bundled into it.
 
 ## Subpaths
 
@@ -45,7 +60,12 @@ change in a minor release.
 ## Peer dependencies
 
 The SDK never bundles a third-party library a user is likely to have their own
-copy of. Optional peers, needed only by the subpath that uses them:
+copy of.
+
+- `zod` (v4, required): the schemas you pass to `defineTool` and friends are
+  built with your own `zod`, so the SDK must run against the same copy.
+
+Optional peers, needed only by the subpath that uses them:
 
 - `react`, `@tanstack/react-query`: `/client/react`
 - `@mastra/core`: `/mastra`
@@ -55,5 +75,6 @@ copy of. Optional peers, needed only by the subpath that uses them:
 `tsup` bundles every `@agentproto/*` module into `dist/` with shared chunks (two
 subpaths that both use the tool core share one copy of it, so `instanceof`
 and module state stay consistent across them). Type declarations inline the
-`@agentproto/*` types. `scripts/check-bundle-externals.mjs` fails the build if
-`dist/` still imports an internal package.
+`@agentproto/*` types. `scripts/check-dist.mjs` (which wraps the repo-wide
+`scripts/check-bundle-externals.mjs`) fails the build if `dist/` still imports
+an internal package or an undeclared library.
