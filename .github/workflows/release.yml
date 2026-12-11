@@ -265,6 +265,29 @@ jobs:
         id: unpublished
         run: node scripts/list-unpublished-packages.mjs | tee "$PENDING_FILE"
 
+      # Trusted publishing needs npm >= 11.5.1 (11.15 for staged publish);
+      # Node 22 ships npm 10. pnpm 10 hands `pnpm publish` to this npm.
+      - name: Install npm 11 (oidc)
+        if: ${{ steps.unpublished.outputs.pending == 'true' && env.NPM_PUBLISH_MODE == 'oidc' }}
+        run: npm install --global npm@^11.15.0
+
+      # Runs before Install and Build on purpose: it needs only the pending list
+      # and npm, so a missing trusted publisher fails in seconds, not after a
+      # ~10 min build.
+      #
+      # `npm whoami` cannot work without a stored token. Instead: GitHub-hosted
+      # runner, id-token permission, npm version, no stored token, matching
+      # repository fields, and an OIDC token exchange per package about to be
+      # published (the call npm makes at publish time, without publishing).
+      # Fails before any publish when the setup is wrong for every package;
+      # a refusal for some packages is reported on each and the post-publish
+      # check below turns the job red.
+      - name: Check npm trusted publishing (oidc)
+        if: ${{ steps.unpublished.outputs.pending == 'true' && env.NPM_PUBLISH_MODE == 'oidc' }}
+        run: |
+          node scripts/check-npm-oidc.mjs --packages-file "$PENDING_FILE"
+          node scripts/list-unpublished-packages.mjs --new-names
+
       - name: Install dependencies
         if: ${{ steps.unpublished.outputs.pending == 'true' }}
         run: pnpm install --frozen-lockfile
@@ -313,25 +336,6 @@ jobs:
           node scripts/list-unpublished-packages.mjs --new-names
         env:
           NODE_AUTH_TOKEN: ${{ (vars.NPM_PUBLISH_MODE || 'token') == 'token' && secrets.NPM_TOKEN || '' }}
-
-      # Trusted publishing needs npm >= 11.5.1 (11.15 for staged publish);
-      # Node 22 ships npm 10. pnpm 10 hands `pnpm publish` to this npm.
-      - name: Install npm 11 (oidc)
-        if: ${{ steps.unpublished.outputs.pending == 'true' && env.NPM_PUBLISH_MODE == 'oidc' }}
-        run: npm install --global npm@^11.15.0
-
-      # `npm whoami` cannot work without a stored token. Instead: GitHub-hosted
-      # runner, id-token permission, npm version, no stored token, matching
-      # repository fields, and an OIDC token exchange per package about to be
-      # published (the call npm makes at publish time, without publishing).
-      # Fails before any publish when the setup is wrong for every package;
-      # a refusal for some packages is reported on each and the post-publish
-      # check below turns the job red.
-      - name: Check npm trusted publishing (oidc)
-        if: ${{ steps.unpublished.outputs.pending == 'true' && env.NPM_PUBLISH_MODE == 'oidc' }}
-        run: |
-          node scripts/check-npm-oidc.mjs --packages-file "$PENDING_FILE"
-          node scripts/list-unpublished-packages.mjs --new-names
 
       # The publish wraps `changeset publish` in a bounded retry
       # (scripts/publish-with-retry.mjs, up to 3 attempts with backoff on
