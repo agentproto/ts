@@ -12155,20 +12155,31 @@ async function handleAppUiToolCall(
         ? (inner.args as Record<string, unknown>)
         : {}
   }
+  const abort = new AbortController()
+  const onClose = () => { if (!res.writableEnded) abort.abort() }
+  res.once("close", onClose)
+  if (res.destroyed) abort.abort()
   const installed = appRegistry.getApp(appId)
-  const result = installed?.ui || (installed?.exposes?.tools?.length ?? 0) > 0
+  const callDeps = { ...deps, signal: abort.signal }
+  let result
+  try {
+    result = installed?.ui || (installed?.exposes?.tools?.length ?? 0) > 0
     ? await performAppToolCall(
         appRegistry,
         { appId, tool, args },
-        { ...deps, exposedToolsMode: await resolveExposedToolsMode() },
+        { ...callDeps, exposedToolsMode: await resolveExposedToolsMode() },
         linkClaims,
       )
     : await performBuiltinPanelToolCall(
         resolveBuiltinPanelUi(appId, requestHttpBaseUrl(req))?.tools,
         { appId, tool, args },
-        deps,
+        callDeps,
         linkClaims,
       )
+  } finally {
+    res.removeListener("close", onClose)
+  }
+  if (abort.signal.aborted) return
   res.writeHead(200, { "content-type": "application/json" })
   res.end(JSON.stringify(result))
 }

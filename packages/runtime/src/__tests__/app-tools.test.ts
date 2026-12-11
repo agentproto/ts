@@ -2604,6 +2604,40 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     expect(JSON.stringify(request.mock.calls)).not.toContain("private-value")
   })
 
+  it("cancels a bundled tool when the caller disconnects during approval", async () => {
+    await buildBundledApp()
+    const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
+    const manifest = matter(await readFile(toolPath, "utf8"))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({ appId: "@test/bundled-tools-app", dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html"), tools: ["greet"] } })
+    let entered!: () => void
+    const requested = new Promise<void>(resolve => { entered = resolve })
+    const consume = vi.fn()
+    const approvals = { request: () => { entered(); return { id: "approval", status: "pending" as const } }, wait: () => new Promise<undefined>(() => {}), consume }
+    const abort = new AbortController()
+    const result = performAppToolCall(appRegistry, { appId: "@test/bundled-tools-app", tool: "greet", args: { name: "World" } }, { approvals, signal: abort.signal })
+    await requested
+    abort.abort()
+    expect(JSON.stringify(await result)).toMatch(/cancelled/)
+    expect(consume).not.toHaveBeenCalled()
+    await expect(readFile(markerPath(), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("uses the configured approval deadline for a bundled call", async () => {
+    await buildBundledApp()
+    const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
+    const manifest = matter(await readFile(toolPath, "utf8"))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({ appId: "@test/bundled-tools-app", dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html"), tools: ["greet"] } })
+    const approvals = { request: () => ({ id: "approval", status: "pending" as const }), wait: vi.fn(), consume: vi.fn() }
+    const result = await performAppToolCall(appRegistry, { appId: "@test/bundled-tools-app", tool: "greet", args: { name: "World" } }, { approvals, approvalTimeoutMs: 0 })
+    expect(JSON.stringify(result)).toMatch(/timed out/)
+    expect(approvals.consume).not.toHaveBeenCalled()
+    await expect(readFile(markerPath(), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
   it("refuses an unresolved named policy without invoking the driver", async () => {
     await buildBundledApp()
     const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")

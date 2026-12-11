@@ -45,7 +45,9 @@ export async function authorizeAppTool(
   const requester: ApprovalRequester = opts.callerSessionId ? { sessionId: opts.callerSessionId } : { operator: true }
   // Store only a digest of the input, never a copy of secret-bearing arguments.
   const payload = { appId, toolId: tool.id, version: tool.version ?? null, approval: tool.approval, inputHash: payloadSha256(args) }
-  const deadline = Date.now() + Math.max(0, opts.timeoutMs ?? 45_000)
+  const timeoutMs = opts.timeoutMs === undefined ? 45_000 : opts.timeoutMs
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new Error("invalid approval timeout; tool was not executed")
+  const deadline = Date.now() + timeoutMs
   // Preview redaction uses field names; callers must not put secrets under unrelated names.
   const argsPreview = preview(args)
   const boundedPreview = JSON.stringify(argsPreview).length > 4000 ? "[preview too large]" : argsPreview

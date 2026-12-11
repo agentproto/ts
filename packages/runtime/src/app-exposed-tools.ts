@@ -51,6 +51,7 @@ export interface ImportedToolMeta {
 }
 
 export interface RegisterExposedAppToolsOptions {
+  readonly approvalTimeoutMs?: number
   readonly appRegistry: AppRegistry
   readonly approvals?: AppToolCallDeps["approvals"]
   readonly toolApprovalPolicy?: AppToolCallDeps["toolApprovalPolicy"]
@@ -120,7 +121,7 @@ export async function registerExposedAppTools(
           annotations: entry.access === "read" ? { readOnlyHint: true } : { destructiveHint: true },
           ...(meta ? { _meta: meta } : {}),
         },
-        async (input: Record<string, unknown>) =>
+        async (input: Record<string, unknown>, extra) =>
           performExposedToolCall(
             opts.appRegistry,
             {
@@ -129,6 +130,8 @@ export async function registerExposedAppTools(
               args: shape ? input : ((input.args as Record<string, unknown> | undefined) ?? {}),
             },
             {
+              signal: extra.signal,
+              approvalTimeoutMs: opts.approvalTimeoutMs,
               ...(opts.callImportedTool ? { callImportedTool: opts.callImportedTool } : {}),
               ...(opts.caller ? { caller: opts.caller } : {}),
               ...(opts.approvals ? { approvals: opts.approvals } : {}),

@@ -1915,6 +1915,8 @@ export function makeRestartForRouting(
 }
 
 export interface CreateGatewayOptions {
+  /** Maximum wait for a bundled tool approval, in milliseconds (default 45 seconds). */
+  appToolApprovalTimeoutMs?: number
   /** Absolute path to the workspace dir. */
   workspace: string
   /** AIP doctype specs to expose as MCP CRUD verbs. */
@@ -4106,7 +4108,7 @@ export async function createGateway(
         // `resolveAppToolsForWorkflow`'s doc.
         compileWorkflow: async (handle, workflowMdPath) => {
           const daemonRegistry = createDaemonToolRegistry(handle, dispatchTool)
-          const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, { approvals: approvalsEngine })
+          const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, { approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs })
           const merged = mergeAppAndDaemonToolRegistry(daemonRegistry, appRegistryEntry, {
             onOverride: toolId =>
               console.warn(
@@ -5458,6 +5460,7 @@ export async function createGateway(
     registerAppTools(server, {
       registry: sessions,
       approvals: approvalsEngine,
+      approvalTimeoutMs: opts.appToolApprovalTimeoutMs,
       listRegisteredToolIds,
       appRegistry,
       importStore: { load: () => loadImportedMcps(), save: config => saveImportedMcps(config), lock: withImportsLock },
@@ -5673,6 +5676,7 @@ export async function createGateway(
     await registerExposedAppTools(server, {
       appRegistry,
       approvals: approvalsEngine,
+      approvalTimeoutMs: opts.appToolApprovalTimeoutMs,
       mode: await resolveExposedToolsMode(),
       ...(callerSessionId
         ? {
@@ -6244,7 +6248,7 @@ export async function createGateway(
     // Same dispatch pair registerAppTools gets above — the REST
     // /apps/:appId/tool-call twin must run the exact chain the MCP
     // app_tool_call verb runs.
-    appToolCallDeps: { dispatchTool, callImportedTool: callImportedAppTool, approvals: approvalsEngine },
+    appToolCallDeps: { dispatchTool, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs },
     sessionScreencast,
     // AIP-53 link-token scoping: backs `POST /apps/:appId/link-auth`
     // (app-link-auth.ts) — the same store `telegram_bot_token_set`/
