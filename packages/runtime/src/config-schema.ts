@@ -553,6 +553,9 @@ const maintainNotifyConfigSchema: z.ZodType<MaintainNotifyConfig> = z
   })
   .passthrough()
 
+/** Default `maintain.concurrency`: maintain runs (one per repo) executing at once. */
+export const DEFAULT_MAINTAIN_CONCURRENCY = 2
+
 /** `maintain` block (see `MaintainConfig`). Exported so `maintain-repos.ts`
  *  validates the section with the same schema `config_set` uses. */
 export const maintainConfigSchema: z.ZodType<MaintainConfig> = z
@@ -564,6 +567,7 @@ export const maintainConfigSchema: z.ZodType<MaintainConfig> = z
     maxReviews: z.number().int().min(1).optional(),
     reviewPreset: z.enum(MODEL_ROLE_PRESET_NAMES).optional(),
     notify: maintainNotifyConfigSchema.optional(),
+    concurrency: z.number().int().min(1).optional(),
   })
   .passthrough()
 
@@ -2345,6 +2349,16 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     section: "defaults",
     label: "Maintain: notify target",
     help: "Default report target of a maintain run when the caller passes no `notify`: the maintain workflow's `notify` input, `{ provider?, alias?, address?, source? }` (provider telegram or agentpush). Unset: no notification.",
+  },
+  {
+    path: "maintain.concurrency",
+    schema: z.number().int().min(1),
+    apply: "hot",
+    writable: true,
+    section: "defaults",
+    label: "Maintain: concurrent runs",
+    help: "Most maintain runs (one per repo) executing at once for `maintain --all` / `maintain_run`. The others are created at once with status `queued` and start as running ones finish, oldest first.",
+    default: DEFAULT_MAINTAIN_CONCURRENCY,
   },
   {
     path: "worktrees.isolation",

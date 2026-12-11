@@ -67,6 +67,16 @@ inputs:
       Model for a review candidate with residualFileCount > 3, and the retry
       reviewer. Default: the `review.large` model role (repo agentproto.json
       `models` > daemon config `models` > built-in).
+  reviewProfileSmall:
+    type: string
+    description: >-
+      Named auth profile for the `reviewModelSmall` reviewer (its spawn's
+      `access.profileRef`). Ignored without `reviewModelSmall`.
+  reviewProfileLarge:
+    type: string
+    description: >-
+      Named auth profile for the `reviewModelLarge` reviewer and the retry
+      reviewer. Ignored without `reviewModelLarge`.
   maxReviews:
     type: number
     description: >-
@@ -165,8 +175,12 @@ steps:
         - review.small
         - review.large
       inputs:
-        review.small: $input.reviewModelSmall
-        review.large: $input.reviewModelLarge
+        review.small:
+          model: $input.reviewModelSmall
+          profile: $input.reviewProfileSmall
+        review.large:
+          model: $input.reviewModelLarge
+          profile: $input.reviewProfileLarge
 
   - id: worktreeGcPlan
     kind: tool

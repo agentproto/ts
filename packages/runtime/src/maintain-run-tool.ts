@@ -15,9 +15,21 @@
  * Installs the bundled repo-maintenance app (an `app_install` refused as a
  * worktree re-point keeps the installed copy, as the CLI does), then starts
  * ONE `maintain` workflow run per repo through `workflow_run_file`, which
- * returns as soon as the run is queued. So the tool answers immediately with
+ * returns as soon as the run is created. So the tool answers immediately with
  * `{repo, runId}` per repo and never holds a cron tick. A repo that fails to
  * start is reported and the next ones still start.
+ *
+ * Concurrency: every run is started in the runner's `maintain` concurrency
+ * group with `maintain.concurrency` (default 2) as its limit, so `all: true`
+ * over many repos no longer runs every git-heavy plan and reviewer fan-out at
+ * once: the runs over the cap come back with status `queued` and start as the
+ * running ones end.
+ *
+ * Models: `models` overrides the reviewer model per role (`review.small`,
+ * `review.large`) at the workflow's `input` layer, the highest one, so it wins
+ * over a repo's `agentproto.json` `models` pin. When a requested
+ * `reviewPreset` is masked by such a pin (or the daemon config `models`), the
+ * reply's `presetShadowed` says so per repo, and so does the run's report.
  */
 
 import { createRequire } from "node:module"
@@ -25,7 +37,16 @@ import { dirname, join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { loadConfig as defaultLoadConfig, type AgentprotoConfig } from "./config.js"
-import { MODEL_ROLE_PRESET_NAMES } from "./model-roles.js"
+import { DEFAULT_MAINTAIN_CONCURRENCY } from "./config-schema.js"
+import {
+	MODEL_ROLE_PRESET_NAMES,
+	listModelRoles,
+	normalizeModelRoleValue,
+	presetShadowedRoles,
+	type ModelRoleValue,
+	type PresetShadowedRole,
+} from "./model-roles.js"
+import { loadWorkspaceModelRoles } from "./model-roles-tools.js"
 import { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "./app-tools.js"
 import {
 	mainRepoRootOf,
@@ -52,6 +73,66 @@ export interface MaintainRunDeps {
 	resolveRepoRoot?: (dir: string) => string | null
 	env?: NodeJS.ProcessEnv
 	home?: string
+	/** A repo's agentproto.json `models` block. Default {@link loadWorkspaceModelRoles}. */
+	loadRepoModels?: (repo: string) => Promise<Record<string, unknown> | undefined>
+}
+
+/** The reviewer roles the maintain workflow resolves. */
+export const MAINTAIN_REVIEW_ROLES = ["review.small", "review.large"] as const
+export type MaintainReviewRole = (typeof MAINTAIN_REVIEW_ROLES)[number]
+
+/** The runner concurrency group every maintain run is started in. */
+export const MAINTAIN_CONCURRENCY_GROUP = "maintain"
+
+const reviewModelOverrideSchema = z.union([
+	z.string().min(1),
+	z.object({ model: z.string().min(1), profile: z.string().min(1).optional() }).strict(),
+])
+export type MaintainReviewModels = Partial<Record<MaintainReviewRole, string | { model: string; profile?: string }>>
+
+/**
+ * `models` (role -> model or `{model, profile}`) as the maintain workflow's
+ * inputs: `reviewModelSmall` / `reviewProfileSmall` / `reviewModelLarge` /
+ * `reviewProfileLarge`, which the workflow hands to `model_roles` as its
+ * `input` layer (highest precedence).
+ */
+export function reviewModelWorkflowInputs(models: MaintainReviewModels | undefined): Record<string, string> {
+	const out: Record<string, string> = {}
+	for (const [role, suffix] of [
+		["review.small", "Small"],
+		["review.large", "Large"],
+	] as const) {
+		const entry = normalizeModelRoleValue(models?.[role])
+		if (!entry) continue
+		out[`reviewModel${suffix}`] = entry.model
+		if (entry.profile !== undefined) out[`reviewProfile${suffix}`] = entry.profile
+	}
+	return out
+}
+
+/**
+ * What the run's `modelRoles` step will report as `presetShadowed`, computed
+ * up front so the caller learns it with the runIds: the review roles where
+ * the requested `preset` loses to the repo's agentproto.json `models` or the
+ * daemon config `models`. Empty without a requested preset.
+ */
+export function previewPresetShadowed(args: {
+	preset: string | undefined
+	models: MaintainReviewModels | undefined
+	repoModels: Record<string, unknown> | undefined
+	daemonModels: Record<string, unknown> | undefined
+}): PresetShadowedRole[] {
+	if (args.preset === undefined) return []
+	const input: Record<string, ModelRoleValue> = {}
+	for (const role of MAINTAIN_REVIEW_ROLES) {
+		const entry = normalizeModelRoleValue(args.models?.[role])
+		if (entry) input[role] = entry
+	}
+	const resolved = listModelRoles(
+		{ input, workspace: args.repoModels, daemon: args.daemonModels, preset: args.preset },
+		MAINTAIN_REVIEW_ROLES,
+	)
+	return presetShadowedRoles(resolved, args.preset)
 }
 
 const notifySchema = z
@@ -98,6 +179,15 @@ export const maintainRunInputShape = {
 		.enum(MODEL_ROLE_PRESET_NAMES)
 		.optional()
 		.describe("Reviewer model preset. Default: config `maintain.reviewPreset`, else the daemon's `modelRolePreset`."),
+	models: z
+		.object({ "review.small": reviewModelOverrideSchema.optional(), "review.large": reviewModelOverrideSchema.optional() })
+		.strict()
+		.optional()
+		.describe(
+			"Reviewer model per role for this run: `{ \"review.small\"?: model | {model, profile?}, \"review.large\"?: ... }`. " +
+				"Highest precedence (the workflow's `input` layer): wins over the repo's agentproto.json `models`, the " +
+				"daemon config `models` and `reviewPreset`. `profile` is the named auth profile the reviewer bills.",
+		),
 	notify: notifySchema
 		.optional()
 		.describe("Report target `{ provider?, alias?, address?, source? }`. Default: config `maintain.notify`, else none."),
@@ -109,8 +199,11 @@ export type MaintainRunInput = z.infer<typeof maintainRunInputSchema>
 export interface MaintainRunRepoResult {
 	repo: string
 	runId?: string
+	/** The run's status at start: `running`, or `queued` while it waits for a concurrency slot. */
 	status?: string
 	error?: string
+	/** The requested `reviewPreset` lost to a pinned model for these roles (repo or daemon `models`). */
+	presetShadowed?: PresetShadowedRole[]
 }
 
 export interface MaintainRunResult {
@@ -119,6 +212,8 @@ export interface MaintainRunResult {
 	app: "installed" | "kept"
 	skipped: ResolvedMaintainRepos["skipped"]
 	excluded: string[]
+	/** Most runs executing at once (`maintain.concurrency`); the others start `queued`. */
+	concurrency: number
 }
 
 /** The bundled repo-maintenance app dir + its `maintain` WORKFLOW.md,
@@ -219,13 +314,32 @@ export async function runMaintainRun(input: MaintainRunInput, deps: MaintainRunD
 		...(input.reviewPreset !== undefined ? { reviewPreset: input.reviewPreset } : {}),
 		...(input.notify !== undefined ? { notify: input.notify } : {}),
 	}
+	const concurrency = maintain.concurrency ?? DEFAULT_MAINTAIN_CONCURRENCY
+	const modelInputs = reviewModelWorkflowInputs(input.models)
+	const requestedPreset = input.reviewPreset ?? maintain.reviewPreset
+	const loadRepoModels = deps.loadRepoModels ?? loadWorkspaceModelRoles
+	const daemonModels = config.models as Record<string, unknown> | undefined
 	const runs: MaintainRunRepoResult[] = []
 	for (const repo of resolved.repos) {
+		let presetShadowed: PresetShadowedRole[] = []
+		try {
+			presetShadowed = previewPresetShadowed({
+				preset: requestedPreset,
+				models: input.models,
+				repoModels: requestedPreset === undefined ? undefined : await loadRepoModels(repo),
+				daemonModels,
+			})
+		} catch {
+			// Advisory only: the run's own report says it again.
+		}
+		const shadowed = presetShadowed.length > 0 ? { presetShadowed } : {}
 		try {
 			const reply = readToolReply(
 				await deps.dispatchTool("workflow_run_file", {
 					path: workflowPath,
-					input: maintainWorkflowInput(repo, opts, maintain),
+					input: { ...maintainWorkflowInput(repo, opts, maintain), ...modelInputs },
+					concurrencyGroup: MAINTAIN_CONCURRENCY_GROUP,
+					concurrencyLimit: concurrency,
 				}),
 			)
 			const payload = (reply.payload && typeof reply.payload === "object" ? reply.payload : {}) as Record<string, unknown>
@@ -234,15 +348,16 @@ export async function runMaintainRun(input: MaintainRunInput, deps: MaintainRunD
 					repo,
 					...(typeof payload["runId"] === "string" ? { runId: payload["runId"] } : {}),
 					error: errorText(reply.payload),
+					...shadowed,
 				})
 				continue
 			}
-			runs.push({ repo, runId: payload["runId"], status: String(payload["status"] ?? "running") })
+			runs.push({ repo, runId: payload["runId"], status: String(payload["status"] ?? "running"), ...shadowed })
 		} catch (err) {
-			runs.push({ repo, error: err instanceof Error ? err.message : String(err) })
+			runs.push({ repo, error: err instanceof Error ? err.message : String(err), ...shadowed })
 		}
 	}
-	return { runs, app, skipped: resolved.skipped, excluded: resolved.excluded }
+	return { runs, app, skipped: resolved.skipped, excluded: resolved.excluded, concurrency }
 }
 
 export function registerMaintainRunTools(server: McpServer, deps: MaintainRunDeps): void {
@@ -252,9 +367,12 @@ export function registerMaintainRunTools(server: McpServer, deps: MaintainRunDep
 			"unmerged branches, optionally apply) over several repos at once. `all: true` takes the repo list from the " +
 			"registered workspaces + discovered worktree-owning repos + `maintain.repos` - `maintain.exclude` (daemon config " +
 			"`maintain` section), one checkout per `origin` (other clones listed in `skipped`); " +
-			"else pass `repos`. `maxReviews`/`reviewPreset`/`notify` default to `maintain.*` in the config. Starts one " +
-			"background run per repo and returns at once with `runs: [{repo, runId}]` (poll each with `workflow_status`); " +
-			"a repo that fails to start is reported in its `error` and does not stop the others.",
+			"else pass `repos`. `maxReviews`/`reviewPreset`/`notify` default to `maintain.*` in the config. `models` " +
+			"overrides the reviewer model per role (`review.small`/`review.large`, `{model, profile?}`) above every other " +
+			"layer, including a repo's agentproto.json pin; a `reviewPreset` masked by such a pin is listed per repo in " +
+			"`presetShadowed`. Creates one background run per repo and returns at once with `runs: [{repo, runId, status}]` " +
+			"(poll each with `workflow_status`): at most `maintain.concurrency` (default 2) execute at once, the others are " +
+			"`queued` and start as those end. A repo that fails to start is reported in its `error` and does not stop the others.",
 		maintainRunInputShape,
 		async input => {
 			try {

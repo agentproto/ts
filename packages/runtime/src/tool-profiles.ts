@@ -287,6 +287,7 @@ export const ADMIN_PROFILE_TOOLS: readonly string[] = [
   "sentinel_unwatch",
   "sentinel_watch",
   "session_gc",
+  "session_gc_status",
   "setup_billing_provider",
   "setup_eval_reporter",
   "setup_sandbox_provider",

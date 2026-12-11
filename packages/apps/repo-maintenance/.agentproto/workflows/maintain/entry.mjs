@@ -183,6 +183,33 @@ function runHealthSummary(h) {
 const describeModel = x =>
   `model ${x.model ?? "(agent default)"}, adapter ${x.adapter ?? "(agent default)"}, profile ${x.profile ?? "(ambient credential)"}`
 
+const SHADOW_SOURCE_LABEL = {
+  workspace: "the repo's agentproto.json `models`",
+  daemon: "the daemon config `models`",
+}
+
+/** Report lines for a requested `reviewPreset` that a repo or daemon pin
+ *  masked (the `modelRoles` step's `presetShadowed`): role, the model kept,
+ *  where it came from, and what the preset would have used. No lines when
+ *  the preset applied everywhere (or none was asked for). */
+export function presetShadowedLines(modelRoles) {
+  const shadowed = Array.isArray(modelRoles?.presetShadowed) ? modelRoles.presetShadowed : []
+  if (shadowed.length === 0) return []
+  const lines = [
+    `**Reviewer preset \`${shadowed[0].preset}\` masked for ${shadowed.length} role(s)** by a pinned model ` +
+      "(a pin wins over a preset; override per run with `reviewModelSmall`/`reviewModelLarge`, `maintain_run` `models`, " +
+      "or `agentproto maintain --review-model-small/--review-model-large`):",
+  ]
+  for (const x of shadowed) {
+    lines.push(
+      `- \`${x.role}\`: kept \`${x.model}\`${x.profile ? ` (profile \`${x.profile}\`)` : ""} from ` +
+        `${SHADOW_SOURCE_LABEL[x.source] ?? x.source} (source \`${x.source}\`), not the preset's \`${x.presetModel}\``,
+    )
+  }
+  lines.push("")
+  return lines
+}
+
 /** The loud report header of a failed run (no lines for a healthy one). */
 export function runHealthLines(health) {
   if (!health?.failed) return []
@@ -1302,6 +1329,7 @@ export function buildReport(b) {
   lines.push("")
   lines.push(...runHealthLines(b.steps.runHealth))
   lines.push(...partFailureLines(partFailures(b)))
+  lines.push(...presetShadowedLines(b.steps.modelRoles))
   if (plan) {
     lines.push(`Base \`${plan.base ?? "?"}\` @ \`${(plan.baseSha ?? "").slice(0, 10)}\`${plan.anchor ? ` (anchor \`${plan.anchor.slice(0, 10)}\`)` : ""}`)
     lines.push("")
@@ -1619,6 +1647,8 @@ export default {
     reviewModelSmall: { type: "string", description: `Model for a review candidate with residualFileCount <= 3. Default: the \`${ROLE_REVIEW_SMALL}\` model role (repo agentproto.json \`models\` > daemon config \`models\` > built-in).` },
     reviewPreset: { type: "string", description: "Model role preset for this run (opus, sonnet, haiku, go-free, free-sonnet — see `model_roles`). Default: the daemon's `modelRolePreset`, else the built-in roles. `reviewModelSmall`/`reviewModelLarge` still win." },
     reviewModelLarge: { type: "string", description: `Model for a review candidate with residualFileCount > 3, and the retry reviewer. Default: the \`${ROLE_REVIEW_LARGE}\` model role (repo agentproto.json \`models\` > daemon config \`models\` > built-in).` },
+    reviewProfileSmall: { type: "string", description: "Named auth profile for the `reviewModelSmall` reviewer (its spawn's `access.profileRef`). Ignored without `reviewModelSmall`." },
+    reviewProfileLarge: { type: "string", description: "Named auth profile for the `reviewModelLarge` reviewer and the retry reviewer. Ignored without `reviewModelLarge`." },
     maxReviews: { type: "number", description: `Most review candidates to review this run — newest tip first, then the larger residual. The rest are reported as not reviewed this run; tips with a stored verdict are not reviewed again (except the one-time \`rereviewUncited\` re-reviews, which count against this cap and come after every unreviewed tip), so daily runs walk the backlog. Default ${DEFAULT_MAX_REVIEWS}.`, default: DEFAULT_MAX_REVIEWS },
     rereviewUncited: { type: "boolean", description: "Re-review, once per tip, a tip whose stored verdict says superseded (triage and gate), agreed, cites no PR (no `landedIn`, no `#N` in gate.reason/evidence) and sits under branch_gc's line-coverage guard: the verified-pr pass cannot reclaim it without a cited PR. The reviewer is asked to find and cite the merged PR that landed the work, or change the verdict. Re-reviews count against `maxReviews` and are queued after every unreviewed tip (newest first). A tip whose stored verdict already replaced an earlier one (`revision` in the store) is never picked, so a re-review that again cites no PR is not repeated. Off when `requireOperatorBelowGuard` is true. Default true.", default: true },
     maxEmptyTurnShare: { type: "number", description: `Mark the run \`failed\` (not \`done\`) when more than this share (0..1) of the reviewer turns it started end with an empty turn, commonly an auth failure or an invalid model id. The report then names the model role, model, adapter and profile. Default ${DEFAULT_MAX_EMPTY_TURN_SHARE}.`, default: DEFAULT_MAX_EMPTY_TURN_SHARE },
@@ -1648,9 +1678,11 @@ export default {
         workspaceSlug: "$input.workspaceSlug",
         roles: [ROLE_REVIEW_SMALL, ROLE_REVIEW_LARGE],
         preset: "$input.reviewPreset",
+        // `{ model, profile }`: model_roles drops an entry with no model, so
+        // a profile alone never overrides anything.
         inputs: {
-          [ROLE_REVIEW_SMALL]: "$input.reviewModelSmall",
-          [ROLE_REVIEW_LARGE]: "$input.reviewModelLarge",
+          [ROLE_REVIEW_SMALL]: { model: "$input.reviewModelSmall", profile: "$input.reviewProfileSmall" },
+          [ROLE_REVIEW_LARGE]: { model: "$input.reviewModelLarge", profile: "$input.reviewProfileLarge" },
         },
       },
     },

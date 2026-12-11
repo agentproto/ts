@@ -82,7 +82,9 @@ export {
   adapterForModelId,
   listModelRoles,
   parseModelRoleRef,
+  presetShadowedRoles,
   resolveModelRole,
+  type PresetShadowedRole,
   type ModelRoleContext,
   type ModelRoleEntry,
   type ModelRolePreset,
@@ -101,7 +103,8 @@ export {
   type FirstPartyModuleLoader,
 } from "./first-party-modules.js"
 export { loadWorkspaceModelRoles, type ModelRolesInput, type ModelRolesOutput } from "./model-roles-tools.js"
-export { registerMaintainRunTools, runMaintainRun, resolveRepoMaintenanceApp, type MaintainRunDeps, type MaintainRunInput, type MaintainRunResult } from "./maintain-run-tool.js"
+export { registerMaintainRunTools, runMaintainRun, resolveRepoMaintenanceApp, reviewModelWorkflowInputs, previewPresetShadowed, MAINTAIN_CONCURRENCY_GROUP, MAINTAIN_REVIEW_ROLES, type MaintainRunDeps, type MaintainRunInput, type MaintainRunResult, type MaintainReviewModels } from "./maintain-run-tool.js"
+export { DEFAULT_MAINTAIN_CONCURRENCY } from "./config-schema.js"
 import { registerHarnessPresetTools } from "./harness-preset-tools.js"
 import { registerAccountSlotTools } from "./account-slot-tools.js"
 import { registerAccountHealthTools, summarizeAccountHealth } from "./account-health-tools.js"
