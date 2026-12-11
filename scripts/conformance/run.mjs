@@ -13,22 +13,21 @@
  *   --placement local  sessions run on this machine (debugging); same
  *                      scenarios, same result file.
  *
- * Lanes (cheapest tool-capable model per harness, never a paid fallback on
- * the free lane). Lanes run concurrently (one e2b box each); scenarios within
- * a lane stay serial because they share sessions and order (see RUN_ORDER).
- *   opencode     free models only (Go free ids when OPENCODE_GO_API_KEY is set), first one the PINNED opencode lists after a
- *                catalog refresh: deepseek-v4.1-flash-free, mimo-v2.6-flash-free
- *                (with big-pickle as a last-resort zero-priced fallback).
- *                No credential: free models take none.
- *   claude-code  claude-haiku-5-5 (switch: claude-sonnet-5-5), CLAUDE_CODE_OAUTH_TOKEN.
- *   mastracode   openrouter/qwen/qwen3.7-flash (switch: openrouter/qwen/qwen3-coder-30b-a3b-instruct),
- *                OPENROUTER_API_KEY; skipped without it. Cheap open-weight tool-calling models, never Claude.
+ * Lanes. Each lane's models come from ./model-lists.json (one place; a repo
+ * variable CONFORMANCE_MODEL_<LANE> / CONFORMANCE_ALT_MODEL_<LANE> overrides
+ * it). Lanes run concurrently (one e2b box each); scenarios within a lane stay
+ * serial because they share sessions and order (see RUN_ORDER).
+ *   opencode     OPENROUTER_API_KEY (the model's provider prefix picks the key).
+ *   claude-code  CLAUDE_CODE_OAUTH_TOKEN.
+ *   mastracode   OPENROUTER_API_KEY; the print adapter, Claude models never.
+ * `--zero-cost` swaps the opencode lane for whichever zero-priced models the
+ * pinned opencode lists at that moment (selector conformance-zero-cost; on demand only, informative, unstable).
  * A lane without its credential is reported `skipped`, never run on another key.
  *
  * Usage:
  *   node scripts/conformance/run.mjs --placement e2b|local
  *     [--adapters opencode,claude-code,mastracode] [--scenarios C10,C11 | --tiers T0,T1,T2]
- *     [--bumped opencode] [--base-ref origin/main] [--out conformance-result.json]
+ *     [--bumped opencode] [--zero-cost] [--base-ref origin/main] [--out conformance-result.json]
  *     [--max-cost-usd 0.25] [--lane-concurrency 3] [--bundle <dir>] [--keep-home]
  *
  * `--lane-concurrency` (env CONFORMANCE_LANE_CONCURRENCY, default 3) caps how
@@ -63,25 +62,13 @@ import {
 import { startDaemon } from "./daemon.mjs"
 import { RUN_ORDER, SCENARIO_FUNCTIONS, execWhereSessionRuns } from "./scenarios.mjs"
 import { parseAdapterSource } from "../check-adapter-pins.mjs"
-import { pickFreeModel } from "../adapter-pin-smoke.mjs"
+import { laneModels, zeroCostClause } from "./models.mjs"
 
 const execFileAsync = promisify(execFile)
 
-// The two free ids this repo already drives elsewhere (`.github/AGENT.md`,
-// `.github/agentic-review.json`), in ladder order. A free id that the pinned
-// opencode no longer lists is skipped, and `freeLadder` still falls back to
-// the first zero-priced model it does list (e.g. big-pickle).
-export const OPENCODE_FREE_LADDER = ["opencode/deepseek-v4.1-flash-free", "opencode/mimo-v2.6-flash-free"]
-// The opencode Go subscription model the lane runs on when OPENCODE_GO_API_KEY
-// is set. A stable, paid-for id: the Go route's free ids rotate (the one used
-// before was retired, another rejects the reasoning replayed on a second turn
-// with HTTP 400 "cannot preserve this message field across protocols").
-export const OPENCODE_GO_MODEL = "opencode-go/deepseek-v4.1-flash"
+// Which model each lane drives lives in ./model-lists.json (see models.mjs); a repo
+// variable can override it per lane. No model id is written in this file.
 export const MASTRACODE_MAX_COST_USD = 1
-// The tool schemas require the long-context Flash endpoint. Bound its
-// OpenRouter output reservation with the conformance preload below.
-export const MASTRACODE_MODEL = "openrouter/qwen/qwen3.7-flash"
-export const MASTRACODE_ALT_MODEL = "openrouter/qwen/qwen3-coder-30b-a3b-instruct"
 const BAD_ANTHROPIC_KEY = "sk-ant-api03-conformance-invalid-key-0000000000000000000000000000000000000000"
 
 /**
@@ -112,20 +99,32 @@ export async function mapLimit(items, limit, fn) {
   return results
 }
 
-/** Free models listed by the pinned opencode's refreshed catalog, ladder order. Pure. */
-export function freeLadder(verboseModels, ladder = OPENCODE_FREE_LADDER) {
-  const listed = new Set()
-  let current = null
-  for (const line of String(verboseModels).split("\n")) {
-    const header = /^([\w.-]+\/[\w.:/-]+)$/.exec(line.trim())
-    if (header) current = header[1]
-    if (current) listed.add(current)
+/**
+ * Zero-priced models listed by the pinned opencode's refreshed catalog (from
+ * `opencode models <provider> --verbose`), sorted, at most `limit`. Only used
+ * by the on-demand `--zero-cost` run: which models are priced at zero changes all the time, so
+ * nothing is listed in this repo, the catalog decides. Pure.
+ */
+export function catalogZeroCostModels(verboseModels, limit = 2) {
+  const lines = String(verboseModels).split("\n")
+  const found = []
+  for (let i = 0; i < lines.length; i++) {
+    const header = /^([\w.-]+\/[\w.:/-]+)$/.exec(lines[i].trim())
+    if (!header || lines[i + 1]?.trim() !== "{") continue
+    let end = i + 1
+    while (end < lines.length && lines[end] !== "}") end++
+    let info
+    try {
+      info = JSON.parse(lines.slice(i + 1, end + 1).join("\n"))
+    } catch {
+      continue
+    }
+    const cost = info.cost
+    const zero = cost && cost.input === 0 && cost.output === 0 && (cost.cache?.read ?? 0) === 0 && (cost.cache?.write ?? 0) === 0
+    if (zero && info.status !== "deprecated" && info.capabilities?.output?.text !== false) found.push(header[1])
+    i = end
   }
-  const free = new Set()
-  const zeroPriced = pickFreeModel(verboseModels) // validates the verbose shape
-  for (const id of ladder) if (listed.has(id) && /(-free$|\/big-pickle$)/.test(id)) free.add(id)
-  if (free.size === 0 && zeroPriced && /(-free$|\/big-pickle$)/.test(zeroPriced)) free.add(zeroPriced)
-  return [...free]
+  return found.sort().slice(0, limit)
 }
 
 function parseArgs(argv) {
@@ -146,6 +145,7 @@ function parseArgs(argv) {
     baseRef: flag("--base-ref"),
     out: resolve(flag("--out", "conformance-result.json")),
     maxCostUsd: Number(flag("--max-cost-usd", "0.25")),
+    zeroCost: argv.includes("--zero-cost"),
     laneConcurrency: Number(flag("--lane-concurrency", process.env.CONFORMANCE_LANE_CONCURRENCY ?? "3")),
     bundleDir: flag("--bundle"),
     keepHome: argv.includes("--keep-home"),
@@ -170,13 +170,13 @@ function basePinVersion(baseRef, slug, pkg) {
   }
 }
 
-async function opencodeFreeModels(env, pin, provider = "opencode", ladder = OPENCODE_FREE_LADDER) {
+async function opencodeCatalogZeroCostModels(env, pin, provider = "opencode") {
   const { stdout } = await execFileAsync("npx", ["-y", `${pin.package}@${pin.version}`, "models", provider, "--refresh", "--verbose"], {
     env,
     timeout: 180_000,
     maxBuffer: 64 * 1024 * 1024,
   })
-  return freeLadder(stdout, ladder)
+  return catalogZeroCostModels(stdout)
 }
 
 /**
@@ -193,8 +193,7 @@ export function mastracodeAppDataDir(runId) {
 }
 
 /**
- * The mastracode lane: very low-priced open-weight tool-calling Qwen models
- * through OpenRouter (mastracode routes by the `<provider>/<id>` prefix and
+ * The mastracode lane: the models of ./model-lists.json through OpenRouter (mastracode routes by the `<provider>/<id>` prefix and
  * reads `OPENROUTER_API_KEY`); the second model is for the live switch. No
  * Claude model. `auth` is explicit, like claude-code, so the key is injected
  * deterministically instead of relying on ambient env; `passthrough` carries it
@@ -202,7 +201,7 @@ export function mastracodeAppDataDir(runId) {
  * claude-max login takes precedence over the key. No key: the lane is skipped,
  * never run on another credential.
  */
-export function mastracodeLane(env = {}) {
+export function mastracodeLane(env = {}, models = laneModels("mastracode", env)) {
   if (!env.OPENROUTER_API_KEY) {
     return { adapter: "mastracode", skip: "no credential: OPENROUTER_API_KEY is not set for the mastracode lane" }
   }
@@ -210,8 +209,8 @@ export function mastracodeLane(env = {}) {
     adapter: "mastracode",
     // OpenRouter reserves max output x output price per request (mastracode
     // sends no max_tokens), so a cheap model keeps the reserve far below the balance.
-    model: MASTRACODE_MODEL,
-    altModel: MASTRACODE_ALT_MODEL,
+    model: models.model,
+    altModel: models.altModel,
     auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
     badAuth: { auth: { mode: "api-key", apiKey: "sk-or-v1-" + "0".repeat(64) } },
     passthrough: [
@@ -228,49 +227,61 @@ export function mastracodeLane(env = {}) {
   }
 }
 
+/**
+ * The on-demand zero-cost lane (workflow_dispatch `zero_cost_models`): whichever
+ * zero-priced models the pinned opencode lists right now. This set changes all
+ * the time and the routes are rate limited per IP, so the run is informative,
+ * never a gate. A Go key reaches the Go route's separate allowance.
+ */
+async function opencodeZeroCostLane(env) {
+  zeroCostClause() // the selector says what the run asks the catalog for
+  const handle = await loadHandle("opencode")
+  const pin = manifestCapabilities(handle).npmPin
+  const goKey = env.OPENCODE_GO_API_KEY
+  const models = goKey ? await opencodeCatalogZeroCostModels({ ...env, OPENCODE_API_KEY: goKey }, pin, "opencode-go") : await opencodeCatalogZeroCostModels(env, pin)
+  if (models.length === 0) return { adapter: "opencode", skip: "the pinned opencode lists no zero-priced model right now" }
+  return {
+    adapter: "opencode",
+    model: models[0],
+    altModel: models[1] ?? null,
+    ...(goKey ? { auth: { mode: "api-key", apiKey: goKey } } : {}),
+    passthrough: [],
+    badAuth: { auth: { mode: "api-key", apiKey: "sk-conformance-invalid-opencode-key" } },
+  }
+}
+
 /** Lane = how this adapter is driven in this run, or why it cannot run. */
-async function buildLane(slug, env) {
+async function buildLane(slug, env, opts = {}) {
   const oauth = env.CLAUDE_CODE_OAUTH_TOKEN
   switch (slug) {
     case "opencode": {
-      const handle = await loadHandle(slug)
-      const pin = manifestCapabilities(handle).npmPin
-      // With a Go key the lane runs on the Go route's own free ids (a separate
-      // allowance from the per-IP Zen one); without it, the anonymous Zen free
-      // ladder, which shared IPs can exhaust (the cells are then `skipped`).
-      const goKey = env.OPENCODE_GO_API_KEY
-      if (goKey) {
-        return {
-          adapter: slug,
-          model: OPENCODE_GO_MODEL,
-          altModel: null,
-          freeLane: false,
-          auth: { mode: "api-key", apiKey: goKey },
-          passthrough: [],
-          badAuth: { auth: { mode: "api-key", apiKey: "sk-conformance-invalid-opencode-key" } },
-        }
-      }
-      const models = await opencodeFreeModels(env, pin)
-      if (models.length === 0) return { adapter: slug, skip: "no free model from the ladder is listed by the pinned opencode" }
+      if (opts.zeroCost) return opencodeZeroCostLane(env)
+      const models = laneModels(slug, env)
+      // The model's provider prefix says which key funds it.
+      const keyVar = { "opencode-go": "OPENCODE_GO_API_KEY", openrouter: "OPENROUTER_API_KEY" }[models.model.split("/")[0]]
+      const key = keyVar ? env[keyVar] : null
+      if (keyVar && !key) return { adapter: slug, skip: `no credential: ${keyVar} is not set for the opencode lane` }
       return {
         adapter: slug,
-        model: models[0],
-        altModel: models[1] ?? null,
-        freeLane: true,
-        passthrough: [],
-        badAuth: { auth: { mode: "api-key", apiKey: "sk-conformance-invalid-opencode-key" } },
+        model: models.model,
+        altModel: models.altModel,
+        ...(key ? { auth: { mode: "api-key", apiKey: key } } : {}),
+        passthrough: keyVar === "OPENROUTER_API_KEY" ? ["OPENROUTER_API_KEY"] : [],
+        badAuth: { auth: { mode: "api-key", apiKey: keyVar === "OPENROUTER_API_KEY" ? "sk-or-v1-" + "0".repeat(64) : "sk-conformance-invalid-opencode-key" } },
       }
     }
-    case "claude-code":
+    case "claude-code": {
       if (!oauth) return { adapter: slug, skip: "no credential: CLAUDE_CODE_OAUTH_TOKEN is not set" }
+      const models = laneModels(slug, env)
       return {
         adapter: slug,
-        model: "claude-haiku-5-5",
-        altModel: "claude-sonnet-5-5",
+        model: models.model,
+        altModel: models.altModel,
         auth: { mode: "subscription", token: oauth },
         badAuth: { auth: { mode: "subscription", token: BAD_ANTHROPIC_KEY } },
         passthrough: ["CLAUDE_CODE_OAUTH_TOKEN"],
       }
+    }
     case "mastracode":
       return mastracodeLane(env)
     default:
@@ -502,7 +513,7 @@ async function main() {
     // each pin once into the run's own npm prefix. Installs stay serial so the
     // shared prefix has no concurrent npm writers.
     const lanes = await mapLimit(args.adapters, args.laneConcurrency, (slug) =>
-      buildLane(slug, baseEnv).catch((error) => ({ adapter: slug, skip: `lane setup failed: ${firstErrorLine(error.message)}` })),
+      buildLane(slug, baseEnv, { zeroCost: args.zeroCost }).catch((error) => ({ adapter: slug, skip: `lane setup failed: ${firstErrorLine(error.message)}` })),
     )
     if (args.placement === "local") {
       for (const lane of lanes) {
@@ -564,7 +575,10 @@ async function main() {
   result.gate = { ...gateVerdict(result.cells, args.bumped), bumped: args.bumped }
   validateResult(result)
   writeFileSync(args.out, `${JSON.stringify(result, null, 2)}\n`)
-  const md = renderMatrix(result)
+  const note = args.zeroCost
+    ? "\n> Zero-cost models run (on demand). The set of zero-cost models changes all the time and their routes are rate limited: treat this result as unstable and informative, never as a gate.\n"
+    : ""
+  const md = renderMatrix(result) + note
   console.log(md)
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md)
   process.exitCode = result.gate.ok ? 0 : 1

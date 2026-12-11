@@ -94,5 +94,13 @@
     "match": "exited with code 1",
     "issue": "https://github.com/agentproto/ts/issues/3155",
     "note": "The mastracode adapter exits before any model turn; reproduces on main."
+  },
+  {
+    "adapter": "opencode",
+    "scenario": "C21",
+    "match": "did not settle after interrupt",
+    "issue": "https://github.com/agentproto/ts/issues/3304",
+    "note": "An interrupted opencode session intermittently does not settle within 60 s in the e2b box.",
+    "placement": "e2b"
   }
 ]
