@@ -127,7 +127,7 @@ test("mapLimit preserves input order and never exceeds its concurrency cap", asy
 test("mastracode lane: skipped without the OpenRouter key, a cheap Qwen model through OpenRouter with it", () => {
   assert.match(mastracodeLane().skip, /^no credential:/)
   const lane = mastracodeLane({ OPENROUTER_API_KEY: "k2" })
-  assert.equal(lane.model, "openrouter/qwen/qwen3.7-flash")
+  assert.equal(lane.model, "openrouter/qwen/qwen3-14b")
   assert.equal(lane.altModel, "openrouter/qwen/qwen3-coder-30b-a3b-instruct")
   assert.notEqual(lane.altModel, lane.model)
   assert.ok(!/anthropic|claude|haiku|opencode/i.test(JSON.stringify(lane)))
