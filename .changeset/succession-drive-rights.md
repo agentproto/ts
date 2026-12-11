@@ -1,0 +1,5 @@
+---
+"@agentproto/runtime": patch
+---
+
+A declared, authorized succession now carries drive rights. Retiring a session with a successor also records the lineage succession and moves its live and resumable children; the owner gate admits the declared successor of a dead ancestor; `succeeds` is accepted from the session an operator retired the root in favor of; a restarted child whose parent is dead re-parents to that parent's live declared successor.

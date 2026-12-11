@@ -1172,12 +1172,39 @@ function handOverToRestartedRow(registry: SessionsRegistry, prevId: string, next
   }
 }
 
+/**
+ * A restarted child whose recorded parent is dead and has a DECLARED live
+ * successor (the `succeededBy` chain only, never the ancestor fallback) is
+ * re-parented to that successor, so the tree heals instead of re-attaching
+ * the fresh row to a dead row nobody can drive through.
+ */
+export function healRestartParent(
+  registry: Pick<SessionsRegistry, "get">,
+  prev: SessionDescriptor,
+): SessionDescriptor {
+  const parentId = prev.parentSessionId
+  if (!parentId) return prev
+  const parent = registry.get(parentId)
+  if (!parent || parent.status === "running" || parent.status === "starting") return prev
+  const seen = new Set<string>([parentId])
+  let cursor: SessionDescriptor | undefined = parent
+  while (cursor?.succeededBy && !seen.has(cursor.succeededBy)) {
+    seen.add(cursor.succeededBy)
+    cursor = registry.get(cursor.succeededBy)
+    if (cursor && (cursor.status === "running" || cursor.status === "starting")) {
+      return { ...prev, parentSessionId: cursor.id }
+    }
+  }
+  return prev
+}
+
 async function restartAgentSessionOnce(
   registry: SessionsRegistry,
   resolveAgentAdapter: AgentAdapterResolver,
-  prev: SessionDescriptor,
+  prevRow: SessionDescriptor,
   opts: RestartAgentSessionOptions,
 ): Promise<RestartAgentSessionResult> {
+  const prev = healRestartParent(registry, prevRow)
   // Sandbox gate — BEFORE any local strategy decision: a sandbox descriptor's
   // `cwd` is a path INSIDE the box (`/home/user`, …), so the local branches
   // below (adapter resolution → `startSession` with `cwd = prev.cwd` on the

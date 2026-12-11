@@ -2080,6 +2080,11 @@ export function registerAgentTools(
           callerSessionId: caller,
           target,
           parentOf: id => registry.get(id)?.parentSessionId,
+          succeededByOf: id => registry.get(id)?.succeededBy,
+          isLiveOf: id => {
+            const d = registry.get(id)
+            return d !== undefined && (d.status === "running" || d.status === "starting")
+          },
         })
         if (!stamp.ok) return ownerGateError("agent_set_operator_label", stamp.message)
         if (operatorLabel !== undefined) {

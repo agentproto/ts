@@ -16,6 +16,7 @@
 
 import { DELIBERATE_END_REASONS } from "./session-end-reason.js"
 import type { SessionEndReason } from "./session-end-reason.js"
+import { handoverLineage } from "./lineage-handover.js"
 import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
 
 const SUCCESSOR_WALK_CAP = 32
@@ -103,7 +104,8 @@ export type RetireSessionResult =
  *  (stopped first) and terminal rows; idempotent. Follow/sentinel re-pointing
  *  rides on the registry's `onSessionRetired` event (`retirement-cleanup.ts`). */
 export function retireSession(
-  registry: Pick<SessionsRegistry, "get" | "findByIdOrName" | "kill" | "markRetired">,
+  registry: Pick<SessionsRegistry, "get" | "findByIdOrName" | "kill" | "markRetired"> &
+    Partial<Pick<SessionsRegistry, "list" | "reassignParent" | "setLineageSuccessor" | "emitLineageHandover">>,
   id: string,
   input: RetireSessionInput = {},
 ): RetireSessionResult {
@@ -134,6 +136,25 @@ export function retireSession(
   const endReason: SessionEndReason = input.reason === "completed" ? "operator-completed" : "operator-stopped"
   const killed = registry.kill(id, undefined, endReason)
   const after = registry.markRetired(id, { cause: "killed", ...(successorId ? { continuedTo: successorId } : {}) }) ?? desc
+  // Declare the succession too (`succeededBy` / `succeeds`) and move the
+  // children, so the successor owns the replaced row's tree and not just a
+  // `continuedTo` pointer. Only reached by a caller already authorized to
+  // retire (the operator route). Dead-but-resumable children move as well:
+  // they were typically killed by the same event and get restarted later.
+  if (successorId && registry.list && registry.reassignParent && registry.setLineageSuccessor) {
+    try {
+      handoverLineage({
+        registry: registry as SessionsRegistry,
+        from: id,
+        to: successorId,
+        reason: "retire",
+        actor: "operator",
+        includeDead: true,
+      })
+    } catch {
+      // Best-effort: the retirement itself already succeeded.
+    }
+  }
   return {
     ok: true,
     id,

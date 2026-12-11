@@ -54,11 +54,16 @@ export interface BuildSessionGrantContextInput {
  */
 export function buildSessionGrantContext(
   input: BuildSessionGrantContextInput,
-): Pick<PermissionContext, "parentOf" | "operatorLabelOf" | "policy"> {
+): Pick<PermissionContext, "parentOf" | "operatorLabelOf" | "succeededByOf" | "isLiveOf" | "policy"> {
   const grants = input.grants ?? []
   return {
     parentOf: id => input.registry.get(id)?.parentSessionId,
     operatorLabelOf: id => input.registry.get(id)?.operatorLabel,
+    succeededByOf: id => input.registry.get(id)?.succeededBy,
+    isLiveOf: id => {
+      const d = input.registry.get(id)
+      return d !== undefined && (d.status === "running" || d.status === "starting")
+    },
     ...(grants.length > 0 ? { policy: { inputs: [{ default: "deny" as const, grants }] } } : {}),
   }
 }

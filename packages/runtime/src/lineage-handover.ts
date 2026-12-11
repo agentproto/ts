@@ -46,6 +46,7 @@ export type LineageHandoverReason =
   | "session_adopt"
   | "restart"
   | "message_parent"
+  | "retire"
 
 /** The outcome of one handover. */
 export interface LineageHandoverOutcome {
@@ -143,6 +144,11 @@ export function handoverLineage(input: {
   to: string
   /** Optional explicit child set - defaults to every live child of `from`. */
   childIds?: string[]
+  /** Also move NON-ARCHIVED dead children (resumable rows) when `childIds` is
+   *  omitted. Used by an explicit, authorized retire-with-successor: the
+   *  children were typically killed by the same event that killed `from`, and
+   *  a later restart would otherwise resurrect them under the dead parent. */
+  includeDead?: boolean
   reason: LineageHandoverReason
   /** Who asked for it - `"operator"` or a session id. */
   actor: string
@@ -156,7 +162,9 @@ export function handoverLineage(input: {
 
   const candidates = input.childIds
     ? input.childIds.map(id => registry.get(id)).filter((d): d is SessionDescriptor => d !== undefined)
-    : liveChildrenOf(registry, from)
+    : input.includeDead
+      ? allChildrenOf(registry, from).filter(d => isLiveSession(d) || d.archived !== true)
+      : liveChildrenOf(registry, from)
   const wanted = input.childIds
   for (const child of candidates) {
     if (child.id === to || child.parentSessionId !== from) {
@@ -249,6 +257,10 @@ export function checkSuccessorDeclaration(input: {
   if (callerSessionId === undefined) return { ok: true }
   if (callerSessionId === from.id) return { ok: true }
   if (from.parentSessionId && callerSessionId === from.parentSessionId) return { ok: true }
+  // The operator already retired `from` in the caller's favor: only an
+  // authorized retire writes `continuedTo`, so it is a declaration, not a
+  // claim. Never granted by label equality.
+  if (from.continuedTo !== undefined && callerSessionId === from.continuedTo) return { ok: true }
   return {
     ok: false,
     message:
