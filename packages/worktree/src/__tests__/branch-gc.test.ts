@@ -24,6 +24,7 @@ import {
   InMemoryBranchVerdictStore,
   FileBranchVerdictStore,
   BranchVerdictError,
+  BranchGcBaseUnresolvedError,
   CHECKPOINT_BRANCH_PREFIX,
   citedPrsOf,
   rangeLowerBound,
@@ -2794,5 +2795,165 @@ describe("branch gc: salvage verdict summary", () => {
     const e = entry(await plan(repo, { verdicts }), "feat/dead")
     expect(e.verdict?.baseMoved).toBeUndefined()
     expect(e.verdict?.recordedAt).toBeDefined()
+  })
+})
+
+// ── base resolution + remote-ref freshness ───────────────────────────────
+
+describe("branch gc: default base and stale remote refs", () => {
+  /** A bare origin whose only branch is `branch`, pushed from `repo`. */
+  async function originOn(repo: string, branch: string): Promise<string> {
+    const bare = await tmp("branch-gc-origin-")
+    await execGit(bare, ["init", "-q", "--bare", "-b", branch])
+    await execGit(bare, ["config", "maintenance.auto", "false"])
+    await execGit(repo, ["remote", "add", "origin", bare])
+    await execGit(repo, ["push", "-q", "origin", branch])
+    await execGit(repo, ["fetch", "-q", "origin"])
+    return bare
+  }
+
+  /** feat/done merged into main and pushed: reclaim as local AND remote when refs are fresh. */
+  async function mergedAndPushed(repo: string): Promise<void> {
+    await branchWith(repo, "feat/done", { "d.txt": "d\n" })
+    await execGit(repo, ["merge", "-q", "--no-ff", "-m", "m", "feat/done"])
+    await execGit(repo, ["push", "-q", "origin", "main", "feat/done"])
+    await execGit(repo, ["fetch", "-q", "origin"])
+  }
+
+  it("no base given: takes origin/HEAD, so a repo whose default branch is not main is classified against it", async () => {
+    const repo = await makeRepo("trunk")
+    await originOn(repo, "trunk")
+    await execGit(repo, ["remote", "set-head", "origin", "trunk"])
+    await branchWith(repo, "feat/done", { "d.txt": "d\n" }, "trunk", "trunk")
+    await execGit(repo, ["merge", "-q", "--ff-only", "feat/done"])
+    await execGit(repo, ["push", "-q", "origin", "trunk"])
+
+    const p = await planBranchGc({ repoRoot: repo, repoName: "fixture", forge: new FakeForge(), minAgeDays: 0 })
+    expect(p.base).toBe("origin/trunk")
+    expect(entry(p, "feat/done")).toMatchObject({ class: "reclaim", status: "merged" })
+    expect(entry(p, "trunk")).toMatchObject({ class: "hold", holdReason: "protected" })
+  })
+
+  /** No `origin/HEAD`, and none recreated by the plan's own fetch (git >= 2.48 sets it on fetch by default). */
+  async function dropOriginHead(repo: string): Promise<void> {
+    await execGit(repo, ["config", "remote.origin.followRemoteHEAD", "never"])
+    await execArgv("git", ["-C", repo, "remote", "set-head", "origin", "-d"], repo)
+    expect(await refExists(repo, "refs/remotes/origin/HEAD")).toBe(false)
+  }
+
+  it("no base given and no origin/HEAD: falls back to an existing origin/main", async () => {
+    const repo = await makeRepo()
+    await withOrigin(repo)
+    await dropOriginHead(repo)
+    const p = await planBranchGc({ repoRoot: repo, repoName: "fixture", forge: new FakeForge(), minAgeDays: 0 })
+    expect(p.base).toBe("origin/main")
+  })
+
+  it("no base given and no remote-tracking refs yet: the plan's own fetch populates them before the base is resolved", async () => {
+    const repo = await makeRepo()
+    await withOrigin(repo)
+    // A checkout that never fetched: `git init` + `remote add`, nothing under refs/remotes.
+    for (const ref of ["refs/remotes/origin/HEAD", "refs/remotes/origin/main"]) {
+      await execArgv("git", ["-C", repo, "update-ref", "--no-deref", "-d", ref], repo)
+    }
+    expect(await refExists(repo, "refs/remotes/origin/main")).toBe(false)
+
+    const p = await planBranchGc({ repoRoot: repo, repoName: "fixture", forge: new FakeForge(), minAgeDays: 0 })
+    expect(p.base).toBe("origin/main")
+    expect(p.fetched).toBe(true)
+  })
+
+  it("no resolvable base: a clear BranchGcBaseUnresolvedError instead of a raw rev-parse failure", async () => {
+    const repo = await makeRepo("dev")
+    await originOn(repo, "dev")
+    await dropOriginHead(repo)
+    const noHead = planBranchGc({ repoRoot: repo, repoName: "fixture", forge: new FakeForge() })
+    await expect(noHead).rejects.toBeInstanceOf(BranchGcBaseUnresolvedError)
+    await expect(noHead).rejects.toThrow("origin/HEAD is not set and neither origin/main nor origin/master exists")
+
+    const lonely = await makeRepo()
+    await expect(planBranchGc({ repoRoot: lonely, repoName: "fixture", forge: new FakeForge() })).rejects.toThrow("the repo has no remote")
+
+    // An explicit base that does not resolve says so too.
+    await expect(plan(repo, { base: "origin/nope" })).rejects.toThrow("no base: 'origin/nope' does not resolve to a commit")
+  })
+
+  it("a failed fetch holds every remote ref (stale-remote-refs); local refs are classified as usual", async () => {
+    const repo = await makeRepo()
+    await withOrigin(repo)
+    await mergedAndPushed(repo)
+    // The remote can no longer be reached: our tracking refs may be days old.
+    await execGit(repo, ["remote", "set-url", "origin", join(await tmp("branch-gc-gone-"), "missing.git")])
+
+    const p = await plan(repo, { base: "origin/main" })
+    expect(p.fetched).toBe(false)
+    expect(p.remoteFreshness).toMatchObject({ fresh: false, fetched: false })
+    expect(p.remoteFreshness?.reason).toContain("git fetch --prune origin failed")
+    const remote = entry(p, "feat/done", "remote")
+    expect(remote).toMatchObject({ class: "hold", holdReason: "stale-remote-refs", status: "merged" })
+    expect(remote.holdDetail).toContain("git fetch --prune origin failed")
+    expect(entry(p, "feat/done")).toMatchObject({ class: "reclaim", status: "merged" })
+  })
+
+  it("fetch skipped: FETCH_HEAD older than maxFetchAgeHours holds remote refs, a recent enough one does not", async () => {
+    const repo = await makeRepo()
+    await withOrigin(repo)
+    await mergedAndPushed(repo)
+    const old = new Date(Date.now() - 48 * 3_600_000)
+    await utimes(join(repo, ".git", "FETCH_HEAD"), old, old)
+
+    const stale = await plan(repo, { base: "origin/main", fetch: false })
+    expect(stale.fetched).toBeNull()
+    expect(stale.remoteFreshness).toMatchObject({ fresh: false, maxFetchAgeHours: 24 })
+    expect(stale.remoteFreshness?.fetchHeadAgeHours).toBeGreaterThanOrEqual(47)
+    expect(entry(stale, "feat/done", "remote")).toMatchObject({ class: "hold", holdReason: "stale-remote-refs" })
+    expect(entry(stale, "feat/done", "remote").holdDetail).toContain("FETCH_HEAD is")
+
+    const lenient = await plan(repo, { base: "origin/main", fetch: false, maxFetchAgeHours: 72 })
+    expect(lenient.remoteFreshness).toMatchObject({ fresh: true, maxFetchAgeHours: 72 })
+    expect(entry(lenient, "feat/done", "remote")).toMatchObject({ class: "reclaim" })
+  })
+
+  it("fetch skipped: a recent fetch of ANOTHER remote does not make the base remote's refs fresh", async () => {
+    const repo = await makeRepo()
+    await withOrigin(repo)
+    await mergedAndPushed(repo)
+    const other = await tmp("branch-gc-other-")
+    await execGit(other, ["init", "-q", "--bare", "-b", "main"])
+    await execGit(repo, ["remote", "add", "mirror", other])
+    await execGit(repo, ["push", "-q", "mirror", "main"])
+    // FETCH_HEAD is rewritten by this fetch: it now records `mirror` only.
+    await execGit(repo, ["fetch", "-q", "mirror"])
+
+    const p = await plan(repo, { base: "origin/main", fetch: false })
+    expect(p.remoteFreshness).toMatchObject({ fresh: false, fetchHeadAgeHours: null })
+    expect(p.remoteFreshness?.reason).toContain("FETCH_HEAD records another remote's fetch")
+    expect(entry(p, "feat/done", "remote")).toMatchObject({ class: "hold", holdReason: "stale-remote-refs" })
+
+    // Fetching origin again makes it fresh.
+    await execGit(repo, ["fetch", "-q", "origin"])
+    const fresh = await plan(repo, { base: "origin/main", fetch: false })
+    expect(fresh.remoteFreshness).toMatchObject({ fresh: true })
+    expect(entry(fresh, "feat/done", "remote")).toMatchObject({ class: "reclaim" })
+  })
+
+  it("apply re-checks freshness: a fetch that fails between plan and apply deletes nothing upstream", async () => {
+    const repo = await makeRepo()
+    const bare = await withOrigin(repo)
+    await mergedAndPushed(repo)
+    const p = await plan(repo, { base: "origin/main" })
+    expect(entry(p, "feat/done", "remote")).toMatchObject({ class: "reclaim" })
+
+    // Same remote, now unreachable (e.g. auth revoked): the apply's own fetch fails.
+    const realUrl = bare
+    await execGit(repo, ["remote", "set-url", "origin", join(await tmp("branch-gc-gone-"), "missing.git")])
+    const { outcomes } = await applyBranchGc(p, { scopes: ["remote"], forge: new FakeForge(), stateDir: await tmp("branch-gc-state-") })
+    expect(outcomes.find((o) => o.name === "feat/done")).toMatchObject({
+      result: "aborted-reclassified",
+      from: "reclaim",
+      to: "hold",
+      holdReason: "stale-remote-refs",
+    })
+    expect(await refExists(realUrl, "refs/heads/feat/done")).toBe(true)
   })
 })

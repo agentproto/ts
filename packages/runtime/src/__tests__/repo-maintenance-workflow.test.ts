@@ -254,8 +254,12 @@ describe("repo-maintenance maintain workflow — shape", () => {
     expect(stepIds).toEqual([
       "modelRoles:tool",
       "worktreeGcPlan:tool",
-      "branchGcPlan:tool",
-      "checkpointGcPlan:tool",
+      "planTargets:transform",
+      "branchGcPlanTry:map",
+      "branchGcPlan:transform",
+      "checkpointGcPlanTry:map",
+      "checkpointGcPlan:transform",
+      "gcPlanStatus:transform",
       "reviewQueue:transform",
       "reviewCandidatesPlanned:transform",
       "reviewProbeTargets:transform",
@@ -265,16 +269,20 @@ describe("repo-maintenance maintain workflow — shape", () => {
       "reviewWorktreePaths:transform",
       "review:map",
       "reviewCleanup:tool",
-      "branchGcVerify:tool",
+      "branchGcVerifyTry:map",
+      "branchGcVerify:transform",
       "salvageFollowUp:transform",
       "gaps:transform",
       "verdictLookupTips:transform",
       "verdictRecords:map",
       "reviewedWorktreePaths:transform",
       "worktreeGcApply:tool",
-      "branchGcApply:tool",
-      "checkpointGcApply:tool",
+      "branchGcApplyTry:map",
+      "branchGcApply:transform",
+      "checkpointGcApplyTry:map",
+      "checkpointGcApply:transform",
       "runHealth:transform",
+      "partFailures:transform",
       "report:transform",
       "notifyPlan:transform",
       "shouldNotify:transform",
@@ -1422,12 +1430,16 @@ describe("repo-maintenance maintain workflow — at scale (FIX-3 dogfood)", () =
     spawn?: AgentSessionHost["spawn"]
     verdictLands?: boolean
     onBranchGc?: () => void
+    onWorktreeGc?: (inputs: Record<string, unknown>) => void
   }) {
     const calls: Array<{ name: string; inputs: Record<string, unknown> }> = []
     lastCalls = calls
     const dispatchTool: DispatchTool = vi.fn(async (name, inputs) => {
       calls.push({ name, inputs })
-      if (name === "worktree_gc") return fakeWorktreeGc(inputs)
+      if (name === "worktree_gc") {
+        opts.onWorktreeGc?.(inputs)
+        return fakeWorktreeGc(inputs)
+      }
       if (name === "branch_gc") {
         opts.onBranchGc?.()
         return mcpResult(opts.plan)
@@ -1520,16 +1532,16 @@ describe("repo-maintenance maintain workflow — at scale (FIX-3 dogfood)", () =
     const sweeps1 = wt1.filter(c => c.inputs.action === "remove").map(c => [...(c.inputs.paths as string[])].sort())
     expect(sweeps1).toEqual([added1, added1])
 
-    // The whole run fails after the map (branchGcVerify throws): finally still sweeps.
-    let branchGcCalls = 0
+    // The whole run fails after the map (worktreeGcApply throws; a failed
+    // branch_gc call no longer fails the run): finally still sweeps.
     const failedRun = run({
       plan: scalePlan(2, i => i, () => 1),
       verdictLands: true,
-      onBranchGc: () => {
-        if (++branchGcCalls === 2) throw new Error("verify exploded")
+      onWorktreeGc: inputs => {
+        if (inputs.expectedPlan !== undefined) throw new Error("worktree apply exploded")
       },
     })
-    await expect(failedRun).rejects.toThrow("verify exploded")
+    await expect(failedRun).rejects.toThrow("worktree apply exploded")
     const calls2 = lastCalls
     const added2 = calls2.filter(c => c.name === "branch_gc_review_worktree" && c.inputs.action === "add").map(c => c.inputs.path as string).sort()
     expect(calls2.at(-1)).toMatchObject({ name: "branch_gc_review_worktree", inputs: { action: "remove" } })
@@ -2474,5 +2486,103 @@ describe("repo-maintenance maintain: salvage follow-up", () => {
     expect(report).toContain("`old` - clean - base +400 commits since the verdict - verdict 29d old")
     expect(report).toContain("nothing here opens a PR or deletes a branch")
     expect(report).not.toContain("needs a human")
+  })
+})
+
+describe("repo-maintenance maintain workflow: partial failures", () => {
+  /** A failed MCP call, as the daemon returns it (the registry throws on `isError`). */
+  const mcpError = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true })
+
+  async function runWith(overrides: { branchGc?: (n: number) => unknown; checkpointGc?: (inputs: Record<string, unknown>) => unknown }) {
+    const calls: Array<{ name: string; inputs: Record<string, unknown> }> = []
+    let branchGcCallCount = 0
+    const dispatchTool: DispatchTool = vi.fn(async (name, inputs) => {
+      calls.push({ name, inputs })
+      if (name === "worktree_gc") return fakeWorktreeGc(inputs, [{ path: "/repo/_wt/a", branch: "wt/a", result: "reclaimed" }])
+      if (name === "branch_gc") {
+        branchGcCallCount++
+        return overrides.branchGc ? overrides.branchGc(branchGcCallCount) : mcpResult(branchGcPlanFixture(branchGcCallCount >= 2))
+      }
+      if (name === "sandbox_checkpoint_gc") return overrides.checkpointGc ? overrides.checkpointGc(inputs) : fakeCheckpointGc(inputs)
+      if (name === "branch_gc_verdict_get") return mcpResult({ sha: inputs.sha, found: true, missing: false, record: { sha: inputs.sha } })
+      if (name === "branch_gc_review_worktree") return reviewWorktreeResult(inputs)
+      if (name === "model_roles") return modelRolesResult(inputs)
+      if (name === "transmit_message") return mcpResult({ sent: true, bound: false, message_id: "msg-1" })
+      throw new Error(`unexpected tool '${name}'`)
+    })
+    const { host, spawns } = recordingAgentHost()
+    const handle = await loadWorkflowHandle(WORKFLOW_PATH)
+    const compiled = compileWorkflow(handle, {
+      ...createDaemonToolRegistry(handle, dispatchTool),
+      agentRefs: { "@agentproto/repo-maintenance-reviewer": { adapter: "mock-agent" } },
+    })
+    const { output } = await runWorkflow({
+      workflow: compiled,
+      agents: host,
+      input: { repoRoot: "/repo", probeReviewer: false, applyMerged: true, notify: { provider: "telegram", address: "42" } },
+    })
+    return { calls, spawns, output: output as { report: string; failures: Array<Record<string, unknown>>; worktreeGcApply: unknown; branchGcApply: unknown } }
+  }
+
+  it("a failed checkpoint plan (ls-remote refused) skips only the checkpoint apply: worktrees, branches and the report still run", async () => {
+    const { calls, output } = await runWith({
+      checkpointGc: () => mcpError("sandbox_checkpoint_gc failed: ls-remote origin failed: fatal: could not read from remote repository"),
+    })
+    // Every other part ran, the apply ones included.
+    expect(calls.filter(c => c.name === "worktree_gc")).toHaveLength(2)
+    expect(calls.filter(c => c.name === "worktree_gc")[1]!.inputs).toMatchObject({ apply: true })
+    expect(calls.filter(c => c.name === "branch_gc")).toHaveLength(3)
+    expect(calls.filter(c => c.name === "branch_gc")[2]!.inputs).toMatchObject({ apply: true })
+    // The checkpoint apply is skipped: one call (the failed plan), not two.
+    expect(calls.filter(c => c.name === "sandbox_checkpoint_gc")).toHaveLength(1)
+    expect(output.worktreeGcApply).toMatchObject({ mode: "apply" })
+    // The report says what failed and why, and the run output lists it.
+    expect(output.report).toContain("## Partial failures")
+    expect(output.report).toContain("**sandbox checkpoint plan** (`sandbox_checkpoint_gc`) failed: sandbox_checkpoint_gc failed: ls-remote origin failed")
+    expect(output.report).toContain("sandbox checkpoint apply skipped: the sandbox checkpoint plan failed")
+    expect(output.failures.map(f => `${f.step}:${f.status}`)).toEqual(["checkpointGcPlan:failed", "checkpointGcApply:skipped"])
+    // ...and the operator is told.
+    expect(calls.some(c => c.name === "transmit_message")).toBe(true)
+  })
+
+  it("a failed branch plan (no resolvable base) skips review, verify and branch apply; worktree gc and checkpoints still run", async () => {
+    const { calls, spawns, output } = await runWith({
+      branchGc: () => mcpError("branch_gc failed: branch gc: no base: origin/HEAD is not set and neither origin/main nor origin/master exists"),
+    })
+    expect(calls.filter(c => c.name === "branch_gc")).toHaveLength(1)
+    expect(spawns.filter(s => s.stepId === "reviewOne")).toHaveLength(0)
+    expect(calls.filter(c => c.name === "worktree_gc")[1]!.inputs).toMatchObject({ apply: true })
+    expect(calls.filter(c => c.name === "sandbox_checkpoint_gc").map(c => c.inputs.apply)).toEqual([false, true])
+    // The review worktree sweeps still have a repo to work in.
+    const sweeps = calls.filter(c => c.name === "branch_gc_review_worktree")
+    expect(sweeps.length).toBeGreaterThan(0)
+    for (const s of sweeps) expect(s.inputs).toMatchObject({ repoRoot: "/repo", action: "remove" })
+    expect(output.report).toContain("- skipped: `branch_gc` failed (branch_gc failed: branch gc: no base: origin/HEAD is not set")
+    expect(output.failures.map(f => `${f.step}:${f.status}`)).toEqual([
+      "branchGcPlan:failed",
+      "branchGcVerify:skipped",
+      "branchGcApply:skipped",
+    ])
+  })
+
+  it("reports the stale-remote-refs hold the branch plan carries", async () => {
+    const { output } = await runWith({
+      branchGc: n => {
+        const p = branchGcPlanFixture(n >= 2) as { plan: Record<string, unknown> }
+        p.plan.remoteFreshness = { fresh: false, fetched: false, fetchHeadAgeHours: 240, maxFetchAgeHours: 24, reason: "git fetch --prune origin failed: fatal: unable to access" }
+        return mcpResult(p)
+      },
+    })
+    expect(output.report).toContain("every remote ref held (`stale-remote-refs`): git fetch --prune origin failed")
+    expect(output.failures).toEqual([])
+  })
+
+  it("opts into resumeOnRestart: an interrupted run is retried at boot", async () => {
+    const handle = await loadWorkflowHandle(WORKFLOW_PATH)
+    const compiled = compileWorkflow(handle, {
+      ...createDaemonToolRegistry(handle, vi.fn(async () => mcpResult({}))),
+      agentRefs: { "@agentproto/repo-maintenance-reviewer": { adapter: "mock-agent" } },
+    })
+    expect(compiled.resumeOnRestart).toBe(true)
   })
 })

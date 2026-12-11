@@ -13,7 +13,7 @@ export type BranchGcKind = "local" | "remote" | "orphan"
 export type BranchGcClass = "reclaim" | "review" | "hold"
 export type BranchGcStatus = "pr-merged" | "forge-mirror" | "merged" | "squash-merged" | "patch-merged" | "content-merged" | "unmerged"
 export type BranchGcReclaimReason = Exclude<BranchGcStatus, "unmerged"> | "reviewed" | "checkpoint-superseded"
-export type BranchGcHoldReason = "protected" | "worktree" | "open-pr" | "pr-check-unavailable" | "young"
+export type BranchGcHoldReason = "protected" | "worktree" | "open-pr" | "pr-check-unavailable" | "young" | "stale-remote-refs"
 export type BranchGcTriageVerdict = "obsolete" | "superseded" | "salvage" | "in-progress" | "unclear"
 
 export interface BranchGcCoverageView {
@@ -150,6 +150,16 @@ export interface BranchGcPlanView {
   otherRemoteRefs: number
   /** true = base-remote `fetch --prune` succeeded; false = failed; null = skipped / no remote. */
   fetched: boolean | null
+  /** Freshness of the base remote's tracking refs: `fresh: false` holds every `remote` ref (`stale-remote-refs`). `null` with no base remote; absent on an older result. */
+  remoteFreshness?: {
+    fresh: boolean
+    fetched: boolean | null
+    fetchHeadAgeHours: number | null
+    maxFetchAgeHours: number
+    reason?: string
+  } | null
+  /** Absent on an older result. */
+  maxFetchAgeHours?: number
   entries: BranchGcPlanEntryView[]
 }
 
@@ -537,6 +547,10 @@ export interface BranchGcRunInput {
   /** Turn the `verified-pr` pass off: below the line guard only an operator approval reclaims. Engine default false. */
   requireOperatorBelowGuard?: boolean
   anchor?: string
+  /** Hold every `remote` ref (`stale-remote-refs`) when FETCH_HEAD is older than this many hours and the fetch was skipped; a failed fetch always holds them. Engine default 24. */
+  maxFetchAgeHours?: number
+  /** `false` skips `git fetch --prune <baseRemote>` (plan and apply): freshness then comes from FETCH_HEAD's age. Engine default true. */
+  fetch?: boolean
 }
 
 export type BranchGcRunner = (input: BranchGcRunInput) => Promise<BranchGcResult>
