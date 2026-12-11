@@ -137,9 +137,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href &
   for (const { name, version } of fresh) {
     console.log(`${name}@${version}`)
     if (process.env.GITHUB_ACTIONS) {
+      const oidc = process.env.NPM_PUBLISH_MODE === 'oidc'
       console.log(
-        `::warning::${name} has never been published. If its publish fails with E404 the token cannot create ` +
-          'packages: stage the first version (npm stage publish) and approve it on npmjs.com, then re-run Release.',
+        oidc
+          ? `::error::${name} has never been published. In oidc mode the release cannot create a package (trusted publishing needs an existing one), so its publish will fail with ENEEDAUTH. A maintainer publishes the first version by hand from packages/<dir> (npm publish --access public, approved with the security key), then runs ` +
+              `node scripts/npm-trust-setup.mjs --apply --only ${name}.`
+          : `::warning::${name} has never been published. If its publish fails with E404 the token cannot create ` +
+              'packages: stage the first version (npm stage publish) and approve it on npmjs.com, then re-run Release.',
       )
     }
   }
