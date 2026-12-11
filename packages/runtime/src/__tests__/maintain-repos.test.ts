@@ -6,12 +6,19 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest"
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import { realpathSync } from "node:fs"
 import { spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { maintainWorkflowInput, readMaintainConfig, resolveMaintainRepos } from "../maintain-repos.js"
+import {
+	chooseCanonicalClones,
+	maintainWorkflowInput,
+	normalizeOriginUrl,
+	readMaintainConfig,
+	resolveMaintainRepos,
+	type CloneCandidate,
+} from "../maintain-repos.js"
 
 const cleanup: string[] = []
 afterEach(async () => {
@@ -224,6 +231,165 @@ describe("resolveMaintainRepos: the workspace registry (agentproto workspace add
 		const res = await resolveMaintainRepos({ maintain: { discover: false, repos: [a] } }, { home, env })
 		expect(res.repos).toEqual([a])
 		expect(res.skipped.map(s => s.source)).toEqual(["workspaces"])
+	})
+})
+
+describe("resolveMaintainRepos: several clones of one remote", () => {
+	/** Point `origin` at `url` and stamp FETCH_HEAD `ageS` seconds ago (none when undefined). */
+	async function asClone(repo: string, url: string, ageS?: number): Promise<void> {
+		git(repo, "remote", "add", "origin", url)
+		if (ageS === undefined) return
+		const head = join(repo, ".git", "FETCH_HEAD")
+		await writeFile(head, "")
+		const t = new Date(Date.now() - ageS * 1000)
+		await utimes(head, t, t)
+	}
+	// Hermetic: no `ssh -G`, the alias fold of `github.com-agentik` does the work.
+	const noSsh = () => null
+
+	it("keeps the most recently fetched clone, lists the others as clone-of, whatever the URL form", { timeout: 30_000 }, async () => {
+		const fresh = await makeRepo("fresh")
+		const stale = await makeRepo("stale")
+		const older = await makeRepo("older")
+		await asClone(fresh, "git@github.com:agentproto/ts.git", 60)
+		await asClone(stale, "git@github.com-agentik:agentproto/ts.git", 10 * 86400)
+		await asClone(older, "https://github.com/agentproto/ts", 21 * 86400)
+		const root = await makeWorktreesRoot([stale, fresh, older])
+		const res = await resolveMaintainRepos({}, { worktreesRoot: root, env, workspaces: NO_WS, resolveSshHost: noSsh })
+		expect(res.repos).toEqual([fresh])
+		expect(res.skipped).toEqual(
+			[stale, older].sort().map(path => ({
+				path,
+				source: "clone",
+				reason: `clone-of:${fresh}`,
+				origin: "github.com/agentproto/ts",
+			})),
+		)
+	})
+
+	it("a never-fetched clone loses to a fetched one", { timeout: 30_000 }, async () => {
+		const fetched = await makeRepo("fetched")
+		const never = await makeRepo("never")
+		await asClone(fetched, "https://github.com/o/r.git", 30 * 86400)
+		await asClone(never, "https://github.com/o/r.git")
+		const root = await makeWorktreesRoot([never, fetched])
+		const res = await resolveMaintainRepos({}, { worktreesRoot: root, env, workspaces: NO_WS, resolveSshHost: noSsh })
+		expect(res.repos).toEqual([fetched])
+	})
+
+	it("a registered workspace wins over a fresher discovered clone", { timeout: 30_000 }, async () => {
+		const ws = await makeRepo("ws")
+		const disc = await makeRepo("disc")
+		await asClone(ws, "git@github.com:o/r.git", 5 * 86400)
+		await asClone(disc, "git@github.com:o/r.git", 60)
+		const root = await makeWorktreesRoot([disc])
+		const res = await resolveMaintainRepos(
+			{},
+			{ worktreesRoot: root, env, workspaces: [{ slug: "ws", path: ws }] as never, resolveSshHost: noSsh },
+		)
+		expect(res.repos).toEqual([ws])
+		expect(res.skipped.map(s => [s.path, s.reason])).toEqual([[disc, `clone-of:${ws}`]])
+	})
+
+	it("a named repo (maintain.repos or explicit) wins over a workspace and a fresher clone", { timeout: 30_000 }, async () => {
+		const named = await makeRepo("named")
+		const ws = await makeRepo("ws")
+		const disc = await makeRepo("disc")
+		for (const r of [named, ws, disc]) await asClone(r, "https://github.com/o/r.git", r === named ? 30 * 86400 : 60)
+		const root = await makeWorktreesRoot([disc])
+		const workspaces = [{ slug: "ws", path: ws }] as never
+		const viaConfig = await resolveMaintainRepos(
+			{ maintain: { repos: [named] } },
+			{ worktreesRoot: root, env, workspaces, resolveSshHost: noSsh },
+		)
+		expect(viaConfig.repos).toEqual([named])
+		const viaExplicit = await resolveMaintainRepos({}, { worktreesRoot: root, env, workspaces, repos: [named], resolveSshHost: noSsh })
+		expect(viaExplicit.repos).toEqual([named])
+		expect(viaExplicit.skipped.map(s => s.reason)).toEqual([`clone-of:${named}`, `clone-of:${named}`])
+	})
+
+	it("an excluded clone never becomes canonical; repos without origin or with distinct remotes are all kept", { timeout: 30_000 }, async () => {
+		const fresh = await makeRepo("fresh")
+		const stale = await makeRepo("stale")
+		const other = await makeRepo("other")
+		const bare1 = await makeRepo("bare1")
+		const bare2 = await makeRepo("bare2")
+		await asClone(fresh, "https://github.com/o/r.git", 60)
+		await asClone(stale, "https://github.com/o/r.git", 86400)
+		await asClone(other, "https://github.com/o/other.git", 60)
+		const root = await makeWorktreesRoot([fresh, stale, other, bare1, bare2])
+		const res = await resolveMaintainRepos(
+			{ maintain: { exclude: [fresh] } },
+			{ worktreesRoot: root, env, workspaces: NO_WS, resolveSshHost: noSsh },
+		)
+		expect(res.repos).toEqual([stale, other, bare1, bare2].sort())
+		expect(res.excluded).toEqual([fresh])
+		expect(res.skipped).toEqual([])
+	})
+})
+
+describe("normalizeOriginUrl", () => {
+	it("folds every spelling of one remote to host/owner/repo", () => {
+		for (const url of [
+			"git@github.com:agentproto/ts.git",
+			"git@github.com-agentik:agentproto/ts.git",
+			"https://github.com/agentproto/ts.git",
+			"https://github.com/agentproto/ts",
+			"https://user:token@GitHub.com/AgentProto/ts.git/",
+			"ssh://git@github.com:22/agentproto/ts.git",
+			"git+ssh://git@github.com/agentproto/ts",
+			"github.com:agentproto/ts",
+		]) {
+			expect(normalizeOriginUrl(url), url).toBe("github.com/agentproto/ts")
+		}
+	})
+
+	it("maps an SSH alias through the resolver, never an https host", () => {
+		const resolve = (host: string) => (host === "gh-work" ? "github.com" : null)
+		expect(normalizeOriginUrl("git@gh-work:o/r.git", resolve)).toBe("github.com/o/r")
+		expect(normalizeOriginUrl("https://gh-work/o/r.git", resolve)).toBe("gh-work/o/r")
+	})
+
+	it("keeps distinct remotes distinct and a real TLD intact", () => {
+		expect(normalizeOriginUrl("git@github.com:o/r.git")).not.toBe(normalizeOriginUrl("git@github.com:o/r2.git"))
+		expect(normalizeOriginUrl("git@gitlab.com:o/r.git")).toBe("gitlab.com/o/r")
+		expect(normalizeOriginUrl("https://git.example.xn--p1ai/o/r.git")).toBe("git.example.xn--p1ai/o/r")
+	})
+
+	it("gives null for a local path, a file URL, or nothing usable", () => {
+		for (const url of ["", "  ", "/srv/git/r.git", "./r", "../r.git", "file:///srv/git/r.git", "https://github.com"]) {
+			expect(normalizeOriginUrl(url), url).toBeNull()
+		}
+	})
+})
+
+describe("chooseCanonicalClones", () => {
+	const c = (repo: string, priority: CloneCandidate["priority"], origin: string | null, fetchedAt = 0): CloneCandidate => ({
+		repo,
+		priority,
+		origin,
+		fetchedAt,
+	})
+
+	it("named > workspace > discovered, then freshest fetch, then first seen; order kept", () => {
+		const res = chooseCanonicalClones([
+			c("/a", "discovered", "h/o/r", 300),
+			c("/b", "workspace", "h/o/r", 100),
+			c("/c", "discovered", "h/o/x", 100),
+			c("/d", "discovered", "h/o/x", 200),
+			c("/e", "discovered", null),
+			c("/f", "discovered", null),
+			c("/g", "discovered", "h/o/y", 50),
+			c("/h", "discovered", "h/o/y", 50),
+			c("/i", "named", "h/o/r", 0),
+		])
+		expect(res.keep).toEqual(["/d", "/e", "/f", "/g", "/i"])
+		expect(res.clones).toEqual([
+			{ path: "/a", canonical: "/i", origin: "h/o/r" },
+			{ path: "/b", canonical: "/i", origin: "h/o/r" },
+			{ path: "/c", canonical: "/d", origin: "h/o/x" },
+			{ path: "/h", canonical: "/g", origin: "h/o/y" },
+		])
 	})
 })
 

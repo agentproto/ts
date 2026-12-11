@@ -49,6 +49,7 @@ export const maintainToolDoc = defineToolFamilyDoc({
         "`applyReviewed` has effect only with `applyMerged`; it lets agreeing `review`-class branches be deleted, still behind the line-coverage guard.",
         "A repo that fails to start is reported in its own `error` and the others still run; the call is an error only when no run started.",
         "`maxReviews`, `reviewPreset` and `notify` default to the daemon config's `maintain` section.",
+        "Several clones of one `origin` are maintained once (a named repo, else a registered workspace, else the latest fetch); the others come back in `skipped` as `clone-of:<repo>` and are not reviewed.",
       ],
     },
   },

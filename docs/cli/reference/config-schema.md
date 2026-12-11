@@ -411,7 +411,10 @@ the daemon tool `maintain_run` (`all: true`), which the shipped
 `repo-maintenance-daily`/`-weekly` routines call. Everything personal to one
 operator lives here, so the shipped routines carry no path and no chat id.
 Hot-applied: read on every run. An invalid section fails the run (exit `2`
-for the CLI) instead of maintaining the wrong set.
+for the CLI) instead of maintaining the wrong set. Several clones of one `origin` count
+once (named > workspace > latest fetch, the others listed in `skipped`, see
+[Clones of one remote](../verbs/maintain.md#clones-of-one-remote)), so a stale
+clone needs no `exclude` entry.
 
 | Field | Type | Meaning |
 | ----- | ---- | ------- |

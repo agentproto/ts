@@ -88,7 +88,7 @@ branch.
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--repo <dir>` | cwd | Any dir inside the repo. **Repeatable** — pass multiple `--repo` flags to target specific repos. Combined with `--all` to supplement discovered repos. |
-| `--all` | `false` | Run once per repo: every registered workspace that is a repo root (`agentproto workspace add`, unless config `maintain.workspaces` is `false`), every main repo that owns a worktree under the worktrees root (unless config `maintain.discover` is `false`), plus config `maintain.repos`, minus config `maintain.exclude`, plus any `--repo` dirs. Prints the resolved repo list first (and the excluded ones); exits `1` if any run fails. See [User config](#user-config-maintain). |
+| `--all` | `false` | Run once per repo: every registered workspace that is a repo root (`agentproto workspace add`, unless config `maintain.workspaces` is `false`), every main repo that owns a worktree under the worktrees root (unless config `maintain.discover` is `false`), plus config `maintain.repos`, minus config `maintain.exclude`, plus any `--repo` dirs, keeping one checkout per `origin` (see [Clones of one remote](#clones-of-one-remote)). Prints the resolved repo list first (and the excluded and skipped clones); exits `1` if any run fails. See [User config](#user-config-maintain). |
 | `--worktrees-root <dir>` | none | With `--all`: also scan this dir for worktrees, in addition to the configured worktrees root. **Repeatable.** A dir holds worktrees directly (`<dir>/<slug>`) or in buckets (`<dir>/<repo>/<slug>`); main checkouts inside it are skipped. Use it for pools outside the root (e.g. a repo's `_worktrees/`), or set them once in config `worktrees.extraRoots`; the flag adds to that list. |
 | `--apply-merged` | `false` | Apply (reclaim-class only) after review. When used with `--all`, applies to every repo. |
 | `--apply-reviewed` | `false` | With `--apply-merged`, also reclaim `review`-class branches whose stored verdict agreed (`includeReviewed: true`). `branch_gc` refuses approvals below its line-coverage guard (default 95%) unless its verified-pr pass proves them, and reports them; ignored without `--apply-merged`. |
@@ -142,7 +142,8 @@ routine covers.
 
 - The `--all` list is `(workspaces ? registered : none) + (discover ?
   discovered : none) + repos - exclude`, then the `--repo` dirs on top (an
-  explicit `--repo` is never excluded).
+  explicit `--repo` is never excluded). Then one checkout per remote is
+  kept, see below.
 - A registered workspace counts only when it is not app-owned (`ownerApp`,
   the `app-<slug>` workspaces installed apps register) and its path is a git
   repo's toplevel (`git rev-parse --show-toplevel`, realpath); a non-git path
@@ -158,6 +159,34 @@ routine covers.
 
 Full field reference: [config schema](../reference/config-schema.md#maintain-object).
 
+### Clones of one remote
+
+Discovery finds every main checkout that owns a worktree, including other
+clones of a repo you already maintain (a working clone an agent keeps under
+its own data dir, an old copy elsewhere on disk). Their remote-tracking refs
+are only as fresh as their last fetch: reviewing from a clone fetched weeks
+ago queues branches already merged or deleted, and an apply would push
+branch deletions decided from that stale view. So the resolved set keeps
+**one checkout per `origin`**:
+
+- `origin` is compared as `host/owner/repo`, lowercased, without scheme,
+  user, port or `.git`: `git@github.com:o/r.git`,
+  `https://github.com/o/r.git` and `ssh://git@github.com:22/o/r` are one
+  remote. An SSH alias resolves to its `HostName` (`ssh -G`, no connection),
+  and a host shaped `<domain>-<label>` (the `github.com-work` convention)
+  folds to `<domain>`.
+- The checkout kept is, in order: one you named (`--repo`, the tool's
+  `repos`, `maintain.repos`), then a registered workspace, then the one whose
+  last fetch (`FETCH_HEAD` mtime) is the most recent. A tie keeps the first
+  in list order.
+- The others are not reviewed. They are listed in `skipped` as
+  `{ path, source: "clone", reason: "clone-of:<kept repo>", origin }`, and
+  the CLI prints them after the repo list.
+- `maintain.exclude` applies first, so an excluded checkout never becomes
+  the kept one.
+- A repo without `origin`, or whose `origin` is a local path or `file://`
+  URL, is never grouped (same as before).
+
 ## From the daemon: `maintain_run`
 
 The daemon tool `maintain_run` runs the same workflow over several repos
@@ -166,7 +195,7 @@ without the CLI, for MCP callers and routines
 
 | Input | Meaning |
 |-------|---------|
-| `all` | The `--all` repo set: registered workspaces + discovered repos + `maintain.repos` - `maintain.exclude`. |
+| `all` | The `--all` repo set: registered workspaces + discovered repos + `maintain.repos` - `maintain.exclude`, one checkout per `origin`. |
 | `repos` | Explicit repos (any dir inside each). With `all`, added on top. One of `all`/`repos` is required. |
 | `applyMerged`, `applyReviewed`, `requireOperatorBelowGuard` | As the CLI flags. |
 | `maxReviews`, `reviewPreset`, `notify` | Default to `maintain.*` in the config. |
@@ -174,7 +203,8 @@ without the CLI, for MCP callers and routines
 It installs the repo-maintenance app (an install refused as a worktree
 re-point keeps the installed copy), starts one background run per repo and
 returns at once with `{ runs: [{ repo, runId, status }], app, skipped,
-excluded }`. A repo whose run fails to start carries an `error` and the
+excluded }` (`skipped` includes the [clones](#clones-of-one-remote) left
+out). A repo whose run fails to start carries an `error` and the
 others still start; the call is an error only when no run started.
 
 ## Examples
