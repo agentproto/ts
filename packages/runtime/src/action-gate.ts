@@ -22,16 +22,19 @@
  * `enforce` would refuse is recorded as `would_deny` in a JSONL journal and
  * passes. `enforce` makes the same decision blocking. Nothing enables
  * `enforce` by default; `AGENTPROTO_ACTION_GATE=enforce` is the switch. The
- * registry ships empty: until tools declare their actions, `enforce` refuses
- * every undeclared effectful call, which is what the `observe` journal lists.
+ * default registry only lists the read-only native tools (`default-action-declarations.ts`):
+ * until tools declare their actions, `enforce` refuses every other call not
+ * annotated `readOnlyHint`, which is what the `observe` journal lists (each entry
+ * carries its `classification`).
  * The file journal writes a repeated (kind, site, tool, session) once a minute
- * and stops at 10 MB.
+ * and rotates at 10 MB (renamed to `.1`, one generation; the report reads both).
  */
 
-import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs"
+import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import { agentprotoHome } from "./agentproto-home.js"
+import { READ_ONLY_NATIVE_TOOLS } from "./default-action-declarations.js"
 
 export type ActionEffect = "none" | "effect" | "always-ask"
 export type ActionGateMode = "observe" | "enforce"
@@ -77,6 +80,25 @@ export class ActionRegistry {
   }
 }
 
+/** The registry the daemon starts with: the explicitly listed read-only native tools. */
+export function createDefaultActionRegistry(): ActionRegistry {
+  const registry = new ActionRegistry()
+  for (const name of READ_ONLY_NATIVE_TOOLS) {
+    registry.declare({ tool: `agentproto/${name}`, action: "runtime:read", effect: "none" })
+  }
+  return registry
+}
+
+/** How the call's effect is known: `declared-none` / `declared-effect` from the registry,
+ *  `read-only-hint` from the tool's MCP annotation, `manifest-no-mutates` for an app tool
+ *  that lists no `mutates`, `unclassified` when nothing says (effect unknown). */
+export type ActionClassification =
+  | "declared-none"
+  | "declared-effect"
+  | "read-only-hint"
+  | "manifest-no-mutates"
+  | "unclassified"
+
 export interface ActionDecisionInput {
   site: ActionSite
   /** Qualified tool id (see {@link ActionDeclaration.tool}). */
@@ -84,6 +106,9 @@ export interface ActionDecisionInput {
   callerSessionId?: string | undefined
   /** Refusal already computed by the site's own deny grants; always blocks. */
   grantRefusal?: string | undefined
+  /** The tool's MCP `readOnlyHint` annotation when the call site can read it. `true` classifies
+   *  an undeclared tool as no effect. */
+  readOnlyHint?: boolean | undefined
   /** App tools only: the tool's own `mutates` list, used when it is not declared. */
   mutates?: readonly string[] | undefined
 }
@@ -96,6 +121,7 @@ export interface ActionDecision {
   source?: "grant" | "unclassified"
   action?: string
   effect?: ActionEffect | "unclassified"
+  classification?: ActionClassification
   mode: ActionGateMode
   /** True when `observe` let through a call `enforce` would refuse. */
   wouldDeny: boolean
@@ -109,6 +135,7 @@ export interface ActionJournalEntry {
   session?: string
   action?: string
   effect?: string
+  classification?: ActionClassification
   reason: string
   mode: ActionGateMode
 }
@@ -121,12 +148,17 @@ export function defaultActionJournalPath(): string {
   return join(agentprotoHome(), "action-decisions.jsonl")
 }
 
-/** Stop writing past this size; a journal that needs more should be read and rotated. */
+/** At this size the journal is renamed to `<path>.1` (one generation) and restarts. */
 const JOURNAL_MAX_BYTES = 10 * 1024 * 1024
 /** The same (kind, site, tool, session) is written once per window. */
 const JOURNAL_DEDUPE_MS = 60_000
 
-export function createFileActionJournal(path = defaultActionJournalPath()): ActionJournal {
+export function createFileActionJournal(
+  path = defaultActionJournalPath(),
+  opts: { maxBytes?: number; dedupeMs?: number } = {},
+): ActionJournal {
+  const maxBytes = opts.maxBytes ?? JOURNAL_MAX_BYTES
+  const dedupeMs = opts.dedupeMs ?? JOURNAL_DEDUPE_MS
   const lastWritten = new Map<string, number>()
   let bytes: number | undefined
   return {
@@ -135,8 +167,10 @@ export function createFileActionJournal(path = defaultActionJournalPath()): Acti
         const key = `${entry.kind}|${entry.site}|${entry.tool}|${entry.session ?? ""}`
         const at = Date.parse(entry.t)
         const prev = lastWritten.get(key)
-        if (prev !== undefined && at - prev < JOURNAL_DEDUPE_MS) return
+        if (prev !== undefined && at - prev < dedupeMs) return
         if (lastWritten.size > 5000) lastWritten.clear()
+        lastWritten.set(key, at)
+        const line = `${JSON.stringify(entry)}\n`
         bytes ??= (() => {
           try {
             return statSync(path).size
@@ -144,11 +178,13 @@ export function createFileActionJournal(path = defaultActionJournalPath()): Acti
             return 0
           }
         })()
-        if (bytes > JOURNAL_MAX_BYTES) return
-        lastWritten.set(key, at)
-        bytes += Buffer.byteLength(JSON.stringify(entry)) + 1
         mkdirSync(dirname(path), { recursive: true })
-        appendFileSync(path, `${JSON.stringify(entry)}\n`)
+        if (bytes > 0 && bytes + Buffer.byteLength(line) > maxBytes) {
+          renameSync(path, `${path}.1`)
+          bytes = 0
+        }
+        appendFileSync(path, line)
+        bytes += Buffer.byteLength(line)
       } catch {
         // The journal never breaks a tool call.
       }
@@ -170,7 +206,7 @@ export function createActionGate(
   opts: { mode?: ActionGateMode; registry?: ActionRegistry; journal?: ActionJournal; now?: () => Date } = {},
 ): ActionGate {
   const mode = opts.mode ?? resolveActionGateMode()
-  const registry = opts.registry ?? new ActionRegistry()
+  const registry = opts.registry ?? createDefaultActionRegistry()
   const journal = opts.journal
   const now = opts.now ?? (() => new Date())
 
@@ -183,6 +219,7 @@ export function createActionGate(
       ...(input.callerSessionId ? { session: input.callerSessionId } : {}),
       ...(d.action ? { action: d.action } : {}),
       ...(d.effect ? { effect: d.effect } : {}),
+      ...(d.classification ? { classification: d.classification } : {}),
       reason: d.reason ?? "",
       mode,
     })
@@ -200,15 +237,20 @@ export function createActionGate(
       }
       const decl = registry.lookup(input.tool)
       if (decl) {
-        if (decl.effect === "none") return { verdict: "allow", action: decl.action, effect: "none", mode, wouldDeny: false }
-        return { verdict: "ask", action: decl.action, effect: decl.effect, mode, wouldDeny: false }
+        if (decl.effect === "none") {
+          return { verdict: "allow", action: decl.action, effect: "none", classification: "declared-none", mode, wouldDeny: false }
+        }
+        return { verdict: "ask", action: decl.action, effect: decl.effect, classification: "declared-effect", mode, wouldDeny: false }
+      }
+      if (input.readOnlyHint === true) {
+        return { verdict: "allow", effect: "none", classification: "read-only-hint", mode, wouldDeny: false }
       }
       // Undeclared. An app tool that lists no `mutates` is classified as no effect by its own manifest.
       if (input.site === "app" && input.mutates && input.mutates.length === 0) {
-        return { verdict: "allow", effect: "none", mode, wouldDeny: false }
+        return { verdict: "allow", effect: "none", classification: "manifest-no-mutates", mode, wouldDeny: false }
       }
       const reason = `${input.tool} is an unclassified action: no action is declared for it (site ${input.site})`
-      const d: ActionDecision = { verdict: "deny", reason, source: "unclassified", effect: "unclassified", mode, wouldDeny: true }
+      const d: ActionDecision = { verdict: "deny", reason, source: "unclassified", effect: "unclassified", classification: "unclassified", mode, wouldDeny: true }
       if (mode === "enforce") {
         record("deny", input, d)
         return { ...d, wouldDeny: false }
@@ -263,11 +305,15 @@ export function aggregateActionJournal(text: string, windowMs: number, now = Dat
 }
 
 export function readActionReport(windowMs: number, opts: { path?: string; now?: number } = {}): ActionReport {
+  const path = opts.path ?? defaultActionJournalPath()
   let text = ""
-  try {
-    text = readFileSync(opts.path ?? defaultActionJournalPath(), "utf8")
-  } catch {
-    // no journal yet
+  // The rotated generation first (older), then the live file; either may be absent.
+  for (const f of [`${path}.1`, path]) {
+    try {
+      text += `${readFileSync(f, "utf8")}\n`
+    } catch {
+      // no journal yet
+    }
   }
   return aggregateActionJournal(text, windowMs, opts.now)
 }

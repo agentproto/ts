@@ -4,7 +4,7 @@
  * the native, imported and app sites all call the same `decide`.
  */
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -15,15 +15,18 @@ import {
   ActionRegistry,
   aggregateActionJournal,
   createActionGate,
+  createDefaultActionRegistry,
   createFileActionJournal,
   readActionReport,
   type ActionGate,
   type ActionJournalEntry,
   type ActionGateMode,
 } from "../action-gate.js"
+import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
+import { READ_ONLY_NATIVE_TOOLS } from "../default-action-declarations.js"
 import { authorizeAppTool } from "../app-tool-approval.js"
 import { createImportedCallGuard } from "../imported-call-gate.js"
-import { withToolDenyGate } from "../tool-deny-gate.js"
+import { readOnlyHintOf, withToolDenyGate } from "../tool-deny-gate.js"
 
 function memoryGate(mode: ActionGateMode, registry = new ActionRegistry()) {
   const entries: ActionJournalEntry[] = []
@@ -33,7 +36,8 @@ function memoryGate(mode: ActionGateMode, registry = new ActionRegistry()) {
 
 const fakeServer = () => {
   const handlers = new Map<string, (...a: unknown[]) => unknown>()
-  const server = { tool: (name: string, handler: (...a: unknown[]) => unknown) => void handlers.set(name, handler) }
+  const register = (name: string, ...rest: unknown[]) => void handlers.set(name, rest[rest.length - 1] as (...a: unknown[]) => unknown)
+  const server = { tool: register, registerTool: register }
   return { server: server as unknown as McpServer, handlers }
 }
 
@@ -87,6 +91,37 @@ describe("decision", () => {
     expect(gate.decide({ site: "native", tool: "agentproto/x", grantRefusal: "denied" })).toMatchObject({ verdict: "deny", source: "grant" })
   })
 
+  it("a readOnlyHint classifies an undeclared tool as no effect, in both modes", () => {
+    for (const mode of ["observe", "enforce"] as const) {
+      const { gate, entries } = memoryGate(mode)
+      expect(gate.decide({ site: "imported", tool: "mail/list", readOnlyHint: true })).toMatchObject({
+        verdict: "allow",
+        classification: "read-only-hint",
+      })
+      expect(entries).toHaveLength(0)
+    }
+  })
+
+  it("an entry without a hint carries classification unclassified; readOnlyHint false is not a hint", () => {
+    const { gate, entries } = memoryGate("observe")
+    gate.decide({ site: "imported", tool: "mail/send", readOnlyHint: false })
+    expect(entries[0]?.classification).toBe("unclassified")
+  })
+
+  it("declared classifications are told apart", () => {
+    const { gate, registry } = memoryGate("observe")
+    registry.declare({ tool: "m/r", action: "a:r", effect: "none" }).declare({ tool: "m/w", action: "a:w", effect: "effect" })
+    expect(gate.decide({ site: "imported", tool: "m/r" }).classification).toBe("declared-none")
+    expect(gate.decide({ site: "imported", tool: "m/w" }).classification).toBe("declared-effect")
+  })
+
+  it("the default registry lists read-only native tools and not the others", () => {
+    const gate = createActionGate({ mode: "enforce" })
+    expect(gate.decide({ site: "native", tool: "agentproto/session_list" }).verdict).toBe("allow")
+    expect(gate.decide({ site: "native", tool: "agentproto/cron_create" }).verdict).toBe("deny")
+    expect(createDefaultActionRegistry().list()).toHaveLength(READ_ONLY_NATIVE_TOOLS.length)
+  })
+
   it("defaults to observe", () => {
     expect(createActionGate().mode).toBe("observe")
   })
@@ -127,6 +162,37 @@ describe("the three sites share the decision", () => {
     await expect(authorizeAppTool(appTool([]), "a", {}, { actionGate: enf.gate })).resolves.toBeUndefined()
   })
 
+  it("native: readOnlyHint in registerTool config or tool() annotations passes unjournaled; none is journaled unclassified", async () => {
+    expect(readOnlyHintOf([{ description: "x", annotations: { readOnlyHint: true } }])).toBe(true)
+    expect(readOnlyHintOf(["desc", { a: 1 }, { readOnlyHint: true }])).toBe(true)
+    expect(readOnlyHintOf(["desc", {}])).toBeUndefined()
+    const { gate, entries } = memoryGate("enforce")
+    const { server, handlers } = fakeServer()
+    const wrapped = withToolDenyGate(server, [], "s1", gate) as unknown as {
+      registerTool: (n: string, c: unknown, h: unknown) => void
+      tool: (n: string, ...r: unknown[]) => void
+    }
+    wrapped.registerTool("reader", { annotations: { readOnlyHint: true } }, () => "ok")
+    wrapped.tool("reader2", "desc", {}, { readOnlyHint: true }, () => "ok")
+    wrapped.registerTool("writer", { description: "w" }, () => "ok")
+    expect(await handlers.get("reader")!()).toBe("ok")
+    expect(await handlers.get("reader2")!()).toBe("ok")
+    expect(JSON.stringify(await handlers.get("writer")!())).toContain("unclassified")
+    expect(entries.map(e => [e.tool, e.classification])).toEqual([["agentproto/writer", "unclassified"]])
+  })
+
+  it("imported: the cached readOnlyHint lets a read tool through in enforce", async () => {
+    const { gate } = memoryGate("enforce")
+    const guard = createImportedCallGuard({
+      registry: { get: () => undefined, requestToolPermission: vi.fn() } as never,
+      workspace: tmpdir(),
+      actionGate: gate,
+      readOnlyHint: (_a, t) => (t === "list" ? true : undefined),
+    })
+    expect((await guard({ alias: "mail", toolName: "list", args: {} })).allow).toBe(true)
+    expect((await guard({ alias: "mail", toolName: "send", args: {} })).allow).toBe(false)
+  })
+
   it("every site calls the same decide", async () => {
     const decide = vi.fn(() => ({ verdict: "allow" as const, mode: "observe" as const, wouldDeny: false }))
     const gate: ActionGate = { mode: "observe", registry: new ActionRegistry(), decide }
@@ -161,6 +227,23 @@ describe("journal and report", () => {
     const gate = createActionGate({ mode: "observe", journal: createFileActionJournal(path) })
     for (let i = 0; i < 5; i++) gate.decide({ site: "imported", tool: "mail/send", callerSessionId: "s1" })
     expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(1)
+  })
+
+  it("rotates to .1 at the size limit, keeps one generation, and the report reads both", () => {
+    const path = join(dir, "rot.jsonl")
+    const j = createFileActionJournal(path, { maxBytes: 400, dedupeMs: 0 })
+    const gate = createActionGate({ mode: "observe", journal: j })
+    for (let i = 0; i < 12; i++) gate.decide({ site: "imported", tool: `mail/send${i}` })
+    expect(existsSync(`${path}.1`)).toBe(true)
+    expect(existsSync(`${path}.2`)).toBe(false)
+    const live = readFileSync(path, "utf8").trim().split("\n").length
+    expect(live).toBeGreaterThan(0)
+    expect(readFileSync(path, "utf8").length).toBeLessThanOrEqual(400)
+    const report = readActionReport(60_000, { path })
+    expect(report.total).toBe(live + readFileSync(`${path}.1`, "utf8").trim().split("\n").length)
+    expect(report.total).toBeGreaterThan(live)
+    // still writing after a rotation: the newest tool is in the report
+    expect(report.byTool["mail/send11"]).toBe(1)
   })
 
   it("skips torn lines and entries outside the window", () => {

@@ -4442,7 +4442,7 @@ export async function createGateway(
   // `observe` (default) journals what `enforce` would refuse and refuses nothing more.
   const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
   installActionGate(daemonActionGate)
-  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine, actionGate: daemonActionGate }))
+  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine, actionGate: daemonActionGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
   // Bureau recipe writes gated at `approve` (CONTRACT.md W3): the imported
   // result becomes a daemon approval, and the human's decision is relayed
   // back to Bureau's W2 route. Passes every other result through untouched.

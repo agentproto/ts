@@ -81,6 +81,18 @@ export function toolDeniedResult(refusal: ToolDenyRefusal): {
   }
 }
 
+/** `readOnlyHint: true` among the registration arguments, whichever overload carries it:
+ *  `registerTool(name, { annotations })` or `tool(name, ..., annotations, cb)`. */
+export function readOnlyHintOf(args: readonly unknown[]): boolean | undefined {
+  for (const arg of args) {
+    if (typeof arg !== "object" || arg === null) continue
+    const a = arg as { readOnlyHint?: unknown; annotations?: { readOnlyHint?: unknown } }
+    if (typeof a.readOnlyHint === "boolean") return a.readOnlyHint
+    if (typeof a.annotations?.readOnlyHint === "boolean") return a.annotations.readOnlyHint
+  }
+  return undefined
+}
+
 /**
  * Wrap every handler registered through `server.tool()` / `registerTool()` so
  * a denied call returns {@link toolDeniedResult} instead of running. Tools are
@@ -100,6 +112,7 @@ export function withToolDenyGate(
         return (name: string, ...rest: unknown[]): unknown => {
           const last = rest.length - 1
           const handler = rest[last]
+          const readOnlyHint = readOnlyHintOf(rest.slice(0, last))
           if (typeof handler === "function") {
             rest[last] = (...args: unknown[]): unknown => {
               const refusal = toolDenyRefusal(grants, name, callerSessionId)
@@ -108,6 +121,7 @@ export function withToolDenyGate(
                 tool: `agentproto/${name}`,
                 callerSessionId,
                 grantRefusal: refusal?.reason,
+                readOnlyHint,
               })
               if (refusal) return toolDeniedResult(refusal)
               if (action?.verdict === "deny") {

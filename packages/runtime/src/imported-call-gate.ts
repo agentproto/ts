@@ -70,6 +70,8 @@ export interface ImportedCallGuardOptions {
   approvals?: Pick<ApprovalsEngine, "request" | "wait" | "consume">
   /** Action decision (`action-gate.ts`). Unset: no action decision. */
   actionGate?: ActionGate
+  /** The tool's cached MCP `readOnlyHint` (unknown before the import's tool list is cached). */
+  readOnlyHint?: (alias: string, toolName: string) => boolean | undefined
 }
 
 /** Default lifetime of an approval request and ceiling on waiting for it. */
@@ -165,6 +167,7 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
       tool: `${alias}/${toolName}`,
       callerSessionId,
       grantRefusal: refusal?.reason,
+      readOnlyHint: opts.readOnlyHint?.(alias, toolName),
     })
     if (refusal) return { allow: false, reason: `${refusal.reason}; nothing was sent.` }
     if (action?.verdict === "deny") return { allow: false, reason: `${action.reason}; nothing was sent.` }
