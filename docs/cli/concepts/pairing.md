@@ -210,7 +210,7 @@ MCP tools mirror the daemon-side verbs: `pair_offer`, `pair_list`,
 confirmation gate. REST routes: `POST /pairings/offer`, `GET /pairings`,
 `DELETE /pairings/:fp` (`?force=1` keeps no tombstone), plus
 `GET /pairings/pending`, `POST /pairings/confirm`, `POST /pairings/decline`,
-`POST /pairings/purge-revoked`. `pair_revoke` takes `force`.
+`POST /pairings/purge-revoked`, `POST /pairings/reconnect`. `pair_revoke` takes `force`.
 
 ### Persistence, reconnect epochs, autoconnect
 

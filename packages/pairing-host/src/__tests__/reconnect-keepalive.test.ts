@@ -1,11 +1,13 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { createTunnelServer, type E2eFrameSink } from "@agentproto/acp/tunnel"
+import { FakeRendezvous, pairViaOffer, reconnect } from "./fixtures.js"
 import { createServer, type Server, type Socket, type AddressInfo } from "node:net"
 import type { FrameSink } from "@agentproto/acp/tunnel"
 import { generateIdentity, type DaemonIdentity } from "@agentproto/secrets/identity"
-import { createPairingRegistry, type PairingHostRegistry } from "../pairing-registry.js"
+import { createPairingRegistry, type PairingChannelHandle, type PairingHostRegistry } from "../pairing-registry.js"
 import { dialRendezvous } from "../index.js"
 
 class OpenSink implements FrameSink {
@@ -88,5 +90,61 @@ describe("registry.reconnect", () => {
     const r = await registry.reconnect?.()
     expect(r).toEqual({ restarted: 0, skippedOnline: 0 })
     expect(dials).toBe(0)
+  })
+})
+
+describe("registry.reconnect with a persisted pairing", () => {
+  const registries: PairingHostRegistry[] = []
+  afterEach(async () => {
+    for (const r of registries.splice(0)) await r.shutdown().catch(() => {})
+  })
+
+  it("re-dials an offline pairing's loops and leaves an online one alone", async () => {
+    const identity: DaemonIdentity = await generateIdentity()
+    const dir = mkdtempSync(join(tmpdir(), "pair-rc2-"))
+    const rv = new FakeRendezvous()
+    let dials = 0
+    const registry = createPairingRegistry({
+      loadIdentity: async () => identity,
+      pairingsPath: join(dir, "pairings.json"),
+      defaultRendezvousUrl: "ws://broker.invalid/v1",
+      dial: (url, signal) => {
+        dials++
+        return rv.dial(url, signal)
+      },
+      serve: (sink: E2eFrameSink): PairingChannelHandle => {
+        const server = createTunnelServer({
+          sink,
+          authorize: () => null,
+          httpUpstream: "http://127.0.0.1:1/upstream",
+          label: "test-host",
+          pty: false,
+        })
+        return { close: () => server.close() }
+      },
+      handshakeTimeoutMs: 5_000,
+      reconnectMinMs: 20,
+      reconnectMaxMs: 100,
+    })
+    registries.push(registry)
+    const offer = await registry.createOffer({ ttlMs: 60_000 })
+    const paired = await pairViaOffer(rv, offer.url, "phone")
+    await paired.client.ready()
+    const [pending] = await registry.listPending()
+    await registry.confirmPending(pending!.code)
+    await paired.client.close().catch(() => {})
+    await vi.waitFor(() => expect(registry.isOnline(pending!.fingerprint)).toBe(false))
+
+    const before = dials
+    const r = await registry.reconnect?.()
+    expect(r).toEqual({ restarted: 1, skippedOnline: 0 })
+    await vi.waitFor(() => expect(dials).toBeGreaterThan(before))
+
+    // A client can still reach the daemon through the re-dialed loops.
+    const client = await reconnect(rv, paired.pairRoot, paired.daemon, "phone")
+    await client.ready()
+    await vi.waitFor(() => expect(registry.isOnline(pending!.fingerprint)).toBe(true))
+    expect(await registry.reconnect?.()).toEqual({ restarted: 0, skippedOnline: 1 })
+    await client.close().catch(() => {})
   })
 })

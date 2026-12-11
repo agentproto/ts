@@ -6,8 +6,9 @@ export interface DialRendezvousOptions {
   /** A `ws`-compatible agent (e.g. an HTTPS proxy agent). `ws` ignores
    *  `HTTPS_PROXY` on its own, so a host behind a proxy passes one here. */
   agent?: Agent
-  /** Ping interval of the parked socket (default 25 s); a socket that misses
-   *  two consecutive pongs is terminated so its loop re-dials. */
+  /** Ping interval of the parked socket (default 25 s); a socket still
+   *  unanswered after two further pings (about three intervals) is terminated
+   *  so its loop re-dials. */
   keepaliveMs?: number
 }
 

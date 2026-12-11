@@ -451,7 +451,9 @@ export interface PairingRegistry {
   /** Re-dial the standing connections of every pairing (and tombstone) that
    *  has no live channel: drops loops parked on a half-dead socket or a ghost
    *  route at the broker and starts fresh ones, without restarting the daemon.
-   *  Pairings currently online are left untouched. Optional so test doubles
+   *  Every offline pairing is re-dialed, even one whose parked socket is
+   *  healthy (it briefly loses its broker registration). Pairings currently
+   *  online are left untouched. Optional so test doubles
    *  need not implement it. */
   reconnect?(): Promise<{ restarted: number; skippedOnline: number }>
   /** Tear down every offer + reconnect connection and served channel. */

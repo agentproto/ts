@@ -9,6 +9,7 @@ agentproto pair confirm <code|fingerprint>
 agentproto pair decline <code|fingerprint>
 agentproto pair revoke <fingerprint|name> [--force]
 agentproto pair purge  --revoked [<fingerprint|name>]
+agentproto pair reconnect [--json]
 agentproto pair exec   <fingerprint|name> -- <verb> [args…]
 ```
 
@@ -270,6 +271,19 @@ only the one named (fingerprint or name). Prints the purged fingerprints
 ```bash
 agentproto pair purge --revoked
 agentproto pair purge --revoked old-phone
+```
+
+## `reconnect` — daemon side
+
+Re-dial the standing rendezvous connections of every pairing (and tombstone)
+that has no live channel, without restarting the daemon. Use it when a client
+stays stuck on "Connecting" after a restart or a network change. Pairings that
+are online are left alone; offline ones briefly drop and re-create their broker
+registration, so expect a short blip even if their socket was healthy. Prints
+the count re-dialed (`--json` for `{ "restarted": n, "skippedOnline": m }`).
+
+```bash
+agentproto pair reconnect
 ```
 
 ## `exec` — client routing
