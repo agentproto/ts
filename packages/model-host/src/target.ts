@@ -24,11 +24,13 @@ export interface TargetCapabilities {
   toolCalling: boolean
 }
 
-/** The qualification key: a target is qualified for a (base, quantization, image) triple. */
+/** A qualification identifies the base, quantization, image and optional exact adapter. */
 export interface QualificationKey {
   baseId: string
   quantization: Quantization
   image: string
+  /** Lowercase SHA-256 of the adapter artifact; omitted for the unadapted base. */
+  adapterSha256?: string
 }
 
 export interface Target {
@@ -60,5 +62,6 @@ export const pairKey = (t: Pick<Target, "provider" | "reserve" | "flavor">): str
   `${t.provider}/${t.reserve}/${t.flavor}`
 
 export function isQualified(t: Target, k: QualificationKey): boolean {
-  return t.qualified.some(q => q.baseId === k.baseId && q.quantization === k.quantization && q.image === k.image)
+  if (k.adapterSha256 !== undefined && !/^[a-f0-9]{64}$/.test(k.adapterSha256)) return false
+  return t.qualified.some(q => q.baseId === k.baseId && q.quantization === k.quantization && q.image === k.image && q.adapterSha256 === k.adapterSha256)
 }

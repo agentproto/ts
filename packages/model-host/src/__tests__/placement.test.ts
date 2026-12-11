@@ -78,6 +78,15 @@ describe("planPlacement: hard constraints, each refusal says why", () => {
     expect(reasons(p, "other")).toEqual(["unqualified"])
     expect(ids(planPlacement({ ...RULE, requireQualification: false }, [other], ctx()))).toEqual(["other"])
   })
+  it("qualifies the exact adapter digest separately from the base and other adapters", () => {
+    const a = "a".repeat(64)
+    const b = "b".repeat(64)
+    const adapted = target({ id: "adapted", qualified: [{ ...KEY, adapterSha256: a }] })
+    expect(ids(planPlacement(RULE, [L40S, adapted], ctx({ qualification: { ...KEY, adapterSha256: a } })))).toEqual(["adapted"])
+    expect(ids(planPlacement(RULE, [L40S, adapted], ctx({ qualification: { ...KEY, adapterSha256: b } })))).toEqual([])
+    expect(ids(planPlacement(RULE, [L40S, adapted], ctx()))).toEqual(["a-l40s"])
+    expect(ids(planPlacement(RULE, [adapted], ctx({ qualification: { ...KEY, adapterSha256: "invalid" } })))).toEqual([])
+  })
   it("a target without an automatic stop is forbidden for serving", () => {
     const bare = target({ id: "bare", autoStop: { kind: "none" } })
     expect(reasons(planPlacement(RULE, [bare], ctx()), "bare")).toEqual(["no_auto_stop"])
