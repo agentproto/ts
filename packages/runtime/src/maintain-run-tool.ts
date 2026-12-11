@@ -76,7 +76,8 @@ export const maintainRunInputShape = {
 			"Maintain every repo agentproto manages: registered workspaces (`agentproto workspace add`, not " +
 				"app-owned, path = a git toplevel, unless `maintain.workspaces` is false), repos owning a worktree under " +
 				"`worktrees.root` + `worktrees.extraRoots` (unless `maintain.discover` is false), plus `maintain.repos`, " +
-				"minus `maintain.exclude`.",
+				"minus `maintain.exclude`. Several clones of one `origin` count once (named > workspace > latest fetch); " +
+				"the others are listed in `skipped` as `clone-of:<repo>`.",
 		),
 	applyMerged: z.boolean().optional().describe("Apply branch_gc (reclaim-class) + worktree_gc after review. Default false."),
 	applyReviewed: z
@@ -250,7 +251,7 @@ export function registerMaintainRunTools(server: McpServer, deps: MaintainRunDep
 		"Run repo maintenance (the bundled repo-maintenance app's `maintain` workflow: plan worktree/branch gc, review " +
 			"unmerged branches, optionally apply) over several repos at once. `all: true` takes the repo list from the " +
 			"registered workspaces + discovered worktree-owning repos + `maintain.repos` - `maintain.exclude` (daemon config " +
-			"`maintain` section); " +
+			"`maintain` section), one checkout per `origin` (other clones listed in `skipped`); " +
 			"else pass `repos`. `maxReviews`/`reviewPreset`/`notify` default to `maintain.*` in the config. Starts one " +
 			"background run per repo and returns at once with `runs: [{repo, runId}]` (poll each with `workflow_status`); " +
 			"a repo that fails to start is reported in its `error` and does not stop the others.",

@@ -16,6 +16,16 @@
  * (`gitdir: <main>/.git/worktrees/<name>`). Reading that pointer is the whole
  * fact needed, no `git` spawn: a dir with no `.git`, or a `.git` DIRECTORY (a
  * main checkout dropped inside the root), is skipped, not guessed at.
+ *
+ * Clones: discovery finds every main checkout that owns a worktree, so two
+ * clones of the same remote (a working clone kept by another agent, an old
+ * copy elsewhere on disk) are two repos to the realpath dedup. Maintaining
+ * a clone whose remote refs are weeks old reviews branches already gone and,
+ * with an apply, deletes remote branches from that stale view. So the
+ * resolved set keeps ONE checkout per `origin` (normalised to
+ * `host/owner/repo`, see {@link normalizeOriginUrl}) and lists the others in
+ * `skipped` as `clone-of:<canonical>`. A repo without a usable `origin`
+ * is never grouped.
  */
 
 import { agentprotoPath } from "./agentproto-home.js"
@@ -171,6 +181,139 @@ export function gitToplevelOf(dir: string): string | null {
 }
 
 /**
+ * A git remote URL as `host/owner/repo` (lowercased, no scheme, user, port
+ * or `.git`), so every spelling of one remote compares equal:
+ * `git@github.com:o/r.git`, `ssh://git@github.com:22/o/r`,
+ * `https://user@github.com/o/r.git/` all give `github.com/o/r`.
+ *
+ * An SSH host may be an alias from `~/.ssh/config`: `resolveSshHost` maps it
+ * to its real `HostName` (default: none). After that, a host shaped
+ * `<domain>.<tld>-<label>` (the common `github.com-work` alias convention; a
+ * real DNS name never has a `-` right after its TLD) folds to `<domain>.<tld>`.
+ * A local path or `file://` URL, or anything unparseable, gives `null`:
+ * such a repo is not grouped with others.
+ */
+export function normalizeOriginUrl(url: string, resolveSshHost?: (host: string) => string | null): string | null {
+	const raw = url.trim()
+	if (!raw) return null
+	let host: string
+	let path: string
+	let ssh: boolean
+	const scheme = raw.match(/^([a-z][a-z0-9+.-]*):\/\/(.*)$/i)
+	if (scheme) {
+		const proto = (scheme[1] ?? "").toLowerCase()
+		if (proto === "file") return null
+		const rest = scheme[2] ?? ""
+		const slash = rest.indexOf("/")
+		if (slash <= 0) return null
+		const authority = rest.slice(0, slash)
+		host = authority.slice(authority.lastIndexOf("@") + 1).replace(/:\d*$/, "")
+		path = rest.slice(slash + 1)
+		ssh = proto.includes("ssh")
+	} else {
+		// scp-like `[user@]host:path`; a local path has a `/` before any `:`.
+		const scp = raw.match(/^(?:[^@/:]+@)?([^/:]+):(.+)$/)
+		if (!scp) return null
+		host = scp[1] ?? ""
+		path = scp[2] ?? ""
+		ssh = true
+	}
+	host = host.toLowerCase()
+	if (ssh) host = (resolveSshHost?.(host) ?? host).toLowerCase()
+	host = host.replace(/^(.+\.[a-z]{2,})-[^.-][^.]*$/, "$1")
+	path = path
+		.replace(/^\/+|\/+$/g, "")
+		.replace(/\.git$/i, "")
+		.replace(/\/+$/, "")
+		.toLowerCase()
+	if (!host || !path) return null
+	return `${host}/${path}`
+}
+
+const sshHostCache = new Map<string, string | null>()
+
+/** The real `HostName` of an SSH host (an alias in `~/.ssh/config`), from
+ *  `ssh -G` (prints the resolved config, opens no connection), cached per
+ *  host; `null` when ssh is missing or answers nothing. */
+export function sshHostNameOf(host: string): string | null {
+	const cached = sshHostCache.get(host)
+	if (cached !== undefined) return cached
+	const res = spawnSync("ssh", ["-G", host], { encoding: "utf8", timeout: 3000 })
+	const name = res.status === 0 ? (res.stdout.match(/^hostname\s+(\S+)\s*$/m)?.[1] ?? null) : null
+	sshHostCache.set(host, name)
+	return name
+}
+
+/** `origin`'s URL of a repo (`git remote get-url`, so `insteadOf` rewrites
+ *  apply), or `null` when it has no `origin`. */
+export function originUrlOf(repo: string): string | null {
+	const res = spawnSync("git", ["-C", repo, "remote", "get-url", "origin"], { encoding: "utf8" })
+	if (res.status !== 0) return null
+	return res.stdout.trim() || null
+}
+
+/** When the repo last fetched: the mtime (ms) of its `FETCH_HEAD`, `0` when
+ *  it never fetched. */
+export async function lastFetchOf(repo: string): Promise<number> {
+	const mtime = (p: string) => stat(p).then(st => st.mtimeMs, () => null)
+	const direct = await mtime(join(repo, ".git", "FETCH_HEAD"))
+	if (direct !== null) return direct
+	// `.git` may be a file (`--separate-git-dir`): ask git where the dir is.
+	const res = spawnSync("git", ["-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+		encoding: "utf8",
+	})
+	const gitDir = res.status === 0 ? res.stdout.trim() : ""
+	return (gitDir ? await mtime(join(gitDir, "FETCH_HEAD")) : null) ?? 0
+}
+
+/** Why a repo is in the set, strongest first: named (`--repo`, tool `repos`,
+ *  `maintain.repos`) > a registered workspace > discovered only. */
+export type RepoPriority = "named" | "workspace" | "discovered"
+
+const PRIORITY_RANK: Record<RepoPriority, number> = { named: 0, workspace: 1, discovered: 2 }
+
+export interface CloneCandidate {
+	repo: string
+	priority: RepoPriority
+	/** {@link normalizeOriginUrl} of its `origin`, `null` when none. */
+	origin: string | null
+	/** {@link lastFetchOf}; only compared within a group. */
+	fetchedAt: number
+}
+
+export interface CloneSkip {
+	path: string
+	canonical: string
+	origin: string
+}
+
+/**
+ * Keep one repo per origin: the strongest {@link RepoPriority}, then the most
+ * recent fetch, then the first in the given order. Repos with no origin are
+ * all kept. `keep` preserves the input order.
+ */
+export function chooseCanonicalClones(candidates: readonly CloneCandidate[]): { keep: string[]; clones: CloneSkip[] } {
+	const best = new Map<string, CloneCandidate>()
+	for (const c of candidates) {
+		if (c.origin === null) continue
+		const cur = best.get(c.origin)
+		const better =
+			!cur ||
+			PRIORITY_RANK[c.priority] < PRIORITY_RANK[cur.priority] ||
+			(PRIORITY_RANK[c.priority] === PRIORITY_RANK[cur.priority] && c.fetchedAt > cur.fetchedAt)
+		if (better) best.set(c.origin, c)
+	}
+	const keep: string[] = []
+	const clones: CloneSkip[] = []
+	for (const c of candidates) {
+		const canonical = c.origin === null ? undefined : best.get(c.origin)
+		if (!canonical || canonical === c) keep.push(c.repo)
+		else clones.push({ path: c.repo, canonical: canonical.repo, origin: c.origin as string })
+	}
+	return { keep, clones }
+}
+
+/**
  * The config's `maintain` section, validated with the same schema
  * `config_set` uses. `loadConfig` itself does not validate, so a hand-edited
  * typo surfaces here, loudly, instead of silently maintaining the wrong set.
@@ -202,17 +345,31 @@ export interface ResolveMaintainReposExtra {
 	repos?: readonly string[]
 	/** Dir -> main repo root; default {@link mainRepoRootOf}. */
 	resolveRepoRoot?: (dir: string) => string | null
+	/** Repo -> its `origin` URL; default {@link originUrlOf}. */
+	resolveOrigin?: (repo: string) => string | null
+	/** Repo -> last fetch time in ms (0 = never); default {@link lastFetchOf}. */
+	lastFetchOf?: (repo: string) => number | Promise<number>
+	/** SSH host alias -> real host name; default {@link sshHostNameOf}. */
+	resolveSshHost?: (host: string) => string | null
 	env?: NodeJS.ProcessEnv
 	home?: string
 }
 
 export interface ResolvedMaintainRepos {
-	/** Repos to maintain, realpath'd main roots, deduped, stable order:
-	 *  registered workspaces (registry order), discovered (sorted), then
-	 *  `maintain.repos`, then explicit ones. */
+	/** Repos to maintain, realpath'd main roots, deduped, one per `origin`,
+	 *  stable order: registered workspaces (registry order), discovered
+	 *  (sorted), then `maintain.repos`, then explicit ones. */
 	repos: string[]
-	/** Entries that could not be used, with the reason (not in a git repo). */
-	skipped: Array<{ path: string; source: "config" | "explicit" | "exclude" | "workspaces"; reason: string }>
+	/** Entries that could not be used, with the reason: not in a git repo,
+	 *  an unreadable registry, or (`source: "clone"`, reason
+	 *  `clone-of:<canonical>`, plus the normalised `origin`) another clone of
+	 *  a remote already in `repos`. */
+	skipped: Array<{
+		path: string
+		source: "config" | "explicit" | "exclude" | "workspaces" | "clone"
+		reason: string
+		origin?: string
+	}>
 	/** Repos removed by `maintain.exclude`. */
 	excluded: string[]
 	/** The roots that were scanned (empty when nothing was discovered). */
@@ -227,7 +384,8 @@ export interface ResolvedMaintainRepos {
  * worktree under worktrees.root + worktrees.extraRoots : none)` + extra
  * scanned roots + `maintain.repos`, minus `maintain.exclude`, plus the
  * explicit repos. App workspaces, non-git paths and subdirs of a repo are
- * ignored.
+ * ignored. Then one repo per `origin` is kept ({@link chooseCanonicalClones}:
+ * named > workspace > freshest fetch); the other clones go to `skipped`.
  * Every entry is normalised to the realpath of its main repo root, so a dir
  * inside a repo, a worktree of it and the repo itself all name one repo.
  * Throws on an invalid `maintain` section (see {@link readMaintainConfig}).
@@ -307,17 +465,58 @@ export async function resolveMaintainRepos(
 		if (root) explicit.push(root)
 	}
 
-	const out: string[] = []
+	// Every repo once, in first-seen order, with the strongest reason it is in.
+	const priorities = new Map<string, RepoPriority>()
 	const excluded: string[] = []
-	for (const repo of [...registered, ...discovered, ...configured]) {
-		if (excludedSet.has(repo)) {
-			if (!excluded.includes(repo)) excluded.push(repo)
-			continue
-		}
-		if (!out.includes(repo)) out.push(repo)
+	const add = (repo: string, priority: RepoPriority) => {
+		const cur = priorities.get(repo)
+		if (!cur || PRIORITY_RANK[priority] < PRIORITY_RANK[cur]) priorities.set(repo, priority)
 	}
-	for (const repo of explicit) if (!out.includes(repo)) out.push(repo)
-	return { repos: out, skipped, excluded, scannedRoots }
+	const sources: Array<[readonly string[], RepoPriority]> = [
+		[registered, "workspace"],
+		[discovered, "discovered"],
+		[configured, "named"],
+	]
+	for (const [list, priority] of sources) {
+		for (const repo of list) {
+			if (excludedSet.has(repo)) {
+				if (!excluded.includes(repo)) excluded.push(repo)
+				continue
+			}
+			add(repo, priority)
+		}
+	}
+	for (const repo of explicit) add(repo, "named")
+
+	const out = await keepOnePerOrigin([...priorities], extra)
+	for (const clone of out.clones) {
+		skipped.push({ path: clone.path, source: "clone", reason: `clone-of:${clone.canonical}`, origin: clone.origin })
+	}
+	return { repos: out.keep, skipped, excluded, scannedRoots }
+}
+
+/** Resolve each repo's origin (and, inside a group of two or more, its last
+ *  fetch), then {@link chooseCanonicalClones}. */
+async function keepOnePerOrigin(
+	repos: ReadonlyArray<[string, RepoPriority]>,
+	extra: ResolveMaintainReposExtra,
+): Promise<{ keep: string[]; clones: CloneSkip[] }> {
+	if (repos.length < 2) return { keep: repos.map(([repo]) => repo), clones: [] }
+	const originOf = extra.resolveOrigin ?? originUrlOf
+	const sshHost = extra.resolveSshHost ?? sshHostNameOf
+	const fetchedOf = extra.lastFetchOf ?? lastFetchOf
+	const withOrigin = repos.map(([repo, priority]) => {
+		const url = originOf(repo)
+		return { repo, priority, origin: url ? normalizeOriginUrl(url, sshHost) : null }
+	})
+	const groupSize = new Map<string, number>()
+	for (const c of withOrigin) if (c.origin) groupSize.set(c.origin, (groupSize.get(c.origin) ?? 0) + 1)
+	const candidates: CloneCandidate[] = []
+	for (const c of withOrigin) {
+		const shared = c.origin !== null && (groupSize.get(c.origin) ?? 0) > 1
+		candidates.push({ ...c, fetchedAt: shared ? await fetchedOf(c.repo) : 0 })
+	}
+	return chooseCanonicalClones(candidates)
 }
 
 /** Per-run options a caller (CLI flags, `maintain_run` inputs) may set. */

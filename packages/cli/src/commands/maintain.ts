@@ -240,6 +240,11 @@ export async function runMaintain(args: readonly string[]): Promise<number> {
 			process.stdout.write(`agentproto maintain: excluded by config maintain.exclude:\n`)
 			for (const repo of resolved.excluded) process.stdout.write(`  ${repo}\n`)
 		}
+		const clones = resolved.skipped.filter(s => s.source === "clone")
+		if (clones.length > 0) {
+			process.stdout.write(`agentproto maintain: skipped, another clone of a remote already listed:\n`)
+			for (const clone of clones) process.stdout.write(`  ${clone.path} (${clone.reason})\n`)
+		}
 	} else {
 		const explicit = repoValues(values)
 		const repoRoot = repoRootOf(resolve(explicit[0] ?? process.cwd()))
