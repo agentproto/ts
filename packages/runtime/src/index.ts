@@ -349,6 +349,7 @@ import {
 import { createMcpObservationStore, wireMcpDegradedWarnings } from "./mcp-session-observer.js"
 import { createEventRing } from "./event-ring.js"
 import { createWebhookNotifier } from "./webhook-notifier.js"
+import { createActionGate, createFileActionJournal, installActionGate } from "./action-gate.js"
 import { createImportedCallGuard } from "./imported-call-gate.js"
 import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
 import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps, withImportsLock } from "./mcp-imports.js"
@@ -4480,7 +4481,11 @@ export async function createGateway(
   })
   mcpProxy.setAppEventSink((appId, params) => void appEventRouter.accept(appId, params))
   void mcpProxy.connectAppImports().catch(() => {})
-  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine }))
+  // Action decision shared by the native, imported and app tool sites. Mode
+  // `observe` (default) journals what `enforce` would refuse and refuses nothing more.
+  const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
+  installActionGate(daemonActionGate)
+  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine, actionGate: daemonActionGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
   // Bureau recipe writes gated at `approve` (CONTRACT.md W3): the imported
   // result becomes a daemon approval, and the human's decision is relayed
   // back to Bureau's W2 route. Passes every other result through untouched.
@@ -4985,8 +4990,8 @@ export async function createGateway(
       ? (sessions.get(callerSessionId) ?? spawningCallerContext(callerSessionId))
       : undefined
     const callerDenyGrants = callerContext?.toolDenyGrants
-    const gatedServer = callerSessionId && callerDenyGrants?.length
-      ? withToolDenyGate(rawServer, callerDenyGrants, callerSessionId)
+    const gatedServer = callerSessionId
+      ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate)
       : rawServer
     registerCreateAgentTool(gatedServer, {
       workspace,

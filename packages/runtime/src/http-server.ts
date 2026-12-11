@@ -20,6 +20,7 @@
  * tool calls become a real use case.
  */
 
+import { readActionReport, resolveActionGateMode } from "./action-gate.js"
 import { agentprotoHome } from "./agentproto-home.js"
 import { execFile } from "node:child_process"
 import "./sentinel-platform.js"
@@ -5460,6 +5461,16 @@ export async function startHttpServer(
           }
           const handled = await handleSandboxes(req, res, path, opts.resolveSandboxProvider)
           if (handled) return
+        }
+
+        // Read-only report of the action gate's journal (`would_deny` / `deny`).
+        if (path === "/action-decisions" && (req.method ?? "GET") === "GET") {
+          const qs = new URLSearchParams((req.url ?? "").split("?")[1] ?? "")
+          const asked = Number(qs.get("windowMs") ?? 24 * 3600 * 1000)
+          const windowMs = Number.isFinite(asked) && asked > 0 ? asked : 24 * 3600 * 1000
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ mode: resolveActionGateMode(), ...readActionReport(windowMs) }))
+          return
         }
 
         // Permission inbox routes — GET /permissions (list pending across all

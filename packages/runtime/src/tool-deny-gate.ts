@@ -16,6 +16,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { Grant } from "@agentproto/policy"
 
+import type { ActionGate } from "./action-gate.js"
 import { decide, type Decision } from "./permissions.js"
 import { toolListsAdmit, type ToolLists } from "./tool-subset.js"
 
@@ -80,6 +81,18 @@ export function toolDeniedResult(refusal: ToolDenyRefusal): {
   }
 }
 
+/** `readOnlyHint: true` among the registration arguments, whichever overload carries it:
+ *  `registerTool(name, { annotations })` or `tool(name, ..., annotations, cb)`. */
+export function readOnlyHintOf(args: readonly unknown[]): boolean | undefined {
+  for (const arg of args) {
+    if (typeof arg !== "object" || arg === null) continue
+    const a = arg as { readOnlyHint?: unknown; annotations?: { readOnlyHint?: unknown } }
+    if (typeof a.readOnlyHint === "boolean") return a.readOnlyHint
+    if (typeof a.annotations?.readOnlyHint === "boolean") return a.annotations.readOnlyHint
+  }
+  return undefined
+}
+
 /**
  * Wrap every handler registered through `server.tool()` / `registerTool()` so
  * a denied call returns {@link toolDeniedResult} instead of running. Tools are
@@ -91,6 +104,7 @@ export function withToolDenyGate(
   server: McpServer,
   grants: readonly Grant[],
   callerSessionId: string | undefined,
+  actionGate?: ActionGate,
 ): McpServer {
   return new Proxy(server, {
     get(target, prop, receiver) {
@@ -98,10 +112,22 @@ export function withToolDenyGate(
         return (name: string, ...rest: unknown[]): unknown => {
           const last = rest.length - 1
           const handler = rest[last]
+          const readOnlyHint = readOnlyHintOf(rest.slice(0, last))
           if (typeof handler === "function") {
             rest[last] = (...args: unknown[]): unknown => {
               const refusal = toolDenyRefusal(grants, name, callerSessionId)
-              return refusal ? toolDeniedResult(refusal) : (handler as (...a: unknown[]) => unknown)(...args)
+              const action = actionGate?.decide({
+                site: "native",
+                tool: `agentproto/${name}`,
+                callerSessionId,
+                grantRefusal: refusal?.reason,
+                readOnlyHint,
+              })
+              if (refusal) return toolDeniedResult(refusal)
+              if (action?.verdict === "deny") {
+                return toolDeniedResult({ tool: `agentproto/${name}`, rule: "unclassified-action", reason: action.reason ?? "unclassified action" })
+              }
+              return (handler as (...a: unknown[]) => unknown)(...args)
             }
           }
           return (target[prop] as unknown as (n: string, ...r: unknown[]) => unknown).call(target, name, ...rest)

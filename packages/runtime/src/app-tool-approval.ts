@@ -1,6 +1,7 @@
 /** Approval gate for an app-bundled tool. Unknown policy references fail closed. */
 import type { ToolHandle } from "@agentproto/tool"
 import type { ApprovalRequester, ApprovalStatus } from "./approvals/types.js"
+import { installedActionGate, type ActionGate } from "./action-gate.js"
 import { payloadSha256 } from "./approvals/canonical.js"
 
 export type ToolPolicyDecision = "allow" | "deny" | "approve"
@@ -28,10 +29,17 @@ export async function authorizeAppTool(
   tool: ToolHandle,
   appId: string,
   args: Record<string, unknown>,
-  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; signal?: AbortSignal; timeoutMs?: number },
+  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; signal?: AbortSignal; timeoutMs?: number; actionGate?: ActionGate },
 ): Promise<void> {
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
   let decision: ToolPolicyDecision
+  const action = (opts.actionGate ?? installedActionGate())?.decide({
+    site: "app",
+    tool: `app:${appId}/${tool.id}`,
+    callerSessionId: opts.callerSessionId,
+    mutates: tool.mutates,
+  })
+  if (action?.verdict === "deny") throw new Error(`${action.reason}; tool was not executed`)
   if (tool.approval === "auto") return
   if (tool.approval === "on-mutate" && tool.mutates.length === 0) return
   if (tool.approval.startsWith("policy:")) {

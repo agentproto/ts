@@ -65,6 +65,8 @@ interface ProxyClient {
    *  disconnect, a `tools/list_changed` notification, an expired HTTP TTL,
    *  an unknown-tool reply, or an explicit `invalidate`. */
   tools: ProxyToolDescriptor[] | null
+  /** Names the upstream annotated `readOnlyHint: true`, from the last listing. */
+  readOnlyTools?: Set<string>
   /** When `tools` was last listed (epoch ms). */
   toolsFetchedAt?: number
   /** In-flight re-list, so concurrent refreshes share one request. */
@@ -361,6 +363,7 @@ export class McpProxyRegistry {
         const t = await client.listTools()
         handle.client = client
         handle.tools = t.tools.map(toDescriptor)
+        handle.readOnlyTools = readOnlyNames(t.tools)
         handle.toolsFetchedAt = this.now()
         handle.lastError = null
         // A server that advertises `tools.listChanged` (or sends it anyway)
@@ -399,6 +402,7 @@ export class McpProxyRegistry {
         // flight; never overwrite a newer connection's cache with this list.
         if (handle.client !== client) return
         handle.tools = t.tools.map(toDescriptor)
+        handle.readOnlyTools = readOnlyNames(t.tools)
         handle.toolsFetchedAt = this.now()
         handle.lastError = null
       } catch (err) {
@@ -513,6 +517,13 @@ export class McpProxyRegistry {
       }
     }
     return { ok: true, tools: handle.tools.filter(t => importAllows(handle.entry, t.name)) }
+  }
+
+  /** The cached `readOnlyHint` of one tool; undefined when the list is not cached or silent. */
+  cachedReadOnlyHint(alias: string, toolName: string): boolean | undefined {
+    const handle = this.findByAlias(alias)
+    if (!handle?.tools || !handle.readOnlyTools) return undefined
+    return handle.readOnlyTools.has(toolName) ? true : undefined
   }
 
   async callTool(
@@ -690,6 +701,10 @@ async function applyClientResolve(
 
 function freshPlaceholder(entry: ImportedMcpEntry): ProxyClient {
   return { entry, client: null, tools: null, lastError: null }
+}
+
+function readOnlyNames(tools: ReadonlyArray<{ name: string; annotations?: { readOnlyHint?: boolean } }>): Set<string> {
+  return new Set(tools.filter(t => t.annotations?.readOnlyHint === true).map(t => t.name))
 }
 
 function toDescriptor(tool: {

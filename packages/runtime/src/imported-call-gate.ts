@@ -44,6 +44,7 @@
  * human hold. Deny-only: no grants, no evaluation.
  */
 
+import type { ActionGate } from "./action-gate.js"
 import type { ApprovalsEngine } from "./approvals/engine.js"
 import { ApprovalError, type ApprovalRequester } from "./approvals/types.js"
 import { callerHeaders, callerScopes, type CallerScopes } from "./caller-scope.js"
@@ -67,6 +68,10 @@ export interface ImportedCallGuardOptions {
   /** Approvals engine serving `action:"approve"` rules. Unset: such a rule
    *  refuses the call. */
   approvals?: Pick<ApprovalsEngine, "request" | "wait" | "consume">
+  /** Action decision (`action-gate.ts`). Unset: no action decision. */
+  actionGate?: ActionGate
+  /** The tool's cached MCP `readOnlyHint` (unknown before the import's tool list is cached). */
+  readOnlyHint?: (alias: string, toolName: string) => boolean | undefined
 }
 
 /** Default lifetime of an approval request and ceiling on waiting for it. */
@@ -157,7 +162,15 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
     if (callerScope.kind === "refused") return { allow: false, reason: callerScope.reason }
     const caller = callerSessionId ? opts.registry.get(callerSessionId) : undefined
     const refusal = toolDenyRefusal(caller?.toolDenyGrants, `${alias}/${toolName}`, callerSessionId)
+    const action = opts.actionGate?.decide({
+      site: "imported",
+      tool: `${alias}/${toolName}`,
+      callerSessionId,
+      grantRefusal: refusal?.reason,
+      readOnlyHint: opts.readOnlyHint?.(alias, toolName),
+    })
     if (refusal) return { allow: false, reason: `${refusal.reason}; nothing was sent.` }
+    if (action?.verdict === "deny") return { allow: false, reason: `${action.reason}; nothing was sent.` }
 
     let headers = callerHeaders(callerScope)
     let aip59 = false
