@@ -243,9 +243,34 @@ irm https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/insta
 ```
 
 Both are idempotent (safe to run twice, never downgrade an existing valid
-Node), install nothing but Node and the CLI, and print the manual command on
-every failure path. They do not install the coding agent or give it a
-credential: do steps 2 and 4 above afterwards.
+Node) and print the manual command on every failure path. They do not install
+the coding agent or give it a credential: do steps 2 and 4 above afterwards.
+
+The macOS / linux script needs no Homebrew, no sudo and no package manager:
+
+- **Node.** A Node already on the machine (>= 20.9, or `--min-node <v>`) is
+  reused. Otherwise it downloads the pinned Node 22 LTS `.tar.gz` from
+  nodejs.org into `~/.agentproto/node` and checks its SHA-256 against
+  `SHASUMS256.txt` of the same version. That catches a corrupted download; it
+  does not protect against a compromised nodejs.org. Alpine/musl is refused
+  (the official binaries are glibc-only).
+- **CLI.** `npm i -g --prefix ~/.agentproto/npm @agentproto/cli` (override with
+  `AGENTPROTO_CLI_SPEC=<@agentproto/cli@version|.tgz|url>`), linked into `~/.agentproto/bin`,
+  which a marked block (`# >>> agentproto >>>`) adds to PATH in your shell
+  profiles. Open a new terminal afterwards.
+- **Daemon.** macOS: a launchd service (`agentproto daemon install`, running the
+  prefix Node by absolute path, with the directory of `claude` on its PATH when
+  found). Linux: `agentproto daemon start` (systemd `--user` if a session
+  exists, otherwise a detached process with a pidfile). The script then waits
+  for `http://127.0.0.1:18790/health`.
+- `--app <spec> [--app-sha256 <hex>]` also runs `agentproto app install`.
+
+Remove it again with
+`curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh | bash -s -- --uninstall`:
+it removes the service, `~/.agentproto/{node,npm,bin}` and the PATH block, only
+when the script itself installed them (marker
+`~/.agentproto/.installed-by-bootstrap`). Your config and data in `~/.agentproto`
+stay unless you add `--purge-data`.
 
 ## Call agentproto from your coding client (MCP)
 
