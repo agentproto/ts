@@ -154,7 +154,10 @@ describe("repo-maintenance app", () => {
       expect(step.kind).toBe("tool")
       expect(step.tool).toBe("model_roles")
       expect(step.inputs.roles).toEqual(["review.small", "review.large"])
-      expect(step.inputs.inputs).toEqual({ "review.small": "$input.reviewModelSmall", "review.large": "$input.reviewModelLarge" })
+      expect(step.inputs.inputs).toEqual({
+        "review.small": { model: "$input.reviewModelSmall", profile: "$input.reviewProfileSmall" },
+        "review.large": { model: "$input.reviewModelLarge", profile: "$input.reviewProfileLarge" },
+      })
     })
 
     it("does not default the model inputs (a default would be indistinguishable from an explicit choice)", async () => {
@@ -163,6 +166,8 @@ describe("repo-maintenance app", () => {
       expect(inputs.reviewModelSmall).toBeDefined()
       expect(inputs.reviewModelSmall!.default).toBeUndefined()
       expect(inputs.reviewModelLarge!.default).toBeUndefined()
+      expect(inputs.reviewProfileSmall!.default).toBeUndefined()
+      expect(inputs.reviewProfileLarge!.default).toBeUndefined()
     })
 
     it("picks the configured role by residual size, and the retry reviewer uses review.large", async () => {

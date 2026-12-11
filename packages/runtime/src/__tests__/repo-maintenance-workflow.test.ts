@@ -1640,9 +1640,12 @@ describe("repo-maintenance maintain workflow — reviewer models come from model
       ...createDaemonToolRegistry(handle, dispatchTool),
       agentRefs: { "@agentproto/repo-maintenance-reviewer": { adapter: "mock-agent" } },
     })
-    await runWorkflow({ workflow: compiled, agents: host, input: { repoRoot: "/repo", probeReviewer: false, applyMerged: false, ...input } })
+    lastOutput = (
+      await runWorkflow({ workflow: compiled, agents: host, input: { repoRoot: "/repo", probeReviewer: false, applyMerged: false, ...input } })
+    ).output as { report?: string }
     return spawns
   }
+  let lastOutput: { report?: string } | undefined
 
   async function reviewerModels(input: Record<string, unknown>) {
     const spawns = await reviewerSpawns(input)
@@ -1731,6 +1734,46 @@ describe("repo-maintenance maintain workflow — reviewer models come from model
   it("an explicit model input still beats the preset", async () => {
     expect((await reviewerModels({ reviewPreset: "go-free", reviewModelLarge: "claude-opus-5-5" })).large).toBe("claude-opus-5-5")
     expect((await reviewerAdapters({ reviewPreset: "go-free", reviewModelLarge: "claude-opus-5-5" })).large).toBe("claude-code")
+  })
+
+  it("reviewProfileSmall/Large ride along with the explicit model as the reviewer's access.profileRef", async () => {
+    const spawns = await reviewerSpawns({
+      reviewModelSmall: "claude-sonnet-5-5",
+      reviewProfileSmall: "team-small",
+      reviewModelLarge: "claude-opus-5-5",
+      reviewProfileLarge: "team-large",
+    })
+    const small = spawns.find(s => s.stepId === "reviewOne" && s.stepKey === "reviewOne[0]")!
+    const large = spawns.find(s => s.stepId === "reviewOne" && s.stepKey === "reviewOne[1]")!
+    const retry = spawns.find(s => s.stepId === "reviewRetryLarge")!
+    expect([small.model, small.access]).toEqual(["claude-sonnet-5-5", { profileRef: "team-small" }])
+    expect([large.model, large.access]).toEqual(["claude-opus-5-5", { profileRef: "team-large" }])
+    expect(retry.access).toEqual({ profileRef: "team-large" })
+  })
+
+  it("a profile without its model overrides nothing", async () => {
+    const spawns = await reviewerSpawns({ reviewProfileSmall: "team-small" })
+    expect(spawns.find(s => s.stepId === "reviewOne" && s.stepKey === "reviewOne[0]")?.access).toBeUndefined()
+  })
+
+  it("the report names each role where a pinned model masked the requested reviewPreset", async () => {
+    const pin = "opencode-go/deepseek-v4.1-flash"
+    daemonModels = { "review.small": pin }
+    try {
+      const models = await reviewerModels({ reviewPreset: "sonnet" })
+      expect(models.small).toBe(pin)
+      expect(lastOutput?.report).toContain("Reviewer preset `sonnet` masked for 1 role(s)")
+      expect(lastOutput?.report).toContain(
+        `\`review.small\`: kept \`${pin}\` from the daemon config \`models\` (source \`daemon\`), not the preset's \`claude-sonnet-5-5\``,
+      )
+      expect(lastOutput?.report).not.toContain("`review.large`: kept")
+
+      // The explicit input (maintain_run `models`) wins: nothing masked, nothing reported.
+      await reviewerModels({ reviewPreset: "sonnet", reviewModelSmall: "claude-sonnet-5-5" })
+      expect(lastOutput?.report).not.toContain("masked")
+    } finally {
+      daemonModels = {}
+    }
   })
 
   it("a model id that implies no adapter keeps the reviewer agent's own adapter", async () => {

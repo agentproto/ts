@@ -95,6 +95,7 @@ export const READ_ONLY_NATIVE_TOOLS: readonly string[] = [
   "session_context_status",
   "session_evidence",
   "session_follows",
+  "session_gc_status",
   "session_labels",
   "session_list",
   "session_queue_list",

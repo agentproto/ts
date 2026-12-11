@@ -42,6 +42,9 @@ export interface WorkflowStage {
 
 export type WorkflowRunStatus =
   | "idle"
+  /** Created but waiting for a concurrency slot (`startFromFile({ concurrency })`):
+   *  no step has run and no `run.started` event exists yet. */
+  | "queued"
   | "running"
   | "awaiting-input"
   | "awaiting-approval"
@@ -180,6 +183,10 @@ export interface WorkflowRun {
    *  SAME binding - or apply a caller override - after a daemon restart,
    *  when nothing but this record survives. */
   input?: unknown
+  /** The concurrency group this run was admitted through
+   *  (`startFromFile({ concurrency })`). Carried onto a `retry()` (and so an
+   *  auto-resumed run), which waits `queued` in the same group when it is full. */
+  concurrency?: { group: string; limit: number }
   /** `startFromFile`'s own `path` - persisted so `retry()` can reload +
    *  recompile the SAME WORKFLOW.md after a daemon restart. Absent on a
    *  `start()`-originated run (see `startStages` below instead). */

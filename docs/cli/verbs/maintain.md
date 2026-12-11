@@ -1,7 +1,7 @@
 # `agentproto maintain`
 
 ```text
-agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--review-preset <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]
+agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--review-preset <name>] [--review-model-small <id>] [--review-model-large <id>] [--review-profile <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]
 ```
 
 Convenience shortcut over `agentproto workflow run-file` for the built-in
@@ -94,9 +94,60 @@ branch.
 | `--apply-reviewed` | `false` | With `--apply-merged`, also reclaim `review`-class branches whose stored verdict agreed (`includeReviewed: true`). `branch_gc` refuses approvals below its line-coverage guard (default 95%) unless its verified-pr pass proves them, and reports them; ignored without `--apply-merged`. |
 | `--require-operator-below-guard` | `false` | Workflow input `requireOperatorBelowGuard`: turn the verified-pr, dep-bump and history-covered passes off, so below the guard only an operator approval reclaims. |
 | `--review-preset <name>` | config `maintain.reviewPreset`, else daemon `modelRolePreset` | Reviewer model set for this run: `opus`, `sonnet`, `haiku`, `go-free`, `free-sonnet` (see [`modelRolePreset`](../reference/config-schema.md#modelrolepreset-string)). Each reviewer spawns on the adapter its model needs, so `go-free` runs on opencode. |
+| `--review-model-small <id>`, `--review-model-large <id>` | none | Reviewer model for the small-residual / large-residual (and retry) reviewer this run. Passed as the workflow's `reviewModelSmall` / `reviewModelLarge`, the `input` layer of the model roles: it wins over a repo's `agentproto.json` `models` pin, the daemon config `models` and `--review-preset`. See [Reviewer models](#reviewer-models-presets-and-repo-pins). |
+| `--review-profile <name>` | none | Named auth profile the reviewers given by `--review-model-small` / `--review-model-large` bill (`reviewProfileSmall` / `reviewProfileLarge`). Alone (no model flag) it exits `2`. |
 | `--max-reviews <n>` | config `maintain.maxReviews`, else workflow `maxReviews` (`40`) | Cap how many unmerged branches this run sends to a reviewer (newest tip first). Must be a positive integer, else exit `2` before any daemon contact. Branches with a stored verdict are never re-reviewed, so repeated runs walk the backlog. |
 | `--wait` | `false` | Block until each run ends, then print its markdown report. Exit `0` when all done, `1` when any failed or was cancelled. |
 | `--json` | `false` | Print the raw `workflow_run_file` reply (with `--wait`: the finished run records, one per repo). |
+
+## Reviewer models: presets and repo pins
+
+The reviewer models are the `review.small` and `review.large` model roles,
+resolved per run with this precedence, highest first: `input` (the run's
+`reviewModelSmall` / `reviewModelLarge`) > `workspace` (the repo's
+`agentproto.json` `models`) > `daemon` (`~/.agentproto/config.json` `models`)
+> `preset` (`--review-preset`, `maintain.reviewPreset`, else the daemon's
+`modelRolePreset`) > built-in default.
+
+So a repo that pins `review.small` in its own `agentproto.json` keeps that
+model even when you ask for `--review-preset sonnet`. That is no longer
+silent:
+
+- the CLI prints one line per masked role before starting the run (role,
+  model kept, source, the preset's model);
+- `maintain_run` returns `presetShadowed: [{ role, preset, presetModel,
+  model, source }]` on that repo's entry;
+- the run's report opens with a "Reviewer preset `sonnet` masked for N
+  role(s)" block listing the same.
+
+To force a model past the pin for one run, use `--review-model-small` /
+`--review-model-large` (CLI) or `models` (`maintain_run`): that is the
+`input` layer, so nothing is masked any more. Only a preset asked for on the
+run (flag, `reviewPreset`, or `maintain.reviewPreset`) is reported; the
+daemon's own `modelRolePreset` losing to a repo pin is the documented order.
+
+## Concurrency
+
+Every maintain run is started in the workflow runner's `maintain`
+concurrency group. At most `maintain.concurrency` (default `2`) execute at
+once, across every caller (`agentproto maintain`, `maintain_run`, a
+routine). The others are created at once, so their `runId` comes back
+immediately, with status `queued`: no step has run, no reviewer is spawned.
+They start oldest first as running ones end. `agentproto workflow status`
+shows `queued` until then; `workflow_cancel` drops a queued run without
+starting it. A daemon restart fails a run that was still queued
+(`host-interrupted`, "queued run dropped by daemon restart before it
+started"), since the queue lives in memory. The maintain workflow resumes
+interrupted runs at the next boot (`resumeOnRestart`), and a resumed or
+`workflow_retry`-ed run keeps its run's group (`concurrency` on the run
+record): after a restart the resumed maintain runs go through the same cap
+instead of all starting at once.
+
+The cap keeps `--all` over many repos from running every git-heavy plan and
+reviewer fan-out at the same time, which saturated the daemon's event loop
+(other tools timing out) when eleven runs started together.
+
+## Polling
 
 This starts the run and returns immediately (the run executes in the
 background) — poll it with:
@@ -135,7 +186,8 @@ routine covers.
     "exclude": ["~/code/scratch"],    // removed, compared by realpath of the repo root
     "maxReviews": 10,                 // default for --max-reviews
     "reviewPreset": "sonnet",         // default for --review-preset
-    "notify": { "provider": "telegram", "address": "<chat id>" }  // report target, no CLI flag
+    "notify": { "provider": "telegram", "address": "<chat id>" },  // report target, no CLI flag
+    "concurrency": 2                  // default 2: maintain runs executing at once, the rest wait queued
   }
 }
 ```
@@ -199,13 +251,18 @@ without the CLI, for MCP callers and routines
 | `repos` | Explicit repos (any dir inside each). With `all`, added on top. One of `all`/`repos` is required. |
 | `applyMerged`, `applyReviewed`, `requireOperatorBelowGuard` | As the CLI flags. |
 | `maxReviews`, `reviewPreset`, `notify` | Default to `maintain.*` in the config. |
+| `models` | Reviewer model per role for this run: `{ "review.small"?: <model> \| { model, profile? }, "review.large"?: ... }`. The `input` layer: wins over a repo's `agentproto.json` pin, the daemon config `models` and `reviewPreset`. |
 
 It installs the repo-maintenance app (an install refused as a worktree
-re-point keeps the installed copy), starts one background run per repo and
-returns at once with `{ runs: [{ repo, runId, status }], app, skipped,
-excluded }` (`skipped` includes the [clones](#clones-of-one-remote) left
-out). A repo whose run fails to start carries an `error` and the
-others still start; the call is an error only when no run started.
+re-point keeps the installed copy), creates one background run per repo and
+returns at once with `{ runs: [{ repo, runId, status, presetShadowed? }],
+app, skipped, excluded, concurrency }` (`skipped` includes the
+[clones](#clones-of-one-remote) left out). `status` is `running`, or `queued`
+for the runs over `maintain.concurrency` (see [Concurrency](#concurrency)).
+`presetShadowed` is set when a pin masks the requested `reviewPreset` (see
+[Reviewer models](#reviewer-models-presets-and-repo-pins)). A repo whose run
+fails to start carries an `error` and the others still start; the call is an
+error only when no run started.
 
 ## Examples
 
@@ -224,6 +281,9 @@ agentproto maintain --all --apply-merged
 
 # Block until done and print the report
 agentproto maintain --repo ~/code/my-app --wait
+
+# Force Sonnet reviewers past a repo's agentproto.json pin
+agentproto maintain --all --review-model-small claude-sonnet-5-5 --review-model-large claude-sonnet-5-5
 ```
 
 ## Scheduling it

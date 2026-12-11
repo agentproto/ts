@@ -209,6 +209,49 @@ export function listModelRoles(ctx: ModelRoleContext = {}, roles?: readonly stri
   return out
 }
 
+/** A role whose requested preset model lost to a pinned `workspace` or `daemon` value. */
+export interface PresetShadowedRole {
+  role: string
+  /** The preset that was asked for. */
+  preset: string
+  /** What the preset would have used for this role. */
+  presetModel: string
+  /** What the role resolves to instead. */
+  model: string
+  profile?: string
+  /** The layer that pinned it (`workspace` = the repo's agentproto.json `models`). */
+  source: "workspace" | "daemon"
+}
+
+/**
+ * The roles where `preset` names a model but a `workspace` or `daemon` pin
+ * wins over it with a different model. An explicit `input` winning is not
+ * reported: that is the caller's own override, not a silent pin. Empty when
+ * no (known) preset is given or nothing masks it.
+ */
+export function presetShadowedRoles(
+  resolved: readonly ResolvedModelRole[],
+  preset: string | undefined,
+): PresetShadowedRole[] {
+  const roles = presetRoles(preset)
+  if (preset === undefined || roles === undefined) return []
+  const out: PresetShadowedRole[] = []
+  for (const r of resolved) {
+    const presetModel = roles[r.role]
+    if (presetModel === undefined || presetModel === r.model) continue
+    if (r.source !== "workspace" && r.source !== "daemon") continue
+    out.push({
+      role: r.role,
+      preset,
+      presetModel,
+      model: r.model,
+      ...(r.profile !== undefined ? { profile: r.profile } : {}),
+      source: r.source,
+    })
+  }
+  return out
+}
+
 /** True when the catalog can place `id` (bare id, `vendor/product[@route]`, or `openrouter/<id>`). */
 export function isKnownModelId(id: string): boolean {
   const bare = id.replace(/@[^@/]+$/, "")

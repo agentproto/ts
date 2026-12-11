@@ -139,7 +139,8 @@ agentproto config set daemon.port 18791
     "exclude": ["~/code/scratch"],
     "maxReviews": 10,
     "reviewPreset": "sonnet",
-    "notify": { "provider": "telegram", "address": "<chat id>" }
+    "notify": { "provider": "telegram", "address": "<chat id>" },
+    "concurrency": 2
   },
 
   // The default AIP-72 memory store. See "memory" below.
@@ -425,6 +426,7 @@ clone needs no `exclude` entry.
 | `maxReviews` | integer >= 1 | Run default for `maxReviews` when `--max-reviews` / the input is absent. Unset: the workflow's own (`40`). |
 | `reviewPreset` | string | Run default for the reviewer model preset when `--review-preset` / the input is absent (same names as [`modelRolePreset`](#modelrolepreset-string)). |
 | `notify` | object | Run default report target when the caller passes none: the maintain workflow's `notify` input, `{ provider?: "telegram" \| "agentpush", alias?, address?, source? }`. Unset: no notification. |
+| `concurrency` | integer >= 1 | Most maintain runs (one per repo) executing at once, across `agentproto maintain` and `maintain_run`. The others are created with status `queued` and start, oldest first, as running ones end. Default `2`. |
 
 ### `spawn: object`
 

@@ -21,7 +21,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
     "To move work to a new session: `session_checkpoint` (optional, saves a handoff document), then `session_continue_fresh` or `session_handoff`; the result names the new session id (`continuedTo` or `to`), which replaces the old id in every later call.",
     "To bring a dead session back: `session_restart` with its id; it returns the new descriptor, `resumedFrom` and `resumeVia`.",
     "To close idle sessions: `session_wrapup_plan` (read-only) lists `close`, `stuck` and `judge` candidates; pass the ids to `session_wrapup_apply` with a `verdict`. When either call answers with a `jobId`, poll `session_wrapup_status`.",
-    "To clean up: `session_archive` one dead session, or `session_gc` in bulk (always preview `retention` and `adapterCaches` with `dryRun`).",
+    "To clean up: `session_archive` one dead session, or `session_gc` in bulk (always preview `retention` and `adapterCaches` with `dryRun`). On a large registry pass `wait: false` and poll `session_gc_status` with the `jobId`.",
   ],
   cliCommands: [
     {
@@ -242,6 +242,11 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
           args: { adapterCaches: true, dryRun: true, maxAgeDays: 1 },
           outcome: "Reports which dead sessions' cache content would be removed; resume data is kept.",
         },
+        {
+          label: "Run it in the background and poll",
+          args: { olderThanDays: 3, wait: false },
+          outcome: "Returns `{ jobId, status: \"running\", followUp }` at once; poll `session_gc_status` with the `jobId`.",
+        },
       ],
       returns: "Counts and the affected ids for the chosen mode.",
       pitfalls: [
@@ -249,7 +254,21 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
         "`retention` and `adapterCaches` replace the archive/forget mode (adapter caches win when both are set); `dryRun` only applies to them.",
         "Never touches a live session; retention also spares pinned and keepAlive sessions and ancestors of a live one. A scoped orchestrator only reaches its own subtree.",
         "Defaults when `maxAgeDays` or `reviewMaxAgeDays` is omitted come from daemon settings (review lanes 7 days; general session retention off).",
+        "Archive mode skips rows already archived (`ids` lists only this pass). With the default `wait: true` a long pass can outlast an MCP client's timeout; use `wait: false` or `waitMs` and poll `session_gc_status`.",
       ],
+    },
+    session_gc_status: {
+      effect: "read",
+      examples: [
+        {
+          label: "Poll a background session gc",
+          args: { jobId: "sgc_0196a1b2" },
+          outcome:
+            "While running: status, elapsed time and `followUp.pollAfterMs`. When done: the result `session_gc` returns inline, also saved at `resultPath`.",
+        },
+      ],
+      returns: "`status`, then the gc result and `resultPath` once done; the error when failed.",
+      pitfalls: ["The id comes from `session_gc` (`sgc_` prefix); another gc tool's job id is not accepted here. A finished job is kept one hour."],
     },
     session_wrapup_plan: {
       effect: "read",

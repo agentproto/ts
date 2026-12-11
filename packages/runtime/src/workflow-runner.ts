@@ -158,6 +158,18 @@ export interface WorkflowRunner {
     callerSessionId?: string
     /** Supervising session step sessions nest under - see `start`'s doc. */
     supervisorSessionId?: string
+    /**
+     * Cap how many runs of `group` execute at once in this runner. A run
+     * over the cap is still created (its `runId` is returned at once) with
+     * status `queued` and no `run.started` event; it starts, oldest first,
+     * when a running run of the group ends. A queued run can be cancelled
+     * like any other; a daemon restart fails it (`host-interrupted`), since
+     * the queue lives in memory. Each run is admitted against its own
+     * `limit` (>= 1). The group is recorded on the run (`concurrency`), so a
+     * `retry()` of it, including a `resumeOnRestart` auto-resume, is admitted
+     * through the same group.
+     */
+    concurrency?: { group: string; limit: number }
   }): Promise<WorkflowRun>
 
   /** The run record. A run that is no longer resident (older terminal runs)
@@ -889,7 +901,7 @@ function finalizeStuckSteps(run: WorkflowRun): boolean {
 }
 
 const isActiveStatus = (status: WorkflowRunStatus): boolean =>
-  status === "running" || status === "awaiting-input" || status === "awaiting-approval"
+  status === "running" || status === "awaiting-input" || status === "awaiting-approval" || status === "queued"
 
 /** A terminal run with a step still `running`/`pending` — `finalizeStuckSteps`
  *  has something to fix. Checked on the slim header so a clean run is never
@@ -977,12 +989,18 @@ function loadStore(args: {
     // "host-interrupted" }` — the daemon restarted while it was running and
     // it was not durably parked.
     const parkedAtSuspend = run.status === "awaiting-input" && run.awaitingSuspend !== undefined
-    const interrupted = !parkedAtSuspend && (run.status === "running" || run.status === "awaiting-input")
+    // A `queued` run (concurrency cap) waited in this process's memory: the
+    // restart dropped its place in the queue, so it never starts.
+    const wasQueued = run.status === "queued"
+    const interrupted =
+      wasQueued || (!parkedAtSuspend && (run.status === "running" || run.status === "awaiting-input"))
     if (interrupted || hasStuckSteps(run)) {
       const full = readRunFull(file) ?? run
       if (interrupted) {
         full.status = "failed"
-        full.error = "interrupted by daemon restart"
+        full.error = wasQueued
+          ? "queued run dropped by daemon restart before it started"
+          : "interrupted by daemon restart"
         full.errorCode = "host-interrupted"
         full.endedAt = full.endedAt ?? new Date(args.nowMs).toISOString()
         full.lease = undefined
@@ -2557,6 +2575,90 @@ export function createWorkflowRunner(opts: {
   // retried run keeps the same supervisor instead of orphaning its children.
   const supervisorByRun = new Map<string, string>()
 
+  // `startFromFile({ concurrency })` groups: the runs of a group executing
+  // now, and the `queued` ones waiting for a slot (FIFO). In memory only: a
+  // restart fails a queued run (see `loadStore`).
+  interface ConcurrencyGroup {
+    active: Set<string>
+    waiting: Array<{ runId: string; limit: number; launch: () => void }>
+  }
+  const concurrencyGroups = new Map<string, ConcurrencyGroup>()
+  const concurrencyGroup = (name: string): ConcurrencyGroup => {
+    let group = concurrencyGroups.get(name)
+    if (!group) {
+      group = { active: new Set(), waiting: [] }
+      concurrencyGroups.set(name, group)
+    }
+    return group
+  }
+  /** Start waiting runs while the head of the queue fits its own limit. */
+  const drainConcurrencyGroup = (name: string): void => {
+    const group = concurrencyGroups.get(name)
+    if (!group) return
+    while (group.waiting.length > 0 && group.active.size < group.waiting[0]!.limit) {
+      const next = group.waiting.shift()!
+      try {
+        next.launch()
+      } catch (err) {
+        console.warn(`[workflow-runner] starting queued run ${next.runId} failed:`, err)
+        group.active.delete(next.runId)
+      }
+    }
+    if (group.active.size === 0 && group.waiting.length === 0) concurrencyGroups.delete(name)
+  }
+  const releaseConcurrencySlot = (name: string, runId: string): void => {
+    concurrencyGroups.get(name)?.active.delete(runId)
+    drainConcurrencyGroup(name)
+  }
+  /**
+   * Run `execute` now, or park the run `queued` in its concurrency group until
+   * a slot frees (FIFO). Shared by `startFromFile` and `retry()`, so a retried
+   * or auto-resumed run (`resumeOnRestart`) is admitted through the same cap as
+   * the run it replaces (`WorkflowRun.concurrency` is carried over). The
+   * caller has already appended `run.created`; `run.started` is appended here,
+   * when the run really starts.
+   */
+  const admitRun = (
+    state: RunState,
+    concurrency: WorkflowRun["concurrency"],
+    persist: () => void,
+    execute: () => Promise<unknown>,
+  ): void => {
+    const runId = state.run.runId
+    const launch = (): void => {
+      if (concurrency !== undefined) concurrencyGroup(concurrency.group).active.add(runId)
+      if (state.run.status === "queued") {
+        state.run.status = "running"
+        state.run.startedAt = new Date().toISOString()
+        persist()
+      }
+      state.eventLog?.append({ type: "run.started", data: {} })
+      const done = execute()
+      if (concurrency !== undefined) {
+        const release = (): void => releaseConcurrencySlot(concurrency.group, runId)
+        void done.then(release, release)
+      }
+    }
+    if (concurrency === undefined) return launch()
+    const group = concurrencyGroup(concurrency.group)
+    const limit = Math.max(1, Math.floor(concurrency.limit))
+    if (group.active.size < limit && group.waiting.length === 0) return launch()
+    state.run.status = "queued"
+    persist()
+    group.waiting.push({ runId, limit, launch })
+  }
+  /** Take a `queued` run out of its group's queue; true when it was waiting. */
+  const dequeueQueuedRun = (runId: string): boolean => {
+    for (const [name, group] of concurrencyGroups) {
+      const at = group.waiting.findIndex(w => w.runId === runId)
+      if (at < 0) continue
+      group.waiting.splice(at, 1)
+      drainConcurrencyGroup(name)
+      return true
+    }
+    return false
+  }
+
   // ── Reload re-registration (WP-S restart safety) ────────────────────
   //
   // A run parked at "awaiting-approval" survives the restart as a slim
@@ -2998,6 +3100,9 @@ export function createWorkflowRunner(opts: {
         ...(args.input !== undefined ? { input: args.input } : {}),
         ...(workspaceSlug !== undefined ? { workspaceSlug } : {}),
         ...(args.callerSessionId !== undefined ? { callerSessionId: args.callerSessionId } : {}),
+        ...(args.concurrency !== undefined
+          ? { concurrency: { group: args.concurrency.group, limit: Math.max(1, Math.floor(args.concurrency.limit)) } }
+          : {}),
         ...resolveAppProvenance(opts.appRegistry, handle.id, {
           ...(args.appId !== undefined ? { appId: args.appId } : {}),
           ...(args.appRunId !== undefined ? { appRunId: args.appRunId } : {}),
@@ -3022,78 +3127,82 @@ export function createWorkflowRunner(opts: {
       const persist = (): void => markDirty(state)
       persist()
       eventLog?.append({ type: "run.created", data: { workflowId: handle.id } })
-      eventLog?.append({ type: "run.started", data: {} })
 
-      const boundary = boundaryForRun(run)
-      const runAppDataDir = appDataDirForRun(run)
-      const agents: SessionsRegistryAgentHost = new SessionsRegistryAgentHost(
-        registry,
-        sessionEvents,
-        resolveAgentAdapter,
-        {
-          workspaceSlug,
-          cwd,
-          run: { runId, workflowId: handle.id },
-          ...(args.supervisorSessionId !== undefined
-            ? { parentSessionId: args.supervisorSessionId }
-            : {}),
-          onEscalate: createOnEscalate(state, persist),
-          onSessionLabeled: (stepId, sessionId) => {
-            sessionToRun.set(sessionId, { runId, stepId, host: agents })
-            if (attachStepSession(state.run, stepId, sessionId)) persist()
+      // Everything that makes the run actually execute. Deferred for a
+      // `queued` run: no step session, lease or journal exists before it.
+      const launchFileRun = (): Promise<void> => {
+        const boundary = boundaryForRun(run)
+        const runAppDataDir = appDataDirForRun(run)
+        const agents: SessionsRegistryAgentHost = new SessionsRegistryAgentHost(
+          registry,
+          sessionEvents,
+          resolveAgentAdapter,
+          {
+            workspaceSlug,
+            cwd,
+            run: { runId, workflowId: handle.id },
+            ...(args.supervisorSessionId !== undefined
+              ? { parentSessionId: args.supervisorSessionId }
+              : {}),
+            onEscalate: createOnEscalate(state, persist),
+            onSessionLabeled: (stepId, sessionId) => {
+              sessionToRun.set(sessionId, { runId, stepId, host: agents })
+              if (attachStepSession(state.run, stepId, sessionId)) persist()
+            },
+            onSpawnStarted: stepKey => {
+              if (markStepSpawning(state.run, stepKey)) persist()
+            },
+            // Closes the "cancelled while spawning" race (see
+            // `killIfCancelledDuringSpawn`'s doc): `cancel()`'s own
+            // `releaseAll()` call only reaches sessions already tracked at
+            // the moment it runs.
+            signal: abort.signal,
+            ...(opts.resolveSandboxProvider
+              ? { resolveSandboxProvider: opts.resolveSandboxProvider }
+              : {}),
+            ...(opts.daemonMcpUrl ? { daemonMcpUrl: opts.daemonMcpUrl } : {}),
+            ...(boundary ? { boundary } : {}),
+            ...(runAppDataDir !== undefined ? { appDataDir: runAppDataDir } : {}),
           },
-          onSpawnStarted: stepKey => {
-            if (markStepSpawning(state.run, stepKey)) persist()
-          },
-          // Closes the "cancelled while spawning" race (see
-          // `killIfCancelledDuringSpawn`'s doc): `cancel()`'s own
-          // `releaseAll()` call only reaches sessions already tracked at
-          // the moment it runs.
-          signal: abort.signal,
-          ...(opts.resolveSandboxProvider
-            ? { resolveSandboxProvider: opts.resolveSandboxProvider }
-            : {}),
-          ...(opts.daemonMcpUrl ? { daemonMcpUrl: opts.daemonMcpUrl } : {}),
-          ...(boundary ? { boundary } : {}),
-          ...(runAppDataDir !== undefined ? { appDataDir: runAppDataDir } : {}),
-        },
-      )
-      state.agents = agents
+        )
+        state.agents = agents
 
-      // AIP-58 §6 — same internal-journal posture as `start()` above: always
-      // active, forcing cacheable only when the caller didn't supply their
-      // own `cacheKey`; when they did, their own cache's writes are teed
-      // into the internal journal instead (`teeIntoInternalJournal`).
-      const journal = internalJournal(workspaceRoot, runId)
-      const cache = args.cacheKey
-        ? (journal ? teeIntoInternalJournal(createFileStepCache(args.cacheKey), journal) : createFileStepCache(args.cacheKey))
-        : journal?.cache
-      const effectiveCacheKey = args.cacheKey ?? journal?.cacheKey
-      const execWorkflow = journal && args.cacheKey === undefined ? forceCacheableWorkflow(workflow) : workflow
+        // AIP-58 §6 — same internal-journal posture as `start()` above: always
+        // active, forcing cacheable only when the caller didn't supply their
+        // own `cacheKey`; when they did, their own cache's writes are teed
+        // into the internal journal instead (`teeIntoInternalJournal`).
+        const journal = internalJournal(workspaceRoot, runId)
+        const cache = args.cacheKey
+          ? (journal ? teeIntoInternalJournal(createFileStepCache(args.cacheKey), journal) : createFileStepCache(args.cacheKey))
+          : journal?.cache
+        const effectiveCacheKey = args.cacheKey ?? journal?.cacheKey
+        const execWorkflow = journal && args.cacheKey === undefined ? forceCacheableWorkflow(workflow) : workflow
 
-      void executeRunWorkflow(
-        state,
-        execWorkflow,
-        agents,
-        abort.signal,
-        sessionEvents,
-        cache,
-        effectiveCacheKey,
-        input,
-        persist,
-        opts.appRegistry,
-        eventLog,
-        leaseOpts,
-        workspaceRoot,
-      ).then(() => {
-        for (const [sid, binding] of sessionToRun) {
-          if (binding.runId === runId) sessionToRun.delete(sid)
-        }
-        delete state.agents
-        persist()
-        notifyCallerOfOutcome(runId)
-      })
+        return executeRunWorkflow(
+          state,
+          execWorkflow,
+          agents,
+          abort.signal,
+          sessionEvents,
+          cache,
+          effectiveCacheKey,
+          input,
+          persist,
+          opts.appRegistry,
+          eventLog,
+          leaseOpts,
+          workspaceRoot,
+        ).then(() => {
+          for (const [sid, binding] of sessionToRun) {
+            if (binding.runId === runId) sessionToRun.delete(sid)
+          }
+          delete state.agents
+          persist()
+          notifyCallerOfOutcome(runId)
+        })
+      }
 
+      admitRun(state, run.concurrency, persist, launchFileRun)
       return run
     },
 
@@ -3305,6 +3414,19 @@ export function createWorkflowRunner(opts: {
       if (!state) return
       state.cancelled = true
       state.abort.abort()
+      // A `queued` run never started: drop it from its group's queue and end
+      // it here (nothing else will, no `executeRunWorkflow` is pending).
+      if (state.run.status === "queued") {
+        dequeueQueuedRun(runId)
+        ensureFull(state)
+        state.run.status = "cancelled"
+        state.run.endedAt = new Date().toISOString()
+        finalizeStuckSteps(state.run)
+        markDirty(state)
+        state.eventLog?.append({ type: "run.cancelled", data: {} })
+        notifyCallerOfOutcome(runId)
+        return
+      }
       // The engine doesn't observe the abort mid-turn: end + archive the
       // run's open step sessions now (which also ends any in-flight wait).
       state.agents?.releaseAll().catch(err => {
@@ -3438,6 +3560,7 @@ export function createWorkflowRunner(opts: {
         ...(orig.appRunId !== undefined ? { appRunId: orig.appRunId } : {}),
         ...(orig.item !== undefined ? { item: orig.item } : {}),
         ...(orig.callerSessionId !== undefined ? { callerSessionId: orig.callerSessionId } : {}),
+        ...(orig.concurrency !== undefined ? { concurrency: orig.concurrency } : {}),
       }
       const abort = new AbortController()
       const eventLog = newEventLog(runId)
@@ -3464,67 +3587,71 @@ export function createWorkflowRunner(opts: {
       // such field on the spec's own Run resource, mirrored onto the
       // top-level `WorkflowRun.retryOf` too (see its doc comment).
       eventLog?.append({ type: "run.created", data: { workflowId: orig.workflowId, retryOf: originalRunId } })
-      eventLog?.append({ type: "run.started", data: {} })
 
-      const boundary = boundaryForRun(run)
-      const runAppDataDir = appDataDirForRun(run)
-      const agents: SessionsRegistryAgentHost = new SessionsRegistryAgentHost(
-        registry,
-        sessionEvents,
-        resolveAgentAdapter,
-        {
-          workspaceSlug: orig.workspaceSlug,
-          cwd: orig.cwd,
-          run: { runId, workflowId: orig.workflowId },
-          ...(supervisorByRun.get(originalRunId) !== undefined
-            ? { parentSessionId: supervisorByRun.get(originalRunId)! }
-            : {}),
-          onEscalate: createOnEscalate(state, persist),
-          onSessionLabeled: (stepId, sessionId) => {
-            sessionToRun.set(sessionId, { runId, stepId, host: agents })
-            if (attachStepSession(state.run, stepId, sessionId)) persist()
+      // Deferred like `startFromFile`'s launch: a retry over its group's cap
+      // waits `queued` (see `admitRun`).
+      const launchRetry = (): Promise<void> => {
+        const boundary = boundaryForRun(run)
+        const runAppDataDir = appDataDirForRun(run)
+        const agents: SessionsRegistryAgentHost = new SessionsRegistryAgentHost(
+          registry,
+          sessionEvents,
+          resolveAgentAdapter,
+          {
+            workspaceSlug: orig.workspaceSlug,
+            cwd: orig.cwd,
+            run: { runId, workflowId: orig.workflowId },
+            ...(supervisorByRun.get(originalRunId) !== undefined
+              ? { parentSessionId: supervisorByRun.get(originalRunId)! }
+              : {}),
+            onEscalate: createOnEscalate(state, persist),
+            onSessionLabeled: (stepId, sessionId) => {
+              sessionToRun.set(sessionId, { runId, stepId, host: agents })
+              if (attachStepSession(state.run, stepId, sessionId)) persist()
+            },
+            onSpawnStarted: stepKey => {
+              if (markStepSpawning(state.run, stepKey)) persist()
+            },
+            // Closes the "cancelled while spawning" race (see
+            // `killIfCancelledDuringSpawn`'s doc): `cancel()`'s own
+            // `releaseAll()` call only reaches sessions already tracked at
+            // the moment it runs.
+            signal: abort.signal,
+            ...(opts.resolveSandboxProvider
+              ? { resolveSandboxProvider: opts.resolveSandboxProvider }
+              : {}),
+            ...(opts.daemonMcpUrl ? { daemonMcpUrl: opts.daemonMcpUrl } : {}),
+            ...(boundary ? { boundary } : {}),
+            ...(runAppDataDir !== undefined ? { appDataDir: runAppDataDir } : {}),
           },
-          onSpawnStarted: stepKey => {
-            if (markStepSpawning(state.run, stepKey)) persist()
-          },
-          // Closes the "cancelled while spawning" race (see
-          // `killIfCancelledDuringSpawn`'s doc): `cancel()`'s own
-          // `releaseAll()` call only reaches sessions already tracked at
-          // the moment it runs.
-          signal: abort.signal,
-          ...(opts.resolveSandboxProvider
-            ? { resolveSandboxProvider: opts.resolveSandboxProvider }
-            : {}),
-          ...(opts.daemonMcpUrl ? { daemonMcpUrl: opts.daemonMcpUrl } : {}),
-          ...(boundary ? { boundary } : {}),
-          ...(runAppDataDir !== undefined ? { appDataDir: runAppDataDir } : {}),
-        },
-      )
-      state.agents = agents
+        )
+        state.agents = agents
 
-      void executeRunWorkflow(
-        state,
-        execWorkflow,
-        agents,
-        abort.signal,
-        sessionEvents,
-        journal?.cache,
-        journal?.cacheKey,
-        effectiveInput,
-        persist,
-        opts.appRegistry,
-        eventLog,
-        leaseOpts,
-        workspace,
-      ).then(() => {
-        for (const [sid, binding] of sessionToRun) {
-          if (binding.runId === runId) sessionToRun.delete(sid)
-        }
-        delete state.agents
-        persist()
-        notifyCallerOfOutcome(runId)
-      })
+        return executeRunWorkflow(
+          state,
+          execWorkflow,
+          agents,
+          abort.signal,
+          sessionEvents,
+          journal?.cache,
+          journal?.cacheKey,
+          effectiveInput,
+          persist,
+          opts.appRegistry,
+          eventLog,
+          leaseOpts,
+          workspace,
+        ).then(() => {
+          for (const [sid, binding] of sessionToRun) {
+            if (binding.runId === runId) sessionToRun.delete(sid)
+          }
+          delete state.agents
+          persist()
+          notifyCallerOfOutcome(runId)
+        })
+      }
 
+      admitRun(state, run.concurrency, persist, launchRetry)
       return { ok: true, run }
     },
 

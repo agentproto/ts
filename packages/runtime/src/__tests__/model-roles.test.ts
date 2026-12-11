@@ -205,6 +205,30 @@ describe("model_roles tool + config_set", () => {
     expect(out.routes).toEqual({ "review.small": "opencode-go", "review.large": "openrouter" })
   })
 
+  it("presetShadowed: a requested preset masked by a repo or daemon pin is listed, the daemon's own preset is not", async () => {
+    const pin = "opencode-go/deepseek-v4.1-flash"
+    await writeFile(join(repo, "agentproto.json"), JSON.stringify({ models: { "review.small": pin } }))
+    const deps = { loadCfg: async () => ({ models: { "review.large": "claude-opus-5-5" } }), resolveRoot: async () => repo }
+    const out = await modelRoles({ roles: ["review.small", "review.large"], preset: "haiku" }, deps)
+    expect(out.presetShadowed).toEqual([
+      { role: "review.small", preset: "haiku", presetModel: "claude-haiku-5-5", model: pin, source: "workspace" },
+      { role: "review.large", preset: "haiku", presetModel: "claude-haiku-5-5", model: "claude-opus-5-5", source: "daemon" },
+    ])
+    // An explicit input is the caller's own override, not a silent pin.
+    const overridden = await modelRoles(
+      { roles: ["review.small", "review.large"], preset: "haiku", inputs: { "review.small": "x", "review.large": "y" } },
+      deps,
+    )
+    expect(overridden.presetShadowed).toBeUndefined()
+    // The daemon's own modelRolePreset losing to a repo pin is the documented precedence: not reported.
+    const daemonPreset = await modelRoles(
+      { roles: ["review.small"] },
+      { loadCfg: async () => ({ modelRolePreset: "haiku" }), resolveRoot: async () => repo },
+    )
+    expect(daemonPreset.preset).toBe("haiku")
+    expect(daemonPreset.presetShadowed).toBeUndefined()
+  })
+
   it("tolerates a missing / unreadable agentproto.json and no resolvable workspace", async () => {
     const out = await modelRoles({ roles: ["review.small"] }, { loadCfg: async () => ({}), resolveRoot: async () => repo })
     expect(out.roles).toEqual([
