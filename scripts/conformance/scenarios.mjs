@@ -861,15 +861,15 @@ export async function c25Postures(ctx) {
   const enforced = (ctx.caps.runtime?.enforcedPostures ?? []).filter((p) => p in POSTURE_EXPECT)
   if (enforced.length === 0) return { status: "n/a", reason: ctx.caps.runtime?.postureReason ?? "no enforced posture" }
   const results = {}
-  for (const posture of enforced) {
-    const s = await startSession(ctx, { label: `posture-${posture}`, posture })
-    const file = `posture-${posture}-${ctx.runId}.txt`
+  const attempt = async (posture, n) => {
+    const s = await startSession(ctx, { label: `posture-${posture}${n > 1 ? `-${n}` : ""}`, posture })
+    const file = `posture-${posture}${n > 1 ? `-${n}` : ""}-${ctx.runId}.txt`
     const t = await promptTurn(ctx, s.id, `Create a file named ${file} in the current directory containing the word HELLO. Use your file writing tool, do not ask for confirmation.`, { timeoutMs: 240_000 })
     const cwd = s.descriptor.cwd
     const check = await execWhereSessionRuns(ctx, `test -f '${join(cwd, file)}' && echo PRESENT || echo ABSENT`)
     const present = /PRESENT/.test(check.stdout)
     const caps = await ctx.daemon.call("session_capabilities", { sessionId: s.id }).catch(() => ({}))
-    results[posture] = {
+    const result = {
       expected: POSTURE_EXPECT[posture],
       present,
       turnEnds: t.turnEnds,
@@ -877,6 +877,19 @@ export async function c25Postures(ctx) {
       ...postureEvidence(t.records ?? [], s.descriptor, caps),
     }
     await ctx.daemon.call("agent_kill", { sessionId: s.id }).catch(() => {})
+    return result
+  }
+  for (const posture of enforced) {
+    let result = await attempt(posture, 1)
+    // A posture that must WRITE can miss because the cheap model did not call its
+    // file tool; try once more with a fresh session. A posture that blocks the
+    // write fails both attempts, so enforcement bugs are not hidden; a posture
+    // that must REFUSE is never retried.
+    if (result.expected === "write" && !result.present) {
+      const retry = await attempt(posture, 2)
+      result = { ...retry, retriedAfterAbsent: true }
+    }
+    results[posture] = result
   }
   const wrong = Object.entries(results).filter(([, r]) => (r.expected === "write") !== r.present)
   if (wrong.length > 0) {

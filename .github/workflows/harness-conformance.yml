@@ -11,7 +11,8 @@ name: Harness conformance
 # skipped). The model of each lane is set in scripts/conformance/model-lists.json. It replaces the one-turn PONG smoke
 # that adapter-pin-smoke.yml used to run: there is one suite.
 #
-# Each adapter is a lane with its own e2b box and isolated cwd/sessions; the
+# Each adapter is a lane (one job, one e2b box; the long C25 gets a second job and box,
+# see scripts/conformance/matrix.mjs) with its own e2b box and isolated cwd/sessions; the
 # runner runs lanes concurrently (CONFORMANCE_LANE_CONCURRENCY, default 3)
 # while keeping the scenarios within a lane serial, since they share sessions
 # and ordering (C03 needs the T1 turn, C23 needs C20's reference tag).
@@ -67,6 +68,7 @@ jobs:
       reason: ${{ steps.plan.outputs.reason }}
       adapters: ${{ steps.plan.outputs.adapters }}
       bumped: ${{ steps.plan.outputs.bumped }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -78,7 +80,7 @@ jobs:
           package-manager-cache: false
 
       - name: Conformance unit tests
-        run: node --test scripts/conformance/contract.test.mjs scripts/conformance/scenarios.test.mjs scripts/conformance/scope.test.mjs scripts/adapter-pin-smoke.test.mjs
+        run: node --test scripts/conformance/contract.test.mjs scripts/conformance/scenarios.test.mjs scripts/conformance/scope.test.mjs scripts/conformance/matrix.test.mjs scripts/adapter-pin-smoke.test.mjs
 
       - name: Plan
         id: plan
@@ -117,11 +119,31 @@ jobs:
             require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, md)
           ' "$BUMPED"
 
+      - name: Split into parallel jobs
+        id: matrix
+        env:
+          ADAPTERS: ${{ steps.plan.outputs.adapters }}
+          BUMPED: ${{ steps.plan.outputs.bumped }}
+          SCENARIOS: ${{ inputs.scenarios }}
+        run: |
+          if [ -z "$ADAPTERS" ]; then echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"; exit 0; fi
+          node scripts/conformance/matrix.mjs --adapters "$ADAPTERS" --bumped "$BUMPED" --scenarios "$SCENARIOS" | tee -a "$GITHUB_OUTPUT"
+
   conformance:
-    name: Conformance (e2b)
+    name: Conformance (e2b) · ${{ matrix.name }}
     needs: plan
     # Secrets are not exposed to fork PRs: the suite cannot boot a box there.
     if: needs.plan.outputs.in_scope == 'true' && needs.plan.outputs.adapters != '' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    # One job per adapter lane, plus a second box for scenarios that share
+    # nothing with the rest of their lane (scripts/conformance/matrix.mjs).
+    # fail-fast stays off: a red lane must not cancel the others, the matrix
+    # wants every cell. All jobs may run at once: each has its own box, and the
+    # jobs of one provider differ by a handful of requests (OpenRouter limits
+    # by credit, not by a low request cap).
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -148,9 +170,9 @@ jobs:
 
       - name: Run the suite
         env:
-          ADAPTERS: ${{ needs.plan.outputs.adapters }}
-          BUMPED: ${{ needs.plan.outputs.bumped }}
-          SCENARIOS: ${{ inputs.scenarios }}
+          ADAPTERS: ${{ matrix.adapter }}
+          BUMPED: ${{ matrix.bumped }}
+          SCENARIOS: ${{ matrix.scenarios }}
           E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The secret that funds a lane's model follows the model's provider
@@ -170,7 +192,7 @@ jobs:
           # One box per adapter lane; lanes run concurrently up to this cap.
           CONFORMANCE_LANE_CONCURRENCY: "3"
         run: |
-          ARGS=(--placement e2b --adapters "$ADAPTERS" --base-ref origin/main --out conformance-result.json)
+          ARGS=(--placement e2b --adapters "$ADAPTERS" --base-ref origin/main --out "conformance-result-${{ matrix.key }}.json")
           if [ -n "$BUMPED" ]; then ARGS+=(--bumped "$BUMPED"); fi
           if [ -n "$SCENARIOS" ]; then ARGS+=(--scenarios "$SCENARIOS"); fi
           git fetch --no-tags --depth=1 origin main
@@ -180,9 +202,40 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
+          name: conformance-result-${{ matrix.key }}
+          path: conformance-result-${{ matrix.key }}.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  report:
+    name: Merged matrix
+    needs: [plan, conformance]
+    # The matrix and the single conformance-result artifact the jobs used to
+    # write as one. Informational: `gate` carries the verdict.
+    if: always() && needs.plan.outputs.in_scope == 'true' && needs.conformance.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: conformance-result-*
+          path: results
+
+      - name: Merge the per-job results
+        run: node scripts/conformance/merge.mjs --dir results --out conformance-result.json
+
+      - name: Keep the merged result
+        uses: actions/upload-artifact@v4
+        with:
           name: conformance-result
           path: conformance-result.json
-          if-no-files-found: warn
           retention-days: 30
 
   conformance-zero-cost-models:
