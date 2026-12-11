@@ -47,6 +47,18 @@ import {
 /** Canonical form of an agent identity: labels compare case-insensitively
  *  everywhere else in the runtime (`approvals/wake.ts`). `undefined` for an
  *  empty one. */
+/** A wait the human answered (`answered` / `declined`) whose owner has not yet
+ *  been told: the answer reaches the owner IN a notice, like a due. */
+function awaitsAnswerNotice(f: FollowUp): boolean {
+  return (
+    f.state === "closed" &&
+    f.kind === "wait" &&
+    f.owner !== undefined &&
+    (f.outcome === "answered" || f.outcome === "declined") &&
+    !f.firedAt
+  )
+}
+
 export function normalizeAgentId(raw: string | undefined | null): string | undefined {
   const v = raw?.trim().toLowerCase()
   return v ? v : undefined
@@ -120,7 +132,7 @@ export type RepresentLedgerResult =
 export interface TimerEvent {
   id: string
   owner?: string
-  kind: "due" | "subject-check" | "subject-expired"
+  kind: "due" | "subject-check" | "subject-expired" | "answer"
   /** Epoch ms. */
   at: number
 }
@@ -178,7 +190,7 @@ export interface FollowupLedger {
 
   // ── host only: timers ───────────────────────────────────────────────────
   pendingTimerEvents(): TimerEvent[]
-  markFired(ids: readonly string[], result: { delivered: boolean; late: boolean }): void
+  markFired(ids: readonly string[], result: { delivered: boolean; late: boolean; undelivered?: boolean }): void
   recordDeliveryFailure(id: string, error: string): number
   addFlag(id: string, flag: FollowupFlag): void
 
@@ -665,8 +677,14 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
   const pendingTimerEvents: FollowupLedger["pendingTimerEvents"] = () => {
     const out: TimerEvent[] = []
     for (const f of byId.values()) {
-      if (f.state === "closed" || f.firedAt) continue
+      if (f.firedAt) continue
       const own = f.owner ? { owner: f.owner } : {}
+      if (awaitsAnswerNotice(f)) {
+        const at = Date.parse(f.closedAt ?? "")
+        if (Number.isFinite(at)) out.push({ id: f.id, ...own, kind: "answer", at })
+        continue
+      }
+      if (f.state === "closed") continue
       if (f.kind === "commitment" && f.due && f.state === "open") {
         const at = "at" in f.due ? Date.parse(f.due.at) : Date.parse(f.dueResolvedAt ?? f.due.noLaterThan)
         if (Number.isFinite(at)) out.push({ id: f.id, ...own, kind: "due", at })
@@ -686,14 +704,15 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     let changed = false
     for (const id of ids) {
       const f = byId.get(id)
-      if (!f || f.state === "closed" || f.firedAt) continue
+      if (!f || (f.state === "closed" && !awaitsAnswerNotice(f)) || f.firedAt) continue
       f.firedAt = iso()
       delete f.deliveryAttempts
       if (f.kind === "commitment" && result.delivered) {
         f.wakes = { total: (f.wakes?.total ?? 0) + 1, idle: f.wakes?.idle ?? 0 }
       }
       if (result.late && !(f.flags ?? []).includes("late")) f.flags = [...(f.flags ?? []), "late"]
-      history(f, "due-fired", "host", `${result.late ? "late, " : ""}${result.delivered ? "owner notified" : "no host launcher: recorded only"}`)
+      if (result.undelivered && !(f.flags ?? []).includes("undelivered")) f.flags = [...(f.flags ?? []), "undelivered"]
+      history(f, "due-fired", "host", `${result.late ? "late, " : ""}${result.delivered ? "owner notified" : result.undelivered ? "NOT delivered: no live session of the owner and no launcher (or every attempt failed)" : "no host launcher: recorded only"}`)
       changed = true
     }
     if (changed) persist()

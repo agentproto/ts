@@ -424,6 +424,7 @@ import { buildApprovalCardsServer } from "./approvals/card-surface.js"
 import { wireSupervisorNotify } from "./supervisor-notify.js"
 import { wireApprovalWake } from "./approvals/wake.js"
 import {
+  createAgentWakeHost,
   createFollowupLedger,
   createFollowupScheduler,
   createRepresentation,
@@ -4328,6 +4329,10 @@ export async function createGateway(
     ...(approvalWiring.ticketChannel ? { ticketChannel: approvalWiring.ticketChannel } : {}),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
+    agentIdOfSession: id => {
+      const d = sessions.get(id)
+      return d?.operatorLabel ?? d?.label
+    },
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
   })
 
@@ -4348,6 +4353,10 @@ export async function createGateway(
   // Re-presentation of unanswered approvals (`followups.represent`): built
   // once the channels exist, below; the Telegram buttons read it lazily.
   let representation: Representation | undefined
+  // The imported-tool proxy is built further down; the launcher reaches it
+  // through this slot, filled as soon as it exists (a call before then fails
+  // and is retried by the scheduler, never lost).
+  const followupImportedCall: { fn?: (alias: string, tool: string, args: Record<string, unknown>) => Promise<unknown> } = {}
   let disposeFollowups: () => void = () => {}
   try {
     const ledger = createFollowupLedger({
@@ -4361,10 +4370,19 @@ export async function createGateway(
         const d = sessions.get(id)
         return normalizeFollowupAgentId(d?.operatorLabel ?? d?.label)
       },
+      ...(typeof daemonConfig.followups?.actOnYesMs === "number" ? { actOnYesMs: daemonConfig.followups.actOnYesMs } : {}),
     })
     projection.reconcile()
     const scheduler = createFollowupScheduler({
       ledger,
+      host: createAgentWakeHost({
+        registry: sessions,
+        ...(daemonConfig.followups?.launcher ? { launcher: daemonConfig.followups.launcher } : {}),
+        callImportedTool: async (alias, tool, args) => {
+          if (!followupImportedCall.fn) throw new Error("the imported-tool proxy is not ready yet")
+          return followupImportedCall.fn(alias, tool, args)
+        },
+      }),
       touchSubject: subject => {
         if (subject.kind === "approval") projection.sync(subject.ref)
       },
@@ -4537,6 +4555,8 @@ export async function createGateway(
     if (!out.ok) throw new Error(`app_tool_call: imported "${alias}".${tool}: ${out.error}`)
     return out.result
   }
+
+  followupImportedCall.fn = (alias, tool, args) => callImportedAppTool(alias, tool, args)
 
   // THE screencast reader of this daemon: the HTTP route
   // (`/sessions/:id/screencast.jpg`) and the `session_screencast_frame` tool

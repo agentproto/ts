@@ -607,6 +607,23 @@ export interface SpawnConfig {
 }
 
 /**
+ * Follow-up wake policy (`followups/`): how the daemon wakes an agent by
+ * identity when something comes due or a wait is answered.
+ */
+export type FollowupsLauncherConfig =
+  | { type: "mcp_imported_call"; alias: string; toolName: string; args?: Record<string, unknown> }
+  | { type: "command"; command: string; args?: string[]; timeoutMs?: number }
+
+export interface FollowupsConfig {
+  /** Starts a fresh session of an agent when none carrying its label is
+   *  alive. Absent: such a notice stays queued and is shown `undelivered`. */
+  launcher?: FollowupsLauncherConfig
+  /** A yes opens a commitment "act on it" for the owning agent, due after
+   *  this many ms. 0 turns it off. Default 86400000 (24 h). */
+  actOnYesMs?: number
+}
+
+/**
  * Provenance policy — the opt-in `gh` PATH shim (`gh-provenance-shim.ts`).
  * Off by default. When `wrapGh` is on, every agent session the daemon spawns
  * gets a shim directory prepended to its PATH so that any `gh pr create` the
@@ -1206,6 +1223,8 @@ export interface AgentprotoConfig {
   sessions?: SessionsConfig
   /** Provenance policy — the opt-in `gh` PATH shim. See {@link ProvenanceConfig}. */
   provenance?: ProvenanceConfig
+  /** Follow-up wake policy. See {@link FollowupsConfig}. */
+  followups?: FollowupsConfig
   /** Approvals policy — the `web_click` origin allowlist. See {@link ApprovalsConfig}. */
   approvals?: ApprovalsConfig
   /** How the daemon reaches its human. See {@link ReachConfig}. */

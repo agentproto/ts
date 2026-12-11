@@ -37,7 +37,7 @@ export type ApprovalChannel = string
 export type ApprovalDecision = "approve" | "deny"
 
 /** Who asked. A spawned session, or the operator (root `/mcp`, HTTP twins). */
-export type ApprovalRequester = { sessionId: string } | { operator: true }
+export type ApprovalRequester = { sessionId: string; agentId?: string } | { operator: true }
 
 /** Who to re-prompt when the approval is decided: the session that opened
  *  it, or an agent label (resolved at decision time, like a cron's `agent`
@@ -106,6 +106,13 @@ export interface ApprovalRecord {
    *  there is nothing beyond the session itself, and on every older
    *  record. See `approvals/origin.ts`. */
   origin?: ApprovalOrigin
+  /** Opt-in (draft spec follow-up/v1 amendment): a later session carrying the
+   *  same attested agent identity (`requestedBy.agentId`) may consume this
+   *  approval, not only the session that asked. Default `false`. */
+  consumableByAgent?: boolean
+  /** Set at consume: who consumed it, and whether that was a different
+   *  session than the requester (the audit trail of the widening). */
+  consumedBy?: { sessionId: string; viaAgent: boolean }
   /** Opt-in: re-prompt this session or agent when a human decides. */
   wake?: ApprovalWakeTarget
   taskId?: string
@@ -145,6 +152,7 @@ export type ApprovalErrorCode =
   | "approval_expired"
   | "not_requester"
   | "approval_not_pending"
+  | "no_agent_identity"
 
 export class ApprovalError extends Error {
   readonly name = "ApprovalError" as const

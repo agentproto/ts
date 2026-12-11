@@ -107,6 +107,13 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         .boolean()
         .optional()
         .describe("When true, the daemon re-prompts YOUR session as soon as a human decides, instead of you polling."),
+      consumableByAgent: z
+        .boolean()
+        .optional()
+        .describe(
+          "When true, a LATER session carrying your same agent identity (label) may `approval_consume` this approval " +
+            "if your own session is gone by then. Never another agent. Refused when your session has no label.",
+        ),
       reach: z
         .union([z.literal(false), z.object({ urgency: z.enum(["normal", "digest"]) }).strict()])
         .optional()
@@ -137,6 +144,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
             ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
             ...(input.wake && callerSessionId ? { wake: { sessionId: callerSessionId } } : {}),
             ...(input.reach !== undefined ? { reach: input.reach } : {}),
+            ...(input.consumableByAgent ? { consumableByAgent: true } : {}),
           },
           requester(),
         )
@@ -182,7 +190,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
   server.tool(
     "approval_consume",
     "Atomically mark an APPROVED approval consumed, iff `payload` hashes to the pinned " +
-      "value and it was not consumed before, and you are the original requester. Call this " +
+      "value and it was not consumed before, and you are the original requester (or, when it was requested `consumableByAgent`, a session of the same agent identity). Call this " +
       "immediately before the irreversible action and do not perform it if this throws.",
     {
       id: z.string().min(1),

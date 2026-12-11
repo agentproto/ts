@@ -19,7 +19,7 @@ export const followupsToolDoc = defineToolFamilyDoc({
   ],
   workflow: [
     "Call `followup_open` with `kind: \"commitment\"` and `dueAt` or `dueIn`; keep the returned `id`.",
-    "When the date comes the daemon notifies your agent identity, whichever session is alive (or none).",
+    "When the date comes the daemon notifies your agent identity, whichever session is alive (or none): a live session gets a prompt; otherwise the daemon's configured launcher starts a fresh session of your identity with the notice as its prompt. A human's answer (yes, no, or no answer before expiry) also reaches you this way, inside the prompt. A yes opens a commitment for you to act on it, 24 h by default.",
     "Call `followup_close` with `outcome: \"kept\"` and at least one `evidence` entry, or `released` / `broken` with a `reason`.",
     "If you truly need more time, call `followup_redate` with a `reason`; the count is bounded per commitment lineage.",
   ],

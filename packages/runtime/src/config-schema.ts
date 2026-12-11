@@ -37,6 +37,7 @@ import type {
   ProfileConfig,
   DeliveryConfig,
   ProvenanceConfig,
+  FollowupsConfig,
   SentinelConfig,
   ApprovalsConfig,
   ReachConfig,
@@ -573,6 +574,28 @@ const spawnConfigSchema: z.ZodType<SpawnConfig> = z
   })
   .passthrough()
 
+export const followupsLauncherSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("mcp_imported_call"),
+    alias: z.string().min(1),
+    toolName: z.string().min(1),
+    args: z.record(z.string(), z.unknown()).optional(),
+  }),
+  z.object({
+    type: z.literal("command"),
+    command: z.string().min(1),
+    args: z.array(z.string()).optional(),
+    timeoutMs: z.number().int().min(1000).optional(),
+  }),
+])
+
+const followupsConfigSchema: z.ZodType<FollowupsConfig> = z
+  .object({
+    launcher: followupsLauncherSchema.optional(),
+    actOnYesMs: z.number().int().min(0).optional(),
+  })
+  .passthrough()
+
 const provenanceConfigSchema: z.ZodType<ProvenanceConfig> = z
   .object({ wrapGh: z.boolean().optional() })
   .passthrough()
@@ -821,6 +844,7 @@ export const agentprotoConfigSchema = z
     spawn: spawnConfigSchema.optional(),
     sessions: sessionsConfigSchema.optional(),
     provenance: provenanceConfigSchema.optional(),
+    followups: followupsConfigSchema.optional(),
     approvals: approvalsConfigSchema.optional(),
     reach: reachConfigSchema.optional(),
     agentsMd: agentsMdConfigSchema.optional(),
@@ -888,6 +912,7 @@ type ConfigTopLevelKey =
   | "spawn"
   | "sessions"
   | "provenance"
+  | "followups"
   | "approvals"
   | "agentsMd"
   | "memory"
@@ -1434,6 +1459,25 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     section: "daemon",
     label: "Approval page base URL",
     help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. The Telegram approval card also links it: a card that announces the page (a cut, more sections or links) or that needs it (preview presentation \"webview\", or files the chat does not receive) carries a Voir button to it. Without it, such a request is not left without a path: the full text is sent in successive Telegram messages, closed by the native Approve / Refuse. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
+  },
+  {
+    path: "followups.launcher",
+    schema: followupsLauncherSchema,
+    apply: "restart",
+    writable: false,
+    section: "daemon",
+    label: "Follow-up launcher",
+    help: "How the daemon starts a fresh session of an agent (by its label) when a follow-up comes due or a wait is answered and no live session carries that label. { type: \"mcp_imported_call\", alias, toolName, args? } calls an imported MCP tool with args merged with { label, prompt } (same shape as the cron action of that name); { type: \"command\", command, args?, timeoutMs? } runs a program without a shell with { label, prompt } as JSON on stdin. The notice is always IN the prompt. Unset (default): such notices stay queued and the ledger shows them undelivered. Owner-only: an agent cannot choose what the daemon launches.",
+  },
+  {
+    path: "followups.actOnYesMs",
+    schema: z.number().int().min(0),
+    apply: "restart",
+    writable: false,
+    section: "daemon",
+    label: "Act-on-yes commitment (ms)",
+    help: "When a human approves a request, the daemon opens a commitment for the requesting agent to act on that yes within this many ms. 0 turns it off. Default 86400000 (24 h).",
+    default: 86_400_000,
   },
   {
     path: "approvals.defaultTtlMs",
