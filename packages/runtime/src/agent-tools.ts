@@ -942,7 +942,8 @@ export function registerAgentTools(
       // succession (`succeeds` naming the holder) is the legit hand-over.
       const exclusiveLabelValue = input.label?.trim()
       // Same conditions as the operator-label stamp (operator spawn, no parent):
-      // a caller/parent spawn never gets an operatorLabel, so it is not refused.
+      // an operator spawn is the only shape where the label is the operator's
+      // own, hence the only shape this opt-in guards.
       if (
         exclusiveLabel &&
         exclusiveLabelValue &&

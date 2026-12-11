@@ -1102,8 +1102,9 @@ describe("declared successor rights over a predecessor's tasks", () => {
     const upd = ledger.update({ taskId: t.taskId, rev: t.rev, status: "cancelled" }, session("succ"))
     expect(upd.ok).toBe(true)
     const t2 = mustOk(ledger.create({ title: "u", boardId: "ws:w" }, session("pred")))
-    const link = ledger.linkApproval(t2.taskId, "appr_1", session("succ"))
-    expect(mustErrorOrOk(link)).not.toContain("may link an approval")
+    const started = mustOk(ledger.update({ taskId: t2.taskId, rev: t2.rev, status: "in_progress", owner: "succ" }, session("succ")))
+    const link = ledger.linkApproval(started.taskId, "appr_1", session("succ"))
+    expect(link.ok).toBe(true)
   })
 
   it("the successor of a LIVE creator cannot", () => {
@@ -1132,7 +1133,3 @@ describe("declared successor rights over a predecessor's tasks", () => {
     ).toBe(true)
   })
 })
-
-function mustErrorOrOk(r: TaskWriteResult): string {
-  return r.ok ? "" : r.conflict ? "conflict" : r.error
-}
