@@ -25,6 +25,7 @@ import {
   installSecretSessionProvider,
   releaseSecretSession,
   secretSessionProviderFromBroker,
+  type BrokerSessionClient,
 } from "./secret-session.js"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdtempSync, statSync } from "node:fs"
@@ -2908,7 +2909,12 @@ export async function createGateway(
   const secretsBrokerDir = process.env.AGENTPROTO_SECRETS_BROKER_DIR?.trim()
   if (secretsBrokerDir) {
     try {
-      const { LocalBroker } = await import("@agentproto/secrets-broker-local")
+      // Non-literal specifier: the adapter is loaded only when a broker is configured, and
+      // its types stay out of this package's declaration build.
+      const adapterModule = "@agentproto/secrets-broker-local"
+      const { LocalBroker } = (await import(adapterModule)) as {
+        LocalBroker: new (o: { stateDir: string }) => BrokerSessionClient
+      }
       installSecretSessionProvider(secretSessionProviderFromBroker(new LocalBroker({ stateDir: secretsBrokerDir })))
     } catch (err) {
       console.warn(`[secrets] broker adapter not available (${err instanceof Error ? err.name : "error"}); agent_start.secrets is disabled`)
