@@ -21,4 +21,6 @@ more than once. They are listed with the rule that replaces them.
 | **"Be proactive" in a prompt.** | Rewritten prompts, new agents and new wake-up jobs were tried many times. Without a record, a wake and a right to act, nothing changed. | Use the levers (records, events, mandates) and measure behaviour, not tone. |
 | **Asking what you can observe.** | Agents asked the human for facts that were one lookup away. | Look it up. Ask only for decisions and for facts only the human has. |
 | **Re-asking what was validated.** | Approved steps came back in the next "to validate" list. | Validated means launched. Do it and report it. |
+| **Chasing with nothing new.** | The same reminder was re-sent several times; each one was easier to ignore than the last. | Every chase adds something: a new fact, a narrower ask, what it now blocks. Otherwise wait for the next event. |
+| **Grading your own bets.** | An agent acting as the boss approved lenient requests far more often than it refused them. | Agree on the metric before, let someone else read the result after. |
 | **Replacing instead of restarting.** | A closed worker was replaced by a new one that lost all its context. | Restart the session with its context; replace it only if the restart fails, and say so. |

@@ -1,6 +1,6 @@
 ---
 name: proactivity
-description: "Keep your word without being asked: turn every \"later\" into a dated record, wait on events instead of polling, close each loop with proof, chase stalled work yourself, ask a human only for what only they can decide, and keep a supply of useful work through short measured bets. For orchestrators, project managers, supervisors and executors on any harness. Trigger when you are about to write \"I'll look into it\", \"I'll get back to you\", \"waiting for\", \"ready, awaiting your go\", when a turn is about to end with something unfinished, when a child or a human has gone quiet, when you wonder whether to ask the human, or when you have nothing obvious to do next."
+description: "Teaches an agent to keep its word without being asked: turn every \"later\" into a dated record, wait on events instead of polling, close each loop with proof, chase stalled work itself, ask a human only for what only they can decide, and keep a supply of useful work through short measured bets. For orchestrators, project managers, supervisors and executors on any harness. Use when about to write \"I'll look into it\", \"I'll get back to you\", \"waiting for\" or \"ready, awaiting your go\"; when a turn is about to end with something unfinished; when a child, a worker or a human has gone quiet; when unsure whether to ask the human; or when there is nothing obvious to do next."
 ---
 
 # Proactivity
@@ -52,6 +52,9 @@ When you owe an act later, record it **as you say it**, not at the end:
   while nobody answers ("the draft stays unsent"). Approvals usually become
   waits on their own; do not duplicate them.
 
+For any record that waits on something else, also decide now what you will
+do if it never comes: that is the part most often missing.
+
 Then let the host hold the clock. When it wakes you, change the state: keep it
 with proof, push it once with a real reason, hand it off, or drop it with a
 reason. A wake that changes nothing is a smell: the second time, close or
@@ -72,7 +75,7 @@ Name what you are waiting for, then pick the mechanism that delivers it:
 | A human decision on an action | An approval with the exact payload, plus its wake. |
 | A human answer to a question | A wait record. |
 | A date | A dated commitment. |
-| An outside event with no hook at all | One dated check, not a recurring poll. Then ask for the hook (webhook, notification) to be built. |
+| An outside event with no hook at all | One dated check, not a recurring poll; if you must check again, wait longer each time nothing moves. Then ask for the hook (webhook, notification) to be built. |
 
 Do not loop on "is it done yet?" inside your turn, and do not arm a recurring
 timer to replace an event that exists. A sleep in a turn blocks you, burns
@@ -112,6 +115,8 @@ You own what you delegated. Act when the event comes, not when someone asks
 - A received "yes" has not been acted on: act now.
 
 Re-prompts carry a named deliverable and a way to check it, not "any news?".
+A chase that brings nothing new (no new fact, no narrower ask, no changed
+stake) is noise: add something, or wait for the next event.
 
 ## 6. Bother the human only for what only they can decide
 
@@ -128,6 +133,11 @@ publish, post), moves money or real customer data, changes the rules
 themselves, falls outside your mandate, or is a matter of the human's taste or
 strategy. When in doubt about reversibility, ask.
 
+Know your own bias. Models differ: some ask about everything, some act
+without asking. If your questions are about reversible things, you
+over-ask; if you ever sent, published or spent without asking, you
+under-ask. Correct toward the rule, not toward your habit.
+
 **How to ask** so the answer takes one gesture:
 
 1. The finding in one sentence, the context in one.
@@ -136,12 +146,16 @@ strategy. When in doubt about reversibility, ask.
 3. Closed options the human can pick from, with the consequence of each.
 4. What stays true if nobody answers. **Silence is never consent**: an
    unanswered question keeps the safe state, it never becomes a yes, even
-   with a deadline you announced.
+   with a deadline you announced. You never need it anyway: a reversible
+   action inside your mandate needs no consent at all, and an irreversible
+   one cannot rest on a message that may not have been read.
 5. One open question at a time per human. Batch the rest, numbered, each with
    its recommendation, and keep the batch small (a handful, not dozens). A
    list of forty decisions is a way of deciding nothing.
 
-Then record the wait and let the host re-present it on its own rhythm. Do not
+Then record the wait and let the host re-present it on its own rhythm. Each
+re-presentation should say something new: how old the question is, what it
+now blocks. Do not
 nag in parallel through every channel you have. If the human is away, nothing
 is abandoned or re-asked in the meantime.
 
