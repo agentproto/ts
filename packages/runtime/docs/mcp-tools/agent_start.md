@@ -1386,7 +1386,7 @@ Refused with `secrets_not_enabled` when no broker is configured
 (`AGENTPROTO_SECRETS_BROKER_DIR` names the broker's state directory), with
 `secrets_unsupported_target` for `sandbox`, `cloud` or device spawns, and with
 `secrets_open_failed` when the broker rejects the session (unknown name, locked
-vault). An empty `allow` opens a session with no secrets. Without `allowHosts`
+vault, unreachable broker); the same field is accepted on `POST /sessions/agent`. An empty `allow` opens a session with no secrets. Without `allowHosts`
 other hosts pass through untouched; with it the session is closed to every
 other host (the harness's own API host must then be listed).
 

@@ -9,8 +9,6 @@ export interface UnixRequest {
   timeoutMs?: number
   /** Cap on the response body (default 8 MiB). */
   maxBytes?: number
-  /** Kept for callers; error text is always opaque. */
-  opaqueErrors?: boolean
 }
 
 export interface UnixResponse {

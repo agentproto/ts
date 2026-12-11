@@ -110,7 +110,7 @@ export class LocalBrokerAgent implements BrokerAgent {
   }
 
   async requestAccess(i: RequestAccessInput): Promise<AccessRequest> {
-    const r = await unixJson<Record<string, unknown>>(this.checkedSocket(), {opaqueErrors: true,
+    const r = await unixJson<Record<string, unknown>>(this.checkedSocket(), {
       method: "POST",
       path: "/v1/requests",
       headers: { "content-type": "application/json" },
@@ -127,7 +127,7 @@ export class LocalBrokerAgent implements BrokerAgent {
 
   async requestStatus(id: string): Promise<AccessRequest> {
     return toRequest(
-      await unixJson<Record<string, unknown>>(this.checkedSocket(), {opaqueErrors: true,
+      await unixJson<Record<string, unknown>>(this.checkedSocket(), {
         method: "GET",
         path: `/v1/requests/${encodeURIComponent(id)}`,
       }),
@@ -136,7 +136,7 @@ export class LocalBrokerAgent implements BrokerAgent {
 
   /** Read-only views the agent socket serves. */
   async status(): Promise<AgentStatus> {
-    const s = await unixJson<Record<string, any>>(this.checkedSocket(), { opaqueErrors: true, method: "GET", path: "/v1/status" })
+    const s = await unixJson<Record<string, any>>(this.checkedSocket(), { method: "GET", path: "/v1/status" })
     return {
       locked: !!s.locked,
       secrets: s.secrets,
@@ -146,11 +146,11 @@ export class LocalBrokerAgent implements BrokerAgent {
     }
   }
   async listSecrets(): Promise<SecretMeta[]> {
-    const l = await unixJson<Array<Record<string, unknown>> | null>(this.checkedSocket(), { opaqueErrors: true, method: "GET", path: "/v1/secrets" })
+    const l = await unixJson<Array<Record<string, unknown>> | null>(this.checkedSocket(), { method: "GET", path: "/v1/secrets" })
     return (l ?? []).map(toAgentSecretMeta)
   }
   async auditTail(n: number): Promise<AuditLine[]> {
-    return unixJson<AuditLine[]>(this.checkedSocket(), { opaqueErrors: true, method: "GET", path: `/v1/log?n=${Math.min(100, Math.max(1, n | 0))}` })
+    return unixJson<AuditLine[]>(this.checkedSocket(), { method: "GET", path: `/v1/log?n=${Math.min(100, Math.max(1, n | 0))}` })
   }
 }
 

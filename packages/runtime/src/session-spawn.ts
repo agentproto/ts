@@ -456,6 +456,7 @@ import {
   currentSecretSessionProvider,
   holdSecretSession,
   releaseSecretSession,
+  SecretSessionOpenError,
   type SecretSessionProvider,
 } from "./secret-session.js"
 import {
@@ -2758,6 +2759,7 @@ export type SpawnAgentSessionResult =
         | "app_boundary_unenforceable"
         | "secrets_not_enabled"
         | "secrets_unsupported_target"
+        | "secrets_open_failed"
         | "orchestrator_not_enabled"
         | "orchestrator_max_depth_exceeded"
         | "orchestrator_child_quota_exceeded"
@@ -6415,7 +6417,7 @@ async function spawnAgentSessionOnce(
           return grant.env
         },
         err => {
-          throw new Error(`secrets session could not be opened (${err instanceof Error ? err.name : "error"})`)
+          throw new SecretSessionOpenError(err)
         },
       )
       return secretEnvOpening
@@ -7684,7 +7686,7 @@ async function spawnAgentSessionOnce(
     }
     return finish({
       ok: false,
-      code: "agent_spawn_failed",
+      code: err instanceof SecretSessionOpenError ? "secrets_open_failed" : "agent_spawn_failed",
       message: `agent_start: spawn failed — ${
         err instanceof Error ? err.message : String(err)
       }`,

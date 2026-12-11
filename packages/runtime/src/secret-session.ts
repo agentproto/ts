@@ -90,6 +90,14 @@ export function secretSessionProviderFromBroker(broker: BrokerSessionClient): Se
   }
 }
 
+/** Raised by a spawn when the broker refuses to open the session; the message carries no broker text. */
+export class SecretSessionOpenError extends Error {
+  constructor(cause: unknown) {
+    super(`secrets session could not be opened (${cause instanceof Error ? cause.name : "error"})`)
+    this.name = "SecretSessionOpenError"
+  }
+}
+
 let installed: SecretSessionProvider | undefined
 const held = new Map<string, SecretSessionGrant>()
 

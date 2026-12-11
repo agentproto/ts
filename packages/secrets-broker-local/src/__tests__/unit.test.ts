@@ -52,7 +52,7 @@ describe("unix http client", () => {
     await expect(unixJson(sock, { method: "GET", path: "/unlocked-note" })).rejects.toMatchObject({ code: "invalid_argument" })
   })
   it("opaque errors never carry the daemon text", async () => {
-    const e: unknown = await unixJson(sock, { method: "GET", path: "/echo", opaqueErrors: true }).catch((x: unknown) => x)
+    const e: unknown = await unixJson(sock, { method: "GET", path: "/echo" }).catch((x: unknown) => x)
     expect(e).toBeInstanceOf(BrokerError)
     expect(String((e as Error).message)).not.toContain("TEST_CANARY")
   })

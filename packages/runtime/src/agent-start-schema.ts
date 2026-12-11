@@ -103,6 +103,15 @@ export const mcpServerMountsOverrideSchema = z
     })
   })
 
+/** `agent_start.secrets`: blind-secrets session for a local spawn (see `secret-session.ts`). */
+export const secretsInputSchema = z
+  .object({
+    mode: z.literal("blind"),
+    allow: z.array(z.string().min(1)).max(64),
+    allowHosts: z.array(z.string().min(1)).max(64).optional(),
+  })
+  .strict()
+
 export const agentStartInputShape = {
   harness: z
     .string()
@@ -456,17 +465,7 @@ export const agentStartInputShape = {
   )
     .optional()
     .describe(help("resumeFrom")),
-  secrets: jsonTolerant(
-    opaque(
-      z
-        .object({
-          mode: z.literal("blind"),
-          allow: z.array(z.string().min(1)).max(64),
-          allowHosts: z.array(z.string().min(1)).max(64).optional(),
-        })
-        .strict(),
-    ),
-  )
+  secrets: jsonTolerant(opaque(secretsInputSchema))
     .optional()
     .describe(help("secrets")),
   cloud: z
