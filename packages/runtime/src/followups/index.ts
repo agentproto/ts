@@ -35,7 +35,8 @@ export {
   type FollowupSessionTarget,
 } from "./host.js"
 export { createFollowupScheduler, type FollowupScheduler, type FollowupSchedulerOptions } from "./scheduler.js"
-export { wireApprovalProjection, type ApprovalProjection, type ApprovalProjectionOptions } from "./approval-projection.js"
+export { createAgentWakeHost, type AgentWakeHostOptions, type AgentWakeRegistry, type FollowupLauncher } from "./agent-host.js"
+export { DEFAULT_ACT_ON_YES_MS, wireApprovalProjection, type ApprovalProjection, type ApprovalProjectionOptions } from "./approval-projection.js"
 export { registerFollowupTools, type RegisterFollowupToolsOptions } from "./tools.js"
 export {
   DEFAULT_REPRESENT_CONFIG,

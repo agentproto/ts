@@ -25,6 +25,7 @@ import type { ApprovalsEngine } from "../approvals/engine.js"
 import type { ApprovalRecord } from "../approvals/types.js"
 import type { SessionEventBus } from "../session-event-bus.js"
 import type { FollowupLedger } from "./ledger.js"
+import type { FollowUp } from "./types.js"
 import { normalizeAgentId } from "./ledger.js"
 
 export interface ApprovalProjectionOptions {
@@ -36,7 +37,12 @@ export interface ApprovalProjectionOptions {
   agentIdOfSession: (sessionId: string) => string | undefined
   /** The human a projected wait is addressed to. */
   principal?: string
+  /** A yes opens, at once, a commitment for the owning agent: "act on this
+   *  yes" within this many ms. `0` turns it off. Default 24 h. */
+  actOnYesMs?: number
 }
+
+export const DEFAULT_ACT_ON_YES_MS = 24 * 60 * 60 * 1000
 
 export interface ApprovalProjection {
   /** Make the ledger agree with the approvals engine, now. */
@@ -67,6 +73,27 @@ export function wireApprovalProjection(opts: ApprovalProjectionOptions): Approva
     })
   }
 
+  const actOnYesMs = opts.actOnYesMs ?? DEFAULT_ACT_ON_YES_MS
+
+  const openActOnYes = (wait: FollowUp, record: ApprovalRecord): void => {
+    try {
+      ledger.open(
+        {
+          kind: "commitment",
+          owner: wait.owner as string,
+          title: `Act on the yes to: ${record.title}`.slice(0, ledger.limits.titleMax),
+          detail: `Approval ${record.id} (${record.kind}) was approved. Act on it, or close this saying why you did not.`,
+          dedupeKey: `act-on-yes:${record.id}`,
+          links: [{ rel: "approval", ref: record.id }],
+          due: { in: `PT${Math.max(1, Math.round(actOnYesMs / 1000))}S` },
+        },
+        { kind: "host" },
+      )
+    } catch {
+      // a failing commitment never undoes the recorded answer
+    }
+  }
+
   const sync = (approvalId: string): void => {
     const record = approvals.get(approvalId)
     if (!record) return
@@ -75,9 +102,13 @@ export function wireApprovalProjection(opts: ApprovalProjectionOptions): Approva
         ensureWait(record)
         return
       case "approved":
-      case "consumed":
-        ledger.closeFromSubject(approvalId, "answered", `approval ${record.status}`)
+      case "consumed": {
+        // Only the call that actually closes the wait opens the commitment:
+        // `consumed` after `approved` finds it closed and does nothing.
+        const closed = ledger.closeFromSubject(approvalId, "answered", `approval ${record.status}`)
+        if (closed?.owner && actOnYesMs > 0) openActOnYes(closed, record)
         return
+      }
       case "denied":
         ledger.closeFromSubject(approvalId, "declined", "approval denied")
         return

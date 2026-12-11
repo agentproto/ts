@@ -99,6 +99,7 @@ export function createFollowupScheduler(opts: FollowupSchedulerOptions): Followu
 
   const reasonOf = (f: FollowUp, e: TimerEvent): DueReason => {
     if (e.kind === "subject-expired") return "subject-expired"
+    if (e.kind === "answer") return f.outcome === "answered" ? "answered" : "declined"
     if (f.due && "on" in f.due) return f.dueResolvedAt ? "event" : "deadline"
     return "due"
   }
@@ -126,7 +127,7 @@ export function createFollowupScheduler(opts: FollowupSchedulerOptions): Followu
       for (const id of ids) {
         const attempts = ledger.recordDeliveryFailure(id, message)
         if (attempts >= maxAttempts) {
-          ledger.markFired([id], { delivered: false, late })
+          ledger.markFired([id], { delivered: false, late, undelivered: true })
         } else {
           retryAfter.set(id, now() + retryDelayMs * attempts)
         }

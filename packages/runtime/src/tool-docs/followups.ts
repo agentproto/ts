@@ -19,7 +19,7 @@ export const followupsToolDoc = defineToolFamilyDoc({
   ],
   workflow: [
     "Call `followup_open` with `kind: \"commitment\"` and `dueAt` or `dueIn`; keep the returned `id`.",
-    "When the date comes the daemon notifies your agent identity, whichever session is alive (or none).",
+    "When the date comes the daemon notifies your agent identity, whichever session is alive (or none): a live session carrying your operator-assigned label gets a prompt; otherwise the daemon's configured launcher starts a fresh session, and the notice is delivered to it only once it carries that label. A human's answer (yes, no, or no answer before expiry) also reaches you this way, inside the prompt. A yes opens a commitment for you to act on it, 24 h by default.",
     "Call `followup_close` with `outcome: \"kept\"` and at least one `evidence` entry, or `released` / `broken` with a `reason`.",
     "If you truly need more time, call `followup_redate` with a `reason`; the count is bounded per commitment lineage.",
   ],
@@ -54,7 +54,7 @@ export const followupsToolDoc = defineToolFamilyDoc({
         "A relative date is resolved by the daemon clock at opening; you never supply the current time.",
         "Your approvals are recorded as waits by the daemon with no call from you: do not open a wait for an approval.",
         "`owner` and `principal` are operator-only; an agent owns its own follow-ups and cannot choose the human.",
-        "A session without an agent label cannot own a follow-up: the call is refused with `no_agent_identity`.",
+        "A session without an operator-assigned label (set by the operator, never by renaming) cannot own a follow-up: the call is refused with `no_agent_identity`.",
         "At most 50 open follow-ups per agent.",
       ],
     },

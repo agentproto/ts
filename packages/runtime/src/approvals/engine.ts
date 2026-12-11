@@ -102,6 +102,9 @@ export interface ApprovalRequestInput {
   wake?: ApprovalWakeTarget
   /** REACH opt-out or urgency, stored on the record as given. */
   reach?: ApprovalReachOption
+  /** A later session of the same agent identity may consume it. Refused
+   *  (`no_agent_identity`) when the requester has no attested identity. */
+  consumableByAgent?: boolean
   /** The session the request is made on behalf of (a producer app relaying
    *  for the session that called its tool). Honoured only for an operator
    *  requester: a session requester's record always carries its own id, so
@@ -134,6 +137,10 @@ export interface ApprovalsEngineOptions {
    *  cancelled. Also applied to a record already stored without
    *  `expiresAt`: it expires at `requestedAt` + this. */
   defaultTtlMs?: number
+  /** The attested agent identity (label) of a session, from the host's own
+   *  registry, never from a caller. Absent ⇒ no request can be
+   *  `consumableByAgent`. */
+  agentIdOfSession?: (sessionId: string) => string | undefined
 }
 
 export interface ApprovalCancelOptions {
@@ -154,6 +161,11 @@ export interface ApprovalCancelOptions {
 function sameRequester(a: ApprovalRequester, b: ApprovalRequester): boolean {
   if ("sessionId" in a && "sessionId" in b) return a.sessionId === b.sessionId
   return "operator" in a && "operator" in b
+}
+
+const normalizeAgent = (raw: string | undefined): string | undefined => {
+  const v = raw?.trim().toLowerCase()
+  return v ? v : undefined
 }
 
 export interface ApprovalListFilter {
@@ -326,6 +338,13 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   }
 
   const request = (input: ApprovalRequestInput, requester: ApprovalRequester): ApprovalRecord => {
+    // The agent identity is the daemon's attestation of the requesting
+    // session, never a caller-supplied value.
+    const agentId = "sessionId" in requester ? normalizeAgent(opts.agentIdOfSession?.(requester.sessionId)) : undefined
+    if (input.consumableByAgent && !agentId) {
+      throw new ApprovalError("no_agent_identity", "consumableByAgent needs a requesting session that carries an agent identity (label)")
+    }
+    if ("sessionId" in requester) requester = agentId ? { sessionId: requester.sessionId, agentId } : { sessionId: requester.sessionId }
     const id = `apr_${randomUUID().replace(/-/g, "").slice(0, 20)}`
     const requestedChannels =
       input.channels && input.channels.length > 0
@@ -362,6 +381,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       requestedBy: requester,
       ...(originSessionId ? { originSessionId } : {}),
       ...(origin ? { origin } : {}),
+      ...(input.consumableByAgent ? { consumableByAgent: true } : {}),
       ...(input.wake ? { wake: input.wake } : {}),
       ...(input.taskId ? { taskId: input.taskId } : {}),
       ...(input.appId ? { appId: input.appId } : {}),
@@ -556,8 +576,16 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   const consume = (id: string, requester: ApprovalRequester, payload: unknown): ApprovalRecord => {
     const existing = liveGet(id)
     if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
+    // Same caller, or (opt-in) a session whose attested identity is the
+    // requesting agent's. Any other caller, a different agent included, is refused.
+    let viaAgent = false
     if (!sameRequester(existing.requestedBy, requester)) {
-      throw new ApprovalError("not_requester", `approval ${id} was not requested by this caller`)
+      const owner = "sessionId" in existing.requestedBy ? normalizeAgent(existing.requestedBy.agentId) : undefined
+      const caller = "sessionId" in requester ? normalizeAgent(opts.agentIdOfSession?.(requester.sessionId)) : undefined
+      if (!(existing.consumableByAgent && owner && caller === owner)) {
+        throw new ApprovalError("not_requester", `approval ${id} was not requested by this caller`)
+      }
+      viaAgent = true
     }
     if (existing.status === "consumed") {
       throw new ApprovalError("approval_already_consumed", `approval ${id} was already consumed`)
@@ -571,7 +599,12 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (payloadSha256(payload) !== existing.payloadHash) {
       throw new ApprovalError("payload_mismatch", "payload does not match the approved payload")
     }
-    const record: ApprovalRecord = { ...existing, status: "consumed", consumedAt: new Date().toISOString() }
+    const record: ApprovalRecord = {
+      ...existing,
+      status: "consumed",
+      consumedAt: new Date().toISOString(),
+      ...("sessionId" in requester ? { consumedBy: { sessionId: requester.sessionId, viaAgent } } : {}),
+    }
     approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
     emit("approval:consumed", record)

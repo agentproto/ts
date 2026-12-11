@@ -12,7 +12,7 @@
 
 import type { FollowUp } from "./types.js"
 
-export type DueReason = "due" | "deadline" | "event" | "subject-expired"
+export type DueReason = "due" | "deadline" | "event" | "subject-expired" | "answered" | "declined"
 
 export interface DueNoticeItem {
   followup: FollowUp
@@ -35,7 +35,11 @@ export interface DueNotice {
 }
 
 export interface FollowupSessionTarget {
-  sessionId: string
+  /** A live session to prompt. Absent when a fresh one must be launched. */
+  sessionId?: string
+  /** True when no live session carries the identity and the host's launcher
+   *  will start a fresh one with the notice as its first prompt. */
+  launch?: boolean
 }
 
 export interface FollowupHost {
@@ -76,7 +80,12 @@ export function renderDueNoticeText(notice: DueNotice): string {
         lateByMs: item.lateByMs,
         title: f.title,
         ...(f.detail ? { detail: f.detail } : {}),
-        ...(item.reason === "subject-expired" ? { note: "unanswered, subject expired: this is NOT an approval" } : {}),
+        ...(item.reason === "subject-expired"
+          ? { answer: "no answer (sans réponse)", note: "unanswered, subject expired: this is NOT an approval" }
+          : {}),
+        ...(item.reason === "answered" || item.reason === "declined"
+          ? { answer: item.reason === "answered" ? "approved" : "declined", ...(f.closeReason ? { answerNote: f.closeReason } : {}) }
+          : {}),
       }),
     )
   }

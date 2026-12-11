@@ -59,7 +59,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Only `payload` is pinned and hashed: `title` and `preview` are display text and are not covered by the digest, so put everything the action depends on in `payload`.",
         "`payload` is hashed as canonical JSON (object keys sorted, array order kept), so key order does not matter but values and array order do.",
-        "`wake: true` only has an effect when the call comes from a daemon-spawned session; from the operator or an unidentified client it is ignored.",
+        "`wake: true` only has an effect when the call comes from a daemon-spawned session; from the operator or an unidentified client it is ignored. `consumableByAgent: true` lets a LATER session carrying your same operator-assigned label consume the approval once your own session is gone (never another agent); it is refused as `no_agent_identity` when your session has no operator-assigned label.",
         "`reach.urgency` accepts `normal` or `digest` here; `false` makes the daemon send no announcement, so the owner is not told unless they open the card themselves.",
         "A request whose `kind` is the created-tool class gets its title and preview rewritten by the daemon from the tool's files, and is refused when the surface has no workspace.",
       ],
@@ -129,7 +129,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         "The record with `status: \"consumed\"`, or `{ error, message }` with `error` one of `approval_not_found`, `not_requester`, `approval_already_consumed`, `approval_expired`, `approval_not_approved` or `payload_mismatch`.",
       pitfalls: [
         "It succeeds once per approval: a second call returns `approval_already_consumed`, so a retry of the action needs a new request.",
-        "Only the requester may consume: the session that raised it, or the operator for an operator-raised request.",
+        "Only the requester may consume: the session that raised it, or the operator for an operator-raised request. A request raised with `consumableByAgent: true` can also be consumed by a session of the same agent identity; the record then carries `consumedBy: { sessionId, viaAgent }`.",
         "A denied, cancelled or still pending approval is refused as `approval_not_approved`; `approval_expired` is reported for a request that lapsed while still pending. An approved request does not expire.",
         "A payload that hashes differently, even by one value, returns `payload_mismatch` and the approval stays approved and unconsumed.",
         "A tool error does not throw to the model: check the `error` field and do not run the action when it is present.",

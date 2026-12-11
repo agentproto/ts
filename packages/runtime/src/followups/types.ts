@@ -18,7 +18,7 @@ export type FollowupKind = (typeof FOLLOWUP_KINDS)[number]
 export const FOLLOWUP_STATES = ["proposed", "open", "overdue", "escalated", "closed"] as const
 export type FollowupState = (typeof FOLLOWUP_STATES)[number]
 
-export type FollowupFlag = "orphaned" | "late" | "frozen"
+export type FollowupFlag = "orphaned" | "late" | "frozen" | "undelivered"
 
 export type FollowupOpenedBy = "agent" | "host" | "clerk" | "operator"
 

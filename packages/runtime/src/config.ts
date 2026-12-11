@@ -607,6 +607,15 @@ export interface SpawnConfig {
 }
 
 /**
+ * How the daemon starts a fresh session of an agent (by its operator label)
+ * when something comes due or a wait is answered and none is alive.
+ */
+export type FollowupsLauncherConfig =
+  | { type: "mcp_imported_call"; alias: string; toolName: string; args?: Record<string, unknown> }
+  | { type: "command"; command: string; args?: string[]; timeoutMs?: number }
+
+
+/**
  * Provenance policy — the opt-in `gh` PATH shim (`gh-provenance-shim.ts`).
  * Off by default. When `wrapGh` is on, every agent session the daemon spawns
  * gets a shim directory prepended to its PATH so that any `gh pr create` the
@@ -740,6 +749,12 @@ export interface ReachConfig {
  * the host never closes a wait on its own. Read at boot.
  */
 export interface FollowupsConfig {
+  /** Starts a fresh session of an agent when none carrying its operator label
+   *  is alive. Absent: such a notice stays queued and is shown `undelivered`. */
+  launcher?: FollowupsLauncherConfig
+  /** A yes opens a commitment "act on it" for the owning agent, due after
+   *  this many ms. 0 turns it off. Default 86400000 (24 h). */
+  actOnYesMs?: number
   represent?: {
     steps?: string[]
     maxPerDay?: number

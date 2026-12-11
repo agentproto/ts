@@ -309,6 +309,7 @@ function errorStatus(code: ApprovalError["code"]): number {
     case "approval_expired":
       return 409
     case "payload_mismatch":
+    case "no_agent_identity":
       return 400
   }
 }
