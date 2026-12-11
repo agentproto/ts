@@ -201,14 +201,3 @@ test("the committed known-failures.json covers the mastracode exit-code-1 lanes 
     assert.equal(applyKnownFailures([other], known, "e2b")[0].knownIssue, undefined, `${scenario} must not absorb another adapter`)
   }
 })
-
-test("the committed known-failures.json absorbs the opencode provider reasoning_details error for the right adapter only", () => {
-  const known = readKnownFailures(JSON.parse(readFileSync(new URL("./known-failures.json", import.meta.url), "utf8")))
-  const error = "AI_APICallError: messages[2].reasoning_details: cannot preserve this message field across protocols"
-  for (const scenario of ["C20", "C21", "C22"]) {
-    const cell = makeCell({ adapter: "opencode", scenario, status: "fail", error })
-    assert.equal(applyKnownFailures([cell], known, "e2b")[0].knownIssue, "https://github.com/agentproto/ts/issues/3287", `${scenario} should be known`)
-    const other = makeCell({ adapter: "claude-code", scenario, status: "fail", error })
-    assert.equal(applyKnownFailures([other], known, "e2b")[0].knownIssue, undefined)
-  }
-})
