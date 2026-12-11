@@ -660,6 +660,9 @@ steps:
     expect(failed?.status).toBe("failed")
     expect(wf.steps.fetch.calls()).toBe(1)
     expect(wf.steps.parse.calls()).toBe(1)
+    // Persistence is asynchronous: wait for the terminal record to be on disk,
+    // or the fresh runner below can reload a state without the run.
+    await runnerA.flush()
 
     // A fresh runner over the SAME persistPath/runsRoot IS a daemon restart
     // (`loadRuns`) — the original run's record (and its journal file under

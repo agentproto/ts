@@ -345,9 +345,17 @@ describe("conversation host: resume after a daemon restart", () => {
   })
 
   it("continues a one-go conversation that was cancelled, replaying the journal for free", async () => {
-    const { registry, runner, spawned } = setup({ a: { replies: ["a1", "a2", "a3"] }, b: { replies: ["b1"], hangOnTurn: 2 } })
+    const { registry, runner, spawned, prompts } = setup({ a: { replies: ["a1", "a2", "a3"] }, b: { replies: ["b1"], hangOnTurn: 2 } })
     const started = await runner.start({ request: REQUEST({ stop: { maxTurns: 4, turnTimeoutMs: 60_000, totalTimeoutMs: 120_000 } }) })
-    for (let i = 0; i < 200 && (await runner.get(started.conversationId))!.turnsCompleted < 3; i++) await new Promise((r) => setTimeout(r, 25))
+    // Cancel only once seat b has really entered its hanging turn (its 2nd
+    // send). The fake counts turns per model across sessions: cancelling
+    // earlier would leave that hang for the resumed run, which then never ends.
+    for (
+      let i = 0;
+      i < 1200 && ((await runner.get(started.conversationId))!.turnsCompleted < 3 || prompts.filter((x) => x.model === "m-b").length < 2);
+      i++
+    )
+      await new Promise((r) => setTimeout(r, 25))
     const cancelled = await runner.cancel(started.conversationId)
     expect(cancelled?.status).toBe("cancelled")
     expect(cancelled?.turnsCompleted).toBe(3)
