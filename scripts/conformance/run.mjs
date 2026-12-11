@@ -21,7 +21,7 @@
  *                (with big-pickle as a last-resort zero-priced fallback).
  *                No credential: free models take none.
  *   claude-code  claude-haiku-5-5 (switch: claude-sonnet-5-5), CLAUDE_CODE_OAUTH_TOKEN.
- *   mastracode   openrouter/qwen/qwen3-14b (switch: openrouter/qwen/qwen3-coder-30b-a3b-instruct),
+ *   mastracode   openrouter/qwen/qwen3.7-flash (switch: openrouter/qwen/qwen3-coder-30b-a3b-instruct),
  *                OPENROUTER_API_KEY; skipped without it. Cheap open-weight tool-calling models, never Claude.
  * A lane without its credential is reported `skipped`, never run on another key.
  *
@@ -78,9 +78,9 @@ export const OPENCODE_FREE_LADDER = ["opencode/deepseek-v4.1-flash-free", "openc
 // zero-priced id the pinned opencode lists when these drift.
 export const OPENCODE_GO_FREE_LADDER = ["opencode-go/iceman-contributor-free", "opencode-go/subq-savant-1.4-free"]
 export const MASTRACODE_MAX_COST_USD = 1
-// The tool-capable Qwen3 14B route has a 16,384-token output ceiling.
-// Keep the reservation below the 65,536-token request that CI rejected.
-export const MASTRACODE_MODEL = "openrouter/qwen/qwen3-14b"
+// The tool schemas require the long-context Flash endpoint. Bound its
+// OpenRouter output reservation with the conformance preload below.
+export const MASTRACODE_MODEL = "openrouter/qwen/qwen3.7-flash"
 export const MASTRACODE_ALT_MODEL = "openrouter/qwen/qwen3-coder-30b-a3b-instruct"
 const BAD_ANTHROPIC_KEY = "sk-ant-api03-conformance-invalid-key-0000000000000000000000000000000000000000"
 
@@ -219,6 +219,7 @@ export function mastracodeLane(env = {}) {
       "MASTRA_APP_DATA_DIR",
       "MASTRACODE_DISABLE_OBSERVATIONAL_MEMORY",
       "MASTRACODE_DISABLE_TITLE_GENERATION",
+      "NODE_OPTIONS",
     ],
     // Per-session cost cap. mastracode's large system prompt per turn can cross
     // the suite-wide default ($0.25) over a long lane, and the daemon then kills
@@ -457,6 +458,7 @@ async function main() {
     // with their own output budgets, outside the lane's model selection.
     MASTRACODE_DISABLE_OBSERVATIONAL_MEMORY: "1",
     MASTRACODE_DISABLE_TITLE_GENERATION: "1",
+    NODE_OPTIONS: `--import=data:text/javascript;base64,${readFileSync(new URL("./mastracode-openrouter-cap.mjs", import.meta.url)).toString("base64")}`,
     ...(process.env.CLAUDE_CODE_OAUTH_TOKEN ? { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : {}),
     ...(process.env.OPENCODE_GO_API_KEY ? { OPENCODE_GO_API_KEY: process.env.OPENCODE_GO_API_KEY } : {}),
     ...(process.env.OPENROUTER_API_KEY ? { OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY } : {}),
