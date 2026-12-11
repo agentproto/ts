@@ -16,6 +16,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { Grant } from "@agentproto/policy"
 
+import type { ActionGate } from "./action-gate.js"
 import { decide, type Decision } from "./permissions.js"
 import { toolListsAdmit, type ToolLists } from "./tool-subset.js"
 
@@ -91,6 +92,7 @@ export function withToolDenyGate(
   server: McpServer,
   grants: readonly Grant[],
   callerSessionId: string | undefined,
+  actionGate?: ActionGate,
 ): McpServer {
   return new Proxy(server, {
     get(target, prop, receiver) {
@@ -101,7 +103,17 @@ export function withToolDenyGate(
           if (typeof handler === "function") {
             rest[last] = (...args: unknown[]): unknown => {
               const refusal = toolDenyRefusal(grants, name, callerSessionId)
-              return refusal ? toolDeniedResult(refusal) : (handler as (...a: unknown[]) => unknown)(...args)
+              const action = actionGate?.decide({
+                site: "native",
+                tool: `agentproto/${name}`,
+                callerSessionId,
+                grantRefusal: refusal?.reason,
+              })
+              if (refusal) return toolDeniedResult(refusal)
+              if (action?.verdict === "deny") {
+                return toolDeniedResult({ tool: `agentproto/${name}`, rule: "unclassified-action", reason: action.reason ?? "unclassified action" })
+              }
+              return (handler as (...a: unknown[]) => unknown)(...args)
             }
           }
           return (target[prop] as unknown as (n: string, ...r: unknown[]) => unknown).call(target, name, ...rest)

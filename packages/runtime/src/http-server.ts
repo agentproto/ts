@@ -20,6 +20,7 @@
  * tool calls become a real use case.
  */
 
+import { readActionReport, resolveActionGateMode } from "./action-gate.js"
 import { agentprotoHome } from "./agentproto-home.js"
 import { execFile } from "node:child_process"
 import "./sentinel-platform.js"
@@ -11169,6 +11170,18 @@ async function handlePermissions(
   const json = (status: number, body: unknown): void => {
     res.writeHead(status, { "content-type": "application/json" })
     res.end(JSON.stringify(body))
+  }
+
+  if (path === "/action-decisions" && req.method === "GET") {
+    // Read-only report of the action gate's journal (`would_deny` / `deny` entries).
+    const reqUrl = req.url ?? ""
+    const qs = new URLSearchParams(reqUrl.includes("?") ? reqUrl.slice(reqUrl.indexOf("?") + 1) : "")
+    const windowMs = Number(qs.get("windowMs") ?? 24 * 3600 * 1000)
+    json(200, {
+      mode: resolveActionGateMode(),
+      ...readActionReport(Number.isFinite(windowMs) && windowMs > 0 ? windowMs : 24 * 3600 * 1000),
+    })
+    return true
   }
 
   if (path === "/permissions" && req.method === "GET") {

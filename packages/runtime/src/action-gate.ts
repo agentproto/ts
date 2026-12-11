@@ -1,0 +1,247 @@
+/**
+ * One authoritative decision at the point where a tool is actually called.
+ *
+ * Three sites call {@link ActionGate.decide}: the built-in tools
+ * (`tool-deny-gate.ts`, site `native`), the imported MCP tools
+ * (`imported-call-gate.ts`, site `imported`) and the app tools
+ * (`app-tool-approval.ts`, site `app`). They keep their own checks (deny
+ * grants, hooks, approval classes); this module adds the question none of them
+ * asks: "is this call a classified action, and does it have an effect?".
+ *
+ * Registry. A tool declares the action it performs and its effect class:
+ * `none` (no effect), `effect` (has an effect) or `always-ask` (has an effect
+ * and always needs a decision). The registry is the single declaration point;
+ * imported tools and apps extend it through {@link ActionRegistry.declare}.
+ *
+ * Verdicts. `allow`, `ask` (the call has an effect and needs an explicit
+ * decision) or `deny`. An effectful call with no declaration is
+ * UNCLASSIFIED and is denied by the rule below, with a reason saying so.
+ * There is no mandate and no ceiling here (later steps).
+ *
+ * Mode. `observe` (default) never changes what a site does: a call that
+ * `enforce` would refuse is recorded as `would_deny` in a JSONL journal and
+ * passes. `enforce` makes the same decision blocking. Nothing enables
+ * `enforce` by default; `AGENTPROTO_ACTION_GATE=enforce` is the switch.
+ */
+
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+
+import { agentprotoHome } from "./agentproto-home.js"
+
+export type ActionEffect = "none" | "effect" | "always-ask"
+export type ActionGateMode = "observe" | "enforce"
+export type ActionSite = "native" | "imported" | "app"
+export type ActionVerdict = "allow" | "ask" | "deny"
+
+export interface ActionDeclaration {
+  /** Qualified tool id: `agentproto/<name>`, `<alias>/<tool>` or `app:<appId>/<toolId>`.
+   *  A trailing `*` matches a prefix (`mail/*`). The exact id wins over a prefix. */
+  tool: string
+  /** The action performed, e.g. `mail:send`. */
+  action: string
+  effect: ActionEffect
+}
+
+export class ActionRegistry {
+  private readonly exact = new Map<string, ActionDeclaration>()
+  private readonly prefixes: ActionDeclaration[] = []
+
+  declare(decl: ActionDeclaration): this {
+    if (decl.tool.endsWith("*")) {
+      const i = this.prefixes.findIndex(p => p.tool === decl.tool)
+      if (i >= 0) this.prefixes[i] = decl
+      else this.prefixes.push(decl)
+    } else {
+      this.exact.set(decl.tool, decl)
+    }
+    return this
+  }
+
+  lookup(tool: string): ActionDeclaration | undefined {
+    const hit = this.exact.get(tool)
+    if (hit) return hit
+    let best: ActionDeclaration | undefined
+    for (const p of this.prefixes) {
+      if (tool.startsWith(p.tool.slice(0, -1)) && (!best || p.tool.length > best.tool.length)) best = p
+    }
+    return best
+  }
+
+  list(): ActionDeclaration[] {
+    return [...this.exact.values(), ...this.prefixes]
+  }
+}
+
+export interface ActionDecisionInput {
+  site: ActionSite
+  /** Qualified tool id (see {@link ActionDeclaration.tool}). */
+  tool: string
+  callerSessionId?: string | undefined
+  /** Refusal already computed by the site's own deny grants; always blocks. */
+  grantRefusal?: string | undefined
+  /** App tools only: the tool's own `mutates` list, used when it is not declared. */
+  mutates?: readonly string[] | undefined
+}
+
+export interface ActionDecision {
+  /** The verdict the site must apply. In `observe`, never `deny` for an unclassified call. */
+  verdict: ActionVerdict
+  reason?: string
+  /** Why the call is refused or would be: `grant` | `unclassified`. */
+  source?: "grant" | "unclassified"
+  action?: string
+  effect?: ActionEffect | "unclassified"
+  mode: ActionGateMode
+  /** True when `observe` let through a call `enforce` would refuse. */
+  wouldDeny: boolean
+}
+
+export interface ActionJournalEntry {
+  t: string
+  kind: "would_deny" | "deny"
+  site: ActionSite
+  tool: string
+  session?: string
+  action?: string
+  effect?: string
+  reason: string
+  mode: ActionGateMode
+}
+
+export interface ActionJournal {
+  append(entry: ActionJournalEntry): void
+}
+
+export function defaultActionJournalPath(): string {
+  return join(agentprotoHome(), "action-decisions.jsonl")
+}
+
+export function createFileActionJournal(path = defaultActionJournalPath()): ActionJournal {
+  return {
+    append(entry) {
+      try {
+        mkdirSync(dirname(path), { recursive: true })
+        appendFileSync(path, `${JSON.stringify(entry)}\n`)
+      } catch {
+        // The journal never breaks a tool call.
+      }
+    },
+  }
+}
+
+export interface ActionGate {
+  readonly mode: ActionGateMode
+  readonly registry: ActionRegistry
+  decide(input: ActionDecisionInput): ActionDecision
+}
+
+export function resolveActionGateMode(env: NodeJS.ProcessEnv = process.env): ActionGateMode {
+  return env.AGENTPROTO_ACTION_GATE?.trim().toLowerCase() === "enforce" ? "enforce" : "observe"
+}
+
+export function createActionGate(
+  opts: { mode?: ActionGateMode; registry?: ActionRegistry; journal?: ActionJournal; now?: () => Date } = {},
+): ActionGate {
+  const mode = opts.mode ?? resolveActionGateMode()
+  const registry = opts.registry ?? new ActionRegistry()
+  const journal = opts.journal
+  const now = opts.now ?? (() => new Date())
+
+  const record = (kind: ActionJournalEntry["kind"], input: ActionDecisionInput, d: ActionDecision): void => {
+    journal?.append({
+      t: now().toISOString(),
+      kind,
+      site: input.site,
+      tool: input.tool,
+      ...(input.callerSessionId ? { session: input.callerSessionId } : {}),
+      ...(d.action ? { action: d.action } : {}),
+      ...(d.effect ? { effect: d.effect } : {}),
+      reason: d.reason ?? "",
+      mode,
+    })
+  }
+
+  return {
+    mode,
+    registry,
+    decide(input) {
+      if (input.grantRefusal) {
+        // An explicit deny grant is refused in both modes, as before.
+        const d: ActionDecision = { verdict: "deny", reason: input.grantRefusal, source: "grant", mode, wouldDeny: false }
+        record("deny", input, d)
+        return d
+      }
+      const decl = registry.lookup(input.tool)
+      if (decl) {
+        if (decl.effect === "none") return { verdict: "allow", action: decl.action, effect: "none", mode, wouldDeny: false }
+        return { verdict: "ask", action: decl.action, effect: decl.effect, mode, wouldDeny: false }
+      }
+      // Undeclared. An app tool that lists no `mutates` is classified as no effect by its own manifest.
+      if (input.site === "app" && input.mutates && input.mutates.length === 0) {
+        return { verdict: "allow", effect: "none", mode, wouldDeny: false }
+      }
+      const reason = `${input.tool} is an unclassified action: no action is declared for it (site ${input.site})`
+      const d: ActionDecision = { verdict: "deny", reason, source: "unclassified", effect: "unclassified", mode, wouldDeny: true }
+      if (mode === "enforce") {
+        record("deny", input, d)
+        return { ...d, wouldDeny: false }
+      }
+      record("would_deny", input, d)
+      return { ...d, verdict: "allow" }
+    },
+  }
+}
+
+let installed: ActionGate | undefined
+
+/** Install the daemon's gate (app tools, which have no options path, read it). Undefined = none. */
+export function installActionGate(gate: ActionGate | undefined): void {
+  installed = gate
+}
+
+export function installedActionGate(): ActionGate | undefined {
+  return installed
+}
+
+export interface ActionReport {
+  windowMs: number
+  total: number
+  byKind: Record<string, number>
+  bySite: Record<string, number>
+  byTool: Record<string, number>
+  recent: ActionJournalEntry[]
+}
+
+/** Fold the journal's lines of the last `windowMs` into a report. Tolerant of torn lines. */
+export function aggregateActionJournal(text: string, windowMs: number, now = Date.now()): ActionReport {
+  const report: ActionReport = { windowMs, total: 0, byKind: {}, bySite: {}, byTool: {}, recent: [] }
+  for (const line of text.split("\n")) {
+    if (!line) continue
+    let e: ActionJournalEntry
+    try {
+      e = JSON.parse(line) as ActionJournalEntry
+    } catch {
+      continue
+    }
+    const at = Date.parse(e.t)
+    if (typeof e.tool !== "string" || typeof e.kind !== "string" || !Number.isFinite(at) || at < now - windowMs) continue
+    report.total++
+    report.byKind[e.kind] = (report.byKind[e.kind] ?? 0) + 1
+    report.bySite[e.site] = (report.bySite[e.site] ?? 0) + 1
+    report.byTool[e.tool] = (report.byTool[e.tool] ?? 0) + 1
+    report.recent.push(e)
+  }
+  report.recent = report.recent.slice(-50)
+  return report
+}
+
+export function readActionReport(windowMs: number, opts: { path?: string; now?: number } = {}): ActionReport {
+  let text = ""
+  try {
+    text = readFileSync(opts.path ?? defaultActionJournalPath(), "utf8")
+  } catch {
+    // no journal yet
+  }
+  return aggregateActionJournal(text, windowMs, opts.now)
+}
