@@ -9,6 +9,13 @@
  * Usage:
  *   agentproto mcp-bridge [--surface approval-cards]
  *   agentproto mcp-bridge --import <alias|importId>
+ *   agentproto mcp-bridge --ensure-daemon
+ *
+ * `--ensure-daemon`: the bridge still answers `initialize` before the daemon
+ * is up; in addition, when `GET /health` fails it launches `agentproto daemon
+ * start` once (detached, machine-wide lock, never a second daemon on a port
+ * held by a healthy one) while the usual background retries go on. Not used
+ * by `probeMcpBridge`.
  *
  * `--surface <name>` sets `?surface=<name>` on the daemon URL (the default
  * one or AGENTPROTO_MCP_URL; any other query parameter in it is kept). Only
@@ -61,6 +68,7 @@ import {
 } from "./mcp-bridge.logic.js"
 import { forwardBridgeTool } from "./mcp-bridge-call.js"
 import { DaemonUpstream, readyTimeoutMs } from "./mcp-bridge-upstream.js"
+import { daemonBaseOf, ensureDaemon } from "./ensure-daemon.js"
 
 /**
  * Parse the flags, resolve the daemon URL and log the startup lines shared by
@@ -97,6 +105,7 @@ async function prepareBridge(args: readonly string[]): Promise<DaemonUpstream | 
     sessionHeaders,
     readyTimeoutMs(process.env),
     line => process.stderr.write(`${line}\n`),
+    args.includes("--ensure-daemon") ? () => ensureForBridge(url) : undefined,
   )
 }
 
@@ -182,6 +191,12 @@ export async function runMcpBridge(args: readonly string[]): Promise<number> {
   await new Promise<never>(() => {})
   // Unreachable — satisfies TS strict return check (Promise<never> never resolves).
   return 0
+}
+
+async function ensureForBridge(url: string): Promise<void> {
+  const res = await ensureDaemon(daemonBaseOf(url))
+  if (res.ok && res.launched) process.stderr.write("agentproto mcp-bridge: daemon was down, started it\n")
+  else if (!res.ok) process.stderr.write(`agentproto mcp-bridge: ${res.message}\n`)
 }
 
 async function resolveDefaultUrl(): Promise<string> {
