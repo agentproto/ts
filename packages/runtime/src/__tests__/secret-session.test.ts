@@ -8,6 +8,7 @@ import {
   type BrokerSessionClient,
 } from "../secret-session.js"
 import { agentStartInputSchema } from "../agent-start-schema.js"
+import { LocalBroker } from "@agentproto/secrets-broker-local"
 
 const FAKE = "sk_test_FAKEFAKEFAKEFAKEFAKE"
 
@@ -71,5 +72,14 @@ describe("agent_start secrets field", () => {
     expect(agentStartInputSchema.safeParse({ harness: "x", secrets: { mode: "blind", allow: ["a"] } }).success).toBe(true)
     expect(agentStartInputSchema.safeParse({ harness: "x", secrets: { mode: "reveal", allow: ["a"] } }).success).toBe(false)
     expect(agentStartInputSchema.safeParse({ harness: "x", secrets: { mode: "blind", allow: ["a"], value: "x" } }).success).toBe(false)
+  })
+})
+
+describe("adapter drift guard", () => {
+  it("the local broker adapter still satisfies the structural client the daemon casts it to", () => {
+    // Compile-time check (tsc --noEmit): a signature drift in the adapter fails type-checking here.
+    type Adapter = new (o: { stateDir: string }) => BrokerSessionClient
+    const ctor: Adapter = LocalBroker
+    expect(typeof ctor).toBe("function")
   })
 })
