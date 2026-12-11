@@ -422,6 +422,14 @@ import { registerApprovalTools } from "./approvals/tools.js"
 import { buildApprovalCardsServer } from "./approvals/card-surface.js"
 import { wireSupervisorNotify } from "./supervisor-notify.js"
 import { wireApprovalWake } from "./approvals/wake.js"
+import {
+  createFollowupLedger,
+  createFollowupScheduler,
+  normalizeAgentId as normalizeFollowupAgentId,
+  registerFollowupTools,
+  wireApprovalProjection,
+  type FollowupLedger,
+} from "./followups/index.js"
 import { normalizeTrustedSenders } from "./desktop-trusted-senders.js"
 import { createInboundWatcher } from "./inbound-watcher.js"
 import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS } from "./cron-scheduler.js"
@@ -4329,6 +4337,46 @@ export async function createGateway(
   // supervisor-notify.ts's header doc for the full contract.
   wireSupervisorNotify({ registry: sessions, sessionEvents })
   wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id) })
+  // Follow-up ledger (followups/): durable commitments and waits owned by an
+  // agent identity. Every pending approval is projected as a wait with no
+  // action from the agent, and the ledger arms its own timers (due dates,
+  // approval expiry) from its records, so they survive a restart. Waking the
+  // agent is a host extension point that is inert for now (`FollowupHost`).
+  // Same hermetic rule as the approvals engine: a `persist:false` gateway
+  // writes to a throwaway dir, never to `~/.agentproto/followups`.
+  let followupLedger: FollowupLedger | undefined
+  let disposeFollowups: () => void = () => {}
+  try {
+    const ledger = createFollowupLedger({
+      ...(persist ? {} : { homeDir: mkdtempSync(join(tmpdir(), "agentproto-followups-")) }),
+    })
+    const projection = wireApprovalProjection({
+      ledger,
+      approvals: approvalsEngine,
+      sessionEvents,
+      agentIdOfSession: id => {
+        const d = sessions.get(id)
+        return normalizeFollowupAgentId(d?.operatorLabel ?? d?.label)
+      },
+    })
+    projection.reconcile()
+    const scheduler = createFollowupScheduler({
+      ledger,
+      touchSubject: subject => {
+        if (subject.kind === "approval") projection.sync(subject.ref)
+      },
+    })
+    void scheduler.start().catch(() => {})
+    followupLedger = ledger
+    disposeFollowups = () => {
+      scheduler.stop()
+      projection.dispose()
+    }
+  } catch (err) {
+    // A ledger this daemon must not touch (written by a newer version, or
+    // unreadable) disables the follow-up tools rather than the daemon.
+    console.warn(`[followups] ledger not available (${err instanceof Error ? err.message : String(err)}); followup_* tools are disabled`)
+  }
   // `mcp:degraded`: a session that ended a turn without its harness ever
   // loading (or while it failed to load) the daemon's own `/mcp` tools.
   wireMcpDegradedWarnings({
@@ -5158,6 +5206,16 @@ export async function createGateway(
       engine: approvalsEngine,
       workspace,
       ...(callerSessionId ? { callerSessionId } : {}),
+    })
+    // Follow-ups: an agent may open, read, close with evidence and re-date
+    // within the bound; it has no path to answer a wait for its human.
+    registerFollowupTools(server, {
+      ...(followupLedger ? { ledger: followupLedger } : {}),
+      ...(callerSessionId ? { callerSessionId } : {}),
+      resolveAgentId: id => {
+        const d = sessionsRef?.get(id)
+        return d?.operatorLabel ?? d?.label
+      },
     })
     // reach_send: tell the owner something through the REACH route.
     registerReachTools(server, {
@@ -6974,6 +7032,8 @@ export async function createGateway(
       bureauApprovals.dispose()
       // Clear the approvals engine's pending `approval_wait` timers.
       approvalsEngine.dispose()
+      // Stop the follow-up timers and the approval projection.
+      disposeFollowups()
       // On-demand app services: the host's listener dies with this daemon, so
       // a process it started would be unreachable and never stopped. Close
       // the listeners and kill the processes (a keep-alive service is left to

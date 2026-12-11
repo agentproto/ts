@@ -16,6 +16,7 @@ import { accountHealthToolDoc } from "./account-health.js"
 import { accountSlotsToolDoc } from "./account-slots.js"
 import { branchGcToolDoc } from "./branch-gc.js"
 import { approvalsToolDoc } from "./approvals.js"
+import { followupsToolDoc } from "./followups.js"
 import { agentToolDoc } from "./agent.js"
 import { appDataToolDoc, appToolDoc, appUiToolDoc } from "./app.js"
 import { browserToolDoc } from "./browser.js"
@@ -111,6 +112,7 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   accountSlotsToolDoc,
   branchGcToolDoc,
   approvalsToolDoc,
+  followupsToolDoc,
   agentToolDoc,
   desktopToolDoc,
   devicesToolDoc,
