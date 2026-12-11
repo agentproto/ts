@@ -6,9 +6,6 @@ name: Bootstrap installer (macOS, no Homebrew)
 # numbers are a lower bound for a real first-time machine (datacenter network,
 # warm runner image).
 on:
-  pull_request: # TEMPORARY: first run before the file exists on main (dispatch needs it there); removed before merge
-    paths:
-      - ".github/workflows/bootstrap-macos.yml"
   workflow_dispatch:
     inputs:
       cli_spec:
