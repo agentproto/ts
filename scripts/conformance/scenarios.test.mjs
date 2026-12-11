@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { closure } from "./bundle.mjs"
 import { OPENCODE_FREE_LADDER, freeLadder, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
+import { firstErrorLine } from "./contract.mjs"
 import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
 
 const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
@@ -76,6 +77,14 @@ test("C22: an answered follow-up passes even if an earlier turn in the window er
   const timeout = steeringVerdict({ ...summarizeTurn([]), timedOut: true, turnEnds: [] }, { sent: true, marker: "ORCA-1", declaredSteering: false })
   assert.equal(timeout.status, "fail")
   assert.match(timeout.error, /follow-up was not answered within 240s/)
+})
+
+test("a structured provider error takes precedence over stderr download progress", () => {
+  const turn = summarizeTurn([{
+    kind: "error",
+    error: { message: "No available endpoints", data: { stderr: "Downloading embedding model..." } },
+  }])
+  assert.equal(firstErrorLine(turn.errors), "Error: No available endpoints")
 })
 
 test("a print arm's own stderr leads the error text, not the bare exit code", () => {
