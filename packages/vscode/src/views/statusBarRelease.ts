@@ -65,6 +65,17 @@ export function registerReleaseStatusBar(
         ctx,
         ttlMs: releaseTtlMs(getReleaseCheckIntervalMin()),
         refresh: () => void refresh(),
+        readDaemon: async () => {
+          try {
+            const h = await client.health()
+            return {
+              version: typeof h.version === "string" && h.version ? h.version : null,
+              entry: typeof h.entry === "string" && h.entry ? h.entry : null,
+            }
+          } catch {
+            return null
+          }
+        },
       },
       {
         localVersion: view.localVersion,

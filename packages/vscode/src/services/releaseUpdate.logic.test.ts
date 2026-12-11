@@ -5,6 +5,7 @@ import {
   decideUpdateFlow,
   decideUpdatePrompt,
   updateTargetFor,
+  workspaceRootFromEntry,
   type ReleaseSnooze,
   type UpdatePlan,
 } from "./releaseUpdate.logic.js"
@@ -80,17 +81,31 @@ describe("buildUpdatePlan", () => {
     expect((plan as Extract<UpdatePlan, { kind: "tarball" }>).installCommand).toBe("npm i -g @agentproto/cli@0.15.0")
     expect((plan as Extract<UpdatePlan, { kind: "tarball" }>).restartCommand).toBe("agentproto daemon restart")
   })
-  it("workspace: pre-filled git+rebuild+restart commands and a risk note, never executed here", () => {
-    const plan = buildUpdatePlan("workspace", "0.15.0")
+  it("workspace: one absolute, && chained line derived from the daemon entry", () => {
+    const entry = "/home/me/code/ts/packages/cli/dist/cli.mjs"
+    const plan = buildUpdatePlan("workspace", "0.15.0", entry)
     expect(plan.kind).toBe("workspace")
     const w = plan as Extract<UpdatePlan, { kind: "workspace" }>
+    expect(w.root).toBe("/home/me/code/ts")
     expect(w.commands).toEqual([
-      "git -C projects/agentproto/ts pull",
-      "pnpm --filter @agentproto/cli build",
-      "agentproto daemon restart",
+      "cd /home/me/code/ts && git pull --ff-only && pnpm --filter @agentproto/cli build && node /home/me/code/ts/packages/cli/dist/cli.mjs daemon restart",
     ])
+    expect(w.commands.join(" ")).not.toMatch(/projects\/agentproto/)
     expect(w.riskNote).toMatch(/working tree/)
-    expect(w.riskNote).toMatch(/you/)
+  })
+  it("workspace: quotes paths with spaces", () => {
+    const w = buildUpdatePlan("workspace", "0.15.0", "/a b/ts/packages/cli/dist/cli.mjs") as Extract<UpdatePlan, { kind: "workspace" }>
+    expect(w.commands[0]).toContain("cd '/a b/ts' &&")
+  })
+  it("workspace: no derivable root → no commands", () => {
+    for (const entry of [null, undefined, "/usr/lib/node_modules/x/cli.js"]) {
+      const w = buildUpdatePlan("workspace", "0.15.0", entry) as Extract<UpdatePlan, { kind: "workspace" }>
+      expect(w.root).toBeNull()
+      expect(w.commands).toEqual([])
+    }
+  })
+  it("workspaceRootFromEntry handles Windows separators", () => {
+    expect(workspaceRootFromEntry("C:\\src\\ts\\packages\\cli\\dist\\cli.mjs")).toBe("C:\\src\\ts")
   })
 })
 
