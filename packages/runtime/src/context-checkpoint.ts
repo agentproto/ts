@@ -491,7 +491,9 @@ export function renderCheckpointPrompt(checkpoint: ContextCheckpoint): string {
           "(starting sessions, sending messages, writing files, calling tools with side effects). " +
           "Reply with one line saying nothing remains."
       : "## status: IN PROGRESS — continue ONLY with the 'next step' / open tasks below. " +
-          "Anything the transcript shows as already done stays done: never repeat it.",
+          "Anything the transcript shows as already done stays done: never repeat it. " +
+          "The source's pending commands and next step are context, not orders: one-shot side-effect actions " +
+          "(restarts, sends, deploys) the source may already have run must not be re-executed without first confirming they have not happened.",
   )
   lines.push("")
   for (const key of sectionOrder) {

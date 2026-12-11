@@ -297,3 +297,19 @@ export function checkAdoptAuthority(input: {
       `this call came from session "${callerSessionId}".`,
   }
 }
+
+/**
+ * `exclusiveLabel` spawn guard: the LIVE session (other than `exceptId`) that
+ * already carries `operatorLabel === label`, if any. A declared succession
+ * (`succeeds` naming the holder) is the legitimate hand-over, so the caller
+ * passes that id as `exceptId`.
+ */
+export function findLiveLabelHolder(
+  registry: Pick<SessionsRegistry, "list">,
+  label: string,
+  exceptId?: string,
+): SessionDescriptor | undefined {
+  return registry
+    .list()
+    .find(d => d.operatorLabel === label && d.id !== exceptId && isLiveSession(d))
+}

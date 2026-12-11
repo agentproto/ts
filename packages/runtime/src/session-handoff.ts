@@ -272,6 +272,19 @@ export async function performSessionHandoff(
   handOverOrchestratorScopes(registry, prev.id, to)
   if (deps.rearmCrons) result.rearmedCrons = deps.rearmCrons(prev.id, to)
 
+  if (input.closeSource === false) {
+    // The source stays live, so the operatorLabel moves to the successor:
+    // two live sessions must never share it (`label:` addressing would be
+    // ambiguous).
+    if (prev.operatorLabel && registry.get(to)?.operatorLabel === prev.operatorLabel) {
+      try {
+        registry.setOperatorLabel(prev.id, undefined)
+        warnings.push(`operatorLabel "${prev.operatorLabel}" moved to ${to}; the live source ${prev.id} no longer carries it.`)
+      } catch {
+        // best effort
+      }
+    }
+  }
   if (input.closeSource !== false) {
     if (selfHandoff) {
       // The caller IS the source: closing it now would kill the very call

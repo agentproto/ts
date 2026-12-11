@@ -80,7 +80,7 @@ import type { UIMessageChunk } from "ai"
 import type { AgentprotoRawTranscriptRecord } from "@agentproto/transcript-fixtures"
 import type { ConversationStore } from "./conversations.js"
 import { isValidAppEmbedToken } from "./embed-tokens.js"
-import { checkSuccessorDeclaration, handoverLineage } from "./lineage-handover.js"
+import { checkSuccessorDeclaration, findLiveLabelHolder, handoverLineage } from "./lineage-handover.js"
 import { promptCallerLabel } from "./session-owner.js"
 import type { HeartbeatRunner } from "./heartbeat.js"
 import type { RuntimeEvents, RuntimeEvent } from "./events.js"
@@ -6665,6 +6665,22 @@ async function handleSessions(
         return true
       }
     }
+    // Opt-in `exclusiveLabel` (HTTP twin of `agent_start.exclusiveLabel`).
+    const exclusiveLabelBody = b.exclusiveLabel === true || b.exclusiveLabel === "true"
+    const exclusiveLabelValue = typeof b.label === "string" ? b.label.trim() : ""
+    if (exclusiveLabelBody && exclusiveLabelValue) {
+      const holder = findLiveLabelHolder(registry, exclusiveLabelValue, succeedsFrom?.id)
+      if (holder) {
+        json(409, {
+          error: "label_in_use",
+          holderSessionId: holder.id,
+          message:
+            `live session "${holder.id}" already carries the operatorLabel "${exclusiveLabelValue}". ` +
+            "Pass `succeeds` naming it to take the label over, or pick another label.",
+        })
+        return true
+      }
+    }
     const spawnArgs = buildSpawnSessionHttpArgs(b, adapter, preset, sessionPresets)
     // The session a valid session token on THIS request was minted for (header only, never the body).
     const callerCredentialSessionId = resolveCredentialSessionIdFor?.(req)
@@ -6750,6 +6766,13 @@ async function handleSessions(
         })
       } catch (err) {
         lineageHandoverWarning = `lineage handover failed: ${err instanceof Error ? err.message : String(err)}`
+      }
+      if (exclusiveLabelBody && exclusiveLabelValue && succeedsFrom.operatorLabel === exclusiveLabelValue) {
+        try {
+          registry.setOperatorLabel(succeedsFrom.id, undefined)
+        } catch {
+          // best-effort
+        }
       }
     }
     json(201, {

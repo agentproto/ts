@@ -144,3 +144,30 @@ describe("healRestartParent", () => {
     expect(healRestartParent(reg, reg.get(kid.id)!).parentSessionId).toBe(a.id)
   })
 })
+
+describe("exclusive operatorLabel", () => {
+  it("findLiveLabelHolder finds a live holder, skips the declared predecessor and dead rows", async () => {
+    const { findLiveLabelHolder } = await import("../lineage-handover.js")
+    const reg = createSessionsRegistry({ persist: false })
+    const a = spawn(reg, "a")
+    reg.setOperatorLabel(a.id, "X")
+    expect(findLiveLabelHolder(reg, "X")?.id).toBe(a.id)
+    expect(findLiveLabelHolder(reg, "X", a.id)).toBeUndefined()
+    expect(findLiveLabelHolder(reg, "Y")).toBeUndefined()
+    reg.kill(a.id, undefined, "daemon-restart")
+    expect(findLiveLabelHolder(reg, "X")).toBeUndefined()
+  })
+
+  it("the structured handoff prompt warns against re-running one-shot side effects", async () => {
+    const { renderCheckpointPrompt } = await import("../context-checkpoint.js")
+    const text = renderCheckpointPrompt({
+      checkpointId: "c",
+      sourceSessionId: "s",
+      contextPct: 50,
+      originalTranscriptPath: "/t",
+      sections: { nextStep: "do it" },
+      recentDigest: "d",
+    } as never)
+    expect(text).toContain("must not be re-executed without first confirming")
+  })
+})
