@@ -4,7 +4,7 @@ import { existsSync, realpathSync } from "node:fs"
 // headless CLI has no output-budget flag, so cap the JSON request where its
 // OpenRouter SDK hands it to fetch. Other processes and endpoints are untouched.
 const openRouterChatUrl = "https://openrouter.ai/api/v1/chat/completions"
-const outputTokenLimit = 8192
+const outputTokenLimit = 4096
 
 export function capOpenRouterOutput(fetch) {
   return (input, init) => {

@@ -140,9 +140,9 @@ test("MastraCode caps only OpenRouter chat POSTs and preserves smaller limits", 
   const chat = "https://openrouter.ai/api/v1/chat/completions"
   assert.deepEqual(fetch(chat, post({ model: "qwen/qwen3.7-flash" })), {
     model: "qwen/qwen3.7-flash",
-    max_tokens: 8192,
+    max_tokens: 4096,
   })
-  assert.equal(fetch(chat, post({ max_tokens: 65536 })).max_tokens, 8192)
+  assert.equal(fetch(chat, post({ max_tokens: 65536 })).max_tokens, 4096)
   assert.equal(fetch(chat, post({ max_tokens: 128 })).max_tokens, 128)
   assert.equal(fetch("https://example.test/chat/completions", post({ max_tokens: 65536 })).max_tokens, 65536)
 })
