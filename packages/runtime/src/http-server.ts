@@ -7263,6 +7263,13 @@ code { color: #9ad; }
   //                             turns finish. No-op on an idle session.
   //                             Default false — omitted reproduces the
   //                             busy rejection byte-for-byte.
+  //   - dedupeKey             → retry-safe admission key (1-200 chars,
+  //                             `?wait=false` arm): a second POST with the
+  //                             same key inside 24 h is answered 202 with
+  //                             `delivery: "duplicate"` and nothing is
+  //                             delivered or queued, so a client that lost
+  //                             the first reply can resend without running
+  //                             the prompt twice.
   //   - force                 → only meaningful alongside `queue`:
   //                             insert at the FRONT of the FIFO instead
   //                             of the back, jumping everything already
@@ -7290,6 +7297,15 @@ code { color: #9ad; }
     const queue = (body as { queue?: unknown } | null)?.queue === true
     const force = (body as { force?: unknown } | null)?.force === true
     const forceResume = (body as { forceResume?: unknown } | null)?.forceResume === true
+    const rawDedupeKey = (body as { dedupeKey?: unknown } | null)?.dedupeKey
+    const dedupeKey = typeof rawDedupeKey === "string" ? rawDedupeKey.trim() : undefined
+    if (rawDedupeKey !== undefined && (dedupeKey === undefined || dedupeKey.length < 1 || dedupeKey.length > 200)) {
+      json(400, {
+        error: "invalid_dedupe_key",
+        message: "Body `dedupeKey` must be a string of 1 to 200 characters.",
+      })
+      return true
+    }
     const validPrompt =
       (typeof prompt === "string" && prompt.length > 0) ||
       (Array.isArray(prompt) &&
@@ -7335,6 +7351,7 @@ code { color: #9ad; }
           force,
           queueId,
           origin: "user",
+          ...(dedupeKey !== undefined ? { dedupeKey } : {}),
           ...(forceResume ? { forceResume: true } : {}),
           ...(queue && !force ? { steer: true } : {}),
         })
