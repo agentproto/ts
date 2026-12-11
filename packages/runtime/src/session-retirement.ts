@@ -141,6 +141,10 @@ export function retireSession(
   // `continuedTo` pointer. Only reached by a caller already authorized to
   // retire (the operator route). Dead-but-resumable children move as well:
   // they were typically killed by the same event and get restarted later.
+  // Note: `handoverLineage` also lets a ROOT successor take the retired row's
+  // slot under its parent (the same shape as `agent_start.succeeds`), so
+  // retiring a child in favor of a root re-parents that root under the
+  // retired row's parent.
   if (successorId && registry.list && registry.reassignParent && registry.setLineageSuccessor) {
     try {
       handoverLineage({

@@ -9273,9 +9273,12 @@ code { color: #9ad; }
   // hand its follows + session-targeted sentinels to the replacement IN PLACE
   // (same ids, same cursors: no event loss, no re-baseline). Works on alive
   // and already-ended rows; idempotent. Body: `{ successor?: id|name,
-  // reason?: "completed"|"stopped" }`. Live children keep their
-  // `parentSessionId` (their `message_parent` reports to a superseded parent
-  // are refused with `reason: "superseded"` + `continuedTo`).
+  // reason?: "completed"|"stopped" }`. With `successor`, the succession is
+  // also declared (`succeededBy`/`succeeds`) and the live AND dead-resumable
+  // non-archived children are re-parented to the successor (archived ones
+  // stay). Without `successor`, children keep their `parentSessionId` (their
+  // `message_parent` reports to a superseded parent are refused with
+  // `reason: "superseded"` + `continuedTo`).
   if (suffix === "/retire" && req.method === "POST") {
     const body = await readJsonBody(req)
     const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {}
