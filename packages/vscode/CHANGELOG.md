@@ -1,5 +1,11 @@
 # agentproto-vscode
 
+## 0.26.13
+
+### Patch Changes
+
+- Fix the "Update now" flow: workspace update runs one `&&`-chained line with absolute paths derived from the daemon's entry (no relative path, no restart after a failed pull); the live daemon version is re-read before the prompt and on click (no false notification from a stale release-check cache); the npm update verifies the restarted daemon reports the new version and surfaces the real error otherwise.
+
 ## 0.26.12
 
 ### Patch Changes
