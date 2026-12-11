@@ -141,7 +141,12 @@ test("mastracode lane: skipped without the OpenRouter key, a cheap Qwen model th
   assert.notEqual(lane.altModel, lane.model)
   assert.ok(!/anthropic|claude|haiku|opencode/i.test(JSON.stringify(lane)))
   assert.ok(lane.maxCostUsd > 0.25, "the lane needs more than the suite-wide per-session cap")
-  assert.deepEqual(lane.passthrough, ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"])
+  assert.deepEqual(lane.passthrough, [
+    "OPENROUTER_API_KEY",
+    "MASTRA_APP_DATA_DIR",
+    "MASTRACODE_DISABLE_OBSERVATIONAL_MEMORY",
+    "MASTRACODE_DISABLE_TITLE_GENERATION",
+  ])
   assert.equal(mastracodeAppDataDir("abc"), "/tmp/agentproto-mastracode-conformance-abc")
   assert.notEqual(mastracodeAppDataDir("abc"), mastracodeAppDataDir("def"))
 })

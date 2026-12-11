@@ -214,7 +214,12 @@ export function mastracodeLane(env = {}) {
     altModel: MASTRACODE_ALT_MODEL,
     auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
     badAuth: { auth: { mode: "api-key", apiKey: "sk-or-v1-" + "0".repeat(64) } },
-    passthrough: ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"],
+    passthrough: [
+      "OPENROUTER_API_KEY",
+      "MASTRA_APP_DATA_DIR",
+      "MASTRACODE_DISABLE_OBSERVATIONAL_MEMORY",
+      "MASTRACODE_DISABLE_TITLE_GENERATION",
+    ],
     // Per-session cost cap. mastracode's large system prompt per turn can cross
     // the suite-wide default ($0.25) over a long lane, and the daemon then kills
     // the session ("cost-cap-exceeded"), so every later prompt fails with "not alive".
@@ -447,6 +452,11 @@ async function main() {
     // Fresh per run, so a stored claude-max OAuth login (auth.json) can never
     // shadow the API key mastracodeLane injects. Created by mastracode itself.
     MASTRA_APP_DATA_DIR: mastracodeAppDataDir(runId),
+    // The conformance turns exercise the chat model and transcript history.
+    // MastraCode's background observer and title model make separate requests
+    // with their own output budgets, outside the lane's model selection.
+    MASTRACODE_DISABLE_OBSERVATIONAL_MEMORY: "1",
+    MASTRACODE_DISABLE_TITLE_GENERATION: "1",
     ...(process.env.CLAUDE_CODE_OAUTH_TOKEN ? { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : {}),
     ...(process.env.OPENCODE_GO_API_KEY ? { OPENCODE_GO_API_KEY: process.env.OPENCODE_GO_API_KEY } : {}),
     ...(process.env.OPENROUTER_API_KEY ? { OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY } : {}),
