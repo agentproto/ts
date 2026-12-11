@@ -76,13 +76,12 @@ export const OPENCODE_FREE_LADDER = ["opencode/deepseek-v4.1-flash-free", "openc
 // key and model, and shared CI/box IPs exhaust it; the Go route has a separate
 // free allowance that a Go key reaches. `freeLadder` falls back to the first
 // zero-priced id the pinned opencode lists when these drift.
-// Order matters: the first id runs every scenario, the second only the live
-// model switch (C24). `iceman-contributor-free` stays out of first place:
-// since its backend changed the reasoning format it returns (2026-12-09) it
-// rejects its own `reasoning_details` when the second turn replays them
-// (HTTP 400 "cannot preserve this message field across protocols"), which
-// breaks every multi-turn scenario (C20, C21, C22).
-export const OPENCODE_GO_FREE_LADDER = ["opencode-go/subq-savant-1.4-free", "opencode-go/iceman-contributor-free"]
+// `iceman-contributor-free` is deliberately absent: since its backend changed
+// the reasoning format it returns (2026-12-09) it rejects the `reasoning_details`
+// replayed on a second turn (HTTP 400 "cannot preserve this message field
+// across protocols"), which breaks every multi-turn scenario (C20, C21, C22)
+// and the live model switch (C24) when it is the target.
+export const OPENCODE_GO_FREE_LADDER = ["opencode-go/subq-savant-1.4-free"]
 export const MASTRACODE_MAX_COST_USD = 1
 // The tool schemas require the long-context Flash endpoint. Bound its
 // OpenRouter output reservation with the conformance preload below.

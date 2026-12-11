@@ -94,26 +94,5 @@
     "match": "exited with code 1",
     "issue": "https://github.com/agentproto/ts/issues/3155",
     "note": "The mastracode adapter exits before any model turn; reproduces on main."
-  },
-  {
-    "adapter": "opencode",
-    "scenario": "C20",
-    "match": "cannot preserve this message field across protocols",
-    "issue": "https://github.com/agentproto/ts/issues/3287",
-    "note": "The free provider route rejects the stateful assistant history of a second turn with a reasoning_details error; open upstream as anomalyco/opencode#69516."
-  },
-  {
-    "adapter": "opencode",
-    "scenario": "C21",
-    "match": "cannot preserve this message field across protocols",
-    "issue": "https://github.com/agentproto/ts/issues/3287",
-    "note": "The free provider route rejects the stateful assistant history of a second turn with a reasoning_details error; open upstream as anomalyco/opencode#69516."
-  },
-  {
-    "adapter": "opencode",
-    "scenario": "C22",
-    "match": "cannot preserve this message field across protocols",
-    "issue": "https://github.com/agentproto/ts/issues/3287",
-    "note": "The free provider route rejects the stateful assistant history of a second turn with a reasoning_details error; open upstream as anomalyco/opencode#69516."
   }
 ]
