@@ -1,13 +1,14 @@
 {
   "version": 1,
-  "$comment": "Saved selectors of family \"model\" (AIP-43 saved selectors, the same document as ~/.agentproto/model-lists.json). Each lane has one selector `conformance-<lane>`: ids[0] is the model the lane drives, ids[1] the model of its live-switch scenario. A repo variable CONFORMANCE_MODEL_<LANE> / CONFORMANCE_ALT_MODEL_<LANE> overrides one lane for one run. `conformance-zero-cost` is read only by the manual zero-cost run, which asks the pinned opencode catalog for the models priced at zero at that moment. The opencode lane's provider prefix says which secret funds it (opencode-go: OPENCODE_GO_API_KEY, openrouter: OPENROUTER_API_KEY).",
+  "$comment": "Saved selectors of family \"model\" (AIP-43 saved selectors, the same document as ~/.agentproto/model-lists.json). Each lane has one selector `conformance-<lane>`: ids[0] is the model the lane drives, ids[1] the model of its live-switch scenario. A repo variable CONFORMANCE_MODEL_<LANE> / CONFORMANCE_ALT_MODEL_<LANE> overrides one lane for one run. `conformance-zero-cost` is read only by the manual zero-cost run, which asks the pinned opencode catalog for the models priced at zero at that moment. The opencode lane's provider prefix says which secret funds it (opencode-go: OPENCODE_GO_API_KEY, openrouter: OPENROUTER_API_KEY). The opencode lane runs through OpenRouter by default (the Go subscription ran out of balance during the 11 December runs); set the CONFORMANCE_MODEL_OPENCODE repo variable to an opencode-go/ id to use the Go key again.",
   "lists": [
     {
       "id": "conformance-opencode",
       "family": "model",
       "label": "Conformance lane: opencode",
       "ids": [
-        "opencode-go/deepseek-v4.1-flash"
+        "openrouter/deepseek/deepseek-v4-flash-0731",
+        "openrouter/qwen/qwen3.7-flash"
       ],
       "order": "listed",
       "rotation": "priority"
