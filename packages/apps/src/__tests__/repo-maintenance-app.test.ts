@@ -58,6 +58,10 @@ describe("repo-maintenance app", () => {
       "branchGcVerifyTry:map",
       "branchGcVerify:transform",
       "salvageFollowUp:transform",
+      "draftPrConfigTargets:transform",
+      "draftPrConfig:map",
+      "draftPrTargets:transform",
+      "draftPrs:map",
       "gaps:transform",
       "verdictLookupTips:transform",
       "verdictRecords:map",
@@ -67,6 +71,7 @@ describe("repo-maintenance app", () => {
       "branchGcApply:transform",
       "checkpointGcApplyTry:map",
       "checkpointGcApply:transform",
+      "approvalScript:transform",
       "runHealth:transform",
       "partFailures:transform",
       "report:transform",
@@ -116,6 +121,19 @@ describe("repo-maintenance app", () => {
     }
     const applyStep = applyMap.steps.find(s => s.id === "branchGcApplyCall")!
     expect(applyStep.inputs.includeReviewed).toBe("$input.applyReviewed")
+  })
+
+  it("opens salvage draft PRs only on opt-in: no input default, the config key read through a tolerant map", async () => {
+    const app = await loadAppHandle(APP_DIR)
+    const [workflow] = app.workflows
+    const inputs = (workflow as unknown as { inputs: Record<string, { default?: unknown }> }).inputs
+    expect(inputs.openDraftPrs).toBeDefined()
+    expect(inputs.openDraftPrs?.default).toBeUndefined()
+    const config = workflow!.steps.find(s => s.id === "draftPrConfig") as unknown as { onError?: string; steps: Array<{ tool?: string; inputs?: Record<string, unknown> }> }
+    expect(config.onError).toBe("collect")
+    expect(config.steps[0]).toMatchObject({ tool: "config_get", inputs: { keys: ["maintain.salvage.openDraftPrs"] } })
+    const drafts = workflow!.steps.find(s => s.id === "draftPrs") as unknown as { onError?: string }
+    expect(drafts.onError).toBe("collect")
   })
 
   describe("reviewer models come from model roles", () => {

@@ -16,8 +16,9 @@
 // (and, since `compileAgentStep` never type-checks `model`, its `model` too)
 // straight through.
 
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { dirname, join } from "node:path"
 
 // The reviewer models are model ROLES, not ids here: the `modelRoles` step
 // (the daemon's `model_roles` tool) resolves `review.small` / `review.large`
@@ -601,7 +602,8 @@ export function verdictLine(v, record, opts = {}) {
  *  every review candidate's tips, the held-worktree verdicts shown and, when
  *  the run applies reviewed verdicts, every tip whose stored verdict agreed
  *  (any of them, reviewed this run or earlier, can land in the human decision
- *  queue when the line guard refuses it). */
+ *  queue when the line guard refuses it); otherwise the agreed verdicts under
+ *  the guard ({@link operatorApprovalQueue}). */
 export function verdictLookupTips(b) {
   const shas = new Set()
   for (const c of b.steps?.reviewCandidates ?? []) {
@@ -614,6 +616,9 @@ export function verdictLookupTips(b) {
     for (const e of b.steps?.branchGcVerify?.plan?.entries ?? []) {
       if (e?.verdict?.agree === true && typeof e.sha === "string") shas.add(e.sha)
     }
+  } else {
+    // A dry run still lists the agreed verdicts under the guard.
+    for (const g of operatorApprovalQueue(b)) if (typeof g.sha === "string") shas.add(g.sha)
   }
   return [...shas].map(sha => ({ sha }))
 }
@@ -704,9 +709,16 @@ export function buildSalvageFollowUp(entries, opts = {}) {
   for (const e of Array.isArray(entries) ? entries : []) {
     const v = e?.verdict
     if (!v || v.triage !== "salvage" || typeof e.sha !== "string") continue
+    const remote = e.kind === "remote" || String(e.ref ?? "").startsWith("refs/remotes/")
+    const openPr = openPrOf(e)
     const seen = bySha.get(e.sha)
     if (seen) {
       seen.refs.push(e.ref)
+      if (remote && !seen.pushed) {
+        seen.pushed = true
+        seen.remote = e.remote ?? seen.remote
+      }
+      if (openPr !== null && seen.openPr === null) seen.openPr = openPr
       continue
     }
     const recorded = Date.parse(v.recordedAt ?? "")
@@ -716,6 +728,13 @@ export function buildSalvageFollowUp(entries, opts = {}) {
       name: e.name,
       sha: e.sha,
       refs: [e.ref],
+      // `gh pr create --head` needs the branch on the remote: a local-only
+      // tip is pushed first (the report's command does it, the in-run draft
+      // PR pass skips it).
+      pushed: remote,
+      remote: e.remote ?? "origin",
+      // An open PR from this branch name: nothing to open.
+      openPr,
       // No recording date (an older engine) cannot prove freshness: stale.
       action: verdictAgeDays !== null && verdictAgeDays <= staleDays ? "pr-candidate" : "stale-salvage",
       verdictAgeDays,
@@ -731,30 +750,142 @@ export function buildSalvageFollowUp(entries, opts = {}) {
   )
 }
 
-/** Report lines for {@link buildSalvageFollowUp}'s items (none when empty). */
+/** The open PR number (or `true` when the number is unknown) of a branch_gc
+ *  plan entry, from its hold reason or the forge's PR for its branch name;
+ *  null when none is known. */
+function openPrOf(e) {
+  if (e?.headPr?.state === "open") return typeof e.headPr.number === "number" ? e.headPr.number : true
+  return e?.holdReason === "open-pr" ? true : null
+}
+
+/** `main` for a base of `origin/main` (or `refs/remotes/origin/main`), the
+ *  base itself when it names no remote: the `--base` of a PR. */
+export function baseBranchOf(base) {
+  const b = String(base || "origin/main").replace(/^refs\/(remotes|heads)\//, "")
+  const slash = b.indexOf("/")
+  return slash > 0 ? b.slice(slash + 1) : b
+}
+
+/** The body of the PR a salvage item proposes. */
+export function salvagePrBody(item) {
+  return (
+    `Salvage of \`${item.name}\` (${String(item.sha).slice(0, 12)}): the repo-maintenance reviewer found work worth keeping that base lacks. ` +
+    "Opened from the maintain report; check the diff before marking it ready."
+  )
+}
+
+/** The shell command that opens the PR of pr-candidate `item` from the repo
+ *  root (pushing a local-only branch first), or null when a PR is already
+ *  open for it. `draft` adds `--draft`. */
+export function salvagePrCommand(item, opts = {}) {
+  if (item.openPr !== null && item.openPr !== undefined) return null
+  const create =
+    `gh pr create${opts.draft ? " --draft" : ""} --base ${shellArg(baseBranchOf(opts.base))} --head ${shellArg(item.name)} ` +
+    `--title ${shellArg(item.title)} --body ${shellArg(salvagePrBody(item))}`
+  return item.pushed ? create : `git push -u ${shellArg(item.remote ?? "origin")} ${shellArg(item.name)} && ${create}`
+}
+
+/** The PRs the opt-in draft PR pass opens: every pr-candidate already on
+ *  the remote with no open PR. Empty unless {@link openDraftPrsEnabled}. A
+ *  local-only branch is never pushed by the run: its row keeps the command. */
+export function draftPrTargets(b) {
+  if (!openDraftPrsEnabled(b)) return []
+  const base = baseBranchOf(b.steps?.branchGcVerify?.plan?.base)
+  return (Array.isArray(b.steps?.salvageFollowUp) ? b.steps.salvageFollowUp : [])
+    .filter(i => i.action === "pr-candidate" && i.pushed && (i.openPr === null || i.openPr === undefined))
+    .map(i => ({ sha: i.sha, name: i.name, head: i.name, base, title: i.title, body: salvagePrBody(i) }))
+}
+
+/** The config key that turns the draft PR pass on. */
+export const OPEN_DRAFT_PRS_CONFIG_KEY = "maintain.salvage.openDraftPrs"
+
+/** Is the draft PR pass on? The `openDraftPrs` input when given, else the
+ *  daemon config `maintain.salvage.openDraftPrs` read by the `draftPrConfig`
+ *  step (a tolerant map over `config_get`: an unreadable config is off). */
+export function openDraftPrsEnabled(b) {
+  if (typeof b.input?.openDraftPrs === "boolean") return b.input.openDraftPrs
+  const results = Array.isArray(b.steps?.draftPrConfig?.results) ? b.steps.draftPrConfig.results : []
+  const got = results.find(r => r?.status === "fulfilled")?.value
+  const row = Array.isArray(got?.keys) ? got.keys.find(k => k?.path === OPEN_DRAFT_PRS_CONFIG_KEY) : undefined
+  return row?.effective === true
+}
+
+/** What the draft PR pass did per tip sha: `{ url }` or `{ error }`, from the
+ *  `draftPrs` map (results in `draftPrTargets` order). */
+export function draftPrOutcomes(b) {
+  const targets = Array.isArray(b.steps?.draftPrTargets) ? b.steps.draftPrTargets : []
+  const results = Array.isArray(b.steps?.draftPrs?.results) ? b.steps.draftPrs.results : []
+  const out = new Map()
+  targets.forEach((t, i) => {
+    const r = results[i]
+    if (!r) return
+    if (r.status === "fulfilled") {
+      const url = r.value?.report?.url
+      out.set(t.sha, typeof url === "string" && url ? { url } : { error: "gh printed no PR url" })
+    } else {
+      const msg = String(r.error ?? "unknown").split("\n").map(l => l.trim()).find(l => l.length > 0) ?? "unknown"
+      out.set(t.sha, { error: msg.length > 200 ? `${msg.slice(0, 199)}…` : msg })
+    }
+  })
+  return out
+}
+
+/** Report lines for {@link buildSalvageFollowUp}'s items (none when empty).
+ *  `opts`: `staleDays`, `repoRoot`, `base`, `draftPrs` (whether the draft PR
+ *  pass was on) and `draftOutcomes` ({@link draftPrOutcomes}). */
 export function salvageFollowUpLines(items, opts = {}) {
   if (items.length === 0) return []
   const staleDays = opts.staleDays ?? DEFAULT_SALVAGE_STALE_DAYS
+  const outcomes = opts.draftOutcomes ?? new Map()
   const candidates = items.filter(i => i.action === "pr-candidate")
   const stale = items.filter(i => i.action === "stale-salvage")
   const lines = ["", `## Salvage follow-up (${items.length})`]
   lines.push(
-    "Report only: nothing here opens a PR or deletes a branch. A `salvage` verdict ends in one of two next actions: " +
-      `\`pr-candidate\` (verdict at most ${staleDays}d old: open a PR with the proposed title) or \`stale-salvage\` (older: re-review, open the PR or drop the work). ` +
-      "Merge status is `git merge-tree --write-tree` of the tip against base.",
+    "Nothing here deletes a branch. A `salvage` verdict ends in one of two next actions: " +
+      `\`pr-candidate\` (verdict at most ${staleDays}d old: open a PR with the proposed title) or \`stale-salvage\` (older: re-review or abandon). ` +
+      "Merge status is `git merge-tree --write-tree` of the tip against base. " +
+      (opts.draftPrs
+        ? "`maintain.salvage.openDraftPrs` is on: this run opened each pushed candidate with no open PR as a draft PR (outcome on its row)."
+        : "No PR is opened by the run unless `maintain.salvage.openDraftPrs` (or the `openDraftPrs` input) is true; then each pushed candidate with no open PR is opened as a draft."),
   )
-  const row = i =>
-    `- \`${i.name}\` - ${i.merge}${i.baseMoved !== null ? ` - base +${i.baseMoved} commits since the verdict` : ""}` +
+  const facts = i =>
+    `${i.merge}${i.baseMoved !== null ? ` - base +${i.baseMoved} commits since the verdict` : ""}` +
     `${i.verdictAgeDays !== null ? ` - verdict ${i.verdictAgeDays}d old` : " - verdict undated"} - ` +
     `${i.titleFromReviewer ? "proposed title" : "title (no reviewer proposal)"}: ${i.title}`
+  const draftNote = i => {
+    const o = outcomes.get(i.sha)
+    if (o?.url) return ` - draft PR opened: ${o.url}`
+    if (o?.error) return ` - draft PR failed: ${o.error}`
+    return ""
+  }
   if (candidates.length > 0) {
     lines.push(`- **pr-candidate (${candidates.length})**:`)
-    for (const i of candidates.slice(0, REPORT_LIST_CAP)) lines.push(`  ${row(i)}`)
+    for (const i of candidates.slice(0, REPORT_LIST_CAP)) lines.push(`  - \`${i.name}\` - ${facts(i)}${draftNote(i)}`)
     if (candidates.length > REPORT_LIST_CAP) lines.push(moreLine("  ", candidates.length, "the run output's `salvage`"))
+    // Ready to paste: one command per candidate not already handled.
+    const cmds = []
+    for (const i of candidates.slice(0, REPORT_LIST_CAP)) {
+      if (outcomes.get(i.sha)?.url) continue
+      const cmd = salvagePrCommand(i, { base: opts.base })
+      const pr = i.openPr === true ? "a PR" : `PR #${i.openPr}`
+      if (!cmd) cmds.push(`# ${i.name}: ${pr} is already open, nothing to do`)
+      else {
+        const notes = [i.merge === "conflict" ? `conflicts with ${baseBranchOf(opts.base)}, rebase it` : null, i.pushed ? null : "not on the remote yet, pushed first"].filter(Boolean)
+        cmds.push(`# ${i.name}${notes.length > 0 ? `: ${notes.join("; ")}` : ""}`, cmd)
+      }
+    }
+    if (cmds.length > 0) {
+      lines.push("", "To open them, from your own shell (add `--draft` for a draft):", "", "```sh")
+      if (opts.repoRoot) lines.push(`cd ${shellArg(opts.repoRoot)}`)
+      lines.push(...cmds, "```")
+    }
   }
   if (stale.length > 0) {
     lines.push(`- **stale-salvage (${stale.length})**:`)
-    for (const i of stale.slice(0, REPORT_LIST_CAP)) lines.push(`  ${row(i)}`)
+    for (const i of stale.slice(0, REPORT_LIST_CAP)) {
+      const age = i.verdictAgeDays !== null ? `verdict ${i.verdictAgeDays}d old` : "verdict undated"
+      lines.push(`  - \`${i.name}\` - re-review or abandon (${age}) - ${facts(i).replace(/ - verdict (\d+d old|undated)/, "")}`)
+    }
     if (stale.length > REPORT_LIST_CAP) lines.push(moreLine("  ", stale.length, "the run output's `salvage`"))
   }
   return lines
@@ -971,26 +1102,156 @@ function shellArg(s) {
   return /^[A-Za-z0-9_./:@%+=-]+$/.test(str) ? str : `'${str.replace(/'/g, `'\\''`)}'`
 }
 
-/** The report's operator-approval instructions for the decision queue
- *  `tips` (`[{ sha, names }]`, see {@link groupOutcomesBySha}): ONE
- *  `agentproto branch gc approve` command covering every tip (the CLI takes
- *  many and judges each on its own), one sha per line and the flags last, so
- *  a human can delete the line of a tip they do not approve. The CLI copies the stored verdict itself, so
- *  the operator supplies only their name. */
-export function operatorApprovalHowTo(tips, repoRoot) {
-  const repo = repoRoot ? ` --repo ${shellArg(repoRoot)}` : ""
+/** The full ref of a branch_gc outcome or plan entry: its own `ref`, else
+ *  rebuilt from its kind and name (an older engine). Null when unknown. */
+function refOf(o) {
+  if (typeof o?.ref === "string" && o.ref) return o.ref
+  if (o?.kind === "local" && o.name) return `refs/heads/${o.name}`
+  if (o?.kind === "remote" && o.name) return `refs/remotes/${o.remote ?? "origin"}/${o.name}`
+  return null
+}
+
+/** `YYYY-MM-DD` (UTC) of `nowMs`. */
+function dayStamp(nowMs) {
+  return new Date(nowMs).toISOString().slice(0, 10)
+}
+
+/** The tips an operator approval would let `branch_gc` reclaim: the stored
+ *  verdict agreed but the line-coverage guard (`verdictGuard`, under the
+ *  plan's `minLineCoverage`) refuses it. With `applyMerged` + `applyReviewed`
+ *  these are the apply's `refused-guard` outcomes (the verified-pr, dep-bump
+ *  and history-covered passes already failed on them); otherwise the verify
+ *  plan's `review` entries whose agreeing, operator-free verdict sits under
+ *  the guard (an apply might still pass some of them by those passes).
+ *  `[{ sha, names, kinds, refs, outcome: { guard, ... }, pct }]`, one per tip,
+ *  lowest coverage first, unknown coverage last. */
+export function operatorApprovalQueue(b) {
+  const plan = b.steps?.branchGcVerify?.plan ?? b.steps?.branchGcPlan?.plan
+  const entries = Array.isArray(plan?.entries) ? plan.entries : []
+  const min = typeof plan?.minLineCoverage === "number" ? plan.minLineCoverage : DEFAULT_MIN_LINE_COVERAGE
+  const applied = b.input?.applyMerged === true && b.input?.applyReviewed === true
+  const rows = applied
+    ? (Array.isArray(b.steps?.branchGcApply?.outcomes) ? b.steps.branchGcApply.outcomes : []).filter(o => o?.result === "refused-guard")
+    : entries
+        .filter(e => e?.class === "review" && e.verdict?.agree === true && !e.verdict.operator && typeof e.lineCoverage?.pct === "number" && e.lineCoverage.pct < min)
+        .map(e => ({ ...e, guard: `line coverage ${e.lineCoverage.pct}% of ${e.lineCoverage.added ?? "?"} added lines (< ${min}%)` }))
+  return groupOutcomesBySha(rows)
+    .map(g => {
+      const refs = []
+      for (const o of [...rows, ...entries]) {
+        if (o?.sha !== g.sha) continue
+        const r = refOf(o)
+        if (r && !refs.includes(r)) refs.push(r)
+      }
+      return { ...g, refs, pct: lineCoveragePctOfGuard(g.outcome.guard) }
+    })
+    .sort((a, b) => (a.pct ?? Number.POSITIVE_INFINITY) - (b.pct ?? Number.POSITIVE_INFINITY))
+}
+
+/** The operator approval script for `tips` ({@link operatorApprovalQueue}):
+ *  first one verified `git bundle` of every queued ref minus base (so the
+ *  work survives whatever deletes it later), then one
+ *  `agentproto branch gc approve <full sha>` per tip with its coverage in a
+ *  comment. Only an operator can run it: an agent session gets HTTP 403 from
+ *  the approve route, on purpose. `opts`: `repoRoot`, `repoName`, `base`,
+ *  `minLineCoverage`, `nowMs`. */
+export function operatorApprovalScript(tips, opts = {}) {
+  const repoName = safeRepoDirName(opts.repoName)
+  const base = opts.base || "origin/main"
+  const min = typeof opts.minLineCoverage === "number" ? opts.minLineCoverage : DEFAULT_MIN_LINE_COVERAGE
+  const date = dayStamp(opts.nowMs ?? Date.now())
+  const refs = [...new Set(tips.flatMap(t => t.refs ?? []))]
   return [
-    "To approve them, record an operator approval for those exact tips from your own shell (an agent " +
-      "session is refused). The command copies each stored verdict, refuses a tip whose verdict did not " +
-      "agree or whose branch moved since (the others still go through), and `--by` must differ from the " +
-      "reviewer. Delete the line of any tip you do not approve. Add `--dry-run` to see what it records, " +
-      "`--note <why>` to say why:",
+    "#!/bin/sh",
+    `# Operator approvals for ${repoName}, written by the maintain run of ${date}.`,
+    `# ${tips.length} tip(s): the reviewer's verdict agreed to delete each one, branch_gc's line-coverage guard (< ${min}%) refused it.`,
+    "# Run it yourself, from your own shell: an agent session is refused (HTTP 403), on purpose.",
+    "# Delete the approve line of any tip you do not approve. This script deletes nothing: the next maintain",
+    "# run with applyMerged and applyReviewed deletes the approved tips and writes a restore log.",
+    "set -eu",
+    'BY="${BY:?usage: BY=<your name> sh $0}"',
+    `REPO=${shellArg(opts.repoRoot ?? ".")}`,
+    `OUT="\${AGENTPROTO_HOME:-$HOME/.agentproto}/branch-gc/"${shellArg(repoName)}`,
+    `BUNDLE="$OUT/approve-${date}.bundle"`,
+    'mkdir -p "$OUT"',
+    `# 1. Keep every tip before anything can delete it: one verified bundle of what ${base} lacks.`,
+    'git -C "$REPO" bundle create "$BUNDLE" \\',
+    ...refs.map(r => `  ${shellArg(r)} \\`),
+    `  ${shellArg(`^${base}`)}`,
+    'git -C "$REPO" bundle verify "$BUNDLE" >/dev/null',
+    'echo "bundle: $BUNDLE (restore a branch: git fetch $BUNDLE <ref>:<ref>)"',
+    "# 2. One operator approval per tip (full sha). A refused tip does not stop the others.",
+    "failed=0",
+    ...tips.map(
+      t =>
+        `agentproto branch gc approve ${t.sha} --by "$BY" --repo "$REPO" || failed=$((failed + 1))` +
+        `  # ${t.pct !== null && t.pct !== undefined ? `${t.pct}%` : "unknown"} line coverage: ${t.names.join(", ")}`,
+    ),
+    'if [ "$failed" -gt 0 ]; then echo "$failed approval(s) refused, see above" >&2; exit 1; fi',
     "",
+  ].join("\n")
+}
+
+/** A repo name usable as one path segment. */
+function safeRepoDirName(name) {
+  const s = String(name || "repo").replace(/[^A-Za-z0-9._-]/g, "_")
+  return s === "." || s === ".." ? "_" : s
+}
+
+/** Where the approval script is written:
+ *  `$AGENTPROTO_HOME/branch-gc/<repo>/approve-<YYYY-MM-DD>.sh` (the home
+ *  defaults to `~/.agentproto`, like branch_gc's own restore logs). */
+export function approvalScriptPath(repoName, nowMs, home) {
+  const root = home || process.env.AGENTPROTO_HOME || join(homedir(), ".agentproto")
+  return join(root, "branch-gc", safeRepoDirName(repoName), `approve-${dayStamp(nowMs)}.sh`)
+}
+
+/** The `approvalScript` step: build the operator approval script of this run
+ *  and write it (mode 0755) under {@link approvalScriptPath}. Never throws: a
+ *  failed write is returned (`written: false`, `error`) and the report still
+ *  carries the script. `{ tips, path, written, content?, error? }`. */
+export function writeOperatorApprovalScript(b, opts = {}) {
+  const tips = operatorApprovalQueue(b)
+  if (tips.length === 0) return { tips: 0, path: null, written: false }
+  const plan = b.steps?.branchGcVerify?.plan ?? b.steps?.branchGcPlan?.plan
+  const nowMs = typeof b.input?.nowMs === "number" ? b.input.nowMs : Date.now()
+  const content = operatorApprovalScript(tips, {
+    repoRoot: plan?.repoRoot,
+    repoName: plan?.repoName,
+    base: plan?.base,
+    minLineCoverage: plan?.minLineCoverage,
+    nowMs,
+  })
+  const path = approvalScriptPath(plan?.repoName, nowMs, opts.home)
+  try {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, content, { mode: 0o755 })
+    chmodSync(path, 0o755)
+    return { tips: tips.length, path, written: true, content }
+  } catch (err) {
+    return { tips: tips.length, path, written: false, content, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+/** The report's operator-approval instructions for the decision queue: how
+ *  to run the approval script, where it was saved, and the script itself.
+ *  `saved` is the `approvalScript` step's result, when the run wrote one. */
+export function operatorApprovalHowTo(script, saved) {
+  const where = saved?.written
+    ? [`Saved as \`${saved.path}\`: run \`BY=<your name> sh ${shellArg(saved.path)}\`.`, ""]
+    : saved?.path
+      ? [`Not saved to \`${saved.path}\` (${saved.error ?? "write failed"}): copy it from here.`, ""]
+      : []
+  return [
+    "To approve them, run this script from your own shell (an agent session is refused with HTTP 403, on purpose). " +
+      "It first writes a verified `git bundle` of every queued ref (what base lacks), then records one operator " +
+      "approval per tip: `agentproto branch gc approve` copies each stored verdict, refuses a tip whose verdict did " +
+      "not agree or whose branch moved since (the others still go through), and `--by` must differ from the reviewer. " +
+      "Delete the approve line of any tip you do not approve; add `--dry-run` to an approve line to see what it records, `--note <why>` to say why.",
+    "",
+    ...where,
     "```sh",
-    // Flags last: deleting any sha line leaves a valid command.
-    "agentproto branch gc approve \\",
-    ...tips.map(t => `  ${t.sha} \\`),
-    `  --by <your name>${repo}`,
+    ...script.replace(/\n$/, "").split("\n"),
     "```",
     "",
     "The next run with `applyMerged: true` and `applyReviewed: true` then deletes them and writes a restore log.",
@@ -1479,7 +1740,15 @@ export function buildReport(b) {
     }
     if (heldVerdicts.length > REPORT_LIST_CAP) lines.push(moreLine("", heldVerdicts.length, "the run output's `verdictRecords`"))
   }
-  lines.push(...salvageFollowUpLines(salvageItems, { staleDays: b.input?.salvageStaleDays }))
+  lines.push(
+    ...salvageFollowUpLines(salvageItems, {
+      staleDays: b.input?.salvageStaleDays,
+      repoRoot: plan?.repoRoot,
+      base: b.steps.branchGcVerify?.plan?.base ?? plan?.base,
+      draftPrs: openDraftPrsEnabled(b),
+      draftOutcomes: draftPrOutcomes(b),
+    }),
+  )
   lines.push("")
   lines.push("## Apply")
   if (!applyMerged) {
@@ -1577,31 +1846,52 @@ export function buildReport(b) {
     )
     for (const g of autoPassedHistory) lines.push(`- ${tipLabel(g)} - ${historyCoveredWhy(g.outcome.historyCovered)}`)
   }
-  if (applyReviewed && refusedByGuard.length > 0) {
+  // The one list a human must decide on: never capped, lowest line coverage
+  // (most unmerged work) first, unknown coverage last. With applyReviewed it
+  // is the apply's guard refusals; otherwise the agreed verdicts under the
+  // guard, so a dry run ends in the same ready-to-run approval script.
+  const approvalQueue = operatorApprovalQueue(b)
+  if (approvalQueue.length > 0) {
     lines.push("")
-    lines.push(`## Human decision queue — reviewer agreed, refused by line guard (${refusedByGuard.length})`)
-    lines.push(
-      "The reviewer's `gate.agree` was an honest safety judgement, not a policy decision. " +
-        "`branch_gc` refused it deterministically because line coverage was below the guard" +
-        (verifiedPrOn ? " and none of the verified-pr, dep-bump and history-covered passes could prove it (each row says why)" : "") +
-        "; " +
-        "these are for a human to decide, NOT evidence that the reviewer said the work was unsafe.",
-    )
-    // The one list a human must decide on: never capped, lowest line
-    // coverage (most unmerged work) first, unknown coverage last.
-    const queue = refusedByGuard
-      .map(g => ({ g, pct: lineCoveragePctOfGuard(g.outcome.guard) }))
-      .sort((a, b) => (a.pct ?? Number.POSITIVE_INFINITY) - (b.pct ?? Number.POSITIVE_INFINITY))
-    for (const { g, pct } of queue) {
+    if (applyReviewed) {
+      lines.push(`## Human decision queue — reviewer agreed, refused by line guard (${approvalQueue.length})`)
       lines.push(
-        decisionQueueLine(g, pct, tipEvidenceOf(g.sha, b.steps.branchGcVerify, wtPlan), records.get(g.sha)) +
+        "The reviewer's `gate.agree` was an honest safety judgement, not a policy decision. " +
+          "`branch_gc` refused it deterministically because line coverage was below the guard" +
+          (verifiedPrOn ? " and none of the verified-pr, dep-bump and history-covered passes could prove it (each row says why)" : "") +
+          "; " +
+          "these are for a human to decide, NOT evidence that the reviewer said the work was unsafe.",
+      )
+    } else {
+      lines.push(`## Human decision queue - reviewer agreed, under the line guard (${approvalQueue.length})`)
+      lines.push(
+        "This run did not apply reviewed verdicts. These tips' stored verdict agreed to delete them, but their line coverage " +
+          `is under the ${plan?.minLineCoverage ?? DEFAULT_MIN_LINE_COVERAGE}% guard, so \`applyReviewed\` refuses them ` +
+          (verifiedPrOn ? "unless the verified-pr, dep-bump or history-covered pass proves one at apply time" : "without an operator approval") +
+          "; these are for a human to decide, NOT evidence that the reviewer said the work was unsafe.",
+      )
+    }
+    for (const g of approvalQueue) {
+      lines.push(
+        decisionQueueLine(g, g.pct, tipEvidenceOf(g.sha, b.steps.branchGcVerify, wtPlan), records.get(g.sha)) +
           (g.outcome.verifiedPrRefusal ? ` - verified-pr refused: ${g.outcome.verifiedPrRefusal}` : "") +
           (g.outcome.depBumpRefusal ? ` - dep-bump refused: ${g.outcome.depBumpRefusal}` : "") +
           (g.outcome.historyRefusal ? ` - history refused: ${g.outcome.historyRefusal}` : ""),
       )
     }
+    const saved = b.steps.approvalScript
+    const script =
+      typeof saved?.content === "string"
+        ? saved.content
+        : operatorApprovalScript(approvalQueue, {
+            repoRoot: plan?.repoRoot,
+            repoName: plan?.repoName,
+            base: b.steps.branchGcVerify?.plan?.base ?? plan?.base,
+            minLineCoverage: plan?.minLineCoverage,
+            nowMs: typeof b.input?.nowMs === "number" ? b.input.nowMs : Date.now(),
+          })
     lines.push("")
-    lines.push(...operatorApprovalHowTo(queue.map(q => q.g), plan?.repoRoot))
+    lines.push(...operatorApprovalHowTo(script, saved))
   }
   return lines.join("\n")
 }
@@ -1655,7 +1945,8 @@ export default {
     probeReviewer: { type: "boolean", description: "Before the review fan-out, run one cheap probe turn on each review model role the queue needs (same model, adapter and profile as the real turns). A failing probe aborts the run early, as failed, without reviewing anything. Default true.", default: true },
     rereviewSalvage: { type: "boolean", description: `Re-review, once per tip, a tip whose stored verdict is salvage when base gained more than \`salvageRereviewMoved\` commits since the verdict was recorded (verdicts are keyed by sha only, so a verdict on an old base is otherwise never checked). Counts against \`maxReviews\`, after every unreviewed tip. Default true.`, default: true },
     salvageRereviewMoved: { type: "number", description: `Base commits since a salvage verdict that trigger its re-review. Default ${DEFAULT_SALVAGE_REREVIEW_MOVED}.`, default: DEFAULT_SALVAGE_REREVIEW_MOVED },
-    salvageStaleDays: { type: "number", description: `A salvage verdict older than this many days is reported as \`stale-salvage\`, a newer one as \`pr-candidate\` (with the reviewer's proposed PR title and clean/conflict merge status). Report only: no PR is opened, nothing is deleted. Default ${DEFAULT_SALVAGE_STALE_DAYS}.`, default: DEFAULT_SALVAGE_STALE_DAYS },
+    salvageStaleDays: { type: "number", description: `A salvage verdict older than this many days is reported as \`stale-salvage\` (re-review or abandon, with its age), a newer one as \`pr-candidate\` (with the reviewer's proposed PR title, clean/conflict merge status and the \`gh pr create\` command that opens it). Nothing is deleted; no PR is opened unless \`openDraftPrs\` is on. Default ${DEFAULT_SALVAGE_STALE_DAYS}.`, default: DEFAULT_SALVAGE_STALE_DAYS },
+    openDraftPrs: { type: "boolean", description: `Open each \`pr-candidate\` already on the remote with no open PR as a DRAFT PR (\`gh pr create --draft\` in the repo, with the reviewer's proposed title). A local-only branch is never pushed by the run. Unset: the daemon config \`${OPEN_DRAFT_PRS_CONFIG_KEY}\`, default false.` },
     reviewHeldWorktrees: { type: "boolean", description: `Also review branches held only because they're checked out in an idle, clean linked worktree with no open PR (tip ≥ ${HELD_WORKTREE_MIN_AGE_DAYS}d old). When the reviewer agreed, the worktree (never its branch) goes: with \`applyMerged\` + \`applyReviewed\`, worktree_gc removes it after re-checking it (same tip, clean, idle, no open PR, agreeing stored verdict) and the report gives each outcome; otherwise the report prints \`agentproto worktree rm <path> --keep-branch\`. Either way the branch is then judged by branch_gc's line-coverage guard. Default true.`, default: true },
     notify: {
       type: "object",
@@ -1904,6 +2195,63 @@ export default {
         }),
     },
     {
+      // The draft PR pass is opt-in: read `maintain.salvage.openDraftPrs`
+      // unless the `openDraftPrs` input decides it.
+      id: "draftPrConfigTargets",
+      kind: "transform",
+      compute: b => (typeof b.input?.openDraftPrs === "boolean" ? [] : [true]),
+    },
+    {
+      // Tolerant: a config that cannot be read leaves the pass off.
+      id: "draftPrConfig",
+      kind: "map",
+      over: "$steps.draftPrConfigTargets",
+      parallelism: 1,
+      onError: "collect",
+      steps: [
+        {
+          id: "draftPrConfigGet",
+          kind: "tool",
+          tool: "config_get",
+          inputs: { keys: [OPEN_DRAFT_PRS_CONFIG_KEY] },
+        },
+      ],
+    },
+    {
+      id: "draftPrTargets",
+      kind: "transform",
+      compute: b => draftPrTargets(b),
+    },
+    {
+      // One `gh pr create --draft` per pushed pr-candidate (none when the
+      // pass is off). Tolerant: a refused create is reported on its row.
+      // Argv only, no shell interpolation of the title or body: `sh -c` gets
+      // them as positional parameters and prints the PR url as JSON (the
+      // gate's report).
+      id: "draftPrs",
+      kind: "map",
+      over: "$steps.draftPrTargets",
+      parallelism: 1,
+      onError: "collect",
+      steps: [
+        {
+          id: "draftPrOpen",
+          kind: "gate",
+          command: "sh",
+          cwd: "$steps.gcPlanStatus.repoRoot",
+          args: [
+            "-c",
+            'url=$(gh pr create --draft --base "$1" --head "$2" --title "$3" --body "$4") || exit 1; printf \'{"url":"%s"}\\n\' "$url"',
+            "draft-pr",
+            "$item.base",
+            "$item.head",
+            "$item.title",
+            "$item.body",
+          ],
+        },
+      ],
+    },
+    {
       id: "gaps",
       kind: "transform",
       compute: b => computeReviewGaps(b.steps.reviewCandidates, b.steps.branchGcVerify, b.steps.review),
@@ -2000,6 +2348,14 @@ export default {
       id: "checkpointGcApply",
       kind: "transform",
       compute: b => tolerantOutcome(b.steps.checkpointGcApplyTry, "the sandbox checkpoint plan failed"),
+    },
+    {
+      // The operator approval script of the human decision queue, written
+      // under ~/.agentproto/branch-gc/<repo>/approve-<date>.sh. Writing it
+      // approves nothing: only an operator running it does.
+      id: "approvalScript",
+      kind: "transform",
+      compute: b => writeOperatorApprovalScript(b),
     },
     {
       // Probe + share of empty reviewer turns: decides whether the run is `failed`.
@@ -2186,6 +2542,8 @@ export default {
     gaps: "$steps.gaps",
     runHealth: "$steps.runHealth",
     salvage: "$steps.salvageFollowUp",
+    approvalScript: "$steps.approvalScript",
+    draftPrs: "$steps.draftPrs",
     review: "$steps.review",
     verdictRecords: "$steps.verdictRecords",
     applyMerged: "$input.applyMerged",

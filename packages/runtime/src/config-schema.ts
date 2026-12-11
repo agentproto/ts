@@ -568,6 +568,7 @@ export const maintainConfigSchema: z.ZodType<MaintainConfig> = z
     reviewPreset: z.enum(MODEL_ROLE_PRESET_NAMES).optional(),
     notify: maintainNotifyConfigSchema.optional(),
     concurrency: z.number().int().min(1).optional(),
+    salvage: z.object({ openDraftPrs: z.boolean().optional() }).passthrough().optional(),
   })
   .passthrough()
 
@@ -2359,6 +2360,16 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Maintain: concurrent runs",
     help: "Most maintain runs (one per repo) executing at once for `maintain --all` / `maintain_run`. The others are created at once with status `queued` and start as running ones finish, oldest first.",
     default: DEFAULT_MAINTAIN_CONCURRENCY,
+  },
+  {
+    path: "maintain.salvage.openDraftPrs",
+    schema: bool,
+    apply: "hot",
+    writable: true,
+    section: "defaults",
+    label: "Maintain: open salvage draft PRs",
+    help: "A maintain run opens each `pr-candidate` salvage tip already on the remote with no open PR as a draft PR (`gh pr create --draft`, the reviewer's proposed title). A local-only branch is never pushed. False: the report only gives the command. The workflow's `openDraftPrs` input wins.",
+    default: false,
   },
   {
     path: "worktrees.isolation",

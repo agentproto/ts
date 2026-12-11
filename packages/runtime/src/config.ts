@@ -539,6 +539,11 @@ export interface MaintainConfig {
   /** Most maintain runs (one per repo) executing at once; the rest wait
    *  `queued`. Default `DEFAULT_MAINTAIN_CONCURRENCY` (config-schema.ts). */
   concurrency?: number
+  /** What a run does with `salvage` verdicts. */
+  salvage?: {
+    /** Open each pushed `pr-candidate` with no open PR as a draft PR. Default false. */
+    openDraftPrs?: boolean
+  }
 }
 
 /**
