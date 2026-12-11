@@ -168,6 +168,10 @@ jobs:
       # Pure compute on its own runner: nothing to serialize. A newer push to
       # the same PR cancels this stale run; each push to main has its own
       # group (run id), so it neither waits nor cancels.
+      # Invariant: these jobs need `increment-guard`, so a reviewer's
+      # chore-only changeset push resolves to skip_build=true and its skipped
+      # jobs never enter this group to cancel the build the guard waits on.
+      # Keep that `needs`, or this cancel would kill that build.
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout
@@ -532,6 +536,10 @@ jobs:
       # Pure compute on its own runner: nothing to serialize. A newer push to
       # the same PR cancels this stale run; each push to main has its own
       # group (run id), so it neither waits nor cancels.
+      # Invariant: these jobs need `increment-guard`, so a reviewer's
+      # chore-only changeset push resolves to skip_build=true and its skipped
+      # jobs never enter this group to cancel the build the guard waits on.
+      # Keep that `needs`, or this cancel would kill that build.
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout
@@ -638,6 +646,10 @@ jobs:
       # Pure compute on its own runner: nothing to serialize. A newer push to
       # the same PR cancels this stale run; each push to main has its own
       # group (run id), so it neither waits nor cancels.
+      # Invariant: these jobs need `increment-guard`, so a reviewer's
+      # chore-only changeset push resolves to skip_build=true and its skipped
+      # jobs never enter this group to cancel the build the guard waits on.
+      # Keep that `needs`, or this cancel would kill that build.
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     services:
       postgres:
@@ -726,6 +738,10 @@ jobs:
       # Pure compute on its own runner: nothing to serialize. A newer push to
       # the same PR cancels this stale run; each push to main has its own
       # group (run id), so it neither waits nor cancels.
+      # Invariant: these jobs need `increment-guard`, so a reviewer's
+      # chore-only changeset push resolves to skip_build=true and its skipped
+      # jobs never enter this group to cancel the build the guard waits on.
+      # Keep that `needs`, or this cancel would kill that build.
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Require every build/test piece to have passed
