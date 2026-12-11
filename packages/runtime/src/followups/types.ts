@@ -1,5 +1,5 @@
 /**
- * Follow-up ledger (AIP-81 draft, `follow-up/v1`): the durable record of
+ * Follow-up ledger (draft spec `follow-up/v1`, not yet a numbered AIP): the durable record of
  * something owed at a date, either by an agent (a commitment) or to an agent
  * by a human (a wait).
  *

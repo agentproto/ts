@@ -1,6 +1,6 @@
 /**
  * The follow-up ledger: records, states, transitions and their rules
- * (AIP-81 draft). Synchronous and persisted on every mutation, so a record is
+ * (draft spec `follow-up/v1`). Synchronous and persisted on every mutation, so a record is
  * on disk before the call that created it returns.
  *
  * What it enforces, at the surface and not in a prompt:

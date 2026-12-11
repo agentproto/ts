@@ -1,6 +1,6 @@
 /**
  * The host extension point for waking an agent by IDENTITY when something
- * comes due (AIP-81 draft, "Due handling").
+ * comes due (draft spec `follow-up/v1`, "Due handling").
  *
  * The ledger owns the clock and the record; how an agent is started is the
  * host's business. This PR ships only the seam and an inert default: the

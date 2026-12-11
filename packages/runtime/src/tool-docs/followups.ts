@@ -27,7 +27,6 @@ export const followupsToolDoc = defineToolFamilyDoc({
   tools: {
     followup_open: {
       effect: "write",
-      aip: [81],
       examples: [
         {
           label: "Promise to re-check a deployment in four hours",
@@ -60,7 +59,6 @@ export const followupsToolDoc = defineToolFamilyDoc({
     },
     followup_list: {
       effect: "read",
-      aip: [81],
       examples: [
         {
           label: "Your open follow-ups",
@@ -81,14 +79,12 @@ export const followupsToolDoc = defineToolFamilyDoc({
     },
     followup_get: {
       effect: "read",
-      aip: [81],
       examples: [{ label: "Read one with its history", args: { id: "fu_0123456789abcdef0123" }, outcome: "The full record, `history` included; `followup_not_found` for an id that is not yours." }],
       returns: "The record. `outcome` is present only once it is closed.",
       pitfalls: ["Never infer consent from a missing `outcome` on a wait."],
     },
     followup_close: {
       effect: "write",
-      aip: [81],
       examples: [
         {
           label: "Close a commitment as done, with proof",
@@ -114,7 +110,6 @@ export const followupsToolDoc = defineToolFamilyDoc({
     },
     followup_redate: {
       effect: "write",
-      aip: [81],
       examples: [
         {
           label: "Push the date two days",
