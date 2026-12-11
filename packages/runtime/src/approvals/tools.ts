@@ -58,6 +58,28 @@ function withCardMeta(record: ApprovalRecord): Record<string, unknown> {
   }
 }
 
+/** Largest serialized payload `approval_get` returns inline. Past it the
+ *  payload comes back as a string cut at this length, flagged by
+ *  `payloadTruncated`; `contentSha256` still covers the full payload. */
+export const APPROVAL_GET_PAYLOAD_MAX_CHARS = 64_000
+
+/** The pinned payload, read from `<id>/payload.json`, plus its sha256 (the
+ *  record's `payloadHash`). Never logged: a payload may hold personal data. */
+function withPayload(engine: ApprovalsEngine, record: ApprovalRecord): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...withCardMeta(record), contentSha256: record.payloadHash }
+  const payload = engine.getPayload(record.id)
+  if (payload === undefined) return { ...out, payloadAvailable: false }
+  const text = JSON.stringify(payload)
+  if (text.length <= APPROVAL_GET_PAYLOAD_MAX_CHARS) return { ...out, payload, payloadAvailable: true }
+  return {
+    ...out,
+    payload: text.slice(0, APPROVAL_GET_PAYLOAD_MAX_CHARS),
+    payloadAvailable: true,
+    payloadTruncated: true,
+    payloadChars: text.length,
+  }
+}
+
 export function registerApprovalTools(server: McpServer, opts: RegisterApprovalToolsOptions): void {
   const { engine, callerSessionId, workspace } = opts
   const requester = (): ApprovalRequester => (callerSessionId ? { sessionId: callerSessionId } : { operator: true })
@@ -127,13 +149,15 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
 
   server.tool(
     "approval_get",
-    "Read one approval's current state by id.",
+    "Read one approval's current state by id. Also returns the exact pinned `payload` (what a human is " +
+      "approving) and its `contentSha256`, so you can re-read the text before sending. A payload over " +
+      "64000 characters comes back as a cut string with `payloadTruncated: true`.",
     { id: z.string().min(1) },
     async input => {
       if (!engine) return notAvailable
       const record = engine.get(input.id)
       if (!record) return jsonContent({ error: "approval_not_found" })
-      return jsonContent(withCardMeta(record))
+      return jsonContent(withPayload(engine, record))
     },
   )
 
