@@ -1,5 +1,15 @@
 # @agentproto/secrets
 
+## 2.4.0
+
+### Minor Changes
+
+- 56b04d6: Add the `secrets/v2` manifest (`schema: secrets/v2`): typed `egress` block, `egressPolicy`, `kind: composite`, recursive refusal of value-carrying fields, and the blind-only rule (an `egress` secret without `metadata.bindings.env` never gets env delivery). v1 manifests are unchanged and can no longer carry `egress`/`egressPolicy`/`composite` without the v2 declaration. New subpaths `@agentproto/secrets/v2` and `@agentproto/secrets/broker` (transport-neutral `Broker` interface, `BrokerError`, access-request types).
+
+### Patch Changes
+
+- 4615d68: Enforce `intendedProviders` at the egress proxy: `proxyEgressRequest` accepts an `intendedProviders` lookup and refuses (fail-closed, `provider_not_allowed`, name-only audit via `onDenied`) a placeholder aimed at an upstream the secret is not bound to. Secrets declaring no providers keep the legacy permissive behavior unless `requireIntendedProviders` is set.
+
 ## 2.3.2
 
 ### Patch Changes

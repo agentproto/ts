@@ -1,5 +1,13 @@
 # @agentproto/sandbox
 
+## 1.0.11
+
+### Patch Changes
+
+- Updated dependencies [4615d68]
+- Updated dependencies [56b04d6]
+  - @agentproto/secrets@2.4.0
+
 ## 1.0.10
 
 ### Patch Changes

@@ -1,15 +1,24 @@
 {
   "name": "@agentproto/model-host",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "@agentproto/model-host — experimental v0 contract for hosting and serving models on rented compute: wake / call / release, a closed list of typed errors, a transport interface (no keys), target and lease models, and a pure placement + fallback module. Provider-neutral: concrete providers live in separate drivers.",
-  "keywords": ["agentproto", "model-host", "inference", "placement", "lease", "experimental"],
+  "keywords": [
+    "agentproto",
+    "model-host",
+    "inference",
+    "placement",
+    "lease",
+    "experimental"
+  ],
   "homepage": "https://agentproto.sh",
   "repository": {
     "type": "git",
     "url": "https://github.com/agentproto/ts",
     "directory": "packages/model-host"
   },
-  "bugs": { "url": "https://github.com/agentproto/ts/issues" },
+  "bugs": {
+    "url": "https://github.com/agentproto/ts/issues"
+  },
   "license": "Apache-2.0",
   "type": "module",
   "main": "dist/index.mjs",
@@ -28,8 +37,14 @@
     },
     "./package.json": "./package.json"
   },
-  "files": ["dist", "README.md", "LICENSE"],
-  "publishConfig": { "access": "public" },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsup",
     "clean": "rm -rf dist",

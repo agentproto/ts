@@ -1,5 +1,15 @@
 # @agentproto/egress
 
+## 0.1.27
+
+### Patch Changes
+
+- 72d4849: `proxyEgressRequest` accepts a `locations` lookup: a placeholder found in a header the secret did not declare, or more than once in the request, is refused (`location_not_allowed` / `too_many_occurrences`) before any value is resolved. Secrets that declare no locations keep the legacy behavior.
+- 4615d68: Enforce `intendedProviders` at the egress proxy: `proxyEgressRequest` accepts an `intendedProviders` lookup and refuses (fail-closed, `provider_not_allowed`, name-only audit via `onDenied`) a placeholder aimed at an upstream the secret is not bound to. Secrets declaring no providers keep the legacy permissive behavior unless `requireIntendedProviders` is set.
+- Updated dependencies [4615d68]
+- Updated dependencies [56b04d6]
+  - @agentproto/secrets@2.4.0
+
 ## 0.1.26
 
 ### Patch Changes

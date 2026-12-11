@@ -1,5 +1,22 @@
 # @agentproto/runtime
 
+## 6.14.1
+
+### Patch Changes
+
+- 9e2a8c6: `agent_start`: a spawn that names a billing profile through `auth.profile` / `auth.profileRef` now bills that profile instead of silently falling back to the harness default preset. Those two keys are folded into `access.profileRef` (a deprecated alias, reported in the spawn result's `warnings`); naming two different profiles at once is refused with `access_profile_conflict`; other unknown `auth` keys are reported and dropped; and when the account does come from the harness default preset, the spawn result now warns which preset and profile were applied. `POST /sessions/agent` keeps the alias instead of dropping it and warns about unknown `auth` keys too.
+- 0994a9b: Sync stale documentation with the latest release: claude-code default model `claude-sonnet-5-5`, the `jury` CLI verb and MCP tools, `conversation_*` tools, `app_run` bundles, and the app-client `sendMessage` / `canDraftMessage` API.
+- Updated dependencies [4615d68]
+- Updated dependencies [0994a9b]
+- Updated dependencies [56b04d6]
+  - @agentproto/secrets@2.4.0
+  - @agentproto/app-client@0.7.1
+  - @agentproto/acp@0.17.1
+  - @agentproto/pairing-host@0.6.2
+  - @agentproto/sandbox@1.0.11
+  - @agentproto/apps@0.29.4
+  - @agentproto/mcp-app-host@0.2.3
+
 ## 6.14.0
 
 ### Minor Changes

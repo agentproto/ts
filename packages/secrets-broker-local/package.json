@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/secrets-broker-local",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Adapter implementing the @agentproto/secrets Broker contract over the unix sockets of a local blind-secrets broker daemon (admin plane and agent plane kept strictly separate).",
   "keywords": [
     "agentproto",

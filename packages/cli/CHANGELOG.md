@@ -1,5 +1,24 @@
 # @agentproto/cli
 
+## 1.44.1
+
+### Patch Changes
+
+- 0994a9b: Sync stale documentation with the latest release: claude-code default model `claude-sonnet-5-5`, the `jury` CLI verb and MCP tools, `conversation_*` tools, `app_run` bundles, and the app-client `sendMessage` / `canDraftMessage` API.
+- Updated dependencies [4615d68]
+- Updated dependencies [0994a9b]
+- Updated dependencies [56b04d6]
+  - @agentproto/secrets@2.4.0
+  - @agentproto/app-client@0.7.1
+  - @agentproto/acp@0.17.1
+  - @agentproto/pairing-host@0.6.2
+  - @agentproto/apps@0.29.4
+  - create-agentproto-app@0.4.2
+  - @agentproto/sandbox-box@0.2.52
+  - @agentproto/sandbox-computer@0.9.2
+  - @agentproto/sandbox-e2b@0.12.3
+  - @agentproto/sandbox-instabox@0.2.19
+
 ## 1.44.0
 
 ### Minor Changes
