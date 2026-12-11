@@ -162,8 +162,8 @@ health_port() {
 }
 health_ok() { curl -fsS --max-time 2 "http://127.0.0.1:$1/health" >/dev/null 2>&1; }
 wait_health() {
-  local i n="${AGENTPROTO_HEALTH_WAIT:-30}"
-  for i in $(seq 1 "$n"); do
+  local n="${AGENTPROTO_HEALTH_WAIT:-30}"
+  for _ in $(seq 1 "$n"); do
     health_ok "$1" && return 0
     sleep 1
   done
@@ -188,7 +188,7 @@ do_uninstall() {
     warn "agentproto binary not found, skipping daemon uninstall"
   fi
   step uninstall-files "Removing the installed runtime (node, npm packages, bin links) — your config and data stay" "rm -rf ~/.agentproto/{node,npm,bin}"
-  rm -rf "$AP/node" "$AP/npm" "$AP/bin"
+  rm -rf "${AP:?}/node" "${AP:?}/npm" "${AP:?}/bin"
   local f
   while IFS= read -r f; do remove_path_block "$f"; done < <(
     printf '%s\n' "$HOME/.zprofile" "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.profile" "$HOME/.bash_profile"
