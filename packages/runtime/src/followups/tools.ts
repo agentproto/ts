@@ -8,7 +8,7 @@
  * unanswered wait as an agreement: no tool here has a path to `answered`,
  * `declined` or `dropped`, and the ledger refuses them at its own surface.
  *
- * The caller's identity is the agent label of its session
+ * The caller's identity is the operator-assigned label of its session
  * (`resolveAgentId(callerSessionId)`), never the session id. A caller without
  * `callerSessionId` is the operator (same rule as `approvals/tools.ts`).
  */
@@ -25,7 +25,7 @@ export interface RegisterFollowupToolsOptions {
   ledger?: FollowupLedger
   /** `?callerSessionId=` on this `/mcp` connection. Absent ⇒ the operator. */
   callerSessionId?: string
-  /** The agent identity (label) of a session. */
+  /** The agent identity of a session: its operator-assigned label only, never the mutable label. */
   resolveAgentId?: (sessionId: string) => string | undefined
 }
 
@@ -89,7 +89,7 @@ export function registerFollowupTools(server: McpServer, opts: RegisterFollowupT
     if (!callerSessionId) return { kind: "operator" }
     const id = normalizeAgentId(opts.resolveAgentId?.(callerSessionId))
     if (!id) {
-      throw new FollowupError("no_agent_identity", "this session carries no agent identity (label); a follow-up belongs to an agent, never to a session")
+      throw new FollowupError("no_agent_identity", "this session carries no agent identity (operator-assigned label); a follow-up belongs to an agent, never to a session")
     }
     return { kind: "agent", id, sessionId: callerSessionId }
   }

@@ -111,8 +111,8 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         .boolean()
         .optional()
         .describe(
-          "When true, a LATER session carrying your same agent identity (label) may `approval_consume` this approval " +
-            "if your own session is gone by then. Never another agent. Refused when your session has no label.",
+          "When true, a LATER session carrying your same agent identity (operator-assigned label) may `approval_consume` this approval " +
+            "if your own session is gone by then. Never another agent. Refused when your session has no operator-assigned label.",
         ),
       reach: z
         .union([z.literal(false), z.object({ urgency: z.enum(["normal", "digest"]) }).strict()])

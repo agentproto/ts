@@ -1467,7 +1467,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: false,
     section: "daemon",
     label: "Follow-up launcher",
-    help: "How the daemon starts a fresh session of an agent (by its label) when a follow-up comes due or a wait is answered and no live session carries that label. { type: \"mcp_imported_call\", alias, toolName, args? } calls an imported MCP tool with args merged with { label, prompt } (same shape as the cron action of that name); { type: \"command\", command, args?, timeoutMs? } runs a program without a shell with { label, prompt } as JSON on stdin. The notice is always IN the prompt. Unset (default): such notices stay queued and the ledger shows them undelivered. Owner-only: an agent cannot choose what the daemon launches.",
+    help: "How the daemon starts a fresh session of an agent (by its operator-assigned label) when a follow-up comes due or a wait is answered and no live session carries that label. { type: \"mcp_imported_call\", alias, toolName, args? } calls an imported MCP tool with args merged with { label, prompt } (same shape as the cron action of that name; the prompt is a neutral wake-up, the notice follows as a message once a live root session carrying that operatorLabel exists, so the launcher must start the session with label = operatorLabel and no caller session); { type: \"command\", command, args?, timeoutMs? } runs a program without a shell with { label, prompt } as JSON on stdin. The notice is always IN the prompt. Unset (default): such notices stay queued and the ledger shows them undelivered. Owner-only: an agent cannot choose what the daemon launches.",
   },
   {
     path: "followups.actOnYesMs",

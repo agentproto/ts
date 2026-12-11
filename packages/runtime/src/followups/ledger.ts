@@ -307,7 +307,7 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
 
   const open: FollowupLedger["open"] = (input, actor) => {
     if (actor.kind === "agent" && !normalizeAgentId(actor.id)) {
-      throw new FollowupError("no_agent_identity", "this session carries no agent identity (label); a follow-up belongs to an agent, never to a session")
+      throw new FollowupError("no_agent_identity", "this session carries no agent identity (operator-assigned label); a follow-up belongs to an agent, never to a session")
     }
     if (actor.kind === "agent" && (input.owner !== undefined || input.principal !== undefined)) {
       throw new FollowupError("forbidden", "an agent opens follow-ups for itself only, and cannot choose the principal")

@@ -419,6 +419,7 @@ import {
   routeNamesChatSdk,
   type ReachTeller,
 } from "./reach/index.js"
+import { agentIdentityOf } from "./agent-identity.js"
 import { registerApprovalTools } from "./approvals/tools.js"
 import { buildApprovalCardsServer } from "./approvals/card-surface.js"
 import { wireSupervisorNotify } from "./supervisor-notify.js"
@@ -429,7 +430,6 @@ import {
   createFollowupScheduler,
   createRepresentation,
   resolveRepresentConfig,
-  normalizeAgentId as normalizeFollowupAgentId,
   registerFollowupTools,
   wireApprovalProjection,
   type FollowupLedger,
@@ -4329,10 +4329,7 @@ export async function createGateway(
     ...(approvalWiring.ticketChannel ? { ticketChannel: approvalWiring.ticketChannel } : {}),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
-    agentIdOfSession: id => {
-      const d = sessions.get(id)
-      return d?.operatorLabel ?? d?.label
-    },
+    agentIdOfSession: id => agentIdentityOf(sessions.get(id)),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
   })
 
@@ -4366,10 +4363,7 @@ export async function createGateway(
       ledger,
       approvals: approvalsEngine,
       sessionEvents,
-      agentIdOfSession: id => {
-        const d = sessions.get(id)
-        return normalizeFollowupAgentId(d?.operatorLabel ?? d?.label)
-      },
+      agentIdOfSession: id => agentIdentityOf(sessions.get(id)),
       ...(typeof daemonConfig.followups?.actOnYesMs === "number" ? { actOnYesMs: daemonConfig.followups.actOnYesMs } : {}),
     })
     projection.reconcile()
@@ -5239,10 +5233,7 @@ export async function createGateway(
     registerFollowupTools(server, {
       ...(followupLedger ? { ledger: followupLedger } : {}),
       ...(callerSessionId ? { callerSessionId } : {}),
-      resolveAgentId: id => {
-        const d = sessionsRef?.get(id)
-        return d?.operatorLabel ?? d?.label
-      },
+      resolveAgentId: id => agentIdentityOf(sessionsRef?.get(id)),
     })
     // reach_send: tell the owner something through the REACH route.
     registerReachTools(server, {

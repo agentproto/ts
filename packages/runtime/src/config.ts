@@ -615,7 +615,7 @@ export type FollowupsLauncherConfig =
   | { type: "command"; command: string; args?: string[]; timeoutMs?: number }
 
 export interface FollowupsConfig {
-  /** Starts a fresh session of an agent when none carrying its label is
+  /** Starts a fresh session of an agent when none carrying its operator label is
    *  alive. Absent: such a notice stays queued and is shown `undelivered`. */
   launcher?: FollowupsLauncherConfig
   /** A yes opens a commitment "act on it" for the owning agent, due after

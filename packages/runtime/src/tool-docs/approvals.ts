@@ -59,7 +59,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Only `payload` is pinned and hashed: `title` and `preview` are display text and are not covered by the digest, so put everything the action depends on in `payload`.",
         "`payload` is hashed as canonical JSON (object keys sorted, array order kept), so key order does not matter but values and array order do.",
-        "`wake: true` only has an effect when the call comes from a daemon-spawned session; from the operator or an unidentified client it is ignored. `consumableByAgent: true` lets a LATER session carrying your same agent label consume the approval once your own session is gone (never another agent); it is refused as `no_agent_identity` when your session has no label.",
+        "`wake: true` only has an effect when the call comes from a daemon-spawned session; from the operator or an unidentified client it is ignored. `consumableByAgent: true` lets a LATER session carrying your same operator-assigned label consume the approval once your own session is gone (never another agent); it is refused as `no_agent_identity` when your session has no operator-assigned label.",
         "`reach.urgency` accepts `normal` or `digest` here; `false` makes the daemon send no announcement, so the owner is not told unless they open the card themselves.",
         "A request whose `kind` is the created-tool class gets its title and preview rewritten by the daemon from the tool's files, and is refused when the surface has no workspace.",
       ],

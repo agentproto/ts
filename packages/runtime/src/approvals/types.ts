@@ -107,7 +107,7 @@ export interface ApprovalRecord {
    *  record. See `approvals/origin.ts`. */
   origin?: ApprovalOrigin
   /** Opt-in (draft spec follow-up/v1 amendment): a later session carrying the
-   *  same attested agent identity (`requestedBy.agentId`) may consume this
+   *  same attested agent identity (the operator-assigned label) (`requestedBy.agentId`) may consume this
    *  approval, not only the session that asked. Default `false`. */
   consumableByAgent?: boolean
   /** Set at consume: who consumed it, and whether that was a different
