@@ -1,5 +1,12 @@
 # @agentproto/adapter-pi
 
+## 0.8.13
+
+### Patch Changes
+
+- Updated dependencies [f6d0d13]
+  - @agentproto/model-catalog@0.17.6
+
 ## 0.8.12
 
 ### Patch Changes

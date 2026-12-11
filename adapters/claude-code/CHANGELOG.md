@@ -1,5 +1,12 @@
 # @agentproto/adapter-claude-code
 
+## 2.9.12
+
+### Patch Changes
+
+- Updated dependencies [f6d0d13]
+  - @agentproto/model-catalog@0.17.6
+
 ## 2.9.11
 
 ### Patch Changes

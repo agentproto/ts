@@ -1,5 +1,14 @@
 # @agentproto/egress
 
+## 0.1.28
+
+### Patch Changes
+
+- ba7ad47: Docs: sync `@agentproto/egress` and `@agentproto/secrets` READMEs with the released API surface — `proxyEgressRequest`'s `intendedProviders` / `locations` / `requireIntendedProviders` / `onDenied` hardening options and their error codes, the `secrets/v2` schema, the `@agentproto/secrets/broker` subpath, and `EgressSubstituteExposure.intendedProviders`.
+- Updated dependencies [63a5f77]
+- Updated dependencies [ba7ad47]
+  - @agentproto/secrets@2.5.0
+
 ## 0.1.27
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @agentproto/adapter-jcode
 
+## 0.4.21
+
+### Patch Changes
+
+- Updated dependencies [f6d0d13]
+  - @agentproto/model-catalog@0.17.6
+
 ## 0.4.20
 
 ### Patch Changes

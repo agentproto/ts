@@ -1,5 +1,26 @@
 # @agentproto/cli
 
+## 1.44.2
+
+### Patch Changes
+
+- Updated dependencies [63a5f77]
+- Updated dependencies [f6d0d13]
+- Updated dependencies [ef061cb]
+- Updated dependencies [ba7ad47]
+- Updated dependencies [3ebb25e]
+  - @agentproto/secrets@2.5.0
+  - @agentproto/model-catalog@0.17.6
+  - create-agentproto-app@0.5.0
+  - @agentproto/sentinel@0.9.1
+  - @agentproto/acp@0.17.1
+  - @agentproto/pairing-host@0.6.3
+  - @agentproto/sandbox-box@0.2.53
+  - @agentproto/sandbox-computer@0.9.3
+  - @agentproto/sandbox-e2b@0.12.4
+  - @agentproto/sandbox-instabox@0.2.20
+  - @agentproto/inference-endpoint@1.0.15
+
 ## 1.44.1
 
 ### Patch Changes

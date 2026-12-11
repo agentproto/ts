@@ -1,5 +1,11 @@
 # @agentproto/sandbox-computer
 
+## 0.9.3
+
+### Patch Changes
+
+- @agentproto/sandbox@1.0.12
+
 ## 0.9.2
 
 ### Patch Changes
