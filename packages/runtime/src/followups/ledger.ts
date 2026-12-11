@@ -336,6 +336,8 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
       if (owner) {
         const want = normTitle(title)
         const since = now() - limits.lineageWindowMs
+        // The most recently closed match wins, whatever the storage order.
+        let latest = -1
         for (const f of byId.values()) {
           if (
             f.kind === "commitment" &&
@@ -344,10 +346,11 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
             (f.outcome === "released" || f.outcome === "superseded") &&
             f.closedAt !== undefined &&
             Date.parse(f.closedAt) >= since &&
-            normTitle(f.title) === want
+            normTitle(f.title) === want &&
+            Date.parse(f.closedAt) > latest
           ) {
             lineage = f.lineage
-            break
+            latest = Date.parse(f.closedAt)
           }
         }
       }
