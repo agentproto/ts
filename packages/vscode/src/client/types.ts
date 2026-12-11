@@ -917,6 +917,8 @@ export interface DaemonHealth {
    *  vs published tarball, `sha`/`builtAt` pin the exact build (the
    *  version string alone can't). Absent on daemons predating the field. */
   build?: { sha?: string; builtAt?: string; source?: string } | null
+  /** Absolute path of the daemon's entry file (`process.argv[1]`). */
+  entry?: string | null
   /** Effective `daemon.resumeSessionsOnBoot` knob — the live boot-behavior the
    *  daemon is actually running with (runtime http-server `handleHealth`).
    *  Absent on daemons predating the field. */

@@ -7,9 +7,9 @@
  *  - runs the Update-now plan:
  *      - `tarball`   → `npm i -g @agentproto/cli@<latest>` then a clean
  *                      daemon restart, both with progress + result surfaced;
- *      - `workspace` → NEVER run here: open an integrated terminal pre-filled
- *                      with the git+rebuild+restart commands and a risk note,
- *                      and let the user press Enter themselves.
+ *      - `workspace` → open a visible terminal that runs ONE `&&`-chained line
+ *                      (absolute `cd` derived from the daemon's entry, pull,
+ *                      rebuild, restart): a failed step stops the chain.
  *  - after a successful tarball update, triggers a re-check so the indicator
  *    returns to `current`.
  *
@@ -21,6 +21,8 @@
 import { execFile } from "node:child_process"
 
 import * as vscode from "vscode"
+
+import { compareVersions } from "@agentproto/runtime/release-check"
 
 import {
   decideUpdateFlow,
@@ -59,6 +61,10 @@ export interface ReleaseUpdateDeps {
   refresh: () => void
   /** Release poll TTL (ms) — used to size the "Later" snooze window. */
   ttlMs: number
+  /** Re-read the LIVE daemon's version + entry file (`/health`). The release
+   *  check can be a poll old (cache) and the daemon may have been rebuilt or
+   *  updated since; null when unreachable. */
+  readDaemon: () => Promise<{ version: string | null; entry: string | null } | null>
 }
 
 /**
@@ -72,6 +78,11 @@ export async function showReleaseUpdatePrompt(
 ): Promise<UpdateDecision | null> {
   const decision = decideUpdatePrompt({ ...input, snooze: readSnooze(deps.ctx) })
   if (decision.kind !== "prompt") return null
+
+  // The check may be stale (cached localVersion, daemon rebuilt since): confirm
+  // against the live daemon before showing anything.
+  const live = await deps.readDaemon()
+  if (live?.version && compareVersions(decision.latest, live.version) <= 0) return null
 
   const msg = `agentproto v${decision.localVersion} → update to v${decision.latest}`
   const chosen = await vscode.window.showInformationMessage(
@@ -93,9 +104,20 @@ export async function showReleaseUpdatePrompt(
     return null
   }
 
-  const flow = decideUpdateFlow(asDecision, decision.latest, now, deps.ttlMs, decision.target)
+  // The notification can sit open for a long time: re-check on click so a
+  // daemon updated meanwhile isn't "updated" again.
+  const liveNow = asDecision === "update" ? await deps.readDaemon() : live
+  if (asDecision === "update" && liveNow?.version && compareVersions(decision.latest, liveNow.version) <= 0) {
+    void vscode.window.showInformationMessage(
+      `agentproto: already up to date (v${liveNow.version}).`,
+    )
+    deps.refresh()
+    return asDecision
+  }
+
+  const flow = decideUpdateFlow(asDecision, decision.latest, now, deps.ttlMs, decision.target, liveNow?.entry)
   await writeSnooze(deps.ctx, flow.snooze)
-  if (flow.plan) await runUpdatePlan(decision.target, flow.plan, deps)
+  if (flow.plan) await runUpdatePlan(flow.plan, decision.latest, deps)
 
   return asDecision
 }
@@ -105,65 +127,84 @@ function updateDetail(target: "tarball" | "workspace"): string | undefined {
   if (target === "tarball") {
     return "Update now installs the release and restarts the daemon."
   }
-  return "Update now opens a terminal with the git pull + rebuild + restart commands for you to run."
+  return "Update now opens a terminal that pulls, rebuilds and restarts the daemon from your agentproto checkout; it stops at the first failing step."
 }
 
 async function runUpdatePlan(
-  target: "tarball" | "workspace",
   plan: UpdatePlan,
+  latest: string,
   deps: ReleaseUpdateDeps,
 ): Promise<void> {
   if (plan.kind === "workspace") {
-    // Never run this silently — hand the user a pre-filled terminal.
+    if (!plan.root || plan.commands.length === 0) {
+      void vscode.window.showErrorMessage(
+        "agentproto: can't locate the agentproto checkout this daemon runs from, so nothing was run. " +
+          "Update it manually (git pull, pnpm --filter @agentproto/cli build, agentproto daemon restart).",
+      )
+      return
+    }
     openWorkspaceUpdateTerminal(plan)
+    // The terminal runs async; re-check once it had time to restart the daemon.
+    setTimeout(() => deps.refresh(), 60_000)
     return
   }
-  const ok = await runTarballUpdate(plan)
-  if (!ok) {
+  const err = await runTarballUpdate(plan, latest, deps)
+  if (err) {
     void vscode.window.showErrorMessage(
-      "agentproto: update failed — the daemon still runs the previous version.",
+      `agentproto: update failed — ${err} The daemon may still run the previous version.`,
     )
     return
   }
-  // After a successful npm install + restart, re-check so the indicator
-  // returns to `current`. Give the restarted daemon a beat to come up.
   setTimeout(() => deps.refresh(), 1500)
 }
 
-/** Workspace update: open a pre-filled terminal + risk note. NEVER run here. */
+/** Workspace update: a visible terminal rooted at the checkout, running one
+ *  `&&`-chained line (a failed pull never reaches build/restart). */
 function openWorkspaceUpdateTerminal(plan: Extract<UpdatePlan, { kind: "workspace" }>): void {
   const terminal = vscode.window.createTerminal({
     name: plan.label,
+    cwd: plan.root ?? undefined,
     location: { viewColumn: vscode.ViewColumn.Active },
   })
   terminal.show()
-  terminal.sendText("# " + plan.riskNote, true)
   for (const cmd of plan.commands) terminal.sendText(cmd, true)
 }
 
-/** Tarball update: `npm i -g @agentproto/cli@<latest>`, then `daemon restart`,
- *  with progress + result surfaced. Rejects on failure. */
-async function runTarballUpdate(plan: Extract<UpdatePlan, { kind: "tarball" }>): Promise<boolean> {
+/** Tarball update: `npm i -g @agentproto/cli@<latest>`, `daemon restart`, then
+ *  verify the daemon really reports the new version. Returns an error message,
+ *  or null on success. */
+async function runTarballUpdate(
+  plan: Extract<UpdatePlan, { kind: "tarball" }>,
+  latest: string,
+  deps: ReleaseUpdateDeps,
+): Promise<string | null> {
   try {
     await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
-        title: "agentproto: installing CLI release…",
+        title: "agentproto: installing the release and restarting the daemon…",
         cancellable: false,
       },
       () => execUpdateSteps([plan.installCommand, plan.restartCommand]),
     )
-    await vscode.window.showInformationMessage(
-      `agentproto: updated to v${versionFromInstall(plan.installCommand)}`,
-    )
-    return true
-  } catch (err) {
-    return false
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e)
   }
-}
-
-function versionFromInstall(installCommand: string): string {
-  return installCommand.match(/@(\d+(?:\.\d+)*)$/)?.[1] ?? "latest"
+  // Wait for the restarted daemon to answer with the new version.
+  let running: string | null = null
+  for (let i = 0; i < 20; i++) {
+    running = (await deps.readDaemon())?.version ?? null
+    if (running && compareVersions(running, latest) >= 0) {
+      void vscode.window.showInformationMessage(
+        `agentproto: updated to v${running} and the daemon was restarted.`,
+      )
+      return null
+    }
+    await new Promise(r => setTimeout(r, 1000))
+  }
+  return running
+    ? `the daemon still reports v${running} after the install (expected v${latest}).`
+    : "the daemon did not come back after the restart."
 }
 
 /** Run the plan's shell commands in order via `sh -c`, surfacing the last
@@ -172,7 +213,7 @@ function versionFromInstall(installCommand: string): string {
 async function execUpdateSteps(commands: string[]): Promise<void> {
   for (const cmd of commands) {
     await new Promise<void>((resolve, reject) => {
-      execFile("/bin/sh", ["-c", cmd], { timeout: 120_000 }, (err, stdout, stderr) => {
+      execFile("/bin/sh", ["-c", cmd], { timeout: 300_000 }, (err, stdout, stderr) => {
         const tail = [stdout, stderr].filter(Boolean).join("\n").trim()
         if (err) {
           reject(new Error(`\`${cmd}\` failed${tail ? `: ${tail}` : ""}`))
