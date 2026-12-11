@@ -127,7 +127,7 @@
         "id": "glm-5.2",
         "name": "GLM-5.2",
         "family": "glm",
-        "release_date": "2026-06-13",
+        "release_date": "2026-06-16",
         "status": "deprecated",
         "cost": {
           "input": 1.4,
@@ -461,6 +461,20 @@
           "cache_read": 0.05
         }
       },
+      "muse-ember-1.1-free": {
+        "id": "muse-ember-1.1-free",
+        "name": "Muse Ember 1.1 Free",
+        "family": "muse-ember-free",
+        "release_date": "2026-12-09",
+        "provider": {
+          "npm": "@ai-sdk/openai"
+        },
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cache_read": 0
+        }
+      },
       "muse-spark-1.2-contributor": {
         "id": "muse-spark-1.2-contributor",
         "name": "Muse Spark 1.2 Contributor",
@@ -565,7 +579,7 @@
         "id": "step-5",
         "name": "Step 5",
         "family": "step",
-        "release_date": "2026-11-30",
+        "release_date": "2026-12-01",
         "cost": {
           "input": 1,
           "output": 2.7,

@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { closure } from "./bundle.mjs"
 import { OPENCODE_FREE_LADDER, freeLadder, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
+import { capOpenRouterOutput } from "./mastracode-openrouter-cap.mjs"
+import { firstErrorLine } from "./contract.mjs"
 import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
 
 const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
@@ -78,6 +80,14 @@ test("C22: an answered follow-up passes even if an earlier turn in the window er
   assert.match(timeout.error, /follow-up was not answered within 240s/)
 })
 
+test("a structured provider error takes precedence over stderr download progress", () => {
+  const turn = summarizeTurn([{
+    kind: "error",
+    error: { message: "No available endpoints", data: { stderr: "Downloading embedding model..." } },
+  }])
+  assert.equal(firstErrorLine(turn.errors), "Error: No available endpoints")
+})
+
 test("a print arm's own stderr leads the error text, not the bare exit code", () => {
   const s = summarizeTurn([
     { kind: "error", error: { message: "mastracode exited with code 1", data: { stderr: "ProviderAuthRequiredError: Not logged in to Anthropic." } } },
@@ -124,6 +134,28 @@ test("mapLimit preserves input order and never exceeds its concurrency cap", asy
   )
 })
 
+test("MastraCode caps only OpenRouter chat POSTs and preserves smaller limits", () => {
+  const post = (body) => ({ method: "POST", body: JSON.stringify(body) })
+  const fetch = capOpenRouterOutput((_url, options) => JSON.parse(options.body))
+  const chat = "https://openrouter.ai/api/v1/chat/completions"
+  assert.deepEqual(fetch(chat, post({ model: "qwen/qwen3.7-flash" })), {
+    model: "qwen/qwen3.7-flash",
+    max_tokens: 4096,
+  })
+  assert.equal(fetch(chat, post({ max_tokens: 65536 })).max_tokens, 4096)
+  assert.equal(fetch(chat, post({ max_tokens: 128 })).max_tokens, 128)
+  assert.equal(fetch("https://example.test/chat/completions", post({ max_tokens: 65536 })).max_tokens, 65536)
+  assert.deepEqual(fetch(chat, post({
+    messages: [{ role: "user", content: "Remember the code word." }],
+    tools: [{ type: "function", function: { name: "test_tool" } }],
+    tool_choice: "auto",
+    parallel_tool_calls: true,
+  })), {
+    messages: [{ role: "user", content: "Remember the code word." }],
+    max_tokens: 4096,
+  })
+})
+
 test("mastracode lane: skipped without the OpenRouter key, a cheap Qwen model through OpenRouter with it", () => {
   assert.match(mastracodeLane().skip, /^no credential:/)
   const lane = mastracodeLane({ OPENROUTER_API_KEY: "k2" })
@@ -132,7 +164,13 @@ test("mastracode lane: skipped without the OpenRouter key, a cheap Qwen model th
   assert.notEqual(lane.altModel, lane.model)
   assert.ok(!/anthropic|claude|haiku|opencode/i.test(JSON.stringify(lane)))
   assert.ok(lane.maxCostUsd > 0.25, "the lane needs more than the suite-wide per-session cap")
-  assert.deepEqual(lane.passthrough, ["OPENROUTER_API_KEY", "MASTRA_APP_DATA_DIR"])
+  assert.deepEqual(lane.passthrough, [
+    "OPENROUTER_API_KEY",
+    "MASTRA_APP_DATA_DIR",
+    "MASTRACODE_DISABLE_OBSERVATIONAL_MEMORY",
+    "MASTRACODE_DISABLE_TITLE_GENERATION",
+    "NODE_OPTIONS",
+  ])
   assert.equal(mastracodeAppDataDir("abc"), "/tmp/agentproto-mastracode-conformance-abc")
   assert.notEqual(mastracodeAppDataDir("abc"), mastracodeAppDataDir("def"))
 })
