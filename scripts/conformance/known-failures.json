@@ -56,43 +56,64 @@
   {
     "adapter": "mastracode",
     "scenario": "C10",
-    "match": "exited with code 1",
+    "match": "exited with code 1|does not provide an export named",
     "issue": "https://github.com/agentproto/ts/issues/3155",
-    "note": "The mastracode adapter exits before any model turn; reproduces on main."
+    "note": "The mastracode adapter exits before any model turn (the box CLI now fails on a missing @mastra/core export at import); reproduces on main."
   },
   {
     "adapter": "mastracode",
     "scenario": "C11",
-    "match": "exited with code 1",
+    "match": "exited with code 1|does not provide an export named",
     "issue": "https://github.com/agentproto/ts/issues/3155",
-    "note": "The mastracode adapter exits before any model turn; reproduces on main."
+    "note": "The mastracode adapter exits before any model turn (the box CLI now fails on a missing @mastra/core export at import); reproduces on main."
   },
   {
     "adapter": "mastracode",
     "scenario": "C12",
-    "match": "exited with code 1",
+    "match": "exited with code 1|does not provide an export named",
     "issue": "https://github.com/agentproto/ts/issues/3155",
-    "note": "The mastracode adapter exits before any model turn; reproduces on main."
+    "note": "The mastracode adapter exits before any model turn (the box CLI now fails on a missing @mastra/core export at import); reproduces on main."
   },
   {
     "adapter": "mastracode",
     "scenario": "C14",
-    "match": "exited with code 1",
+    "match": "exited with code 1|does not provide an export named|not classified as an auth failure",
     "issue": "https://github.com/agentproto/ts/issues/3155",
-    "note": "The mastracode adapter exits before any model turn; reproduces on main."
+    "note": "The mastracode adapter exits before any model turn (the box CLI now fails on a missing @mastra/core export at import); reproduces on main."
   },
   {
     "adapter": "mastracode",
     "scenario": "C20",
-    "match": "exited with code 1",
+    "match": "exited with code 1|does not provide an export named",
     "issue": "https://github.com/agentproto/ts/issues/3155",
-    "note": "The mastracode adapter exits before any model turn; reproduces on main."
+    "note": "The mastracode adapter exits before any model turn (the box CLI now fails on a missing @mastra/core export at import); reproduces on main."
   },
   {
     "adapter": "mastracode",
     "scenario": "C22",
-    "match": "exited with code 1",
+    "match": "exited with code 1|does not provide an export named",
     "issue": "https://github.com/agentproto/ts/issues/3155",
-    "note": "The mastracode adapter exits before any model turn; reproduces on main."
+    "note": "The mastracode adapter exits before any model turn (the box CLI now fails on a missing @mastra/core export at import); reproduces on main."
+  },
+  {
+    "adapter": "opencode",
+    "scenario": "C20",
+    "match": "cannot preserve this message field across protocols",
+    "issue": "https://github.com/agentproto/ts/issues/3287",
+    "note": "The free provider route rejects the stateful assistant history with a reasoning_details error."
+  },
+  {
+    "adapter": "opencode",
+    "scenario": "C21",
+    "match": "cannot preserve this message field across protocols",
+    "issue": "https://github.com/agentproto/ts/issues/3287",
+    "note": "The free provider route rejects the stateful assistant history with a reasoning_details error."
+  },
+  {
+    "adapter": "opencode",
+    "scenario": "C22",
+    "match": "cannot preserve this message field across protocols",
+    "issue": "https://github.com/agentproto/ts/issues/3287",
+    "note": "The free provider route rejects the stateful assistant history with a reasoning_details error."
   }
 ]

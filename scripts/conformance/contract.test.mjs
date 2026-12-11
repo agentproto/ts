@@ -201,3 +201,20 @@ test("the committed known-failures.json covers the mastracode exit-code-1 lanes 
     assert.equal(applyKnownFailures([other], known, "e2b")[0].knownIssue, undefined, `${scenario} must not absorb another adapter`)
   }
 })
+
+test("the committed known-failures.json also absorbs the mastracode import failure and the opencode provider error", () => {
+  const known = readKnownFailures(JSON.parse(readFileSync(new URL("./known-failures.json", import.meta.url), "utf8")))
+  const importError = "SyntaxError: The requested module '@mastra/core/llm/reasoning' does not provide an export named 'ACCOUNT_SWITCH_PART_TYPE'"
+  for (const scenario of ["C10", "C11", "C12", "C20", "C22"]) {
+    const cell = makeCell({ adapter: "mastracode", scenario, status: "fail", error: importError })
+    assert.equal(applyKnownFailures([cell], known, "e2b")[0].knownIssue, "https://github.com/agentproto/ts/issues/3155", `${scenario} should be known`)
+  }
+  const auth = makeCell({ adapter: "mastracode", scenario: "C14", status: "fail", error: "error is not classified as an auth failure: file:///x.js:9" })
+  assert.equal(applyKnownFailures([auth], known, "e2b")[0].knownIssue, "https://github.com/agentproto/ts/issues/3155")
+  for (const scenario of ["C20", "C21", "C22"]) {
+    const cell = makeCell({ adapter: "opencode", scenario, status: "fail", error: "AI_APICallError: messages[2].reasoning_details: cannot preserve this message field across protocols" })
+    assert.equal(applyKnownFailures([cell], known, "e2b")[0].knownIssue, "https://github.com/agentproto/ts/issues/3287", `${scenario} should be known`)
+  }
+  const other = makeCell({ adapter: "claude-code", scenario: "C20", status: "fail", error: importError })
+  assert.equal(applyKnownFailures([other], known, "e2b")[0].knownIssue, undefined)
+})
