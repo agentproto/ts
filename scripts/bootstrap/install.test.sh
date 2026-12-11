@@ -84,6 +84,7 @@ write_npm() { # <path>
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'npm %s\n' "$*" >>"${NPM_LOG:?}"
+if [ "${1:-}" = "view" ]; then echo "${FAKE_LATEST:-1.2.3}"; exit 0; fi
 if [ "${1:-}" = "i" ]; then
   if [ -n "${FAKE_NPM_FAIL:-}" ]; then echo "fake npm: simulated failure" >&2; exit 1; fi
   prefix=""; prev=""
@@ -107,6 +108,8 @@ esac
 exit 0
 SH
   chmod +x "$prefix/bin/agentproto"
+  mkdir -p "$prefix/lib/node_modules/@agentproto/cli"
+  printf '{\n  "version": "%s"\n}\n' "${FAKE_INSTALLED_VERSION:-${FAKE_LATEST:-1.2.3}}" >"$prefix/lib/node_modules/@agentproto/cli/package.json"
 fi
 exit 0
 EOF
@@ -165,6 +168,8 @@ run_install() {
     FAKE_MUSL="${FAKE_MUSL:-}" \
     FAKE_NODE_VERSION="${SYS_NODE:-}" \
     FAKE_NPM_FAIL="${FAKE_NPM_FAIL:-}" \
+    FAKE_LATEST="${FAKE_LATEST:-1.2.3}" \
+    FAKE_INSTALLED_VERSION="${FAKE_INSTALLED_VERSION:-}" \
     FAKE_DAEMON_NEVER="${FAKE_DAEMON_NEVER:-}" \
     AGENTPROTO_HEALTH_WAIT="${AGENTPROTO_HEALTH_WAIT:-2}" \
     ${AGENTPROTO_CLI_SPEC:+AGENTPROTO_CLI_SPEC="$AGENTPROTO_CLI_SPEC"} \
@@ -222,6 +227,31 @@ assert_not_in "$SCEN/agentproto.log" "daemon install" "second pass: daemon not r
 assert_not_in "$SCEN/curl.log" ".tar.gz" "second pass: nothing downloaded"
 [ "$(count_of '# >>> agentproto >>>' "$SCEN/home/.zshrc")" = 1 ] &&
   ok "second pass: PATH block not duplicated" || not_ok "second pass: PATH block duplicated"
+
+# the CLI is not reinstalled when it is already the latest version
+[ "$(count_of 'npm i ' "$SCEN/npm.log")" = 0 ] &&
+  ok "second pass: CLI not reinstalled (npm i not called)" || not_ok "second pass: CLI reinstalled"
+assert_in "$SCEN/out.log" "already installed (version 1.2.3 is already the latest)" "second pass: says the CLI install is skipped"
+assert_in "$SCEN/npm.log" "npm view @agentproto/cli version" "second pass: one npm view to learn the latest version"
+# a newer release on npm: upgrade
+SYS_NODE=22.0.0 FAKE_OS=Darwin FAKE_ARCH=arm64 FAKE_LATEST=1.3.0 run_install "$SCEN"
+assert_in "$SCEN/npm.log" "npm i -g --prefix $SCEN/home/.agentproto/npm @agentproto/cli" "newer version on npm: CLI reinstalled"
+# --force reinstalls even when current
+SYS_NODE=22.0.0 FAKE_OS=Darwin FAKE_ARCH=arm64 FAKE_LATEST=1.3.0 run_install "$SCEN" --force
+assert_in "$SCEN/npm.log" "npm i -g --prefix" "--force: CLI reinstalled although current"
+# PATH block carries the npm prefix bin dir, once
+assert_in "$SCEN/home/.zshrc" '$HOME/.agentproto/npm/bin' "PATH block includes ~/.agentproto/npm/bin"
+
+# --- 2b. local tgz spec: fingerprint decides ---------------------------------------
+new_scenario "tgz-fingerprint"
+printf 'tarball-v1' >"$SCEN/cli.tgz"
+SYS_NODE=22.0.0 AGENTPROTO_CLI_SPEC="$SCEN/cli.tgz" run_install "$SCEN"
+assert_in "$SCEN/npm.log" "$SCEN/cli.tgz" "tgz: first pass installs"
+SYS_NODE=22.0.0 AGENTPROTO_CLI_SPEC="$SCEN/cli.tgz" run_install "$SCEN"
+assert_not_in "$SCEN/npm.log" "npm i " "tgz: same file, second pass skips the install"
+printf 'tarball-v2' >"$SCEN/cli.tgz"
+SYS_NODE=22.0.0 AGENTPROTO_CLI_SPEC="$SCEN/cli.tgz" run_install "$SCEN"
+assert_in "$SCEN/npm.log" "npm i -g" "tgz: changed file is reinstalled"
 
 # --- 3. no node, no brew: pinned tarball, checksum verified ---------------------
 for combo in "Linux x86_64 linux-x64" "Linux aarch64 linux-arm64" "Darwin arm64 darwin-arm64" "Darwin x86_64 darwin-x64"; do
@@ -325,7 +355,7 @@ assert_absent "$SCEN/home/.agentproto/npm" "uninstall: npm/ removed"
 assert_absent "$SCEN/home/.agentproto/bin" "uninstall: bin/ removed"
 assert_absent "$SCEN/home/.agentproto/.installed-by-bootstrap" "uninstall: marker removed"
 assert_exists "$SCEN/home/.agentproto/config.json" "uninstall: user config kept (never all of ~/.agentproto)"
-assert_not_in "$SCEN/home/.zshrc" "agentproto" "uninstall: PATH block removed"
+assert_not_in "$SCEN/home/.zshrc" "agentproto" "uninstall: PATH block (incl. npm/bin) removed"
 assert_in "$SCEN/home/.zshrc" "export FOO=1" "uninstall: rest of the profile preserved"
 
 new_scenario "uninstall-no-marker"
