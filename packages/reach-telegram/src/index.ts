@@ -11,6 +11,7 @@
 
 export {
   createApprovalTelegramBridge,
+  type AnnounceOptions,
   type ApprovalTelegramBridge,
   type ApprovalTelegramBridgeOptions,
   type ApprovalTelegramAnnounceResult,

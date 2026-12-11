@@ -717,6 +717,40 @@ export interface ReachConfig {
 }
 
 /**
+ * Follow-up ledger policy (top-level `followups`).
+ *
+ * `represent`: present an unanswered approval to the human again, in active
+ * hours only. Absent: no reminder is ever sent. Present: every field below is
+ * optional and falls back to a generic example default, listed here as such
+ * (no published evidence establishes an optimal cadence; tune it).
+ *
+ *   steps        delays after the previous presentation, one per reminder
+ *                (ISO 8601). Default ["PT4H", "P1D", "P3D"].
+ *   maxPerDay    reminders per human per local day; the first presentation
+ *                is never counted nor held back. Default 3.
+ *   quietHours   { start, end, timezone }: nothing is sent inside it, a
+ *                reminder due then goes out when it ends. Default
+ *                22:00 to 08:00 UTC.
+ *   snoozes      [{ id, in, label }]: the "later" buttons. Default tomorrow,
+ *                in 3 days, in a week.
+ *   maxSnoozes   per wait, after which it joins the review. Default 3.
+ *   dropLabel    the button that closes the wait and cancels the approval.
+ *
+ * When the steps are used up the wait is listed in the review and stays open:
+ * the host never closes a wait on its own. Read at boot.
+ */
+export interface FollowupsConfig {
+  represent?: {
+    steps?: string[]
+    maxPerDay?: number
+    quietHours?: { start: string; end: string; timezone: string } | null
+    snoozes?: Array<{ id: string; in: string; label: string }>
+    maxSnoozes?: number
+    dropLabel?: string
+  }
+}
+
+/**
  * MCP gateway policy (top-level `mcp`). Distinct from `defaults.mcp`, which
  * configures the MCP servers a SPAWN mounts.
  */
@@ -1176,6 +1210,9 @@ export interface AgentprotoConfig {
   approvals?: ApprovalsConfig
   /** How the daemon reaches its human. See {@link ReachConfig}. */
   reach?: ReachConfig
+  /** Follow-up ledger policy: how an unanswered approval is presented again.
+   *  See {@link FollowupsConfig}. */
+  followups?: FollowupsConfig
   /** MCP gateway policy. See {@link McpConfig}. */
   mcp?: McpConfig
   /** Sentinel auto-link policy. See {@link SentinelConfig}. */

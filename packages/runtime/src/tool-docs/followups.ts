@@ -4,7 +4,8 @@ import { defineToolFamilyDoc } from "./types.js"
  * Sources: `followups/tools.ts` (schemas and descriptions), `followups/ledger.ts`
  * (rules: evidence, redate bound over the lineage, who may close what),
  * `followups/approval-projection.ts` (approvals recorded as waits),
- * `followups/scheduler.ts` (timers, restart, late notices).
+ * `followups/scheduler.ts` (timers, restart, late notices),
+ * `followups/represent.ts` (presenting an unanswered wait again).
  */
 export const followupsToolDoc = defineToolFamilyDoc({
   family: "followups",
@@ -75,6 +76,7 @@ export const followupsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "An agent lists its own follow-ups only; `owner` and `principal` filters are for the operator.",
         "A wait whose approval expired shows `unanswered` and still has no `outcome`: that is not an approval.",
+        "`represent` shows how many times the human was asked and whether the wait is in the `review` (calendar over, still open). The human's \"later\" and \"drop it\" answers come through their channel only: no tool here sets them.",
       ],
     },
     followup_get: {

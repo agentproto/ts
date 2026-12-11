@@ -41,7 +41,12 @@ import type { ApprovalsEngine } from "../approvals/engine.js"
 import type { ReachReceiptEntry } from "../approvals/types.js"
 import type { SessionEventBus } from "../session-event-bus.js"
 import type { PendingPermission } from "../sessions.js"
-import { approvalDedupeKey, buildApprovalReachMessage, buildPermissionReachMessage } from "./message.js"
+import {
+  approvalDedupeKey,
+  buildApprovalReachMessage,
+  buildPermissionReachMessage,
+  type ApprovalRepresentation,
+} from "./message.js"
 
 export const REACH_WATCHDOG_INTERVAL_MS = 30_000
 export const REACH_MISSING_AFTER_MS = 60_000
@@ -116,6 +121,16 @@ export interface ReachRouter {
   stop(): void
   /** The `approval:requested` pass for one approval. Resolves when done. */
   route(approvalId: string): Promise<void>
+  /**
+   * Present an unanswered approval again (a higher ordinal, the same
+   * `dedupeKey`): the previous presentation is closed `superseded` first, on
+   * the adapter that acknowledged it (a failed close never blocks), then the
+   * route is walked for the new one. `sent` once a channel acknowledged it,
+   * `skipped` when the approval is no longer pending. A presentation whose
+   * receipt is already kept answers `sent` without sending again (a restart
+   * never re-announces); `undelivered` otherwise.
+   */
+  represent(approvalId: string, representation: ApprovalRepresentation): Promise<"sent" | "skipped" | "undelivered">
   /** The `session:permission-request` pass for one parked permission. */
   routePermission(permissionId: string): Promise<void>
   /** One watchdog pass. Resolves when every floor attempt it started is done. */
@@ -136,14 +151,18 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
   let unsubscribe: (() => void) | undefined
   let timer: ReturnType<typeof setInterval> | undefined
 
-  function acknowledged(approvalId: string, dedupeKey: string): ReachReceiptEntry | undefined {
+  /** The latest acknowledging receipt for the key; with `ordinal`, only for
+   *  that presentation (a receipt without one is the first). */
+  function acknowledged(approvalId: string, dedupeKey: string, ordinal?: number): ReachReceiptEntry | undefined {
     let receipts: ReachReceiptEntry[] = []
     try {
       receipts = opts.engine.listReachReceipts(approvalId)
     } catch (err) {
       log(`reach: could not read receipts for ${approvalId}: ${err instanceof Error ? err.message : String(err)}`)
     }
-    return [...receipts].reverse().find(r => r.dedupeKey === dedupeKey && isAcknowledged(r))
+    return [...receipts]
+      .reverse()
+      .find(r => r.dedupeKey === dedupeKey && isAcknowledged(r) && (ordinal === undefined || (r.ordinal ?? 1) === ordinal))
   }
 
   /** A persisted watchdog receipt `undelivered` with a terminal reason means an
@@ -168,6 +187,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     const receipt = await sendToAdapter(adapter, message)
     const entry: ReachReceiptEntry = {
       dedupeKey: message.dedupeKey,
+      ...(message.ordinal !== undefined && message.ordinal > 1 ? { ordinal: message.ordinal } : {}),
       adapterId: adapter.id,
       kind: adapter.kind,
       status: receipt.status,
@@ -217,7 +237,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
       const record = opts.engine.get(approvalId)
       if (!record || record.status !== "pending" || record.reach === false) return
       const message = buildApprovalReachMessage(record)
-      if (acknowledged(approvalId, message.dedupeKey)) return
+      if (acknowledged(approvalId, message.dedupeKey, 1)) return
       const attempts: Attempt[] = []
       for (const adapter of opts.route) {
         const receipt = await attempt(approvalId, adapter, message, "route")
@@ -234,7 +254,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     for (const record of opts.engine.list({ status: "pending" })) {
       if (record.reach === false || missingReported.has(record.id) || inflight.has(record.id)) continue
       if (nowMs - Date.parse(record.requestedAt) <= missingAfterMs) continue
-      if (acknowledged(record.id, approvalDedupeKey(record.id))) continue
+      if (acknowledged(record.id, approvalDedupeKey(record.id), 1)) continue
       if (reportedByWatchdog(record.id)) continue
       missingReported.add(record.id)
       log(`reach: MISSING ${record.id}`)
@@ -268,6 +288,41 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     } catch (err) {
       log(`reach: close failed for ${approvalId} on ${adapter.id}: ${err instanceof Error ? err.message : String(err)}`)
     }
+  }
+
+  function represent(approvalId: string, representation: ApprovalRepresentation): Promise<"sent" | "skipped" | "undelivered"> {
+    let result: "sent" | "skipped" | "undelivered" = "skipped"
+    return exclusive(approvalId, async () => {
+      const record = opts.engine.get(approvalId)
+      if (!record || record.status !== "pending" || record.reach === false) return
+      const message = buildApprovalReachMessage(record, representation)
+      if (acknowledged(approvalId, message.dedupeKey, representation.ordinal)) {
+        // Already handed over (a restart in between): never announced twice.
+        result = "sent"
+        return
+      }
+      // One live presentation per subject: retire the previous one first.
+      const previous = acknowledged(approvalId, message.dedupeKey)
+      const prevAdapter = previous ? opts.route.find(a => a.id === previous.adapterId) : undefined
+      if (prevAdapter?.close) {
+        try {
+          await prevAdapter.close(message.dedupeKey, "superseded")
+        } catch (err) {
+          log(`reach: close (superseded) failed for ${approvalId} on ${prevAdapter.id}: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+      const attempts: Attempt[] = []
+      for (const adapter of opts.route) {
+        const receipt = await attempt(approvalId, adapter, message, "route")
+        attempts.push(summarize(receipt))
+        if (isAcknowledged(receipt)) {
+          result = "sent"
+          return
+        }
+      }
+      undelivered(approvalId, message.dedupeKey, "route", attempts)
+      result = "undelivered"
+    }).then(() => result)
   }
 
   const routedPermissions = new Set<string>()
@@ -313,6 +368,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
       timer = undefined
     },
     route: routeApproval,
+    represent,
     routePermission,
     sweep,
   }

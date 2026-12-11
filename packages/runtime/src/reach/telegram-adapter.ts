@@ -5,13 +5,14 @@
  *
  * It answers for an approval `ask` only (`ask.ref` is the approval id). The
  * card text, the buttons and the close on decided or expired stay the
- * bridge's own; this adapter has no `close`.
+ * bridge's own; this adapter's `close` only retires a presentation that a
+ * reminder replaced (`superseded`).
  */
 
 import type { ReachAdapter, ReachCapabilities, ReachMessage, ReachReceipt, ReachReceiptBody } from "@agentproto/reach"
 import type { ApprovalTelegramBridge, PermissionTelegramBridge } from "@agentproto/reach-telegram"
 
-import { permissionDedupeKey } from "./message.js"
+import { permissionDedupeKey, REMINDER_SECTION_TITLE } from "./message.js"
 
 export const TELEGRAM_REACH_CAPABILITIES: ReachCapabilities = {
   maxChars: 4096,
@@ -25,7 +26,12 @@ export const TELEGRAM_REACH_CAPABILITIES: ReachCapabilities = {
 
 /** What the adapter needs of the bridge. `tell` is optional so a bridge that
  *  only announces approvals still fits: a tell then answers `undelivered`. */
-export type TelegramReachBridge = Pick<ApprovalTelegramBridge, "announce"> & Partial<Pick<ApprovalTelegramBridge, "tell">>
+export type TelegramReachBridge = Pick<ApprovalTelegramBridge, "announce"> & Partial<Pick<ApprovalTelegramBridge, "tell" | "supersede">>
+
+/** The reminder text of a re-presentation, from its `Reminder` section. */
+function reminderPreface(message: ReachMessage): string | undefined {
+  return message.sections?.find(s => s.title === REMINDER_SECTION_TITLE)?.text
+}
 
 /** The plain text of a tell: the summary, then each link on its own line. */
 function tellText(message: ReachMessage): string {
@@ -86,6 +92,15 @@ export function createTelegramReachAdapter(opts: TelegramReachAdapterOptions): R
     id: opts.id,
     kind: "telegram",
     capabilities: TELEGRAM_REACH_CAPABILITIES,
+    /** Only a replaced presentation is retired here: the bridge closes a card
+     *  on decided, expired and cancelled by itself. */
+    async close(dedupeKey, outcome) {
+      if (outcome !== "superseded") return
+      const bridge = typeof opts.bridge === "function" ? opts.bridge() : opts.bridge
+      const ref = dedupeKey.startsWith("approval:") ? dedupeKey.slice("approval:".length) : undefined
+      if (!bridge?.supersede || !ref) return
+      await bridge.supersede(ref)
+    },
     async send(message) {
       if (message.intent === "ask" && message.dedupeKey === permissionDedupeKey(message.ask?.ref ?? "")) {
         return sendPermission(message)
@@ -108,7 +123,11 @@ export function createTelegramReachAdapter(opts: TelegramReachAdapterOptions): R
       const ref = message.intent === "ask" ? message.ask?.ref : undefined
       if (!ref) return receipt({ status: "undelivered", reason: "not-an-approval" })
       try {
-        const result = await bridge.announce(ref)
+        const ordinal = message.ordinal ?? 1
+        const preface = ordinal > 1 ? reminderPreface(message) : undefined
+        const result = await (ordinal > 1
+          ? bridge.announce(ref, { ordinal, ...(preface ? { preface } : {}) })
+          : bridge.announce(ref))
         if (result.posted) return receipt({ status: "delivered" })
         if (result.reason === "already-posted") return receipt({ status: "deduped" })
         return receipt({ status: "undelivered", reason: result.reason })

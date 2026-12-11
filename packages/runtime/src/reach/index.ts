@@ -16,7 +16,14 @@ export {
   WEBHOOK_REACH_CAPABILITIES,
   type WebhookReachAdapterOptions,
 } from "./webhook-adapter.js"
-export { buildApprovalReachMessage, buildPermissionReachMessage, approvalDedupeKey, APPROVAL_ASK_OPTIONS } from "./message.js"
+export {
+  buildApprovalReachMessage,
+  buildPermissionReachMessage,
+  approvalDedupeKey,
+  APPROVAL_ASK_OPTIONS,
+  REMINDER_SECTION_TITLE,
+  type ApprovalRepresentation,
+} from "./message.js"
 export {
   applyReachAnswer,
   permissionDedupeKey,

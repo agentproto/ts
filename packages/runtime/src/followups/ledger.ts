@@ -41,6 +41,7 @@ import {
   type FollowupOutcome,
   type FollowupState,
   type OwnerCloseOutcome,
+  type WaitRepresentation,
 } from "./types.js"
 
 /** Canonical form of an agent identity: labels compare case-insensitively
@@ -111,6 +112,10 @@ export interface PrincipalWait {
   blocks: number
 }
 
+export type RepresentLedgerResult =
+  | { ok: true; wait: FollowUp }
+  | { ok: false; reason: "not_found" | "not_open" | "snooze_limit" }
+
 /** A moment the host must act at. */
 export interface TimerEvent {
   id: string
@@ -154,6 +159,20 @@ export interface FollowupLedger {
   /** The subject expired and nobody answered. The wait stays open with no
    *  outcome. */
   markSubjectUnanswered(approvalId: string): FollowUp | undefined
+
+  // ── host only: re-presentation (never reachable from an agent surface) ──
+  /** Record one more presentation of an open wait. `via: "schedule"` uses a
+   *  calendar step, `"snooze"` (the presentation a snooze asked for) does
+   *  not. Returns the wait, or `undefined` when it is not open. */
+  recordRepresentation(id: string, via: "schedule" | "snooze"): FollowUp | undefined
+  /** The human asked to be reminded later. At `maxSnoozes` the wait joins the
+   *  review instead and nothing is re-dated. */
+  snoozeWait(id: string, until: string, maxSnoozes: number): RepresentLedgerResult
+  /** The calendar is over: list the wait in the review. Idempotent. */
+  markReview(id: string, reason: "calendar-exhausted" | "snooze-limit"): FollowUp | undefined
+  /** The human no longer wants to be asked: close `dropped`. The caller
+   *  cancels the subject (it is never denied). Only a wait still open. */
+  closeDropped(id: string, reason?: string): FollowUp | undefined
 
   // ── host only: timers ───────────────────────────────────────────────────
   pendingTimerEvents(): TimerEvent[]
@@ -562,6 +581,71 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     return clone(f)
   }
 
+  // ── re-presentation ─────────────────────────────────────────────────────
+
+  const openWait = (id: string): FollowUp | undefined => {
+    const f = byId.get(id)
+    return f && f.kind === "wait" && f.state !== "closed" ? f : undefined
+  }
+
+  const rep = (f: FollowUp): WaitRepresentation => (f.represent ??= { ordinal: 1, presentations: [], stepsDone: 0, snoozes: 0 })
+
+  const recordRepresentation: FollowupLedger["recordRepresentation"] = (id, via) => {
+    const f = openWait(id)
+    if (!f) return undefined
+    const r = rep(f)
+    r.ordinal += 1
+    r.presentations.push({ ordinal: r.ordinal, at: iso() })
+    if (via === "schedule") r.stepsDone += 1
+    delete r.snoozedUntil
+    history(f, "presented", "host", `presentation ${r.ordinal} (${via})`)
+    persist()
+    return clone(f)
+  }
+
+  const markReviewRecord = (f: FollowUp, reason: "calendar-exhausted" | "snooze-limit"): void => {
+    const r = rep(f)
+    if (r.review) return
+    r.review = { since: iso(), reason }
+    delete r.snoozedUntil
+    history(f, "review", "host", reason === "snooze-limit" ? "snoozes used up: listed in the review, still open" : "calendar exhausted: listed in the review, still open")
+  }
+
+  const snoozeWait: FollowupLedger["snoozeWait"] = (id, until, maxSnoozes) => {
+    const raw = byId.get(id)
+    if (!raw || raw.kind !== "wait") return { ok: false, reason: "not_found" }
+    const f = openWait(id)
+    if (!f) return { ok: false, reason: "not_open" }
+    const r = rep(f)
+    if (r.snoozes >= maxSnoozes) {
+      markReviewRecord(f, "snooze-limit")
+      persist()
+      return { ok: false, reason: "snooze_limit" }
+    }
+    r.snoozes += 1
+    r.snoozedUntil = until
+    delete r.review
+    history(f, "snoozed", "operator", `asked again at ${until} (snooze ${r.snoozes} of ${maxSnoozes})`)
+    persist()
+    return { ok: true, wait: clone(f) }
+  }
+
+  const markReview: FollowupLedger["markReview"] = (id, reason) => {
+    const f = openWait(id)
+    if (!f) return undefined
+    markReviewRecord(f, reason)
+    persist()
+    return clone(f)
+  }
+
+  const closeDropped: FollowupLedger["closeDropped"] = (id, reason) => {
+    const f = openWait(id)
+    if (!f) return undefined
+    closeRecord(f, "dropped", "operator", reason)
+    persist()
+    return clone(f)
+  }
+
   // ── timers ──────────────────────────────────────────────────────────────
 
   const pendingTimerEvents: FollowupLedger["pendingTimerEvents"] = () => {
@@ -632,6 +716,10 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     },
     closeFromSubject,
     markSubjectUnanswered,
+    recordRepresentation,
+    snoozeWait,
+    markReview,
+    closeDropped,
     pendingTimerEvents,
     markFired,
     recordDeliveryFailure,

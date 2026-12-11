@@ -74,6 +74,11 @@ export interface ReachEnvelope {
   /** At most one human-visible message per adapter for one key. Adapters
    *  must be idempotent on it. */
   dedupeKey: string
+  /** Which presentation of the same subject this is: 1 (or absent) for the
+   *  first, higher for a re-presentation. The dedupe identity is the pair
+   *  `(dedupeKey, ordinal)`; the subject's key, and so answer routing, never
+   *  changes. */
+  ordinal?: number
   /** ISO timestamp after which the message is moot. */
   expiresAt?: string
   source: ReachSource
@@ -126,7 +131,7 @@ export interface ReachCapabilities {
 }
 
 /** What happened to the subject of a message, for `close`. */
-export type ReachCloseOutcome = "approved" | "denied" | "expired" | "cancelled"
+export type ReachCloseOutcome = "approved" | "denied" | "expired" | "cancelled" | "superseded"
 
 /** One way out. `kind` names the code, `id` the configured instance. */
 export interface ReachAdapter {

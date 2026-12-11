@@ -37,3 +37,23 @@ export {
 export { createFollowupScheduler, type FollowupScheduler, type FollowupSchedulerOptions } from "./scheduler.js"
 export { wireApprovalProjection, type ApprovalProjection, type ApprovalProjectionOptions } from "./approval-projection.js"
 export { registerFollowupTools, type RegisterFollowupToolsOptions } from "./tools.js"
+export {
+  DEFAULT_REPRESENT_CONFIG,
+  createActiveClock,
+  createRepresentation,
+  describeReminder,
+  formatAge,
+  resolveRepresentConfig,
+  type ActiveClock,
+  type DropResult,
+  type QuietHours,
+  type RepresentApprovals,
+  type RepresentConfig,
+  type RepresentOutcome,
+  type RepresentPresenter,
+  type RepresentRequest,
+  type Representation,
+  type RepresentationOptions,
+  type SnoozeChoice,
+  type SnoozeResult,
+} from "./represent.js"

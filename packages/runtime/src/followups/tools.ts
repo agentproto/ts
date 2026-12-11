@@ -66,6 +66,15 @@ function summary(f: FollowUp): Record<string, unknown> {
     ...(f.subject ? { subject: f.subject } : {}),
     ...(f.subjectExpiresAt ? { subjectExpiresAt: f.subjectExpiresAt } : {}),
     ...(f.unanswered ? { unanswered: f.unanswered } : {}),
+    ...(f.represent
+      ? {
+          represent: {
+            presentations: f.represent.ordinal,
+            ...(f.represent.snoozedUntil ? { snoozedUntil: f.represent.snoozedUntil } : {}),
+            ...(f.represent.review ? { review: f.represent.review } : {}),
+          },
+        }
+      : {}),
     ...(f.flags?.length ? { flags: f.flags } : {}),
     ...(f.outcome ? { outcome: f.outcome } : {}),
     openedAt: f.openedAt,
