@@ -120,6 +120,7 @@ import {
   promises as fsp,
 } from "node:fs"
 import { adapterConfigDirFor, isResumable, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "./sessions.js"
+import { withCommandGuardEnv } from "./command-guard-shim.js"
 import type { SessionEventBus, JudgeVerdict, VerdictSeverity } from "./session-event-bus.js"
 import type { AgentAdapterResolver } from "./http-server.js"
 import type { CostBudget } from "@agentproto/auth"
@@ -1268,10 +1269,10 @@ export function createCompletionPolicySupervisor(opts: {
           cwd,
           configDir: adapterConfigDirFor(judgeSessionId),
           ...(spec.model ? { model: spec.model } : {}),
-          env: {
+          env: await withCommandGuardEnv({
             [SESSION_ID_ENV]: judgeSessionId,
             [WORKSPACE_SLUG_ENV]: "default",
-          },
+          }),
           ...(spec.mode ? { mode: spec.mode } : {}),
           ...(judgeAuth ? { auth: judgeAuth } : {}),
         })

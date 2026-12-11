@@ -210,6 +210,7 @@ import {
 import type { SandboxProviderResolver } from "./sandbox-adapters.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { handoverLineage } from "./lineage-handover.js"
+import { withCommandGuardEnv } from "./command-guard-shim.js"
 import { redactOrchestratorScopeRef } from "./orchestrator-scope-ref.js"
 
 /**
@@ -1740,7 +1741,7 @@ async function restartAgentSessionOnce(
       ...((await shouldDisableNativeMemory(memoryProjection !== undefined))
         ? { disableNativeMemory: true }
         : {}),
-      env: {
+      env: await withCommandGuardEnv({
         ...cloudRestartEnv,
         [SESSION_ID_ENV]: restartedSessionId,
         [WORKSPACE_SLUG_ENV]: prev.workspaceSlug,
@@ -1750,7 +1751,7 @@ async function restartAgentSessionOnce(
         ...(prev.meta?.[APP_DATA_DIR_META_KEY]
           ? { [APP_DATA_DIR_ENV]: prev.meta[APP_DATA_DIR_META_KEY] }
           : {}),
-      },
+      }),
       onActivity: () => {
         if (liveSessionId) registry.pulseActivity(liveSessionId)
       },
