@@ -1515,10 +1515,10 @@ jobs:
           # id, used only while it is listed in AGENT_ALLOWED_METERED_MODELS)
           # and are also exported as OPENCODE_GO_API_KEY for the Go provider.
           # Go keys: _HODL = ws01 hodl org, _WS01 = ws01 agentik org, _DEFAULT =
-          # OPENCODE_GO_API_KEY. _DEFAULT goes FIRST: on 2026-11-26 the free Zen ids
+          # OPENCODE_GO_API_KEY. the Go keys go FIRST in the order HODL, WS01, DEFAULT (DEFAULT, the DeveloperWs003 key, ran out of allowance on 2026-12-11, so it is last): on 2026-11-26 the free Zen ids
           # answered FreeUsageLimitError on every Zen key (even a new one), so a
           # review spent ~50 s on dead Zen rungs before reaching a Go key. The
-          # Zen and other Go keys stay behind it, in their old order.
+          # Zen keys stay behind the Go keys, in their old order.
           # A Go lane model (AGENT_REVIEW_MODEL) skips the Zen keys. A Zen lane
           # model no longer starts free: the first attempt runs on the Go key
           # with Go flash (metered, owner-allowlisted), and the free Zen keys are
@@ -1987,10 +1987,10 @@ jobs:
           # id, used only while it is listed in AGENT_ALLOWED_METERED_MODELS)
           # and are also exported as OPENCODE_GO_API_KEY for the Go provider.
           # Go keys: _HODL = ws01 hodl org, _WS01 = ws01 agentik org, _DEFAULT =
-          # OPENCODE_GO_API_KEY. _DEFAULT goes FIRST: on 2026-11-26 the free Zen ids
+          # OPENCODE_GO_API_KEY. the Go keys go FIRST in the order HODL, WS01, DEFAULT (DEFAULT, the DeveloperWs003 key, ran out of allowance on 2026-12-11, so it is last): on 2026-11-26 the free Zen ids
           # answered FreeUsageLimitError on every Zen key (even a new one), so a
           # review spent ~50 s on dead Zen rungs before reaching a Go key. The
-          # Zen and other Go keys stay behind it, in their old order.
+          # Zen keys stay behind the Go keys, in their old order.
           # A Go lane model (AGENT_REVIEW_MODEL) skips the Zen keys. A Zen lane
           # model no longer starts free: the first attempt runs on the Go key
           # with Go flash (metered, owner-allowlisted), and the free Zen keys are
