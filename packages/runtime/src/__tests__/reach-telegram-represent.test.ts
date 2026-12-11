@@ -164,7 +164,7 @@ describe("a reminder card", () => {
     expect(engine.get(apr.id)?.decision?.channel).toBe("telegram")
 
     await bridge.handleUpdate(tap(oldRefuse))
-    expect(tg.calls.at(-1)).toMatchObject({ method: "answerCallbackQuery", body: { text: "Could not apply (already resolved?)" } })
+    expect(tg.calls.at(-1)).toMatchObject({ method: "answerCallbackQuery", body: { text: "Already handled or expired." } })
     expect(engine.get(apr.id)?.status).toBe("approved")
   })
 

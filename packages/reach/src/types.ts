@@ -142,7 +142,7 @@ export interface ReachAdapter {
    *  `failed`. */
   send(message: ReachMessage): Promise<ReachReceipt>
   /** Retire what was shown for this key. Best effort. */
-  close?(dedupeKey: string, outcome: ReachCloseOutcome): Promise<void>
+  close?(dedupeKey: string, outcome: ReachCloseOutcome, ordinal?: number): Promise<void>
 }
 
 /** What comes back from a human on an `ask`. Type only for now: the inbound
@@ -198,7 +198,7 @@ export type ReachRouteEntry = ReachTelegramRouteEntry | ReachWebhookRouteEntry |
 /** What the `webhook` kind posts. */
 export type ReachWebhookBody =
   | { type: "message"; message: ReachMessage }
-  | { type: "close"; dedupeKey: string; outcome: ReachCloseOutcome }
+  | { type: "close"; dedupeKey: string; outcome: ReachCloseOutcome; ordinal?: number }
 
 /** True for the statuses that end a route: someone has it. */
 export function isAcknowledged(receipt: Pick<ReachReceiptBody, "status">): boolean {

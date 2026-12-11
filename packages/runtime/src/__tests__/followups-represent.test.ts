@@ -342,6 +342,7 @@ describe("configuration", () => {
     expect(bare.config.steps).toEqual(["PT4H", "P1D", "P3D"])
     expect(bare.config.maxPerDay).toBe(3)
     expect(bare.warnings).toEqual([])
+    expect(resolveRepresentConfig({ steps: [], maxPerDay: 0 })!.warnings).toHaveLength(2)
     const bad = resolveRepresentConfig({ steps: ["soon"], maxPerDay: -1, quietHours: { start: "9pm", end: "09:30", timezone: "Nowhere/City" } })!
     expect(bad.warnings).toHaveLength(3)
     expect(bad.config.maxPerDay).toBe(3)
@@ -358,7 +359,7 @@ describe("configuration", () => {
 describe("one live presentation, answers always routed to the subject", () => {
   type Sent = { message: ReachMessage }
   let adapterSent: Sent[]
-  let closes: { key: string; outcome: ReachCloseOutcome }[]
+  let closes: { key: string; outcome: ReachCloseOutcome; ordinal?: number }[]
   let order: string[]
   let router: ReachRouter
 
@@ -375,8 +376,8 @@ describe("one live presentation, answers always routed to the subject", () => {
         order.push(`send:${message.ordinal ?? 1}`)
         return { status: "delivered", adapterId: "chat", at: new Date().toISOString() }
       },
-      async close(key, outcome) {
-        closes.push({ key, outcome })
+      async close(key, outcome, ordinal) {
+        closes.push({ key, outcome, ...(ordinal !== undefined ? { ordinal } : {}) })
         order.push(`close:${outcome}`)
       },
     }
@@ -399,6 +400,8 @@ describe("one live presentation, answers always routed to the subject", () => {
     await r.tick()
     expect(order).toEqual(["send:1", "close:superseded", "send:2", "close:superseded", "send:3"])
     expect(closes.every(c => c.key === approvalDedupeKey(apr.id))).toBe(true)
+    // The close names which presentation it retires.
+    expect(closes.map(c => c.ordinal)).toEqual([1, 2])
     const [first, second, third] = adapterSent.map(s => s.message)
     expect(first!.ordinal).toBeUndefined()
     expect(second!.ordinal).toBe(2)

@@ -306,7 +306,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
       const prevAdapter = previous ? opts.route.find(a => a.id === previous.adapterId) : undefined
       if (prevAdapter?.close) {
         try {
-          await prevAdapter.close(message.dedupeKey, "superseded")
+          await prevAdapter.close(message.dedupeKey, "superseded", previous?.ordinal ?? 1)
         } catch (err) {
           log(`reach: close (superseded) failed for ${approvalId} on ${prevAdapter.id}: ${err instanceof Error ? err.message : String(err)}`)
         }

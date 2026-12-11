@@ -141,6 +141,8 @@ export function resolveRepresentConfig(raw: unknown): { config: RepresentConfig;
     if (typeof src.dropLabel === "string" && src.dropLabel.trim()) cfg.dropLabel = src.dropLabel.trim()
     else warnings.push("followups.represent.dropLabel: expected a non-empty string; default kept")
   }
+  if (cfg.steps.length === 0) warnings.push("followups.represent.steps is empty: no reminder will ever be presented")
+  if (cfg.maxPerDay === 0) warnings.push("followups.represent.maxPerDay is 0: no reminder will ever be presented")
   return { config: cfg, warnings }
 }
 
@@ -513,6 +515,9 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
       try {
         await approvals.cancel(approvalId, "dropped by the human")
       } catch {
+        // Nothing was cancelled: the human is told it failed, so the wait is
+        // not left closed. Reopened only if the approval is still pending.
+        if (approvals.get(approvalId)?.status === "pending") ledger.reopenDropped(waitId)
         return { ok: false, reason: "apply_failed" }
       }
     }

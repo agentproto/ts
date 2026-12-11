@@ -173,6 +173,8 @@ export interface FollowupLedger {
   /** The human no longer wants to be asked: close `dropped`. The caller
    *  cancels the subject (it is never denied). Only a wait still open. */
   closeDropped(id: string, reason?: string): FollowUp | undefined
+  /** Undo `closeDropped` when cancelling the subject failed. */
+  reopenDropped(id: string): FollowUp | undefined
 
   // ── host only: timers ───────────────────────────────────────────────────
   pendingTimerEvents(): TimerEvent[]
@@ -646,6 +648,18 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     return clone(f)
   }
 
+  const reopenDropped: FollowupLedger["reopenDropped"] = id => {
+    const f = byId.get(id)
+    if (!f || f.kind !== "wait" || f.state !== "closed" || f.outcome !== "dropped") return undefined
+    f.state = "open"
+    delete f.outcome
+    delete f.closedAt
+    delete f.closeReason
+    history(f, "review", "host", "drop could not be applied: the wait is open again")
+    persist()
+    return clone(f)
+  }
+
   // ── timers ──────────────────────────────────────────────────────────────
 
   const pendingTimerEvents: FollowupLedger["pendingTimerEvents"] = () => {
@@ -720,6 +734,7 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     snoozeWait,
     markReview,
     closeDropped,
+    reopenDropped,
     pendingTimerEvents,
     markFired,
     recordDeliveryFailure,

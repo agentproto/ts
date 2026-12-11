@@ -6209,7 +6209,7 @@ export async function createGateway(
           }
           await approvalTelegram!.supersede(req.approvalId)
           const result = await approvalTelegram!.announce(req.approvalId, { ordinal: req.ordinal, preface: req.reminder })
-          return result.posted ? "sent" : "failed"
+          return result.posted || result.reason === "already-posted" ? "sent" : "failed"
         },
       },
     })
