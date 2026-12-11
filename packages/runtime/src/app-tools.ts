@@ -41,7 +41,7 @@ import type { WorkflowHandle } from "@agentproto/workflow"
 import type { AgentRefResolution } from "@agentproto/workflow-runtime"
 import { APP_UI_DISCOVERY_TOOLS } from "@agentproto/app-client/runner-select"
 import type { ToolHandle } from "@agentproto/tool"
-import { runTool } from "@agentproto/driver"
+import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./app-tool-approval.js"
 import { createDaemonToolRegistry, type AppToolRegistry } from "./workflow-tool-registry.js"
 import { spawnAgentSession } from "./session-spawn.js"
@@ -491,6 +491,7 @@ export async function resolveAppToolsForWorkflow(
   appRegistry: AppRegistry,
   workflowId: string,
   workflowMdPath?: string,
+  approvalDeps: Pick<AppToolCallDeps, "approvals" | "toolApprovalPolicy" | "caller"> = {},
 ): Promise<AppToolRegistry | undefined> {
   const dir =
     workflowMdPath !== undefined
@@ -501,7 +502,25 @@ export async function resolveAppToolsForWorkflow(
   if (tools.length === 0 && drivers.length === 0) return undefined
   const toolsById: Record<string, ToolHandle> = {}
   for (const tool of tools) toolsById[tool.id] = tool
-  return { tools: toolsById, candidates: drivers }
+  const appId = appRegistry.listApps().find(a => resolve(a.dir) === resolve(dir))?.appId ?? `workflow:${workflowId}`
+  const gatedDrivers = drivers.map(driver => ({
+    ...driver,
+    execute: Object.fromEntries(Object.entries(driver.execute).map(([id, execute]) => {
+      const tool = toolsById[normalizeToolId(id)]
+      if (!tool) return [id, execute]
+      return [id, async (args: Parameters<typeof execute>[0]) => {
+        await authorizeAppTool(tool, appId, (args.input ?? {}) as Record<string, unknown>, {
+          approvals: approvalDeps.approvals,
+          policy: approvalDeps.toolApprovalPolicy,
+          callerSessionId: approvalDeps.caller?.sessionId,
+          signal: args.signal,
+        })
+        if (args.signal.aborted) throw new Error("workflow cancelled; tool was not executed")
+        return execute(args)
+      }]
+    })),
+  }))
+  return { tools: toolsById, candidates: gatedDrivers }
 }
 
 /**

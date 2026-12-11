@@ -22,6 +22,15 @@ describe("bundled tool approval", () => {
     await expect(authorizeAppTool(tool("always"), "@test/app", {}, { approvals })).rejects.toThrow(/denied/)
     expect(consume).not.toHaveBeenCalled()
   })
+  it("refuses cancellation while waiting without consuming approval", async () => {
+    const controller = new AbortController()
+    const consume = vi.fn()
+    const approvals = { request: () => ({ id: "a", status: "pending" }), wait: () => new Promise(() => {}), consume } as unknown as AppToolApprovals
+    const result = authorizeAppTool(tool("always"), "@test/app", {}, { approvals, signal: controller.signal })
+    controller.abort()
+    await expect(result).rejects.toThrow(/cancelled/)
+    expect(consume).not.toHaveBeenCalled()
+  })
   it("pins the input, requester and policy before consuming approval", async () => {
     const args = { token: "sensitive-value", count: 1 }
     let payload: unknown

@@ -2529,9 +2529,10 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     appRegistry: AppRegistry,
     handle: Awaited<ReturnType<typeof loadWorkflowHandle>>,
     dispatchTool: (name: string, inputs: Record<string, unknown>) => Promise<unknown>,
+    approvalDeps: Parameters<typeof resolveAppToolsForWorkflow>[3] = {},
   ) {
     const daemonRegistry = createDaemonToolRegistry(handle, dispatchTool)
-    const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id)
+    const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, undefined, approvalDeps)
     const merged = mergeAppAndDaemonToolRegistry(daemonRegistry, appRegistryEntry)
     return compileWorkflow(handle, merged)
   }
@@ -2856,6 +2857,37 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     const { output } = await runWorkflow({ workflow: compiled, input: { name: "World" } })
     expect((output as { ok: boolean }).ok).toBe(true)
     expect(daemonCalls).toEqual(["known_tool"])
+  })
+
+  it("refuses an approval-gated bundled tool in a workflow without an approval engine", async () => {
+    await buildBundledApp()
+    const { client, appRegistry } = await setup()
+    const installed = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir } }))
+    const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
+    const manifest = matter(await readFile(toolPath, "utf8"))
+    manifest.data.approval = "always"
+    await writeFile(toolPath, matter.stringify(manifest.content, manifest.data))
+    const handle = await loadWorkflowHandle(installed.workflows[0].path as string)
+    const compiled = await compileInstalledWorkflow(appRegistry, handle, async () => ({ content: [{ type: "text" as const, text: "{}" }] }))
+    await expect(runWorkflow({ workflow: compiled, input: { name: "World" } })).rejects.toThrow(/approval/i)
+    await expect(readFile(markerPath(), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("runs an approval-gated workflow tool only after consuming an approval", async () => {
+    await buildBundledApp()
+    const { client, appRegistry } = await setup()
+    const installed = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir } }))
+    const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
+    const manifest = matter(await readFile(toolPath, "utf8"))
+    manifest.data.approval = "always"
+    await writeFile(toolPath, matter.stringify(manifest.content, manifest.data))
+    const handle = await loadWorkflowHandle(installed.workflows[0].path as string)
+    const consume = vi.fn()
+    const approvals = { request: () => ({ id: "approval", status: "approved" as const }), wait: vi.fn(), consume }
+    const compiled = await compileInstalledWorkflow(appRegistry, handle, async () => ({ content: [{ type: "text" as const, text: "{}" }] }), { approvals })
+    await runWorkflow({ workflow: compiled, input: { name: "World" } })
+    expect(consume).toHaveBeenCalledOnce()
+    expect(await readFile(markerPath(), "utf8")).toBe("spawned")
   })
 
   it("rejects input that fails the TOOL.md contract schema before the process spawns", async () => {

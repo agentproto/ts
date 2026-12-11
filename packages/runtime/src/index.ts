@@ -4106,7 +4106,7 @@ export async function createGateway(
         // `resolveAppToolsForWorkflow`'s doc.
         compileWorkflow: async (handle, workflowMdPath) => {
           const daemonRegistry = createDaemonToolRegistry(handle, dispatchTool)
-          const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath)
+          const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, { approvals: approvalsEngine })
           const merged = mergeAppAndDaemonToolRegistry(daemonRegistry, appRegistryEntry, {
             onOverride: toolId =>
               console.warn(

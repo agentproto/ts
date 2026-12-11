@@ -28,14 +28,16 @@ export async function authorizeAppTool(
   tool: ToolHandle,
   appId: string,
   args: Record<string, unknown>,
-  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string },
+  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<void> {
+  if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
   let decision: ToolPolicyDecision
   if (tool.approval === "auto") return
   if (tool.approval === "on-mutate" && tool.mutates.length === 0) return
   if (tool.approval.startsWith("policy:")) {
     if (!opts.policy) throw new Error(`approval policy '${tool.approval}' is not configured; tool was not executed`)
     decision = await opts.policy(tool.approval.slice(7), tool, args, appId)
+    if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
     if (decision === "allow") return
     if (decision !== "approve") throw new Error(`approval policy '${tool.approval}' refused the call; tool was not executed`)
   }
@@ -43,12 +45,15 @@ export async function authorizeAppTool(
   const requester: ApprovalRequester = opts.callerSessionId ? { sessionId: opts.callerSessionId } : { operator: true }
   // Store only a digest of the input, never a copy of secret-bearing arguments.
   const payload = { appId, toolId: tool.id, version: tool.version ?? null, approval: tool.approval, inputHash: payloadSha256(args) }
-  const deadline = Date.now() + 45_000
+  const deadline = Date.now() + Math.max(0, opts.timeoutMs ?? 45_000)
+  // Preview redaction uses field names; callers must not put secrets under unrelated names.
+  const argsPreview = preview(args)
+  const boundedPreview = JSON.stringify(argsPreview).length > 4000 ? "[preview too large]" : argsPreview
   const record = opts.approvals.request({
     kind: `app-tool:${appId}/${tool.id}`,
     title: `Approve ${tool.name}`,
     appId,
-    preview: { appId, toolId: tool.id, approval: tool.approval, args: preview(args) },
+    preview: { appId, toolId: tool.id, approval: tool.approval, args: boundedPreview },
     payload,
     expiresAt: new Date(deadline).toISOString(),
   }, requester)
@@ -56,10 +61,18 @@ export async function authorizeAppTool(
   while (current.status === "pending") {
     const remaining = deadline - Date.now()
     if (remaining <= 0) throw new Error("approval timed out; tool was not executed")
-    const next = await opts.approvals.wait(record.id, Math.min(remaining, 30_000))
+    const waiting = opts.approvals.wait(record.id, Math.min(remaining, 30_000))
+    const next = opts.signal ? await new Promise<GateRecord | undefined>((resolve, reject) => {
+      const signal = opts.signal!
+      const cancelled = () => { signal.removeEventListener("abort", cancelled); reject(new Error("approval cancelled; tool was not executed")) }
+      if (signal.aborted) { cancelled(); return }
+      signal.addEventListener("abort", cancelled, { once: true })
+      waiting.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancelled))
+    }) : await waiting
     if (!next) throw new Error("approval disappeared; tool was not executed")
     current = next
   }
+  if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
   if (current.status !== "approved") throw new Error(`approval ${current.status}; tool was not executed`)
   // Recompute the digest from the arguments about to be passed to the driver.
   opts.approvals.consume(record.id, requester, { ...payload, inputHash: payloadSha256(args) })
