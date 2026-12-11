@@ -1,0 +1,17 @@
+{
+  "$comment": "The model each conformance lane drives. One place to change it. A repo variable CONFORMANCE_MODEL_<LANE> (and CONFORMANCE_ALT_MODEL_<LANE> for the live-switch model) overrides an entry for one run, <LANE> being the lane name in upper case with dashes as underscores. The default is a very low-priced tool-calling model with a 1M-token context.",
+  "lanes": {
+    "opencode": {
+      "model": "openrouter/qwen/qwen3.7-flash",
+      "altModel": "openrouter/qwen/qwen3-coder-30b-a3b-instruct"
+    },
+    "claude-code": {
+      "model": "claude-haiku-5-5",
+      "altModel": "claude-sonnet-5-5"
+    },
+    "mastracode": {
+      "model": "openrouter/qwen/qwen3.7-flash",
+      "altModel": "openrouter/qwen/qwen3-coder-30b-a3b-instruct"
+    }
+  }
+}
