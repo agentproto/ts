@@ -165,7 +165,9 @@ export interface WorkflowRunner {
      * when a running run of the group ends. A queued run can be cancelled
      * like any other; a daemon restart fails it (`host-interrupted`), since
      * the queue lives in memory. Each run is admitted against its own
-     * `limit` (>= 1).
+     * `limit` (>= 1). The group is recorded on the run (`concurrency`), so a
+     * `retry()` of it, including a `resumeOnRestart` auto-resume, is admitted
+     * through the same group.
      */
     concurrency?: { group: string; limit: number }
   }): Promise<WorkflowRun>

@@ -137,7 +137,11 @@ They start oldest first as running ones end. `agentproto workflow status`
 shows `queued` until then; `workflow_cancel` drops a queued run without
 starting it. A daemon restart fails a run that was still queued
 (`host-interrupted`, "queued run dropped by daemon restart before it
-started"), since the queue lives in memory.
+started"), since the queue lives in memory. The maintain workflow resumes
+interrupted runs at the next boot (`resumeOnRestart`), and a resumed or
+`workflow_retry`-ed run keeps its run's group (`concurrency` on the run
+record): after a restart the resumed maintain runs go through the same cap
+instead of all starting at once.
 
 The cap keeps `--all` over many repos from running every git-heavy plan and
 reviewer fan-out at the same time, which saturated the daemon's event loop
