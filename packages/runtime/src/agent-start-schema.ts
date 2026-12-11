@@ -456,6 +456,19 @@ export const agentStartInputShape = {
   )
     .optional()
     .describe(help("resumeFrom")),
+  secrets: jsonTolerant(
+    opaque(
+      z
+        .object({
+          mode: z.literal("blind"),
+          allow: z.array(z.string().min(1)).max(64),
+          allowHosts: z.array(z.string().min(1)).max(64).optional(),
+        })
+        .strict(),
+    ),
+  )
+    .optional()
+    .describe(help("secrets")),
   cloud: z
     .string()
     .min(1)

@@ -472,7 +472,7 @@ export function withHttpCaller<T extends object>(
  *  `POST /sessions/agent` and `POST /sessions/:id/handoff`. */
 export function spawnFailureStatus(code: string): number {
   if (code === "adapter_not_found" || code === "no_cwd") return 404
-  if (code === "orchestrator_not_enabled") return 501
+  if (code === "orchestrator_not_enabled" || code === "secrets_not_enabled") return 501
   if (
     code === "orchestrator_max_depth_exceeded" ||
     code === "orchestrator_child_quota_exceeded" ||
@@ -508,6 +508,7 @@ export function spawnFailureStatus(code: string): number {
     code === "device_spawn_unreachable" ||
     code === "device_offline" ||
     code === "cloud_spawn_refused" ||
+    code === "secrets_unsupported_target" ||
     code === "model_policy_refused" ||
     code === "session_preset_invalid" ||
     code === "operator_unresolvable"

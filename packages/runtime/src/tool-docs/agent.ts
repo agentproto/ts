@@ -65,6 +65,17 @@ export const agentToolDoc = defineToolFamilyDoc({
             "The spawn bills the `team-primary` auth profile (or an account slot, `slot:<name>`). `keepAlive` exempts it from the idle-reaper while it waits on children.",
         },
         {
+          label: "Give a local agent API access without its keys",
+          args: {
+            harness: "claude-code",
+            cwd: "/path/to/repo",
+            secrets: { mode: "blind", allow: ["stripe-test"] },
+            prompt: "List the last three payments with the Stripe API.",
+          },
+          outcome:
+            "The agent's env holds a fake `STRIPE_API_KEY` plus proxy and CA variables; the broker injects the real key on the wire, reads only until a human approves a write. Needs a configured secrets broker (`secrets_not_enabled` otherwise); local spawns only.",
+        },
+        {
           label: "Isolate the work in its own git worktree",
           args: {
             harness: "claude-code",

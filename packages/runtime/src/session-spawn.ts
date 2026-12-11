@@ -453,6 +453,12 @@ import { parseAgentClerkHook, type ClerkHookConfig } from "@agentproto/clerk"
 import { fingerprintAgentRole } from "./agent-role-refresh.js"
 import { mintSessionToken, revokeSessionTokens, SESSION_TOKEN_HEADER } from "./session-credentials.js"
 import {
+  currentSecretSessionProvider,
+  holdSecretSession,
+  releaseSecretSession,
+  type SecretSessionProvider,
+} from "./secret-session.js"
+import {
   sessionTokenDeliverySafe,
   sessionTokenModeOf,
   sessionTokensMinted,
@@ -1992,6 +1998,9 @@ function accessSlotOf(
 
 export interface SpawnAgentSessionDeps {
   registry: SessionsRegistry
+  /** Blind-secrets provider for `agent_start.secrets`. Defaults to the one the
+   *  daemon installed at boot (`installSecretSessionProvider`); tests inject a stub. */
+  openSecretSession?: SecretSessionProvider
   /** Account slot map source for `slot:<name>` access refs. Defaults to
    *  config.json's `accountSlots`; tests inject a stub so they never read the
    *  real file. */
@@ -2169,6 +2178,9 @@ export interface SpawnAgentSessionDeps {
 }
 
 export interface SpawnAgentSessionInput {
+  /** Blind-secrets session for a LOCAL spawn: the agent gets fake tokens and a
+   *  proxy, never the real values. See `secret-session.ts`. */
+  secrets?: { mode: "blind"; allow: string[]; allowHosts?: string[] }
   /** Host-reserved session id (MCP task projection): the spawn uses it instead of minting one, so the id can be
    *  recorded durably before the session exists. Internal: not part of the `agent_start` tool schema. */
   reservedSessionId?: string
@@ -2744,6 +2756,8 @@ export type SpawnAgentSessionResult =
         | "app_boundary_worktree"
         | "app_boundary_sandbox"
         | "app_boundary_unenforceable"
+        | "secrets_not_enabled"
+        | "secrets_unsupported_target"
         | "orchestrator_not_enabled"
         | "orchestrator_max_depth_exceeded"
         | "orchestrator_child_quota_exceeded"
@@ -3614,6 +3628,26 @@ async function spawnAgentSessionOnce(
       message:
         `agent_start: \`sandbox\` spawns are not available inside app '${appBoundary.appId}' — a ` +
         "same-machine sandbox provider would run outside the app's filesystem zones.",
+    }
+  }
+  const secretSessionProvider = input.secrets ? (deps.openSecretSession ?? currentSecretSessionProvider()) : undefined
+  if (input.secrets) {
+    // Fakes and the proxy address are local to this host: a box or a vendor cloud cannot reach them.
+    if (input.sandbox !== undefined || input.cloud !== undefined || input.remoteParent !== undefined) {
+      return {
+        ok: false,
+        code: "secrets_unsupported_target",
+        message: "agent_start: `secrets` is only supported for local spawns (not `sandbox`, `cloud` or a device).",
+      }
+    }
+    if (!secretSessionProvider) {
+      return {
+        ok: false,
+        code: "secrets_not_enabled",
+        message:
+          "agent_start: `secrets` needs a secrets broker, and none is configured on this daemon " +
+          "(set AGENTPROTO_SECRETS_BROKER_DIR to the broker's state directory).",
+      }
     }
   }
   let cwd = input.cwd ?? (appBoundary && !input.workspaceSlug ? appBoundary.root : undefined)
@@ -6325,6 +6359,9 @@ async function spawnAgentSessionOnce(
   }
   const finish = (result: SpawnAgentSessionResult): SpawnAgentSessionResult => {
     settleClaim?.(result)
+    // Any refusal that left no live row also drops the blind-secrets session
+    // opened for it (a live row's session ends via `session:exited`).
+    if (!result.ok && !registry.get(mintedSessionId)) void releaseSecretSession(mintedSessionId)
     return result
   }
   // A sandbox spawn registers a `starting` row BEFORE booting the box, so a
@@ -6363,7 +6400,28 @@ async function spawnAgentSessionOnce(
     // so a default worktree spawn's child had no identity vars and no `gh`
     // provenance shim, and the PRs it opened carried no footer (E75).
     // `configDir` is the isolated config dir that branch hands the driver.
+    // Opened once per spawn (memoized: a resume retry must not open a second broker session).
+    let secretEnvOpening: Promise<Record<string, string>> | undefined
+    const openSecretEnv = (): Promise<Record<string, string>> => {
+      if (!input.secrets || !secretSessionProvider) return Promise.resolve({})
+      const secrets = input.secrets
+      secretEnvOpening ??= secretSessionProvider({
+        sessionId: mintedSessionId,
+        allow: secrets.allow,
+        ...(secrets.allowHosts ? { allowHosts: secrets.allowHosts } : {}),
+      }).then(
+        grant => {
+          holdSecretSession(mintedSessionId, grant)
+          return grant.env
+        },
+        err => {
+          throw new Error(`secrets session could not be opened (${err instanceof Error ? err.name : "error"})`)
+        },
+      )
+      return secretEnvOpening
+    }
     const localSpawnEnv = async (configDir: string): Promise<Record<string, string>> => {
+      const secretEnv = await openSecretEnv()
       // Opt-in `gh` provenance shim (provenance.wrapGh): when enabled, prepend
       // a shim dir to this session's PATH so any `gh pr create` it — or an
       // adapter subprocess shelling out — runs gets the daemon's provenance
@@ -6404,6 +6462,9 @@ async function spawnAgentSessionOnce(
       // exec's. `agent_start` has no caller-facing `env` passthrough to
       // collide with, so this is the entire env for this spawn.
       return withCommandGuardEnv({
+        // Blind-secrets env (fakes, proxy, CA) before everything else so no
+        // broker-supplied name can shadow an identity var below.
+        ...secretEnv,
         // Provenance shim env FIRST (PATH + adapter/model) so the identity
         // vars below always win — they must never be forgeable or shadowed,
         // and `ghProvenanceEnv` never carries an identity var anyway.
@@ -6853,6 +6914,7 @@ async function spawnAgentSessionOnce(
         } catch (err) {
           // The row never went live: drop the credential minted for it.
           revokeSessionTokens(mintedSessionId)
+          void releaseSecretSession(mintedSessionId)
           registry.settlePendingAgent(pendingDesc.id, {
             ok: false,
             message: `agent_start: spawn failed — ${
@@ -7616,7 +7678,10 @@ async function spawnAgentSessionOnce(
     }
     // A spawn that failed before its row went live must not leave the
     // credential minted for it (a live row keeps its own).
-    if (!registry.get(mintedSessionId)) revokeSessionTokens(mintedSessionId)
+    if (!registry.get(mintedSessionId)) {
+      revokeSessionTokens(mintedSessionId)
+      void releaseSecretSession(mintedSessionId)
+    }
     return finish({
       ok: false,
       code: "agent_spawn_failed",

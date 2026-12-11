@@ -4,6 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { BrokerError } from "@agentproto/secrets/broker"
+import { selectSecrets } from "../admin.js"
 import { egressToRule } from "../rule.js"
 import { unixJson, unixRequest } from "../unix-http.js"
 
@@ -80,5 +81,29 @@ describe("egressToRule", () => {
     expect(() => egressToRule({ ...base, parts: [{ name: "a" }, { name: "b" }] } as never)).toThrow(/parts/)
     expect(() => egressToRule({ ...base, fake: { form: "placeholder" } } as never)).toThrow(/placeholder/)
     expect(() => egressToRule({ ...base, approval: { extend: "human" } } as never)).toThrow(/approval/)
+  })
+})
+
+describe("selectSecrets", () => {
+  const stored = [
+    { name: "a", env_var: "A_KEY", fake: "fa", rule: { allowed_origins: ["https://a.example"] } },
+    { name: "b", env_var: "B_KEY", fake: "fb", rule: { allowed_origins: ["https://b.example"] } },
+  ]
+  it("keeps everything when no names are given, nothing for an empty list", () => {
+    expect(selectSecrets(stored, undefined)).toHaveLength(2)
+    expect(selectSecrets(stored, [])).toEqual([])
+  })
+  it("keeps only the named secrets, once each", () => {
+    expect(selectSecrets(stored, ["b", "b"]).map((s) => s.name)).toEqual(["b"])
+  })
+  it("refuses an unknown name without echoing it", () => {
+    let err: unknown
+    try {
+      selectSecrets(stored, ["TEST_CANARY_NAME"])
+    } catch (e) {
+      err = e
+    }
+    expect(err).toMatchObject({ code: "not_found" })
+    expect(String((err as Error).message)).not.toContain("TEST_CANARY")
   })
 })
