@@ -134,7 +134,9 @@ export function planPlacement(rule: PlacementRule, targets: readonly Target[], c
     }
     if (!dataClassAllowed(rule, t.provider)) r("data_class", `data class ${rule.dataClass} may not go to provider ${t.provider}`)
     if ((rule.requireQualification ?? true) && !isQualified(t, ctx.qualification)) {
-      r("unqualified", `target not qualified for ${ctx.qualification.baseId}/${ctx.qualification.quantization}/${ctx.qualification.image}`)
+      const { baseId, quantization, image, adapterSha256 } = ctx.qualification
+      const adapter = adapterSha256 === undefined ? "base (no adapter)" : `adapter SHA-256 ${adapterSha256}`
+      r("unqualified", `target not qualified for ${baseId}/${quantization}/${image}; ${adapter}`)
     }
     if (t.autoStop.kind === "none") r("no_auto_stop", "no automatic stop at the provider: forbidden for serving")
     if (t.declaredFull) r("quota_declared_full", "quota declared full in configuration")
