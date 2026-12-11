@@ -141,6 +141,9 @@
       {
         "sandbox": {
           "provider": "e2b",
+          "config": {
+            "template": "agentproto-workstation"
+          },
           "lifecycle": {
             "destroy_on": "workspace-close"
           }

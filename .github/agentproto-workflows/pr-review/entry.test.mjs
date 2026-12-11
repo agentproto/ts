@@ -634,7 +634,7 @@ test('ladder without a fleet URL: only the e2b rung survives, byte for byte the 
       const { ladder } = reviewerPlacementFor(cfg, 'review')
       assert.equal(ladder.length, 1)
       assert.deepEqual(ladder[0].preflight, ['model-answers'])
-      const legacy = { ...cfg, reviewerPlacement: undefined, reviewerSandbox: { provider: 'e2b', lifecycle } }
+      const legacy = { ...cfg, reviewerPlacement: undefined, reviewerSandbox: { provider: 'e2b', config: { template: 'agentproto-workstation' }, lifecycle } }
       assert.equal(JSON.stringify(ladder[0].sandbox), JSON.stringify(sandboxRefFor(legacy, 'review')))
     }
   })
