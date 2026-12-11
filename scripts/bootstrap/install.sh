@@ -1,23 +1,57 @@
 #!/usr/bin/env bash
-# agentproto one-line bootstrap: takes a machine from zero to a working agentproto.
+# agentproto one-line bootstrap (macOS / linux): takes a machine from zero to a
+# working agentproto, with no Homebrew, no sudo and no package manager.
 #
 #   curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh | bash
+#   curl -fsSL .../install.sh | bash -s -- --min-node 22.13 --app <spec>
+#   curl -fsSL .../install.sh | bash -s -- --uninstall
 #
-# Safe to run twice: every step is idempotent and an existing valid Node is
-# never reinstalled or downgraded. Every failure prints why + the manual
-# command to run, never a bare exit.
+# What it does, in order (each step prints why + the command it runs):
+#   1. Node: reuses a system Node >= --min-node (default 20.9); otherwise puts
+#      a pinned Node LTS ($NODE_VERSION) from nodejs.org in ~/.agentproto/node.
+#      The tarball's SHA-256 is checked against SHASUMS256.txt of the SAME
+#      version, so this catches a corrupted or truncated download. It does NOT
+#      protect against a compromised nodejs.org (the checksum file comes from
+#      the same origin).
+#   2. CLI: npm i -g --prefix ~/.agentproto/npm @agentproto/cli (or
+#      $AGENTPROTO_CLI_SPEC: a version, a .tgz path or a URL), linked into
+#      ~/.agentproto/bin, which a marked block puts on PATH in your shell
+#      profiles (# >>> agentproto >>> ... # <<< agentproto <<<).
+#   3. Daemon: macOS = launchd service (`agentproto daemon install`); Linux =
+#      `agentproto daemon start` (systemd --user when a session exists,
+#      otherwise a detached process with a pidfile). Then waits for
+#      GET http://127.0.0.1:<port>/health (default port 18790).
+#   4. Optional: --app <spec> runs `agentproto app install <spec>`.
+#
+# Safe to run twice: Node is not downloaded again, a healthy daemon is left
+# alone, the PATH block is never duplicated. Every failure prints why + the
+# manual command, never a bare exit.
+#
+# Options:
+#   --min-node <v>      minimum Node version to accept (default 20.9)
+#   --app <spec>        also run `agentproto app install <spec>`
+#   --app-sha256 <hex>  checksum passed to `app install --sha256`
+#   --uninstall         stop + remove the daemon service, ~/.agentproto/{node,npm,bin}
+#                       and the PATH block; only if this script installed them
+#                       (marker ~/.agentproto/.installed-by-bootstrap)
+#   --purge-data        with --uninstall: ALSO delete all of ~/.agentproto
+#                       (config, logs, data). Never done otherwise.
+#   -h, --help          this text
+#
+# Environment: AGENTPROTO_CLI_SPEC (package spec to install instead of
+# @agentproto/cli), AGENTPROTO_HEALTH_WAIT (seconds to wait for /health, 30).
 set -euo pipefail
 
-MIN_NODE="20.9.0"
-LTS_LINE="22" # Node 22 LTS
-# Minimum kept at major.minor granularity — `node_major_minor` returns e.g.
-# "20.9", so the constant must be normalized or `sort -V` ranks "20.9.0"
-# above it and the exact minimum looks below the floor.
-MIN_MM="20.9"
+NODE_VERSION="22.24.0" # pinned Node 22 LTS (exact version, never "latest")
+NODE_DIST="https://nodejs.org/dist"
+DEFAULT_MIN_NODE="20.9"
+
+BLOCK_BEGIN="# >>> agentproto >>>"
+BLOCK_END="# <<< agentproto <<<"
 
 bold() { printf '\033[1m%s\033[0m\n' "$1"; }
 info() { printf '==> %s\n' "$1"; }
-warn() { printf '!!  %s\n' "$1"; }
+warn() { printf '!!  %s\n' "$1" >&2; }
 die() {
   warn "$1"
   printf '\nFix it by hand, then re-run this script:\n  %s\n' "$2" >&2
@@ -25,183 +59,373 @@ die() {
 }
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 
-# --- 1. OS + arch -------------------------------------------------------------
-OS="$(uname -s)"
-ARCH="$(uname -m)"
-case "$OS" in
-  Darwin) OS_ID="macos" ;;
-  Linux) OS_ID="linux" ;;
-  *)
-    die "Unsupported OS: $OS (this script handles macOS and linux)." \
-      "On Windows, use install.ps1: irm https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.ps1 | iex"
-    ;;
-esac
-case "$ARCH" in
-  x86_64 | arm64 | aarch64) ;;
-  *) die "Unsupported architecture: $ARCH." "agentproto runs on x64 and arm64 mac/linux machines." ;;
-esac
-bold "agentproto bootstrap — $OS_ID / $ARCH"
-
-# --- 2. Node ------------------------------------------------------------------
-node_major_minor() { node -v 2>/dev/null | sed 's/^v//' | cut -d. -f1,2; }
-
-node_version_ok() {
-  command_exists node || return 1
-  # version compare on major.minor strings: have >= floor iff floor sorts
-  # first (or equal). Do NOT compare the minor field with `[ ... -ge ... ]`:
-  # the minimum carried a patch field (".0"), which bash rejects
-  # ("integer expression expected"), so any Node 20.10.x … 20.99.x — and the
-  # exact minimum 20.9.0 — was read as "too old" and reinstalled (#2057).
-  local have="$1"
-  local lower
-  lower="$(printf '%s\n' "$have" "$MIN_MM" | sort -V | head -1)"
-  [ "$lower" = "$MIN_MM" ]
+STEP_KEY=""
+STEP_START=0
+# step <key> <why> [command shown to the user]
+step() {
+  step_done
+  STEP_KEY="$1"
+  STEP_START=$SECONDS
+  info "$2"
+  if [ -n "${3:-}" ]; then printf '    $ %s\n' "$3"; fi
 }
-
-install_lts_node() {
-  if [ "$OS_ID" = "macos" ]; then
-    if command_exists brew; then
-      info "Installing Node $LTS_LINE via Homebrew"
-      brew install "node@$LTS_LINE" || die "Homebrew failed to install node@$LTS_LINE." \
-        "Run: brew install node@$LTS_LINE — or download Node 22 LTS from https://nodejs.org/"
-      brew link --overwrite "node@$LTS_LINE" 2>/dev/null || true
-    else
-      die "Node >= $MIN_NODE is required but not installed, and Homebrew is not present." \
-        "Install Homebrew (https://brew.sh) then run: brew install node@$LTS_LINE — or download Node 22 LTS from https://nodejs.org/"
-    fi
-  else
-    if command_exists apt-get; then
-      info "Installing Node $LTS_LINE via NodeSource (apt)"
-      curl -fsSL "https://deb.nodesource.com/setup_${LTS_LINE}.x" | sudo -E bash - \
-        || die "NodeSource setup failed." "Run: curl -fsSL https://deb.nodesource.com/setup_${LTS_LINE}.x | sudo -E bash - && sudo apt-get install -y nodejs"
-      sudo apt-get install -y nodejs || die "apt failed to install nodejs." "Run: sudo apt-get install -y nodejs"
-    elif command_exists dnf; then
-      info "Installing Node $LTS_LINE via NodeSource (dnf)"
-      curl -fsSL "https://rpm.nodesource.com/setup_${LTS_LINE}.x" | sudo bash - \
-        || die "NodeSource setup failed." "Run: curl -fsSL https://rpm.nodesource.com/setup_${LTS_LINE}.x | sudo bash - && sudo dnf install -y nodejs"
-      sudo dnf install -y nodejs || die "dnf failed to install nodejs." "Run: sudo dnf install -y nodejs"
-    else
-      die "Node >= $MIN_NODE is required but not installed, and no supported package manager (apt/dnf) was found." \
-        "Install Node 22 LTS from https://nodejs.org/ (tarball or package), then re-run this script."
-    fi
+step_done() {
+  if [ -n "$STEP_KEY" ]; then
+    printf '    TIMING %s=%ss\n' "$STEP_KEY" "$((SECONDS - STEP_START))"
+    STEP_KEY=""
   fi
-  command_exists node || die "Node.js install did not put node on PATH." \
-    "Open a new terminal (PATH refresh) or install Node 22 LTS from https://nodejs.org/, then re-run this script."
 }
 
-HAVE_MM="$(node_major_minor || true)"
-if [ -n "$HAVE_MM" ] && node_version_ok "$HAVE_MM"; then
-  info "Node $(node -v) already installed — keeping it (nothing to do)"
-elif command_exists node; then
-  info "Node $(node -v) is too old (need >= $MIN_NODE) — installing Node $LTS_LINE LTS"
-  install_lts_node
-else
-  info "Node not found — installing Node $LTS_LINE LTS"
-  install_lts_node
-fi
+usage() {
+  cat <<'USAGE'
+install.sh [--min-node <v>] [--app <spec> [--app-sha256 <hex>]] | --uninstall [--purge-data]
+  --min-node <v>      minimum Node version to accept (default 20.9)
+  --app <spec>        also run `agentproto app install <spec>`
+  --app-sha256 <hex>  checksum passed to `app install --sha256`
+  --uninstall         remove the service, ~/.agentproto/{node,npm,bin} and the PATH block
+                      (only if this script installed them)
+  --purge-data        with --uninstall: also delete all of ~/.agentproto
+Env: AGENTPROTO_CLI_SPEC, AGENTPROTO_HEALTH_WAIT
+USAGE
+}
 
-{
-  command_exists node
-} || die "Node.js was not installed." "Install Node 22 LTS from https://nodejs.org/, then re-run this script."
-info "Node $(node -v) ready"
+# --- helpers ------------------------------------------------------------------
+sha256_of() {
+  if command_exists sha256sum; then sha256sum "$1" | cut -d' ' -f1
+  elif command_exists shasum; then shasum -a 256 "$1" | cut -d' ' -f1
+  else die "Neither sha256sum nor shasum is available to verify the download." \
+    "Install coreutils (sha256sum) or perl (shasum), then re-run this script."; fi
+}
 
+# major.minor of a version string ("v22.24.0" / "20.9.0" -> "22.24" / "20.9").
+mm_of() { printf '%s' "$1" | sed 's/^v//' | cut -d. -f1,2; }
 
-# --- 3. CLI -------------------------------------------------------------------
-# A system Node (apt/NodeSource/dnf — what this script itself installs on
-# Linux) leaves a root-owned npm global prefix, so a plain `npm i -g` dies
-# with EACCES (#2056). When `npm prefix -g` is not writable by the current
-# user — and is not already under $HOME (nvm, Homebrew, user prefixes) —
-# install into a user-owned prefix for THIS install only: `--prefix` on the
-# command line, never a rewrite of the user's npmrc, and never sudo for the
-# CLI itself. Same fix docs/cli/guides/no-admin-install.md documents by hand.
-npm_prefix_g="$(npm prefix -g 2>/dev/null || true)"
-user_prefix=""
-reinstall_cmd="npm i -g @agentproto/cli"
-if [ -n "$npm_prefix_g" ]; then
-  case "$npm_prefix_g" in
-    "$HOME" | "$HOME"/*) : ;; # already user-owned — today's behaviour
-    *)
-      if [ ! -w "$npm_prefix_g" ]; then
-        user_prefix="$HOME/.local"
-        reinstall_cmd='npm i -g --prefix "$HOME/.local" @agentproto/cli'
-        info "npm global prefix $npm_prefix_g is not writable — installing @agentproto/cli into $user_prefix for this install only (no sudo, npmrc untouched)"
-        PATH="$user_prefix/bin:$PATH"
-        export PATH
-      fi
-      ;;
-  esac
-fi
+# have >= floor on major.minor strings. `sort -V` ranks "20.9.0" above "20.9",
+# so both sides are normalized to major.minor first (#2057).
+version_ge() {
+  local lower
+  lower="$(printf '%s\n' "$1" "$2" | sort -V | head -1)"
+  [ "$lower" = "$2" ]
+}
 
-if [ -n "$user_prefix" ]; then
-  npm i -g --prefix "$user_prefix" @agentproto/cli || die \
-    "npm i -g --prefix $user_prefix @agentproto/cli failed." \
-    "Run it by hand to see the full npm error: npm i -g --prefix \"\$HOME/.local\" @agentproto/cli"
-else
-  npm i -g @agentproto/cli || die \
-    "npm i -g @agentproto/cli failed (npm global prefix: ${npm_prefix_g:-unknown})." \
-    "npm i -g --prefix \"\$HOME/.local\" @agentproto/cli   # user-owned prefix, no sudo needed"
-fi
-command_exists agentproto || die "The agentproto binary is not on PATH after install." \
-  "Open a new terminal, or check your npm global bin dir (npm prefix -g), then re-run this script."
-agentproto --version || die "agentproto --version failed after install." \
-  "Reinstall by hand: $reinstall_cmd"
-if [ -n "$user_prefix" ]; then
-  printf 'Add this line to your shell profile (~/.bashrc, ~/.zshrc, ...) so agentproto stays on PATH:\n  export PATH="$HOME/.local/bin:$PATH"\n'
-fi
+node_ok() {
+  command_exists node || return 1
+  local have
+  have="$(node -v 2>/dev/null | sed 's/^v//' | cut -d. -f1,2)"
+  [ -n "$have" ] && version_ge "$have" "$MIN_MM"
+}
 
-# --- 4. pnpm native builds ----------------------------------------------------
-info "Note: if you later develop in the agentproto monorepo itself, the first pnpm install asks to approve native builds (node-pty). Approve when prompted — this only affects repo development, not the CLI you just installed."
+add_path_block() {
+  local f="$1"
+  if grep -Fq "$BLOCK_BEGIN" "$f" 2>/dev/null; then return 0; fi
+  touch "$f"
+  printf '\n%s\nexport PATH="$HOME/.agentproto/bin:$PATH"\n%s\n' "$BLOCK_BEGIN" "$BLOCK_END" >>"$f"
+  printf '    PATH block added to %s\n' "$f"
+}
 
-# --- 5. Adapters --------------------------------------------------------------
-info "Available agent harnesses/adapters — none are auto-installed; pick your own:"
-if agentproto adapters list >/tmp/ap-adapters.txt 2>&1; then
-  sed 's/^/    /' /tmp/ap-adapters.txt
-else
-  printf '    (could not list adapters — see: agentproto adapters list)\n'
-fi
-printf '    Example: %s\n' "agentproto install opencode   # installs the agentproto adapter for opencode"
-printf '    The opencode CLI itself is separate: %s\n' "npm i -g opencode-ai"
-printf '    Install adapters later from the SAME shell that launched the daemon (the daemon PATH is captured at launch).\n'
+remove_path_block() {
+  local f="$1" tmp
+  [ -f "$f" ] || return 0
+  grep -Fq "$BLOCK_BEGIN" "$f" 2>/dev/null || return 0
+  tmp="$f.agentproto-tmp.$$"
+  awk -v b="$BLOCK_BEGIN" -v e="$BLOCK_END" '$0==b{skip=1;next} $0==e{skip=0;next} !skip{print}' "$f" >"$tmp"
+  cat "$tmp" >"$f" # keep the file's mode/ownership/symlink
+  rm -f "$tmp"
+  printf '    PATH block removed from %s\n' "$f"
+}
 
-# --- 6. Daemon ----------------------------------------------------------------
-ensure_daemon() {
-  # The doctor human summary always prints "N ok · N warn …" — a bare grep
-  # for 'ok|pass' matched that line even with the daemon down, so a fresh
-  # machine was told "Daemon already healthy" with nothing running. Look at
-  # the machine-readable output instead: healthy iff exit 0 AND some daemon
-  # check has status "ok" (a warn-only step reports no ok status; warn/broken
-  # detail text can never inject one).
-  # Healthy iff `--json` exits 0 AND some daemon check reports
-  # `"status": "ok"`. Do NOT grep the human output for 'ok|pass': the doctor
-  # summary always prints "N ok · N warn …", which matches even when NO
-  # check is ok — so a warn-only daemon step (or any status drift in
-  # doctor's check text) printed "Daemon already healthy" with nothing
-  # running. The machine-readable status is the contract.
-  if agentproto doctor --only daemon --json >/dev/null 2>&1 &&
-    agentproto doctor --only daemon --json 2>/dev/null | grep -q '"status": "ok"'; then
-    info "Daemon already healthy"
+# Profile files to manage. zsh: .zprofile + .zshrc (a GUI app not launched from
+# a shell only sees .zprofile-era PATH on macOS). bash: .bashrc + .profile
+# (+ .bash_profile only if it already exists, since it shadows .profile).
+profile_files() {
+  local shell_name want_zsh=0 want_bash=0
+  shell_name="$(basename "${SHELL:-}")"
+  if [ "$OS_ID" = "macos" ]; then want_zsh=1; else want_bash=1; fi
+  [ "$shell_name" = "zsh" ] && want_zsh=1
+  [ "$shell_name" = "bash" ] && want_bash=1
+  [ -f "$HOME/.zshrc" ] && want_zsh=1
+  [ -f "$HOME/.bashrc" ] && want_bash=1
+  if [ "$want_zsh" = 1 ]; then printf '%s\n' "$HOME/.zprofile" "$HOME/.zshrc"; fi
+  if [ "$want_bash" = 1 ]; then
+    printf '%s\n' "$HOME/.bashrc" "$HOME/.profile"
+    if [ -f "$HOME/.bash_profile" ]; then printf '%s\n' "$HOME/.bash_profile"; fi
+  fi
+}
+
+health_port() {
+  local p=""
+  if [ -f "$AP/config.json" ] && command_exists node; then
+    p="$(node -e 'try{const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(String((c.daemon&&c.daemon.port)||""))}catch{}' "$AP/config.json" 2>/dev/null || true)"
+  fi
+  case "$p" in '' | *[!0-9]*) p=18790 ;; esac
+  printf '%s' "$p"
+}
+health_ok() { curl -fsS --max-time 2 "http://127.0.0.1:$1/health" >/dev/null 2>&1; }
+wait_health() {
+  local i n="${AGENTPROTO_HEALTH_WAIT:-30}"
+  for i in $(seq 1 "$n"); do
+    health_ok "$1" && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# --- uninstall ----------------------------------------------------------------
+do_uninstall() {
+  bold "agentproto bootstrap — uninstall"
+  if [ ! -f "$MARKER" ]; then
+    info "No $MARKER: this machine was not set up by the bootstrap script, so nothing is removed."
+    info "(Nothing under ~/.agentproto is ever deleted without that marker.)"
+    if [ "$PURGE" = 1 ]; then warn "--purge-data ignored: without the marker it would delete data this script never created."; fi
     return 0
   fi
-  if [ "$OS_ID" = "macos" ]; then
-    info "Installing + starting the daemon as a launchd service"
-    agentproto daemon install || die "agentproto daemon install failed." "Run it by hand: agentproto daemon install && agentproto daemon start"
-    agentproto daemon start || die "agentproto daemon start failed." "Run: agentproto daemon start — or start the daemon in a terminal: agentproto serve"
-    :
+  PATH="$AP/node/bin:$AP/bin:$PATH"
+  export PATH
+  step uninstall-daemon "Stopping and removing the background service" "agentproto daemon uninstall"
+  if [ -x "$AP/bin/agentproto" ]; then
+    "$AP/bin/agentproto" daemon uninstall || warn "daemon uninstall reported an error — check: agentproto daemon status"
   else
-    info "Starting the daemon detached (nohup, logs to ~/.agentproto/serve.log)"
-    mkdir -p "$HOME/.agentproto"
-    nohup agentproto serve >>"$HOME/.agentproto/serve.log" 2>&1 &
-    disown || true
-    sleep 2
+    warn "agentproto binary not found, skipping daemon uninstall"
+  fi
+  step uninstall-files "Removing the installed runtime (node, npm packages, bin links) — your config and data stay" "rm -rf ~/.agentproto/{node,npm,bin}"
+  rm -rf "$AP/node" "$AP/npm" "$AP/bin"
+  local f
+  while IFS= read -r f; do remove_path_block "$f"; done < <(
+    printf '%s\n' "$HOME/.zprofile" "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.profile" "$HOME/.bash_profile"
+  )
+  rm -f "$MARKER"
+  if [ "$PURGE" = 1 ]; then
+    step purge "Deleting ALL agentproto data (--purge-data): config, logs, state" "rm -rf ~/.agentproto"
+    case "$AP" in
+      "" | "/" | "$HOME") die "Refusing to purge '$AP'." "Remove the directory by hand." ;;
+    esac
+    rm -rf "$AP"
+  else
+    info "Kept $AP (config, data, logs). Add --purge-data to delete it too."
+  fi
+  step_done
+  bold "agentproto removed."
+}
+
+# --- install steps ------------------------------------------------------------
+install_node_tarball() {
+  if [ "$OS_ID" = "linux" ]; then
+    if [ -f /etc/alpine-release ] || { command_exists ldd && ldd --version 2>&1 | grep -qi musl; }; then
+      die "This Linux uses musl libc (Alpine): the official Node.js binaries are glibc-only." \
+        "Install Node >= $MIN_NODE with your package manager (apk add nodejs npm), then re-run this script."
+    fi
+  fi
+  if ! version_ge "$(mm_of "$NODE_VERSION")" "$MIN_MM"; then
+    die "The pinned Node $NODE_VERSION is older than --min-node $MIN_NODE." \
+      "Install Node >= $MIN_NODE from https://nodejs.org/, then re-run this script."
+  fi
+  local file="node-v$NODE_VERSION-$NODE_PLAT.tar.gz"
+  step node "Node >= $MIN_NODE not found — installing Node $NODE_VERSION LTS into ~/.agentproto/node (no sudo, no Homebrew)" \
+    "curl -fsSL $NODE_DIST/v$NODE_VERSION/$file"
+  mkdir -p "$AP"
+  TMP_DIR="$(mktemp -d "$AP/.tmp-XXXXXX")"
+  curl -fsSL --retry 3 -o "$TMP_DIR/SHASUMS256.txt" "$NODE_DIST/v$NODE_VERSION/SHASUMS256.txt" ||
+    die "Could not download $NODE_DIST/v$NODE_VERSION/SHASUMS256.txt." \
+      "Check your network/proxy, or install Node from https://nodejs.org/ and re-run."
+  curl -fsSL --retry 3 -o "$TMP_DIR/$file" "$NODE_DIST/v$NODE_VERSION/$file" ||
+    die "Could not download $NODE_DIST/v$NODE_VERSION/$file." \
+      "Check your network/proxy, or install Node from https://nodejs.org/ and re-run."
+  local expected actual
+  expected="$(awk -v f="$file" '$2==f{print $1}' "$TMP_DIR/SHASUMS256.txt")"
+  [ -n "$expected" ] || die "SHASUMS256.txt has no entry for $file." \
+    "Install Node from https://nodejs.org/ and re-run this script."
+  actual="$(sha256_of "$TMP_DIR/$file")"
+  if [ "$expected" != "$actual" ]; then
+    die "SHA-256 mismatch for $file (expected $expected, got $actual) — nothing was installed." \
+      "Re-run to download again; if it persists, install Node from https://nodejs.org/."
+  fi
+  info "SHA-256 verified ($actual)"
+  tar -xzf "$TMP_DIR/$file" -C "$TMP_DIR" || die "Could not extract $file." \
+    "Check free disk space, then re-run this script."
+  [ -x "$TMP_DIR/node-v$NODE_VERSION-$NODE_PLAT/bin/node" ] || die "The archive has no bin/node." \
+    "Install Node from https://nodejs.org/ and re-run this script."
+  rm -rf "$AP/node"
+  mv "$TMP_DIR/node-v$NODE_VERSION-$NODE_PLAT" "$AP/node"
+  printf '%s\n' "$NODE_VERSION" >"$AP/node/VERSION"
+  rm -rf "$TMP_DIR"
+  TMP_DIR=""
+  PATH="$AP/node/bin:$PATH"
+  export PATH
+}
+
+ensure_node() {
+  if [ -d "$AP/node/bin" ]; then
+    PATH="$AP/node/bin:$PATH"
+    export PATH
+  fi
+  if node_ok; then
+    step node "Node $(node -v) already installed — keeping it (nothing to download)"
+  else
+    if command_exists node; then info "Node $(node -v) is too old (need >= $MIN_NODE)"; fi
+    install_node_tarball
+  fi
+  node_ok || die "Node >= $MIN_NODE is still not usable after install." \
+    "Install Node from https://nodejs.org/, then re-run this script."
+  info "Node $(node -v) ready"
+}
+
+install_cli() {
+  local spec="${AGENTPROTO_CLI_SPEC:-@agentproto/cli}"
+  step cli "Installing the agentproto CLI into ~/.agentproto/npm (user-owned, no sudo, npmrc untouched)" \
+    "npm i -g --prefix \"\$HOME/.agentproto/npm\" $spec"
+  mkdir -p "$AP/npm" "$AP/bin"
+  npm i -g --prefix "$AP/npm" "$spec" || die \
+    "npm i -g --prefix $AP/npm $spec failed." \
+    "Run it by hand to see the full npm error: npm i -g --prefix \"\$HOME/.agentproto/npm\" $spec"
+  local f
+  for f in "$AP"/npm/bin/*; do
+    if [ -e "$f" ] || [ -L "$f" ]; then ln -sf "$f" "$AP/bin/$(basename "$f")"; fi
+  done
+  if [ -x "$AP/node/bin/node" ]; then
+    ln -sf "$AP/node/bin/node" "$AP/bin/node"
+    ln -sf "$AP/node/bin/npm" "$AP/bin/npm"
+    ln -sf "$AP/node/bin/npx" "$AP/bin/npx"
+  fi
+  PATH="$AP/bin:$PATH"
+  export PATH
+  [ -x "$AP/bin/agentproto" ] || die "The agentproto binary is missing after install." \
+    "Reinstall by hand: npm i -g --prefix \"\$HOME/.agentproto/npm\" $spec"
+  "$AP/bin/agentproto" --version || die "agentproto --version failed after install." \
+    "Reinstall by hand: npm i -g --prefix \"\$HOME/.agentproto/npm\" $spec"
+  : >"$MARKER"
+}
+
+setup_path() {
+  step path "Putting ~/.agentproto/bin on PATH for new terminals (marked block, never duplicated)" \
+    "append '$BLOCK_BEGIN … $BLOCK_END' to your shell profiles"
+  local f
+  while IFS= read -r f; do add_path_block "$f"; done < <(profile_files)
+}
+
+find_claude_dir() {
+  local c
+  c="$(command -v claude 2>/dev/null || true)"
+  if [ -n "$c" ]; then dirname "$c"; return 0; fi
+  for c in "$HOME/.local/bin/claude" "$HOME/.claude/local/claude"; do
+    if [ -x "$c" ]; then dirname "$c"; return 0; fi
+  done
+  return 1
+}
+
+ensure_daemon() {
+  local port claude_dir=""
+  port="$(health_port)"
+  if health_ok "$port"; then
+    step daemon "Daemon already healthy on port $port — leaving it alone"
+    return 0
+  fi
+  # The service captures the PATH of this invocation: put the prefix Node first
+  # (launchd then runs that exact Node by absolute path) and the dir of `claude`
+  # so the daemon can launch the coding agent. A daemon started by launchd does
+  # not read your shell profile.
+  if claude_dir="$(find_claude_dir)"; then
+    info "Found claude in $claude_dir — adding it to the daemon PATH"
+    PATH="$claude_dir:$PATH"
+  else
+    info "claude not found on this machine: install Claude Code first, then re-run this script (or: agentproto daemon install) so the daemon PATH includes it"
+  fi
+  PATH="$AP/bin:$PATH"
+  if [ -d "$AP/node/bin" ]; then PATH="$AP/node/bin:$PATH"; fi
+  export PATH
+  if [ "$OS_ID" = "macos" ]; then
+    step daemon "Installing + starting the daemon as a launchd service (runs on login, restarts on crash)" "agentproto daemon install"
+    agentproto daemon install || die "agentproto daemon install failed." \
+      "Run it by hand: agentproto daemon install   (or in a terminal: agentproto serve)"
+  else
+    step daemon "Starting the daemon (systemd --user when available, otherwise a detached process with a pidfile)" "agentproto daemon start"
+    agentproto daemon start || die "agentproto daemon start failed." \
+      "Run it by hand: agentproto daemon start   (or in a terminal: agentproto serve)"
+  fi
+  port="$(health_port)"
+  info "Waiting for http://127.0.0.1:$port/health"
+  wait_health "$port" || die "The daemon did not answer on http://127.0.0.1:$port/health." \
+    "Check: agentproto daemon status ; agentproto daemon logs ; is port $port used by something else?"
+  info "Daemon healthy"
+}
+
+install_app() {
+  [ -n "$APP_SPEC" ] || return 0
+  step app "Installing the app $APP_SPEC" "agentproto app install $APP_SPEC${APP_SHA:+ --sha256 $APP_SHA}"
+  if [ -n "$APP_SHA" ]; then
+    agentproto app install "$APP_SPEC" --sha256 "$APP_SHA" || die "agentproto app install failed." \
+      "Run it by hand: agentproto app install $APP_SPEC --sha256 $APP_SHA"
+  else
+    agentproto app install "$APP_SPEC" || die "agentproto app install failed." \
+      "Run it by hand: agentproto app install $APP_SPEC"
   fi
 }
-ensure_daemon
 
-# --- 7. Doctor ----------------------------------------------------------------
-bold "Doctor summary"
-agentproto doctor || true
+main() {
+  MIN_NODE="$DEFAULT_MIN_NODE"
+  APP_SPEC=""
+  APP_SHA=""
+  UNINSTALL=0
+  PURGE=0
+  TMP_DIR=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --min-node) [ $# -ge 2 ] || die "--min-node needs a version." "install.sh --min-node 22.13"; MIN_NODE="$2"; shift 2 ;;
+      --min-node=*) MIN_NODE="${1#*=}"; shift ;;
+      --app) [ $# -ge 2 ] || die "--app needs a spec." "install.sh --app <dir|url|file|appId>"; APP_SPEC="$2"; shift 2 ;;
+      --app=*) APP_SPEC="${1#*=}"; shift ;;
+      --app-sha256) [ $# -ge 2 ] || die "--app-sha256 needs a hex digest." "install.sh --app <spec> --app-sha256 <hex>"; APP_SHA="$2"; shift 2 ;;
+      --app-sha256=*) APP_SHA="${1#*=}"; shift ;;
+      --uninstall) UNINSTALL=1; shift ;;
+      --purge-data) PURGE=1; shift ;;
+      -h | --help) usage; return 0 ;;
+      *) die "Unknown option: $1" "install.sh --help" ;;
+    esac
+  done
+  MIN_MM="$(mm_of "$MIN_NODE")"
+  case "$MIN_MM" in '' | *[!0-9.]*) die "Invalid --min-node: $MIN_NODE" "install.sh --min-node 22.13" ;; esac
+  [ -n "${HOME:-}" ] || die "HOME is not set." "Run the script from a normal user shell."
+  AP="$HOME/.agentproto"
+  MARKER="$AP/.installed-by-bootstrap"
+  trap 'step_done; [ -n "${TMP_DIR:-}" ] && rm -rf "$TMP_DIR"; true' EXIT
 
-# --- 8. Next step -------------------------------------------------------------
-bold ""
-bold "Done. Next step:"
-bold "  agentproto onboard"
+  local os arch
+  os="$(uname -s)"
+  arch="$(uname -m)"
+  case "$os" in
+    Darwin) OS_ID="macos"; NODE_OS="darwin" ;;
+    Linux) OS_ID="linux"; NODE_OS="linux" ;;
+    *)
+      die "Unsupported OS: $os (this script handles macOS and linux)." \
+        "On Windows, use install.ps1: irm https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.ps1 | iex"
+      ;;
+  esac
+  case "$arch" in
+    x86_64 | amd64) NODE_ARCH="x64" ;;
+    arm64 | aarch64) NODE_ARCH="arm64" ;;
+    *) die "Unsupported architecture: $arch." "agentproto runs on x64 and arm64 mac/linux machines." ;;
+  esac
+  NODE_PLAT="$NODE_OS-$NODE_ARCH"
+
+  if [ "$UNINSTALL" = 1 ]; then
+    do_uninstall
+    return 0
+  fi
+  if [ "$PURGE" = 1 ]; then die "--purge-data only makes sense with --uninstall." "install.sh --uninstall --purge-data"; fi
+
+  bold "agentproto bootstrap — $OS_ID / $arch"
+  command_exists curl || die "curl is required." "Install curl, then re-run this script."
+  ensure_node
+  install_cli
+  setup_path
+  ensure_daemon
+  install_app
+
+  step doctor "Health summary" "agentproto doctor"
+  agentproto doctor || true
+  step_done
+  bold ""
+  bold "Done. Open a new terminal (or: export PATH=\"\$HOME/.agentproto/bin:\$PATH\"), then:"
+  bold "  agentproto onboard"
+}
+
+main "$@"

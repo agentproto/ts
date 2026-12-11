@@ -127,8 +127,8 @@ agentproto policy ack <policyId> --approve    # or --reject
 
 See [docs/cli/guides/gates.md](./docs/cli/guides/gates.md) for gates in depth
 and [agentproto.sh](https://agentproto.sh) for the pitch. A one-line bootstrap
-script also exists (`scripts/bootstrap/install.sh` on macOS/Linux,
-`install.ps1` on Windows).
+script also exists (`scripts/bootstrap/install.sh` on macOS/Linux — no
+Homebrew or sudo needed, `install.ps1` on Windows).
 
 ## What's live vs. roadmap
 

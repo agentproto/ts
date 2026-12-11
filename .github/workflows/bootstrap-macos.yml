@@ -1,0 +1,65 @@
+name: Bootstrap installer (macOS, no Homebrew)
+
+# Manual only. Runs scripts/bootstrap/install.sh on a macOS runner with
+# Homebrew and Node taken off PATH and a brand-new HOME, then a second pass
+# (idempotence) and --uninstall, and prints the wall time of every stage. The
+# numbers are a lower bound for a real first-time machine (datacenter network,
+# warm runner image).
+on:
+  workflow_dispatch:
+    inputs:
+      cli_spec:
+        description: "AGENTPROTO_CLI_SPEC (version, .tgz path or URL); empty = @agentproto/cli from npm"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap-macos:
+    name: Bootstrap installer (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: First install, second pass, uninstall
+        env:
+          CLI_SPEC: ${{ inputs.cli_spec }}
+        run: |
+          set -uo pipefail
+          SCRIPT="$PWD/scripts/bootstrap/install.sh"
+          export APHOME="$(mktemp -d)"
+          CLEAN_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+          run() { # <name> <args...>: install.sh under a clean env, timed
+            local name="$1"; shift
+            local t0=$SECONDS
+            env -i HOME="$APHOME" PATH="$CLEAN_PATH" SHELL=/bin/zsh TERM=dumb \
+              ${CLI_SPEC:+AGENTPROTO_CLI_SPEC="$CLI_SPEC"} \
+              bash "$SCRIPT" "$@" 2>&1 | tee "$RUNNER_TEMP/$name.log"
+            local code=${PIPESTATUS[0]}
+            echo "STAGE $name exit=$code total=$((SECONDS - t0))s" | tee -a "$RUNNER_TEMP/stages.txt"
+            return $code
+          }
+          # Proof the environment is clean: neither brew nor node is reachable.
+          env -i PATH="$CLEAN_PATH" bash -c '! command -v brew && ! command -v node && echo "clean PATH: no brew, no node"'
+
+          run first || FAILED=1
+          run second || FAILED=1
+          test -x "$APHOME/.agentproto/node/bin/node" && echo "prefix Node: $("$APHOME/.agentproto/node/bin/node" -v)"
+          grep -c '# >>> agentproto >>>' "$APHOME/.zshrc" "$APHOME/.zprofile"
+          grep -q "Daemon already healthy" "$RUNNER_TEMP/second.log" || { echo "second pass did not leave the daemon alone"; FAILED=1; }
+          grep -q "SHA-256 verified" "$RUNNER_TEMP/second.log" && { echo "second pass downloaded Node again"; FAILED=1; }
+          run uninstall --uninstall || FAILED=1
+          test ! -e "$APHOME/.agentproto/node" || { echo "node/ survived uninstall"; FAILED=1; }
+          test ! -e "$APHOME/.agentproto/.installed-by-bootstrap" || { echo "marker survived uninstall"; FAILED=1; }
+
+          {
+            echo "### Bootstrap timings (macos-latest, no Homebrew, fresh HOME)"
+            echo '```'
+            cat "$RUNNER_TEMP/stages.txt"
+            echo "--- per step ---"
+            for n in first second uninstall; do grep -H TIMING "$RUNNER_TEMP/$n.log" | sed "s#$RUNNER_TEMP/##"; done
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit ${FAILED:-0}
