@@ -61,7 +61,7 @@ Usage:
   agentproto branch gc           [--repo <dir>] [--base <ref>] [--scopes local,remote,orphan]
                                  [--min-age-days N] [--include-reviewed] [--min-line-coverage PCT]
                                  [--require-operator-below-guard] [--anchor <sha>]
-                                 [--max-fetch-age-hours N] [--apply] [--json]
+                                 [--no-fetch] [--max-fetch-age-hours N] [--apply] [--json]
   agentproto branch gc approve   <sha|branch>... --by <name> [--note <text>] [--repo <dir>]
                                  [--dry-run] [--json]
   agentproto branch gc restore   <restore-log> [--repo <dir>] [--sha <sha>...] [--local-only]
@@ -85,9 +85,10 @@ Usage:
                   hold     base/protected names, branches checked out in a worktree and
                            their remote twin, open PR heads, everything local/remote when
                            the open-PR check is unavailable, young unmerged refs,
-                           every remote ref when the base remote's fetch failed or
-                           was skipped with FETCH_HEAD older than --max-fetch-age-hours
-                           (default 24): stale-remote-refs
+                           every remote ref when the base remote's fetch failed, or was
+                           skipped (--no-fetch) and FETCH_HEAD shows no fetch of that
+                           remote within --max-fetch-age-hours (default 24):
+                           stale-remote-refs
                 DRY RUN by default. --apply deletes reclaim entries of the kinds named by
                 --scopes (required with --apply), re-classifying each one right before it
                 is deleted, and writes a restore log (sha + re-create command per ref)
@@ -185,6 +186,7 @@ async function planFor(repoRoot: string, opts: {
   requireOperatorBelowGuard?: boolean
   anchor?: string
   maxFetchAgeHours?: number
+  fetch?: boolean
 }): Promise<BranchGcPlan> {
   const forge = await createForgeClient(repoRoot)
   return planBranchGc({
@@ -200,6 +202,7 @@ async function planFor(repoRoot: string, opts: {
     ...(opts.requireOperatorBelowGuard ? { requireOperatorBelowGuard: true } : {}),
     ...(opts.anchor ? { anchor: opts.anchor } : {}),
     ...(opts.maxFetchAgeHours !== undefined ? { maxFetchAgeHours: opts.maxFetchAgeHours } : {}),
+    ...(opts.fetch === false ? { fetch: false } : {}),
   })
 }
 
@@ -218,6 +221,7 @@ async function runBranchGcCommand(args: readonly string[]): Promise<number> {
       "require-operator-below-guard": { type: "boolean" },
       anchor: { type: "string" },
       "max-fetch-age-hours": { type: "string" },
+      "no-fetch": { type: "boolean" },
       apply: { type: "boolean" },
       json: { type: "boolean" },
     },
@@ -259,6 +263,7 @@ async function runBranchGcCommand(args: readonly string[]): Promise<number> {
     ...(values["require-operator-below-guard"] ? { requireOperatorBelowGuard: true } : {}),
     ...(values.anchor ? { anchor: values.anchor } : {}),
     ...(maxFetchAgeHours !== undefined ? { maxFetchAgeHours } : {}),
+    ...(values["no-fetch"] ? { fetch: false } : {}),
   })
   const summary = summarizeBranchGcPlan(plan)
   if (!values.apply) {
@@ -270,6 +275,7 @@ async function runBranchGcCommand(args: readonly string[]): Promise<number> {
     scopes: scopes as BranchRefKind[],
     forge: await createForgeClient(repoRoot),
     verdicts: new FileBranchVerdictStore(),
+    ...(values["no-fetch"] ? { fetch: false } : {}),
   })
   if (values.json) process.stdout.write(JSON.stringify({ outcomes, restoreLog, bundle }, null, 2) + "\n")
   else printOutcomes(outcomes, restoreLog, bundle ?? null)
@@ -510,7 +516,7 @@ function printOutcomes(outcomes: readonly BranchGcApplyOutcome[], restoreLog: st
  * boundary already enforces dry-run-by-default and scopes-on-apply).
  */
 export function makeBranchGcRunner(): BranchGcRunner {
-  return async ({ repoRoot: candidate, apply, base, scopes, minAgeDays, includeReviewed, minLineCoverage, requireOperatorBelowGuard, anchor, maxFetchAgeHours }) => {
+  return async ({ repoRoot: candidate, apply, base, scopes, minAgeDays, includeReviewed, minLineCoverage, requireOperatorBelowGuard, anchor, maxFetchAgeHours, fetch }) => {
     const repoRoot = repoRootOf(resolve(candidate))
     if (!repoRoot) throw new Error(`branch_gc: "${candidate}" is not inside a git repository.`)
     const plan = await planFor(repoRoot, {
@@ -522,6 +528,7 @@ export function makeBranchGcRunner(): BranchGcRunner {
       ...(requireOperatorBelowGuard ? { requireOperatorBelowGuard: true } : {}),
       ...(anchor ? { anchor } : {}),
       ...(maxFetchAgeHours !== undefined ? { maxFetchAgeHours } : {}),
+      ...(fetch === false ? { fetch: false } : {}),
     })
     const summary = summarizeBranchGcPlan(plan)
     if (!apply) return { mode: "plan", plan, summary }
@@ -530,6 +537,7 @@ export function makeBranchGcRunner(): BranchGcRunner {
       scopes,
       forge: await createForgeClient(repoRoot),
       verdicts: new FileBranchVerdictStore(),
+      ...(fetch === false ? { fetch: false } : {}),
     })
     return { mode: "apply", plan, summary, outcomes, restoreLog, bundle }
   }

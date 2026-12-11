@@ -5358,9 +5358,12 @@ export function registerSessionTools(
         .optional()
         .describe("Percent (0-100) of a tip's added lines that must already be in base for `includeReviewed` to honour an agreeing verdict. Default 95."),
       anchor: z.string().optional().describe("Explicit anchor commit for a re-rooted base. Auto-detected when omitted."),
+      fetch: mcpBool
+        .optional()
+        .describe("`false` skips `git fetch --prune` of the base remote (plan and apply), e.g. offline: every `remote` ref is then held (`stale-remote-refs`) unless FETCH_HEAD shows that remote was fetched within `maxFetchAgeHours`. A failed fetch always holds them. Default true."),
       maxFetchAgeHours: mcpNumber
         .optional()
-        .describe("When the base remote's fetch is skipped, every `remote` ref is held (`stale-remote-refs`) if FETCH_HEAD is older than this many hours. A failed fetch always holds them. Default 24."),
+        .describe("With `fetch: false`: every `remote` ref is held (`stale-remote-refs`) when the base remote's last fetch (FETCH_HEAD) is older than this many hours. Default 24."),
       apply: mcpBool.optional().describe("When true, EXECUTE the plan for `scopes`. Default false — a dry run."),
       wait: mcpBool
         .optional()
@@ -5457,6 +5460,7 @@ export function registerSessionTools(
           ...(input.requireOperatorBelowGuard === true ? { requireOperatorBelowGuard: true } : {}),
           ...(input.anchor ? { anchor: input.anchor } : {}),
           ...(input.maxFetchAgeHours !== undefined ? { maxFetchAgeHours: input.maxFetchAgeHours } : {}),
+          ...(input.fetch === false ? { fetch: false } : {}),
         }
         const { job, promise } = branchGcJobs.start(async () => withBranchGcApplySummary(await runBranchGc(runInput)))
         if (input.wait === false) {

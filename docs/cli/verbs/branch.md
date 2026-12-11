@@ -83,7 +83,7 @@ missed, and only when the work branch is merged.
 |-------|-----------|----------------|
 | `reclaim` | The work is provably in base: **merged** (the tip is an ancestor), **squash-merged** (`git merge-tree` result == base tree), **patch-merged** (`git cherry` all `-`, only tried when merge-tree conflicts), or **content-merged** (every file the branch changed is in base's tree by blob at any path, or gitignored, with no evolved/unique/deleted files). With `--include-reviewed`, also an unmerged ref whose stored verdict has `gate.agree` for the same tip sha. A sandbox checkpoint branch whose work branch is merged reclaims as **checkpoint-superseded** (see [Sandbox checkpoint branches](#sandbox-checkpoint-branches)). | Deletes it: `git branch -D` for local refs, `git push <remote> --delete` in batches of 50 plus `fetch --prune` for remote refs, `git update-ref -d` for orphans. |
 | `review` | Unmerged, older than `--min-age-days`, not protected. Carries coverage, the files not provably in base, and the push state. | **Never touched.** |
-| `hold` | Base or a protected name; a branch checked out in a worktree and its remote twin; an open PR head; every local/remote ref when open-PR detection is unavailable; unmerged and younger than `--min-age-days`; every remote ref when the base remote's fetch failed, or was skipped and FETCH_HEAD is older than `--max-fetch-age-hours` (`stale-remote-refs`). | **Never touched.** |
+| `hold` | Base or a protected name; a branch checked out in a worktree and its remote twin; an open PR head; every local/remote ref when open-PR detection is unavailable; unmerged and younger than `--min-age-days`; every remote ref when the base remote's fetch failed, or was skipped (`--no-fetch`) and FETCH_HEAD shows no fetch of that remote within `--max-fetch-age-hours` (`stale-remote-refs`). | **Never touched.** |
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -95,7 +95,8 @@ missed, and only when the work branch is merged.
 | `--min-line-coverage PCT` | `95` | The line-coverage guard: the share of a tip's added lines that must already be in base. |
 | `--require-operator-below-guard` | `false` | Turn the [verified-pr](#verified-pr-pass), [dep-bump](#dep-bump-pass) and [history-covered](#history-covered-pass) passes off: below the guard only an operator approval reclaims. |
 | `--anchor <sha>` | auto | Old-history twin of a re-rooted base's root. It's auto-detected when base has a single root and some tips share no history with it. |
-| `--max-fetch-age-hours N` | `24` | With the fetch skipped, hold every remote ref (`stale-remote-refs`) when FETCH_HEAD is older than this. A failed fetch always holds them. |
+| `--no-fetch` | `false` | Skip `git fetch --prune` of the base remote (plan and apply), e.g. offline. Remote refs then count as fresh only if FETCH_HEAD records a fetch of that remote within `--max-fetch-age-hours`. |
+| `--max-fetch-age-hours N` | `24` | With `--no-fetch`, hold every remote ref (`stale-remote-refs`) when FETCH_HEAD records no fetch of the base remote within this many hours. A failed fetch always holds them. |
 | `--apply` | `false` | Execute the plan for `--scopes`. |
 | `--json` | `false` | Emit `{ plan, summary }` (or `{ outcomes, restoreLog, bundle }` with `--apply`) as JSON. |
 

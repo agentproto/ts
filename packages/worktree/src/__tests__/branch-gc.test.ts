@@ -2849,6 +2849,20 @@ describe("branch gc: default base and stale remote refs", () => {
     expect(p.base).toBe("origin/main")
   })
 
+  it("no base given and no remote-tracking refs yet: the plan's own fetch populates them before the base is resolved", async () => {
+    const repo = await makeRepo()
+    await withOrigin(repo)
+    // A checkout that never fetched: `git init` + `remote add`, nothing under refs/remotes.
+    for (const ref of ["refs/remotes/origin/HEAD", "refs/remotes/origin/main"]) {
+      await execArgv("git", ["-C", repo, "update-ref", "--no-deref", "-d", ref], repo)
+    }
+    expect(await refExists(repo, "refs/remotes/origin/main")).toBe(false)
+
+    const p = await planBranchGc({ repoRoot: repo, repoName: "fixture", forge: new FakeForge(), minAgeDays: 0 })
+    expect(p.base).toBe("origin/main")
+    expect(p.fetched).toBe(true)
+  })
+
   it("no resolvable base: a clear BranchGcBaseUnresolvedError instead of a raw rev-parse failure", async () => {
     const repo = await makeRepo("dev")
     await originOn(repo, "dev")
@@ -2898,6 +2912,29 @@ describe("branch gc: default base and stale remote refs", () => {
     const lenient = await plan(repo, { base: "origin/main", fetch: false, maxFetchAgeHours: 72 })
     expect(lenient.remoteFreshness).toMatchObject({ fresh: true, maxFetchAgeHours: 72 })
     expect(entry(lenient, "feat/done", "remote")).toMatchObject({ class: "reclaim" })
+  })
+
+  it("fetch skipped: a recent fetch of ANOTHER remote does not make the base remote's refs fresh", async () => {
+    const repo = await makeRepo()
+    await withOrigin(repo)
+    await mergedAndPushed(repo)
+    const other = await tmp("branch-gc-other-")
+    await execGit(other, ["init", "-q", "--bare", "-b", "main"])
+    await execGit(repo, ["remote", "add", "mirror", other])
+    await execGit(repo, ["push", "-q", "mirror", "main"])
+    // FETCH_HEAD is rewritten by this fetch: it now records `mirror` only.
+    await execGit(repo, ["fetch", "-q", "mirror"])
+
+    const p = await plan(repo, { base: "origin/main", fetch: false })
+    expect(p.remoteFreshness).toMatchObject({ fresh: false, fetchHeadAgeHours: null })
+    expect(p.remoteFreshness?.reason).toContain("FETCH_HEAD records another remote's fetch")
+    expect(entry(p, "feat/done", "remote")).toMatchObject({ class: "hold", holdReason: "stale-remote-refs" })
+
+    // Fetching origin again makes it fresh.
+    await execGit(repo, ["fetch", "-q", "origin"])
+    const fresh = await plan(repo, { base: "origin/main", fetch: false })
+    expect(fresh.remoteFreshness).toMatchObject({ fresh: true })
+    expect(entry(fresh, "feat/done", "remote")).toMatchObject({ class: "reclaim" })
   })
 
   it("apply re-checks freshness: a fetch that fails between plan and apply deletes nothing upstream", async () => {

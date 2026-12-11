@@ -1046,10 +1046,17 @@ const resolvesToCommit = async (repoRoot: string, ref: string): Promise<boolean>
  * `git init` + `remote add` never gets one), `<remote>/main` then
  * `<remote>/master`, only if they exist. Throws
  * {@link BranchGcBaseUnresolvedError} with the reason when none resolves.
+ * Reads local remote-tracking refs only: `planBranchGc` calls it after its
+ * own fetch, so a checkout that never fetched still finds its base.
  */
+/** The remote whose default branch is the base when none is given: `origin`, else the only configured remote. */
+function defaultBaseRemoteOf(remotes: ReadonlySet<string>): string | null {
+  return remotes.has("origin") ? "origin" : remotes.size === 1 ? [...remotes][0]! : null
+}
+
 export async function resolveBranchGcBase(repoRoot: string): Promise<string> {
   const remotes = await configuredRemotes(repoRoot)
-  const remote = remotes.has("origin") ? "origin" : remotes.size === 1 ? [...remotes][0]! : null
+  const remote = defaultBaseRemoteOf(remotes)
   if (!remote) {
     throw new BranchGcBaseUnresolvedError(
       remotes.size === 0
@@ -1075,8 +1082,33 @@ export async function resolveBranchGcBase(repoRoot: string): Promise<string> {
   )
 }
 
-/** Age in ms of the newest FETCH_HEAD of the repo (its own git dir and the common dir of a linked worktree), `null` when there is none. */
-async function fetchHeadAgeMs(repoRoot: string, nowMs: number): Promise<number | null> {
+/** A fetch URL as git writes it into FETCH_HEAD: no credentials, no trailing `/` or `.git`. */
+function normalizeFetchUrl(url: string): string {
+  return url
+    .trim()
+    .replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^@/]+@/i, "$1")
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "")
+}
+
+/** Whether a FETCH_HEAD body records a fetch from `url` (each line ends with `<what> of <url>`, or is the bare url). */
+function fetchHeadNames(body: string, url: string): boolean {
+  return body.split("\n").some((line) => {
+    const note = (line.split("\t")[2] ?? "").trim()
+    return note === url || note.endsWith(` of ${url}`)
+  })
+}
+
+/**
+ * Age in ms of the newest FETCH_HEAD (the repo's own git dir and the common
+ * dir of a linked worktree) that records a fetch from `remote`. FETCH_HEAD
+ * is overwritten by a fetch of ANY remote, so a newer one from another remote
+ * does not count. `null` when none names `remote`; `otherRemote` says one
+ * existed but came from another remote.
+ */
+async function fetchHeadAgeMs(repoRoot: string, nowMs: number, remote: string): Promise<{ ageMs: number | null; otherRemote: boolean }> {
+  const urlRes = await git(repoRoot, ["remote", "get-url", remote])
+  const url = urlRes.exitCode === 0 ? normalizeFetchUrl(urlRes.stdout) : null
   const paths = new Set<string>()
   for (const args of [["rev-parse", "--git-path", "FETCH_HEAD"], ["rev-parse", "--git-common-dir"]]) {
     const res = await git(repoRoot, args)
@@ -1085,15 +1117,20 @@ async function fetchHeadAgeMs(repoRoot: string, nowMs: number): Promise<number |
     paths.add(args[1] === "--git-common-dir" ? join(out, "FETCH_HEAD") : out)
   }
   let newest: number | null = null
+  let otherRemote = false
   for (const p of paths) {
     try {
       const m = (await stat(p)).mtimeMs
+      if (url === null || !fetchHeadNames(await readFile(p, "utf8"), url)) {
+        otherRemote = true
+        continue
+      }
       if (newest === null || m > newest) newest = m
     } catch {
       // No FETCH_HEAD there.
     }
   }
-  return newest === null ? null : Math.max(0, nowMs - newest)
+  return { ageMs: newest === null ? null : Math.max(0, nowMs - newest), otherRemote: newest === null && otherRemote }
 }
 
 async function remoteFreshnessOf(input: {
@@ -1104,7 +1141,7 @@ async function remoteFreshnessOf(input: {
   maxFetchAgeHours: number
   nowMs: number
 }): Promise<BranchGcRemoteFreshness> {
-  const ageMs = await fetchHeadAgeMs(input.repoRoot, input.nowMs)
+  const { ageMs, otherRemote } = await fetchHeadAgeMs(input.repoRoot, input.nowMs, input.remote)
   const fetchHeadAgeHours = ageMs === null ? null : Math.round((ageMs / 3_600_000) * 10) / 10
   const base = { fetched: input.fetched, fetchHeadAgeHours, maxFetchAgeHours: input.maxFetchAgeHours }
   if (input.fetched === true) return { fresh: true, ...base }
@@ -1115,7 +1152,15 @@ async function remoteFreshnessOf(input: {
       reason: `git fetch --prune ${input.remote} failed${input.fetchError ? `: ${input.fetchError}` : ""}`,
     }
   }
-  if (ageMs === null) return { fresh: false, ...base, reason: `fetch skipped and there is no FETCH_HEAD: ${input.remote} was never fetched here` }
+  if (ageMs === null) {
+    return {
+      fresh: false,
+      ...base,
+      reason: otherRemote
+        ? `fetch skipped and FETCH_HEAD records another remote's fetch: no evidence ${input.remote} was fetched recently`
+        : `fetch skipped and there is no FETCH_HEAD: ${input.remote} was never fetched here`,
+    }
+  }
   if (ageMs > input.maxFetchAgeHours * 3_600_000) {
     return { fresh: false, ...base, reason: `fetch skipped and FETCH_HEAD is ${fetchHeadAgeHours}h old (limit ${input.maxFetchAgeHours}h)` }
   }
@@ -2577,12 +2622,15 @@ interface Snapshot {
   /** Prune state of the base remote at snapshot time: true ok / false failed / null skipped. */
   fetched: boolean | null
   remoteFreshness: BranchGcRemoteFreshness | null
+  /** The base actually used: the input's, or the resolved default. */
+  base: string
 }
 
 async function snapshot(input: {
   repoRoot: string
   repoName: string
-  base: string
+  /** Omitted ⇒ the remote's default branch ({@link resolveBranchGcBase}), resolved AFTER the fetch below. */
+  base?: string
   anchor: string | null | "auto"
   forge?: ForgeClient
   verdicts?: BranchVerdictStore
@@ -2596,7 +2644,9 @@ async function snapshot(input: {
   maxFetchAgeHours: number
 }): Promise<Snapshot> {
   const remotes = await configuredRemotes(input.repoRoot)
-  const remote = baseRemoteOf(input.base, remotes)
+  // No explicit base: fetch the remote whose default branch becomes the
+  // base, then resolve it, so a checkout that never fetched still has one.
+  const remote = input.base !== undefined ? baseRemoteOf(input.base, remotes) : defaultBaseRemoteOf(remotes)
   // Best-effort prune of stale remote-tracking refs BEFORE listing: a fetch
   // failure (offline, no auth) must not throw: classify the refs as they
   // are, but hold every `remote` ref (`stale-remote-refs`, see `holdFor`).
@@ -2610,8 +2660,9 @@ async function snapshot(input: {
   const remoteFreshness = remote
     ? await remoteFreshnessOf({ repoRoot: input.repoRoot, remote, fetched, fetchError, maxFetchAgeHours: input.maxFetchAgeHours, nowMs: input.nowMs })
     : null
-  if (!(await resolvesToCommit(input.repoRoot, input.base))) {
-    throw new BranchGcBaseUnresolvedError(`branch gc: no base: '${input.base}' does not resolve to a commit in ${input.repoRoot}`)
+  const base = input.base ?? (await resolveBranchGcBase(input.repoRoot))
+  if (!(await resolvesToCommit(input.repoRoot, base))) {
+    throw new BranchGcBaseUnresolvedError(`branch gc: no base: '${base}' does not resolve to a commit in ${input.repoRoot}`)
   }
   const [{ refs, otherRemoteRefs }, worktrees, prs, mergedPrs, closedUnmergedPrs, forgePrHeads] = await Promise.all([
     listBranchRefs(input.repoRoot, remote, remotes),
@@ -2621,7 +2672,7 @@ async function snapshot(input: {
     closedUnmergedPrHeads(input.forge),
     forgePrHeadsOf(input.repoRoot, remote),
   ])
-  const baseSha = (await gitOk(input.repoRoot, ["rev-parse", "--verify", `${input.base}^{commit}`])).trim()
+  const baseSha = (await gitOk(input.repoRoot, ["rev-parse", "--verify", `${base}^{commit}`])).trim()
   let anchor: string | null
   const related = new Map<string, boolean>()
   const mergeBases = new Map<string, string>()
@@ -2654,6 +2705,7 @@ async function snapshot(input: {
   let localOrRemoteP: Promise<Set<string> | null> | null = null
   let mergedPrCommitsP: Promise<MergedPrCommits | null> | null = null
   return {
+    base,
     refs,
     otherRemoteRefs,
     fetched,
@@ -2663,7 +2715,7 @@ async function snapshot(input: {
       tips: new Map(),
       remote,
       ...(remoteFreshness && !remoteFreshness.fresh ? { staleRemoteRefs: remoteFreshness.reason ?? "stale" } : {}),
-      baseName: remote && input.base.startsWith(`${remote}/`) ? input.base.slice(remote.length + 1) : input.base,
+      baseName: remote && base.startsWith(`${remote}/`) ? base.slice(remote.length + 1) : base,
       worktrees,
       prs,
       mergedPrShas: mergedPrs.shas,
@@ -2748,7 +2800,6 @@ function normalizeScopes(scopes: readonly BranchRefKind[] | undefined): BranchRe
 
 /** The dry-run plan: classify every ref in `scopes`, mutate nothing. */
 export async function planBranchGc(input: PlanBranchGcInput): Promise<BranchGcPlan> {
-  const base = input.base ?? (await resolveBranchGcBase(input.repoRoot))
   const maxFetchAgeHours = normalizeMaxFetchAgeHours(input.maxFetchAgeHours)
   const scopes = normalizeScopes(input.scopes)
   const minAgeDays = input.minAgeDays ?? DEFAULT_BRANCH_GC_MIN_AGE_DAYS
@@ -2762,7 +2813,7 @@ export async function planBranchGc(input: PlanBranchGcInput): Promise<BranchGcPl
   const snap = await snapshot({
     repoRoot: input.repoRoot,
     repoName: input.repoName,
-    base,
+    ...(input.base !== undefined ? { base: input.base } : {}),
     anchor: input.anchor ?? "auto",
     ...(input.forge ? { forge: input.forge } : {}),
     ...(input.verdicts ? { verdicts: input.verdicts } : {}),
@@ -2779,7 +2830,7 @@ export async function planBranchGc(input: PlanBranchGcInput): Promise<BranchGcPl
   return {
     repoRoot: input.repoRoot,
     repoName: input.repoName,
-    base,
+    base: snap.base,
     baseSha: snap.env.ctx.baseSha,
     baseTree: snap.env.ctx.baseTree,
     remote: snap.env.remote,

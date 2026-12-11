@@ -3642,14 +3642,16 @@ export function createWorkflowRunner(opts: {
     const resumeAll = async (): Promise<void> => {
       for (const runId of loaded.resumable) {
         if (disposed) return
-        const streak = interruptedInARow(runId)
-        if (streak > maxAutoResumes) {
-          console.warn(
-            `[workflow-runner] not resuming ${runId}: ${streak} runs in a row of this lineage were interrupted by a daemon restart (limit ${maxAutoResumes}); retry it by hand with workflow_retry`,
-          )
-          continue
-        }
+        // Per run: one unreadable lineage (or a throwing retry) must not stop
+        // the runs after it from being resumed.
         try {
+          const streak = interruptedInARow(runId)
+          if (streak > maxAutoResumes) {
+            console.warn(
+              `[workflow-runner] not resuming ${runId}: ${streak} runs in a row of this lineage were interrupted by a daemon restart (limit ${maxAutoResumes}); retry it by hand with workflow_retry`,
+            )
+            continue
+          }
           const res = await runner.retry(runId)
           if (res.ok) console.warn(`[workflow-runner] resumed ${runId} (interrupted by daemon restart) as ${res.run.runId}`)
           else console.warn(`[workflow-runner] could not resume ${runId}: ${res.message}`)

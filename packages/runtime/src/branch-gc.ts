@@ -549,6 +549,8 @@ export interface BranchGcRunInput {
   anchor?: string
   /** Hold every `remote` ref (`stale-remote-refs`) when FETCH_HEAD is older than this many hours and the fetch was skipped; a failed fetch always holds them. Engine default 24. */
   maxFetchAgeHours?: number
+  /** `false` skips `git fetch --prune <baseRemote>` (plan and apply): freshness then comes from FETCH_HEAD's age. Engine default true. */
+  fetch?: boolean
 }
 
 export type BranchGcRunner = (input: BranchGcRunInput) => Promise<BranchGcResult>
