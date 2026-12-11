@@ -1,6 +1,155 @@
 {
   "data": [
     {
+      "id": "black-forest-labs/flux-3-1-video",
+      "canonical_slug": "black-forest-labs/flux-3-1-video-20261209",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "Black Forest Labs: FLUX 3.1 Video",
+      "created": 1796831825,
+      "description": "FLUX 3.1 Video is Black Forest Labs' video generation model. It supports text-to-video, image-to-video from a first frame, and multimodal generation from up to 8 mixed image, video and audio...",
+      "context_length": 0,
+      "architecture": {
+        "modality": "text+image+audio+video->video",
+        "input_modalities": [
+          "text",
+          "image",
+          "video",
+          "audio"
+        ],
+        "output_modalities": [
+          "video"
+        ],
+        "tokenizer": "Media",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0"
+      },
+      "top_provider": {
+        "context_length": 0,
+        "max_completion_tokens": 0,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/black-forest-labs/flux-3-1-video-20261209/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/videos"
+      ]
+    },
+    {
+      "id": "alibaba/happywan-prime",
+      "canonical_slug": "alibaba/happywan-prime-20261207",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "Alibaba: HappyWan Prime",
+      "created": 1796669672,
+      "description": "HappyWan Prime is the fast version of [HappyWan](https://openrouter.ai/alibaba/happywan) from Alibaba. It has the same capabilities and finishes generation tasks faster.",
+      "context_length": 0,
+      "architecture": {
+        "modality": "text+image+audio+video->video",
+        "input_modalities": [
+          "text",
+          "image",
+          "video",
+          "audio"
+        ],
+        "output_modalities": [
+          "video"
+        ],
+        "tokenizer": "Other",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0"
+      },
+      "top_provider": {
+        "context_length": 0,
+        "max_completion_tokens": 0,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "presence_penalty",
+        "response_format",
+        "seed",
+        "temperature",
+        "top_p"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/alibaba/happywan-prime-20261207/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/videos"
+      ]
+    },
+    {
+      "id": "alibaba/happywan",
+      "canonical_slug": "alibaba/happywan-20261207",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "Alibaba: HappyWan",
+      "created": 1796669671,
+      "description": "HappyWan is an all-in-one video generation model from Alibaba. It covers text-to-video, image-to-video from a first frame, a last frame, or both, and reference-to-video generation guided by up to 50...",
+      "context_length": 0,
+      "architecture": {
+        "modality": "text+image+audio+video->video",
+        "input_modalities": [
+          "text",
+          "image",
+          "video",
+          "audio"
+        ],
+        "output_modalities": [
+          "video"
+        ],
+        "tokenizer": "Other",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0"
+      },
+      "top_provider": {
+        "context_length": 0,
+        "max_completion_tokens": 0,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "presence_penalty",
+        "response_format",
+        "seed",
+        "temperature",
+        "top_p"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/alibaba/happywan-20261207/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/videos"
+      ]
+    },
+    {
       "id": "heygen/heygen-avatar-6-turbo",
       "canonical_slug": "heygen/heygen-avatar-6-turbo-20261117",
       "hugging_face_id": null,
@@ -1134,10 +1283,11 @@
       "description": "Grok Imagine Video is SpaceXSI's fast, text-, image-, and reference-conditioned video generation model. It produces short videos (1–15 seconds, 24 fps) at 480p or 720p across seven aspect ratios -...",
       "context_length": 0,
       "architecture": {
-        "modality": "text+image->video",
+        "modality": "text+image+video->video",
         "input_modalities": [
           "text",
-          "image"
+          "image",
+          "video"
         ],
         "output_modalities": [
           "video"
@@ -1499,7 +1649,7 @@
       ]
     }
   ],
-  "total_count": 30,
+  "total_count": 33,
   "links": {
     "next": null
   }
