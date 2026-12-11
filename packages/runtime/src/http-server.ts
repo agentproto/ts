@@ -7355,12 +7355,18 @@ code { color: #9ad; }
           ...(forceResume ? { forceResume: true } : {}),
           ...(queue && !force ? { steer: true } : {}),
         })
-        const promptQueue = queueId ? registry.get(id)?.promptQueue : undefined
-        const queuePosition = promptQueue?.findIndex(p => p.id === queueId) ?? -1
+        // A duplicate resolves to the item still waiting under that key (the
+        // registry echoes its id): report where it sits, so a client whose
+        // reply was lost learns it, instead of the id minted for this POST.
+        const echoedQueueId = enq.duplicate && enq.queueId ? enq.queueId : queueId
+        const promptQueue = echoedQueueId ? registry.get(id)?.promptQueue : undefined
+        const queuePosition = promptQueue?.findIndex(p => p.id === echoedQueueId) ?? -1
         json(202, {
           ok: true,
           id,
-          queued: true,
+          // Legacy field, always true on this arm — except for a duplicate,
+          // where nothing was queued by this request.
+          queued: enq.duplicate !== true,
           pending: enq.pending ?? enq.queued,
           delivery: enq.delivery ?? (enq.queued ? "queued-mid-turn" : "delivered"),
           ...(enq.deliveredAt ? { deliveredAt: enq.deliveredAt } : {}),
@@ -7369,7 +7375,7 @@ code { color: #9ad; }
           // an idle session's `queueId` never appears in `promptQueue`,
           // so `queuePosition` stays -1 and this is omitted.
           ...(queuePosition >= 0
-            ? { queueId, queuePosition: queuePosition + 1 }
+            ? { queueId: echoedQueueId, queuePosition: queuePosition + 1 }
             : {}),
         })
       } else {

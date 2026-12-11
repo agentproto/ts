@@ -535,7 +535,15 @@ describe("HTTP POST /sessions/:id/prompt?wait=false — queue/force wiring", () 
       // The reply was lost: the client resends the same key.
       const again = await post({ prompt: "second", queue: true, dedupeKey: "k-1" })
       expect(again.status).toBe(202)
-      expect(await again.json()).toMatchObject({ delivery: "duplicate", pending: false })
+      // Nothing was queued by the resend; the answer points at the item that
+      // is still waiting under the key.
+      expect(await again.json()).toMatchObject({
+        delivery: "duplicate",
+        pending: false,
+        queued: false,
+        queueId: queuedBody.queueId,
+        queuePosition: 1,
+      })
       expect(registry.get(desc.id)?.promptQueue?.map(p => p.message)).toEqual(["second"])
 
       expect((await post({ prompt: "x", dedupeKey: "" })).status).toBe(400)
