@@ -178,7 +178,7 @@ jobs:
           # The secret that funds a lane's model follows the model's provider
           # prefix (opencode-go: the Go key, openrouter: the OpenRouter key).
           # No key: the lane is skipped.
-          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY_WS01 }}
+          OPENCODE_GO_API_KEY: ${{ (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY) }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           # Models come from scripts/conformance/model-lists.json; a repo variable
           # overrides one lane for every run (unset: the file's entry).
@@ -273,7 +273,7 @@ jobs:
         env:
           E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
           # A Go key reaches the Go route's own allowance; unset: the anonymous route.
-          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY_WS01 }}
+          OPENCODE_GO_API_KEY: ${{ (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY) }}
           CONFORMANCE_WORK_DIR: ${{ runner.temp }}
           # One box per adapter lane; lanes run concurrently up to this cap.
           CONFORMANCE_LANE_CONCURRENCY: "3"
