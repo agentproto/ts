@@ -200,6 +200,13 @@ export const OPENCODE_GO_ROUTES: Record<string, LLMPricing> = {
     vendor: "minimax",
     provider: "opencode-go",
   },
+  "opencode-go/muse-ember-1.1-free": {
+    inputPer1M: 0,
+    outputPer1M: 0,
+    addedAt: "2026-12-09",
+    vendor: "opencode",
+    provider: "opencode-go",
+  },
   "opencode-go/muse-spark-1.2-contributor": {
     inputPer1M: 0.1,
     outputPer1M: 0.2,
