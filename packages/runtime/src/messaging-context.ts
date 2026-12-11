@@ -21,6 +21,7 @@ import type { Grant } from "@agentproto/policy"
 
 import type { ResolvedMessagingDefaults } from "./messaging-defaults.js"
 import type { PermissionContext } from "./permissions.js"
+import { isLiveSession } from "./lineage-handover.js"
 import type { SessionsRegistry } from "./sessions.js"
 
 export interface BuildMessagingPermissionContextInput {
@@ -62,7 +63,7 @@ export function buildSessionGrantContext(
     succeededByOf: id => input.registry.get(id)?.succeededBy,
     isLiveOf: id => {
       const d = input.registry.get(id)
-      return d !== undefined && (d.status === "running" || d.status === "starting")
+      return d !== undefined && isLiveSession(d)
     },
     ...(grants.length > 0 ? { policy: { inputs: [{ default: "deny" as const, grants }] } } : {}),
   }

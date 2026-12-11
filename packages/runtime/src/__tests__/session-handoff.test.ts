@@ -26,9 +26,15 @@ function setup(prev = mkPrev(), opts: { freshStatus?: string; setModel?: unknown
     sendPrompt,
     setModel,
     transferOrchestratorScopes: vi.fn(),
+    setOperatorLabel: (id: string, label: string | undefined) => {
+      const d = rows.get(id)!
+      if (label === undefined) delete d.operatorLabel
+      else d.operatorLabel = label
+      return d
+    },
   } as never
   const continueFresh = vi.fn(async (_deps: unknown, p: SessionDescriptor, o: Record<string, unknown>) => {
-    const fresh = { id: "sess_new", kind: "agent-cli", status: opts.freshStatus ?? "running", model: o.model } as SessionDescriptor
+    const fresh = { id: "sess_new", kind: "agent-cli", status: opts.freshStatus ?? "running", model: o.model, ...(p.operatorLabel ? { operatorLabel: p.operatorLabel } : {}) } as SessionDescriptor
     rows.set(fresh.id, fresh)
     return { ok: true as const, descriptor: fresh, checkpoint: { checkpointId: "ckpt_1" } as never, continuedFrom: p.id }
   })
@@ -68,6 +74,15 @@ describe("session_handoff", () => {
     const r = await performSessionHandoff(t.deps, mkPrev(), { model: "claude-fable-5-2", closeSource: false })
     expect(r.sourceClosed).toBe(false)
     expect(t.kill).not.toHaveBeenCalled()
+  })
+
+  it("closeSource:false moves the operatorLabel to the successor so two live sessions never share it", async () => {
+    const prev = mkPrev({ operatorLabel: "X" })
+    const t = setup(prev)
+    const r = await performSessionHandoff(t.deps, prev, { model: "claude-fable-5-2", closeSource: false })
+    expect(t.rows.get("sess_new")?.operatorLabel).toBe("X")
+    expect(t.rows.get("sess_old")?.operatorLabel).toBeUndefined()
+    expect(r.warnings.join(" ")).toContain("moved to sess_new")
   })
 
   it("self-handoff: never asks the (busy) source, closes it after the result returns", async () => {

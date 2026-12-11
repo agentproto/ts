@@ -209,7 +209,7 @@ import {
 } from "./sandbox-app-serve.js"
 import type { SandboxProviderResolver } from "./sandbox-adapters.js"
 import type { AcpMcpServer } from "@agentproto/acp"
-import { handoverLineage } from "./lineage-handover.js"
+import { handoverLineage, isLiveSession } from "./lineage-handover.js"
 import { withCommandGuardEnv } from "./command-guard-shim.js"
 import { redactOrchestratorScopeRef } from "./orchestrator-scope-ref.js"
 
@@ -1185,13 +1185,13 @@ export function healRestartParent(
   const parentId = prev.parentSessionId
   if (!parentId) return prev
   const parent = registry.get(parentId)
-  if (!parent || parent.status === "running" || parent.status === "starting") return prev
+  if (!parent || isLiveSession(parent)) return prev
   const seen = new Set<string>([parentId])
   let cursor: SessionDescriptor | undefined = parent
   while (cursor?.succeededBy && !seen.has(cursor.succeededBy)) {
     seen.add(cursor.succeededBy)
     cursor = registry.get(cursor.succeededBy)
-    if (cursor && (cursor.status === "running" || cursor.status === "starting")) {
+    if (cursor && isLiveSession(cursor)) {
       return { ...prev, parentSessionId: cursor.id }
     }
   }

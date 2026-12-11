@@ -6668,7 +6668,13 @@ async function handleSessions(
     // Opt-in `exclusiveLabel` (HTTP twin of `agent_start.exclusiveLabel`).
     const exclusiveLabelBody = b.exclusiveLabel === true || b.exclusiveLabel === "true"
     const exclusiveLabelValue = typeof b.label === "string" ? b.label.trim() : ""
-    if (exclusiveLabelBody && exclusiveLabelValue) {
+    // Same conditions as the operator-label stamp below (no caller, no parent).
+    if (
+      exclusiveLabelBody &&
+      exclusiveLabelValue &&
+      !resolveCallerSessionIdFor?.(req) &&
+      !(typeof b.parentSessionId === "string" && b.parentSessionId.length > 0)
+    ) {
       const holder = findLiveLabelHolder(registry, exclusiveLabelValue, succeedsFrom?.id)
       if (holder) {
         json(409, {

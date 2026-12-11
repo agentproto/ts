@@ -121,6 +121,27 @@ describe("POST /sessions/:id/retire", () => {
     })
   })
 
+  it("POST /sessions/agent exclusiveLabel: 409 label_in_use with the holder id while another live session holds the label", async () => {
+    await withServer(async (_call, reg, port) => {
+      const holder = spawn(reg, "holder")
+      reg.setOperatorLabel(holder.id, "X")
+      const post = (body: unknown) =>
+        fetch(`http://127.0.0.1:${port}/sessions/agent`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      const res = await post({ adapter: "fake", cwd: "/tmp", workspaceSlug: "default", label: "X", exclusiveLabel: true })
+      const j = await res.json()
+      expect(res.status, JSON.stringify(j)).toBe(409)
+      expect(j).toMatchObject({ error: "label_in_use", holderSessionId: holder.id })
+      // Not refused once the holder is dead (the guard only counts LIVE holders).
+      reg.kill(holder.id, undefined, "daemon-restart")
+      const after = await post({ adapter: "fake", cwd: "/tmp", workspaceSlug: "default", label: "X", exclusiveLabel: true })
+      expect(after.status).not.toBe(409)
+    })
+  })
+
   it("is idempotent and works on a terminal row; reason: completed maps to operator-completed", async () => {
     await withServer(async (call, reg) => {
       const old = spawn(reg, "o")

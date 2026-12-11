@@ -16,7 +16,7 @@
 
 import { DELIBERATE_END_REASONS } from "./session-end-reason.js"
 import type { SessionEndReason } from "./session-end-reason.js"
-import { handoverLineage } from "./lineage-handover.js"
+import { handoverLineage, isLiveSession } from "./lineage-handover.js"
 import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
 
 const SUCCESSOR_WALK_CAP = 32
@@ -132,7 +132,7 @@ export function retireSession(
     successorId = successor.id
   }
 
-  const wasAlive = desc.status === "running" || desc.status === "starting"
+  const wasAlive = isLiveSession(desc)
   const endReason: SessionEndReason = input.reason === "completed" ? "operator-completed" : "operator-stopped"
   const killed = registry.kill(id, undefined, endReason)
   const after = registry.markRetired(id, { cause: "killed", ...(successorId ? { continuedTo: successorId } : {}) }) ?? desc
