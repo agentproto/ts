@@ -29,7 +29,7 @@ export interface QualificationKey {
   baseId: string
   quantization: Quantization
   image: string
-  /** Lowercase SHA-256 of the adapter artifact; omitted for the unadapted base. */
+  /** 64 lowercase hex characters, without a sha256: prefix; omitted for the unadapted base. */
   adapterSha256?: string
 }
 

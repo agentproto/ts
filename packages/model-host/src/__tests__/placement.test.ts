@@ -86,6 +86,7 @@ describe("planPlacement: hard constraints, each refusal says why", () => {
     expect(ids(planPlacement(RULE, [L40S, adapted], ctx({ qualification: { ...KEY, adapterSha256: b } })))).toEqual([])
     expect(ids(planPlacement(RULE, [L40S, adapted], ctx()))).toEqual(["a-l40s"])
     expect(ids(planPlacement(RULE, [adapted], ctx({ qualification: { ...KEY, adapterSha256: "invalid" } })))).toEqual([])
+    expect(planPlacement(RULE, [adapted], ctx({ qualification: { ...KEY, adapterSha256: b } })).refusals[0]?.reasons[0]?.message).toContain(b)
   })
   it("a target without an automatic stop is forbidden for serving", () => {
     const bare = target({ id: "bare", autoStop: { kind: "none" } })

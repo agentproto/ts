@@ -24,7 +24,7 @@ Concrete providers live in separate drivers; this package never names one.
 
 - Only `capacity`, `quota` and `provider_down` errors move a wake to the next rung. Never in the middle of a stream.
 - `503 + Retry-After` from a target that is waking is `wake_in_progress`: not a failure.
-- No fallback to a target that is not qualified for the (base, quantization, image) asked for.
+- No fallback to a target that is not qualified for the requested base, quantization, image and optional adapter artifact SHA-256. Adapter digests are 64 lowercase hexadecimal characters without a `sha256:` prefix; omit the digest for the unadapted base.
 - No resource without an automatic stop at the provider may serve.
 - Two numbers, never mixed: the **catalog cost** (budgets, alerts, ceilings) and the **placement score** (catalog cost x credit factor).
 - Data classes propagate: a merged artifact has the stricter class of its base and adapter.
