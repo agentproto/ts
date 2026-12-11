@@ -99,6 +99,12 @@ export function daemonDownMessage(baseUrl: string, waitedMs: number): string {
   )
 }
 
+function isLoopback(baseUrl: string): boolean {
+  const h = new URL(baseUrl).hostname
+  return h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]"
+}
+
+/** Keyed by base URL only: callers in one process share options (production uses the defaults). */
 const inFlight = new Map<string, Promise<EnsureResult>>()
 
 /**
@@ -119,6 +125,8 @@ export function ensureDaemon(
 
 async function doEnsure(baseUrl: string, waitMs: number, deps: EnsureDaemonDeps): Promise<EnsureResult> {
   if (await deps.health(baseUrl)) return { ok: true, launched: false }
+  // A remote daemon is not ours to start: `daemon start` only starts the local one.
+  if (!isLoopback(baseUrl)) return { ok: false, message: daemonDownMessage(baseUrl, 0).replace("within 0s", "(remote host, not launched locally)") }
   const owner = await deps.acquireLock()
   let launched = false
   try {

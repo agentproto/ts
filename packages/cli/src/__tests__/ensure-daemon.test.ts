@@ -42,6 +42,13 @@ describe("ensureDaemon", () => {
     expect(deps.launch).toHaveBeenCalledTimes(1)
   })
 
+  it("never launches for a non-loopback daemon", async () => {
+    const deps = fake({ upAfterLaunchMs: 0 })
+    const res = await ensureDaemon("http://daemon.example.com:18790", 20_000, deps)
+    expect(res.ok).toBe(false)
+    expect(deps.launch).not.toHaveBeenCalled()
+  })
+
   it("does not launch when another process holds the lock, and waits for health", async () => {
     const deps = fake({ lock: false })
     const res = await ensureDaemon(BASE, 1_000, deps)
