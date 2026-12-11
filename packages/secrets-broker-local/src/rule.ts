@@ -18,6 +18,9 @@ export function egressToRule(e: Egress): DaemonRule {
   if (e.mode === "sign" || e.sign) unsupported.push("sign")
   if (e.parts?.length) unsupported.push("parts")
   if (e.fake?.form === "placeholder") unsupported.push("fake.form=placeholder")
+  // A declared human-approval gate cannot be carried by this adapter: refuse rather than downgrade it.
+  if (e.approval) unsupported.push("approval")
+  // `fake.form: "format-preserving"` is the daemon's only fake shape, so it needs no mapping.
   if (unsupported.length) {
     throw new BrokerError("invalid_argument", `importSealed supports inject rules only (unsupported: ${unsupported.join(", ")})`)
   }

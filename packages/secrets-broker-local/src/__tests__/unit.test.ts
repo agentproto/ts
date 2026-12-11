@@ -33,7 +33,7 @@ beforeAll(async () => {
     if (u === "/cut") {
       res.writeHead(200, { "content-length": "100" })
       res.write("abc")
-      return void setTimeout(() => res.destroy(), 20)
+      return void res.destroy()
     }
     res.writeHead(200, { "content-type": "application/json" })
     res.end("{}")
@@ -79,5 +79,6 @@ describe("egressToRule", () => {
     expect(() => egressToRule({ ...base, mode: "sign", sign: "aws-sigv4" } as never)).toThrow(/sign/)
     expect(() => egressToRule({ ...base, parts: [{ name: "a" }, { name: "b" }] } as never)).toThrow(/parts/)
     expect(() => egressToRule({ ...base, fake: { form: "placeholder" } } as never)).toThrow(/placeholder/)
+    expect(() => egressToRule({ ...base, approval: { extend: "human" } } as never)).toThrow(/approval/)
   })
 })
