@@ -1,5 +1,15 @@
 # @agentproto/secrets
 
+## 2.5.0
+
+### Minor Changes
+
+- 63a5f77: `agent_start` accepts `secrets: { mode: "blind", allow: [...], allowHosts?: [...] }` for local spawns: the agent receives only fake tokens plus proxy and CA variables from the configured secrets broker (`AGENTPROTO_SECRETS_BROKER_DIR`), and the broker session is revoked when the session exits or fails to start. `OpenSessionInput` gains an optional `secrets` name list, honoured by the local broker adapter (an unknown name is refused before any session is opened).
+
+### Patch Changes
+
+- ba7ad47: Docs: sync `@agentproto/egress` and `@agentproto/secrets` READMEs with the released API surface — `proxyEgressRequest`'s `intendedProviders` / `locations` / `requireIntendedProviders` / `onDenied` hardening options and their error codes, the `secrets/v2` schema, the `@agentproto/secrets/broker` subpath, and `EgressSubstituteExposure.intendedProviders`.
+
 ## 2.4.0
 
 ### Minor Changes

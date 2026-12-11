@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/reach-signal",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "@agentproto/reach-signal - a REACH webhook receiver that relays a tell to Signal through a signal-cli REST API. Added to a route as a plain `webhook` entry: the runtime has no Signal code.",
   "keywords": [
     "agentproto",

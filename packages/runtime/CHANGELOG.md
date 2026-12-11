@@ -1,5 +1,41 @@
 # @agentproto/runtime
 
+## 6.15.0
+
+### Minor Changes
+
+- e54f425: Action gate (observe mode): one decision function (`action-gate.ts`) called at the native, imported and app tool call sites, backed by an action registry where a tool declares its action and effect class (`none`, `effect`, `always-ask`). In the default `observe` mode nothing changes for the call; an effectful call with no declared action is journaled as `would_deny` in `~/.agentproto/action-decisions.jsonl` and readable at `GET /action-decisions?windowMs=`. `AGENTPROTO_ACTION_GATE=enforce` makes the same decision blocking. No mandate and no ceiling yet.
+
+  The gate's default registry lists the read-only native tools explicitly; an undeclared tool annotated `readOnlyHint: true` (native or imported) is classified as no effect; each journal entry carries a `classification` (`unclassified` when the effect is unknown); the JSONL journal rotates at 10 MB to a single `.1` generation and the report reads both files.
+
+- 63a5f77: `agent_start` accepts `secrets: { mode: "blind", allow: [...], allowHosts?: [...] }` for local spawns: the agent receives only fake tokens plus proxy and CA variables from the configured secrets broker (`AGENTPROTO_SECRETS_BROKER_DIR`), and the broker session is revoked when the session exits or fails to start. `OpenSessionInput` gains an optional `secrets` name list, honoured by the local broker adapter (an unknown name is refused before any session is opened).
+- 71308b7: Enforce declared approval requirements before dispatching bundled application tools.
+- 619629d: Add a command guard: `pnpm`, `npm` and `yarn` PATH shims (next to the `gh` shim) that refuse heavy commands (install, full build, tsc, check-types, gate, unscoped test) with exit 1 and a short "push your branch and read the CI" message when the host is saturated (an unexpired WARN/CRIT marker in `host-guard/state.json`, or load above 1.5 per core). Three modes: `off`, `observe` (the shipped default: journal only) and `active`, resolved from `AGENTPROTO_COMMAND_GUARD`, then `<home>/command-guard/mode`. Every decision is journaled to `<home>/command-guard/journal.jsonl`. The shim env is injected through one function (`withCommandGuardEnv`) used by spawn, restart, lazy resume, judge, inbound-watcher and workflow-step sessions. Also fixes a comment in `scripts/host-guard.mjs` that broke the script when launched from a crontab.
+- a227703: Add a durable follow-up ledger (draft spec `follow-up/v1`). Commitments and waits are owned by an agent identity, never a session id, and persisted in a versioned store (`~/.agentproto/followups/ledger.json`, with migrations). New MCP tools `followup_open`, `followup_list`, `followup_get`, `followup_close` (a commitment closes `kept` only with evidence) and `followup_redate` (bounded to 2 re-dates, counted over the lineage so a new session or a reopened commitment does not reset it). No tool can answer, snooze or drop a wait, and an unanswered wait never carries an outcome. Every pending approval is recorded as a wait without any action from the agent (even when it asked not to announce it), closes when the approval is decided or cancelled, and becomes "unanswered" (never approved) at its expiry. The ledger arms its own timers from its records: a restart loses nothing and fires nothing twice, and dues missed during downtime are delivered as one late notice per agent through a bounded, staggered queue. Waking the agent is a host extension point (`FollowupHost`) that is inert by default.
+- d7682b9: The daemon wakes an agent by its identity (the operator-assigned label of a root session, never the mutable label) when a follow-up comes due or a wait is answered, refused or expires unanswered: a live session carrying it is prompted; otherwise the new `followups.launcher` config (an imported-tool call `{ type: "mcp_imported_call", alias, toolName, args? }` or a `{ type: "command", command, args? }`) starts a fresh one and the notice is delivered only once that session carries the identity. With no live session and no launcher the notice stays queued and the record shows the `undelivered` flag. A yes opens, at once, a commitment for the owning agent to act on it (`followups.actOnYesMs`, default 24 h). `approval_request` gains `consumableByAgent`: a later session carrying the same operator-assigned label may `approval_consume` it (recorded as `consumedBy`), never another agent.
+- 2ae5636: An approval nobody decided is presented to the human again, on a schedule the host configures, instead of waiting in silence. New `followups.represent` daemon config (off until the block is present; generic example defaults for what it omits): `steps` (delays after the previous presentation), `maxPerDay` (reminders per human per local day; the first presentation is never held back or counted), `quietHours` with an IANA `timezone` (nothing is sent inside it), `snoozes`, `maxSnoozes`, `dropLabel`. Each reminder replaces the previous presentation (closed `superseded`), says how old the request is and what it blocks, and keeps routing the answer to the approval's own judge. The human can also answer "later" (`snooze:<id>`, bounded per wait; re-dates the next presentation) or "drop it" (`drop`: closes the wait `dropped` and cancels the approval, never denies it); both come from the channel only, never from a tool an agent can call. When the calendar is used up the wait is listed in the review (`represent.review` in `followup_list`) and stays open: nothing closes it on silence. `@agentproto/reach`: `ReachEnvelope.ordinal` (dedupe identity is `(dedupeKey, ordinal)`) and the `superseded` close outcome. `@agentproto/reach-telegram`: the approval bridge gains `waitActions` (later / drop buttons carrying the wait id), `announce(id, { ordinal, preface })` and `supersede(id)`; a tap on a replaced card still reaches the same approval.
+
+### Patch Changes
+
+- 08dcd2e: `approval_get` now returns the exact pinned `payload` (read from `<id>/payload.json`) and its `contentSha256`, so a reader sees the full text a human approves. A payload over 64000 characters comes back cut, with `payloadTruncated: true`. `approval_consume` and the hash are unchanged.
+- 3ebb25e: Sentinels now cover CI failures an agent used to miss: the PR sentinel is armed as soon as a session's shell runs `gh pr create` (no wait for the turn-end), checks already failing when a watch starts are reported once instead of being swallowed by the baseline, the `local-gh` repo watch reports failed workflow runs outside a PR (`github.workflow_run.completed`), and a session that runs `gh workflow run` gets a time-limited watch on those failures. `sentinel.autoWatchPrs` now defaults to `true` whatever the `gh` auth state read at boot.
+- Updated dependencies [63a5f77]
+- Updated dependencies [f6d0d13]
+- Updated dependencies [ba7ad47]
+- Updated dependencies [2ae5636]
+- Updated dependencies [3ebb25e]
+  - @agentproto/secrets@2.5.0
+  - @agentproto/secrets-broker-local@0.2.0
+  - @agentproto/model-catalog@0.17.6
+  - @agentproto/reach@0.3.0
+  - @agentproto/reach-telegram@0.3.0
+  - @agentproto/sentinel@0.9.1
+  - @agentproto/acp@0.17.1
+  - @agentproto/pairing-host@0.6.3
+  - @agentproto/sandbox@1.0.12
+  - @agentproto/providers-store@0.4.16
+  - @agentproto/inference-endpoint@1.0.15
+
 ## 6.14.1
 
 ### Patch Changes
