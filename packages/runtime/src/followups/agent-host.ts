@@ -56,6 +56,10 @@ export interface AgentWakeHostOptions {
   launchSettleMs?: number
   /** Poll step while waiting. Default 250 ms. */
   launchPollMs?: number
+  /** A retry within this window of a launch that produced no identified
+   *  session only re-checks the registry: it never starts another session.
+   *  Default 5 minutes. */
+  relaunchAfterMs?: number
 }
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 60_000
@@ -86,6 +90,10 @@ export function createAgentWakeHost(opts: AgentWakeHostOptions): FollowupHost {
   const runCommand = opts.runCommand ?? execCommand
   const settleMs = opts.launchSettleMs ?? 10_000
   const pollMs = opts.launchPollMs ?? 250
+  const relaunchAfterMs = opts.relaunchAfterMs ?? 5 * 60_000
+  /** Per identity: when the launcher last ran without an identified session
+   *  showing up. A retry must not pile up sessions. */
+  const lastLaunch = new Map<string, number>()
 
   const send = async (sessionId: string, notice: DueNotice): Promise<void> => {
     const provenance = `followup:${notice.items.map(i => i.followup.id).join(",")}`.slice(0, 200)
@@ -124,24 +132,29 @@ export function createAgentWakeHost(opts: AgentWakeHostOptions): FollowupHost {
       if (!launcher) {
         throw new Error(`no live session carries the identity "${owner}" and no followups.launcher is configured: the notice stays queued`)
       }
-      const wakeUp = `Wake-up for agent "${owner}": you have follow-up notices. They arrive as the next message in this session.`
-      if (launcher.type === "mcp_imported_call") {
-        if (!opts.callImportedTool) throw new Error("followups.launcher is mcp_imported_call but this daemon has no imported-tool proxy")
-        await opts.callImportedTool(launcher.alias, launcher.toolName, { ...(launcher.args ?? {}), label: owner, prompt: wakeUp })
-      } else {
-        await runCommand(
-          launcher.command,
-          launcher.args ?? [],
-          JSON.stringify({ label: owner, prompt: wakeUp }),
-          { AGENTPROTO_FOLLOWUP_LABEL: owner },
-          launcher.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
-        )
+      const recent = lastLaunch.get(owner)
+      if (recent === undefined || Date.now() - recent >= relaunchAfterMs) {
+        const wakeUp = `Wake-up for agent "${owner}": you have follow-up notices. They arrive as the next message in this session.`
+        lastLaunch.set(owner, Date.now())
+        if (launcher.type === "mcp_imported_call") {
+          if (!opts.callImportedTool) throw new Error("followups.launcher is mcp_imported_call but this daemon has no imported-tool proxy")
+          await opts.callImportedTool(launcher.alias, launcher.toolName, { ...(launcher.args ?? {}), label: owner, prompt: wakeUp })
+        } else {
+          await runCommand(
+            launcher.command,
+            launcher.args ?? [],
+            JSON.stringify({ label: owner, prompt: wakeUp }),
+            { AGENTPROTO_FOLLOWUP_LABEL: owner },
+            launcher.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
+          )
+        }
       }
       // Deliver only to a session that really carries the identity.
       const deadline = Date.now() + settleMs
       for (;;) {
         const launched = findLiveAgentSession(registry, owner)
         if (launched) {
+          lastLaunch.delete(owner)
           await send(launched.id, notice)
           return
         }

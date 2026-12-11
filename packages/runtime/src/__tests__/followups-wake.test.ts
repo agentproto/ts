@@ -20,6 +20,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { agentIdentityOf } from "../agent-identity.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { WEB_CLICK_CHANNEL } from "../approvals/registry.js"
+import { resolveWakeTarget } from "../approvals/wake.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
 import type { SessionDescriptor } from "../sessions.js"
 import {
@@ -246,6 +247,8 @@ describe("wake by identity", () => {
     expect(body.label).toBe("ops")
     expect(body.prompt).not.toContain("ping")
     expect(sent).toHaveLength(0) // no session carries the identity: nothing delivered
+    // the retry (+120 s) re-checks the registry but never starts a second session
+    expect(calls).toHaveLength(1)
   })
 
   it("no live session and no launcher: never silent, it stays queued then shows as undelivered", async () => {
@@ -304,6 +307,14 @@ describe("identity is the operator-assigned label, not the mutable label", () =>
     agent("sess_w1", "Alpha")
     agent("sess_w2", "Beta")
     expect(agentIdentityOf(sessions.get("sess_w1"))).not.toBe(agentIdentityOf(sessions.get("sess_w2")))
+  })
+
+  it("the approval wake by agent label also ignores a session that only renamed itself", () => {
+    agent("sess_real", "Ops")
+    sessions.set("sess_impostor", descriptor("sess_impostor", { label: "Ops", startedAt: new Date(T0 + HOUR).toISOString() }))
+    expect(resolveWakeTarget(registry, { agent: "ops" })?.id).toBe("sess_real")
+    retire("sess_real")
+    expect(resolveWakeTarget(registry, { agent: "ops" })).toBeUndefined()
   })
 
   it("an impostor cannot open, read or close the real agent's follow-ups", async () => {

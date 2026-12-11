@@ -44,9 +44,6 @@ import {
   type WaitRepresentation,
 } from "./types.js"
 
-/** Canonical form of an agent identity: labels compare case-insensitively
- *  everywhere else in the runtime (`approvals/wake.ts`). `undefined` for an
- *  empty one. */
 /** A wait the human answered (`answered` / `declined`) whose owner has not yet
  *  been told: the answer reaches the owner IN a notice, like a due. */
 function awaitsAnswerNotice(f: FollowUp): boolean {
@@ -59,6 +56,9 @@ function awaitsAnswerNotice(f: FollowUp): boolean {
   )
 }
 
+/** Canonical form of an agent identity: labels compare case-insensitively
+ *  everywhere else in the runtime (`approvals/wake.ts`). `undefined` for an
+ *  empty one. */
 export function normalizeAgentId(raw: string | undefined | null): string | undefined {
   const v = raw?.trim().toLowerCase()
   return v ? v : undefined

@@ -13,6 +13,7 @@
 import type { SessionDescriptor } from "../sessions.js"
 import { createSessionMessage, type SessionMessage } from "../session-message.js"
 import type { SessionEventBus } from "../session-event-bus.js"
+import { agentIdentityOf } from "../agent-identity.js"
 import { isRetired, resolveSuccessor } from "../session-retirement.js"
 import type { ApprovalRecord } from "./types.js"
 
@@ -26,11 +27,13 @@ const isLive = (d: SessionDescriptor | undefined): boolean =>
   !!d && !isRetired(d) && (d.status === "running" || d.status === "starting")
 
 function newestLiveWithLabel(registry: ApprovalWakeRegistry, label: string): SessionDescriptor | undefined {
+  // An agent is its operator-assigned label on a root session; the mutable
+  // `label` any session can pick for itself never matches.
   const want = label.trim().toLowerCase()
   if (!want) return undefined
   return registry
     .list({ includeArchived: true })
-    .filter(d => isLive(d) && (d.label?.trim().toLowerCase() === want || d.operatorLabel?.trim().toLowerCase() === want))
+    .filter(d => isLive(d) && agentIdentityOf(d) === want)
     .sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? "") || b.id.localeCompare(a.id))[0]
 }
 
@@ -48,8 +51,8 @@ export function resolveWakeTarget(
   const successorId = resolveSuccessor(id => registry.get(id), wake.sessionId)
   const successor = successorId ? registry.get(successorId) : undefined
   if (successor && isLive(successor)) return successor
-  const label = own?.operatorLabel ?? own?.label
-  return label ? newestLiveWithLabel(registry, label) : undefined
+  const identity = agentIdentityOf(own)
+  return identity ? newestLiveWithLabel(registry, identity) : undefined
 }
 
 export function wireApprovalWake(opts: {
