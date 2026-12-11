@@ -72,18 +72,11 @@ const execFileAsync = promisify(execFile)
 // opencode no longer lists is skipped, and `freeLadder` still falls back to
 // the first zero-priced model it does list (e.g. big-pickle).
 export const OPENCODE_FREE_LADDER = ["opencode/deepseek-v4.1-flash-free", "opencode/mimo-v2.6-flash-free"]
-// The Go route's own free ids. The Zen free limit is per IP and shared by every
-// key and model, and shared CI/box IPs exhaust it; the Go route has a separate
-// free allowance that a Go key reaches. `freeLadder` falls back to the first
-// zero-priced id the pinned opencode lists when these drift.
-// `iceman-contributor-free` is deliberately absent: since its backend changed
-// the reasoning format it returns (2026-12-09) it rejects the `reasoning_details`
-// replayed on a second turn (HTTP 400 "cannot preserve this message field
-// across protocols"), which breaks every multi-turn scenario (C20, C21, C22)
-// and the live model switch (C24) when it is the target.
-export const OPENCODE_GO_FREE_LADDER = ["opencode-go/subq-savant-1.4-free"]
-const BOX_BOOT_ATTEMPTS = 3
-const MODEL_NOT_LISTED = /model not found/i
+// The opencode Go subscription model the lane runs on when OPENCODE_GO_API_KEY
+// is set. A stable, paid-for id: the Go route's free ids rotate (the one used
+// before was retired, another rejects the reasoning replayed on a second turn
+// with HTTP 400 "cannot preserve this message field across protocols").
+export const OPENCODE_GO_MODEL = "opencode-go/deepseek-v4.1-flash"
 export const MASTRACODE_MAX_COST_USD = 1
 // The tool schemas require the long-context Flash endpoint. Bound its
 // OpenRouter output reservation with the conformance preload below.
@@ -246,18 +239,24 @@ async function buildLane(slug, env) {
       // allowance from the per-IP Zen one); without it, the anonymous Zen free
       // ladder, which shared IPs can exhaust (the cells are then `skipped`).
       const goKey = env.OPENCODE_GO_API_KEY
-      const models = goKey
-        ? await opencodeFreeModels({ ...env, OPENCODE_API_KEY: goKey }, pin, "opencode-go", OPENCODE_GO_FREE_LADDER)
-        : await opencodeFreeModels(env, pin)
+      if (goKey) {
+        return {
+          adapter: slug,
+          model: OPENCODE_GO_MODEL,
+          altModel: null,
+          freeLane: false,
+          auth: { mode: "api-key", apiKey: goKey },
+          passthrough: [],
+          badAuth: { auth: { mode: "api-key", apiKey: "sk-conformance-invalid-opencode-key" } },
+        }
+      }
+      const models = await opencodeFreeModels(env, pin)
       if (models.length === 0) return { adapter: slug, skip: "no free model from the ladder is listed by the pinned opencode" }
       return {
         adapter: slug,
         model: models[0],
         altModel: models[1] ?? null,
-        // Free ids only: the Go key never funds a paid id (the ladder and the
-        // `-free` filter in `freeLadder` keep it so).
         freeLane: true,
-        ...(goKey ? { auth: { mode: "api-key", apiKey: goKey } } : {}),
         passthrough: [],
         badAuth: { auth: { mode: "api-key", apiKey: "sk-conformance-invalid-opencode-key" } },
       }
@@ -345,19 +344,7 @@ async function runLane({ args, daemon, lane, env, localEnv, bundle, runId }) {
   if (args.placement === "e2b") {
     const { startSession } = await import("./scenarios.mjs")
     try {
-      // The Go route's free ids come and go: a fresh box sometimes does not
-      // list the lane's model yet ("model not found"). A new box usually does,
-      // so retry the boot before calling the lane failed.
-      let anchor
-      for (let attempt = 1; ; attempt++) {
-        try {
-          anchor = await startSession(ctx, { label: "box" })
-          break
-        } catch (error) {
-          if (attempt >= BOX_BOOT_ATTEMPTS || !MODEL_NOT_LISTED.test(String(error.message))) throw error
-          console.error(`[conformance] ${lane.adapter}: ${lane.model} not listed in the box, booting again (${attempt}/${BOX_BOOT_ATTEMPTS})`)
-        }
-      }
+      const anchor = await startSession(ctx, { label: "box" })
       ctx.anchor = anchor.id
       const sandboxId = descriptorSandboxId(anchor.descriptor)
       if (!sandboxId) throw new Error(`the anchor session reports no sandbox id: ${JSON.stringify(anchor.descriptor).slice(0, 300)}`)
