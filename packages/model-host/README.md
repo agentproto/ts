@@ -12,6 +12,7 @@ Concrete providers live in separate drivers; this package never names one.
 | `errors` | A **closed** list of typed errors with family, HTTP status and fallback behavior. `classifyProviderSignal` maps raw provider signals into it |
 | `service` | `ModelHostService` (wake / call / release) and `ServeDriver` (what a provider implements) |
 | `transport` | `Transport`: an already-authenticated request, signature included. A driver never receives a key. `createRelayTransport` talks to a signing relay with a placeholder token |
+| `websocket`, `exclusive` | `createWebSocketTransport`: a long-lived two-way session with the same no-credential rule as `transport`, socket implementation injectable. `BailGate`: an exclusive lease (one client at a time), freed on release, on disconnection and after an idle timeout |
 | `registry`, `target` | Model registry entries (with evaluation metadata, so a future base can be entered before it is served) and the target model |
 | `adapter` | Portability check: an adapter is served `hot`, `merged` (blue/green) or is `impossible`; `adapterHasEffect` proves a hot adapter really changes outputs |
 | `lease` | Leases and the hold strategy: pin min replicas + repeated wake pings + a `lease_alive` gauge + a hard stop |
