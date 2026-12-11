@@ -1,4 +1,4 @@
-import { useMcpTool } from "@agentproto/app-client/react"
+import { useMcpTool } from "@agentproto/sdk/client/react"
 
 interface AppDataList {
   items: string[]

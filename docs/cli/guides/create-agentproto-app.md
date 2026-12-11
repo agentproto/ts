@@ -3,7 +3,7 @@
 This guide covers `create-agentproto-app`, the scaffolder for a new
 agentproto agent app: the `.agentproto/` shell (an `APP.md`, one agent, one
 workflow) plus a `ui/` source project — Vite + TanStack Router (hash
-history) + TanStack Query + [`@agentproto/app-client`](https://www.npmjs.com/package/@agentproto/app-client)
+history) + TanStack Query + [`@agentproto/sdk`](https://www.npmjs.com/package/@agentproto/sdk) (`/client`)
 — that builds to static files in `.agentproto/ui/`.
 
 > For `agentproto app dev` / `build` / `serve` / `pack` — running the app
@@ -58,11 +58,11 @@ book bundle. `agentproto app build` no-ops successfully against a
 
 ### Version stamp
 
-`react-ts`'s `ui/package.json` pins `@agentproto/app-client` to whatever
-version this `create-agentproto-app` itself depends on (resolved at
-scaffold time from the installed package, not hardcoded) — so a freshly
-scaffolded app always starts on a matching, in-lockstep `app-client`
-version.
+`react-ts`'s `ui/package.json` pins `@agentproto/sdk` to the SDK version
+this `create-agentproto-app` was built against (baked in at build time, not
+hardcoded in the template) — so a freshly scaffolded app always starts on a
+matching SDK release. The UI imports the bridge from `@agentproto/sdk/client`
+and the React hooks from `@agentproto/sdk/client/react`.
 
 ## 2. Install and run
 
@@ -73,12 +73,12 @@ agentproto app dev .  # Vite dev server + a same-origin /__agentproto bridge pro
 ```
 
 Open the printed dev URL. The dashboard route calls `app_status` through
-[`useMcpTool`](https://www.npmjs.com/package/@agentproto/app-client); with no
+`useMcpTool` (from `@agentproto/sdk/client/react`); with no
 daemon running yet, the connection falls back to the `standaloneTools` mocks
 in `ui/src/standalone-tools.ts` so the page still renders. Start the daemon
 (`agentproto serve`) and the same UI code picks up real data — no branching
-required, see the [`@agentproto/app-client`
-README](https://github.com/agentproto/ts/tree/main/packages/app-client) for
+required, see the [`@agentproto/sdk`
+README](https://github.com/agentproto/ts/tree/main/packages/sdk) for
 how mode fallback works.
 
 ## 3. Build and serve the static output

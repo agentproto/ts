@@ -6,7 +6,6 @@
  */
 
 import { mkdir, readdir } from "node:fs/promises"
-import { createRequire } from "node:module"
 import { basename, resolve, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -19,32 +18,20 @@ import { slugify, titleCase } from "./slug.js"
 // since both sit one level below the package root.
 const TEMPLATES_ROOT = fileURLToPath(new URL("../templates", import.meta.url))
 
-const FALLBACK_APP_CLIENT_VERSION = "0.1.0"
-
-function hasVersionField(value: unknown): value is { version: string } {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as Record<string, unknown>).version === "string"
-  )
-}
-
 /**
- * The scaffolder depends on `@agentproto/app-client` itself (see
- * `package.json`), so its installed `package.json` is always resolvable
- * next to this module — reading its `version` keeps the stamped
- * `ui/package.json` dependency in lockstep with whatever app-client this
- * scaffolder shipped with, with no manual bump. Falls back only if
- * resolution throws (e.g. a broken install).
+ * Scaffolded apps depend on `@agentproto/sdk` as a normal npm dependency. Its
+ * version is baked in at build time (tsup `define`, read from the SDK's own
+ * package.json), so a scaffolded app starts on the SDK release this scaffolder
+ * was built against. Running the module without the define is a build error,
+ * not something to paper over with a stale version.
  */
-function resolveAppClientVersion(): string {
-  try {
-    const require = createRequire(import.meta.url)
-    const pkg: unknown = require("@agentproto/app-client/package.json")
-    return hasVersionField(pkg) ? pkg.version : FALLBACK_APP_CLIENT_VERSION
-  } catch {
-    return FALLBACK_APP_CLIENT_VERSION
+declare const __SDK_VERSION_DEFINE__: string | undefined
+
+function resolveSdkVersion(): string {
+  if (typeof __SDK_VERSION_DEFINE__ !== "string") {
+    throw new Error("create-agentproto-app: SDK version not injected at build time")
   }
+  return __SDK_VERSION_DEFINE__
 }
 
 export type ScaffoldTemplate = "react-ts" | "vanilla" | "book" | "trame"
@@ -117,7 +104,7 @@ export async function scaffoldApp(options: ScaffoldOptions): Promise<ScaffoldOut
     __APP_ID__: id,
     __APP_NAME__: name,
     __APP_SLUG__: slug,
-    __APP_CLIENT_VERSION__: resolveAppClientVersion(),
+    __SDK_VERSION__: resolveSdkVersion(),
   }
 
   await mkdir(appDir, { recursive: true })
