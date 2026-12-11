@@ -21,6 +21,7 @@ import {
   serviceWorkersSupported,
 } from "../lib/worker-client"
 import { describePersistence } from "../lib/storage"
+import { handoffLooped } from "../lib/redirect-guard"
 import { isTelegramWebview } from "../lib/telegram"
 import { button, code, errorText, fingerprint, howToPair, linkButton, p, render, shell } from "../ui/dom"
 import { telegramEnv, telegramNotice } from "../ui/telegram"
@@ -29,7 +30,7 @@ import { telegramEnv, telegramNotice } from "../ui/telegram"
  *  that would otherwise idle out alive while this page waits on it. */
 const POLL_MS = 2_500
 
-type View = { state: PairState | "loading" | "error"; error?: { code: string; message: string } }
+type View = { state: PairState | "loading" | "error" | "stuck"; error?: { code: string; message: string } }
 
 /** Only ever send the user back inside this pairing's own scope. */
 function resolveNext(id: string, fromQuery: string | null, here: string | null): string {
@@ -50,11 +51,20 @@ function isPairState(s: string | null): s is PairState {
   )
 }
 
+function safeSessionStorage(): Storage | undefined {
+  try {
+    return window.sessionStorage
+  } catch {
+    return undefined
+  }
+}
+
 export function startStatusPage(root: HTMLElement, id: string, deep: boolean): void {
   let name: string | null = null
   let fp: string | null = null
   let reg: ServiceWorkerRegistration | null = null
   let storageNote: string | null = null
+  let nextUrl = controlCenterUrl(id)
 
   const forget = async (): Promise<void> => {
     await forgetPairing(id)
@@ -85,6 +95,19 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
         return
       case "open":
         render(root, shell({ eyebrow: "connected", title: `Connected to ${daemon}`, tone: "ok" }, p("Opening the Control Center…")))
+        return
+      case "stuck":
+        // The tunnel is open but the navigation to the page did not leave this
+        // status page (an embedded webview that does not route it through the
+        // worker). Say so, instead of repeating "Opening…" for good.
+        render(
+          root,
+          shell(
+            { eyebrow: "connected · page not opened", title: `Connected to ${daemon}`, tone: "warn" },
+            p("The pairing works, but this window did not open the page."),
+            isTelegramWebview(telegramEnv()) ? telegramNotice(location.origin + nextUrl) : linkButton("Open the page", nextUrl),
+          ),
+        )
         return
       case "offline":
         render(
@@ -175,6 +198,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
   draw({ state: isPairState(hinted) ? hinted : "loading" })
   const next = resolveNext(id, search.get("next"), deep ? window.location.pathname + window.location.search : null)
 
+  nextUrl = next
   let stopped = false
   navigator.serviceWorker.addEventListener("message", (event: MessageEvent) => {
     const status = event.data
@@ -183,7 +207,8 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
     draw(status.error ? { state: status.state, error: status.error } : { state: status.state })
     if (status.state === "open") {
       stopped = true
-      window.location.replace(next)
+      if (handoffLooped(safeSessionStorage(), id, next)) draw({ state: "stuck" })
+      else window.location.replace(next)
     }
   })
   window.addEventListener("online", () => {
