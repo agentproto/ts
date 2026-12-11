@@ -232,6 +232,8 @@ export interface RelayedMarker {
  *  id or user id is ever stored. */
 export interface ReachReceiptEntry {
   dedupeKey: string
+  /** Presentation this receipt is for; absent means the first. */
+  ordinal?: number
   adapterId: string
   kind: string
   status: "delivered" | "deferred" | "deduped" | "undelivered" | "failed"

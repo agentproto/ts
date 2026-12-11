@@ -408,6 +408,7 @@ import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
 import {
   createReachRouter,
   applyReachAnswer,
+  approvalDedupeKey,
   permissionDedupeKey,
   createReachTeller,
   resolveReachTellDir,
@@ -425,10 +426,13 @@ import { wireApprovalWake } from "./approvals/wake.js"
 import {
   createFollowupLedger,
   createFollowupScheduler,
+  createRepresentation,
+  resolveRepresentConfig,
   normalizeAgentId as normalizeFollowupAgentId,
   registerFollowupTools,
   wireApprovalProjection,
   type FollowupLedger,
+  type Representation,
 } from "./followups/index.js"
 import { normalizeTrustedSenders } from "./desktop-trusted-senders.js"
 import { createInboundWatcher } from "./inbound-watcher.js"
@@ -4341,6 +4345,9 @@ export async function createGateway(
   // Same hermetic rule as the approvals engine: a `persist:false` gateway
   // writes to a throwaway dir, never to `~/.agentproto/followups`.
   let followupLedger: FollowupLedger | undefined
+  // Re-presentation of unanswered approvals (`followups.represent`): built
+  // once the channels exist, below; the Telegram buttons read it lazily.
+  let representation: Representation | undefined
   let disposeFollowups: () => void = () => {}
   try {
     const ledger = createFollowupLedger({
@@ -6052,6 +6059,42 @@ export async function createGateway(
   if (routeNamesChatSdk(reachOwnerEntries) && !reachChatSdkFactory) {
     console.warn("reach: @agentproto/reach-chat-sdk is not installed; chat-sdk route entries are skipped")
   }
+  const followupRepresent = resolveRepresentConfig(daemonConfig.followups?.represent)
+  const followupRepresentCfg = followupRepresent?.config
+  for (const warning of followupRepresent?.warnings ?? []) console.warn(warning)
+  // A tap on "later" / "drop it": applied like any adapter answer, to the
+  // judge of the subject, and acknowledged to the human in a line.
+  const answerWaitFromChannel = async (waitId: string, optionId: string, fromId: string): Promise<{ ok: boolean; message?: string }> => {
+    const wait = followupLedger?.get(waitId)
+    if (!wait || wait.subject?.kind !== "approval" || !representation) return { ok: false, message: "Already handled or expired." }
+    const rep = representation
+    const approvalOf = (approvalId: string) => followupLedger?.findApprovalWait(approvalId)
+    const result = await applyReachAnswer(
+      {
+        approvals: { engine: approvalsEngine },
+        waits: {
+          snooze: (approvalId, snoozeId) => {
+            const w = approvalOf(approvalId)
+            return w ? rep.snooze(w.id, snoozeId) : ({ ok: false, reason: "not_found" } as const)
+          },
+          drop: async approvalId => {
+            const w = approvalOf(approvalId)
+            return w ? rep.drop(w.id) : ({ ok: false, reason: "not_found" } as const)
+          },
+        },
+      },
+      { channel: "telegram" },
+      { dedupeKey: approvalDedupeKey(wait.subject.ref), option: optionId, actor: { kind: "telegram", id: fromId, verifiedBy: "telegram-allow-list" } },
+    )
+    if (result.ok && result.applied === "snooze") {
+      const tz = followupRepresentCfg?.quietHours?.timezone ?? "UTC"
+      const when = new Date(result.until).toLocaleString("en-GB", { timeZone: tz, dateStyle: "medium", timeStyle: "short" })
+      return { ok: true, message: `Reminder set for ${when}.${result.expiresBeforeSnooze ? " The request expires before that." : ""}` }
+    }
+    if (result.ok && result.applied === "drop") return { ok: true, message: "Dropped: the approval is cancelled." }
+    if (!result.ok && result.reason === "snooze_limit") return { ok: false, message: "No more delays for this one: it is listed in the review." }
+    return { ok: false, message: "Could not apply (already resolved?)" }
+  }
   const permissionTelegramOn =
     !!permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
   const permissionTelegramTools = permissionTelegramCfg?.permissionTelegramTools ?? DEFAULT_BRIDGED_TOOLS
@@ -6123,6 +6166,21 @@ export async function createGateway(
           console.warn(`[approval-telegram-bridge] ${err instanceof Error ? err.message : String(err)}`)
         },
         ...(reachOn ? { announceOnRequested: false } : {}),
+        // "Later" and "Drop it": human-only answers, applied to the judge of
+        // the subject through the same inbound path as any adapter answer.
+        ...(followupRepresentCfg
+          ? {
+              waitActions: {
+                optionsFor: (approvalId: string) => {
+                  const wait = followupLedger?.findApprovalWait(approvalId)
+                  if (!wait || !representation) return undefined
+                  return { waitId: wait.id, options: representation.optionsFor(wait.id) }
+                },
+                answer: async (waitId: string, optionId: string, fromId: string) =>
+                  answerWaitFromChannel(waitId, optionId, fromId),
+              },
+            }
+          : {}),
       })
     : undefined
   approvalTelegram?.start()
@@ -6137,6 +6195,33 @@ export async function createGateway(
       })
     : undefined
   reachRouter?.start()
+  if (followupRepresentCfg && followupLedger && (reachRouter || approvalTelegram)) {
+    const ledger = followupLedger
+    representation = createRepresentation({
+      ledger,
+      config: followupRepresentCfg,
+      approvals: {
+        get: id => approvalsEngine.get(id),
+        cancel: (id, reason) => approvalsEngine.cancel(id, { operator: true }, { operatorOverride: true, reason }),
+      },
+      presenter: {
+        async present(req) {
+          const record = approvalsEngine.get(req.approvalId)
+          if (!record || record.status !== "pending") return "skipped"
+          if (reachRouter) {
+            const sent = await reachRouter.represent(req.approvalId, { ordinal: req.ordinal, reminder: req.reminder })
+            return sent === "sent" ? "sent" : sent === "skipped" ? "skipped" : "failed"
+          }
+          await approvalTelegram!.supersede(req.approvalId)
+          const result = await approvalTelegram!.announce(req.approvalId, { ordinal: req.ordinal, preface: req.reminder })
+          return result.posted || result.reason === "already-posted" ? "sent" : "failed"
+        },
+      },
+    })
+    representation.start()
+  } else if (followupRepresentCfg) {
+    console.warn("[followups] represent is configured but no channel can present an approval (no reach route, no Telegram cards): off")
+  }
   // Tells (reach_send): the owner route when it is on, else the floor alone
   // when Telegram cards are configured, else nothing (undelivered, no-route).
   const reachFloorOnly = telegramApprovalCardsOn
@@ -6979,6 +7064,7 @@ export async function createGateway(
       // Flush inbound-watcher cursor state before sessions shut down.
       inboundWatcher?.shutdown()
       permissionTelegram?.stop()
+      representation?.stop()
       approvalTelegram?.stop()
       reachRouter?.stop()
       // Stop the sentinel poll loop and flush its store before sessions shut

@@ -74,6 +74,11 @@ export interface ReachEnvelope {
   /** At most one human-visible message per adapter for one key. Adapters
    *  must be idempotent on it. */
   dedupeKey: string
+  /** Which presentation of the same subject this is: 1 (or absent) for the
+   *  first, higher for a re-presentation. The dedupe identity is the pair
+   *  `(dedupeKey, ordinal)`; the subject's key, and so answer routing, never
+   *  changes. */
+  ordinal?: number
   /** ISO timestamp after which the message is moot. */
   expiresAt?: string
   source: ReachSource
@@ -126,7 +131,7 @@ export interface ReachCapabilities {
 }
 
 /** What happened to the subject of a message, for `close`. */
-export type ReachCloseOutcome = "approved" | "denied" | "expired" | "cancelled"
+export type ReachCloseOutcome = "approved" | "denied" | "expired" | "cancelled" | "superseded"
 
 /** One way out. `kind` names the code, `id` the configured instance. */
 export interface ReachAdapter {
@@ -137,7 +142,7 @@ export interface ReachAdapter {
    *  `failed`. */
   send(message: ReachMessage): Promise<ReachReceipt>
   /** Retire what was shown for this key. Best effort. */
-  close?(dedupeKey: string, outcome: ReachCloseOutcome): Promise<void>
+  close?(dedupeKey: string, outcome: ReachCloseOutcome, ordinal?: number): Promise<void>
 }
 
 /** What comes back from a human on an `ask`. Type only for now: the inbound
@@ -193,7 +198,7 @@ export type ReachRouteEntry = ReachTelegramRouteEntry | ReachWebhookRouteEntry |
 /** What the `webhook` kind posts. */
 export type ReachWebhookBody =
   | { type: "message"; message: ReachMessage }
-  | { type: "close"; dedupeKey: string; outcome: ReachCloseOutcome }
+  | { type: "close"; dedupeKey: string; outcome: ReachCloseOutcome; ordinal?: number }
 
 /** True for the statuses that end a route: someone has it. */
 export function isAcknowledged(receipt: Pick<ReachReceiptBody, "status">): boolean {

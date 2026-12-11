@@ -78,9 +78,31 @@ export interface FollowupHistoryEntry {
     | "due-fired"
     | "subject-unanswered"
     | "delivery-failed"
+    | "presented"
+    | "snoozed"
+    | "review"
     | "closed"
   by: "agent" | "host" | "operator"
   note?: string
+}
+
+/** Re-presentation state of a wait (the host's schedule for reaching the
+ *  human again; see `represent.ts`). The first presentation is implicit (the
+ *  wait's `openedAt`): only the later ones are recorded. */
+export interface WaitRepresentation {
+  /** Ordinal of the latest presentation (1 = the first, never recorded). */
+  ordinal: number
+  /** Every re-presentation (ordinal 2 and up), oldest first. */
+  presentations: { ordinal: number; at: string }[]
+  /** Scheduled steps already used. A re-presentation caused by a snooze does
+   *  not use one. */
+  stepsDone: number
+  /** Snoozes the human used. */
+  snoozes: number
+  snoozedUntil?: string
+  /** The wait left the calendar and is listed in the review. It stays open
+   *  until a human closes it: the host never does. */
+  review?: { since: string; reason: "calendar-exhausted" | "snooze-limit" }
 }
 
 export interface FollowUp {
@@ -126,6 +148,8 @@ export interface FollowUp {
    *  `open`, carries NO outcome, and is never read as an approval. */
   unanswered?: { reason: "subject-expired"; at: string }
   rerequests?: number
+  /** Present once the wait was presented again, snoozed or put in review. */
+  represent?: WaitRepresentation
 
   /** Set once the timer's notice (due, deadline, or subject expiry) went
    *  through the host. A restart never fires it a second time. */

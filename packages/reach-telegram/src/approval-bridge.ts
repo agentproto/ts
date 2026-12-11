@@ -87,6 +87,13 @@ import {
 } from "./host.js"
 
 const CALLBACK_PREFIX = "apr:"
+/** Buttons that are not decisions on the approval: `wt:<waitId>:<option>`
+ *  with option `snooze:<id>` or `drop`. They carry the wait's id and are
+ *  applied by the host to the judge of the subject. */
+const WAIT_CALLBACK_PREFIX = "wt:"
+const WAIT_CALLBACK = /^(fu_[a-z0-9]{1,40}):(drop|snooze:[a-z0-9-]{1,16})$/
+/** Older tokens kept per approval so a tap on a replaced card still routes. */
+const MAX_PREVIOUS_TOKENS = 8
 /** Telegram caps a media caption at 1024 characters. */
 const MAX_CAPTION_CHARS = 1024
 
@@ -125,6 +132,24 @@ export interface ApprovalTelegramBridgeOptions {
   /** Default true: every `approval:requested` is announced by the bridge
    *  itself. False: only `announce()` posts (the REACH router decides). */
   announceOnRequested?: boolean
+  /** Re-presentation answers that are not decisions: `snooze:<id>` ("later")
+   *  and `drop`. Absent: cards carry only Approve / Refuse. */
+  waitActions?: {
+    /** The wait standing for this approval and the buttons to show on its
+     *  card right now (none when it has no wait). */
+    optionsFor(approvalId: string): { waitId: string; options: readonly { id: string; label: string }[] } | undefined
+    /** A tap on one of those buttons, from a user this bridge already
+     *  authorised. Resolves with a short acknowledgement for the tap. */
+    answer(waitId: string, optionId: string, fromId: string): Promise<{ ok: boolean; message?: string }>
+  }
+}
+
+/** What a re-presentation adds to a card. */
+export interface AnnounceOptions {
+  /** 1 (default) for the first presentation, higher for a reminder. */
+  ordinal?: number
+  /** Text put above the card (age of the request, what it blocks). */
+  preface?: string
 }
 
 /** Why `announce()` posted nothing. */
@@ -146,7 +171,11 @@ export interface ApprovalTelegramBridge {
   stop(): void
   /** Post the card for one approval now. Resolves with whether it posted
    *  and why not; rejects when Telegram refused the card. */
-  announce(approvalId: string): Promise<ApprovalTelegramAnnounceResult>
+  announce(approvalId: string, options?: AnnounceOptions): Promise<ApprovalTelegramAnnounceResult>
+  /** Retire the live card of an approval because a newer presentation
+   *  replaces it: buttons stripped, "replaced" appended. Taps on it still
+   *  route to the same approval. Nothing happens when no card is live. */
+  supersede(approvalId: string): Promise<void>
   /** Post one plain-text line to the cards' chat, HTML escaped (a REACH
    *  `tell`). No buttons, nothing tracked. Rejects when Telegram refused it. */
   tell(text: string): Promise<{ posted: true }>
@@ -157,6 +186,7 @@ export interface ApprovalTelegramBridge {
 
 interface Tracked {
   approvalId: string
+  ordinal: number
   messageId: number
   text: string
   parseMode?: "HTML"
@@ -194,6 +224,9 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
 
   const byToken = new Map<string, Tracked>()
   const tokenByApproval = new Map<string, string>()
+  /** Tokens of replaced cards: a tap still reaches the approval's judge. */
+  const replaced = new Map<string, string>()
+  const replacedByApproval = new Map<string, string[]>()
   let unsubscribe: (() => void) | undefined
 
   /** A `FormData` body is a file upload (multipart), anything else is JSON. */
@@ -227,17 +260,41 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     tokenByApproval.set(t.approvalId, token)
   }
 
+  function rememberReplaced(approvalId: string, token: string): void {
+    replaced.set(token, approvalId)
+    const list = [...(replacedByApproval.get(approvalId) ?? []), token].slice(-MAX_PREVIOUS_TOKENS)
+    for (const old of (replacedByApproval.get(approvalId) ?? []).filter(x => !list.includes(x))) replaced.delete(old)
+    replacedByApproval.set(approvalId, list)
+  }
+
   function forget(token: string): Tracked | undefined {
     const t = byToken.get(token)
     if (!t) return undefined
     byToken.delete(token)
     tokenByApproval.delete(t.approvalId)
+    for (const old of replacedByApproval.get(t.approvalId) ?? []) replaced.delete(old)
+    replacedByApproval.delete(t.approvalId)
     try {
       opts.engine.removeAdapterState(t.approvalId, ADAPTER_ID)
     } catch (err) {
       reportError(err)
     }
     return t
+  }
+
+  /** Replace the live card: strip its buttons, keep its token routable. */
+  async function supersede(approvalId: string): Promise<void> {
+    const token = tokenByApproval.get(approvalId)
+    const t = token ? byToken.get(token) : undefined
+    if (!token || !t) return
+    byToken.delete(token)
+    tokenByApproval.delete(approvalId)
+    rememberReplaced(approvalId, token)
+    try {
+      await closeMessage(t, "Replaced by a newer reminder.")
+    } catch (err) {
+      reportError(err)
+    }
   }
 
   async function closeMessage(t: Tracked, status: string): Promise<void> {
@@ -355,17 +412,40 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
   /** Send the decision message of one card, then track and persist it: a
    *  tap decides through the engine, and a decision from any other channel
    *  closes the message. */
+  /** The "later" and "drop" buttons of a card, when the host offers them. */
+  function waitRows(approvalId: string): Array<Array<Record<string, unknown>>> {
+    let offer: ReturnType<NonNullable<ApprovalTelegramBridgeOptions["waitActions"]>["optionsFor"]>
+    try {
+      offer = opts.waitActions?.optionsFor(approvalId)
+    } catch (err) {
+      reportError(err)
+      return []
+    }
+    if (!offer || offer.options.length === 0) return []
+    const waitId = offer.waitId
+    const button = (o: { id: string; label: string }) => ({ text: o.label, callback_data: `${WAIT_CALLBACK_PREFIX}${waitId}:${o.id}` })
+    const later = offer.options.filter(o => o.id !== "drop").map(button)
+    const drop = offer.options.filter(o => o.id === "drop").map(button)
+    return [...(later.length > 0 ? [later] : []), ...(drop.length > 0 ? [drop] : [])]
+  }
+
   async function postCard(
     approvalId: string,
     token: string,
     text: string,
     keyboard: Array<Array<Record<string, unknown>>>,
+    ordinal = 1,
   ): Promise<void> {
-    const sent = await sendCardMessage(text, keyboard)
+    const sent = await sendCardMessage(text, [...keyboard, ...waitRows(approvalId)])
     const card = { messageId: sent.messageId, text: sent.text, ...(sent.parseMode ? { parseMode: sent.parseMode } : {}) }
-    track(token, { approvalId, ...card })
+    track(token, { approvalId, ordinal, ...card })
     try {
-      opts.engine.putAdapterState(approvalId, ADAPTER_ID, { token, ...card })
+      opts.engine.putAdapterState(approvalId, ADAPTER_ID, {
+        token,
+        ordinal,
+        ...card,
+        previousTokens: replacedByApproval.get(approvalId) ?? [],
+      })
     } catch (err) {
       reportError(err)
     }
@@ -384,8 +464,10 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     attachments: readonly AttachmentLine[],
     files: FileNames | undefined,
     token: string,
+    present: AnnounceOptions,
   ): Promise<ApprovalTelegramAnnounceResult> {
     const { messages } = describeApprovalMessages(record, attachments, files)
+    if (present.preface) messages[0] = `${escapeHtml(present.preface)}\n\n${messages[0]}`
     // One body message failing must not leave the request without its
     // decision card: the failure is reported and the rest still goes out.
     for (const body of messages.slice(0, -1)) {
@@ -395,11 +477,11 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
         reportError(err)
       }
     }
-    await postCard(record.id, token, messages[messages.length - 1]!, nativeKeyboard(token))
+    await postCard(record.id, token, messages[messages.length - 1]!, nativeKeyboard(token), present.ordinal ?? 1)
     return { posted: true, fallback: "approval-page-unavailable" }
   }
 
-  async function announce(approvalId: string): Promise<ApprovalTelegramAnnounceResult> {
+  async function announce(approvalId: string, present: AnnounceOptions = {}): Promise<ApprovalTelegramAnnounceResult> {
     const record = opts.engine.get(approvalId)
     if (!record) return { posted: false, reason: "not-found" }
     if (record.status !== "pending") return { posted: false, reason: "not-pending" }
@@ -422,12 +504,13 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     const pageOnly = wantsFullPage(record.preview) || (listed?.claimed ?? false)
     const token = randomBytes(6).toString("hex")
     const attachments = opts.sendAttachments === true ? await sendAttachments(record) : []
-    const text = describeApproval(record, attachments, files)
+    const body = describeApproval(record, attachments, files)
     // The sent text itself announces the page: the Voir button is mandatory.
-    const truncated = promisesApprovalPage(text)
+    const truncated = promisesApprovalPage(body)
     if ((pageOnly || truncated) && !pageUrl) {
-      return announceByFullText(record, attachments, files, token)
+      return announceByFullText(record, attachments, files, token, present)
     }
+    const text = present.preface ? `${escapeHtml(present.preface)}\n\n${body}` : body
     await postCard(
       approvalId,
       token,
@@ -435,6 +518,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       pageOnly
         ? [[{ text: "Voir", url: pageUrl }]]
         : [...nativeKeyboard(token), ...(truncated ? [[{ text: "Voir", url: pageUrl }]] : [])],
+      present.ordinal ?? 1,
     )
     return { posted: true }
   }
@@ -442,14 +526,23 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
   /** This adapter's persisted card state, validated: the engine treats the
    *  state as opaque JSON, so a malformed file is skipped here rather than
    *  trusted (same policy the host's loader applied when it owned the shape). */
-  function cardStateOf(state: unknown): { token: string; messageId: number; text: string; parseMode?: "HTML" } | undefined {
+  function cardStateOf(
+    state: unknown,
+  ): { token: string; ordinal: number; messageId: number; text: string; parseMode?: "HTML"; previousTokens: string[] } | undefined {
     if (state === null || typeof state !== "object" || Array.isArray(state)) return undefined
     const s = state as Record<string, unknown>
     if (typeof s.token !== "string" || s.token === "") return undefined
     if (typeof s.messageId !== "number" || !Number.isFinite(s.messageId)) return undefined
     if (typeof s.text !== "string") return undefined
     if (s.parseMode !== undefined && s.parseMode !== "HTML") return undefined
-    return { token: s.token, messageId: s.messageId, text: s.text, ...(s.parseMode === "HTML" ? { parseMode: "HTML" } : {}) }
+    return {
+      token: s.token,
+      ordinal: typeof s.ordinal === "number" && Number.isInteger(s.ordinal) && s.ordinal >= 1 ? s.ordinal : 1,
+      messageId: s.messageId,
+      text: s.text,
+      ...(s.parseMode === "HTML" ? { parseMode: "HTML" as const } : {}),
+      previousTokens: Array.isArray(s.previousTokens) ? s.previousTokens.filter((x): x is string => typeof x === "string").slice(-MAX_PREVIOUS_TOKENS) : [],
+    }
   }
 
   /** Cards persisted by an earlier run: a still-pending approval is tracked
@@ -462,13 +555,17 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       if (!card) continue
       const t: Tracked = {
         approvalId: entry.approvalId,
+        ordinal: card.ordinal,
         messageId: card.messageId,
         text: card.text,
         ...(card.parseMode === "HTML" ? { parseMode: "HTML" as const } : {}),
       }
       const record = opts.engine.get(entry.approvalId)
       if (record && record.status === "pending") {
-        if (!tokenByApproval.has(entry.approvalId)) track(card.token, t)
+        if (!tokenByApproval.has(entry.approvalId)) {
+          track(card.token, t)
+          for (const old of card.previousTokens) rememberReplaced(entry.approvalId, old)
+        }
         continue
       }
       try {
@@ -519,22 +616,34 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       restoreCards().catch(reportError)
     },
 
-    async announce(approvalId) {
+    async announce(approvalId, present) {
       // A card already open for it (sent earlier, or restored at start).
-      if (tokenByApproval.has(approvalId)) return { posted: false, reason: "already-posted" }
-      return announce(approvalId)
+      const liveToken = tokenByApproval.get(approvalId)
+      if (liveToken) {
+        const live = byToken.get(liveToken)
+        if (!live || (present?.ordinal ?? 1) <= live.ordinal) return { posted: false, reason: "already-posted" }
+        // A newer presentation: the live card is replaced, never doubled.
+        await supersede(approvalId)
+      }
+      return announce(approvalId, present)
     },
+
+    supersede,
 
     stop() {
       unsubscribe?.()
       unsubscribe = undefined
       byToken.clear()
       tokenByApproval.clear()
+      replaced.clear()
+      replacedByApproval.clear()
     },
 
     async handleUpdate(update) {
       const cq = (update as { callback_query?: CallbackQuery } | null)?.callback_query
-      if (!cq || typeof cq.data !== "string" || !cq.data.startsWith(CALLBACK_PREFIX)) return { handled: false }
+      if (!cq || typeof cq.data !== "string") return { handled: false }
+      const isWaitTap = cq.data.startsWith(WAIT_CALLBACK_PREFIX)
+      if (!isWaitTap && !cq.data.startsWith(CALLBACK_PREFIX)) return { handled: false }
 
       const fromId = cq.from?.id !== undefined ? String(cq.from.id) : ""
       const fromChat = cq.message?.chat?.id !== undefined ? String(cq.message.chat.id) : ""
@@ -543,8 +652,30 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
         return { handled: true }
       }
 
+      if (isWaitTap) {
+        // "Later" / "Drop it": not decisions. Applied by the host to the
+        // judge of the subject, whichever presentation the button was on.
+        const m = WAIT_CALLBACK.exec(cq.data.slice(WAIT_CALLBACK_PREFIX.length))
+        if (!m || !opts.waitActions) {
+          await answer(cq.id, "Already handled or expired.")
+          return { handled: true }
+        }
+        let result: { ok: boolean; message?: string }
+        try {
+          result = await opts.waitActions.answer(m[1]!, m[2]!, fromId)
+        } catch (err) {
+          reportError(err)
+          result = { ok: false }
+        }
+        await answer(cq.id, result.message ?? (result.ok ? "Done" : "Could not apply (already resolved?)"))
+        return { handled: true }
+      }
+
       const [token, choice] = cq.data.slice(CALLBACK_PREFIX.length).split(":")
-      const t = token ? byToken.get(token) : undefined
+      const live = token ? byToken.get(token) : undefined
+      // A tap on a replaced card is the same answer to the same approval.
+      const staleApproval = !live && token ? replaced.get(token) : undefined
+      const t: Tracked | undefined = live ?? (staleApproval ? { approvalId: staleApproval, ordinal: 0, messageId: 0, text: "" } : undefined)
       if (!t || (choice !== "a" && choice !== "r")) {
         await answer(cq.id, "Already handled or expired.")
         return { handled: true }
@@ -563,7 +694,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       } catch (err) {
         reportError(err)
         const now = opts.engine.get(t.approvalId)
-        const left = forget(token!)
+        const left = live ? forget(token!) : undefined
         if (left) {
           try {
             await closeMessage(left, now ? outcomeLine(now) : "No longer pending.")

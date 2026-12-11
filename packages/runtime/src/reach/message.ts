@@ -14,13 +14,31 @@ export function approvalDedupeKey(approvalId: string): string {
   return `approval:${approvalId}`
 }
 
-export function buildApprovalReachMessage(record: ApprovalRecord): ReachMessage {
+/** A re-presentation of an approval's ask: the same subject (same
+ *  `dedupeKey`), a higher ordinal, and the reminder text (age, what it blocks). */
+export interface ApprovalRepresentation {
+  ordinal: number
+  reminder: string
+}
+
+/** Title of the section that carries a reminder's text. */
+export const REMINDER_SECTION_TITLE = "Reminder"
+
+export function buildApprovalReachMessage(record: ApprovalRecord, representation?: ApprovalRepresentation): ReachMessage {
   // The session asked for: the recorded origin (an app relaying for a
   // session), else the requesting session of an older record.
   const sessionId =
     record.originSessionId ?? ("sessionId" in record.requestedBy ? record.requestedBy.sessionId : undefined)
+  const content = reachContentFromPreview(record.preview, record.title)
   return {
-    ...reachContentFromPreview(record.preview, record.title),
+    ...content,
+    ...(representation
+      ? {
+          summary: `Reminder ${representation.ordinal - 1}: ${content.summary}`,
+          sections: [{ title: REMINDER_SECTION_TITLE, text: representation.reminder }, ...(content.sections ?? [])],
+          ordinal: representation.ordinal,
+        }
+      : {}),
     intent: "ask",
     to: "owner",
     urgency: record.reach ? record.reach.urgency : "normal",

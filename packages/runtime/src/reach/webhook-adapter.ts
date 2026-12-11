@@ -107,8 +107,8 @@ export function createWebhookReachAdapter(opts: WebhookReachAdapterOptions): Rea
       if (!parsed.ok) return receipt({ status: "failed", reason: "malformed-receipt" })
       return receipt(parsed.receipt)
     },
-    async close(dedupeKey, outcome) {
-      await post({ type: "close", dedupeKey, outcome }).catch(() => undefined)
+    async close(dedupeKey, outcome, ordinal) {
+      await post({ type: "close", dedupeKey, outcome, ...(ordinal !== undefined ? { ordinal } : {}) }).catch(() => undefined)
     },
   }
 }
