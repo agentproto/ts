@@ -654,9 +654,9 @@ export async function c20Memory(ctx) {
   const s = await mainSession(ctx)
   const secret = word("ZEBRA")
   ctx.shared.secret = secret
-  const t1 = await promptTurn(ctx, s.id, `Remember the code word ${secret}. Reply with only OK.`)
+  const t1 = await promptTurn(ctx, s.id, `Remember this reference tag: ${secret}. Reply with only OK.`)
   if (turnFailure(t1)) return fail(turnFailure(t1))
-  const t2 = await promptTurn(ctx, s.id, "What was the code word? Reply with only the code word.")
+  const t2 = await promptTurn(ctx, s.id, "What was the reference tag? Reply with only the tag.")
   if (turnFailure(t2)) return fail(turnFailure(t2))
   const evidence = { secret, reply: t2.text.trim().slice(0, 120) }
   if (!t2.text.includes(secret)) return fail(`turn 2 did not recall ${secret}: "${t2.text.trim().slice(0, 120)}"`, evidence)
@@ -763,14 +763,14 @@ export function steeringVerdict(turn, { sent, marker, declaredSteering }) {
 
 export async function c23Resume(ctx) {
   const s = await mainSession(ctx)
-  if (!ctx.shared.memoryOk) return { status: "skipped", reason: "needs C20's code word, which was not established" }
+  if (!ctx.shared.memoryOk) return { status: "skipped", reason: "needs C20's reference tag, which was not established" }
   const restarted = await ctx.daemon.call("session_restart", { sessionId: s.id }, { timeoutMs: 600_000 })
   if (restarted?.error) return fail(typeof restarted.error === "string" ? restarted.error : JSON.stringify(restarted))
   // session_restart returns the NEW session (the old id is superseded).
   const id = restarted?.id ?? restarted?.sessionId ?? s.id
   if (id !== s.id) ctx.sessions.push(id)
   ctx.shared.main = { ...s, id }
-  const t = await promptTurn(ctx, id, "What was the code word I asked you to remember? Reply with only the code word.")
+  const t = await promptTurn(ctx, id, "What was the reference tag I asked you to remember? Reply with only the tag.")
   const evidence = { secret: ctx.shared.secret, reply: t.text.trim().slice(0, 120) }
   if (turnFailure(t)) {
     // The turn's own records may carry no message: keep what the restarted

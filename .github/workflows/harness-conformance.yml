@@ -14,7 +14,7 @@ name: Harness conformance
 # Each adapter is a lane with its own e2b box and isolated cwd/sessions; the
 # runner runs lanes concurrently (CONFORMANCE_LANE_CONCURRENCY, default 3)
 # while keeping the scenarios within a lane serial, since they share sessions
-# and ordering (C03 needs the T1 turn, C23 needs C20's code word).
+# and ordering (C03 needs the T1 turn, C23 needs C20's reference tag).
 #
 # Gate: any scenario `fail` (except a known failure tracked by an issue in
 # scripts/conformance/known-failures.json), or a bumped adapter with zero
