@@ -14,7 +14,7 @@
 #      protect against a compromised nodejs.org (the checksum file comes from
 #      the same origin).
 #   2. CLI: npm i -g --prefix ~/.agentproto/npm @agentproto/cli (or
-#      $AGENTPROTO_CLI_SPEC: a version, a .tgz path or a URL), linked into
+#      $AGENTPROTO_CLI_SPEC: an npm spec such as @agentproto/cli@<version>, a .tgz path or a URL), linked into
 #      ~/.agentproto/bin, which a marked block puts on PATH in your shell
 #      profiles (# >>> agentproto >>> ... # <<< agentproto <<<).
 #   3. Daemon: macOS = launchd service (`agentproto daemon install`); Linux =
@@ -305,7 +305,7 @@ setup_path() {
 find_claude_dir() {
   local c
   c="$(command -v claude 2>/dev/null || true)"
-  if [ -n "$c" ]; then dirname "$c"; return 0; fi
+  case "$c" in /*) dirname "$c"; return 0 ;; esac # a bare name = alias/function, no usable dir
   for c in "$HOME/.local/bin/claude" "$HOME/.claude/local/claude"; do
     if [ -x "$c" ]; then dirname "$c"; return 0; fi
   done
@@ -382,6 +382,11 @@ main() {
     esac
   done
   MIN_MM="$(mm_of "$MIN_NODE")"
+  case "$MIN_NODE" in
+    [0-9]*) ;;
+    *) die "Invalid --min-node: $MIN_NODE" "install.sh --min-node 22.13" ;;
+  esac
+  printf '%s' "$MIN_NODE" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$' || die "Invalid --min-node: $MIN_NODE" "install.sh --min-node 22.13"
   case "$MIN_MM" in '' | *[!0-9.]*) die "Invalid --min-node: $MIN_NODE" "install.sh --min-node 22.13" ;; esac
   [ -n "${HOME:-}" ] || die "HOME is not set." "Run the script from a normal user shell."
   AP="$HOME/.agentproto"

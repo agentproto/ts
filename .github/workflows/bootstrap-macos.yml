@@ -22,7 +22,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: First install, second pass, uninstall
         env:
           CLI_SPEC: ${{ inputs.cli_spec }}
@@ -35,7 +35,7 @@ jobs:
             local name="$1"; shift
             local t0=$SECONDS
             env -i HOME="$APHOME" PATH="$CLEAN_PATH" SHELL=/bin/zsh TERM=dumb \
-              ${CLI_SPEC:+AGENTPROTO_CLI_SPEC="$CLI_SPEC"} \
+              ${CLI_SPEC:+"AGENTPROTO_CLI_SPEC=$CLI_SPEC"} \
               bash "$SCRIPT" "$@" 2>&1 | tee "$RUNNER_TEMP/$name.log"
             local code=${PIPESTATUS[0]}
             echo "STAGE $name exit=$code total=$((SECONDS - t0))s" | tee -a "$RUNNER_TEMP/stages.txt"
@@ -46,8 +46,10 @@ jobs:
 
           run first || FAILED=1
           run second || FAILED=1
-          test -x "$APHOME/.agentproto/node/bin/node" && echo "prefix Node: $("$APHOME/.agentproto/node/bin/node" -v)"
-          grep -c '# >>> agentproto >>>' "$APHOME/.zshrc" "$APHOME/.zprofile"
+          if test -x "$APHOME/.agentproto/node/bin/node"; then echo "prefix Node: $("$APHOME/.agentproto/node/bin/node" -v)"; else echo "prefix Node missing"; FAILED=1; fi
+          for f in .zshrc .zprofile; do
+            [ "$(grep -c '# >>> agentproto >>>' "$APHOME/$f")" = 1 ] || { echo "PATH block in $f is missing or duplicated"; FAILED=1; }
+          done
           grep -q "Daemon already healthy" "$RUNNER_TEMP/second.log" || { echo "second pass did not leave the daemon alone"; FAILED=1; }
           grep -q "SHA-256 verified" "$RUNNER_TEMP/second.log" && { echo "second pass downloaded Node again"; FAILED=1; }
           run uninstall --uninstall || FAILED=1

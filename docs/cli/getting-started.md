@@ -255,7 +255,7 @@ The macOS / linux script needs no Homebrew, no sudo and no package manager:
   does not protect against a compromised nodejs.org. Alpine/musl is refused
   (the official binaries are glibc-only).
 - **CLI.** `npm i -g --prefix ~/.agentproto/npm @agentproto/cli` (override with
-  `AGENTPROTO_CLI_SPEC=<version|.tgz|url>`), linked into `~/.agentproto/bin`,
+  `AGENTPROTO_CLI_SPEC=<@agentproto/cli@version|.tgz|url>`), linked into `~/.agentproto/bin`,
   which a marked block (`# >>> agentproto >>>`) adds to PATH in your shell
   profiles. Open a new terminal afterwards.
 - **Daemon.** macOS: a launchd service (`agentproto daemon install`, running the
