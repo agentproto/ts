@@ -11,6 +11,17 @@
  * fakes, and a revoke handle is kept per session until the session ends.
  */
 
+import { z } from "zod"
+
+/** `agent_start.secrets` input: blind-secrets session for a local spawn. */
+export const secretsInputSchema = z
+  .object({
+    mode: z.literal("blind"),
+    allow: z.array(z.string().min(1)).max(64),
+    allowHosts: z.array(z.string().min(1)).max(64).optional(),
+  })
+  .strict()
+
 /** What a spawn asks the provider for. */
 export interface SecretSessionRequest {
   sessionId: string

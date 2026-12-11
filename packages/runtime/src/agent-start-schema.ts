@@ -28,6 +28,7 @@ import {
 } from "./spawn-field-schemas.js"
 import { decodeWhsecSecret } from "./webhook-egress/signing.js"
 import { opaqueSchema } from "./tool-schema-opaque.js"
+import { secretsInputSchema } from "./secret-session.js"
 
 /** MCP clients commonly stringify scalar arguments ("true"/"false"/"42").
  *  These coercers let a flag work whether the client sends a real JSON
@@ -102,15 +103,6 @@ export const mcpServerMountsOverrideSchema = z
       }
     })
   })
-
-/** `agent_start.secrets`: blind-secrets session for a local spawn (see `secret-session.ts`). */
-export const secretsInputSchema = z
-  .object({
-    mode: z.literal("blind"),
-    allow: z.array(z.string().min(1)).max(64),
-    allowHosts: z.array(z.string().min(1)).max(64).optional(),
-  })
-  .strict()
 
 export const agentStartInputShape = {
   harness: z
