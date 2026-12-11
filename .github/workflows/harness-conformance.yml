@@ -152,7 +152,7 @@ jobs:
           # opencode lane: a Go key reaches the Go route's own free ids (the Zen
           # free allowance is per IP and shared CI IPs exhaust it). Unset: the
           # anonymous Zen free ladder.
-          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY_WS01 }}
+          OPENCODE_GO_API_KEY: ${{ (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY) }}
           # mastracode lane: cheap Qwen models through OpenRouter. Unset: skipped.
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           CONFORMANCE_WORK_DIR: ${{ runner.temp }}

@@ -383,7 +383,7 @@ test("action.yml runs the driver through run-with-rotation.mjs with the ladder",
   assert.match(action, /LANE_MODEL: \$\{\{ inputs\.model \}\}/)
 })
 
-test("ci.yml and the manual review try the default Go key first, then Zen keys, then the other Go keys", () => {
+test("ci.yml and the manual review try the Go keys first (HODL, WS01, then the exhausted default), then the Zen keys", () => {
   const lanes = [
     [read(".github/workflows/ci.yml"), "reviewer-agentproto"],
     [read(".github/workflows/ci.yml"), "reviewer-agentproto-opencode"],
@@ -396,15 +396,14 @@ test("ci.yml and the manual review try the default Go key first, then Zen keys, 
     const go = ladder.filter(e => e.route === "opencode-go")
     assert.ok(zen.length >= 2, `${id}: at least two Zen keys`)
     assert.ok(go.length >= 1, `${id}: a Go key`)
-    // The free Zen ids hit FreeUsageLimitError on every Zen key (2026-11-26), so
-    // the default Go key leads; the Zen keys and the other Go keys follow.
-    assert.equal(ladder[0].keyEnv, "OPENCODE_GO_API_KEY_DEFAULT", `${id}: the default Go key comes first`)
-    const restGo = go.slice(1)
-    assert.ok(restGo.length >= 1, `${id}: other Go keys after the Zen keys`)
-    assert.ok(ladder.indexOf(zen.at(-1)) < ladder.indexOf(restGo[0]), `${id}: Zen keys before the other Go keys`)
+    // The free Zen ids hit FreeUsageLimitError on every Zen key (2026-11-26), so the
+    // Go keys lead. The default Go key (workspace DeveloperWs003) ran out of
+    // allowance on 2026-12-11: it is the last Go rung, behind the HODL and WS01 keys.
+    assert.equal(ladder[0].keyEnv, "OPENCODE_GO_API_KEY_HODL", `${id}: the HODL Go key comes first`)
+    assert.ok(ladder.indexOf(go.at(-1)) < ladder.indexOf(zen[0]), `${id}: Go keys before the Zen keys`)
     assert.deepEqual(
       go.map(g => g.keyEnv),
-      ["OPENCODE_GO_API_KEY_DEFAULT", "OPENCODE_GO_API_KEY_HODL", "OPENCODE_GO_API_KEY_WS01"],
+      ["OPENCODE_GO_API_KEY_HODL", "OPENCODE_GO_API_KEY_WS01", "OPENCODE_GO_API_KEY_DEFAULT"],
       `${id}: Go key order`,
     )
     for (const g of go) {
