@@ -104,7 +104,7 @@ test("model ids compare across provider prefixes and routes", () => {
   assert.equal(sameModel(null, "x"), false)
 })
 
-test("the on-demand free-models run lists only zero-priced models the pinned catalog reports, sorted, capped", () => {
+test("the on-demand zero-cost run lists only zero-priced models the pinned catalog reports, sorted, capped", () => {
   const block = (id, input, status = "active") => `${id}\n${JSON.stringify({ id, status, cost: { input, output: input } }, null, 2)}\n`
   const listing = [block("p/zeta", 0), block("p/alpha", 0), block("p/paid-model", 3), block("p/old", 0, "deprecated"), block("p/mid", 0)].join("")
   assert.deepEqual(catalogZeroCostModels(listing), ["p/alpha", "p/mid"])
