@@ -448,6 +448,12 @@ export interface PairingRegistry {
   /** Start standing reconnect connections for every persisted pairing. Call
    *  after the gateway is up (so the injected `serve` can reach it). */
   startAutoconnect(): Promise<void>
+  /** Re-dial the standing connections of every pairing (and tombstone) that
+   *  has no live channel: drops loops parked on a half-dead socket or a ghost
+   *  route at the broker and starts fresh ones, without restarting the daemon.
+   *  Pairings currently online are left untouched. Optional so test doubles
+   *  need not implement it. */
+  reconnect?(): Promise<{ restarted: number; skippedOnline: number }>
   /** Tear down every offer + reconnect connection and served channel. */
   shutdown(): Promise<void>
 }
@@ -949,6 +955,11 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
       // handshake would sit out its whole timeout. Treat it as a failed dial.
       if (!sink.isOpen) {
         if (signal.aborted) break
+        const refused = dialFailureGate.onFailure(
+          spec.key,
+          `[pairing] dial ${spec.key}: broker closed the socket on arrival (token_in_use or refused); retrying`,
+        )
+        if (refused) log(refused)
         await sleep(jittered(backoff), signal)
         backoff = Math.min(backoff * 2, reconnectMaxMs)
         continue
@@ -1451,6 +1462,32 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     }
   }
 
+  async function reconnect(): Promise<{ restarted: number; skippedOnline: number }> {
+    await ensureLoaded()
+    if (shuttingDown) return { restarted: 0, skippedOnline: 0 }
+    let restarted = 0
+    let skippedOnline = 0
+    for (const record of Array.from(pairings.values())) {
+      if (isOnline(record.fingerprint)) {
+        skippedOnline++
+        continue
+      }
+      await stopLoop(`pair:${record.fingerprint}:cur`)
+      await stopLoop(`pair:${record.fingerprint}:prev`)
+      await stopLoop(`recover:${record.fingerprint}`)
+      startReconnectLoops(record)
+      restarted++
+    }
+    for (const rec of Array.from(revoked.values())) {
+      await stopLoop(`revoked:${rec.fingerprint}:cur`)
+      await stopLoop(`revoked:${rec.fingerprint}:prev`)
+      await stopLoop(`revoked:${rec.fingerprint}:recover`)
+      startTombstoneLoops(rec)
+    }
+    log(`[pairing] reconnect: re-dialed ${restarted} pairing(s), ${skippedOnline} already online`)
+    return { restarted, skippedOnline }
+  }
+
   // ── revocation ─────────────────────────────────────────────────
 
   /** Tombstones matching a fingerprint or name (all of them for `undefined`). */
@@ -1760,6 +1797,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     isOnline,
     memoryStats,
     startAutoconnect,
+    reconnect,
     shutdown,
     mintLocalDevice,
     verifyDeviceBearer,

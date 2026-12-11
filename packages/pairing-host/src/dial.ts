@@ -6,6 +6,39 @@ export interface DialRendezvousOptions {
   /** A `ws`-compatible agent (e.g. an HTTPS proxy agent). `ws` ignores
    *  `HTTPS_PROXY` on its own, so a host behind a proxy passes one here. */
   agent?: Agent
+  /** Ping interval of the parked socket (default 25 s); a socket that misses
+   *  two consecutive pongs is terminated so its loop re-dials. */
+  keepaliveMs?: number
+}
+
+const KEEPALIVE_MS = 25_000
+
+/**
+ * A standing connection sits idle for minutes, and a socket the network or the
+ * broker silently dropped looks open forever without traffic: the loop would
+ * park on it and no client could ever reach the daemon. Ping it; terminate on
+ * missing pongs so the registry's loop re-dials a fresh one.
+ */
+function startKeepalive(ws: WebSocket, everyMs: number): void {
+  let missed = 0
+  const timer = setInterval(() => {
+    if (ws.readyState !== WebSocket.OPEN) return
+    if (missed >= 2) {
+      ws.terminate()
+      return
+    }
+    missed++
+    try {
+      ws.ping()
+    } catch {
+      ws.terminate()
+    }
+  }, everyMs)
+  timer.unref?.()
+  ws.on("pong", () => {
+    missed = 0
+  })
+  ws.once("close", () => clearInterval(timer))
 }
 
 /**
@@ -54,5 +87,6 @@ export async function dialRendezvous(
     ws.once("error", onError)
     signal.addEventListener("abort", onAbort)
   })
+  startKeepalive(ws, opts.keepaliveMs ?? KEEPALIVE_MS)
   return wrapWebSocket(ws as unknown as Parameters<typeof wrapWebSocket>[0])
 }
