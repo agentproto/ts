@@ -2483,6 +2483,7 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
       name: "Greet",
       description: "Greets a name.",
       version: "1.0.0",
+      approval: "auto",
       inputs: {
         type: "object",
         required: ["name"],
@@ -2573,8 +2574,7 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     await buildBundledApp()
     const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
     const manifest = matter(await readFile(toolPath, "utf8"))
-    manifest.data.approval = "always"
-    await writeFile(toolPath, matter.stringify(manifest.content, manifest.data))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
     const appRegistry = createAppRegistry()
     appRegistry.upsertApp({ appId: "@test/bundled-tools-app", dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html"), tools: ["greet"] } })
     const result = await performAppToolCall(appRegistry, { appId: "@test/bundled-tools-app", tool: "greet", args: { name: "World" } }, {})
@@ -2587,8 +2587,7 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     await buildBundledApp()
     const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
     const manifest = matter(await readFile(toolPath, "utf8"))
-    manifest.data.approval = "always"
-    await writeFile(toolPath, matter.stringify(manifest.content, manifest.data))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
     const appRegistry = createAppRegistry()
     appRegistry.upsertApp({ appId: "@test/bundled-tools-app", dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html"), tools: ["greet"] } })
     const request = vi.fn(() => ({ id: "approval-1", status: "pending" }))
@@ -2609,8 +2608,7 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     await buildBundledApp()
     const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
     const manifest = matter(await readFile(toolPath, "utf8"))
-    manifest.data.approval = "policy:example"
-    await writeFile(toolPath, matter.stringify(manifest.content, manifest.data))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "policy:example" }))
     const appRegistry = createAppRegistry()
     appRegistry.upsertApp({ appId: "@test/bundled-tools-app", dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html"), tools: ["greet"] } })
     const result = await performAppToolCall(appRegistry, { appId: "@test/bundled-tools-app", tool: "greet", args: { name: "World" } }, {})
@@ -2623,8 +2621,7 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     await buildBundledApp()
     const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
     const manifest = matter(await readFile(toolPath, "utf8"))
-    manifest.data.approval = "always"
-    await writeFile(toolPath, matter.stringify(manifest.content, manifest.data))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
     const appRegistry = createAppRegistry()
     appRegistry.upsertApp({ appId: "@test/bundled-tools-app", dir, agents: [], workflows: [], unvalidatedAgentTools: [], exposes: { prefix: "sample", agents: [], workflows: [], tools: [{ id: "greet", access: "write", description: "Sample action." }] } })
     const result = await performExposedToolCall(appRegistry, { appId: "@test/bundled-tools-app", id: "greet", args: { name: "World" } }, {})
@@ -2865,8 +2862,7 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     const installed = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir } }))
     const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
     const manifest = matter(await readFile(toolPath, "utf8"))
-    manifest.data.approval = "always"
-    await writeFile(toolPath, matter.stringify(manifest.content, manifest.data))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
     const handle = await loadWorkflowHandle(installed.workflows[0].path as string)
     const compiled = await compileInstalledWorkflow(appRegistry, handle, async () => ({ content: [{ type: "text" as const, text: "{}" }] }))
     await expect(runWorkflow({ workflow: compiled, input: { name: "World" } })).rejects.toThrow(/approval/i)
@@ -2879,8 +2875,7 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     const installed = parseToolJson(await client.callTool({ name: "app_install", arguments: { dir } }))
     const toolPath = join(dir, ".agentproto", "tools", "greet", "TOOL.md")
     const manifest = matter(await readFile(toolPath, "utf8"))
-    manifest.data.approval = "always"
-    await writeFile(toolPath, matter.stringify(manifest.content, manifest.data))
+    await writeFile(toolPath, matter.stringify(manifest.content, { ...manifest.data, approval: "always" }))
     const handle = await loadWorkflowHandle(installed.workflows[0].path as string)
     const consume = vi.fn()
     const approvals = { request: () => ({ id: "approval", status: "approved" as const }), wait: vi.fn(), consume }
