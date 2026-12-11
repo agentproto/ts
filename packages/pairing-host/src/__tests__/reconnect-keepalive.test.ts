@@ -108,9 +108,9 @@ describe("registry.reconnect with a persisted pairing", () => {
       loadIdentity: async () => identity,
       pairingsPath: join(dir, "pairings.json"),
       defaultRendezvousUrl: "ws://broker.invalid/v1",
-      dial: (url, signal) => {
+      dial: url => {
         dials++
-        return rv.dial(url, signal)
+        return rv.dial(url)
       },
       serve: (sink: E2eFrameSink): PairingChannelHandle => {
         const server = createTunnelServer({
