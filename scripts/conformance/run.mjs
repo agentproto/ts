@@ -82,6 +82,8 @@ export const OPENCODE_FREE_LADDER = ["opencode/deepseek-v4.1-flash-free", "openc
 // across protocols"), which breaks every multi-turn scenario (C20, C21, C22)
 // and the live model switch (C24) when it is the target.
 export const OPENCODE_GO_FREE_LADDER = ["opencode-go/subq-savant-1.4-free"]
+const BOX_BOOT_ATTEMPTS = 3
+const MODEL_NOT_LISTED = /model not found/i
 export const MASTRACODE_MAX_COST_USD = 1
 // The tool schemas require the long-context Flash endpoint. Bound its
 // OpenRouter output reservation with the conformance preload below.
@@ -343,7 +345,19 @@ async function runLane({ args, daemon, lane, env, localEnv, bundle, runId }) {
   if (args.placement === "e2b") {
     const { startSession } = await import("./scenarios.mjs")
     try {
-      const anchor = await startSession(ctx, { label: "box" })
+      // The Go route's free ids come and go: a fresh box sometimes does not
+      // list the lane's model yet ("model not found"). A new box usually does,
+      // so retry the boot before calling the lane failed.
+      let anchor
+      for (let attempt = 1; ; attempt++) {
+        try {
+          anchor = await startSession(ctx, { label: "box" })
+          break
+        } catch (error) {
+          if (attempt >= BOX_BOOT_ATTEMPTS || !MODEL_NOT_LISTED.test(String(error.message))) throw error
+          console.error(`[conformance] ${lane.adapter}: ${lane.model} not listed in the box, booting again (${attempt}/${BOX_BOOT_ATTEMPTS})`)
+        }
+      }
       ctx.anchor = anchor.id
       const sandboxId = descriptorSandboxId(anchor.descriptor)
       if (!sandboxId) throw new Error(`the anchor session reports no sandbox id: ${JSON.stringify(anchor.descriptor).slice(0, 300)}`)
