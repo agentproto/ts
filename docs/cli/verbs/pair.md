@@ -280,7 +280,7 @@ that has no live channel, without restarting the daemon. Use it when a client
 stays stuck on "Connecting" after a restart or a network change. Pairings that
 are online are left alone; offline ones briefly drop and re-create their broker
 registration, so expect a short blip even if their socket was healthy. Prints
-the count re-dialed (`--json` for `{ "restarted": n, "skippedOnline": m }`).
+the count re-dialed (`--json` for `{ "ok": true, "restarted": n, "skippedOnline": m }`).
 
 ```bash
 agentproto pair reconnect
