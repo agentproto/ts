@@ -1,5 +1,37 @@
 # @agentproto/apps
 
+## 0.30.0
+
+### Minor Changes
+
+- ad4c471: Repo maintenance and session gc, three changes:
+
+  - `maintain_run` takes `models` (`review.small` / `review.large` -> model or `{ model, profile? }`) and `agentproto maintain` takes `--review-model-small`, `--review-model-large` and `--review-profile`: the reviewer models go in at the workflow's `input` layer, so they win over a repo's `agentproto.json` `models` pin. When such a pin (or the daemon config `models`) masks a requested `reviewPreset`, `model_roles` returns `presetShadowed`, `maintain_run` lists it per repo, the CLI prints it and the run's report says so. The maintain workflow gains `reviewProfileSmall` / `reviewProfileLarge` inputs.
+  - `workflow_run_file` takes `concurrencyGroup` + `concurrencyLimit`: runs over the cap are created at once with the new run status `queued` and start oldest first as running ones end (cancellable; a daemon restart fails them). Every maintain run uses the `maintain` group with config `maintain.concurrency` (default 2), so `maintain_run { all: true }` no longer starts every repo at once.
+  - `session_gc` takes `wait: false` / `waitMs` and answers with a `jobId`, polled with the new `session_gc_status`. Archive mode no longer re-archives rows that are already archived.
+
+- 7d659d2: maintain: every report now ends in an action. An agreed verdict under the line-coverage guard (dry run or apply) lands in the human decision queue with one ready-to-run operator script, also written to `~/.agentproto/branch-gc/<repo>/approve-<date>.sh`: it bundles every queued ref minus base, then runs one `agentproto branch gc approve <sha>` per tip with its coverage in a comment. Each salvage `pr-candidate` gets its `gh pr create` command, each `stale-salvage` a "re-review or abandon" line with its age. New config `maintain.salvage.openDraftPrs` (default false, or the `openDraftPrs` input) opens pushed candidates as draft PRs.
+- 4d6b4c5: Repo maintenance survives restarts, partial failures and stale clones.
+
+  - `branch_gc` without `base` fetches the remote first, then compares against its default branch (`origin/HEAD`, else an existing `origin/main` or `origin/master`); a repo with none fails with a clear `no base` reason (`BranchGcBaseUnresolvedError`) instead of a raw `rev-parse` error.
+  - `branch_gc` holds every `remote` ref (`stale-remote-refs`) when the base remote's fetch failed, or was skipped (new `fetch: false` / `--no-fetch`) and FETCH_HEAD records no fetch of that remote within `maxFetchAgeHours` (default 24, also `--max-fetch-age-hours`). The plan reports it in `remoteFreshness`, and apply re-checks it before any upstream delete.
+  - The `maintain` workflow keeps going when the branch or checkpoint plan fails (e.g. a refused `ls-remote origin`): the worktree gc and the report still run, the dependent verify/apply calls are skipped, and the report opens with a "Partial failures" section (also the run output's `failures`).
+  - Workflows can set `resumeOnRestart: true`; the runner retries a run of such a workflow that a daemon restart interrupted at the next boot (completed steps replay from the journal). `maintain` opts in.
+
+- 7e0840e: Rename the official session-chat app to `@agentproto/session-chat` ("Control Center") with a transition that keeps `@agentik/session-chat` accepted. A small `RENAMED_APPS` table (old id to new id, with `canonicalAppId`, `appIdAliases`, `isSameApp`, `resolveInstalledAppId`) is exported by `@agentproto/apps` and re-exported by the runtime. `/apps/<either id>/ui` (and its assets, manifest, icons and tool-call route) serve the installed app whichever id it is installed under, and an AIP-53 link token minted for one id is accepted for the other, and for nothing wider. The "is the Control Center installed" checks (remote phone link, agent_start launch card, builtin panel, onboarding, VS Code) accept both ids. Catalog entries gain an optional `replaces` (one id or a list): `app_updates` offers the entry to an app installed under a replaced id (the update carries `replacedBy`), `app_catalog` lists the field, and `catalog verify` checks it.
+
+### Patch Changes
+
+- 3852d25: Comments and READMEs now point at the new `docs/` sub-folder locations. No behaviour change.
+- f60fb39: Remove stale `eslint-disable` comments. No linter is configured in this repo; behaviour is unchanged.
+- Updated dependencies [30714bf]
+- Updated dependencies [386d931]
+- Updated dependencies [f60fb39]
+  - @agentproto/agent@0.7.0
+  - @agentproto/workflow@0.8.3
+  - @agentproto/app-client@0.7.2
+  - @agentproto/app@2.10.2
+
 ## 0.29.4
 
 ### Patch Changes

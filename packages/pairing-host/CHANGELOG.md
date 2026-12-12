@@ -1,5 +1,19 @@
 # @agentproto/pairing-host
 
+## 0.6.4
+
+### Patch Changes
+
+- e5163eb: Pairing: standing rendezvous sockets now send a keepalive ping (a socket that misses two pongs is terminated and re-dialed), a socket the broker closes on arrival (`token_in_use`) is logged, and `agentproto pair reconnect` (`POST /pairings/reconnect`) re-dials the loops of offline pairings without restarting the daemon.
+- 9b14e0b: `@agentproto/provider-kit` exports a typed `loadModule(spec, guard)` and a single `openSqlite()` for `node:sqlite`, replacing the per-adapter copies. The shared `WebSocketLike` now accepts the `ws` library and browser sockets directly, so callers no longer cast.
+
+  Type note: the `WebSocketLike` exported by `@agentproto/acp/tunnel` no longer declares `removeEventListener` (the adapter never called it), so a value typed as that interface can no longer call it.
+
+- Updated dependencies [386d931]
+- Updated dependencies [9b14e0b]
+  - @agentproto/acp@0.17.2
+  - @agentproto/secrets@2.5.1
+
 ## 0.6.3
 
 ### Patch Changes

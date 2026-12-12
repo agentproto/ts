@@ -1,5 +1,17 @@
 # @agentproto/adapter-code-brain-gbrain
 
+## 0.2.22
+
+### Patch Changes
+
+- Updated dependencies [3852d25]
+- Updated dependencies [f60fb39]
+- Updated dependencies [9b14e0b]
+  - @agentproto/provider-kit@0.8.0
+  - @agentproto/driver@0.4.8
+  - @agentproto/tool@0.9.1
+  - @agentproto/code-brain@0.3.18
+
 ## 0.2.21
 
 ### Patch Changes

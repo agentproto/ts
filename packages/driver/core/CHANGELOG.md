@@ -1,5 +1,15 @@
 # @agentproto/driver
 
+## 0.4.8
+
+### Patch Changes
+
+- f60fb39: Remove stale `eslint-disable` comments. No linter is configured in this repo; behaviour is unchanged.
+- Updated dependencies [386d931]
+- Updated dependencies [f60fb39]
+  - @agentproto/manifest@0.4.0
+  - @agentproto/tool@0.9.1
+
 ## 0.4.7
 
 ### Patch Changes

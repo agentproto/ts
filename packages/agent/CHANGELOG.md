@@ -1,5 +1,18 @@
 # @agentproto/agent
 
+## 0.7.0
+
+### Minor Changes
+
+- 30714bf: AGENT manifests accept the optional `behaviors` map from the AIP-42 draft (2026-12-11 amendment): a map from the spec id of an AIP that defines a per-agent behaviour to that behaviour's block. An operator carries the field by reference to the AGENT schema, passes it through `defineOperator`, and `resolveOperator` merges it by key over a base agent's, the operator's block winning.
+
+### Patch Changes
+
+- 386d931: New `fromFrontmatter(schema, define)` helper in `@agentproto/manifest` (root export and the dependency-free `@agentproto/manifest/from-frontmatter` subpath). The doctype packages build their handle from a parsed manifest through it instead of repeating `manifest.frontmatter as unknown as <Definition>`, and `scaffold-aip` generates new packages the same way. No runtime change: the helper calls `define(manifest.frontmatter)` exactly as before.
+- Updated dependencies [386d931]
+- Updated dependencies [f60fb39]
+  - @agentproto/manifest@0.4.0
+
 ## 0.6.4
 
 ### Patch Changes

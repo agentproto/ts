@@ -1,5 +1,16 @@
 # @agentproto/adapter-pi
 
+## 0.8.14
+
+### Patch Changes
+
+- Updated dependencies [ec159f9]
+- Updated dependencies [4200dbc]
+- Updated dependencies [386d931]
+- Updated dependencies [f2a780e]
+  - @agentproto/model-catalog@0.18.0
+  - @agentproto/harness@4.5.3
+
 ## 0.8.13
 
 ### Patch Changes

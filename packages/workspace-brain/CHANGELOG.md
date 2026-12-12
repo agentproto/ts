@@ -1,5 +1,18 @@
 # @agentproto/workspace-brain
 
+## 0.7.9
+
+### Patch Changes
+
+- d070127: Internal: the browser, memory and host-process modules of the runtime move into `browser/`, `memory/` and `host/` folders. Files are moved, imports repointed, behaviour unchanged. The workspace-brain README points at the new runtime paths.
+- Updated dependencies [f60fb39]
+- Updated dependencies [9b14e0b]
+  - @agentproto/corpus@1.0.7
+  - @agentproto/adapter-knowledge-files@0.5.9
+  - @agentproto/adapter-knowledge-gbrain-doc@0.3.14
+  - @agentproto/adapter-knowledge-qdrant@0.3.14
+  - @agentproto/knowledge-engine@0.4.8
+
 ## 0.7.8
 
 ### Patch Changes

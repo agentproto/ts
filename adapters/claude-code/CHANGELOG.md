@@ -1,5 +1,17 @@
 # @agentproto/adapter-claude-code
 
+## 2.9.13
+
+### Patch Changes
+
+- 4200dbc: A legacy permission id passed as `mode` is honoured again. `agent_start({ mode: "bypass-permissions" })` used to spawn with no posture (the harness dropped the id as a no-op), and the harness spelling `mode: "bypassPermissions"` failed with `unknown_mode`. Legacy route/posture ids now match regardless of case and separators (`canonicalLegacyModeId`, exported from `@agentproto/harness`), and the spawn path lifts a legacy permission mode onto `posture` when the caller gave none; an explicit `posture` still wins. The claude-code manifest doc now lists only the `lean` mode, like the live manifest, and documents `posture` for permissions.
+- Updated dependencies [ec159f9]
+- Updated dependencies [4200dbc]
+- Updated dependencies [386d931]
+- Updated dependencies [f2a780e]
+  - @agentproto/model-catalog@0.18.0
+  - @agentproto/harness@4.5.3
+
 ## 2.9.12
 
 ### Patch Changes

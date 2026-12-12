@@ -1,5 +1,14 @@
 # @agentproto/driver-browser
 
+## 0.4.8
+
+### Patch Changes
+
+- Updated dependencies [3852d25]
+- Updated dependencies [9b14e0b]
+  - @agentproto/provider-kit@0.8.0
+  - @agentproto/tool@0.9.1
+
 ## 0.4.7
 
 ### Patch Changes

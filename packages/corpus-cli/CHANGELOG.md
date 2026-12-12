@@ -1,5 +1,14 @@
 # @agentproto/corpus-cli
 
+## 0.11.11
+
+### Patch Changes
+
+- 457ff53: Comment-only wording update in the AssemblyAI STT adapter and generic names in model-host test fixtures; no runtime behaviour changes.
+- Updated dependencies [f60fb39]
+  - @agentproto/corpus@1.0.7
+  - @agentproto/corpus-presets@0.2.25
+
 ## 0.11.10
 
 ### Patch Changes

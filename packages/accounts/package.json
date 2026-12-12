@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/accounts",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "@agentproto/accounts - the account engine behind ports: slots, health (circuit breaker per account), model allow-lists, pins, clock. In-memory implementations for tests and for servers; adapters for the daemon live in the daemon.",
   "keywords": [
     "agentproto",

@@ -1,5 +1,13 @@
 # @agentproto/adapter-browser-chrome
 
+## 0.8.10
+
+### Patch Changes
+
+- 02826bb: Parse the tracked CDP events (request, response, loading, frame navigation) with zod at the boundary instead of casting; a malformed event is now ignored instead of throwing.
+  - @agentproto/driver-browser@0.4.8
+  - @agentproto/tool@0.9.1
+
 ## 0.8.9
 
 ### Patch Changes

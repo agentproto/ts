@@ -1,5 +1,21 @@
 # @agentproto/sandbox
 
+## 1.0.13
+
+### Patch Changes
+
+- 386d931: New `fromFrontmatter(schema, define)` helper in `@agentproto/manifest` (root export and the dependency-free `@agentproto/manifest/from-frontmatter` subpath). The doctype packages build their handle from a parsed manifest through it instead of repeating `manifest.frontmatter as unknown as <Definition>`, and `scaffold-aip` generates new packages the same way. No runtime change: the helper calls `define(manifest.frontmatter)` exactly as before.
+- Updated dependencies [2e32e63]
+- Updated dependencies [4d6b4c5]
+- Updated dependencies [386d931]
+- Updated dependencies [f60fb39]
+- Updated dependencies [d16db37]
+- Updated dependencies [6b2ec6a]
+  - @agentproto/worktree@0.26.0
+  - @agentproto/workflow-runtime@0.23.0
+  - @agentproto/manifest@0.4.0
+  - @agentproto/secrets@2.5.1
+
 ## 1.0.12
 
 ### Patch Changes
