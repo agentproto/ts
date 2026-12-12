@@ -306,18 +306,15 @@ jobs:
         if: ${{ steps.unpublished.outputs.pending == 'true' && steps.oidc.outputs.pending != 'false' }}
         run: pnpm build
 
-      # Last gate before `changeset publish`: no published file (source map
-      # contents included) may carry an absolute local path or a user name.
-      - name: Check published files for local absolute paths
+      # Last gates before `changeset publish` (scripts/checks.registry.mjs,
+      # group `release`, the same commands ci.yml runs after its build): no
+      # published file (source map contents included) may carry an absolute
+      # local path or a user name, and a published package may only import (in
+      # its JS or its .d.ts) @agentproto/* packages npm installs next to it. A
+      # private one must be bundled; an undeclared one is missing at runtime.
+      - name: Check published files (paths, bundle externals)
         if: ${{ steps.unpublished.outputs.pending == 'true' && steps.oidc.outputs.pending != 'false' }}
-        run: node scripts/check-published-paths.mjs
-
-      # Also last before publish: a published package may only import (in
-      # its JS or its .d.ts) @agentproto/* packages npm installs next to it.
-      # A private one must be bundled; an undeclared one is missing at runtime.
-      - name: Check bundle externals
-        if: ${{ steps.unpublished.outputs.pending == 'true' && steps.oidc.outputs.pending != 'false' }}
-        run: node scripts/check-bundle-externals.mjs
+        run: node scripts/checks.mjs --group release
 
       # Token mode. Name the two npm-side failures before `changeset publish`
       # hides them behind E404s: a token npm no longer accepts (granular write
