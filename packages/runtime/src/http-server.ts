@@ -585,7 +585,18 @@ const DEFAULT_ALLOWED_ORIGINS: readonly string[] = [
  * .frameAncestors` instead of widening this list.
  * Extra sources are additive via `RuntimeHttpServerOptions.frameAncestors`.
  */
-const DEFAULT_FRAME_ANCESTORS: readonly string[] = ["vscode-webview:", "vscode-file:"]
+const DEFAULT_FRAME_ANCESTORS: readonly string[] = [
+  "vscode-webview:",
+  "vscode-file:",
+  // Telegram Web (K and A clients) mounts a Mini App in an iframe of its own
+  // origin; without these a `web_app` button (approval / session links)
+  // opened there shows "refused to connect". The origins are Telegram's
+  // own — a hostile page cannot present them — and the page they embed is
+  // the static shell: every action still needs a link token or the bearer.
+  "https://web.telegram.org",
+  "https://webk.telegram.org",
+  "https://webz.telegram.org",
+]
 
 /**
  * Request headers whose mere presence proves a proxy/tunnel forwarded the
