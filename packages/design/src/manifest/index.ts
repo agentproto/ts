@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { designFrontmatterSchema, type DesignFrontmatter } from "../schema.js"
 import { defineDesign } from "../define-design.js"
-import type { DesignDefinition, DesignHandle } from "../types.js"
+import type { DesignHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/design/manifest" or directly from "@@agentproto/design/schema".
@@ -45,9 +46,5 @@ export function parseDesignManifest(source: string): DesignManifest {
 }
 
 export function designFromManifest(manifest: DesignManifest): DesignHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // DesignDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineDesign(manifest.frontmatter as unknown as DesignDefinition)
+  return fromFrontmatter(designFrontmatterSchema, defineDesign)(manifest)
 }

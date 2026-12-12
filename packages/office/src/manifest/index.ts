@@ -17,9 +17,10 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { officeFrontmatterSchema, type OfficeFrontmatter } from "../schema.js"
 import { defineOffice } from "../define-office.js"
-import type { OfficeDefinition, OfficeHandle } from "../types.js"
+import type { OfficeHandle } from "../types.js"
 import type { OfficeItemInput, OfficeTreeInput } from "../tree.js"
 
 // Re-export so consumers can import the schema + inferred type either
@@ -48,11 +49,7 @@ export function parseOfficeManifest(source: string): OfficeManifest {
 }
 
 export function officeFromManifest(manifest: OfficeManifest): OfficeHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // OfficeDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineOffice(manifest.frontmatter as unknown as OfficeDefinition)
+  return fromFrontmatter(officeFrontmatterSchema, defineOffice)(manifest)
 }
 
 export interface ReadOfficeTreeOptions {

@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { lessonFrontmatterSchema, type LessonFrontmatter } from "../schema.js"
 import { defineLesson } from "../define-lesson.js"
-import type { LessonDefinition, LessonHandle } from "../types.js"
+import type { LessonHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/lesson/manifest" or directly from "@@agentproto/lesson/schema".
@@ -45,9 +46,5 @@ export function parseLessonManifest(source: string): LessonManifest {
 }
 
 export function lessonFromManifest(manifest: LessonManifest): LessonHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // LessonDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineLesson(manifest.frontmatter as unknown as LessonDefinition)
+  return fromFrontmatter(lessonFrontmatterSchema, defineLesson)(manifest)
 }

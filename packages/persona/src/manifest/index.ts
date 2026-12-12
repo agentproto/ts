@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { personaFrontmatterSchema, type PersonaFrontmatter } from "../schema.js"
 import { definePersona } from "../define-persona.js"
-import type { PersonaDefinition, PersonaHandle } from "../types.js"
+import type { PersonaHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/persona/manifest" or directly from "@@agentproto/persona/schema".
@@ -45,9 +46,5 @@ export function parsePersonaManifest(source: string): PersonaManifest {
 }
 
 export function personaFromManifest(manifest: PersonaManifest): PersonaHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // PersonaDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return definePersona(manifest.frontmatter as unknown as PersonaDefinition)
+  return fromFrontmatter(personaFrontmatterSchema, definePersona)(manifest)
 }

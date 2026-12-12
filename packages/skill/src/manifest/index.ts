@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { skillFrontmatterSchema, type SkillFrontmatter } from "../schema.js"
 import { defineSkill } from "../define-skill.js"
-import type { SkillDefinition, SkillHandle } from "../types.js"
+import type { SkillHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/skill/manifest" or directly from "@@agentproto/skill/schema".
@@ -45,9 +46,5 @@ export function parseSkillManifest(source: string): SkillManifest {
 }
 
 export function skillFromManifest(manifest: SkillManifest): SkillHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // SkillDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineSkill(manifest.frontmatter as unknown as SkillDefinition)
+  return fromFrontmatter(skillFrontmatterSchema, defineSkill)(manifest)
 }

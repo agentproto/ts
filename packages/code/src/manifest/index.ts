@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { codeFrontmatterSchema, type CodeFrontmatter } from "../schema.js"
 import { defineCode } from "../define-code.js"
-import type { CodeDefinition, CodeHandle } from "../types.js"
+import type { CodeHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/code/manifest" or directly from "@@agentproto/code/schema".
@@ -45,9 +46,5 @@ export function parseCodeManifest(source: string): CodeManifest {
 }
 
 export function codeFromManifest(manifest: CodeManifest): CodeHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // CodeDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineCode(manifest.frontmatter as unknown as CodeDefinition)
+  return fromFrontmatter(codeFrontmatterSchema, defineCode)(manifest)
 }

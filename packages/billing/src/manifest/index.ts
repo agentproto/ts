@@ -8,13 +8,13 @@
  * validators (BILL-PARSE).
  */
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { billingFrontmatterSchema, type BillingFrontmatter } from "../schema.js"
 import {
   defineBillingManifest,
   type BillingHandle,
   type DefineBillingManifestOptions,
 } from "../define-billing-manifest.js"
-import type { BillingDefinition } from "../types.js"
 
 export { billingFrontmatterSchema, type BillingFrontmatter }
 
@@ -43,7 +43,7 @@ export function billingFromManifest(
   manifest: BillingManifest,
   opts?: DefineBillingManifestOptions,
 ): BillingHandle {
-  return defineBillingManifest(manifest.frontmatter as unknown as BillingDefinition, opts)
+  return fromFrontmatter(billingFrontmatterSchema, defineBillingManifest)(manifest, opts)
 }
 
 /** Read a BILLING.md and return its validated handle. */

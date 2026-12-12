@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { canvakitFrontmatterSchema, type CanvakitFrontmatter } from "../schema.js"
 import { defineCanvakit } from "../define-canvakit.js"
-import type { CanvakitDefinition, CanvakitHandle } from "../types.js"
+import type { CanvakitHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/canvakit/manifest" or directly from "@@agentproto/canvakit/schema".
@@ -45,9 +46,5 @@ export function parseCanvakitManifest(source: string): CanvakitManifest {
 }
 
 export function canvakitFromManifest(manifest: CanvakitManifest): CanvakitHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // CanvakitDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineCanvakit(manifest.frontmatter as unknown as CanvakitDefinition)
+  return fromFrontmatter(canvakitFrontmatterSchema, defineCanvakit)(manifest)
 }

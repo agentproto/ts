@@ -5,7 +5,7 @@ export default createTsupConfig({
  * @agentproto/manifest v0.1.0-alpha
  * Generic verbs for AIP doctypes (create, load, list, update, resolve, …).
  */`,
-  entry: { index: "src/index.ts" },
+  entry: { index: "src/index.ts", "from-frontmatter": "src/from-frontmatter.ts" },
   format: ["esm"],
   splitting: false,
   dts: true,

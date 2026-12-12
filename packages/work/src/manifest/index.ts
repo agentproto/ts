@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { workFrontmatterSchema, type WorkFrontmatter } from "../schema.js"
 import { defineWork } from "../define-work.js"
-import type { WorkDefinition, WorkHandle } from "../types.js"
+import type { WorkHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/work/manifest" or directly from "@@agentproto/work/schema".
@@ -45,9 +46,5 @@ export function parseWorkManifest(source: string): WorkManifest {
 }
 
 export function workFromManifest(manifest: WorkManifest): WorkHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // WorkDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineWork(manifest.frontmatter as unknown as WorkDefinition)
+  return fromFrontmatter(workFrontmatterSchema, defineWork)(manifest)
 }

@@ -368,3 +368,16 @@ test("a oneOf of a string-const and a number type stays a plain union", (t) => {
   assert.equal(res.status, 0, res.stderr)
   assert.ok(!res.stdout.includes("superRefine"), res.stdout)
 })
+
+test("generated manifest/index.ts builds the handle through fromFrontmatter, without a cast", (t) => {
+  const { tmp, run } = makeFixture(t)
+  const res = run(["--aip", "99", "--slug", "test", "--doctype", "TEST"])
+  assert.equal(res.status, 0, res.stderr)
+  const pkgDir = join(tmp, "packages", "test")
+  const manifest = readFileSync(join(pkgDir, "src", "manifest", "index.ts"), "utf8")
+  assert.ok(manifest.includes('import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"'), manifest)
+  assert.ok(manifest.includes("return fromFrontmatter(testFrontmatterSchema, defineTest)(manifest)"), manifest)
+  assert.ok(!manifest.includes("as unknown as"), manifest)
+  const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"))
+  assert.equal(pkg.dependencies["@agentproto/manifest"], "workspace:*")
+})

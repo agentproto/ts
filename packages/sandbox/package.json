@@ -55,6 +55,7 @@
   },
   "dependencies": {
     "@agentproto/doctype": "workspace:*",
+    "@agentproto/manifest": "workspace:*",
     "@agentproto/secrets": "workspace:*",
     "@agentproto/workflow-runtime": "workspace:*",
     "@agentproto/worktree": "workspace:*",

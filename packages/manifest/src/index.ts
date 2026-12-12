@@ -25,6 +25,12 @@ import { access, copyFile, mkdir, readFile, readdir, rename, rm, writeFile } fro
 import { dirname, isAbsolute, join } from "node:path"
 import { randomBytes } from "node:crypto"
 
+export {
+  fromFrontmatter,
+  type FrontmatterSchema,
+  type ParsedFrontmatter,
+} from "./from-frontmatter.js"
+
 /**
  * Per-package descriptor consumed by `createVerbs`.
  *

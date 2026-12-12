@@ -10,6 +10,7 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { workspaceFrontmatterSchema, type WorkspaceFrontmatter } from "../schema.js"
 import { defineWorkspace } from "../define-workspace.js"
 import type { WorkspaceDefinition, WorkspaceHandle } from "../types.js"
@@ -38,7 +39,7 @@ export function parseWorkspaceManifest(source: string): WorkspaceManifest {
 }
 
 export function workspaceFromManifest(manifest: WorkspaceManifest): WorkspaceHandle {
-  return defineWorkspace(manifest.frontmatter as unknown as WorkspaceDefinition)
+  return fromFrontmatter(workspaceFrontmatterSchema, defineWorkspace)(manifest)
 }
 
 /**

@@ -60,6 +60,7 @@
   },
   "dependencies": {
     "@agentproto/doctype": "workspace:*",
+    "@agentproto/manifest": "workspace:*",
     "@agentproto/work": "workspace:*",
     "gray-matter": "^4.0.3",
     "yaml": "^2.9.1",

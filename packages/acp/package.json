@@ -77,6 +77,7 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "^1.9.0",
     "@agentproto/doctype": "workspace:*",
+    "@agentproto/manifest": "workspace:*",
     "gray-matter": "^4.0.3",
     "zod": "^4.6.7"
   },

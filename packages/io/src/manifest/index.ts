@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { ioFrontmatterSchema, type IoFrontmatter } from "../schema.js"
 import { defineIo } from "../define-io.js"
-import type { IoDefinition, IoHandle } from "../types.js"
+import type { IoHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/io/manifest" or directly from "@@agentproto/io/schema".
@@ -45,9 +46,5 @@ export function parseIoManifest(source: string): IoManifest {
 }
 
 export function ioFromManifest(manifest: IoManifest): IoHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // IoDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineIo(manifest.frontmatter as unknown as IoDefinition)
+  return fromFrontmatter(ioFrontmatterSchema, defineIo)(manifest)
 }

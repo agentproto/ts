@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { storageFrontmatterSchema, type StorageFrontmatter } from "../schema.js"
 import { defineStorage } from "../define-storage.js"
-import type { StorageDefinition, StorageHandle } from "../types.js"
+import type { StorageHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/storage/manifest" or directly from "@@agentproto/storage/schema".
@@ -45,9 +46,5 @@ export function parseStorageManifest(source: string): StorageManifest {
 }
 
 export function storageFromManifest(manifest: StorageManifest): StorageHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // StorageDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineStorage(manifest.frontmatter as unknown as StorageDefinition)
+  return fromFrontmatter(storageFrontmatterSchema, defineStorage)(manifest)
 }

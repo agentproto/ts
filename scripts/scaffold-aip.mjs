@@ -309,6 +309,7 @@ write(
       },
       dependencies: {
         "@agentproto/doctype": "workspace:*",
+        "@agentproto/manifest": "workspace:*",
         "gray-matter": "^4.0.3",
         zod: "^4.3.6",
       },
@@ -360,7 +361,7 @@ export default createTsupConfig({
   format: ["esm"],
   splitting: true,
   dts: true,
-  external: ["zod", "gray-matter", "@agentproto/doctype"],
+  external: ["zod", "gray-matter", "@agentproto/doctype", "@agentproto/manifest"],
   noExternal: [],
 })
 `,
@@ -516,9 +517,10 @@ write(
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { ${CAMEL}FrontmatterSchema, type ${PASCAL}Frontmatter } from "../schema.js"
 import { ${DEFINE_FN} } from "../define-${SLUG}.js"
-import type { ${PASCAL}Definition, ${PASCAL}Handle } from "../types.js"
+import type { ${PASCAL}Handle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@${PKG_NAME}/manifest" or directly from "@${PKG_NAME}/schema".
@@ -546,11 +548,10 @@ export function parse${PASCAL}Manifest(source: string): ${PASCAL}Manifest {
 }
 
 export function ${CAMEL}FromManifest(manifest: ${PASCAL}Manifest): ${PASCAL}Handle {
-  // The zod-validated frontmatter is structurally compatible with
-  // ${PASCAL}Definition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return ${DEFINE_FN}(manifest.frontmatter as unknown as ${PASCAL}Definition)
+  // fromFrontmatter holds the frontmatter -> ${PASCAL}Definition cast
+  // (the generated schema type and the TS interface diverge); it calls
+  // ${DEFINE_FN}(manifest.frontmatter) and nothing else.
+  return fromFrontmatter(${CAMEL}FrontmatterSchema, ${DEFINE_FN})(manifest)
 }
 `,
 )

@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { formatRoutineIssues, routineFrontmatterSchema, type RoutineFrontmatter } from "../schema.js"
 import { defineRoutine } from "../define-routine.js"
-import type { RoutineDefinition, RoutineHandle } from "../types.js"
+import type { RoutineHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/routine/manifest" or directly from "@@agentproto/routine/schema".
@@ -43,9 +44,5 @@ export function parseRoutineManifest(source: string): RoutineManifest {
 }
 
 export function routineFromManifest(manifest: RoutineManifest): RoutineHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // RoutineDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineRoutine(manifest.frontmatter as unknown as RoutineDefinition)
+  return fromFrontmatter(routineFrontmatterSchema, defineRoutine)(manifest)
 }

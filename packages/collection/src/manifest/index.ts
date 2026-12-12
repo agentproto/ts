@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { collectionFrontmatterSchema, type CollectionFrontmatter } from "../schema.js"
 import { defineCollection } from "../define-collection.js"
-import type { CollectionDefinition, CollectionHandle } from "../types.js"
+import type { CollectionHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/collection/manifest" or directly from "@@agentproto/collection/schema".
@@ -45,9 +46,5 @@ export function parseCollectionManifest(source: string): CollectionManifest {
 }
 
 export function collectionFromManifest(manifest: CollectionManifest): CollectionHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // CollectionDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineCollection(manifest.frontmatter as unknown as CollectionDefinition)
+  return fromFrontmatter(collectionFrontmatterSchema, defineCollection)(manifest)
 }

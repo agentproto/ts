@@ -54,6 +54,7 @@
   },
   "dependencies": {
     "@agentproto/doctype": "workspace:*",
+    "@agentproto/manifest": "workspace:*",
     "@agentproto/persona": "workspace:*",
     "@agentproto/policy": "workspace:*",
     "@agentproto/role": "workspace:*",

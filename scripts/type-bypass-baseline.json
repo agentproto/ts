@@ -30,7 +30,7 @@
     "asUnknownAs": 1
   },
   "packages/acp": {
-    "asUnknownAs": 4
+    "asUnknownAs": 3
   },
   "packages/action": {
     "asUnknownAs": 1
@@ -46,7 +46,7 @@
     "asUnknownAs": 1
   },
   "packages/billing": {
-    "asUnknownAs": 10
+    "asUnknownAs": 9
   },
   "packages/bridge": {
     "asUnknownAs": 2
@@ -81,7 +81,7 @@
     "asUnknownAs": 4
   },
   "packages/harness": {
-    "asUnknownAs": 3
+    "asUnknownAs": 2
   },
   "packages/inference-endpoint": {
     "asUnknownAs": 1,
@@ -105,9 +105,6 @@
   },
   "packages/operator": {
     "asUnknownAs": 6
-  },
-  "packages/pack": {
-    "asUnknownAs": 1
   },
   "packages/pair-page": {
     "asUnknownAs": 2
@@ -178,9 +175,6 @@
   "packages/workflow-runtime": {
     "asUnknownAs": 1,
     "explicitAny": 3
-  },
-  "packages/workspace": {
-    "asUnknownAs": 1
   },
   "packages/worktree": {
     "explicitAny": 1

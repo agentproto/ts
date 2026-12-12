@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { runnerFrontmatterSchema, type RunnerFrontmatter } from "../schema.js"
 import { defineRunner } from "../define-runner.js"
-import type { RunnerDefinition, RunnerHandle } from "../types.js"
+import type { RunnerHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/runner/manifest" or directly from "@@agentproto/runner/schema".
@@ -45,9 +46,5 @@ export function parseRunnerManifest(source: string): RunnerManifest {
 }
 
 export function runnerFromManifest(manifest: RunnerManifest): RunnerHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // RunnerDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineRunner(manifest.frontmatter as unknown as RunnerDefinition)
+  return fromFrontmatter(runnerFrontmatterSchema, defineRunner)(manifest)
 }
