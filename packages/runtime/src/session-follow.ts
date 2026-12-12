@@ -1453,7 +1453,11 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       // non-crashed exit can be an informational success.
       const sourceFyi =
         signal.event === "exited" && desc !== undefined && opts.sourceUrgency?.(desc) === "fyi"
-      if (signal.event === "exited" || signal.event === "crashed") endedSessions.add(signal.sessionId)
+      if (signal.event === "exited" || signal.event === "crashed") {
+        endedSessions.add(signal.sessionId)
+        // Bounded: the registry status is the fallback once the oldest ids fall out.
+        if (endedSessions.size > 5000) endedSessions.delete(endedSessions.values().next().value as string)
+      }
       const claimed = new Set<string>()
       // next-turn follows first: when both a passive and an active follow
       // match one event, the active one claims it and the passive one adds
@@ -1463,6 +1467,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       )
       for (const follow of ordered) {
         const alreadyClaimed = claimed.has(follow.follower)
+        if (alreadyClaimed) continue
         const event = followWants(follow, signal)
         if (!event) continue
         const triageOn =
@@ -1491,7 +1496,6 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
         ) {
           continue
         }
-        if (alreadyClaimed) continue
         claimed.add(follow.follower)
         enqueue(follow.follower, follow, {
           sessionId: signal.sessionId,

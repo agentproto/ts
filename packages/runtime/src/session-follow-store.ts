@@ -320,6 +320,10 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
           id: existing.id,
           createdAt: existing.createdAt,
           ...resolved,
+          // An upsert-by-key that omits `untilExit` keeps the existing choice.
+          ...(input.untilExit === undefined && existing.untilExit !== undefined && resolved.untilExit !== undefined
+            ? { untilExit: existing.untilExit }
+            : {}),
           // An upsert-by-key that omits `expiresAt` keeps the existing cap.
           ...(resolved.expiresAt ? {} : existing.expiresAt ? { expiresAt: existing.expiresAt } : {}),
         }
