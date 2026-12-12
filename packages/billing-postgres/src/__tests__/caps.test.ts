@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { Pool } from "pg"
-import { capAdmissionContractCases } from "@agentproto/billing/contract-tests"
+import { capAdmissionContractCases, capSettlementContractCases } from "@agentproto/billing/contract-tests"
 import type { ConformanceCase } from "@agentproto/billing/contract-tests"
 import { capRequestHash, type CapAdmission } from "@agentproto/billing/spend"
 import { applyMigrations } from "../migrations.js"
@@ -37,6 +37,30 @@ describe.skipIf(URL === "")("cap admission on Postgres, two connections", () => 
       await c.run()
     })
   }
+
+  for (const c of capSettlementContractCases({
+    caps: () => ({ a: new PostgresCapStore(pool, { schema }), b: new PostgresCapStore(pool2, { schema }) }),
+  }) as ConformanceCase[]) {
+    it(c.name, async () => {
+      await pool.query(`TRUNCATE ${schema}.cap_usage, ${schema}.cap_guard`)
+      await c.run()
+    })
+  }
+
+  it("migration 0007 keeps the rows of 0005 as settled, and refuses a state outside the three", async () => {
+    const dev = `${schema}_m7`
+    await pool.query(`DROP SCHEMA IF EXISTS ${dev} CASCADE`)
+    try {
+      await applyMigrations(pool, { schema: dev, throughVersion: 6 })
+      await pool.query(`INSERT INTO ${dev}.cap_usage (action_key, request_hash, acting_account_id, category_id, admitted_at, credits, provider_cost) VALUES ('old', '${"a".repeat(64)}', 'x', 'llm', now(), 1, 1)`)
+      expect(await applyMigrations(pool, { schema: dev })).toEqual([7])
+      const { rows } = await pool.query(`SELECT state FROM ${dev}.cap_usage WHERE action_key = 'old'`)
+      expect(rows[0]).toEqual({ state: "settled" })
+      await expect(pool.query(`UPDATE ${dev}.cap_usage SET state = 'half' WHERE action_key = 'old'`)).rejects.toMatchObject({ code: "23514" })
+    } finally {
+      await pool.query(`DROP SCHEMA IF EXISTS ${dev} CASCADE`)
+    }
+  })
 
   it("stores the admission clock, exact to the millisecond, and reads the row back whole", async () => {
     await pool.query(`TRUNCATE ${schema}.cap_usage`)
@@ -114,12 +138,12 @@ describe.skipIf(URL === "")("cap admission on Postgres, two connections", () => 
     expect(await x.sum({ measure: "credits", since: 0 })).toBe(10)
   })
 
-  it("applies the whole chain 0000 to 0005 in table prefix mode, indexes and tables renamed, and the stores work on it", async () => {
+  it("applies the whole chain 0000 to 0007 in table prefix mode, indexes and tables renamed, and the stores work on it", async () => {
     const pre = `${schema}_pre`
     await pool.query(`DROP SCHEMA IF EXISTS ${pre} CASCADE`)
     await pool.query(`CREATE SCHEMA ${pre}`)
     try {
-      expect(await applyMigrations(pool, { schema: pre, tablePrefix: "p_" })).toEqual([1, 2, 3, 4, 5, 6])
+      expect(await applyMigrations(pool, { schema: pre, tablePrefix: "p_" })).toEqual([1, 2, 3, 4, 5, 6, 7])
       const tables = await pool.query(`SELECT tablename FROM pg_tables WHERE schemaname = $1`, [pre])
       for (const t of ["p_cap_usage", "p_cap_guard", "p_account_limit", "p_schema_version"]) expect(tables.rows.map(r => r.tablename)).toContain(t)
       const indexes = await pool.query(`SELECT indexname FROM pg_indexes WHERE schemaname = $1`, [pre])

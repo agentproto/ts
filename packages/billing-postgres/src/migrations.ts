@@ -13,7 +13,7 @@ export interface MigrationOptions extends PostgresNamespace {
   throughVersion?: number
 }
 
-const files = ["0000-bootstrap.sql", "0001-journal.sql", "0002-billing-state.sql", "0003-overdraft-limit.sql", "0004-limit-asset-not-fiat.sql", "0005-cap-usage.sql", "0006-limit-asset-form.sql"] as const
+const files = ["0000-bootstrap.sql", "0001-journal.sql", "0002-billing-state.sql", "0003-overdraft-limit.sql", "0004-limit-asset-not-fiat.sql", "0005-cap-usage.sql", "0006-limit-asset-form.sql", "0007-cap-settlement.sql"] as const
 
 function identifier(value: string): string {
   if (!/^[a-z_][a-z0-9_]*$/.test(value) || value.length > 63) {
