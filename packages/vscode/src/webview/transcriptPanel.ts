@@ -2508,8 +2508,9 @@ export function buildHtml(
       const commandPopup = document.getElementById('command-popup');
       const ptyView = document.getElementById('pty-view');
 
-      // Mirrors STALL_AFTER_MS in views/sessionsTree.logic.ts — the tree and
-      // this panel must not disagree about whether a session is stalled.
+      // Mirrors STALL_AFTER_MS in views/sessionsTree.logic.ts (the fallback for a
+      // daemon that does not flag stalls itself) — the tree and this panel must
+      // not disagree about whether a session is stalled.
       const STALL_AFTER_MS = 10 * 60 * 1000;
       // A different, much shorter signal — not a replacement for the stall
       // check above. Almost every blocked-on-tool note clears in a second or
@@ -2852,8 +2853,16 @@ export function buildHtml(
         working.hidden = !busy || inBook;
         if (!busy) return;
         const now = Date.now();
-        const silent = lastSession ? silentForMs(lastSession, now) : undefined;
-        const stalled = silent !== undefined && silent > STALL_AFTER_MS;
+        // Same rule as the shared classifier: the daemon's own flag
+        // (stalledSinceMs) wins; the silence heuristic is only the fallback for
+        // an older daemon, and a turn legitimately blocked (blockedOn) is not
+        // stalled however quiet it is.
+        const flagged = lastSession && typeof lastSession.stalledSinceMs === 'number';
+        const silent = flagged
+          ? Math.max(0, now - lastSession.stalledSinceMs)
+          : (lastSession ? silentForMs(lastSession, now) : undefined);
+        const stalled = Boolean(flagged) ||
+          (silent !== undefined && silent > STALL_AFTER_MS && !(lastSession && lastSession.blockedOn));
         // A stalled session must not keep saying "Working…" with a cheerfully
         // climbing counter — that IS the lie the user reported. Name the
         // silence instead and let them judge.

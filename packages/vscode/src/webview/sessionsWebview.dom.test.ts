@@ -296,21 +296,66 @@ describe("sessions webview — render", () => {
     expect(chip.textContent).toBe("starting")
   })
 
-  it("renders a small pulsing dot (no icon/count) after cost for pending background tasks, dot uses its own awaiting-bg color", () => {
+  it("renders a 'last turn failed' chip and dot tooltip for an errored-turn row, apart from a stall", () => {
     const panel = renderPanel()
-    // awaiting-bg sessions share the same "quiet" list as everything else —
+    send(panel, modelMessage({ groups: [group("attention", "Attention", [{ ...ROW_A, status: "errored-turn", statusLabel: "last turn failed" }])] }))
+    const row = el(panel, "list").querySelector('[data-id="s1"]')!
+    expect(row.querySelector(".dot.errored-turn")).toBeTruthy()
+    expect(row.querySelector(".name .chip-failed-turn")!.textContent).toBe("last turn failed")
+    expect(htmlEl(row.querySelector(".dot")).getAttribute("title")).toBe("last turn failed")
+  })
+
+  it("renders a 'Waiting on …  +N' line whose session link opens that session without opening the row", () => {
+    const panel = renderPanel()
+    const waiting = {
+      text: "Waiting on reviewer",
+      more: 2,
+      tooltip: "reviewer (subagent)\nPR #9 (watch)\nnightly (schedule)",
+      link: { kind: "session", sessionId: "child-1" },
+    }
+    send(panel, modelMessage({ groups: [group("waiting", "Waiting", [{ ...ROW_A, status: "waiting-passive", waiting }])] }))
+    const row = el(panel, "list").querySelector('[data-id="s1"]')!
+    const line = row.querySelector(".waiting")!
+    expect(line.textContent).toContain("Waiting on reviewer")
+    expect(line.querySelector(".wait-more")!.textContent).toBe("+2")
+    expect(htmlEl(line).getAttribute("title")).toContain("PR #9")
+    panel.posted.length = 0
+    click(panel, row.querySelector("[data-wait-session]")!)
+    expect(panel.posted).toEqual([{ type: "open", id: "child-1" }])
+  })
+
+  it("posts openUrl for a url target and renders a plain line (no link) for other target types", () => {
+    const panel = renderPanel()
+    send(panel, modelMessage({
+      groups: [group("waiting", "Waiting", [
+        { ...ROW_A, status: "waiting-passive", waiting: { text: "Waiting on PR #9", more: 0, tooltip: "PR #9", link: { kind: "url", url: "https://example.test/pr/9" } } },
+        { ...ROW_A, id: "s2", status: "waiting-passive", waiting: { text: "Waiting on build", more: 0, tooltip: "build", link: undefined } },
+      ])],
+    }))
+    const list = el(panel, "list")
+    panel.posted.length = 0
+    click(panel, list.querySelector('[data-id="s1"] [data-wait-url]')!)
+    expect(panel.posted).toEqual([{ type: "openUrl", url: "https://example.test/pr/9" }])
+    const plain = list.querySelector('[data-id="s2"] .waiting')!
+    expect(plain.textContent).toBe("Waiting on build")
+    expect(plain.querySelector("[data-wait-session], [data-wait-url]")).toBeNull()
+  })
+
+  it("renders a small pulsing dot (no icon/count) after cost for pending background tasks, dot uses its own bg-unwatched color", () => {
+    const panel = renderPanel()
+    // bg-unwatched sessions share the same "quiet" list as everything else —
     // no dedicated section/group of their own.
-    send(panel, modelMessage({ groups: [group("quiet", "Quiet", [{ ...ROW_A, status: "awaiting-bg", pendingBgTasks: 2 }])] }))
+    send(panel, modelMessage({ groups: [group("quiet", "Quiet", [{ ...ROW_A, status: "bg-unwatched", pendingBgTasks: 2 }])] }))
     const row = el(panel, "list").querySelector('[data-id="s1"]')!
     const chip = row.querySelector(".bgdot")!
     expect(chip.textContent).toBe("")
     expect(chip.querySelector("img, svg")).toBeNull()
     expect(htmlEl(chip).getAttribute("title")).toBe("2 background tasks pending")
     // No standalone badge/pill class anymore, and no loud overlay dot class —
-    // the dedicated .dot.awaiting-bg CSS rule supplies the amber color.
+    // the dedicated .dot.bg-unwatched CSS rule supplies the amber color.
     expect(row.querySelector(".bgtasks")).toBeNull()
     expect(row.querySelector(".dot.bg")).toBeNull()
-    expect(row.querySelector(".dot.awaiting-bg")).toBeTruthy()
+    expect(row.querySelector(".dot.bg-unwatched")).toBeTruthy()
     // Lives in the metadata line, right after cost — not the title line,
     // not a separate bottom-right badge.
     expect(row.querySelector(".meta .bgdot")).toBeTruthy()

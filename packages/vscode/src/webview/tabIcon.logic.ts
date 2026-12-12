@@ -39,6 +39,7 @@ export const TAB_ICON_DIR = ["media", "session"] as const
 const TAB_ICONS: Record<SessionActivity, TabIconPaths> = {
   idle: { light: "idle-light.svg", dark: "idle-dark.svg" },
   working: { light: "working-light.svg", dark: "working-dark.svg" },
+  waiting: { light: "waiting-light.svg", dark: "waiting-dark.svg" },
   done: { light: "done-light.svg", dark: "done-dark.svg" },
   stopped: { light: "stopped-light.svg", dark: "stopped-dark.svg" },
   "needs-you": { light: "needs-you.svg", dark: "needs-you.svg" },

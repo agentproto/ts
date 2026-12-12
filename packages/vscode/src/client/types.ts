@@ -77,6 +77,36 @@ export interface SessionWatcherInfo {
   since: string
 }
 
+/** Mirrors @agentproto/runtime SessionWaitRef (session-status.ts) — one thing
+ *  a session is passively waiting on (a sub-agent, a watched PR, a scheduled
+ *  prompt, …). Filled by the daemon at read time; absent on an older daemon,
+ *  which reads as "nothing known". `target.type` decides the link a row offers
+ *  (session → open it, url → open externally, anything else → tooltip only). */
+export interface SessionWaitRef {
+  kind:
+    | "subagent"
+    | "background-task"
+    | "follow"
+    | "watch"
+    | "schedule"
+    | "approval"
+    | "inbox"
+    | "restart"
+    | "supervisor"
+  target?: { type: "session" | "url" | "task" | "job" | "approval"; id: string; url?: string }
+  label?: string
+  since?: string
+  until?: string
+}
+
+/** The slice of `@agentproto/runtime` SessionBackgroundTask the client reads. */
+export interface SessionBackgroundTaskRef {
+  taskId?: string
+  description?: string
+  status?: string
+  startedAt?: string
+}
+
 /** Mirrors the ACP `SessionConfigSelectOption` -- one value a live harness
  *  accepts for a config option. `value` is the wire value the harness
  *  validates against (NOT a catalog model id): an id outside the advertised
@@ -290,6 +320,16 @@ export interface SessionDescriptor {
    *  waiting for. Same lifetime as `watchers`; empty/absent ⇒ nothing is
    *  watching. Drives the transcript panel's watcher presence chip. */
   watcherDetails?: readonly SessionWatcherInfo[]
+  /** Mirrors `@agentproto/runtime` SessionDescriptor.waitingOn — what this
+   *  session is passively waiting on (see {@link SessionWaitRef}). Ephemeral,
+   *  stamped at read time by newer daemons; absent/empty ⇒ nothing known. Feeds
+   *  the shared status classifier (`waiting-passive`) and the row's
+   *  "Waiting on …" line. */
+  waitingOn?: readonly SessionWaitRef[]
+  /** Mirrors `@agentproto/runtime` SessionDescriptor.backgroundTasks — the
+   *  agent's real background tasks. Only `status` is read here (a live task
+   *  makes an idle session `waiting-passive`). */
+  backgroundTasks?: ReadonlyArray<SessionBackgroundTaskRef>
   /** Mirrors `@agentproto/runtime` SessionDescriptor.pendingBgTasks — how many
    *  background tool starts were counted in the session's last turn; the
    *  session ended its turn with them likely still pending. Ephemeral, stamped
@@ -480,7 +520,7 @@ export interface SessionDescriptor {
    *  badge count of items sitting in {@link promptQueue}, stamped at read
    *  time. 0/absent ⇒ nothing waiting. */
   queuedPrompts?: number
-  blockedOn?: "subagent" | "command"
+  blockedOn?: "subagent" | "command" | "inbox"
   /** Mirrors `@agentproto/runtime` SessionDescriptor.stalledSinceMs — epoch
    *  ms of the last known adapter activity at the moment the turn-liveness
    *  watchdog flagged this mid-turn session's stream silent past the
@@ -579,6 +619,13 @@ export interface SessionSummary {
    *  blocked on this session right now. Ephemeral, stamped at read time by the
    *  daemon; 0/absent ⇒ nothing is watching. */
   watchers?: number
+  /** Per-waiter detail behind `watchers` — see `SessionDescriptor.watcherDetails`. */
+  watcherDetails?: readonly SessionWatcherInfo[]
+  /** What the session is passively waiting on — see
+   *  `SessionDescriptor.waitingOn`. Optional: older daemons omit it. */
+  waitingOn?: readonly SessionWaitRef[]
+  /** The agent's real background tasks — see `SessionDescriptor.backgroundTasks`. */
+  backgroundTasks?: ReadonlyArray<SessionBackgroundTaskRef>
   /** Background tool starts counted in the session's last turn that are likely
    *  still pending — the session parked itself with work outstanding. Ephemeral,
    *  stamped at read time; 0/absent ⇒ none. Drives the webview's pulsing
@@ -630,7 +677,7 @@ export interface SessionSummary {
   awaitingPermission?: boolean
   turnsCompleted?: number
   busy?: boolean
-  blockedOn?: "subagent" | "command"
+  blockedOn?: "subagent" | "command" | "inbox"
   stalledSinceMs?: number
   origin?: string
   parentSessionId?: string

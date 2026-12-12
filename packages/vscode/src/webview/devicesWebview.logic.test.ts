@@ -301,7 +301,7 @@ describe("buildDeviceSessionRows", () => {
       [
         session({ id: "done1", status: "exited", exitCode: 0, turnsCompleted: 1 }),
         session({ id: "working1", busy: true }),
-        session({ id: "needsyou1", awaitingInput: true }),
+        session({ id: "needsyou1", awaitingInput: true, awaitingQuestion: { text: "proceed?", source: "heuristic" } }),
       ],
       NOW,
     )

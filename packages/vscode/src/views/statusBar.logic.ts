@@ -54,6 +54,11 @@ export interface LiveSummary {
    *  session belongs in. */
   parkedBg: number
   working: number
+  /** Idle themselves but a wake-up is coming: sub-agents mid-turn, a pending
+   *  wait or live background task, or a supervisor attached. Counted apart
+   *  from `working` (nothing is in flight on THIS session) and from `idle`
+   *  (something will wake it). */
+  waiting: number
   idle: number
   /** Alive sessions with ≥1 live supervisor waiting on them right now
    *  (#session-visibility) — the "someone is watching this" count, across both
@@ -81,6 +86,7 @@ export function summarizeLive(
     stalled: 0,
     parkedBg: 0,
     working: 0,
+    waiting: 0,
     idle: 0,
     watched: allLive.filter(s => (s.watchers ?? 0) > 0).length,
     costUsd: allLive.reduce((sum, s) => sum + (s.costUsd ?? 0), 0),
@@ -102,6 +108,9 @@ export function summarizeLive(
       case "working":
         summary.working++
         break
+      case "waiting":
+        summary.waiting++
+        break
       default:
         // A live session can only be idle here — the terminal activities are
         // unreachable for anything isLive() accepted.
@@ -122,6 +131,7 @@ export function dominantActivity(summary: LiveSummary): SessionActivity {
   if (summary.stalled > 0) return "stalled"
   if (summary.parkedBg > 0) return "parked-bg"
   if (summary.working > 0) return "working"
+  if (summary.waiting > 0) return "waiting"
   return "idle"
 }
 
@@ -136,13 +146,17 @@ export function statusBarIcon(summary: LiveSummary): string {
       return "clock"
     case "working":
       return "loading~spin"
+    case "waiting":
+      return "circle-dashed"
     default:
       return "circle-filled"
   }
 }
 
 /**
- * Counts, most urgent first, zeroes omitted. "9 idle" alone is the honest
+ * Counts, most urgent first, zeroes omitted. Every count is the shared
+ * classifier's verdict (via `activityFor`), so the bar and the tree icons
+ * cannot disagree. "9 idle" alone is the honest
  * reading of nine parked agents; "1 working · 8 idle" says what changed.
  * Idle is always shown when there are live (human) sessions at all, so the
  * bar never implies the daemon is empty when it isn't.
@@ -168,6 +182,7 @@ export function buildStatusCounts(summary: LiveSummary): string {
     if (summary.stalled > 0) parts.push(`${summary.stalled} stuck`)
     if (summary.parkedBg > 0) parts.push(`${summary.parkedBg} awaiting bg`)
     if (summary.working > 0) parts.push(`${summary.working} working`)
+    if (summary.waiting > 0) parts.push(`${summary.waiting} waiting`)
     if (summary.idle > 0) parts.push(`${summary.idle} idle`)
   }
   if (summary.machineLive.length > 0) parts.push(`${summary.machineLive.length} gate`)

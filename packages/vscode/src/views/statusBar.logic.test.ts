@@ -25,6 +25,13 @@ function session(over: Partial<SessionDescriptor> = {}): SessionDescriptor {
   }
 }
 
+/** Blocked on the human with something to answer: a bare `awaitingInput` is
+ *  the calm parked read, not needs-you. */
+const ASKING = {
+  awaitingInput: true,
+  awaitingQuestion: { text: "proceed?", source: "heuristic" as const },
+} satisfies Partial<SessionDescriptor>
+
 /** Alive, mid-turn, and emitting — the honest "working" shape. */
 function working(over: Partial<SessionDescriptor> = {}): SessionDescriptor {
   return session({
@@ -45,7 +52,7 @@ describe("summarizeLive", () => {
         session({ id: "s2" }),
         session({ id: "s3" }),
         working({ id: "s4" }),
-        session({ id: "s5", awaitingInput: true }),
+        session({ id: "s5", ...ASKING }),
         working({ id: "s6", lastActivityAt: new Date(NOW - STALL_AFTER_MS - 1_000).toISOString() }),
         // Finished sessions are history — never counted in a LIVE summary.
         session({ id: "s7", status: "exited" }),
@@ -99,6 +106,40 @@ describe("summarizeLive", () => {
   })
 })
 
+describe("waiting sessions", () => {
+  it("counts a delegating parent, a watched session and a pending wait as waiting, apart from working and idle", () => {
+    const summary = summarizeLive(
+      [
+        session({ id: "parent", childrenBusy: 2 }),
+        session({ id: "watched", watchers: 1 }),
+        session({
+          id: "waits",
+          waitingOn: [{ kind: "watch", label: "PR", target: { type: "url", id: "x", url: "https://example.test/pr/1" } }],
+        }),
+        session({ id: "quiet" }),
+        working({ id: "busy" }),
+      ],
+      NOW,
+    )
+    expect(summary.waiting).toBe(3)
+    expect(summary.working).toBe(1)
+    expect(summary.idle).toBe(1)
+    expect(buildStatusCounts(summary)).toBe("1 working · 3 waiting · 1 idle · 1 watched")
+  })
+
+  it("shows the dashed glyph when the only motion is waiting", () => {
+    const summary = summarizeLive([session({ childrenBusy: 1 }), session({ id: "s2" })], NOW)
+    expect(dominantActivity(summary)).toBe("waiting")
+    expect(statusBarIcon(summary)).toBe("circle-dashed")
+  })
+
+  it("keeps pendingBgTasks alone out of waiting (an amber dead end, not a wake-up)", () => {
+    const summary = summarizeLive([session({ pendingBgTasks: 2 })], NOW)
+    expect(summary.waiting).toBe(0)
+    expect(summary.parkedBg).toBe(1)
+  })
+})
+
 describe("buildStatusText", () => {
   it("says idle when nothing is happening — the whole point", () => {
     const summary = summarizeLive([session(), session({ id: "s2" })], NOW)
@@ -113,7 +154,7 @@ describe("buildStatusText", () => {
   it("puts what needs a human first, ahead of everything else", () => {
     const summary = summarizeLive(
       [
-        session({ awaitingInput: true }),
+        session({ ...ASKING }),
         working({ id: "s2" }),
         session({ id: "s3" }),
         working({ id: "s4", lastActivityAt: new Date(NOW - STALL_AFTER_MS - 1).toISOString() }),
@@ -125,10 +166,10 @@ describe("buildStatusText", () => {
   })
 
   it("agrees with itself on plurals", () => {
-    const one = summarizeLive([session({ awaitingInput: true })], NOW)
+    const one = summarizeLive([session({ ...ASKING })], NOW)
     expect(buildStatusCounts(one)).toBe("1 needs you")
     const two = summarizeLive(
-      [session({ awaitingInput: true }), session({ id: "s2", awaitingInput: true })],
+      [session({ ...ASKING }), session({ id: "s2", ...ASKING })],
       NOW,
     )
     expect(buildStatusCounts(two)).toBe("2 need you")
@@ -248,7 +289,7 @@ describe("statusBarIcon", () => {
         summarizeLive([working({ lastActivityAt: new Date(NOW - STALL_AFTER_MS - 1).toISOString() })], NOW),
       ),
     ).toBe("warning")
-    expect(statusBarIcon(summarizeLive([session({ awaitingInput: true })], NOW))).toBe("question")
+    expect(statusBarIcon(summarizeLive([session({ ...ASKING })], NOW))).toBe("question")
   })
 
   it("ranks needs-you over stuck over working over idle", () => {
@@ -257,7 +298,7 @@ describe("statusBarIcon", () => {
         session(),
         working({ id: "s2" }),
         working({ id: "s3", lastActivityAt: new Date(NOW - STALL_AFTER_MS - 1).toISOString() }),
-        session({ id: "s4", awaitingInput: true }),
+        session({ id: "s4", ...ASKING }),
       ],
       NOW,
     )
