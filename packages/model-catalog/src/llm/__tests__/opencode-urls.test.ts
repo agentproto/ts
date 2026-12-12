@@ -11,6 +11,9 @@ const SNAPSHOTS = join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".."
 const apiOf = (file: string, provider: string): string =>
   (JSON.parse(readFileSync(join(SNAPSHOTS, file), "utf8")) as Record<string, { api: string }>)[provider]!.api
 
+// Neither URL is marked as "the one that works". Observed 2026-12-12: a keyed
+// chat completions call on /zen/v1 authenticated the key (HTTP 429
+// FreeUsageLimitError, no model served). /inference/openai/v1 was not called.
 describe("OpenCode endpoint URLs", () => {
   it("the pinned source still publishes the api we recorded (a move on their side shows here)", () => {
     expect(apiOf("llm-opencode-zen.json", "opencode")).toBe(OPENCODE_ENDPOINT_URLS.opencode.publishedApi)
