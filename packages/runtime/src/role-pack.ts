@@ -11,7 +11,7 @@
  * after the closing fence) becomes `disposition` verbatim.
  */
 
-import { parseBrowserMode } from "./browser-mount.js"
+import { parseBrowserMode } from "./browser/mount.js"
 import { parseContextFiles } from "./role-context-files.js"
 import type { DelegationPolicy, RoleProfile } from "./role.js"
 

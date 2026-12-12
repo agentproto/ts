@@ -13,7 +13,7 @@
  * brain hiccup can never take down an exit event.
  */
 
-import type { SessionEventBus } from "./session-event-bus.js"
+import type { SessionEventBus } from "../session-event-bus.js"
 import type { WorkspaceBrains } from "./workspace-brains.js"
 
 export interface WorkspaceBrainSubscriberOptions {

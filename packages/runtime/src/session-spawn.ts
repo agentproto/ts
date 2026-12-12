@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto"
 import { existsSync } from "node:fs"
 import { loadAdapterSpawnSandboxConfig, type SandboxMode } from "@agentproto/command-sandbox"
 import { adapterProviderField, effectiveAdapterProvider } from "./model-wire.js"
-import { trackWorktreeProvision } from "./process-stats.js"
+import { trackWorktreeProvision } from "./host/process-stats.js"
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, PARENT_SESSION_ID_ENV, APP_ID_ENV, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, CALLER_SESSION_ID_HEADER, type AgentSessionLike, type SessionsRegistry, type SessionDescriptor, type RestartPolicy } from "./sessions/contract.js"
 import {
   CLOUD_SESSION_META_FILE_ENV,
@@ -209,7 +209,7 @@ import {
   trackBrowserSession,
   type ResolveHeadlessBrowser,
   type SpawnBrowserMode,
-} from "./browser-mount.js"
+} from "./browser/mount.js"
 import {
   DEFAULT_ROLE_DEPTH_CUTOFF,
   resolveRole,
@@ -476,7 +476,7 @@ import {
   memoryStoreAt as defaultMemoryStoreAt,
   resolveMemoryStoreRoot,
   type AgentMemoryBinding,
-} from "./memory-stores.js"
+} from "./memory/stores.js"
 import {
   DEFAULT_MEMORY_DIGEST_MAX_CHARS,
   buildMemoryDigest,
@@ -484,7 +484,7 @@ import {
   decideMemoryInject,
   sessionAnchorTags,
   type NativeMemoryProjection,
-} from "./memory-digest.js"
+} from "./memory/digest.js"
 import { sessionMemoryScope } from "./caller-scope.js"
 import { stageSpawningCaller } from "./spawning-caller-context.js"
 

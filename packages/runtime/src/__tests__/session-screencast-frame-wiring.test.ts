@@ -24,7 +24,7 @@ import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.j
 import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createAppRegistry } from "../app-registry.js"
-import { createSessionScreencastReader } from "../session-screencast.js"
+import { createSessionScreencastReader } from "../browser/session-screencast.js"
 import { McpProxyRegistry } from "../mcp-proxy.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../app-link-token.js"
 import { initDataRoot } from "../app-data-markers.js"

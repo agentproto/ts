@@ -20,7 +20,7 @@
  * prompt instruction the model could rationalize past.
  */
 
-import type { SpawnBrowserMode } from "./browser-mount.js"
+import type { SpawnBrowserMode } from "./browser/mount.js"
 
 export type DelegationPolicy = "allow" | "deny"
 

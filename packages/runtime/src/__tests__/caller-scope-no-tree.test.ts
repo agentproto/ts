@@ -20,11 +20,11 @@ import { FilesMemoryStore, type MemoryDocument } from "@agentproto/memory"
 
 import { registerAppDataTools } from "../app-data.js"
 import { createAppRegistry } from "../app-registry.js"
-import { registerBrainTools } from "../brain-tools.js"
+import { registerBrainTools } from "../memory/brain-tools.js"
 import { CallerScopes, HOST_CALLER, type CallerScope } from "../caller-scope.js"
 import { registerFsTools } from "../fs-tools.js"
 import { createImportedCallGuard } from "../imported-call-gate.js"
-import { registerMemoryTools } from "../memory-tools.js"
+import { registerMemoryTools } from "../memory/tools.js"
 import { McpProxyRegistry } from "../mcp-proxy.js"
 import { FakeSessions } from "./caller-scope-fixture.js"
 

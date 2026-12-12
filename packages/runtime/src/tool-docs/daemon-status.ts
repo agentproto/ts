@@ -2,7 +2,7 @@ import { defineToolFamilyDoc } from "./types.js"
 
 /**
  * Sources: `daemon-health-tools.ts` (daemon_health), `session-tools.ts`
- * (host_load, usage_rollup), `host-load.ts` (report shape),
+ * (host_load, usage_rollup), `host/load.ts` (report shape),
  * `orchestration-tools.ts` and `activity-projection.ts` (activities_list),
  * `usage-rollup.ts` (rollup shape), `docs/cli/verbs/{host,usage,doctor}.md`.
  */

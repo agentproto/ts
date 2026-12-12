@@ -41,7 +41,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import { loadConfig } from "./config.js"
+import { loadConfig } from "../config.js"
 import {
   callBureauExtractText,
   callBureauScroll,
@@ -51,9 +51,9 @@ import {
   type BrowserBuiltinMode,
   type BrowserProxyCaller,
   type ProxiedBrowserToolName,
-} from "./browser-proxy.js"
-import { extractPageText, looksBlocked } from "./page-text.js"
-import { withBrowserObservers } from "./browser-observers.js"
+} from "./proxy.js"
+import { extractPageText, looksBlocked } from "../page-text.js"
+import { withBrowserObservers } from "./observers.js"
 
 // ── Minimal structural types (no dep on @agentproto/adapter-browser) ──────────
 // P4b: these serve the HTTP chrome-live routes (http-server.ts) and

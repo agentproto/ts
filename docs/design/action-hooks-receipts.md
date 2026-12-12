@@ -185,12 +185,12 @@ does not produce a second durable retirement.
 ### Workspace brain subscriber
 
 The subscriber listens for exits:
-`packages/runtime/src/workspace-brain-subscriber.ts:93` `      unsubscribe = bus.on("session:exited", onExit)`.
+`packages/runtime/src/memory/workspace-brain-subscriber.ts:93` `      unsubscribe = bus.on("session:exited", onExit)`.
 Its queue and debounce are in memory only:
-`packages/runtime/src/workspace-brain-subscriber.ts:40` `  const debounceMs = opts.debounceMs ?? 5_000`
-and `packages/runtime/src/workspace-brain-subscriber.ts:42` `  const pending = new Set<string>()`.
+`packages/runtime/src/memory/workspace-brain-subscriber.ts:40` `  const debounceMs = opts.debounceMs ?? 5_000`
+and `packages/runtime/src/memory/workspace-brain-subscriber.ts:42` `  const pending = new Set<string>()`.
 It calls `ingestSession` per exited session:
-`packages/runtime/src/workspace-brain-subscriber.ts:67` `        const result = await brains.getBrain(workspace).ingestSession(sessionId)`.
+`packages/runtime/src/memory/workspace-brain-subscriber.ts:67` `        const result = await brains.getBrain(workspace).ingestSession(sessionId)`.
 Ingestion is idempotent by session id. The pipeline reads the durable ledger and
 skips an already recorded session:
 `packages/workspace-brain/src/ingest-pipeline.ts:84` `    const existing = await state.read()`
@@ -208,9 +208,9 @@ the same deterministic chunk URIs with the same content. The subscriber's own
 pending queue is not durable, so a queued exit is lost on restart, but the
 ingest itself can be rediscovered from the persisted session row.
 The subscriber exposes no boot backlog pass, only `start`, `stop` and `flush`:
-`packages/runtime/src/workspace-brain-subscriber.ts:29` `  start(): void`,
-`packages/runtime/src/workspace-brain-subscriber.ts:31` `  stop(): void`,
-`packages/runtime/src/workspace-brain-subscriber.ts:33` `  flush(): void`.
+`packages/runtime/src/memory/workspace-brain-subscriber.ts:29` `  start(): void`,
+`packages/runtime/src/memory/workspace-brain-subscriber.ts:31` `  stop(): void`,
+`packages/runtime/src/memory/workspace-brain-subscriber.ts:33` `  flush(): void`.
 Ingest idempotency is therefore durable, but the trigger is not.
 
 ### Archive
@@ -617,7 +617,7 @@ Brain ingestion:
 - The durable fact is reconstructible from the session row: terminal status and
   `endedReason`, plus the derived `outcome` at boot.
 - The existing trigger is lost on restart because its queue is in memory at
-  `packages/runtime/src/workspace-brain-subscriber.ts:42` `  const pending = new Set<string>()`.
+  `packages/runtime/src/memory/workspace-brain-subscriber.ts:42` `  const pending = new Set<string>()`.
 - The target writes only the brain source documents and the ledger, both
   idempotent by session id.
 - The risk is a double trigger with the existing subscriber. Because ingestion

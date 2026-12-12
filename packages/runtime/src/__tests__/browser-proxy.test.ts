@@ -12,14 +12,14 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 
-import { registerBrowserTools } from "../browser-tools.js"
+import { registerBrowserTools } from "../browser/tools.js"
 import {
   LEGACY_BUILTIN_ON_WARNING,
   buildScrollExpression,
   isProxiedBrowserTool,
   resolveBrowserBuiltin,
   resolveBrowserProxyImport,
-} from "../browser-proxy.js"
+} from "../browser/proxy.js"
 import { builtinBrowserBundle, effectiveBundles, type Bundle } from "../bundles.js"
 import type { ImportedMcpsConfig } from "../mcp-imports.js"
 import type { ProxyCallContext, ProxyCallOutcome } from "../mcp-proxy.js"

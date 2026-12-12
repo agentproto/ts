@@ -25,7 +25,7 @@ import {
   carryMemoryMeta,
   decideMemoryInject,
   sessionAnchorTags,
-} from "../memory-digest.js"
+} from "../memory/digest.js"
 import { spawnAgentSession } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"

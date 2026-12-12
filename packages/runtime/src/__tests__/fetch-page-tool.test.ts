@@ -10,7 +10,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 
-import { registerBrowserTools } from "../browser-tools.js"
+import { registerBrowserTools } from "../browser/tools.js"
 
 async function makeClient() {
   const server = new McpServer({ name: "test-browser", version: "0.0.1" })

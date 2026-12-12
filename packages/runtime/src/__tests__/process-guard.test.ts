@@ -11,7 +11,7 @@ import {
   unlinkDaemonProcessRecord,
   daemonProcessRecordPath,
   type ProcessGroupRow,
-} from "../process-guard.js"
+} from "../host/process-guard.js"
 
 function benignError(): Error {
   const err = new Error("setTypeOfService EINVAL") as NodeJS.ErrnoException

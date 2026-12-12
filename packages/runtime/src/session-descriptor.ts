@@ -194,7 +194,7 @@ export interface SessionDescriptor {
    *  RSS, %CPU, process count, top commands by RSS - plus, at `stats:"full"`,
    *  every process. Ephemeral and opt-in (`session_list`/`agent_sessions_list`
    *  `stats`), never persisted; absent for a row with no live process. */
-  stats?: Omit<import("./process-stats.js").SessionResourceStats, "sessionId">
+  stats?: Omit<import("./host/process-stats.js").SessionResourceStats, "sessionId">
   /** Whether the LIVE agent session's transport to its adapter is still
    *  usable — `AgentCliRuntimeSession.isConnected()`, read at the same
    *  points and with the same ephemeral, never-persisted contract as

@@ -1,0 +1,18 @@
+{
+  "$comment": "Lot D3: the browser, memory and host-process clusters of packages/runtime/src move into browser/, memory/ and host/. host-registry.ts (device pairing) stays out. Regenerate from a fresh main with the script in the PR body.",
+  "package": "packages/runtime",
+  "moves": [
+    { "glob": "browser-*.ts", "to": "browser/", "stripPrefix": "browser-" },
+    { "from": "session-screencast.ts", "to": "browser/session-screencast.ts" },
+    { "glob": "memory-*.ts", "to": "memory/", "stripPrefix": "memory-" },
+    { "from": "brain-tools.ts", "to": "memory/brain-tools.ts" },
+    { "from": "brain-ingest-limits.ts", "to": "memory/brain-ingest-limits.ts" },
+    { "from": "workspace-brains.ts", "to": "memory/workspace-brains.ts" },
+    { "from": "workspace-brain-subscriber.ts", "to": "memory/workspace-brain-subscriber.ts" },
+    { "from": "host-load.ts", "to": "host/load.ts" },
+    { "from": "host-stop-process.ts", "to": "host/stop-process.ts" },
+    { "from": "process-stats.ts", "to": "host/process-stats.ts" },
+    { "from": "process-memory.ts", "to": "host/process-memory.ts" },
+    { "from": "process-guard.ts", "to": "host/process-guard.ts" }
+  ]
+}

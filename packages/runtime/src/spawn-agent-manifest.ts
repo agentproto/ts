@@ -27,7 +27,7 @@ import type { AgentAdapterResolver } from "./http-adapter-types.js"
 import { projectAgentToSpawn, type AgentProjectionCaps } from "./agent-projection.js"
 import { parseAgentClerkHook, type ClerkHookConfig } from "@agentproto/clerk"
 import { agentOnEnablesClerk } from "./action-hooks/clerk-on-entry.js"
-import { parseAgentMemoryBinding, type AgentMemoryBinding } from "./memory-stores.js"
+import { parseAgentMemoryBinding, type AgentMemoryBinding } from "./memory/stores.js"
 import { resolveManifestDelegatesTo, type ManifestDelegates } from "./delegation-gate.js"
 
 export interface AgentManifestRef {

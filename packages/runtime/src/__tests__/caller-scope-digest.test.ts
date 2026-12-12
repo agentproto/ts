@@ -22,7 +22,7 @@ vi.mock("../workspaces-config.js", async (importOriginal) => {
   return { ...actual, loadWorkspacesConfig: vi.fn(async () => wsConfigState.value) }
 })
 
-import { respawnMemoryProjection } from "../memory-digest.js"
+import { respawnMemoryProjection } from "../memory/digest.js"
 import { restartAgentSession } from "../session-restart-core.js"
 import { spawnAgentSession } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"

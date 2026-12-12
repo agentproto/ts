@@ -14,7 +14,7 @@
 
 import type { SessionCompletedEvent, SessionEvent } from "../session-event-bus.js"
 import { loadConfig } from "../config.js"
-import type { WorkspaceBrains } from "../workspace-brains.js"
+import type { WorkspaceBrains } from "../memory/workspace-brains.js"
 import type { ReactionBinding, ReactionTargetOutcome } from "./reaction-runner.js"
 
 export const BRAIN_INGEST_BINDING_ID = "builtin:brain-ingest"

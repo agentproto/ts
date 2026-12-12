@@ -14,8 +14,8 @@ import { FilesMemoryStore, type MemoryDocument } from "@agentproto/memory"
 import { restartAgentSession } from "../session-restart-core.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import { respawnMemoryProjection } from "../memory-digest.js"
-import { memoryCommitAllowed, resolveMemoryCaller } from "../memory-tools.js"
+import { respawnMemoryProjection } from "../memory/digest.js"
+import { memoryCommitAllowed, resolveMemoryCaller } from "../memory/tools.js"
 
 const NOW = new Date("2026-10-28T12:00:00.000Z")
 let root: string

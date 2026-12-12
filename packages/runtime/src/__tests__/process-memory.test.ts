@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { processTreeRss } from "../process-memory.js"
+import { processTreeRss } from "../host/process-memory.js"
 
 /** Canned `ps -A -o pid=,ppid=,rss=` output, macOS/Linux-shaped (leading
  *  whitespace on some columns, as real `ps` emits). */

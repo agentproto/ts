@@ -19,7 +19,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
-import { forgetLiveBrowserInstance, setLiveBrowserInstance } from "../browser-tools.js"
+import { forgetLiveBrowserInstance, setLiveBrowserInstance } from "../browser/tools.js"
 
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"

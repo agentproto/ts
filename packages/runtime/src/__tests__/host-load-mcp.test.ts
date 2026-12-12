@@ -12,7 +12,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
-import type { HostLoadReport, HostLoadService } from "../host-load.js"
+import type { HostLoadReport, HostLoadService } from "../host/load.js"
 
 const REPORT: HostLoadReport = {
   sampledAt: "2026-01-01T00:00:00.000Z",

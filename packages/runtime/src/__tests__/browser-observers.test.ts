@@ -10,14 +10,14 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 
-import { registerBrowserTools } from "../browser-tools.js"
+import { registerBrowserTools } from "../browser/tools.js"
 import {
   configureBrowserObservers,
   loadBrowserObserverModule,
   registerBrowserObserver,
   resetBrowserObservers,
   type BrowserObserver,
-} from "../browser-observers.js"
+} from "../browser/observers.js"
 
 // Attach/detach events came from the retired `start_browser`; P4b deletes
 // this seam once Orchestrator's recorder moves to Bureau. The per-call hooks

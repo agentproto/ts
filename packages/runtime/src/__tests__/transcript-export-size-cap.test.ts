@@ -15,10 +15,10 @@ import {
   DEFAULT_BRAIN_MAX_TRANSCRIPT_TEXT_BYTES,
   DEFAULT_BRAIN_MAX_INDEX_DOCS,
   resolveBrainIngestLimits,
-} from "../brain-ingest-limits.js"
+} from "../memory/brain-ingest-limits.js"
 import { CONVERSATION_STORES, type ConversationStore } from "../conversation-store.js"
 import { exportDaemonEventsSession } from "../transcript-export.js"
-import { readSessionForBrainWithLimits } from "../workspace-brains.js"
+import { readSessionForBrainWithLimits } from "../memory/workspace-brains.js"
 
 const SESSION_ID = "sess_size_cap"
 

@@ -48,8 +48,8 @@ import {
   type MemoryScope,
   type MemoryStore,
 } from "@agentproto/memory"
-import { CallerRefusedError, memoryScopeOf, type CallerScope } from "./caller-scope.js"
-import { SUPERVISOR_ROLE, mergeRoleRegistry } from "./role.js"
+import { CallerRefusedError, memoryScopeOf, type CallerScope } from "../caller-scope.js"
+import { SUPERVISOR_ROLE, mergeRoleRegistry } from "../role.js"
 
 export type MemoryCaller =
   | { kind: "operator" }

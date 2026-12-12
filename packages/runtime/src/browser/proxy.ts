@@ -34,8 +34,8 @@
  */
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
-import type { ProxyCallContext, ProxyCallOutcome } from "./mcp-proxy.js"
-import { extractPageText } from "./page-text.js"
+import type { ProxyCallContext, ProxyCallOutcome } from "../mcp-proxy.js"
+import { extractPageText } from "../page-text.js"
 
 export const BROWSER_PROXY_DEPRECATED =
   "Answered by Bureau through the daemon's deprecated browser_* relay. Next time call Bureau's own tool: " +

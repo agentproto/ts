@@ -1,8 +1,8 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `browser-tools.ts` (registration, schemas, `builtin` modes),
- * `browser-proxy.ts` (field mapping, refused and dropped fields, `notes`),
+ * Sources: `browser/tools.ts` (registration, schemas, `builtin` modes),
+ * `browser/proxy.ts` (field mapping, refused and dropped fields, `notes`),
  * `page-text.ts` (extraction, blocked detection).
  */
 export const browserToolDoc = defineToolFamilyDoc({

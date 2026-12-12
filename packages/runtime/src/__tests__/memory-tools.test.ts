@@ -21,7 +21,7 @@ import {
   registerMemoryTools,
   resolveMemoryCaller,
   type MemoryCaller,
-} from "../memory-tools.js"
+} from "../memory/tools.js"
 
 const OPERATOR: MemoryCaller = { kind: "operator" }
 const EXECUTOR: MemoryCaller = { kind: "session", id: "sess_exec", role: "executor" }

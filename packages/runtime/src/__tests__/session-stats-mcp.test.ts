@@ -19,7 +19,7 @@ import {
   createProvisionTracker,
   type HostInfo,
   type ProcRow,
-} from "../process-stats.js"
+} from "../host/process-stats.js"
 
 const HOST: HostInfo = {
   platform: "linux",
