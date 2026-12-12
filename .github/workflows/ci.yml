@@ -350,6 +350,15 @@ jobs:
           node --test scripts/lib/bundle-owners.test.mjs
           node scripts/check-public-deps.mjs
 
+      # Import-cycle ratchet of packages/runtime/src (TypeScript parser, value
+      # imports only): fails on a new value cycle or a bigger largest cycle
+      # than scripts/runtime-cycles-baseline.json. Also tests the file-move
+      # codemod (scripts/runtime-move.mjs) that keeps that baseline in step.
+      - name: Check runtime import cycles
+        run: |
+          node --test scripts/check-runtime-cycles.test.mjs scripts/runtime-move.test.mjs
+          node scripts/check-runtime-cycles.mjs
+
       # Guard the vendored copy of the AIP JSON Schemas (specs/resources/)
       # against drift from canonical. agentproto/agentproto is public, so CI
       # checks it out (shallow, main) into a directory inside the workspace
