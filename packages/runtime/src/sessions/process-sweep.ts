@@ -44,8 +44,8 @@ import { execFile, execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { descendantsOf } from "@agentproto/harness"
-import { parsePsTable, psArgs, type ProcRow } from "./process-stats.js"
-import { SESSION_ID_ENV } from "./session-env.js"
+import { parsePsTable, psArgs, type ProcRow } from "../process-stats.js"
+import { SESSION_ID_ENV } from "../session-env.js"
 
 /** One session to sweep. */
 export interface SessionSweepTarget {
@@ -478,4 +478,96 @@ export function formatSweepLog(result: SessionSweepResult): string | undefined {
     `[sessions] ${ids}: stopped ${result.signalled.length} leftover process(es), ` +
     `${result.killed.length} needed SIGKILL: ${list}`
   )
+}
+
+/** How long the ended-session sweep waits for an agent session's own
+ *  `close()` (protocol shutdown + harness tree-kill, 3 s grace) before it
+ *  looks for leftovers anyway. */
+const SWEEP_CLOSE_WAIT_MS = 10_000
+
+/** The slice of a registry runtime the sweeper reads. */
+interface SweepRuntime {
+  desc: { id: string; kind?: string; hostDetached?: boolean; endedAt?: string }
+  child?: { pid?: number; exitCode: number | null; signalCode: unknown } | undefined
+  pty?: { pid?: number } | undefined
+}
+
+export interface EndedSessionSweeperDeps<RT extends SweepRuntime> {
+  /** A box session runs remotely: nothing of it lives on this host. */
+  isBoxSession(rt: RT): boolean
+  /** The registry's `killChildIfSpawned`. */
+  killChild(rt: RT, signal: NodeJS.Signals): void
+  /** Append a line to the session's output. */
+  log(rt: RT, line: string): void
+}
+
+/**
+ * The registry's glue around the sweep, kept out of `sessions.ts` (frozen).
+ * `closing` wraps an agent session's `close()` promise, `killChild` replaces
+ * the bare child kill on an end path, `killChildAndCollect` + `flushSync`
+ * serve the shutdown. Every method is fire-and-forget and never throws.
+ */
+export function createEndedSessionSweeper<RT extends SweepRuntime>(deps: EndedSessionSweeperDeps<RT>) {
+  const pending = new Set<string>()
+
+  function targetFor(rt: RT): SessionSweepTarget | undefined {
+    if (rt.desc.kind === "external" || rt.desc.hostDetached === true || deps.isBoxSession(rt)) return undefined
+    const rootPids: number[] = []
+    const c = rt.child
+    if (c && typeof c.pid === "number" && c.pid > 0 && c.exitCode === null && c.signalCode === null) rootPids.push(c.pid)
+    if (rt.pty && typeof rt.pty.pid === "number" && rt.pty.pid > 0) rootPids.push(rt.pty.pid)
+    const endedAtMs = rt.desc.endedAt ? Date.parse(rt.desc.endedAt) : Number.NaN
+    return { sessionId: rt.desc.id, endedAtMs: Number.isFinite(endedAtMs) ? endedAtMs : Date.now(), rootPids }
+  }
+
+  function sweep(rt: RT, after?: Promise<unknown>): void {
+    const target = targetFor(rt)
+    if (!target) return
+    pending.add(rt.desc.id)
+    void (async () => {
+      if (after) {
+        await Promise.race([
+          after.catch(() => undefined),
+          new Promise(r => setTimeout(r, SWEEP_CLOSE_WAIT_MS).unref?.()),
+        ])
+      }
+      const line = formatSweepLog(await sweepSessionProcesses([target]))
+      if (!line) return
+      console.warn(line)
+      deps.log(rt, line)
+    })()
+      .catch(() => undefined)
+      .finally(() => pending.delete(rt.desc.id))
+  }
+
+  const syncTargets: SessionSweepTarget[] = []
+  return {
+    /** Wrap an agent session's `close()`: the sweep runs once it settles. */
+    closing<P extends Promise<unknown>>(rt: RT, closing: P): P {
+      sweep(rt, closing)
+      return closing
+    },
+    /** Signal the direct child; sweep now unless a `closing` sweep is queued. */
+    killChild(rt: RT, signal: NodeJS.Signals): void {
+      const queued = pending.has(rt.desc.id)
+      deps.killChild(rt, signal)
+      if (!queued) sweep(rt)
+    },
+    /** Shutdown: signal the child and remember the row for `flushSync`. */
+    killChildAndCollect(rt: RT, signal: NodeJS.Signals): void {
+      const target = targetFor(rt)
+      if (target) syncTargets.push(target)
+      deps.killChild(rt, signal)
+    },
+    /** Shutdown: sweep what the collected rows left behind, synchronously
+     *  (it can run from a Node `exit` handler). */
+    flushSync(): void {
+      try {
+        const line = formatSweepLog(sweepSessionProcessesSync(syncTargets.splice(0)))
+        if (line) console.warn(line)
+      } catch {
+        // best-effort, never block exiting
+      }
+    },
+  }
 }

@@ -19,7 +19,7 @@ import {
   selectSessionProcesses,
   sessionMarkerFrom,
   sweepEnvCandidates,
-} from "../session-process-sweep.js"
+} from "../sessions/process-sweep.js"
 
 const posix = process.platform !== "win32"
 
