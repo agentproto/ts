@@ -1,5 +1,11 @@
 # @agentproto/reach
 
+## 0.3.1
+
+### Patch Changes
+
+- 282c2f0: Docs sync with current behavior: the REACH README documents the `ordinal` envelope field and the `ordinal?` field on the webhook `close` body; the `@agentproto/secrets-broker-local` README documents `openSession`'s optional `secrets` name list and `allowHosts`.
+
 ## 0.3.0
 
 ### Minor Changes

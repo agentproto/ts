@@ -1,5 +1,12 @@
 # @agentproto/review
 
+## 1.0.5
+
+### Patch Changes
+
+- Updated dependencies [386d931]
+  - @agentproto/workflow@0.8.3
+
 ## 1.0.4
 
 ### Patch Changes

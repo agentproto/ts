@@ -1,5 +1,11 @@
 # @agentproto/voice-groq
 
+## 0.1.3
+
+### Patch Changes
+
+- @agentproto/voice@0.5.1
+
 ## 0.1.2
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @agentproto/adapter-claude-code-cloud
 
+## 0.3.19
+
+### Patch Changes
+
+- b6e4b06: Validate incoming cloud session event payloads with zod before mapping them to ACP updates, instead of casting them to the SDK message type. A malformed payload is now skipped rather than reaching the mapper.
+- Updated dependencies [4200dbc]
+- Updated dependencies [386d931]
+  - @agentproto/harness@4.5.3
+  - @agentproto/adapter-claude-sdk@0.7.49
+
 ## 0.3.18
 
 ### Patch Changes

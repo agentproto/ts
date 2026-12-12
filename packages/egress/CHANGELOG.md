@@ -1,5 +1,12 @@
 # @agentproto/egress
 
+## 0.1.29
+
+### Patch Changes
+
+- Updated dependencies [386d931]
+  - @agentproto/secrets@2.5.1
+
 ## 0.1.28
 
 ### Patch Changes

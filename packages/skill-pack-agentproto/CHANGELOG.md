@@ -1,5 +1,15 @@
 # @agentproto/skill-pack-agentproto
 
+## 0.12.0
+
+### Minor Changes
+
+- a234877: Add the `proactivity` conduct skill (keep promises, wait on events, close loops with proof, decide when to ask a human, find the next useful work) and the `ap-followups` primitive for the `followups` tool family.
+
+### Patch Changes
+
+- f8788c6: CI lane reference: the example config now shows `cliSource: "npm"` as the default and `workspace` as the opt-in for unpublished CLI fixes.
+
 ## 0.11.1
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @agentproto/voice-openai
 
+## 0.4.1
+
+### Patch Changes
+
+- @agentproto/voice@0.5.1
+
 ## 0.4.0
 
 ### Minor Changes

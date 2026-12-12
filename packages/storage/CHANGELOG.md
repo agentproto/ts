@@ -1,5 +1,15 @@
 # @agentproto/storage
 
+## 0.4.5
+
+### Patch Changes
+
+- 386d931: New `fromFrontmatter(schema, define)` helper in `@agentproto/manifest` (root export and the dependency-free `@agentproto/manifest/from-frontmatter` subpath). The doctype packages build their handle from a parsed manifest through it instead of repeating `manifest.frontmatter as unknown as <Definition>`, and `scaffold-aip` generates new packages the same way. No runtime change: the helper calls `define(manifest.frontmatter)` exactly as before.
+- Updated dependencies [386d931]
+- Updated dependencies [f60fb39]
+  - @agentproto/manifest@0.4.0
+  - @agentproto/policy@0.3.4
+
 ## 0.4.4
 
 ### Patch Changes
