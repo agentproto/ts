@@ -62,6 +62,31 @@
       "import": "./dist/util/credentials.mjs",
       "default": "./dist/util/credentials.mjs"
     },
+    "./daemon-tool-names": {
+      "types": "./dist/daemon-tool-names.d.ts",
+      "import": "./dist/daemon-tool-names.mjs",
+      "default": "./dist/daemon-tool-names.mjs"
+    },
+    "./cloudflare-tunnel-engine": {
+      "types": "./dist/cloudflare-tunnel-engine.d.ts",
+      "import": "./dist/cloudflare-tunnel-engine.mjs",
+      "default": "./dist/cloudflare-tunnel-engine.mjs"
+    },
+    "./app-install-offline": {
+      "types": "./dist/app-install-offline.d.ts",
+      "import": "./dist/app-install-offline.mjs",
+      "default": "./dist/app-install-offline.mjs"
+    },
+    "./app-data-plan": {
+      "types": "./dist/app-data-plan.d.ts",
+      "import": "./dist/app-data-plan.mjs",
+      "default": "./dist/app-data-plan.mjs"
+    },
+    "./decision": {
+      "types": "./dist/decision.d.ts",
+      "import": "./dist/decision.mjs",
+      "default": "./dist/decision.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -70,7 +95,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsup",
+    "build": "tsup && tsup --config tsup.surface.config.ts",
     "dev": "tsup --watch",
     "clean": "rm -rf dist",
     "check-types": "tsc --noEmit",
@@ -137,6 +162,7 @@
     "@agentproto/adapter-opencode": "workspace:*",
     "@agentproto/adapter-pi": "workspace:*",
     "@agentproto/agent-runtime": "workspace:*",
+    "@agentproto/decision": "workspace:*",
     "@agentproto/review": "workspace:*",
     "@agentproto/runtime": "workspace:*",
     "@agentproto/tooling": "workspace:*",

@@ -1917,6 +1917,9 @@ importers:
       '@agentproto/agent-runtime':
         specifier: workspace:*
         version: link:../agent-runtime
+      '@agentproto/decision':
+        specifier: workspace:*
+        version: link:../decision
       '@agentproto/review':
         specifier: workspace:*
         version: link:../review
