@@ -1,5 +1,11 @@
 # @agentproto/mcp-app-host
 
+## 0.2.4
+
+### Patch Changes
+
+- f60fb39: Remove stale `eslint-disable` comments. No linter is configured in this repo; behaviour is unchanged.
+
 ## 0.2.3
 
 ### Patch Changes

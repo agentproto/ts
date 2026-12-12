@@ -1,5 +1,13 @@
 # @agentproto/sandbox-e2b
 
+## 0.12.5
+
+### Patch Changes
+
+- f60fb39: Remove stale `eslint-disable` comments. No linter is configured in this repo; behaviour is unchanged.
+- Updated dependencies [386d931]
+  - @agentproto/sandbox@1.0.13
+
 ## 0.12.4
 
 ### Patch Changes

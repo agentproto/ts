@@ -1,5 +1,11 @@
 # @agentproto/adapter-browser-chromium
 
+## 0.2.13
+
+### Patch Changes
+
+- @agentproto/driver-browser@0.4.8
+
 ## 0.2.12
 
 ### Patch Changes

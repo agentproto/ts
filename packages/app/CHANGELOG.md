@@ -1,5 +1,23 @@
 # @agentproto/app-kit
 
+## 2.10.2
+
+### Patch Changes
+
+- Updated dependencies [30714bf]
+- Updated dependencies [386d931]
+- Updated dependencies [f60fb39]
+- Updated dependencies [eac371a]
+  - @agentproto/agent@0.7.0
+  - @agentproto/workflow@0.8.3
+  - @agentproto/workspace@2.0.5
+  - @agentproto/driver@0.4.8
+  - @agentproto/workflow-loader@0.2.13
+  - @agentproto/bridge@0.3.8
+  - @agentproto/tool@0.9.1
+  - @agentproto/driver-cli@0.3.8
+  - @agentproto/driver-http@0.3.4
+
 ## 2.10.1
 
 ### Patch Changes

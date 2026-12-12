@@ -1,5 +1,13 @@
 # @agentproto/workflow-loader
 
+## 0.2.13
+
+### Patch Changes
+
+- f60fb39: Remove stale `eslint-disable` comments. No linter is configured in this repo; behaviour is unchanged.
+- Updated dependencies [386d931]
+  - @agentproto/workflow@0.8.3
+
 ## 0.2.12
 
 ### Patch Changes

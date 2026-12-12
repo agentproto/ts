@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/model-host",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "@agentproto/model-host — experimental v0 contract for hosting and serving models on rented compute: wake / call / release, a closed list of typed errors, a transport interface (no keys), target and lease models, and a pure placement + fallback module. Provider-neutral: concrete providers live in separate drivers.",
   "keywords": [
     "agentproto",

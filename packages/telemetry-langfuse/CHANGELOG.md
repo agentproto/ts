@@ -1,5 +1,11 @@
 # @agentproto/telemetry-langfuse
 
+## 0.2.38
+
+### Patch Changes
+
+- @agentproto/eval@1.1.1
+
 ## 0.2.37
 
 ### Patch Changes

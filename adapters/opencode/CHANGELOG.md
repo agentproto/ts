@@ -1,5 +1,23 @@
 # @agentproto/adapter-opencode
 
+## 1.12.5
+
+### Patch Changes
+
+- 9b14e0b: `@agentproto/provider-kit` exports a typed `loadModule(spec, guard)` and a single `openSqlite()` for `node:sqlite`, replacing the per-adapter copies. The shared `WebSocketLike` now accepts the `ws` library and browser sockets directly, so callers no longer cast.
+
+  Type note: the `WebSocketLike` exported by `@agentproto/acp/tunnel` no longer declares `removeEventListener` (the adapter never called it), so a value typed as that interface can no longer call it.
+
+- Updated dependencies [ec159f9]
+- Updated dependencies [3852d25]
+- Updated dependencies [4200dbc]
+- Updated dependencies [386d931]
+- Updated dependencies [f2a780e]
+- Updated dependencies [9b14e0b]
+  - @agentproto/model-catalog@0.18.0
+  - @agentproto/provider-kit@0.8.0
+  - @agentproto/harness@4.5.3
+
 ## 1.12.4
 
 ### Patch Changes

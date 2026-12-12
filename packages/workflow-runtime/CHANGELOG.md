@@ -1,5 +1,27 @@
 # @agentproto/workflow-runtime
 
+## 0.23.0
+
+### Minor Changes
+
+- 4d6b4c5: Repo maintenance survives restarts, partial failures and stale clones.
+
+  - `branch_gc` without `base` fetches the remote first, then compares against its default branch (`origin/HEAD`, else an existing `origin/main` or `origin/master`); a repo with none fails with a clear `no base` reason (`BranchGcBaseUnresolvedError`) instead of a raw `rev-parse` error.
+  - `branch_gc` holds every `remote` ref (`stale-remote-refs`) when the base remote's fetch failed, or was skipped (new `fetch: false` / `--no-fetch`) and FETCH_HEAD records no fetch of that remote within `maxFetchAgeHours` (default 24, also `--max-fetch-age-hours`). The plan reports it in `remoteFreshness`, and apply re-checks it before any upstream delete.
+  - The `maintain` workflow keeps going when the branch or checkpoint plan fails (e.g. a refused `ls-remote origin`): the worktree gc and the report still run, the dependent verify/apply calls are skipped, and the report opens with a "Partial failures" section (also the run output's `failures`).
+  - Workflows can set `resumeOnRestart: true`; the runner retries a run of such a workflow that a daemon restart interrupted at the next boot (completed steps replay from the journal). `maintain` opts in.
+
+### Patch Changes
+
+- f60fb39: Remove stale `eslint-disable` comments. No linter is configured in this repo; behaviour is unchanged.
+- d16db37: Type the step lists in `compileWorkflow` with the AIP-15 `Step` union instead of `any` casts. No behavior change.
+- Updated dependencies [386d931]
+- Updated dependencies [f60fb39]
+  - @agentproto/workflow@0.8.3
+  - @agentproto/corpus@1.0.7
+  - @agentproto/driver@0.4.8
+  - @agentproto/tool@0.9.1
+
 ## 0.22.0
 
 ### Minor Changes

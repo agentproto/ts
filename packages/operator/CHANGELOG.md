@@ -1,5 +1,24 @@
 # @agentproto/operator
 
+## 1.2.0
+
+### Minor Changes
+
+- 30714bf: AGENT manifests accept the optional `behaviors` map from the AIP-42 draft (2026-12-11 amendment): a map from the spec id of an AIP that defines a per-agent behaviour to that behaviour's block. An operator carries the field by reference to the AGENT schema, passes it through `defineOperator`, and `resolveOperator` merges it by key over a base agent's, the operator's block winning.
+
+### Patch Changes
+
+- Updated dependencies [30714bf]
+- Updated dependencies [386d931]
+- Updated dependencies [f60fb39]
+  - @agentproto/agent@0.7.0
+  - @agentproto/identity@0.3.3
+  - @agentproto/manifest@0.4.0
+  - @agentproto/persona@0.2.3
+  - @agentproto/policy@0.3.4
+  - @agentproto/role@0.3.5
+  - @agentproto/skill@0.4.4
+
 ## 1.1.4
 
 ### Patch Changes

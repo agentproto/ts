@@ -1,5 +1,92 @@
 # @agentproto/cli
 
+## 1.45.0
+
+### Minor Changes
+
+- ae89f12: New subpaths `@agentproto/cli/daemon-tool-names`, `/cloudflare-tunnel-engine`, `/app-install-offline`,
+  `/app-data-plan` and `/decision` (`decide`, `parseDecisionPolicy`). They re-export the matching runtime
+  entry points and the decision primitive, with self-contained type declarations, so a consumer of these
+  no longer needs a direct `@agentproto/runtime` dependency. The runtime subpaths are unchanged.
+- 13c8a86: The `sessions` table now reads the shared session status classifier. Output changes: a session with passive waits shows `◐` and a `waits: <label> +N` suffix, an idle session flagged as awaiting input shows `?` and `idle-awaiting`, a session with pending background tasks and no wake-up path shows `◌` and `bg-unwatched`, a silent turn shows `stalled`, and the table ends with a totals line computed by `countSessions`.
+- c36f4ef: `agentproto mcp-bridge --ensure-daemon` and `agentproto mcp-app <appId> --ensure-daemon`: launch `agentproto daemon start` once (detached, file lock, no second daemon on a healthy port) when `GET /health` fails; `mcp-app` waits up to 20 s at the first tool call, then returns a clear error.
+- ad4c471: Repo maintenance and session gc, three changes:
+
+  - `maintain_run` takes `models` (`review.small` / `review.large` -> model or `{ model, profile? }`) and `agentproto maintain` takes `--review-model-small`, `--review-model-large` and `--review-profile`: the reviewer models go in at the workflow's `input` layer, so they win over a repo's `agentproto.json` `models` pin. When such a pin (or the daemon config `models`) masks a requested `reviewPreset`, `model_roles` returns `presetShadowed`, `maintain_run` lists it per repo, the CLI prints it and the run's report says so. The maintain workflow gains `reviewProfileSmall` / `reviewProfileLarge` inputs.
+  - `workflow_run_file` takes `concurrencyGroup` + `concurrencyLimit`: runs over the cap are created at once with the new run status `queued` and start oldest first as running ones end (cancellable; a daemon restart fails them). Every maintain run uses the `maintain` group with config `maintain.concurrency` (default 2), so `maintain_run { all: true }` no longer starts every repo at once.
+  - `session_gc` takes `wait: false` / `waitMs` and answers with a `jobId`, polled with the new `session_gc_status`. Archive mode no longer re-archives rows that are already archived.
+
+- 4d6b4c5: Repo maintenance survives restarts, partial failures and stale clones.
+
+  - `branch_gc` without `base` fetches the remote first, then compares against its default branch (`origin/HEAD`, else an existing `origin/main` or `origin/master`); a repo with none fails with a clear `no base` reason (`BranchGcBaseUnresolvedError`) instead of a raw `rev-parse` error.
+  - `branch_gc` holds every `remote` ref (`stale-remote-refs`) when the base remote's fetch failed, or was skipped (new `fetch: false` / `--no-fetch`) and FETCH_HEAD records no fetch of that remote within `maxFetchAgeHours` (default 24, also `--max-fetch-age-hours`). The plan reports it in `remoteFreshness`, and apply re-checks it before any upstream delete.
+  - The `maintain` workflow keeps going when the branch or checkpoint plan fails (e.g. a refused `ls-remote origin`): the worktree gc and the report still run, the dependent verify/apply calls are skipped, and the report opens with a "Partial failures" section (also the run output's `failures`).
+  - Workflows can set `resumeOnRestart: true`; the runner retries a run of such a workflow that a daemon restart interrupted at the next boot (completed steps replay from the journal). `maintain` opts in.
+
+### Patch Changes
+
+- 2e32e63: Command guard: heavy local commands now queue on host health and machine-wide slots instead of only being refused.
+
+  - Host health in the shim: besides the host guard marker and the 1-minute load, memory exhaustion (swap and available RAM both past `HOST_MEM_PRESSURE_LIMITS`, the limits `agentproto host health` grades `mem pressure` CRIT on) counts as saturated. The shim measures it itself with the parsers `host_load` uses (`hostMemoryParsers`), and fails open.
+  - Queue: in `active` mode a heavy command on a saturated host, or with every slot taken, waits (one stderr line naming the reason and the holders), re-checking health, up to the max wait, then exits 1. N slots machine-wide through the same crash-safe lock `pnpm gate` uses (`machine-slots.mjs`). Settings: `AGENTPROTO_COMMAND_GUARD_SLOTS` / file `slots` (default 2), `AGENTPROTO_COMMAND_GUARD_MAX_WAIT` / file `max-wait` (seconds, default 480). The journal records the slot, wait seconds, swap and RAM.
+  - Coverage: shims for `npx`, `turbo`, `tsup`, `tsc` and `vitest` besides `pnpm`, `npm`, `yarn`, including `npx` / `pnpm exec` / `pnpm dlx` forms. Scoped work stays light. A command under an admitted one passes without a slot, by env marker or by an ancestor that holds a slot (turbo strict env).
+  - Worktree `depsCmd` and `setup` hooks launched by the daemon run with the command guard PATH and the session id (`commandGuardHookEnv`; new `env` on the provision request and the provision context).
+  - Fix: the shim never picks a `*/.agentproto/heavy-gate/bin` entry as the real binary (that shim hands back to the guard, so the two exec each other forever). In tests, `ensureCommandGuardShims` refuses to write outside a temp dir.
+
+- d03e8db: `agentproto maintain --all` and `maintain_run`: keep one checkout per `origin` (normalised to `host/owner/repo`, SSH aliases folded). A named repo wins, then a registered workspace, then the most recent `FETCH_HEAD`; the other clones are listed in `skipped` as `clone-of:<repo>` instead of being reviewed (and applied) from stale remote refs.
+- e5163eb: Pairing: standing rendezvous sockets now send a keepalive ping (a socket that misses two pongs is terminated and re-dialed), a socket the broker closes on arrival (`token_in_use`) is logged, and `agentproto pair reconnect` (`POST /pairings/reconnect`) re-dials the loops of offline pairings without restarting the daemon.
+- f60fb39: Remove stale `eslint-disable` comments. No linter is configured in this repo; behaviour is unchanged.
+- 0097ac5: `sessions restart` types its descriptor input as the slice it reads instead of casting a placeholder to a full session descriptor. No behavior change.
+- 7dd0eec: Internal: the account, profile, quota and usage modules of the runtime move into an `accounts/` folder. Files are moved, imports repointed, behaviour unchanged.
+- 7e0840e: Rename the official session-chat app to `@agentproto/session-chat` ("Control Center") with a transition that keeps `@agentik/session-chat` accepted. A small `RENAMED_APPS` table (old id to new id, with `canonicalAppId`, `appIdAliases`, `isSameApp`, `resolveInstalledAppId`) is exported by `@agentproto/apps` and re-exported by the runtime. `/apps/<either id>/ui` (and its assets, manifest, icons and tool-call route) serve the installed app whichever id it is installed under, and an AIP-53 link token minted for one id is accepted for the other, and for nothing wider. The "is the Control Center installed" checks (remote phone link, agent_start launch card, builtin panel, onboarding, VS Code) accept both ids. Catalog entries gain an optional `replaces` (one id or a list): `app_updates` offers the entry to an app installed under a replaced id (the update carries `replacedBy`), `app_catalog` lists the field, and `catalog verify` checks it.
+- 3ca5f29: Unify session status classification in a pure, browser-safe module. New subpath `@agentproto/runtime/session-status` exports `fineStatusFor` (14 fine statuses), `presenceOf`, `sectionOf`, `presenceFor`, `countSessions`, `deriveChildrenBusy`, `FINE_STATUS_RANK`, `busierFineStatus`, `isOlderThan` and `isOutcomeCompleted`, with no `node:` imports. `session-presence` becomes a facade over it (same exports plus `resolveAttentionDelaySec`).
+
+  Behaviour changes in `presenceFor` (and so in the CLI sessions table and the editor tree): `awaitingInput` without a derived question reads quiet (a held permission stays attention); `pendingBgTasks` alone reads quiet instead of tending; live `backgroundTasks`, a non-empty `waitingOn` with a target or deadline, and an idle session with `watchers` read tending; a busy session with `stalledSinceMs` (or silent for 10 minutes with nothing pending) reads attention; a `running` row with `processAlive: false` reads attention.
+
+  The CLI sessions table now derives its presence input type from the runtime `SessionStatusInput`, so every field the classifier reads is part of its contract (type-only change).
+
+- 9b14e0b: `@agentproto/provider-kit` exports a typed `loadModule(spec, guard)` and a single `openSqlite()` for `node:sqlite`, replacing the per-adapter copies. The shared `WebSocketLike` now accepts the `ws` library and browser sockets directly, so callers no longer cast.
+
+  Type note: the `WebSocketLike` exported by `@agentproto/acp/tunnel` no longer declares `removeEventListener` (the adapter never called it), so a value typed as that interface can no longer call it.
+
+- 6b2ec6a: `worktree_gc` plans finish on large repos. The precious-ignored mtime walk no longer follows symlinks, skips artifact directories and caps the entries it visits; `planGc` classifies each worktree under a deadline (`worktreeTimeoutMs`, default 180 s) that kills its git/gh children, and a worktree that times out or errors is planned `hold` with `holdReason: "classify-failed"` and the reason in `holdDetail`. `gh` calls, GitHub REST requests and PR-head fetches now time out. `worktree_gc_status` and `GET /worktrees/gc/jobs/:id` report `progress` (`done`/`total`) while a job runs.
+- Updated dependencies [ec159f9]
+- Updated dependencies [2e32e63]
+- Updated dependencies [3852d25]
+- Updated dependencies [50bf215]
+- Updated dependencies [4200dbc]
+- Updated dependencies [ad4c471]
+- Updated dependencies [7d659d2]
+- Updated dependencies [4d6b4c5]
+- Updated dependencies [386d931]
+- Updated dependencies [f2a780e]
+- Updated dependencies [e5163eb]
+- Updated dependencies [f60fb39]
+- Updated dependencies [7e0840e]
+- Updated dependencies [9b14e0b]
+- Updated dependencies [eac371a]
+- Updated dependencies [6b2ec6a]
+  - @agentproto/model-catalog@0.18.0
+  - @agentproto/worktree@0.26.0
+  - @agentproto/apps@0.30.0
+  - @agentproto/provider-kit@0.8.0
+  - @agentproto/inference-endpoint@1.0.16
+  - @agentproto/harness@4.5.3
+  - @agentproto/acp@0.17.2
+  - @agentproto/secrets@2.5.1
+  - @agentproto/workspace@2.0.5
+  - @agentproto/pairing-host@0.6.4
+  - @agentproto/app-client@0.7.2
+  - @agentproto/driver@0.4.8
+  - @agentproto/sandbox-e2b@0.12.5
+  - @agentproto/workflow-loader@0.2.13
+  - @agentproto/app@2.10.2
+  - @agentproto/adapter-browser@0.9.10
+  - @agentproto/sentinel@0.9.2
+  - @agentproto/sandbox-box@0.2.54
+  - @agentproto/sandbox-computer@0.9.4
+  - @agentproto/sandbox-instabox@0.2.21
+
 ## 1.44.2
 
 ### Patch Changes

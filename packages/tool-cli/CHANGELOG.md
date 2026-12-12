@@ -1,5 +1,13 @@
 # @agentproto/tool-cli
 
+## 0.2.19
+
+### Patch Changes
+
+- Updated dependencies [f60fb39]
+  - @agentproto/driver@0.4.8
+  - @agentproto/tool@0.9.1
+
 ## 0.2.18
 
 ### Patch Changes

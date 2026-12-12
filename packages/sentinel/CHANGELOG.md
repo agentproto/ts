@@ -1,5 +1,13 @@
 # @agentproto/sentinel
 
+## 0.9.2
+
+### Patch Changes
+
+- Updated dependencies [3852d25]
+- Updated dependencies [9b14e0b]
+  - @agentproto/provider-kit@0.8.0
+
 ## 0.9.1
 
 ### Patch Changes

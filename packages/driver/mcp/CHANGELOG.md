@@ -1,5 +1,13 @@
 # @agentproto/driver-mcp
 
+## 0.2.8
+
+### Patch Changes
+
+- Updated dependencies [f60fb39]
+  - @agentproto/driver@0.4.8
+  - @agentproto/tool@0.9.1
+
 ## 0.2.7
 
 ### Patch Changes
