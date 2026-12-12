@@ -35,6 +35,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { NotificationSchema, ToolListChangedNotificationSchema, type ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
 import { APP_EVENT_NOTIFICATION_METHOD } from "./app-events.js"
+import { flattenLeafTypeUnions } from "./mcp/tool-schema.js"
 import {
   DEFAULT_TOOL_CACHE_TTL_MS,
   DEAD_CONNECTION_RE,
@@ -716,7 +717,10 @@ function toDescriptor(tool: {
   return {
     name: tool.name,
     ...(tool.description ? { description: tool.description } : {}),
-    ...(tool.inputSchema ? { inputSchema: tool.inputSchema } : {}),
+    // Flatten provable leaf anyOf/oneOf property unions: a client like
+    // Antigravity's `agy` drops such a property, leaving the tool visible but
+    // not callable (agentpush `to`/`cc`/`bcc`). See `mcp/tool-schema.ts`.
+    ...(tool.inputSchema ? { inputSchema: flattenLeafTypeUnions(tool.inputSchema) } : {}),
     ...(tool._meta ? { _meta: tool._meta } : {}),
   }
 }

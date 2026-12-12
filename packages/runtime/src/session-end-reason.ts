@@ -86,7 +86,7 @@ export function isKnownSessionEndReason(reason: string | undefined): reason is S
 // hosted plans (e.g. opencode Go) phrase the same cap as "Go usage limit exceeded"
 // (AI_APICallError on its stderr stream).
 const PROVIDER_LIMIT_ERROR_RE =
-  /\bhit your (?:session|usage|weekly(?: usage)?) limit\b|\b(?:weekly )?usage limit (?:exceeded|reached)\b|\bweekly limit (?:exceeded|reached)\b/i
+  /\bhit your (?:session|usage|weekly(?: usage)?) limit\b|\b(?:weekly )?usage limit (?:exceeded|reached)\b|\bweekly limit (?:exceeded|reached)\b|\b(?:out of|no) (?:credits?|funds)(?: left| remaining)?\b|\badd credits\b[^.]{0,40}\bcontinue\b|\binsufficient (?:credits?|funds|balance)\b|\bcredit balance (?:is )?(?:too low|exhausted|zero)\b/i
 
 /**
  * Classify a driver-reported error message as a provider/subscription

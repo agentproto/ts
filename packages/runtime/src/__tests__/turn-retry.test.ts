@@ -67,6 +67,9 @@ describe("classifyTurnError", () => {
     // Real opencode Go refusal of 2026-11-14 (providerID=opencode-go, org id elided): the wallet is empty.
     ["AI_APICallError: Insufficient balance. Top up at https://opencode.ai/console/org_X/billing?credits=1.", "usage-limit"],
     ["Your credit balance is too low to access the Anthropic API", "usage-limit"],
+    // codex-acp on an exhausted ChatGPT workspace (the turn itself fails with a
+    // bare "Internal error"; `providerLimitFromTurnText` recovers this line).
+    ["Your workspace is out of credits. Add credits to continue.", "usage-limit"],
     // Real opencode Go plan-window cap of 2026-11-14/15 (already a usage cap, with its reset time).
     ["AI_APICallError: OpenCode Go usage limit reached (weekly, resets in 1d 9h). To keep going now, turn on Extra Usage or upgrade to Go Plus at https://opencode.ai/console/org_X/go.", "usage-limit"],
     // A rejected key stays auth: the account is broken, not spent.
