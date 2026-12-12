@@ -1,0 +1,133 @@
+/**
+ * Unit tests for the command guard classifier and the shared memory parsers.
+ * The shim embeds the same functions (see command-guard-shim.test.ts for the
+ * end-to-end runs).
+ */
+
+import { describe, expect, it } from "vitest"
+import * as fs from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import * as path from "node:path"
+import { join } from "node:path"
+
+import { commandGuardClassifier } from "../command-guard/classify.js"
+import { HOST_MEM_PRESSURE_LIMITS, hostMemoryParsers } from "../command-guard/memory-probe.js"
+import { parseSwapUsage } from "../host-load.js"
+
+const c = commandGuardClassifier(fs, path)
+const NO_REPO = tmpdir()
+const kind = (name: string, ...argv: string[]): string => c.classify(name, argv, NO_REPO).kind
+
+describe("commandGuardClassifier", () => {
+  it.each([
+    ["pnpm", ["build"], "build"],
+    ["pnpm", ["install"], "install"],
+    ["pnpm", ["-r", "--filter", "x", "test"], "test"],
+    ["pnpm", ["--filter=./packages/**", "check-types"], "check-types"],
+    ["pnpm", ["turbo", "run", "build"], "turbo"],
+    ["pnpm", ["exec", "tsc", "-p", "."], "tsc"],
+    ["pnpm", ["dlx", "tsup"], "build"],
+    ["npm", ["exec", "--", "vitest", "run"], "test"],
+    ["npx", ["--yes", "turbo@2", "run", "test"], "turbo"],
+    ["turbo", ["run", "build", "--concurrency", "4"], "turbo"],
+    ["turbo", ["build", "--affected"], "turbo"],
+    ["tsup", ["--format", "esm"], "build"],
+    ["tsc", [], "tsc"],
+    ["tsc", ["--build", "tsconfig.json"], "tsc"],
+    ["vitest", [], "test"],
+    ["vitest", ["run", "--reporter", "dot"], "test"],
+    ["pnpm", ["typecheck"], "typecheck"],
+    ["pnpm", ["run", "type-check"], "type-check"],
+  ])("%s %j is heavy (%s)", (name, argv, expected) => {
+    expect(kind(name, ...argv)).toBe(expected)
+  })
+
+  it.each([
+    ["pnpm", ["--filter", "@acme/x", "build"]],
+    ["pnpm", ["--filter", "x", "turbo", "run", "build"]],
+    ["pnpm", ["test", "src/a.test.ts"]],
+    ["turbo", ["run", "build", "-F", "@acme/x"]],
+    ["tsc", ["src/a.ts", "src/b.ts"]],
+    ["vitest", ["run", "src/a.test.ts"]],
+    ["vitest", ["related", "src/a.ts"]],
+    ["vitest", ["run", "--project", "unit"]],
+  ])("%s %j is targeted", (name, argv) => {
+    expect(kind(name, ...argv)).toBe("targeted")
+  })
+
+  it.each([
+    ["pnpm", ["lint"]],
+    ["pnpm", ["--version"]],
+    ["npx", ["prettier", "--check", "."]],
+    ["turbo", ["run", "lint"]],
+    ["turbo", ["--version"]],
+    ["tsup", ["--watch"]],
+    ["tsc", ["--watch"]],
+    ["vitest", ["watch"]],
+    ["vitest", ["--help"]],
+  ])("%s %j is not judged", (name, argv) => {
+    expect(kind(name, ...argv)).toBe("none")
+  })
+
+  it("does not judge a bare vitest in an interactive terminal (watch by default), but does judge vitest run", () => {
+    expect(c.classify("vitest", [], NO_REPO, { watchDefault: true }).kind).toBe("none")
+    expect(c.classify("vitest", ["run"], NO_REPO, { watchDefault: true }).kind).toBe("test")
+    expect(c.classify("vitest", [], NO_REPO).kind).toBe("test")
+  })
+
+  it("scopes turbo to the package when run below the repo root", () => {
+    const root = mkdtempSync(join(tmpdir(), "cg-classify-"))
+    try {
+      mkdirSync(join(root, "packages", "x"), { recursive: true })
+      writeFileSync(join(root, "turbo.json"), "{}")
+      expect(c.classify("turbo", ["run", "build"], join(root, "packages", "x")).kind).toBe("targeted")
+      expect(c.classify("turbo", ["run", "build"], root).kind).toBe("turbo")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("references nothing outside its own body (the shim embeds its source)", () => {
+    const standalone = new Function(`return (${commandGuardClassifier.toString()})`)() as typeof commandGuardClassifier
+    expect(standalone(fs, path).classify("tsc", ["-p", "."], NO_REPO).kind).toBe("tsc")
+  })
+})
+
+describe("hostMemoryParsers", () => {
+  const p = hostMemoryParsers()
+
+  it("parses sysctl vm.swapusage with or without its key prefix", () => {
+    const bare = "total = 7168.00M  used = 6144.00M  free = 1024.00M  (encrypted)"
+    expect(p.swapUsage(bare)).toEqual({ totalBytes: 7168 * 1024 ** 2, usedBytes: 6144 * 1024 ** 2 })
+    expect(p.swapUsage(`vm.swapusage: ${bare}`)).toEqual(p.swapUsage(bare))
+    expect(parseSwapUsage(bare)?.percent).toBe(85.7)
+  })
+
+  it("parses vm_stat available pages", () => {
+    const text = [
+      "Mach Virtual Memory Statistics: (page size of 16384 bytes)",
+      "Pages free:                               10.",
+      "Pages inactive:                           20.",
+      "Pages speculative:                         5.",
+      "Pages purgeable:                           5.",
+    ].join("\n")
+    expect(p.vmStatAvailable(text)).toBe(40 * 16384)
+  })
+
+  it("parses /proc/meminfo", () => {
+    const text = "MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 300 kB\nCached: 50 kB\nSwapTotal: 200 kB\nSwapFree: 50 kB\n"
+    expect(p.meminfo(text)).toMatchObject({ totalBytes: 1000 * 1024, availableBytes: 300 * 1024, swapTotalBytes: 200 * 1024, swapUsedBytes: 150 * 1024 })
+  })
+
+  it("calls memory exhausted only when swap and RAM are both past the limits", () => {
+    expect(p.memoryExhausted(96, 3, HOST_MEM_PRESSURE_LIMITS)).toBe(true)
+    expect(p.memoryExhausted(96, 40, HOST_MEM_PRESSURE_LIMITS)).toBe(false)
+    expect(p.memoryExhausted(50, 3, HOST_MEM_PRESSURE_LIMITS)).toBe(false)
+  })
+
+  it("references nothing outside its own body (the shim embeds its source)", () => {
+    const standalone = new Function(`return (${hostMemoryParsers.toString()})`)() as typeof hostMemoryParsers
+    expect(standalone().sizeToBytes("2G")).toBe(2 * 1024 ** 3)
+  })
+})

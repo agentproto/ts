@@ -1113,7 +1113,7 @@ export type {
 export {
   DEFAULT_HOST_LOAD_BUDGET_MS,
   DEFAULT_HOST_LOAD_THRESHOLDS,
-  buildHostLoadReport,
+  HOST_MEM_PRESSURE_LIMITS, buildHostLoadReport,
   collectHostSample,
   computeHostWarnings,
   createDefaultHostProbes,

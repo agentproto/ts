@@ -529,6 +529,7 @@ export function makeWorktreeProvisioner(configPath?: string): WorktreeProvisione
         ...(req.signal !== undefined ? { signal: req.signal } : {}),
         ...(req.onProgress !== undefined ? { onProgress: req.onProgress } : {}),
         ...(req.onOutput !== undefined ? { onOutput: req.onOutput } : {}),
+        ...(req.env !== undefined ? { env: req.env } : {}),
         stallTimeoutMs: bounds.stallTimeoutMs,
         maxMs: bounds.maxMs,
       },

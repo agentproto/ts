@@ -34,6 +34,10 @@ import { freemem, loadavg, totalmem, cpus } from "node:os"
 import { basename } from "node:path"
 import { z } from "zod"
 
+import { hostMemoryParsers } from "./command-guard/memory-probe.js"
+
+const MEMORY_PARSERS = hostMemoryParsers()
+
 // ── process table ───────────────────────────────────────────────────
 
 /** One row of the host process table. */
@@ -727,14 +731,7 @@ export function parseMeminfoAvailable(text: string): number | undefined {
  *  purgeable pages) - `os.freemem()` there counts only never-touched pages and
  *  reads misleadingly small. */
 export function parseVmStatAvailable(text: string): number | undefined {
-  const size = /page size of (\d+) bytes/.exec(text)
-  if (!size) return undefined
-  const pages = (label: string): number => {
-    const m = new RegExp(`^Pages ${label}:\\s+(\\d+)`, "m").exec(text)
-    return m ? Number(m[1]) : 0
-  }
-  const total = pages("free") + pages("inactive") + pages("speculative") + pages("purgeable")
-  return total * Number(size[1])
+  return MEMORY_PARSERS.vmStatAvailable(text)
 }
 
 function execText(cmd: string, args: string[]): Promise<string> {

@@ -138,6 +138,10 @@ export interface WorktreeProvisionRequest {
    *  provisioner resolves env / config / defaults. */
   stallTimeoutMs?: number
   maxMs?: number
+  /** Extra env for the `depsCmd` / `setup` hooks the provisioner runs, layered
+   *  over its own. The daemon passes the command guard PATH and the session id
+   *  here (`commandGuardHookEnv`), so a bootstrap build queues like an agent's. */
+  env?: Record<string, string>
 }
 
 /** Phases of a worktree provisioning. `worktree` is the unthrottled

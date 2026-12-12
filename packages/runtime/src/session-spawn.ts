@@ -442,7 +442,7 @@ import {
   resolveGhCount,
   defaultGhCountLogPath,
 } from "./gh-provenance-shim.js"
-import { withCommandGuardEnv } from "./command-guard-shim.js"
+import { commandGuardHookEnv, withCommandGuardEnv } from "./command-guard-shim.js"
 import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "./pr-provenance-skip.js"
 import { prefixPrompt } from "./agent-projection.js"
 import { stripOwner } from "@agentproto/app"
@@ -6809,7 +6809,7 @@ async function spawnAgentSessionOnce(
         descriptor: pendingDesc,
         ...(spawnWarnings.length ? { warnings: spawnWarnings } : {}),
       })
-      const baseCwd = cwd
+      const baseCwd = cwd, hookEnv = await commandGuardHookEnv(mintedSessionId) // setup hooks get the guard PATH
       void (async () => {
         let outcome: Awaited<ReturnType<WorktreeProvisioner>>
         try {
@@ -6830,7 +6830,7 @@ async function spawnAgentSessionOnce(
                 ...(parentSessionId ? { callerId: parentSessionId } : {}),
                 onProgress: progress => registry.reportProvisioning(pendingDesc.id, progress),
                 onOutput: (text, stream) => registry.appendProvisioningOutput(pendingDesc.id, text, stream),
-                ...provisionBoundsOf(worktreeRequest),
+                ...provisionBoundsOf(worktreeRequest), env: hookEnv,
               }),
           )
         } catch (err) {
@@ -6948,7 +6948,7 @@ async function spawnAgentSessionOnce(
     // `cwd` sits in no git repo (nothing to isolate) ⇒ spawn plain, unchanged.
     if (worktreeRequest && provisionWorktree) {
       let outcome: Awaited<ReturnType<WorktreeProvisioner>>
-      const provisionCwd = cwd
+      const provisionCwd = cwd, hookEnv = await commandGuardHookEnv(mintedSessionId) // setup hooks get the guard PATH
       try {
         outcome = await trackWorktreeProvision(
           { sessionId: mintedSessionId, cwd: provisionCwd, ...(input.label ? { label: input.label } : {}) },
@@ -6967,7 +6967,7 @@ async function spawnAgentSessionOnce(
               // have, but no descriptor field and no mid-provision cancellation.
               ...(parentSessionId ? { callerId: parentSessionId } : {}),
               onProgress: progress => registry.reportProvisioning(mintedSessionId, progress),
-              ...provisionBoundsOf(worktreeRequest),
+              ...provisionBoundsOf(worktreeRequest), env: hookEnv,
             }),
         )
       } catch (err) {

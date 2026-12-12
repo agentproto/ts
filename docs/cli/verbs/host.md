@@ -234,3 +234,89 @@ per pid, naming the owning session and this command. The built-in
 `defaults.permissionGrants` entry lets the `host-guard-escalation` session run
 `Bash(agentproto host stop-process:*)` without a prompt and nothing else (`{}`
 removes every grant).
+
+## Running `host guard` from cron
+
+`scripts/host-guard.mjs` is the cron wrapper: it finds a CLI and runs
+`agentproto host guard` with the same arguments. A cron PATH is minimal and a
+checkout's `packages/cli/dist` disappears for the length of every rebuild, so it
+tries, in order:
+
+1. `HOST_GUARD_BIN` (an `agentproto` binary, or a `cli.mjs` run with node);
+2. the CLI the installed daemon service runs (the launchd plist or the systemd
+   unit written by `agentproto daemon install`);
+3. the checkout's `packages/cli/dist/cli.mjs`, waiting and re-checking
+   (`HOST_GUARD_DIST_RETRIES` x `HOST_GUARD_DIST_RETRY_MS`, default 6 x 5 s)
+   while a rebuild is in progress;
+4. `agentproto` on PATH.
+
+When none resolves it logs `host-guard: no agentproto CLI found; host guard NOT
+run. Tried: ...` and exits 127, so a cron log shows why the guard stopped.
+
+## Command guard (heavy local commands)
+
+The daemon puts a directory of PATH shims first on the PATH of every agent
+session it starts, and of every worktree `depsCmd` / `setup` hook it runs. The
+shims cover `pnpm`, `npm`, `yarn`, `npx`, `turbo`, `tsup`, `tsc` and `vitest`.
+Each call is classified; only a **heavy** one is ever held:
+
+| Heavy | Light (never held) |
+|-------|--------------------|
+| install / `add` / `ci`, `pnpm gate` | anything else (`lint`, `dev`, `--version`...) |
+| `build`, `test`, `check-types`, `typecheck`, `type-check` with no package filter, or with `-r` | the same with one glob-free `--filter`/`-F` |
+| `turbo run build\|check-types\|typecheck\|test` from the repo root, no filter | with a glob-free `--filter`, or run from a package directory |
+| `tsup` | `--watch` |
+| `tsc -p`, `tsc --build`, bare `tsc` | `tsc <file.ts>...`, `--watch` |
+| `vitest run` with no file; bare `vitest` outside an interactive terminal | a file filter, `related`, `--project`, watch mode (bare `vitest` in a terminal) |
+
+`npx <tool>`, `pnpm exec`, `pnpm dlx` and an implicit bin (`pnpm tsc`) are
+judged by the tool's own row. A filter containing `*` is not a scope.
+
+**Saturated host.** Any of: an unexpired `WARN`/`CRIT` host guard marker
+(`~/.agentproto/host-guard/state.json`); a 1-minute load above 1.5 per core; or
+memory exhausted, meaning swap at least 95% used and available RAM at most 5%
+at the same time (the limits `host health` grades `mem pressure` CRIT on;
+high swap alone does not count; a host with no swap configured counts on RAM
+alone). The shim measures load and memory itself, with
+no daemon round trip; a probe that fails counts as healthy.
+
+**Modes.** `observe` (default) only journals what it would have done. In
+`active` mode a heavy command on a saturated host, or when every slot is taken,
+**waits**: it prints one line naming the reason and the commands holding the
+slots, re-checks every few seconds, and runs as soon as health and a slot allow.
+After the max wait it exits 1. `off` passes everything through.
+
+**Slots.** At most N heavy commands run at once, machine-wide (default 2). A
+slot is a lock directory holding its owner's pid: a killed command never leaks
+one, the next waiter takes it over. A command started under an admitted one
+(say the `pnpm` calls of a `turbo run build`) passes without a slot: the shim
+marks its child env with `AGENTPROTO_COMMAND_GUARD_ADMITTED`, and also
+recognises a slot holder among its parent processes. A repo with turbo
+`"envMode": "strict"` should still add `AGENTPROTO_COMMAND_GUARD_ADMITTED` (and
+`AGENTPROTO_SESSION_ID` for the journal) to `globalPassThroughEnv`.
+
+**Settings.** Each is read on every call, env first, then a one-line file in
+`~/.agentproto/command-guard/`, then the default, so a file edit applies to
+running sessions:
+
+| Setting | Env | File | Default |
+|---------|-----|------|---------|
+| mode (`off`, `observe`, `active`) | `AGENTPROTO_COMMAND_GUARD` | `mode` | `observe` |
+| slots | `AGENTPROTO_COMMAND_GUARD_SLOTS` | `slots` | `2` |
+| max wait, seconds (`0` refuses at once) | `AGENTPROTO_COMMAND_GUARD_MAX_WAIT` | `max-wait` | `480` |
+
+```sh
+echo active > ~/.agentproto/command-guard/mode     # switch every session to active
+echo 3 > ~/.agentproto/command-guard/slots
+AGENTPROTO_COMMAND_GUARD_ALLOW="release hotfix" pnpm build   # one journaled bypass
+```
+
+`AGENTPROTO_COMMAND_GUARD=off` in the daemon's own environment removes the
+shims from sessions spawned afterwards. Every heavy decision is appended to
+`~/.agentproto/command-guard/journal.jsonl` (command, session, class, verdict,
+load, swap and RAM, slot, wait seconds, decision: `allow`, `queued`, `deny`,
+`nested`, `bypass`, `would-deny`, `would-queue`).
+
+The shims only see a command resolved through PATH: an absolute path, an alias,
+or a tool a package script runs from `node_modules/.bin` is not seen (those run
+inside an admitted package-manager command anyway).

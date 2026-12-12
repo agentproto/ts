@@ -8,8 +8,8 @@
  *
  *   1. Refuses to start while the host-guard CRIT marker is armed, or when
  *      the 1-minute load average is above 1.5x the core count.
- *   2. Takes a slot in `~/.agentproto/gate.lock` (`mkdir` is atomic on every
- *      platform; `flock(1)` does not exist on macOS). `AGENTPROTO_GATE_SLOTS`
+ *   2. Takes a slot in `~/.agentproto/gate.lock` through the shared slot kit
+ *      (packages/runtime/src/command-guard/machine-slots.mjs, `mkdir`-atomic). `AGENTPROTO_GATE_SLOTS`
  *      (default 1) allows more than one concurrent gate. A lock whose pid is
  *      dead is stale and is taken over.
  *   3. Waits in the FOREGROUND (poll 5 s, give up after 8 min) — never
@@ -29,11 +29,23 @@
  */
 
 import { spawn } from "node:child_process"
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import * as fs from "node:fs"
+import { readFileSync } from "node:fs"
 import { homedir, cpus, loadavg } from "node:os"
+import * as path from "node:path"
 import { join, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
+
+// The slot protocol lives in ONE place, shared with the command guard shim
+// (packages/runtime/src/command-guard-shim.ts embeds the same kit).
+import {
+  DEFAULT_POLL_MS,
+  DEFAULT_WAIT_TIMEOUT_MS,
+  machineSlotKit,
+} from "../packages/runtime/src/command-guard/machine-slots.mjs"
+
+const kit = machineSlotKit(fs, path)
 
 export const EXIT_USAGE = 64
 export const EXIT_CRIT = 69
@@ -42,142 +54,55 @@ export const EXIT_LOCK_TIMEOUT = 75
 
 export const DEFAULT_LOCK_PATH = join(homedir(), ".agentproto", "gate.lock")
 export const DEFAULT_GUARD_STATE_PATH = join(homedir(), ".agentproto", "host-guard", "state.json")
-export const DEFAULT_WAIT_TIMEOUT_MS = 8 * 60_000
-export const DEFAULT_POLL_MS = 5_000
-const LOCK_INFO = "info.json"
-// A lock dir is created before its info file is written; within this window
-// an unreadable info file means "being written", not "stale".
-const INFO_GRACE_MS = 10_000
+export { DEFAULT_POLL_MS, DEFAULT_WAIT_TIMEOUT_MS }
 
 export class GateLockTimeout extends Error {
   constructor(holders, waitedMs) {
     super(
-      `gate busy: waited ${Math.round(waitedMs / 1000)}s for a slot; held by ${describeHolders(holders)}. Retry.`,
+      `gate busy: waited ${Math.round(waitedMs / 1000)}s for a slot; held by ${kit.describeHolders(holders)}. Retry.`,
     )
     this.name = "GateLockTimeout"
     this.holders = holders
   }
 }
 
-function describeHolders(holders) {
-  if (holders.length === 0) return "an unknown holder"
-  return holders
-    .map((h) => `pid ${h.pid ?? "?"} in ${h.cwd ?? "?"} since ${h.startedAt ?? "?"}`)
-    .join("; ")
-}
-
-export function pidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    // EPERM = exists but owned by someone else: alive.
-    return err?.code === "EPERM"
-  }
-}
-
+export const pidAlive = kit.pidAlive
 /** Slot 0 is `<base>`, slot i is `<base>.<i>`. */
-export function slotPaths(base, slots) {
-  return Array.from({ length: Math.max(1, slots) }, (_, i) => (i === 0 ? base : `${base}.${i}`))
-}
-
-function readInfo(dir) {
-  try {
-    const parsed = JSON.parse(readFileSync(join(dir, LOCK_INFO), "utf8"))
-    return parsed && typeof parsed === "object" ? parsed : null
-  } catch {
-    return null
-  }
-}
-
-/** True when the lock at `dir` has no live holder. */
-function isStale(dir, info, now) {
-  if (info) return !pidAlive(info.pid)
-  try {
-    return now - statSync(dir).mtimeMs > INFO_GRACE_MS
-  } catch {
-    return false
-  }
-}
-
-/** Remove a stale lock without clobbering a live one that replaced it: rename
- *  is atomic, so only one waiter wins; we then re-check what we moved. */
-function reclaim(dir, seenPid) {
-  const graveyard = `${dir}.stale-${process.pid}-${Date.now()}`
-  try {
-    renameSync(dir, graveyard)
-  } catch {
-    return false
-  }
-  const moved = readInfo(graveyard)
-  if (moved && moved.pid !== seenPid && pidAlive(moved.pid)) {
-    try {
-      renameSync(graveyard, dir)
-    } catch {
-      /* lost the race again; the holder will re-create on next poll */
-    }
-    return false
-  }
-  rmSync(graveyard, { recursive: true, force: true })
-  return true
-}
-
-function tryAcquireSlot(dir, token, now) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      mkdirSync(dir)
-    } catch (err) {
-      if (err?.code !== "EEXIST") throw err
-      const info = readInfo(dir)
-      if (!isStale(dir, info, now)) return { held: true, info }
-      if (!reclaim(dir, info?.pid)) return { held: true, info: readInfo(dir) }
-      continue
-    }
-    const info = { pid: process.pid, startedAt: new Date(now).toISOString(), cwd: process.cwd(), token }
-    writeFileSync(join(dir, LOCK_INFO), JSON.stringify(info) + "\n")
-    return { held: false, info }
-  }
-  return { held: true, info: readInfo(dir) }
-}
+export const slotPaths = kit.slotPaths
 
 /**
  * Acquire one of `slots` machine-wide gate slots, waiting in the foreground.
  * Resolves `{ release, path }`; rejects with {@link GateLockTimeout}.
  */
 export async function acquireGateLock({
-  path = DEFAULT_LOCK_PATH,
+  path: base = DEFAULT_LOCK_PATH,
   slots = 1,
   timeoutMs = DEFAULT_WAIT_TIMEOUT_MS,
   pollMs = DEFAULT_POLL_MS,
   onWait = () => {},
 } = {}) {
-  mkdirSync(join(path, ".."), { recursive: true })
   const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  const paths = slotPaths(path, slots)
+  const paths = slotPaths(base, slots)
   const start = Date.now()
   for (let first = true; ; first = false) {
-    const holders = []
-    for (const dir of paths) {
-      const res = tryAcquireSlot(dir, token, Date.now())
-      if (!res.held) {
-        let released = false
-        return {
-          path: dir,
-          release() {
-            if (released) return
-            released = true
-            // Only remove a lock that is still ours.
-            if (readInfo(dir)?.token === token) rmSync(dir, { recursive: true, force: true })
-          },
-        }
+    const got = kit.acquireFirstFree(paths, token, Date.now(), { command: "pnpm gate" })
+    if (got.index >= 0) {
+      const dir = got.path
+      let released = false
+      return {
+        path: dir,
+        release() {
+          if (released) return
+          released = true
+          kit.releaseSlot(dir, token)
+        },
       }
-      if (res.info) holders.push(res.info)
     }
+    const holders = got.holders
     const waited = Date.now() - start
     if (waited >= timeoutMs) throw new GateLockTimeout(holders, waited)
     if (first || Math.floor(waited / 30_000) !== Math.floor((waited - pollMs) / 30_000)) {
-      onWait(`gate: waiting for a slot, held by ${describeHolders(holders)} (${Math.round(waited / 1000)}s)`)
+      onWait(`gate: waiting for a slot, held by ${kit.describeHolders(holders)} (${Math.round(waited / 1000)}s)`)
     }
     await sleep(Math.min(pollMs, Math.max(1, timeoutMs - waited)))
   }
