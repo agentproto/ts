@@ -52,7 +52,7 @@
     "asUnknownAs": 2
   },
   "packages/cli": {
-    "asUnknownAs": 16,
+    "asUnknownAs": 15,
     "explicitAny": 4
   },
   "packages/collect-cli": {
