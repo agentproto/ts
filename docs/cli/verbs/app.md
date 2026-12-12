@@ -627,7 +627,7 @@ a `ui/` **source** project (a Vite + TypeScript project) that *builds into*
   successfully and `app dev` isn't available (use `app serve`).
 
 `create-agentproto-app` scaffolds this shape (Vite + TanStack Router +
-TanStack Query + `@agentproto/app-client`) end to end.
+TanStack Query + `@agentproto/sdk`) end to end.
 
 ## The `manifest.json`
 
