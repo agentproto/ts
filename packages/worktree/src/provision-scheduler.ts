@@ -137,6 +137,9 @@ export interface ProvisionRunContext {
    *  disables that one bound. */
   stallTimeoutMs?: number
   maxMs?: number
+  /** Extra env for the `depsCmd` and `setup` hook processes, layered over the
+   *  non-interactive defaults (e.g. a PATH that puts command guard shims first). */
+  env?: Record<string, string>
 }
 
 const contextStore = new AsyncLocalStorage<ProvisionRunContext>()
