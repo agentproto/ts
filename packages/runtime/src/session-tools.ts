@@ -220,7 +220,7 @@ import type {
   AgentAdapterInstaller,
   CatalogModelsLister,
   AdapterCapabilitiesLister,
-} from "./http-server.js"
+} from "./http-adapter-types.js"
 import type { SandboxProviderResolver } from "./sandbox-adapters.js"
 import {
   loadWorkspacesConfig,

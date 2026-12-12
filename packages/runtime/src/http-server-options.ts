@@ -57,10 +57,10 @@ import type {
   AgentAdapterInstaller,
   AgentAdapterLister,
   AgentAdapterResolver,
-  AuthSource,
   CatalogModelsLister,
-  SentinelHttpDeps,
-} from "./http-server.js"
+} from "./http-adapter-types.js"
+import type { AuthSource } from "./http-auth.js"
+import type { SentinelHttpDeps } from "./http-server.js"
 
 export interface RuntimeHttpServerOptions {
   /** Dedicated sandbox origin for MCP App views — see `mcp-app-sandbox.ts`.

@@ -28,7 +28,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import type { SessionsRegistry } from "./sessions/types.js"
-import type { AgentAdapterLister, AdapterListEntry } from "./http-server.js"
+import type { AgentAdapterLister, AdapterListEntry } from "./http-adapter-types.js"
 import type { McpProxyRegistry } from "./mcp-proxy.js"
 import { loadImportedMcps as loadImportedMcpsReal, secretRefKeys, type ImportedMcpsConfig } from "./mcp-imports.js"
 import { discoverMcps as discoverMcpsReal, type DiscoveredMcp } from "./mcp-discovery.js"

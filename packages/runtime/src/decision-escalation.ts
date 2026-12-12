@@ -26,7 +26,7 @@ import type { EventRing } from "./event-ring.js"
 import { monitorSessionWait } from "./orchestration-tools.js"
 import type { SessionEventBus } from "./session-event-bus.js"
 import { cleanAgentLines, spawnAgentSession, type SpawnAgentSessionDeps } from "./session-spawn.js"
-import type { AgentAdapterResolver } from "./http-server.js"
+import type { AgentAdapterResolver } from "./http-adapter-types.js"
 import type { SessionsRegistry } from "./sessions/types.js"
 
 export type EscalationWait =

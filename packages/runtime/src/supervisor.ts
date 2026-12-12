@@ -122,7 +122,7 @@ import {
 import { adapterConfigDirFor, isResumable, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "./sessions/contract.js"
 import { withCommandGuardEnv } from "./command-guard-shim.js"
 import type { SessionEventBus, JudgeVerdict, VerdictSeverity } from "./session-event-bus.js"
-import type { AgentAdapterResolver } from "./http-server.js"
+import type { AgentAdapterResolver } from "./http-adapter-types.js"
 import type { CostBudget } from "@agentproto/auth"
 import { collectSessionSnapshots } from "./usage-rollup-service.js"
 import { rollupUsage } from "./usage-rollup.js"
