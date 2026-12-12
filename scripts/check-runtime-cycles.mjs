@@ -18,7 +18,8 @@
 //
 // Usage:
 //   node scripts/check-runtime-cycles.mjs              check against the baseline
-//   node scripts/check-runtime-cycles.mjs --update     rewrite the baseline
+//   node scripts/check-runtime-cycles.mjs --update     rewrite the baseline (refused
+//                                                      when worse, unless --force)
 //   node scripts/check-runtime-cycles.mjs --report     print the components
 //   options: --root <dir> (default packages/runtime/src), --baseline <file>
 
@@ -201,7 +202,10 @@ export function compare(m, baseline) {
 function main(argv) {
   const opt = (name, fallback) => {
     const i = argv.indexOf(name)
-    return i >= 0 ? path.resolve(argv[i + 1]) : fallback
+    if (i < 0) return fallback
+    const v = argv[i + 1]
+    if (v === undefined || v.startsWith("--")) throw new Error(`${name} needs a value`)
+    return path.resolve(v)
   }
   const root = opt("--root", DEFAULT_ROOT)
   const baselinePath = opt("--baseline", DEFAULT_BASELINE)
@@ -216,6 +220,15 @@ function main(argv) {
     return 0
   }
   if (argv.includes("--update")) {
+    // The ratchet only tightens: --update refuses a worse graph unless forced.
+    if (fs.existsSync(baselinePath) && !argv.includes("--force")) {
+      const worse = compare(m, JSON.parse(fs.readFileSync(baselinePath, "utf8")))
+      if (!worse.ok) {
+        for (const e of worse.errors) console.error(`error: ${e}`)
+        console.error("refusing to write a weaker baseline; fix the cycle, or pass --force if a maintainer agreed")
+        return 1
+      }
+    }
     fs.writeFileSync(baselinePath, `${JSON.stringify(toBaseline(m), null, 2)}\n`)
     console.log(`${summary}\nwrote ${toPosix(path.relative(process.cwd(), baselinePath))}`)
     return 0
@@ -232,5 +245,10 @@ function main(argv) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = main(process.argv.slice(2))
+  try {
+    process.exitCode = main(process.argv.slice(2))
+  } catch (err) {
+    console.error(`error: ${err.message}`)
+    process.exitCode = 1
+  }
 }

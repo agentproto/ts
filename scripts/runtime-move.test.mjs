@@ -177,3 +177,15 @@ test("regeneration refuses a dirty tree", () => {
     /not clean/,
   )
 })
+
+test("regeneration resets an existing branch only with --force", () => {
+  const dir = repo()
+  git(dir, "branch", "move-sandbox")
+  const specFile = path.join(dir, "..", `${path.basename(dir)}-spec.json`)
+  fs.writeFileSync(specFile, JSON.stringify(SPEC))
+  const args = [SCRIPT, "--spec", specFile, "--from", "main", "--branch", "move-sandbox"]
+  assert.throws(() => execFileSync(process.execPath, args, { cwd: dir, stdio: "pipe" }), /exists; pass --force/)
+  assert.equal(git(dir, "branch", "--show-current").trim(), "main")
+  execFileSync(process.execPath, [...args, "--force"], { cwd: dir, stdio: "pipe" })
+  assert.equal(git(dir, "branch", "--show-current").trim(), "move-sandbox")
+})

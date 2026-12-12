@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { spawnSync } from "node:child_process"
 import { test } from "node:test"
 import { buildGraph, compare, measure, toBaseline } from "./check-runtime-cycles.mjs"
 import { moduleRefs } from "./lib/ts-module-refs.mjs"
@@ -119,4 +120,26 @@ test("a shrinking graph passes with a note asking to lower the baseline", () => 
   const r = compare(measure(fixture({ ...two, "b.ts": `export const b = () => 1\n` })), baseline)
   assert.equal(r.ok, true)
   assert.match(r.notes.join("\n"), /--update/)
+})
+
+const CLI = path.join(path.dirname(new URL(import.meta.url).pathname), "check-runtime-cycles.mjs")
+const runCli = args => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" })
+
+test("--update refuses a weaker baseline unless --force", () => {
+  const baseline = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "runtime-cycles-bl-")), "b.json")
+  const clean = fixture({ "a.ts": `export const a = 1\n` })
+  assert.equal(runCli(["--root", clean, "--baseline", baseline, "--update"]).status, 0)
+  const cyclic = fixture(two)
+  const refused = runCli(["--root", cyclic, "--baseline", baseline, "--update"])
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /refusing to write a weaker baseline/)
+  assert.equal(JSON.parse(fs.readFileSync(baseline, "utf8")).largestValueComponent, 0)
+  assert.equal(runCli(["--root", cyclic, "--baseline", baseline, "--update", "--force"]).status, 0)
+  assert.equal(JSON.parse(fs.readFileSync(baseline, "utf8")).largestValueComponent, 2)
+})
+
+test("a flag without its value is a clear error", () => {
+  const r = runCli(["--root"])
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /--root needs a value/)
 })

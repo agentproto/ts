@@ -31,6 +31,7 @@
 //   node scripts/runtime-move.mjs --spec <spec.json> --from origin/main --branch <name> [--commit "<msg>"]
 //       regenerate the move from a fresh ref: needs a clean tree, fetches,
 //       switches to <name> reset at <ref>, applies, optionally commits.
+//       An existing <name> is reset only with --force (regenerating a PR branch).
 //   node scripts/runtime-move.mjs --package packages/runtime --move a.ts=dir/a.ts [--move ...]
 //
 // Spec file:
@@ -420,7 +421,11 @@ function parseArgs(argv) {
   const a = { moves: [] }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
-    const v = () => argv[++i]
+    const v = () => {
+      const val = argv[++i]
+      if (val === undefined || val.startsWith("--")) throw new Error(`${k} needs a value`)
+      return val
+    }
     if (k === "--spec") a.spec = v()
     else if (k === "--package") a.package = v()
     else if (k === "--move") a.moves.push(v())
@@ -430,6 +435,7 @@ function parseArgs(argv) {
     else if (k === "--branch") a.branch = v()
     else if (k === "--commit") a.commit = v()
     else if (k === "--json") a.json = true
+    else if (k === "--force") a.force = true
     else throw new Error(`unknown argument ${k}`)
   }
   return a
@@ -453,6 +459,8 @@ function main(argv) {
     if (git(repo, ["status", "--porcelain"]).trim() !== "") throw new Error("the working tree is not clean")
     const [remote, ...rest] = args.from.split("/")
     if (rest.length > 0 && git(repo, ["remote"]).split("\n").includes(remote)) git(repo, ["fetch", remote, rest.join("/")])
+    const exists = git(repo, ["branch", "--list", args.branch]).trim() !== ""
+    if (exists && !args.force) throw new Error(`branch ${args.branch} exists; pass --force to reset it at ${args.from}`)
     git(repo, ["switch", "-C", args.branch, args.from])
   }
   const moves = expandSpec(spec, trackedFiles(repo))
