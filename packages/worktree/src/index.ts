@@ -28,7 +28,15 @@ export {
   type SalvageWorktreeInput,
   type SalvageResult,
 } from "./salvage.js"
-export { execArgv, execShell, execGit, type ExecResult, type ExecOptions } from "./exec.js"
+export {
+  execArgv,
+  execShell,
+  execGit,
+  withExecDeadline,
+  currentExecDeadline,
+  type ExecResult,
+  type ExecOptions,
+} from "./exec.js"
 export {
 	removeWorktreeFast,
 	sweepWorktreeTrash,
@@ -154,6 +162,7 @@ export {
   computeBaseDivergence,
   listWorktreeStatuses,
   DEFAULT_STATUS_CONCURRENCY,
+  DEFAULT_IGNORED_WALK_MAX_ENTRIES,
   livenessSessionCount,
   listGitWorktrees,
   VERDICT_MEMO_PATH,
@@ -179,6 +188,8 @@ export {
 export {
   createForgeClient,
   GhCliForgeClient,
+  FORGE_CALL_TIMEOUT_MS,
+  FORGE_FETCH_TIMEOUT_MS,
   RestForgeClient,
   UnreachableForgeClient,
   ForgeUnavailableError,
@@ -228,6 +239,7 @@ export {
   DEFAULT_GC_CONDITIONAL_NOISE_PATHS,
   resolveGcNoise,
   DEFAULT_GC_ACTIVE_MINUTES,
+  DEFAULT_GC_WORKTREE_TIMEOUT_MS,
   type GcHoldReason,
   type ClassifyForGcOptions,
   type ResolveGcClassOptions,

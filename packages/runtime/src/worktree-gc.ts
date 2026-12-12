@@ -80,13 +80,18 @@ export interface WorktreeGcPlanEntryView {
   reclaimReason?: WorktreeGcReclaimReason
   /**
    * Set only when `class === "hold"`: WHY it held — `live-session-cwd`
-   * (its path is or contains a live session's cwd) or `recent-activity`
+   * (its path is or contains a live session's cwd), `recent-activity`
    * (its own git index was written within the active window, so someone is
-   * working in it right now). The engine's other holds (open PR, dirty tree,
+   * working in it right now) or `classify-failed` (the plan could not read
+   * it: a git/forge call failed or ran past the per-worktree deadline; see
+   * `holdDetail`, and `tree`/`integration`/`liveness` are the literal
+   * `"unknown"`). The engine's other holds (open PR, dirty tree,
    * unresolved verdict) leave it absent — those are already explained by the
    * tree/integration/liveness axes this entry carries.
    */
   holdReason?: string
+  /** Set only with `holdReason: "classify-failed"`: the error or timeout that stopped classification. */
+  holdDetail?: string
   /** Set only with `reclaimReason: "dirty-no-work"`: the sub-cases that explained the dirt and how many paths removal puts back first. */
   dirtyNoWork?: { cases: string[]; paths: number }
   /**
@@ -226,6 +231,12 @@ export interface WorktreeGcRunInput {
    * reviewed rung and its line-coverage guard.
    */
   reviewedPaths?: string[]
+  /**
+   * Called as the plan finishes each worktree (`done` of `total`, `path` the
+   * one just classified), so a background job can show how far it got.
+   * Optional; a runner that cannot report simply never calls it.
+   */
+  onProgress?: (done: number, total: number, path: string) => void
 }
 
 /**

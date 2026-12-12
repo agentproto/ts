@@ -246,7 +246,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
     const r = await runGh(args, {
       caller: "worktree:forge",
       cwd,
-      timeoutMs: 120_000,
+      timeoutMs: opts?.timeoutMs ?? 120_000,
       ...(opts?.env ? { env: opts.env } : {}),
       ...(opts?.stdin !== undefined ? { input: opts.stdin } : {}),
       ...(opts?.signal ? { signal: opts.signal } : {}),

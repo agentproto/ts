@@ -1,9 +1,32 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { spawn, type ChildProcess } from "node:child_process"
 
 export interface ExecResult {
   exitCode: number
   stdout: string
   stderr: string
+  /** `true` only when `ExecOptions.timeoutMs` expired and the child was killed. */
+  timedOut?: true
+}
+
+/**
+ * Ambient cancellation for every child spawned inside {@link withExecDeadline}.
+ * A sweep that classifies one worktree runs dozens of `git`/`gh` children
+ * through helpers that take no signal of their own; binding one deadline to
+ * the whole classification lets a timeout kill all of them (and stop the
+ * in-process walks that poll {@link currentExecDeadline}) without threading a
+ * signal through every call site.
+ */
+const ambientDeadline = new AsyncLocalStorage<AbortSignal>()
+
+/** Run `fn` with `signal` as the default `ExecOptions.signal` of every child it spawns. */
+export function withExecDeadline<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
+  return ambientDeadline.run(signal, fn)
+}
+
+/** The signal bound by the innermost {@link withExecDeadline}, if any. */
+export function currentExecDeadline(): AbortSignal | undefined {
+  return ambientDeadline.getStore()
 }
 
 /** Extra `AGENTPROTO_*` (or any) vars, merged onto `process.env` for the child. */
@@ -21,6 +44,13 @@ export interface ExecOptions {
   signal?: AbortSignal
   /** Grace between SIGTERM and SIGKILL on abort. Default 5000ms. */
   killGraceMs?: number
+  /**
+   * Kill the child's tree once this many ms have passed (same SIGTERM then
+   * SIGKILL as an abort). The promise resolves with `timedOut: true`, the
+   * killed child's exit code, and a note appended to stderr, so callers that
+   * already treat a non-zero exit as failure need no extra branch.
+   */
+  timeoutMs?: number
   /** Live tap on the child's output: called with every stdout/stderr chunk as
    *  it arrives (the full text is still collected into the result). A throwing
    *  observer is swallowed: it must never break the run it watches. */
@@ -81,6 +111,42 @@ function signalTree(child: ChildProcess, sig: NodeJS.Signals): void {
   }
 }
 
+/**
+ * Fold `timeoutMs` and the ambient {@link withExecDeadline} signal into
+ * `opts.signal`. Returns the options to spawn with and the timeout signal
+ * alone, so the caller can tell a timeout from any other abort.
+ */
+function withDeadlines(opts: ExecOptions): { opts: ExecOptions; timeout?: AbortSignal } {
+  const signals: AbortSignal[] = []
+  if (opts.signal) signals.push(opts.signal)
+  else {
+    const ambient = currentExecDeadline()
+    if (ambient) signals.push(ambient)
+  }
+  const timeout = opts.timeoutMs !== undefined && opts.timeoutMs > 0 ? AbortSignal.timeout(opts.timeoutMs) : undefined
+  if (timeout) signals.push(timeout)
+  if (signals.length === 0) return { opts }
+  const signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals)
+  return { opts: { ...opts, signal }, ...(timeout ? { timeout } : {}) }
+}
+
+/** The result of a closed child, flagged when its own timeout killed it. */
+function settledResult(
+  code: number | null,
+  output: { stdout: string; stderr: string },
+  timeoutMs: number | undefined,
+  timeout: AbortSignal | undefined,
+): ExecResult {
+  if (!timeout?.aborted) return { exitCode: code ?? -1, ...output }
+  const note = `timed out after ${timeoutMs}ms`
+  return {
+    exitCode: code === null || code === 0 ? -1 : code,
+    stdout: output.stdout,
+    stderr: output.stderr ? `${output.stderr.trimEnd()}\n${note}` : note,
+    timedOut: true,
+  }
+}
+
 /** Wire `opts.signal` to a tree-kill of `child`; returns the detach fn. */
 function killOnAbort(child: ChildProcess, opts: ExecOptions): () => void {
   const { signal } = opts
@@ -106,8 +172,9 @@ export function execArgv(
   command: string,
   args: readonly string[],
   cwd: string,
-  opts: ExecOptions = {},
+  callerOpts: ExecOptions = {},
 ): Promise<ExecResult> {
+  const { opts, timeout } = withDeadlines(callerOpts)
   return new Promise((resolvePromise, reject) => {
     if (opts.signal?.aborted) return reject(abortReason(opts.signal))
     const child = spawn(command, args, {
@@ -136,7 +203,7 @@ export function execArgv(
     })
     child.on("close", (code) => {
       detach()
-      resolvePromise({ exitCode: code ?? -1, ...output() })
+      resolvePromise(settledResult(code, output(), opts.timeoutMs, timeout))
     })
   })
 }
@@ -147,7 +214,8 @@ export function execArgv(
  * (the same trust model as a CI job's `script:` line) — not untrusted
  * end-user input. `opts.env` layers `AGENTPROTO_*` vars onto the child.
  */
-export function execShell(cmd: string, cwd: string, opts: ExecOptions = {}): Promise<ExecResult> {
+export function execShell(cmd: string, cwd: string, callerOpts: ExecOptions = {}): Promise<ExecResult> {
+  const { opts, timeout } = withDeadlines(callerOpts)
   return new Promise((resolvePromise, reject) => {
     if (opts.signal?.aborted) return reject(abortReason(opts.signal))
     const child = spawn(cmd, {
@@ -167,7 +235,7 @@ export function execShell(cmd: string, cwd: string, opts: ExecOptions = {}): Pro
     })
     child.on("close", (code) => {
       detach()
-      resolvePromise({ exitCode: code ?? -1, ...output() })
+      resolvePromise(settledResult(code, output(), opts.timeoutMs, timeout))
     })
   })
 }

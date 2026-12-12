@@ -644,6 +644,19 @@ function toGcPlanEntryView(entry: GcPlanEntry): WorktreeGcPlanEntryView {
       liveness: { state: "prunable", sessionCount: 0 },
     }
   }
+  if (entry.holdReason === "classify-failed") {
+    return {
+      path: entry.path,
+      branch: entry.branch,
+      head: entry.head,
+      class: entry.class,
+      holdReason: entry.holdReason,
+      ...(entry.holdDetail ? { holdDetail: entry.holdDetail } : {}),
+      tree: "unknown",
+      integration: { state: "unknown" },
+      liveness: { state: "unknown", sessionCount: 0 },
+    }
+  }
   const tree = entry.tree
   const integrationState = entry.integration
   const liveness = entry.liveness
@@ -707,6 +720,7 @@ function fromGcPlanEntryView(view: WorktreeGcPlanEntryView): GcPlanEntry {
     class: view.class,
     ...(view.reclaimReason ? { reclaimReason: view.reclaimReason } : {}),
     ...(view.holdReason ? { holdReason: view.holdReason as NonNullable<GcPlanEntry["holdReason"]> } : {}),
+    ...(view.holdDetail ? { holdDetail: view.holdDetail } : {}),
     ...(view.indexMtimeMs !== undefined ? { indexMtimeMs: view.indexMtimeMs } : {}),
     ...(view.orphan ? { orphan: true } : {}),
     ...(view.prunable ? { prunable: true } : {}),
@@ -735,6 +749,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     activeMinutes,
     expectedPlan,
     reviewedPaths,
+    onProgress,
   }): Promise<WorktreeGcResult> => {
     const repoRoot = repoRootOf(resolve(repoRootCandidate))
     if (!repoRoot) {
@@ -769,6 +784,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
             ...(noisePaths ? { noisePaths } : {}),
             ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
             ...(activeMinutes !== undefined ? { activeMinutes } : {}),
+            ...(onProgress ? { onProgress } : {}),
           })
 
     if (!apply) {
@@ -1532,6 +1548,7 @@ function gcPlanAction(entry: GcPlanEntry, salvageDirty: boolean): string {
     return "reclaim (rm, delete branch)"
   }
   if (entry.class === "salvage") return salvageDirty ? "salvage (archive)" : "salvage (skip: needs --salvage-dirty)"
+  if (entry.holdReason === "classify-failed") return `hold (classify failed: ${entry.holdDetail ?? "unknown error"})`
   return entry.holdReason === "recent-activity" ? "hold (recent activity)" : "hold (never touched)"
 }
 
@@ -1541,8 +1558,8 @@ function formatGcPlanRow(entry: GcPlanEntry, salvageDirty: boolean): string {
     branch.padEnd(28),
     entry.class.padEnd(9),
     gcPlanAction(entry, salvageDirty).padEnd(30),
-    (entry.tree ? formatTree(entry.tree) : "(orphan)").padEnd(16),
-    (entry.integration ? formatIntegration(entry.integration) : "(orphan)").padEnd(26),
+    (entry.tree ? formatTree(entry.tree) : entry.holdReason === "classify-failed" ? "(unknown)" : "(orphan)").padEnd(16),
+    (entry.integration ? formatIntegration(entry.integration) : entry.holdReason === "classify-failed" ? "(unknown)" : "(orphan)").padEnd(26),
     entry.path,
   ].join("  ")
 }

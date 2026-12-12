@@ -5254,7 +5254,7 @@ export function registerSessionTools(
 
       try {
         const expectedPlan = parseExpectedPlan(input.expectedPlan)
-        const { job, promise } = worktreeGcJobs.start(() =>
+        const { job, promise } = worktreeGcJobs.start(report =>
           runWorktreeGc({
             repoRoot: resolved.repoRoot,
             apply: input.apply === true,
@@ -5268,6 +5268,7 @@ export function registerSessionTools(
             ...(typeof input.activeMinutes === "number" ? { activeMinutes: input.activeMinutes } : {}),
             ...(expectedPlan ? { expectedPlan } : {}),
             ...(input.reviewedPaths?.length ? { reviewedPaths: input.reviewedPaths } : {}),
+            onProgress: (done, total, path) => report({ done, total, current: path }),
           })
         )
         if (input.wait === false) {
