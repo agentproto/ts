@@ -397,6 +397,12 @@ function killedActivityFor(session: SessionDescriptor): SessionActivity {
  *
  * `now` is optional so existing call sites keep their behavior; without it a
  * stalled session is simply indistinguishable from a working one, as before.
+ *
+ * Intentionally kept on its own policy for now: the webview row, status bar,
+ * filter and subtree rollup still read it, while the tree icon reads the shared
+ * `presenceFor`. Until these consumers move onto `fineStatusFor` / `sectionOf`
+ * (`@agentproto/runtime/session-status`) in a follow-up, the two can disagree
+ * for a session with only `pendingBgTasks` or a bare `awaitingInput`.
  */
 export function activityFor(session: SessionDescriptor, now?: number): SessionActivity {
   if (TERMINAL_STATUSES.has(session.status)) {

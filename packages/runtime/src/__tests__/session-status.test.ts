@@ -6,8 +6,7 @@
  */
 
 import { readFileSync, existsSync } from "node:fs"
-import { builtinModules } from "node:module"
-import { createRequire } from "node:module"
+import { builtinModules, createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, it, expect } from "vitest"
