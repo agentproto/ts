@@ -14,10 +14,10 @@ import {
   presenceFor,
   resolveAttentionDelaySec,
 } from "../session-presence.js"
-import type { SessionPresenceInput } from "../session-presence.js"
+import type { SessionStatusInput } from "../session-presence.js"
 
 /** A bare live session descriptor helper — everything off unless set. */
-function session(over: Partial<SessionPresenceInput> = {}): SessionPresenceInput {
+function session(over: Partial<SessionStatusInput> = {}): SessionStatusInput {
   return { status: "running", ...over }
 }
 
@@ -88,7 +88,7 @@ describe("presenceFor — grace window", () => {
     // a turn that just produced output is still running, an identical-looking
     // session whose last event was a further 50s back is already quiet. The
     // only difference is "how long ago" — which is exactly the anchor moving.
-    const address = (busy: boolean, agoSec: number): SessionPresenceInput =>
+    const address = (busy: boolean, agoSec: number): SessionStatusInput =>
       session({ busy, lastActivityAt: at(agoSec) })
     // Old anchor: 100s ago → past the 60s window → quiet.
     expect(presenceFor(address(false, 100), { now: NOW, attentionDelaySec: 60 })).toBe("quiet")
@@ -132,9 +132,18 @@ describe("presenceFor — tending (peers with running, not below it)", () => {
     ).toBe("attention")
   })
 
-  it("returns tending for a session parked with background tasks pending", () => {
+  it("pendingBgTasks alone (a turn-end heuristic with no wake-up path) reads quiet, not tending", () => {
     expect(
       presenceFor(session({ busy: false, pendingBgTasks: 1 }), { now: NOW }),
+    ).toBe("quiet")
+  })
+
+  it("returns tending for a session waiting on live background tasks", () => {
+    expect(
+      presenceFor(
+        session({ busy: false, backgroundTasks: [{ status: "running" }] }),
+        { now: NOW },
+      ),
     ).toBe("tending")
   })
 
@@ -150,8 +159,17 @@ describe("presenceFor — tending (peers with running, not below it)", () => {
 })
 
 describe("presenceFor — attention (needs the human)", () => {
-  it("returns attention for awaitingInput, outside grace", () => {
-    expect(presenceFor(session({ busy: false, awaitingInput: true }), { now: NOW })).toBe("attention")
+  it("returns attention for awaitingInput carrying a question, outside grace", () => {
+    expect(
+      presenceFor(
+        session({ busy: false, awaitingInput: true, awaitingQuestion: { text: "Proceed?" } }),
+        { now: NOW },
+      ),
+    ).toBe("attention")
+  })
+
+  it("awaitingInput with no question to answer reads quiet", () => {
+    expect(presenceFor(session({ busy: false, awaitingInput: true }), { now: NOW })).toBe("quiet")
   })
 
   it("returns attention for awaitingPermission, even mid-busy", () => {
