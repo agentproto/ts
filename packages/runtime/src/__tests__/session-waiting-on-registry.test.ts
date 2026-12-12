@@ -209,6 +209,19 @@ describe("registry waitingOn", () => {
     expect(fineStatusFor({ ...desc, busy: false }, { now: later })).toBe("parked")
   })
 
+  it("projects watcherDetails onto summaries, and omits it when nobody watches", () => {
+    const f = fixture()
+    const r = registryWith(f)
+    const id = spawn(r)
+    const other = spawn(r)
+    const sup = spawn(r)
+    const detail = { watcherSessionId: sup, watcherLabel: "lead", event: "turn-end", since: "2026-12-01T10:00:00.000Z" }
+    r.incWatchers(id, detail)
+    const { summaries } = r.listSummaries({ limit: 50 })
+    expect(summaries.find(s => s.id === id)?.watcherDetails).toEqual([detail])
+    expect(summaries.find(s => s.id === other)).not.toHaveProperty("watcherDetails")
+  })
+
   it("survives a throwing provider with the per-row sources only", () => {
     const r = createSessionsRegistry({
       persist: false,

@@ -19,6 +19,7 @@ import type {
   SessionKind,
   SessionProvisioning,
   SessionStatus,
+  SessionWatcherInfo,
 } from "./sessions.js"
 
 /**
@@ -71,6 +72,9 @@ export interface SessionSummary {
   /** Busy-descendant count (#session-visibility, subtree rollup) — see
    *  `SessionDescriptor.childrenBusy`. Drives the "delegating" row state. */
   childrenBusy?: number
+  /** Who is waiting on this session — see `SessionDescriptor.watcherDetails`.
+   *  Absent when nobody is. Ephemeral, stamped at read time. */
+  watcherDetails?: readonly SessionWatcherInfo[]
   /** Passive waits — see `SessionDescriptor.waitingOn`. Ephemeral, stamped
    *  at read time. */
   waitingOn?: SessionWaitRef[]
@@ -239,6 +243,7 @@ export function toSessionSummary(desc: SessionDescriptor): SessionSummary {
     processAlive: desc.processAlive,
     watchers: desc.watchers,
     childrenBusy: desc.childrenBusy,
+    ...(desc.watcherDetails?.length ? { watcherDetails: desc.watcherDetails } : {}),
     ...(desc.waitingOn ? { waitingOn: desc.waitingOn } : {}),
     ...(desc.waitingOnMore ? { waitingOnMore: desc.waitingOnMore } : {}),
     ...(desc.waitStateChangedAt ? { waitStateChangedAt: desc.waitStateChangedAt } : {}),
