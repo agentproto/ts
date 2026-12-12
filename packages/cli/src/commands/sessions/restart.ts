@@ -42,12 +42,38 @@ import { describeRestartFailure, explain401, runAttach } from "../sessions.js"
  */
 export async function restartSessionInline(
   endpoint: DaemonEndpoint,
-  prev: SessionDescriptor,
+  prev: RestartDescriptor,
 ): Promise<string> {
   const augmented = await augmentWithFsResume(prev)
   const built = buildRestartBody(augmented)
   return executeRestartWithFallback(endpoint, augmented, built)
 }
+
+/**
+ * The slice of a descriptor the restart path reads. A session unknown to the
+ * daemon registry only has an id, so everything past `id`, `kind`,
+ * `command` and `startedAt` is optional; a full `SessionDescriptor` satisfies it.
+ */
+export type RestartDescriptor = Pick<SessionDescriptor, "id" | "kind" | "command" | "startedAt"> &
+  Partial<
+    Pick<
+      SessionDescriptor,
+      | "adapterSlug"
+      | "adapterSessionId"
+      | "adapterConfigDir"
+      | "argv"
+      | "contextContinuity"
+      | "cwd"
+      | "label"
+      | "name"
+      | "nativeTerminalResume"
+      | "pty"
+      | "resumable"
+      | "resumeMetadata"
+      | "slug"
+      | "workspaceSlug"
+    >
+  >
 
 interface RestartBody {
   url: string
@@ -67,7 +93,7 @@ interface RestartBody {
  * false, same default.
  */
 export function buildRestartBody(
-  prev: SessionDescriptor,
+  prev: RestartDescriptor,
   preferNativeTerminal = false,
   autoCompactAtTokens?: number,
 ): RestartBody {
@@ -126,7 +152,7 @@ export function buildRestartBody(
 
 async function executeRestartWithFallback(
   endpoint: DaemonEndpoint,
-  prev: SessionDescriptor,
+  prev: RestartDescriptor,
   built: RestartBody,
 ): Promise<string> {
   const url =
@@ -227,7 +253,7 @@ export async function runRestart(args: readonly string[]): Promise<number> {
   const endpoint = report.found
 
   // Fetch the (possibly historical) descriptor.
-  let prev: SessionDescriptor
+  let prev: RestartDescriptor
   // The daemon's memory registry may no longer hold an old session that is
   // still on disk. The daemon's restart route reads the disk index for it,
   // so a 404 here is not final: ask the route, which answers 404 itself when
@@ -241,7 +267,8 @@ export async function runRestart(args: readonly string[]): Promise<number> {
     const msg = err instanceof Error ? err.message : String(err)
     if (/HTTP 404/.test(msg)) {
       unknownToRegistry = true
-      prev = { id, kind: "agent-cli" } as unknown as SessionDescriptor
+      // No descriptor: the epoch start time is never read (no adapterSlug).
+      prev = { id, kind: "agent-cli", command: "", startedAt: new Date(0).toISOString() }
     } else {
       process.stderr.write(`agentproto sessions restart: ${describeDaemonError(msg)}\n`)
       return 1
