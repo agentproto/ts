@@ -3,7 +3,7 @@
  * without service workers can open, with the bearer riding in a URL
  * *fragment* (`#token=`), never a `?` query string. It is emitted only when
  * the caller passes `phoneLink: true` AND `isSessionChatInstalled` says yes:
- *   `<publicUrl>/apps/@agentik/session-chat/ui#token=<t>`. Phones pair
+ *   `<publicUrl>/apps/@agentproto/session-chat/ui#token=<t>`. Phones pair
  *   through rendezvous by default.
  * Mocks the quick-tunnel provider so no real `cloudflared` process is
  * spawned; `start()` resolves immediately with a fake public URL.
@@ -45,7 +45,7 @@ describe("RemoteController.enable() — phoneUrl", () => {
     const result = await controller.enable({ phoneLink: true })
     expect(result.bearerToken).toBeTruthy()
     expect(result.phoneUrl).toBe(
-      `${FAKE_PUBLIC_URL}/apps/@agentik/session-chat/ui#token=${result.bearerToken}`,
+      `${FAKE_PUBLIC_URL}/apps/@agentproto/session-chat/ui#token=${result.bearerToken}`,
     )
   })
 

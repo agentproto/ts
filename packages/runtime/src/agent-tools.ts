@@ -572,7 +572,7 @@ export interface RegisterAgentToolsOptions {
    *  EXPLICIT `interrupt` on the call (true OR false) always wins. Omitted ⇒
    *  treated as `false` (today's queue-behind-the-turn behaviour). */
   defaultAgentPromptInterrupt?: boolean
-  /** Whether the `@agentik/session-chat` studio app is installed with a
+  /** Whether the `@agentproto/session-chat` studio app is installed with a
    *  `ui` block — same check `builtin-apps.ts` uses to decide whether to
    *  mount the loopback-HTTP `agentproto_session_chat` launcher at all.
    *  Threaded here so `agent_start`'s `_meta.ui.resourceUri` (its
@@ -667,7 +667,7 @@ export function registerAgentTools(
   // false. An explicit boolean on the call always wins (checked at each site).
   const interruptDefault = defaultAgentPromptInterrupt ?? false
   // agent_start's launch-card binding: the native MCP Apps tool once
-  // `@agentik/session-chat` is installed, else the loopback-HTTP launcher
+  // `@agentproto/session-chat` is installed, else the loopback-HTTP launcher
   // builtin-apps.ts still mounts as a fallback. See
   // `RegisterAgentToolsOptions.isSessionChatInstalled`.
   const sessionChatResourceUri = isSessionChatInstalled?.()
@@ -753,14 +753,14 @@ export function registerAgentTools(
       // `_meta.ui.resourceUri` at the tool-definition level — same mechanism
       // as the panel apps in mcp-apps-adapter.ts). The widget reads the
       // spawned `{ id: "sess_…" }` off the host's tool-result notification
-      // and deep-links the installed `@agentik/session-chat` app straight
+      // and deep-links the installed `@agentproto/session-chat` app straight
       // into that session (apps/src/session-chat/panel.ts). The older
       // `ui://live_session/view` resource stays registered for its own
       // `live_session` tool and other consumers — only this binding moved.
       // `visibility:["model","app"]` keeps agent_start fully usable by the
       // model AND lets the widget re-call it if needed. `resourceUri` binds
       // to the native `app_ui_session_chat` MCP Apps tool once
-      // `@agentik/session-chat` is installed (`isSessionChatInstalled`
+      // `@agentproto/session-chat` is installed (`isSessionChatInstalled`
       // above) — the loopback-HTTP `agentproto_session_chat` launcher this
       // otherwise binds to is unreachable under a strict-CSP host (Codex),
       // and builtin-apps.ts stops mounting it once the native tool exists.

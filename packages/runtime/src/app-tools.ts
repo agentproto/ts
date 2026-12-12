@@ -19,6 +19,7 @@
  * step at a time.
  */
 
+import { resolveInstalledAppId } from "@agentproto/apps"
 import { agentprotoHome, expandHomePath } from "./agentproto-home.js"
 import { getDeviceAccessStore } from "./device-access.js"
 import { existsSync } from "node:fs"
@@ -120,6 +121,7 @@ import {
   loadAppCatalogFile,
   createRemoteCatalogClient,
   isCatalogUpdate,
+  catalogEntryReplaces,
   resolveCatalogSources,
   type AppCatalogEntry,
   type RemoteCatalogClient,
@@ -3289,7 +3291,11 @@ export function registerAppTools(
       "an entry is an update when its pin (bundle sha256 / git commit) differs and its version is " +
       "not lower than the installed one; `notListed` = the catalog no longer lists the app (or is " +
       "unreachable); `untracked` = remote installs not tied to a catalog (check those with " +
-      "`app_resync`). Apply an update with `app_resync {appId}`.",
+      "`app_resync`). Apply an update with `app_resync {appId}`. An app installed under an id " +
+      "that a catalog entry `replaces` (a renamed app) is offered that entry as an update, " +
+      "tracked or not: the update then carries `replacedBy` (the new appId, not installed yet). " +
+      "Install it with `app_install` (`catalogUrl` + `appId: replacedBy`); `app_resync` cannot " +
+      "move an app to a new id, and the old install's data folder is not carried over.",
     {
       appId: z.string().optional().describe("Only check this app."),
       refresh: z.boolean().optional().describe("Bypass the 5-minute in-memory catalog cache."),
@@ -3304,17 +3310,52 @@ export function registerAppTools(
       }
       const tracked = apps.filter(a => a.source !== undefined && a.source.kind !== "local" && a.source.catalogId !== undefined)
       const { remoteEntries, warnings } =
-        tracked.length > 0
+        apps.length > 0
           ? await loadRemoteCatalogEntries(input.refresh === true, (await loadAppCatalogFile(opts.catalogPath)).sources)
           : { remoteEntries: [], warnings: [] as string[] }
       const updates: Array<Record<string, unknown>> = []
       const upToDate: string[] = []
       const notListed: string[] = []
+      // A catalog entry that `replaces` this installed id (renamed app) and is
+      // not installed itself: offered as the update. Same catalog first.
+      const replacementFor = (appId: string, catalogUrl?: string) => {
+        const candidates = remoteEntries.filter(
+          r => catalogEntryReplaces(r.entry).includes(appId) && appRegistry.getApp(r.entry.appId) === undefined,
+        )
+        return candidates.find(r => r.catalogUrl === catalogUrl) ?? candidates[0]
+      }
+      const replacementUpdate = (app: InstalledApp, rep: NonNullable<ReturnType<typeof replacementFor>>) => {
+        const src = app.source
+        const es = rep.entry.source
+        updates.push({
+          appId: app.appId,
+          replacedBy: rep.entry.appId,
+          from:
+            src?.kind === "agentapp"
+              ? { version: src.version, sha256: src.sha256 }
+              : { ...(app.version !== undefined ? { version: app.version } : {}), ...(src?.kind === "git" ? { sha: src.sha } : {}) },
+          to:
+            es.kind === "agentapp"
+              ? { version: es.version, sha256: es.sha256, url: es.url }
+              : es.kind === "git"
+                ? { ...(rep.entry.version !== undefined ? { version: rep.entry.version } : {}), sha: es.sha, url: es.url }
+                : {},
+          catalogUrl: rep.catalogUrl,
+          ...(rep.stale ? { stale: true } : {}),
+        })
+      }
       for (const app of tracked) {
         const src = app.source
         if (src === undefined || src.kind === "local" || src.catalogId === undefined) continue
         const ref = src.catalogId
         const hit = remoteEntries.find(r => r.catalogUrl === ref.url && r.entry.appId === ref.appId)
+        const rep = replacementFor(app.appId, ref.url)
+        // The old id still listed: the usual pin comparison. Gone from the
+        // catalog but replaced: offer the replacement.
+        if (hit === undefined && rep !== undefined) {
+          replacementUpdate(app, rep)
+          continue
+        }
         if (hit === undefined) {
           notListed.push(app.appId)
           continue
@@ -3340,7 +3381,14 @@ export function registerAppTools(
           ...(hit.stale ? { stale: true } : {}),
         })
       }
-      const untracked = apps.filter(a => !tracked.includes(a)).map(a => a.appId)
+      const untracked: string[] = []
+      for (const a of apps) {
+        if (tracked.includes(a)) continue
+        const rep = replacementFor(a.appId)
+        if (rep !== undefined) {
+          replacementUpdate(a, rep)
+        } else untracked.push(a.appId)
+      }
       const result = textResult({ updates, upToDate, notListed, untracked }) as {
         content: { type: "text"; text: string }[]
       }
@@ -4213,7 +4261,7 @@ export function registerAppTools(
   server.tool(
     "app_link_mint",
     "PRIVILEGED — mint a Telegram-identity-gated AIP-53 link token for an installed app's UI (e.g. the " +
-      "link a Telegram bot sends for `@agentik/session-chat`). The token ALONE never grants access: " +
+      "link a Telegram bot sends for `@agentproto/session-chat`). The token ALONE never grants access: " +
       "whoever opens it must first pass `POST /apps/:appId/link-auth` with their Telegram Mini App " +
       "`initData`, which the daemon verifies against the stored bot token (telegram_bot_token_set) and " +
       "the exact telegramUserId claimed here — only a matching account exchanges it for a short-lived " +
@@ -4245,7 +4293,10 @@ export function registerAppTools(
       }
       const claimsError = validateGenericLinkClaims(extraClaims)
       if (claimsError) return errorResult(`app_link_mint: ${claimsError}`)
-      const installed = appRegistry.getApp(appId)
+      // A renamed app (`RENAMED_APPS`) installed under its other id still
+      // mints; the token carries the id the caller named.
+      const installedId = resolveInstalledAppId(appRegistry, appId)
+      const installed = installedId !== undefined ? appRegistry.getApp(installedId) : undefined
       if (!installed || !installed.ui) {
         return errorResult(`app_link_mint: app "${appId}" is not installed or has no UI.`)
       }
@@ -4405,7 +4456,7 @@ export function registerAppTools(
       "`catalog.sources` (else `sources` in the catalog file) — extra sources ADD to the default " +
       "one. Remote entries carry `source` (for `app_install`), `origin` (default|config|file|" +
       "embedded), `catalogUrl`, the optional v1 fields (version, tier, icon, publisher, publisherUrl, license, " +
-      "requires, minAgentprotoVersion, featured), and `stale: true` when served from the disk " +
+      "requires, minAgentprotoVersion, featured, replaces), and `stale: true` when served from the disk " +
       "cache (or, for the default catalog when it was never reachable, from the embedded " +
       "first-party list). A failing source is reported in a trailing `{ warnings: [...] }` " +
       "content block, never as an error. Installed apps absent from the catalog are included " +
@@ -4478,6 +4529,7 @@ export function registerAppTools(
           ...(entry.requires ? { requires: entry.requires } : {}),
           ...(entry.minAgentprotoVersion ? { minAgentprotoVersion: entry.minAgentprotoVersion } : {}),
           ...(entry.featured ? { featured: true } : {}),
+          ...(entry.replaces !== undefined ? { replaces: entry.replaces } : {}),
           origin,
           catalogUrl,
           ...(stale ? { stale: true } : {}),

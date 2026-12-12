@@ -75,7 +75,7 @@ export interface BuiltinPanelAppsOps {
   /** The daemon's own HTTP origin, e.g. "http://127.0.0.1:18790" — the
    *  live-session widget's SSE stream + bridge fallback connect here. */
   httpBaseUrl: string
-  /** Whether the `@agentik/session-chat` studio app is installed with a
+  /** Whether the `@agentproto/session-chat` studio app is installed with a
    *  `ui` block. When false, `makeBuiltinPanelApps` mounts the
    *  `agentproto_session_chat` widget as a loopback-HTTP launcher that
    *  degrades to an install notice. When true, the native app's own MCP
@@ -128,7 +128,7 @@ export function makeBuiltinPanelApps(
     // auto-renders it.
     makeLiveSessionApp({ httpBaseUrl: ops.httpBaseUrl }),
     // Session-chat widget — thin loopback-HTTP launcher for the installed
-    // `@agentik/session-chat` app's standalone UI (deep-linked iframe when
+    // `@agentproto/session-chat` app's standalone UI (deep-linked iframe when
     // installed, install notice otherwise; see apps/src/session-chat).
     // Mounted ONLY when the native app isn't installed: once it is, its own
     // MCP Apps tool (`app_ui_session_chat`, app-ui-apps.ts) is the one and
@@ -262,7 +262,7 @@ export function isValidDeepLinkSessionId(id: string): boolean {
  * `@agentproto/session-chat-widget` (`sessionChatApp`) is deliberately NOT
  * resolvable here even though it's in `PANEL_APP_HANDLES`: its html is only
  * ever a deep-link iframe (or install notice) pointed at the INSTALLED
- * `@agentik/session-chat` app's own `/apps/:appId/ui` (see
+ * `@agentproto/session-chat` app's own `/apps/:appId/ui` (see
  * session-chat/index.ts's `sessionChatAppUrl`) — that route already serves
  * it, so there is no separate standalone content to serve under the
  * widget's own id.

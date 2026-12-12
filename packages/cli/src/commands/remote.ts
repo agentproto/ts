@@ -159,7 +159,7 @@ async function runEnable(args: readonly string[]): Promise<number> {
       process.stderr.write(
         "agentproto remote enable: --qr has nothing to render — no phoneUrl " +
           "(passthrough --target-port tunnels don't get one, and it needs the " +
-          "@agentik/session-chat app installed).\n",
+          "@agentproto/session-chat app installed).\n",
       )
     }
   }

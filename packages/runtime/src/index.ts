@@ -116,7 +116,8 @@ import { registerWebSearchTools } from "./web-search-tools.js"
 import { registerMcpApps } from "./mcp-apps-adapter.js"
 import { DEFAULT_BUCKET, resolveBucketSlug } from "./workspace-buckets.js"
 import { makeBuiltinPanelApps } from "./builtin-apps.js"
-import { SESSION_CHAT_APP_ID } from "@agentproto/apps"
+import { SESSION_CHAT_APP_ID, resolveInstalledAppId } from "@agentproto/apps"
+export { RENAMED_APPS, canonicalAppId, appIdAliases, isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import { deriveWsBaseUrl, resolvePublicAppOrigins } from "./public-origins.js"
 import { registerSummarizeSessionTool } from "./summarize-session-tool.js"
 import { makeTerminalPanelApp } from "./terminal-panel-app.js"
@@ -4035,7 +4036,7 @@ export async function createGateway(
   const deviceMirrorSync = (idOrName: string): Promise<unknown> =>
     syncDeviceMirror(sessions, opts.hostRegistry, idOrName)
 
-  // Whether the `@agentik/session-chat` studio app is installed with a `ui`
+  // Whether the `@agentproto/session-chat` studio app is installed with a `ui`
   // block — resolved at call time (not boot) so `app_install`/`app_uninstall`
   // of that app is reflected without a daemon restart. Shared by the
   // builtin-panel mount (below, decides whether to mount the loopback-HTTP
@@ -4044,7 +4045,8 @@ export async function createGateway(
   // can never disagree about which surface is live.
   const isSessionChatInstalled = () => {
     try {
-      return appRegistry.getApp(SESSION_CHAT_APP_ID)?.ui != null
+      const installedId = resolveInstalledAppId(appRegistry, SESSION_CHAT_APP_ID)
+      return installedId !== undefined && appRegistry.getApp(installedId)?.ui != null
     } catch {
       return false
     }
@@ -5677,7 +5679,7 @@ export async function createGateway(
         // (SSE stream + bridge fallback for the live-session widget).
         httpBaseUrl: panelHttpBaseUrl,
         // The session-chat widget is a thin launcher for the installed
-        // `@agentik/session-chat` studio app — same call-time-resolved check
+        // `@agentproto/session-chat` studio app — same call-time-resolved check
         // `registerSessionTools` above gets, so the mount decision here and
         // `agent_start`'s launch-card binding never disagree.
         isSessionChatInstalled,

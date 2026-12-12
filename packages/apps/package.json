@@ -134,6 +134,11 @@
       "import": "./dist/work-board.mjs",
       "default": "./dist/work-board.mjs"
     },
+    "./renamed-apps": {
+      "types": "./dist/renamed-apps.d.ts",
+      "import": "./dist/renamed-apps.mjs",
+      "default": "./dist/renamed-apps.mjs"
+    },
     "./work-board/panel": {
       "types": "./dist/work-board/panel.d.ts",
       "import": "./dist/work-board/panel.mjs",

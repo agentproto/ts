@@ -41,6 +41,8 @@ export interface CatalogEntryInput {
   /** Store listing (APP.md `store:` block, see app-store-listing.ts). Its
    *  `icon` / `publisher` win over the plain fields above. */
   listing?: ListingFields
+  /** App id(s) this entry supersedes (a renamed app). */
+  replaces?: string | string[]
 }
 
 /**
@@ -61,6 +63,7 @@ export function buildCatalogEntry(input: CatalogEntryInput): AppCatalogEntry {
     ...(input.publisher !== undefined ? { publisher: input.publisher } : {}),
     license: { kind: "free" },
     ...(input.listing ?? {}),
+    ...(input.replaces !== undefined ? { replaces: input.replaces } : {}),
     source: {
       kind: "agentapp",
       url: input.url,

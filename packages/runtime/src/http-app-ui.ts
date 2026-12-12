@@ -96,7 +96,7 @@ export function requestHttpBaseUrl(req: IncomingMessage): string {
  *  drops all frame headers for a proven trusted embedder beyond the
  *  defaults above (see `iframeEmbedAllowed` below) — e.g. an app's own
  *  declared `csp.frameDomains` — the deep-link spelling the builtin
- *  `agentproto_session_chat` widget uses for the `@agentik/session-chat`
+ *  `agentproto_session_chat` widget uses for the `@agentproto/session-chat`
  *  app. guardBrowserOrigin and authorize() still gate the route exactly as
  *  for a top-level tab, and the tool-call route the embedded page POSTs to
  *  keeps its own gating, so embedding widens who can *display* the UI, not

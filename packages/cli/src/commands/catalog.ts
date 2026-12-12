@@ -25,6 +25,7 @@ import { unpackApp } from "@agentproto/app"
 import matter from "gray-matter"
 import {
   AppCatalogEntrySchema,
+  catalogEntryReplaces,
   CATALOG_LISTING_LIMITS,
   compareCatalogVersions,
   type AppCatalogEntry,
@@ -498,6 +499,17 @@ async function verifyListing(entry: AppCatalogEntry, localMedia: LocalMedia): Pr
   return checks
 }
 
+/** `replaces`: the ids the entry supersedes. Absent passes trivially; an entry
+ *  cannot replace itself, and a list holds each id once. */
+function verifyReplaces(entry: AppCatalogEntry): VerifyCheck {
+  const ids = catalogEntryReplaces(entry)
+  if (ids.length === 0) return check("replaces", true)
+  const issues: string[] = []
+  if (ids.includes(entry.appId)) issues.push(`replaces its own id '${entry.appId}'`)
+  if (new Set(ids).size !== ids.length) issues.push("lists the same id twice")
+  return check("replaces", issues.length === 0, issues.join("; ") || undefined)
+}
+
 async function verifyEntry(
   entry: AppCatalogEntry,
   file: string,
@@ -506,6 +518,7 @@ async function verifyEntry(
   const checks: VerifyCheck[] = []
   try {
     checks.push(...(await verifyListing(entry, opts.localMedia)))
+    checks.push(verifyReplaces(entry))
     if (entry.source.kind === "git") {
       checks.push(
         opts.allowGit

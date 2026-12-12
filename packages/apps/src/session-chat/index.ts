@@ -1,6 +1,6 @@
 /**
  * McpApp definition for the session-chat builtin widget — a thin launcher
- * for the installed `@agentik/session-chat` app's UI, exposed as a BUILTIN
+ * for the installed `@agentproto/session-chat` app's UI, exposed as a BUILTIN
  * daemon panel so MCP-Apps clients (and the VS Code appPanel surface) can
  * open the chat from `app_catalog` without installing anything into the
  * MCP surface itself.
@@ -13,7 +13,7 @@
  *
  * Serving approach (decided; see the PR description for the tradeoffs):
  *   (a) App installed → the tool returns the app's standalone deep-link
- *       (`GET /apps/@agentik/session-chat/ui?session=<id>&embed=1`) and the
+ *       (`GET /apps/@agentproto/session-chat/ui?session=<id>&embed=1`) and the
  *       panel HTML is a thin full-viewport iframe of it. No duplicate chat
  *       bundle: the UI is the studio-built app, served by the daemon's
  *       standalone app host. The daemon relaxes that route's
@@ -39,7 +39,9 @@ export { SESSION_CHAT_FALLBACK_HTML, sessionChatEmbedHtml }
 export { BLOB_BOOT_MESSAGE_TYPE, blobEmbedScript } from "./blob-embed.js"
 
 /** The installed studio app this builtin widget is a launcher for. */
-export const SESSION_CHAT_APP_ID = "@agentik/session-chat"
+/** Canonical id. The old `@agentik/session-chat` stays accepted through
+ *  `RENAMED_APPS` (renamed-apps.ts). */
+export const SESSION_CHAT_APP_ID = "@agentproto/session-chat"
 
 export const sessionChatInputSchema = z.object({
   sessionId: z
@@ -54,7 +56,7 @@ export const sessionChatInputSchema = z.object({
 export type SessionChatInput = z.infer<typeof sessionChatInputSchema>
 
 export interface SessionChatOutput {
-  /** Whether the `@agentik/session-chat` app is installed (with a UI) on
+  /** Whether the `@agentproto/session-chat` app is installed (with a UI) on
    *  the daemon this widget is mounted on. */
   installed: boolean
   /** The app's standalone deep-link url when installed, else null. */
@@ -76,7 +78,7 @@ export interface SessionChatOps {
   /** The daemon's own HTTP origin, e.g. "http://127.0.0.1:18790" — the
    *  standalone app host the chat UI is served from. */
   httpBaseUrl: string
-  /** Whether the `@agentik/session-chat` app is installed with a `ui`
+  /** Whether the `@agentproto/session-chat` app is installed with a `ui`
    *  block. The runtime supplies this from its AppRegistry; optional so
    *  tests/consumers without a registry can omit it (treated as false). */
   isSessionChatInstalled?: () => boolean
@@ -131,7 +133,7 @@ export function makeSessionChatApp(
       "Open the Session Chat app — a chat-thread view of any agentproto " +
       "daemon session: full transcript replay, live follow-over SSE, and a " +
       "composer that sends prompts into the same session. Requires the " +
-      "`@agentik/session-chat` app to be installed; without it the panel " +
+      "`@agentproto/session-chat` app to be installed; without it the panel " +
       "shows install instructions. Pass `sessionId` to deep-link straight " +
       "into a known session.",
     inputSchema: sessionChatInputSchema,
@@ -164,7 +166,7 @@ export const sessionChatApp: AppHandle = defineApp({
   name: "Session Chat",
   description:
     "Open the Session Chat app — a chat-thread view of any agentproto daemon session, deep-linked " +
-    "by sessionId. A thin builtin launcher for the installed @agentik/session-chat app.",
+    "by sessionId. A thin builtin launcher for the installed @agentproto/session-chat app.",
   agents: [],
   ui: {
     html: SESSION_CHAT_FALLBACK_HTML,
@@ -175,7 +177,7 @@ export const sessionChatApp: AppHandle = defineApp({
     // resumes the same conversation (ACP-level resume via the adapter session
     // id, fresh spawn as fallback) and returns a NEW session id the chat
     // navigates to. Kept in step with the installed app's own allowlist
-    // (`@agentik/session-chat`'s APP.md `ui.tools`) — a tool missing from
+    // (`@agentproto/session-chat`'s APP.md `ui.tools`) — a tool missing from
     // EITHER list is refused for the surface that reads it.
     tools: [
       "session_list",
@@ -185,7 +187,7 @@ export const sessionChatApp: AppHandle = defineApp({
       "session_restart",
       // SANDBOX-VISIBILITY-JOIN: lets a "Devices" view group sessions by
       // paired host (e.g. a CI reviewer box) instead of only this daemon's
-      // own. Read-only. NOTE: the installed `@agentik/session-chat` app's
+      // own. Read-only. NOTE: the installed `@agentproto/session-chat` app's
       // own APP.md `ui.tools` allowlist needs the SAME two names added in
       // lockstep (see the comment above) — that app's source lives outside
       // this repo, so its UI won't actually call these until that's done too.

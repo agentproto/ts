@@ -20,6 +20,7 @@
  * tool calls become a real use case.
  */
 
+import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import { readActionReport, resolveActionGateMode } from "./action-gate.js"
 import { agentprotoHome } from "./agentproto-home.js"
 import { execFile } from "node:child_process"
@@ -5634,6 +5635,13 @@ export async function startHttpServer(
           // iframeEmbedAllowed). Every other cross-origin browser request
           // keeps taking the guard's 403, unchanged. Shared by the page
           // and its assets route so the two can never drift apart.
+          // Renamed apps (`RENAMED_APPS`): a request naming either the old or
+          // the new id is served by the app as installed, whichever id that
+          // is. An id with no installed match is left as-is (builtin panels,
+          // 404s). The client keeps its own `#token=` / `#link=` fragment: the
+          // route never redirects, so nothing can drop it.
+          const servedAppId = (appId: string): string =>
+            resolveInstalledAppId(opts.appRegistry!, appId) ?? appId
           const appUiShellBlocked = (appId: string): boolean =>
             !iframeEmbedOriginAllowed(req, opts.appRegistry!.getApp(appId) ?? {}) &&
             !isValidAppEmbedToken(requestEmbedToken(req)) &&
@@ -5642,7 +5650,7 @@ export async function startHttpServer(
           // otherwise swallow `…/ui/assets` as part of an appId.
           const assetMatch = path.match(APP_UI_ASSET_RE)
           if (assetMatch && req.method === "GET") {
-            const assetAppId = decodeURIComponent(assetMatch[1]!)
+            const assetAppId = servedAppId(decodeURIComponent(assetMatch[1]!))
             if (appUiShellBlocked(assetAppId)) return
             await handleAppUiAsset(req, res, assetAppId, assetMatch[2]!, opts.appRegistry)
             return
@@ -5652,7 +5660,7 @@ export async function startHttpServer(
           const manifestMatch = path.match(APP_MANIFEST_RE)
           const iconMatch = manifestMatch ? null : path.match(APP_ICON_RE)
           if ((manifestMatch || iconMatch) && req.method === "GET") {
-            const installAppId = decodeURIComponent((manifestMatch ?? iconMatch)![1]!)
+            const installAppId = servedAppId(decodeURIComponent((manifestMatch ?? iconMatch)![1]!))
             if (appUiShellBlocked(installAppId)) return
             const installBase = appBasePath(path)
             if (installBase === undefined) {
@@ -5666,7 +5674,7 @@ export async function startHttpServer(
           }
           const uiMatch = parseAppUiPagePath(path)
           if (uiMatch && req.method === "GET") {
-            const uiAppId = decodeURIComponent(uiMatch.rawAppId)
+            const uiAppId = servedAppId(decodeURIComponent(uiMatch.rawAppId))
             if (appUiShellBlocked(uiAppId)) return
             // No `authorize()` call here (unlike /tool-call and
             // /external-blob below): this exact route is the P0 tunnel-auth
@@ -5685,7 +5693,8 @@ export async function startHttpServer(
           }
           const toolCallMatch = path.match(/^\/apps\/(.+)\/tool-call$/)
           if (toolCallMatch && req.method === "POST") {
-            const routeAppId = decodeURIComponent(toolCallMatch[1]!)
+            const requestedAppId = decodeURIComponent(toolCallMatch[1]!)
+            const routeAppId = servedAppId(requestedAppId)
             // AIP-53 link-token scoping: a valid Telegram-authorized
             // link-SESSION token for THIS appId (app-link-gate.ts) bypasses
             // the browser-origin + bearer gates below — it's the whole
@@ -5693,7 +5702,7 @@ export async function startHttpServer(
             // trust boundary. `dispatchAllowlistedAppTool`'s scoped mode
             // (app-tools.ts) is the actual enforcement; a bypass here only
             // decides whether the request reaches it at all.
-            const linkAuth = appLinkToolCallAuth(req, routeAppId, opts.appLinkKeyPath)
+            const linkAuth = appLinkToolCallAuth(req, requestedAppId, opts.appLinkKeyPath)
             // A paired device (device-access.ts): limited to the apps of its
             // grant and, like the app's own local UI, to `ui.tools`.
             const deviceAuth = linkAuth
@@ -12237,7 +12246,7 @@ async function handleAppUiToolCall(
       badRequest('an "app_tool_call" meta-call needs `args.tool` (string).')
       return
     }
-    if (typeof inner.appId === "string" && inner.appId !== appId) {
+    if (typeof inner.appId === "string" && !isSameApp(inner.appId, appId)) {
       badRequest(
         `an "app_tool_call" meta-call must target this route's app ("${appId}"), got "${inner.appId}".`,
       )
@@ -12327,7 +12336,7 @@ async function handleAppLinkAuth(
   // would mean the link was minted for a DIFFERENT app than the route it
   // was opened under, which is never a legitimate flow, so it's refused
   // rather than silently honoured.
-  if (result.appId !== appId) {
+  if (!isSameApp(result.appId, appId)) {
     json(401, { ok: false, error: `this link token is scoped to app "${result.appId}", not "${appId}".` })
     return
   }

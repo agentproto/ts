@@ -78,6 +78,17 @@ export interface AppCatalogEntry {
   categories?: string[]
   homepage?: string
   repository?: string
+  /** App id(s) this entry supersedes (a renamed app: the old id). An app
+   *  installed under one of them is offered this entry by `app_updates`.
+   *  Optional and shape-only: an older reader drops it without rejecting the
+   *  entry (the schema is not strict). */
+  replaces?: string | string[]
+}
+
+/** The ids an entry `replaces`, as a list (empty when it declares none). */
+export function catalogEntryReplaces(entry: Pick<AppCatalogEntry, "replaces">): string[] {
+  const r = entry.replaces
+  return r === undefined ? [] : typeof r === "string" ? [r] : [...r]
 }
 
 /** Limits on the listing fields, enforced when an entry is produced
@@ -173,6 +184,7 @@ export const AppCatalogEntrySchema: z.ZodType<AppCatalogEntry> = z.object({
   categories: z.array(z.string().min(1)).optional(),
   homepage: z.string().min(1).optional(),
   repository: z.string().min(1).optional(),
+  replaces: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
 })
 
 /** `schema` tag of a v1 catalog document. */

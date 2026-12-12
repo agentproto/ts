@@ -9,8 +9,8 @@
  * card opens the chat of the session it just spawned.
  *
  * Deliberately NOT a chat UI reimplementation: the real chat lives in the
- * installed `@agentik/session-chat` app, served by the daemon's standalone
- * app host at `GET /apps/@agentik/session-chat/ui`. When the app is
+ * installed `@agentproto/session-chat` app, served by the daemon's standalone
+ * app host at `GET /apps/@agentproto/session-chat/ui`. When the app is
  * installed, this page is a full-viewport iframe of that URL deep-linked
  * with `?session=<id>&embed=1` — the exact spelling the daemon's standalone
  * route relaxes its `frame-ancestors 'none'` for (see runtime
@@ -74,7 +74,7 @@ export function sessionChatEmbedHtml(initData: Partial<SessionChatOutput>): stri
   const storeUrl =
     typeof initData.storeUrl === "string" && initData.storeUrl
       ? initData.storeUrl
-      : "/store?install=%40agentik%2Fsession-chat"
+      : "/store?install=%40agentproto%2Fsession-chat"
   const link =
     url != null
       ? `<a href="${escapeAttr(url)}" target="_blank" rel="noreferrer">open in a tab</a>`
@@ -125,10 +125,10 @@ html,body{height:100%;font-family:system-ui,-apple-system,sans-serif;background:
   <a id="card-open" href="#" target="_blank" rel="noreferrer">Open chat</a>
 </div><div id="notice"${notInstalled ? ' class="show"' : ""}>
   <h1>Session Chat is not installed</h1>
-  <p>This panel is a thin launcher for the <code>@agentik/session-chat</code> app &#8212;
+  <p>This panel is a thin launcher for the <code>@agentproto/session-chat</code> app &#8212;
   it does not bundle the chat UI itself.</p>
   <p>To use it, install the app into this daemon:</p>
-  <p><code>agentproto app install @agentik/session-chat</code></p>
+  <p><code>agentproto app install @agentproto/session-chat</code></p>
   <p>or open <a href="${escapeAttr(storeUrl)}" target="_blank" rel="noreferrer">the App Store</a>
   (the daemon's <code>/store</code> panel, with the entry pre-selected).</p>
 </div></div>
@@ -472,11 +472,11 @@ p{margin:8px 0;color:#8b949e;font-size:13px}
 <body>
 <div id="wrap">
   <h1>Session Chat is not installed</h1>
-  <p>This panel is a thin launcher for the <code>@agentik/session-chat</code> app &#8212;
+  <p>This panel is a thin launcher for the <code>@agentproto/session-chat</code> app &#8212;
   it does not bundle the chat UI itself.</p>
   <p>To use it, install the app into this daemon:</p>
-  <p><code>agentproto app install @agentik/session-chat</code></p>
-  <p>or open <a href="/store?install=%40agentik%2Fsession-chat">the App Store</a>
+  <p><code>agentproto app install @agentproto/session-chat</code></p>
+  <p>or open <a href="/store?install=%40agentproto%2Fsession-chat">the App Store</a>
   (the daemon's <code>/store</code> panel, with the entry pre-selected).</p>
   <p>Once installed, call <code>agentproto_session_chat</code> again (optionally with a
   <code>sessionId</code>) and the panel will embed the app's chat UI deep-linked to that

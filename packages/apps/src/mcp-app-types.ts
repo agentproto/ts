@@ -73,7 +73,7 @@ export interface AgnoMcpApp<TInput = unknown, TOutput = unknown> {
     resourceDomains?: string[]
     /** Origins the panel may iframe (`frame-src` under the ext-apps CSP
      *  grammar) — e.g. the session-chat widget frames the installed
-     *  `@agentik/session-chat` app's standalone url on the daemon origin. */
+     *  `@agentproto/session-chat` app's standalone url on the daemon origin. */
     frameDomains?: string[]
   }
   /** Namespaced OpenAI MCP-extensions projection (§3.2). Present only when
