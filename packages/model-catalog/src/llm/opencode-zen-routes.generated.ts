@@ -505,6 +505,15 @@ export const OPENCODE_ZEN_ROUTES: Record<string, LLMPricing> = {
     vendor: "openai",
     provider: "opencode",
   },
+  "opencode/gpt-6.3-astra": {
+    inputPer1M: 8,
+    outputPer1M: 40,
+    cacheReadMultiplier: 0.05,
+    cacheWriteMultiplier: 1.25,
+    addedAt: "2026-12-11",
+    vendor: "openai",
+    provider: "opencode",
+  },
   "opencode/grok-4.5": {
     inputPer1M: 2,
     outputPer1M: 6,
@@ -705,13 +714,6 @@ export const OPENCODE_ZEN_ROUTES: Record<string, LLMPricing> = {
     cacheWriteMultiplier: 1,
     addedAt: "2026-09-17",
     vendor: "qwen",
-    provider: "opencode",
-  },
-  "opencode/seaglass-alpha-free": {
-    inputPer1M: 0,
-    outputPer1M: 0,
-    addedAt: "2026-11-26",
-    vendor: "opencode",
     provider: "opencode",
   },
   "opencode/subq-savant-1.4-free": {

@@ -64,9 +64,16 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1380,
-            "win_rate": 63.1,
-            "rank": 3
+            "elo": 1367,
+            "win_rate": 60.8,
+            "rank": 4
+          },
+          {
+            "arena": "models",
+            "category": "imageediting",
+            "elo": 1366,
+            "win_rate": 66.6,
+            "rank": 1
           }
         ]
       },
@@ -227,14 +234,14 @@
             "category": "image",
             "elo": 1378,
             "win_rate": 56.7,
-            "rank": 4
+            "rank": 3
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1327,
-            "win_rate": 61.3,
-            "rank": 3
+            "elo": 1329,
+            "win_rate": 61.4,
+            "rank": 4
           }
         ]
       }
@@ -299,9 +306,9 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1343,
-            "win_rate": 63.4,
-            "rank": 1
+            "elo": 1344,
+            "win_rate": 63.5,
+            "rank": 2
           }
         ]
       }
@@ -1603,16 +1610,16 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1364,
+            "elo": 1365,
             "win_rate": 58.1,
             "rank": 5
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1272,
+            "elo": 1273,
             "win_rate": 51.1,
-            "rank": 6
+            "rank": 7
           },
           {
             "arena": "models",
@@ -1691,9 +1698,9 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1282,
+            "elo": 1283,
             "win_rate": 55.7,
-            "rank": 4
+            "rank": 5
           },
           {
             "arena": "models",
@@ -2788,7 +2795,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1403,
+            "elo": 1404,
             "win_rate": 67.9,
             "rank": 1
           },
@@ -2804,7 +2811,7 @@
             "category": "imageediting",
             "elo": 1332,
             "win_rate": 60.7,
-            "rank": 2
+            "rank": 3
           }
         ]
       },
@@ -3778,9 +3785,9 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1082,
+            "elo": 1083,
             "win_rate": 38.1,
-            "rank": 10
+            "rank": 11
           }
         ]
       }
@@ -4043,7 +4050,7 @@
             "category": "imageediting",
             "elo": 1161,
             "win_rate": 46.5,
-            "rank": 8
+            "rank": 9
           }
         ]
       }
@@ -4145,103 +4152,7 @@
             "category": "imageediting",
             "elo": 1277,
             "win_rate": 66,
-            "rank": 5
-          }
-        ]
-      },
-      "reasoning": {
-        "mandatory": true
-      }
-    },
-    {
-      "id": "openai/gpt-5-image",
-      "canonical_slug": "openai/gpt-5-image",
-      "hugging_face_id": "",
-      "is_open_weight": false,
-      "name": "OpenAI: GPT-5 Image",
-      "created": 1760447986,
-      "description": "[GPT-5](https://openrouter.ai/openai/gpt-5) Image combines OpenAI's GPT-5 model with state-of-the-art image generation capabilities. It offers major improvements in reasoning, code quality, and user experience while incorporating GPT Image 1's superior instruction following,...",
-      "context_length": 400000,
-      "architecture": {
-        "modality": "text+image+file->text+image",
-        "input_modalities": [
-          "image",
-          "text",
-          "file"
-        ],
-        "output_modalities": [
-          "image",
-          "text"
-        ],
-        "tokenizer": "GPT",
-        "instruct_type": null
-      },
-      "pricing": {
-        "prompt": "0.00001",
-        "completion": "0.00001",
-        "image_output": "0.00004",
-        "web_search": "0.01",
-        "input_cache_read": "0.00000125"
-      },
-      "top_provider": {
-        "context_length": 400000,
-        "max_completion_tokens": 128000,
-        "is_moderated": true
-      },
-      "per_request_limits": null,
-      "supported_parameters": [
-        "include_reasoning",
-        "logprobs",
-        "max_tokens",
-        "reasoning",
-        "response_format",
-        "seed",
-        "structured_outputs",
-        "temperature",
-        "top_logprobs",
-        "top_p",
-        "verbosity"
-      ],
-      "default_parameters": {
-        "temperature": null,
-        "top_p": null,
-        "frequency_penalty": null
-      },
-      "supported_voices": null,
-      "knowledge_cutoff": null,
-      "expiration_date": "2026-12-11",
-      "links": {
-        "details": "/api/v1/models/openai/gpt-5-image/endpoints"
-      },
-      "endpoints": [
-        "/api/v1/chat/completions",
-        "/api/v1/completions",
-        "/api/v1/messages",
-        "/api/v1/responses",
-        "/api/v1/images"
-      ],
-      "benchmarks": {
-        "design_arena": [
-          {
-            "arena": "models",
-            "category": "graphicdesign",
-            "elo": 1230,
-            "win_rate": 48.9,
-            "rank": 9
-          },
-          {
-            "arena": "models",
-            "category": "image",
-            "elo": 1234,
-            "win_rate": 53.9,
-            "rank": 12
-          },
-          {
-            "arena": "models",
-            "category": "logo",
-            "elo": 1242,
-            "win_rate": 52.7,
-            "rank": 9
+            "rank": 6
           }
         ]
       },
@@ -4373,7 +4284,7 @@
       },
       "top_provider": {
         "context_length": null,
-        "max_completion_tokens": null,
+        "max_completion_tokens": 128000,
         "is_moderated": false
       },
       "per_request_limits": null,
@@ -4382,9 +4293,10 @@
         "include_reasoning",
         "logit_bias",
         "logprobs",
+        "max_completion_tokens",
         "max_tokens",
         "min_p",
-        "prediction",
+        "parallel_tool_calls",
         "presence_penalty",
         "reasoning",
         "reasoning_effort",
@@ -4392,15 +4304,15 @@
         "response_format",
         "seed",
         "stop",
+        "strict_tool_schemas",
         "structured_outputs",
         "temperature",
         "tool_choice",
         "tools",
-        "top_a",
         "top_k",
         "top_logprobs",
         "top_p",
-        "web_search_options"
+        "verbosity"
       ],
       "default_parameters": {},
       "supported_voices": null,
@@ -4567,7 +4479,7 @@
       ]
     }
   ],
-  "total_count": 78,
+  "total_count": 77,
   "links": {
     "next": null
   }
