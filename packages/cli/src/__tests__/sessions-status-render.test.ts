@@ -184,6 +184,13 @@ describe("shared classifier rendering — passive waits, stalls, totals", () => 
     expect(statusLabel(row)).toBe("running ◐ waits: a +4")
   })
 
+  it("leaves supervisor entries out of the waits suffix (someone waits on this session)", () => {
+    const supervisor = { kind: "supervisor", label: "sup-1", target: { type: "session", id: "sup-1" } }
+    expect(statusLabel(live({ waitingOn: [supervisor] }))).not.toContain("waits:")
+    expect(statusLabel(live({ waitingOn: [supervisor, ref("worker-1")] }))).toContain("waits: worker-1")
+    expect(statusLabel(live({ waitingOn: [supervisor, ref("worker-1")] }))).not.toContain("+")
+  })
+
   it("flags a stalled session with the attention badge and a stalled word", () => {
     const row = live({ busy: true, stalledSinceMs: Date.now() - 1000 })
     expect(statusBadge(row)).toBe("!")

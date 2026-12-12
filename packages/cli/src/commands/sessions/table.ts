@@ -266,10 +266,12 @@ export function statusBadge(
 
 /** "waits: <first label>" (plus " +N" for the rest) for a session with
  *  passive waits, else "". Reads the daemon-stamped `waitingOn` and
- *  `waitingOnMore`. */
+ *  `waitingOnMore`. A `supervisor` entry is left out: it means someone waits
+ *  on THIS session (the classifier reads it as parked), not that it waits.
+ *  Broad entries stay listed, as the classifier keeps them for display. */
 export function waitSuffix(s: PresenceRenderSession): string {
-  const refs = s.waitingOn
-  if (!refs || refs.length === 0) return ""
+  const refs = (s.waitingOn ?? []).filter(w => w.kind !== "supervisor")
+  if (refs.length === 0) return ""
   const first = refs[0]!
   const label = first.label ?? first.kind
   const more = refs.length - 1 + (s.waitingOnMore ?? 0)
