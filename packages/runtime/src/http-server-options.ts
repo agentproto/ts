@@ -386,7 +386,7 @@ export interface RuntimeHttpServerOptions {
   strictOrigins?: boolean
   /** Extra `frame-ancestors` CSP sources for `GET /apps/:appId/ui`
    *  (`handleAppUiPage`), ADDED to `DEFAULT_FRAME_ANCESTORS`
-   *  (`vscode-webview:`, `vscode-file:`) — WHO may EMBED the standalone app host in an
+   *  (`vscode-webview:`, `vscode-file:`, and the Telegram Web origins) — WHO may EMBED the standalone app host in an
    *  iframe. Deliberately a separate list from `allowedOrigins`: that one
    *  gates who may CALL the daemon's mutating routes (including the app's
    *  own `tool-call` bridge), this one gates who may DISPLAY the page at

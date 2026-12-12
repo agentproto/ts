@@ -583,6 +583,13 @@ const DEFAULT_ALLOWED_ORIGINS: readonly string[] = [
  * scheme — so it isn't and shouldn't be covered by this default; a web/remote
  * embed would need an explicit, narrower origin via `RuntimeHttpServerOptions
  * .frameAncestors` instead of widening this list.
+ * The one deliberate exception is Telegram Web (`web`, `webk`, `webz`
+ * `.telegram.org`): an ordinary web origin, but the only place a Telegram
+ * Mini App button (approval and session links) can render the page in a
+ * browser. Residual risk, accepted: a compromise of Telegram Web itself could
+ * frame (clickjack) these pages, which the scheme-only default did not allow;
+ * actions still need a link token or the bearer. The list is additive-only,
+ * so an install that never uses Telegram Web cannot narrow it back.
  * Extra sources are additive via `RuntimeHttpServerOptions.frameAncestors`.
  */
 const DEFAULT_FRAME_ANCESTORS: readonly string[] = [

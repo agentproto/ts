@@ -71,7 +71,8 @@ export function requestHttpBaseUrl(req: IncomingMessage): string {
  *  spelling and any tunnel prefix in the document URL).
  *
  *  Default posture is `frame-ancestors 'self' <frameAncestors>` (defaulting
- *  to `vscode-webview:` and `vscode-file:` — see `DEFAULT_FRAME_ANCESTORS`):
+ *  to `vscode-webview:`, `vscode-file:` and the Telegram Web origins — see
+ *  `DEFAULT_FRAME_ANCESTORS`):
  *  standalone means a top-level tab, so embedding is refused by default
  *  EXCEPT from sources that are structurally unforgeable by a hostile web
  *  page. `'self'` covers the daemon framing its own UI; `vscode-webview:`
