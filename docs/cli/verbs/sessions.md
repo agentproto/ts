@@ -1413,6 +1413,26 @@ restart, continue fresh); any session of the daemon may reply to the brain:
 }
 ```
 
+#### Reporting to an orchestrator from a scheduled job
+
+For alerts alone, append only the second grant above to
+`defaults.messaging.grants`. It lets **any session** send a message to
+the named recipient, including a cron run whose sibling would otherwise be
+unreachable. Reserve a unique operator label for that recipient. If only
+one operator-started root monitor should send alerts, replace `"*"` with
+its principal, for example `"session-label://health-monitor"`. A child
+label cannot serve as a sender credential.
+
+Have the monitor or a parentless worker call
+`message_send({to: "label:orchestrator-brain-persistent", text: "health check failed"})`.
+Check that the result has `ok: true` and the expected live session in `to`.
+A missing or ambiguous label needs operator attention. Keep `message_parent`
+for reports along the recorded parent link.
+
+For a manager that needs to accept prompts from that orchestrator across
+restarts, set `allowPromptFrom: ["label:orchestrator-brain-persistent"]`
+when starting the manager. The message grant alone gives no drive rights.
+
 How a grant is read: `GET /permissions/grants` returns the explicit grants
 as written under `configured`, beside the switch-derived `grants`;
 `permissions_explain` for `session.message` or `session.drive` answers the
