@@ -32,7 +32,7 @@
  * posture VALUE mapping (`POSTURE_MODE_VALUES`) stays local.
  */
 
-import { inferLegacyModeKind } from "@agentproto/harness"
+import { canonicalLegacyModeId, inferLegacyModeKind } from "@agentproto/harness"
 // A `type`-only import (erased at compile — no runtime edge). `CostBudget` is a
 // pure record in `@agentproto/auth`, a package strictly BELOW runtime in the
 // layer stack (and already a workspace dependency, `package.json`), so naming
@@ -231,9 +231,26 @@ export function decomposeMode(
 ): Partial<SessionConfig> {
   const declared = modes.find(mode => mode.id === modeId)
   const kind = declared?.kind ?? inferLegacyModeKind(modeId)
-  if (kind === "route") return { route: { gateway: modeId } }
-  if (kind === "posture") return { posture: POSTURE_MODE_VALUES[modeId] ?? "default" }
+  // Undeclared legacy ids match whatever their spelling (`bypassPermissions`
+  // ⇒ `bypass-permissions`); a declared mode keeps its own id verbatim.
+  const legacyId = declared ? modeId : (canonicalLegacyModeId(modeId) ?? modeId)
+  if (kind === "route") return { route: { gateway: legacyId } }
+  if (kind === "posture") return { posture: POSTURE_MODE_VALUES[legacyId] ?? "default" }
   return { contextProfile: modeId }
+}
+
+/**
+ * The canonical posture a LEGACY permission id passed as `mode` asks for, or
+ * `undefined` when `modeId` is not one (a context mode such as `lean`, a
+ * gateway id, an unknown id). Used at the spawn boundary: permission profiles
+ * left the adapter `modes[]` (SPEC §3.4a), so a request that still says
+ * `mode: "bypass-permissions"` (or the harness spelling `bypassPermissions`)
+ * would otherwise be dropped by the harness as a no-op and spawn with no
+ * posture at all.
+ */
+export function legacyModePosture(modeId: string): CanonicalPosture | undefined {
+  if (inferLegacyModeKind(modeId) !== "posture") return undefined
+  return decomposeMode([], modeId).posture as CanonicalPosture | undefined
 }
 
 function decomposedAxisMatches(

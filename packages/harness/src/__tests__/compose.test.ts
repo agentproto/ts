@@ -272,6 +272,19 @@ describe("composeSpawn (AIP-45)", () => {
       }
     )
 
+    it.each(["bypassPermissions", "acceptEdits", "readOnly", "fullAccess", "BYPASS_PERMISSIONS"])(
+      "treats the '%s' spelling of a legacy posture id like its kebab form (no throw)",
+      legacyId => {
+        const base = composeSpawn(migrated())
+        let out!: ReturnType<typeof composeSpawn>
+        expect(() => {
+          out = composeSpawn(migrated(), { mode: legacyId })
+        }).not.toThrow()
+        expect(out.binArgs).toEqual(base.binArgs)
+        expect(out.env).toEqual(base.env)
+      }
+    )
+
     it("still applies the surviving `lean` context mode normally", () => {
       const out = composeSpawn(migrated(), { mode: "lean" })
       expect(out.env.CLAUDE_CODE_DISABLE_BUNDLED_SKILLS).toBe("1")
