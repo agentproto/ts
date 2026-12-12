@@ -2,8 +2,8 @@
  * SIZE BUDGET for `agent_start`'s answer.
  *
  * The reference session is the realistic worst case: a harness that
- * advertises 60 slash-commands AND a spawn that carried the repo's
- * AGENTS.md body. On the pre-projection code that answer weighed 29 217
+ * advertises 60 slash-commands AND a spawn that carried a repo guide the
+ * size of this repository's AGENTS.md at the time of the measurement. On the pre-projection code that answer weighed 29 217
  * bytes (measured, see night-deliverables/descriptor-compact/PLAN.md §2.2);
  * the compact projection must keep it under 1 500.
  *
@@ -12,9 +12,6 @@
  */
 
 import { describe, it, expect, vi } from "vitest"
-import { readFileSync } from "node:fs"
-import { dirname, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -23,11 +20,14 @@ import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 
-/** The repo's own AGENTS.md, the spawn's system-prompt body. */
-const AGENTS_MD = readFileSync(
-  resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "AGENTS.md"),
-  "utf8",
-)
+/**
+ * The spawn's system-prompt body: a fixed 17 600 byte stand-in for a repo
+ * guide. It used to be the repository's own AGENTS.md read from disk, which
+ * tied this budget to the length of a document: shortening the guide made
+ * the raw-answer assertion fail without any change to the code under test.
+ */
+const AGENTS_MD_LINE = "- Rule: keep the change small, name what you verified, and say what you did not.\n"
+const AGENTS_MD = "# Agent guide\n\n" + AGENTS_MD_LINE.repeat(Math.ceil(17_600 / AGENTS_MD_LINE.length))
 
 /** 60 slash-commands, a skill-heavy harness. */
 const COMMANDS = Array.from({ length: 60 }, (_, i) => ({
