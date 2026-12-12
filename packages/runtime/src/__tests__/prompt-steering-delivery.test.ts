@@ -69,8 +69,9 @@ describe("enqueuePrompt: mid-turn steering + delivery result", () => {
     tmp = mkdtempSync(join(tmpdir(), "prompt-steer-"))
     registry = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: createSessionEventBus() })
   })
-  afterEach(() => {
+  afterEach(async () => {
     registry.shutdown()
+    await registry.settlePendingWrites()
     rmSync(tmp, { recursive: true, force: true })
   })
 
@@ -90,6 +91,85 @@ describe("enqueuePrompt: mid-turn steering + delivery result", () => {
     expect(first).toMatchObject({ delivery: "delivered", pending: false, queued: false })
     await until(() => a.sent.length === 1)
   }
+
+  it("protects /compress from injection, interrupts and delivery deadlines", async () => {
+    const steer = vi.fn<SteerFn>(async () => "steered")
+    const { a, desc } = spawn(steer)
+    const compact = registry.sendPrompt(desc.id, "/compress")
+    await until(() => a.sent.length === 1, 5000)
+    const cancelled = registry.sendPrompt(desc.id, "withdrawn", { interrupt: true })
+    const ticket = registry.get(desc.id)?.promptQueue?.[0]
+    expect(ticket?.message).toBe("withdrawn")
+    registry.removeQueuedPrompt(desc.id, ticket!.id)
+    await expect(cancelled).rejects.toThrow(/removed/)
+    const first = await registry.enqueuePrompt(desc.id, "relay", {
+      queue: true, steer: true, deliverWithinMs: 1, deliverVia: "interrupt",
+    })
+    expect(first.pending).toBe(true)
+    expect(await registry.enqueuePrompt(desc.id, "cron", { source: "cron", interrupt: true })).toMatchObject({ queued: true })
+    expect(await registry.sweepPendingPrompts({ now: Date.now() + 1000 })).toMatchObject({ forced: 0 })
+    await expect(registry.deliverQueuedPrompt(desc.id, first.queueId!)).rejects.toThrow(/remains queued/)
+    expect(steer).not.toHaveBeenCalled()
+    expect(a.sent).toEqual(["/compress"])
+    a.finishTurn()
+    await compact
+    await until(() => a.sent.length === 2)
+    a.finishTurn()
+    await until(() => a.sent.length === 3)
+    expect(a.sent).toEqual(["/compress", "relay", "cron"])
+    a.finishTurn()
+  })
+
+  it("promotes stale operator and parent prompts ahead of child wakes in arrival order", async () => {
+    const { a, desc } = spawn(undefined, { parentSessionId: "sess_boss" })
+    await startTurn(desc.id, a)
+    await registry.enqueuePrompt(desc.id, "report", { queue: true, source: "child:sess_kid" })
+    await registry.enqueuePrompt(desc.id, "operator", { queue: true, origin: "user" })
+    await registry.enqueuePrompt(desc.id, "parent", { queue: true, source: "agent:sess_boss" })
+    await registry.sweepPendingPrompts({ now: Date.now() + 310_000 })
+    for (const n of [2, 3, 4]) {
+      a.finishTurn()
+      await until(() => a.sent.length === n)
+    }
+    expect(a.sent).toEqual(["work", "operator", "parent", "report"])
+    a.finishTurn()
+  })
+
+  it("keeps a child wake from taking the queue's slot during turn-end usage refresh", async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const readUsage = vi.fn(async () => {
+      await gate
+      return null
+    })
+    const { a, desc } = spawn(undefined, { readUsage })
+    await startTurn(desc.id, a)
+    await registry.enqueuePrompt(desc.id, "operator", { queue: true })
+    a.finishTurn()
+    await until(() => readUsage.mock.calls.length > 0)
+    const wake = await registry.enqueuePrompt(desc.id, "child", { queue: true, source: "child:sess_kid" })
+    release()
+    expect(wake.pending).toBe(true)
+    await until(() => a.sent.length === 2)
+    a.finishTurn()
+    await until(() => a.sent.length === 3)
+    expect(a.sent).toEqual(["work", "operator", "child"])
+    a.finishTurn()
+  })
+
+  it("retries an opted-in stale steer without interrupting a long turn", async () => {
+    let accept = false
+    const steer = vi.fn<SteerFn>(async () => accept ? "steered" : "promptRequired")
+    const { a, desc } = spawn(steer)
+    await startTurn(desc.id, a)
+    await registry.enqueuePrompt(desc.id, "decision", { queue: true, steer: true })
+    accept = true
+    await registry.sweepPendingPrompts({ now: Date.now() + 310_000 })
+    expect(steer).toHaveBeenCalledTimes(2)
+    expect(registry.get(desc.id)?.promptQueue).toEqual([])
+    expect(a.sent).toEqual(["work"])
+    a.finishTurn()
+  })
 
   it("idle target: delivered now, with deliveredAt", async () => {
     const { desc } = spawn(vi.fn<SteerFn>(async () => "steered"))

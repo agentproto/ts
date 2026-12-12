@@ -477,7 +477,11 @@ import type { SessionCurrentPhase, SessionKind, SessionStatus } from "./session-
 export { SessionNotAliveError, SessionRetiredError, retiredErrorWire } from "./session-errors.js"
 export type { SessionCurrentPhase, SessionKind, SessionStatus } from "./session-errors.js"
 
+import { HANDOFF_PROMPT_SOURCE } from "./handoff-markers.js"
 import {
+  BlockingPrompts,
+  isControllerPrompt,
+  prioritizeStaleInstructions,
   DEFAULT_EXTERNAL_SESSION_LIVENESS_MS,
   DEFAULT_PENDING_PROMPT_STALE_MS,
   INBOX_CAP,
@@ -575,6 +579,9 @@ interface SessionRuntime {
    *  auto-compact and the turn-boundary continue-fresh hold it too, and skip
    *  when another owner already does. */
   contextRescue?: Promise<void>
+  /** Includes the checkpoint and optional handoff before the adapter becomes busy. */
+  compacting?: boolean
+  dispatching?: boolean
   /** The checkpoint the `/compact` gate in `runAgentTurn` wrote last, so the
    *  auto-compaction reads its goal without writing a second one. In memory
    *  only: never persisted, never on the descriptor. */
@@ -2075,9 +2082,11 @@ export function createSessionsRegistry(opts?: {
     emitOutcomeRecorded(rt)
   }
 
+  const blockingPrompts = new BlockingPrompts()
   // Emit session:exited once per session, deduplicated via exitedEmitted flag.
   const emitExited = (rt: SessionRuntime): void => {
     if (rt.exitedEmitted) return
+    blockingPrompts.onExit(rt.desc.id)
     // PARENT RELAY: this session is over, so it must not be able to report
     // up to its host parent any more. Revoke the grants the host minted for
     // it (the grant names this row as its box session) and forget this row's
@@ -2699,6 +2708,7 @@ export function createSessionsRegistry(opts?: {
   const firstTurnTickets = new Map<string, string>()
   /** Tell the ticket observers; a listener must never break the session it observes. */
   const emitTicket = (ev: PromptTicketEvent): void => {
+    blockingPrompts.onTicket(ev)
     for (const listener of ticketListeners) {
       try {
         listener(ev)
@@ -4169,29 +4179,14 @@ export function createSessionsRegistry(opts?: {
     await waitForTurnSettled(rt, id, caller)
   }
 
-  /**
-   * Drain one item off `SessionDescriptor.promptQueue` — called at the
-   * very end of `runAgentTurn`'s finally, so this runs after EVERY turn,
-   * normal or abnormal. Re-validates via `validateAgentTurn` before
-   * dispatching (a queued item may have sat through a crash/restart): a
-   * session that's no longer alive drops the item with a logged
-   * `[error]` line instead of dispatching into a dead connection. Fire-
-   * and-forget, same shape as `enqueuePrompt`'s own dispatch — nothing
-   * is awaiting this. Recurses through `runAgentTurn`'s own finally on
-   * the turn it fires, so a burst of N queued prompts drains one at a
-   * time, in order, without unbounded call-stack growth (each dispatch
-   * is a fresh microtask via the `void (async () => ...)()` below, not
-   * a direct recursive call).
-   *
-   * `onlyId` dispatches that item instead of the head (deliver-now).
-   * No-op while another turn is already running — a prompt admitted during
-   * the ending turn's awaited `finally` took the slot, and ITS `finally`
-   * drains next. Slicing the item off here anyway would only have it
-   * rejected as mid-turn and dropped.
-   */
+  const holdsPrompts = (rt: SessionRuntime): boolean =>
+    isSessionAlive(rt) && !!(rt.compacting || rt.contextRescue || rt.dispatching)
+
+  /** Reserve the slot through async admission. A new wake cannot take it
+   * while a queued item is between the FIFO and the adapter. */
   const dispatchQueuedPrompt = (rt: SessionRuntime, onlyId?: string): void => {
     const queue = rt.desc.promptQueue
-    if (!queue?.length || rt.busy || rt.steerInFlight || rt.contextRescue) return
+    if (!queue?.length || rt.busy || rt.steerInFlight || holdsPrompts(rt)) return
     const next = onlyId ? queue.find(p => p.id === onlyId) : queue[0]
     if (!next) return
     // A typed message at the head drains together with every envelope item
@@ -4208,11 +4203,16 @@ export function createSessionsRegistry(opts?: {
     rt.desc.promptQueue = queue.filter(p => !batch.includes(p))
     // The ticket is off the queue but its turn has not started: it is "in flight" from now on, so a
     // cancel that lands in this window finds it (and drops it below) instead of finding nothing.
+    rt.dispatching = true
     if (!next.envelope) rt.dispatchingTicket = next.id
     schedulePersist()
     void (async () => {
       try {
-        await maybeResumeAgent(rt, "daemon-restart", next.source ? { source: next.source } : {})
+        try {
+          await maybeResumeAgent(rt, "daemon-restart", next.source ? { source: next.source } : {})
+        } finally {
+          rt.dispatching = false
+        }
         if (!next.envelope && rt.cancelledDispatch === next.id) {
           rt.cancelledDispatch = undefined
           rt.dispatchingTicket = undefined
@@ -4237,19 +4237,27 @@ export function createSessionsRegistry(opts?: {
           if (rt.dispatchingTicket === next.id) rt.dispatchingTicket = undefined
           emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: next.id, cause: "answered-question" })
           await answerStructuredQuestion(liveRt, answer)
+          dispatchQueuedPrompt(rt)
           return
         }
         await runAgentTurn(liveRt, next.message, {
           ...(next.source ? { promptSource: next.source } : {}),
           promptId: next.id,
+          ...(next.system ? { system: next.system } : {}),
         })
       } catch (err) {
-        if (!next.envelope) {
-          // Still "dispatching" = the turn never started (a started turn clears it and reports its own end).
-          if (rt.dispatchingTicket === next.id) {
-            rt.dispatchingTicket = undefined
-            emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: next.id, cause: "dispatch-failed" })
-          }
+        // A floor rescue can start in validateAgentTurn itself. Keep the
+        // original tickets and envelopes together until it releases the queue.
+        if (rt.contextRescue && err instanceof Error && err.message.includes(CONTEXT_RESCUE_BUSY_MESSAGE)) {
+          rt.dispatchingTicket = undefined
+          rt.desc.promptQueue = [...batch, ...(rt.desc.promptQueue ?? [])]
+          schedulePersist()
+          return
+        }
+        if (rt.dispatchingTicket === next.id) {
+          rt.dispatchingTicket = undefined
+          emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: next.id, cause: "dispatch-failed" })
+          if (isSessionAlive(rt)) dispatchQueuedPrompt(rt)
         }
         appendLine(
           rt,
@@ -5566,7 +5574,7 @@ export function createSessionsRegistry(opts?: {
   function requestAutoCompact(rt: SessionRuntime): Promise<AutoCompactOutcome> {
     // Another owner (the floor rescue, a turn-boundary continue-fresh) is
     // already acting on the context: skip, no queued retry.
-    if (rt.contextRescue) {
+    if (holdsPrompts(rt)) {
       return Promise.reject(new Error("another context compaction is in progress"))
     }
     // The snapshot is taken FIRST, on purpose: the compaction is a turn of
@@ -5577,8 +5585,7 @@ export function createSessionsRegistry(opts?: {
     const snapshot = autoCompactSnapshot(rt)
     // The lock is taken in the same synchronous run as the controller's idle
     // check, and held until the compaction turn has ended: a prompt arriving
-    // meanwhile is queued or answered "retry" instead of starting a turn the
-    // `/compact` would then collide with.
+    // meanwhile waits in the queue until the lock is released.
     const run = async (): Promise<AutoCompactOutcome> => {
       let compacted = false
       let outcome: AutoCompactOutcome | undefined
@@ -5641,10 +5648,7 @@ export function createSessionsRegistry(opts?: {
     // (`agent:<id>`), so a policy that reserves compaction for the operator
     // (`compactRequiresOperator`) still refuses session-initiated
     // compactions while the runtime may rescue a session on its own.
-    // The `/compact` gate in `runAgentTurn` writes the one checkpoint: a
-    // compaction prompt is admitted while the lock is held, and a gate that
-    // cannot write it refuses the compaction, which throws out of here.
-    rt.lastCompactionCheckpoint = undefined
+    // The turn gate writes the checkpoint and refuses compaction on failure.
     await registry.sendPrompt(rt.desc.id, prompt, { source: "runtime:auto-compact" })
     // The checkpoint's goal section falls back to the session TITLE when the
     // transcript carries no goal, and a title is not a mission: it is not
@@ -5732,7 +5736,7 @@ export function createSessionsRegistry(opts?: {
       isIdle: () => rt.busy !== true,
       hasBackgroundTask: () =>
         (rt.desc.pendingBgTasks ?? 0) > 0 || (rt.desc.backgroundTasks?.length ?? 0) > 0,
-      isCompacting: () => rt.contextRescue !== undefined,
+      isCompacting: () => holdsPrompts(rt),
       requestCompact: () => requestAutoCompact(rt),
       requestResume: async prompt => {
         // The resume prompt cites the transcript path and the lookup tools
@@ -6039,7 +6043,7 @@ export function createSessionsRegistry(opts?: {
     // agent-autonomous cycle (#1410/#1412 — a steer there folds into a
     // result the daemon never sees), and only for an agent that steers.
     if (!agent?.steer || agent.steeringSupported !== true) return false
-    if (!rt.busy || rt.autonomousTurn) return false
+    if (!rt.busy || rt.autonomousTurn || holdsPrompts(rt)) return false
     const now = Date.now()
     if (rt.lastSteerAt !== undefined && now - rt.lastSteerAt < STEER_MIN_INTERVAL_MS) return false
     const at = new Date().toISOString()
@@ -6070,7 +6074,7 @@ export function createSessionsRegistry(opts?: {
 
   const canSteerPrompt = (rt: SessionRuntime): boolean => {
     const agent = rt.agentSession
-    return !!agent?.steer && agent.steeringSupported === true && rt.busy && !rt.autonomousTurn
+    return !!agent?.steer && agent.steeringSupported === true && rt.busy && !rt.autonomousTurn && !holdsPrompts(rt)
   }
 
   /** Inject one queued prompt into the running turn (ACP steering). Records it
@@ -6146,11 +6150,19 @@ export function createSessionsRegistry(opts?: {
     }
     const summary: PendingPromptSweepSummary = { stale: 0, forced: 0, ids: [] }
     for (const rt of Array.from(sessions.values())) {
+      if (prioritizeStaleInstructions(rt.desc, now, pendingPromptStaleMs)) schedulePersist()
+      // Retry an opted-in injection once per sweep if the adapter initially
+      // refused it. Never upgrade an opt-out to a steer or cancel a turn.
+      if (canSteerPrompt(rt) && rt.desc.promptQueue?.some(p =>
+        p.steer && !p.deliverBy && isControllerPrompt(rt.desc, p) && now - Date.parse(p.queuedAt) >= pendingPromptStaleMs
+      )) {
+        await flushSteerableQueue(rt)
+      }
       for (const item of [...(rt.desc.promptQueue ?? [])]) {
         if (!rt.desc.promptQueue?.some(p => p.id === item.id)) continue
-        if (item.deliverBy && Date.parse(item.deliverBy) <= now) {
+        if (!holdsPrompts(rt) && item.deliverBy && Date.parse(item.deliverBy) <= now) {
           const via = item.deliverVia ?? "auto"
-          if (via !== "interrupt" && canSteerPrompt(rt)) {
+          if (via !== "interrupt" && canSteerPrompt(rt) && !isCompactPrompt(item.message)) {
             rt.desc.promptQueue = rt.desc.promptQueue.map(p => (p.id === item.id ? { ...p, steer: true } : p))
             await flushSteerableQueue(rt)
           }
@@ -6281,7 +6293,7 @@ export function createSessionsRegistry(opts?: {
     schedulePersist()
   }
 
-  const runAgentTurn = async (
+  const executeAgentTurn = async (
     rt: SessionRuntime,
     message: unknown,
     // Prompt provenance for the transcript's "user-prompt" record —
@@ -6354,7 +6366,7 @@ export function createSessionsRegistry(opts?: {
     // `fyi` messages never wake a session; the next turn it runs anyway
     // opens with a one-line typed digest of them (a `system-prompt` slice,
     // never glued into the human's text), once per message.
-    if (typeof message === "string") {
+    if (!rt.compacting && typeof message === "string") {
       const fresh = (rt.desc.inbox ?? []).filter(m => m.urgency === "fyi" && !digestedFyi.has(m.id))
       if (fresh.length) {
         for (const m of fresh) digestedFyi.add(m.id)
@@ -6367,7 +6379,7 @@ export function createSessionsRegistry(opts?: {
     // as a `system-prompt` slice, so the model doesn't read the cancel as a
     // human stop and park. String messages only (same rule as the resume
     // digest below): a raw content block keeps it for the next string turn.
-    if (rt.pendingInterruptNotice && typeof message === "string") {
+    if (!compactionTurn && rt.pendingInterruptNotice && typeof message === "string") {
       const notice = rt.pendingInterruptNotice
       rt.pendingInterruptNotice = undefined
       message = `${notice}\n\n${message}`
@@ -6393,7 +6405,7 @@ export function createSessionsRegistry(opts?: {
     // digest stays queued for the next turn that does. (Child reports and
     // crash notices are NOT flushed this way any more — they're their own
     // `promptQueue` turns, see `isChildPromptSource`.)
-    if (rt.desc.pendingResumeContext && typeof message === "string") {
+    if (!compactionTurn && rt.desc.pendingResumeContext && typeof message === "string") {
       message = `${rt.desc.pendingResumeContext}\n\n${message}`
       rt.desc.pendingResumeContext = undefined
     }
@@ -6737,6 +6749,9 @@ export function createSessionsRegistry(opts?: {
       rt.activePromptId = undefined
       rt.steeredTickets = undefined
       closeTurnStats(rt)
+      // Reserve the next slot across the usage refresh and turn-end hooks.
+      const draining = !interruptedBy && !!rt.desc.promptQueue?.length
+      if (draining) rt.dispatching = true
       rt.busy = false
       rt.desc.busy = false           // mirror onto the public descriptor for session_monitor
       rt.emitter.emit("busy", false)
@@ -7132,20 +7147,9 @@ export function createSessionsRegistry(opts?: {
       // throttled trailing schedule, never per streaming frame.
       scheduleIndexWrite(rt)
 
-      // ── FIFO queue drain (session-queue-ux) ──────────────────────
-      // Runs after every turn that ended on its own, normal or abnormal —
-      // see `dispatchQueuedPrompt`'s doc for why re-dispatching into a
-      // no-longer-alive session is safe (it re-validates and drops with
-      // a logged error rather than throwing here).
-      //
-      // A turn the DAEMON interrupted drains nothing: queued means "after
-      // the current turn ends", not "the moment anyone cuts it". Draining
-      // here made a Stop start the next queued prompt immediately, made an
-      // unrelated queued prompt look like the cause of the cancel, and
-      // raced an `interrupt: true` prompt for the freed slot. The parked
-      // items drain after the next turn that ends naturally. The one
-      // exception is deliver-now, which interrupted precisely to run its
-      // item.
+      // Natural turn ends drain the queue. A stop holds it for the next
+      // natural end, leaving the slot free for a redirect. Deliver-now
+      // alone interrupts to run one specific item.
       // The ticket observers hear the end of the turn BEFORE the queue drains, so a
       // ticket's terminal record always precedes the start of the next one.
       for (const promptId of endedTickets) {
@@ -7157,11 +7161,23 @@ export function createSessionsRegistry(opts?: {
           ...(turnEndReason ? { reason: turnEndReason } : {}),
         })
       }
+      if (draining) rt.dispatching = false
       if (!interruptedBy) dispatchQueuedPrompt(rt)
       else if (interruptedBy.deliverQueueId) {
         dispatchQueuedPrompt(rt, interruptedBy.deliverQueueId)
       }
     }
+  }
+
+  // Reserve before the first checkpoint await. Even a refused checkpoint
+  // must release the queue. The handoff turn runs inside this reservation.
+  const runAgentTurn: typeof executeAgentTurn = (rt, message, options) => {
+    if (!isCompactPrompt(message)) return executeAgentTurn(rt, message, options)
+    rt.compacting = true
+    return executeAgentTurn(rt, message, options).finally(() => {
+      rt.compacting = false
+      if (!rt.dispatchingTicket && isSessionAlive(rt)) dispatchQueuedPrompt(rt)
+    })
   }
 
   // ── Background tasks + autonomous turns ───────────────────────────────
@@ -7306,11 +7322,10 @@ export function createSessionsRegistry(opts?: {
     if (settled.length === 0) return
     // Working again (its own wake, or a prompt landed) — it hears the
     // notification itself; a dead session has nobody to wake.
-    if (rt.busy || rt.desc.status !== "running" || !rt.agentSession) return
+    if ((rt.busy && !holdsPrompts(rt)) || rt.desc.status !== "running" || !rt.agentSession) return
     const message = buildBackgroundTaskWakePrompt(settled)
     try {
-      const live = validateAgentTurn(rt.desc.id, "background-task-wake")
-      await runAgentTurn(live, message, { promptSource: "background-task" })
+      await registry.enqueuePrompt(rt.desc.id, message, { source: "background-task", queue: true })
     } catch (err) {
       appendLine(
         rt,
@@ -8901,11 +8916,13 @@ export function createSessionsRegistry(opts?: {
     async sendPrompt(id, message, opts) {
       const rtPre = sessions.get(id)
       if (rtPre) assertCompactionAllowed(rtPre, message, opts?.source, "sendPrompt")
-      // Same mid-turn arm as enqueuePrompt: cancel + await settle BEFORE
-      // admission, so `validateAgentTurn` finds the session idle instead
-      // of throwing the busy rejection. Without this, `interrupt` was
-      // silently dropped on the blocking path — the caller asked to
-      // redirect the session and got a 409 (or, worse, nothing).
+      const internal = opts?.source === HANDOFF_PROMPT_SOURCE || opts?.source === "runtime:auto-compact"
+      const park = (rt: SessionRuntime) => {
+        const done = blockingPrompts.park(rt.desc, message, opts)
+        schedulePersist()
+        return done
+      }
+      if (rtPre && !internal && holdsPrompts(rtPre)) return park(rtPre)
       if (opts?.interrupt && rtPre?.busy) {
         await interruptInFlightTurn(rtPre, id, "sendPrompt", undefined, promptOriginLabel({ source: opts.source }))
       }
@@ -8918,6 +8935,7 @@ export function createSessionsRegistry(opts?: {
           ...(opts?.forceResume ? { force: true } : {}),
         })
       }
+      if (rtPre && !internal && holdsPrompts(rtPre)) return park(rtPre)
       const rt = validateAgentTurn(id, "sendPrompt", { compaction: isCompactPrompt(message) })
       const structuredAnswer = isChildPromptSource(opts?.source)
         ? undefined
@@ -8938,13 +8956,7 @@ export function createSessionsRegistry(opts?: {
         deliveredAt: new Date().toISOString(),
         pending: false,
       })
-      // Admission phase — AWAITED, unlike the turn itself below. This
-      // is what makes `{queued: true}` truthful: a dead (exited/
-      // killed/error) session gets one resume attempt, then
-      // validateAgentTurn throws `SessionNotAliveError` (or the busy /
-      // wrong-kind errors) synchronously enough for the caller (MCP
-      // `agent_prompt`, HTTP `?wait=false`) to surface it instead of
-      // reporting success for a prompt that will never be dispatched.
+      // Await admission before reporting fire-and-forget delivery.
       const rtPre = sessions.get(id)
       if (!rtPre) {
         throw new Error(`enqueuePrompt: no session "${id}"`)
@@ -8980,13 +8992,8 @@ export function createSessionsRegistry(opts?: {
         return duplicateResult()
       }
       assertCompactionAllowed(rtPre, message, opts?.source, "enqueuePrompt")
-      // `interrupt` only ever changes behavior on a mid-turn session —
-      // an idle session falls straight through to the normal admission
-      // path below, byte-identical to `interrupt` omitted/false. Cancel
-      // THEN await the turn actually settling (busy → false) BEFORE
-      // `validateAgentTurn` runs, so admission is never bypassed — it's
-      // only ever reached once the prior turn is genuinely over.
-      const interrupted = opts?.interrupt === true && rtPre.busy
+      // Compaction takes precedence even over an explicit interrupt.
+      const interrupted = opts?.interrupt === true && rtPre.busy && !holdsPrompts(rtPre)
       if (interrupted) {
         await interruptInFlightTurn(
           rtPre,
@@ -8996,20 +9003,10 @@ export function createSessionsRegistry(opts?: {
           promptOriginLabel({ source: opts?.source, origin: opts?.origin })
         )
       }
-      // Queue arm (additive, opt-in — see this method's doc comment):
-      // reached only when the caller explicitly asked to queue AND the
-      // session is STILL busy after the interrupt arm above (an
-      // `{interrupt: true, queue: true}` pair already settled the turn,
-      // so `rtPre.busy` is false here and this is skipped — interrupt
-      // wins). Resolves immediately without touching admission or
-      // dispatch; `dispatchQueuedPrompt` (in `runAgentTurn`'s finally)
-      // is what eventually fires it.
       const envelope = opts?.envelope
-      if (envelope) {
-        // Sender-side trace, once, at acceptance — whichever arm delivers it.
-        recordSent(envelope)
-      }
-      if (opts?.queue && (rtPre.busy || rtPre.contextRescue)) {
+      if (holdsPrompts(rtPre) || (opts?.queue && rtPre.busy)) {
+        opts ??= {}
+        if (envelope) recordSent(envelope)
         // Coalesce-in-place (sentinel notices, mostly): a newer enqueue that
         // names a key an item is already waiting under REPLACES that item —
         // same id, same queue position, newest message/envelope/timestamp,
@@ -9079,7 +9076,7 @@ export function createSessionsRegistry(opts?: {
             return { queued: true, delivery: "queued-mid-turn", pending: true, queueId: existing.id }
           }
         }
-        const steerable = opts.steer === true && !envelope && !isChildPromptSource(opts.source)
+        const steerable = opts.steer === true && !envelope && !isChildPromptSource(opts.source) && !isCompactPrompt(message)
         const item: QueuedPrompt = {
           id: ticket ?? opts.queueId ?? `q_${randomUUID().slice(0, 8)}`,
           message: envelope ? envelope.text : message,
@@ -9126,11 +9123,10 @@ export function createSessionsRegistry(opts?: {
         ...(opts?.source ? { source: opts.source } : {}),
         ...(opts?.forceResume ? { force: true } : {}),
       })
-      // The awaits above (resume attempt, reaped box move) leave a window in
-      // which a retry carrying the same key, sent while this call was still
-      // resuming, may already have been accepted. Check again in the same
-      // synchronous block as admission and the record below, so the retry
-      // answers duplicate instead of a mid-turn error.
+      // Admission can race a checkpoint or the queue drain across the await.
+      if (holdsPrompts(rtPre) || (opts?.queue && rtPre.busy)) {
+        return registry.enqueuePrompt(id, message, { ...opts, interrupt: false })
+      }
       if (dedupeKey !== undefined && findPromptDedupe(rtPre.desc.promptDedupe, dedupeKey, Date.now())) {
         return duplicateResult()
       }
@@ -9142,6 +9138,7 @@ export function createSessionsRegistry(opts?: {
         schedulePersist()
       }
       if (envelope) {
+        recordSent(envelope)
         void runMessageTurn(rt, [envelope], interrupted ? "interrupt" : "turn", opts?.source).catch(err => {
           appendLine(rtPre, `[error] ${err instanceof Error ? err.message : String(err)}`, "stderr")
         })
@@ -9339,7 +9336,7 @@ export function createSessionsRegistry(opts?: {
         }
       }
       addToInbox(rt, msg)
-      const interrupt = busy && requested === "interrupt"
+      const interrupt = busy && requested === "interrupt" && !holdsPrompts(rt)
       const { queued } = await registry.enqueuePrompt(msg.to, msg.text, {
         envelope: msg,
         queue: true,
@@ -9356,7 +9353,7 @@ export function createSessionsRegistry(opts?: {
         queued,
         // Idle: whatever was asked for, it simply started a turn. Busy: the
         // tier that actually ran (a steer that couldn't inject is next-turn).
-        urgencyApplied: !busy ? requested : interrupt ? "interrupt" : "next-turn",
+        urgencyApplied: queued ? "next-turn" : !busy ? requested : interrupt ? "interrupt" : "next-turn",
       }
     },
     async waitForMessages(id, filter, opts) {
@@ -9544,6 +9541,7 @@ export function createSessionsRegistry(opts?: {
       if (!queue?.some(p => p.id === queueId)) {
         return { delivered: false, reason: "not-in-queue" }
       }
+      if (holdsPrompts(rt)) throw new Error("Session is compacting or dispatching a prompt. The item remains queued.")
       const wasBusy = rt.busy
       // Promote the target to front FIRST (synchronously), so that when a
       // busy turn is cancelled its `dispatchQueuedPrompt` finally drains

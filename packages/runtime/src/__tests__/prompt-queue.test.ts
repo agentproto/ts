@@ -22,6 +22,9 @@
 
 import { describe, it, expect, vi } from "vitest"
 import { createServer } from "node:http"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { AddressInfo } from "node:net"
 
 import { createMcpServer } from "@agentproto/mcp-server"
@@ -388,6 +391,41 @@ describe("removeQueuedPrompt", () => {
 })
 
 describe("HTTP POST /sessions/:id/prompt?wait=false — queue/force wiring", () => {
+  it("returns the actual ticket when compaction parks a POST without a queue flag", async () => {
+    const transcriptDir = mkdtempSync(join(tmpdir(), "queue-compact-"))
+    const registry = createSessionsRegistry({ persist: false, transcriptDir })
+    const { agent, release, events } = multiTurnAgentSession()
+    const desc = registry.spawnAgent({
+      workspaceSlug: "default", cwd: process.cwd(), agentSession: agent, adapterSlug: "fake",
+    })
+    const port = await freePort()
+    const http = await startHttpServer({
+      port, auth: { mode: "none" }, mcpServerFactory, conversations: noopConversations(),
+      events: createRuntimeEvents(), heartbeat: noopHeartbeat(), sessions: registry,
+      meta: { workspace: process.cwd(), registered: [] },
+    })
+    const compact = registry.sendPrompt(desc.id, "/compact")
+    try {
+      await waitUntil(() => events.length === 1, 5000)
+      const res = await fetch(`http://127.0.0.1:${port}/sessions/${desc.id}/prompt?wait=false`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ prompt: "relay", interrupt: true }),
+      })
+      expect(res.status).toBe(202)
+      expect(await res.json()).toMatchObject({
+        pending: true, queueId: expect.any(String), queuePosition: 1, delivery: "queued-mid-turn",
+      })
+    } finally {
+      release()
+      await compact
+      await http.stop()
+      registry.shutdown()
+      await registry.settlePendingWrites()
+      rmSync(transcriptDir, { recursive: true, force: true, maxRetries: 10 })
+    }
+  })
+
   it("busy + queue:true → 202 {queued:true, pending:true, queueId, queuePosition}; force:true jumps to position 1", async () => {
     const registry = createSessionsRegistry({ persist: false })
     const { agent, release } = hangingAgentSession()

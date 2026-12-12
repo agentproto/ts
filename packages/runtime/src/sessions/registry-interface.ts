@@ -232,7 +232,10 @@ export interface SessionsRegistry {
    *  (mid-turn). The events stream into the existing ring buffer +
    *  line emitter so /stream consumers see them as they arrive.
    *
-   *  `opts.interrupt` behaves exactly as it does on `enqueuePrompt`:
+   *  During compaction (including its checkpoint) or a reserved queue
+   *  dispatch, both prompt methods park new input even with `interrupt`.
+   *  This method waits for its own queued turn to end.
+   *  Otherwise `opts.interrupt` behaves as it does on `enqueuePrompt`:
    *  a mid-turn session has its in-flight turn cancelled and settled
    *  before admission, so this prompt redirects the SAME live session
    *  instead of hitting the busy rejection. Ignored (identical to the
@@ -265,7 +268,7 @@ export interface SessionsRegistry {
    *  (`agent:<sessionId>` when another session injected it — see
    *  `SessionObserver.recordPrompt`); recording-only, never behavioral.
    *
-   *  `opts.queue` is the FIFO arm (additive, opt-in — omitted/false
+   *  Outside compaction and reserved dispatch, the FIFO is opt-in (omitted/false
    *  reproduces the byte-for-byte busy rejection above, unchanged):
    *  when the session is mid-turn AND `queue` is true, the prompt is
    *  appended to `SessionDescriptor.promptQueue` instead of being
@@ -281,7 +284,7 @@ export interface SessionsRegistry {
    *  no-ops — admission falls straight through to the normal dispatch
    *  path below, identical to `queue` omitted. `interrupt` is checked
    *  first: an `{interrupt: true, queue: true}` pair interrupts (never
-   *  queues) exactly like `interrupt` alone. */
+   *  queues) except during compaction or reserved dispatch. */
   enqueuePrompt(
     id: string,
     message: unknown,
@@ -353,7 +356,8 @@ export interface SessionsRegistry {
   /** One pass over every prompt queue: force-deliver items past their
    *  `deliverWithin` deadline, and notify the sender (typed `notice` into the
    *  caller's — else the target's parent's — inbox) once per item that has
-   *  waited past `staleMs`. Driven on a timer by the daemon; callable directly. */
+   *  waited past `staleMs`. Stale operator and parent prompts move ahead of
+   *  child wakes, and opted-in steering is retried outside compaction. */
   sweepPendingPrompts(opts?: { now?: number; staleMs?: number }): Promise<PendingPromptSweepSummary>
   /** Cancel one not-yet-dispatched item in `SessionDescriptor.promptQueue`
    *  by id — the composer's per-item "remove" action. Idempotent: an

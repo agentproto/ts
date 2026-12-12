@@ -65,8 +65,9 @@ describe("automatic context rescue at the floor", () => {
       contextRescueSettleMs: 100,
     })
   })
-  afterEach(() => {
+  afterEach(async () => {
     reg.shutdown()
+    await reg.settlePendingWrites()
     rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   })
 
@@ -82,7 +83,7 @@ describe("automatic context rescue at the floor", () => {
   it("announces a successful compaction and leaves the session running", async () => {
     const id = spawn(gatedHarness(95, 10, false))
     await reg.sendPrompt(id, "hello")
-    await vi.waitFor(() => expect(events.map(e => e.outcome)).toEqual(["compacted"]))
+    await vi.waitFor(() => expect(events.map(e => e.outcome)).toEqual(["compacted"]), { timeout: 5_000 })
     expect(events[0]).toMatchObject({ sessionId: id, pctBefore: 95, pctAfter: 10 })
     expect(reg.get(id)?.status).toBe("running")
   })
@@ -90,22 +91,24 @@ describe("automatic context rescue at the floor", () => {
   it("announces a hard stop only when compaction did not bring the window down", async () => {
     const id = spawn(gatedHarness(95, 95, false))
     await reg.sendPrompt(id, "hello")
-    await vi.waitFor(() => expect(events.map(e => e.outcome)).toEqual(["hard-stopped"]))
+    await vi.waitFor(() => expect(events.map(e => e.outcome)).toEqual(["hard-stopped"]), { timeout: 5_000 })
     expect(reg.get(id)?.status).toBe("killed")
   })
 
-  it("holds direct prompts with a retryable mid-turn error and drains queued ones afterwards", async () => {
+  it("holds blocking and queued prompts until rescue completes", async () => {
     const h = gatedHarness(95, 10, true)
     const id = spawn(h)
     await reg.sendPrompt(id, "hello")
-    await vi.waitFor(() => expect(h.prompts.some(p => p.startsWith("/compact"))).toBe(true))
+    await vi.waitFor(() => expect(h.prompts.some(p => p.startsWith("/compact"))).toBe(true), { timeout: 5_000 })
 
-    await expect(reg.sendPrompt(id, "are you there?")).rejects.toThrow(/mid-turn/)
+    const direct = reg.sendPrompt(id, "are you there?")
     const res = await reg.enqueuePrompt(id, "queued while compacting", { queue: true })
     expect(res).toMatchObject({ queued: true })
 
     h.releaseCompact()
-    await vi.waitFor(() => expect(h.prompts.at(-1)).toBe("queued while compacting"))
+    await direct
+    expect(h.prompts[2]).toBe("are you there?")
+    await vi.waitFor(() => expect(h.prompts.at(-1)).toBe("queued while compacting"), { timeout: 5_000 })
     expect(reg.get(id)?.status).toBe("running")
     expect(events.map(e => e.outcome)).toEqual(["compacted"])
   })

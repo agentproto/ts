@@ -1316,8 +1316,8 @@ export interface SessionDescriptor {
    *  `arm`/`commandsSupported` fields without re-deriving the signal. */
   capabilities?: { steering: boolean; commandsSupported: boolean }
   /** FIFO of prompts that arrived while this session was mid-turn and
-   *  asked to be QUEUED rather than rejected (`enqueuePrompt`'s
-   *  `opts.queue` arm — see its doc comment). Index 0 is next to
+   *  requested queuing or arrived during compaction. Stale operator and
+   *  parent instructions move ahead of child wakes. Index 0 is next to
    *  dispatch. A plain queued item is appended to the back; a
    *  `force`-queued one is inserted at the front, jumping everything
    *  already waiting WITHOUT cancelling the live turn (that's what

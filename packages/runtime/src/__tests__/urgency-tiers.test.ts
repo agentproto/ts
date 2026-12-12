@@ -71,8 +71,9 @@ describe("sendMessage tier routing", () => {
     tmp = mkdtempSync(join(tmpdir(), "tiers-"))
     registry = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: createSessionEventBus() })
   })
-  afterEach(() => {
+  afterEach(async () => {
     registry.shutdown()
+    await registry.settlePendingWrites()
     rmSync(tmp, { recursive: true, force: true })
   })
 
@@ -107,6 +108,24 @@ describe("sendMessage tier routing", () => {
       .map(l => JSON.parse(l) as { kind: string; message?: { id: string; delivered?: { via: string } } })
       .filter(r => r.kind === "session-message")
   }
+
+  it.each(["steer", "interrupt"] as const)("holds %s messages through compaction", async urgency => {
+    const steer = vi.fn<SteerFn>(async () => "steered")
+    const { parent, parentAgent, msg } = setup(steer)
+    const compact = registry.sendPrompt(parent.id, "/compact")
+    await until(() => parentAgent.sent.length === 1, 5000)
+    const result = await registry.sendMessage(msg(urgency, "child update"), { allowInterrupt: true })
+    expect(result).toMatchObject({ queued: true, delivered: null, urgencyApplied: "next-turn" })
+    expect(steer).not.toHaveBeenCalled()
+    expect(parentAgent.sent).toEqual(["/compact"])
+    parentAgent.finishTurn()
+    await compact
+    await until(() => parentAgent.sent.length === 2)
+    expect(parentAgent.sent[1]).toContain("child update")
+    parentAgent.finishTurn()
+    await until(() => !registry.get(parent.id)?.busy)
+    expect(registry.listInbox(parent.id)).toEqual([])
+  })
 
   describe("idle recipient", () => {
     it.each([

@@ -52,6 +52,7 @@ export const messagingToolDoc = defineToolFamilyDoc({
       returns: "`urgencyApplied` (the tier actually used) and the relay result, or an error when there is no live parent.",
       pitfalls: [
         "`interrupt: true` cancels the parent's turn only when `defaults.messaging.agentInterrupt` is `allow`; otherwise it is delivered as `steer`.",
+        "During compaction, even granted interrupts and steers wait for the next turn.",
         "A dead parent's report goes to its live successor, else the nearest live ancestor, and you are re-parented onto it.",
       ],
     },
@@ -90,6 +91,7 @@ export const messagingToolDoc = defineToolFamilyDoc({
         "A root session, or one sharing a workspace with the row, may write FIRST to a Claude Desktop conversation (`claude-desktop` or `cc:<id>`, listed by `session_list {includeExternal:true}`; address one by `to: \"title:<text>\"`, an exact or unique-substring title, refused with the candidates when ambiguous): the result carries `recipientUnverified`, the urgency is capped at steer and the chat reads it with `inbox_list` / `inbox_wait`.",
         "It reaches only the tree (parent, direct children), same-workspace sessions while `defaults.messaging.allowSameWorkspace` is on, or a configured peer group; it grants no control over the recipient.",
         "Never set the sender: the daemon attests it from your session identity.",
+        "During compaction, steering and interruption defer to `next-turn`. Inbox-only notices still wait for a regular turn.",
         "`urgency: interrupt` is downgraded to `steer` unless the operator allows agent interrupts. Check `urgencyApplied`.",
       ],
     },

@@ -151,7 +151,8 @@ export const agentToolDoc = defineToolFamilyDoc({
       returns:
         "`delivery` (`delivered`, `queued-mid-turn`, `duplicate`, ...), `pending`, `queueId`, and a `hint` when the prompt is parked behind a running turn.",
       pitfalls: [
-        "A queued prompt is NOT delivered until the current turn ends; when it is urgent pass `interrupt: true` or `deliverWithin`.",
+        "Compaction holds prompts until it finishes, even with `interrupt: true` or an expired `deliverWithin`.",
+        "Stale operator and parent prompts move ahead of child wakes. The daemon retries opted-in steering on long turns.",
         "A call from another agent session is refused unless the caller owns the target (spawned it), is an ancestor, or is listed in its `allowPromptFrom`.",
         "Leaving `interrupt` unset uses the daemon default (`defaults.agentPromptInterrupt`, false unless configured).",
       ],
