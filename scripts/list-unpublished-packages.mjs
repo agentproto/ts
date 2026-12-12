@@ -35,12 +35,14 @@
  * `pending=true|false` to $GITHUB_OUTPUT when set. Always exits 0 unless the
  * workspace itself can't be read.
  */
-import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { annotation, isActions, setOutput } from './lib/gha.mjs'
+import { packageUrl } from './lib/npm-registry.mjs'
+
 export const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '..')
-const REGISTRY = process.env.NPM_CONFIG_REGISTRY?.replace(/\/$/, '') || 'https://registry.npmjs.org'
 const CONCURRENCY = 16
 const SETTLE_ROUNDS = Number(process.env.UNPUBLISHED_SETTLE_ROUNDS ?? 3)
 const SETTLE_MS = Number(process.env.UNPUBLISHED_SETTLE_MS ?? 20_000)
@@ -75,7 +77,7 @@ export function publicWorkspacePackages(root = ROOT) {
 /** true = on npm, false = definitely not, null = couldn't tell. */
 export async function isPublished({ name, version }, fetchImpl = fetch) {
   try {
-    const res = await fetchImpl(`${REGISTRY}/${name.replace('/', '%2f')}/${version}`)
+    const res = await fetchImpl(packageUrl(name, version))
     if (res.status === 200) return true
     if (res.status === 404) return false
     return null
@@ -87,7 +89,7 @@ export async function isPublished({ name, version }, fetchImpl = fetch) {
 /** true = the package name exists on npm, false = 404, null = couldn't tell. */
 export async function nameExists({ name }, fetchImpl = fetch) {
   try {
-    const res = await fetchImpl(`${REGISTRY}/${name.replace('/', '%2f')}`, {
+    const res = await fetchImpl(packageUrl(name), {
       method: 'HEAD',
       headers: { accept: 'application/vnd.npm.install-v1+json' },
     })
@@ -136,24 +138,25 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href &
   const fresh = await listNewNames(publicWorkspacePackages())
   for (const { name, version } of fresh) {
     console.log(`${name}@${version}`)
-    if (process.env.GITHUB_ACTIONS) {
+    if (isActions()) {
       const oidc = process.env.NPM_PUBLISH_MODE === 'oidc'
       console.log(
         oidc
-          ? `::error::${name} has never been published. In oidc mode the release cannot create a package (trusted publishing needs an existing one), so its publish will fail with ENEEDAUTH. A maintainer publishes the first version by hand from packages/<dir> (npm publish --access public, approved with the security key), then runs ` +
-              `node scripts/npm-trust-setup.mjs --apply --only ${name}.`
-          : `::warning::${name} has never been published. If its publish fails with E404 the token cannot create ` +
-              'packages: stage the first version (npm stage publish) and approve it on npmjs.com, then re-run Release.',
+          ? annotation('error', `${name} has never been published. In oidc mode the release cannot create a package (trusted publishing needs an existing one), so its publish will fail with ENEEDAUTH. A maintainer publishes the first version by hand from packages/<dir> (npm publish --access public, approved with the security key), then runs ` +
+              `node scripts/npm-trust-setup.mjs --apply --only ${name}.`)
+          : annotation(
+              'warning',
+              `${name} has never been published. If its publish fails with E404 the token cannot create ` +
+                'packages: stage the first version (npm stage publish) and approve it on npmjs.com, then re-run Release.',
+            ),
       )
     }
   }
   console.error(`[list-unpublished-packages] ${fresh.length} public package name(s) not on npm yet`)
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `new_names=${fresh.length > 0}\n`)
+  setOutput('new_names', fresh.length > 0)
 } else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const pending = await listUnpublishedSettled(publicWorkspacePackages())
   for (const { name, version } of pending) console.log(`${name}@${version}`)
   console.error(`[list-unpublished-packages] ${pending.length} package(s) not on npm yet`)
-  if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(process.env.GITHUB_OUTPUT, `pending=${pending.length > 0}\n`)
-  }
+  setOutput('pending', pending.length > 0)
 }

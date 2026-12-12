@@ -6,35 +6,27 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { parseCliArgs } from './cli-args.mjs'
+import { packageUrl } from './npm-registry.mjs'
 import { workspacePackageDirs } from '../list-unpublished-packages.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
-export const REGISTRY = 'https://registry.npmjs.org'
-
 export function parseArgs(argv) {
-  const opts = { apply: false, only: null, packagesFile: null, otp: null, sleepMs: 2000, force: false, limit: null, offline: false, unlock: false }
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]
-    const value = () => {
-      const eq = a.indexOf('=')
-      if (eq >= 0) return a.slice(eq + 1)
-      i++
-      if (i >= argv.length) throw new Error(`${a} needs a value`)
-      return argv[i]
-    }
-    if (a === '--apply') opts.apply = true
-    else if (a === '--force') opts.force = true
-    else if (a === '--offline') opts.offline = true
-    else if (a === '--unlock') opts.unlock = true
-    else if (a === '--only' || a.startsWith('--only=')) opts.only = value().split(',').map((s) => s.trim()).filter(Boolean)
-    else if (a === '--packages-file' || a.startsWith('--packages-file=')) opts.packagesFile = value()
-    else if (a === '--otp' || a.startsWith('--otp=')) opts.otp = value()
-    else if (a === '--limit' || a.startsWith('--limit=')) opts.limit = Number.parseInt(value(), 10)
-    else if (a === '--sleep-ms' || a.startsWith('--sleep-ms=')) opts.sleepMs = Number.parseInt(value(), 10)
-    else if (a === '--help' || a === '-h') opts.help = true
-    else throw new Error(`unknown argument: ${a}`)
-  }
+  const opts = parseCliArgs(argv, {
+    apply: { type: 'boolean' },
+    force: { type: 'boolean' },
+    offline: { type: 'boolean' },
+    unlock: { type: 'boolean' },
+    only: { type: 'list' },
+    'packages-file': { type: 'string' },
+    otp: { type: 'string' },
+    limit: { type: 'int' },
+    'sleep-ms': { type: 'int', default: 2000 },
+    help: { type: 'boolean', alias: '-h' },
+  })
+  opts.packagesFile = opts['packages-file']
+  opts.sleepMs = opts['sleep-ms']
   if (opts.limit != null && !(opts.limit > 0)) throw new Error('--limit must be a positive number')
   return opts
 }
@@ -90,14 +82,11 @@ export function readNamesFile(file) {
   return file ? parseNameList(readFileSync(file, 'utf8')) : null
 }
 
-export function escapeName(name) {
-  return name.startsWith('@') ? name.replace('/', '%2f') : name
-}
 
 /** { status, packument } from the public registry (read-only, no auth). Never throws. */
 export async function fetchPackument(name, fetchImpl = fetch) {
   try {
-    const res = await fetchImpl(`${REGISTRY}/${escapeName(name)}`, { headers: { Accept: 'application/json' } })
+    const res = await fetchImpl(packageUrl(name), { headers: { Accept: 'application/json' } })
     if (res.status !== 200) return { status: res.status, packument: null }
     return { status: 200, packument: await res.json() }
   } catch (err) {
