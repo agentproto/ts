@@ -35,7 +35,6 @@ import { agentStartInputShape } from "../agent-start-schema.js"
 let seq = 0
 const fakeSession = (): AgentSessionLike => ({
   sessionId: `acp_slug_${seq++}`,
-  // eslint-disable-next-line require-yield
   async *send(): AsyncIterable<AgentStreamEvent> {
     return
   },

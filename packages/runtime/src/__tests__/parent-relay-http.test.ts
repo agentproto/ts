@@ -107,7 +107,6 @@ describe("POST /relay/parent-message", () => {
         cwd: "/tmp",
         agentSession: {
           sessionId: "acp_relay",
-          // eslint-disable-next-line require-yield
           async *send() {},
           async cancel() {},
           async close() {},
@@ -139,7 +138,6 @@ describe("POST /relay/parent-message", () => {
         cwd: "/tmp",
         agentSession: {
           sessionId: "acp_relay",
-          // eslint-disable-next-line require-yield
           async *send() {},
           async cancel() {},
           async close() {},

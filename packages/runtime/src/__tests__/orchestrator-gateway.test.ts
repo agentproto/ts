@@ -175,7 +175,6 @@ describe("orchestrator sub-gateway — scoped tool subset", () => {
     const daemonMcpUrl = "http://127.0.0.1:18790/mcp"
     const startSession = vi.fn(async () => ({
       sessionId: "hermes_scoped_test",
-      // eslint-disable-next-line require-yield
       async *send(): AsyncIterable<AgentStreamEvent> { return },
       async cancel() {},
       async close() {},
@@ -250,7 +249,6 @@ describe("orchestrator sub-gateway — scoped tool subset", () => {
     const daemonMcpUrl = "http://127.0.0.1:18790/mcp"
     const startSession = vi.fn(async () => ({
       sessionId: "hermes_scoped_supervisor_test",
-      // eslint-disable-next-line require-yield
       async *send(): AsyncIterable<AgentStreamEvent> { return },
       async cancel() {},
       async close() {},
@@ -321,7 +319,6 @@ describe("orchestrator sub-gateway — scoped tool subset", () => {
     const deps = makeFactoryDeps()
     const startSession = vi.fn(async (_opts: Record<string, unknown>) => ({
       sessionId: "hermes_scoped_no_default_test",
-      // eslint-disable-next-line require-yield
       async *send(): AsyncIterable<AgentStreamEvent> { return },
       async cancel() {},
       async close() {},
@@ -525,7 +522,6 @@ describe("orchestrator sub-gateway — WP6 supervisor composition (subtree scopi
   function fakeSession(): AgentSessionLike {
     return {
       sessionId: `fake_${fakeSessionSeq++}`,
-      // eslint-disable-next-line require-yield
       async *send(): AsyncIterable<AgentStreamEvent> { return },
       async cancel() {},
       async close() {},
@@ -636,7 +632,6 @@ describe("orphan reaping (WP-B) — parent death terminates live children", () =
   function fakeSession(): AgentSessionLike {
     return {
       sessionId: `reap_${fakeSessionSeq++}`,
-      // eslint-disable-next-line require-yield
       async *send(): AsyncIterable<AgentStreamEvent> {
         return
       },
@@ -798,7 +793,6 @@ describe("orchestrator sub-gateway - stdio mount gate allowlist", () => {
     const resolveAgentAdapter: AgentAdapterResolver = async () => ({
       startSession: vi.fn(async () => ({
         sessionId: "hermes_stdio_gate_test",
-        // eslint-disable-next-line require-yield
         async *send(): AsyncIterable<AgentStreamEvent> { return },
         async cancel() {},
         async close() {},

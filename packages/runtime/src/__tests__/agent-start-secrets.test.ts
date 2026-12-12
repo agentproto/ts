@@ -45,7 +45,6 @@ describe("agent_start secrets", () => {
           if (startFails) throw new Error("adapter refused to start")
           return {
             sessionId: "x",
-            // eslint-disable-next-line require-yield
             async *send() {
               return
             },

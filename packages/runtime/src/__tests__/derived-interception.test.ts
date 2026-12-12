@@ -128,7 +128,6 @@ describe("I4 exposure in session_capabilities", () => {
   function agent(withSteer: boolean): AgentSessionLike {
     return {
       sessionId: "s",
-      // eslint-disable-next-line require-yield
       async *send(): AsyncIterable<AgentStreamEvent> {
         return
       },

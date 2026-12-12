@@ -169,7 +169,6 @@ describe("gpt-5.6 series — launchable end-to-end through the spawn money-safet
   function fakeAgentSession(): AgentSessionLike {
     return {
       sessionId: `acp_${acpCounter++}`,
-      // eslint-disable-next-line require-yield
       async *send(): AsyncIterable<AgentStreamEvent> {
         return
       },

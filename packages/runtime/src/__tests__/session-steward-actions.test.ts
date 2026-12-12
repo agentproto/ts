@@ -22,7 +22,6 @@ const ACTIONS_PATH = join(
   "actions.mjs",
 )
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 const A: any = await import(ACTIONS_PATH)
 
 const NOW = Date.parse("2026-10-10T12:00:00Z")

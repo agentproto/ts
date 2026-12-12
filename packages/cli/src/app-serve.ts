@@ -950,7 +950,6 @@ export function injectBridge(html: string, bridgeScript: string): string {
 
 /** The standalone bridge injected into served index.html. */
 export function buildBridgeScript(route: string): string {
-  // eslint-disable-next-line quotes
   return `<script>
 (function () {
   if (window.McpApp) return;

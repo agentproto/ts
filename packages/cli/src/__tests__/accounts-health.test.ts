@@ -24,9 +24,7 @@ vi.mock("../app-serve.js", () => ({
 describe("agentproto accounts health / prefer / slots", () => {
   let out: string[]
   let err: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let outSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let errSpy: any
 
   beforeEach(() => {
@@ -34,9 +32,7 @@ describe("agentproto accounts health / prefer / slots", () => {
     replies = {}
     out = []
     err = []
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     outSpy = vi.spyOn(process.stdout, "write").mockImplementation(((c: unknown) => (out.push(String(c)), true)) as any)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     errSpy = vi.spyOn(process.stderr, "write").mockImplementation(((c: unknown) => (err.push(String(c)), true)) as any)
   })
   afterEach(() => {

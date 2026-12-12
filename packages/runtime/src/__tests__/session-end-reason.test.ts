@@ -763,7 +763,6 @@ describe("provider-limit classification", () => {
     const reg = createSessionsRegistry({ persist: false })
     const fakeAgent: AgentSessionLike = {
       sessionId: "acp-limit-throws",
-      // eslint-disable-next-line require-yield
       async *send(): AsyncGenerator<never> {
         throw new Error("You've hit your session limit. Try again in 3 hours.")
       },
@@ -910,7 +909,6 @@ describe("provider-limit classification", () => {
     const reg = createSessionsRegistry({ persist: false })
     const fakeAgent: AgentSessionLike = {
       sessionId: "acp-ordinary-throws",
-      // eslint-disable-next-line require-yield
       async *send(): AsyncGenerator<never> {
         throw new Error("subprocess exited with ENOBUFS")
       },

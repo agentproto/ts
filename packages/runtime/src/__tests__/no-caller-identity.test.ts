@@ -26,7 +26,6 @@ import { agentprotoConfigSchema } from "../config-schema.js"
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: "acp_test",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

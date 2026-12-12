@@ -40,9 +40,7 @@ describe("countFreeLocalSessions", () => {
 describe("agentproto usage plan", () => {
   let stdoutChunks: string[]
   let stderrChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
 
   beforeEach(() => {
@@ -51,12 +49,10 @@ describe("agentproto usage plan", () => {
     stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(((chunk: unknown) => {
       stdoutChunks.push(String(chunk))
       return true
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     }) as any)
     stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => {
       stderrChunks.push(String(chunk))
       return true
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     }) as any)
     discoverDaemon.mockResolvedValue({
       found: { url: "http://127.0.0.1:18790", token: undefined },

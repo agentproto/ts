@@ -2032,7 +2032,6 @@ describe("repo-maintenance maintain workflow — held worktrees (reviewHeldWorkt
 
 describe("repo-maintenance maintain workflow - reviewer evidence (pure functions)", () => {
   const sha = (c: string) => c.repeat(40)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   type Fn = (...a: any[]) => any
   const load = async () =>
     (await import(join(dirname(WORKFLOW_PATH), "entry.mjs"))) as {

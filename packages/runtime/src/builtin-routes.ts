@@ -84,7 +84,6 @@ export async function registerBuiltinRoutes(opts?: {
   }
   const loadedIds = Object.keys(loaded.routes)
   if (loadedIds.length > 0) {
-    // eslint-disable-next-line no-console
     console.log(`[runtime] loaded custom routes: ${loadedIds.join(", ")}`)
   }
 }

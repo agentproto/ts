@@ -24,7 +24,6 @@ let acpCounter = 0
 function fakeAgentSession(prefix: string): AgentSessionLike {
   return {
     sessionId: `${prefix}_${acpCounter++}`,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {}) // never resolves — keeps the session "running"
     },
@@ -50,7 +49,6 @@ async function buildHarness(): Promise<{
   return { client, registry, close: () => client.close() }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toolJson(result: any): { sessions: Array<{ id: string; kind: string }> } {
   const text = (result.content as Array<{ type: string; text: string }>)[0]?.text ?? "{}"
   return JSON.parse(text)

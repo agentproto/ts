@@ -46,7 +46,6 @@ export function SpawnModal({ open, onClose, onSpawned, daemonUrl }: SpawnModalPr
       setPrompt("")
       setAdapter(ADAPTERS[0] ?? "claude-code")
     } catch (e) {
-      // eslint-disable-next-line no-console
       console.error("spawn failed:", e)
     } finally {
       setSubmitting(false)

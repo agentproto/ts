@@ -72,7 +72,6 @@ let acpCounter = 0
 function busyAgentSession(prefix: string): AgentSessionLike {
   return {
     sessionId: `${prefix}_${acpCounter++}`,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {})
     },

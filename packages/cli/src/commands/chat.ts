@@ -49,7 +49,6 @@ Needs a running daemon (\`agentproto serve\`). Each typed line is one turn;
 the agent's reply — text, [tool] calls, [thought]s — streams back live.`
 
 /** Strip ANSI SGR sequences for --no-color and for turn-end detection. */
-// eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;]*m/g
 
 export interface ChatLineClass {

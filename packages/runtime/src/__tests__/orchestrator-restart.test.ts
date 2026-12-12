@@ -38,7 +38,6 @@ let counter = 0
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: `acp_orch_restart_${counter++}`,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {},
     async cancel() {},
     async close() {},

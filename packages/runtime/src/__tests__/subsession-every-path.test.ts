@@ -390,7 +390,6 @@ describe("AIP-59 sub-session token on every gateway path", () => {
     let acp = 0
     const fakeAgent = (): AgentSessionLike => ({
       sessionId: `acp-fixture-${acp++}`,
-      // eslint-disable-next-line require-yield
       async *send() {
         return
       },

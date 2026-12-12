@@ -161,7 +161,6 @@ describe("box credential relay: a box-side nested spawn bills a host-owned profi
       cwd: boxDir,
       agentSession: {
         sessionId: "sup_acp",
-        // eslint-disable-next-line require-yield
         async *send(): AsyncIterable<AgentStreamEvent> {
           return
         },
@@ -296,7 +295,6 @@ describe("box credential relay: a box-side nested spawn bills a host-owned profi
       cwd: boxDir,
       agentSession: {
         sessionId: "sup_acp",
-        // eslint-disable-next-line require-yield
         async *send(): AsyncIterable<AgentStreamEvent> {
           return
         },

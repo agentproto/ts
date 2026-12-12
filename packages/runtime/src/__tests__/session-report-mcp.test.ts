@@ -19,7 +19,6 @@ function fakeAgentSession(pid: number): AgentSessionLike {
   return {
     sessionId: `acp-${pid}`,
     pid,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {})
     },

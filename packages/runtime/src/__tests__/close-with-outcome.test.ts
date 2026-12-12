@@ -19,7 +19,6 @@ import { isKnownSessionEndReason } from "../session-end-reason.js"
 function liveAgentSession(sessionId: string, closed: { value: boolean }): AgentSessionLike {
   return {
     sessionId,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {}) // never resolves — keeps the session "running"
     },

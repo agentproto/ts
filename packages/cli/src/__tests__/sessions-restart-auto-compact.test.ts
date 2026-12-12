@@ -31,20 +31,16 @@ const httpPostJson = vi.mocked(helpers.httpPostJson)
 describe("sessions restart --auto-compact-at-tokens", () => {
   let out: string[]
   let err: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
 
   beforeEach(() => {
     out = []
     err = []
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     stdoutSpy = vi.spyOn(process.stdout as any, "write").mockImplementation((c: unknown) => {
       out.push(String(c))
       return true
     })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     stderrSpy = vi.spyOn(process.stderr as any, "write").mockImplementation((c: unknown) => {
       err.push(String(c))
       return true
@@ -52,7 +48,6 @@ describe("sessions restart --auto-compact-at-tokens", () => {
     discoverDaemon.mockResolvedValue({
       found: { url: "http://127.0.0.1:18790", token: "tok" },
       stale: [],
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any)
     httpGetJson.mockResolvedValue({
       id: "sess_old",
@@ -65,7 +60,6 @@ describe("sessions restart --auto-compact-at-tokens", () => {
       cwd: process.cwd(),
       pid: 4242,
       contextContinuity: { mode: "auto", autoCompactAtTokens: 150000 },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any)
     httpPostJson.mockResolvedValue({
       id: "sess_new",
@@ -77,7 +71,6 @@ describe("sessions restart --auto-compact-at-tokens", () => {
       command: "claude",
       cwd: process.cwd(),
       pid: 4243,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any)
   })
 

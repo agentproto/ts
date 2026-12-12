@@ -70,16 +70,13 @@ describe("renderSessionReportText", () => {
 describe("agentproto sessions report", () => {
   let out: string[]
   let err: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let spies: any[]
 
   beforeEach(() => {
     out = []
     err = []
     spies = [
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       vi.spyOn(process.stdout as any, "write").mockImplementation((c: unknown) => (out.push(String(c)), true)),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       vi.spyOn(process.stderr as any, "write").mockImplementation((c: unknown) => (err.push(String(c)), true)),
     ]
     discoverDaemon.mockResolvedValue({ found: { url: "http://127.0.0.1:18790", token: "tok" }, stale: [] })

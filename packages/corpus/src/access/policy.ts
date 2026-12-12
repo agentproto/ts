@@ -153,7 +153,6 @@ export function evaluateAccess(
       }
     default: {
       // Forward-compat — unknown classification fails closed.
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const _exhaustive: never = classification
       return {
         permitted: false,

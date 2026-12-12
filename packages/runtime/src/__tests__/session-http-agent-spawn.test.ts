@@ -62,7 +62,6 @@ function noopHeartbeat(): HeartbeatRunner {
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: "acp_http_test",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },
@@ -745,7 +744,6 @@ describe("POST /sessions/agent — sandbox field forwarding", () => {
     const registry = createSessionsRegistry({ persist: false })
     const startSession = vi.fn(async () => ({
       sessionId: "acp_sb_test",
-      // eslint-disable-next-line require-yield
       async *send(): AsyncIterable<AgentStreamEvent> { return },
       async cancel() {},
       async close() {},

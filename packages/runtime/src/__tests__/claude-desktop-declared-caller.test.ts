@@ -19,7 +19,6 @@ import type { AgentAdapterResolver } from "../http-server.js"
 
 const fakeSession = (): AgentSessionLike => ({
   sessionId: "adapter_desktop_declared_test",
-  // eslint-disable-next-line require-yield
   async *send() {},
   async cancel() {},
   async close() {},

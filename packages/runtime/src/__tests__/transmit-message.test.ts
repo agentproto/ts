@@ -629,7 +629,6 @@ describe("transmit_message", () => {
         cwd: process.cwd(),
         agentSession: {
           sessionId: `acp_${Math.random()}`,
-          // eslint-disable-next-line require-yield
           async *send() {
             return
           },

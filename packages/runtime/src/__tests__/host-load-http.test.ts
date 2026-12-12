@@ -65,7 +65,6 @@ function fakeAgentSession(prefix: string, pid?: number): AgentSessionLike {
   return {
     sessionId: `${prefix}_${acpCounter++}`,
     ...(pid !== undefined ? { pid } : {}),
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {}) // never resolves - keeps the session "running"
     },

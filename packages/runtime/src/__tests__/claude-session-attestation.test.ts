@@ -126,7 +126,6 @@ describe("daemon: caller resolution from the attested Claude Code session", () =
 
 const fakeSession = (): AgentSessionLike => ({
   sessionId: "adapter_attest_test",
-  // eslint-disable-next-line require-yield
   async *send() {},
   async cancel() {},
   async close() {},

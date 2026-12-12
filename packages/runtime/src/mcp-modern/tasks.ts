@@ -402,7 +402,6 @@ export function createTaskProjector(opts: TaskProjectorOptions): TaskProjector {
     }
     if (raw.length === 0) {
       try {
-        // eslint-disable-next-line no-control-regex
         raw = sessions.readOutputTail(sessionId, 60).join("\n").replace(/\u001b\[[0-9;]*m/g, "")
       } catch {
         raw = ""

@@ -23,7 +23,6 @@ import type { AgentSessionLike, AgentStreamEvent, SessionsRegistry } from "../se
 function idleAgentSession(id: string): AgentSessionLike {
   return {
     sessionId: id,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {}) // never resolves — keeps the session "running"
     },
@@ -53,7 +52,6 @@ async function buildHarness(): Promise<{
 }
 
 function textOf(result: unknown): string {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (result as any).content[0]?.text ?? "{}"
 }
 
@@ -233,7 +231,6 @@ describe("session_mark_completed", () => {
       arguments: { sessionId: desc.id, note: "work was pushed before the box died" },
     })
     const parsed = JSON.parse(textOf(res)) as { ok: boolean; action?: string; verdict?: string; endedReason?: string }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((res as any).isError).toBeFalsy()
     expect(parsed).toMatchObject({ ok: true, action: "resolved", verdict: "done" })
 
@@ -325,7 +322,6 @@ describe("session_mark_completed", () => {
 
     for (const verdict of ["blocked", "needs-input"]) {
       const res = await client.callTool({ name: "session_mark_completed", arguments: { sessionId: desc.id, verdict } })
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       expect((res as any).isError).toBe(true)
       expect(JSON.parse(textOf(res))).toMatchObject({ ok: false, error: "not_live", status: "killed", sessionId: desc.id })
     }

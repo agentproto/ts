@@ -1237,7 +1237,6 @@ describe("createSessionsRegistry", () => {
 
       const fakeAgent: AgentSessionLike = {
         sessionId: "acp-throws",
-        // eslint-disable-next-line require-yield
         async *send(): AsyncGenerator<never> {
           throw new Error("subprocess exited with ENOBUFS")
         },
@@ -1274,7 +1273,6 @@ describe("createSessionsRegistry", () => {
 
       const fakeAgent: AgentSessionLike = {
         sessionId: "acp-aborts",
-        // eslint-disable-next-line require-yield
         async *send(): AsyncGenerator<never> {
           throw Object.assign(new Error("The operation was aborted"), { name: "AbortError" })
         },

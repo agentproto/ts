@@ -190,7 +190,6 @@ describe("spawnAgent response", () => {
     const registry = createSessionsRegistry({ persist: false })
     const agentSession: AgentSessionLike = {
       sessionId: "acp",
-      // eslint-disable-next-line require-yield
       async *send() {
         return
       },

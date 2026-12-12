@@ -26,7 +26,6 @@ function parseToolJson(result: unknown): any {
 
 const fakeSession = (): AgentSessionLike => ({
   sessionId: "adapter_tool_deny_test",
-  // eslint-disable-next-line require-yield
   async *send() {},
   async cancel() {},
   async close() {},

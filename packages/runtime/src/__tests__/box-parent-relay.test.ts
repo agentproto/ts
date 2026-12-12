@@ -101,7 +101,6 @@ const handle = {
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: "acp_relay_test",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

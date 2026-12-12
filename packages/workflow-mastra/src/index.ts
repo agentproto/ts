@@ -61,9 +61,7 @@ export interface ToMastraWorkflowOptions {
 // @agentproto/adapter-ai-sdk's own documented `dynamicTool` escape hatch for
 // the same reason: the static generics can't be satisfied by a value whose
 // shape is only known at projection time, even though it's structurally valid.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyWorkflowBuilder = any
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyStepParams = any
 
 /** Read the run-scoped `input`/`steps` bindings back out of Mastra's own per-run `state`. */

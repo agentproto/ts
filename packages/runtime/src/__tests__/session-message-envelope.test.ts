@@ -51,7 +51,6 @@ async function toolsAs(
   const client = new Client({ name: "t", version: "0" })
   await client.connect(ct)
   return {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     call: async (name: string, args: Record<string, unknown>): Promise<Record<string, any>> => {
       const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }> }
       return JSON.parse(r.content[0]!.text) as Record<string, unknown>

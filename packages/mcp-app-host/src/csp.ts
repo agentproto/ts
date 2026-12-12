@@ -23,7 +23,6 @@ export type { McpAppUiCsp }
  * directive or keyword into the policy, so it is dropped rather than
  * escaped.
  */
-// eslint-disable-next-line no-control-regex
 const SAFE_SOURCE_CHARS = /^[\u0021-\u007e]+$/
 const SAFE_SOURCE = { test: (d: string) => SAFE_SOURCE_CHARS.test(d) && !/[;,'"<>]/.test(d) }
 

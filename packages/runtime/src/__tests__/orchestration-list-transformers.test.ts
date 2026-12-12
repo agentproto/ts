@@ -35,7 +35,6 @@ import type { CronJob } from "../cron-scheduler.js"
 import type { RoutineFrontmatter } from "@agentproto/routine"
 
 function textOf(result: unknown): string {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (result as any).content[0]?.text ?? "{}"
 }
 
@@ -183,7 +182,6 @@ function fakeRoutine(i: number): RoutineFrontmatter {
     fires_events: ["routine-triggered", "routine-completed", "routine-failed"],
     enabled: i % 2 === 0,
     tags: ["test"],
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } as any
 }
 
@@ -264,7 +262,6 @@ describe("inbound_endpoint_list transformer migration", () => {
   it("default output is compact; full:true returns the sanitized (no-secret) record", async () => {
     const client = await buildClient({
       ...baseOpts(),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       endpointStore: fakeEndpointStore(endpoints) as any,
     })
 
@@ -301,7 +298,6 @@ describe("inbound_endpoint_list transformer migration", () => {
   it("fields filters per item on the paginated branch; page-walk covers the list", async () => {
     const client = await buildClient({
       ...baseOpts(),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       endpointStore: fakeEndpointStore(endpoints) as any,
     })
 
@@ -334,7 +330,6 @@ describe("cron_list transformer migration", () => {
   it("default output is compact; full:true returns the verbose job record", async () => {
     const client = await buildClient({
       ...baseOpts(),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       cronScheduler: fakeCron(jobs) as any,
     })
 
@@ -383,7 +378,6 @@ describe("cron_list transformer migration", () => {
   it("fields filters per item on the paginated branch; page-walk covers the list", async () => {
     const client = await buildClient({
       ...baseOpts(),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       cronScheduler: fakeCron(jobs) as any,
     })
 

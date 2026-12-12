@@ -44,7 +44,6 @@ function fakeAcpAgentSession(): AgentSessionLike {
       { id: "plan", name: "Plan" },
     ],
     steeringSupported: true,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },
@@ -62,7 +61,6 @@ function fakePrintAgentSession(): AgentSessionLike {
   return {
     sessionId: `print_${n++}`,
     availableModes: [],
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

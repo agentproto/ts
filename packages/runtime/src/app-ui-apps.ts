@@ -482,9 +482,7 @@ export async function makeInstalledAppUiApps(
   /** Public base of the request building this server (see `resolvePublicBase`);
    *  baked into each app's html. Absent: the html is served without one. */
   baseUrl?: string,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<AgnoMcpApp<any, any>[]> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const apps: AgnoMcpApp<any, any>[] = []
   const seen = new Set<string>(existingToolNames)
 
