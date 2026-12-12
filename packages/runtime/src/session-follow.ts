@@ -615,10 +615,11 @@ function isAlive(desc: SessionDescriptor): boolean {
 }
 
 interface Batch {
+  followerId: string
   entries: BatchEntry[]
   followIds: Set<string>
-  /** "next-turn" as soon as any contributing follow asks for it; "fyi" only
-   *  when every follow feeding this batch is passive. */
+  /** Batches are keyed per follower AND urgency, so a passive ("fyi") follow's
+   *  events never ride in (or wait behind the window of) a "next-turn" digest. */
   urgency: FollowUrgency
   timer: unknown
 }
@@ -1153,10 +1154,46 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     }
   }
 
+  const batchKey = (followerId: string, urgency: FollowUrgency): string => `${followerId}\u0000${urgency}`
+
+  /** Ids of followed sessions seen ending (exited/crashed events). */
+  const endedSessions = new Set<string>()
+
+  function hasEnded(id: string): boolean {
+    // A superseded session (restart / continue-fresh) lives on in its
+    // successor: the follow is retargeted, not finished.
+    if (registry.get(id)?.continuedTo) return false
+    if (endedSessions.has(id)) return true
+    const status = registry.get(id)?.status
+    return status === "exited" || status === "killed" || status === "error"
+  }
+
+  function hasPending(followId: string): boolean {
+    for (const b of batches.values()) if (b.followIds.has(followId)) return true
+    return false
+  }
+
+  /** Remove a follow on explicit session ids (`untilExit`) once every one of
+   *  them has ended and no digest for it is still waiting to be delivered. */
+  function closeIfEnded(followId: string): void {
+    const follow = store.get(followId)
+    const ids = follow?.selector.sessionIds
+    if (!follow || follow.untilExit === false || !ids || ids.length === 0) return
+    if (hasPending(followId) || !ids.every(hasEnded)) return
+    store.remove(followId)
+    log(`[session-follow] follow ${followId} closed: all followed sessions have ended`)
+  }
+
   async function flushFollower(followerId: string): Promise<void> {
-    const batch = batches.get(followerId)
+    const keys = [...batches.entries()].filter(([, b]) => b.followerId === followerId).map(([k]) => k)
+    await Promise.all(keys.map(flushBatch))
+  }
+
+  async function flushBatch(key: string): Promise<void> {
+    const batch = batches.get(key)
     if (!batch) return
-    batches.delete(followerId)
+    const followerId = batch.followerId
+    batches.delete(key)
     clearTimer(batch.timer)
     if (batch.entries.length === 0) return
     await refreshDaemonTriage()
@@ -1348,6 +1385,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       urgency = "next-turn"
     }
     const delivered = new Set(deliveredEntries)
+    const closeCandidates = [...batch.followIds]
     const digest = { entries: digestEntriesFor(deliveredEntries), omitted: 0 }
     const p = deliver(followerId, text, batch.followIds, urgency, digest)
       .then(outcome => {
@@ -1362,16 +1400,20 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
         )
       })
       .catch(err => log(`[session-follow] flush for ${followerId} failed: ${describeError(err)}`))
-      .finally(() => inFlight.delete(p))
+      .finally(() => {
+        inFlight.delete(p)
+        for (const id of closeCandidates) closeIfEnded(id)
+      })
     inFlight.add(p)
     return p
   }
 
   function enqueue(followerId: string, follow: SessionFollow, entry: BatchEntry): void {
-    let batch = batches.get(followerId)
+    const key = batchKey(followerId, follow.urgency)
+    let batch = batches.get(key)
     if (!batch) {
-      batch = { entries: [], followIds: new Set(), urgency: "fyi", timer: undefined }
-      batches.set(followerId, batch)
+      batch = { followerId, entries: [], followIds: new Set(), urgency: follow.urgency, timer: undefined }
+      batches.set(key, batch)
     }
     // Same-session duplicates collapse, keeping the latest (moved to the end).
     for (let i = batch.entries.length - 1; i >= 0; i--) {
@@ -1383,11 +1425,10 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     entry.followId = follow.id
     batch.entries.push(entry)
     batch.followIds.add(follow.id)
-    if (follow.urgency !== "fyi") batch.urgency = "next-turn"
     if (batch.timer === undefined) {
       const target = batch
       target.timer = setTimer(() => {
-        void flushFollower(followerId)
+        void flushBatch(key)
       }, follow.batchMs)
       // Don't let a pending coalescing window hold the process open.
       ;(target.timer as { unref?: () => void } | undefined)?.unref?.()
@@ -1412,12 +1453,16 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       // non-crashed exit can be an informational success.
       const sourceFyi =
         signal.event === "exited" && desc !== undefined && opts.sourceUrgency?.(desc) === "fyi"
+      if (signal.event === "exited" || signal.event === "crashed") endedSessions.add(signal.sessionId)
       const claimed = new Set<string>()
-      for (const follow of follows) {
+      // next-turn follows first: when both a passive and an active follow
+      // match one event, the active one claims it and the passive one adds
+      // nothing, so no event is delivered twice.
+      const ordered = [...follows].sort(
+        (a, b) => Number(a.urgency === "fyi") - Number(b.urgency === "fyi"),
+      )
+      for (const follow of ordered) {
         const alreadyClaimed = claimed.has(follow.follower)
-        // A second matching follow adds no entry, but a next-turn one still
-        // makes the shared batch wake the follower.
-        if (alreadyClaimed && follow.urgency === "fyi") continue
         const event = followWants(follow, signal)
         if (!event) continue
         const triageOn =
@@ -1446,11 +1491,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
         ) {
           continue
         }
-        if (alreadyClaimed) {
-          const batch = batches.get(follow.follower)
-          if (batch) batch.urgency = "next-turn"
-          continue
-        }
+        if (alreadyClaimed) continue
         claimed.add(follow.follower)
         enqueue(follow.follower, follow, {
           sessionId: signal.sessionId,
@@ -1469,6 +1510,13 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
           ...(sourceFyi ? { fyi: true } : {}),
           ...(signal.reason ? { reason: signal.reason } : {}),
         })
+      }
+      // A follow that wanted no exit event (or whose digest was already
+      // flushed) still closes once its sessions are all gone.
+      if (signal.event === "exited" || signal.event === "crashed") {
+        for (const follow of follows) {
+          if (follow.selector.sessionIds?.includes(signal.sessionId)) closeIfEnded(follow.id)
+        }
       }
     } catch (err) {
       log(`[session-follow] event handling failed: ${describeError(err)}`)
@@ -1496,7 +1544,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     replayParked,
     async flush(followerId) {
       if (followerId) await flushFollower(followerId)
-      else await Promise.all([...batches.keys()].map(flushFollower))
+      else await Promise.all([...batches.keys()].map(flushBatch))
       await Promise.all([...inFlight])
     },
     dispose() {

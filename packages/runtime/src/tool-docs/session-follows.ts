@@ -93,7 +93,8 @@ export const sessionFollowsToolDoc = defineToolFamilyDoc({
         "A follow expires after 7 days unless `expiresAt` says otherwise; an upsert by `key` keeps the old expiry.",
         "Your own events are never delivered; your descendants' only with `excludeFollowerChildren: false`.",
         "The `selector` needs one of `sessionIds`, `all`, `cwdPrefix` or `boardId`. `all` covers sessions spawned later.",
-        "Follows survive a daemon restart.",
+        "`urgency: \"fyi\"` is per follow: its events are delivered in their own digest (inbox only, no turn), never merged into a `next-turn` digest from another follow of yours.",
+        "A follow on explicit `sessionIds` removes itself once all of them have ended (exited, killed or crashed) and the last digest is delivered; pass `untilExit: false` to keep it. It has no effect for `all`, `cwdPrefix` or `boardId`. Follows survive a daemon restart.",
       ],
     },
     session_follows: {

@@ -103,6 +103,11 @@ export interface SessionFollow {
    *  to `createdAt + DEFAULT_FOLLOW_TTL_MS`; a follower that is gone/retired
    *  is removed sooner by the same sweep. */
   expiresAt?: string
+  /** Remove the follow once every session in `selector.sessionIds` has ended
+   *  (exited, killed or crashed) and its last digest is delivered. Stored
+   *  resolved: true by default for a `sessionIds` selector; no effect for
+   *  `all`/`cwdPrefix`/`boardId`. */
+  untilExit?: boolean
 }
 
 /** Fully-resolved input for {@link SessionFollowStore.upsert}. */
@@ -118,6 +123,7 @@ export interface SessionFollowInput {
   urgency?: FollowUrgency
   triage?: FollowTriageFollowInput
   expiresAt?: string
+  untilExit?: boolean
 }
 
 export interface SessionFollowStore {
@@ -187,6 +193,7 @@ export function resolveFollowDefaults(input: SessionFollowInput): Omit<SessionFo
     urgency: input.urgency ?? DEFAULT_FOLLOW_URGENCY,
     ...(input.triage ? { triage: input.triage } : {}),
     ...(expiresAt ? { expiresAt } : {}),
+    ...(selector.sessionIds && selector.sessionIds.length > 0 ? { untilExit: input.untilExit ?? true } : {}),
   }
 }
 

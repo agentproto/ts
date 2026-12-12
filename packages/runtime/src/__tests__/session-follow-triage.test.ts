@@ -385,6 +385,7 @@ describe("follow-triage", () => {
       const { sent } = setup([running("chief"), running("w")], {
         selector: { sessionIds: ["w"] },
         triage: { enabled: true },
+        untilExit: false,
       })
       exited("w", { ts: at(1_000), reason: "operator-stopped" })
       turnEnd("w", { ts: at(2_000) })
