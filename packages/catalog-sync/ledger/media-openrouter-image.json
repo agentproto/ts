@@ -131,10 +131,6 @@
     "hash": "60fac959a7f2fda0f129d985fb61d556ef29b642f73fd3e0e8b4d1d2a12c93bf",
     "fetchedAt": "2026-11-15"
   },
-  "openai/gpt-5-image": {
-    "hash": "de00a558ffeeb3b579f43797dc2f04cad0d1fddf6c6402058d56dccd6aa9e824",
-    "fetchedAt": "2026-11-02"
-  },
   "openai/gpt-5.4-image-2": {
     "hash": "e8c8659d2f21bb7d62d2f9dbd0993dd85b2c5ae3d8282b671b16e93dd4366ad3",
     "fetchedAt": "2026-11-02"

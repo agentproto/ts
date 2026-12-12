@@ -808,3 +808,26 @@ for that.
 
 ### image:openrouter
 - Added: google/gemini-3.1-flash-lite-image:batch, google/gemini-nano-banana-2.1:batch, google/gemini-nano-banana-3, openai/gpt-image-2.5-flare:batch, openai/gpt-image-2.5-sunburst:batch, openai/gpt-image-2.6-flare:batch, openai/gpt-image-2.6-sunburst:batch, x-ai/grok-imagine-image-2.0:batch
+
+## 2026-12-12
+
+### llm:openrouter
+- Added: openai/gpt-6.3-astra, openai/gpt-6.3-astra:batch
+- Removed: openai/gpt-5-image, openai/gpt-5-mini:batch, openai/gpt-5-nano:batch, openai/gpt-5-pro, openai/gpt-5-pro:batch, openai/gpt-5:batch, openai/o3, openai/o3-pro, openai/o3:batch
+
+### llm:requesty
+- Added: melious/kimi-k3.1-pro, openai/gpt-6.3-astra
+
+### llm:opencode-zen
+- Added: opencode/gpt-6.3-astra
+- Removed: opencode/seaglass-alpha-free
+
+### llm:huggingface
+- Added: XiaomiMiMo/MiMo-V2.6-Flash-MOPD
+
+### image:openrouter
+- Removed: openai/gpt-5-image
+
+### llm:openai
+- Added: gpt-6.3-astra, gpt-6.3-astra:batch
+- Removed: gpt-5-image, gpt-5-mini:batch, gpt-5-nano:batch, gpt-5-pro, gpt-5-pro:batch, gpt-5:batch, o3, o3-pro, o3:batch

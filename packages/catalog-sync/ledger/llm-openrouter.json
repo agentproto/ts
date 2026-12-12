@@ -369,6 +369,8 @@
   "openai/gpt-6.2-sol-pro": "2026-11-17",
   "openai/gpt-6.2-sol-pro:batch": "2026-11-17",
   "openai/gpt-6.2-sol:batch": "2026-11-17",
+  "openai/gpt-6.3-astra": "2026-12-11",
+  "openai/gpt-6.3-astra:batch": "2026-12-11",
   "openai/gpt-audio": "2026-01-19",
   "openai/gpt-audio-mini": "2026-01-19",
   "openai/gpt-chat-latest": "2026-05-05",

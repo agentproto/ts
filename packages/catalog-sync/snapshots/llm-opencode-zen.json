@@ -1129,6 +1129,21 @@
           "cache_write": 2.5
         }
       },
+      "gpt-6.3-astra": {
+        "id": "gpt-6.3-astra",
+        "name": "GPT-6.3 Astra",
+        "family": "gpt-astra",
+        "release_date": "2026-12-11",
+        "provider": {
+          "npm": "@ai-sdk/openai"
+        },
+        "cost": {
+          "input": 8,
+          "output": 40,
+          "cache_read": 0.4,
+          "cache_write": 10
+        }
+      },
       "grok-4.5": {
         "id": "grok-4.5",
         "name": "Grok 4.5",
@@ -1927,6 +1942,7 @@
         "id": "seaglass-alpha-free",
         "name": "Seaglass Alpha Free",
         "release_date": "2026-11-26",
+        "status": "deprecated",
         "cost": {
           "input": 0,
           "output": 0,
