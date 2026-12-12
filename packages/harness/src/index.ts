@@ -199,6 +199,7 @@ export {
 export {
   LEGACY_GATEWAY_MODE_IDS,
   LEGACY_POSTURE_MODE_IDS,
+  canonicalLegacyModeId,
   inferLegacyModeKind,
   isLegacyExtractedModeId,
 } from "./legacy-modes.js"

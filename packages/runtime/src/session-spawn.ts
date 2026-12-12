@@ -173,6 +173,7 @@ import {
   type SubaccountPin,
 } from "@agentproto/auth"
 import type { Posture, RouteSpec, ContextProfile, EffortLevel } from "./session-config.js"
+import { legacyModePosture } from "./session-config.js"
 import {
   describeBandLayers,
   layerContextSettings,
@@ -3282,6 +3283,16 @@ async function spawnAgentSessionOnce(
         ? { deferredTools: input.deferredTools ?? projected.projection.deferredTools }
         : {}),
     }
+  }
+
+  // A legacy permission id passed as `mode` (`bypass-permissions`, or the
+  // harness spelling `bypassPermissions`) is a posture request: lift it onto
+  // the posture axis so it is honoured, since the harness no longer declares
+  // it as a mode and drops it. An explicit `posture` wins; `mode` itself is
+  // left in place for adapters that still declare that id as a real mode.
+  if (input.posture === undefined && typeof input.mode === "string") {
+    const posture = legacyModePosture(input.mode)
+    if (posture !== undefined) input = { ...input, posture }
   }
 
   // Session config resolution (AIP-46): manifest -> host -> definition ->

@@ -80,8 +80,6 @@ capabilities:
     inject: native-dir
     capture: native-dir-diff
 modes:
-  - id: default
-    description: Standard interactive mode with per-tool permission prompts.
   - id: lean
     description: >-
       Drop Claude Code's bundled skills and workflows from context (built-in
@@ -91,15 +89,6 @@ modes:
       `CLAUDE_CODE_DISABLE_BUNDLED_SKILLS` directly, so this mode is env-only.
     env:
       CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1"
-  - id: plan
-    description: Plan-only mode — Claude Code reasons and proposes but does not edit or run commands.
-    bin_args_append: ["--permission-mode", "plan"]
-  - id: accept-edits
-    description: Auto-accept file edits; commands still prompt.
-    bin_args_append: ["--permission-mode", "acceptEdits"]
-  - id: bypass-permissions
-    description: Skip all permission prompts. Use only in trusted automation contexts.
-    bin_args_append: ["--permission-mode", "bypassPermissions"]
 options:
   - id: model
     type: string
@@ -183,6 +172,16 @@ fresh install isn't strictly required if `npx` is available.
 
 Claude Code reads `ANTHROPIC_API_KEY` at boot. The runner forwards it
 via `sandbox.env.set` (never argv).
+
+## Permissions
+
+Permission profiles are not modes. Pass them as the session `posture`
+(`default`, `plan`, `accept-edits`, `bypass`, `read-only`), for example
+`agent_start({ harness: "claude-code", posture: "bypass" })`. The daemon
+applies the posture through Claude Code's own permission modes. A request
+that still passes a former permission mode id as `mode` (`bypass-permissions`,
+or Claude Code's spelling `bypassPermissions`) is read as the matching
+posture.
 
 ## Gateway routing
 

@@ -54,6 +54,17 @@ describe("decomposeMode — each legacy id maps to its correct axis", () => {
     })
   })
 
+  it("recognizes a legacy posture id in any casing or separator style", () => {
+    // `bypassPermissions` / `acceptEdits` are the harness's own spellings (the
+    // claude-code `--permission-mode` values); callers reach for them as often
+    // as the manifest's kebab ids, and they must land on the same posture
+    // instead of being classified as an unknown context profile.
+    expect(decomposeMode([], "bypassPermissions")).toEqual({ posture: "bypass" })
+    expect(decomposeMode([], "acceptEdits")).toEqual({ posture: "accept-edits" })
+    expect(decomposeMode([], "READ_ONLY")).toEqual({ posture: "read-only" })
+    expect(decomposeMode([], "fullAccess")).toEqual({ posture: "bypass" })
+  })
+
   it("maps the lean mode id to the contextProfile axis", () => {
     expect(decomposeMode(CLAUDE_CODE_MODES, "lean")).toEqual({ contextProfile: "lean" })
   })
