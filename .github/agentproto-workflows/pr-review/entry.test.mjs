@@ -654,7 +654,7 @@ test('ladder with a fleet URL and the Go key + allowlist: computer, e2b, compute
     const goPassthrough = ['OPENCODE_API_KEY', 'GITHUB_TOKEN', 'OPENCODE_GO_API_KEY', 'OPENCODE_CONFIG_CONTENT']
     for (const rung of ladder) {
       assert.deepEqual(rung.sandbox.env.passthrough, goPassthrough)
-      assert.equal(rung.sandbox.config.cliVersion, '1.31.0')
+      assert.equal(rung.sandbox.config.cliVersion, reviewConfig.cliVersion)
       assert.equal(rung.sandbox.config.setupCommands.length, 1)
       assert.deepEqual(rung.sandbox.lifecycle, lifecycle)
     }
