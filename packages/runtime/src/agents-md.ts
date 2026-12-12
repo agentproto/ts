@@ -30,6 +30,7 @@ import { execFile } from "node:child_process"
 import { promises as fs } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { loadConfig } from "./config.js"
+import { DEFAULT_AGENTS_MD_INLINE_MAX_KB } from "./config-constants/agents-md.js"
 
 export type AgentsMdMode = "inline" | "pointer" | "absent"
 
@@ -64,8 +65,7 @@ export interface AgentsMdFs {
   gitToplevel: (cwd: string) => Promise<string | undefined>
 }
 
-/** Config default for `agentsMd.inlineMaxKb` — see {@link AgentsMdConfig}. */
-export const DEFAULT_AGENTS_MD_INLINE_MAX_KB = 8
+export { DEFAULT_AGENTS_MD_INLINE_MAX_KB } from "./config-constants/agents-md.js"
 
 /**
  * Resolve the effective `agentsMd.inlineMaxKb` policy — config field >

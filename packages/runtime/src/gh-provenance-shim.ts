@@ -49,14 +49,9 @@ import { delimiter, join, resolve } from "node:path"
 import { MARKER } from "./pr-provenance.js"
 import { GH_BUCKET_TABLE } from "./gh-buckets.js"
 import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./sessions.js"
+import { PROVENANCE_WRAP_GH_ENV, DEFAULT_WRAP_GH } from "./config-constants/gh-provenance.js"
 
-/** Env override for the opt-in policy — highest precedence, ahead of the
- *  `provenance.wrapGh` config field. See {@link loadProvenanceWrapGh}. */
-export const PROVENANCE_WRAP_GH_ENV = "AGENTPROTO_PROVENANCE_WRAP_GH"
-
-/** The default when nothing is configured. OFF — provenance stamping is an
- *  opt-in feature, never applied to a session that didn't ask for it. */
-export const DEFAULT_WRAP_GH = false
+export { PROVENANCE_WRAP_GH_ENV, DEFAULT_WRAP_GH } from "./config-constants/gh-provenance.js"
 
 /** Flag the daemon sets so the shim knows it was intentionally installed
  *  (belt-and-braces; the shim's presence on PATH is the real signal). */

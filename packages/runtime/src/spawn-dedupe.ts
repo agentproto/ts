@@ -66,18 +66,11 @@
 import { createHash } from "node:crypto"
 import { loadConfig } from "./config.js"
 import type { SpawnDedupeMode } from "./config.js"
+import { SPAWN_DEDUPE_ENV, DEFAULT_SPAWN_DEDUPE } from "./config-constants/spawn-dedupe.js"
 
 export type { SpawnDedupeMode }
 
-/** Env override for the dedupe policy. Highest-priority source, ahead of
- *  the `spawn.dedupe` config field — see `loadSpawnDedupe`. */
-export const SPAWN_DEDUPE_ENV = "AGENTPROTO_SPAWN_DEDUPE"
-
-/** The default when nothing is configured. Mirrors `attach`: deriving is
- *  ON by default because the false-dedup boundary (label-gated, see the
- *  module docblock) already excludes the one pattern (unlabelled fan-out)
- *  that would make "always" unsafe. */
-export const DEFAULT_SPAWN_DEDUPE: SpawnDedupeMode = "always"
+export { SPAWN_DEDUPE_ENV, DEFAULT_SPAWN_DEDUPE } from "./config-constants/spawn-dedupe.js"
 
 /** Namespace prefix for a derived key, built from NUL + unit-separator --
  *  control characters no caller's `idempotencyKey` string could plausibly
