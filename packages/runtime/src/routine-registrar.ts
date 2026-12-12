@@ -19,7 +19,7 @@
  * runtime yet.
  */
 
-import { readdirSync, readFileSync, existsSync } from "node:fs"
+import { readdirSync, readFileSync, existsSync, mkdirSync, writeFileSync, renameSync } from "node:fs"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { parseRoutineManifest, type RoutineFrontmatter } from "@agentproto/routine"
 import type { CronScheduler, CronAction } from "./cron-scheduler.js"
@@ -176,6 +176,14 @@ interface ParsedRoutine {
 export interface ReconcileResult {
   /** Routine ids that now have a live cron job registered. */
   registered: string[]
+  /**
+   * Routine ids whose job was present at a previous reconcile but had vanished
+   * from the scheduler and was re-registered on this pass. Empty on a clean
+   * pass; a non-empty list means something (a lost persistence file, a manual
+   * delete, a restart that dropped the job) took a declared schedule offline
+   * and the reconcile healed it.
+   */
+  reRegistered?: string[]
   /** Routine ids parsed but not registered (disabled, or a non-cron schedule) with why. */
   skipped: Array<{ id: string; reason: string }>
   /** Cron jobs removed because their routine vanished, was disabled, or was superseded by a changed one. */
@@ -195,7 +203,7 @@ export interface RoutineRegistrar {
    * unresolvable `target.agent.harness`) lands in `errors`, never aborting
    * the rest of the pass.
    */
-  reconcile(): Promise<ReconcileResult>
+  reconcile(opts?: { skipOnReconciled?: boolean }): Promise<ReconcileResult>
   /**
    * Re-parse one routine by id and fire its target immediately via
    * `dispatchTool` — bypasses the schedule AND the `enabled` flag, and
@@ -230,6 +238,35 @@ function actionSignature(schedule: ScheduleCronShape, action: CronAction): strin
   return JSON.stringify({ schedule, action })
 }
 
+/**
+ * The durable record of which routine ids had a live cron job at the last
+ * reconcile. Persisted only when `statePath` is supplied. It exists so a
+ * declaration whose job vanished while the daemon was down is *detected*
+ * (reported as `reRegistered`) instead of silently recreated as if it were a
+ * first-ever install.
+ */
+function loadRegisteredState(path: string): Set<string> {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"))
+    const ids = (parsed as { registered?: unknown } | null)?.registered
+    return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [])
+  } catch {
+    return new Set()
+  }
+}
+
+function saveRegisteredState(path: string, ids: readonly string[]): void {
+  try {
+    mkdirSync(dirname(path), { recursive: true })
+    const tmp = `${path}.tmp.${process.pid}`
+    writeFileSync(tmp, JSON.stringify({ registered: [...ids].sort(), updatedAt: new Date().toISOString() }, null, 2) + "\n", "utf8")
+    renameSync(tmp, path)
+  } catch {
+    // Best-effort, like the scheduler's own persistence: a disk failure must
+    // not abort a reconcile that already (re)registered the live jobs.
+  }
+}
+
 export function createRoutineRegistrar(opts: {
   workspace: string
   /** Event registrations beyond the static host list (the events of installed apps). */
@@ -245,6 +282,12 @@ export function createRoutineRegistrar(opts: {
   /** Persist a person's choice for an app routine (host id `<appId>/<id>`); false when the host
    *  does not know that routine. Backs `setAppRoutineEnabled`. */
   persistAppRoutineEnabled?: (hostId: string, enabled: boolean) => boolean
+  /** Durable file recording the ids that had a live job at the last pass
+   *  (see {@link loadRegisteredState}). Omit to keep the state in memory only. */
+  statePath?: string
+  /** Called when one or more declared jobs were missing and got re-registered.
+   *  Backs the "alert" half of missing-job detection; a no-op when unused. */
+  onReRegistered?: (ids: readonly string[]) => void
   /** Called last on every reconcile; its return value is attached as `reactions`. */
   onReconciled?: (
     result: ReconcileResult,
@@ -259,6 +302,8 @@ export function createRoutineRegistrar(opts: {
   const warnedEventApp = new Set<string>()
   let lastParsed: ParsedRoutine[] = []
   let lastEventBindings: ResolvedEventBinding[] = []
+  // Ids that had a job at the previous pass — durable when a statePath is set.
+  let knownRegistered = opts.statePath ? loadRegisteredState(opts.statePath) : new Set<string>()
 
   const parseAll = (): { parsed: ParsedRoutine[]; errors: ReconcileResult["errors"] } => {
     const parsed: ParsedRoutine[] = []
@@ -293,11 +338,12 @@ export function createRoutineRegistrar(opts: {
       : { workspaceRoot: workspace, routineDir: dirname(p.file) }
 
   return {
-    async reconcile() {
+    async reconcile(reconcileOpts) {
       const { parsed, errors } = parseAll()
       lastParsed = parsed
 
       const registered: string[] = []
+      const reRegistered: string[] = []
       const skipped: ReconcileResult["skipped"] = []
       const removed: string[] = []
       const eventBindings: ResolvedEventBinding[] = []
@@ -392,6 +438,11 @@ export function createRoutineRegistrar(opts: {
           }
           cronScheduler.delete(existing.id)
           removed.push(existing.id)
+        } else if (knownRegistered.has(id)) {
+          // Declared last pass, no live job now: it vanished (lost file, manual
+          // delete, a restart that dropped it). Record the heal so the daemon
+          // can alert instead of silently pretending nothing happened.
+          reRegistered.push(id)
         }
 
         try {
@@ -423,8 +474,26 @@ export function createRoutineRegistrar(opts: {
       }
 
       lastEventBindings = eventBindings.slice()
-      const result: ReconcileResult = { registered, skipped, removed, errors, eventBindings }
-      if (opts.onReconciled) {
+      knownRegistered = new Set(registered)
+      if (opts.statePath) saveRegisteredState(opts.statePath, registered)
+      if (reRegistered.length > 0 && opts.onReRegistered) {
+        try {
+          opts.onReRegistered(reRegistered)
+        } catch (err) {
+          console.warn(
+            `[routine-registrar] onReRegistered failed: ${err instanceof Error ? err.message : String(err)}`,
+          )
+        }
+      }
+      const result: ReconcileResult = {
+        registered,
+        ...(reRegistered.length > 0 ? { reRegistered } : {}),
+        skipped,
+        removed,
+        errors,
+        eventBindings,
+      }
+      if (opts.onReconciled && reconcileOpts?.skipOnReconciled !== true) {
         try {
           const reactions = await opts.onReconciled(result)
           if (reactions !== undefined) result.reactions = reactions

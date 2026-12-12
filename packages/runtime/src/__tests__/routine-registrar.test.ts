@@ -1143,3 +1143,86 @@ describe("event routines", () => {
     expect(registrar.eventBindings()).toEqual([])
   })
 })
+
+describe("routine missing-job detection", () => {
+  let tmpDirs: string[] = []
+  afterEach(() => {
+    for (const d of tmpDirs) {
+      try { rmSync(d, { recursive: true }) } catch { /* ignore */ }
+    }
+    tmpDirs = []
+  })
+
+  function makeRegistrar(workspace: string, cronScheduler: CronScheduler, onReRegistered?: (ids: readonly string[]) => void) {
+    return createRoutineRegistrar({
+      workspace,
+      cronScheduler,
+      dispatchTool: async () => ({ content: [{ type: "text", text: "ok" }] }),
+      statePath: join(workspace, "routine-jobs.json"),
+      ...(onReRegistered ? { onReRegistered } : {}),
+    })
+  }
+
+  function writeCronRoutine(workspace: string, id: string): void {
+    writeRoutine(
+      workspace,
+      id,
+      [
+        "schema: routine/v1",
+        `id: ${id}`,
+        "description: test",
+        "schedule:",
+        "  kind: cron",
+        '  cron: "0 4 * * *"',
+        "target:",
+        "  tool: worktree_gc",
+      ].join("\n"),
+    )
+  }
+
+  it("re-registers a declared routine whose job vanished, reports it, and re-alerts only once", async () => {
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    const cronScheduler = makeFakeCronScheduler()
+    const alerts: string[][] = []
+    const registrar = makeRegistrar(workspace, cronScheduler, ids => alerts.push([...ids]))
+    writeCronRoutine(workspace, "nightly")
+
+    const first = await registrar.reconcile()
+    expect(first.reRegistered).toBeUndefined()
+    expect(first.registered).toEqual(["nightly"])
+    expect(cronScheduler.list()).toHaveLength(1)
+
+    // Simulate the loss: the job is gone while the declaration stays.
+    cronScheduler.delete(cronScheduler.list()[0]!.id)
+
+    const second = await registrar.reconcile()
+    expect(second.reRegistered).toEqual(["nightly"])
+    expect(second.registered).toEqual(["nightly"])
+    expect(cronScheduler.list()).toHaveLength(1)
+    expect(alerts).toEqual([["nightly"]])
+
+    // Healed: a clean pass does not alert again.
+    const third = await registrar.reconcile()
+    expect(third.reRegistered).toBeUndefined()
+    expect(alerts).toHaveLength(1)
+  })
+
+  it("detects a job lost across a restart from the durable state file", async () => {
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    const firstScheduler = makeFakeCronScheduler()
+    writeCronRoutine(workspace, "survivor")
+    await makeRegistrar(workspace, firstScheduler).reconcile()
+    expect(firstScheduler.list()).toHaveLength(1)
+
+    // A fresh daemon starts with an empty scheduler (the job file was lost).
+    const restartedScheduler = makeFakeCronScheduler()
+    const alerts: string[][] = []
+    const registrar = makeRegistrar(workspace, restartedScheduler, ids => alerts.push([...ids]))
+    const result = await registrar.reconcile()
+    expect(result.reRegistered).toEqual(["survivor"])
+    expect(restartedScheduler.list()).toHaveLength(1)
+    expect(alerts).toEqual([["survivor"]])
+  })
+})

@@ -14,7 +14,13 @@ import { describe, it, expect, vi, afterEach } from "vitest"
 import { join } from "node:path"
 import { mkdtempSync, rmSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { createCronScheduler, type CronTurnObservation, type CronTurnObserver } from "../cron-scheduler.js"
+import {
+  createCronScheduler,
+  planMissedFire,
+  type CronJob,
+  type CronTurnObservation,
+  type CronTurnObserver,
+} from "../cron-scheduler.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 
@@ -1468,5 +1474,72 @@ describe("CronScheduler — run health", () => {
     expect(due("cron_agent")).toBe(false)
     expect(due("cron_too_old")).toBe(false)
     s.shutdown()
+  })
+
+  it("planMissedFire — a one-shot whose date passed is never re-armed to next year", () => {
+    const now = new Date("2026-12-03T00:00:00.000Z")
+    const base = {
+      id: "cron_once",
+      schedule: "0 10 24 12 *",
+      action: { kind: "command" as const, command: "echo", args: [] },
+      createdAt: "2026-12-02T00:00:00.000Z",
+      active: true,
+    }
+    // Missed yesterday (daemon down at the instant): keep it due, fire once.
+    expect(planMissedFire({ ...base, recurring: false }, new Date("2026-12-02T09:00:00.000Z"), now)).toEqual({
+      action: "fire",
+    })
+    // Missed by more than the 14-day window: retire it as missed, never a year out.
+    expect(
+      planMissedFire({ ...base, recurring: false }, new Date("2026-10-01T09:00:00.000Z"), now),
+    ).toEqual({ action: "missed", reason: "missed one-shot scheduled for 2026-10-01T09:00:00.000Z" })
+    // An explicit opt-out is honoured.
+    expect(
+      planMissedFire({ ...base, recurring: false, catchUp: false }, new Date("2026-12-02T09:00:00.000Z"), now).action,
+    ).toBe("missed")
+    // A recurring job keeps the existing catch-up semantics.
+    expect(
+      planMissedFire({ ...base, recurring: true }, new Date("2026-12-02T09:00:00.000Z"), now).action,
+    ).toBe("fire")
+    expect(
+      planMissedFire({ ...base, recurring: true }, new Date("2026-10-01T09:00:00.000Z"), now).action,
+    ).toBe("advance")
+  })
+
+  it("load — a persisted one-shot with a past nextRunAt stays due, not a year later", async () => {
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    const { writeFileSync } = await import("node:fs")
+    const persistPath = join(workspace, "cron-jobs.json")
+    const yesterday = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
+    const longAgo = new Date(Date.now() - 60 * 24 * 3600 * 1000).toISOString()
+    const job = (id: string, nextRunAt: string): CronJob => ({
+      id,
+      label: id,
+      // A yearly date: recomputing "next occurrence" would jump a full year.
+      schedule: "0 10 24 12 *",
+      recurring: false,
+      active: true,
+      createdAt: longAgo,
+      nextRunAt,
+      action: { kind: "command", command: "echo", args: [] },
+    })
+    writeFileSync(persistPath, JSON.stringify([job("cron_recent", yesterday), job("cron_stale", longAgo)]))
+    const deps = makeDeps(workspace)
+    const s = createCronScheduler({ ...deps, workspace, persistPath, persist: true })
+    try {
+      const recent = s.get("cron_recent")!
+      expect(recent.active).toBe(true)
+      expect(recent.nextRunAt).toBe(yesterday)
+      expect(new Date(recent.nextRunAt!).getFullYear()).toBe(new Date().getFullYear())
+
+      const stale = s.get("cron_stale")!
+      expect(stale.active).toBe(false)
+      expect(stale.finished).toBe(true)
+      expect(stale.nextRunAt).toBeUndefined()
+      expect(stale.pausedReason).toContain("missed one-shot")
+    } finally {
+      s.shutdown()
+    }
   })
 })
