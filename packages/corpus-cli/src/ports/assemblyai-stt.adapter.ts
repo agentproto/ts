@@ -34,7 +34,7 @@ const AAI_TRANSCRIPT = z
     // Nullish, not optional: while a job is `queued`/`processing`
     // AssemblyAI sends an explicit `null` for these, and the poll loop
     // parses every intermediate response — an `.optional()` here rejected
-    // the very first poll of every transcript (0/64 on the Werber corpus).
+    // the very first poll of every transcript (0/64 on an author corpus).
     text: z.string().nullish(),
     language_code: z.string().nullish(),
     error: z.string().nullish(),
