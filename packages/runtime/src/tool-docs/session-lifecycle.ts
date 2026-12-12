@@ -167,6 +167,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
       ],
       returns: "The new session's `id` (use it from now on), `resumedFrom`, `resumeVia`, and `resumeFallback: true` when the adapter rejected the old id and a fresh spawn was used.",
       pitfalls: [
+        "Retrying a previous id reuses its live ACP successor. Apply overrides to that successor directly.",
         "Generic `command` sessions have no resume path and return an error.",
         "`mcpServers` fully replaces the old mounts (it is not merged); `[]` restarts with none.",
         "An ACP-origin session resumes at the ACP level; only `preferNativeTerminal: true` opts it into a provider-native terminal resume. `cols` and `rows` (defaults 80 and 24) matter only for PTY resumes.",
@@ -360,7 +361,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "The session descriptor.",
-      pitfalls: ["Only changes the reaper exemption; the running agent is untouched. A scoped orchestrator can update only its own subtree."],
+      pitfalls: ["For a phone or code check, end the reply with [awaiting-human-validation] to pause idle reaping for two hours or until the next turn.", "Only changes the reaper exemption; the running agent is untouched. A scoped orchestrator can update only its own subtree."],
     },
     session_adopt: {
       effect: "write",

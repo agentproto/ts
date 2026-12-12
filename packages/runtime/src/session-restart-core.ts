@@ -54,7 +54,8 @@ import { carryMemoryMeta, respawnMemoryProjection, type NativeMemoryProjection }
 import { carryAgentIdentityMeta, stageSpawningCaller } from "./spawning-caller-context.js"
 import { memoryStoreAt as defaultMemoryStoreAt, shouldDisableNativeMemory } from "./memory/stores.js"
 import { boundaryFromMeta, boundaryMeta, boundaryRestartOptions } from "./app-boundary.js"
-import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, isResumable, isProviderBoxSession, canResume, carrySessionPin, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "./sessions/contract.js"
+import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, carrySessionPin, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "./sessions/contract.js"
+import { liveRestart, reserveRestart, tryRestartInPlace } from "./sessions/restart-in-place.js"
 import { isRetired } from "./session-retirement.js"
 import {
   CloudSpawnError,
@@ -961,65 +962,7 @@ export interface RestartPreferInPlaceResult {
   handoff?: RestartHandoff
 }
 
-/** The shared in-place eligibility decision: the row must be ENDED (not
- *  running/starting — a live row keeps today's new-id restart), carry no
- *  override axes (a config change needs a fresh descriptor), not be a
- *  deliberate end unless the caller is an explicit operator action, and
- *  pass the registry's own resume gates (`isResumable` — agent-cli with
- *  adapterSlug/adapterSessionId/cwd, not archived — and `canResume` —
- *  under `MAX_RESUME_ATTEMPTS`). */
-export function restartInPlaceEligible(
-  desc: SessionDescriptor,
-  opts: { overrides?: RestartOverrides; allowDeliberateEnd?: boolean } = {},
-): boolean {
-  const hasOverrides = Object.keys(opts.overrides ?? {}).length > 0
-  const ended = desc.status !== "running" && desc.status !== "starting"
-  return (
-    ended &&
-    !hasOverrides &&
-    (opts.allowDeliberateEnd === true || !isRetired(desc)) &&
-    // A provider-box row cannot resume in place: its `cwd` is an in-box path
-    // (`/home/user/...`), so the local resume would spawn the adapter on the
-    // host and fail with `spawn <npx> ENOENT`. The caller falls through to the
-    // new-id path, whose sandbox gate re-attaches or boots the box.
-    !isProviderBoxSession(desc) &&
-    isResumable(desc) &&
-    canResume(desc)
-  )
-}
-
-/** Try the in-place revival of an ended row via the registry's own
- *  `triggerResume` (the primitive lazy resume-on-prompt uses — wraps
- *  `maybeResumeAgent(rt, "restarted")`, returns whether the row is bound
- *  again). Returns the revived SAME-id descriptor, or `undefined` when the
- *  row isn't eligible or the resume didn't take — the caller then falls
- *  back to the new-id restart. */
-export async function tryRestartInPlace(
-  registry: SessionsRegistry,
-  desc: SessionDescriptor,
-  opts: { overrides?: RestartOverrides; allowDeliberateEnd?: boolean } = {},
-): Promise<SessionDescriptor | undefined> {
-  if (!restartInPlaceEligible(desc, opts)) return undefined
-  let resumed = false
-  try {
-    resumed = await registry.triggerResume(desc.id, {
-      force: opts.allowDeliberateEnd === true,
-    })
-  } catch {
-    resumed = false
-  }
-  if (!resumed) return undefined
-  const live = registry.get(desc.id)
-  // `triggerResume` answers "is a binding present" — which is also true for
-  // the STALE binding `kill()` leaves behind (it closes the session but keeps
-  // the reference, so a killed row is deliberately NOT lazy-resumable in
-  // the same daemon lifetime). A real revival flips the row back to
-  // running (`maybeResumeAgent` clears the terminal fields), so require
-  // exactly that: a still-terminal row means the resume didn't take, and
-  // the caller falls back to the new-id restart.
-  if (!live || (live.status !== "running" && live.status !== "starting")) return undefined
-  return live
-}
+export { restartInPlaceEligible, tryRestartInPlace } from "./sessions/restart-in-place.js"
 
 /** The full shared restart decision for the routing paths (sentinel +
  *  inbound): in-place revival when eligible, else today's new-id
@@ -1079,9 +1022,21 @@ export async function restartAgentSession(
   prev: SessionDescriptor,
   opts: RestartAgentSessionOptions = {},
 ): Promise<RestartAgentSessionResult> {
-  return withReinstatedOrchestratorScopes(registry, prev.id, () =>
-    restartAgentSessionOnce(registry, resolveAgentAdapter, prev, opts),
-  )
+  const live = liveRestart(registry, prev.id)
+  if (live) {
+    if (Object.keys(opts.overrides ?? {}).length || live.kind !== "agent-cli" || live.resumedFrom !== prev.id) {
+      throw new SessionRetiredError(prev.id, prev.status, "restart", live.id)
+    }
+    return { desc: live, resumedFrom: prev.id, resumeVia: "already resumed" }
+  }
+  const release = reserveRestart(registry, prev.id)
+  try {
+    return await withReinstatedOrchestratorScopes(registry, prev.id, () =>
+      restartAgentSessionOnce(registry, resolveAgentAdapter, prev, opts),
+    )
+  } finally {
+    release()
+  }
 }
 
 /**

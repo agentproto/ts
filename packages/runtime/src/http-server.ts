@@ -76,7 +76,7 @@ import type { UIMessageChunk } from "ai"
 import type { AgentprotoRawTranscriptRecord } from "@agentproto/transcript-fixtures"
 import type { ConversationStore } from "./conversations.js"
 import { isValidAppEmbedToken } from "./embed-tokens.js"
-import { checkSuccessorDeclaration, findLiveLabelHolder, handoverLineage } from "./lineage-handover.js"
+import { checkSuccessorDeclaration, findLiveLabelHolder, reserveOperatorLabel, handoverLineage } from "./lineage-handover.js"
 import { promptCallerLabel } from "./session-owner.js"
 import type { HeartbeatRunner } from "./heartbeat.js"
 import type { RuntimeEvents, RuntimeEvent } from "./events.js"
@@ -6654,13 +6654,8 @@ async function handleSessions(
     // Opt-in `exclusiveLabel` (HTTP twin of `agent_start.exclusiveLabel`).
     const exclusiveLabelBody = b.exclusiveLabel === true || b.exclusiveLabel === "true"
     const exclusiveLabelValue = typeof b.label === "string" ? b.label.trim() : ""
-    // Same conditions as the operator-label stamp below (no caller, no parent).
-    if (
-      exclusiveLabelBody &&
-      exclusiveLabelValue &&
-      !resolveCallerSessionIdFor?.(req) &&
-      !(typeof b.parentSessionId === "string" && b.parentSessionId.length > 0)
-    ) {
+    const exclusiveRoot = Boolean(exclusiveLabelBody && exclusiveLabelValue && !resolveCallerSessionIdFor?.(req) && !(typeof b.parentSessionId === "string" && b.parentSessionId.length > 0))
+    if (exclusiveRoot) {
       const holder = findLiveLabelHolder(registry, exclusiveLabelValue, succeedsFrom?.id)
       if (holder) {
         json(409, {
@@ -6676,23 +6671,28 @@ async function handleSessions(
     const spawnArgs = buildSpawnSessionHttpArgs(b, adapter, preset, sessionPresets)
     // The session a valid session token on THIS request was minted for (header only, never the body).
     const callerCredentialSessionId = resolveCredentialSessionIdFor?.(req)
+    const releaseLabel = exclusiveRoot ? reserveOperatorLabel(registry, exclusiveLabelValue) : undefined
+    if (exclusiveRoot && !releaseLabel) {
+      json(409, { error: "label_in_use", message: "An exclusive spawn with this label is already starting." })
+      return true
+    }
     const result = await spawnAgentSession(
-      {
-        registry,
-        resolveAgentAdapter,
-        buildOrchestratorMcp,
-        daemonMcpUrl,
-        ...(provisionWorktree ? { provisionWorktree } : {}),
-        ...(listCatalogModels ? { listCatalogModels } : {}),
-        ...(resolveSandboxProvider ? { resolveSandboxProvider } : {}),
-        ...(webhookNotifier ? { webhookNotifier } : {}),
-        ...(ensureLlmEndpointRunning ? { ensureLlmEndpointRunning } : {}),
-        ...(listAgentAdapters ? { listAgentAdapters } : {}),
-        ...(loadCommandAllowlist ? { loadCommandAllowlist } : {}),
-        ...(callerCredentialSessionId ? { callerCredentialSessionId } : {}),
-      },
-      withHttpCaller(spawnArgs, resolveCallerSessionIdFor?.(req)),
-    )
+        {
+          registry,
+          resolveAgentAdapter,
+          buildOrchestratorMcp,
+          daemonMcpUrl,
+          ...(provisionWorktree ? { provisionWorktree } : {}),
+          ...(listCatalogModels ? { listCatalogModels } : {}),
+          ...(resolveSandboxProvider ? { resolveSandboxProvider } : {}),
+          ...(webhookNotifier ? { webhookNotifier } : {}),
+          ...(ensureLlmEndpointRunning ? { ensureLlmEndpointRunning } : {}),
+          ...(listAgentAdapters ? { listAgentAdapters } : {}),
+          ...(loadCommandAllowlist ? { loadCommandAllowlist } : {}),
+          ...(callerCredentialSessionId ? { callerCredentialSessionId } : {}),
+        },
+        withHttpCaller(spawnArgs, resolveCallerSessionIdFor?.(req)),
+      ).finally(() => releaseLabel?.())
     if (!result.ok) {
       const status = spawnFailureStatus(result.code)
       json(status, {

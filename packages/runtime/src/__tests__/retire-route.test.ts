@@ -45,7 +45,8 @@ async function mcpServerFactory() {
 
 const resolveAgentAdapter: AgentAdapterResolver = async () => ({
   async startSession() {
-    throw new Error("not used in this test")
+    await new Promise(resolve => setTimeout(resolve, 50))
+    return idleSession()
   },
   commandPreview: "mock-adapter",
 })
@@ -118,6 +119,19 @@ describe("POST /sessions/:id/retire", () => {
       const row = list.summaries.find(r => r.id === old.id)
       expect(row?.continuedTo).toBe(next.id)
       expect(row?.retiredAt).toEqual(expect.any(String))
+    })
+  })
+
+  it("reserves an exclusive label during concurrent adapter starts", async () => {
+    await withServer(async (_call, _reg, port) => {
+      const post = () => fetch(`http://127.0.0.1:${port}/sessions/agent`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ adapter: "fake", cwd: process.cwd(), workspaceSlug: "default", label: "X", exclusiveLabel: true, dedupe: false }),
+      })
+      const responses = await Promise.all([post(), post()])
+      expect(responses.filter(r => r.ok)).toHaveLength(1)
+      expect(responses.map(r => r.status)).toContain(409)
     })
   })
 

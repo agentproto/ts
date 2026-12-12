@@ -390,6 +390,7 @@ import { createCompletionPolicySupervisor } from "./supervisor.js"
 import { createPrProvenanceReconciler, type OpenPrResolver } from "./pr-provenance-reconciler.js"
 import { loadFooterSkipRepos } from "./pr-provenance-skip.js"
 import { createActivityProjector, type PrResolution, type PrStateResolver } from "./activities.js"
+import { createTaskWake } from "./tasks/idle-wake.js"
 import { createTaskLedger } from "./task-ledger.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.js"
 import { resolveApprovalOrigin } from "./approvals/origin.js"
@@ -3303,6 +3304,8 @@ export async function createGateway(
   const sessions = createSessionsRegistry({
     sessionEvents,
     persist,
+    holdsTask: desc => taskWake.holds(desc),
+    holdsApproval: id => sessionHoldsApproval(approvalsEngine, id),
     waitingOnIndex: ctx => buildWaitingOnIndex(waitingOnSources, ctx),
     orchestratorScopes: {
       reinstate: id => orchestratorScopeHooks?.reinstate(id) ?? (() => {}),
@@ -4279,14 +4282,9 @@ export async function createGateway(
   void conversationRunner.recoverInterrupted().catch(() => undefined)
 
   // Task ledger — the multi-party write-model over declared intent
-  // (task-ledger.ts). Declared after `sessions` (board resolution walks
-  // lineage) and `supervisor` (Tier-1 done runs its gate through the real
-  // completion-policy machinery — the default gate-runner). The operator's
-  // default board is `ws:<active workspace slug>`; falls back to "default"
-  // when no workspace registry exists. Same persistence switch as every
-  // other store this gateway owns; disposed (+ sync-flushed) in stop().
-  // Declared BEFORE the Activity projector so the projector can join task
-  // links (`Activity.taskId`) against the ledger's edges.
+  // (task-ledger.ts). Declared after `sessions` and `supervisor`, before the
+  // Activity projector (which joins `Activity.taskId` against its edges).
+  // Opted-out `persist` is a no-op; disposed (+ sync-flushed) in stop().
   const operatorWorkspaceSlug = await loadWorkspacesConfig()
     .then(cfg => getActiveWorkspace(cfg)?.slug)
     .catch(() => undefined)
@@ -4329,6 +4327,7 @@ export async function createGateway(
   })
   // An approval a session requested and a human has not decided yet:
   // `waitingOn` kind `approval` (only unexpired `pending` ones are kept).
+  const taskWake = createTaskWake(taskLedger, sessions, id => sessionHoldsApproval(approvalsEngine, id))
   waitingOnSources.listHeldApprovals = () => approvalsEngine.list({ status: "pending" })
 
   // Supervisor crash-notification (crash-detect PR-4). Opt-in per child
@@ -6872,6 +6871,7 @@ export async function createGateway(
       return
     }
     try {
+      void taskWake.sweep().catch(() => console.warn("[tasks] idle wake sweep failed"))
       const orphanedRuns = workflowRunner?.sweep().orphaned ?? []
       if (orphanedRuns.length > 0) {
         console.log(`[liveness-sweep] orphaned ${orphanedRuns.length} workflow run(s): ${orphanedRuns.join(", ")}`)

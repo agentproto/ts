@@ -15,7 +15,7 @@
     "packages/runtime/src/session-descriptor.ts": 1653,
     "packages/runtime/src/session-event-bus.ts": 1503,
     "packages/runtime/src/session-follow.ts": 1552,
-    "packages/runtime/src/session-restart-core.ts": 3076,
+    "packages/runtime/src/session-restart-core.ts": 3031,
     "packages/runtime/src/session-spawn.ts": 9575,
     "packages/runtime/src/session-tools.ts": 9032,
     "packages/runtime/src/sessions.ts": 12264,

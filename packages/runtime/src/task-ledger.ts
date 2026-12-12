@@ -167,6 +167,8 @@ export interface TaskRecord {
   status: TaskStatus
   /** sessionId | "human" | "operator"; ABSENT = claimable. */
   owner?: string
+  /** Session that explicitly accepted the current claim. */
+  claimedBy?: string
   /** Caller identity at create time: a sessionId or "operator". */
   createdBy: string
   /** INFORMATIONAL in v1 — no scheduler reads it. */
@@ -825,6 +827,7 @@ export function createTaskLedger(opts: {
   /** Release an in_progress task back to `pending` (owner death / boot). */
   const releaseTask = (task: TaskRecord, reason: string, announce: boolean): void => {
     const dead = task.owner
+    delete task.claimedBy
     delete task.owner
     task.status = "pending"
     setMeta(task, "releasedReason", reason)
@@ -1036,6 +1039,7 @@ export function createTaskLedger(opts: {
     task.owner = callerId(caller)
     task.status = "in_progress"
     if (caller.kind === "session") {
+      task.claimedBy = caller.sessionId
       task.sessions = [...(task.sessions ?? []), caller.sessionId]
     }
     touch(task)
@@ -1186,6 +1190,7 @@ export function createTaskLedger(opts: {
       // ── everything validated — apply, in order: reassign → reopen
       // bookkeeping → the transition itself.
       if (wantsReassign && typeof input.owner === "string") {
+        delete task.claimedBy
         task.owner = input.owner
         // Only session owners land in the sessions[] edge — "human"/
         // "operator" aren't sessions Activity could ever join on.
@@ -1258,6 +1263,7 @@ export function createTaskLedger(opts: {
     // ── release (owner:null) ───────────────────────────────────────
     if (wantsRelease && task.owner !== undefined) {
       const released = task.owner
+      delete task.claimedBy
       delete task.owner
       if (task.status === "in_progress") task.status = "pending"
       applySideEdits(task, input)
@@ -1269,6 +1275,7 @@ export function createTaskLedger(opts: {
 
     // ── plain edit (fields / reassign / note) ──────────────────────
     if (wantsReassign && typeof input.owner === "string") {
+      delete task.claimedBy
       task.owner = input.owner
       // Only session owners land in the sessions[] edge — "human"/"operator"
       // aren't sessions the Activity projector could ever join on.
