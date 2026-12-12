@@ -2991,17 +2991,27 @@ jobs:
           # used to post success unconditionally and read green on a head that
           # owed a changeset and had none: the changeset is withheld on a red
           # build, and a bot that rebuilds its branch drops the reviewer's
-          # commit. When the stamped commit is not in this checkout (the head
-          # moved elsewhere), nothing is posted: that head's own run decides.
-          if git cat-file -e "${SHA}^{commit}" 2>/dev/null; then
-            if CHANGESET_REASON=$(node scripts/changeset-present.mjs --rev "$SHA"); then
-              post_status "Changeset present?" "success" "verified on this commit" || rc=1
-            else
-              post_status "Changeset present?" "failure" "a published package changed, no changeset on this commit" || rc=1
-            fi
-            echo "Changeset present? $CHANGESET_REASON"
-          else
+          # commit. Only a real answer is posted: red means "owed and missing"
+          # (exit 1), nothing else. When the rule cannot be evaluated here
+          # (the stamped commit is not in this checkout because the head moved
+          # elsewhere, the checked-out head predates the script, or the diff
+          # against origin/main fails: exit 2 or a crash), nothing is posted
+          # for this context and the pr-checks gate stays the only word on it.
+          if ! git cat-file -e "${SHA}^{commit}" 2>/dev/null; then
             echo "::warning::$SHA is not in this checkout; not mirroring 'Changeset present?'."
+          elif [ ! -f scripts/changeset-present.mjs ]; then
+            echo "::warning::this head predates scripts/changeset-present.mjs; not mirroring 'Changeset present?'."
+          else
+            cs_rc=0
+            CHANGESET_REASON=$(node scripts/changeset-present.mjs --rev "$SHA") || cs_rc=$?
+            echo "Changeset present? (exit $cs_rc) $CHANGESET_REASON"
+            # A commit-status description is capped at 140 characters.
+            CHANGESET_DESC=$(printf '%s' "$CHANGESET_REASON" | tr '\n' ' ' | cut -c1-140)
+            case "$cs_rc" in
+              0) post_status "Changeset present?" "success" "$CHANGESET_DESC" || rc=1 ;;
+              1) post_status "Changeset present?" "failure" "$CHANGESET_DESC" || rc=1 ;;
+              *) echo "::warning::could not evaluate the changeset rule on $SHA (exit $cs_rc); not mirroring 'Changeset present?'." ;;
+            esac
           fi
           exit $rc
         env:

@@ -19,7 +19,9 @@
  *
  * Usage: PR_TITLE=... node scripts/changeset-present.mjs [--rev <rev>] [--base <ref>]
  * Defaults: --rev HEAD, --base origin/main. Prints one line saying why.
- * Exit 0 = nothing owed or changeset present, 1 = owed and missing.
+ * Exit 0 = nothing owed or changeset present, 1 = owed and missing,
+ * 2 = could not evaluate (base or rev not resolvable, git failed). A caller
+ * that only mirrors the answer must not turn a 2 into a red status.
  */
 import { execFileSync } from 'node:child_process'
 import { resolve, dirname } from 'node:path'
@@ -53,7 +55,7 @@ export function decideChangesetPresence({ title = '', publishedChanges, addedCha
 }
 
 function gitLines(args) {
-  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' })
+  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
     .split('\n')
     .map((s) => s.trim())
     .filter(Boolean)
@@ -64,22 +66,55 @@ function flag(name, fallback) {
   return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback
 }
 
-function main() {
-  const rev = flag('--rev', 'HEAD')
-  const base = flag('--base', 'origin/main')
+/**
+ * Evaluate one commit. `git` and `published` are injectable so the exit-code
+ * contract is testable without a repository. Returns `{ code, reason }`:
+ * 0 and 1 are real answers, 2 means the diff itself could not be read.
+ */
+export function evaluateChangesetPresence({
+  rev = 'HEAD',
+  base = 'origin/main',
+  title = '',
+  git = gitLines,
+  published = (paths) => filterPublishedChanges(paths, buildPackageIndex()),
+} = {}) {
   const range = `${base}...${rev}`
-  const pkgChanges = gitLines(['diff', '--name-only', range, '--', 'packages/**', 'adapters/**'])
-  const publishedChanges = filterPublishedChanges(pkgChanges, buildPackageIndex())
-  const addedChangesets = gitLines(['diff', '--diff-filter=A', '--name-only', range, '--', '.changeset/*.md'])
+  let pkgChanges
+  let addedChangesets
+  try {
+    pkgChanges = git(['diff', '--name-only', range, '--', 'packages/**', 'adapters/**'])
+    addedChangesets = git(['diff', '--diff-filter=A', '--name-only', range, '--', '.changeset/*.md'])
+  } catch (err) {
+    const detail = String(err?.stderr || err?.message || err).trim().split('\n')[0]
+    return { code: 2, reason: `Could not evaluate ${range}: ${detail}` }
+  }
   const { ok, reason } = decideChangesetPresence({
-    title: process.env.PR_TITLE ?? '',
-    publishedChanges,
+    title,
+    publishedChanges: published(pkgChanges),
     addedChangesets,
   })
+  return { code: ok ? 0 : 1, reason }
+}
+
+function main() {
+  const { code, reason } = evaluateChangesetPresence({
+    rev: flag('--rev', 'HEAD'),
+    base: flag('--base', 'origin/main'),
+    title: process.env.PR_TITLE ?? '',
+  })
   console.log(reason)
-  return ok ? 0 : 1
+  return code
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exit(main())
+  // Anything unexpected is "could not evaluate" (2), never "owed and missing"
+  // (1): an uncaught throw would exit 1 and read as a real answer.
+  let code
+  try {
+    code = main()
+  } catch (err) {
+    console.log(`Could not evaluate: ${String(err?.message || err).split('\n')[0]}`)
+    code = 2
+  }
+  process.exit(code)
 }
