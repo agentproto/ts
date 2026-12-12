@@ -24,8 +24,9 @@
  * that only mirrors the answer must not turn a 2 into a red status.
  */
 import { execFileSync } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 // `list-published-changes.mjs` is imported inside main(), not here: a throw
 // while loading it would end the process with exit 1 before any code of this
@@ -113,7 +114,20 @@ async function main() {
   return code
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Compared through realpath: Node resolves symlinks in `import.meta.url` but
+// not in `process.argv[1]`, so a plain URL comparison is false when the script
+// is reached through a symlinked path, and the gate would then exit 0 without
+// having evaluated anything.
+function isMain() {
+  if (!process.argv[1]) return false
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+}
+
+if (isMain()) {
   // Anything unexpected, a failed import included, is "could not evaluate"
   // (2), never "owed and missing" (1): an uncaught throw would exit 1 and
   // read as a real answer.

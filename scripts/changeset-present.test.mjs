@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -171,5 +171,25 @@ test('cli: exits 2, not 1, when the root is not a repository', () => {
     assert.equal(r.code, 2, r.out)
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('cli: still evaluates when reached through a symlinked path (no silent exit 0)', () => {
+  const { root, write, commit } = tempRepo()
+  const links = mkdtempSync(join(tmpdir(), 'changeset-present-link-'))
+  try {
+    write('packages/core/src/index.ts', 'export const a = 2\n')
+    commit('change')
+    const linked = join(links, 'scripts')
+    symlinkSync(dirname(CLI), linked, 'dir')
+    const r = spawnSync(process.execPath, [join(linked, 'changeset-present.mjs'), '--root', root], {
+      encoding: 'utf8',
+      env: { ...process.env, PR_TITLE: 'feat: x' },
+    })
+    assert.equal(r.status, 1, r.stdout)
+    assert.match(r.stdout, /no changeset/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(links, { recursive: true, force: true })
   }
 })
