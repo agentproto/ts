@@ -28,13 +28,7 @@
  */
 
 import { isOutcomeCompleted } from "./session-outcome.js"
-import {
-  canResume,
-  isProviderBoxSession,
-  type EagerResumeOutcome,
-  type SessionDescriptor,
-  type SessionsRegistry,
-} from "./sessions.js"
+import { canResume, isProviderBoxSession, type EagerResumeOutcome, type SessionDescriptor, type SessionsRegistry } from "./sessions/contract.js"
 
 /** Default idle cutoff for reviving a `keepAlive` row at boot (30 minutes). A
  *  `keepAlive` session is exempt from the idle reaper and therefore never

@@ -85,7 +85,7 @@ import { checkSuccessorDeclaration, findLiveLabelHolder, handoverLineage } from 
 import { promptCallerLabel } from "./session-owner.js"
 import type { HeartbeatRunner } from "./heartbeat.js"
 import type { RuntimeEvents, RuntimeEvent } from "./events.js"
-import type { SessionsRegistry, AgentSessionLike, SessionDescriptor, SandboxSessionStats } from "./sessions.js"
+import type { SessionsRegistry, AgentSessionLike, SessionDescriptor, SandboxSessionStats } from "./sessions/types.js"
 import {
   SessionListFilterError,
   collapseLineageChains,

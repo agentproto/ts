@@ -32,7 +32,7 @@
  */
 
 import { isSandboxBoxGoneError } from "@agentproto/sandbox"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import { readSandboxLedger } from "./sandbox-ledger.js"
 import { parseSandboxProviderSlug } from "./session-restart-core.js"
 import type { SandboxProviderResolver } from "./sandbox-adapters.js"

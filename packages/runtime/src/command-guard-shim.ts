@@ -41,7 +41,7 @@ import { join, resolve } from "node:path"
 
 import { agentprotoHome } from "./agentproto-home.js"
 import { assembleShimPath, defaultGhShimBaseDir } from "./gh-provenance-shim.js"
-import { SESSION_ID_ENV } from "./sessions.js"
+import { SESSION_ID_ENV } from "./sessions/contract.js"
 
 /** Package managers the guard shims. */
 export const COMMAND_GUARD_BINARIES = ["pnpm", "npm", "yarn"] as const

@@ -20,7 +20,7 @@ import type { SentinelStore } from "@agentproto/sentinel"
 import type { SessionFollowStore } from "./session-follow-store.js"
 import { isExpiresAtReached } from "./expires-at.js"
 import { isRetired, resolveSuccessor } from "./session-retirement.js"
-import type { SessionsRegistry } from "./sessions.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 
 /** Another sentinel already watches one of `subjects` for `targetId`? Every
  * status but `error` counts: an `expired` watch means the target already had

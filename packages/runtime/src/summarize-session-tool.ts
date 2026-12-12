@@ -21,7 +21,7 @@
 
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import { summarizeLines, deriveSessionState } from "./session-activity.js"
 import type { SessionState } from "./session-activity.js"
 

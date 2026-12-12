@@ -10,7 +10,7 @@
  * the binding id `*`.
  */
 
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionDescriptor } from "../sessions/types.js"
 import type { ResolvedEventBinding } from "./event-bindings.js"
 import type { AgentOnScanResult } from "./agent-on-scanner.js"
 import {

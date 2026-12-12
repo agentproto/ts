@@ -22,7 +22,7 @@ import type { Grant } from "@agentproto/policy"
 import type { ResolvedMessagingDefaults } from "./messaging-defaults.js"
 import type { PermissionContext } from "./permissions.js"
 import { isLiveSession } from "./lineage-handover.js"
-import type { SessionsRegistry } from "./sessions.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 
 export interface BuildMessagingPermissionContextInput {
   defaults: Omit<

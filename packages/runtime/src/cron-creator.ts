@@ -1,4 +1,4 @@
-import type { SessionsRegistry } from "./sessions.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 import { decideSpawnProof } from "./proof-gate.js"
 
 export type CronCreator =

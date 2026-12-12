@@ -27,7 +27,7 @@ import { randomUUID } from "node:crypto"
 import { resolve, dirname } from "node:path"
 import { mkdirSync, writeFileSync, readFileSync, promises as fsp } from "node:fs"
 import type { McpProxyRegistry } from "./mcp-proxy.js"
-import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "./sessions.js"
+import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "./sessions/contract.js"
 import { withCommandGuardEnv } from "./command-guard-shim.js"
 import type { AgentAdapterResolver } from "./http-server.js"
 import {

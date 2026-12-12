@@ -67,7 +67,7 @@ import {
   type AppServiceProcess,
   type AppServiceRestartPolicy,
 } from "./app-service-process.js"
-import type { SessionsRegistry } from "./sessions.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 
 /** A service the host can front: it has a `port` and `activation.mode` is `on-demand`. */
 export type OnDemandAppService = AppService & {

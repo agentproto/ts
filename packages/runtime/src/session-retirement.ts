@@ -17,7 +17,7 @@
 import { DELIBERATE_END_REASONS } from "./session-end-reason.js"
 import type { SessionEndReason } from "./session-end-reason.js"
 import { handoverLineage, isLiveSession } from "./lineage-handover.js"
-import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 
 const SUCCESSOR_WALK_CAP = 32
 
