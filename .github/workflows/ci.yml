@@ -135,6 +135,8 @@ jobs:
   # ── Build + test, split so the pieces run in parallel ─────────────────────
   # This used to be ONE serial job (median 12.4 min over 28 PR runs: tests 7.7,
   # type-check 3.3, build 0.8). It is now:
+  #   build           builds the packages once, uploads turbo's cache for the
+  #                   pieces below, which all `needs` it
   #   typecheck       build + `tsc --noEmit` + the repo-level script gates
   #   test (matrix)   the workspace's test suites in 5 shards
   #                   (scripts/ci-test-shards.mjs): runtime split in two by
@@ -155,14 +157,115 @@ jobs:
   # Concurrency stays per job (see the header comment): a workflow-level group
   # would cancel pr-review mid-run. Each piece needs its OWN group — sharing
   # one would serialize the pieces behind each other and undo the split.
-  typecheck:
-    name: Type-check + repo gates
+  #
+  # The packages are built ONCE, by `build` below. On a remote-cache miss the
+  # pieces used to rebuild the same changed packages side by side (60 to 270 s
+  # each, seven runners), since they all start before any of them has written
+  # the cache. Now they wait for `build`, restore its turbo cache and run the
+  # same turbo build commands as before: every task is a local cache hit that
+  # only unpacks `dist/`. The commands and the task hashes stay the same, so
+  # turbo still decides what is stale; a task missing from the artifact falls
+  # back to the remote cache, then to a real build.
+
+  # Builds what the pieces below build, and uploads turbo's local cache
+  # (`.turbo/cache`, every build task's outputs) as the `turbo-build-cache`
+  # artifact. What it builds is the union of the pieces' build steps:
+  #   - pull_request: the affected packages and their dependencies (typecheck),
+  #     every shard's BUILD_EXTRAS (built unscoped, scripts/ci-test-shards.mjs)
+  #     and billing / billing-postgres with their dependencies (storage-
+  #     postgres builds them whatever the diff);
+  #   - push, or CI_AFFECTED_ONLY=false: every package (`pnpm build`), which
+  #     covers all of the above.
+  build:
+    name: Build packages
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [increment-guard]
     if: |
       always() &&
       needs.increment-guard.outputs.skip_build != 'true'
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-packages
+      # Same policy as the pieces below: pure compute on its own runner.
+      # Invariant: these jobs need `increment-guard`, so a reviewer's
+      # chore-only changeset push resolves to skip_build=true and its skipped
+      # jobs never enter this group to cancel the build the guard waits on.
+      # Keep that `needs`, or this cancel would kill that build.
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          # turbo's --affected diffs origin/main...HEAD: the range must be in
+          # the checkout, or turbo treats every package as affected.
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        # version read from packageManager field in package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Same switch as the pieces: `vars.CI_AFFECTED_ONLY` "false" builds
+      # everything, and `--affected` only applies on `pull_request` (on `push`
+      # HEAD already is origin/main's tip, so it would find nothing).
+      - name: Build packages
+        run: |
+          if [ "${{ github.event_name == 'pull_request' && vars.CI_AFFECTED_ONLY != 'false' }}" = "true" ]; then
+            pnpm exec turbo run build --affected --filter="./packages/**" --filter="./adapters/**"
+            EXTRAS=$(for s in 1 2 3 4 5; do node scripts/ci-test-shards.mjs --shard $s --of 5 --extras; done | sort -u)
+            STORAGE="--filter=@agentproto/billing..."
+            if [ -f packages/billing-postgres/package.json ]; then
+              STORAGE="$STORAGE --filter=@agentproto/billing-postgres..."
+            fi
+            pnpm exec turbo run build $EXTRAS $STORAGE
+          else
+            pnpm build
+          fi
+        env:
+          TURBO_API: https://turbo-cache.agentik.net
+          TURBO_TEAM: agentproto-ts
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_SCM_BASE: origin/main
+
+      # One tarball rather than the raw directory: the entries are already
+      # zstd-compressed, so `tar` without compression, and one file uploads
+      # faster than hundreds.
+      - name: Pack turbo cache
+        run: |
+          mkdir -p .turbo/cache
+          echo "$(find .turbo/cache -type f | wc -l) cache files"
+          tar -cf /tmp/turbo-build-cache.tar -C .turbo cache
+          ls -lh /tmp/turbo-build-cache.tar
+
+      - name: Upload turbo cache
+        uses: actions/upload-artifact@v4
+        with:
+          name: turbo-build-cache
+          path: /tmp/turbo-build-cache.tar
+          # Already compressed. Overwrite so a re-run of this job replaces the
+          # artifact of the earlier attempt instead of failing on the name.
+          compression-level: 0
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
+
+  typecheck:
+    name: Type-check + repo gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [increment-guard, build]
+    if: |
+      always() &&
+      needs.increment-guard.outputs.skip_build != 'true' &&
+      needs.build.result == 'success'
     concurrency:
       group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-typecheck
       # Pure compute on its own runner: nothing to serialize. A newer push to
@@ -196,6 +299,17 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # Turbo's local cache from the `build` job: the build step below
+      # replays it instead of building (see the comment above `build`).
+      - name: Download turbo cache
+        uses: actions/download-artifact@v4
+        with:
+          name: turbo-build-cache
+          path: /tmp
+
+      - name: Restore turbo cache
+        run: mkdir -p .turbo && tar -xf /tmp/turbo-build-cache.tar -C .turbo
 
       # Build first — `tsc --noEmit` resolves workspace package imports
       # through their published `.d.ts` files in `dist/`, which only
@@ -434,10 +548,11 @@ jobs:
     name: Tests (${{ matrix.shard }}/5)
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [increment-guard]
+    needs: [increment-guard, build]
     if: |
       always() &&
-      needs.increment-guard.outputs.skip_build != 'true'
+      needs.increment-guard.outputs.skip_build != 'true' &&
+      needs.build.result == 'success'
     strategy:
       # A red shard must not hide the others' results — the reviewer and the
       # author want the full list of failing packages in one run.
@@ -478,9 +593,20 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Turbo's local cache from the `build` job: the build step below
+      # replays it instead of building (see the comment above `build`).
+      - name: Download turbo cache
+        uses: actions/download-artifact@v4
+        with:
+          name: turbo-build-cache
+          path: /tmp
+
+      - name: Restore turbo cache
+        run: mkdir -p .turbo && tar -xf /tmp/turbo-build-cache.tar -C .turbo
+
       # Each shard builds only its own packages + their dependencies (turbo
-      # `^build`, mostly remote-cache hits), then tests only its packages —
-      # `--filter` lists come from scripts/ci-test-shards.mjs. Building the
+      # `^build`, local cache hits from the `build` job), then tests only its
+      # packages. The `--filter` lists come from scripts/ci-test-shards.mjs. Building the
       # shard's own packages, not just their deps, matters: some suites run
       # the package's own `dist/`.
       - name: Build shard packages
@@ -550,10 +676,11 @@ jobs:
     name: Storage contract (Postgres)
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [increment-guard]
+    needs: [increment-guard, build]
     if: |
       always() &&
-      needs.increment-guard.outputs.skip_build != 'true'
+      needs.increment-guard.outputs.skip_build != 'true' &&
+      needs.build.result == 'success'
     concurrency:
       group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-storage-pg
       # Pure compute on its own runner: nothing to serialize. A newer push to
@@ -594,6 +721,17 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # Turbo's local cache from the `build` job: the build step below
+      # replays it instead of building (see the comment above `build`).
+      - name: Download turbo cache
+        uses: actions/download-artifact@v4
+        with:
+          name: turbo-build-cache
+          path: /tmp
+
+      - name: Restore turbo cache
+        run: mkdir -p .turbo && tar -xf /tmp/turbo-build-cache.tar -C .turbo
 
       - name: Build billing and its dependencies
         run: pnpm exec turbo run build --filter @agentproto/billing...
@@ -642,7 +780,7 @@ jobs:
     name: Build + test
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [increment-guard, typecheck, test, storage-postgres]
+    needs: [increment-guard, build, typecheck, test, storage-postgres]
     if: |
       always() &&
       needs.increment-guard.outputs.skip_build != 'true'
@@ -659,14 +797,16 @@ jobs:
     steps:
       - name: Require every build/test piece to have passed
         env:
+          BUILD: ${{ needs.build.result }}
           TYPECHECK: ${{ needs.typecheck.result }}
           TESTS: ${{ needs.test.result }}
           STORAGE_PG: ${{ needs.storage-postgres.result }}
         run: |
+          echo "Build packages:          $BUILD"
           echo "Type-check + repo gates: $TYPECHECK"
           echo "Tests (all shards):      $TESTS"
           echo "Storage contract (Postgres): $STORAGE_PG"
-          if [ "$TYPECHECK" != "success" ] || [ "$TESTS" != "success" ] || [ "$STORAGE_PG" != "success" ]; then
+          if [ "$BUILD" != "success" ] || [ "$TYPECHECK" != "success" ] || [ "$TESTS" != "success" ] || [ "$STORAGE_PG" != "success" ]; then
             echo "::error::Build + test is red — see the failing piece above."
             exit 1
           fi
