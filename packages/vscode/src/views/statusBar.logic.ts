@@ -41,6 +41,8 @@ export interface LiveSummary {
    *  mistaken for the operator's own work. */
   machineLive: SessionDescriptor[]
   needsYou: number
+  /** Not listed below: `waiting` counts live sessions that are idle themselves
+   *  but have a wake-up coming (see the `waiting` field). */
   /** Mid-turn and silent past `activityFor`'s stall threshold — genuinely
    *  wedged, busy in name only. Distinct from `parkedBg` (#601-adjacent): a
    *  session that already ended its turn with background work outstanding is
@@ -75,6 +77,7 @@ function isLive(session: SessionDescriptor): boolean {
 export function summarizeLive(
   sessions: readonly SessionDescriptor[],
   now: number,
+  attentionDelaySec?: number,
 ): LiveSummary {
   const allLive = sessions.filter(isLive)
   const live = allLive.filter(s => !isMachineOrigin(s.origin))
@@ -92,7 +95,7 @@ export function summarizeLive(
     costUsd: allLive.reduce((sum, s) => sum + (s.costUsd ?? 0), 0),
   }
   for (const session of live) {
-    switch (activityFor(session, now)) {
+    switch (activityFor(session, now, attentionDelaySec)) {
       case "needs-you":
         summary.needsYou++
         break

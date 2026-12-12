@@ -634,8 +634,12 @@ export function subtreeBusiestFineStatus(
 }
 
 /** {@link subtreeBusiestFineStatus}, projected onto the activity vocabulary. */
-export function subtreeBusiestActivity(node: SessionNode, now?: number): SessionActivity {
-  return activityOfFine(subtreeBusiestFineStatus(node, now))
+export function subtreeBusiestActivity(
+  node: SessionNode,
+  now?: number,
+  attentionDelaySec?: number,
+): SessionActivity {
+  return activityOfFine(subtreeBusiestFineStatus(node, now, attentionDelaySec))
 }
 
 /**

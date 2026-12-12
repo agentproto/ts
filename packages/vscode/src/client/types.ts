@@ -77,10 +77,11 @@ export interface SessionWatcherInfo {
   since: string
 }
 
-/** Mirrors @agentproto/runtime SessionWaitRef (session-status.ts) — one thing
+/** Shape of @agentproto/runtime SessionWaitRef (session-status.ts) — one thing
  *  a session is passively waiting on (a sub-agent, a watched PR, a scheduled
- *  prompt, …). Filled by the daemon at read time; absent on an older daemon,
- *  which reads as "nothing known". `target.type` decides the link a row offers
+ *  prompt, …). Filled at read time only by daemons that include the
+ *  `waitingOn` projection; absent on older ones, which reads as "nothing
+ *  known". `target.type` decides the link a row offers
  *  (session → open it, url → open externally, anything else → tooltip only). */
 export interface SessionWaitRef {
   kind:
@@ -320,9 +321,9 @@ export interface SessionDescriptor {
    *  waiting for. Same lifetime as `watchers`; empty/absent ⇒ nothing is
    *  watching. Drives the transcript panel's watcher presence chip. */
   watcherDetails?: readonly SessionWatcherInfo[]
-  /** Mirrors `@agentproto/runtime` SessionDescriptor.waitingOn — what this
-   *  session is passively waiting on (see {@link SessionWaitRef}). Ephemeral,
-   *  stamped at read time by newer daemons; absent/empty ⇒ nothing known. Feeds
+  /** What this session is passively waiting on (see {@link SessionWaitRef}).
+   *  Ephemeral; filled at read time only by daemons that include the
+   *  `waitingOn` projection, absent on older ones (absent/empty ⇒ nothing known). Feeds
    *  the shared status classifier (`waiting-passive`) and the row's
    *  "Waiting on …" line. */
   waitingOn?: readonly SessionWaitRef[]
@@ -619,10 +620,12 @@ export interface SessionSummary {
    *  blocked on this session right now. Ephemeral, stamped at read time by the
    *  daemon; 0/absent ⇒ nothing is watching. */
   watchers?: number
-  /** Per-waiter detail behind `watchers` — see `SessionDescriptor.watcherDetails`. */
+  /** Per-waiter detail behind `watchers` — see `SessionDescriptor.watcherDetails`.
+   *  Only present on daemons whose summaries project it; absent on older ones. */
   watcherDetails?: readonly SessionWatcherInfo[]
   /** What the session is passively waiting on — see
-   *  `SessionDescriptor.waitingOn`. Optional: older daemons omit it. */
+   *  `SessionDescriptor.waitingOn`. Only present on daemons whose summaries
+   *  project it; absent on older ones. */
   waitingOn?: readonly SessionWaitRef[]
   /** The agent's real background tasks — see `SessionDescriptor.backgroundTasks`. */
   backgroundTasks?: ReadonlyArray<SessionBackgroundTaskRef>
