@@ -27,7 +27,7 @@ import {
   type McpUiResourcePermissions,
   PostMessageTransport,
 } from "@modelcontextprotocol/ext-apps/app-bridge"
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js"
+import type { Transport, TransportSendOptions } from "@modelcontextprotocol/sdk/shared/transport.js"
 import { type JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js"
 
 import { createMcpAppHost, type McpAppHost, type McpAppHostOptions } from "./host.js"
@@ -39,8 +39,10 @@ export type { McpAppUi, McpAppUiCsp }
 
 /** Restricted mode: never `allow-same-origin`. With it, a srcdoc iframe
  *  shares the host's origin and its scripts could reach straight into the
- *  embedding page. */
-export const MCP_APP_SANDBOX = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+ *  embedding page. No popups either: a window opened by the view is outside
+ *  the iframe's CSP (`connect-src 'none'`), so it would be a way out for data;
+ *  links go through the host's `openLink` handler instead. */
+export const MCP_APP_SANDBOX = "allow-scripts allow-forms"
 
 /** Sandbox-origin mode: `allow-same-origin` is REQUIRED by the spec and safe
  *  only because the document lives on an origin different from the host's. */
@@ -188,6 +190,65 @@ export class OriginPinnedTransport implements Transport {
     if (this.listener) this.listenOn.removeEventListener("message", this.listener)
     this.listener = undefined
     this.onclose?.()
+  }
+}
+
+/**
+ * Restricted mode (opaque origin) cannot address messages to an origin, and a
+ * sandboxed frame that navigates keeps the same opaque origin and the same
+ * `WindowProxy`: `event.source` alone cannot tell the original document from
+ * a page the view navigated to (which has no CSP from the `srcdoc`). So the
+ * transport is tied to one document: every `load` of the iframe past the
+ * first one is a navigation, which bumps the epoch and revokes the transport
+ * for good (inbound messages dropped, sends refused, host closed).
+ */
+export class EpochTransport implements Transport {
+  onclose?: () => void
+  onerror?: (error: Error) => void
+  onmessage?: (message: JSONRPCMessage) => void
+  sessionId?: string
+  /** 0 for the document the host mounted; bumped by every navigation. */
+  epoch = 0
+  private loads = 0
+  private revoked = false
+  private readonly onLoad = () => {
+    this.loads += 1
+    if (this.loads > 1) this.revoke()
+  }
+
+  constructor(
+    private readonly inner: Transport,
+    private readonly frame: Pick<HTMLIFrameElement, "addEventListener" | "removeEventListener">,
+  ) {
+    inner.onmessage = (message) => {
+      if (!this.revoked) this.onmessage?.(message)
+    }
+    inner.onerror = (error) => this.onerror?.(error)
+    inner.onclose = () => this.onclose?.()
+  }
+
+  private revoke(): void {
+    if (this.revoked) return
+    this.revoked = true
+    this.epoch += 1
+    this.frame.removeEventListener("load", this.onLoad)
+    void this.inner.close().catch(() => {})
+  }
+
+  async start(): Promise<void> {
+    this.frame.addEventListener("load", this.onLoad)
+    await this.inner.start()
+  }
+
+  async send(message: JSONRPCMessage, options?: TransportSendOptions): Promise<void> {
+    if (this.revoked) throw new Error("MCP App view navigated: transport revoked")
+    await this.inner.send(message, options)
+  }
+
+  async close(): Promise<void> {
+    this.frame.removeEventListener("load", this.onLoad)
+    this.revoked = true
+    await this.inner.close()
   }
 }
 
@@ -340,7 +401,7 @@ export async function mountMcpApp(opts: MountMcpAppOptions): Promise<MountedMcpA
   // from this iframe's window (and, in sandbox-origin mode, its origin).
   const transport = view
     ? new OriginPinnedTransport(viewWindow, view.origin, hostWindow)
-    : new PostMessageTransport(viewWindow, viewWindow)
+    : new EpochTransport(new PostMessageTransport(viewWindow, viewWindow), iframe)
   let host: McpAppHost
   try {
     host = await createMcpAppHost(transport, hostOptions)

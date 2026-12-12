@@ -124,6 +124,26 @@ describe("mountMcpApp — shared sandbox origins host one view at a time", () =>
   })
 })
 
+describe("mountMcpApp — restricted transport is revoked by a navigation", () => {
+  it("no popups in restricted mode", () => {
+    expect(MCP_APP_SANDBOX).not.toContain("allow-popups")
+  })
+
+  it("after the iframe navigates, nothing is accepted and nothing is sent", async () => {
+    const m = await mount(async () => null)
+    const win = m.iframe.contentWindow as Window
+    const post = vi.spyOn(win, "postMessage")
+    // First load = the srcdoc document, second = a navigation.
+    m.iframe.dispatchEvent(new Event("load"))
+    m.iframe.dispatchEvent(new Event("load"))
+    m.iframe.dispatchEvent(new Event("load"))
+    await new Promise((r) => setTimeout(r, 30))
+    window.dispatchEvent(new MessageEvent("message", { data: INITIALIZE, source: win, origin: "null" }))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(post).not.toHaveBeenCalled()
+  })
+})
+
 describe("mountMcpApp — restricted fallback", () => {
   it("resolver says null: opaque srcdoc, no allow-same-origin, a clear log line", async () => {
     const m = await mount(async () => null)
