@@ -94,6 +94,32 @@ jobs:
             git status --short -- specs >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # Nothing to sync means main already carries the canonical pin. A sync PR
+      # still open at that point is superseded: its content reached main some
+      # other way (a hand-made PR carrying the same sync plus the code change
+      # it needed, as #3360 did for #3347). The "Open sync PR" step below is
+      # the only one that ever touched the sync branch, and it is skipped when
+      # nothing changed, so the stale PR stayed open and red forever. Close it
+      # here and drop the branch; a branch left without an open PR goes too.
+      - name: Close a superseded sync PR
+        if: steps.drift.outputs.changed == 'false'
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token || secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SYNC_SHA: ${{ steps.sync.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          PRS=$(gh pr list --repo "$REPO" --head aip-sync/auto --base main --state open --json number --jq '.[].number')
+          for PR in $PRS; do
+            gh pr close "$PR" --repo "$REPO" \
+              --comment "Superseded: main is already at agentproto/agentproto@${SYNC_SHA} with no specs/resources drift, so there is nothing left for this PR to sync. Closed by ${RUN_URL}."
+            echo "Closed superseded sync PR #$PR." >> "$GITHUB_STEP_SUMMARY"
+          done
+          if gh api "repos/$REPO/git/ref/heads/aip-sync/auto" --silent 2>/dev/null; then
+            gh api -X DELETE "repos/$REPO/git/refs/heads/aip-sync/auto" --silent
+            echo "Deleted the leftover aip-sync/auto branch." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Install schema codegen deps
         if: steps.drift.outputs.changed == 'true'
         run: pnpm install --filter @agentproto/ts --frozen-lockfile --ignore-scripts
