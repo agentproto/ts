@@ -104,6 +104,7 @@ export const followInputSchema = z.object({
   urgency: z.enum(FOLLOW_URGENCIES).optional(),
   triage: followTriageSchema.optional(),
   expiresAt: z.string().min(1).optional(),
+  untilExit: z.boolean().optional(),
 })
 
 export type FollowInputBody = z.infer<typeof followInputSchema>
@@ -203,6 +204,7 @@ export function upsertSessionFollow(deps: SessionFollowDeps, raw: unknown): Upse
     ...(body.urgency ? { urgency: body.urgency } : {}),
     ...(body.triage ? { triage: body.triage } : {}),
     ...(body.expiresAt ? { expiresAt: body.expiresAt } : {}),
+    ...(body.untilExit !== undefined ? { untilExit: body.untilExit } : {}),
   }
   const { follow, created } = deps.store.upsert(input)
   return { ok: true, follow, created, ...(warnings.length > 0 ? { warnings } : {}) }
@@ -273,6 +275,12 @@ export function registerSessionFollowTools(server: McpServer, opts: RegisterSess
         .optional()
         .describe(
           'Digest delivery. Default "next-turn" (wakes the follower). "fyi" parks digests in the inbox without starting a turn.',
+        ),
+      untilExit: z
+        .boolean()
+        .optional()
+        .describe(
+          "For a `sessionIds` selector: remove the follow once all those sessions have ended and the last digest is delivered. Default true; no effect for all/cwdPrefix/boardId.",
         ),
       excludeFollowerChildren: z.boolean().optional().describe(
         "Ignore the follower's own descendants. Default true.",
