@@ -53,7 +53,6 @@ async function harness() {
   const session: AgentSessionLike = {
     sessionId: "acp-1",
     pid: 4242,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {})
     },

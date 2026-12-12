@@ -230,7 +230,6 @@ function setup(caps: {
 }) {
   const session: AgentSessionLike = {
     sessionId: "acp_test",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {},
     async cancel() {},
     async close() {},

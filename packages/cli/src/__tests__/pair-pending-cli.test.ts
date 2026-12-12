@@ -25,9 +25,7 @@ const httpPostJson = vi.mocked(helpers.httpPostJson)
 describe("agentproto pair pending / confirm / decline", () => {
   let stdoutChunks: string[]
   let stderrChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
 
   beforeEach(() => {
@@ -37,12 +35,10 @@ describe("agentproto pair pending / confirm / decline", () => {
     stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(((chunk: unknown) => {
       stdoutChunks.push(String(chunk))
       return true
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     }) as any)
     stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => {
       stderrChunks.push(String(chunk))
       return true
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     }) as any)
   })
   afterEach(() => {

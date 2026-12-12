@@ -78,12 +78,10 @@ function fakeAgentSession(prefix: string): AgentSessionLike {
 }
 
 function textOf(result: unknown): string {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (result as any).content[0]?.text ?? "{}"
 }
 
 function isErrorOf(result: unknown): boolean {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (result as any).isError === true
 }
 

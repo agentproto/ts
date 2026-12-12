@@ -55,7 +55,6 @@ export function McpAppProvider(props: {
     // depending on it would reconnect (and tear down an in-flight bridge)
     // on every render instead of once — mount `McpAppProvider` near the root
     // with stable options.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   return createElement(McpConnectionContext.Provider, { value: connection }, children)

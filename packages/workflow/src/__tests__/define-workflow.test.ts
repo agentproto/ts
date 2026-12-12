@@ -60,7 +60,6 @@ describe("defineWorkflow — kind: gate cross-field rule (AIP-15 P3)", () => {
             kind: "map",
             over: "$input.items",
             steps: [{ id: "g", kind: "gate", command: "" }],
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
           } as any,
         ],
       }),
@@ -99,7 +98,6 @@ describe("defineWorkflow — StepAgent.model cross-field rule (AIP-15 P2)", () =
             adapter: "claude-code",
             prompt: "hi",
             model: { $select: "cheapest" },
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
           } as any,
         ],
       }),
@@ -187,7 +185,6 @@ describe("defineWorkflow — StepAgent.harness.knowledge (AIP-15 P2)", () => {
             harness: { knowledge: [{ workspace: "../corpus", mode: "tool" }] },
           },
         ],
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } as any),
     ).toThrow(/invalid harness block.*mode/)
   })
@@ -207,7 +204,6 @@ describe("defineWorkflow — StepAgent.harness.knowledge (AIP-15 P2)", () => {
             harness: { knowledge: [{ anyOf: ["x"] }] },
           },
         ],
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } as any),
     ).toThrow(/invalid harness block.*workspace/)
   })
@@ -227,7 +223,6 @@ describe("defineWorkflow — StepAgent.harness.knowledge (AIP-15 P2)", () => {
             harness: { knowledge: [{ workspace: "../corpus", tags: ["x"] }] },
           },
         ],
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } as any),
     ).toThrow(/invalid harness block/)
   })

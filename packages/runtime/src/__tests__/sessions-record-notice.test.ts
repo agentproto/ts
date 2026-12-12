@@ -43,7 +43,6 @@ async function waitForEvent(
 function instantAgentSession(): AgentSessionLike {
   return {
     sessionId: "instant-session",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

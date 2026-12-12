@@ -63,7 +63,6 @@ function noopHeartbeat(): HeartbeatRunner {
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: "acp_gc_surface_test",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<never> {
       return
     },

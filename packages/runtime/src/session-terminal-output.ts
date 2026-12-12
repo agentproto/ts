@@ -106,15 +106,11 @@ export function shouldWrapBracketedPaste(mode: BracketedPasteMode, text: string)
  */
 export function hasVisiblePaint(chunk: string): boolean {
   const stripped = chunk
-    // eslint-disable-next-line no-control-regex
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "")
-    // eslint-disable-next-line no-control-regex
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
     // Remaining two-byte escapes: charset designators (ESC ( X / ESC ) X) and
     // ESC + one of `@`–`Z`, `\`, `]`–`_` (Fe), `=` / `>` (keypad modes).
-    // eslint-disable-next-line no-control-regex
     .replace(/\x1b[()][0-9A-Za-z]|\x1b[@-Z\\-_=>]/g, "")
-  // eslint-disable-next-line no-control-regex
   return /[^\s\x00-\x1f\x7f]/.test(stripped)
 }
 

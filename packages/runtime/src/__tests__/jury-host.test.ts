@@ -75,7 +75,6 @@ function setup(plans: Record<string, Plan>, limits: Partial<JuriesFile> = {}) {
   const spawned: Array<Record<string, unknown>> = []
   const live = { now: 0, max: 0 }
   const resolveAgentAdapter: AgentAdapterResolver = async () => ({
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     startSession: (async (opts: Record<string, unknown>) => {
       spawned.push(opts)
       const model = String(opts.model)

@@ -21,7 +21,6 @@ import { spawningCallerContext, type SpawningCallerContext } from "../spawning-c
 
 const fakeSession = (): AgentSessionLike => ({
   sessionId: "acp_continue_fresh_identity",
-  // eslint-disable-next-line require-yield
   async *send(): AsyncIterable<AgentStreamEvent> {
     return
   },

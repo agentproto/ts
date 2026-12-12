@@ -26,7 +26,6 @@ function fakeAgentSession(
   return {
     sessionId: `c_${n++}`,
     ...(configOptions ? { availableConfigOptions: configOptions } : {}),
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },
@@ -96,7 +95,6 @@ function recordingAgentSession(
   const session: AgentSessionLike & { lastSetModel?: string } = {
     sessionId: "recording-session",
     ...(configOptions ? { availableConfigOptions: configOptions } : {}),
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

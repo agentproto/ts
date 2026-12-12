@@ -317,7 +317,6 @@ describe("wireSessionCompletion", () => {
 function liveAgentSession(sessionId: string): AgentSessionLike {
   return {
     sessionId,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {}) // never resolves — keeps the session "running"
     },

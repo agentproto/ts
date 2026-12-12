@@ -258,7 +258,6 @@ export function PermissionBanner({ permissions, onResponded, daemonUrl }: Permis
       await respondPermission(permission.id, input, daemonUrl)
       onResponded()
     } catch (e) {
-      // eslint-disable-next-line no-console
       console.error("respondPermission failed:", e)
     }
   }

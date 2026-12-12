@@ -103,13 +103,11 @@ const terminalSession: SessionDescriptor = {
 
 describe("agentproto sessions --json — field parity with MCP session_list/agent_sessions_list", () => {
   let stdoutChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
     stdoutChunks = []
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation((chunk: unknown) => {
         stdoutChunks.push(String(chunk))
@@ -177,13 +175,11 @@ describe("agentproto sessions --json — field parity with MCP session_list/agen
 
 describe("agentproto sessions (human table) — the quiet ○ presence badge", () => {
   let stdoutChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
     stdoutChunks = []
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation((chunk: unknown) => {
         stdoutChunks.push(String(chunk))

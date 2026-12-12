@@ -78,20 +78,16 @@ describe("describeRestartFailure", () => {
 describe("agentproto sessions restart — typed failure output", () => {
   let out: string[]
   let err: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
 
   beforeEach(() => {
     out = []
     err = []
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     stdoutSpy = vi.spyOn(process.stdout as any, "write").mockImplementation((c: unknown) => {
       out.push(String(c))
       return true
     })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     stderrSpy = vi.spyOn(process.stderr as any, "write").mockImplementation((c: unknown) => {
       err.push(String(c))
       return true
@@ -99,7 +95,6 @@ describe("agentproto sessions restart — typed failure output", () => {
     discoverDaemon.mockResolvedValue({
       found: { url: "http://127.0.0.1:18790", token: "tok" },
       stale: [],
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any)
     httpGetJson.mockResolvedValue({
       id: "sess_old",
@@ -111,7 +106,6 @@ describe("agentproto sessions restart — typed failure output", () => {
       command: "claude",
       cwd: process.cwd(),
       pid: 4242,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any)
     httpPostJson.mockRejectedValue(new Error(`HTTP 500: ${typedPayload()}`))
   })

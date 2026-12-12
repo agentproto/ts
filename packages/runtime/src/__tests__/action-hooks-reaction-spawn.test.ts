@@ -20,7 +20,6 @@ import { runInReactionContext, sessionFactsOf } from "../action-hooks/index.js"
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: "acp_test",
-    // eslint-disable-next-line require-yield
     async *send() {
       return
     },

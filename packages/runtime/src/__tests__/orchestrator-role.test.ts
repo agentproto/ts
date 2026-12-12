@@ -45,7 +45,6 @@ const PORT = 18790
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: `acp_${Math.random().toString(36).slice(2, 10)}`,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

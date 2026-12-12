@@ -68,7 +68,6 @@ Needs a running daemon (\`agentproto serve\`). Each typed line is one turn;
 the agent's reply streams back live into the history pane.`
 
 // Matches basic SGR ANSI escape sequences — used only for banner detection, not display.
-// eslint-disable-next-line no-control-regex
 const ANSI_SGR = /\x1b\[[0-9;]*m/g
 
 /** Tool / structured daemon lines render with a `⚙` gutter. They arrive already

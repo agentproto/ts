@@ -115,7 +115,6 @@ export interface BuiltinPanelAppsOps {
  */
 export function makeBuiltinPanelApps(
   ops: BuiltinPanelAppsOps,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): AgnoMcpApp<any, any>[] {
   const sessionChatNativeInstalled = ops.isSessionChatInstalled()
   return [

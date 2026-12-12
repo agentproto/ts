@@ -300,7 +300,6 @@ describe("daemonMountStatus / assessDaemonMount", () => {
 function fakeAgent(): AgentSessionLike {
   return {
     sessionId: "acp_obs",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

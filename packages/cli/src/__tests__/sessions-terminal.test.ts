@@ -39,23 +39,19 @@ const mockLoadConfig = vi.mocked(loadConfig)
 describe("agentproto sessions terminal — preset / argv behavior", () => {
   let stderrChunks: string[]
   let stdoutChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
     stderrChunks = []
     stdoutChunks = []
     stderrSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stderr as any, "write")
       .mockImplementation((chunk: unknown) => {
         stderrChunks.push(String(chunk))
         return true
       })
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation((chunk: unknown) => {
         stdoutChunks.push(String(chunk))

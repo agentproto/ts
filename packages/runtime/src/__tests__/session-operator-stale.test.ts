@@ -17,7 +17,6 @@ import type { AgentAdapterResolver } from "../http-server.js"
 
 const fakeSession = (): AgentSessionLike => ({
   sessionId: "acp_operator_stale",
-  // eslint-disable-next-line require-yield
   async *send() {
     await new Promise(() => {})
   },
@@ -25,7 +24,6 @@ const fakeSession = (): AgentSessionLike => ({
   async close() {},
 })
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const toolJson = (result: any): any => JSON.parse(result.content[0].text)
 
 async function harness() {

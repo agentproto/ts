@@ -111,7 +111,6 @@ function makeControllablePtyFactory(writes: string[]): {
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: "acp_ti_test",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

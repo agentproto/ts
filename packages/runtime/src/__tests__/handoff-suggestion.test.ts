@@ -235,7 +235,6 @@ describe("provider usage-limit error suggests a handoff", () => {
     })
     const agent: AgentSessionLike = {
       sessionId: "acp-limit",
-      // eslint-disable-next-line require-yield
       async *send(): AsyncGenerator<never> {
         throw new Error("You've hit your usage limit. Try again in 3 hours.")
       },
@@ -287,7 +286,6 @@ describe("provider usage-limit error suggests a handoff", () => {
     })
     const agent: AgentSessionLike = {
       sessionId: "acp-limit-alone",
-      // eslint-disable-next-line require-yield
       async *send(): AsyncGenerator<never> {
         throw new Error("You've hit your session limit.")
       },
@@ -316,7 +314,6 @@ describe("provider usage-limit error suggests a handoff", () => {
     })
     const agent: AgentSessionLike = {
       sessionId: "acp-plain-error",
-      // eslint-disable-next-line require-yield
       async *send(): AsyncGenerator<never> {
         throw new Error("ENOENT: no such file")
       },

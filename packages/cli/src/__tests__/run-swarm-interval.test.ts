@@ -12,13 +12,11 @@ import { runRunSwarm } from "../commands/run-swarm.js"
 
 describe("agentproto run-swarm --interval", () => {
   let stderrChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
 
   beforeEach(() => {
     stderrChunks = []
     stderrSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stderr as any, "write")
       .mockImplementation((chunk: unknown) => {
         stderrChunks.push(String(chunk))

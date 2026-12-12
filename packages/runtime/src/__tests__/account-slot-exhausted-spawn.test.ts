@@ -24,7 +24,6 @@ describe("agent_start on an exhausted account slot", () => {
   const startSession = vi.fn(
     async (): Promise<AgentSessionLike> => ({
       sessionId: "x",
-      // eslint-disable-next-line require-yield
       async *send() {
         return
       },

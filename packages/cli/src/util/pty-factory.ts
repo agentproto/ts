@@ -142,7 +142,6 @@ export async function loadNodePtyFactory(
   try {
     const nodePtyMod = await import("node-pty")
     // node-pty is CJS — `import()` wraps the module under `.default` in ESM.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const nodePty = (nodePtyMod as any).default ?? nodePtyMod
     if (typeof nodePty.spawn !== "function") return null
     const nodePtyDir = resolveNodePtyDir()

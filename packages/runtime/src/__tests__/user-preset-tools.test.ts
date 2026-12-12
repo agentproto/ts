@@ -18,7 +18,6 @@ import { registerUserPresetTools, type UserPresetToolsDeps } from "../user-prese
 import { saveUserPreset } from "../user-presets.js"
 import type { SessionDescriptor } from "../sessions.js"
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content
   const text = content?.find(c => c.type === "text")?.text

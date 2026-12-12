@@ -23,7 +23,6 @@ function fakeAgentSession(
   return {
     sessionId: `c_${n++}`,
     ...(modes ? { availableModes: modes } : {}),
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

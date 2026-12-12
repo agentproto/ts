@@ -53,7 +53,6 @@ let counter = 0
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: `acp_ctx_${counter++}`,
-    // eslint-disable-next-line require-yield
     async *send() {},
     async cancel() {},
     async close() {},

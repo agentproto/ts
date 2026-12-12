@@ -54,7 +54,6 @@ describe("agentproto sessions --help", () => {
   it("includes 'story' in the usage output", async () => {
     const written: string[] = []
     const stub = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation((chunk: unknown) => {
         written.push(String(chunk))
@@ -81,14 +80,12 @@ describe("agentproto sessions story — dispatch", () => {
     stderrChunks = []
     stdoutChunks = []
     stderrSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stderr as any, "write")
       .mockImplementation((chunk: unknown) => {
         stderrChunks.push(String(chunk))
         return true
       })
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation((chunk: unknown) => {
         stdoutChunks.push(String(chunk))

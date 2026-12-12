@@ -23,7 +23,6 @@ import type { WorktreeStatusLister, WorktreeStatusView } from "../worktree-statu
 function idleAgentSession(id: string): AgentSessionLike {
   return {
     sessionId: id,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {}) // never resolves — keeps the session "running"
     },
@@ -60,7 +59,6 @@ async function buildHarness(listWorktreeStatuses?: WorktreeStatusLister, session
 }
 
 function textOf(result: unknown): string {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (result as any).content[0]?.text ?? "{}"
 }
 

@@ -27,7 +27,6 @@ function fakeSession() {
     // wire shape `AcpProtocolArm.send` expects — see the fix for the bare
     // string it used to send (rejected by claude-agent-acp as "Invalid
     // params").
-    // eslint-disable-next-line @typescript-eslint/require-await
     async *send(prompt: { type: "text"; text: string }) {
       sentPrompts.push(prompt.text)
       const events = turns[turn] ?? []
@@ -78,12 +77,10 @@ beforeEach(() => {
   startSpy.mockResolvedValue(fakeSession())
   stdout = []
   stderr = []
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   outSpy = vi.spyOn(process.stdout as any, "write").mockImplementation((c: unknown) => {
     stdout.push(String(c))
     return true
   })
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   errSpy = vi.spyOn(process.stderr as any, "write").mockImplementation((c: unknown) => {
     stderr.push(String(c))
     return true

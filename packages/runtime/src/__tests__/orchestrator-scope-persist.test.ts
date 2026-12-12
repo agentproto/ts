@@ -52,7 +52,6 @@ function tmpTranscriptDir(): string {
 function fakeSession(id: string): AgentSessionLike {
   return {
     sessionId: id,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

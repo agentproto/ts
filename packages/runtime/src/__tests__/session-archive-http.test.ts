@@ -52,7 +52,6 @@ let n = 0
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: `c_${n++}`,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

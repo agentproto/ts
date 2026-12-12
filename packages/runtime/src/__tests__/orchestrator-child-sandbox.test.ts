@@ -62,7 +62,6 @@ const fakeCliResolver: AgentAdapterResolver = async slug => {
     async startSession(): Promise<AgentSessionLike> {
       return {
         sessionId: "remote_sess_1",
-        // eslint-disable-next-line require-yield
         async *send(): AsyncIterable<AgentStreamEvent> {
           return
         },

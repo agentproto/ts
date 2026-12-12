@@ -23,7 +23,6 @@ import { createSessionEventBus, type SessionEvent } from "../session-event-bus.j
 
 const fakeAgent: AgentSessionLike = {
   sessionId: "acp-pinned-order-test",
-  // eslint-disable-next-line require-yield
   async *send() {
     await new Promise(() => {}) // never resolves — keeps the session "running"
   },

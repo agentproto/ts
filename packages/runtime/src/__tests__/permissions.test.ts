@@ -325,7 +325,6 @@ describe("decide(session, mcp.mount.stdio)", () => {
 describe("the sendMessage sink checks the decision it is handed", () => {
   const idle = (sessionId: string): AgentSessionLike => ({
     sessionId,
-    // eslint-disable-next-line require-yield
     async *send() {
       return
     },

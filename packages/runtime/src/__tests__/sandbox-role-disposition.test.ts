@@ -262,7 +262,6 @@ describe("spawn-lattice: supervisor spawns executor, executor cannot delegate", 
   function fakeAgentSession(): AgentSessionLike {
     return {
       sessionId: "acp_role_test",
-      // eslint-disable-next-line require-yield
       async *send(): AsyncIterable<AgentStreamEvent> {
         return
       },

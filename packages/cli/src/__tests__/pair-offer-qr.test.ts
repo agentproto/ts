@@ -29,16 +29,13 @@ const QUERY = OFFER.slice(OFFER.indexOf("?") + 1)
 describe("agentproto pair offer --qr", () => {
   let out: string[]
   let err: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let spies: any[]
 
   beforeEach(() => {
     out = []
     err = []
     spies = [
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       vi.spyOn(process.stdout as any, "write").mockImplementation((c: unknown) => (out.push(String(c)), true)),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       vi.spyOn(process.stderr as any, "write").mockImplementation((c: unknown) => (err.push(String(c)), true)),
     ]
     qr.mockClear()
@@ -142,16 +139,13 @@ describe("agentproto pair offer --qr", () => {
 describe("agentproto pair offer --url", () => {
   let out: string[]
   let err: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let spies: any[]
 
   beforeEach(() => {
     out = []
     err = []
     spies = [
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       vi.spyOn(process.stdout as any, "write").mockImplementation((c: unknown) => (out.push(String(c)), true)),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       vi.spyOn(process.stderr as any, "write").mockImplementation((c: unknown) => (err.push(String(c)), true)),
     ]
     qr.mockClear()

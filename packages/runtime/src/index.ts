@@ -1808,7 +1808,6 @@ export type {
 // agree on what "attached to this session" means.
 export { policyWatchesSession } from "./supervisor.js"
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnySpec = DoctypeSpec<any, any>
 
 /** Concurrency cap for the boot-time passes (eager resume, continue-on-boot)

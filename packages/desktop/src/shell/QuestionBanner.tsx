@@ -27,7 +27,6 @@ export function QuestionBanner({ session, daemonUrl }: QuestionBannerProps) {
     try {
       await daemonPrompt(session.id, option, daemonUrl)
     } catch (e) {
-      // eslint-disable-next-line no-console
       console.error("daemonPrompt (question answer) failed:", e)
     } finally {
       setSending(null)

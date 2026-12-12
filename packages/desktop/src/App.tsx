@@ -82,7 +82,6 @@ function App() {
         setPendingPermissions(perms)
       } catch (e) {
         // Degrade silently — the main refresh loop already surfaces daemon errors.
-        // eslint-disable-next-line no-console
         console.error("permissions poll failed:", e)
       }
     }
@@ -199,7 +198,6 @@ function App() {
       await daemonInterrupt(selectedId, daemonUrl)
       await refresh()
     } catch (e) {
-      // eslint-disable-next-line no-console
       console.error("interrupt failed:", e)
     }
   }, [selectedId, daemonUrl, refresh])
@@ -210,7 +208,6 @@ function App() {
       await daemonKill(selectedId, daemonUrl)
       await refresh()
     } catch (e) {
-      // eslint-disable-next-line no-console
       console.error("stop failed:", e)
     }
   }, [selectedId, daemonUrl, refresh])

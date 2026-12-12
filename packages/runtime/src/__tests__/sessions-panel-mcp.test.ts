@@ -44,10 +44,8 @@ function makeMockServer() {
     makeSessionsPanelApp({
       listSessions: (filter?: "running" | "all") => {
         if (filter === "running") {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           return mockSessions.filter(s => s.status === "running") as any
         }
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         return mockSessions as any
       },
     }),

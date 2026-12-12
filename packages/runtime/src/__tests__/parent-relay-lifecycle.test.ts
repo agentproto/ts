@@ -38,7 +38,6 @@ import {
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: "acp_relay_lifecycle",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

@@ -21,7 +21,6 @@ import {
 
 const fakeAgent = (sessionId: string): AgentSessionLike => ({
   sessionId,
-  // eslint-disable-next-line require-yield
   async *send() {
     await new Promise(() => {}) // never resolves — keeps the session "running"
   },

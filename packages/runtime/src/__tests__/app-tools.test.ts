@@ -1527,7 +1527,6 @@ describe("app_run: the AGENT.md reaches every harness (AIP-42 projection)", () =
   function recordingStartSession(prompts: unknown[]) {
     return vi.fn(async (_opts: Record<string, unknown>) => ({
       sessionId: "adapter_projection_test",
-      // eslint-disable-next-line require-yield
       send: async function* (prompt: unknown) {
         prompts.push(prompt)
       },

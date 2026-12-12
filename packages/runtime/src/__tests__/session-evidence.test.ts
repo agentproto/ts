@@ -102,7 +102,6 @@ describe("tool-call stats (PR 3 enrichment)", () => {
 function idleAgentSession(id: string): AgentSessionLike {
   return {
     sessionId: id,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {})
     },
@@ -160,7 +159,6 @@ describe("session_evidence tool", () => {
     )
 
     const res = await client.callTool({ name: "session_evidence", arguments: { sessionId: desc.id } })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const ev = JSON.parse((res as any).content[0].text)
     expect(ev).toMatchObject({
       sessionId: desc.id,

@@ -39,7 +39,6 @@ const record: SandboxDeliveryRecord = {
 function agentSession(): AgentSessionLike {
   return {
     sessionId: "box_1",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

@@ -898,7 +898,6 @@ export class TunnelRegistry {
   // descriptor is passed so a real provider can be built with its
   // hostname / tunnelId / credentials. Async because the default path may
   // dynamic-import a third-party provider package.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   protected async pickProviderForTest(
     _provider: TunnelProvider,
     desc: TunnelDescriptor,

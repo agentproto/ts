@@ -17,7 +17,6 @@ import { buildSessionCapabilities } from "../session-capabilities.js"
 function agent(extra: Partial<AgentSessionLike>): AgentSessionLike {
   return {
     sessionId: "acp",
-    // eslint-disable-next-line require-yield
     async *send() {
       return
     },

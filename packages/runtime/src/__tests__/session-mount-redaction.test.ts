@@ -29,7 +29,6 @@ function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: "mount-redaction-agent",
     availableModes: [],
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

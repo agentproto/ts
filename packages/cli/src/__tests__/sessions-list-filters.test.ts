@@ -32,21 +32,17 @@ const row = {
 
 describe("agentproto sessions — list filter flags", () => {
   let out: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
 
   beforeEach(() => {
     out = []
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation((chunk: unknown) => {
         out.push(String(chunk))
         return true
       })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     stderrSpy = vi.spyOn(process.stderr as any, "write").mockImplementation(() => true)
     discoverDaemon.mockResolvedValue({ found: { url: "http://127.0.0.1:18790", token: "tok" }, stale: [] })
     httpGetJson.mockResolvedValue({ sessions: [row], total: 1 })

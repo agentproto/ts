@@ -37,23 +37,19 @@ describe("resolveWaitDefaultTimeout — default --timeout selection", () => {
 describe("agentproto sessions wait — argument validation", () => {
   let stderrChunks: string[]
   let stdoutChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
     stderrChunks = []
     stdoutChunks = []
     stderrSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stderr as any, "write")
       .mockImplementation((chunk: unknown) => {
         stderrChunks.push(String(chunk))
         return true
       })
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation((chunk: unknown) => {
         stdoutChunks.push(String(chunk))
@@ -245,19 +241,15 @@ describe("agentproto sessions wait — argument validation", () => {
  */
 describe("agentproto sessions wait — long-poll loop + exit codes", () => {
   let stdoutChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
     stdoutChunks = []
     stderrSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stderr as any, "write")
       .mockImplementation(() => true)
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation((chunk: unknown) => {
         stdoutChunks.push(String(chunk))
@@ -371,22 +363,18 @@ describe("agentproto sessions wait — long-poll loop + exit codes", () => {
  */
 describe("agentproto sessions wait — fails loud on a silent no-op turn", () => {
   let stderrChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
     stderrChunks = []
     stderrSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stderr as any, "write")
       .mockImplementation((chunk: unknown) => {
         stderrChunks.push(String(chunk))
         return true
       })
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation(() => true)
     discoverDaemon.mockResolvedValue({
@@ -462,23 +450,19 @@ describe("agentproto sessions wait — fails loud on a silent no-op turn", () =>
 describe("agentproto sessions wait — up-front budget echo + JSON fields", () => {
   let stderrChunks: string[]
   let stdoutChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
     stderrChunks = []
     stdoutChunks = []
     stderrSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stderr as any, "write")
       .mockImplementation((chunk: unknown) => {
         stderrChunks.push(String(chunk))
         return true
       })
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation((chunk: unknown) => {
         stdoutChunks.push(String(chunk))
@@ -564,23 +548,19 @@ describe("agentproto sessions wait — up-front budget echo + JSON fields", () =
 describe("agentproto sessions wait — idle short-circuit (exit 5)", () => {
   let stderrChunks: string[]
   let stdoutChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
     stderrChunks = []
     stdoutChunks = []
     stderrSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stderr as any, "write")
       .mockImplementation((chunk: unknown) => {
         stderrChunks.push(String(chunk))
         return true
       })
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation((chunk: unknown) => {
         stdoutChunks.push(String(chunk))
@@ -936,23 +916,19 @@ describe("agentproto sessions wait — idle short-circuit (exit 5)", () => {
 describe("agentproto sessions wait - multi-id fan-out semantics", () => {
   let stderrChunks: string[]
   let stdoutChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
     stderrChunks = []
     stdoutChunks = []
     stderrSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stderr as any, "write")
       .mockImplementation((chunk: unknown) => {
         stderrChunks.push(String(chunk))
         return true
       })
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation((chunk: unknown) => {
         stdoutChunks.push(String(chunk))

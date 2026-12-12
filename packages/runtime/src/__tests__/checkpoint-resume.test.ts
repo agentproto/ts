@@ -129,7 +129,6 @@ describe("checkpoint resume", () => {
       const registry = createSessionsRegistry({ persist: false })
       const agent: AgentSessionLike = {
         sessionId: "acp-crash",
-        // eslint-disable-next-line require-yield
         async *send() {},
         async cancel() {},
         async close() {},
@@ -173,7 +172,6 @@ describe("checkpoint resume", () => {
       const registry = createSessionsRegistry({ persist: false })
       const agent: AgentSessionLike = {
         sessionId: "acp-task",
-        // eslint-disable-next-line require-yield
         async *send() {},
         async cancel() {},
         async close() {},
@@ -408,7 +406,6 @@ describe("checkpoint resume", () => {
     function deadSession(registry: ReturnType<typeof createSessionsRegistry>) {
       const agent: AgentSessionLike = {
         sessionId: "acp_crashed",
-        // eslint-disable-next-line require-yield
         async *send() {},
         async cancel() {},
         async close() {},

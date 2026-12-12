@@ -70,7 +70,6 @@ function setup(plans: Record<string, Plan>, stateDirName = "conversations-state"
   const turns: Record<string, number> = {}
   const live = { now: 0, max: 0 }
   const resolveAgentAdapter: AgentAdapterResolver = async () => ({
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     startSession: (async (opts: Record<string, unknown>) => {
       spawned.push(opts)
       const model = String(opts.model)
