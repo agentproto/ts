@@ -2,9 +2,6 @@
   "adapters/browser-camofox": {
     "asUnknownAs": 1
   },
-  "adapters/browser-chrome": {
-    "asUnknownAs": 4
-  },
   "adapters/claude-code": {
     "explicitAny": 3
   },
