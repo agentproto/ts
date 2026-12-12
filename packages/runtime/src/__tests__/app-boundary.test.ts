@@ -410,6 +410,73 @@ describe("app-workflow step session (SessionsRegistryAgentHost + boundary)", () 
       expect(run("git", "-C", worktree, "branch", "reviewer-was-here", sha)).toBe(false)
       expect(git(daemonWorkspace, "branch", "--list", "reviewer-was-here")).toBe("")
     })
+
+    // Claude Code started in a linked worktree loads `.claude/settings.local.json`
+    // from the repo's MAIN checkout too. That file is untracked, so the review
+    // worktree has no copy, and the main checkout is hidden: the read failed
+    // with EPERM and the ACP bridge refused to start every reviewer
+    // ("Claude Code skipped the invalid settings file …").
+    describe("with Claude settings in the main checkout", () => {
+      let claudeDir: string
+      beforeEach(() => {
+        claudeDir = join(daemonWorkspace, ".claude")
+        mkdirSync(join(claudeDir, "worktrees", "other", "src"), { recursive: true })
+        writeFileSync(join(claudeDir, "settings.local.json"), '{"permissions":{"allow":[]}}')
+        writeFileSync(join(claudeDir, "settings.json"), '{"hooks":{}}')
+        writeFileSync(join(claudeDir, "worktrees", "other", "src", "wip.ts"), "a human's checkout")
+      })
+
+      it("re-opens only the main checkout's settings files, read-only, and records them as host config", async () => {
+        const { host, registry, startSession } = hostFixture({ supportsFsZones: true }, makeBoundary())
+        const id = await host.spawn("mock", { stepId: "reviewOne", cwd: worktree })
+        const real = realpathSync(daemonWorkspace)
+        const settings = [join(real, ".claude", "settings.json"), join(real, ".claude", "settings.local.json")]
+        const recovered = boundaryFromMeta(registry.get(id)?.meta)!
+        expect(recovered.readOnly).toEqual([appDir, worktree, join(real, ".git"), ...settings])
+        expect(recovered.hostConfig).toEqual(settings)
+        expect(recovered.writable).toEqual([dataDir, runWorkspace])
+        expect(() => resolveBoundaryPath(recovered, join(real, ".claude", "worktrees", "other", "src", "wip.ts"), "read")).toThrow(FsZoneError)
+        expect(() => resolveBoundaryPath(recovered, settings[1]!, "write")).toThrow(FsZoneError)
+        if (resolveCommandSandbox() !== null) {
+          const args = startSession.mock.calls[0]![0] as { fsZones?: { readOnly: string[] } }
+          expect(args.fsZones?.readOnly).toEqual([appDir, worktree, join(real, ".git"), ...settings])
+        }
+      })
+
+      it("a settings file that is a symlink out of the main checkout is not re-opened", async () => {
+        const outside = join(base, "elsewhere.json")
+        writeFileSync(outside, "{}")
+        rmSync(join(claudeDir, "settings.local.json"))
+        symlinkSync(outside, join(claudeDir, "settings.local.json"))
+        const { host, registry } = hostFixture({ supportsFsZones: true }, makeBoundary())
+        const id = await host.spawn("mock", { stepId: "reviewOne", cwd: worktree })
+        const real = realpathSync(daemonWorkspace)
+        const recovered = boundaryFromMeta(registry.get(id)?.meta)!
+        expect(recovered.hostConfig).toEqual([join(real, ".claude", "settings.json")])
+        expect(() => resolveBoundaryPath(recovered, outside, "read")).toThrow(FsZoneError)
+      })
+
+      it.skipIf(!canRunSandbox)("under the OS sandbox the settings file reads; the rest of the main checkout stays hidden", async () => {
+        const { host, startSession } = hostFixture({ supportsFsZones: true }, makeBoundary())
+        await host.spawn("mock", { stepId: "reviewOne", cwd: worktree })
+        const zones = (startSession.mock.calls[0]![0] as { fsZones: { readOnly: string[]; writable: string[]; hidden: string[] } }).fsZones
+        const sb = resolveCommandSandbox()!
+        const run = (...argv: string[]): boolean => {
+          const wrapped = sb.wrap(argv, { workspace: worktree, extraReadPaths: [], zones, network: "allow" })
+          try {
+            execFileSync(wrapped[0]!, wrapped.slice(1), { stdio: "pipe" })
+            return true
+          } catch {
+            return false
+          }
+        }
+        expect(run("cat", join(claudeDir, "settings.local.json"))).toBe(true)
+        expect(run("cat", join(claudeDir, "settings.json"))).toBe(true)
+        expect(run("cat", join(claudeDir, "worktrees", "other", "src", "wip.ts"))).toBe(false)
+        expect(run("cat", join(daemonWorkspace, "CLAUDE.md"))).toBe(false)
+        expect(run("sh", "-c", `echo x > '${join(claudeDir, "settings.local.json")}'`)).toBe(false)
+      })
+    })
   })
 
   it.skipIf(!canRunSandbox)(
