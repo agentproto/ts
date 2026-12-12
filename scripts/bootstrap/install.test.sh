@@ -309,10 +309,10 @@ run_install "$SCEN" --min-node banana
 assert_fail "--min-node banana: rejected"
 
 # --- doctor summary: on by default, skipped by --no-doctor -------------------------
-new_scenario "doctor-default"
+new_scenario "summary-default"
 SYS_NODE=22.0.0 run_install "$SCEN"
 assert_in "$SCEN/agentproto.log" "doctor" "default: the closing agentproto doctor runs"
-new_scenario "doctor-skipped"
+new_scenario "summary-skipped"
 SYS_NODE=22.0.0 run_install "$SCEN" --no-doctor
 assert_exit 0 "--no-doctor: install succeeds"
 assert_not_in "$SCEN/agentproto.log" "doctor" "--no-doctor: the closing doctor is skipped"
