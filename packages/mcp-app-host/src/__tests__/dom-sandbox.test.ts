@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   createDaemonSandboxResolver,
+  EpochTransport,
   MCP_APP_SANDBOX,
   MCP_APP_SANDBOX_ORIGIN,
   mountMcpApp,
@@ -147,14 +148,29 @@ describe("mountMcpApp — restricted transport is revoked by a navigation", () =
     expect(post).not.toHaveBeenCalled()
   })
 
-  it("a single load (the mounted document) leaves the transport working", async () => {
-    const m = await mount(async () => null)
-    const win = m.iframe.contentWindow as Window
-    const post = vi.spyOn(win, "postMessage")
-    // jsdom may already have fired the srcdoc load; either way at most one.
-    await new Promise((r) => setTimeout(r, 30))
-    window.dispatchEvent(new MessageEvent("message", { data: INITIALIZE, source: win, origin: "null" }))
-    await vi.waitFor(() => expect(post).toHaveBeenCalled(), { timeout: 2000 })
+  it("EpochTransport: one load keeps it alive, a second revokes it", async () => {
+    const frame = new EventTarget()
+    const sent: unknown[] = []
+    const inner = {
+      onmessage: undefined as ((m: unknown) => void) | undefined,
+      start: async () => {},
+      send: async (m: unknown) => void sent.push(m),
+      close: vi.fn(async () => {}),
+    }
+    const t = new EpochTransport(inner as never, frame as never)
+    const received: unknown[] = []
+    t.onmessage = (m) => received.push(m)
+    await t.start()
+    frame.dispatchEvent(new Event("load"))
+    inner.onmessage?.({ jsonrpc: "2.0", method: "a" })
+    await t.send({ jsonrpc: "2.0", method: "b" })
+    expect(received).toHaveLength(1)
+    expect(sent).toHaveLength(1)
+    frame.dispatchEvent(new Event("load"))
+    inner.onmessage?.({ jsonrpc: "2.0", method: "c" })
+    expect(received).toHaveLength(1)
+    await expect(t.send({ jsonrpc: "2.0", method: "d" })).rejects.toThrow(/revoked/)
+    expect(inner.close).toHaveBeenCalled()
   })
 })
 

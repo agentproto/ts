@@ -14,9 +14,11 @@
  *   embedding daemon's `POST /mcp-app-sandbox/views`).
  * - **Restricted** (fallback when no sandbox origin is available): an
  *   opaque-origin `srcdoc` iframe (`sandbox` without `allow-same-origin`)
- *   with the CSP as a `<meta>`. Safe, but views that need a real origin
- *   (IndexedDB, emulators, OAuth callbacks) cannot run. Logged as
- *   "restricted mode".
+ *   with the CSP as a `<meta>`. Keeps the view away from the host's DOM,
+ *   storage and cookies, but is NOT an egress/isolation boundary against a
+ *   hostile view (see {@link EpochTransport}); views that need a real origin
+ *   (IndexedDB, emulators, OAuth callbacks) cannot run. Opt-in only
+ *   (`allowRestricted`); logged as "restricted mode".
  *
  * `buildCspPolicy` / `buildCspMeta` / `injectCsp` are pure string functions,
  * usable (and tested) without a DOM.
