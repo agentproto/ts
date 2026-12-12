@@ -9,6 +9,8 @@
  */
 
 import { describe, it, expect, vi } from "vitest"
+import { execFileSync } from "node:child_process"
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -272,6 +274,10 @@ describe("repo-maintenance maintain workflow — shape", () => {
       "branchGcVerifyTry:map",
       "branchGcVerify:transform",
       "salvageFollowUp:transform",
+      "draftPrConfigTargets:transform",
+      "draftPrConfig:map",
+      "draftPrTargets:transform",
+      "draftPrs:map",
       "gaps:transform",
       "verdictLookupTips:transform",
       "verdictRecords:map",
@@ -281,6 +287,7 @@ describe("repo-maintenance maintain workflow — shape", () => {
       "branchGcApply:transform",
       "checkpointGcApplyTry:map",
       "checkpointGcApply:transform",
+      "approvalScript:transform",
       "runHealth:transform",
       "partFailures:transform",
       "report:transform",
@@ -874,14 +881,15 @@ describe("repo-maintenance maintain workflow — run (fake tools + fake agent)",
     expect(listed).toHaveLength(30)
     const listedPcts = listed.map(m => Number(m[2]))
     expect(listedPcts).toEqual([...pcts].sort((a, b) => a - b))
-    // How to act on it: ONE ready-to-run CLI command covering every queued
-    // tip, a sha per line in queue order and the flags last; the operator
+    // How to act on it: ONE ready-to-run script, one approve command per
+    // full sha in queue order with its coverage in a comment; the operator
     // types only their name. No JSON template to fill in.
-    expect(queue.match(/^agentproto branch gc approve /gm)).toHaveLength(1)
-    expect(queue).toContain("agentproto branch gc approve \\\n")
-    const shaLines = [...queue.matchAll(/^ {2}([0-9a-f]{40}) \\$/gm)].map(m => m[1])
-    expect(shaLines).toEqual(listed.map(m => refused.find(r => r.name === m[1])?.sha))
-    expect(queue).toContain(`  ${shaLines.at(-1)} \\\n  --by <your name> --repo /repo\n`)
+    const approves = [...queue.matchAll(/^agentproto branch gc approve ([0-9a-f]{40}) --by "\$BY" --repo "\$REPO" \|\| failed=\$\(\(failed \+ 1\)\) {2}# (\d+)% line coverage: (\S+)$/gm)]
+    expect(approves.map(m => m[1])).toEqual(listed.map(m => refused.find(r => r.name === m[1])?.sha))
+    expect(approves.map(m => Number(m[2]))).toEqual(listedPcts)
+    expect(approves.map(m => m[3])).toEqual(listed.map(m => m[1]))
+    expect(queue.match(/^#!\/bin\/sh$/gm)).toHaveLength(1)
+    expect(queue).toContain("REPO=/repo\n")
     expect(queue).not.toContain('"operator"')
     expect(queue).not.toContain("no CLI command")
   })
@@ -930,9 +938,13 @@ describe("repo-maintenance maintain workflow — run (fake tools + fake agent)",
     expect(queue.match(/^- `fix\/ci-failures`/gm)).toHaveLength(1)
     expect(queue).toContain(`- \`fix/ci-failures\` (${"c2df0084".padEnd(40, "0")}) [local, remote] - 40% line coverage`)
     expect(queue).toContain("- `wt/only-local` (" + "2".repeat(40) + ") [local] - 40% line coverage")
-    // One batch command, one sha line per tip (twins share one).
-    expect(queue.match(/^agentproto branch gc approve /gm)).toHaveLength(1)
-    expect(queue.match(/^ {2}[0-9a-f]{40} \\$/gm)).toHaveLength(3)
+    // One approve command per tip (twins share one), and the bundle keeps
+    // every ref of every tip, twins included, minus base.
+    expect(queue.match(/^agentproto branch gc approve [0-9a-f]{40} /gm)).toHaveLength(3)
+    const bundle = queue.slice(queue.indexOf('git -C "$REPO" bundle create'), queue.indexOf("^origin/main"))
+    expect(bundle).toContain("  refs/heads/fix/ci-failures \\\n  refs/remotes/origin/fix/ci-failures \\\n")
+    expect(bundle).toContain("  refs/heads/wt/only-local \\\n")
+    expect(bundle).not.toContain("perf/agent-start-compact-descriptor")
   })
 
   it("gives every decision queue row its verdict, PR state (by head branch name) and reason, and says mode apply when worktree_gc applied", async () => {
@@ -1035,9 +1047,12 @@ describe("repo-maintenance maintain workflow — run (fake tools + fake agent)",
       `- \`wt/old-review\` (${SHA_E}) [local] - 70% line coverage (line coverage 70% of 10 added lines (< 95%))` +
         " - verdict: obsolete - PR: none - reason: experiment abandoned",
     )
-    // One batch approval, lowest coverage first, flags last.
+    // One approval per tip, lowest coverage first.
     expect(queue).toContain(
-      ["```sh", "agentproto branch gc approve \\", `  ${SHA_B} \\`, `  ${SHA_E} \\`, "  --by <your name> --repo /repo", "```"].join("\n"),
+      [
+        `agentproto branch gc approve ${SHA_B} --by "$BY" --repo "$REPO" || failed=$((failed + 1))  # 40% line coverage: wt/large-residual`,
+        `agentproto branch gc approve ${SHA_E} --by "$BY" --repo "$REPO" || failed=$((failed + 1))  # 70% line coverage: wt/old-review`,
+      ].join("\n"),
     )
     expect(queue).toContain("`--dry-run`")
   })
@@ -2526,9 +2541,364 @@ describe("repo-maintenance maintain: salvage follow-up", () => {
     expect(report).toContain("**pr-candidate (1)**")
     expect(report).toContain("`fresh-clean` - clean - base +10 commits since the verdict - verdict 3d old - proposed title: Add the retry queue")
     expect(report).toContain("**stale-salvage (1)**")
-    expect(report).toContain("`old` - clean - base +400 commits since the verdict - verdict 29d old")
-    expect(report).toContain("nothing here opens a PR or deletes a branch")
+    expect(report).toContain("`old` - re-review or abandon (verdict 29d old) - clean - base +400 commits since the verdict - title (no reviewer proposal): tip subject")
+    expect(report).toContain("Nothing here deletes a branch")
+    expect(report).toContain("No PR is opened by the run unless `maintain.salvage.openDraftPrs`")
     expect(report).not.toContain("needs a human")
+  })
+
+  it("gives each pr-candidate the command that opens its PR: title, branch, base; pushes a local-only branch first; none for an open PR", async () => {
+    const { buildReport } = await load()
+    const verify = planOf([
+      // Pushed (a remote twin of the same tip).
+      entry({ name: "feat/retry", ref: "refs/heads/feat/retry", sha: sha("1"), verdict: salvageVerdict({ prTitle: "Add the retry queue (it's back)" }) }),
+      entry({ kind: "remote", remote: "origin", name: "feat/retry", ref: "refs/remotes/origin/feat/retry", sha: sha("1"), verdict: salvageVerdict({ prTitle: "Add the retry queue (it's back)" }) }),
+      // Local only, and conflicting.
+      entry({ name: "wt/parser", ref: "refs/heads/wt/parser", sha: sha("2"), conflicts: true, mergedTree: null, verdict: salvageVerdict({ prTitle: "Keep the parser fix" }) }),
+      // Already has an open PR.
+      entry({ name: "wt/open", ref: "refs/heads/wt/open", sha: sha("5"), headPr: { state: "open", number: 77 }, verdict: salvageVerdict({ prTitle: "Already proposed" }) }),
+      // Stale: no command, a re-review-or-abandon line.
+      entry({ name: "wt/old", ref: "refs/heads/wt/old", sha: sha("3"), verdict: salvageVerdict({ recordedAt: daysAgo(40) }) }),
+    ])
+    const report = buildReport({
+      input: { nowMs: NOW },
+      steps: { branchGcPlan: verify, branchGcVerify: verify, worktreeGcPlan: { mode: "plan", entries: [] }, reviewCandidates: [], reviewQueue: { queue: [], alreadyReviewed: 0 }, gaps: [] },
+    })
+    const block = report.slice(report.indexOf("```sh"), report.indexOf("```", report.indexOf("```sh") + 5))
+    expect(block).toContain("cd /repo\n")
+    expect(block).toContain(
+      "# feat/retry\ngh pr create --base main --head feat/retry --title 'Add the retry queue (it'\\''s back)' --body 'Salvage of `feat/retry` (111111111111):",
+    )
+    expect(block).toContain("# wt/parser: conflicts with main, rebase it; not on the remote yet, pushed first\ngit push -u origin wt/parser && gh pr create --base main --head wt/parser --title 'Keep the parser fix'")
+    expect(block).toContain("# wt/open: PR #77 is already open, nothing to do")
+    expect(block).not.toContain("--head wt/open")
+    expect(block).not.toContain("wt/old")
+    expect(report).toContain("`wt/old` - re-review or abandon (verdict 40d old)")
+  })
+
+  it("openDraftPrs: opens each pushed pr-candidate with no open PR as a draft (title and body as argv), reports the url or the refusal; off by default", async () => {
+    const verify = planOf([
+      entry({ kind: "remote", remote: "origin", name: "feat/a", ref: "refs/remotes/origin/feat/a", sha: sha("1"), verdict: salvageVerdict({ prTitle: "Land A; rm -rf $HOME" }) }),
+      entry({ kind: "remote", remote: "origin", name: "feat/b", ref: "refs/remotes/origin/feat/b", sha: sha("2"), verdict: salvageVerdict({ prTitle: "Land B" }) }),
+      entry({ name: "wt/local", ref: "refs/heads/wt/local", sha: sha("3"), verdict: salvageVerdict({ prTitle: "Local only" }) }),
+      entry({ kind: "remote", remote: "origin", name: "feat/open", ref: "refs/remotes/origin/feat/open", sha: sha("4"), headPr: { state: "open", number: 9 }, verdict: salvageVerdict() }),
+      entry({ kind: "remote", remote: "origin", name: "feat/stale", ref: "refs/remotes/origin/feat/stale", sha: sha("5"), verdict: salvageVerdict({ recordedAt: daysAgo(30) }) }),
+    ])
+    const run = async (opts: { input?: Record<string, unknown>; config?: boolean | "throw" }) => {
+      const gates: Array<{ command: string; args: readonly string[]; cwd: string }> = []
+      const dispatchTool: DispatchTool = vi.fn(async (name, inputs) => {
+        if (name === "worktree_gc") return fakeWorktreeGc(inputs)
+        if (name === "branch_gc") return mcpResult(verify)
+        if (name === "config_get") {
+          if (opts.config === "throw" || opts.config === undefined) throw new Error("config unreadable")
+          return mcpResult({ revision: "r", path: "/x", keys: [{ path: "maintain.salvage.openDraftPrs", value: opts.config, effective: opts.config }] })
+        }
+        if (name === "branch_gc_verdict_get") return mcpResult({ sha: inputs.sha, found: false, missing: true })
+        if (name === "branch_gc_review_worktree") return reviewWorktreeResult(inputs)
+        if (name === "model_roles") return modelRolesResult(inputs)
+        if (name === "sandbox_checkpoint_gc") return fakeCheckpointGc(inputs)
+        throw new Error(`unexpected tool '${name}'`)
+      })
+      const handle = await loadWorkflowHandle(WORKFLOW_PATH)
+      const compiled = compileWorkflow(handle, {
+        ...createDaemonToolRegistry(handle, dispatchTool),
+        agentRefs: { "@agentproto/repo-maintenance-reviewer": { adapter: "mock-agent" } },
+      })
+      const { output } = await runWorkflow({
+        workflow: compiled,
+        agents: fakeAgentHost(vi.fn(async () => "sess_x")),
+        input: { repoRoot: "/repo", probeReviewer: false, nowMs: NOW, ...opts.input },
+        runGateCommand: async spec => {
+          if (spec.command !== "sh" || spec.args[0] !== "-c") return { exitCode: 0, stdout: "", stderr: "" }
+          gates.push(spec)
+          if (spec.args[4] === "feat/b") return { exitCode: 1, stdout: "", stderr: "a pull request for branch feat/b already exists" }
+          return { exitCode: 0, stdout: `{"url":"https://github.com/o/r/pull/${100 + gates.length}"}\n`, stderr: "" }
+        },
+      })
+      return { gates, report: (output as { report: string }).report }
+    }
+    // Config on: two pushed, fresh, PR-less candidates; the local-only, open-PR and stale ones are not opened.
+    const on = await run({ config: true })
+    expect(on.gates.map(g => g.args.slice(3))).toEqual([
+      ["main", "feat/a", "Land A; rm -rf $HOME", expect.stringContaining("Salvage of `feat/a`")],
+      ["main", "feat/b", "Land B", expect.stringContaining("Salvage of `feat/b`")],
+    ])
+    expect(on.gates[0]!.cwd).toBe("/repo")
+    // The script only sees the title through "$3": never interpolated into the shell source.
+    expect(on.gates[0]!.args[1]).toContain('gh pr create --draft --base "$1" --head "$2" --title "$3" --body "$4"')
+    expect(on.gates[0]!.args[1]).not.toContain("Land A")
+    expect(on.report).toContain("`maintain.salvage.openDraftPrs` is on")
+    expect(on.report).toMatch(/`feat\/a` - .* - draft PR opened: https:\/\/github\.com\/o\/r\/pull\/101/)
+    expect(on.report).toMatch(/`feat\/b` - .* - draft PR failed: /)
+    // An opened one gets no command; the refused and the local-only ones keep theirs.
+    expect(on.report).not.toContain("--head feat/a")
+    expect(on.report).toContain("--head feat/b")
+    expect(on.report).toContain("git push -u origin wt/local && gh pr create")
+    // Off by default (unreadable config), off when the config says false, and the input wins over the config.
+    expect((await run({ config: "throw" })).gates).toEqual([])
+    expect((await run({ config: false })).gates).toEqual([])
+    expect((await run({ config: true, input: { openDraftPrs: false } })).gates).toEqual([])
+    expect((await run({ config: "throw", input: { openDraftPrs: true } })).gates).toHaveLength(2)
+  })
+})
+
+describe("repo-maintenance maintain: operator approval script", () => {
+  const sha = (c: string) => c.repeat(40)
+  const NOW = Date.parse("2026-12-11T09:00:00Z")
+  const agreed = { triage: "superseded", gateVerdict: "superseded", agree: true, reviewer: "repo-maintenance-reviewer" }
+  const reviewEntry = (over: Record<string, unknown>) => ({
+    kind: "local",
+    date: "2026-11-01T00:00:00Z",
+    author: "a",
+    subject: "s",
+    ageDays: 40,
+    class: "review",
+    status: "unmerged",
+    history: "current",
+    ahead: 1,
+    behind: 0,
+    ...over,
+  })
+  // A dry run (no applyReviewed): agreed verdicts under the 95% guard,
+  // as on 2026-12-11 when 24 of them sat in `review` with no next step.
+  const plan = {
+    mode: "plan",
+    plan: {
+      repoRoot: "/repo",
+      repoName: "ts",
+      base: "origin/main",
+      baseSha: sha("c"),
+      scopes: ["local", "remote"],
+      minLineCoverage: 95,
+      entries: [
+        reviewEntry({ name: "wt/half", ref: "refs/heads/wt/half", sha: sha("1"), lineCoverage: { pct: 50, added: 40 }, verdict: agreed }),
+        reviewEntry({ kind: "remote", remote: "origin", name: "wt/half", ref: "refs/remotes/origin/wt/half", sha: sha("1"), lineCoverage: { pct: 50, added: 40 }, verdict: agreed }),
+        reviewEntry({ name: "wt/none", ref: "refs/heads/wt/none", sha: sha("2"), lineCoverage: { pct: 0, added: 12 }, verdict: { ...agreed, triage: "obsolete", gateVerdict: "obsolete" } }),
+        // Not queued: over the guard, a verdict that did not agree, an operator already approved, no coverage.
+        reviewEntry({ name: "wt/covered", ref: "refs/heads/wt/covered", sha: sha("3"), lineCoverage: { pct: 97, added: 40 }, verdict: agreed }),
+        reviewEntry({ name: "wt/salvage", ref: "refs/heads/wt/salvage", sha: sha("4"), lineCoverage: { pct: 10, added: 40 }, verdict: { triage: "salvage", agree: false } }),
+        reviewEntry({ name: "wt/approved", ref: "refs/heads/wt/approved", sha: sha("5"), lineCoverage: { pct: 10, added: 40 }, verdict: { ...agreed, operator: { by: "jeremy" } } }),
+        reviewEntry({ name: "wt/unmeasured", ref: "refs/heads/wt/unmeasured", sha: sha("6"), verdict: agreed }),
+      ],
+    },
+    summary: { byClass: { local: { reclaim: 0, review: 7, hold: 0 }, remote: { reclaim: 0, review: 1, hold: 0 } }, byStatus: {} },
+  }
+
+  it("a dry run ends in one approval script (bundle first, one approve per full sha with its coverage) and writes it under ~/.agentproto/branch-gc/<repo>/", async () => {
+    const home = await mkdtemp(join(tmpdir(), "maintain-approve-"))
+    vi.stubEnv("AGENTPROTO_HOME", home)
+    try {
+      const looked: string[] = []
+      const dispatchTool: DispatchTool = vi.fn(async (name, inputs) => {
+        if (name === "worktree_gc") return fakeWorktreeGc(inputs)
+        if (name === "branch_gc") return mcpResult(plan)
+        if (name === "branch_gc_verdict_get") {
+          looked.push(String(inputs.sha))
+          return mcpResult({ sha: inputs.sha, found: true, missing: false, record: { sha: inputs.sha, gate: { reason: `landed upstream (${String(inputs.sha).slice(0, 1)})` } } })
+        }
+        if (name === "branch_gc_review_worktree") return reviewWorktreeResult(inputs)
+        if (name === "model_roles") return modelRolesResult(inputs)
+        if (name === "sandbox_checkpoint_gc") return fakeCheckpointGc(inputs)
+        if (name === "config_get") throw new Error("no config")
+        throw new Error(`unexpected tool '${name}'`)
+      })
+      const handle = await loadWorkflowHandle(WORKFLOW_PATH)
+      const compiled = compileWorkflow(handle, {
+        ...createDaemonToolRegistry(handle, dispatchTool),
+        agentRefs: { "@agentproto/repo-maintenance-reviewer": { adapter: "mock-agent" } },
+      })
+      const { output } = await runWorkflow({
+        workflow: compiled,
+        agents: fakeAgentHost(vi.fn(async () => "sess_x")),
+        input: { repoRoot: "/repo", probeReviewer: false, nowMs: NOW },
+      })
+      const out = output as { report: string; approvalScript: { tips: number; path: string; written: boolean } }
+      const path = join(home, "branch-gc", "ts", "approve-2026-12-11.sh")
+      expect(out.approvalScript).toMatchObject({ tips: 2, path, written: true })
+      const report = out.report
+      const queue = report.slice(report.indexOf("## Human decision queue - reviewer agreed, under the line guard (2)"))
+      expect(queue.length).toBeLessThan(report.length)
+      // Rows, lowest coverage first, with the stored reason (looked up in a dry run too).
+      expect(queue).toContain(`- \`wt/none\` (${sha("2")}) [local] - 0% line coverage`)
+      expect(queue).toContain("reason: landed upstream (2)")
+      expect(queue.indexOf("`wt/none`")).toBeLessThan(queue.indexOf("`wt/half`"))
+      expect(looked).toEqual(expect.arrayContaining([sha("1"), sha("2")]))
+      expect(queue).toContain(`Saved as \`${path}\`: run \`BY=<your name> sh ${path}\`.`)
+      for (const skipped of ["wt/covered", "wt/salvage", "wt/approved", "wt/unmeasured"]) expect(queue).not.toContain(skipped)
+      // The file on disk is the script the report shows, executable.
+      const script = await readFile(path, "utf8")
+      expect((await stat(path)).mode & 0o777).toBe(0o755)
+      expect(queue).toContain(script.trimEnd())
+      const lines = script.split("\n")
+      const bundleAt = lines.findIndex(l => l.startsWith('git -C "$REPO" bundle create "$BUNDLE"'))
+      const firstApprove = lines.findIndex(l => l.startsWith("agentproto branch gc approve "))
+      expect(bundleAt).toBeGreaterThan(-1)
+      expect(bundleAt).toBeLessThan(firstApprove)
+      expect(lines.slice(bundleAt + 1, bundleAt + 5)).toEqual([
+        "  refs/heads/wt/none \\",
+        "  refs/heads/wt/half \\",
+        "  refs/remotes/origin/wt/half \\",
+        "  '^origin/main'",
+      ])
+      expect(script).toContain("set -eu\n")
+      expect(script).toContain('OUT="${AGENTPROTO_HOME:-$HOME/.agentproto}/branch-gc/"ts\n')
+      expect(script).toContain('BUNDLE="$OUT/approve-2026-12-11.bundle"\n')
+      expect(lines.filter(l => l.startsWith("agentproto branch gc approve "))).toEqual([
+        `agentproto branch gc approve ${sha("2")} --by "$BY" --repo "$REPO" || failed=$((failed + 1))  # 0% line coverage: wt/none`,
+        `agentproto branch gc approve ${sha("1")} --by "$BY" --repo "$REPO" || failed=$((failed + 1))  # 50% line coverage: wt/half`,
+      ])
+      expect(script).toContain("an agent session is refused (HTTP 403), on purpose")
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("the script runs: it bundles every queued ref minus base before approving, and a refused approval does not stop the others", async () => {
+    type Mod = { operatorApprovalScript: (tips: unknown[], o?: Record<string, unknown>) => string }
+    const { operatorApprovalScript } = (await import(join(dirname(WORKFLOW_PATH), "entry.mjs"))) as Mod
+    const dir = await mkdtemp(join(tmpdir(), "maintain-approve-run-"))
+    try {
+      const git = (...a: string[]) => execFileSync("git", ["-C", join(dir, "repo"), ...a], { encoding: "utf8" }).trim()
+      execFileSync("git", ["init", "-q", "-b", "main", join(dir, "repo")])
+      git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base")
+      git("update-ref", "refs/remotes/origin/main", "HEAD")
+      git("checkout", "-q", "-b", "wt/a")
+      git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "a")
+      const tipA = git("rev-parse", "HEAD")
+      git("checkout", "-q", "-b", "wt/b", "main")
+      git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "b")
+      const tipB = git("rev-parse", "HEAD")
+      // A fake `agentproto` that logs its argv and refuses tip A.
+      await mkdir(join(dir, "bin"))
+      await writeFile(join(dir, "bin", "agentproto"), `#!/bin/sh\necho "$@" >> "${join(dir, "calls.log")}"\ncase "$4" in ${tipA}) exit 1;; esac\n`, { mode: 0o755 })
+      const script = operatorApprovalScript(
+        [
+          { sha: tipA, names: ["wt/a"], refs: ["refs/heads/wt/a"], pct: 10 },
+          { sha: tipB, names: ["wt/b"], refs: ["refs/heads/wt/b"], pct: 60 },
+        ],
+        { repoRoot: join(dir, "repo"), repoName: "repo", base: "origin/main", nowMs: Date.parse("2026-12-11T00:00:00Z") },
+      )
+      await writeFile(join(dir, "approve.sh"), script)
+      const env = { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, AGENTPROTO_HOME: join(dir, "home"), BY: "Jeremy" }
+      let code = 0
+      try {
+        execFileSync("sh", [join(dir, "approve.sh")], { env, stdio: "pipe" })
+      } catch (err) {
+        code = (err as { status: number }).status
+      }
+      expect(code).toBe(1)
+      const calls = (await readFile(join(dir, "calls.log"), "utf8")).trim().split("\n")
+      expect(calls).toEqual([
+        `branch gc approve ${tipA} --by Jeremy --repo ${join(dir, "repo")}`,
+        `branch gc approve ${tipB} --by Jeremy --repo ${join(dir, "repo")}`,
+      ])
+      const bundle = join(dir, "home", "branch-gc", "repo", "approve-2026-12-11.bundle")
+      const heads = execFileSync("git", ["bundle", "list-heads", bundle], { encoding: "utf8" })
+      expect(heads).toContain(`${tipA} refs/heads/wt/a`)
+      expect(heads).toContain(`${tipB} refs/heads/wt/b`)
+      // Without BY the script stops before touching anything.
+      let noBy = 0
+      try {
+        execFileSync("sh", [join(dir, "approve.sh")], { env: { ...env, BY: "" }, stdio: "pipe" })
+      } catch (err) {
+        noBy = (err as { status: number }).status
+      }
+      expect(noBy).not.toBe(0)
+      expect((await readFile(join(dir, "calls.log"), "utf8")).trim().split("\n")).toHaveLength(2)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("repo-maintenance maintain: approval script and draft PRs when a branch_gc call fails", () => {
+  const sha = (c: string) => c.repeat(40)
+  const NOW = Date.parse("2026-12-12T09:00:00Z")
+  const mcpError = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true })
+  const agreed = { triage: "superseded", gateVerdict: "superseded", agree: true, reviewer: "repo-maintenance-reviewer" }
+  const salvage = { triage: "salvage", agree: null, reviewer: "repo-maintenance-reviewer", recordedAt: new Date(NOW - 2 * 86_400_000).toISOString() }
+  const e = (over: Record<string, unknown>) => ({ kind: "local", date: "2026-11-01T00:00:00Z", author: "a", subject: "s", ageDays: 40, class: "review", status: "unmerged", history: "current", ahead: 1, behind: 0, ...over })
+  const plan = {
+    mode: "plan",
+    plan: {
+      repoRoot: "/repo",
+      repoName: "ts",
+      base: "origin/main",
+      baseSha: sha("c"),
+      scopes: ["local", "remote"],
+      minLineCoverage: 95,
+      entries: [
+        e({ name: "wt/agreed", ref: "refs/heads/wt/agreed", sha: sha("1"), lineCoverage: { pct: 40, added: 10 }, verdict: agreed }),
+        e({ kind: "remote", remote: "origin", name: "wt/keep", ref: "refs/remotes/origin/wt/keep", sha: sha("2"), verdict: { ...salvage, prTitle: "Keep it" } }),
+      ],
+    },
+    summary: { byClass: { local: { reclaim: 0, review: 1, hold: 0 }, remote: { reclaim: 0, review: 1, hold: 0 } }, byStatus: {} },
+  }
+
+  async function run(branchGc: (n: number) => unknown, input: Record<string, unknown>) {
+    const home = await mkdtemp(join(tmpdir(), "maintain-approve-fail-"))
+    vi.stubEnv("AGENTPROTO_HOME", home)
+    let n = 0
+    const gates: unknown[] = []
+    try {
+      const dispatchTool: DispatchTool = vi.fn(async (name, inputs) => {
+        if (name === "worktree_gc") return fakeWorktreeGc(inputs)
+        if (name === "branch_gc") return branchGc(++n)
+        if (name === "sandbox_checkpoint_gc") return fakeCheckpointGc(inputs)
+        if (name === "branch_gc_verdict_get") return mcpResult({ sha: inputs.sha, found: false, missing: true })
+        if (name === "branch_gc_review_worktree") return reviewWorktreeResult(inputs)
+        if (name === "model_roles") return modelRolesResult(inputs)
+        throw new Error(`unexpected tool '${name}'`)
+      })
+      const handle = await loadWorkflowHandle(WORKFLOW_PATH)
+      const compiled = compileWorkflow(handle, {
+        ...createDaemonToolRegistry(handle, dispatchTool),
+        agentRefs: { "@agentproto/repo-maintenance-reviewer": { adapter: "mock-agent" } },
+      })
+      const { output } = await runWorkflow({
+        workflow: compiled,
+        agents: fakeAgentHost(vi.fn(async () => "sess_x")),
+        input: { repoRoot: "/repo", probeReviewer: false, nowMs: NOW, openDraftPrs: true, ...input },
+        runGateCommand: async spec => {
+          if (spec.command === "sh" && spec.args[0] === "-c") gates.push(spec)
+          return { exitCode: 0, stdout: '{"url":"https://github.com/o/r/pull/1"}', stderr: "" }
+        },
+      })
+      const files = await readdir(join(home, "branch-gc", "ts")).catch(() => [] as string[])
+      return { output: output as { report: string; approvalScript: { tips: number; written: boolean } }, gates, files }
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(home, { recursive: true, force: true })
+    }
+  }
+
+  it("a failed branch plan: no decision queue, no script written, no draft PR, and the report still ends", async () => {
+    const r = await run(() => mcpError("branch_gc failed: branch gc: no base"), { applyMerged: true, applyReviewed: true })
+    expect(r.output.approvalScript).toMatchObject({ tips: 0, written: false })
+    expect(r.files).toEqual([])
+    expect(r.gates).toEqual([])
+    expect(r.output.report).toContain("## Partial failures")
+    expect(r.output.report).not.toContain("## Human decision queue")
+    expect(r.output.report).not.toContain("## Salvage follow-up")
+  })
+
+  it("a failed apply with applyReviewed: no refusal is invented from the plan, so no script", async () => {
+    const r = await run(k => (k === 3 ? mcpError("branch_gc failed: apply refused") : mcpResult(plan)), { applyMerged: true, applyReviewed: true })
+    expect(r.output.approvalScript).toMatchObject({ tips: 0, written: false })
+    expect(r.files).toEqual([])
+    expect(r.output.report).not.toContain("## Human decision queue")
+    // Salvage still runs off the verify plan: the pushed candidate is opened as a draft.
+    expect(r.gates).toHaveLength(1)
+  })
+
+  it("a failed verify in a dry run: the queue falls back to the pre-review plan, the salvage pass has nothing to read", async () => {
+    const r = await run(k => (k === 2 ? mcpError("branch_gc failed: verify timed out") : mcpResult(plan)), {})
+    expect(r.output.approvalScript).toMatchObject({ tips: 1, written: true })
+    expect(r.files).toEqual(["approve-2026-12-12.sh"])
+    expect(r.output.report).toContain(`agentproto branch gc approve ${sha("1")} --by "$BY"`)
+    expect(r.gates).toEqual([])
+    expect(r.output.report.indexOf("## Partial failures")).toBeLessThan(r.output.report.indexOf("## Human decision queue"))
   })
 })
 

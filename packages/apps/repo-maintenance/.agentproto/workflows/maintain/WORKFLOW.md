@@ -133,10 +133,18 @@ inputs:
     type: number
     description: >-
       A salvage verdict older than this many days is reported as
-      `stale-salvage`, a newer one as `pr-candidate` (with the reviewer's
-      proposed PR title and clean/conflict merge status). Report only: no PR is
-      opened, nothing is deleted.
+      `stale-salvage` (re-review or abandon, with its age), a newer one as
+      `pr-candidate` (with the reviewer's proposed PR title, clean/conflict
+      merge status and the `gh pr create` command that opens it). Nothing is
+      deleted; no PR is opened unless `openDraftPrs` is on.
     default: 14
+  openDraftPrs:
+    type: boolean
+    description: >-
+      Open each `pr-candidate` already on the remote with no open PR as a
+      DRAFT PR (`gh pr create --draft` in the repo, with the reviewer's
+      proposed title). A local-only branch is never pushed by the run. Unset:
+      the daemon config `maintain.salvage.openDraftPrs`, default false.
   reviewHeldWorktrees:
     type: boolean
     description: >-
@@ -395,6 +403,47 @@ steps:
     name: Next action for every salvage verdict (pr-candidate or stale-salvage)
     description: Entry-based - see entry.mjs's buildSalvageFollowUp.
 
+  - id: draftPrConfigTargets
+    kind: transform
+    name: Read the draft PR config unless the openDraftPrs input decides
+    description: Entry-based - one target when `openDraftPrs` is unset, else none.
+
+  - id: draftPrConfig
+    kind: map
+    name: Read maintain.salvage.openDraftPrs
+    description: >-
+      One `config_get` of `maintain.salvage.openDraftPrs`. `onError: collect`:
+      a config that cannot be read leaves the draft PR pass off.
+    over: $steps.draftPrConfigTargets
+    parallelism: 1
+    onError: collect
+    steps:
+      - id: draftPrConfigGet
+        kind: tool
+        tool: config_get
+        inputs:
+          keys: [maintain.salvage.openDraftPrs]
+
+  - id: draftPrTargets
+    kind: transform
+    name: Pushed pr-candidates with no open PR, when the draft PR pass is on
+    description: Entry-based - see entry.mjs's draftPrTargets.
+
+  - id: draftPrs
+    kind: map
+    name: Open each draft PR
+    description: >-
+      Entry-based - one `gh pr create --draft` per target, run in the repo
+      with the title and body as argv (never shell-interpolated). `onError:
+      collect`: a refused create is reported on its row, never fatal.
+    over: $steps.draftPrTargets
+    parallelism: 1
+    onError: collect
+    steps:
+      - id: draftPrOpen
+        kind: gate
+        command: sh
+
   - id: gaps
     kind: transform
     name: Review candidates with no recorded verdict
@@ -505,6 +554,13 @@ steps:
     kind: transform
     name: Checkpoint gc apply result, or the reason it failed / was skipped
     description: Entry-based - see entry.mjs's tolerantOutcome.
+
+  - id: approvalScript
+    kind: transform
+    name: Write the operator approval script of the human decision queue
+    description: >-
+      Entry-based - see entry.mjs's writeOperatorApprovalScript. Writes
+      ~/.agentproto/branch-gc/<repo>/approve-<date>.sh; approves nothing.
 
   - id: runHealth
     kind: transform
@@ -688,9 +744,16 @@ reason (stored `gate.reason`, else `triage.reason`). Each "Human decision
 queue" row carries the same evidence: the tip's names and sha, line coverage
 and the guard's refusal, the stored verdict (`superseded`, `obsolete`, ...),
 the PR state and the reviewer's reason, so approving needs no
-cross-referencing. Under the rows the report prints ONE `agentproto branch gc
-approve` command listing every queued sha on its own line with the flags
-last, so deleting the line of a tip you do not approve keeps it valid. The
+cross-referencing. Under the rows the report prints ONE ready-to-run shell
+script, also written to `~/.agentproto/branch-gc/<repo>/approve-<date>.sh`
+(`$AGENTPROTO_HOME` when set): it first writes and verifies a `git bundle`
+of every queued ref minus base (`<refs> ^origin/main`), then runs one
+`agentproto branch gc approve <full sha>` per tip with its line coverage in
+a comment, so deleting the line of a tip you do not approve keeps it valid.
+Only an operator can run it: the approve route answers an agent session
+with HTTP 403, on purpose. Without `applyReviewed` the queue lists the
+agreed verdicts under the guard from the plan, so a dry run ends in the
+same script. The
 "Worktrees" header says `mode: apply` with the apply outcome tally when
 `worktree_gc` applied, else `mode: plan`.
 
@@ -820,8 +883,11 @@ report's "Salvage follow-up" section and in the run output's `salvage`:
   the first line of `triage.salvage`, else the tip's commit subject), whether
   the tip merges cleanly into base (`clean`, `conflict` or `unknown`, from the
   plan's own `git merge-tree --write-tree` run) and how many commits base gained
-  since the verdict.
+  since the verdict. Under the rows, one `gh pr create` command per candidate
+  (pushing a local-only branch first; none when a PR from that branch is
+  already open).
 - `stale-salvage`: the verdict is older than `salvageStaleDays` (or undated).
+  Its row says `re-review or abandon` with the verdict's age.
 
 Re-review: with `rereviewSalvage` (default true) a salvage tip is re-reviewed,
 once, when base gained more than `salvageRereviewMoved` (default 100) commits
@@ -830,4 +896,7 @@ since the verdict was recorded (`verdict.baseMoved`, from branch_gc:
 rules as the uncited re-review: after every unreviewed tip, under `maxReviews`.
 The new verdict replaces the old one and restarts its clock.
 
-Report only: the workflow opens no PR and deletes nothing for a salvage tip.
+The workflow deletes nothing for a salvage tip and opens no PR by default.
+With `maintain.salvage.openDraftPrs: true` in the daemon config (or the
+`openDraftPrs` input) it opens each pushed `pr-candidate` with no open PR as
+a draft PR and puts the url, or the refusal, on its row.

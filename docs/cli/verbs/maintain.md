@@ -187,7 +187,8 @@ routine covers.
     "maxReviews": 10,                 // default for --max-reviews
     "reviewPreset": "sonnet",         // default for --review-preset
     "notify": { "provider": "telegram", "address": "<chat id>" },  // report target, no CLI flag
-    "concurrency": 2                  // default 2: maintain runs executing at once, the rest wait queued
+    "concurrency": 2,                 // default 2: maintain runs executing at once, the rest wait queued
+    "salvage": { "openDraftPrs": false }  // true: open pushed pr-candidates as draft PRs
   }
 }
 ```
@@ -206,6 +207,15 @@ routine covers.
 - `maxReviews`, `reviewPreset` and `notify` apply to every run, `--all` or
   not, when the matching flag is absent; a flag always wins. `notify` has no
   flag: remove it from the config to run silently.
+- `salvage.openDraftPrs` (default `false`) is read by the workflow itself:
+  `true` opens each pushed `pr-candidate` salvage tip with no open PR as a
+  draft PR. Off, the report's "Salvage follow-up" prints one `gh pr create`
+  command per candidate instead.
+- Every report with an agreed verdict under the line-coverage guard ends in
+  an operator approval script (bundle first, then one
+  `agentproto branch gc approve <sha>` per tip), also written to
+  `~/.agentproto/branch-gc/<repo>/approve-<date>.sh`. Run it yourself with
+  `BY=<your name> sh <file>`: an agent session is refused (HTTP 403).
 - An invalid `maintain` section exits `2` before any daemon contact. A
   `maintain.repos` entry outside a git repo is skipped with a warning.
 
