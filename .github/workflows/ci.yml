@@ -284,9 +284,10 @@ jobs:
         run: node --test scripts/prior-build-status.test.mjs
 
       # Guards scripts/gate.mjs: the machine-wide lock and the --affected
-      # narrowing that keep local gates from saturating the host.
+      # narrowing that keep local gates from saturating the host, and
+      # scripts/host-guard.mjs: the cron wrapper's CLI resolution.
       - name: Run gate tests
-        run: node --test scripts/gate.test.mjs
+        run: node --test scripts/gate.test.mjs scripts/host-guard.test.mjs
 
       # `pnpm test` only covers packages/** and adapters/**, so the release
       # tooling in scripts/ would otherwise ship untested. These guard the
