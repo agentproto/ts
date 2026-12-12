@@ -77,3 +77,19 @@ export {
   memoryAllowlist,
   systemClock,
 } from "./memory.js"
+export {
+  AllAccountsRestingError,
+  DEFAULT_SWITCH,
+  NoEligibleAccountError,
+  chooseAccount,
+  decideSwitch,
+  rankAccounts,
+  rendezvousScore,
+} from "./choose.js"
+export type {
+  Choice,
+  ChooseInput,
+  PinOutcome,
+  SwitchDecision,
+  SwitchInput,
+} from "./choose.js"
