@@ -44,7 +44,7 @@ import {
   type PairingChannelContext,
   type PairingChannelHandle,
   type PairingRegistry,
-} from "../pairing-registry.js"
+} from "../devices/pairing-registry.js"
 import { connect, flush, type Middleware } from "./frame-harness.js"
 
 /** Stub the daemon's HTTP upstream: every forwarded request returns a canned

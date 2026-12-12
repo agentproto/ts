@@ -1,0 +1,14 @@
+{
+  "$comment": "Lot D2: the tunnel, device and pairing cluster of packages/runtime/src moves into tunnels/ and devices/. device-sandbox-bridge.ts belongs to the sandbox lot and is left out on purpose. Regenerate from a fresh main with: node scripts/runtime-move.mjs --spec scripts/runtime-moves/d2-tunnels-devices.json --docs --from origin/main --branch <name> --commit \"<message>\", then lower the baselines it changes (see the PR body).",
+  "package": "packages/runtime",
+  "moves": [
+    { "glob": "tunnel-*.ts", "to": "tunnels/", "stripPrefix": "tunnel-" },
+    { "from": "app-tunnel-tools.ts", "to": "tunnels/app-tools.ts" },
+    { "from": "cloudflare-tunnel-engine.ts", "to": "tunnels/cloudflare-engine.ts" },
+    { "glob": "device-access*.ts", "to": "devices/", "stripPrefix": "device-" },
+    { "from": "device-mirror.ts", "to": "devices/mirror.ts" },
+    { "from": "device-registry.ts", "to": "devices/registry.ts" },
+    { "from": "device-tools.ts", "to": "devices/tools.ts" },
+    { "glob": "pairing-*.ts", "to": "devices/" }
+  ]
+}

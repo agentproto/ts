@@ -28,12 +28,12 @@ import { createHash } from "node:crypto"
 
 import type { AppService, AppServiceExpose } from "@agentproto/app"
 
-import { resolveRegisteredTunnelConfig } from "./app-tunnel-tools.js"
+import { resolveRegisteredTunnelConfig } from "./tunnels/app-tools.js"
 import { parseManagedZones } from "./remote-providers/cloudflare-managed-config.js"
 import { CLOUDFLARE_MANAGED_SLUG } from "./remote-providers/cloudflare-managed.js"
 import { CLOUDFLARE_PROVISIONED_SLUG } from "./remote-providers/cloudflare-provisioned.js"
 import { builtinProviderCapabilities, normalizeProviderSlug } from "./remote-providers/registry.js"
-import type { TunnelDescriptor, TunnelRegistry, TunnelStatus } from "./tunnel-registry.js"
+import type { TunnelDescriptor, TunnelRegistry, TunnelStatus } from "./tunnels/registry.js"
 
 /** Env var carrying the public origin to an exposed service's process. */
 export const APP_SERVICE_PUBLIC_URL_ENV = "AGENTPROTO_PUBLIC_URL"

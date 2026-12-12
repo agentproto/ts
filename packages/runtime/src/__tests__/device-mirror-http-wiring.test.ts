@@ -13,7 +13,7 @@ import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import type { ForwardHttpRequest, ForwardHttpResponse, HostRegistry } from "../host-registry.js"
-import type { PairingRegistry } from "../pairing-registry.js"
+import type { PairingRegistry } from "../devices/pairing-registry.js"
 import type { SessionsRegistry } from "../sessions.js"
 
 function freePort(): Promise<number> {

@@ -19,9 +19,9 @@ import { createAppRegistry, type AppRegistry } from "../app-registry.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { DeviceAccessStore, setDeviceAccessStoreForTests } from "../device-access.js"
-import { createDeviceRegistry } from "../device-registry.js"
-import type { PairingRegistry } from "../pairing-registry.js"
+import { DeviceAccessStore, setDeviceAccessStoreForTests } from "../devices/access.js"
+import { createDeviceRegistry } from "../devices/registry.js"
+import type { PairingRegistry } from "../devices/pairing-registry.js"
 
 const FWD = { "x-forwarded-for": "203.0.113.9" }
 const DAEMON_BEARER = "daemon-bearer-secret"

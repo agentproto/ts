@@ -17,7 +17,7 @@ import {
   mirrorCursorForSession,
   hostRecordToMirrorRecord,
   seedWalkForTranscript,
-} from "../device-mirror.js"
+} from "../devices/mirror.js"
 import type {
   ForwardHttpRequest,
   ForwardHttpResponse,

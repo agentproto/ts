@@ -1,7 +1,7 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `pairing-tools.ts` (every tool claim), `pairing-registry.ts`,
+ * Sources: `devices/pairing-tools.ts` (every tool claim), `devices/pairing-registry.ts`,
  * `tool-profiles.ts` (profile), `docs/cli/verbs/pair.md` (CLI).
  */
 export const pairingToolDoc = defineToolFamilyDoc({

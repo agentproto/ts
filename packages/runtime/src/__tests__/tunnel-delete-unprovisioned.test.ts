@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { TunnelRegistry, type TunnelDescriptor } from "../tunnel-registry.js"
+import { TunnelRegistry, type TunnelDescriptor } from "../tunnels/registry.js"
 import { cloudflareProvisionedTunnelProvider } from "../remote-providers/cloudflare-provisioned.js"
 import type { FetchLike } from "../remote-providers/cloudflare-api.js"
 

@@ -14,8 +14,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { registerTunnelTools } from "../tunnel-tools.js"
-import { TunnelRegistry } from "../tunnel-registry.js"
+import { registerTunnelTools } from "../tunnels/tools.js"
+import { TunnelRegistry } from "../tunnels/registry.js"
 import type { RemoteProvider } from "../remote-providers/types.js"
 
 function descriptor(id: string, label: string) {

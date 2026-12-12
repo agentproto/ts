@@ -145,8 +145,8 @@ import {
 } from "./permissions.js"
 import { createWorkspaceOfCwd, warnPeerUnverified } from "./workspace-binding.js"
 import type { WorkspaceBrains } from "./memory/workspace-brains.js"
-import type { TunnelRegistry } from "./tunnel-registry.js"
-import { setupTunnelProvider, tunnelLogin, tunnelLoginState } from "./tunnel-adapters.js"
+import type { TunnelRegistry } from "./tunnels/registry.js"
+import { setupTunnelProvider, tunnelLogin, tunnelLoginState } from "./tunnels/adapters.js"
 import { mintSentinelId, type SentinelStore } from "@agentproto/sentinel"
 import {
   deliveryPreferenceFor,
@@ -211,17 +211,17 @@ import type { CancelTombstoneStore } from "@agentproto/sentinel"
 import type { SentinelDeliveryStatus } from "@agentproto/sentinel"
 import type { LlmEndpointRegistry } from "./llm-endpoint-registry.js"
 import type { RemoteController, EnableInput } from "./remote-controller.js"
-import type { PairingRegistry } from "./pairing-registry.js"
+import type { PairingRegistry } from "./devices/pairing-registry.js"
 import type { HostRegistry, ForwardHttpResponse } from "./host-registry.js"
 import type { JoinTokenRegistry } from "./join-token-registry.js"
-import { createDeviceRegistry, promptDeviceSession, type DevicePromptSessionsLike } from "./device-registry.js"
-import { getDeviceAccessStore, extractDeviceToken } from "./device-access.js"
+import { createDeviceRegistry, promptDeviceSession, type DevicePromptSessionsLike } from "./devices/registry.js"
+import { getDeviceAccessStore, extractDeviceToken } from "./devices/access.js"
 import {
   deviceMaySessionRead,
   deviceRoute,
   deviceToolCallAuth,
   handleDeviceRoute,
-} from "./device-access-http.js"
+} from "./devices/access-http.js"
 import { createReconnectLogGate } from "./reconnect-log-gate.js"
 import type { WorkflowRunner, WorkflowStage } from "./workflow-runner.js"
 import type { AppRegistry } from "./app-registry.js"

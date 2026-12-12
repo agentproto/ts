@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { EDGE_CONNECTING } from "../remote-providers/cloudflared-runner.js"
-import { TunnelRegistry } from "../tunnel-registry.js"
+import { TunnelRegistry } from "../tunnels/registry.js"
 import type {
   ProviderStartOptions,
   RemoteProvider,

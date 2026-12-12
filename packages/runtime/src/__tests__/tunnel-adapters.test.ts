@@ -14,7 +14,7 @@ import {
   type TunnelAdapterInfo,
   type TunnelNamedCreds,
   type TunnelProviderCreds,
-} from "../tunnel-adapters.js"
+} from "../tunnels/adapters.js"
 import type { AdapterEntry } from "@agentproto/provider-kit"
 import { quickTunnelProvider } from "../remote-providers/quick.js"
 import { namedTunnelProvider } from "../remote-providers/named.js"
@@ -656,7 +656,7 @@ describe("tunnelLogin", () => {
   })
 
   it("errors for providers without a login, and when unconfigured", async () => {
-    const { tunnelLogin } = await import("../tunnel-adapters.js")
+    const { tunnelLogin } = await import("../tunnels/adapters.js")
     expect(await tunnelLogin("cloudflare-named", { home })).toEqual({ error: "provider 'cloudflare-named' has no login" })
     expect(await tunnelLogin("cloudflare-provisioned", { home })).toMatchObject({ error: /not configured/ })
   })
@@ -689,7 +689,7 @@ describe("tunnelLogin", () => {
     await new Promise<void>(r => idp.listen(0, "127.0.0.1", () => r()))
     try {
       const base = `http://127.0.0.1:${(idp.address() as { port: number }).port}`
-      const { tunnelLogin } = await import("../tunnel-adapters.js")
+      const { tunnelLogin } = await import("../tunnels/adapters.js")
       await makeTunnelCredsStore(home).write("cloudflare-provisioned", {
         provisionerUrl: "http://127.0.0.1:1",
         oidcIssuer: base,
@@ -722,7 +722,7 @@ describe("setupTunnelProvider / tunnelLoginState (HTTP-facing helpers)", () => {
   })
 
   it("setup validates, stores 0600 and never echoes; state never starts a login", async () => {
-    const { setupTunnelProvider, tunnelLoginState } = await import("../tunnel-adapters.js")
+    const { setupTunnelProvider, tunnelLoginState } = await import("../tunnels/adapters.js")
     const bad = await setupTunnelProvider(
       "cloudflare-provisioned",
       { provisionerUrl: "http://api.example.com", oidcIssuer: "https://auth.example.com", oidcClientId: "c" },

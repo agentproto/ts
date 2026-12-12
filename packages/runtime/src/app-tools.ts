@@ -21,7 +21,7 @@
 
 import { resolveInstalledAppId } from "@agentproto/apps"
 import { agentprotoHome, expandHomePath } from "./agentproto-home.js"
-import { getDeviceAccessStore } from "./device-access.js"
+import { getDeviceAccessStore } from "./devices/access.js"
 import { existsSync } from "node:fs"
 import { cp, mkdir, readFile, readdir, stat } from "node:fs/promises"
 

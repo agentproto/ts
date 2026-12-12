@@ -49,7 +49,7 @@ import {
 } from "@agentproto/secrets/pairing/browser"
 import { generateIdentity, type DaemonIdentity } from "@agentproto/secrets/identity"
 import { createRendezvousServer, type RendezvousServer } from "@agentproto/rendezvous"
-import { createPairingRegistry, type PairingRegistry } from "../pairing-registry.js"
+import { createPairingRegistry, type PairingRegistry } from "../devices/pairing-registry.js"
 
 const CHUNKS = 400
 

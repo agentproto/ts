@@ -1311,17 +1311,17 @@ export type {
 export { collectSessionReportInputs, buildSessionReportFromRegistry } from "./session-report-service.js"
 import { RemoteController } from "./remote-controller.js"
 import { registerRemoteTools } from "./remote-tools.js"
-import { registerPairingTools } from "./pairing-tools.js"
-import type { PairingRegistry } from "./pairing-registry.js"
+import { registerPairingTools } from "./devices/pairing-tools.js"
+import type { PairingRegistry } from "./devices/pairing-registry.js"
 import type { HostRegistry } from "./host-registry.js"
 import { createDeviceSandboxProvider } from "./sandbox/providers/device.js"
 import type { SandboxProviderHandle } from "./sandbox/providers/types.js"
 import type { JoinTokenRegistry } from "./join-token-registry.js"
-import { createDeviceRegistry, type DevicePromptSessionsLike } from "./device-registry.js"
-import { getDeviceAccessStore } from "./device-access.js"
-import { createTelegramLinkSender, registerDeviceAccessTools } from "./device-access-tools.js"
-import { registerDeviceTools } from "./device-tools.js"
-import { syncDeviceMirror } from "./device-mirror.js"
+import { createDeviceRegistry, type DevicePromptSessionsLike } from "./devices/registry.js"
+import { getDeviceAccessStore } from "./devices/access.js"
+import { createTelegramLinkSender, registerDeviceAccessTools } from "./devices/access-tools.js"
+import { registerDeviceTools } from "./devices/tools.js"
+import { syncDeviceMirror } from "./devices/mirror.js"
 import { registerDaemonHealthTools } from "./daemon-health-tools.js"
 import { registerCatalogDiffTool } from "./catalog-diff-tool.js"
 import { registerQuotaStatusTool } from "./quota-status-tool.js"
@@ -1338,9 +1338,9 @@ import {
 import { respawnMemoryProjection } from "./memory/digest.js"
 import { buildRouteAwareLaunchConfig } from "./launch-config.js"
 import { registerToolHelpTool } from "./tool-help-mcp.js"
-import { TunnelRegistry } from "./tunnel-registry.js"
-import { registerTunnelTools } from "./tunnel-tools.js"
-import { registerAppTunnelTools } from "./app-tunnel-tools.js"
+import { TunnelRegistry } from "./tunnels/registry.js"
+import { registerTunnelTools } from "./tunnels/tools.js"
+import { registerAppTunnelTools } from "./tunnels/app-tools.js"
 import { createTunnelRegistryExposer } from "./app-service-expose.js"
 import { stopAllOnDemandServices } from "./app-service-on-demand.js"
 import { LlmEndpointRegistry } from "./llm-endpoint-registry.js"
@@ -1349,7 +1349,7 @@ import { registerBuiltinRoutes } from "./builtin-routes.js"
 import {
   registerTunnelAdapterTools,
   makeTunnelCredsStore,
-} from "./tunnel-adapters.js"
+} from "./tunnels/adapters.js"
 import { registerVoiceBillingTools } from "./voice-billing-adapters.js"
 import {
   registerSentinelAdapterTools,
@@ -1378,11 +1378,11 @@ export type { ConversationStore, ConversationMeta, ConversationTurn } from "./co
 export type { HeartbeatRunner, BuildHeartbeatAgent, HeartbeatAgent } from "./heartbeat.js"
 export type { RuntimeEvent, RuntimeEvents } from "./events.js"
 export type { WorkspaceFs } from "./workspace-fs.js"
-export type { TunnelDescriptor, TunnelStatus, TunnelProvider } from "./tunnel-registry.js"
+export type { TunnelDescriptor, TunnelStatus, TunnelProvider } from "./tunnels/registry.js"
 export type { TunnelHealth, TunnelHealthState } from "./remote-providers/types.js"
 export { TunnelStartAbortedError } from "./remote-providers/types.js"
-export { buildSessionLink } from "./tunnel-links.js"
-export type { AppTunnelResult } from "./app-tunnel-tools.js"
+export { buildSessionLink } from "./tunnels/links.js"
+export type { AppTunnelResult } from "./tunnels/app-tools.js"
 // Session-follow (wake a session on other sessions' events).
 export {
   createSessionFollowStore,
@@ -1578,8 +1578,8 @@ export {
   type PairingChannelMode,
   type CreatedOffer,
   type CreateOfferInput,
-} from "./pairing-registry.js"
-export { registerPairingTools, type RegisterPairingToolsOptions } from "./pairing-tools.js"
+} from "./devices/pairing-registry.js"
+export { registerPairingTools, type RegisterPairingToolsOptions } from "./devices/pairing-tools.js"
 export {
   createHostRegistry,
   HOSTS_VERSION,
@@ -1615,8 +1615,8 @@ export {
   type PromptHostSessionInput,
   type PromptHostSessionResult,
   type DevicePromptSessionsLike,
-} from "./device-registry.js"
-export { registerDeviceTools, type RegisterDeviceToolsOptions } from "./device-tools.js"
+} from "./devices/registry.js"
+export { registerDeviceTools, type RegisterDeviceToolsOptions } from "./devices/tools.js"
 export {
   syncDeviceMirror,
   fetchHostTurns,
@@ -1627,7 +1627,7 @@ export {
   type FetchHostTurnsResult,
   type HostEventRecord,
   type DeviceMirrorTarget,
-} from "./device-mirror.js"
+} from "./devices/mirror.js"
 export {
   createReconnectLogGate,
   type ReconnectLogGate,

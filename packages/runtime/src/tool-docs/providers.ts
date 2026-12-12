@@ -2,7 +2,7 @@ import { defineToolFamilyDoc } from "./types.js"
 
 /**
  * Sources: `voice-billing-adapters.ts` (voice, billing), `sandbox-adapters.ts`,
- * `tunnel-adapters.ts`, `eval-reporter-tools.ts`, `preset-tools.ts`
+ * `tunnels/adapters.ts`, `eval-reporter-tools.ts`, `preset-tools.ts`
  * (provider presets), `@agentproto/provider-kit` `family.ts` and
  * `mcp-tools.ts` (list and setup factories). `list_sentinel_adapters` and
  * `setup_sentinel_provider` are documented with the sentinel family.

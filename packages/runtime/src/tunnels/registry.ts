@@ -20,15 +20,15 @@
  * sessions.ts).
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { randomUUID } from "node:crypto"
 import { chmodSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs"
 import { mkdir } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { homedir } from "node:os"
-import { CLOUDFLARE_NAMED_SLUG } from "./remote-providers/named.js"
-import { CLOUDFLARE_MANAGED_SLUG } from "./remote-providers/cloudflare-managed.js"
-import { CLOUDFLARE_PROVISIONED_SLUG } from "./remote-providers/cloudflare-provisioned.js"
+import { CLOUDFLARE_NAMED_SLUG } from "../remote-providers/named.js"
+import { CLOUDFLARE_MANAGED_SLUG } from "../remote-providers/cloudflare-managed.js"
+import { CLOUDFLARE_PROVISIONED_SLUG } from "../remote-providers/cloudflare-provisioned.js"
 
 /** Providers whose descriptor tracks a `hostnames` list (swap-capable). */
 const HOSTNAME_LIST_SLUGS = new Set([CLOUDFLARE_MANAGED_SLUG, CLOUDFLARE_PROVISIONED_SLUG])
@@ -37,15 +37,15 @@ import {
   normalizeProviderSlug,
   builtinProviderCapabilities,
   type TunnelCreds,
-} from "./remote-providers/registry.js"
+} from "../remote-providers/registry.js"
 import {
   TunnelStartAbortedError,
   type RemoteProvider,
   type TunnelHealth,
   type TunnelConnector,
   type TunnelIdentity,
-} from "./remote-providers/types.js"
-import { createLinkGuard, parseTtlMs, type LinkGuard } from "./remote-providers/link-guard.js"
+} from "../remote-providers/types.js"
+import { createLinkGuard, parseTtlMs, type LinkGuard } from "../remote-providers/link-guard.js"
 
 export type TunnelStatus = "starting" | "active" | "stopped" | "error"
 

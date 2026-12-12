@@ -20,7 +20,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import type { TunnelDescriptor, TunnelRegistry } from "./tunnel-registry.js"
+import type { TunnelDescriptor, TunnelRegistry } from "./registry.js"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
 

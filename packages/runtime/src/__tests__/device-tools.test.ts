@@ -6,8 +6,8 @@
 
 import { describe, it, expect, vi } from "vitest"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { registerDeviceTools } from "../device-tools.js"
-import type { Device, DeviceRegistry } from "../device-registry.js"
+import { registerDeviceTools } from "../devices/tools.js"
+import type { Device, DeviceRegistry } from "../devices/registry.js"
 import type { ForwardHttpRequest, HostRegistry } from "../host-registry.js"
 import type { JoinTokenRegistry } from "../join-token-registry.js"
 

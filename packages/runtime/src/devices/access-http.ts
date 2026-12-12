@@ -14,14 +14,14 @@
  * is refused (nothing is ever approved by default).
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { existsSync, readFileSync } from "node:fs"
 import { hostname } from "node:os"
 import { join } from "node:path"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
-import type { ApprovalsEngine } from "./approvals/engine.js"
-import type { AppRegistry } from "./app-registry.js"
+import type { ApprovalsEngine } from "../approvals/engine.js"
+import type { AppRegistry } from "../app-registry.js"
 import {
   extractDeviceToken,
   getDeviceAccessStore,
@@ -29,7 +29,7 @@ import {
   type AccessDeviceInfo,
   type DeviceAccessStore,
   type DeviceGrant,
-} from "./device-access.js"
+} from "./access.js"
 
 export const DEVICE_PAIR_KIND = "device_pairing"
 /** The package the pairing page hands the code to (the hub shell). */

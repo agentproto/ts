@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { TunnelRegistry } from "../tunnel-registry.js"
+import { TunnelRegistry } from "../tunnels/registry.js"
 import type { RemoteProvider, TunnelConnector } from "../remote-providers/types.js"
 
 let tmp: string

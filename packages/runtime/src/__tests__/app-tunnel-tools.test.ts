@@ -13,8 +13,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { registerAppTunnelTools } from "../app-tunnel-tools.js"
-import { TunnelRegistry } from "../tunnel-registry.js"
+import { registerAppTunnelTools } from "../tunnels/app-tools.js"
+import { TunnelRegistry } from "../tunnels/registry.js"
 import type { RemoteProvider } from "../remote-providers/types.js"
 
 function mockProvider(id: string): RemoteProvider {

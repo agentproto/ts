@@ -5,8 +5,8 @@
  */
 
 import { describe, it, expect, vi } from "vitest"
-import { createDeviceRegistry } from "../device-registry.js"
-import type { PairingRecord, PairingRegistry } from "../pairing-registry.js"
+import { createDeviceRegistry } from "../devices/registry.js"
+import type { PairingRecord, PairingRegistry } from "../devices/pairing-registry.js"
 import type { HostRecord, HostRegistry } from "../host-registry.js"
 
 function fakeRegistry(

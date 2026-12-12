@@ -20,7 +20,7 @@ import { createServer } from "node:net"
 import type { AddressInfo } from "node:net"
 
 import { createGateway, type GatewayHandle } from "../index.js"
-import { TunnelRegistry } from "../tunnel-registry.js"
+import { TunnelRegistry } from "../tunnels/registry.js"
 import { TunnelStartAbortedError, type RemoteProvider } from "../remote-providers/types.js"
 
 let fakeHome = ""
