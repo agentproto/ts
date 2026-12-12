@@ -234,7 +234,6 @@ jobs:
       # skipped, they have nothing new to publish.
       - name: Check published files for local absolute paths
         run: |
-          node --test scripts/check-published-paths.test.mjs
           node scripts/check-published-paths.mjs
 
       # A published package may only import (JS or .d.ts) @agentproto/*
@@ -242,7 +241,6 @@ jobs:
       # (scripts/check-bundle-externals.mjs). Same build output as above.
       - name: Check bundle externals
         run: |
-          node --test scripts/check-bundle-externals.test.mjs
           node scripts/check-bundle-externals.mjs
 
       # Push events type-check every package through turbo, so a package whose
@@ -273,48 +271,6 @@ jobs:
       - name: Check CLI docs coverage (pretest)
         run: node scripts/agentflow/docs.mjs --check
 
-      # Guards the shard planner itself: a package missing from every shard
-      # would silently stop being tested.
-      - name: Run ci-test-shards tests
-        run: node --test scripts/ci-test-shards.test.mjs
-
-      # Guards the increment guard's prior-build lookup (waits for an
-      # in-flight build instead of rebuilding for a changeset-only commit).
-      - name: Run prior-build-status tests
-        run: node --test scripts/prior-build-status.test.mjs
-
-      # Guards scripts/gate.mjs: the machine-wide lock and the --affected
-      # narrowing that keep local gates from saturating the host.
-      - name: Run gate tests
-        run: node --test scripts/gate.test.mjs
-
-      # `pnpm test` only covers packages/** and adapters/**, so the release
-      # tooling in scripts/ would otherwise ship untested. These guard the
-      # @agentproto/cli@0.5.0 incident (a console trace published as a release
-      # body) and the model-invented release date behind it, plus an agent lane
-      # outliving its step (bounded-child: release run 44007187073).
-      - name: Run release-tooling tests
-        run: node --test scripts/release-notes.test.mjs scripts/version-pr-changelog.test.mjs scripts/lib/agent-lane.test.mjs scripts/lib/bounded-child.test.mjs scripts/list-unpublished-packages.test.mjs scripts/release-needed.test.mjs scripts/reparent-onto-remote.test.mjs scripts/npm-deprecate-internal.test.mjs scripts/npm-trust-setup.test.mjs scripts/release-workflow.test.mjs scripts/check-npm-oidc.test.mjs scripts/check-npm-published.test.mjs scripts/reconcile-release-tags.test.mjs
-
-      # Guards start-watchdog's flagging policy (scripts/start-watchdog.mjs),
-      # including the self-protection that keeps the escalation investigator it
-      # spawns from being killed by the next sweep. Lives outside
-      # packages/**/adapters/**, so `pnpm test` misses it.
-      - name: Run start-watchdog tests
-        run: node --test scripts/start-watchdog.test.mjs
-
-      # The npm token lock (scripts/npm-lock-tokens.mjs) is run by hand with
-      # 2FA, so CI only checks its logic: dry run by default, the commands it
-      # builds, and the gate that only locks trusted-published packages.
-      - name: Run npm token lock tests
-        run: node --test scripts/npm-lock-tokens.test.mjs
-
-      # The tier classification (scripts/gen-status.mjs) and the spec packages
-      # doc generator (scripts/gen-spec-packages-doc.mjs) live outside
-      # packages/**/adapters/**, so `pnpm test` misses their unit suites.
-      - name: Run package classification tests
-        run: node --test scripts/gen-status.test.mjs scripts/gen-spec-packages-doc.test.mjs
-
       # Guards the bootstrap installer's npm-prefix fallback (#2056): a
       # system Node (apt/dnf) leaves a root-owned npm global prefix and a
       # plain `npm i -g` dies with EACCES — install.sh must fall back to a
@@ -332,14 +288,12 @@ jobs:
       # the next `scaffold-aip` regen (PR #1235 incident class).
       - name: Check spec/codegen drift
         run: |
-          node --test scripts/check-spec-drift.test.mjs
           node scripts/check-spec-drift.mjs
 
       # Ratchet on packages/runtime/src: flat .ts file count and files over
       # 1500 lines can only go down (scripts/runtime-freeze-baseline.json).
       - name: Check runtime freeze
         run: |
-          node --test scripts/check-runtime-freeze.test.mjs
           node scripts/check-runtime-freeze.mjs
 
       # This repository is public: no private product or repository name may
@@ -347,14 +301,12 @@ jobs:
       # listed in scripts/private-names.json.
       - name: Check private names
         run: |
-          node --test scripts/check-private-names.test.mjs
           node scripts/check-private-names.mjs
 
       # A public package may not depend (dependencies / optional / peer) on a
       # private one: npm could not install it. Bundle it instead.
       - name: Check public packages depend only on public ones
         run: |
-          node --test scripts/lib/bundle-owners.test.mjs
           node scripts/check-public-deps.mjs
 
       # Import-cycle ratchet of packages/runtime/src (TypeScript parser, value
@@ -363,7 +315,6 @@ jobs:
       # codemod (scripts/runtime-move.mjs) that keeps that baseline in step.
       - name: Check runtime import cycles
         run: |
-          node --test scripts/check-runtime-cycles.test.mjs scripts/runtime-move.test.mjs
           node scripts/check-runtime-cycles.mjs
 
       # Guard the vendored copy of the AIP JSON Schemas (specs/resources/)
@@ -395,7 +346,6 @@ jobs:
 
       - name: Check vendored spec drift
         run: |
-          node --test scripts/sync-specs.test.mjs
           node scripts/sync-specs.mjs --check --source .canonical-specs/specs/resources
 
       # AIP-70 names: compare packages, SPEC_NAME/SPEC_ID constants and define
@@ -404,7 +354,6 @@ jobs:
       # AIP-70; the script then prints one skipped line and exits 0.
       - name: Check canonical names (AIP-70)
         run: |
-          node --test scripts/check-names.test.mjs
           node scripts/check-names.mjs --names .canonical-specs/specs/names.json
 
       # specs/resources is schema-only by design (see sync-specs.mjs's
@@ -416,7 +365,6 @@ jobs:
       # "no AIP ..."/"AIP ... yet" comment so a human re-checks it every run.
       - name: Check AIP references
         run: |
-          node --test scripts/check-aip-refs.test.mjs
           node scripts/check-aip-refs.mjs --source .canonical-specs
 
       # Code references cited in AGENTS.md and the agent recipes must resolve
@@ -434,99 +382,18 @@ jobs:
       - name: Check template sync drift
         run: node scripts/sync-templates.mjs --check
 
-      - name: Run sync-templates tests
-        run: node --test scripts/sync-templates.test.mjs
-
       # Push sites have one owner: scripts/agentflow/bot-push.mjs (CAS through
       # @agentproto/git-cas). A new raw push in a workflow bypasses the
       # head_moved park path, so fail unless the workflow is explicitly
       # allowlisted (release.yml only).
       - name: Check for direct push sites
         run: |
-          node --test scripts/check-bot-push.test.mjs
           node scripts/check-bot-push.mjs
-
-      # Guards refresh-template.mjs's publish/proof flow — the dev --latest
-      # and stable --pin channels (pins, guards, recorded proofs) ship
-      # untested otherwise. Zero-credential: fake git/npm/e2b binaries.
-      - name: Run refresh-template tests
-        run: node --test scripts/refresh-template.test.mjs
-
-      # Guards docs-check.mjs's PreToolUse path-confinement guard — an
-      # unattended `bypassPermissions` SDK run that reads/edits doc files is
-      # otherwise not sandboxed to the repo root (verified live: a run read
-      # files well outside its repo). See scripts/lib/path-confine.mjs.
-      - name: Run docs-check confinement tests
-        run: node --test scripts/path-confine.test.mjs
-
-      # Guards the cli-docs coverage detector (scripts/agentflow/docs.mjs) that
-      # gates `pnpm test` via pretest — the verb-set parse + stale-version regex
-      # ship untested otherwise, and a silent-empty parse would neuter the gate.
-      - name: Run cli-docs coverage tests
-        run: node --test scripts/agentflow/docs.test.mjs
-
-      # Guards gatherDiff's origin/main fetch (the local pre-push review's
-      # diff source) — a stale local ref made a real review pick up 13
-      # files (12 already-merged-elsewhere, unrelated) instead of the 1
-      # file actually changed. Reproduced live, fixed by fetching fresh
-      # before diffing.
-      - name: Run agentflow review-primitive tests
-        run: node --test scripts/agentflow/primitives/review.test.mjs
-
-      # Guards check-changesets' name-resolution + --fix auto-heal (the reviewer
-      # writes changesets by guessing the package name; --fix corrects an
-      # unambiguous scope↔dash near-miss before it lands).
-      - name: Run changeset-check tests
-        run: node --test scripts/check-changesets.test.mjs scripts/check-changeset-coverage.test.mjs scripts/list-changed-packages.test.mjs scripts/list-published-changes.test.mjs scripts/changeset-present.test.mjs
-
-      # Guards the weekly adapter pin freshness report, including the
-      # indeterminate decision when a registry lookup fails.
-      - name: Run adapter pin check tests
-        run: node --test scripts/check-adapter-pins.test.mjs scripts/bump-adapter-pins.test.mjs scripts/adapter-pin-smoke.test.mjs
 
       # The sandbox-agent + gh_open_pr tests import the built git-cas dist
       # (CAS push command rendering and casPush itself).
       - name: Build git-cas for entry tests
         run: pnpm install --frozen-lockfile --filter @agentproto/git-cas... && pnpm --filter @agentproto/git-cas build
-
-      # Guards the pr-review workflow's placement switch (host/sandbox/local
-      # prompt branches in entry.mjs) and the shared CAS push prompts: a
-      # `pnpm test`-only gate would miss these files entirely (they live outside
-      # packages/**/adapters/**).
-      # Guards the pr-review / review-gate split (the reviewer never polls the
-      # build; "Agentic review" waits for it through `needs`).
-      - name: Run review-gate workflow tests
-        run: node --test scripts/review-gate-workflow.test.mjs scripts/review-status-workflow.test.mjs
-
-      - name: Run pr-review entry tests
-        run: node --test .github/agentproto-workflows/pr-review/entry.test.mjs .github/agentproto-workflows/pr-review-supervised/entry.test.mjs .github/agentproto-workflows/pr-review-supervised/default-inputs.test.mjs .github/agentproto-workflows/lib/sandbox-agent.test.mjs .github/actions/agentproto-run/crash-signals.test.mjs .github/actions/agentproto-run/credential-rotation.test.mjs scripts/lib/tools.test.mjs scripts/workflow-env.test.mjs
-
-      # Guards the CI artifact ledger — the pure record/marker/select helpers
-      # the delivery helper, the agentproto-run driver, and both stamp scripts
-      # share. Lives outside packages/**/adapters/**, so `pnpm test` misses it.
-      - name: Run artifact-ledger tests
-        run: node --test scripts/lib/artifact-ledger.test.mjs .github/agentproto-workflows/lib/deliver-artifact.test.mjs .github/agentproto-workflows/lib/reconcile-review-state.test.mjs
-
-      # Guards the shared local-daemon MCP contract (scripts/lib/daemon-mcp.mjs)
-      # the `review.mjs --engine daemon` gate drives (token read, connect,
-      # workflow_run_file → poll → terminal-status/error surfacing, session
-      # tail read) and the engine "daemon" config wiring. Lives outside
-      # packages/**/adapters/**, so `pnpm test` misses it.
-      - name: Run daemon-mcp and agentflow config tests
-        run: node --test scripts/lib/daemon-mcp.test.mjs scripts/agentflow/config.test.mjs
-
-      - name: Run agentflow llm engine tests
-        run: node --test scripts/agentflow/llm.test.mjs
-
-      # Guards the two blind spots that made PR #1297's review job fail with no
-      # usable diagnostics: the agentproto-run driver's poll heartbeat
-      # (workflow-progress.mjs — the driver logged nothing for 15 minutes before
-      # timing out), and the legacy reviewer loop's `stop_reason: "max_tokens"`
-      # handling (agent-core.mjs — a truncated turn read as "the model is done"
-      # and the mandatory gh_pr_review call was silently never made). Both live
-      # outside packages/**/adapters/**, so `pnpm test` misses them.
-      - name: Run reviewer-loop and workflow-progress tests
-        run: node --test scripts/lib/agent-core.test.mjs scripts/lib/workflow-progress.test.mjs
 
       # `changeset version` only runs on main, after the merge, and hard-errors
       # on a package name that isn't in the workspace — so one bad changeset
@@ -539,6 +406,24 @@ jobs:
       # only a genuinely-unknown name reaches this hard gate.
       - name: Validate changeset package names
         run: node scripts/check-changesets.mjs
+
+      # Every script test is discovered by glob, so a new *.test.mjs can no longer
+      # be forgotten (a hand-kept file list had dropped nine). These live outside
+      # packages/**/adapters/**, so `pnpm test` misses them.
+      # scripts/ci-test-discovery.test.mjs fails if a test file is not matched here
+      # or by a workflow of its own.
+      # scripts/lib/provenance-footer.mjs re-exports the runtime's built
+      # pr-provenance.mjs; an affected-only build skips runtime when it did not
+      # change, so build it here (a turbo cache hit when already built).
+      - name: Build runtime for script tests
+        run: pnpm exec turbo run build --filter=@agentproto/runtime
+        env:
+          TURBO_API: https://turbo-cache.agentik.net
+          TURBO_TEAM: agentproto-ts
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+
+      - name: Run script and workflow tests
+        run: node --test "scripts/**/*.test.mjs" ".github/**/*.test.mjs"
 
   test:
     name: Tests (${{ matrix.shard }}/5)
@@ -823,7 +708,6 @@ jobs:
       - name: Check type bypass baseline
         if: ${{ !cancelled() }}
         run: |
-          node --test scripts/check-type-bypass.test.mjs
           node scripts/check-type-bypass.mjs
 
       - name: Check for changeset
