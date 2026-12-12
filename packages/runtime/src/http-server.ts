@@ -583,9 +583,27 @@ const DEFAULT_ALLOWED_ORIGINS: readonly string[] = [
  * scheme — so it isn't and shouldn't be covered by this default; a web/remote
  * embed would need an explicit, narrower origin via `RuntimeHttpServerOptions
  * .frameAncestors` instead of widening this list.
+ * The one deliberate exception is Telegram Web (`web`, `webk`, `webz`
+ * `.telegram.org`): an ordinary web origin, but the only place a Telegram
+ * Mini App button (approval and session links) can render the page in a
+ * browser. Residual risk, accepted: a compromise of Telegram Web itself could
+ * frame (clickjack) these pages, which the scheme-only default did not allow;
+ * actions still need a link token or the bearer. The list is additive-only,
+ * so an install that never uses Telegram Web cannot narrow it back.
  * Extra sources are additive via `RuntimeHttpServerOptions.frameAncestors`.
  */
-const DEFAULT_FRAME_ANCESTORS: readonly string[] = ["vscode-webview:", "vscode-file:"]
+const DEFAULT_FRAME_ANCESTORS: readonly string[] = [
+  "vscode-webview:",
+  "vscode-file:",
+  // Telegram Web (K and A clients) mounts a Mini App in an iframe of its own
+  // origin; without these a `web_app` button (approval / session links)
+  // opened there shows "refused to connect". The origins are Telegram's
+  // own — a hostile page cannot present them — and the page they embed is
+  // the static shell: every action still needs a link token or the bearer.
+  "https://web.telegram.org",
+  "https://webk.telegram.org",
+  "https://webz.telegram.org",
+]
 
 /**
  * Request headers whose mere presence proves a proxy/tunnel forwarded the

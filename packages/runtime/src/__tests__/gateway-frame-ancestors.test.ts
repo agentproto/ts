@@ -26,7 +26,7 @@ function freePort(): Promise<number> {
   })
 }
 
-const DEFAULT_CSP = "frame-ancestors 'self' vscode-webview: vscode-file:"
+const DEFAULT_CSP = "frame-ancestors 'self' vscode-webview: vscode-file: https://web.telegram.org https://webk.telegram.org https://webz.telegram.org"
 
 let home = ""
 let gateway: GatewayHandle | undefined
@@ -62,11 +62,11 @@ async function boot(frameAncestors?: readonly string[]): Promise<string> {
 
 describe("createGateway frameAncestors", { timeout: 60_000 }, () => {
   it("adds the configured origins to the app page frame-ancestors and sends no x-frame-options", async () => {
-    const url = await boot(["https://web.telegram.org"])
+    const url = await boot(["https://embed.example.com"])
     const res = await fetch(url)
     expect(res.status).toBe(200)
     expect(res.headers.get("content-security-policy")).toBe(
-      `${DEFAULT_CSP} https://web.telegram.org`,
+      `${DEFAULT_CSP} https://embed.example.com`,
     )
     expect(res.headers.get("x-frame-options")).toBeNull()
   })

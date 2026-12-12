@@ -71,7 +71,8 @@ export function requestHttpBaseUrl(req: IncomingMessage): string {
  *  spelling and any tunnel prefix in the document URL).
  *
  *  Default posture is `frame-ancestors 'self' <frameAncestors>` (defaulting
- *  to `vscode-webview:` and `vscode-file:` — see `DEFAULT_FRAME_ANCESTORS`):
+ *  to `vscode-webview:`, `vscode-file:` and the Telegram Web origins — see
+ *  `DEFAULT_FRAME_ANCESTORS`):
  *  standalone means a top-level tab, so embedding is refused by default
  *  EXCEPT from sources that are structurally unforgeable by a hostile web
  *  page. `'self'` covers the daemon framing its own UI; `vscode-webview:`
@@ -83,6 +84,9 @@ export function requestHttpBaseUrl(req: IncomingMessage): string {
  *  scheme only the Electron host process can register. That still closes
  *  the drive-by this header exists for: a hostile *web* page iframing the
  *  UI to drive its `tool-call` bridge cannot present any of these sources.
+ *  Caveat: the Telegram Web origins are ordinary web origins, not schemes, so
+ *  a compromised Telegram Web could frame the page; see the
+ *  `DEFAULT_FRAME_ANCESTORS` note in `http-server.ts` for the accepted risk.
  *  `x-frame-options` has no allowlist syntax beyond
  *  `SAMEORIGIN`/`DENY` — it cannot express "self or this one scheme" — so
  *  it is only emitted (as `SAMEORIGIN`) when `frameAncestors` is empty and
