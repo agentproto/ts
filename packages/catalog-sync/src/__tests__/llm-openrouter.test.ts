@@ -58,6 +58,8 @@ describe("llm:openrouter generator", () => {
     expect(src).toContain('"anthropic/claude-haiku-4.5":')
     expect(src).toContain("cacheReadMultiplier: 0.1")
     expect(src).toContain("cacheWriteMultiplier: 1.25")
+    // The 1-hour write rate (input_cache_write_1h) is emitted next to it.
+    expect(src).toContain("cacheWrite1hMultiplier: 2")
     // And one WITHOUT cache fields (DeepSeek — no cache_read/cache_write).
     expect(src).toContain('"deepseek/deepseek-chat":')
 

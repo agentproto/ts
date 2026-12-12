@@ -43,6 +43,8 @@ export type CostUsage =
       outputTokens: number
       cacheReadInputTokens?: number
       cacheCreationInputTokens?: number
+      /** 1-hour cache writes, counted apart from `cacheCreationInputTokens`. */
+      cacheCreation1hInputTokens?: number
     }
   | { kind: "image"; numOutputs?: number }
   | {
@@ -142,6 +144,7 @@ export function calculateCost(
       outputTokens: usage.outputTokens,
       cacheReadInputTokens: usage.cacheReadInputTokens,
       cacheCreationInputTokens: usage.cacheCreationInputTokens,
+      cacheCreation1hInputTokens: usage.cacheCreation1hInputTokens,
     })
     const resolved = getModel(modelId)
     const canonicalId =
@@ -363,6 +366,7 @@ export function calculateLLMCost(
     outputTokens: number
     cacheReadInputTokens?: number
     cacheCreationInputTokens?: number
+    cacheCreation1hInputTokens?: number
   },
   opts?: CalculateCostOptions
 ): CostResult {

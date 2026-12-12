@@ -217,6 +217,9 @@ async function main() {
       inputCacheWrite: model.pricing.input_cache_write
         ? parseFloat(model.pricing.input_cache_write)
         : undefined,
+      inputCacheWrite1h: model.pricing.input_cache_write_1h
+        ? parseFloat(model.pricing.input_cache_write_1h)
+        : undefined,
       tiers: promptLengthTiers(model.pricing),
     }
   }
@@ -270,6 +273,14 @@ async function main() {
         }
       }
 
+      // Derive cacheWrite1hMultiplier from input_cache_write_1h / prompt ratio
+      if (orEntry.inputCacheWrite1h !== undefined && orEntry.promptPerToken > 0) {
+        const ratio = orEntry.inputCacheWrite1h / orEntry.promptPerToken
+        if (Number.isFinite(ratio)) {
+          entry.cacheWrite1hMultiplier = round6(ratio)
+        }
+      }
+
       if (orEntry.tiers) entry.tiers = orEntry.tiers
 
       entries.push(entry)
@@ -315,6 +326,9 @@ async function main() {
       }
       if (e.cacheWriteMultiplier !== undefined) {
         extraParts.push(`cacheWriteMultiplier: ${e.cacheWriteMultiplier}`)
+      }
+      if (e.cacheWrite1hMultiplier !== undefined) {
+        extraParts.push(`cacheWrite1hMultiplier: ${e.cacheWrite1hMultiplier}`)
       }
       if (e.tiers) {
         extraParts.push(serializeTiers(e.tiers))

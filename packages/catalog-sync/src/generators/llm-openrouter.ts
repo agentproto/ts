@@ -44,6 +44,7 @@ const PricingSchema = z
     completion: z.string().optional(),
     input_cache_read: z.string().optional(),
     input_cache_write: z.string().optional(),
+    input_cache_write_1h: z.string().optional(),
   })
   .passthrough()
 
@@ -76,6 +77,7 @@ interface LLMPricingEntry {
   outputPer1M: number
   cacheReadMultiplier?: number
   cacheWriteMultiplier?: number
+  cacheWrite1hMultiplier?: number
   /** Prompt-length tiers from `pricing.overrides`. See `../sources/openrouter-prompt-tiers.mjs`. */
   tiers?: PromptLengthTier[]
   /** ISO date this id was first seen by a sync run. See `../added-at.ts`. */
@@ -123,6 +125,9 @@ function serializeEntry(e: LLMPricingEntry): string {
   }
   if (e.cacheWriteMultiplier !== undefined) {
     fields.push(`cacheWriteMultiplier: ${fmt(e.cacheWriteMultiplier)}`)
+  }
+  if (e.cacheWrite1hMultiplier !== undefined) {
+    fields.push(`cacheWrite1hMultiplier: ${fmt(e.cacheWrite1hMultiplier)}`)
   }
   if (e.tiers !== undefined) {
     fields.push(serializeTiers(e.tiers))
@@ -204,6 +209,10 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
     }
     if (cacheWritePer1M !== undefined && cacheWritePer1M > 0 && inputPer1M > 0) {
       entry.cacheWriteMultiplier = round6(cacheWritePer1M / inputPer1M)
+    }
+    const cacheWrite1hPer1M = per1m(pricing.input_cache_write_1h)
+    if (cacheWrite1hPer1M !== undefined && cacheWrite1hPer1M > 0 && inputPer1M > 0) {
+      entry.cacheWrite1hMultiplier = round6(cacheWrite1hPer1M / inputPer1M)
     }
     const tiers = promptLengthTiers(pricing)
     if (tiers) entry.tiers = tiers

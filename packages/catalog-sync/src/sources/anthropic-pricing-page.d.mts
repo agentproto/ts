@@ -12,6 +12,8 @@ export interface AnthropicPrice {
   outputPer1M: number
   cacheReadMultiplier?: number
   cacheWriteMultiplier?: number
+  /** 1-hour cache write, relative to `inputPer1M`; absent when the page has no such column. */
+  cacheWrite1hMultiplier?: number
   tiers?: PromptLengthTier[]
 }
 
