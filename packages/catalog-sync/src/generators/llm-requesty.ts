@@ -15,9 +15,11 @@ import {
  * router exposes with per-token USD pricing. We never fetch it at build or
  * test time — only behind `--refresh`, which writes
  * `snapshots/llm-requesty.json` so the next offline run is deterministic.
- * Live fetch requires `Authorization: Bearer $REQUESTY_API_KEY` (see
- * `sources` below) — without the key set, the framework reuses the
- * committed snapshot rather than fetching unauthenticated.
+ * The endpoint is PUBLIC: `GET /v1/models` answers HTTP 200 with the full
+ * list and prices without any key (checked 2026-12-12). The `sources` entry
+ * below still sends `Authorization: Bearer $REQUESTY_API_KEY` when that
+ * variable is set; without it the framework reuses the committed snapshot
+ * rather than fetching, so a keyless refresh is not wired here.
  */
 const REQUESTY_MODELS_URL = "https://router.requesty.ai/v1/models"
 
@@ -239,8 +241,9 @@ const sources = [
   {
     id: "llm-requesty",
     url: REQUESTY_MODELS_URL,
-    // Live refresh needs the account key (Bearer). Without REQUESTY_API_KEY
-    // set, the framework reuses the committed snapshot.
+    // The endpoint is public (no key needed to read it), but this entry is
+    // wired to send the account key when REQUESTY_API_KEY is set. Without it,
+    // the framework reuses the committed snapshot.
     headers: { Authorization: "Bearer env:REQUESTY_API_KEY" },
   },
 ]
