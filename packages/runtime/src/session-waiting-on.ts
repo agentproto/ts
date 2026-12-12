@@ -70,6 +70,9 @@ export interface WaitingOnWatchSource {
   /** What is watched. A `url` target links outside; a `session` target names
    *  another session. An empty list (a wildcard subject) makes a broad entry. */
   targets: ReadonlyArray<{ type: "url" | "session"; id: string; url?: string; label?: string }>
+  /** Some subject is a wildcard: also list one broad entry, next to any
+   *  precise targets. */
+  broad?: boolean
 }
 
 /** An active scheduled job whose action prompts a session. */
@@ -175,9 +178,8 @@ export function buildWaitingOnIndex(sources: WaitingOnSources, ctx: WaitingOnCon
     for (const w of sources.listWatches()) {
       const since = iso(w.createdAt)
       const until = iso(w.expiresAt)
-      if (w.targets.length === 0) {
+      if (w.targets.length === 0 || w.broad) {
         push(w.sessionId, { kind: "watch", label: "External events", ...(since ? { since } : {}) })
-        continue
       }
       for (const t of w.targets) {
         const label =

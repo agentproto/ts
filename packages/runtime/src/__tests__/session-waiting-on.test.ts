@@ -148,8 +148,13 @@ describe("store adapters", () => {
       { ...base, id: "s1", status: "active", expiresAt: "2026-12-08T00:00:00.000Z", spec: { match: [{ subject: "github:o/r#1" }], until: { kind: "manual" }, target: { kind: "session", sessionId: "a", urgency: "next-turn" } } },
       { ...base, id: "s2", status: "paused", spec: { match: [{ subject: "github:o/r#2" }], until: { kind: "manual" }, target: { kind: "session", sessionId: "a", urgency: "next-turn" } } },
       { ...base, id: "s3", status: "active", spec: { match: [{ subject: "github:o/r#3" }], until: { kind: "manual" }, target: { kind: "routine", routineId: "r" } } },
+      { ...base, id: "s4", status: "active", spec: { match: [{ subject: "github:o/r#4" }, { subject: "github:o/*" }], until: { kind: "manual" }, target: { kind: "session", sessionId: "b", urgency: "next-turn" } } },
     ] as unknown as Sentinel[]
-    expect(sentinelWatchSources(sentinels)).toEqual([
+    const sources = sentinelWatchSources(sentinels)
+    // A wildcard next to a precise subject keeps a broad entry too.
+    expect(sources.find(w => w.id === "s4")?.broad).toBe(true)
+    expect(buildWaitingOnIndex({ listWatches: () => sources }).get("b")?.map(r => r.label).sort()).toEqual(["External events", "o/r#4"])
+    expect(sources.filter(w => w.id !== "s4")).toEqual([
       {
         id: "s1",
         sessionId: "a",

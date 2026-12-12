@@ -36,15 +36,16 @@ export function sentinelWatchSources(sentinels: Iterable<Sentinel>): WaitingOnWa
     if (s.status !== "active") continue
     const target = s.spec.target
     if (target.kind !== "session") continue
-    const targets = s.spec.match
-      .map(c => watchSubjectTarget(c.subject))
-      .filter((t): t is NonNullable<typeof t> => t !== undefined)
+    const mapped = s.spec.match.map(c => watchSubjectTarget(c.subject))
+    const targets = mapped.filter((t): t is NonNullable<typeof t> => t !== undefined)
+    const broad = targets.length > 0 && targets.length < mapped.length
     out.push({
       id: s.id,
       sessionId: target.sessionId,
       ...(Number.isFinite(s.createdTs) ? { createdAt: new Date(s.createdTs).toISOString() } : {}),
       ...(s.expiresAt ? { expiresAt: s.expiresAt } : {}),
       targets,
+      ...(broad ? { broad: true } : {}),
     })
   }
   return out
