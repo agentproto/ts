@@ -32,7 +32,8 @@ describe("loadModule", () => {
 })
 
 describe("openSqlite", () => {
-  const supported = Number(process.versions.node.split(".")[0]) >= 22
+  const [major = 0, minor = 0] = process.versions.node.split(".").map(Number)
+  const supported = major > 22 || (major === 22 && minor >= 5)
   it.skipIf(!supported)("opens a database and honours readOnly", async () => {
     const path = join(mkdtempSync(join(tmpdir(), "open-sqlite-")), "t.db")
     const rw = await openSqlite(path)
