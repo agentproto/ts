@@ -21,7 +21,7 @@
 import { fileURLToPath } from 'node:url'
 
 export const AGGREGATE = 'Build + test'
-const PIECE = /^(Build \+ test|Type-check \+ repo gates|Tests \(\d+\/\d+\)|Storage contract \(Postgres\))$/
+const PIECE = /^(Build \+ test|Build packages|Type-check \+ repo gates|Tests \(\d+\/\d+\)|Storage contract \(Postgres\))$/
 
 /**
  * Decide from the check runs of one commit.
