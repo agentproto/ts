@@ -9,7 +9,7 @@
  *   1. Refuses to start while the host-guard CRIT marker is armed, or when
  *      the 1-minute load average is above 1.5x the core count.
  *   2. Takes a slot in `~/.agentproto/gate.lock` through the shared slot kit
- *      (packages/runtime/src/machine-slots.mjs, `mkdir`-atomic). `AGENTPROTO_GATE_SLOTS`
+ *      (packages/runtime/src/command-guard/machine-slots.mjs, `mkdir`-atomic). `AGENTPROTO_GATE_SLOTS`
  *      (default 1) allows more than one concurrent gate. A lock whose pid is
  *      dead is stale and is taken over.
  *   3. Waits in the FOREGROUND (poll 5 s, give up after 8 min) — never
@@ -43,7 +43,7 @@ import {
   DEFAULT_POLL_MS,
   DEFAULT_WAIT_TIMEOUT_MS,
   machineSlotKit,
-} from "../packages/runtime/src/machine-slots.mjs"
+} from "../packages/runtime/src/command-guard/machine-slots.mjs"
 
 const kit = machineSlotKit(fs, path)
 

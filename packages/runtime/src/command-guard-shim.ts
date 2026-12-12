@@ -15,7 +15,7 @@
  *
  * Behaviour (the shim is a self-contained CommonJS program, node built-ins
  * only, no daemon round-trip, so it answers even when the daemon is down):
- *   - classify the command (`command-guard-classify.ts`); only a heavy one is
+ *   - classify the command (`command-guard/classify.ts`); only a heavy one is
  *     ever held. Scoped work stays light: one glob-free `--filter`, explicit
  *     file arguments, `vitest --project`, `turbo` run from a package dir.
  *   - "saturated" = any of: the host-guard marker (`host-guard/state.json`)
@@ -23,9 +23,9 @@
  *     {@link COMMAND_GUARD_LOAD_PER_CORE} per core; memory is exhausted (swap
  *     and available RAM both past {@link HOST_MEM_PRESSURE_LIMITS}, the limits
  *     `agentproto host health` grades `mem pressure` CRIT on, measured in the
- *     shim with the shared parsers of `host-memory-probe.ts`). A probe that
+ *     shim with the shared parsers of `command-guard/memory-probe.ts`). A probe that
  *     fails counts as healthy (fail-open).
- *   - N slots machine-wide (`machine-slots.mjs`, the same lock `pnpm gate`
+ *   - N slots machine-wide (`command-guard/machine-slots.mjs`, the same lock `pnpm gate`
  *     uses; a killed holder's slot is reclaimed, never leaked).
  *   - three modes: `off` (pass through, no journal), `observe` (journal only,
  *     the shipped default) and `active`: a heavy command on a saturated host,
@@ -57,10 +57,10 @@ import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
 import { agentprotoHome } from "./agentproto-home.js"
-import { commandGuardClassifier } from "./command-guard-classify.js"
+import { commandGuardClassifier } from "./command-guard/classify.js"
 import { assembleShimPath, defaultGhShimBaseDir } from "./gh-provenance-shim.js"
-import { HOST_MEM_PRESSURE_LIMITS, hostMemoryParsers } from "./host-memory-probe.js"
-import { DEFAULT_POLL_MS, DEFAULT_WAIT_TIMEOUT_MS, machineSlotKit } from "./machine-slots.mjs"
+import { HOST_MEM_PRESSURE_LIMITS, hostMemoryParsers } from "./command-guard/memory-probe.js"
+import { DEFAULT_POLL_MS, DEFAULT_WAIT_TIMEOUT_MS, machineSlotKit } from "./command-guard/machine-slots.mjs"
 import { SESSION_ID_ENV } from "./sessions/contract.js"
 
 /** Names the guard shims: package managers, `npx`, and the heavy build tools. */

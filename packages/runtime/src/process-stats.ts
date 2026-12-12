@@ -34,7 +34,7 @@ import { freemem, loadavg, totalmem, cpus } from "node:os"
 import { basename } from "node:path"
 import { z } from "zod"
 
-import { hostMemoryParsers } from "./host-memory-probe.js"
+import { hostMemoryParsers } from "./command-guard/memory-probe.js"
 
 const MEMORY_PARSERS = hostMemoryParsers()
 

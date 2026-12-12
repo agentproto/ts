@@ -11,8 +11,8 @@ import { tmpdir } from "node:os"
 import * as path from "node:path"
 import { join } from "node:path"
 
-import { commandGuardClassifier } from "../command-guard-classify.js"
-import { HOST_MEM_PRESSURE_LIMITS, hostMemoryParsers } from "../host-memory-probe.js"
+import { commandGuardClassifier } from "../command-guard/classify.js"
+import { HOST_MEM_PRESSURE_LIMITS, hostMemoryParsers } from "../command-guard/memory-probe.js"
 import { parseSwapUsage } from "../host-load.js"
 
 const c = commandGuardClassifier(fs, path)
