@@ -25,6 +25,7 @@
     "check:spec-drift": "node scripts/check-spec-drift.mjs",
     "check:runtime-freeze": "node scripts/check-runtime-freeze.mjs",
     "check:private-names": "node scripts/check-private-names.mjs",
+    "check:agents-refs": "node scripts/check-agents-refs.mjs",
     "check:runtime-cycles": "node scripts/check-runtime-cycles.mjs",
     "runtime:move": "node scripts/runtime-move.mjs",
     "status": "node scripts/gen-status.mjs",
