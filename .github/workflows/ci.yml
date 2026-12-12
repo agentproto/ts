@@ -794,6 +794,15 @@ jobs:
           node-version: 22
           package-manager-cache: false
 
+      # Type-bypass ratchet (scripts/check-type-bypass.mjs): counts `as unknown
+      # as`, explicit `any` and ts-ignore/expect-error/nocheck in production
+      # source against scripts/type-bypass-baseline.json. Node built-ins only.
+      - name: Check type bypass baseline
+        if: ${{ !cancelled() }}
+        run: |
+          node --test scripts/check-type-bypass.test.mjs
+          node scripts/check-type-bypass.mjs
+
       - name: Check for changeset
         if: ${{ !cancelled() }}
         # Pass the PR title via env, NOT inline `${{ … }}` interpolation into the
