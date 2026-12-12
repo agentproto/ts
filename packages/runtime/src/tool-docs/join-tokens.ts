@@ -1,7 +1,7 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `device-tools.ts` (join token tools), `join-token-registry.ts`
+ * Sources: `devices/tools.ts` (join token tools), `join-token-registry.ts`
  * (lifetime, reuse, error fields), `tool-profiles.ts` (profile),
  * `docs/cli/verbs/devices.md` and `serve.md` (CLI and boot behavior).
  */

@@ -13,8 +13,8 @@
  */
 
 import type { PairingRegistry, PairingRecord } from "./pairing-registry.js"
-import type { AccessDeviceInfo, DeviceAccessStore, DeviceGrant } from "./device-access.js"
-import { isSessionsPath, type HostRegistry, type HostRecord, type ForwardHttpRequest, type ForwardHttpResponse } from "./host-registry.js"
+import type { AccessDeviceInfo, DeviceAccessStore, DeviceGrant } from "./access.js"
+import { isSessionsPath, type HostRegistry, type HostRecord, type ForwardHttpRequest, type ForwardHttpResponse } from "../host-registry.js"
 
 export type DeviceRole = "client" | "host"
 export type DeviceKind = "browser" | "cli" | "daemon" | "app"

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdtempSync, rmSync, writeFileSync, existsSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { TunnelRegistry, type TunnelDescriptor } from "../tunnel-registry.js"
+import { TunnelRegistry, type TunnelDescriptor } from "../tunnels/registry.js"
 import type { RemoteProvider, ProviderStartOptions } from "../remote-providers/types.js"
 
 /**

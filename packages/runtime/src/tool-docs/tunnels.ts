@@ -1,7 +1,7 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `tunnel-tools.ts` (every tool except login), `tunnel-adapters.ts`
+ * Sources: `tunnels/tools.ts` (every tool except login), `tunnels/adapters.ts`
  * (`tunnel_login`), `docs/cli/verbs/tunnel.md` (CLI).
  */
 export const tunnelsToolDoc = defineToolFamilyDoc({

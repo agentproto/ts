@@ -4,7 +4,7 @@ import { defineToolFamilyDoc } from "./types.js"
  * Sources: `app-tools.ts` (install, resync, updates, list, run, status, stop,
  * apply, unapply, call, uninstall, catalog, link_mint, tool_call, artifact and
  * skill reads), `app-data.ts` (data and state tools), `app-state.ts` (event
- * kinds), `app-external.ts`, `app-tunnel-tools.ts`, `app-pull-tools.ts`,
+ * kinds), `app-external.ts`, `tunnels/app-tools.ts`, `app-pull-tools.ts`,
  * `app-ui-apps.ts` (per-app panel tools), `commands/app.ts` (CLI).
  *
  * The per-app panel tools (`app_ui_<slug>`) are NOT documented as a family:

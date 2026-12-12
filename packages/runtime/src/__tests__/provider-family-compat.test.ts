@@ -19,7 +19,7 @@ import {
   makeSandboxCredsStore,
   registerSandboxAdapterTools,
 } from "../sandbox/adapters.js"
-import { registerTunnelAdapterTools, setupTunnelProvider } from "../tunnel-adapters.js"
+import { registerTunnelAdapterTools, setupTunnelProvider } from "../tunnels/adapters.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 
 type Handler = (args: Record<string, unknown>) => Promise<{

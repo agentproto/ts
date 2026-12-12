@@ -18,13 +18,13 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import type { DeviceRegistry } from "./device-registry.js"
+import type { DeviceRegistry } from "./registry.js"
 import {
   promptDeviceSession,
   type DevicePromptSessionsLike,
-} from "./device-registry.js"
-import type { HostRegistry } from "./host-registry.js"
-import type { JoinTokenRegistry } from "./join-token-registry.js"
+} from "./registry.js"
+import type { HostRegistry } from "../host-registry.js"
+import type { JoinTokenRegistry } from "../join-token-registry.js"
 
 export interface RegisterDeviceToolsOptions {
   registry: DeviceRegistry

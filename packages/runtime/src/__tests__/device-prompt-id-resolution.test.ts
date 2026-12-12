@@ -11,7 +11,7 @@ import {
   promptHostSession,
   resolveDevicePromptMapping,
   isNoSessionPromptFailure,
-} from "../device-registry.js"
+} from "../devices/registry.js"
 import type {
   ForwardHttpRequest,
   ForwardHttpResponse,

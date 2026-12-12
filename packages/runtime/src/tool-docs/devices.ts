@@ -1,8 +1,8 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `device-tools.ts` (list, add, rename, revoke, sessions, prompt),
- * `device-access-tools.ts` (offer, pair_pending), `device-access.ts` (offer
+ * Sources: `devices/tools.ts` (list, add, rename, revoke, sessions, prompt),
+ * `devices/access-tools.ts` (offer, pair_pending), `devices/access.ts` (offer
  * lifetime), `tool-profiles.ts` (profiles), `docs/cli/verbs/devices.md` (CLI).
  */
 export const devicesToolDoc = defineToolFamilyDoc({

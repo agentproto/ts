@@ -17,7 +17,7 @@ import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import type { HostRegistry } from "../host-registry.js"
-import type { PairingRegistry } from "../pairing-registry.js"
+import type { PairingRegistry } from "../devices/pairing-registry.js"
 import {
   LlmEndpointRegistry,
   type EndpointProcess,

@@ -25,11 +25,11 @@ import { z } from "zod"
 
 import { loadAppHandle } from "@agentproto/app"
 
-import type { TunnelDescriptor, TunnelRegistry } from "./tunnel-registry.js"
-import { makeTunnelCredsStore } from "./tunnel-adapters.js"
-import { CLOUDFLARE_NAMED_SLUG } from "./remote-providers/named.js"
-import { normalizeProviderSlug } from "./remote-providers/registry.js"
-import { buildSessionLink } from "./tunnel-links.js"
+import type { TunnelDescriptor, TunnelRegistry } from "./registry.js"
+import { makeTunnelCredsStore } from "./adapters.js"
+import { CLOUDFLARE_NAMED_SLUG } from "../remote-providers/named.js"
+import { normalizeProviderSlug } from "../remote-providers/registry.js"
+import { buildSessionLink } from "./links.js"
 
 export interface RegisterAppTunnelToolsOptions {
   registry: TunnelRegistry

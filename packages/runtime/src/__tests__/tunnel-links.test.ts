@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest"
-import { buildSessionLink } from "../tunnel-links.js"
+import { buildSessionLink } from "../tunnels/links.js"
 
 describe("buildSessionLink", () => {
   it("appends the miniapp route to a bare tunnel origin", () => {

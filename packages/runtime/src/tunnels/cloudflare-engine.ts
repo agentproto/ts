@@ -19,7 +19,7 @@ export {
   type ManagedEngineOptions,
   type ManagedTunnelSpec,
   type ReconcileResult,
-} from "./remote-providers/cloudflare-managed-engine.js"
+} from "../remote-providers/cloudflare-managed-engine.js"
 export {
   CloudflareApi,
   CloudflareApiError,
@@ -28,7 +28,7 @@ export {
   type CfDnsRecord,
   type CfIngressRule,
   type CfTunnel,
-} from "./remote-providers/cloudflare-api.js"
+} from "../remote-providers/cloudflare-api.js"
 export {
   makeTokenResolver,
   normalizeHost,
@@ -36,4 +36,4 @@ export {
   resolveZoneForHostname,
   type ManagedZoneConfig,
   type TokenResolver,
-} from "./remote-providers/cloudflare-managed-config.js"
+} from "../remote-providers/cloudflare-managed-config.js"

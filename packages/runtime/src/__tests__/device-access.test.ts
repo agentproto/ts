@@ -11,7 +11,7 @@ import {
   extractDeviceToken,
   grantAllowsApp,
   normalizeOfferCode,
-} from "../device-access.js"
+} from "../devices/access.js"
 
 function store(start = 1_000_000) {
   const clock = { t: start }

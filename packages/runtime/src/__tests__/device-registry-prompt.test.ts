@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, vi } from "vitest"
-import { promptHostSession } from "../device-registry.js"
+import { promptHostSession } from "../devices/registry.js"
 import type { ForwardHttpRequest, ForwardHttpResponse, HostRegistry } from "../host-registry.js"
 
 interface Call {

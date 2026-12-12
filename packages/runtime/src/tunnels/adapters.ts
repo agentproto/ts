@@ -33,11 +33,11 @@ import {
   type SetupLedger,
 } from "@agentproto/provider-kit"
 
-import { CLOUDFLARE_QUICK_SLUG } from "./remote-providers/quick.js"
-import { CLOUDFLARE_NAMED_SLUG } from "./remote-providers/named.js"
-import { NGROK_SLUG, type TunnelNgrokCreds } from "./remote-providers/ngrok.js"
-import { CLOUDFLARE_MANAGED_SLUG } from "./remote-providers/cloudflare-managed.js"
-import { CLOUDFLARE_PROVISIONED_SLUG } from "./remote-providers/cloudflare-provisioned.js"
+import { CLOUDFLARE_QUICK_SLUG } from "../remote-providers/quick.js"
+import { CLOUDFLARE_NAMED_SLUG } from "../remote-providers/named.js"
+import { NGROK_SLUG, type TunnelNgrokCreds } from "../remote-providers/ngrok.js"
+import { CLOUDFLARE_MANAGED_SLUG } from "../remote-providers/cloudflare-managed.js"
+import { CLOUDFLARE_PROVISIONED_SLUG } from "../remote-providers/cloudflare-provisioned.js"
 import { z } from "zod"
 import {
   resolveTunnelProvider,
@@ -45,12 +45,12 @@ import {
   BUILTIN_TUNNEL_PROVIDERS,
   BUILTIN_TUNNEL_SLUGS,
   type TunnelCreds,
-} from "./remote-providers/registry.js"
+} from "../remote-providers/registry.js"
 import type {
   TunnelProviderHandle,
   TunnelProviderCapabilities,
-} from "./remote-providers/types.js"
-import type { DeviceLoginState } from "./remote-providers/oidc-device.js"
+} from "../remote-providers/types.js"
+import type { DeviceLoginState } from "../remote-providers/oidc-device.js"
 
 /** Creds-store / ledger family key → `~/.agentproto/tunnel-creds/`. */
 export const TUNNEL_FAMILY = "tunnel"

@@ -27,7 +27,7 @@ import {
   reensureAppServiceOwners,
   removeAppServiceOwners,
 } from "../app-services.js"
-import { TunnelRegistry, type TunnelDescriptor } from "../tunnel-registry.js"
+import { TunnelRegistry, type TunnelDescriptor } from "../tunnels/registry.js"
 import type { ProviderStartOptions, RemoteProvider, TunnelIdentity } from "../remote-providers/types.js"
 
 const APP_ID = "@test/expose-app"

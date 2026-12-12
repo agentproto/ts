@@ -17,8 +17,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
-import type { AppRegistry } from "./app-registry.js"
-import { buildPairingLinks, getDeviceAccessStore } from "./device-access.js"
+import type { AppRegistry } from "../app-registry.js"
+import { buildPairingLinks, getDeviceAccessStore } from "./access.js"
 
 export interface TelegramLinkSender {
   send(input: { text: string; buttonText: string; url: string }): Promise<void>

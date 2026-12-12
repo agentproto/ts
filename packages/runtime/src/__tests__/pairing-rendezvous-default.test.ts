@@ -13,7 +13,7 @@ import {
   type PairingChannelHandle,
   type PairingRegistry,
   type PairingRegistryDeps,
-} from "../pairing-registry.js"
+} from "../devices/pairing-registry.js"
 
 /**
  * Precedence + transparency + opt-out for the hosted rendezvous default

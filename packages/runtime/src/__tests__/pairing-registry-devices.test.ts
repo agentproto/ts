@@ -30,7 +30,7 @@ import {
   type PairingChannelContext,
   type PairingChannelHandle,
   type PairingRegistry,
-} from "../pairing-registry.js"
+} from "../devices/pairing-registry.js"
 import { connect, type Middleware } from "./frame-harness.js"
 
 function stubUpstream(): void {
