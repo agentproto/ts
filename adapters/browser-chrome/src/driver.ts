@@ -16,6 +16,7 @@ import {
   type Unsubscribe,
 } from "@agentproto/driver-browser"
 import type { CdpConnection, CdpEnvelope } from "./cdp.js"
+import { frameNavigated, loadingFinished, requestWillBeSent, responseReceived } from "./cdp-events.js"
 
 export const CHROME_PROVIDER_ID = "chrome"
 
@@ -101,16 +102,10 @@ export class ChromeCdpDriver implements BrowserDriver {
   }
 
   private track(event: CdpEnvelope): void {
-    const params = (event.params ?? {}) as Record<string, unknown>
     if (event.method === "Network.requestWillBeSent") {
-      const ev = params as unknown as {
-        requestId: string
-        loaderId?: string
-        request: { url: string; method: string; headers: Record<string, string> }
-        type?: string
-        timestamp: number
-        wallTime: number
-      }
+      const parsed = requestWillBeSent.safeParse(event.params)
+      if (!parsed.success) return
+      const ev = parsed.data
       this.monotonicStart.set(ev.requestId, ev.timestamp)
       if (ev.loaderId) this.loaderOf.set(ev.requestId, ev.loaderId)
       this.requests.set(ev.requestId, {
@@ -131,10 +126,9 @@ export class ChromeCdpDriver implements BrowserDriver {
         }
       }
     } else if (event.method === "Network.responseReceived") {
-      const ev = params as unknown as {
-        requestId: string
-        response: { status: number; statusText: string; headers: Record<string, string>; fromDiskCache?: boolean }
-      }
+      const parsed = responseReceived.safeParse(event.params)
+      if (!parsed.success) return
+      const ev = parsed.data
       const summary = this.requests.get(ev.requestId)
       if (!summary) return
       summary.status = ev.response.status
@@ -142,14 +136,18 @@ export class ChromeCdpDriver implements BrowserDriver {
       summary.responseHeaders = ev.response.headers
       if (ev.response.fromDiskCache !== undefined) summary.fromCache = ev.response.fromDiskCache
     } else if (event.method === "Network.loadingFinished") {
-      const ev = params as unknown as { requestId: string; timestamp: number }
+      const parsed = loadingFinished.safeParse(event.params)
+      if (!parsed.success) return
+      const ev = parsed.data
       const summary = this.requests.get(ev.requestId)
       if (!summary) return
       const start = this.monotonicStart.get(ev.requestId)
       summary.completedAt = start !== undefined ? Math.round(summary.startedAt + (ev.timestamp - start) * 1000) : summary.startedAt
       summary.hasResponseBody = summary.status !== undefined
     } else if (event.method === "Page.frameNavigated") {
-      const { frame } = params as unknown as { frame: { parentId?: string; loaderId: string; url?: string } }
+      const parsed = frameNavigated.safeParse(event.params)
+      if (!parsed.success) return
+      const { frame } = parsed.data
       if (frame.parentId) return
       if (frame.url) this.target.url = frame.url
       for (const [requestId, summary] of this.requests) {
