@@ -119,7 +119,7 @@ import {
   readFileSync,
   promises as fsp,
 } from "node:fs"
-import { adapterConfigDirFor, isResumable, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "./sessions.js"
+import { adapterConfigDirFor, isResumable, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "./sessions/contract.js"
 import { withCommandGuardEnv } from "./command-guard-shim.js"
 import type { SessionEventBus, JudgeVerdict, VerdictSeverity } from "./session-event-bus.js"
 import type { AgentAdapterResolver } from "./http-adapter-types.js"

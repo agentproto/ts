@@ -7,7 +7,7 @@
  * `message_parent` finds no parent).
  */
 
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 
 const CODEX_CLAIM = /^codex:([A-Za-z0-9._:-]{1,122})$/
 

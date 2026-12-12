@@ -18,7 +18,7 @@ import type {
   SessionConfig,
 } from "./session-config.js"
 import type { SpawnBrowserMode } from "./browser-mount.js"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import { turnRetryInputSchema, type TurnRetryInput } from "./turn-retry-policy.js"
 import { modelPolicyInputSchema, type ModelPolicy } from "./model-policy.js"
 import {

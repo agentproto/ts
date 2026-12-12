@@ -23,7 +23,7 @@ import { z } from "zod"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { catchErrors, pageParamsShape, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
-import { SessionRetiredError, retiredErrorWire, type SessionsRegistry, type SessionDescriptor } from "./sessions.js"
+import { SessionRetiredError, retiredErrorWire, type SessionsRegistry, type SessionDescriptor } from "./sessions/contract.js"
 import {
   exportAgentSession,
   type ExportAgentSessionInput,

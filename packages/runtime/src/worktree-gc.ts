@@ -14,7 +14,7 @@
  * `resolveWorktreeQueryRoot` in `worktree-status.ts`.
  */
 
-import type { SessionsRegistry } from "./sessions.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 
 /**
  * cwds of every session `registry.list()` reports as alive right now

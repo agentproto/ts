@@ -29,7 +29,7 @@ import type { ContinueAgentSessionFreshOptions } from "./session-continue-fresh.
 import { handOverOrchestratorScopes } from "./session-restart-core.js"
 import { compactCommandNameFor } from "./session-self-command.js"
 import type { SpawnAgentSessionDeps } from "./session-spawn.js"
-import type { SessionDescriptor, SetSessionModelResult } from "./sessions.js"
+import type { SessionDescriptor, SetSessionModelResult } from "./sessions/types.js"
 
 export const HANDOFF_CONTEXT_MODES = ["handoff-summary", "harness-compact", "none"] as const
 export type HandoffContextMode = (typeof HANDOFF_CONTEXT_MODES)[number]

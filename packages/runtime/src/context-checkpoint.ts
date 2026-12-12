@@ -36,7 +36,7 @@ import {
   type HandoffRegistry,
   type HandoffReply,
 } from "./checkpoint-extract.js"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import { exportDaemonEventsSession, renderMarkdown, type ExportedMessage } from "./transcript-export.js"
 import { sessionEventsPath, sessionTranscriptDir } from "./transcript-writer.js"
 import {

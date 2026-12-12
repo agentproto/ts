@@ -18,7 +18,7 @@ import { basename } from "node:path"
 import type { ClerkHookConfig, ClerkPassInput } from "@agentproto/clerk"
 
 import type { SessionClerkDueEvent, SessionEvent } from "../session-event-bus.js"
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionDescriptor } from "../sessions/types.js"
 import { loadConfig } from "../config.js"
 import type { ActionHandler } from "./reaction-bindings.js"
 import type { ReactionBinding, ReactionTargetOutcome } from "./reaction-runner.js"

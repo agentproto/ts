@@ -18,7 +18,7 @@
  */
 
 import { closeSync, openSync, readSync, fstatSync } from "node:fs"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import type { SessionEndReason } from "./session-end-reason.js"
 import { isOutcomeCompleted } from "./session-status.js"
 

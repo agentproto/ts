@@ -21,7 +21,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { SessionsRegistry } from "./sessions.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 import type { SessionEventBus } from "./session-event-bus.js"
 import type { EventRing } from "./event-ring.js"
 import type { AgentAdapterResolver } from "./http-adapter-types.js"

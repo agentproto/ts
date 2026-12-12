@@ -23,7 +23,7 @@ import { secretsInputSchema } from "./secret-session.js"
 import { DEFAULT_APP_SERVE_PORT, parseJsonRecordText, type SandboxAppServeSpec } from "./sandbox-app-serve.js"
 import { sandboxSpecWithReuseSchema } from "./sandbox-spec-schema.js"
 import type { SandboxSpecInput, SpawnAgentSessionInput } from "./session-spawn.js"
-import type { RestartPolicy } from "./sessions.js"
+import type { RestartPolicy } from "./sessions/types.js"
 import type { DefaultsAdapterAuthConfig } from "./spawn-defaults.js"
 import { unknownAuthKeys } from "./spawn-auth-intent.js"
 import {

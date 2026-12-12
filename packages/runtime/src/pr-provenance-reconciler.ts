@@ -49,7 +49,7 @@ import { readToolCallRecords } from "./tool-call-log.js"
 import type { ToolCallRecord } from "./tool-call-record.js"
 import { readRecentTurnsSync } from "./session-evidence.js"
 import { parsePrUrl } from "./review-pr.js"
-import { OUTPUT_SCAN_ADAPTER } from "./sessions.js"
+import { OUTPUT_SCAN_ADAPTER } from "./sessions/contract.js"
 
 /**
  * Resolve the OPEN pull request for a session's working directory — i.e. the

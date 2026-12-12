@@ -36,14 +36,7 @@ import {
   type SpawnAgentSessionResult,
 } from "./session-spawn.js"
 import type { AgentAdapterResolver, AgentAdapterLister } from "./http-adapter-types.js"
-import {
-  APP_AGENT_META_KEY,
-  APP_DATA_DIR_META_KEY,
-  CALLER_SESSION_ID_HEADER,
-  carrySessionPin,
-  type SessionDescriptor,
-  type SessionsRegistry,
-} from "./sessions.js"
+import { APP_AGENT_META_KEY, APP_DATA_DIR_META_KEY, CALLER_SESSION_ID_HEADER, carrySessionPin, type SessionDescriptor, type SessionsRegistry } from "./sessions/contract.js"
 import { handoverLineage } from "./lineage-handover.js"
 import { carryAgentIdentityMeta } from "./spawning-caller-context.js"
 import { SESSION_TOKEN_HEADER } from "./session-credentials.js"

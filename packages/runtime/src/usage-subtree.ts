@@ -16,7 +16,7 @@
  */
 
 import { collectSubtree } from "./agent-tools.js"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import { projectSessionUsage, type SessionUsage } from "./usage.js"
 
 /** Summed usage across the root and all its descendants. */

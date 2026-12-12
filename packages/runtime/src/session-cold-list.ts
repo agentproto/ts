@@ -33,7 +33,7 @@ import {
   type SessionIndexEntry,
 } from "./session-index.js"
 import { defaultTranscriptBaseDir } from "./transcript-writer.js"
-import type { SessionDescriptor, SessionKind, SessionStatus } from "./sessions.js"
+import type { SessionDescriptor, SessionKind, SessionStatus } from "./sessions/types.js"
 
 /** How long one cold scan is reused before the store is re-read. */
 export const COLD_TTL_MS = 30_000

@@ -27,7 +27,7 @@
 
 import { execFile } from "node:child_process"
 
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionDescriptor } from "../sessions/types.js"
 import { createSessionMessage, type SessionMessage } from "../session-message.js"
 import { agentIdentityOf } from "../agent-identity.js"
 import { isRetired } from "../session-retirement.js"

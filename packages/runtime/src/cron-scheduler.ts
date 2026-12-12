@@ -57,7 +57,7 @@ import {
 } from "node:fs"
 import { Cron } from "croner"
 import { loadAllowlist, runCommand } from "./command-tools.js"
-import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV, mintSessionId, type SessionDescriptor, type SessionsRegistry } from "./sessions.js"
+import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV, mintSessionId, type SessionDescriptor, type SessionsRegistry } from "./sessions/contract.js"
 import type { SessionEventBus } from "./session-event-bus.js"
 import type { AgentAdapterLister, AgentAdapterResolver } from "./http-adapter-types.js"
 import { restartAgentSession } from "./session-restart-core.js"

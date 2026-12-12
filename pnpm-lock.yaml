@@ -297,6 +297,9 @@ importers:
       '@agentproto/provider-presets':
         specifier: workspace:*
         version: link:../../packages/provider-presets
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@agentproto/tooling':
         specifier: workspace:*
@@ -1932,6 +1935,9 @@ importers:
       '@agentproto/agent-runtime':
         specifier: workspace:*
         version: link:../agent-runtime
+      '@agentproto/decision':
+        specifier: workspace:*
+        version: link:../decision
       '@agentproto/review':
         specifier: workspace:*
         version: link:../review

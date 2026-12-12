@@ -79,7 +79,7 @@
  */
 
 import type { AuthProfile } from "@agentproto/auth"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import type {
   SessionEventBus,
   SessionFallbackConfig,

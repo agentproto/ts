@@ -6,7 +6,7 @@
 import { reachContentFromPreview, type ReachMessage } from "@agentproto/reach"
 
 import type { ApprovalRecord } from "../approvals/types.js"
-import type { PendingPermission } from "../sessions.js"
+import type { PendingPermission } from "../sessions/types.js"
 
 export const APPROVAL_ASK_OPTIONS = ["approve", "deny"] as const
 

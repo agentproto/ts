@@ -46,7 +46,7 @@ import {
   type ExportedMessage,
 } from "./transcript-export.js"
 import { sessionTranscriptDir } from "./transcript-writer.js"
-import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 
 /** In-box directory holding full prior-session transcripts — outside any
  *  repo checkout so the workspace delivery hook never commits it. */

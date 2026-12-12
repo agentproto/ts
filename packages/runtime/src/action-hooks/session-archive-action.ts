@@ -24,7 +24,7 @@
  * archive primitive itself is unchanged.
  */
 
-import type { SessionsRegistry } from "../sessions.js"
+import type { SessionsRegistry } from "../sessions/types.js"
 import type { ActionHandler, ActionRunInput } from "./reaction-bindings.js"
 import type { ReactionTargetOutcome } from "./reaction-runner.js"
 

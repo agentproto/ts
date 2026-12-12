@@ -32,7 +32,7 @@ import { lstat, readdir, realpath, rm } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { readSessionCacheManifest, safeRelativeCachePath } from "@agentproto/harness"
 import { protectedIds, TERMINAL_STATUSES } from "./session-retention.js"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 
 /** Default quiet time (days) before a dead lineage's caches are reclaimed. */
 export const DEFAULT_ADAPTER_CACHE_RETENTION_DAYS = 1
