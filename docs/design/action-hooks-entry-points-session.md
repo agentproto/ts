@@ -1,5 +1,8 @@
 # Action hooks: session entry-point inventory
 
+Status: research inventory of the code at the pinned commit.
+Date: 2026-10-24
+
 Pinned commit: d6641f7eaba69c6274eff55c502b5602e93a89fc
 
 Scope: every daemon code path that spawns, prompts, controls, or configures a

@@ -9,7 +9,7 @@
  *
  * A case may name a `given` scenario (the state the server must be in), a `request` (another fixture, or an inline
  * `{ method, params }`), `set` paths with `$vars` from the scenario, `clientCapabilities`, `_meta` and header
- * overrides, a `caller` session, a `mutate` step and a `repeat` count. `docs/mcp-conformance-matrix.md` is generated
+ * overrides, a `caller` session, a `mutate` step and a `repeat` count. `docs/mcp/mcp-conformance-matrix.md` is generated
  * from the same blocks by `scripts/mcp-conformance-matrix.mjs`.
  */
 import { afterEach, describe, expect, it } from "vitest"

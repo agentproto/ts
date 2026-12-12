@@ -22,7 +22,7 @@ importing zero concrete providers — everything flows through injected
 | `makeEnvCredsStore`, `makeMemoryCredsStore`, `makeMemorySetupLedger` | `./memory-stores` | Read-only env creds store, in-memory creds store and ledger: no `~/.agentproto`, no daemon |
 | `makeAdapterWizard` | `./wizard` | CLI radio-picker + step runner; skips ledger-completed steps |
 
-See `docs/provider-kit.md` for the full design (the kit's concepts are unchanged; only the package name was renamed from `@agentproto/adapter-kit`).
+See `docs/reference/provider-kit.md` for the full design (the kit's concepts are unchanged; only the package name was renamed from `@agentproto/adapter-kit`).
 
 > Status engine is **pure & sync** (fed pre-resolved booleans). `AdapterHandle.check()`
 > is async and **never** invoked during listing — status comes from resolvability

@@ -11,7 +11,7 @@
  * the Sessions panel no longer carries: PTY terminals (`kind === "terminal"`)
  * and raw command executions (`kind === "command"`).
  *
- * Vocabulary (docs/PANEL-ENTITIES.md — non-negotiable):
+ * Vocabulary (docs/reference/PANEL-ENTITIES.md — non-negotiable):
  *   - `pending` here means BLOCKED ON AN EXTERNAL SIGNAL (`waitingOn` names
  *     it) — never "unclaimed" (that is Task's pending, a different panel).
  *   - Read-only by construction: no action buttons, no writes. The only

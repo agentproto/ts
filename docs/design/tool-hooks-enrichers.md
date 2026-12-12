@@ -1,5 +1,7 @@
 # Tool hooks & enrichers
 
+Date: 2026-11-04
+
 Status: **design — docs only, no code landed yet.**
 Scope: agentproto daemon (`packages/runtime`), English docs.
 

@@ -1,7 +1,7 @@
 # DECISION.md — typed decision routing
 
 Status: shipped primitive (`@agentproto/runtime`); review/studio wiring is
-tracked separately (see `docs/studio-decision-router-integration.md`).
+tracked separately (see `docs/reference/studio-decision-router-integration.md`).
 
 `decide(policy, evidence)` is a reusable, closed-set decision primitive: one
 validated choice out of a declared set, resolved rules-first with one

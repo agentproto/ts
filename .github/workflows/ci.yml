@@ -398,6 +398,11 @@ jobs:
       # numbers only, same .canonical-specs checkout, no new checkout) and
       # fails on a dangling `AIP-<N>` reference, warning (non-fatal) on any
       # "no AIP ..."/"AIP ... yet" comment so a human re-checks it every run.
+      - name: Check docs paths and design headers
+        run: |
+          node --test scripts/check-docs-paths.test.mjs
+          node scripts/check-docs-paths.mjs
+
       - name: Check AIP references
         run: |
           node --test scripts/check-aip-refs.test.mjs

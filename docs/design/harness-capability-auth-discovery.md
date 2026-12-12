@@ -1,8 +1,10 @@
 # Harness capability & auth discovery: design
 
+**Date:** 2026-11-03
+
 **Status:** design / RFC, Phase 1 shipped, Phases 2 to 4 open.
-**Amends:** [`provider-kit.md`](../provider-kit.md),
-[`file-based-subscription-login.md`](../file-based-subscription-login.md).
+**Amends:** [`provider-kit.md`](../reference/provider-kit.md),
+[`file-based-subscription-login.md`](../reference/file-based-subscription-login.md).
 **Supersedes the fixed scan in:** `auth_discover_credentials`.
 
 > One-line thesis: each agent CLI already knows, in its *own* config/credential

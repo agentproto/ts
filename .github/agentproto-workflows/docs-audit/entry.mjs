@@ -74,7 +74,7 @@ const DEFAULT_DOC_PATHS = [
   "docs/cli/concepts/adapters.md",
   "docs/cli/verbs/models.md",
   "docs/cli/verbs/run.md",
-  "docs/HARNESS-DESIGN.md",
+  "docs/design/HARNESS-DESIGN.md",
   "AGENTS.md",
 ].join("\n")
 

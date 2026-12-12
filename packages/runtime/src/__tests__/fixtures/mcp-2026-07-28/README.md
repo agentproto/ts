@@ -35,7 +35,7 @@ Retrieved 2026-11-26. Each `_source` names the section anchor.
 
 A fixture that carries a `_conformance` array is replayed against a live `/mcp` by
 `../../mcp-conformance-blackbox.test.ts` (folder discovery, file-name order: nothing is listed in the test) and
-appears in `docs/mcp-conformance-matrix.md` (regenerate with `node scripts/mcp-conformance-matrix.mjs`).
+appears in `docs/mcp/mcp-conformance-matrix.md` (regenerate with `node scripts/mcp-conformance-matrix.mjs`).
 A fixture without the block is skipped and counted; that is the case of every `events-*` file today. The Events
 fixtures join the replay by adding the block, without editing the test.
 

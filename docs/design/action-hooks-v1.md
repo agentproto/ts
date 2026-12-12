@@ -1,5 +1,7 @@
 # Action hooks v1: contract and compatibility inventory
 
+Date: 2026-10-23
+
 Status: PR 1 contract freeze. No runtime dispatcher is wired in this change.
 The TypeScript surface is the `action-hooks/v1` contract module in
 `@agentproto/lifecycle` (`src/hooks.ts`, re-exported from the package root).
@@ -166,7 +168,7 @@ admission-adjacent, but it is a separate, existing surface.
 
 Do not rename it to `action-hooks/v1`, do not make it the universal reaction
 dispatcher, and do not merge its rule shape into AIP-42 `on:` in PR 1.
-The daemon's `clerk-turn-end` hook documented in `docs/clerk-hook.md` keeps
+The daemon's `clerk-turn-end` hook documented in `docs/reference/clerk-hook.md` keeps
 its controller, gate and debounce. Its pass dispatch can be handed per
 workspace to the durable reaction through `defaults.reactions.clerk.workspaces`;
 the legacy dispatch stays the default.

@@ -1,5 +1,5 @@
 /**
- * `docs/mcp-conformance-matrix.md` is generated from the `_conformance` blocks of the conformance fixtures by
+ * `docs/mcp/mcp-conformance-matrix.md` is generated from the `_conformance` blocks of the conformance fixtures by
  * `scripts/mcp-conformance-matrix.mjs`. This test fails when the committed page and the fixtures disagree (a fixture
  * added, removed or edited without regenerating the page), and checks every replayed method has both polarities.
  */
@@ -16,14 +16,14 @@ function run(args: string[]) {
 }
 
 describe("MCP conformance matrix (generated page)", () => {
-  it("the committed docs/mcp-conformance-matrix.md equals what the fixtures generate", () => {
+  it("the committed docs/mcp/mcp-conformance-matrix.md equals what the fixtures generate", () => {
     const out = run(["--check"])
     expect(out.stderr).toBe("")
     expect(out.status).toBe(0)
   })
 
   it("every served method has a positive and a negative case; an unserved one has a negative case", () => {
-    const page = readFileSync(`${ROOT}docs/mcp-conformance-matrix.md`, "utf8")
+    const page = readFileSync(`${ROOT}docs/mcp/mcp-conformance-matrix.md`, "utf8")
     const rows = page.split("\n").filter(line => /^\| `[a-z/]+` \| (gateway|elicitation|tasks|skills) \|/.test(line))
     expect(rows.length).toBeGreaterThan(0)
     for (const row of rows) {

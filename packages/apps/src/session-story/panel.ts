@@ -5,7 +5,7 @@
  * ./index.ts. Also consumed directly by packages/vscode's story webview
  * (`storyPanel.ts`), which relays this same HTML into a VS Code editor tab.
  *
- * Ported 1:1 from the validated mockup at docs/session-story-mockup.html —
+ * Ported 1:1 from the validated mockup at docs/reference/session-story-mockup.html —
  * same CSS, same DOM structure/classes, same interaction model (anchored
  * side panel, sticky collapsible chapter headers, Simple/Tech toggle,
  * composer with local chapter-routing classification). Fake data is

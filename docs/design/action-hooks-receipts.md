@@ -1,5 +1,7 @@
 # Action hooks: idempotent reaction receipts with boot reconciliation
 
+Date: 2026-10-24
+
 Pinned commit: de667d623683eeb1a244dbaf93f288679d7b41ad. Every line number in
 sections 1 to 3 is pinned to that commit and will drift on `main`; read them
 with `git show de667d6:<path>`.

@@ -1,5 +1,7 @@
 # Permissions and identity: global, workspace and session scope
 
+**Date:** 2026-11-04
+
 **Status:** Design, owner decisions recorded (§5). No code changes in this document.
 **Scope:** Every permission, capability and flag the daemon (`@agentproto/runtime`) evaluates, across global, workspace and session scope, and the plan to put them behind one decision point.
 **Code base:** `agentproto/ts` `main` @ `a3075d4df`. Every `file:line` is from that commit unless marked `#2163` (open PR). This revision incorporates the two steps that landed after the original snapshot: #2167 (`decide()` + one messaging ACL, steps 1-2 below) and #2168 (persisted relay grants, controller-only `remoteParent`).

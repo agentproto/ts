@@ -7,10 +7,10 @@
  * The Work view is the sidebar COMPANION to the work-board app — a narrow
  * vertical list (the sidebar is 340px), NOT a board. It reads the daemon's
  * Task ledger (`client.listTasks`, the write-model entity per
- * docs/PANEL-ENTITIES.md) read-only: claiming and status moves stay in the
+ * docs/reference/PANEL-ENTITIES.md) read-only: claiming and status moves stay in the
  * board app, which does them with a CAS `rev`.
  *
- * Vocabulary (docs/PANEL-ENTITIES.md — non-negotiable):
+ * Vocabulary (docs/reference/PANEL-ENTITIES.md — non-negotiable):
  *   - `pending` means UNCLAIMED — rendered as "Unclaimed", never "Pending".
  *   - Groups run in the fixed order Unclaimed · In progress · Done · Failed,
  *     with `cancelled` folded into Failed — exactly the app's own columnOf

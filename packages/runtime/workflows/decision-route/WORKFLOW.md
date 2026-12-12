@@ -138,5 +138,5 @@ agentproto workflow status <runId>      # the `validate` step output is the repo
 ```
 
 Worked example policy + review manifest: `examples/DECISION.md`,
-`examples/REVIEW.md`. See `docs/decision-policy.md` and
-`docs/studio-decision-router-integration.md`.
+`examples/REVIEW.md`. See `docs/reference/decision-policy.md` and
+`docs/reference/studio-decision-router-integration.md`.
