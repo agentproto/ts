@@ -33,8 +33,10 @@ export const DEFAULT_PERMISSION_GRANTS: Readonly<Record<string, readonly string[
 /** Adapters whose isolated settings carry `permissions.allow`. */
 const GRANT_ADAPTERS = new Set(["claude-code"])
 
-/** One accepted rule: a single-line permission rule, `Tool` or `Tool(spec)`. */
-export const PERMISSION_RULE_PATTERN = /^[A-Za-z][A-Za-z0-9_]*(?:\([^\n\r]{1,200}\))?$/
+/** One accepted rule: a single-line permission rule, `Tool` or `Tool(spec)`.
+ *  A hyphen is allowed after the first character, so an MCP tool of a server
+ *  named with one (`mcp__web-search__web_search`) is a valid rule. */
+export const PERMISSION_RULE_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*(?:\([^\n\r]{1,200}\))?$/
 
 /**
  * The allow rules to hand `startSession({ permissionAllow })`, or undefined

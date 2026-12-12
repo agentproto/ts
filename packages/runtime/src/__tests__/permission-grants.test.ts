@@ -42,6 +42,21 @@ describe("permissionAllowFor", () => {
     ).toEqual(["Bash(ok:*)"])
   })
 
+  it("accepts an MCP tool whose server name has a hyphen, and hands it to the session", () => {
+    const rules = ["mcp__web-search__web_search", "mcp__agentpush-rw__send", "mcp__web-search"]
+    expect(
+      permissionAllowFor({ permissionGrants: { doc: rules } }, { adapter: "claude-code", label: "doc" }),
+    ).toEqual(rules)
+    expect(agentprotoConfigSchema.safeParse({ defaults: { permissionGrants: { doc: rules } } }).success).toBe(true)
+  })
+
+  it("still refuses a leading hyphen or digit, a space, and other punctuation in the name", () => {
+    for (const bad of ["-mcp__x", "9mcp__x", "mcp__web search__t", "mcp__a.b__t", "mcp__a/b", "-"]) {
+      expect(permissionAllowFor({ permissionGrants: { x: [bad] } }, { adapter: "claude-code", label: "x" })).toBeUndefined()
+      expect(agentprotoConfigSchema.safeParse({ defaults: { permissionGrants: { x: [bad] } } }).success).toBe(false)
+    }
+  })
+
   it("the config schema accepts well-formed grants and refuses a malformed rule", () => {
     expect(
       agentprotoConfigSchema.safeParse({ defaults: { permissionGrants: { "host-guard-escalation": [HOST_STOP_PROCESS_RULE] } } }).success,
