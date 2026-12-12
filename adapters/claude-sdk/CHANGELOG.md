@@ -1,5 +1,17 @@
 # @agentproto/adapter-claude-sdk
 
+## 0.7.49
+
+### Patch Changes
+
+- Updated dependencies [ec159f9]
+- Updated dependencies [b5c61ba]
+- Updated dependencies [4200dbc]
+- Updated dependencies [386d931]
+- Updated dependencies [f2a780e]
+  - @agentproto/model-catalog@0.18.0
+  - @agentproto/harness@4.5.3
+
 ## 0.7.48
 
 ### Patch Changes

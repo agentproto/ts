@@ -1,5 +1,17 @@
 # @agentproto/provider-kit
 
+## 0.8.0
+
+### Minor Changes
+
+- 9b14e0b: `@agentproto/provider-kit` exports a typed `loadModule(spec, guard)` and a single `openSqlite()` for `node:sqlite`, replacing the per-adapter copies. The shared `WebSocketLike` now accepts the `ws` library and browser sockets directly, so callers no longer cast.
+
+  Type note: the `WebSocketLike` exported by `@agentproto/acp/tunnel` no longer declares `removeEventListener` (the adapter never called it), so a value typed as that interface can no longer call it.
+
+### Patch Changes
+
+- 3852d25: Comments and READMEs now point at the new `docs/` sub-folder locations. No behaviour change.
+
 ## 0.7.2
 
 ### Patch Changes

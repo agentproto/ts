@@ -1,5 +1,12 @@
 # @agentproto/corpus-presets
 
+## 0.2.25
+
+### Patch Changes
+
+- Updated dependencies [f60fb39]
+  - @agentproto/corpus@1.0.7
+
 ## 0.2.24
 
 ### Patch Changes

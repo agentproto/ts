@@ -1,5 +1,12 @@
 # @agentproto/browser-profiles
 
+## 0.2.13
+
+### Patch Changes
+
+- @agentproto/driver-browser@0.4.8
+- @agentproto/tool@0.9.1
+
 ## 0.2.12
 
 ### Patch Changes

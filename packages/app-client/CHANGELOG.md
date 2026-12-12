@@ -1,5 +1,11 @@
 # @agentproto/app-client
 
+## 0.7.2
+
+### Patch Changes
+
+- f60fb39: Remove stale `eslint-disable` comments. No linter is configured in this repo; behaviour is unchanged.
+
 ## 0.7.1
 
 ### Patch Changes

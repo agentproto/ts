@@ -1,5 +1,14 @@
 # @agentproto/adapter-knowledge-gbrain-doc
 
+## 0.3.14
+
+### Patch Changes
+
+- Updated dependencies [3852d25]
+- Updated dependencies [9b14e0b]
+  - @agentproto/provider-kit@0.8.0
+  - @agentproto/knowledge-engine@0.4.8
+
 ## 0.3.13
 
 ### Patch Changes

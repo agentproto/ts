@@ -1,5 +1,19 @@
 # @agentproto/corpus
 
+## 1.0.7
+
+### Patch Changes
+
+- f60fb39: Remove stale `eslint-disable` comments. No linter is configured in this repo; behaviour is unchanged.
+- Updated dependencies [30714bf]
+- Updated dependencies [386d931]
+  - @agentproto/operator@1.2.0
+  - @agentproto/collection@0.3.4
+  - @agentproto/knowledge@0.2.3
+  - @agentproto/playbook@0.2.3
+  - @agentproto/routine@1.0.4
+  - @agentproto/workflow@0.8.3
+
 ## 1.0.6
 
 ### Patch Changes

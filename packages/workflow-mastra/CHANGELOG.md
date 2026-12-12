@@ -1,5 +1,17 @@
 # @agentproto/workflow-mastra
 
+## 0.2.23
+
+### Patch Changes
+
+- f60fb39: Remove stale `eslint-disable` comments. No linter is configured in this repo; behaviour is unchanged.
+- Updated dependencies [4d6b4c5]
+- Updated dependencies [f60fb39]
+- Updated dependencies [d16db37]
+  - @agentproto/workflow-runtime@0.23.0
+  - @agentproto/driver@0.4.8
+  - @agentproto/tool@0.9.1
+
 ## 0.2.22
 
 ### Patch Changes

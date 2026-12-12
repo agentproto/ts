@@ -1,5 +1,12 @@
 # @agentproto/knowledge-cascade
 
+## 0.2.16
+
+### Patch Changes
+
+- Updated dependencies [f60fb39]
+  - @agentproto/corpus@1.0.7
+
 ## 0.2.15
 
 ### Patch Changes

@@ -1,5 +1,23 @@
 # @agentproto/billing
 
+## 0.6.0
+
+### Minor Changes
+
+- 7588fb2: Caps can now be corrected after the call. `caps.reserve(event, price)` counts an estimate before the call (same atomic admission as `admit`); `caps.settle(event, price)` replaces it with the real cost once known (a stream cut short settles the cost of the tokens emitted; never refused, it reports the caps now crossed in `overruns`); `caps.release(key)` frees a reservation for a call that did not happen. All three are idempotent per key. New `SettleableCapStore` (`createMemoryCapStore` implements it), new `capSettlementContractCases` for store implementations, and `@agentproto/billing-postgres` gains `PostgresCapStore.settle/release` with migration 0007 (`cap_usage.state`).
+
+### Patch Changes
+
+- 221001e: Mark the `autumn` and `lemonsqueezy` catalog entries as not yet published, as the sandbox catalog already does for its placeholders.
+- 386d931: New `fromFrontmatter(schema, define)` helper in `@agentproto/manifest` (root export and the dependency-free `@agentproto/manifest/from-frontmatter` subpath). The doctype packages build their handle from a parsed manifest through it instead of repeating `manifest.frontmatter as unknown as <Definition>`, and `scaffold-aip` generates new packages the same way. No runtime change: the helper calls `define(manifest.frontmatter)` exactly as before.
+- Updated dependencies [3852d25]
+- Updated dependencies [386d931]
+- Updated dependencies [f60fb39]
+- Updated dependencies [9b14e0b]
+  - @agentproto/provider-kit@0.8.0
+  - @agentproto/manifest@0.4.0
+  - @agentproto/product@1.0.8
+
 ## 0.5.0
 
 ### Minor Changes

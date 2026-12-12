@@ -1,5 +1,13 @@
 # @agentproto/role-catalog
 
+## 1.0.4
+
+### Patch Changes
+
+- Updated dependencies [386d931]
+  - @agentproto/policy@0.3.4
+  - @agentproto/role@0.3.5
+
 ## 1.0.3
 
 ### Patch Changes
