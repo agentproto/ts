@@ -110,7 +110,7 @@ async function loadAgentChain(operator: OperatorHandle, sources: OperatorSources
 }
 
 const UNION_LISTS = ["skills", "workflows", "routines", "delegates_to", "boundaries", "tags"] as const
-const OBJECT_MERGES = ["traits", "metadata", "on", "publish"] as const
+const OBJECT_MERGES = ["traits", "metadata", "on", "publish", "behaviors"] as const
 
 function dedupe<T>(items: readonly T[]): T[] {
   const seen = new Set<string>()
@@ -170,6 +170,7 @@ function operatorAsAgent(op: OperatorHandle): Rec {
     autonomy: op.autonomy,
     on: op.on,
     publish: op.publish,
+    behaviors: op.behaviors,
     memory: op.memory,
     governance: op.governance,
     skills: op.skills.map(s => (typeof s === "object" && "id" in s ? { ref: s.id } : s)),

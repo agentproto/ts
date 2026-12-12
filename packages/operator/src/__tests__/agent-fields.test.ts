@@ -24,6 +24,7 @@ const PROBES: Record<string, unknown[]> = {
   routines: [["r"], "r"],
   delegates_to: [["d"], "d"],
   on: [{ "session:start": "a" }, { "session:start": "" }, "x"],
+  behaviors: [{ "follow-up/v1": { after: "1d" } }, { "follow-up/v1": "on" }, ["follow-up/v1"]],
   metadata: [{ a: 1 }, "x"],
 }
 

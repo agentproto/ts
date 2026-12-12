@@ -177,6 +177,7 @@ export const operatorManifestFrontmatterSchema = z
     on: agentField("on"),
     publish: agentField("publish"),
     tags: z.array(z.string().regex(KEBAB)).optional(),
+    behaviors: agentField("behaviors"),
     metadata: agentField("metadata"),
 
     // AGENT item shapes widened by what an operator also accepts: the
