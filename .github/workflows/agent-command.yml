@@ -11,7 +11,8 @@ on:
     types: [created]
 
 # Gate at the job level: only write-access authors, only comments that look like
-# a command. The dispatcher (scripts/agent-command.mjs) is the real parser and
+# a command (one of the KNOWN_VERBS of scripts/agent-command.mjs, or the bot
+# mention; keep this list in sync with it). The dispatcher (scripts/agent-command.mjs) is the real parser and
 # exits cleanly if it finds no command.
 permissions:
   contents: write
@@ -27,7 +28,14 @@ jobs:
       (github.event.comment.author_association == 'OWNER' ||
        github.event.comment.author_association == 'MEMBER' ||
        github.event.comment.author_association == 'COLLABORATOR') &&
-      (startsWith(github.event.comment.body, '/') ||
+      (contains(github.event.comment.body, '/review') ||
+       contains(github.event.comment.body, '/fix') ||
+       contains(github.event.comment.body, '/pr') ||
+       contains(github.event.comment.body, '/implement') ||
+       contains(github.event.comment.body, '/triage') ||
+       contains(github.event.comment.body, '/wiki') ||
+       contains(github.event.comment.body, '/explain') ||
+       contains(github.event.comment.body, '/help') ||
        contains(github.event.comment.body, '@agentproto-bot'))
     steps:
       - name: Mint bot token (GitHub App — optional)
