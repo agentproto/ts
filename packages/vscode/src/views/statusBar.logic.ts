@@ -32,7 +32,7 @@ import { activityFor, type SessionActivity } from "./sessionsTree.logic.js"
 
 export interface LiveSummary {
   /** Alive, human-origin sessions — the operator's own agents, and the only
-   *  ones folded into needsYou/stalled/parkedBg/working/idle below (a finished
+   *  ones folded into needsYou/stalled/parkedBg/working/waiting/idle below (a finished
    *  session is history either way, so only "the process is up" counts as
    *  alive at all). */
   live: SessionDescriptor[]
@@ -41,8 +41,6 @@ export interface LiveSummary {
    *  mistaken for the operator's own work. */
   machineLive: SessionDescriptor[]
   needsYou: number
-  /** Not listed below: `waiting` counts live sessions that are idle themselves
-   *  but have a wake-up coming (see the `waiting` field). */
   /** Mid-turn and silent past `activityFor`'s stall threshold — genuinely
    *  wedged, busy in name only. Distinct from `parkedBg` (#601-adjacent): a
    *  session that already ended its turn with background work outstanding is
