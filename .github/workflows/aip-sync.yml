@@ -105,6 +105,21 @@ jobs:
           node scripts/check-spec-drift.mjs --write > /tmp/regen-spec-codegen.log 2>&1
           cat /tmp/regen-spec-codegen.log
 
+      # A regenerated schema.ts changes a publishable package, and ci.yml's
+      # changeset check fails a PR that does so without a changeset. The
+      # reviewer can add one, but the next sync run rebuilds this branch from
+      # main and drops that commit, so it is written here, from the working-tree
+      # diff, and committed with the sync itself. Minor: a regenerated schema
+      # is an exported-surface change; the reviewer raises it when a field
+      # became required or was removed. Writes nothing on a pin-only sync.
+      - name: Write changeset for the regenerated packages
+        if: steps.drift.outputs.changed == 'true'
+        run: |
+          node scripts/write-catalog-changeset.mjs \
+            --out ".changeset/aip-sync-auto-$(echo "${{ steps.sync.outputs.sha }}" | cut -c1-8).md" \
+            --bump minor \
+            --message "Sync the generated schema with agentproto/agentproto@${{ steps.sync.outputs.sha }}."
+
       - name: Check the synced tree
         if: steps.drift.outputs.changed == 'true'
         run: node scripts/sync-specs.mjs --check --source .canonical-specs/specs/resources
@@ -152,6 +167,7 @@ jobs:
             specs/canonical.lock.json
             specs/spec-drift-allowlist.json
             packages/*/src/schema.ts
+            .changeset/**
           commit-message: "specs: sync vendored specs with agentproto/agentproto@${{ steps.sync.outputs.sha }}"
           title: "specs: sync vendored specs with canonical agentproto/agentproto"
           body: |
