@@ -330,7 +330,7 @@ try {
   const c = classifier.classify(NAME, args, process.cwd())
   if (classifier.isHeavy(c)) {
     childEnv = admittedEnv
-    const command = NAME + " " + c.verb
+    const command = c.verb.split(" ")[0] === NAME ? c.verb : NAME + " " + c.verb
     const session = process.env[SESSION_ID_ENV] || null
     const slots = intSetting(SLOTS_ENV, "slots", DEFAULT_SLOTS, 1)
     const maxWaitMs = intSetting(MAX_WAIT_ENV, "max-wait", DEFAULT_MAX_WAIT_SEC, 0) * 1000
