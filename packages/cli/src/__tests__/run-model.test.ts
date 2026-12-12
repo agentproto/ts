@@ -41,7 +41,6 @@ const { runRun } = await import("../commands/run.js")
 /** A fake session whose one turn ends immediately. */
 function fakeSession() {
   return {
-    // eslint-disable-next-line @typescript-eslint/require-await
     async *send() {
       yield { kind: "turn-end", reason: "completed" as const }
     },
@@ -52,7 +51,6 @@ function fakeSession() {
 /** A fake session that records exactly what was passed to `send()`. */
 function recordingSession(sent: unknown[]) {
   return {
-    // eslint-disable-next-line @typescript-eslint/require-await
     async *send(message: unknown) {
       sent.push(message)
       yield { kind: "turn-end", reason: "completed" as const }
@@ -123,7 +121,6 @@ describe("agentproto run — --model / --effort", () => {
   it("reports an unknown flag with exit 2 instead of throwing", async () => {
     const stderr: string[] = []
     const spy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stderr as any, "write")
       .mockImplementation((chunk: unknown) => {
         stderr.push(String(chunk))

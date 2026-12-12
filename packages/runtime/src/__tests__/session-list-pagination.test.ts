@@ -40,7 +40,6 @@ let acpCounter = 0
 function fakeAgentSession(prefix: string): AgentSessionLike {
   return {
     sessionId: `${prefix}_${acpCounter++}`,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {}) // never resolves — keeps the session "running"
     },
@@ -67,7 +66,6 @@ async function buildHarness(): Promise<{
 }
 
 function textOf(result: unknown): string {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (result as any).content[0]?.text ?? "{}"
 }
 

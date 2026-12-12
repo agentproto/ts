@@ -42,7 +42,6 @@ const noopHeartbeat = (): HeartbeatRunner => ({ start() {}, stop() {}, async fir
 
 const fakeSession = (): AgentSessionLike => ({
   sessionId: "acp_http_operator_test",
-  // eslint-disable-next-line require-yield
   async *send() {},
   async cancel() {},
   async close() {},

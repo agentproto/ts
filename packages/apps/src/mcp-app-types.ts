@@ -15,7 +15,6 @@ import type {
 } from "@agentproto/app"
 import type { z } from "zod"
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type {
   OpenAIAppUiExtension,
   OpenAIEntrypoint,

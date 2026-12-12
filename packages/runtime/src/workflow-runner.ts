@@ -41,10 +41,10 @@ import type { AgentSandboxRef, ApprovalDecision, ArtifactEntry, Bindings, GateRe
 import type { StepCache } from "@agentproto/workflow-runtime"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import type { WorkflowHandle } from "@agentproto/workflow"
-import type { SessionsRegistry } from "./sessions.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 import type { SessionEvent, SessionEventBus } from "./session-event-bus.js"
 import { createSessionMessage } from "./session-message.js"
-import type { AgentAdapterResolver } from "./http-server.js"
+import type { AgentAdapterResolver } from "./http-adapter-types.js"
 import type { SandboxProviderResolver } from "./sandbox-adapters.js"
 import type { WebhookNotifier } from "./webhook-notifier.js"
 import type {

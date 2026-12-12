@@ -48,7 +48,7 @@
  * lower than for anything that touches a live process.
  */
 
-import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 
 /** Tally of one stall-watchdog sweep, for the periodic log line + tests. */
 export interface StallWatchdogSummary {

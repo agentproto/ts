@@ -3,9 +3,8 @@
  * `@agentproto/batch`. Batch is a delivery mode, not a model: each item's
  * `params` is the same Messages body the sync `/v1/messages` route already
  * understands, so per-item routing/tool-trimming is reused verbatim from
- * `index.ts` (hence the circular import — both sides only touch the other's
- * exports from inside a function body, never at module top level, so ESM's
- * circular-resolution rules leave it safe).
+ * the proxy's own modules (`routing.ts`, `tools.ts`, `credentials.ts`,
+ * `anthropic-translate.ts`), which never import this file.
  *
  * Per resolved provider:
  *   - anthropic  → native Anthropic Message Batches (50%, 24h window).
@@ -48,8 +47,12 @@ import {
   type LocalQueueDriver,
   type MessagesBody,
 } from '@agentproto/batch';
-import { resolveModelRoute, resolveUpstreamCredential, stripThinkingFromAnthropicJson, trimTools } from './index.js';
-import type { ModelRouteContext, UpstreamCredential } from './index.js';
+import { resolveModelRoute } from './routing.js';
+import { resolveUpstreamCredential } from './credentials.js';
+import { stripThinkingFromAnthropicJson } from './anthropic-translate.js';
+import { trimTools } from './tools.js';
+import type { ModelRouteContext } from './routing.js';
+import type { UpstreamCredential } from './credentials.js';
 import type { ModelPack } from './packs.js';
 
 // ── Process-local loopback bypass token ─────────────────────────────────────

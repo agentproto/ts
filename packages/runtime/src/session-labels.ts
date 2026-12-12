@@ -11,7 +11,7 @@
  */
 
 import { z } from "zod"
-import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 
 export const SESSION_LABELS_MAX_IDS = 100
 export const SESSION_LABELS_MAX_ID_LENGTH = 256

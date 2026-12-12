@@ -48,7 +48,7 @@ import { delimiter, join, resolve } from "node:path"
 
 import { MARKER } from "./pr-provenance.js"
 import { GH_BUCKET_TABLE } from "./gh-buckets.js"
-import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./sessions.js"
+import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./sessions/contract.js"
 import { PROVENANCE_WRAP_GH_ENV, DEFAULT_WRAP_GH } from "./config-constants/gh-provenance.js"
 
 export { PROVENANCE_WRAP_GH_ENV, DEFAULT_WRAP_GH } from "./config-constants/gh-provenance.js"

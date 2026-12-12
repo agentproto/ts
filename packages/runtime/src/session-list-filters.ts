@@ -12,7 +12,7 @@
  */
 
 import { z } from "zod"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 
 /** Raised for caller-fixable filter input (an unparsable time bound). */
 export class SessionListFilterError extends Error {

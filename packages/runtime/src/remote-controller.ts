@@ -40,7 +40,7 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { SESSION_CHAT_APP_ID } from "@agentproto/apps"
 
-import type { AuthOptions } from "./http-server.js"
+import type { AuthOptions } from "./http-auth.js"
 import { quickTunnelProvider } from "./remote-providers/quick.js"
 import type {
   ProviderStartOptions,

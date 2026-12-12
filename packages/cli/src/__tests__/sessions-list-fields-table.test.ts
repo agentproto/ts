@@ -24,13 +24,11 @@ const httpGetJson = vi.mocked(helpers.httpGetJson)
 
 describe("agentproto sessions list --fields (table output)", () => {
   let out: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
     out = []
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation((chunk: unknown) => {
         out.push(String(chunk))
@@ -48,7 +46,6 @@ describe("agentproto sessions list --fields (table output)", () => {
   const lines = (): string[] =>
     out
       .join("")
-      // eslint-disable-next-line no-control-regex
       .replace(/\x1b\[[0-9;]*m/g, "")
       .split("\n")
       .filter(l => l !== "")

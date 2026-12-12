@@ -54,25 +54,7 @@ import { carryMemoryMeta, respawnMemoryProjection, type NativeMemoryProjection }
 import { carryAgentIdentityMeta, stageSpawningCaller } from "./spawning-caller-context.js"
 import { memoryStoreAt as defaultMemoryStoreAt, shouldDisableNativeMemory } from "./memory-stores.js"
 import { boundaryFromMeta, boundaryMeta, boundaryRestartOptions } from "./app-boundary.js"
-import {
-  adapterConfigDirFor,
-  mintSessionId,
-  SESSION_ID_ENV,
-  WORKSPACE_SLUG_ENV,
-  isResumable,
-  isProviderBoxSession,
-  canResume,
-  carrySessionPin,
-  APP_AGENT_META_KEY,
-  APP_DATA_DIR_ENV,
-  APP_DATA_DIR_META_KEY,
-  SessionRetiredError,
-  type AgentSessionLike,
-  type SessionDescriptor,
-  type SessionsRegistry,
-  type SessionAuthEcho,
-  type SessionAccessProfileEcho,
-} from "./sessions.js"
+import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, isResumable, isProviderBoxSession, canResume, carrySessionPin, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "./sessions/contract.js"
 import { isRetired } from "./session-retirement.js"
 import {
   CloudSpawnError,
@@ -84,7 +66,7 @@ import {
   encodeCloudSessionMeta,
   resolveCloudResumeId,
 } from "@agentproto/cloud-agent"
-import type { AgentAdapterResolver, CatalogModelsLister } from "./http-server.js"
+import type { AgentAdapterResolver, CatalogModelsLister } from "./http-adapter-types.js"
 import {
   decideRestartStrategy,
   augmentWithFsResume,

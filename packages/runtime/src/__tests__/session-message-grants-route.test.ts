@@ -49,7 +49,6 @@ const heartbeat: HeartbeatRunner = { start() {}, stop() {}, async fireNow() {} }
 function idle(sessionId: string): AgentSessionLike {
   return {
     sessionId,
-    // eslint-disable-next-line require-yield
     async *send() {
       return
     },

@@ -15,7 +15,6 @@ import { sessionDisplayName } from "../session-title.js"
 let n = 0
 const fake = (): AgentSessionLike => ({
   sessionId: `acp_dn_${n++}`,
-  // eslint-disable-next-line require-yield
   async *send(): AsyncIterable<AgentStreamEvent> {
     return
   },

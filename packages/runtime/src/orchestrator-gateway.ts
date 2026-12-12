@@ -39,8 +39,8 @@ import { registerOrchestrationTools } from "./orchestration-tools.js"
 import { withToolSubset } from "./tool-subset.js"
 import { collectSubtree } from "./agent-tools.js"
 import { resolveMessagingDefaults } from "./messaging-defaults.js"
-import { isResumable } from "./sessions.js"
-import type { SessionsRegistry, SessionDescriptor } from "./sessions.js"
+import { isResumable } from "./sessions/contract.js"
+import type { SessionsRegistry, SessionDescriptor } from "./sessions/types.js"
 import type { SessionEndReason } from "./session-end-reason.js"
 import type { SessionEventBus } from "./session-event-bus.js"
 import type { EventRing } from "./event-ring.js"
@@ -50,7 +50,7 @@ import type {
   AgentAdapterResolver,
   AgentAdapterLister,
   AdapterCapabilitiesLister,
-} from "./http-server.js"
+} from "./http-adapter-types.js"
 import type { WebhookNotifier } from "./webhook-notifier.js"
 import type { SandboxProviderResolver } from "./sandbox-adapters.js"
 import type { AllowlistEntry } from "./command-allowlist.js"

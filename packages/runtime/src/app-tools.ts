@@ -81,9 +81,9 @@ import {
   type SpawnServiceOwnerResult,
 } from "./app-services.js"
 import { APP_SERVICE_PUBLIC_URL_ENV, isExposedService, type AppServiceExposer, type AppServiceExposure } from "./app-service-expose.js"
-import type { SessionsRegistry } from "./sessions.js"
-import { APP_CALLER_SESSION_ENV, APP_DATA_DIR_ENV } from "./sessions.js"
-import type { AgentAdapterResolver } from "./http-server.js"
+import type { SessionsRegistry } from "./sessions/types.js"
+import { APP_CALLER_SESSION_ENV, APP_DATA_DIR_ENV } from "./sessions/contract.js"
+import type { AgentAdapterResolver } from "./http-adapter-types.js"
 import type { WorkflowRunner } from "./workflow-runner.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./app-registry.js"
 import { appDataPlanDir, configuredAppDataDir } from "./app-data-plan.js"

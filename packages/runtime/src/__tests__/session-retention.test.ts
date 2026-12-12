@@ -212,7 +212,6 @@ describe("SessionsRegistry retention wiring", () => {
   function fakeAgentSession(): AgentSessionLike {
     return {
       sessionId: `c_${n++}`,
-      // eslint-disable-next-line require-yield
       async *send(): AsyncIterable<AgentStreamEvent> {
         return
       },

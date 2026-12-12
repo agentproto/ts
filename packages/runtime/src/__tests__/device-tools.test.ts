@@ -11,7 +11,6 @@ import type { Device, DeviceRegistry } from "../device-registry.js"
 import type { ForwardHttpRequest, HostRegistry } from "../host-registry.js"
 import type { JoinTokenRegistry } from "../join-token-registry.js"
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ToolHandler = (args: any) => Promise<{ content: Array<{ type: "text"; text: string }> }>
 
 function fakeServer(): { server: McpServer; handlers: Map<string, ToolHandler> } {
@@ -20,7 +19,6 @@ function fakeServer(): { server: McpServer; handlers: Map<string, ToolHandler> }
     tool: (name: string, _description: string, _schema: unknown, handler: ToolHandler) => {
       handlers.set(name, handler)
     },
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } as any
   return { server, handlers }
 }

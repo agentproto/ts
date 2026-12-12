@@ -315,7 +315,6 @@ const METADATA_VALUE_MAX = 128
  *  nothing is left. */
 function metadataValue(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
-  // eslint-disable-next-line no-control-regex
   const clean = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim()
   if (clean === "") return undefined
   return clean.length > METADATA_VALUE_MAX ? clean.slice(0, METADATA_VALUE_MAX) : clean

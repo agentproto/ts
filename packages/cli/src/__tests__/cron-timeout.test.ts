@@ -25,22 +25,18 @@ const httpPostJson = vi.mocked(helpers.httpPostJson)
 
 describe("agentproto cron add --timeout-ms", () => {
   let stderrChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
     stderrChunks = []
     stderrSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stderr as any, "write")
       .mockImplementation((chunk: unknown) => {
         stderrChunks.push(String(chunk))
         return true
       })
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation(() => true)
     discoverDaemon.mockResolvedValue({

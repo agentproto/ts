@@ -56,7 +56,6 @@ function controllableAgentSession(sessionId: string): {
 function idleAgentSession(sessionId: string): AgentSessionLike {
   return {
     sessionId,
-    // eslint-disable-next-line require-yield
     async *send() {
       return
     },

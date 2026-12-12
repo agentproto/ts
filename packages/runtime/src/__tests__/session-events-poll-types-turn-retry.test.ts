@@ -23,7 +23,6 @@ import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: "acp_fake",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

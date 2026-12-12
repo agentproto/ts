@@ -258,7 +258,6 @@ async function collectEvents(
   message: string,
 ): Promise<void> {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     for await (const ev of proxy.send(message)) void ev
   } catch {
     // the box stream never opens under fake timers — fine for this test

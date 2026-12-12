@@ -225,7 +225,6 @@ function setup(
     // `broken` is an adapter the daemon cannot resolve → a spawn failure.
     if (slug === "broken") return undefined as never
     return {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       startSession: (async (opts: Record<string, unknown>) => {
         const next = script[Math.min(spawnedWith.length, script.length - 1)]!
         spawnedWith.push(opts)

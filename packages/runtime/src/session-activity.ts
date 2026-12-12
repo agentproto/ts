@@ -22,7 +22,7 @@
  * descriptor field it writes stay identical.
  */
 
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 
 // ── Heuristic summary (pure, server-side) ────────────────────────────────────
 

@@ -10,10 +10,10 @@
  * scrub, and the non-secret `accessProfile` echo for the descriptor.
  */
 
-import type { AgentAdapterResolver } from "./http-server.js"
+import type { AgentAdapterResolver } from "./http-adapter-types.js"
 import { conversationTerminalSlugFor } from "./conversation-store.js"
 import type { resolveAccessProfileAuth } from "./session-spawn.js"
-import type { SessionAccessProfileEcho } from "./sessions.js"
+import type { SessionAccessProfileEcho } from "./sessions/types.js"
 
 export interface TerminalAccessResolved {
   ok: true

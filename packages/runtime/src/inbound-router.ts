@@ -11,7 +11,7 @@
  */
 
 import type { TransmitterBindingStore } from "./transmitter-bindings.js"
-import { SessionRetiredError } from "./sessions.js"
+import { SessionRetiredError } from "./sessions/contract.js"
 
 export type InboundRouteMode = "spawn" | "route" | "route-or-spawn"
 

@@ -88,7 +88,6 @@ async function writeAgent(): Promise<string> {
 function setup(inject: "system-prompt" | "native-dir") {
   const session: AgentSessionLike = {
     sessionId: "acp_test",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {},
     async cancel() {},
     async close() {},
@@ -214,7 +213,6 @@ describe("a respawn recomputes the projection with the session's own scope", () 
         captured.push(o.memoryProjection)
         return {
           sessionId: `acp_restart_${n++}`,
-          // eslint-disable-next-line require-yield
           async *send(): AsyncIterable<AgentStreamEvent> {},
           async cancel() {},
           async close() {},

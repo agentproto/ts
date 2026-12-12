@@ -79,7 +79,6 @@ function makeRecordingAdapter(startCalls: Array<Record<string, unknown>>): Agent
       startCalls.push(opts)
       return {
         sessionId: "adapter_step",
-        // eslint-disable-next-line require-yield
         send: async function* () {},
         cancel: async () => {},
         close: async () => {},

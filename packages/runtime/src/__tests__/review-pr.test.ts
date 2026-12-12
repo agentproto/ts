@@ -80,7 +80,6 @@ esac
   return dir
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content
   const text = content?.find((c) => c.type === "text")?.text

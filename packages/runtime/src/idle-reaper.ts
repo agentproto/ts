@@ -39,7 +39,7 @@
  * reaped after that window instead, when it is the shorter one.
  */
 
-import { isProviderBoxSession as isBoxSession, type SessionDescriptor, type SessionsRegistry } from "./sessions.js"
+import { isProviderBoxSession as isBoxSession, type SessionDescriptor, type SessionsRegistry } from "./sessions/contract.js"
 
 /** Tally of one idle-reap sweep, for the periodic log line + tests. */
 export interface IdleReapSummary {

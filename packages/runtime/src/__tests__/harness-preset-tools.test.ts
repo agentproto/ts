@@ -19,7 +19,6 @@ import type { AuthProfile } from "@agentproto/auth"
 import { registerHarnessPresetTools } from "../harness-preset-tools.js"
 import { addHarnessPreset } from "../harness-preset-store.js"
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content
   const text = content?.find(c => c.type === "text")?.text

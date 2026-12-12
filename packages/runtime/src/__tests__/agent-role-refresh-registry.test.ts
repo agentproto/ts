@@ -19,7 +19,6 @@ import { fingerprintAgentRole } from "../agent-role-refresh.js"
 
 const fakeAgent: AgentSessionLike = {
   sessionId: "acp-role-refresh-test",
-  // eslint-disable-next-line require-yield
   async *send() {
     await new Promise(() => {}) // never resolves — keeps the session "running"
   },

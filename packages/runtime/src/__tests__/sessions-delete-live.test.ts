@@ -67,7 +67,6 @@ const resolveAgentAdapter: AgentAdapterResolver = async () => ({
 function fakeAgentSession(): AgentSessionLike & { close: ReturnType<typeof vi.fn> } {
   return {
     sessionId: "acp-live",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {})
     },

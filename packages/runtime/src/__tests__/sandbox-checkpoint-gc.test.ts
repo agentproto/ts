@@ -35,7 +35,6 @@ async function makeRepo(): Promise<string> {
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: "acp_ckpt_gc_test",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<never> {
       return
     },

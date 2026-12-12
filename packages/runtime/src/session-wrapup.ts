@@ -22,7 +22,7 @@
  * paid judge (FIX-9B) would be absurd.
  */
 
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 
 export type SessionWrapupClass = "close" | "stuck" | "judge" | "keep"
 

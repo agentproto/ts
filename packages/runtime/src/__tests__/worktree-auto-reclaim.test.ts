@@ -43,7 +43,6 @@ async function makeRepoWithWorktree(branch: string): Promise<{ repo: string; wtP
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: "acp_auto_reclaim_test",
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<never> {
       return
     },

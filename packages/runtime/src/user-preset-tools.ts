@@ -25,7 +25,7 @@ import {
   type RecentSpawnConfig,
   type UserPreset,
 } from "./user-presets.js"
-import type { SessionsRegistry } from "./sessions.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 import { getDefaultHarnessPreset } from "./harness-preset-store.js"
 import { ADAPTER_FIELD_DEPRECATION } from "./harness-alias.js"
 import {

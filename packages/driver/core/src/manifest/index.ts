@@ -182,7 +182,6 @@ export function driverDefinitionFromManifest(
 export function driverFromManifest(args: {
   manifest: DriverManifest
   execute?: Record<string, ExecuteFn>
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   implementations?: readonly ToolImplementation<any, any, any>[]
 }): DriverHandle {
   const definition: DriverDefinition = {

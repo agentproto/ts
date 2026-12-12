@@ -394,7 +394,6 @@ export async function updateManifestSet(
     // The loop is NOT globally atomic; see the doc-comment above.
     for (const [i, { path }] of results.entries()) {
       // tmps[i] is guaranteed non-null: same length as results, set in phase 2.
-      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
       await rename(tmps[i]!, path)
       tmps[i] = "" // Committed; exclude from cleanup if a later rename fails.
     }

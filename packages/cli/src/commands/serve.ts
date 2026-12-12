@@ -1642,7 +1642,7 @@ async function runOneTunnel(
 
   process.stderr.write(`agentproto serve: tunnel up.\n`)
 
-  const rawSink: FrameSink = wrapWebSocket(ws as unknown as Parameters<typeof wrapWebSocket>[0])
+  const rawSink: FrameSink = wrapWebSocket(ws)
 
   // ── opt-in E2E upgrade (tunnel-e2e/v1) ──
   // Before any tunnel/v1 traffic, run a token-authenticated ephemeral handshake

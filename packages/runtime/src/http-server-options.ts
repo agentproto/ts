@@ -41,7 +41,7 @@ import type { SessionFollowDeps } from "./session-follow-tools.js"
 import type { SessionLiveRelay } from "./session-live-relay.js"
 import type { SessionScreencastReader } from "./session-screencast.js"
 import type { BuildOrchestratorMcp, SpawnAgentSessionDeps } from "./session-spawn.js"
-import type { SandboxSessionStats, SessionsRegistry } from "./sessions.js"
+import type { SandboxSessionStats, SessionsRegistry } from "./sessions/types.js"
 import type { StdioMountGateMode } from "./stdio-mount-gate.js"
 import type { CompletionPolicySupervisor } from "./supervisor.js"
 import type { TaskLedger } from "./task-ledger.js"
@@ -57,10 +57,10 @@ import type {
   AgentAdapterInstaller,
   AgentAdapterLister,
   AgentAdapterResolver,
-  AuthSource,
   CatalogModelsLister,
-  SentinelHttpDeps,
-} from "./http-server.js"
+} from "./http-adapter-types.js"
+import type { AuthSource } from "./http-auth.js"
+import type { SentinelHttpDeps } from "./http-server.js"
 
 export interface RuntimeHttpServerOptions {
   /** Dedicated sandbox origin for MCP App views — see `mcp-app-sandbox.ts`.

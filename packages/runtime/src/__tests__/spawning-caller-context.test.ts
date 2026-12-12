@@ -20,7 +20,6 @@ import { spawningCallerContext, type SpawningCallerContext } from "../spawning-c
 
 const fakeSession = (): AgentSessionLike => ({
   sessionId: "adapter_spawning_caller_test",
-  // eslint-disable-next-line require-yield
   async *send() {},
   async cancel() {},
   async close() {},

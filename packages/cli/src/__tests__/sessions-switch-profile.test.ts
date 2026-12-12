@@ -30,7 +30,6 @@ const discoverDaemon = vi.mocked(helpers.discoverDaemon)
 const httpGetJson = vi.mocked(helpers.httpGetJson)
 const httpPostJson = vi.mocked(helpers.httpPostJson)
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function agentSession(id: string, profileRef?: string): any {
   return {
     id,
@@ -46,23 +45,19 @@ function agentSession(id: string, profileRef?: string): any {
 describe("agentproto sessions switch-profile", () => {
   let stdoutChunks: string[]
   let stderrChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stderrSpy: any
 
   beforeEach(() => {
     stdoutChunks = []
     stderrChunks = []
     stdoutSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stdout as any, "write")
       .mockImplementation((chunk: unknown) => {
         stdoutChunks.push(String(chunk))
         return true
       })
     stderrSpy = vi
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .spyOn(process.stderr as any, "write")
       .mockImplementation((chunk: unknown) => {
         stderrChunks.push(String(chunk))

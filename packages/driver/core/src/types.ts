@@ -59,7 +59,6 @@ export interface DriverDefinition {
    * collection level. Without `any` here TS's contravariant function
    * positions reject heterogeneous arrays — see TS issue #21534.
    */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   implementations?: readonly ToolImplementation<any, any, any>[]
 
   /** Universal lifecycle / policy / sandbox blocks (subset of frontmatter). */

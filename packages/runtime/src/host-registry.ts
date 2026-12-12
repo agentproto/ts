@@ -1424,7 +1424,6 @@ function parseOutputBody(body: Uint8Array): CapturedOutput["body"] | undefined {
   return rec as CapturedOutput["body"]
 }
 
-// eslint-disable-next-line no-control-regex
 const ANSI_RE = /\u001b\[[0-9;?]*[ -\/]*[@-~]|\u001b\][^\u0007]*\u0007/g
 
 /** Serve a `GET /sessions` or `GET /sessions/:id/output` request out of a

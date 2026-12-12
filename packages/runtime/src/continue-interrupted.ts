@@ -46,13 +46,7 @@
  */
 
 import { existsSync } from "node:fs"
-import {
-  canResume,
-  isResumable,
-  MAX_RESUME_ATTEMPTS,
-  type SessionDescriptor,
-  type SessionsRegistry,
-} from "./sessions.js"
+import { canResume, isResumable, MAX_RESUME_ATTEMPTS, type SessionDescriptor, type SessionsRegistry } from "./sessions/contract.js"
 import { byLastActivityDesc } from "./eager-resume.js"
 import { isRetired } from "./session-retirement.js"
 

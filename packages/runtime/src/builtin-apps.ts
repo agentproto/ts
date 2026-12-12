@@ -61,7 +61,7 @@ import {
 } from "@agentproto/apps"
 import type { AppHandle } from "@agentproto/app"
 import { stableAppEmbedToken } from "./embed-tokens.js"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import type { TaskRecord } from "./task-ledger.js"
 import { STORE_UI_TOOLS } from "./store-panel-allowlist.js"
 
@@ -115,7 +115,6 @@ export interface BuiltinPanelAppsOps {
  */
 export function makeBuiltinPanelApps(
   ops: BuiltinPanelAppsOps,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): AgnoMcpApp<any, any>[] {
   const sessionChatNativeInstalled = ops.isSessionChatInstalled()
   return [

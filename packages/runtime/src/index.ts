@@ -150,18 +150,8 @@ import {
   type CatalogModelsLister,
   type AdapterCapabilitiesLister,
 } from "./http-server.js"
-import {
-  createSessionsRegistry,
-  canResume,
-  SANDBOX_GONE_DEFAULT_RESTART_POLICY,
-  SESSION_ID_ENV,
-  WORKSPACE_SLUG_ENV,
-  APP_AGENT_META_KEY,
-  SessionRetiredError,
-  type SessionsRegistry,
-  type SessionDescriptor,
-  type PtyFactory,
-} from "./sessions.js"
+import { createSessionsRegistry } from "./sessions.js"
+import { canResume, SANDBOX_GONE_DEFAULT_RESTART_POLICY, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, APP_AGENT_META_KEY, SessionRetiredError, type SessionsRegistry, type SessionDescriptor, type PtyFactory } from "./sessions/contract.js"
 import { resolveTerminalQueryOptions } from "./terminal-query-responder.js"
 import { isRetired, resolveSuccessor } from "./session-retirement.js"
 import { sweepWiringLifecycle, wireRetirementCleanup } from "./retirement-cleanup.js"
@@ -1808,7 +1798,6 @@ export type {
 // agree on what "attached to this session" means.
 export { policyWatchesSession } from "./supervisor.js"
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnySpec = DoctypeSpec<any, any>
 
 /** Concurrency cap for the boot-time passes (eager resume, continue-on-boot)

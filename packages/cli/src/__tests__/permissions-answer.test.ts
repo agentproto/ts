@@ -25,7 +25,6 @@ const httpPostJson = vi.mocked(helpers.httpPostJson)
 
 describe("agentproto permissions answer", () => {
   let out: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
@@ -34,7 +33,6 @@ describe("agentproto permissions answer", () => {
     stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(((chunk: unknown) => {
       out.push(String(chunk))
       return true
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     }) as any)
   })
   afterEach(() => {

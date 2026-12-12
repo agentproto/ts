@@ -12,7 +12,7 @@ import { existsSync } from "node:fs"
 import { loadAdapterSpawnSandboxConfig, type SandboxMode } from "@agentproto/command-sandbox"
 import { adapterProviderField, effectiveAdapterProvider } from "./model-wire.js"
 import { trackWorktreeProvision } from "./process-stats.js"
-import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, PARENT_SESSION_ID_ENV, APP_ID_ENV, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, CALLER_SESSION_ID_HEADER, type AgentSessionLike, type SessionsRegistry, type SessionDescriptor, type RestartPolicy } from "./sessions.js"
+import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, PARENT_SESSION_ID_ENV, APP_ID_ENV, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, CALLER_SESSION_ID_HEADER, type AgentSessionLike, type SessionsRegistry, type SessionDescriptor, type RestartPolicy } from "./sessions/contract.js"
 import {
   CLOUD_SESSION_META_FILE_ENV,
   CloudSpawnError,
@@ -49,7 +49,7 @@ import {
 import { checkModelPolicy, type ModelPolicy } from "./model-policy.js"
 import { getModelListSource } from "./model-list-store.js"
 import { sessionTranscriptDir } from "./transcript-writer.js"
-import type { AgentAdapterLister, AgentAdapterResolver, CatalogModelsLister } from "./http-server.js"
+import type { AgentAdapterLister, AgentAdapterResolver, CatalogModelsLister } from "./http-adapter-types.js"
 import {
   loadWorkspacesConfig,
   findWorkspace,

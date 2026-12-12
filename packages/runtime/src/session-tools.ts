@@ -38,14 +38,10 @@ export const callTimeoutMsSchema = z
       "re-import without this field keeps the existing value; `null` " +
       "clears it back to the default."
   )
-import type {
-  QueuedPromptView,
-  SessionDescriptor,
-  SessionsRegistry,
-} from "./sessions.js"
-import { applyBracketedPasteWrap } from "./sessions.js"
+import type { QueuedPromptView, SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
+import { applyBracketedPasteWrap } from "./session-terminal-output.js"
 import { resolveSessionLabels, SessionLabelsInputError, sessionLabelsInputShape } from "./session-labels.js"
-import { getSlug } from "./sessions.js"
+import { getSlug } from "./sessions/contract.js"
 import { launchedByOf, launchedByText } from "./launched-by.js"
 import { canonicalOperatorRef, operatorDigestStale } from "./session-operator.js"
 import type { SpawnDefaultsConfig } from "./spawn-defaults.js"
@@ -224,7 +220,7 @@ import type {
   AgentAdapterInstaller,
   CatalogModelsLister,
   AdapterCapabilitiesLister,
-} from "./http-server.js"
+} from "./http-adapter-types.js"
 import type { SandboxProviderResolver } from "./sandbox-adapters.js"
 import {
   loadWorkspacesConfig,

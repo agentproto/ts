@@ -14,7 +14,6 @@ import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 
 const fakeAgent: AgentSessionLike = {
   sessionId: "acp-keepalive-test",
-  // eslint-disable-next-line require-yield
   async *send() {
     await new Promise(() => {}) // never resolves — keeps the session "running"
   },

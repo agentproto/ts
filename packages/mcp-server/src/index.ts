@@ -33,7 +33,6 @@ import { registerSelfInspectTool } from "./self-inspect-tool.js"
 // must type-erase via `as unknown as DoctypeSpec<...>` at the boundary.
 // We don't try to express the heterogeneous list in TS — same trick
 // `@agentproto/driver`'s `implementations[]` uses.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnySpec = DoctypeSpec<any, any>
 
 export interface CreateMcpServerOptions {

@@ -90,7 +90,6 @@ export function classifyCredentialFailure(texts) {
   return credit ? "credit-exhausted" : undefined
 }
 
-// eslint-disable-next-line no-control-regex
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
 
 // A role heading of an `agent_export` markdown transcript ("### 🧑 User",

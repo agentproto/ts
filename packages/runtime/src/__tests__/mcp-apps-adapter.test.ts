@@ -37,7 +37,6 @@ function app(overrides: Partial<AgnoMcpApp>): AgnoMcpApp {
     inputSchema: { shape: {} },
     html: () => "<html>plain panel</html>",
     ...overrides,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } as unknown as AgnoMcpApp<any, any>
 }
 

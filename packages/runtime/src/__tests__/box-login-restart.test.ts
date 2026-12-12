@@ -78,7 +78,6 @@ const HOST_LOGIN_JSON = JSON.stringify({
 function fakeAgentSession(prefix: string, counter: { n: number }): AgentSessionLike {
   return {
     sessionId: `${prefix}_${counter.n++}`,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

@@ -67,7 +67,6 @@ function boot(): Boot {
     pumpIntervalMs: 0,
     background: false,
   })
-  // eslint-disable-next-line prefer-const
   let runtime: SentinelRuntime
   const cursors = createWebhookCursors({
     journal,

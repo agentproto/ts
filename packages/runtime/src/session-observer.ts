@@ -9,7 +9,7 @@
  * calls, so `TranscriptWriter` IS a `SessionObserver` (see transcript-writer.ts).
  */
 
-import type { AgentStreamEvent } from "./sessions.js"
+import type { AgentStreamEvent } from "./sessions/types.js"
 import type { SessionUsage } from "./usage.js"
 import type { MessageKind, MessageUrgency, SessionMessage } from "./session-message.js"
 

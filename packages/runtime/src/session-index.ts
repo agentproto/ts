@@ -28,7 +28,7 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, re
 import { readFile, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { defaultTranscriptBaseDir, sessionEventsPath, sessionTranscriptDir } from "./transcript-writer.js"
-import type { PendingPromptView, SessionAccessProfileEcho, SessionAuthEcho, SessionDescriptor } from "./sessions.js"
+import type { PendingPromptView, SessionAccessProfileEcho, SessionAuthEcho, SessionDescriptor } from "./sessions/types.js"
 
 /** Hard cap on `lastUserPrompt.text`, in characters. */
 export const INDEX_MAX_PROMPT = 500

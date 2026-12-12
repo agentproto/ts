@@ -1,21 +1,7 @@
 {
   "$comment": "Value import cycles of packages/runtime/src, measured by scripts/check-runtime-cycles.mjs. Regenerate with `node scripts/check-runtime-cycles.mjs --update` only when the cycles shrink. Paths are relative to packages/runtime/src.",
-  "largestValueComponent": 12,
+  "largestValueComponent": 2,
   "valueComponents": [
-    [
-      "agent-tools.ts",
-      "checkpoint-extract.ts",
-      "command-guard-shim.ts",
-      "command-tools.ts",
-      "context-checkpoint.ts",
-      "gh-provenance-shim.ts",
-      "message-dead-route.ts",
-      "message-tools.ts",
-      "session-continue-fresh.ts",
-      "session-spawn.ts",
-      "sessions.ts",
-      "supervisor.ts"
-    ],
     [
       "app-data.ts",
       "app-state.ts"
@@ -26,35 +12,9 @@
     ]
   ],
   "valueCycleEdges": [
-    "agent-tools.ts -> message-tools.ts",
-    "agent-tools.ts -> session-spawn.ts",
-    "agent-tools.ts -> sessions.ts",
     "app-data.ts -> app-state.ts",
     "app-state.ts -> app-data.ts",
-    "checkpoint-extract.ts -> supervisor.ts",
-    "command-guard-shim.ts -> gh-provenance-shim.ts",
-    "command-guard-shim.ts -> sessions.ts",
-    "command-tools.ts -> sessions.ts",
-    "context-checkpoint.ts -> checkpoint-extract.ts",
-    "gh-provenance-shim.ts -> sessions.ts",
-    "message-dead-route.ts -> sessions.ts",
-    "message-tools.ts -> message-dead-route.ts",
-    "message-tools.ts -> sessions.ts",
     "orchestration-tools.ts -> task-tools.ts",
-    "session-continue-fresh.ts -> context-checkpoint.ts",
-    "session-continue-fresh.ts -> session-spawn.ts",
-    "session-continue-fresh.ts -> sessions.ts",
-    "session-spawn.ts -> command-guard-shim.ts",
-    "session-spawn.ts -> gh-provenance-shim.ts",
-    "session-spawn.ts -> sessions.ts",
-    "sessions.ts -> context-checkpoint.ts",
-    "sessions.ts -> session-continue-fresh.ts",
-    "sessions.ts -> supervisor.ts",
-    "supervisor.ts -> agent-tools.ts",
-    "supervisor.ts -> command-guard-shim.ts",
-    "supervisor.ts -> command-tools.ts",
-    "supervisor.ts -> session-spawn.ts",
-    "supervisor.ts -> sessions.ts",
     "task-tools.ts -> orchestration-tools.ts"
   ]
 }

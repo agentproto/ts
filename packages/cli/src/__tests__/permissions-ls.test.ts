@@ -36,7 +36,6 @@ const baseEntry = {
 
 describe("agentproto permissions ls — plan rendering", () => {
   let stdoutChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
@@ -45,7 +44,6 @@ describe("agentproto permissions ls — plan rendering", () => {
     stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(((chunk: unknown) => {
       stdoutChunks.push(String(chunk))
       return true
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     }) as any)
   })
   afterEach(() => {
@@ -167,7 +165,6 @@ describe("agentproto permissions ls — plan rendering", () => {
 
 describe("agentproto permissions approve/deny — --feedback", () => {
   let stdoutChunks: string[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let stdoutSpy: any
 
   beforeEach(() => {
@@ -177,7 +174,6 @@ describe("agentproto permissions approve/deny — --feedback", () => {
     stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(((chunk: unknown) => {
       stdoutChunks.push(String(chunk))
       return true
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     }) as any)
   })
   afterEach(() => {

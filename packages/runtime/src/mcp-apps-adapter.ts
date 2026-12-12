@@ -42,7 +42,6 @@ export const EMBED_TOKEN_PLACEHOLDER = '"__AGENPROTO_EMBED_TOKEN__"'
  */
 export function registerMcpApps(
   server: McpServer,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   apps: AgnoMcpApp<any, any>[],
 ): void {
   for (const app of apps) {

@@ -101,7 +101,6 @@ describe("outcomeCardFor", () => {
   })
 
   it("survives injection by value (self-contained)", () => {
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const injected = new Function(`${outcomeCardFor.toString()}; return outcomeCardFor`)() as typeof outcomeCardFor
     expect(injected({ outcome: base({ termination: { status: "killed", midTurn: true } }) })!.termination).toBe("killed · mid-turn")
   })

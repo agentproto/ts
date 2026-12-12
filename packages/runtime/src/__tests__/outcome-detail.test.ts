@@ -18,7 +18,6 @@ import { compactOutcome, parseStopOutcome, sanitizeOutcomeDetail } from "../sess
 function idleAgentSession(id: string): AgentSessionLike {
   return {
     sessionId: id,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {})
     },
@@ -164,7 +163,6 @@ describe("MCP verbs carry the outcome detail", () => {
     await client.connect(c)
     return { client, registry }
   }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const textOf = (r: unknown): string => (r as any).content[0]?.text ?? "{}"
 
   it("session_mark_completed records reason / errorKind / nextStep and defaults by to user", async () => {

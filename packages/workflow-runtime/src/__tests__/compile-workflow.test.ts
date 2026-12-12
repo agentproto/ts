@@ -245,7 +245,6 @@ describe("compileWorkflow", () => {
             `n=${(b.steps.d as { n: number }).n}`,
         },
       ],
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any
     const compiled = compileWorkflow(handle, { tools, candidates })
     const { output } = await runWorkflow({ workflow: compiled, input: { n: 5 } })
@@ -268,7 +267,6 @@ describe("compileWorkflow", () => {
             steps: [{ id: "a", kind: "agent", adapter: "mock", cwd: "$input.root", prompt: "hi" }],
           },
         ],
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } as any
       const compiled = compileWorkflow(handle, { tools, candidates })
       expect((compiled.steps[0] as { maxConsecutiveSpawnFailures?: number }).maxConsecutiveSpawnFailures).toBe(5)
@@ -1129,7 +1127,6 @@ describe("compileWorkflow — declarative agent step", () => {
       steps: [
         { kind: "agent", id: "s1", adapter: "mock", prompt: () => "from entry" },
       ],
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any
     const compiled = compileWorkflow(handle, { tools, candidates })
     const host = {
@@ -1870,7 +1867,6 @@ describe("compileWorkflow — declarative tool step timeout_ms (F45)", () => {
       id: "bad-tool-timeout",
       description: "demo",
       steps: [{ kind: "tool", id: "d", tool: "demo.double", inputs: {}, timeout_ms: "five" }],
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any
     expect(() => compileWorkflow(handle, { tools, candidates })).toThrow(WorkflowCompileError)
     expect(() => compileWorkflow(handle, { tools, candidates })).toThrow(
@@ -1883,7 +1879,6 @@ describe("compileWorkflow — declarative tool step timeout_ms (F45)", () => {
       id: "bad-tool-timeout-zero",
       description: "demo",
       steps: [{ kind: "tool", id: "d", tool: "demo.double", inputs: {}, timeout_ms: 0 }],
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any
     expect(() => compileWorkflow(handle, { tools, candidates })).toThrow(/must be a number >= 1/)
   })
@@ -1926,7 +1921,6 @@ describe("compileWorkflow — declarative gate step (AIP-15 P3)", () => {
       id: "bad-gate-timeout",
       description: "demo",
       steps: [{ kind: "gate", id: "g", command: "pnpm", timeout_ms: -1 }],
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any
     expect(() => compileWorkflow(handle, { tools, candidates })).toThrow(WorkflowCompileError)
     expect(() => compileWorkflow(handle, { tools, candidates })).toThrow(
@@ -1988,7 +1982,6 @@ describe("compileWorkflow — declarative gate step (AIP-15 P3)", () => {
       id: "agent-retry-backoff",
       description: "demo",
       steps: [{ kind: "agent", id: "a", adapter: "mock", prompt: "hi", retry: { max_attempts: 2 } }],
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any
     const compiled = compileWorkflow(handle, { tools, candidates })
     expect((compiled.steps[0] as AgentStep).retry).toEqual({ maxAttempts: 2, backoff: "fixed" })
@@ -2005,7 +1998,6 @@ describe("compileWorkflow — declarative gate step (AIP-15 P3)", () => {
       id: "agent-retry-bad",
       description: "demo",
       steps: [{ kind: "agent", id: "a", adapter: "mock", prompt: "hi", retry }],
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any
     expect(() => compileWorkflow(handle, { tools, candidates })).toThrow(WorkflowCompileError)
     expect(() => compileWorkflow(handle, { tools, candidates })).toThrow(message)
@@ -2016,7 +2008,6 @@ describe("compileWorkflow — declarative gate step (AIP-15 P3)", () => {
       id: "entry-gate",
       description: "demo",
       steps: [{ kind: "gate", id: "g", command: "" }],
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any
     expect(() => compileWorkflow(handle, { tools, candidates })).toThrow(WorkflowCompileError)
     expect(() => compileWorkflow(handle, { tools, candidates })).toThrow(/non-empty 'command'/)

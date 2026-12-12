@@ -23,7 +23,7 @@ import { z } from "zod"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { catchErrors, pageParamsShape, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
-import { SessionRetiredError, retiredErrorWire, type SessionsRegistry, type SessionDescriptor } from "./sessions.js"
+import { SessionRetiredError, retiredErrorWire, type SessionsRegistry, type SessionDescriptor } from "./sessions/contract.js"
 import {
   exportAgentSession,
   type ExportAgentSessionInput,
@@ -37,7 +37,7 @@ import type {
   AdapterCapabilitiesLister,
   AdapterListEntry,
   AdapterModelRow,
-} from "./http-server.js"
+} from "./http-adapter-types.js"
 import { agentStartInputShape, mcpBool } from "./agent-start-schema.js"
 import { ROLE_ALIAS_DEPRECATION } from "./agent-ref.js"
 import { adapterDeprecation, conflictingHarnessAlias, patchListResult, resolveHarnessAlias } from "./harness-alias.js"

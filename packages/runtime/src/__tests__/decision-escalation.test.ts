@@ -206,7 +206,6 @@ function setup(behaviour: Behaviour, profileId = "local-free") {
   const spawnedWith: Array<Record<string, unknown>> = []
   const resolveAgentAdapter: AgentAdapterResolver = async () =>
     ({
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       startSession: (async (opts: Record<string, unknown>) => {
         spawnedWith.push(opts)
         return fakeSession(behaviour, seen)

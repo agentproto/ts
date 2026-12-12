@@ -68,7 +68,6 @@ async function toolsAs(registry: SessionsRegistry, callerSessionId: string, extr
   const client = new Client({ name: "t", version: "0" })
   await client.connect(ct)
   return {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     call: async (name: string, args: Record<string, unknown>): Promise<Record<string, any>> => {
       const r = (await client.callTool({ name, arguments: args })) as {
         content: Array<{ text: string }>

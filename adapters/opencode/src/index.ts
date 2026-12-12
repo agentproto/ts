@@ -19,6 +19,7 @@
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { openSqlite } from "@agentproto/provider-kit"
 import {
   CREDENTIAL_DATA_SUBDIR,
   createAgentCliRuntime,
@@ -542,17 +543,6 @@ export async function readOpenCodeUsage(
   reasoningTokens?: number
 } | null> {
   try {
-    // node:sqlite is a Node 22+ builtin. Build the specifier at runtime so the
-    // bundler (esbuild/tsup) can't statically rewrite it — it strips the
-    // `node:` prefix off this not-yet-recognised builtin, turning the import
-    // into a missing `sqlite` package that throws and silently yields null.
-    const sqliteSpecifier = ["node", "sqlite"].join(":")
-    const { DatabaseSync } = (await import(sqliteSpecifier)) as unknown as {
-      DatabaseSync: new (p: string, o?: { readOnly?: boolean }) => {
-        prepare(sql: string): { get(...a: unknown[]): unknown }
-        close(): void
-      }
-    }
     // An engaged-credential spawn ran with an isolated data home (see
     // `credentialDataHome`); its sessions live there, not in the global db.
     const isolatedDb = ctx?.configDir
@@ -561,7 +551,7 @@ export async function readOpenCodeUsage(
     const dataHome = process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share")
     const dbPath =
       isolatedDb && existsSync(isolatedDb) ? isolatedDb : join(dataHome, "opencode", "opencode.db")
-    const db = new DatabaseSync(dbPath, { readOnly: true })
+    const db = await openSqlite(dbPath, { readOnly: true })
     try {
       // `SELECT *` so an older opencode.db without the cache/reasoning
       // columns still reads (the missing ones just stay absent).

@@ -732,7 +732,6 @@ export interface AgentRefResolution {
  * concrete `ToolStep<MarketSearchInput, …>` on the zod `ZodType<T>` variance.
  */
 export type RunStep =
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   | ToolStep<any, any, any>
   | TransformStep
   | MapStep

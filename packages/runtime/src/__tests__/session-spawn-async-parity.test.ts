@@ -39,7 +39,6 @@ afterEach(async () => {
 function fakeAgentSession(id = "acp_test"): AgentSessionLike {
   return {
     sessionId: id,
-    // eslint-disable-next-line require-yield
     async *send(): AsyncIterable<AgentStreamEvent> {
       return
     },

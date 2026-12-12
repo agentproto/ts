@@ -59,7 +59,6 @@ function isWorkflowHandle(v: unknown): v is WorkflowHandle {
  * branch arms) are walked too.
  */
 function translateSubworkflowWith(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   steps: unknown,
   knownStepIds: ReadonlySet<string>,
 ): void {

@@ -31,7 +31,6 @@ import { createEventRing } from "../event-ring.js"
 function idle(): AgentSessionLike {
   return {
     sessionId: "acp_test",
-    // eslint-disable-next-line require-yield
     async *send() {
       return
     },

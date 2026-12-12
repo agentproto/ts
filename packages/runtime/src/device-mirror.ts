@@ -38,7 +38,7 @@
 import { createReadStream } from "node:fs"
 import { createInterface } from "node:readline"
 import type { HostRegistry } from "./host-registry.js"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import { sessionEventsPath } from "./transcript-writer.js"
 
 /** The origin tag every mirrored record carries — also the filter the

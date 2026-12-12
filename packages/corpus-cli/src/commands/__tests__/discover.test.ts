@@ -26,7 +26,6 @@ import { execFile } from "node:child_process"
 // promisify wraps execFile; we need to make it resolve with { stdout, stderr }
 function stubExecFile(stdout: string) {
   const execFileMock = vi.mocked(execFile)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   execFileMock.mockImplementation((_cmd: any, _args: any, _opts: any, callback: any) => {
     callback(null, stdout, "")
     return {} as ReturnType<typeof execFile>
