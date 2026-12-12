@@ -45,6 +45,11 @@
       "import": "./dist/launcher.mjs",
       "default": "./dist/launcher.mjs"
     },
+    "./artifacts": {
+      "types": "./dist/artifacts.d.ts",
+      "import": "./dist/artifacts.mjs",
+      "default": "./dist/artifacts.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [
