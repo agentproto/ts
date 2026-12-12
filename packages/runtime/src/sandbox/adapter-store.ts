@@ -34,8 +34,8 @@
 import { existsSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { CONVERSATION_STORES } from "./conversation-store.js"
-import { describeExecFailure, shellQuote, type SandboxExec } from "./sandbox-workspace-remote.js"
+import { CONVERSATION_STORES } from "../conversation-store.js"
+import { describeExecFailure, shellQuote, type SandboxExec } from "./workspace-remote.js"
 
 /** Host-side file the archived store is saved as, next to `checkpoint.json`. */
 export const ADAPTER_STORE_FILE = "adapter-store.tar.gz"

@@ -4,7 +4,7 @@ import {
   normalizeGitRemoteUrl,
   resolveSandboxWorkspaceSource,
   type GitRunner,
-} from "../sandbox-workspace-derive-remote.js"
+} from "../sandbox/workspace-derive-remote.js"
 
 describe("normalizeGitRemoteUrl", () => {
   it.each([

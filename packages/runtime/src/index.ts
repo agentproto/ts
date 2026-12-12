@@ -139,7 +139,7 @@ import type {
   BranchGcOperatorApprover,
   BranchGcRestorer,
 } from "./branch-gc.js"
-import type { SandboxCheckpointGcRunner } from "./sandbox-checkpoint-gc.js"
+import type { SandboxCheckpointGcRunner } from "./sandbox/checkpoint-gc.js"
 import { startHeartbeat, type BuildHeartbeatAgent } from "./heartbeat.js"
 import {
   startHttpServer,
@@ -174,7 +174,7 @@ import {
   DEFAULT_REATTACH_TIMEOUT_MS,
   runSandboxReattachPass,
   type SandboxReattachSummary,
-} from "./sandbox-reattach.js"
+} from "./sandbox/reattach.js"
 import {
   runContinueOnBootPass,
   type ContinueOnBootSummary,
@@ -190,11 +190,11 @@ import {
   parseSandboxGcInterval,
   startSandboxGcTimer,
   type SandboxGcSessionLineage,
-} from "./sandbox-gc.js"
+} from "./sandbox/gc.js"
 import { runCrashDetectPass } from "./crash-reaper.js"
 import { runStallWatchdogPass } from "./stall-watchdog.js"
 import { createRestartScheduler, runRestartSweepPass } from "./restart-scheduler.js"
-import { isSandboxBoxGone } from "./sandbox-gone.js"
+import { isSandboxBoxGone } from "./sandbox/gone.js"
 import {
   createTurnRetryController,
   type FallbackHandoffFn,
@@ -596,12 +596,12 @@ export type {
   SandboxCheckpointGcSummaryView,
   SandboxCheckpointGcApplyOutcomeView,
   SandboxCheckpointGcApplySummaryView,
-} from "./sandbox-checkpoint-gc.js"
+} from "./sandbox/checkpoint-gc.js"
 export {
   summarizeSandboxCheckpointGcApply,
   summarizeSandboxCheckpointGcPlan,
   withSandboxCheckpointGcApplySummary,
-} from "./sandbox-checkpoint-gc.js"
+} from "./sandbox/checkpoint-gc.js"
 export { createPrProvenanceReconciler } from "./pr-provenance-reconciler.js"
 export type { OpenPrResolver } from "./pr-provenance-reconciler.js"
 export { openPrForSession } from "./pr-open.js"
@@ -862,11 +862,11 @@ export type {
   SandboxProviderResolver,
   SandboxProviderLister,
   SandboxAdapterInfo,
-} from "./sandbox-adapters.js"
+} from "./sandbox/adapters.js"
 export type {
   SandboxProviderHandle,
   SandboxProviderCapabilities,
-} from "./sandbox-providers/types.js"
+} from "./sandbox/providers/types.js"
 export {
   attachSandbox,
   buildMcpConfigSnippet,
@@ -874,7 +874,7 @@ export {
   type AttachSandboxOpts,
   type AttachSandboxResult,
   type SandboxConnectionDescriptor,
-} from "./sandbox-attach.js"
+} from "./sandbox/attach.js"
 export {
   DEFAULT_EGRESS_COOLDOWN_MS,
   MAX_EGRESS_COOLDOWN_MS,
@@ -909,13 +909,13 @@ export {
   type SandboxExecFile,
   type SandboxExecOutput,
   type SandboxExecResult,
-} from "./sandbox-exec.js"
+} from "./sandbox/exec.js"
 export {
   DEFAULT_SANDBOX_GC_PROVIDER_SLUGS,
   DEFAULT_SANDBOX_PROVIDER_SLUGS,
   makeSandboxResolver,
   makeSandboxCredsStore,
-} from "./sandbox-adapters.js"
+} from "./sandbox/adapters.js"
 export {
   readSandboxLedger,
   recordSandboxBoot,
@@ -930,7 +930,7 @@ export {
   type ReuseResolution,
   type SandboxLedgerEntry,
   type SandboxLedgerState,
-} from "./sandbox-ledger.js"
+} from "./sandbox/ledger.js"
 export {
   collectGcCandidates,
   reapGcEntry,
@@ -944,7 +944,7 @@ export {
   type SandboxGcReapDeps,
   type SandboxGcProviderHandle,
   type SandboxGcReapResult,
-} from "./sandbox-gc.js"
+} from "./sandbox/gc.js"
 export {
   collectProviderOrphanCandidates,
   liveSessionBoxIds,
@@ -958,7 +958,7 @@ export {
   type SandboxOrphanReapResult,
   type SandboxOrphanScan,
   type SandboxOrphanScanDeps,
-} from "./sandbox-orphan-gc.js"
+} from "./sandbox/orphan-gc.js"
 export {
   collectSandboxInventory,
   type CollectSandboxInventoryOpts,
@@ -967,7 +967,7 @@ export {
   type SandboxInventoryProviderInput,
   type SandboxInventorySource,
   type SandboxInventoryTotals,
-} from "./sandbox-inventory.js"
+} from "./sandbox/inventory.js"
 export {
   reconcileSandboxLedger,
   type SandboxReconcileDeps,
@@ -975,7 +975,7 @@ export {
   type SandboxReconcileResult,
   type SandboxReconcileRow,
   type SandboxReconcileVerdict,
-} from "./sandbox-reconcile.js"
+} from "./sandbox/reconcile.js"
 export {
   compactOutcome,
   deriveSessionOutcome,
@@ -1088,7 +1088,7 @@ export type {
   EagerResumeFailReason,
 } from "./sessions.js"
 export { runEagerResumePass, type EagerResumeSummary } from "./eager-resume.js"
-export { runSandboxReattachPass, type SandboxReattachSummary } from "./sandbox-reattach.js"
+export { runSandboxReattachPass, type SandboxReattachSummary } from "./sandbox/reattach.js"
 // Per-session process-tree resource stats (`session_stats`, `GET /sessions/stats`).
 export {
   createProcessStatsService,
@@ -1183,7 +1183,7 @@ export {
   type SandboxGcTimer,
   type SandboxGcPassSummary,
   type SandboxGcReadDeps,
-} from "./sandbox-gc.js"
+} from "./sandbox/gc.js"
 export {
   runCrashDetectPass,
   type CrashDetectSummary,
@@ -1273,8 +1273,8 @@ export type {
   UsageBucket,
   UsageRollup,
 } from "./usage-rollup.js"
-export { projectRemoteUsage } from "./sandbox-usage.js"
-export type { RemoteUsageSnapshot } from "./sandbox-usage.js"
+export { projectRemoteUsage } from "./sandbox/usage.js"
+export type { RemoteUsageSnapshot } from "./sandbox/usage.js"
 // Phase-2: best-effort per-provider live remaining-quota enrichment.
 export {
   AnthropicRemainingQuotaReader,
@@ -1314,8 +1314,8 @@ import { registerRemoteTools } from "./remote-tools.js"
 import { registerPairingTools } from "./pairing-tools.js"
 import type { PairingRegistry } from "./pairing-registry.js"
 import type { HostRegistry } from "./host-registry.js"
-import { createDeviceSandboxProvider } from "./sandbox-providers/device.js"
-import type { SandboxProviderHandle } from "./sandbox-providers/types.js"
+import { createDeviceSandboxProvider } from "./sandbox/providers/device.js"
+import type { SandboxProviderHandle } from "./sandbox/providers/types.js"
 import type { JoinTokenRegistry } from "./join-token-registry.js"
 import { createDeviceRegistry, type DevicePromptSessionsLike } from "./device-registry.js"
 import { getDeviceAccessStore } from "./device-access.js"
@@ -1361,9 +1361,9 @@ import {
   makeSandboxCredsStore,
   type SandboxProviderResolver,
   type SandboxProviderLister,
-} from "./sandbox-adapters.js"
-import { registerSandboxAttachTool } from "./sandbox-attach.js"
-import { registerSandboxExecTool } from "./sandbox-exec.js"
+} from "./sandbox/adapters.js"
+import { registerSandboxAttachTool } from "./sandbox/attach.js"
+import { registerSandboxExecTool } from "./sandbox/exec.js"
 import { registerSandboxEgressHealthTool } from "./egress-health-report.js"
 import type { WorktreeProvisioner, WorktreeAutoReclaimer, SandboxCheckpointReclaimer } from "./worktree-isolation.js"
 import { registerEvalReporterTools } from "./eval-reporter-tools.js"
@@ -2156,7 +2156,7 @@ export interface CreateGatewayOptions {
    *  (the caller is expected to have validated the entries). */
   frameAncestors?: readonly string[]
   /** Passed straight through to `startHttpServer`; see `McpAppSandboxOptions`. */
-  mcpAppSandbox?: import("./mcp-app-sandbox.js").McpAppSandboxOptions
+  mcpAppSandbox?: import("./sandbox/mcp-app.js").McpAppSandboxOptions
   /**
    * Opt-in deferred/lazy MCP tool loading (harness-parity item 3, see
    * `deferred-tools.ts`). When set, every root-gateway tool outside

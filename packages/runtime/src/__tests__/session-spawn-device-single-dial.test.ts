@@ -22,8 +22,8 @@ const ledgerMocks = vi.hoisted(() => ({
   recordOrigin: vi.fn(),
   recordLiveness: vi.fn(),
 }))
-vi.mock("../sandbox-ledger.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../sandbox-ledger.js")>()
+vi.mock("../sandbox/ledger.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../sandbox/ledger.js")>()
   return {
     ...actual,
     recordSandboxBoot: ledgerMocks.recordBoot,

@@ -18,7 +18,7 @@
  * an absent split stays ABSENT — never a measured 0.
  */
 
-import type { UsageReadResult } from "./usage.js"
+import type { UsageReadResult } from "../usage.js"
 
 /**
  * The remote daemon's `session_usage` answer, widened with the cache split.

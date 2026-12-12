@@ -24,8 +24,8 @@ import {
 import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import { setDefaultSessionsBaseDir } from "../transcript-writer.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
-import { commandPreflightProbe, defaultPreflightRegistry, type PreflightProbe } from "../sandbox-preflight.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
+import { commandPreflightProbe, defaultPreflightRegistry, type PreflightProbe } from "../sandbox/preflight.js"
 import { egressHealthLedger } from "../egress-health.js"
 import { FREE_MODEL } from "./helpers/catalog-models.js"
 

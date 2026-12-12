@@ -252,8 +252,8 @@ function makeBuildDirectory(nextVersions) {
       "packages/sandbox-e2b/src/template-versions.generated.ts",
       "packages/sandbox-e2b/README.md",
       "packages/sandbox-e2b/package.json",
-      "packages/runtime/src/sandbox-providers/registry.ts",
-      "packages/runtime/src/sandbox-adapters.ts",
+      "packages/runtime/src/sandbox/providers/registry.ts",
+      "packages/runtime/src/sandbox/adapters.ts",
       "docs/cli/guides/sandbox-rendezvous.md",
     ]) {
       const source = path.join(ROOT, relPath)
@@ -341,8 +341,8 @@ function snapshotGeneratedFiles() {
     "templates/workstation/versions.json", "templates/workstation/Dockerfile", "templates/workstation/e2b.template.toml",
     "templates/workstation/README.md",
     "packages/sandbox-e2b/src/template-versions.generated.ts", "packages/sandbox-e2b/README.md",
-    "docs/cli/guides/sandbox-rendezvous.md", "packages/runtime/src/sandbox-providers/registry.ts",
-    "packages/runtime/src/sandbox-adapters.ts", "packages/sandbox-e2b/package.json",
+    "docs/cli/guides/sandbox-rendezvous.md", "packages/runtime/src/sandbox/providers/registry.ts",
+    "packages/runtime/src/sandbox/adapters.ts", "packages/sandbox-e2b/package.json",
   ]
   return relPaths.map(relPath => {
     const filePath = path.join(ROOT, relPath)

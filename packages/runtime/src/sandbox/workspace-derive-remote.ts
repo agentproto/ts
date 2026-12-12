@@ -29,7 +29,7 @@ import {
   validateRemoteUrl,
   type WorkspaceEntry,
   type WorkspaceRemote,
-} from "./workspaces-config.js"
+} from "../workspaces-config.js"
 
 /** A remote read from the workspace's git `origin` rather than configured. */
 export type DerivedWorkspaceRemote = WorkspaceRemote & { derived: true }

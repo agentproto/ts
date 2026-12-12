@@ -29,7 +29,7 @@
  */
 
 import type { SandboxExecOpts, SandboxExecResult } from "@agentproto/sandbox"
-import { classifyTurnError, type TurnErrorClass } from "./turn-retry.js"
+import { classifyTurnError, type TurnErrorClass } from "../turn-retry.js"
 
 export type PreflightVerdict = "ok" | "ko" | "unknown"
 

@@ -52,7 +52,7 @@ vi.mock("@agentproto/sandbox", async importOriginal => {
 
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 
 function makeDeps(registry: SessionsRegistry, omitCwdWhenImplicit: boolean): SpawnAgentSessionDeps {
   const resolveSandboxProvider = vi.fn(async (slug: string): Promise<SandboxProviderHandle | null> => {

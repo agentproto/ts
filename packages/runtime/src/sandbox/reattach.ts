@@ -40,29 +40,29 @@ import {
   type SandboxAgentSessionHost,
   type SandboxSpec,
 } from "@agentproto/sandbox"
-import { createSandboxAgentSessionProxy } from "./sandbox-agent-session-proxy.js"
+import { createSandboxAgentSessionProxy } from "./agent-session-proxy.js"
 import {
   createDeliveryHook,
   formatDeliveryNotice,
   resolveSandboxCheckpointConfig,
   sandboxCheckpointOpts,
-} from "./sandbox-delivery.js"
-import { resolveSharedBoxWorktreeTeardown } from "./sandbox-workspace-remote.js"
-import { loadConfig } from "./config.js"
-import type { SpawnDefaultsConfig } from "./spawn-defaults.js"
-import { recordSandboxState } from "./sandbox-ledger.js"
-import { resolveSandboxSecretFromBroker } from "./session-restart-core.js"
-import { sandboxConfigForReattach } from "./sandbox-session-holder.js"
-import { sessionTranscriptDir } from "./transcript-writer.js"
-import { readTarTarget, tarCheckpointProxyOpts } from "./sandbox-tar-checkpoint.js"
+} from "./delivery.js"
+import { resolveSharedBoxWorktreeTeardown } from "./workspace-remote.js"
+import { loadConfig } from "../config.js"
+import type { SpawnDefaultsConfig } from "../spawn-defaults.js"
+import { recordSandboxState } from "./ledger.js"
+import { resolveSandboxSecretFromBroker } from "../session-restart-core.js"
+import { sandboxConfigForReattach } from "./session-holder.js"
+import { sessionTranscriptDir } from "../transcript-writer.js"
+import { readTarTarget, tarCheckpointProxyOpts } from "./tar-checkpoint.js"
 import {
   composeTeardownHooks,
   createGithubWorkspacePushAtClose,
   readAppGithubWorkspaceSync,
-} from "./sandbox-app-serve.js"
-import type { SandboxProviderHandle, SandboxProviderResolver } from "./sandbox-adapters.js"
-import { projectRemoteUsage, type RemoteUsageSnapshot } from "./sandbox-usage.js"
-import type { SandboxReattachResult, SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
+} from "./app-serve.js"
+import type { SandboxProviderHandle, SandboxProviderResolver } from "./adapters.js"
+import { projectRemoteUsage, type RemoteUsageSnapshot } from "./usage.js"
+import type { SandboxReattachResult, SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
 
 /** Tally of one reattach pass, for the boot banner. */
 export interface SandboxReattachSummary {

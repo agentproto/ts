@@ -25,8 +25,8 @@ import {
   DEFAULT_CHECKPOINT_DEADLINE_MS,
   DEFAULT_DELIVERY_DEADLINE_MS,
   type ResolvedSandboxCheckpointConfig,
-} from "./sandbox-delivery.js"
-import { describeExecFailure, shellQuote, type SandboxExec } from "./sandbox-workspace-remote.js"
+} from "./delivery.js"
+import { describeExecFailure, shellQuote, type SandboxExec } from "./workspace-remote.js"
 
 export const WORKSPACE_TAR_FILE = "workspace-checkpoint.tar.gz"
 export const WORKSPACE_TAR_RECORD_FILE = "workspace-checkpoint.json"

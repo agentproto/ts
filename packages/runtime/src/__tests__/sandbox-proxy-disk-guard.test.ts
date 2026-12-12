@@ -12,8 +12,8 @@ import { describe, it, expect, vi, afterEach } from "vitest"
 import {
   createSandboxAgentSessionProxy,
   type SandboxAgentSessionProxyOpts,
-} from "../sandbox-agent-session-proxy.js"
-import { DISK_GUARD_MIN_FREE_FRACTION } from "../sandbox-delivery.js"
+} from "../sandbox/agent-session-proxy.js"
+import { DISK_GUARD_MIN_FREE_FRACTION } from "../sandbox/delivery.js"
 
 type FakeHost = Parameters<typeof createSandboxAgentSessionProxy>[0]["host"]
 

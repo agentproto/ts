@@ -45,15 +45,15 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type { SandboxExecOpts } from "@agentproto/sandbox"
-import type { SandboxExec } from "./sandbox-workspace-remote.js"
+import type { SandboxExec } from "./workspace-remote.js"
 import { workspaceFromMarkdownText } from "@agentproto/app"
 import {
   createGithubWorkspaceSync,
   type AsyncGitRunner,
   type GithubStorageConfig,
 } from "@agentproto/storage-github"
-import { declaredGithubWorkspace } from "./app-workspace.js"
-import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
+import { declaredGithubWorkspace } from "../app-workspace.js"
+import { getMcpCredentialDeps } from "../mcp-credential-deps.js"
 import type { SyncTree } from "@agentproto/storage-github"
 
 /** Default port `appServe` serves on when the caller doesn't pin one. */

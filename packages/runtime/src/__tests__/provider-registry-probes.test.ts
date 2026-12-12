@@ -21,7 +21,7 @@ import {
   resolveTunnelProvider,
   type TunnelCreds,
 } from "../remote-providers/registry.js"
-import { resolveSandboxProvider } from "../sandbox-providers/registry.js"
+import { resolveSandboxProvider } from "../sandbox/providers/registry.js"
 
 const sentinelHandle = (slug: string, creds: SentinelCreds | null): Record<string, unknown> => ({
   capabilities: { subjects: [] },

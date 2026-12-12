@@ -61,8 +61,8 @@ const E2B_README_PATH = path.join(root, "packages/sandbox-e2b/README.md")
 const MARKED_FILES = [
   path.join(root, "packages/sandbox-e2b/README.md"),
   path.join(root, "docs/cli/guides/sandbox-rendezvous.md"),
-  path.join(root, "packages/runtime/src/sandbox-providers/registry.ts"),
-  path.join(root, "packages/runtime/src/sandbox-adapters.ts"),
+  path.join(root, "packages/runtime/src/sandbox/providers/registry.ts"),
+  path.join(root, "packages/runtime/src/sandbox/adapters.ts"),
 ]
 // Files carrying a `sync-templates:sizes` block (the size-preset table).
 const SIZE_MARKED_FILES = [E2B_README_PATH, WORKSTATION_README_PATH]
@@ -600,7 +600,7 @@ for (const filePath of new Set([...MARKED_FILES, ...SIZE_MARKED_FILES])) {
   const current = readFileSync(filePath, "utf8")
   let next = current
   if (MARKED_FILES.includes(filePath)) {
-    const body = path.basename(filePath) === "registry.ts" || path.basename(filePath) === "sandbox-adapters.ts"
+    const body = path.basename(filePath) === "registry.ts" || path.basename(filePath) === "adapters.ts"
       ? TS_DESCRIPTION_BLOCK
       : path.basename(filePath) === "README.md"
         ? README_BLOCK

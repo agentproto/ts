@@ -32,7 +32,7 @@
  * 2026-08-14 registry-wipe write-up in `workspace-buckets.ts`).
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 

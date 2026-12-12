@@ -40,8 +40,8 @@ import {
 } from "../sessions.js"
 import { restartAgentSession } from "../session-restart-core.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
-import type { SandboxDeliveryTarget } from "../sandbox-delivery.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
+import type { SandboxDeliveryTarget } from "../sandbox/delivery.js"
 import { setDefaultSessionsBaseDir } from "../transcript-writer.js"
 import {
   writeBoxPriorTranscripts,
@@ -62,8 +62,8 @@ vi.mock("../workspaces-config.js", async importOriginal => {
 })
 
 const deriveState = vi.hoisted(() => ({ isPublic: false }))
-vi.mock("../sandbox-workspace-derive-remote.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../sandbox-workspace-derive-remote.js")>()
+vi.mock("../sandbox/workspace-derive-remote.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../sandbox/workspace-derive-remote.js")>()
   return {
     ...actual,
     resolveSandboxWorkspaceSource: (ws: Parameters<typeof actual.resolveSandboxWorkspaceSource>[0]) =>

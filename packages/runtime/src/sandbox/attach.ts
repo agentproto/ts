@@ -24,9 +24,9 @@
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { SandboxSpec } from "@agentproto/sandbox"
-import { makeSandboxResolver, makeSandboxCredsStore } from "./sandbox-adapters.js"
-import type { SandboxProviderResolver } from "./sandbox-adapters.js"
-import { recordSandboxBoot } from "./sandbox-ledger.js"
+import { makeSandboxResolver, makeSandboxCredsStore } from "./adapters.js"
+import type { SandboxProviderResolver } from "./adapters.js"
+import { recordSandboxBoot } from "./ledger.js"
 
 /**
  * Durable connection descriptor for an attached sandbox — everything a

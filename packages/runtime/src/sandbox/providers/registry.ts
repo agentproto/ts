@@ -21,7 +21,7 @@ import type { SandboxProvider } from "@agentproto/sandbox"
 import {
   sharedProviderProbe,
   type ProviderProbe,
-} from "../provider-probes.js"
+} from "../../provider-probes.js"
 import { createAutoSandboxProviderHandle, type AutoConcreteProvider } from "./auto.js"
 import { localSandboxProvider } from "./local.js"
 import type { SandboxProviderCapabilities, SandboxProviderHandle } from "./types.js"

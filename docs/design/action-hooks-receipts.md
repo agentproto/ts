@@ -246,17 +246,17 @@ one more `archived` retirement, which they absorb because they converge.
 ### Sandbox checkpoint
 
 The proxy's checkpoint driver uses single-flight and coalescing in memory:
-`packages/runtime/src/sandbox-agent-session-proxy.ts:1008` `  const runCheckpoint = (turn?: number, forceOpts?: SandboxCheckpointerRunOpts): Promise<unknown> => {`.
+`packages/runtime/src/sandbox/agent-session-proxy.ts:1008` `  const runCheckpoint = (turn?: number, forceOpts?: SandboxCheckpointerRunOpts): Promise<unknown> => {`.
 The per-turn trigger is
-`packages/runtime/src/sandbox-agent-session-proxy.ts:1283` `    if (!closed && !detached && (opts.checkpoint?.onTurnEnd ?? true)) void runCheckpoint(turnsSent)`.
+`packages/runtime/src/sandbox/agent-session-proxy.ts:1283` `    if (!closed && !detached && (opts.checkpoint?.onTurnEnd ?? true)) void runCheckpoint(turnsSent)`.
 The default trigger set includes turn-end, teardown and interval:
-`packages/runtime/src/sandbox-delivery.ts:1043` `const DEFAULT_CHECKPOINT_ON: ReadonlyArray<"turn-end" | "teardown" | "interval"> = [`.
+`packages/runtime/src/sandbox/delivery.ts:1043` `const DEFAULT_CHECKPOINT_ON: ReadonlyArray<"turn-end" | "teardown" | "interval"> = [`.
 The trigger is config, resolved at
-`packages/runtime/src/sandbox-delivery.ts:1084` `  const on = perSpawn?.on ?? global?.on ?? DEFAULT_CHECKPOINT_ON`.
+`packages/runtime/src/sandbox/delivery.ts:1084` `  const on = perSpawn?.on ?? global?.on ?? DEFAULT_CHECKPOINT_ON`.
 A delivery record can carry a pushed ref:
-`packages/runtime/src/sandbox-delivery.ts:781` `          ? { status: "pushed", ref, sha: probe.snapshot }`.
+`packages/runtime/src/sandbox/delivery.ts:781` `          ? { status: "pushed", ref, sha: probe.snapshot }`.
 The ref namespace is deterministic per worktree branch:
-`packages/runtime/src/sandbox-workspace-remote.ts:86` `export const CHECKPOINT_BRANCH_PREFIX = "agentproto-checkpoint/"`.
+`packages/runtime/src/sandbox/workspace-remote.ts:86` `export const CHECKPOINT_BRANCH_PREFIX = "agentproto-checkpoint/"`.
 Durable fact: the pushed branch is a remote ref, and the ref name derives from
 the branch. Whether re-running the same checkpoint is idempotent at the remote
 ref is NOT VERIFIED. The in-memory coalescing guard is not durable, so the
@@ -553,7 +553,7 @@ existing boot order already puts reattach first:
 and eager resume second:
 `packages/cli/src/commands/serve.ts:1130` `    const eager = await gateway.resumeSessionsOnBoot({`.
 The reattach pass is defined at
-`packages/runtime/src/sandbox-reattach.ts:195` `export async function runSandboxReattachPass(opts: {`.
+`packages/runtime/src/sandbox/reattach.ts:195` `export async function runSandboxReattachPass(opts: {`.
 Running receipts after reattach avoids treating a reattached box session as a
 dead ghost, and running before eager resume means the receipt pass sees the
 terminal facts that boot reconciliation already derived, not a row that has
@@ -991,7 +991,7 @@ NOT VERIFIED:
 
 - Whether re-running the same sandbox checkpoint is idempotent at the remote
   ref. The deterministic ref name is verified at
-  `packages/runtime/src/sandbox-workspace-remote.ts:86` `export const CHECKPOINT_BRANCH_PREFIX = "agentproto-checkpoint/"`,
+  `packages/runtime/src/sandbox/workspace-remote.ts:86` `export const CHECKPOINT_BRANCH_PREFIX = "agentproto-checkpoint/"`,
   but replay safety is not.
 - Whether the workspace brain source writes are byte-identical for every
   concurrent ingest of the same session before the ledger record lands. The

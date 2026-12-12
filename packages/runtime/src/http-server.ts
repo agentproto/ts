@@ -52,7 +52,7 @@ import {
   type TaskProjector,
 } from "./mcp-modern/index.js"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
-import { createMcpAppSandbox, parseRegistration, type McpAppSandboxOptions } from "./mcp-app-sandbox.js"
+import { createMcpAppSandbox, parseRegistration, type McpAppSandboxOptions } from "./sandbox/mcp-app.js"
 import { Readable } from "node:stream"
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web"
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
@@ -422,14 +422,14 @@ import { matchesAnyToolPattern } from "./tool-name-pattern.js"
 import type { WorktreeProvisioner } from "./worktree-isolation.js"
 import type { ModelCooldownEntry } from "./model-cooldowns.js"
 import { contextContinuityInputSchema } from "./spawn-field-schemas.js"
-import { makeSandboxCredsStore, makeSandboxResolver } from "./sandbox-adapters.js"
-import { readSandboxLedger, recordSandboxLiveness } from "./sandbox-ledger.js"
+import { makeSandboxCredsStore, makeSandboxResolver } from "./sandbox/adapters.js"
+import { readSandboxLedger, recordSandboxLiveness } from "./sandbox/ledger.js"
 import { probeEgressSlots, readEgressHealth, sandboxEgressProbeInputSchema } from "./egress-health-report.js"
 import {
   execSandboxCommand,
   sandboxExecChoicesFromInput,
   sandboxExecInputSchema,
-} from "./sandbox-exec.js"
+} from "./sandbox/exec.js"
 import { listPresets } from "./preset-tools.js"
 import {
   resolveWorktreeQueryRoot,

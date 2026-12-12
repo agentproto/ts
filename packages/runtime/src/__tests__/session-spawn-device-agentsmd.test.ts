@@ -42,8 +42,8 @@ const ledgerMocks = vi.hoisted(() => ({
   recordOrigin: vi.fn(),
   recordLiveness: vi.fn(),
 }))
-vi.mock("../sandbox-ledger.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../sandbox-ledger.js")>()
+vi.mock("../sandbox/ledger.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../sandbox/ledger.js")>()
   return {
     ...actual,
     recordSandboxBoot: ledgerMocks.recordBoot,
@@ -86,7 +86,7 @@ import {
 } from "../session-spawn.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import { isDeviceSandboxTarget } from "../sandbox-providers/device.js"
+import { isDeviceSandboxTarget } from "../sandbox/providers/device.js"
 import { cdContractLine, resolveAgentsMd } from "../agents-md.js"
 
 const CONTROLLER_CWD = "/Volumes/Work/acme/demo-app/projects/agentproto/ts"

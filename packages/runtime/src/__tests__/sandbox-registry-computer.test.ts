@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { computerSandboxProvider } from "@agentproto/sandbox-computer"
-import { resolveSandboxProvider } from "../sandbox-providers/registry.js"
+import { resolveSandboxProvider } from "../sandbox/providers/registry.js"
 
 describe("sandbox provider registry: computer", () => {
   it("resolves the third-party computer handle with sharedSessions capability", async () => {

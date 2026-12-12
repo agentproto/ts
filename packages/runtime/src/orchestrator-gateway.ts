@@ -52,7 +52,7 @@ import type {
   AdapterCapabilitiesLister,
 } from "./http-adapter-types.js"
 import type { WebhookNotifier } from "./webhook-notifier.js"
-import type { SandboxProviderResolver } from "./sandbox-adapters.js"
+import type { SandboxProviderResolver } from "./sandbox/adapters.js"
 import type { AllowlistEntry } from "./command-allowlist.js"
 import { SUPERVISOR_ROLE } from "./role.js"
 import { extractOrchestratorScopeToken } from "./orchestrator-scope-ref.js"

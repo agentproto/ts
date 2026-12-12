@@ -23,7 +23,7 @@ import type {
   AgentTurnRetryRef,
 } from "@agentproto/workflow-runtime"
 import { SandboxSpecSchema } from "@agentproto/sandbox"
-import type { SandboxProviderResolver } from "./sandbox-adapters.js"
+import type { SandboxProviderResolver } from "./sandbox/adapters.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { resolveAccessProfileAuth, shouldInjectDaemonSelfMount, spawnAgentSession, type SandboxSpecInput } from "./session-spawn.js"
 import { exportAgentSession } from "./transcript-export.js"

@@ -33,7 +33,7 @@ import {
   type AgentStreamEvent,
 } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
 
 const getRecipe = vi.fn()

@@ -26,17 +26,17 @@ import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { SandboxSpec } from "@agentproto/sandbox"
 import { scrubCommandFromMessage } from "@agentproto/sandbox"
-import { makeSandboxResolver, makeSandboxCredsStore } from "./sandbox-adapters.js"
-import type { SandboxProviderResolver } from "./sandbox-adapters.js"
-import { recordSandboxBoot } from "./sandbox-ledger.js"
-import { isDeviceSandboxTarget } from "./sandbox-providers/device.js"
+import { makeSandboxResolver, makeSandboxCredsStore } from "./adapters.js"
+import type { SandboxProviderResolver } from "./adapters.js"
+import { recordSandboxBoot } from "./ledger.js"
+import { isDeviceSandboxTarget } from "./providers/device.js"
 import {
   makeRedactor,
   resolveEnvProfiles,
   secretishLiteralValues,
   validateEnvProfiles,
   type EnvProfilesDeps,
-} from "./sandbox-exec-env-profiles.js"
+} from "./exec-env-profiles.js"
 
 /** Per-stream display cap, in characters. Anything longer is cut to this
  *  many leading chars with a `…[truncated]` marker (the cap is generous —

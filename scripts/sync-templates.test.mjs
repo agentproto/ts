@@ -44,7 +44,7 @@ function makeFixture() {
   mkdirSync(path.join(root, "templates/workstation"), { recursive: true })
   mkdirSync(path.join(root, "packages/sandbox-e2b/src"), { recursive: true })
   mkdirSync(path.join(root, "docs/cli/guides"), { recursive: true })
-  mkdirSync(path.join(root, "packages/runtime/src/sandbox-providers"), { recursive: true })
+  mkdirSync(path.join(root, "packages/runtime/src/sandbox/providers"), { recursive: true })
 
   cpSync(
     path.join(REPO_ROOT, "templates/workstation/versions.json"),
@@ -62,11 +62,11 @@ function makeFixture() {
     "# guide\n\n{/* sync-templates:start */}\nstale\n{/* sync-templates:end */}\n",
   )
   writeFileSync(
-    path.join(root, "packages/runtime/src/sandbox-providers/registry.ts"),
+    path.join(root, "packages/runtime/src/sandbox/providers/registry.ts"),
     "const x = {\n  description:\n    /* sync-templates:start */\n    'stale',\n    /* sync-templates:end */\n}\n",
   )
   writeFileSync(
-    path.join(root, "packages/runtime/src/sandbox-adapters.ts"),
+    path.join(root, "packages/runtime/src/sandbox/adapters.ts"),
     "const x = {\n  description:\n    /* sync-templates:start */\n    'stale',\n    /* sync-templates:end */\n}\n",
   )
   writeFileSync(
@@ -94,8 +94,8 @@ function snapshot(root) {
     "templates/workstation/README.md",
     "packages/sandbox-e2b/README.md",
     "docs/cli/guides/sandbox-rendezvous.md",
-    "packages/runtime/src/sandbox-providers/registry.ts",
-    "packages/runtime/src/sandbox-adapters.ts",
+    "packages/runtime/src/sandbox/providers/registry.ts",
+    "packages/runtime/src/sandbox/adapters.ts",
     "packages/sandbox-e2b/package.json",
   ]
   return Object.fromEntries(files.map(f => [f, readFileSync(path.join(root, f), "utf8")]))
@@ -118,7 +118,7 @@ test("write mode generates all artifacts and is idempotent (second run = no diff
     assert.match(first["packages/sandbox-e2b/README.md"], new RegExp(`@agentproto/cli@${esc(CLI)}`))
     assert.doesNotMatch(first["packages/sandbox-e2b/README.md"], /stale/)
     assert.match(first["docs/cli/guides/sandbox-rendezvous.md"], new RegExp(`opencode-ai@${esc(OPENCODE_RUNTIME)}`))
-    assert.match(first["packages/runtime/src/sandbox-providers/registry.ts"], new RegExp(`baked @agentproto/cli ${esc(CLI)}`))
+    assert.match(first["packages/runtime/src/sandbox/providers/registry.ts"], new RegExp(`baked @agentproto/cli ${esc(CLI)}`))
 
     // package.json description rewritten in place
     assert.match(first["packages/sandbox-e2b/package.json"], new RegExp(`"description": ".*with @agentproto/cli baked in.*"`))

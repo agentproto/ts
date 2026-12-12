@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest"
 import { buildFooter } from "../pr-provenance.js"
 import { checkPrOpenScope, openPrForSession, prCreateArgs, resolvePrOpenWorkspace, type OpenPrRegistry } from "../pr-open.js"
 import { stampFooterOnPr } from "../pr-provenance-stamp.js"
-import { buildProbeCommand } from "../sandbox-delivery.js"
+import { buildProbeCommand } from "../sandbox/delivery.js"
 
 type Row = {
   id: string

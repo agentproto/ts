@@ -47,7 +47,7 @@
 
 import type { RestartPolicy, SessionDescriptor } from "./sessions/types.js"
 import type { SessionEventBus } from "./session-event-bus.js"
-import { hasSandboxGoneEvidence, isBoxSession } from "./sandbox-gone.js"
+import { hasSandboxGoneEvidence, isBoxSession } from "./sandbox/gone.js"
 
 /** The slice of the sessions registry the restart-scheduler needs, split
  *  between the event handler (schedule/give-up) and the sweep (execute).

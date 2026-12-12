@@ -26,9 +26,9 @@ vi.mock("@agentproto/sandbox", async importOriginal => {
   }
 })
 
-import { createSandboxAgentSessionProxy } from "../sandbox-agent-session-proxy.js"
-import { readSandboxLedger, recordSandboxBoot } from "../sandbox-ledger.js"
-import { runSandboxReattachPass } from "../sandbox-reattach.js"
+import { createSandboxAgentSessionProxy } from "../sandbox/agent-session-proxy.js"
+import { readSandboxLedger, recordSandboxBoot } from "../sandbox/ledger.js"
+import { runSandboxReattachPass } from "../sandbox/reattach.js"
 import { createSessionsRegistry, type AgentStreamEvent } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 

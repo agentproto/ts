@@ -25,19 +25,19 @@ import { createGateway, type GatewayHandle } from "../index.js"
 import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import { restartAgentSession, SessionRestartError, type SessionRestartErrorCode } from "../session-restart-core.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
-import type { SandboxDeliveryTarget } from "../sandbox-delivery.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
+import type { SandboxDeliveryTarget } from "../sandbox/delivery.js"
 import { sessionTranscriptDir, setDefaultSessionsBaseDir } from "../transcript-writer.js"
 import { setMcpCredentialDeps } from "../mcp-credential-deps.js"
-import { readTarTarget, tarArchivePath, writePendingTarRecord } from "../sandbox-tar-checkpoint.js"
+import { readTarTarget, tarArchivePath, writePendingTarRecord } from "../sandbox/tar-checkpoint.js"
 import {
   BOX_ADAPTER_STORE_RESTORE_PATH,
   adapterStoreArchivePath,
-} from "../sandbox-adapter-store.js"
+} from "../sandbox/adapter-store.js"
 import { clearParentRelayGrants, relayTokenForSession, resolveParentRelayGrant } from "../parent-relay.js"
-import { readSandboxLedger, recordSandboxBoot } from "../sandbox-ledger.js"
-import { defaultPreflightRegistry } from "../sandbox-preflight.js"
-import { forgetSandboxSpawnAuth, getSandboxSpawnAuth, recordSandboxSpawnAuth } from "../sandbox-spawn-auth.js"
+import { readSandboxLedger, recordSandboxBoot } from "../sandbox/ledger.js"
+import { defaultPreflightRegistry } from "../sandbox/preflight.js"
+import { forgetSandboxSpawnAuth, getSandboxSpawnAuth, recordSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
 
 const wsConfigState = vi.hoisted(() => ({
   value: { version: 1, workspaces: [] } as import("../workspaces-config.js").WorkspacesConfig,
@@ -48,8 +48,8 @@ vi.mock("../workspaces-config.js", async importOriginal => {
 })
 
 const deriveState = vi.hoisted(() => ({ isPublic: false }))
-vi.mock("../sandbox-workspace-derive-remote.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../sandbox-workspace-derive-remote.js")>()
+vi.mock("../sandbox/workspace-derive-remote.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../sandbox/workspace-derive-remote.js")>()
   return {
     ...actual,
     // No keychain and no network in unit tests.

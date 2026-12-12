@@ -13,9 +13,9 @@ import {
   registerSandboxAdapterTools,
   toSandboxInfo,
   type SandboxAdapterInfo,
-} from "../sandbox-adapters.js"
-import { resolveSandboxProvider } from "../sandbox-providers/registry.js"
-import { localSandboxProvider } from "../sandbox-providers/local.js"
+} from "../sandbox/adapters.js"
+import { resolveSandboxProvider } from "../sandbox/providers/registry.js"
+import { localSandboxProvider } from "../sandbox/providers/local.js"
 
 // ── fake McpServer that captures registered tools ──────────────────────────
 

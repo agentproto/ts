@@ -20,11 +20,11 @@ import { createGateway, type GatewayHandle } from "../index.js"
 import { spawnAgentSession, type SandboxSpecInput, type SpawnAgentSessionDeps } from "../session-spawn.js"
 import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import { sessionTranscriptDir, setDefaultSessionsBaseDir } from "../transcript-writer.js"
-import { readTarTarget, tarArchivePath } from "../sandbox-tar-checkpoint.js"
+import { readTarTarget, tarArchivePath } from "../sandbox/tar-checkpoint.js"
 import { setMcpCredentialDeps } from "../mcp-credential-deps.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
-import { sandboxSpecWithReuseSchema } from "../sandbox-spec-schema.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
+import { sandboxSpecWithReuseSchema } from "../sandbox/spec-schema.js"
 
 const FAKE_TOKEN = "ghp_fake_spawn_token_0005"
 const BASE_SHA = "c".repeat(40)
@@ -43,8 +43,8 @@ vi.mock("@agentproto/auth", async importOriginal => {
 })
 
 const originState = vi.hoisted(() => ({ public: false }))
-vi.mock("../sandbox-workspace-derive-remote.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../sandbox-workspace-derive-remote.js")>()
+vi.mock("../sandbox/workspace-derive-remote.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../sandbox/workspace-derive-remote.js")>()
   return {
     ...actual,
     // Never touch the network: local git runs for real, ls-remote never does.

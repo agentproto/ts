@@ -24,8 +24,8 @@ import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
 import { createSessionsRegistry } from "../sessions.js"
-import { recordSandboxBoot, recordSandboxState, readSandboxLedger } from "../sandbox-ledger.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
+import { recordSandboxBoot, recordSandboxState, readSandboxLedger } from "../sandbox/ledger.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 
 

@@ -15,7 +15,7 @@
  */
 
 import { describe, expect, it } from "vitest"
-import { projectRemoteUsage } from "../sandbox-usage.js"
+import { projectRemoteUsage } from "../sandbox/usage.js"
 
 describe("projectRemoteUsage", () => {
   it("forwards the cache split the remote side reports", () => {

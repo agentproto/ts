@@ -18,9 +18,9 @@ import {
   tarRecordPath,
   writePendingTarRecord,
   type TarCheckpointRecord,
-} from "../sandbox-tar-checkpoint.js"
-import { resolveSandboxCheckpointConfig } from "../sandbox-delivery.js"
-import type { SandboxExec } from "../sandbox-workspace-remote.js"
+} from "../sandbox/tar-checkpoint.js"
+import { resolveSandboxCheckpointConfig } from "../sandbox/delivery.js"
+import type { SandboxExec } from "../sandbox/workspace-remote.js"
 
 // The "box" is a directory on this machine: `exec` runs the shell command
 // locally, and the box's /tmp paths are this machine's /tmp.

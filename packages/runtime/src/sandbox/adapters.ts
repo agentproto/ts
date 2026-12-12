@@ -44,11 +44,11 @@ import {
 import {
   resolveSandboxProvider,
   type SandboxCreds,
-} from "./sandbox-providers/registry.js"
+} from "./providers/registry.js"
 import type {
   SandboxProviderCapabilities,
   SandboxProviderHandle,
-} from "./sandbox-providers/types.js"
+} from "./providers/types.js"
 
 export type { SandboxProviderHandle, SandboxProviderCapabilities }
 

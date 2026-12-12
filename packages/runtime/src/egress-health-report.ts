@@ -10,14 +10,14 @@
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { SandboxEgressSlot, SandboxSpec } from "@agentproto/sandbox"
-import { makeSandboxCredsStore, makeSandboxResolver, type SandboxProviderResolver } from "./sandbox-adapters.js"
+import { makeSandboxCredsStore, makeSandboxResolver, type SandboxProviderResolver } from "./sandbox/adapters.js"
 import {
   egressHealthLedger,
   isEgressHealthErrorClass,
   type EgressCooldownEntry,
   type EgressHealthLedger,
 } from "./egress-health.js"
-import { MODEL_ANSWERS_PROBE_ID, defaultPreflightRegistry, runSandboxPreflight, type PreflightRegistry } from "./sandbox-preflight.js"
+import { MODEL_ANSWERS_PROBE_ID, defaultPreflightRegistry, runSandboxPreflight, type PreflightRegistry } from "./sandbox/preflight.js"
 
 export const DEFAULT_EGRESS_HEALTH_PROVIDER = "computer"
 

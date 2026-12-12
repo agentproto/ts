@@ -18,9 +18,9 @@ import {
 import {
   makeSandboxCredsStore,
   registerSandboxAdapterTools,
-} from "../sandbox-adapters.js"
+} from "../sandbox/adapters.js"
 import { registerTunnelAdapterTools, setupTunnelProvider } from "../tunnel-adapters.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 
 type Handler = (args: Record<string, unknown>) => Promise<{
   content: { type: "text"; text: string }[]

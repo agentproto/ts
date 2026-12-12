@@ -17,8 +17,8 @@ import type { BootedSandbox, SandboxProvider } from "@agentproto/sandbox"
 
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
 import { createSessionsRegistry } from "../sessions.js"
-import { readSandboxLedger } from "../sandbox-ledger.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
+import { readSandboxLedger } from "../sandbox/ledger.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 
 const DEAD_MCP_URL = "http://127.0.0.1:9/mcp" // discard port — ECONNREFUSED
 

@@ -23,7 +23,7 @@ import {
   shellQuote,
   withoutReservedSandboxEnv,
   type SandboxWorkspaceRequest,
-} from "../sandbox-workspace-remote.js"
+} from "../sandbox/workspace-remote.js"
 
 const FAKE_TOKEN = "ghp_fake_setup_token_0003"
 const BASE_SHA = "a".repeat(40)

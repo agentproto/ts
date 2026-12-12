@@ -24,7 +24,7 @@ import {
   resolveSharedBoxWorktreeTeardown,
   runSandboxWorkspaceSetup,
   type SandboxWorkspaceRequest,
-} from "../sandbox-workspace-remote.js"
+} from "../sandbox/workspace-remote.js"
 
 const request: SandboxWorkspaceRequest = {
   workspaceSlug: "agentproto",

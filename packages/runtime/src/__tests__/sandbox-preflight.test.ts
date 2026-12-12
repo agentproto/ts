@@ -19,7 +19,7 @@ import {
   unknownPreflightProbes,
   type PreflightContext,
   type PreflightProbe,
-} from "../sandbox-preflight.js"
+} from "../sandbox/preflight.js"
 import { FREE_MODEL } from "./helpers/catalog-models.js"
 
 /** The exact string the CI reviewer run died on. */

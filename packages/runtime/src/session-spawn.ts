@@ -38,7 +38,7 @@ import { requestRelayedCredential, withBoxProfileHint } from "./credential-relay
 import {
   discoverRestoredAdapterConversation,
   restoreAdapterStore,
-} from "./sandbox-adapter-store.js"
+} from "./sandbox/adapter-store.js"
 import {
   resolveTurnRetryPolicy,
   validateTurnRetryRotate,
@@ -59,7 +59,7 @@ import {
   workspaceRemotePort,
 } from "./workspaces-config.js"
 import { loadConfig } from "./config.js"
-import { recordSandboxSpawnAuth } from "./sandbox-spawn-auth.js"
+import { recordSandboxSpawnAuth } from "./sandbox/spawn-auth.js"
 import { resolveSpawnAuthIntent } from "./spawn-auth-intent.js"
 import { resolveWorktreeIdentity } from "./worktree-identity.js"
 import type { OrchestratorScope } from "./orchestrator-gateway.js"
@@ -127,12 +127,12 @@ import {
   sandboxConfigForDescriptor,
   withSandboxSessionHolder,
   withSandboxSpawnContext,
-} from "./sandbox-session-holder.js"
+} from "./sandbox/session-holder.js"
 import {
   autoCredentialRefOf,
   buildSandboxSecretResolver,
   type SandboxSecretResolver,
-} from "./sandbox-secret-resolver.js"
+} from "./sandbox/secret-resolver.js"
 import {
   GH_TOKEN_ENV,
   SANDBOX_BRANCH_PREFIX,
@@ -144,7 +144,7 @@ import {
   type CheckpointRestoreSnapshot,
   runSandboxWorkspaceSetup,
   type SandboxWorkspacePlan,
-} from "./sandbox-workspace-remote.js"
+} from "./sandbox/workspace-remote.js"
 import { resolveResumeSource } from "./checkpoint-resume.js"
 import {
   formatDeliveryNotice,
@@ -154,13 +154,13 @@ import {
   type SandboxDeliveryTarget,
   type SandboxCheckpointConfig,
   type ResolvedSandboxCheckpointConfig,
-} from "./sandbox-delivery.js"
-import { resolveSandboxWorkspaceSource } from "./sandbox-workspace-derive-remote.js"
+} from "./sandbox/delivery.js"
+import { resolveSandboxWorkspaceSource } from "./sandbox/workspace-derive-remote.js"
 import {
   setupTarWorkspace,
   tarCheckpointProxyOpts,
   type TarCheckpointTarget,
-} from "./sandbox-tar-checkpoint.js"
+} from "./sandbox/tar-checkpoint.js"
 import type { CatalogProvider } from "@agentproto/model-catalog"
 import {
   getAuthProfile,
@@ -337,8 +337,8 @@ import {
   type SandboxProviderChoice,
   type SandboxSpec,
 } from "@agentproto/sandbox"
-import { boxSpawnEnforcedPosturesOf, createSandboxAgentSessionProxy } from "./sandbox-agent-session-proxy.js"
-import { projectRemoteUsage, type RemoteUsageSnapshot } from "./sandbox-usage.js"
+import { boxSpawnEnforcedPosturesOf, createSandboxAgentSessionProxy } from "./sandbox/agent-session-proxy.js"
+import { projectRemoteUsage, type RemoteUsageSnapshot } from "./sandbox/usage.js"
 import {
   defaultPreflightRegistry,
   buildPreflightRegistry,
@@ -346,7 +346,7 @@ import {
   runSandboxPreflight,
   unknownPreflightProbes,
   type PreflightRegistry,
-} from "./sandbox-preflight.js"
+} from "./sandbox/preflight.js"
 import { egressHealthLedger, isEgressHealthErrorClass } from "./egress-health.js"
 import {
   MAX_AGENT_START_TIMEOUT_MS,
@@ -361,7 +361,7 @@ import {
   type PlacementInput,
   type SessionPlacement,
 } from "./placement-ladder.js"
-import { isDeviceOfflineError, isDeviceSandboxTarget } from "./sandbox-providers/device.js"
+import { isDeviceOfflineError, isDeviceSandboxTarget } from "./sandbox/providers/device.js"
 
 /** BOOTSTRAP P7a — the raw `device:<fp|name>` target a spawn pinned, when
  *  its sandbox is a paired device (bare-string or inline-spec form). The
@@ -388,7 +388,7 @@ import {
   upsertSandboxLedger,
   resolveReuseFromLedger,
   type SandboxLedgerEntry,
-} from "./sandbox-ledger.js"
+} from "./sandbox/ledger.js"
 import {
   DEFAULT_APP_SERVE_PORT,
   composeTeardownHooks,
@@ -398,12 +398,12 @@ import {
   type AppGithubWorkspaceAtServe,
   type SandboxAppServeSpec,
   type SessionAppServeInfo,
-} from "./sandbox-app-serve.js"
+} from "./sandbox/app-serve.js"
 import {
   sandboxAdapterBootPackages,
   sandboxInstallAdapterPackages,
   type SandboxProviderResolver,
-} from "./sandbox-adapters.js"
+} from "./sandbox/adapters.js"
 import {
   decideWorktreeIsolation,
   loadSharedCheckoutPolicy,

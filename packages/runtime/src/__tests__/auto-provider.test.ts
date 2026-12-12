@@ -32,10 +32,10 @@ import {
   type SessionsRegistry,
 } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
-import { createAutoSandboxProviderHandle } from "../sandbox-providers/auto.js"
-import { resolveSandboxProvider } from "../sandbox-providers/registry.js"
-import { readSandboxLedger, type SandboxLedgerEntry } from "../sandbox-ledger.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
+import { createAutoSandboxProviderHandle } from "../sandbox/providers/auto.js"
+import { resolveSandboxProvider } from "../sandbox/providers/registry.js"
+import { readSandboxLedger, type SandboxLedgerEntry } from "../sandbox/ledger.js"
 
 const booted = (sandboxId: string): BootedSandbox => ({
   mcpUrl: "http://127.0.0.1:1/mcp",

@@ -9,7 +9,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest"
 import type { HostRegistry, ForwardHttpRequest, ForwardHttpStreamResponse } from "../host-registry.js"
-import { startDeviceSandboxBridge, type DeviceSandboxBridge } from "../device-sandbox-bridge.js"
+import { startDeviceSandboxBridge, type DeviceSandboxBridge } from "../sandbox/device-bridge.js"
 
 function streamOf(text: string): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>({

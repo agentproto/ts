@@ -82,7 +82,7 @@ import { buildCatalogProviderModels } from "./catalog-provider-models.js"
 import type { CatalogProviderModel } from "./catalog-provider-models.js"
 import type { CatalogRoute } from "./catalog-models.js"
 import type { SandboxMode } from "@agentproto/command-sandbox"
-import type { SandboxProviderResolver } from "./sandbox-adapters.js"
+import type { SandboxProviderResolver } from "./sandbox/adapters.js"
 import type {
   WorktreeIsolationMode,
   WorktreeProvisioner,

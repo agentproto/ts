@@ -128,16 +128,16 @@ import { buildContextCheckpoint, persistCheckpoint, renderCheckpointPrompt } fro
 import { ContinueFreshSpawnError, continueAgentSessionFresh } from "./session-continue-fresh.js"
 import { SessionMigrateError, migrateSandboxSession, summarizeMigration } from "./session-migrate.js"
 import { createCheckpointSources } from "./checkpoint-extract.js"
-import { readSandboxLedger } from "./sandbox-ledger.js"
-import { liveSessionBoxIds, runSandboxOrphanGcPass } from "./sandbox-orphan-gc.js"
-import type { SandboxGcProviderHandle } from "./sandbox-gc.js"
-import { collectSandboxInventory } from "./sandbox-inventory.js"
+import { readSandboxLedger } from "./sandbox/ledger.js"
+import { liveSessionBoxIds, runSandboxOrphanGcPass } from "./sandbox/orphan-gc.js"
+import type { SandboxGcProviderHandle } from "./sandbox/gc.js"
+import { collectSandboxInventory } from "./sandbox/inventory.js"
 import {
   DEFAULT_SANDBOX_GC_PROVIDER_SLUGS,
   DEFAULT_SANDBOX_PROVIDER_SLUGS,
   makeSandboxCredsStore,
   makeSandboxResolver,
-} from "./sandbox-adapters.js"
+} from "./sandbox/adapters.js"
 import type { TaskLedger } from "./task-ledger.js"
 import { continueInterruptedSessions } from "./continue-interrupted.js"
 import {
@@ -221,7 +221,7 @@ import type {
   CatalogModelsLister,
   AdapterCapabilitiesLister,
 } from "./http-adapter-types.js"
-import type { SandboxProviderResolver } from "./sandbox-adapters.js"
+import type { SandboxProviderResolver } from "./sandbox/adapters.js"
 import {
   loadWorkspacesConfig,
   findWorkspace,
@@ -264,7 +264,7 @@ import {
   type SandboxCheckpointGcResult,
   type SandboxCheckpointGcRunInput,
   type SandboxCheckpointGcRunner,
-} from "./sandbox-checkpoint-gc.js"
+} from "./sandbox/checkpoint-gc.js"
 import { basename, join } from "node:path"
 import {
   ALLOWLIST_REL,

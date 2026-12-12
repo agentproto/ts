@@ -44,8 +44,8 @@ import type {
   SandboxUsageWindow,
 } from "@agentproto/sandbox"
 
-import type { SandboxLedgerEntry } from "../sandbox-ledger.js"
-import { readSandboxLedger } from "../sandbox-ledger.js"
+import type { SandboxLedgerEntry } from "../ledger.js"
+import { readSandboxLedger } from "../ledger.js"
 import type { SandboxProviderCapabilities, SandboxProviderHandle } from "./types.js"
 
 /** Concrete backends this provider can compose. */

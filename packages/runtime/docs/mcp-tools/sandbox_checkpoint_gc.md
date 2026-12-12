@@ -4,7 +4,7 @@ Reclaim stale `agentproto-checkpoint/*` branches from a workspace remote.
 
 A sandbox session snapshots its uncommitted work onto
 `agentproto-checkpoint/<work-branch>` (see
-`packages/runtime/src/sandbox-delivery.ts`). When a box dies with uncommitted
+`packages/runtime/src/sandbox/delivery.ts`). When a box dies with uncommitted
 work still on it, that ref survives as the only copy of the work; once the
 session's PR merges/closes — or the snapshot's content lands in the work
 branch or the base branch — the ref is dead weight. Dozens accumulate. This

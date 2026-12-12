@@ -10,7 +10,7 @@ import { join } from "node:path"
 import type { SandboxExecOpts, SandboxExecResult, SandboxProvider, SandboxSpec } from "@agentproto/sandbox"
 import { createEgressHealthLedger, DEFAULT_EGRESS_COOLDOWN_MS, MAX_EGRESS_COOLDOWN_MS } from "../egress-health.js"
 import { probeEgressSlots, readEgressHealth } from "../egress-health-report.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 
 const CI_USAGE_LIMIT =
   "Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go"

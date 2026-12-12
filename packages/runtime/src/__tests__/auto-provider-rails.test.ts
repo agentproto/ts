@@ -23,14 +23,14 @@ import {
 } from "@agentproto/sandbox-e2b"
 import { ComputerSandboxError } from "@agentproto/sandbox-computer"
 
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import {
   createAutoSandboxProviderHandle,
   SandboxOverflowRefusedError,
   templateIdForParity,
   type E2bLimitsModule,
-} from "../sandbox-providers/auto.js"
-import type { SandboxLedgerEntry } from "../sandbox-ledger.js"
+} from "../sandbox/providers/auto.js"
+import type { SandboxLedgerEntry } from "../sandbox/ledger.js"
 
 const booted = (sandboxId: string): BootedSandbox => ({
   mcpUrl: "http://127.0.0.1:1/mcp",

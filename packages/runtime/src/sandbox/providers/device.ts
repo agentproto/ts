@@ -16,8 +16,8 @@
 
 import { randomUUID } from "node:crypto"
 import type { BootedSandbox, SandboxBootOpts, SandboxProvider, SandboxSpec } from "@agentproto/sandbox"
-import type { HostRegistry } from "../host-registry.js"
-import { startDeviceSandboxBridge } from "../device-sandbox-bridge.js"
+import type { HostRegistry } from "../../host-registry.js"
+import { startDeviceSandboxBridge } from "../device-bridge.js"
 
 /**
  * Classify a spawn's sandbox target as a paired REMOTE DEVICE (`device:<fp>`

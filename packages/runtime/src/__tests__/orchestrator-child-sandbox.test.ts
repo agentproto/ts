@@ -40,8 +40,8 @@ import {
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
-import type { SandboxProviderResolver } from "../sandbox-adapters.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
+import type { SandboxProviderResolver } from "../sandbox/adapters.js"
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

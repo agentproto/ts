@@ -5,8 +5,8 @@ import { join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AuthProfile } from "@agentproto/auth"
 import type { BootedSandbox, SandboxBootOpts, SandboxSpec } from "@agentproto/sandbox"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
-import type { SandboxProviderResolver } from "../sandbox-adapters.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
+import type { SandboxProviderResolver } from "../sandbox/adapters.js"
 import {
   SANDBOX_EXEC_MAX_COMMAND_BYTES,
   SANDBOX_EXEC_MAX_ENV_BYTES,
@@ -14,7 +14,7 @@ import {
   execSandboxCommand,
   registerSandboxExecTool,
   type ExecSandboxCommandOptions,
-} from "../sandbox-exec.js"
+} from "../sandbox/exec.js"
 
 // ── fake McpServer that captures registered tools ──────────────────────────
 
