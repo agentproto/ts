@@ -454,7 +454,7 @@ jobs:
       # writes changesets by guessing the package name; --fix corrects an
       # unambiguous scope↔dash near-miss before it lands).
       - name: Run changeset-check tests
-        run: node --test scripts/check-changesets.test.mjs scripts/check-changeset-coverage.test.mjs scripts/list-changed-packages.test.mjs scripts/list-published-changes.test.mjs
+        run: node --test scripts/check-changesets.test.mjs scripts/check-changeset-coverage.test.mjs scripts/list-changed-packages.test.mjs scripts/list-published-changes.test.mjs scripts/changeset-present.test.mjs
 
       # Guards the weekly adapter pin freshness report, including the
       # indeterminate decision when a registry lookup fails.
@@ -802,46 +802,13 @@ jobs:
         # `agentproto models` failed this step with "command not found", 127).
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          TITLE="$PR_TITLE"
-          if [[ "$TITLE" == chore\(release\):* ]]; then
-            echo "Version Packages PR — no changeset required."
-            exit 0
-          fi
-          # A changeset is only required when a publishable package changed.
-          # PRs that touch only scripts/, .github/, root configs, etc. ship no
-          # npm version bump — mirror the reviewer's rule and skip the gate so
-          # these don't show a (non-blocking but ugly) red check.
-          PKG_CHANGES=$(git diff --name-only origin/main...HEAD -- 'packages/**' 'adapters/**' || true)
-          if [ -z "$PKG_CHANGES" ]; then
-            echo "No @agentproto/* package changes — no changeset required."
-            exit 0
-          fi
-          # A changed path only requires a changeset if it reaches the
-          # published npm surface: private packages (agentproto-vscode,
-          # agentproto-desktop, …) ship via the VS Code Marketplace / platform
-          # installers on their own cadence, not npm, and even within a public
-          # package only paths inside its package.json `files[]` (plus npm's
-          # implicit package.json/README/LICENSE/CHANGELOG, and `src/**` for
-          # any package with a `src/` dir — see the script) land in the
-          # tarball. A docs-only change under a public package's `files[]`
-          # exclusions (e.g. `packages/inference-endpoint/docs/*.md`, PR #690) does
-          # NOT require one; a change to a package-root README/LICENSE (the npm
-          # page only updates on publish) or to shipped source does. The rule is
-          # shared with the reviewer (isPublishAffecting in
-          # scripts/check-changeset-coverage.mjs); see list-published-changes.mjs.
-          PUBLISHABLE_CHANGES=$(echo "$PKG_CHANGES" | node scripts/list-published-changes.mjs)
-          if [ -z "$PUBLISHABLE_CHANGES" ]; then
-            echo "Package changes present ($PKG_CHANGES) but none reach the published npm surface — no changeset required."
-            exit 0
-          fi
-          ADDED=$(git diff --diff-filter=A --name-only origin/main...HEAD -- '.changeset/*.md' \
-            | grep -v '^\.changeset/README\.md$' || true)
-          if [ -z "$ADDED" ]; then
-            echo "Package changes present but no changeset. Run 'pnpm changeset' / 'pnpm changeset:ai', or wait for pr-review to generate one."
-            exit 1
-          fi
-          echo "✓ Changeset present: $ADDED"
+        # The rule lives in scripts/changeset-present.mjs, shared with the
+        # "Changeset present?" status the review job mirrors, so the two can
+        # never disagree on the same commit. A changeset is only required when
+        # a changed path reaches the published npm surface (private packages,
+        # docs outside `files[]` and test-only edits do not; see
+        # list-published-changes.mjs), and it must be ADDED by the branch.
+        run: node scripts/changeset-present.mjs
 
       - name: Every changed package is bumped (coverage)
         if: ${{ !cancelled() }}
@@ -3019,9 +2986,23 @@ jobs:
           }
           rc=0
           post_status "Agentic review" "$STATUS" "$DESCRIPTION" || rc=1
-          # Mirror "Changeset present?" so the merge gate stays green after a
-          # [skip ci] changeset commit (which suppresses the changeset-check job).
-          post_status "Changeset present?" "success" "written by agentic reviewer" || rc=1
+          # Mirror "Changeset present?" on the stamped commit, from the same
+          # rule the pr-checks gate runs (scripts/changeset-present.mjs). It
+          # used to post success unconditionally and read green on a head that
+          # owed a changeset and had none: the changeset is withheld on a red
+          # build, and a bot that rebuilds its branch drops the reviewer's
+          # commit. When the stamped commit is not in this checkout (the head
+          # moved elsewhere), nothing is posted: that head's own run decides.
+          if git cat-file -e "${SHA}^{commit}" 2>/dev/null; then
+            if CHANGESET_REASON=$(node scripts/changeset-present.mjs --rev "$SHA"); then
+              post_status "Changeset present?" "success" "verified on this commit" || rc=1
+            else
+              post_status "Changeset present?" "failure" "a published package changed, no changeset on this commit" || rc=1
+            fi
+            echo "Changeset present? $CHANGESET_REASON"
+          else
+            echo "::warning::$SHA is not in this checkout; not mirroring 'Changeset present?'."
+          fi
           exit $rc
         env:
           # Commit statuses are checks, not authored content — no bot identity
@@ -3034,6 +3015,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           FINAL_HEAD: ${{ steps.finalhead.outputs.sha }}
           REVIEWED_SHA: ${{ needs.pr-review.outputs.headsha__sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
           STATUS: ${{ steps.gate.outputs.status }}
           STATUS_NOTE: ${{ steps.gate.outputs.status_note }}
           DECISION: ${{ steps.gate.outputs.decision }}
