@@ -17,8 +17,8 @@
  * reaches the published npm surface (`list-published-changes.mjs`); it is
  * present when the branch ADDS a `.changeset/*.md` against the base.
  *
- * Usage: PR_TITLE=... node scripts/changeset-present.mjs [--rev <rev>] [--base <ref>]
- * Defaults: --rev HEAD, --base origin/main. Prints one line saying why.
+ * Usage: PR_TITLE=... node scripts/changeset-present.mjs [--rev <rev>] [--base <ref>] [--root <dir>]
+ * Defaults: --rev HEAD, --base origin/main, --root this repository. Prints one line saying why.
  * Exit 0 = nothing owed or changeset present, 1 = owed and missing,
  * 2 = could not evaluate (base or rev not resolvable, git failed). A caller
  * that only mirrors the answer must not turn a 2 into a red status.
@@ -27,7 +27,9 @@ import { execFileSync } from 'node:child_process'
 import { resolve, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { buildPackageIndex, filterPublishedChanges } from './list-published-changes.mjs'
+// `list-published-changes.mjs` is imported inside main(), not here: a throw
+// while loading it would end the process with exit 1 before any code of this
+// file runs, and exit 1 means "owed and missing".
 
 const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '..')
 
@@ -54,12 +56,11 @@ export function decideChangesetPresence({ title = '', publishedChanges, addedCha
   return { ok: true, reason: `Changeset present: ${added.join(', ')}` }
 }
 
-function gitLines(args) {
-  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+const gitLinesIn = (root) => (args) =>
+  execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
     .split('\n')
     .map((s) => s.trim())
     .filter(Boolean)
-}
 
 function flag(name, fallback) {
   const i = process.argv.indexOf(name)
@@ -67,17 +68,19 @@ function flag(name, fallback) {
 }
 
 /**
- * Evaluate one commit. `git` and `published` are injectable so the exit-code
- * contract is testable without a repository. Returns `{ code, reason }`:
+ * Evaluate one commit. `git` runs a git command and returns its output lines;
+ * `published` filters changed paths down to the published npm surface. Both
+ * are passed in, so the exit-code contract is testable without a repository.
+ * Returns `{ code, reason }`:
  * 0 and 1 are real answers, 2 means the diff itself could not be read.
  */
 export function evaluateChangesetPresence({
   rev = 'HEAD',
   base = 'origin/main',
   title = '',
-  git = gitLines,
-  published = (paths) => filterPublishedChanges(paths, buildPackageIndex()),
-} = {}) {
+  git,
+  published,
+}) {
   const range = `${base}...${rev}`
   let pkgChanges
   let addedChangesets
@@ -96,22 +99,27 @@ export function evaluateChangesetPresence({
   return { code: ok ? 0 : 1, reason }
 }
 
-function main() {
+async function main() {
+  const root = resolve(flag('--root', ROOT))
+  const { buildPackageIndex, filterPublishedChanges } = await import('./list-published-changes.mjs')
   const { code, reason } = evaluateChangesetPresence({
     rev: flag('--rev', 'HEAD'),
     base: flag('--base', 'origin/main'),
     title: process.env.PR_TITLE ?? '',
+    git: gitLinesIn(root),
+    published: (paths) => filterPublishedChanges(paths, buildPackageIndex(root)),
   })
   console.log(reason)
   return code
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  // Anything unexpected is "could not evaluate" (2), never "owed and missing"
-  // (1): an uncaught throw would exit 1 and read as a real answer.
+  // Anything unexpected, a failed import included, is "could not evaluate"
+  // (2), never "owed and missing" (1): an uncaught throw would exit 1 and
+  // read as a real answer.
   let code
   try {
-    code = main()
+    code = await main()
   } catch (err) {
     console.log(`Could not evaluate: ${String(err?.message || err).split('\n')[0]}`)
     code = 2
