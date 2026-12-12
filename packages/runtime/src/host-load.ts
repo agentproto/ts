@@ -30,7 +30,8 @@ import { execFile } from "node:child_process"
 import { readFile, readlink, stat } from "node:fs/promises"
 import { basename } from "node:path"
 import { cpus, freemem, homedir, loadavg, totalmem } from "node:os"
-import { hostMemoryParsers } from "./host-memory-probe.js"
+import { hostMemoryParsers } from "./command-guard/memory-probe.js"
+export { HOST_MEM_PRESSURE_LIMITS } from "./command-guard/memory-probe.js"
 import {
   attributeProcesses,
   createProcessTableSource,

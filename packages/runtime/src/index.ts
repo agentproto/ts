@@ -1123,7 +1123,7 @@ export type {
 export {
   DEFAULT_HOST_LOAD_BUDGET_MS,
   DEFAULT_HOST_LOAD_THRESHOLDS,
-  buildHostLoadReport,
+  HOST_MEM_PRESSURE_LIMITS, buildHostLoadReport,
   collectHostSample,
   computeHostWarnings,
   createDefaultHostProbes,
@@ -1131,8 +1131,6 @@ export {
   describeOwner,
   getHostLoadService,
 } from "./host-load.js"
-export { HOST_MEM_PRESSURE_LIMITS, hostMemoryParsers } from "./host-memory-probe.js"
-export type { HostMemoryParsers } from "./host-memory-probe.js"
 export type {
   DiskLoad,
   HostLoadCpu,
