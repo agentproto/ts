@@ -7,13 +7,14 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
 import {
   COMMAND_GUARD_BINARIES,
+  commandGuardHookEnv,
   commandGuardInstalled,
   ensureCommandGuardShims,
   parseCommandGuardMode,
@@ -35,7 +36,7 @@ beforeEach(async () => {
   mkdirSync(realDir, { recursive: true })
   for (const name of COMMAND_GUARD_BINARIES) {
     const p = join(realDir, name)
-    writeFileSync(p, `#!/bin/sh\necho "$@" >> "${join(root, "calls.log")}"\necho "admitted=$AGENTPROTO_COMMAND_GUARD_ADMITTED" >> "${join(root, "calls.log")}"\nexit \${FAKE_EXIT:-0}\n`)
+    writeFileSync(p, `#!/bin/sh\necho "$@" >> "${join(root, "calls.log")}"\necho "admitted=$AGENTPROTO_COMMAND_GUARD_ADMITTED" >> "${join(root, "calls.log")}"\n[ -n "$FAKE_SLEEP" ] && sleep "$FAKE_SLEEP"\nexit \${FAKE_EXIT:-0}\n`)
     chmodSync(p, 0o755)
   }
   shimDir = await ensureCommandGuardShims({ baseDir: join(root, "shims"), nodePath: process.execPath, home })
@@ -45,23 +46,52 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
+function baseEnv(env: Record<string, string>): Record<string, string> {
+  return {
+    PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
+    AGENTPROTO_COMMAND_GUARD_HOME: home,
+    AGENTPROTO_SESSION_ID: "sess_test",
+    // Deterministic memory: healthy unless a test says otherwise.
+    AGENTPROTO_COMMAND_GUARD_MEMORY: "10,60",
+    AGENTPROTO_COMMAND_GUARD_POLL_MS: "50",
+    ...env,
+  }
+}
+
 function run(
   name: string,
   args: string[],
   env: Record<string, string> = {},
+  cwd?: string,
 ): { status: number | null; stderr: string; ran: boolean } {
   const calls = join(root, "calls.log")
   if (existsSync(calls)) rmSync(calls)
-  const r = spawnSync(join(shimDir, name), args, {
-    encoding: "utf8",
-    env: {
-      PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
-      AGENTPROTO_COMMAND_GUARD_HOME: home,
-      AGENTPROTO_SESSION_ID: "sess_test",
-      ...env,
-    },
-  })
+  const r = spawnSync(join(shimDir, name), args, { encoding: "utf8", env: baseEnv(env), ...(cwd ? { cwd } : {}) })
   return { status: r.status, stderr: r.stderr, ran: existsSync(calls) }
+}
+
+/** Same as {@link run}, without blocking the test (for concurrent runs). */
+function runAsync(name: string, args: string[], env: Record<string, string> = {}): Promise<{ status: number | null; stderr: string }> {
+  return new Promise(resolvePromise => {
+    const child = spawn(join(shimDir, name), args, { env: baseEnv(env) })
+    let stderr = ""
+    child.stderr.on("data", d => (stderr += String(d)))
+    child.on("close", status => resolvePromise({ status, stderr }))
+  })
+}
+
+const SLOT_BASE = (): string => join(home, "command-guard", "slot-locks", "slot")
+
+/** Plant a held slot `i` owned by `pid`. */
+function plantSlot(i: number, pid: number): void {
+  const dir = i === 0 ? SLOT_BASE() : `${SLOT_BASE()}.${i}`
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, "info.json"), JSON.stringify({ pid, startedAt: "2026-01-01T00:00:00.000Z", cwd: "/elsewhere", token: "t", command: "pnpm build" }))
+}
+
+/** A pid that is guaranteed dead: a child that already exited. */
+function deadPid(): number {
+  return spawnSync(process.execPath, ["-e", "0"]).pid!
 }
 
 function journal(): Array<Record<string, unknown>> {
@@ -139,7 +169,8 @@ describe("observe mode (default)", () => {
 })
 
 describe("active mode", () => {
-  const ACTIVE = { AGENTPROTO_COMMAND_GUARD: "active" }
+  // Max wait 0: a held command is refused at once (the pre-queue behaviour).
+  const ACTIVE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" }
 
   it("refuses heavy commands under load, without running the real binary", () => {
     for (const args of [["install"], ["i"], ["add", "left-pad"], ["build"], ["tsc"], ["check-types"], ["gate"], ["test"], ["run", "build"], ["-r", "test"]]) {
@@ -209,9 +240,11 @@ describe("active mode", () => {
     expect(journal()[0]).toMatchObject({ decision: "nested" })
   })
 
-  it("marks the real binary's env as admitted", () => {
-    run("pnpm", ["lint"], { ...ACTIVE, ...CALM })
+  it("marks an admitted heavy command's env, and leaves a light one's alone", () => {
+    run("pnpm", ["build"], { ...ACTIVE, ...CALM })
     expect(readFileSync(join(root, "calls.log"), "utf8")).toContain("admitted=1")
+    run("pnpm", ["lint"], { ...ACTIVE, ...CALM })
+    expect(readFileSync(join(root, "calls.log"), "utf8")).toContain("admitted=\n")
   })
 
   it("honours a journaled bypass reason", () => {
@@ -229,6 +262,7 @@ describe("mode sources", () => {
   it("reads the mode file when the env has none, and env wins over it", () => {
     mkdirSync(join(home, "command-guard"), { recursive: true })
     writeFileSync(join(home, "command-guard", "mode"), "active\n")
+    writeFileSync(join(home, "command-guard", "max-wait"), "0\n")
     expect(run("pnpm", ["build"], BUSY).status).toBe(1)
     expect(run("pnpm", ["build"], { ...BUSY, AGENTPROTO_COMMAND_GUARD: "observe" }).status).toBe(0)
   })
@@ -249,6 +283,182 @@ describe("mode sources", () => {
     run("pnpm", ["build"], { ...BUSY, AGENTPROTO_COMMAND_GUARD_MAX_BYTES: "10" })
     run("pnpm", ["build"], { ...BUSY, AGENTPROTO_COMMAND_GUARD_MAX_BYTES: "10" })
     expect(existsSync(join(home, "command-guard", "journal.jsonl.1"))).toBe(true)
+  })
+})
+
+describe("memory pressure", () => {
+  const ACTIVE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" }
+
+  it("counts swap and RAM exhausted together as saturated", () => {
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_MEMORY: "96,3" })
+    expect(r.status).toBe(1)
+    expect(r.ran).toBe(false)
+    expect(r.stderr).toContain("mémoire épuisée")
+    expect(journal()[0]).toMatchObject({ decision: "deny", swapPercent: 96, memAvailablePercent: 3 })
+  })
+
+  it("does not count high swap alone (macOS keeps swap after a spike)", () => {
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_MEMORY: "96,40" })
+    expect(r.status).toBe(0)
+    expect(journal()[0]).toMatchObject({ decision: "allow" })
+  })
+})
+
+describe("queue", () => {
+  const QUEUE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "30", ...CALM }
+
+  it("waits on a saturated host and runs once health recovers", async () => {
+    armHostGuard("CRIT")
+    const pending = runAsync("pnpm", ["build"], QUEUE)
+    await new Promise(r => setTimeout(r, 700))
+    rmSync(join(home, "host-guard", "state.json"))
+    const r = await pending
+    expect(r.status).toBe(0)
+    expect(r.stderr).toContain("en attente")
+    expect(r.stderr).toContain("host-guard CRIT")
+    const j = journal()
+    expect(j).toHaveLength(1)
+    expect(j[0]).toMatchObject({ decision: "queued", slot: 0 })
+    expect(j[0]!.waitSec as number).toBeGreaterThan(0)
+  })
+
+  it("refuses after the max wait, naming the holders", () => {
+    const holder = spawn("sleep", ["30"])
+    try {
+      plantSlot(0, holder.pid!)
+      const r = run("pnpm", ["build"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_SLOTS: "1", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "1" })
+      expect(r.status).toBe(1)
+      expect(r.ran).toBe(false)
+      expect(r.stderr).toContain(`pid ${holder.pid} (pnpm build)`)
+      expect(r.stderr).toContain("1 commande(s) lourde(s)")
+      expect(journal()[0]).toMatchObject({ decision: "deny", holders: 1, slots: 1 })
+    } finally {
+      holder.kill()
+    }
+  })
+
+  it("takes over a slot whose holder died (no leaked slot)", () => {
+    plantSlot(0, deadPid())
+    const r = run("pnpm", ["build"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_SLOTS: "1", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" })
+    expect(r.status).toBe(0)
+    expect(journal()[0]).toMatchObject({ decision: "allow", slot: 0 })
+    // Released on exit.
+    expect(existsSync(SLOT_BASE())).toBe(false)
+  })
+
+  it("runs N heavy commands at once and queues the next", async () => {
+    const env = { ...QUEUE, AGENTPROTO_COMMAND_GUARD_SLOTS: "1", FAKE_SLEEP: "1" }
+    const first = runAsync("pnpm", ["build"], env)
+    await new Promise(r => setTimeout(r, 300))
+    const second = runAsync("tsup", [], env)
+    const [a, b] = await Promise.all([first, second])
+    expect(a.status).toBe(0)
+    expect(b.status).toBe(0)
+    expect(b.stderr).toContain("en attente")
+    const byCmd = Object.fromEntries(journal().map(e => [e.command, e.decision]))
+    expect(byCmd).toEqual({ "pnpm build": "allow", "tsup tsup": "queued" })
+  })
+
+  it("reads the slot count and max wait from files next to the mode file", () => {
+    const holder = spawn("sleep", ["30"])
+    try {
+      mkdirSync(join(home, "command-guard"), { recursive: true })
+      writeFileSync(join(home, "command-guard", "slots"), "1\n")
+      writeFileSync(join(home, "command-guard", "max-wait"), "0\n")
+      plantSlot(0, holder.pid!)
+      expect(run("pnpm", ["build"], { AGENTPROTO_COMMAND_GUARD: "active", ...CALM }).status).toBe(1)
+      writeFileSync(join(home, "command-guard", "slots"), "2\n")
+      expect(run("pnpm", ["build"], { AGENTPROTO_COMMAND_GUARD: "active", ...CALM }).status).toBe(0)
+      expect(journal()[1]).toMatchObject({ decision: "allow", slot: 1 })
+    } finally {
+      holder.kill()
+    }
+  })
+
+  it("passes a command whose ancestor holds a slot, even without the env marker", () => {
+    // This test process is the shim's parent: as a holder, it plays the part of
+    // an admitted `pnpm build` whose turbo stripped the env marker.
+    plantSlot(0, process.pid)
+    const r = run("pnpm", ["build"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_SLOTS: "1", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" })
+    expect(r.status).toBe(0)
+    expect(journal()[0]).toMatchObject({ decision: "nested" })
+  })
+
+  it("observe mode never waits, and journals a would-queue when the slots are full", () => {
+    const holder = spawn("sleep", ["30"])
+    try {
+      plantSlot(0, holder.pid!)
+      const r = run("pnpm", ["build"], { AGENTPROTO_COMMAND_GUARD_SLOTS: "1", ...CALM })
+      expect(r.status).toBe(0)
+      expect(journal()[0]).toMatchObject({ decision: "would-queue", mode: "observe" })
+    } finally {
+      holder.kill()
+    }
+  })
+})
+
+describe("build tools and exec forms", () => {
+  const ACTIVE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0", ...BUSY }
+
+  it("holds unscoped turbo, tsup, tsc and vitest runs", () => {
+    const heavy: Array<[string, string[]]> = [
+      ["turbo", ["run", "build"]],
+      ["turbo", ["check-types", "test"]],
+      ["tsup", []],
+      ["tsc", ["-p", "."]],
+      ["tsc", ["--build"]],
+      ["vitest", ["run"]],
+      ["npx", ["tsc", "-p", "."]],
+      ["npx", ["-y", "turbo", "run", "build"]],
+      ["pnpm", ["exec", "turbo", "run", "build"]],
+      ["pnpm", ["dlx", "tsup"]],
+      ["pnpm", ["turbo", "run", "test"]],
+      ["pnpm", ["--filter=./packages/**", "build"]],
+    ]
+    for (const [name, args] of heavy) {
+      const r = run(name, args, ACTIVE, root)
+      expect(r.status, `${name} ${args.join(" ")}`).toBe(1)
+      expect(r.ran, `${name} ${args.join(" ")}`).toBe(false)
+    }
+  })
+
+  it("lets scoped tool runs through", () => {
+    const light: Array<[string, string[]]> = [
+      ["turbo", ["run", "build", "--filter=@acme/x"]],
+      ["turbo", ["run", "lint"]],
+      ["tsc", ["src/a.ts"]],
+      ["tsc", ["--watch"]],
+      ["vitest", ["run", "src/a.test.ts"]],
+      ["vitest", ["run", "--project", "x"]],
+      ["npx", ["vitest", "run", "a.test.ts"]],
+      ["npx", ["prettier", "--write", "."]],
+      ["pnpm", ["exec", "tsc", "src/a.ts"]],
+      ["pnpm", ["--filter", "x", "exec", "tsc", "-p", "."]],
+    ]
+    for (const [name, args] of light) {
+      const r = run(name, args, ACTIVE, root)
+      expect(r.status, `${name} ${args.join(" ")}`).toBe(0)
+      expect(r.ran, `${name} ${args.join(" ")}`).toBe(true)
+    }
+  })
+
+  it("treats turbo run from a package directory as scoped", () => {
+    const repo = join(root, "repo")
+    mkdirSync(join(repo, "packages", "x"), { recursive: true })
+    writeFileSync(join(repo, "turbo.json"), "{}")
+    expect(run("turbo", ["run", "build"], ACTIVE, join(repo, "packages", "x")).status).toBe(0)
+    expect(run("turbo", ["run", "build"], ACTIVE, repo).status).toBe(1)
+  })
+})
+
+describe("commandGuardHookEnv (worktree setup hooks)", () => {
+  it("puts the shim dir first on PATH and carries the session id", async () => {
+    const env = await commandGuardHookEnv("sess_1", { shimDir: "/shims", processEnv: { PATH: "/p" } })
+    expect(env).toEqual({ AGENTPROTO_SESSION_ID: "sess_1", PATH: ["/shims", "/p"].join(delimiter) })
+  })
+  it("carries only the session id when the guard is off", async () => {
+    const env = await commandGuardHookEnv("sess_1", { shimDir: "/shims", processEnv: { AGENTPROTO_COMMAND_GUARD: "off" } })
+    expect(env).toEqual({ AGENTPROTO_SESSION_ID: "sess_1" })
   })
 })
 
