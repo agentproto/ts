@@ -41,7 +41,7 @@ export const openclaw: AgentCliHandle = defineHarness({
     { method: "curl", url: "https://openclaw.ai/install.sh" },
     {
       method: "npm",
-      package: "openclaw@2026.12.4",
+      package: "openclaw@2026.12.10",
       global: true,
       experimental: true,
     },
@@ -54,7 +54,7 @@ export const openclaw: AgentCliHandle = defineHarness({
     // before it answers `initialize`.
     cmd: "openclaw --version",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: ">=2026.12.4",
+    range: ">=2026.12.10",
     timeout_ms: 5_000,
   },
   // AIP-29 § Setup — post-install configuration. OpenClaw 2026.x stores

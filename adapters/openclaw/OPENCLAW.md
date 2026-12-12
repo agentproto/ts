@@ -9,13 +9,13 @@ install:
   - method: curl
     url: https://openclaw.ai/install.sh
   - method: npm
-    package: "openclaw@2026.12.4"
+    package: "openclaw@2026.12.10"
     global: true
     experimental: true
 version_check:
   cmd: openclaw --version
   parse: "(\\d+\\.\\d+\\.\\d+)"
-  range: ">=2026.12.4"
+  range: ">=2026.12.10"
   timeout_ms: 5000
 setup:
   - id: install-daemon
