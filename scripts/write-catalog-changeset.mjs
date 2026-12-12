@@ -21,8 +21,10 @@
  * snapshot change bumps `@agentproto/catalog-sync` too. Test-only edits
  * (`src/` files under `__tests__/`, `*.test.*`) are not publish-affecting.
  *
- * Usage: node scripts/write-catalog-changeset.mjs [--out <path>] [--message <text>]
+ * Usage: node scripts/write-catalog-changeset.mjs [--out <path>] [--message <text>] [--bump <patch|minor|major>]
  * `--message` lets another bot (update-deps) reuse the same deterministic writer.
+ * `--bump` (default `patch`) is for a bot whose change is not data-only: aip-sync
+ * regenerates an exported schema, which is at least a minor.
  * Exit 0 always on success, including "nothing to write".
  */
 
@@ -69,6 +71,12 @@ const MESSAGE =
     ? process.argv[msgFlag + 1]
     : 'Sync generated catalog data from the pinned provider sources.'
 const OUT = outFlag !== -1 ? process.argv[outFlag + 1] : defaultOutPath()
+const bumpFlag = process.argv.indexOf('--bump')
+const BUMP = bumpFlag !== -1 ? process.argv[bumpFlag + 1] : 'patch'
+if (!['patch', 'minor', 'major'].includes(BUMP)) {
+  console.error(`--bump must be patch, minor or major (got '${BUMP}')`)
+  process.exit(2)
+}
 
 const changedFiles = execSync('git diff --name-only', {
   cwd: ROOT,
@@ -103,7 +111,7 @@ for (const name of readdirSync(`${ROOT}/.changeset`)) {
   unlinkSync(stale)
 }
 
-const frontmatter = packages.map((name) => `"${name}": patch`).join('\n')
+const frontmatter = packages.map((name) => `"${name}": ${BUMP}`).join('\n')
 writeFileSync(
   OUT,
   `---\n${frontmatter}\n---\n\n${MESSAGE}\n`
