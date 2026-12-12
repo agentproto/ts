@@ -33,6 +33,7 @@
 #   --app-sha256 <hex>  checksum passed to `app install --sha256`
 #   --force             reinstall the CLI even if the installed version is current
 #                       (or AGENTPROTO_FORCE=1)
+#   --no-doctor         skip the closing `agentproto doctor` summary
 #   --uninstall         stop + remove the daemon service, ~/.agentproto/{node,npm,bin}
 #                       and the PATH block; only if this script installed them
 #                       (marker ~/.agentproto/.installed-by-bootstrap)
