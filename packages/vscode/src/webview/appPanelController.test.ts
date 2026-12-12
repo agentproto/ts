@@ -16,19 +16,56 @@ function stubDaemon(over: Partial<AppDaemon> = {}): AppDaemon {
   }
 }
 
+const HS_ID = "__handshake__"
+
+/** The host refuses every view request until the handshake is done, as a real
+ *  panel does first (panel-bridge.ts initBridge): run it before the first
+ *  message, and keep its reply out of what the tests assert on. */
+function withHandshake(
+  make: (post: (msg: unknown) => void) => AppPanelController,
+  post: (msg: unknown) => void,
+): AppPanelController {
+  const ctrl = make((msg) => {
+    if ((msg as { id?: unknown }).id !== HS_ID) post(msg)
+  })
+  const handle = ctrl.handleMessage.bind(ctrl)
+  const done = (async () => {
+    await handle({
+      jsonrpc: "2.0",
+      id: HS_ID,
+      method: "ui/initialize",
+      params: {
+        appInfo: { name: "test-panel", version: "0.1.0" },
+        appCapabilities: {},
+        protocolVersion: "2026-01-26",
+      },
+    })
+    await handle({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} })
+  })()
+  ctrl.handleMessage = async (msg) => {
+    await done
+    return handle(msg)
+  }
+  return ctrl
+}
+
 function controller(daemon: AppDaemon, post: (msg: unknown) => void): AppPanelController {
-  return new AppPanelController({ appId: "mail-triage", daemon, post })
+  return withHandshake((p) => new AppPanelController({ appId: "mail-triage", daemon, post: p }), post)
 }
 
 /** A builtin panel's controller — the work board, whose html calls daemon
  *  tools by their real names rather than wrapping them in `app_tool_call`. */
 function builtinController(daemon: AppDaemon, post: (msg: unknown) => void): AppPanelController {
-  return new AppPanelController({
-    appId: "@agentproto/work-board",
-    daemon,
+  return withHandshake(
+    (p) =>
+      new AppPanelController({
+        appId: "@agentproto/work-board",
+        daemon,
+        post: p,
+        builtinTools: ["task_list", "task_claim", "task_update", "task_create"],
+      }),
     post,
-    builtinTools: ["task_list", "task_claim", "task_update", "task_create"],
-  })
+  )
 }
 
 /** Unwrap the panel's callTool envelope: content[0].text JSON-parsed. */

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   createDaemonSandboxResolver,
+  EpochTransport,
   MCP_APP_SANDBOX,
   MCP_APP_SANDBOX_ORIGIN,
   mountMcpApp,
@@ -35,7 +36,10 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function mount(sandbox: McpAppSandboxResolver | false | undefined): Promise<MountedMcpApp> {
+async function mount(
+  sandbox: McpAppSandboxResolver | false | undefined,
+  allowRestricted = true,
+): Promise<MountedMcpApp> {
   const container = document.createElement("div")
   document.body.appendChild(container)
   const m = await mountMcpApp({
@@ -45,6 +49,7 @@ async function mount(sandbox: McpAppSandboxResolver | false | undefined): Promis
     hostContext: { displayMode: "inline" },
     handlers: { callTool: async () => ({ content: [] }) },
     ...(sandbox === undefined ? {} : { sandbox }),
+    allowRestricted,
   })
   mounted.push(m)
   return m
@@ -121,6 +126,75 @@ describe("mountMcpApp — shared sandbox origins host one view at a time", () =>
       fetch: (async () => ({ ok: true, json: async () => ({ url: SHARED.url, shared: true }) })) as unknown as typeof fetch,
     })
     expect(await r({ html: "<p>x</p>", csp: undefined, permissions: undefined })).toEqual(SHARED)
+  })
+})
+
+describe("mountMcpApp — restricted transport is revoked by a navigation", () => {
+  it("no popups in restricted mode", () => {
+    expect(MCP_APP_SANDBOX).not.toContain("allow-popups")
+  })
+
+  it("after the iframe navigates, nothing is accepted and nothing is sent", async () => {
+    const m = await mount(async () => null)
+    const win = m.iframe.contentWindow as Window
+    const post = vi.spyOn(win, "postMessage")
+    // First load = the srcdoc document, second = a navigation.
+    m.iframe.dispatchEvent(new Event("load"))
+    m.iframe.dispatchEvent(new Event("load"))
+    m.iframe.dispatchEvent(new Event("load"))
+    await new Promise((r) => setTimeout(r, 30))
+    window.dispatchEvent(new MessageEvent("message", { data: INITIALIZE, source: win, origin: "null" }))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it("EpochTransport: one load keeps it alive, a second revokes it", async () => {
+    const frame = new EventTarget()
+    const sent: unknown[] = []
+    const inner = {
+      onmessage: undefined as ((m: unknown) => void) | undefined,
+      start: async () => {},
+      send: async (m: unknown) => void sent.push(m),
+      close: vi.fn(async () => {}),
+    }
+    const t = new EpochTransport(inner as never, frame as never)
+    const received: unknown[] = []
+    t.onmessage = (m) => received.push(m)
+    await t.start()
+    frame.dispatchEvent(new Event("load"))
+    inner.onmessage?.({ jsonrpc: "2.0", method: "a" })
+    await t.send({ jsonrpc: "2.0", method: "b" })
+    expect(received).toHaveLength(1)
+    expect(sent).toHaveLength(1)
+    frame.dispatchEvent(new Event("load"))
+    inner.onmessage?.({ jsonrpc: "2.0", method: "c" })
+    expect(received).toHaveLength(1)
+    await expect(t.send({ jsonrpc: "2.0", method: "d" })).rejects.toThrow(/revoked/)
+    expect(inner.close).toHaveBeenCalled()
+  })
+})
+
+describe("mountMcpApp — restricted mode is opt-in", () => {
+  it("refuses to mount without a sandbox origin by default, with a clear error", async () => {
+    await expect(mount(async () => null, false)).rejects.toThrow(/restricted mode is not allowed/)
+    await expect(mount(false, false)).rejects.toThrow(/allowRestricted/)
+    await expect(
+      mount(async () => {
+        throw new Error("boom")
+      }, false),
+    ).rejects.toThrow(/restricted mode is not allowed/)
+    expect(document.querySelector("iframe")).toBeNull()
+  })
+
+  it("a shared sandbox origin already in use is refused too, not downgraded", async () => {
+    const SHARED = { url: "http://shared2.example.com:18791/v/abc", origin: "http://shared2.example.com:18791", shared: true }
+    await mount(async () => SHARED, false)
+    await expect(mount(async () => SHARED, false)).rejects.toThrow(/restricted mode is not allowed/)
+  })
+
+  it("a sandbox origin still mounts without the option", async () => {
+    const m = await mount(async () => VIEW, false)
+    expect(m.mode).toBe("sandbox-origin")
   })
 })
 

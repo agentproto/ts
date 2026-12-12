@@ -37,6 +37,7 @@ async function mount(ui: Parameters<typeof mountMcpApp>[0]["ui"]): Promise<Mount
     handlers: { callTool: async () => ({ content: [] }) },
     // These tests are about the restricted (opaque srcdoc) mode.
     sandbox: false,
+    allowRestricted: true,
   })
   mounted.push(m)
   return m

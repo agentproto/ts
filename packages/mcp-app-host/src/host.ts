@@ -130,20 +130,30 @@ export async function createMcpAppHost(
     resolveReady()
   }
 
-  bridge.oncalltool = (params) =>
-    handlers.callTool(
+  // Nothing the view asks for runs before it completed the handshake
+  // (`ui/initialize` then `ui/notifications/initialized`): ext-apps only warns.
+  function assertInitialized(): void {
+    if (!initialized) throw new Error("MCP App view has not completed the handshake (ui/notifications/initialized not received)")
+  }
+
+  bridge.oncalltool = (params) => {
+    assertInitialized()
+    return handlers.callTool(
       params.arguments === undefined
         ? { name: params.name }
         : { name: params.name, arguments: params.arguments },
     )
+  }
 
   const sendMessage = handlers.sendMessage
   bridge.onmessage = async (params) => {
+    assertInitialized()
     if (sendMessage) await sendMessage(params)
     return {}
   }
   const updateModelContext = handlers.updateModelContext
   bridge.onupdatemodelcontext = async (params) => {
+    assertInitialized()
     if (updateModelContext) await updateModelContext(params)
     return {}
   }
@@ -151,6 +161,7 @@ export async function createMcpAppHost(
   const openLink = handlers.openLink
   if (openLink) {
     bridge.onopenlink = async ({ url }) => {
+      assertInitialized()
       await openLink(url)
       return {}
     }
@@ -159,6 +170,7 @@ export async function createMcpAppHost(
   const requestDisplayMode = handlers.requestDisplayMode
   if (requestDisplayMode) {
     bridge.onrequestdisplaymode = async ({ mode }) => {
+      assertInitialized()
       // Spec: a host only switches to a mode it lists in
       // `availableDisplayModes`; anything else is declined by answering the
       // current mode. Checked against the live context (an embedder may
@@ -182,11 +194,23 @@ export async function createMcpAppHost(
   }
 
   const onSizeChanged = handlers.onSizeChanged
-  if (onSizeChanged) bridge.onsizechange = (size) => onSizeChanged(size)
+  if (onSizeChanged) {
+    bridge.onsizechange = (size) => {
+      if (initialized) onSizeChanged(size)
+    }
+  }
   const onLog = handlers.onLog
-  if (onLog) bridge.onloggingmessage = (params) => onLog(params)
+  if (onLog) {
+    bridge.onloggingmessage = (params) => {
+      if (initialized) onLog(params)
+    }
+  }
   const onTeardownRequested = handlers.onTeardownRequested
-  if (onTeardownRequested) bridge.onrequestteardown = () => onTeardownRequested()
+  if (onTeardownRequested) {
+    bridge.onrequestteardown = () => {
+      if (initialized) onTeardownRequested()
+    }
+  }
 
   function applyHostContext(partial: Partial<McpUiHostContext>): void {
     hostContext = { ...hostContext, ...partial }

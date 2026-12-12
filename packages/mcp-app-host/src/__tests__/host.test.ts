@@ -314,3 +314,31 @@ describe("createMcpAppHost × ext-apps App", () => {
     await expect(host.sendToolInput({})).rejects.toThrow(/torn down/)
   })
 })
+
+describe("createMcpAppHost — nothing runs before the handshake", () => {
+  it("refuses tools/call sent before ui/initialize, and does not call the handler", async () => {
+    const callTool = vi.fn(async (): Promise<CallToolResult> => OK)
+    const [viewTransport, hostTransport] = InMemoryTransport.createLinkedPair()
+    const host = await createMcpAppHost(hostTransport, {
+      hostInfo: HOST_INFO,
+      hostContext: {},
+      handlers: { callTool },
+    })
+    cleanups.push(async () => {
+      await host.teardown().catch(() => {})
+    })
+    const replies: JSONRPCMessage[] = []
+    viewTransport.onmessage = (m) => replies.push(m)
+    await viewTransport.start()
+    await viewTransport.send({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: { name: "secret" },
+    })
+    await vi.waitFor(() => expect(replies.length).toBeGreaterThan(0), { timeout: 2000 })
+    expect(callTool).not.toHaveBeenCalled()
+    expect(replies[0]).toMatchObject({ id: 7, error: expect.anything() })
+  })
+})
+

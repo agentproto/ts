@@ -14,9 +14,11 @@
  *   embedding daemon's `POST /mcp-app-sandbox/views`).
  * - **Restricted** (fallback when no sandbox origin is available): an
  *   opaque-origin `srcdoc` iframe (`sandbox` without `allow-same-origin`)
- *   with the CSP as a `<meta>`. Safe, but views that need a real origin
- *   (IndexedDB, emulators, OAuth callbacks) cannot run. Logged as
- *   "restricted mode".
+ *   with the CSP as a `<meta>`. Keeps the view away from the host's DOM,
+ *   storage and cookies, but is NOT an egress/isolation boundary against a
+ *   hostile view (see {@link EpochTransport}); views that need a real origin
+ *   (IndexedDB, emulators, OAuth callbacks) cannot run. Opt-in only
+ *   (`allowRestricted`); logged as "restricted mode".
  *
  * `buildCspPolicy` / `buildCspMeta` / `injectCsp` are pure string functions,
  * usable (and tested) without a DOM.
@@ -27,7 +29,7 @@ import {
   type McpUiResourcePermissions,
   PostMessageTransport,
 } from "@modelcontextprotocol/ext-apps/app-bridge"
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js"
+import type { Transport, TransportSendOptions } from "@modelcontextprotocol/sdk/shared/transport.js"
 import { type JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js"
 
 import { createMcpAppHost, type McpAppHost, type McpAppHostOptions } from "./host.js"
@@ -39,8 +41,10 @@ export type { McpAppUi, McpAppUiCsp }
 
 /** Restricted mode: never `allow-same-origin`. With it, a srcdoc iframe
  *  shares the host's origin and its scripts could reach straight into the
- *  embedding page. */
-export const MCP_APP_SANDBOX = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+ *  embedding page. No popups either: a window opened by the view is outside
+ *  the iframe's CSP (`connect-src 'none'`), so it would be a way out for data;
+ *  links go through the host's `openLink` handler instead. */
+export const MCP_APP_SANDBOX = "allow-scripts allow-forms"
 
 /** Sandbox-origin mode: `allow-same-origin` is REQUIRED by the spec and safe
  *  only because the document lives on an origin different from the host's. */
@@ -191,6 +195,71 @@ export class OriginPinnedTransport implements Transport {
   }
 }
 
+/**
+ * Restricted mode (opaque origin) cannot address messages to an origin, and a
+ * sandboxed frame that navigates keeps the same opaque origin and the same
+ * `WindowProxy`: `event.source` alone cannot tell the original document from
+ * a page the view navigated to (which has no CSP from the `srcdoc`). So the
+ * transport is tied to one document: every `load` of the iframe past the
+ * first one is a navigation, which revokes the transport
+ * for good (inbound messages dropped, sends refused, host closed).
+ *
+ * Known limit: this is detection by `load`, not an identity binding. The first
+ * `load` seen is assumed to be the mounted document's, and a navigated
+ * document can act before its own `load` fires. A nonce or a port handed to the
+ * mounted document would not change that: the view is the party that decides
+ * what the page it navigates to knows. So restricted mode narrows the channel
+ * (no popups, handshake gate, revocation on a seen navigation) but is not an
+ * isolation boundary against a hostile view; the sandbox-origin mode, whose
+ * transport is origin-pinned, is.
+ */
+export class EpochTransport implements Transport {
+  onclose?: () => void
+  onerror?: (error: Error) => void
+  onmessage?: (message: JSONRPCMessage) => void
+  sessionId?: string
+  private loads = 0
+  private revoked = false
+  private readonly onLoad = () => {
+    this.loads += 1
+    if (this.loads > 1) this.revoke()
+  }
+
+  constructor(
+    private readonly inner: Transport,
+    private readonly frame: Pick<HTMLIFrameElement, "addEventListener" | "removeEventListener">,
+  ) {
+    inner.onmessage = (message) => {
+      if (!this.revoked) this.onmessage?.(message)
+    }
+    inner.onerror = (error) => this.onerror?.(error)
+    inner.onclose = () => this.onclose?.()
+  }
+
+  private revoke(): void {
+    if (this.revoked) return
+    this.revoked = true
+    this.frame.removeEventListener("load", this.onLoad)
+    void this.inner.close().catch(() => {})
+  }
+
+  async start(): Promise<void> {
+    this.frame.addEventListener("load", this.onLoad)
+    await this.inner.start()
+  }
+
+  async send(message: JSONRPCMessage, options?: TransportSendOptions): Promise<void> {
+    if (this.revoked) throw new Error("MCP App view navigated: transport revoked")
+    await this.inner.send(message, options)
+  }
+
+  async close(): Promise<void> {
+    this.frame.removeEventListener("load", this.onLoad)
+    this.revoked = true
+    await this.inner.close()
+  }
+}
+
 function escapeAttribute(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")
 }
@@ -269,6 +338,14 @@ export interface MountMcpAppOptions extends McpAppHostOptions {
    * when the page is http(s). `false` ⇒ always restricted mode.
    */
   sandbox?: McpAppSandboxResolver | false
+  /**
+   * Opt in to restricted mode (opaque-origin `srcdoc`) when no sandbox origin
+   * is available. Default `false`: the mount is refused instead, because
+   * restricted mode is not an isolation boundary against a hostile view (a
+   * view can navigate its own frame, see {@link EpochTransport}). Set it only
+   * for views the embedder already trusts.
+   */
+  allowRestricted?: boolean
 }
 
 export interface MountedMcpApp {
@@ -282,7 +359,7 @@ export interface MountedMcpApp {
 }
 
 export async function mountMcpApp(opts: MountMcpAppOptions): Promise<MountedMcpApp> {
-  const { container, ui, sandbox, ...hostOptions } = opts
+  const { container, ui, sandbox, allowRestricted, ...hostOptions } = opts
   const doc = container.ownerDocument
   const resolver = sandbox === false ? undefined : (sandbox ?? autoResolver(doc))
   let view: McpAppSandboxView | null = null
@@ -308,6 +385,13 @@ export async function mountMcpApp(opts: MountMcpAppOptions): Promise<MountedMcpA
       sharedOriginsInUse.add(view.origin)
       claimedSharedOrigin = view.origin
     }
+  }
+  if (!view && allowRestricted !== true) {
+    throw new Error(
+      "mountMcpApp: no dedicated sandbox origin is available and restricted mode is not allowed " +
+        "(it is not an isolation boundary against an untrusted view). Provide a sandbox resolver, " +
+        "or pass `allowRestricted: true` for a view you trust.",
+    )
   }
   if (!view) {
     console.warn(
@@ -340,7 +424,7 @@ export async function mountMcpApp(opts: MountMcpAppOptions): Promise<MountedMcpA
   // from this iframe's window (and, in sandbox-origin mode, its origin).
   const transport = view
     ? new OriginPinnedTransport(viewWindow, view.origin, hostWindow)
-    : new PostMessageTransport(viewWindow, viewWindow)
+    : new EpochTransport(new PostMessageTransport(viewWindow, viewWindow), iframe)
   let host: McpAppHost
   try {
     host = await createMcpAppHost(transport, hostOptions)
