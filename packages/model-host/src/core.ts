@@ -73,11 +73,14 @@ export function stricterDataClass(a: DataClass, b: DataClass): DataClass {
 /** Where data may physically live. */
 export type DataLocation = "france" | "eu" | "any"
 
-/** A target's jurisdiction. `france` ⊂ `eu` ⊂ `other`. */
-export type Jurisdiction = "france" | "eu" | "other"
+/**
+ * A target's jurisdiction. `france` ⊂ `eu` ⊂ `other`; `device` is the user's own
+ * machine: data never leaves it, so it satisfies every location requirement.
+ */
+export type Jurisdiction = "france" | "eu" | "other" | "device"
 
 export function locationAllows(required: DataLocation, actual: Jurisdiction): boolean {
-  if (required === "any") return true
+  if (required === "any" || actual === "device") return true
   if (required === "eu") return actual === "france" || actual === "eu"
   return actual === "france"
 }
