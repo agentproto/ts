@@ -70,6 +70,7 @@ export function parseAnthropicPricingPage(markdown) {
     model: col("model"),
     input: col("base input tokens"),
     cacheWrite: col("5m cache writes"),
+    cacheWrite1h: col("1h cache writes"),
     cacheRead: col("cache hits and refreshes"),
     output: col("output tokens"),
   }
@@ -88,6 +89,8 @@ export function parseAnthropicPricingPage(markdown) {
     if (cacheRead !== undefined && inputPer1M > 0) price.cacheReadMultiplier = round6(cacheRead / inputPer1M)
     const cacheWrite = c.cacheWrite === -1 ? undefined : priceOf(cells[c.cacheWrite])
     if (cacheWrite !== undefined && inputPer1M > 0) price.cacheWriteMultiplier = round6(cacheWrite / inputPer1M)
+    const cacheWrite1h = c.cacheWrite1h === -1 ? undefined : priceOf(cells[c.cacheWrite1h])
+    if (cacheWrite1h !== undefined && inputPer1M > 0) price.cacheWrite1hMultiplier = round6(cacheWrite1h / inputPer1M)
 
     if (model.over !== undefined) tiers.push({ id: model.id, tier: { aboveInputTokens: model.over, ...price } })
     else prices.set(model.id, price)

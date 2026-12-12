@@ -54,7 +54,7 @@ describe("parseAnthropicPricingPage", () => {
   const prices = parseAnthropicPricingPage(ANTHROPIC_PAGE)
 
   it("maps display names to API ids and reads first-party cache rates", () => {
-    expect(prices.get("claude-sonnet-5-5")).toEqual({ inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25 })
+    expect(prices.get("claude-sonnet-5-5")).toEqual({ inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25, cacheWrite1hMultiplier: 2 })
     expect(prices.get("claude-fable-5-1")).toMatchObject({ inputPer1M: 10, cacheReadMultiplier: 0.025 })
     // "Claude Opus 4 ([retired, …](…))" — link parenthetical dropped.
     expect(prices.get("claude-opus-4")).toMatchObject({ inputPer1M: 15, outputPer1M: 75 })
@@ -67,7 +67,8 @@ describe("parseAnthropicPricingPage", () => {
       outputPer1M: 0.5,
       cacheReadMultiplier: 0.1,
       cacheWriteMultiplier: 1.25,
-      tiers: [{ aboveInputTokens: 100000, inputPer1M: 0.5, outputPer1M: 2.5, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25 }],
+      cacheWrite1hMultiplier: 2,
+      tiers: [{ aboveInputTokens: 100000, inputPer1M: 0.5, outputPer1M: 2.5, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, cacheWrite1hMultiplier: 2 }],
     })
   })
 

@@ -60,6 +60,20 @@ const FIXTURE = {
       output_price: 8e-6,
       supports_caching: false,
     },
+    // Cache writes at two lifetimes (public payload shape): the base tier row
+    // carries caching_5m_price and caching_1h_price; both are per-token USD.
+    {
+      id: "bedrock/claude-sonnet-4-5",
+      input_price: 3e-6,
+      output_price: 1.5e-5,
+      cached_price: 3e-7,
+      caching_price: 3.75e-6,
+      supports_caching: true,
+      pricing: [
+        { caching_5m_price: 3.75e-6, caching_1h_price: 6e-6 },
+        { caching_5m_price: 7.5e-6, caching_1h_price: 1.2e-5 },
+      ],
+    },
     // Zero-priced route (both input and output) → skipped entirely.
     {
       id: "free/some-free-model",
@@ -133,12 +147,18 @@ describe("llm:requesty generator — hand-written fixture", () => {
     expect(entryBlock(src, "openai/gpt-4.1")).not.toContain("cacheReadMultiplier")
   })
 
-  it("never emits a cacheWriteMultiplier field (no cache-write price in this source)", async () => {
-    const files = await llmRequestyGenerator.generate(fixtureCtx())
-    const src = files[OUTPUT_PATH]!
-    // Only asserts no FIELD is emitted — the header comment legitimately
-    // mentions the name in prose to explain why it's absent.
-    expect(src).not.toMatch(/^\s*cacheWriteMultiplier:/m)
+  it("emits 5-minute and 1-hour write multipliers from the base price row", async () => {
+    const src = (await llmRequestyGenerator.generate(fixtureCtx()))[OUTPUT_PATH]!
+    const block = entryBlock(src, "bedrock/claude-sonnet-4-5")
+    expect(block).toContain("cacheWriteMultiplier: 1.25")
+    expect(block).toContain("cacheWrite1hMultiplier: 2")
+  })
+
+  it("emits no write multiplier for a route whose source has no write price", async () => {
+    const src = (await llmRequestyGenerator.generate(fixtureCtx()))[OUTPUT_PATH]!
+    for (const id of ["anthropic/claude-sonnet-4-5-20250929", "openai/gpt-4.1", "sference/thinkingcap-qwen3.6-27b"]) {
+      expect(entryBlock(src, id)).not.toContain("cacheWrite")
+    }
   })
 
   it("skips zero-priced routes entirely", async () => {

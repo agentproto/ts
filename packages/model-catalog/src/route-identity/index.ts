@@ -55,6 +55,7 @@ import { OPENROUTER_ROUTES } from "../llm/openrouter-routes.generated.js"
 import { REQUESTY_ROUTES } from "../llm/requesty-routes.generated.js"
 import { OPENCODE_GO_ROUTES } from "../llm/opencode-go-routes.generated.js"
 import { OPENCODE_ZEN_ROUTES } from "../llm/opencode-zen-routes.generated.js"
+import { OPENCODE_ENDPOINT_URLS } from "../llm/opencode.js"
 import {
   HUGGINGFACE_ROUTES,
   type HuggingFaceRouteProvider,
@@ -560,10 +561,7 @@ export function resolveLlmModelRoute(
       // `/chat/completions`, `/messages`, `/responses` — which per model is
       // discriminated by the generated `*_ANTHROPIC_MODELS` list and the
       // source's `provider.npm`.
-      baseUrl:
-        modelRef.route === "opencode-go"
-          ? "https://opencode.ai/zen/go/v1"
-          : "https://opencode.ai/zen/v1",
+      baseUrl: OPENCODE_ENDPOINT_URLS[modelRef.route === "opencode-go" ? "opencode-go" : "opencode"].baseUrl,
     })
   }
 

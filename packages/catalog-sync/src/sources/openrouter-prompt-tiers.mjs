@@ -78,6 +78,7 @@ export function serializeTiers(tiers) {
     ]
     if (t.cacheReadMultiplier !== undefined) fields.push(`cacheReadMultiplier: ${t.cacheReadMultiplier}`)
     if (t.cacheWriteMultiplier !== undefined) fields.push(`cacheWriteMultiplier: ${t.cacheWriteMultiplier}`)
+    if (t.cacheWrite1hMultiplier !== undefined) fields.push(`cacheWrite1hMultiplier: ${t.cacheWrite1hMultiplier}`)
     return `{ ${fields.join(", ")} }`
   })
   return `tiers: [${items.join(", ")}]`

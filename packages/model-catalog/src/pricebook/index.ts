@@ -109,7 +109,7 @@ function usageOfDetail(detail: unknown): CostUsage | null {
   const d = detail as Record<string, unknown>
   switch (d.kind) {
     case "llm":
-      return typeof d.inputTokens === "number" && typeof d.outputTokens === "number" && num(d.inputTokens) && num(d.outputTokens) && num(d.cacheReadInputTokens) && num(d.cacheCreationInputTokens) ? (d as unknown as CostUsage) : null
+      return typeof d.inputTokens === "number" && typeof d.outputTokens === "number" && num(d.inputTokens) && num(d.outputTokens) && num(d.cacheReadInputTokens) && num(d.cacheCreationInputTokens) && num(d.cacheCreation1hInputTokens) ? (d as unknown as CostUsage) : null
     case "image":
       return num(d.numOutputs) ? (d as unknown as CostUsage) : null
     case "video":

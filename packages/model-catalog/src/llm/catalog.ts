@@ -46,6 +46,14 @@ export interface LLMPricing {
    */
   cacheWriteMultiplier?: number
   /**
+   * Provider-side premium for 1-hour cache-creation tokens (Anthropic: 2x
+   * base input, against 1.25x for the 5-minute write above). Absent = the
+   * route publishes no separate 1-hour rate and 1-hour writes are billed at
+   * `cacheWriteMultiplier`, which UNDER-counts when the real rate is higher:
+   * a route that can serve 1-hour caching should carry this field.
+   */
+  cacheWrite1hMultiplier?: number
+  /**
    * Prompt-length price tiers, ascending by `aboveInputTokens`. The flat
    * fields above are the base tier (short prompts); a request whose prompt
    * is LONGER than a tier's `aboveInputTokens` is billed at that tier's
@@ -160,6 +168,7 @@ export interface LLMPricingTier {
   outputPer1M: number
   cacheReadMultiplier?: number
   cacheWriteMultiplier?: number
+  cacheWrite1hMultiplier?: number
 }
 
 /** The subset of {@link LLMPricing} {@link selectPricingTier} reads. */
@@ -168,6 +177,7 @@ interface TieredTokenPricing {
   outputPer1M: number
   cacheReadMultiplier?: number
   cacheWriteMultiplier?: number
+  cacheWrite1hMultiplier?: number
   tiers?: readonly LLMPricingTier[]
 }
 
@@ -198,6 +208,7 @@ export function selectPricingTier<T extends TieredTokenPricing>(
     outputPer1M: selected.outputPer1M,
     cacheReadMultiplier: selected.cacheReadMultiplier ?? pricing.cacheReadMultiplier,
     cacheWriteMultiplier: selected.cacheWriteMultiplier ?? pricing.cacheWriteMultiplier,
+    cacheWrite1hMultiplier: selected.cacheWrite1hMultiplier ?? pricing.cacheWrite1hMultiplier,
   }
 }
 
@@ -832,7 +843,14 @@ export interface LLMUsageBreakdown {
   inputTokens: number
   outputTokens: number
   cacheReadInputTokens?: number
+  /** Cache-creation tokens written with the default 5-minute lifetime. */
   cacheCreationInputTokens?: number
+  /**
+   * Cache-creation tokens written with the 1-hour lifetime, counted APART from
+   * `cacheCreationInputTokens` (never included in it) and billed at
+   * `cacheWrite1hMultiplier`.
+   */
+  cacheCreation1hInputTokens?: number
 }
 
 export interface CalculateLLMCreditCostOptions {
@@ -870,6 +888,73 @@ const ENV_MARKUP_OVERRIDE = process.env.LLM_PRICING_MARKUP
  * round up.
  */
 const MIN_CREDITS_PER_TURN_CC = 1
+
+/** Provider cost (USD) of one request on a given pricing row, split by meter. */
+export interface LLMProviderCost {
+  /** The row flattened to the request's prompt-length tier. */
+  pricing: LLMPricing
+  cacheReadIn: number
+  cacheCreateIn: number
+  cacheCreate1hIn: number
+  cacheRead: number
+  cacheWrite: number
+  cacheWrite1h: number
+  inputUsd: number
+  cacheReadUsd: number
+  /** 5-minute and 1-hour cache writes together. */
+  cacheWriteUsd: number
+  outputUsd: number
+  productionCost: number
+}
+
+/**
+ * Provider cost of `usage` on `pricing`, with no markup and no credits: the
+ * single place cache read, 5-minute write and 1-hour write are priced. Every
+ * route table row (direct, OpenRouter, Requesty, OpenCode) is an `LLMPricing`,
+ * so any route can be priced here. A 1-hour write on a row with no
+ * `cacheWrite1hMultiplier` falls back to the 5-minute write rate.
+ */
+export function llmProviderCost(row: LLMPricing, usage: LLMUsageBreakdown): LLMProviderCost {
+  const cacheReadIn = Math.max(0, usage.cacheReadInputTokens ?? 0)
+  const cacheCreateIn = Math.max(0, usage.cacheCreationInputTokens ?? 0)
+  const cacheCreate1hIn = Math.max(0, usage.cacheCreation1hInputTokens ?? 0)
+
+  // Prompt-length tiered models (Claude Haiku 5.5: 5x over 100k) bill the
+  // WHOLE request at the tier its prompt length falls in, and the prompt
+  // counts cached input too.
+  const pricing = selectPricingTier(
+    row,
+    Math.max(0, usage.inputTokens) + cacheReadIn + cacheCreateIn + cacheCreate1hIn
+  )
+  const cacheRead = pricing.cacheReadMultiplier ?? 1.0
+  const cacheWrite = pricing.cacheWriteMultiplier ?? 1.0
+  // No published 1-hour rate: bill at the 5-minute write rate (never below it).
+  const cacheWrite1h = pricing.cacheWrite1hMultiplier ?? cacheWrite
+
+  // Cache multipliers apply to BOTH the provider cost AND the derived
+  // credit cost. Margin holds across cached vs uncached tokens because
+  // `creditPerToken = providerCostPerToken × markup × cacheMultiplier`.
+  const inputUsd = (usage.inputTokens / 1_000_000) * pricing.inputPer1M
+  const cacheReadUsd = (cacheReadIn / 1_000_000) * pricing.inputPer1M * cacheRead
+  const cacheWriteUsd =
+    (cacheCreateIn / 1_000_000) * pricing.inputPer1M * cacheWrite +
+    (cacheCreate1hIn / 1_000_000) * pricing.inputPer1M * cacheWrite1h
+  const outputUsd = (usage.outputTokens / 1_000_000) * pricing.outputPer1M
+  return {
+    pricing,
+    cacheReadIn,
+    cacheCreateIn,
+    cacheCreate1hIn,
+    cacheRead,
+    cacheWrite,
+    cacheWrite1h,
+    inputUsd,
+    cacheReadUsd,
+    cacheWriteUsd,
+    outputUsd,
+    productionCost: inputUsd + cacheReadUsd + cacheWriteUsd + outputUsd,
+  }
+}
 
 export function calculateLLMCreditCost(
   modelId: string,
@@ -918,30 +1003,9 @@ export function calculateLLMCreditCost(
         `higher provider cost, this under-charges until it gets a pricing row.`
     )
   }
-  const cacheReadIn = Math.max(0, usage.cacheReadInputTokens ?? 0)
-  const cacheCreateIn = Math.max(0, usage.cacheCreationInputTokens ?? 0)
-
-  // Prompt-length tiered models (Claude Haiku 5.5: 5x over 100k) bill the
-  // WHOLE request at the tier its prompt length falls in, and the prompt
-  // counts cached input too.
-  const pricing = selectPricingTier(
-    resolved ?? DEFAULT_PRICING,
-    Math.max(0, usage.inputTokens) + cacheReadIn + cacheCreateIn
-  )
-  const cacheRead = pricing.cacheReadMultiplier ?? 1.0
-  const cacheWrite = pricing.cacheWriteMultiplier ?? 1.0
-
-  // ── 1. Provider cost (USD) — single source of truth ──
-  // Cache multipliers apply to BOTH the provider cost AND the derived
-  // credit cost. Margin holds across cached vs uncached tokens because
-  // `creditPerToken = providerCostPerToken × markup × cacheMultiplier`.
-  const inputUsd = (usage.inputTokens / 1_000_000) * pricing.inputPer1M
-  const cacheReadUsd =
-    (cacheReadIn / 1_000_000) * pricing.inputPer1M * cacheRead
-  const cacheWriteUsd =
-    (cacheCreateIn / 1_000_000) * pricing.inputPer1M * cacheWrite
-  const outputUsd = (usage.outputTokens / 1_000_000) * pricing.outputPer1M
-  const productionCost = inputUsd + cacheReadUsd + cacheWriteUsd + outputUsd
+  const cost = llmProviderCost(resolved ?? DEFAULT_PRICING, usage)
+  const { pricing, cacheReadIn, cacheCreateIn, cacheCreate1hIn, cacheRead, cacheWrite, cacheWrite1h } = cost
+  const { inputUsd, cacheReadUsd, cacheWriteUsd, outputUsd, productionCost } = cost
 
   // ── 2. Markup resolution ──
   const markup =
@@ -987,7 +1051,10 @@ export function calculateLLMCreditCost(
       : formulaCacheReadCredits
   const cacheWriteCredits =
     inputOverrideCc !== undefined
-      ? Math.ceil((cacheCreateIn / 1_000_000) * inputOverrideCc * cacheWrite)
+      ? Math.ceil(
+          ((cacheCreateIn * cacheWrite + cacheCreate1hIn * cacheWrite1h) / 1_000_000) *
+            inputOverrideCc
+        )
       : formulaCacheWriteCredits
   const outputCredits =
     outputOverrideCc !== undefined
@@ -1068,13 +1135,17 @@ export function getCacheStats(
   const result = calculateLLMCreditCost(modelId, usage, opts)
   const cacheRead = result.pricing.cacheReadMultiplier ?? 1.0
   const cacheWrite = result.pricing.cacheWriteMultiplier ?? 1.0
+  const cacheWrite1h = result.pricing.cacheWrite1hMultiplier ?? cacheWrite
   const cacheSupported =
     result.pricing.cacheReadMultiplier !== undefined ||
-    result.pricing.cacheWriteMultiplier !== undefined
+    result.pricing.cacheWriteMultiplier !== undefined ||
+    result.pricing.cacheWrite1hMultiplier !== undefined
 
   const rawInput = Math.max(0, usage.inputTokens)
   const cacheReadIn = Math.max(0, usage.cacheReadInputTokens ?? 0)
-  const cacheWriteIn = Math.max(0, usage.cacheCreationInputTokens ?? 0)
+  const cacheWrite5mIn = Math.max(0, usage.cacheCreationInputTokens ?? 0)
+  const cacheWrite1hIn = Math.max(0, usage.cacheCreation1hInputTokens ?? 0)
+  const cacheWriteIn = cacheWrite5mIn + cacheWrite1hIn
   const totalInput = rawInput + cacheReadIn + cacheWriteIn
 
   const cacheHitRate =
@@ -1089,7 +1160,9 @@ export function getCacheStats(
   const uncachedCacheWriteUsd =
     (cacheWriteIn / 1_000_000) * result.pricing.inputPer1M
   const actualCacheReadUsd = uncachedCacheReadUsd * cacheRead
-  const actualCacheWriteUsd = uncachedCacheWriteUsd * cacheWrite
+  const actualCacheWriteUsd =
+    (cacheWrite5mIn / 1_000_000) * result.pricing.inputPer1M * cacheWrite +
+    (cacheWrite1hIn / 1_000_000) * result.pricing.inputPer1M * cacheWrite1h
 
   const providerCostSavedUsd =
     uncachedCacheReadUsd -

@@ -45,6 +45,20 @@ const ModelSchema = z
     input_price: z.number().optional(),
     output_price: z.number().optional(),
     cached_price: z.number().optional(),
+    // Cache-WRITE prices: `caching_price` is the default (5-minute) write;
+    // `caching_5m_price` / `caching_1h_price` sit on the price rows in `pricing`
+    // (first row = the base, shortest-prompt tier).
+    caching_price: z.number().optional(),
+    pricing: z
+      .array(
+        z
+          .object({
+            caching_5m_price: z.number().optional(),
+            caching_1h_price: z.number().optional(),
+          })
+          .passthrough()
+      )
+      .optional(),
     supports_caching: z.boolean().optional(),
     created: z.number().optional(),
   })
@@ -65,6 +79,8 @@ interface LLMPricingEntry {
   inputPer1M: number
   outputPer1M: number
   cacheReadMultiplier?: number
+  cacheWriteMultiplier?: number
+  cacheWrite1hMultiplier?: number
   /** ISO date this id was first seen by a sync run. See `../added-at.ts`. */
   addedAt?: string
   vendor: string
@@ -112,6 +128,12 @@ function serializeEntry(e: LLMPricingEntry): string {
   if (e.cacheReadMultiplier !== undefined) {
     fields.push(`cacheReadMultiplier: ${fmt(e.cacheReadMultiplier)}`)
   }
+  if (e.cacheWriteMultiplier !== undefined) {
+    fields.push(`cacheWriteMultiplier: ${fmt(e.cacheWriteMultiplier)}`)
+  }
+  if (e.cacheWrite1hMultiplier !== undefined) {
+    fields.push(`cacheWrite1hMultiplier: ${fmt(e.cacheWrite1hMultiplier)}`)
+  }
   if (e.addedAt !== undefined) {
     fields.push(`addedAt: ${JSON.stringify(e.addedAt)}`)
   }
@@ -130,8 +152,11 @@ function serializeFile(entries: Record<string, LLMPricingEntry>): string {
     `// Source: ${REQUESTY_MODELS_URL}`,
     "// Pricing carries provider USD (inputPer1M / outputPer1M) plus a cache",
     "// multiplier (cacheReadMultiplier) derived from the source's cached_price",
-    "// per-token field when `supports_caching` is true. Requesty has no",
-    "// cache-write price, so cacheWriteMultiplier is never emitted.",
+    "// per-token field when `supports_caching` is true, and the cache-write",
+    "// multipliers (cacheWriteMultiplier = 5-minute write, cacheWrite1hMultiplier",
+    "// = 1-hour write) from `caching_5m_price` / `caching_1h_price` (or the",
+    "// default `caching_price`) when present. Each is relative to the route's",
+    "// own input price.",
     "// addedAt is the ISO date this id was first seen by a sync run — backfilled",
     "// from the source's own `created` timestamp, then NEVER mutated; see",
     "// packages/catalog-sync/src/added-at.ts and the package README.",
@@ -185,6 +210,11 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
       if (cachePer1M !== undefined) {
         entry.cacheReadMultiplier = round6(cachePer1M / inputPer1M)
       }
+      const base = model.pricing?.[0]
+      const write5m = per1m(base?.caching_5m_price ?? model.caching_price)
+      if (write5m !== undefined && write5m > 0) entry.cacheWriteMultiplier = round6(write5m / inputPer1M)
+      const write1h = per1m(base?.caching_1h_price)
+      if (write1h !== undefined && write1h > 0) entry.cacheWrite1hMultiplier = round6(write1h / inputPer1M)
     }
 
     entries[model.id] = entry

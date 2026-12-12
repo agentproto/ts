@@ -27,6 +27,30 @@ import {
 export type OpencodeEndpoint = "opencode" | "opencode-go"
 
 /**
+ * The base URL of each OpenCode endpoint: ONE place, read by the route
+ * resolver. `baseUrl` is the one the catalog serves with (the Anthropic-surface
+ * gateway presets build on it too, minus `/v1`). `publishedApi` is what the
+ * pinned models.dev snapshot calls the provider's `api` today; the two differ
+ * (the source moved to `/inference/...`), and a test pins both so a change on
+ * either side is seen. Both hosts answered a public model listing on
+ * 2026-12-12; no authenticated call was made, so which one a keyed request
+ * should use is NOT verified.
+ */
+export const OPENCODE_ENDPOINT_URLS: Record<
+  OpencodeEndpoint,
+  { baseUrl: string; publishedApi: string }
+> = {
+  opencode: {
+    baseUrl: "https://opencode.ai/zen/v1",
+    publishedApi: "https://opencode.ai/inference/openai/v1",
+  },
+  "opencode-go": {
+    baseUrl: "https://opencode.ai/zen/go/v1",
+    publishedApi: "https://opencode.ai/inference/go/openai/v1",
+  },
+}
+
+/**
  * Every model ref an OpenCode endpoint serves, in the `<provider>/<bare-id>`
  * form the route tables are keyed by — which is also opencode's own config
  * spelling and what a caller passes to `agent_start`.
