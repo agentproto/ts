@@ -74,6 +74,17 @@ export const COMMAND_GUARD_HOME_ENV = "AGENTPROTO_COMMAND_GUARD_HOME"
 export const COMMAND_GUARD_ALLOW_ENV = "AGENTPROTO_COMMAND_GUARD_ALLOW"
 /** Env marker the shim sets for an admitted heavy command: nested calls are not re-judged. */
 export const COMMAND_GUARD_ADMITTED_ENV = "AGENTPROTO_COMMAND_GUARD_ADMITTED"
+/** Env hop counter: every run of the guard hands depth + 1 to its child. */
+export const COMMAND_GUARD_DEPTH_ENV = "AGENTPROTO_COMMAND_GUARD_DEPTH"
+/** Env override of {@link COMMAND_GUARD_DEFAULT_MAX_DEPTH} (tests, tuning). */
+export const COMMAND_GUARD_MAX_DEPTH_ENV = "AGENTPROTO_COMMAND_GUARD_MAX_DEPTH"
+/**
+ * Guard runs allowed in one process chain. Legitimate nesting (pnpm -> turbo
+ * -> pnpm -> tsc) stays far below; a deeper chain means another PATH wrapper
+ * re-runs the guard, and the guard refuses instead of looping until the host
+ * runs out of pids.
+ */
+export const COMMAND_GUARD_DEFAULT_MAX_DEPTH = 32
 /** Test-only: `<load1>,<cores>` replaces the measured load. */
 export const COMMAND_GUARD_LOAD_ENV = "AGENTPROTO_COMMAND_GUARD_LOAD"
 /** Test-only: `<swapPercent>,<memAvailablePercent>` replaces the measured memory. */
@@ -141,6 +152,9 @@ const MODE_ENV = ${JSON.stringify(COMMAND_GUARD_MODE_ENV)}
 const HOME_ENV = ${JSON.stringify(COMMAND_GUARD_HOME_ENV)}
 const ALLOW_ENV = ${JSON.stringify(COMMAND_GUARD_ALLOW_ENV)}
 const ADMITTED_ENV = ${JSON.stringify(COMMAND_GUARD_ADMITTED_ENV)}
+const DEPTH_ENV = ${JSON.stringify(COMMAND_GUARD_DEPTH_ENV)}
+const MAX_DEPTH_ENV = ${JSON.stringify(COMMAND_GUARD_MAX_DEPTH_ENV)}
+const DEFAULT_MAX_DEPTH = ${COMMAND_GUARD_DEFAULT_MAX_DEPTH}
 const LOAD_ENV = ${JSON.stringify(COMMAND_GUARD_LOAD_ENV)}
 const MEMORY_ENV = ${JSON.stringify(COMMAND_GUARD_MEMORY_ENV)}
 const SLOTS_ENV = ${JSON.stringify(COMMAND_GUARD_SLOTS_ENV)}
@@ -196,6 +210,20 @@ if (!real) {
   process.stderr.write("agentproto command guard: real '" + NAME + "' not found on PATH\n")
   process.exit(127)
 }
+
+// Loop breaker, before anything else (mode included): a guard re-run by
+// another wrapper on PATH would otherwise spawn one process per hop forever.
+const depth = Math.max(0, Math.floor(Number(process.env[DEPTH_ENV]) || 0)) + 1
+const maxDepth = Math.max(1, Math.floor(Number(process.env[MAX_DEPTH_ENV]) || DEFAULT_MAX_DEPTH))
+if (depth > maxDepth) {
+  process.stderr.write(
+    "agentproto command guard: recursion detected (depth " + depth + " > " + maxDepth + ") for " + NAME +
+    ": another wrapper on PATH (" + real + ") runs the guard again. Make that wrapper call the next binary on PATH, not the guard, or remove it.\n"
+  )
+  process.exit(126)
+}
+const baseEnv = Object.assign({}, process.env)
+baseEnv[DEPTH_ENV] = String(depth)
 
 const home = process.env[HOME_ENV] || BAKED_HOME
 const guardDir = path.join(home, "command-guard")
@@ -320,11 +348,11 @@ function sleepMs(ms) {
 
 let mode = "observe"
 try { mode = resolveMode() } catch { mode = "observe" }
-if (mode === "off") run(real, process.env)
+if (mode === "off") run(real, baseEnv)
 
-const admittedEnv = Object.assign({}, process.env)
+const admittedEnv = Object.assign({}, baseEnv)
 admittedEnv[ADMITTED_ENV] = "1"
-let childEnv = process.env
+let childEnv = baseEnv
 
 try {
   const start = Date.now()
