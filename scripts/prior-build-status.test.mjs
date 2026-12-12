@@ -22,6 +22,11 @@ test('a piece still running is "in_progress": the guard waits instead of rebuild
   assert.equal(priorBuildState([run('Tests (2/5)', 'queued')]), 'in_progress')
 })
 
+test('the shared build job is a piece: while it runs, the build is in flight, and its failure is a failure', () => {
+  assert.equal(priorBuildState([run('Build packages', 'in_progress')]), 'in_progress')
+  assert.equal(priorBuildState([done('Build packages', 'failure'), done('Tests (1/5)', 'skipped')]), 'failure')
+})
+
 test('all pieces done but no aggregate yet: green pieces wait, a red piece is a failure', () => {
   const pieces = ['Type-check + repo gates', 'Tests (1/5)', 'Tests (2/5)', 'Storage contract (Postgres)']
   assert.equal(priorBuildState(pieces.map((n) => done(n))), 'in_progress')

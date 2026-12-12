@@ -50,6 +50,17 @@ PR opened / push
 | `.github/workflows/ci.yml` → `pr-review` job | Runs the reviewer after `build-and-test` passes |
 | `.github/workflows/ci.yml` → `pr-fix` job | Runs the fixer after `pr-review`; opt-in (label `agentflow:autofix` or variable `AGENTFLOW_AUTOFIX=true`), then only active on `CHANGES_REQUESTED` |
 
+## Which CLI the reviewer runs
+
+`.github/agentic-review.json` picks the `agentproto` CLI the reviewer and fixer lanes boot:
+
+- `"cliSource": "npm"` (default): installs the published `@agentproto/cli` at `cliVersion` into the action's own `node_modules`. No workspace build is needed, so the `pr-review` job skips the "Build local agentproto CLI" step.
+- `"cliSource": "workspace"`: runs `packages/cli/dist/cli.mjs` built from the PR checkout. Use it when the reviewer must exercise a CLI fix that is not published yet.
+
+**Falling back to the workspace CLI.** Set `"cliSource": "workspace"` in `.github/agentic-review.json` and push. The build step in `ci.yml` is conditioned on that value, so no other change is needed. `cliVersion` is ignored in that mode.
+
+**Bumping the published CLI.** Raise `cliVersion` to a released `@agentproto/cli` version (check `npm view @agentproto/cli version`). The same pin is used for the sandbox box install, so a bump moves both.
+
 ## Iteration bounding
 
 `apply-review.mjs` counts past fix commits via `gh pr view --json commits`, filtering on the

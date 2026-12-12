@@ -9,7 +9,7 @@
     "explicitAny": 3
   },
   "adapters/claude-code-cloud": {
-    "asUnknownAs": 5
+    "asUnknownAs": 2
   },
   "adapters/claude-sdk": {
     "asUnknownAs": 1
@@ -52,7 +52,7 @@
     "asUnknownAs": 2
   },
   "packages/cli": {
-    "asUnknownAs": 16,
+    "asUnknownAs": 15,
     "explicitAny": 4
   },
   "packages/collect-cli": {

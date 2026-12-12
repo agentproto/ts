@@ -5,8 +5,8 @@
   "botMention": "@agentproto-bot",
   "maxFixIterations": 3,
   "maxReviewTurns": 50,
-  "cliSource": "workspace",
-  "cliVersion": "1.31.0",
+  "cliSource": "npm",
+  "cliVersion": "1.44.2",
   "agentPresets": {
     "opencode-step5-free": {
       "reviewerAdapter": "opencode",

@@ -51,7 +51,7 @@ hard-rules blocks so there is exactly one sandbox recipe.
   "maxReviewTurns": 50,
 
   // ---- lane selection (the sandboxed-agent machinery) ----
-  "cliSource": "workspace",       // workspace = local build (unpublished fixes); else npm
+  "cliSource": "workspace",       // npm = published CLI at cliVersion (default); workspace = local build (unpublished fixes)
   "cliVersion": "0.8.0",
   "reviewerAdapter": "claude-sdk",// claude-sdk authenticates HEADLESS; claude-code no-ops in CI
   "reviewerSandbox": "e2b",       // provider slug; absent/"" ⇒ host spawn on the runner
