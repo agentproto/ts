@@ -20,7 +20,7 @@ import {
   registerPairingWorker,
   serviceWorkersSupported,
 } from "../lib/worker-client"
-import { describePersistence } from "../lib/storage"
+import { describePersistence, ensurePersistence, STORAGE_WARNING, type PersistenceState } from "../lib/storage"
 import { handoffLooped } from "../lib/redirect-guard"
 import { isTelegramWebview } from "../lib/telegram"
 import { button, code, errorText, fingerprint, howToPair, linkButton, p, render, shell } from "../ui/dom"
@@ -29,6 +29,8 @@ import { telegramEnv, telegramNotice } from "../ui/telegram"
 /** How often to ask the worker for its state. Each message also keeps a worker
  *  that would otherwise idle out alive while this page waits on it. */
 const POLL_MS = 2_500
+
+const WARNED_KEY = "agentproto-pair:storage-warned"
 
 type View = { state: PairState | "loading" | "error" | "stuck"; error?: { code: string; message: string } }
 
@@ -64,6 +66,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
   let fp: string | null = null
   let reg: ServiceWorkerRegistration | null = null
   let storageNote: string | null = null
+  let persistence: PersistenceState = "unknown"
   let nextUrl = controlCenterUrl(id)
 
   const forget = async (): Promise<void> => {
@@ -76,10 +79,11 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
   // a tap, so draw only when what's shown changes.
   let shown = ""
   const draw = (view: View): void => {
-    const key = JSON.stringify([view.state, view.error?.message ?? "", name, fp, storageNote])
+    const key = JSON.stringify([view.state, view.error?.message ?? "", name, fp, storageNote, persistence])
     if (key === shown) return
     shown = key
     const daemon = name ?? "your daemon"
+    const warn = persistence === "best-effort" ? errorText(STORAGE_WARNING) : null
     switch (view.state) {
       case "loading":
       case "connecting":
@@ -90,11 +94,19 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
             { eyebrow: "paired · connecting", title: `Connecting to ${daemon}…`, tone: "warn" },
             fp ? fingerprint(fp) : null,
             p("Opening the end-to-end tunnel through the rendezvous. The Control Center loads from the daemon itself."),
+            warn,
           ),
         )
         return
       case "open":
-        render(root, shell({ eyebrow: "connected", title: `Connected to ${daemon}`, tone: "ok" }, p("Opening the Control Center…")))
+        render(
+          root,
+          shell(
+            { eyebrow: "connected", title: `Connected to ${daemon}`, tone: "ok" },
+            warn ?? p("Opening the Control Center…"),
+            warn ? linkButton("Open the Control Center", nextUrl) : null,
+          ),
+        )
         return
       case "stuck":
         // The tunnel is open but the navigation to the page did not leave this
@@ -105,6 +117,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
           shell(
             { eyebrow: "connected · page not opened", title: `Connected to ${daemon}`, tone: "warn" },
             p("The pairing works, but this window did not open the page."),
+            warn,
             isTelegramWebview(telegramEnv()) ? telegramNotice(location.origin + nextUrl) : linkButton("Open the page", nextUrl),
           ),
         )
@@ -116,6 +129,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
             { eyebrow: "daemon offline · retrying", title: `${daemon} is unreachable`, tone: "danger" },
             p("Retrying on its own. Check that the computer is awake and the daemon is running (", code("agentproto serve"), ")."),
             view.error ? errorText(view.error.message) : null,
+            warn,
             button("Retry now", () => reg && postToWorker(reg, { type: "agentproto-pair:reconnect" }), {
               variant: "secondary",
             }),
@@ -152,8 +166,11 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
           shell(
             { eyebrow: "not paired", title: "This phone isn't paired with that daemon" },
             isTelegramWebview(telegramEnv()) ? telegramNotice(window.location.href) : null,
+            p("If this phone was paired before, this browser erased the pairing. Pair again from a new QR; the daemon does not need any change."),
+            warn,
             storageNote ? p(code(storageNote)) : null,
             ...howToPair(),
+            button("Pair again", () => window.location.assign("/pair")),
             button("See paired daemons", () => window.location.assign("/pair"), { variant: "secondary" }),
           ),
         )
@@ -207,6 +224,14 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
     draw(status.error ? { state: status.state, error: status.error } : { state: status.state })
     if (status.state === "open") {
       stopped = true
+      // A browser that may erase the pairing: show the warning once per tab
+      // session instead of passing straight through it.
+      const ss = safeSessionStorage()
+      if (persistence === "best-effort" && ss && !ss.getItem(WARNED_KEY)) {
+        ss.setItem(WARNED_KEY, "1")
+        draw({ state: "open" })
+        return
+      }
       if (handoffLooped(safeSessionStorage(), id, next)) draw({ state: "stuck" })
       else window.location.replace(next)
     }
@@ -216,6 +241,8 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
   })
 
   void (async () => {
+    // Every open: ask the browser to keep this origin's data, and keep the answer.
+    persistence = await ensurePersistence(navigator.storage)
     const credential = await pairStore().get(id)
     if (stopped) return
     if (!credential) {
