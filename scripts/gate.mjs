@@ -13,7 +13,7 @@
  *      (default 1) allows more than one concurrent gate. A lock whose pid is
  *      dead is stale and is taken over.
  *   3. Waits in the FOREGROUND (poll 5 s, give up after 8 min) — never
- *      background-and-yield, see AGENTS.md.
+ *      background-and-yield, see docs/contributing/local-gate.md.
  *   4. Runs CI's docs coverage check, then `nice -n 10 turbo run build
  *      check-types test --affected` with the shared turbo cache. `--full` drops
  *      `--affected` (turbo.json, root package.json, vitest.shared.ts,
