@@ -6,7 +6,7 @@ import { locationAllows, type DataClass, type DataLocation } from "./core"
 import { ModelHostError } from "./errors"
 import { adapterPortability, type AdapterServing } from "./adapter"
 import type { AdapterSpec, ModelRegistryEntry } from "./registry"
-import { isQualified, pairKey, type QualificationKey, type Target } from "./target"
+import { hourlyEur, isQualified, pairKey, type QualificationKey, type Target } from "./target"
 
 // ── Credit factor ──────────────────────────────────────────────────────────
 
@@ -125,8 +125,8 @@ export function planPlacement(rule: PlacementRule, targets: readonly Target[], c
     }
     if (rule.euCompanyOnly && !t.euCompany) r("eu_company", "provider is not an EU company")
     if (rule.allowedProviders && !rule.allowedProviders.includes(t.provider)) r("provider_not_allowed", `provider ${t.provider} not allowed`)
-    if (rule.maxCatalogEurPerHour !== undefined && t.catalogEurPerHour > rule.maxCatalogEurPerHour) {
-      r("cost_cap", `${t.catalogEurPerHour} EUR/h exceeds cap ${rule.maxCatalogEurPerHour}`)
+    if (rule.maxCatalogEurPerHour !== undefined && hourlyEur(t) > rule.maxCatalogEurPerHour) {
+      r("cost_cap", `${hourlyEur(t)} EUR/h exceeds cap ${rule.maxCatalogEurPerHour}`)
     }
     const wake = wakeEstimate(t)
     if (rule.maxWakeSeconds !== undefined && wake !== undefined && wake > rule.maxWakeSeconds) {
@@ -167,7 +167,7 @@ export function planPlacement(rule: PlacementRule, targets: readonly Target[], c
       rungs.push({
         target: t,
         creditFactor: f,
-        scoreEurPerHour: round6(t.catalogEurPerHour * f),
+        scoreEurPerHour: round6(hourlyEur(t) * f),
         wakeEstimateSeconds: wake,
         servingMode,
       })

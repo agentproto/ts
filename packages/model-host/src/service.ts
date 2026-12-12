@@ -4,7 +4,7 @@
  * takes no decision (placement, fallback and budgets belong to the controller)
  * and receives a Transport, never a key.
  */
-import type { ResourceRef } from "./core"
+import type { ArtifactFormat, ModelRef, ResourceRef } from "./core"
 import type { DeploymentPhase } from "./lease"
 import type { WakeTraceEntry as WakeTraceLike } from "./fallback"
 import type { Target } from "./target"
@@ -78,6 +78,21 @@ export interface DeploymentState {
   detail?: string
 }
 
+/** A model variant to put on a lane (publish) and check (verify). */
+export interface PublishVariant {
+  model: ModelRef
+  format: ArtifactFormat
+  /** Exact adapter, when the variant is an adapter. */
+  adapterSha256?: string
+  /** Name the variant is served under. */
+  name?: string
+}
+
+export interface VerifyResult {
+  ok: boolean
+  detail?: string
+}
+
 export interface ServeDriver {
   readonly provider: string
   state(target: Target): Promise<DeploymentState>
@@ -86,8 +101,16 @@ export interface ServeDriver {
    * the caller repeats it until the target leaves standby.
    */
   wakePing(target: Target, ctx: { requestId: string }): Promise<void>
-  /** Pins the minimum replica count. */
+  /** Pins the minimum replica count. Kept for compatibility: a special case of `scale`. */
   setMinReplicas(target: Target, n: number): Promise<void>
+  /** Sets the replica count to `n` (0 = off). Optional: use `scaleTo`, which falls back to `setMinReplicas`. */
+  scale?(target: Target, n: number): Promise<void>
+  /** Optional: makes a variant available on the lane; returns the created resource. */
+  publish?(target: Target, variant: PublishVariant): Promise<ResourceRef>
+  /** Optional: removes what `publish` created. */
+  unpublish?(target: Target, ref: ResourceRef): Promise<void>
+  /** Optional: checks a published variant answers on the lane. */
+  verify?(target: Target, variant: PublishVariant): Promise<VerifyResult>
   /** Optional: exposes the lease gauge for providers that scale on a custom metric. */
   setLeaseMetric?(target: Target, alive: boolean): Promise<void>
   /** Hard stop. The only action that reliably ends spend. */
@@ -97,3 +120,9 @@ export interface ServeDriver {
   invoke(target: Target, req: CallRequest): Promise<CallResponse>
 }
 
+
+/** Scales through `scale` when the driver has it, else through `setMinReplicas`. */
+export function scaleTo(driver: ServeDriver, target: Target, n: number): Promise<void> {
+  if (!Number.isInteger(n) || n < 0) throw new RangeError("replica count must be a non-negative integer")
+  return driver.scale ? driver.scale(target, n) : driver.setMinReplicas(target, n)
+}
