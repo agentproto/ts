@@ -95,7 +95,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsup && tsup --config tsup.surface.config.ts",
+    "build": "tsup && tsup --config tsup.surface.config.ts && node scripts/emit-surface-types.mjs",
     "dev": "tsup --watch",
     "clean": "rm -rf dist",
     "check-types": "tsc --noEmit",

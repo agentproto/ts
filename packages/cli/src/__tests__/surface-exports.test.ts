@@ -4,15 +4,21 @@
  * be declared in package.json `exports` and listed in the tsup.surface.config.ts entries,
  * or a consumer importing `@agentproto/cli/<name>` gets nothing.
  */
-import { readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
 
 import { describe, expect, it } from "vitest"
 
+import { emitSurfaceTypes } from "../../scripts/emit-surface-types.mjs"
 import { SURFACE_ENTRIES } from "../surface/entries.js"
 
 const pkg = JSON.parse(
   readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
-) as { exports: Record<string, unknown> }
+) as {
+  exports: Record<string, unknown>
+  dependencies: Record<string, string>
+}
 
 type Mod = Record<string, unknown>
 type Loader = () => Promise<Mod>
@@ -79,4 +85,35 @@ describe("cli surface subpaths", () => {
       )
     },
   )
+
+  it("emitted declarations import nothing a consumer can't resolve", async () => {
+    const outDir = mkdtempSync(path.join(tmpdir(), "cli-surface-types-"))
+    try {
+      const { files } = await emitSurfaceTypes({ outDir })
+      for (const name of Object.keys(SURFACE_ENTRIES)) {
+        expect(files).toContain(`${name}.d.ts`)
+      }
+      for (const file of files) {
+        const text = readFileSync(path.join(outDir, file), "utf8")
+        for (const [, spec] of text.matchAll(/(?:from|import)\s+['"]([^'"]+)['"]/g)) {
+          if (spec!.startsWith(".")) {
+            const target = path
+              .resolve(path.dirname(path.join(outDir, file)), spec!)
+              .replace(/\.js$/, ".d.ts")
+            expect(existsSync(target), `${file} -> ${spec}`).toBe(true)
+          } else {
+            const pkgName = spec!.startsWith("@")
+              ? spec!.split("/").slice(0, 2).join("/")
+              : spec!.split("/")[0]!
+            expect(
+              Object.keys(pkg.dependencies),
+              `${file} imports ${spec}`,
+            ).toContain(pkgName)
+          }
+        }
+      }
+    } finally {
+      rmSync(outDir, { recursive: true, force: true })
+    }
+  })
 })
