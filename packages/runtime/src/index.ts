@@ -404,7 +404,6 @@ import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
 import {
   createReachRouter,
   applyReachAnswer,
-  approvalDedupeKey,
   permissionDedupeKey,
   createReachTeller,
   resolveReachTellDir,
@@ -425,7 +424,6 @@ import {
   createFollowupLedger,
   createFollowupScheduler,
   createRepresentation,
-  createTestChannel,
   resolveRepresentConfig,
   registerFollowupTools,
   wireApprovalProjection,
@@ -434,6 +432,7 @@ import {
   type TestChannel,
   TEST_CHANNEL,
 } from "./followups/index.js"
+import { createHostTestChannel, createWaitChannelAnswerer, waitAnswerJudges } from "./followups/host-wiring.js"
 import { normalizeTrustedSenders } from "./desktop-trusted-senders.js"
 import { createInboundWatcher } from "./inbound-watcher.js"
 import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS } from "./cron-scheduler.js"
@@ -4366,7 +4365,6 @@ export async function createGateway(
   // Re-presentation of unanswered approvals (`followups.represent`): built
   // once the channels exist, below; the Telegram buttons read it lazily.
   let representation: Representation | undefined
-  // The follow-up test channel, built next to the representation it drives.
   let followupTestChannel: TestChannel | undefined
   // The imported-tool proxy is built further down; the launcher reaches it
   // through this slot, filled as soon as it exists (a call before then fails
@@ -6094,38 +6092,14 @@ export async function createGateway(
   const followupRepresentCfg = followupRepresent?.config
   for (const warning of followupRepresent?.warnings ?? []) console.warn(warning)
   // A tap on "later" / "drop it": applied like any adapter answer, to the
-  // judge of the subject, and acknowledged to the human in a line.
-  const answerWaitFromChannel = async (waitId: string, optionId: string, fromId: string): Promise<{ ok: boolean; message?: string }> => {
-    const wait = followupLedger?.get(waitId)
-    if (!wait || wait.subject?.kind !== "approval" || !representation) return { ok: false, message: "Already handled or expired." }
-    const rep = representation
-    const approvalOf = (approvalId: string) => followupLedger?.findApprovalWait(approvalId)
-    const result = await applyReachAnswer(
-      {
-        approvals: { engine: approvalsEngine },
-        waits: {
-          snooze: (approvalId, snoozeId) => {
-            const w = approvalOf(approvalId)
-            return w ? rep.snooze(w.id, snoozeId) : ({ ok: false, reason: "not_found" } as const)
-          },
-          drop: async approvalId => {
-            const w = approvalOf(approvalId)
-            return w ? rep.drop(w.id) : ({ ok: false, reason: "not_found" } as const)
-          },
-        },
-      },
-      { channel: "telegram" },
-      { dedupeKey: approvalDedupeKey(wait.subject.ref), option: optionId, actor: { kind: "telegram", id: fromId, verifiedBy: "telegram-allow-list" } },
-    )
-    if (result.ok && result.applied === "snooze") {
-      const tz = followupRepresentCfg?.quietHours?.timezone ?? "UTC"
-      const when = new Date(result.until).toLocaleString("en-GB", { timeZone: tz, dateStyle: "medium", timeStyle: "short" })
-      return { ok: true, message: `Reminder set for ${when}.${result.expiresBeforeSnooze ? " The request expires before that." : ""}` }
-    }
-    if (result.ok && result.applied === "drop") return { ok: true, message: "Dropped: the approval is cancelled." }
-    if (!result.ok && result.reason === "snooze_limit") return { ok: false, message: "No more delays for this one: it is listed in the review." }
-    return { ok: false, message: "Could not apply (already resolved?)" }
-  }
+  // judge of the subject (followups/host-wiring.ts).
+  const waitJudges = waitAnswerJudges({ approvals: approvalsEngine, ledger: () => followupLedger, representation: () => representation })
+  const answerWaitFromChannel = createWaitChannelAnswerer({
+    judges: waitJudges,
+    ledger: () => followupLedger,
+    representation: () => representation,
+    timezone: () => followupRepresentCfg?.quietHours?.timezone ?? "UTC",
+  })
   const permissionTelegramOn =
     !!permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
   const permissionTelegramTools = permissionTelegramCfg?.permissionTelegramTools ?? DEFAULT_BRIDGED_TOOLS
@@ -6228,36 +6202,14 @@ export async function createGateway(
   reachRouter?.start()
   // The follow-up test channel: cards go to the opening session, never out.
   if (followupTestChannelOn && followupLedger) {
-    const ledger = followupLedger
-    const testCfg = daemonConfig.followups?.testChannel
-    followupTestChannel = createTestChannel({
+    followupTestChannel = createHostTestChannel({
       approvals: approvalsEngine,
-      ledger,
-      ...(typeof testCfg?.cardTtlMs === "number" ? { cardTtlMs: testCfg.cardTtlMs } : {}),
+      ledger: followupLedger,
+      judges: waitJudges,
+      representation: () => representation,
+      sessions,
       agentIdOfSession: id => agentIdentityOf(sessions.get(id)),
-      optionsFor: waitId => representation?.optionsFor(waitId) ?? [],
-      sendToSession: async (sessionId, text, provenance) => {
-        const target = sessions.get(sessionId)
-        if (!target) return false
-        await sessions.sendMessage(
-          createSessionMessage({ to: sessionId, from: { relation: "system" }, text, kind: "notice", urgency: "next-turn" }),
-          { source: provenance, origin: provenance },
-        )
-        return true
-      },
-      judges: () => ({
-        approvals: { engine: approvalsEngine },
-        waits: {
-          snooze: (approvalId, snoozeId) => {
-            const w = ledger.findApprovalWait(approvalId)
-            return w && representation ? representation.snooze(w.id, snoozeId) : ({ ok: false, reason: "not_found" } as const)
-          },
-          drop: async approvalId => {
-            const w = ledger.findApprovalWait(approvalId)
-            return w && representation ? representation.drop(w.id) : ({ ok: false, reason: "not_found" } as const)
-          },
-        },
-      }),
+      ...(typeof daemonConfig.followups?.testChannel?.cardTtlMs === "number" ? { cardTtlMs: daemonConfig.followups.testChannel.cardTtlMs } : {}),
     })
   }
   if (followupRepresentCfg && followupLedger && (reachRouter || approvalTelegram || followupTestChannel)) {

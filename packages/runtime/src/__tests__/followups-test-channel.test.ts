@@ -301,8 +301,8 @@ describe("the three proofs", () => {
 
   it("a caller without identity may name the owner, and the yes then opens the commitment for it", async () => {
     agent("sess_9") // no operator label: no identity
-    const card = await channel.open({ sessionId: "sess_9" }, { title: "named", owner: "pygmalion-agent-test" })
-    expect(card.owner).toBe("pygmalion-agent-test")
+    const card = await channel.open({ sessionId: "sess_9" }, { title: "named", owner: "standing-agent-test" })
+    expect(card.owner).toBe("standing-agent-test")
     const { card: view } = await channel.answer({ sessionId: "sess_9" }, card.approvalId, "approve")
     expect(view.commitments).toHaveLength(1)
   })
