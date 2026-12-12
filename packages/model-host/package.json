@@ -40,6 +40,11 @@
       "import": "./dist/installer.mjs",
       "default": "./dist/installer.mjs"
     },
+    "./launcher": {
+      "types": "./dist/launcher.d.ts",
+      "import": "./dist/launcher.mjs",
+      "default": "./dist/launcher.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [
