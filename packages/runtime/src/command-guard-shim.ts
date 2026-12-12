@@ -254,7 +254,8 @@ function memoryFacts() {
     if (process.platform === "linux") {
       const m = memParsers.meminfo(readFileSync("/proc/meminfo", "utf8"))
       if (!m || !m.totalBytes) return null
-      const swapPercent = m.swapTotalBytes ? (m.swapUsedBytes / m.swapTotalBytes) * 100 : 0
+      // No swap configured: the swap leg is already exhausted.
+      const swapPercent = m.swapTotalBytes ? (m.swapUsedBytes / m.swapTotalBytes) * 100 : 100
       return { swapPercent: swapPercent, memAvailablePercent: (m.availableBytes / m.totalBytes) * 100 }
     }
     if (process.platform === "darwin") {
@@ -263,7 +264,7 @@ function memoryFacts() {
       const avail = memParsers.vmStatAvailable(String(spawnSync("vm_stat", [], opt).stdout || ""))
       const total = os.totalmem()
       if (!sw || avail === undefined || !total) return null
-      const swapPercent = sw.totalBytes > 0 ? (sw.usedBytes / sw.totalBytes) * 100 : 0
+      const swapPercent = sw.totalBytes > 0 ? (sw.usedBytes / sw.totalBytes) * 100 : 100
       return { swapPercent: swapPercent, memAvailablePercent: (avail / total) * 100 }
     }
   } catch { /* fail-open: unmeasured memory never saturates */ }
@@ -327,7 +328,9 @@ let childEnv = process.env
 
 try {
   const start = Date.now()
-  const c = classifier.classify(NAME, args, process.cwd())
+  const c = classifier.classify(NAME, args, process.cwd(), {
+    watchDefault: Boolean(process.stdout.isTTY && process.stdin.isTTY) && !process.env.CI,
+  })
   if (classifier.isHeavy(c)) {
     childEnv = admittedEnv
     const command = c.verb.split(" ")[0] === NAME ? c.verb : NAME + " " + c.verb

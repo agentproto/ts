@@ -22,20 +22,24 @@
  *   - `tsc`: a project compile (`-p`, `--build`, or bare) is heavy; explicit
  *     `.ts` file arguments are targeted; `--watch`/help/version are not judged.
  *   - `vitest`: a run with no file filter and no `--project` is heavy; file
- *     filters, `related`, `--project` are targeted; watch/dev/list are not.
+ *     filters, `related`, `--project` are targeted; watch/dev/list are not,
+ *     nor is a bare `vitest` in an interactive terminal (watch by default).
+ *   - `typecheck` / `type-check` scripts count like `check-types`.
  *
  * Watch modes are never heavy: a long-lived dev loop must not hold a slot.
  */
 
 export interface CommandGuardClass {
   /** `none` and `targeted` pass; every other kind is heavy. */
-  kind: "none" | "targeted" | "install" | "gate" | "build" | "test" | "check-types" | "tsc" | "turbo"
+  kind: "none" | "targeted" | "install" | "gate" | "build" | "test" | "check-types" | "typecheck" | "type-check" | "tsc" | "turbo"
   /** Short label for the journal and messages, e.g. `run build`, `turbo run build`. */
   verb: string
 }
 
 export interface CommandGuardClassifier {
-  classify(name: string, argv: readonly string[], cwd: string): CommandGuardClass
+  /** `opts.watchDefault`: the terminal is interactive and not CI, so a bare
+   *  `vitest` starts in watch mode (vitest's own default) and is not judged. */
+  classify(name: string, argv: readonly string[], cwd: string, opts?: { watchDefault?: boolean }): CommandGuardClass
   isHeavy(c: CommandGuardClass): boolean
   /** Names the shim is installed under. */
   TOOLS: readonly string[]
@@ -47,7 +51,7 @@ export function commandGuardClassifier(
 ): CommandGuardClassifier {
   const TOOLS = ["turbo", "tsup", "tsc", "vitest"]
   const INSTALL = ["install", "i", "add", "ci"]
-  const SCOPED_OK = ["build", "test", "check-types"]
+  const SCOPED_OK = ["build", "test", "check-types", "typecheck", "type-check"]
   const PM_VALUE_FLAGS = ["--filter", "-F", "-C", "--dir", "--prefix", "--cwd", "--registry"]
   const NPX_VALUE_FLAGS = ["-p", "--package", "-c", "--call", "--cache", "--registry", "--userconfig"]
   const TURBO_HEAVY_TASKS = ["build", "check-types", "typecheck", "type-check", "test"]
@@ -133,7 +137,7 @@ export function commandGuardClassifier(
     return { kind: "tsc", verb: "tsc" }
   }
 
-  function classifyVitest(argv: readonly string[]): CommandGuardClass {
+  function classifyVitest(argv: readonly string[], watchDefault: boolean): CommandGuardClass {
     if (hasAny(argv, HELP.concat(["--watch", "-w"]))) return none("vitest")
     const p = parse(argv, VITEST_VALUE_FLAGS.concat(["--project"]))
     let words = p.words
@@ -141,11 +145,15 @@ export function commandGuardClassifier(
     if (sub === "watch" || sub === "dev" || sub === "list" || sub === "init" || sub === "bench") return none("vitest " + sub)
     if (sub === "related") return { kind: "targeted", verb: "vitest related" }
     if (sub === "run") words = words.slice(1)
+    // Bare `vitest` in an interactive terminal is watch mode: never held.
+    else if (watchDefault) return none("vitest")
     if (words.length > 0 || p.afterDashes.length > 0 || hasAny(argv, ["--project"])) {
       return { kind: "targeted", verb: "vitest" }
     }
     return { kind: "test", verb: "vitest run" }
   }
+
+  let watchDefault = false
 
   function classifyTool(tool: string, argv: readonly string[], cwd: string): CommandGuardClass {
     const bare = tool.replace(/@[^/]*$/, "")
@@ -155,7 +163,7 @@ export function commandGuardClassifier(
       return { kind: "build", verb: "tsup" }
     }
     if (bare === "tsc" || bare === "typescript") return classifyTsc(argv)
-    if (bare === "vitest") return classifyVitest(argv)
+    if (bare === "vitest") return classifyVitest(argv, watchDefault)
     return none(tool)
   }
 
@@ -232,7 +240,8 @@ export function commandGuardClassifier(
     return none(verb)
   }
 
-  function classify(name: string, argv: readonly string[], cwd: string): CommandGuardClass {
+  function classify(name: string, argv: readonly string[], cwd: string, opts?: { watchDefault?: boolean }): CommandGuardClass {
+    watchDefault = Boolean(opts && opts.watchDefault)
     if (name === "pnpm" || name === "npm" || name === "yarn") return classifyPm(name, argv, cwd)
     if (name === "npx") return classifyNpx(argv, cwd)
     return classifyTool(name, argv, cwd)

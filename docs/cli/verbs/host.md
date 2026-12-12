@@ -263,11 +263,11 @@ Each call is classified; only a **heavy** one is ever held:
 | Heavy | Light (never held) |
 |-------|--------------------|
 | install / `add` / `ci`, `pnpm gate` | anything else (`lint`, `dev`, `--version`...) |
-| `build`, `test`, `check-types` with no package filter, or with `-r` | the same with one glob-free `--filter`/`-F` |
+| `build`, `test`, `check-types`, `typecheck`, `type-check` with no package filter, or with `-r` | the same with one glob-free `--filter`/`-F` |
 | `turbo run build\|check-types\|typecheck\|test` from the repo root, no filter | with a glob-free `--filter`, or run from a package directory |
 | `tsup` | `--watch` |
 | `tsc -p`, `tsc --build`, bare `tsc` | `tsc <file.ts>...`, `--watch` |
-| `vitest` / `vitest run` with no file | a file filter, `related`, `--project`, watch mode |
+| `vitest run` with no file; bare `vitest` outside an interactive terminal | a file filter, `related`, `--project`, watch mode (bare `vitest` in a terminal) |
 
 `npx <tool>`, `pnpm exec`, `pnpm dlx` and an implicit bin (`pnpm tsc`) are
 judged by the tool's own row. A filter containing `*` is not a scope.
@@ -276,7 +276,8 @@ judged by the tool's own row. A filter containing `*` is not a scope.
 (`~/.agentproto/host-guard/state.json`); a 1-minute load above 1.5 per core; or
 memory exhausted, meaning swap at least 95% used and available RAM at most 5%
 at the same time (the limits `host health` grades `mem pressure` CRIT on;
-high swap alone does not count). The shim measures load and memory itself, with
+high swap alone does not count; a host with no swap configured counts on RAM
+alone). The shim measures load and memory itself, with
 no daemon round trip; a probe that fails counts as healthy.
 
 **Modes.** `observe` (default) only journals what it would have done. In

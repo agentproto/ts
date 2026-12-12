@@ -37,6 +37,8 @@ describe("commandGuardClassifier", () => {
     ["tsc", ["--build", "tsconfig.json"], "tsc"],
     ["vitest", [], "test"],
     ["vitest", ["run", "--reporter", "dot"], "test"],
+    ["pnpm", ["typecheck"], "typecheck"],
+    ["pnpm", ["run", "type-check"], "type-check"],
   ])("%s %j is heavy (%s)", (name, argv, expected) => {
     expect(kind(name, ...argv)).toBe(expected)
   })
@@ -66,6 +68,12 @@ describe("commandGuardClassifier", () => {
     ["vitest", ["--help"]],
   ])("%s %j is not judged", (name, argv) => {
     expect(kind(name, ...argv)).toBe("none")
+  })
+
+  it("does not judge a bare vitest in an interactive terminal (watch by default), but does judge vitest run", () => {
+    expect(c.classify("vitest", [], NO_REPO, { watchDefault: true }).kind).toBe("none")
+    expect(c.classify("vitest", ["run"], NO_REPO, { watchDefault: true }).kind).toBe("test")
+    expect(c.classify("vitest", [], NO_REPO).kind).toBe("test")
   })
 
   it("scopes turbo to the package when run below the repo root", () => {
