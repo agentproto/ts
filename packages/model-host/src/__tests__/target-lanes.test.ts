@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { FakeClock, FakeDriver } from "../testing"
-import { hourlyEur, planPlacement, scaleTo, tokenCostEur, type ModelRef, type PublishVariant, type ServeDriver } from "../index"
+import { hourlyCostEur, hourlyEur, planPlacement, scaleTo, tokenCostEur, type ModelRef, type PublishVariant, type ServeDriver } from "../index"
 import { L40S, RULE, ctx, target } from "./fixtures"
 
 const PER_TOKEN = target({
@@ -24,8 +24,24 @@ describe("per-token target", () => {
   it("prices tokens with step, cache and minimum", () => {
     expect(tokenCostEur(PER_TOKEN, { input: 1_000_000, output: 0 })).toBeCloseTo(0.5, 6)
     expect(tokenCostEur(PER_TOKEN, { input: 1_000_000, cached: 500_000, output: 1_000_000 })).toBeCloseTo(0.25 + 0.05 + 2, 6)
-    expect(tokenCostEur(PER_TOKEN, { input: 10, output: 10 })).toBeCloseTo((1000 * 0.5) / 1e6, 9)
+    expect(tokenCostEur(PER_TOKEN, { input: 10, output: 10 })).toBeCloseTo(((100 * 0.5) + (100 * 2) + 800 * 2) / 1e6, 9)
+    // output-only below minimum: shortfall billed at the output rate
+    expect(tokenCostEur(PER_TOKEN, { input: 0, output: 10 })).toBeCloseTo((1000 * 2) / 1e6, 9)
+    // cached-only below minimum: shortfall at the cache rate
+    expect(tokenCostEur(PER_TOKEN, { input: 10, cached: 10, output: 0 })).toBeCloseTo((1000 * 0.1) / 1e6, 9)
+    // step boundary: 101 tokens bill 200
+    expect(tokenCostEur(PER_TOKEN, { input: 0, output: 101 })).toBeCloseTo((1000 * 2) / 1e6, 9)
+    expect(tokenCostEur({ tokenPricing: { ...PER_TOKEN.tokenPricing!, minBilledTokens: 0 } }, { input: 0, output: 101 })).toBeCloseTo((200 * 2) / 1e6, 9)
     expect(tokenCostEur(L40S, { input: 1, output: 1 })).toBeUndefined()
+  })
+})
+
+describe("hourlyCostEur", () => {
+  it("applies minimum and step", () => {
+    const t = target({ id: "h", catalogEurPerHour: 3.6, hourlyPricing: { billingStepSeconds: 60, minBilledSeconds: 120 } })
+    expect(hourlyCostEur(t, 10)).toBeCloseTo(0.12, 6)
+    expect(hourlyCostEur(t, 121)).toBeCloseTo(0.18, 6)
+    expect(hourlyCostEur(PER_TOKEN, 3600)).toBe(0)
   })
 })
 

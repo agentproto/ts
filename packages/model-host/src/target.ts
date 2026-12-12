@@ -111,20 +111,49 @@ export function isQualified(t: Target, k: QualificationKey): boolean {
   return t.qualified.some(q => q.baseId === k.baseId && q.quantization === k.quantization && q.image === k.image && q.adapterSha256 === k.adapterSha256)
 }
 
-/** Hourly cost used by hourly math; 0 for a per-token target (it has no hourly price). */
+/**
+ * Hourly cost used by hourly math; 0 for a per-token target (it has no hourly price).
+ * Hourly caps and ranking therefore do not constrain a per-token lane's real spend:
+ * token lanes need their own budget (see `tokenCostEur`).
+ */
 export function hourlyEur(t: Pick<Target, "catalogEurPerHour" | "tokenPricing">): number {
   if (t.tokenPricing) return 0
   return Number.isFinite(t.catalogEurPerHour) ? t.catalogEurPerHour : 0
 }
 
-/** Catalog cost in EUR of a token usage on a per-token target; undefined when the target has no token pricing. */
+/**
+ * Catalog cost in EUR of a token usage on a per-token target; undefined when the
+ * target has no token pricing. Each meter (fresh input, cached input, output) is
+ * rounded up to `billingStepTokens` on its own, as providers bill meters separately.
+ * When the billed total is under `minBilledTokens`, the shortfall is billed at the
+ * rate of the meter with the most tokens (output on a tie), so the minimum follows
+ * what the request actually consumed.
+ */
 export function tokenCostEur(t: Pick<Target, "tokenPricing">, u: { input: number; cached?: number; output: number }): number | undefined {
   const p = t.tokenPricing
   if (!p) return undefined
   const step = (n: number) => (p.billingStepTokens && p.billingStepTokens > 1 ? Math.ceil(n / p.billingStepTokens) * p.billingStepTokens : n)
-  const cached = u.cached ?? 0
-  const billedIn = Math.max(0, step(u.input - cached))
-  const cost = (billedIn * p.inputEurPerMTok + step(cached) * (p.cacheEurPerMTok ?? p.inputEurPerMTok) + step(u.output) * p.outputEurPerMTok) / 1e6
-  const floor = ((p.minBilledTokens ?? 0) * Math.min(p.inputEurPerMTok, p.outputEurPerMTok)) / 1e6
-  return Math.round(Math.max(cost, floor) * 1e9) / 1e9
+  const cached = Math.max(0, u.cached ?? 0)
+  const meters = [
+    { tokens: step(Math.max(0, u.input - cached)), rate: p.inputEurPerMTok },
+    { tokens: step(cached), rate: p.cacheEurPerMTok ?? p.inputEurPerMTok },
+    { tokens: step(Math.max(0, u.output)), rate: p.outputEurPerMTok },
+  ]
+  let cost = meters.reduce((a, m) => a + m.tokens * m.rate, 0) / 1e6
+  const total = meters.reduce((a, m) => a + m.tokens, 0)
+  const min = p.minBilledTokens ?? 0
+  if (total < min) {
+    const dominant = meters.reduce((best, m) => (m.tokens >= best.tokens ? m : best))
+    cost += ((min - total) * dominant.rate) / 1e6
+  }
+  return Math.round(cost * 1e9) / 1e9
+}
+
+/** Catalog cost in EUR of `seconds` on an hourly target, applying the billing step and per-start minimum. */
+export function hourlyCostEur(t: Pick<Target, "catalogEurPerHour" | "tokenPricing" | "hourlyPricing">, seconds: number): number {
+  if (seconds < 0) throw new RangeError("seconds must be >= 0")
+  const h = t.hourlyPricing
+  let billed = Math.max(seconds, h?.minBilledSeconds ?? 0)
+  if (h?.billingStepSeconds && h.billingStepSeconds > 1) billed = Math.ceil(billed / h.billingStepSeconds) * h.billingStepSeconds
+  return Math.round(((hourlyEur(t) * billed) / 3600) * 1e6) / 1e6
 }
