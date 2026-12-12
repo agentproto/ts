@@ -460,6 +460,12 @@ function releaseBlockedOn(desc: SessionDescriptor): void {
 }
 
 import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./session-env.js"
+import {
+  formatSweepLog,
+  sweepSessionProcesses,
+  sweepSessionProcessesSync,
+  type SessionSweepTarget,
+} from "./session-process-sweep.js"
 export {
   ADDITIONAL_READ_PATHS_ENV,
   APP_AGENT_META_KEY,
@@ -920,6 +926,10 @@ const RECENT_BYTES_CAP = 64 * 1024
  *  outcome summary's own 600-char cap, small enough to never matter. */
 const LAST_ASSISTANT_TEXT_CAP = 4 * 1024
 const PERSIST_DEBOUNCE_MS = 1_500
+/** How long the ended-session process sweep waits for an agent session's own
+ *  `close()` (protocol shutdown + harness tree-kill, 3 s grace) before it
+ *  looks for leftovers anyway. */
+const SWEEP_CLOSE_WAIT_MS = 10_000
 
 /** Shared, never-mutated empty set — the `heldIdsByBucket` lookup for a
  *  bucket this process has never placed anything in falls back to this
@@ -1798,6 +1808,62 @@ export function createSessionsRegistry(opts?: {
   // serve --interactive's Ctrl-C race; without this, the second
   // call writes an empty snapshot over the real one.
   let shutdownDone = false
+
+  /** The pids the registry spawned for `rt` that may still be alive: a
+   *  command child or a PTY. An agent-cli adapter is left out: its harness
+   *  `close()` already tree-kills it, and the sweep runs after that settles. */
+  function liveRootPids(rt: SessionRuntime): number[] {
+    const pids: number[] = []
+    const child = rt.child
+    if (child && typeof child.pid === "number" && child.pid > 0 && child.exitCode === null && child.signalCode === null) {
+      pids.push(child.pid)
+    }
+    if (rt.pty && typeof rt.pty.pid === "number" && rt.pty.pid > 0) pids.push(rt.pty.pid)
+    return pids
+  }
+
+  /** Whether an ended row can have left processes on THIS host. A box
+   *  session runs remotely and an external row owns no process here. */
+  function sweepsLocalProcesses(rt: SessionRuntime): boolean {
+    return rt.desc.kind !== "external" && rt.desc.hostDetached !== true && !isProviderBoxSession(rt.desc)
+  }
+
+  function sweepTargetFor(rt: SessionRuntime): SessionSweepTarget {
+    const endedAtMs = rt.desc.endedAt ? Date.parse(rt.desc.endedAt) : Number.NaN
+    return {
+      sessionId: rt.desc.id,
+      endedAtMs: Number.isFinite(endedAtMs) ? endedAtMs : Date.now(),
+      rootPids: liveRootPids(rt),
+    }
+  }
+
+  /**
+   * Stop every process an ended session left running (session-process-sweep.ts):
+   * a command/PTY child that ignored SIGTERM and its subtree, and whatever
+   * its shell had already detached (reparented to init, still carrying the
+   * session's env marker). SIGTERM, bounded grace, SIGKILL; logged.
+   *
+   * `after` is the agent session's `close()`: the harness tree-kill of the
+   * adapter runs there and the adapter may be flushing its own state, so the
+   * sweep waits for it (bounded) before looking for what is left. Fire and
+   * forget; never throws.
+   */
+  function sweepEndedSession(rt: SessionRuntime, after?: Promise<unknown>): void {
+    if (!sweepsLocalProcesses(rt)) return
+    const target = sweepTargetFor(rt)
+    void (async () => {
+      if (after) {
+        await Promise.race([
+          after.catch(() => undefined),
+          new Promise(r => setTimeout(r, SWEEP_CLOSE_WAIT_MS).unref?.()),
+        ])
+      }
+      const line = formatSweepLog(await sweepSessionProcesses([target]))
+      if (!line) return
+      console.warn(line)
+      appendLine(rt, line, "stderr")
+    })().catch(() => undefined)
+  }
   // In-flight best-effort per-session writes fired fire-and-forget
   // (`recordCommand`'s CommandLogEntry → ToolCallRecord chain, and the
   // transcript-stream closes `forget()`/`shutdown()` start). Tracked only
@@ -4671,12 +4737,13 @@ export function createSessionsRegistry(opts?: {
     rt.desc.endedReason = providerLimitMessage ? "provider-limit" : "crashed"
     rt.desc.crashedAt = rt.desc.endedAt
     rt.desc.lastError = detail
+    let crashClosing: Promise<unknown> | undefined
     if (rt.agentSession) {
       releaseOutOfTurnEvents(rt)
       delete rt.desc.backgroundTasks
       // Durable usage recap on exit — before close() flushes the stream.
       recordExitUsageSnapshot(rt)
-      void rt.agentSession.close().catch(() => undefined)
+      crashClosing = rt.agentSession.close().catch(() => undefined)
       void transcriptWriter.close(rt.desc.id)
       tracedSessions.delete(rt.desc.id)
       // THE difference from a plain kill(): drop the binding so the row is
@@ -4685,6 +4752,8 @@ export function createSessionsRegistry(opts?: {
       // descriptor, so `isResumable` still holds.
       rt.agentSession = undefined
     }
+    // The adapter is gone, but what its shell started may not be.
+    sweepEndedSession(rt, crashClosing)
     schedulePersist()
     const banner = providerLimitMessage
       ? `[provider-limit] ${providerLimitMessage}`
@@ -10307,12 +10376,13 @@ export function createSessionsRegistry(opts?: {
       // Close agent session first (graceful protocol shutdown), then
       // SIGTERM the underlying child/pty if any. Either branch is a
       // best-effort — the descriptor flip is what the UI surfaces.
+      let agentClosing: Promise<unknown> | undefined
       if (rt.agentSession) {
         releaseOutOfTurnEvents(rt)
         delete rt.desc.backgroundTasks
         // Durable usage recap on exit — before close() flushes the stream.
         recordExitUsageSnapshot(rt)
-        void rt.agentSession.close(killCloseOpts).catch(() => undefined)
+        agentClosing = rt.agentSession.close(killCloseOpts).catch(() => undefined)
         void transcriptWriter.close(rt.desc.id)
         tracedSessions.delete(rt.desc.id)
       }
@@ -10325,6 +10395,9 @@ export function createSessionsRegistry(opts?: {
         void terminalTranscriptWriter.close(rt.desc.id)
       }
       killChildIfSpawned(rt.child, signal)
+      // The signals above reach only the direct child/pty; whatever it
+      // spawned (attached or already detached) goes with it here.
+      sweepEndedSession(rt, agentClosing)
       if (rt.browserStop) {
         void rt.browserStop().catch(() => undefined)
       }
@@ -10383,10 +10456,11 @@ export function createSessionsRegistry(opts?: {
       rt.desc.status = "killed"
       rt.desc.endedAt = new Date().toISOString()
       rt.desc.endedReason = reason
+      let stewardClosing: Promise<unknown> | undefined
       if (rt.agentSession) {
         releaseOutOfTurnEvents(rt)
         recordExitUsageSnapshot(rt)
-        void rt.agentSession.close().catch(() => undefined)
+        stewardClosing = rt.agentSession.close().catch(() => undefined)
         void transcriptWriter.close(rt.desc.id)
         tracedSessions.delete(rt.desc.id)
         // THE difference from a plain kill(): clear the binding so the row is
@@ -10394,6 +10468,7 @@ export function createSessionsRegistry(opts?: {
         rt.agentSession = undefined
       }
       killChildIfSpawned(rt.child, "SIGTERM")
+      sweepEndedSession(rt, stewardClosing)
       schedulePersist()
       // Derives + records the Level 1 outcome first (source:"derived") —
       // same one exit funnel every terminal path goes through.
@@ -10476,6 +10551,7 @@ export function createSessionsRegistry(opts?: {
       // never join a boot-time resume-storm of dead work. The host guard passes
       // `"guard-reaped"`; the idle reaper keeps the historical `"idle-reaped"`.
       rt.desc.endedReason = endedReason
+      let reapClosing: Promise<unknown> | undefined
       if (rt.agentSession) {
         releaseOutOfTurnEvents(rt)
         delete rt.desc.backgroundTasks
@@ -10498,6 +10574,7 @@ export function createSessionsRegistry(opts?: {
             appendLine(rt, `[warn] box teardown after idle reap failed: ${detail}`, "stderr")
           })
         if (sandboxedBox) rt.reapTeardown = teardown
+        reapClosing = teardown
         void transcriptWriter.close(rt.desc.id)
         tracedSessions.delete(rt.desc.id)
         // THE difference from kill(): drop the (now-closed) binding so the row
@@ -10512,6 +10589,9 @@ export function createSessionsRegistry(opts?: {
       // owns the process, torn down by close() above), but a registered/adopted
       // one may carry a child — SIGTERM it best-effort, same as kill().
       killChildIfSpawned(rt.child, "SIGTERM")
+      // What the adapter's shell detached outlives its tree-kill; reap it once
+      // close() has settled (same sweep as kill()).
+      sweepEndedSession(rt, reapClosing)
       schedulePersist()
       const banner = isProviderBoxSession(rt.desc)
         ? "── reaped after being idle past the sandbox threshold; its box was torn " +
@@ -11845,6 +11925,8 @@ export function createSessionsRegistry(opts?: {
     // subscribed to `sessionEvents` (or polling after reconnect) learns
     // these died with the daemon instead of finding out by accident.
     const nowIso = new Date().toISOString()
+    // Sessions this shutdown ends, swept synchronously below.
+    const sweepTargets: SessionSweepTarget[] = []
     for (const rt of sessions.values()) {
       rt.emitter.removeAllListeners()
       // Any live-usage poller dies with the registry — no strays.
@@ -11898,6 +11980,7 @@ export function createSessionsRegistry(opts?: {
           }
         }
         killChildIfSpawned(rt.child, "SIGTERM")
+        if (sweepsLocalProcesses(rt)) sweepTargets.push(sweepTargetFor(rt))
         emitExited(rt)
       }
     }
@@ -11941,6 +12024,16 @@ export function createSessionsRegistry(opts?: {
       killTrackedChildTreesSync()
     } catch {
       // best-effort, never block exiting on a teardown failure
+    }
+    // The tracked trees above are what is still ATTACHED to an adapter or
+    // child. What a session's shell had detached (reparented to init) is only
+    // findable by its env marker: sweep it too, synchronously, so a daemon
+    // restart leaves no dev server or build helper behind.
+    try {
+      const line = formatSweepLog(sweepSessionProcessesSync(sweepTargets))
+      if (line) console.warn(line)
+    } catch {
+      // best-effort, same as above
     }
     sessions.clear()
   }
