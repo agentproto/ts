@@ -33,7 +33,7 @@ import {
   type AgentManifestSpawnDefaults,
   type AgentManifestRefError,
 } from "./spawn-agent-manifest.js"
-import type { AgentAdapterResolver } from "./http-server.js"
+import type { AgentAdapterResolver } from "./http-adapter-types.js"
 
 export interface AgentRoleFingerprint {
   /** Hash of the rendered role text (`systemPrompt` ?? `instructions` ?? ""). */

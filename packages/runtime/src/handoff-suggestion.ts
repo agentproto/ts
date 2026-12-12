@@ -4,7 +4,7 @@
  * a `handoff:<harness>` option) to make it happen. Nothing here spawns.
  */
 
-import type { AdapterCapabilitiesLister } from "./http-server.js"
+import type { AdapterCapabilitiesLister } from "./http-adapter-types.js"
 import type { HandoffSuggestionReason } from "./session-event-bus.js"
 
 /** Prefix of the `awaitingQuestion` option that answers "hand off to <harness>". */

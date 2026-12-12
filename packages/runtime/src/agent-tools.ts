@@ -37,7 +37,7 @@ import type {
   AdapterCapabilitiesLister,
   AdapterListEntry,
   AdapterModelRow,
-} from "./http-server.js"
+} from "./http-adapter-types.js"
 import { agentStartInputShape, mcpBool } from "./agent-start-schema.js"
 import { ROLE_ALIAS_DEPRECATION } from "./agent-ref.js"
 import { adapterDeprecation, conflictingHarnessAlias, patchListResult, resolveHarnessAlias } from "./harness-alias.js"

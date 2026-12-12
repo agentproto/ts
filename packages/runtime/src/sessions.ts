@@ -81,7 +81,7 @@ import type { Grant } from "@agentproto/policy"
 import type { HookCapabilityView } from "@agentproto/provider-kit"
 import type { SandboxProviderChoice } from "@agentproto/sandbox"
 import type { ResolvedSessionSkill } from "./skill-imports.js"
-import type { AdapterCapabilitiesLister, AgentAdapterResolver } from "./http-server.js"
+import type { AdapterCapabilitiesLister, AgentAdapterResolver } from "./http-adapter-types.js"
 import type { QuotaReadableProfile, RemainingQuotaReader } from "./remaining-quota.js"
 import {
   HANDOFF_OPTION_PREFIX,
