@@ -91,6 +91,16 @@ test('the publish job checks the OIDC setup before publishing and npm after it',
   assert.ok(after > publish, 'check-npm-published.mjs runs after the publish')
 })
 
+test('in oidc mode a never-published name is left out of the publish instead of failing the run', () => {
+  const job = jobs[withIdToken[0]] ?? ''
+  assert.match(job, /check-npm-oidc\.mjs --packages-file "\$PENDING_FILE" --exclude-new-names --excluded-file "\$EXCLUDED_FILE"/)
+  const mark = job.indexOf('check-npm-oidc.mjs --mark-private "$EXCLUDED_FILE"')
+  assert.ok(mark > job.indexOf('node scripts/check-bundle-externals.mjs'), 'marked private only after the bundle check')
+  assert.ok(mark > 0 && mark < job.indexOf('node scripts/publish-with-retry.mjs'), 'marked private before the publish')
+  const publishStep = job.slice(job.indexOf('- name: Publish\n'))
+  assert.match(publishStep, /if: \$\{\{ steps\.unpublished\.outputs\.pending == 'true' && steps\.oidc\.outputs\.pending != 'false' \}\}/)
+})
+
 test('the release notes and docs check still run, in a job without npm credentials', () => {
   const runners = Object.keys(jobs).filter((id) => jobs[id].includes('scripts/release-notes.mjs'))
   assert.equal(runners.length, 1)
