@@ -80,11 +80,13 @@ step_done() {
 
 usage() {
   cat <<'USAGE'
-install.sh [--force] [--min-node <v>] [--app <spec> [--app-sha256 <hex>]] | --uninstall [--purge-data]
+install.sh [--force] [--no-doctor] [--min-node <v>] [--app <spec> [--app-sha256 <hex>]] | --uninstall [--purge-data]
   --min-node <v>      minimum Node version to accept (default 20.9)
   --app <spec>        also run `agentproto app install <spec>`
   --app-sha256 <hex>  checksum passed to `app install --sha256`
   --force             reinstall the CLI even if it is already current
+  --no-doctor         skip the closing `agentproto doctor` (a caller that sets up the
+                      rest itself runs its own check afterwards)
   --uninstall         remove the service, ~/.agentproto/{node,npm,bin} and the PATH block
                       (only if this script installed them)
   --purge-data        with --uninstall: also delete all of ~/.agentproto
@@ -403,6 +405,7 @@ main() {
   UNINSTALL=0
   FORCE="${AGENTPROTO_FORCE:-0}"
   PURGE=0
+  NO_DOCTOR=0
   TMP_DIR=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -413,6 +416,7 @@ main() {
       --app-sha256) [ $# -ge 2 ] || die "--app-sha256 needs a hex digest." "install.sh --app <spec> --app-sha256 <hex>"; APP_SHA="$2"; shift 2 ;;
       --app-sha256=*) APP_SHA="${1#*=}"; shift ;;
       --force) FORCE=1; shift ;;
+      --no-doctor) NO_DOCTOR=1; shift ;;
       --uninstall) UNINSTALL=1; shift ;;
       --purge-data) PURGE=1; shift ;;
       -h | --help) usage; return 0 ;;
@@ -463,9 +467,11 @@ main() {
   ensure_daemon
   install_app
 
-  step doctor "Health summary" "agentproto doctor"
-  agentproto doctor || true
-  step_done
+  if [ "$NO_DOCTOR" = 0 ]; then
+    step doctor "Health summary" "agentproto doctor"
+    agentproto doctor || true
+    step_done
+  fi
   bold ""
   bold "Done. Open a new terminal (or: export PATH=\"\$HOME/.agentproto/bin:\$PATH\"), then:"
   bold "  agentproto onboard"
