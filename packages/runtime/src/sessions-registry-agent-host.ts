@@ -46,6 +46,7 @@ import {
   type AppBoundary,
 } from "./app-boundary.js"
 import { reviewProbeReadZone, reviewWorktreeReadZones } from "./review-worktree.js"
+import { canonicalizePath } from "@agentproto/command-sandbox"
 
 /** Prompt provenance for workflow steps — classified as automated (`isAutomatedPromptSource`)
  *  so a step never revives a retired session. */
@@ -69,8 +70,11 @@ const TRANSPORT_CLOSED_RE = /\bACP connection closed\b/i
  * maintain workflow's reviewers) gets that worktree and its repo's git common
  * dir as extra READ-ONLY zones for this one session: the worktree lives under
  * the OS tmp dir, outside every app zone, and git cannot read a commit
- * without the repo's object store. Read-only, so a reviewer still cannot
- * stash, checkout or commit in the shared repo. Any other cwd → unchanged.
+ * without the repo's object store. The main checkout's Claude local settings
+ * file is re-opened the same way (and recorded as `hostConfig`): Claude Code
+ * loads it for a linked worktree, and an unreadable one stops the session
+ * from starting. Read-only, so a reviewer still cannot stash, checkout or
+ * commit in the shared repo. Any other cwd → unchanged.
  */
 export function withReviewWorktreeZones(boundary: AppBoundary, cwd: string): AppBoundary {
   const probeZone = reviewProbeReadZone(cwd)
@@ -79,8 +83,21 @@ export function withReviewWorktreeZones(boundary: AppBoundary, cwd: string): App
   }
   const zones = reviewWorktreeReadZones(cwd)
   if (!zones) return boundary
-  const extra = [zones.worktree, zones.gitCommonDir].filter(z => !boundary.readOnly.includes(z))
-  return extra.length === 0 ? boundary : { ...boundary, readOnly: [...boundary.readOnly, ...extra] }
+  // Compared canonically: a zone already present under another spelling is
+  // not added twice, and is still recorded as host config.
+  const has = (list: readonly string[], p: string): boolean => {
+    const c = canonicalizePath(p)
+    return list.some(z => canonicalizePath(z) === c)
+  }
+  const extra = [zones.worktree, zones.gitCommonDir, ...zones.mainCheckoutSettings].filter(z => !has(boundary.readOnly, z))
+  const hostConfig = [...(boundary.hostConfig ?? [])]
+  for (const f of zones.mainCheckoutSettings) if (!has(hostConfig, f)) hostConfig.push(f)
+  if (extra.length === 0 && hostConfig.length === (boundary.hostConfig?.length ?? 0)) return boundary
+  return {
+    ...boundary,
+    readOnly: [...boundary.readOnly, ...extra],
+    ...(hostConfig.length > 0 ? { hostConfig } : {}),
+  }
 }
 
 /**

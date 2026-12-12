@@ -14,7 +14,7 @@
  */
 
 import { execFile } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
@@ -146,16 +146,59 @@ function readGitdirPointer(file: string, base: string): string | undefined {
 }
 
 /**
+ * Claude Code settings files of a repo's MAIN checkout, relative to it. Claude
+ * Code started in a linked worktree loads `.claude/settings.local.json` from
+ * the main checkout (and from its cwd); that file is untracked, so the
+ * worktree has no copy of its own. When the read fails (EPERM: the main
+ * checkout is a hidden zone, e.g. the daemon workspace), the ACP bridge
+ * refuses to start the session ("Claude Code skipped the invalid settings
+ * file …"). The main checkout's `settings.json` is NOT loaded there (only the
+ * cwd's is, and the worktree has its own tracked copy), so it stays hidden.
+ * Checked on Claude Code via the Agent SDK's `getSettings()` with invalid
+ * JSON in both main-checkout files: only `settings.local.json` was reported.
+ *
+ * Exposure: the file becomes readable by the whole session (its native tools
+ * and daemon file tools), not only by the settings loader; an OS sandbox
+ * cannot tell the two apart. It is the operator's own file, and whatever it
+ * carries that matters at run time (`env`, `apiKeyHelper` output) the loader
+ * hands to the session anyway (`env` lands in the environment its tools
+ * inherit). Same exposure as the host repo's `.claude/` re-opened by
+ * `buildAppBoundary` (`HOST_REPO_CONFIG_ENTRIES`).
+ */
+export const MAIN_CHECKOUT_CLAUDE_SETTINGS: readonly string[] = [join(".claude", "settings.local.json")]
+
+/** The {@link MAIN_CHECKOUT_CLAUDE_SETTINGS} files that exist in `mainCheckout`
+ *  as regular files reached without a symlink (a symlink could point the
+ *  session at any file the daemon can read). */
+function mainCheckoutSettingsFiles(mainCheckout: string): string[] {
+  const out: string[] = []
+  for (const rel of MAIN_CHECKOUT_CLAUDE_SETTINGS) {
+    const p = join(mainCheckout, rel)
+    try {
+      if (realpathSync(p) === p && statSync(p).isFile()) out.push(p)
+    } catch {
+      // Absent: nothing to re-open.
+    }
+  }
+  return out
+}
+
+/**
  * The read-only fs zones a session working in review worktree `path` needs:
- * the worktree itself and its repo's git common dir (object store, refs —
- * every `git log/show/diff` reads them). Undefined unless `path` is a real
+ * the worktree itself, its repo's git common dir (object store, refs:
+ * every `git log/show/diff` reads them), and the Claude local settings file
+ * of the repo's main checkout ({@link MAIN_CHECKOUT_CLAUDE_SETTINGS}; a file,
+ * not `.claude/` itself, which can hold whole checkouts under
+ * `.claude/worktrees/`). Undefined unless `path` is a real
  * review worktree, proven both ways: its `.git` file points at
  * `<common>/worktrees/<name>`, AND that admin dir's `gitdir` file points
  * back at `<path>/.git`. A `.git` file planted in the review root (OS tmp is
  * writable from most sandboxes) cannot forge the back-pointer inside a
  * repo it cannot write, so it cannot widen a boundary to an arbitrary tree.
  */
-export function reviewWorktreeReadZones(path: string): { worktree: string; gitCommonDir: string } | undefined {
+export function reviewWorktreeReadZones(
+  path: string,
+): { worktree: string; gitCommonDir: string; mainCheckoutSettings: string[] } | undefined {
   if (!isReviewWorktreePath(path)) return undefined
   const worktree = canonical(path)
   const adminDir = readGitdirPointer(join(worktree, ".git"), worktree)
@@ -172,7 +215,7 @@ export function reviewWorktreeReadZones(path: string): { worktree: string; gitCo
   if (basename(dirname(adminCanon)) !== "worktrees") return undefined
   const gitCommonDir = dirname(dirname(adminCanon))
   if (basename(gitCommonDir) !== ".git" || !existsSync(join(gitCommonDir, "objects"))) return undefined
-  return { worktree, gitCommonDir }
+  return { worktree, gitCommonDir, mainCheckoutSettings: mainCheckoutSettingsFiles(dirname(gitCommonDir)) }
 }
 
 /**
