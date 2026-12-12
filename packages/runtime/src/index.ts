@@ -390,6 +390,7 @@ import { createCompletionPolicySupervisor } from "./supervisor.js"
 import { createPrProvenanceReconciler, type OpenPrResolver } from "./pr-provenance-reconciler.js"
 import { loadFooterSkipRepos } from "./pr-provenance-skip.js"
 import { createActivityProjector, type PrResolution, type PrStateResolver } from "./activities.js"
+import { createTaskWake } from "./tasks/idle-wake.js"
 import { createTaskLedger } from "./task-ledger.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.js"
 import { resolveApprovalOrigin } from "./approvals/origin.js"
@@ -3302,6 +3303,8 @@ export async function createGateway(
   const sessions = createSessionsRegistry({
     sessionEvents,
     persist,
+    holdsTask: desc => taskWake.holds(desc),
+    holdsApproval: id => sessionHoldsApproval(approvalsEngine, id),
     waitingOnIndex: ctx => buildWaitingOnIndex(waitingOnSources, ctx),
     orchestratorScopes: {
       reinstate: id => orchestratorScopeHooks?.reinstate(id) ?? (() => {}),
@@ -4346,6 +4349,7 @@ export async function createGateway(
   })
   // An approval a session requested and a human has not decided yet:
   // `waitingOn` kind `approval` (only unexpired `pending` ones are kept).
+  const taskWake = createTaskWake(taskLedger, sessions, id => sessionHoldsApproval(approvalsEngine, id))
   waitingOnSources.listHeldApprovals = () => approvalsEngine.list({ status: "pending" })
 
   // Supervisor crash-notification (crash-detect PR-4). Opt-in per child
@@ -6889,6 +6893,7 @@ export async function createGateway(
       return
     }
     try {
+      void taskWake.sweep().catch(() => console.warn("[tasks] idle wake sweep failed"))
       const orphanedRuns = workflowRunner?.sweep().orphaned ?? []
       if (orphanedRuns.length > 0) {
         console.log(`[liveness-sweep] orphaned ${orphanedRuns.length} workflow run(s): ${orphanedRuns.join(", ")}`)

@@ -41,6 +41,18 @@
 
 import { isProviderBoxSession as isBoxSession, type SessionDescriptor, type SessionsRegistry } from "./sessions/contract.js"
 
+/** Shared by the periodic sweep, direct guard and task reminder pass. */
+export function hasSessionWait(
+  desc: SessionDescriptor,
+  now: number,
+  holdsApproval?: (id: string) => boolean,
+  childrenBusy = desc.childrenBusy ?? 0,
+): boolean {
+  return desc.busy === true || desc.awaitingInput === true || desc.awaitingPermission === true ||
+    childrenBusy > 0 || (desc.humanValidationUntil ?? 0) > now ||
+    holdsApproval?.(desc.id) === true
+}
+
 /** Tally of one idle-reap sweep, for the periodic log line + tests. */
 export interface IdleReapSummary {
   /** Whether the pass actually ran. False when `idleReapAfterMs` is
@@ -160,13 +172,10 @@ function isReapable(
 ): boolean {
   if (desc.kind !== "agent-cli") return false
   if (desc.status !== "running") return false
-  if (desc.busy === true) return false
-  if (desc.awaitingInput === true) return false
-  if (desc.awaitingPermission === true) return false
+  if (hasSessionWait(desc, nowMs, holdsApproval)) return false
   if (desc.archived === true) return false
   if (desc.keepAlive === true) return false
   if (desc.pinned === true) return false
-  if (holdsApproval?.(desc.id) === true) return false
   const sandboxed = isBoxSession(desc)
   if (sandboxed && isSandboxWorkInFlight(desc, byId)) return false
   let thresholdMs = thresholdFor(desc, thresholds)

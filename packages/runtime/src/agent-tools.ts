@@ -57,6 +57,7 @@ import { isRetired } from "./session-retirement.js"
 import {
   checkSuccessorDeclaration,
   findLiveLabelHolder,
+  reserveOperatorLabel,
   handoverLineage,
   isLiveSession,
   resolveLiveParent,
@@ -944,13 +945,14 @@ export function registerAgentTools(
       // Same conditions as the operator-label stamp (operator spawn, no parent):
       // an operator spawn is the only shape where the label is the operator's
       // own, hence the only shape this opt-in guards.
-      if (
+      const exclusiveRoot = (
         exclusiveLabel &&
         exclusiveLabelValue &&
         effectiveCaller() === undefined &&
         !spawnInput.parentSessionId &&
         !declaredParent
-      ) {
+      )
+      if (exclusiveRoot) {
         const holder = findLiveLabelHolder(registry, exclusiveLabelValue, succeedsFrom?.id)
         if (holder) {
           return {
@@ -969,80 +971,89 @@ export function registerAgentTools(
       // MCP task projection: the host reserved the session id and the first turn's ticket before this call ran.
       // Record the task durably, then spawn under exactly those ids; the ledger entry exists before the session.
       const taskReservation = currentTurnTaskReservation()
-      if (taskReservation?.sessionId !== undefined) {
-        try {
-          taskReservation.commit(taskReservation.sessionId)
-        } catch (err) {
-          return {
-            content: [
-              { type: "text", text: `agent_start: could not record the task: ${err instanceof Error ? err.message : String(err)}` },
-            ],
-            isError: true,
-          }
-        }
-        registry.expectFirstTurnTicket(taskReservation.sessionId, taskReservation.promptId)
+      const releaseLabel = exclusiveRoot ? reserveOperatorLabel(registry, exclusiveLabelValue) : undefined
+      if (exclusiveRoot && !releaseLabel) {
+        return { isError: true, content: [{ type: "text", text: "agent_start: label_in_use - an exclusive spawn with this label is already starting." }] }
       }
-      const result = await spawnAgentSession(
-        {
-          registry,
-          resolveAgentAdapter,
-          buildOrchestratorMcp,
-          daemonMcpUrl,
-          callerScope,
-          ...(credentialSessionId ? { callerCredentialSessionId: credentialSessionId } : {}),
-          webhookNotifier,
-          loadRoleRegistry,
-          resolveSandboxProvider,
-          ...(provisionWorktree ? { provisionWorktree } : {}),
-          ...(resolveWorktreeIsolation ? { resolveWorktreeIsolation } : {}),
-          ...(listCatalogModels ? { listCatalogModels } : {}),
-          ...(ensureLlmEndpointRunning ? { ensureLlmEndpointRunning } : {}),
-          // Lets the generic `adapter_not_found` error name the installed
-          // adapters (session-spawn.ts) instead of only saying "install it".
-          ...(listAgentAdapters ? { listAgentAdapters } : {}),
-          ...(loadCommandAllowlist ? { loadCommandAllowlist } : {}),
-        },
-        {
-          ...spawnInput,
-          ...((): { harnessWarnings?: string[] } => {
-            const harnessWarnings = [
-              ...(input.role !== undefined && input.agent === undefined ? [ROLE_ALIAS_DEPRECATION] : []),
-              ...harnessChoice.warnings.map(w => `agent_start: ${w}`),
-            ]
-            return harnessWarnings.length > 0 ? { harnessWarnings } : {}
-          })(),
-          ...(taskReservation?.sessionId !== undefined ? { reservedSessionId: taskReservation.sessionId } : {}),
-          adapter: adapter ?? CLOUD_ADAPTER_PLACEHOLDER,
-          // Both keys carry the ONE resolved slug, so the spawn core's
-          // `harness ?? adapter` reads and its `adapter` reads agree.
-          ...(adapter ? { harness: adapter } : {}),
-          // Auto-stamp the source channel (#session-visibility): when the
-          // caller didn't pass an explicit `origin`, fall back to the connecting
-          // client's `?origin=` label so a bridge-client spawn (cowork/vscode/
-          // codex) is attributed instead of landing as a bare root. An explicit
-          // `input.origin` (already in `spawnInput`) always wins.
-          ...(!spawnInput.origin && mcpBridgeOrigin ? { origin: mcpBridgeOrigin } : {}),
-          // The trusted caller id (from `?callerSessionId=`) becomes the
-          // implicit auto-parent — attach-by-default without the caller
-          // passing its own id. An explicit `parentSessionId` still outranks
-          // it in `decideSpawnAttach`.
-          ...(callerSessionId ? { autoParentSessionId: callerSessionId } : {}),
-          // A declared parent is a lineage hint (descriptor-only, same trust as
-          // a declared `replyTo` address); an explicit `parentSessionId` wins.
-          ...(declaredParent !== undefined && spawnInput.parentSessionId === undefined
-            ? { parentSessionId: declaredParent }
-            : {}),
-          // Identity-less call let through by `mcp.noCallerIdentity: accept`:
-          // spawned as a root tagged anonymous, with no elevation.
-          ...(anonymousCall ? { anonymousCaller: true } : {}),
-          // AIP-46 rule 4: who may name an operator is decided from the
-          // daemon-derived caller, overwriting anything the request carried.
-          callerSessionId: effectiveCaller(),
-          ...(rawPosture ? { posture: parsePostureInput(rawPosture) } : {}),
-          ...(preset ? { preset } : {}),
-          ...(sessionPresets.length > 0 ? { sessionPresets } : {}),
-        },
-      )
+      let result
+      try {
+        if (taskReservation?.sessionId !== undefined) {
+          try {
+            taskReservation.commit(taskReservation.sessionId)
+          } catch (err) {
+            return {
+              content: [
+                { type: "text", text: `agent_start: could not record the task: ${err instanceof Error ? err.message : String(err)}` },
+              ],
+              isError: true,
+            }
+          }
+          registry.expectFirstTurnTicket(taskReservation.sessionId, taskReservation.promptId)
+        }
+        result = await spawnAgentSession(
+          {
+            registry,
+            resolveAgentAdapter,
+            buildOrchestratorMcp,
+            daemonMcpUrl,
+            callerScope,
+            ...(credentialSessionId ? { callerCredentialSessionId: credentialSessionId } : {}),
+            webhookNotifier,
+            loadRoleRegistry,
+            resolveSandboxProvider,
+            ...(provisionWorktree ? { provisionWorktree } : {}),
+            ...(resolveWorktreeIsolation ? { resolveWorktreeIsolation } : {}),
+            ...(listCatalogModels ? { listCatalogModels } : {}),
+            ...(ensureLlmEndpointRunning ? { ensureLlmEndpointRunning } : {}),
+            // Lets the generic `adapter_not_found` error name the installed
+            // adapters (session-spawn.ts) instead of only saying "install it".
+            ...(listAgentAdapters ? { listAgentAdapters } : {}),
+            ...(loadCommandAllowlist ? { loadCommandAllowlist } : {}),
+          },
+          {
+            ...spawnInput,
+            ...((): { harnessWarnings?: string[] } => {
+              const harnessWarnings = [
+                ...(input.role !== undefined && input.agent === undefined ? [ROLE_ALIAS_DEPRECATION] : []),
+                ...harnessChoice.warnings.map(w => `agent_start: ${w}`),
+              ]
+              return harnessWarnings.length > 0 ? { harnessWarnings } : {}
+            })(),
+            ...(taskReservation?.sessionId !== undefined ? { reservedSessionId: taskReservation.sessionId } : {}),
+            adapter: adapter ?? CLOUD_ADAPTER_PLACEHOLDER,
+            // Both keys carry the ONE resolved slug, so the spawn core's
+            // `harness ?? adapter` reads and its `adapter` reads agree.
+            ...(adapter ? { harness: adapter } : {}),
+            // Auto-stamp the source channel (#session-visibility): when the
+            // caller didn't pass an explicit `origin`, fall back to the connecting
+            // client's `?origin=` label so a bridge-client spawn (cowork/vscode/
+            // codex) is attributed instead of landing as a bare root. An explicit
+            // `input.origin` (already in `spawnInput`) always wins.
+            ...(!spawnInput.origin && mcpBridgeOrigin ? { origin: mcpBridgeOrigin } : {}),
+            // The trusted caller id (from `?callerSessionId=`) becomes the
+            // implicit auto-parent — attach-by-default without the caller
+            // passing its own id. An explicit `parentSessionId` still outranks
+            // it in `decideSpawnAttach`.
+            ...(callerSessionId ? { autoParentSessionId: callerSessionId } : {}),
+            // A declared parent is a lineage hint (descriptor-only, same trust as
+            // a declared `replyTo` address); an explicit `parentSessionId` wins.
+            ...(declaredParent !== undefined && spawnInput.parentSessionId === undefined
+              ? { parentSessionId: declaredParent }
+              : {}),
+            // Identity-less call let through by `mcp.noCallerIdentity: accept`:
+            // spawned as a root tagged anonymous, with no elevation.
+            ...(anonymousCall ? { anonymousCaller: true } : {}),
+            // AIP-46 rule 4: who may name an operator is decided from the
+            // daemon-derived caller, overwriting anything the request carried.
+            callerSessionId: effectiveCaller(),
+            ...(rawPosture ? { posture: parsePostureInput(rawPosture) } : {}),
+            ...(preset ? { preset } : {}),
+            ...(sessionPresets.length > 0 ? { sessionPresets } : {}),
+          },
+        )
+      } finally {
+        releaseLabel?.()
+      }
       if (result.ok) {
         // A deduped spawn returned an EXISTING session: the reserved id never came to exist.
         if (taskReservation?.sessionId !== undefined && result.descriptor.id !== taskReservation.sessionId) {

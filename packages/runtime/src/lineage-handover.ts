@@ -313,3 +313,15 @@ export function findLiveLabelHolder(
     .list()
     .find(d => d.operatorLabel === label && d.id !== exceptId && isLiveSession(d))
 }
+
+// HTTP and MCP share this reservation across the await before operatorLabel
+// can be stamped. The caller releases it in finally and stamps synchronously.
+const startingLabels = new WeakMap<SessionsRegistry, Set<string>>()
+
+export function reserveOperatorLabel(registry: SessionsRegistry, label: string): (() => void) | undefined {
+  const labels = startingLabels.get(registry) ?? new Set<string>()
+  if (labels.has(label)) return undefined
+  startingLabels.set(registry, labels)
+  labels.add(label)
+  return () => { labels.delete(label) }
+}

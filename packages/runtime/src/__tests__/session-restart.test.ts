@@ -300,6 +300,8 @@ describe("session_restart", () => {
 
     expect(desc.kind).toBe("agent-cli")
     expect(desc.resumeVia).toBe("resumed via ACP")
+    const retry = await client.callTool({ name: "session_restart", arguments: { idOrName: prev.id } })
+    expect(toolJson(retry).id).toBe(desc.id)
     expect(calls).toHaveLength(1)
     expect(calls[0]?.resumeSessionId).toBe(prev.adapterSessionId)
 
@@ -379,6 +381,20 @@ describe("session_restart", () => {
       "0e483f81-1a44-4bec-9667-b37158450296",
     ])
 
+    await close()
+    registry.shutdown()
+  })
+
+  it("allows only one concurrent restart of a conversation", async () => {
+    const { client, registry, calls, close } = await buildHarness()
+    const prev = registry.spawnAgent({
+      workspaceSlug: "default", cwd: process.cwd(), agentSession: fakeAgentSession("hermes"), adapterSlug: "hermes",
+    })
+    registry.kill(prev.id)
+    const restart = () => client.callTool({ name: "session_restart", arguments: { idOrName: prev.id } })
+    const results = await Promise.all([restart(), restart()])
+    expect(results.some(r => !r.isError)).toBe(true)
+    expect(calls).toHaveLength(1)
     await close()
     registry.shutdown()
   })

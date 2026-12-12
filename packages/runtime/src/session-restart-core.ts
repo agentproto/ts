@@ -999,7 +999,7 @@ export async function tryRestartInPlace(
   desc: SessionDescriptor,
   opts: { overrides?: RestartOverrides; allowDeliberateEnd?: boolean } = {},
 ): Promise<SessionDescriptor | undefined> {
-  if (!restartInPlaceEligible(desc, opts)) return undefined
+  if (!restartInPlaceEligible(desc, opts) || restarting.get(registry)?.has(desc.id) || liveRestart(registry, desc.id)) return undefined
   let resumed = false
   try {
     resumed = await registry.triggerResume(desc.id, {
@@ -1058,6 +1058,28 @@ export async function restartPreferInPlace(
   }
 }
 
+const restarting = new WeakMap<SessionsRegistry, Set<string>>()
+
+function liveRestart(registry: SessionsRegistry, id: string): SessionDescriptor | undefined {
+  const rows = registry.list({ includeArchived: true })
+  const ancestors = new Set([id])
+  const children = new Map<string, SessionDescriptor[]>()
+  for (const row of rows) {
+    if (!row.resumedFrom) continue
+    const group = children.get(row.resumedFrom) ?? []
+    group.push(row)
+    children.set(row.resumedFrom, group)
+  }
+  for (const parent of ancestors) {
+    for (const child of children.get(parent) ?? []) {
+      if (ancestors.has(child.id)) continue
+      if (isLiveSession(child)) return child
+      ancestors.add(child.id)
+    }
+  }
+  return undefined
+}
+
 /**
  * Resume an agent-cli session's conversation via provider-native or
  * ACP-level resume (never PTY — throws for `pty-native`/`pty-plain`/
@@ -1079,9 +1101,24 @@ export async function restartAgentSession(
   prev: SessionDescriptor,
   opts: RestartAgentSessionOptions = {},
 ): Promise<RestartAgentSessionResult> {
-  return withReinstatedOrchestratorScopes(registry, prev.id, () =>
-    restartAgentSessionOnce(registry, resolveAgentAdapter, prev, opts),
-  )
+  const pending = restarting.get(registry) ?? new Set<string>()
+  if (pending.has(prev.id)) throw new Error(`Restart already in progress for ${prev.id}`)
+  const live = liveRestart(registry, prev.id)
+  if (live) {
+    if (Object.keys(opts.overrides ?? {}).length || live.kind !== "agent-cli" || live.resumedFrom !== prev.id) {
+      throw new SessionRetiredError(prev.id, prev.status, "restart", live.id)
+    }
+    return { desc: live, resumedFrom: prev.id, resumeVia: "already resumed" }
+  }
+  restarting.set(registry, pending)
+  pending.add(prev.id)
+  try {
+    return await withReinstatedOrchestratorScopes(registry, prev.id, () =>
+      restartAgentSessionOnce(registry, resolveAgentAdapter, prev, opts),
+    )
+  } finally {
+    pending.delete(prev.id)
+  }
 }
 
 /**

@@ -14,6 +14,8 @@ import {
   runIdleReapPass,
   type IdleReaperRegistry,
 } from "../idle-reaper.js"
+import { createTaskWake } from "../tasks/idle-wake.js"
+import type { TaskRecord } from "../task-ledger.js"
 import { runEagerResumePass } from "../eager-resume.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 
@@ -78,6 +80,15 @@ describe("runIdleReapPass — candidate selection", () => {
     const summary = runIdleReapPass({ registry, idleReapAfterMs: THIRTY_MIN, now })
     expect(summary).toEqual({ enabled: true, candidates: 1, reaped: 1, ids: ["idle"] })
     expect(reaped).toEqual([{ id: "idle", idleMs: 60 * 60_000 }])
+  })
+
+  it("releases a bounded validation hold at expiry and spares busy descendants' ancestors", () => {
+    const { registry } = stubRegistry([
+      row({ id: "waiting", humanValidationUntil: NOW + 1 }),
+      row({ id: "expired", humanValidationUntil: NOW }),
+      row({ id: "parent", childrenBusy: 1 }),
+    ])
+    expect(runIdleReapPass({ registry, idleReapAfterMs: THIRTY_MIN, now }).ids).toEqual(["expired"])
   })
 
   it("does NOT reap a busy session (a turn is in flight)", () => {
@@ -390,6 +401,86 @@ describe("registry.reapIdle — the reap action", () => {
   })
   afterEach(() => {
     rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it("respects task thresholds, claim rights and approval waits, falling back only to the creating parent", async () => {
+    const owner = row({ id: "worker", parentSessionId: "supervisor" })
+    const parent = row({ id: "supervisor" })
+    const task: TaskRecord = {
+      taskId: "task_1", boardId: "board", title: "work", owner: owner.id,
+      createdBy: "other", status: "in_progress", createdAt: owner.startedAt,
+      updatedAt: owner.startedAt, rev: 1, meta: { idleWakeMinutes: "61" },
+    }
+    const enqueuePrompt = vi.fn(async (id: string) => {
+      if (id === owner.id) throw new Error("disconnected")
+      return { queued: false }
+    })
+    let held = false
+    const wake = createTaskWake({ snapshot: () => [task] }, {
+      get: id => id === owner.id ? owner : parent, enqueuePrompt,
+    }, id => held && id === owner.id, now)
+    expect(wake.holds(owner)).toBe(false)
+    task.claimedBy = owner.id
+    expect(wake.holds(owner)).toBe(true)
+    await wake.sweep()
+    task.meta = { idleWakeMinutes: "5" }
+    task.createdBy = parent.id
+    held = true
+    await wake.sweep()
+    expect(enqueuePrompt).not.toHaveBeenCalled()
+    held = false
+    await wake.sweep()
+    await wake.sweep()
+    expect(enqueuePrompt.mock.calls.map(([id]) => id)).toEqual([owner.id, parent.id])
+  })
+
+  it("holds the task owner until one idle reminder, then permits reaping", async () => {
+    let time = NOW
+    let wake: ReturnType<typeof createTaskWake>
+    const reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, holdsTask: d => wake.holds(d) })
+    const session = liveAgentSession("owner", { value: false })
+    const send = vi.spyOn(session, "send")
+    const owner = reg.spawnAgent({ workspaceSlug: "default", cwd: tmp, adapterSlug: "fake", agentSession: session })
+    const updatedAt = new Date(time).toISOString()
+    reg.get(owner.id)!.lastActivityAt = updatedAt
+    const task: TaskRecord = { taskId: "task_1", boardId: "board", title: "work", owner: owner.id,
+      createdBy: "operator", status: "in_progress", createdAt: updatedAt, updatedAt, rev: 1 }
+    wake = createTaskWake({ snapshot: () => [task] }, reg, () => false, () => time)
+    expect(reg.reapIdle(owner.id, 1000, "guard-reaped")).toBe(false)
+    time += 3599999
+    await wake.sweep()
+    expect(send).not.toHaveBeenCalled()
+    time++
+    await wake.sweep()
+    await wake.sweep()
+    expect(send).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(reg.get(owner.id)?.busy).not.toBe(true))
+    expect(reg.reapIdle(owner.id)).toBe(true)
+    reg.shutdown()
+  })
+
+  it.each(["child", "approval", "validation"])("guard respects %s until the wait ends", async reason => {
+    let held = reason === "approval"
+    const reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, holdsApproval: () => held })
+    const session = liveAgentSession("parent", { value: false })
+    const input = { workspaceSlug: "default", cwd: tmp, adapterSlug: "fake", agentSession: session }
+    const parent = reg.spawnAgent(input)
+    const child = reg.spawnAgent({ ...input, parentSessionId: parent.id, agentSession: liveAgentSession("child", { value: false }) })
+    if (reason === "child") reg.get(child.id)!.busy = true
+    if (reason === "validation") {
+      session.send = async function* () {
+        yield { kind: "text-delta", text: "Confirm on your phone. [awaiting-human-validation]" }
+        yield { kind: "turn-end", reason: "completed" }
+      }
+      await reg.sendPrompt(parent.id, "go")
+    }
+    expect(reg.reapIdle(parent.id, 3600000, "guard-reaped")).toBe(false)
+    held = false
+    reg.get(child.id)!.busy = false
+    session.send = liveAgentSession("next", { value: false }).send
+    await reg.sendPrompt(parent.id, "confirmed")
+    expect(reg.reapIdle(parent.id, 3600000, "guard-reaped")).toBe(true)
+    reg.shutdown()
   })
 
   it("reaps a live idle agent session: SIGTERM/close, killed + idle-reaped, row present + lazy-resumable, session:reaped emitted", async () => {

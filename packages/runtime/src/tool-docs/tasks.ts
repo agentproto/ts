@@ -17,6 +17,7 @@ export const tasksToolDoc = defineToolFamilyDoc({
   workflow: [
     "Call `task_create` (leave `owner` out to make it claimable); the board defaults to your lineage board.",
     "Call `task_list` and read each task's `rev`; `task_claim` with that `rev` makes you the owner (`in_progress`).",
+    "An idle session owner gets one reminder per in_progress revision after 60 minutes. Set task_create meta.idleWakeMinutes to a string from 1 to 1440, or 0 to disable.",
     "Work, then `task_update` with the latest `rev` and `status: done` (or `failed`).",
     "On `{conflict: true, current}`, re-read `current` and retry with its `rev` or pick another task.",
   ],
