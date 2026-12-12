@@ -8,6 +8,7 @@
 "@agentproto/canvakit": patch
 "@agentproto/code": patch
 "@agentproto/collection": patch
+"@agentproto/company": patch
 "@agentproto/design": patch
 "@agentproto/extension": patch
 "@agentproto/harness": patch

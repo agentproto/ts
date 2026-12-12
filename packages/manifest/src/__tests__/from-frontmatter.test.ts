@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
+import { z } from "zod"
 import { fromFrontmatter, type FrontmatterSchema } from "../from-frontmatter.js"
 import { fromFrontmatter as fromRoot } from "../index.js"
 
@@ -58,5 +59,16 @@ describe("fromFrontmatter", () => {
     expectTypeOf(build).returns.toEqualTypeOf<DocHandle>()
     // @ts-expect-error a frontmatter of another shape is rejected
     build({ frontmatter: { name: 1 } })
+  })
+
+  it("infers the frontmatter type from a real zod schema", () => {
+    const zodSchema = z.object({ id: z.string(), tags: z.array(z.string()).optional() })
+    const build = fromFrontmatter(zodSchema, (def: DocDefinition): DocHandle => ({ ...def, kind: "doc" }))
+    expectTypeOf(build).parameter(0).toEqualTypeOf<{
+      readonly frontmatter: { id: string; tags?: string[] | undefined }
+    }>()
+    expect(build({ frontmatter: zodSchema.parse({ id: "z", tags: [] }) })).toEqual({ id: "z", tags: [], kind: "doc" })
+    // @ts-expect-error a frontmatter that does not match the zod output is rejected
+    build({ frontmatter: { id: 1 } })
   })
 })

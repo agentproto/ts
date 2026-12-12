@@ -14,6 +14,7 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { canonicalizeCompany } from "../aliases.js"
 import { defineCompany } from "../define-company.js"
 import {
@@ -58,9 +59,11 @@ export function parseCompanyManifest(source: string): CompanyManifest {
 }
 
 export function companyFromManifest(manifest: CompanyManifest): CompanyHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // CompanyDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineCompany(manifest.frontmatter as unknown as CompanyDefinition)
+  // The frontmatter is either a COMPANY or a legacy role document, so the
+  // frontmatter type is the union carried by CompanyManifest, not the
+  // output of companyFrontmatterSchema alone.
+  return fromFrontmatter<CompanyManifest["frontmatter"], CompanyDefinition, CompanyHandle>(
+    companyFrontmatterSchema,
+    defineCompany,
+  )(manifest)
 }
