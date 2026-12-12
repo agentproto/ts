@@ -16,7 +16,7 @@ export const responseReceived = z.object({
   requestId: z.string(),
   response: z.object({
     status: z.number(),
-    statusText: z.string(),
+    statusText: z.string().default(""),
     headers,
     fromDiskCache: z.boolean().optional(),
   }),
