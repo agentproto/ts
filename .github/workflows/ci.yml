@@ -391,6 +391,16 @@ jobs:
       # packages/**/adapters/**, so `pnpm test` misses them.
       # scripts/check-test-discovery.test.mjs fails if a test file is not matched here
       # or by a workflow of its own.
+      # scripts/lib/provenance-footer.mjs re-exports the runtime's built
+      # pr-provenance.mjs; an affected-only build skips runtime when it did not
+      # change, so build it here (a turbo cache hit when already built).
+      - name: Build runtime for script tests
+        run: pnpm exec turbo run build --filter=@agentproto/runtime
+        env:
+          TURBO_API: https://turbo-cache.agentik.net
+          TURBO_TEAM: agentproto-ts
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+
       - name: Run script and workflow tests
         run: node --test "scripts/**/*.test.mjs" ".github/**/*.test.mjs"
 
