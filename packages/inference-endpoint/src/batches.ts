@@ -48,8 +48,12 @@ import {
   type LocalQueueDriver,
   type MessagesBody,
 } from '@agentproto/batch';
-import { resolveModelRoute, resolveUpstreamCredential, stripThinkingFromAnthropicJson, trimTools } from './index.js';
-import type { ModelRouteContext, UpstreamCredential } from './index.js';
+import { resolveModelRoute } from './routing.js';
+import { resolveUpstreamCredential } from './credentials.js';
+import { stripThinkingFromAnthropicJson } from './anthropic-translate.js';
+import { trimTools } from './tools.js';
+import type { ModelRouteContext } from './routing.js';
+import type { UpstreamCredential } from './credentials.js';
 import type { ModelPack } from './packs.js';
 
 // ── Process-local loopback bypass token ─────────────────────────────────────
