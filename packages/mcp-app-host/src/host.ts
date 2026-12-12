@@ -133,7 +133,7 @@ export async function createMcpAppHost(
   // Nothing the view asks for runs before it completed the handshake
   // (`ui/initialize` then `ui/notifications/initialized`): ext-apps only warns.
   function assertInitialized(): void {
-    if (!initialized) throw new Error("MCP App view has not completed ui/initialize")
+    if (!initialized) throw new Error("MCP App view has not completed the handshake (ui/notifications/initialized not received)")
   }
 
   bridge.oncalltool = (params) => {
@@ -194,11 +194,23 @@ export async function createMcpAppHost(
   }
 
   const onSizeChanged = handlers.onSizeChanged
-  if (onSizeChanged) bridge.onsizechange = (size) => onSizeChanged(size)
+  if (onSizeChanged) {
+    bridge.onsizechange = (size) => {
+      if (initialized) onSizeChanged(size)
+    }
+  }
   const onLog = handlers.onLog
-  if (onLog) bridge.onloggingmessage = (params) => onLog(params)
+  if (onLog) {
+    bridge.onloggingmessage = (params) => {
+      if (initialized) onLog(params)
+    }
+  }
   const onTeardownRequested = handlers.onTeardownRequested
-  if (onTeardownRequested) bridge.onrequestteardown = () => onTeardownRequested()
+  if (onTeardownRequested) {
+    bridge.onrequestteardown = () => {
+      if (initialized) onTeardownRequested()
+    }
+  }
 
   function applyHostContext(partial: Partial<McpUiHostContext>): void {
     hostContext = { ...hostContext, ...partial }

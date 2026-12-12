@@ -199,23 +199,23 @@ export class OriginPinnedTransport implements Transport {
  * `WindowProxy`: `event.source` alone cannot tell the original document from
  * a page the view navigated to (which has no CSP from the `srcdoc`). So the
  * transport is tied to one document: every `load` of the iframe past the
- * first one is a navigation, which bumps the epoch and revokes the transport
+ * first one is a navigation, which revokes the transport
  * for good (inbound messages dropped, sends refused, host closed).
  *
- * Known limit: the first `load` seen is assumed to be the mounted document's.
- * A nonce injected into the `srcdoc` would not close that gap: the view's own
- * scripts can read anything the host injects, so it cannot tell the mounted
- * document from a page the view itself opened. The residual risk is bounded by
- * the sandbox (no popups, CSP on the mounted document); for views that must be
- * fully isolated, use the sandbox-origin mode, whose transport is origin-pinned.
+ * Known limit: this is detection by `load`, not an identity binding. The first
+ * `load` seen is assumed to be the mounted document's, and a navigated
+ * document can act before its own `load` fires. A nonce or a port handed to the
+ * mounted document would not change that: the view is the party that decides
+ * what the page it navigates to knows. So restricted mode narrows the channel
+ * (no popups, handshake gate, revocation on a seen navigation) but is not an
+ * isolation boundary against a hostile view; the sandbox-origin mode, whose
+ * transport is origin-pinned, is.
  */
 export class EpochTransport implements Transport {
   onclose?: () => void
   onerror?: (error: Error) => void
   onmessage?: (message: JSONRPCMessage) => void
   sessionId?: string
-  /** 0 for the document the host mounted; bumped by every navigation. */
-  epoch = 0
   private loads = 0
   private revoked = false
   private readonly onLoad = () => {
@@ -237,7 +237,6 @@ export class EpochTransport implements Transport {
   private revoke(): void {
     if (this.revoked) return
     this.revoked = true
-    this.epoch += 1
     this.frame.removeEventListener("load", this.onLoad)
     void this.inner.close().catch(() => {})
   }

@@ -142,6 +142,16 @@ describe("mountMcpApp — restricted transport is revoked by a navigation", () =
     await new Promise((r) => setTimeout(r, 50))
     expect(post).not.toHaveBeenCalled()
   })
+
+  it("a single load (the mounted document) leaves the transport working", async () => {
+    const m = await mount(async () => null)
+    const win = m.iframe.contentWindow as Window
+    const post = vi.spyOn(win, "postMessage")
+    // jsdom may already have fired the srcdoc load; either way at most one.
+    await new Promise((r) => setTimeout(r, 30))
+    window.dispatchEvent(new MessageEvent("message", { data: INITIALIZE, source: win, origin: "null" }))
+    await vi.waitFor(() => expect(post).toHaveBeenCalled(), { timeout: 2000 })
+  })
 })
 
 describe("mountMcpApp — restricted fallback", () => {
