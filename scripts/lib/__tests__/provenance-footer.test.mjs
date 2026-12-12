@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest"
+import { describe, it } from "node:test"
+import { expect } from "./expect.mjs"
 import { buildFooter, MARKER } from "../provenance-footer.mjs"
 
 describe("buildFooter", () => {
