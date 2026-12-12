@@ -25,7 +25,7 @@ import { computeEffectiveStatus } from "../effective-status.js"
 import type { WorkspaceStatus } from "../schema.js"
 import { parseWorkManifest, workFrontmatterSchema } from "@agentproto/work/manifest"
 
-const SKIP_DIRS = new Set(["node_modules", ".git", ".turbo", ".turbo-cache", ".turbo-shared-cache", "dist", ".next", ".pnpm-vstores"])
+const SKIP_DIRS = new Set(["node_modules", ".git", ".turbo", ".turbo-cache", ".turbo-shared-cache", "dist", ".next", ".pnpm-vstores", ".sessions"])
 const WALL_ORDER = ["shared", "isolated", "sealed", "hard"] as const
 const INCLUDE_MODE_ORDER = ["read", "append", "write"] as const
 

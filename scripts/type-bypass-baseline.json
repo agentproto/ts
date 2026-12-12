@@ -1,0 +1,188 @@
+{
+  "adapters/browser-camofox": {
+    "asUnknownAs": 1
+  },
+  "adapters/browser-chrome": {
+    "asUnknownAs": 4
+  },
+  "adapters/claude-code": {
+    "explicitAny": 3
+  },
+  "adapters/claude-code-cloud": {
+    "asUnknownAs": 5
+  },
+  "adapters/claude-sdk": {
+    "asUnknownAs": 1
+  },
+  "adapters/hermes": {
+    "asUnknownAs": 1
+  },
+  "adapters/mastra-agent": {
+    "asUnknownAs": 6
+  },
+  "adapters/mastracode-inprocess": {
+    "asUnknownAs": 2
+  },
+  "adapters/opencode": {
+    "asUnknownAs": 2
+  },
+  "adapters/pi": {
+    "asUnknownAs": 1
+  },
+  "packages/acp": {
+    "asUnknownAs": 4
+  },
+  "packages/action": {
+    "asUnknownAs": 1
+  },
+  "packages/agent": {
+    "asUnknownAs": 1
+  },
+  "packages/app": {
+    "asUnknownAs": 4,
+    "explicitAny": 1
+  },
+  "packages/app-client": {
+    "asUnknownAs": 1
+  },
+  "packages/billing": {
+    "asUnknownAs": 10
+  },
+  "packages/bridge": {
+    "asUnknownAs": 2
+  },
+  "packages/cli": {
+    "asUnknownAs": 16,
+    "explicitAny": 4
+  },
+  "packages/collect-cli": {
+    "asUnknownAs": 1
+  },
+  "packages/collection": {
+    "asUnknownAs": 1
+  },
+  "packages/company": {
+    "asUnknownAs": 3
+  },
+  "packages/driver/core": {
+    "asUnknownAs": 1,
+    "explicitAny": 6
+  },
+  "packages/driver/http": {
+    "asUnknownAs": 1
+  },
+  "packages/driver/sdk": {
+    "asUnknownAs": 1
+  },
+  "packages/events-channel": {
+    "asUnknownAs": 1
+  },
+  "packages/extension": {
+    "asUnknownAs": 4
+  },
+  "packages/harness": {
+    "asUnknownAs": 3
+  },
+  "packages/inference-endpoint": {
+    "asUnknownAs": 1,
+    "explicitAny": 47
+  },
+  "packages/knowledge": {
+    "asUnknownAs": 1
+  },
+  "packages/manifest": {
+    "asUnknownAs": 2
+  },
+  "packages/mcp-server": {
+    "asUnknownAs": 3,
+    "explicitAny": 2
+  },
+  "packages/model-catalog": {
+    "asUnknownAs": 5
+  },
+  "packages/model-host": {
+    "explicitAny": 1
+  },
+  "packages/operator": {
+    "asUnknownAs": 6
+  },
+  "packages/pack": {
+    "asUnknownAs": 1
+  },
+  "packages/pair-page": {
+    "asUnknownAs": 2
+  },
+  "packages/pairing": {
+    "asUnknownAs": 1
+  },
+  "packages/pairing-host": {
+    "asUnknownAs": 1
+  },
+  "packages/pr-outcome": {
+    "explicitAny": 1
+  },
+  "packages/provider-kit": {
+    "asUnknownAs": 1
+  },
+  "packages/reach-chat-sdk": {
+    "asUnknownAs": 1
+  },
+  "packages/ref": {
+    "asUnknownAs": 1
+  },
+  "packages/review": {
+    "asUnknownAs": 1
+  },
+  "packages/routine": {
+    "asUnknownAs": 1
+  },
+  "packages/run": {
+    "asUnknownAs": 1
+  },
+  "packages/runtime": {
+    "asUnknownAs": 75,
+    "explicitAny": 18
+  },
+  "packages/secrets": {
+    "asUnknownAs": 3
+  },
+  "packages/secrets-broker-local": {
+    "explicitAny": 1
+  },
+  "packages/sentinel": {
+    "asUnknownAs": 4,
+    "explicitAny": 2
+  },
+  "packages/session-presets": {
+    "asUnknownAs": 1
+  },
+  "packages/tool": {
+    "asUnknownAs": 4
+  },
+  "packages/tool-cli": {
+    "asUnknownAs": 3
+  },
+  "packages/tunnel": {
+    "asUnknownAs": 2
+  },
+  "packages/voice": {
+    "asUnknownAs": 1
+  },
+  "packages/voice-elevenlabs": {
+    "explicitAny": 1
+  },
+  "packages/vscode": {
+    "asUnknownAs": 5,
+    "tsExpectError": 1
+  },
+  "packages/workflow-runtime": {
+    "asUnknownAs": 2,
+    "explicitAny": 17
+  },
+  "packages/workspace": {
+    "asUnknownAs": 1
+  },
+  "packages/worktree": {
+    "explicitAny": 1
+  }
+}
