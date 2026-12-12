@@ -27,7 +27,7 @@ import {
   registerPairingWorker,
   serviceWorkersSupported,
 } from "../lib/worker-client"
-import { CredentialNotKeptError, putVerified, requestPersistence } from "../lib/storage"
+import { CredentialNotKeptError, ensurePersistence, putVerified, requestPersistence, STORAGE_WARNING, type PersistenceState } from "../lib/storage"
 import { isTelegramWebview, stripTelegramParams } from "../lib/telegram"
 import { button, code, errorText, fingerprint, h, howToPair, linkButton, p, render, row, shell } from "../ui/dom"
 import { telegramEnv, telegramNotice } from "../ui/telegram"
@@ -162,6 +162,7 @@ export function startPairPage(root: HTMLElement): void {
       return
     }
     const pairings = await pairStore().list()
+    persistence = await ensurePersistence(navigator.storage)
     const launch = new URLSearchParams(window.location.search).get("launch") === "1"
     // Home-screen launch with a single daemon: straight to it.
     if (launch && pairings.length === 1) {
@@ -170,6 +171,8 @@ export function startPairPage(root: HTMLElement): void {
     }
     show(homeView(pairings))
   }
+
+  let persistence: PersistenceState = "unknown"
 
   const homeView = (pairings: PairCredential[]): HTMLElement => {
     if (pairings.length === 0) {
@@ -185,6 +188,7 @@ export function startPairPage(root: HTMLElement): void {
     }
     return shell(
       { eyebrow: "paired daemons", title: "Open the Control Center", tone: "ok" },
+      persistence === "best-effort" ? errorText(STORAGE_WARNING) : null,
       h(
         "ul",
         { class: "list" },

@@ -24,6 +24,33 @@ export async function requestPersistence(storage: StorageManagerLike | undefined
   }
 }
 
+export type PersistenceState = "persistent" | "best-effort" | "unknown"
+
+/**
+ * Ask the browser to keep this origin's data, and report where that leaves
+ * us. Safe to call on every page open: an already-persistent origin is
+ * reported without a new request, and a refused request costs nothing.
+ * `best-effort` means the browser may erase the pairing (storage pressure,
+ * days without use); `unknown` means the browser cannot say.
+ */
+export async function ensurePersistence(storage: StorageManagerLike | undefined): Promise<PersistenceState> {
+  if (!storage?.persisted && !storage?.persist) return "unknown"
+  try {
+    if (storage.persisted && (await storage.persisted())) return "persistent"
+  } catch {
+    // fall through to asking
+  }
+  const granted = await requestPersistence(storage)
+  if (granted === true) return "persistent"
+  if (granted === false) return "best-effort"
+  // persist() missing or threw: trust persisted() if it can answer at all.
+  return storage.persisted ? "best-effort" : "unknown"
+}
+
+/** Shown while the browser has not promised to keep the pairing. */
+export const STORAGE_WARNING =
+  "This browser may erase the pairing. Add this page to the home screen (browser menu, \"Add to Home screen\" or \"Install app\") and open it from there, so the pairing is kept."
+
 /** `navigator.storage.persisted()`, as a one-line diagnostic. */
 export async function describePersistence(storage: StorageManagerLike | undefined): Promise<string> {
   if (!storage?.persisted) return "storage persistence: unsupported"
