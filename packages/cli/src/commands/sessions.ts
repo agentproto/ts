@@ -44,10 +44,8 @@ import { basename, resolve } from "node:path"
 import http from "node:http"
 import https from "node:https"
 import { loadConfig } from "@agentproto/runtime/config"
-import {
-  presenceFor,
-  resolveAttentionDelaySec,
-} from "@agentproto/runtime/session-presence"
+import { resolveAttentionDelaySec } from "@agentproto/runtime/session-presence"
+import { fineStatusFor, presenceOf } from "@agentproto/runtime/session-status"
 import {
   resolveTerminalPreset,
   type TerminalPresetCliValues,
@@ -99,6 +97,8 @@ export {
   sessionRowLabel,
   sortPinnedFirst,
   statusBadge,
+  waitSuffix,
+  totalsLine,
   statusColour,
   statusLabel,
   terminalKindMark,
@@ -3538,7 +3538,7 @@ async function runWatch(
     }
     // Live agent-cli session — colour by the same presence axis as the table,
     // so a parked session reads dim, not healthy green.
-    switch (presenceFor(s, { attentionDelaySec })) {
+    switch (presenceOf(fineStatusFor(s, { attentionDelaySec }))) {
       case "running":
       case "tending":
         return c.green

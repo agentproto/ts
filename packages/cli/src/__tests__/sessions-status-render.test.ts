@@ -16,7 +16,9 @@ import {
   statusLabel,
   statusColour,
   provisioningLabel,
+  totalsLine,
 } from "../commands/sessions.js"
+import { countSessions } from "@agentproto/runtime/session-status"
 
 /** Bare live descriptor — turn idle, nothing pending, out of grace. */
 /** A question derived from the session's last output — what makes an
@@ -69,8 +71,8 @@ describe("statusBadge — shared presence classifier", () => {
     expect(statusBadge(live({ awaitingInput: true, awaitingQuestion: QUESTION }))).toBe("?")
   })
 
-  it("shows the hollow dot when awaitingInput carries no question (nothing to answer)", () => {
-    expect(statusBadge(live({ awaitingInput: true }))).toBe("○")
+  it("shows ? (idle-awaiting) when awaitingInput carries no question", () => {
+    expect(statusBadge(live({ awaitingInput: true }))).toBe("?")
   })
 
   it("shows '!' for a held permission and prioritises it over busy/awaitingInput", () => {
@@ -87,8 +89,8 @@ describe("statusBadge — shared presence classifier", () => {
     expect(statusBadge(live({ backgroundTasks: [{ status: "running" }] }))).toBe("◐")
   })
 
-  it("shows the hollow dot for pendingBgTasks alone (a heuristic with no wake-up path)", () => {
-    expect(statusBadge(live({ pendingBgTasks: 1 }))).toBe("○")
+  it("shows ◌ for pendingBgTasks alone (no wake-up path)", () => {
+    expect(statusBadge(live({ pendingBgTasks: 1 }))).toBe("◌")
   })
 
   it("shows ✗ for the adapter's own last-turn in-band failure", () => {
@@ -165,5 +167,48 @@ describe("provisioning progress on a starting row", () => {
 
   it("a terminal row ignores a stale provisioning field", () => {
     expect(statusLabel({ status: "killed", provisioning: { state: "queued", position: 1 } })).toBe("killed")
+  })
+})
+
+describe("shared classifier rendering — passive waits, stalls, totals", () => {
+  const ref = (label: string) => ({ kind: "follow", label, target: { type: "session", id: label } })
+
+  it("shows ◐ and a waits suffix for a session with waitingOn", () => {
+    const row = live({ waitingOn: [ref("worker-1")] })
+    expect(statusBadge(row)).toBe("◐")
+    expect(statusLabel(row)).toBe("running ◐ waits: worker-1")
+  })
+
+  it("adds +N for the remaining waits and the daemon overflow count", () => {
+    const row = live({ waitingOn: [ref("a"), ref("b")], waitingOnMore: 3 })
+    expect(statusLabel(row)).toBe("running ◐ waits: a +4")
+  })
+
+  it("flags a stalled session with the attention badge and a stalled word", () => {
+    const row = live({ busy: true, stalledSinceMs: Date.now() - 1000 })
+    expect(statusBadge(row)).toBe("!")
+    expect(statusLabel(row)).toContain("stalled")
+  })
+
+  it("shows idle-awaiting and pending background tasks distinctly", () => {
+    expect(statusLabel(live({ awaitingInput: true }))).toContain("idle-awaiting")
+    const bg = live({ pendingBgTasks: 2 })
+    expect(statusBadge(bg)).toBe("◌")
+    expect(statusLabel(bg)).toContain("bg-unwatched")
+  })
+
+  it("totalsLine matches countSessions on the same rows", () => {
+    const rows = [
+      { id: "a", status: "running", busy: true },
+      { id: "b", status: "running", waitingOn: [ref("x")] },
+      { id: "c", status: "exited", turnsCompleted: 1 },
+    ] as never[]
+    const c = countSessions(rows)
+    expect(c.total).toBe(3)
+    const line = totalsLine(rows)
+    expect(line.startsWith("3 sessions")).toBe(true)
+    for (const [fine, n] of Object.entries(c.byFine)) {
+      if (n > 0) expect(line).toContain(`${n} ${fine}`)
+    }
   })
 })

@@ -5,8 +5,13 @@
  * out of `../sessions.ts`, which re-exports the public names.
  */
 import { basename } from "node:path"
-import { presenceFor } from "@agentproto/runtime/session-presence"
-import type { SessionStatusInput } from "@agentproto/runtime/session-status"
+import {
+  countSessions,
+  fineStatusFor,
+  presenceOf,
+  type SessionFineStatus,
+  type SessionStatusInput,
+} from "@agentproto/runtime/session-status"
 import type { SessionDescriptor } from "@agentproto/runtime"
 import { launchedByOf, launchedByText } from "@agentproto/runtime"
 import { humaniseDelta } from "../_daemon-helpers.js"
@@ -178,6 +183,7 @@ export function printTable(rows: SessionDescriptor[], attentionDelaySec?: number
         "\n"
     )
   }
+  process.stdout.write(`\x1b[2m${totalsLine(sorted, attentionDelaySec)}\x1b[0m\n`)
 }
 
 /** True when the descriptor claims `status: "running"` but the underlying
@@ -204,6 +210,8 @@ export function isStaleRunning(
  *  the raw `status` word for those instead.
  */
 export type PresenceRenderSession = SessionStatusInput & {
+  /** Overflow count of waits beyond `waitingOn` (see `SessionDescriptor`). */
+  waitingOnMore?: number
   /** Worktree-provisioning progress of a `starting` row (daemon-wide
    *  provisioning queue) — see `SessionDescriptor.provisioning`. */
   provisioning?: {
@@ -229,22 +237,62 @@ export function statusBadge(
 ): string {
   if (isStaleRunning(s)) return "⚠" // ⚠ — running, but the pid is dead
   if (s.status !== "running" && s.status !== "starting") return ""
-  const presence = presenceFor(s, { attentionDelaySec })
-  switch (presence) {
-    case "running":
+  const fine = fineStatusFor(s, { attentionDelaySec })
+  switch (fine) {
+    case "working":
+    case "starting":
       return "●" // ● — turning, or just finished (inside the grace window)
-    case "tending":
-      return "◐" // ◐ — idle but busy through children / background tasks
-    case "attention":
-      if (s.awaitingPermission) return "!" // ! — held permission awaiting decide
-      if (s.awaitingInput) return "?" // ? — blocked on the user
-      if (s.lastTurnErroredAt) return "✗" // ✗ — last turn failed in-band
-      return "!" // terminal-error fold-in — colour carries the warning
-    case "quiet":
+    case "delegating":
+    case "waiting-passive":
+    case "parked":
+      return "◐" // ◐ — idle, but sub-agents or a pending wake-up carry it on
+    case "bg-unwatched":
+      return "◌" // ◌ — background work started, nothing will wake the session
+    case "idle-awaiting":
+      return "?" // ? — idle and flagged as awaiting input, no question to answer
+    case "awaiting":
+      return s.awaitingPermission ? "!" : "?" // ! held permission, ? blocked on the user
+    case "errored-turn":
+      return "✗" // ✗ — last turn failed in-band
+    case "stalled":
+    case "failed":
+      return "!" // colour carries the warning
+    case "stopped":
+    case "done":
+    case "idle":
       return "○" // ○ — parked, nothing new
-    default:
-      return ""
   }
+}
+
+/** "waits: <first label>" (plus " +N" for the rest) for a session with
+ *  passive waits, else "". Reads the daemon-stamped `waitingOn` and
+ *  `waitingOnMore`. */
+export function waitSuffix(s: PresenceRenderSession): string {
+  const refs = s.waitingOn
+  if (!refs || refs.length === 0) return ""
+  const first = refs[0]!
+  const label = first.label ?? first.kind
+  const more = refs.length - 1 + (s.waitingOnMore ?? 0)
+  return more > 0 ? `waits: ${label} +${more}` : `waits: ${label}`
+}
+
+const FINE_WORD: Partial<Record<SessionFineStatus, string>> = {
+  stalled: "stalled",
+  "idle-awaiting": "idle-awaiting",
+  "bg-unwatched": "bg-unwatched",
+}
+
+/** One-line totals for a set of rows, straight from `countSessions`. */
+export function totalsLine(
+  rows: ReadonlyArray<SessionDescriptor>,
+  attentionDelaySec?: number,
+): string {
+  const counts = countSessions(rows, { attentionDelaySec })
+  const parts = (Object.entries(counts.byFine) as Array<[SessionFineStatus, number]>)
+    .filter(([, n]) => n > 0)
+    .map(([fine, n]) => `${n} ${fine}`)
+  const head = `${counts.total} ${counts.total === 1 ? "session" : "sessions"}`
+  return parts.length > 0 ? `${head} · ${parts.join(" · ")}` : head
 }
 
 /** STATUS column/field text — presence badge for a live session, else the
@@ -258,7 +306,10 @@ export function statusLabel(
     return `starting ${provisioningLabel(s.provisioning)}`
   }
   const badge = statusBadge(s, attentionDelaySec)
-  return badge ? `${s.status} ${badge}` : s.status ?? ""
+  const word = FINE_WORD[fineStatusFor(s, { attentionDelaySec })]
+  const wait = waitSuffix(s)
+  const base = badge ? `${s.status} ${badge}` : s.status ?? ""
+  return [base, word, wait].filter(Boolean).join(" ")
 }
 
 export function statusColour(
@@ -281,7 +332,7 @@ export function statusColour(
   }
   // Live agent-cli session (status stays "running" across turns) — colour by
   // the presence axis, so a parked session reads grey, not healthy-green.
-  switch (presenceFor(s, { attentionDelaySec })) {
+  switch (presenceOf(fineStatusFor(s, { attentionDelaySec }))) {
     case "running":
     case "tending":
       return "\x1b[32m" // green — in motion, leave alone
