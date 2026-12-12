@@ -71,6 +71,14 @@ describe("isProviderLimitError", () => {
     expect(isProviderLimitError("rate limit exceeded on tool call, retrying")).toBe(false)
   })
 
+  it("matches a workspace/account out of credits", () => {
+    // Observed from codex-acp on an exhausted ChatGPT workspace; the adapter
+    // prints it as assistant text and then fails the turn with a bare
+    // "Internal error", so the text is the only place the cap is stated.
+    expect(isProviderLimitError("Your workspace is out of credits. Add credits to continue.")).toBe(true)
+    expect(isProviderLimitError("Insufficient credits")).toBe(true)
+  })
+
   it("is false for undefined", () => {
     expect(isProviderLimitError(undefined)).toBe(false)
   })
@@ -118,6 +126,11 @@ describe("providerLimitFromTurnText", () => {
     expect(
       providerLimitFromTurnText("Internal error", "I will check the rate limit config next."),
     ).toBeUndefined()
+  })
+
+  it("recovers an out-of-credits line behind a bare Internal error", () => {
+    const credits = "Your workspace is out of credits. Add credits to continue."
+    expect(providerLimitFromTurnText("Internal error", `Working…\n${credits}\n`)).toBe(credits)
   })
 
   it("is undefined without assistant text", () => {

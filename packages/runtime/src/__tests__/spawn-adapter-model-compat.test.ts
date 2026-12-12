@@ -87,7 +87,20 @@ const OPENCODE_ADAPTER: CatalogAdapterInput = {
   ],
 }
 
-const FIXTURE_ADAPTERS: CatalogAdapterInput[] = [CLAUDE_CODE_ADAPTER, OPENCODE_ADAPTER]
+// Another adapter that curates a Google model, so the "google" route row
+// exists in the catalog and lists a DIFFERENT adapter. This makes the
+// free-form-adapter case below a POSITIVE (route row exists but excludes the
+// adapter) rather than a vacuous "no row" pass.
+const GEMINI_ADAPTER: CatalogAdapterInput = {
+  slug: "gemini",
+  models: [{ id: "gemini-4-neon", provider: "google" }],
+}
+
+const FIXTURE_ADAPTERS: CatalogAdapterInput[] = [
+  CLAUDE_CODE_ADAPTER,
+  OPENCODE_ADAPTER,
+  GEMINI_ADAPTER,
+]
 
 function fixtureCatalog(): Promise<CatalogModelsResponse> {
   return Promise.resolve(buildCatalogModels({ adapters: FIXTURE_ADAPTERS, profiles: [] }))
@@ -172,6 +185,28 @@ describe("checkModelAdapterEligibility — the pure predicate", () => {
     const catalog = await fixtureCatalog()
     const v = checkModelAdapterEligibility(catalog, "claude-code", "claude-sonnet-5", "anthropic")
     expect(v.ok).toBe(true)
+  })
+
+  it("ACCEPTS a free-form adapter that declares no models at all (absent from every row)", async () => {
+    // The antigravity case: its manifest declares no `models` block (the
+    // surface is version-dependent and live), so the catalog join has no row
+    // naming it. Another adapter curating the same model must not make the
+    // guard reject it — the catalog never proved antigravity is the WRONG
+    // client. Regression for `sessions restart` refusing antigravity +
+    // gemini-4-neon while a fresh spawn of the same config worked.
+    const catalog = await fixtureCatalog()
+    const v = checkModelAdapterEligibility(catalog, "antigravity", "gemini-4-neon", "google")
+    expect(v.ok).toBe(true)
+    expect(v.compatibleAdapters).toEqual([])
+  })
+
+  it("still REJECTS a catalog-known adapter on a route it does not cover", async () => {
+    // gemini IS catalog-known (it curates gemini-4-neon), so a route row that
+    // excludes it is a proven mismatch and must keep failing.
+    const catalog = await fixtureCatalog()
+    const v = checkModelAdapterEligibility(catalog, "claude-code", "gemini-4-neon", "google")
+    expect(v.ok).toBe(false)
+    expect(v.compatibleAdapters).toContain("gemini")
   })
 })
 

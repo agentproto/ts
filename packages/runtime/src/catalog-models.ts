@@ -1030,10 +1030,19 @@ export interface ModelAdapterEligibility {
  * `ok:true` when EITHER no installed adapter's catalog row covers this exact
  * model+route (nobody has proven it servable at all — the same never-reject-
  * an-unknown-combination stance {@link checkModelWalletEligibility} takes), OR
- * `adapterSlug` is already among the row's adapters. `ok:false` only when the
- * row exists and excludes `adapterSlug` — a proven "wrong client for this
- * model" mismatch, with the row's other adapters (if any) as the actionable
- * alternative.
+ * `adapterSlug` is already among the row's adapters, OR `adapterSlug` appears
+ * in NO catalog row at all. `ok:false` only when the row exists and excludes
+ * an adapter the catalog KNOWS (it curates models elsewhere) — a proven
+ * "wrong client for this model" mismatch, with the row's other adapters (if
+ * any) as the actionable alternative.
+ *
+ * The last clause is the free-form-adapter case: an adapter that declares no
+ * `models` block (antigravity: its model surface is version-dependent and
+ * live) contributes no row to the join, so it is absent everywhere. Rejecting
+ * it because ANOTHER adapter curated the route would block the adapter's own
+ * valid spawn on a model it accepts — the catalog never proved it the wrong
+ * client. An adapter the catalog knows somewhere is still rejected on a route
+ * it does not cover.
  */
 export function checkModelAdapterEligibility(
   catalog: CatalogModelsResponse,
@@ -1048,6 +1057,10 @@ export function checkModelAdapterEligibility(
     ?.routes.find(r => r.route === route)
   if (!routeEntry) return { ok: true, compatibleAdapters: [] }
   if (routeEntry.adapters.includes(adapterSlug)) return { ok: true, compatibleAdapters: [] }
+  const knownAnywhere = catalog.vendors.some(v =>
+    v.products.some(p => p.routes.some(r => r.adapters.includes(adapterSlug))),
+  )
+  if (!knownAnywhere) return { ok: true, compatibleAdapters: [] }
   return { ok: false, compatibleAdapters: routeEntry.adapters }
 }
 
