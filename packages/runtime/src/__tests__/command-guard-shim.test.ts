@@ -451,6 +451,66 @@ describe("build tools and exec forms", () => {
   })
 })
 
+describe("recursion through another PATH wrapper", () => {
+  // A second wrapper sits between the guard and the real binary and re-runs
+  // the guard by path, ignoring the admitted marker. Without a cap each hop
+  // spawns the other forever (one process per hop, until the host runs out of
+  // pids). The wrapper stops itself after WRAP_LIMIT hops so the old code ends
+  // with exit 99 instead of looping; the guard must stop first.
+  const WRAP_LIMIT = 12
+  const CAP = 4
+
+  function runThroughWrapper(name: string, args: string[], env: Record<string, string>): { status: number | null; stderr: string; hops: number; ran: boolean } {
+    const wrapDir = join(root, "wrap")
+    const hopsLog = join(root, "hops.log")
+    mkdirSync(wrapDir, { recursive: true })
+    const p = join(wrapDir, name)
+    writeFileSync(
+      p,
+      `#!/bin/sh\nn=$((\${WRAP_HOPS:-0} + 1))\necho "$n" >> "${hopsLog}"\n[ "$n" -gt ${WRAP_LIMIT} ] && exit 99\nWRAP_HOPS=$n exec "${join(shimDir, name)}" "$@"\n`,
+    )
+    chmodSync(p, 0o755)
+    const calls = join(root, "calls.log")
+    if (existsSync(calls)) rmSync(calls)
+    const r = spawnSync(join(shimDir, name), args, {
+      encoding: "utf8",
+      env: { ...baseEnv(env), PATH: [shimDir, wrapDir, realDir, "/usr/bin", "/bin"].join(delimiter) },
+    })
+    const hops = existsSync(hopsLog) ? readFileSync(hopsLog, "utf8").trim().split("\n").filter(Boolean).length : 0
+    return { status: r.status, stderr: r.stderr, hops, ran: existsSync(calls) }
+  }
+
+  it.each([
+    ["light", "npx", ["lint-staged"]],
+    ["heavy", "pnpm", ["build"]],
+  ] as const)("stops a %s command at the depth cap instead of looping", (_kind, name, args) => {
+    const r = runThroughWrapper(name, [...args], {
+      AGENTPROTO_COMMAND_GUARD: "active",
+      AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
+      AGENTPROTO_COMMAND_GUARD_MAX_DEPTH: String(CAP),
+      ...CALM,
+    })
+    expect(r.status).toBe(126)
+    expect(r.stderr).toContain("recursion")
+    expect(r.hops).toBeLessThanOrEqual(CAP)
+    expect(r.ran).toBe(false)
+  })
+
+  it("stops the loop in off mode too", () => {
+    const r = runThroughWrapper("npx", ["lint-staged"], { AGENTPROTO_COMMAND_GUARD: "off", AGENTPROTO_COMMAND_GUARD_MAX_DEPTH: String(CAP) })
+    expect(r.status).toBe(126)
+    expect(r.hops).toBeLessThanOrEqual(CAP)
+  })
+
+  it("leaves a normal nested chain under the default cap alone", () => {
+    // Legitimate nesting (pnpm -> turbo -> pnpm -> tsc) arrives with a small
+    // depth and must still run.
+    const r = run("npx", ["lint-staged"], { AGENTPROTO_COMMAND_GUARD_DEPTH: "6" })
+    expect(r.status).toBe(0)
+    expect(r.ran).toBe(true)
+  })
+})
+
 describe("commandGuardHookEnv (worktree setup hooks)", () => {
   it("puts the shim dir first on PATH and carries the session id", async () => {
     const env = await commandGuardHookEnv("sess_1", { shimDir: "/shims", processEnv: { PATH: "/p" } })
