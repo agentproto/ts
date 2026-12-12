@@ -60,7 +60,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { readFile, readdir, realpath, rm, stat } from "node:fs/promises"
 import { runTool } from "@agentproto/driver"
 import { classifyTipAgainstBase, type BranchVerdictStore } from "./branch-gc.js"
-import { execArgv, execGit } from "./exec.js"
+import { execArgv, execGit, withExecDeadline } from "./exec.js"
 import { cleanupWorktreeTool } from "./tools/index.js"
 import { worktreeProvider } from "./provider/index.js"
 import { salvageWorktree } from "./salvage.js"
@@ -252,8 +252,14 @@ export function resolveGcNoise(noisePaths: readonly string[] | undefined): {
 // verdict and computed BEFORE it (so a protected worktree never pays the
 // dep-bump exemption's extra git spawns either).
 
-/** The hold reasons this module can attach, distinct from `classify`'s snapshot-based holds. */
-export type GcHoldReason = "live-session-cwd" | "recent-activity"
+/**
+ * The hold reasons this module can attach, distinct from `classify`'s
+ * snapshot-based holds. `classify-failed`: the plan could not finish reading
+ * this worktree (a git/forge call failed or hung past
+ * `PlanGcInput.worktreeTimeoutMs`); `GcPlanEntry.holdDetail` says why. A
+ * worktree nobody could classify is never removed.
+ */
+export type GcHoldReason = "live-session-cwd" | "recent-activity" | "classify-failed"
 
 /**
  * `true` iff `worktreePath` itself, or a subdirectory of it, is named by
@@ -642,6 +648,8 @@ export interface GcPlanEntry {
   reclaimReason?: GcReclaimReason
   /** Set only when `class === "hold"` via `protectedPaths` (`isProtectedPath`) or the recent-activity guard (`activeMinutes`) — distinguishes this from an ordinary snapshot-based hold. */
   holdReason?: GcHoldReason
+  /** Set only with `holdReason: "classify-failed"`: the error or timeout that stopped classification. */
+  holdDetail?: string
   /**
    * Set only with `reclaimReason: "dirty-no-work"`: which sub-cases explained
    * the dirt and how many paths a removal will put back first, so a dry run
@@ -734,9 +742,20 @@ export interface PlanGcInput {
   liveSessionCwds?: readonly string[]
   /** Worktrees classified at once. Default `DEFAULT_STATUS_CONCURRENCY` (status.ts); `1` is serial. */
   concurrency?: number
+  /**
+   * Ceiling on classifying ONE worktree, in ms. Past it, every git/gh child
+   * that worktree spawned is killed and it is planned `hold` with
+   * `holdReason: "classify-failed"`, so one slow or stuck worktree cannot
+   * stall the plan. Default {@link DEFAULT_GC_WORKTREE_TIMEOUT_MS}; `0`
+   * disables the ceiling.
+   */
+  worktreeTimeoutMs?: number
   /** Called as each worktree finishes, so a long sweep can report progress. */
   onProgress?: (done: number, total: number, path: string) => void
 }
+
+/** Default {@link PlanGcInput.worktreeTimeoutMs}: generous for a large tree plus a few forge round-trips. */
+export const DEFAULT_GC_WORKTREE_TIMEOUT_MS = 180_000
 
 /** Every linked worktree of `repoRoot` except the main checkout itself — see the module docblock. */
 async function linkedWorktreesOf(repoRoot: string): Promise<GitWorktreeRef[]> {
@@ -1067,6 +1086,46 @@ async function toPlanEntry(
 }
 
 /**
+ * Run one worktree's classification under a deadline. Every git/gh child it
+ * spawns inherits the deadline (`withExecDeadline`) and is killed when it
+ * fires; the in-process ignored-entry walk stops on it too. A timeout or any
+ * error yields a `hold` entry (`classify-failed`, with the reason) instead of
+ * stalling or failing the whole plan: an unclassified worktree is kept.
+ */
+async function classifyWithin(
+  worktree: GitWorktreeRef,
+  timeoutMs: number,
+  classifyOne: () => Promise<GcPlanEntry>,
+): Promise<GcPlanEntry> {
+  const controller = new AbortController()
+  let timer: NodeJS.Timeout | undefined
+  const expired = new Promise<never>((_, reject) => {
+    if (timeoutMs <= 0) return
+    timer = setTimeout(() => {
+      const err = new Error(`classification timed out after ${timeoutMs}ms`)
+      controller.abort(err)
+      reject(err)
+    }, timeoutMs)
+    timer.unref()
+  })
+  try {
+    return await Promise.race([withExecDeadline(controller.signal, classifyOne), expired])
+  } catch (err) {
+    controller.abort(err)
+    return {
+      path: worktree.path,
+      branch: worktree.branch,
+      head: worktree.head,
+      class: "hold",
+      holdReason: "classify-failed",
+      holdDetail: err instanceof Error ? err.message : String(err),
+    }
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+/**
  * The dry-run plan (PLAN.md §5.2 layer 1): classify every linked worktree,
  * mutate nothing. This is the human's decision surface — `gc` with no flags
  * is exactly "call this, print it, stop."
@@ -1094,40 +1153,46 @@ export async function planGc(input: PlanGcInput): Promise<GcPlanEntry[]> {
         input.onProgress?.(++done, worktrees.length, worktree.path)
         return entry
       }
-      // Index mtime FIRST: `computeWorktreeStatus`'s `git status` rewrites the
-      // index, so reading it after would report this sweep's own read as
-      // recent activity. See the "recent-activity guard" section.
-      const indexActivity = await readIndexActivity(input.repoRoot, worktree.path, input.activeMinutes, nowMs)
-      const status = await computeWorktreeStatus({
-        repoRoot: input.repoRoot,
-        repoName: input.repoName,
+      const entry = await classifyWithin(
         worktree,
-        forge: input.forge,
-        memo: input.memo,
-        defaultBranchRef: input.defaultBranchRef,
-        sessionsPath: input.sessionsPath,
-        now: input.now,
-        nowMs,
-        noisePaths: noise.noisePaths,
-        conditionalNoisePaths: noise.conditionalNoisePaths,
-        ignoredArtifacts,
-        ...(input.liveSessionCwds ? { liveSessionCwds: input.liveSessionCwds } : {}),
-        ...(sessionsRegistry !== undefined ? { sessionsRegistry } : {}),
-      })
-      const entry = await toPlanEntry(
-        input.repoRoot,
-        input.forge,
-        input.defaultBranchRef,
-        worktree,
-        status,
-        includeDetached,
-        nowMs,
-        {
-          indexMtimeMs: indexActivity.mtimeMs,
-          recentlyActive:
-            indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, input.activeMinutes, nowMs),
+        input.worktreeTimeoutMs ?? DEFAULT_GC_WORKTREE_TIMEOUT_MS,
+        async (): Promise<GcPlanEntry> => {
+          // Index mtime FIRST: `computeWorktreeStatus`'s `git status` rewrites the
+          // index, so reading it after would report this sweep's own read as
+          // recent activity. See the "recent-activity guard" section.
+          const indexActivity = await readIndexActivity(input.repoRoot, worktree.path, input.activeMinutes, nowMs)
+          const status = await computeWorktreeStatus({
+            repoRoot: input.repoRoot,
+            repoName: input.repoName,
+            worktree,
+            forge: input.forge,
+            memo: input.memo,
+            defaultBranchRef: input.defaultBranchRef,
+            sessionsPath: input.sessionsPath,
+            now: input.now,
+            nowMs,
+            noisePaths: noise.noisePaths,
+            conditionalNoisePaths: noise.conditionalNoisePaths,
+            ignoredArtifacts,
+            ...(input.liveSessionCwds ? { liveSessionCwds: input.liveSessionCwds } : {}),
+            ...(sessionsRegistry !== undefined ? { sessionsRegistry } : {}),
+          })
+          return toPlanEntry(
+            input.repoRoot,
+            input.forge,
+            input.defaultBranchRef,
+            worktree,
+            status,
+            includeDetached,
+            nowMs,
+            {
+              indexMtimeMs: indexActivity.mtimeMs,
+              recentlyActive:
+                indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, input.activeMinutes, nowMs),
+            },
+            input.protectedPaths,
+          )
         },
-        input.protectedPaths,
       )
       input.onProgress?.(++done, worktrees.length, worktree.path)
       return entry

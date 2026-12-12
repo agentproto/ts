@@ -284,6 +284,12 @@ function isCommitNotFoundError(output: string): boolean {
   return /\(HTTP (404|422)\)/.test(output)
 }
 
+/** Ceiling on one forge call (`gh` run or REST request): a hung network read must not stall a sweep. */
+export const FORGE_CALL_TIMEOUT_MS = 60_000
+
+/** Ceiling on one `git fetch` of a PR head. */
+export const FORGE_FETCH_TIMEOUT_MS = 120_000
+
 /**
  * Runs `gh` against an explicit `owner/repo` slug resolved once from `origin`
  * (never from `gh`'s own cwd-based host detection, which does not recognise an
@@ -304,14 +310,20 @@ export class GhCliForgeClient implements ForgeClient {
   private async runRaw(args: readonly string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
     const slug = await this.resolveSlug()
     const full = slug ? this.qualify(args, slug) : args
+    let res
     try {
-      return await execGh(full, this.repoRoot, slug ? { env: { GH_HOST: "github.com" } } : {})
+      res = await execGh(full, this.repoRoot, {
+        timeoutMs: FORGE_CALL_TIMEOUT_MS,
+        ...(slug ? { env: { GH_HOST: "github.com" } } : {}),
+      })
     } catch (err) {
       throw new ForgeUnavailableError(
         `gh ${full.join(" ")} could not be run: ${err instanceof Error ? err.message : String(err)}`,
         { cause: err },
       )
     }
+    if (res.timedOut) throw new ForgeUnavailableError(`gh ${full.join(" ")} timed out after ${FORGE_CALL_TIMEOUT_MS}ms`)
+    return res
   }
 
   private qualify(args: readonly string[], slug: { owner: string; repo: string }): readonly string[] {
@@ -427,6 +439,7 @@ export class GhCliForgeClient implements ForgeClient {
       "git",
       ["-C", this.repoRoot, "fetch", "origin", `refs/pull/${prNumber}/head`],
       this.repoRoot,
+      { timeoutMs: FORGE_FETCH_TIMEOUT_MS },
     )
     if (fetch.exitCode !== 0) {
       throw new ForgeUnavailableError(
@@ -505,7 +518,10 @@ export class RestForgeClient implements ForgeClient {
 
   private async get(path: string): Promise<Response> {
     try {
-      return await this.fetchFn(`https://api.github.com${path}`, { headers: this.headers() })
+      return await this.fetchFn(`https://api.github.com${path}`, {
+        headers: this.headers(),
+        signal: AbortSignal.timeout(FORGE_CALL_TIMEOUT_MS),
+      })
     } catch (err) {
       throw new ForgeUnavailableError(
         `GitHub REST request to ${path} failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -615,6 +631,7 @@ export class RestForgeClient implements ForgeClient {
       "git",
       ["-C", this.repoRoot, "fetch", "origin", `refs/pull/${prNumber}/head`],
       this.repoRoot,
+      { timeoutMs: FORGE_FETCH_TIMEOUT_MS },
     )
     if (fetch2.exitCode !== 0) {
       throw new ForgeUnavailableError(
@@ -649,7 +666,7 @@ async function ghIsUsable(): Promise<boolean> {
   try {
     // Neutral cwd + explicit host: `gh` must not try to detect a host from the
     // repo's origin, which is an unrecognised ssh alias for multi-account setups.
-    const res = await execGh(["auth", "token", "--hostname", "github.com"], tmpdir())
+    const res = await execGh(["auth", "token", "--hostname", "github.com"], tmpdir(), { timeoutMs: FORGE_CALL_TIMEOUT_MS })
     return res.exitCode === 0 && res.stdout.trim() !== ""
   } catch {
     return false

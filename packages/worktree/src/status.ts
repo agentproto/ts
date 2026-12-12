@@ -17,11 +17,11 @@
  * so two runs at the same repo state produce byte-identical answers.
  */
 
-import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { z } from "zod"
-import { execArgv, execGit } from "./exec.js"
+import { currentExecDeadline, execArgv, execGit } from "./exec.js"
 import type { ForgeClient, ForgePullRequestRef } from "./forge.js"
 import {
   computeProvenance,
@@ -31,7 +31,7 @@ import {
   type ProvenanceInfo,
   type SessionRef,
 } from "./provenance.js"
-import { listPreciousIgnoredEntries } from "./ignored-artifacts.js"
+import { isArtifactBasename, listPreciousIgnoredEntries } from "./ignored-artifacts.js"
 import { mapWithConcurrency } from "./concurrency.js"
 
 // ── tree axis ─────────────────────────────────────────────────────────
@@ -109,6 +109,8 @@ export interface ComputeTreeStateOptions {
    * non-gc caller).
    */
   ignoredArtifacts?: readonly string[]
+  /** Cap on the precious-ignored mtime walk. Default {@link DEFAULT_IGNORED_WALK_MAX_ENTRIES}. */
+  ignoredWalkMaxEntries?: number
 }
 
 /** The (current) path of one `status --porcelain=v2` record, `null` for a header/unknown line. */
@@ -215,7 +217,9 @@ export async function computeTreeState(
   // null` and slip past the recent-activity guards.
   const [dirtyNewest, ignoredNewest] = await Promise.all([
     newestDirtyMtimeMs(repoRoot, worktreePath),
-    preciousIgnored ? newestIgnoredMtimeMs(worktreePath, preciousIgnored) : Promise.resolve(null),
+    preciousIgnored
+      ? newestIgnoredMtimeMs(worktreePath, preciousIgnored, options.ignoredArtifacts ?? [], options.ignoredWalkMaxEntries)
+      : Promise.resolve(null),
   ])
   const newestMtimeMs =
     dirtyNewest === null ? ignoredNewest : ignoredNewest === null ? dirtyNewest : Math.max(dirtyNewest, ignoredNewest)
@@ -263,6 +267,14 @@ async function newestDirtyMtimeMs(repoRoot: string, worktreePath: string): Promi
 }
 
 /**
+ * Entries one worktree's precious-ignored mtime walk may visit before it gives
+ * up (see `newestIgnoredMtimeMs`). Past it the walk throws rather than
+ * guessing: a truncated walk could miss the very write the recency guard
+ * exists to see.
+ */
+export const DEFAULT_IGNORED_WALK_MAX_ENTRIES = 50_000
+
+/**
  * Newest on-disk mtime among a worktree's precious-ignored entries
  * (`TreeState.preciousIgnored`): a collapsed directory entry is walked
  * recursively (a directory's own mtime only moves on direct-child churn, so
@@ -270,25 +282,49 @@ async function newestDirtyMtimeMs(repoRoot: string, worktreePath: string): Promi
  * unreadable path is skipped, not fatal. Feeds the same recent-write
  * recency signal as `newestDirtyMtimeMs`, for the ignored bytes git never
  * lists.
+ *
+ * Bounded three ways, because a precious entry can be a whole nested
+ * checkout or a package-manager store (tens of thousands of files, pnpm
+ * symlinks pointing back up the tree):
+ *   - `lstat`, never `stat`: a symlink counts by its own mtime and is never
+ *     followed, so a link cycle cannot turn the walk infinite;
+ *   - children matching `artifacts` (`node_modules`, `dist`, ...) are not
+ *     descended: they are reconstructible, their churn is not work;
+ *   - at most `maxEntries` visits, then it throws, and it stops as soon as the
+ *     ambient `withExecDeadline` signal aborts.
  */
-async function newestIgnoredMtimeMs(worktreePath: string, entries: readonly string[]): Promise<number | null> {
+async function newestIgnoredMtimeMs(
+  worktreePath: string,
+  entries: readonly string[],
+  artifacts: readonly string[],
+  maxEntries: number = DEFAULT_IGNORED_WALK_MAX_ENTRIES,
+): Promise<number | null> {
+  const deadline = currentExecDeadline()
   let newest: number | null = null
+  let visited = 0
   const walk = async (abs: string): Promise<void> => {
+    if (deadline?.aborted) throw deadline.reason instanceof Error ? deadline.reason : new Error("aborted")
+    if (++visited > maxEntries) {
+      throw new Error(`ignored-entry mtime walk passed ${maxEntries} entries in ${worktreePath}`)
+    }
     let st
     try {
-      st = await stat(abs)
+      st = await lstat(abs)
     } catch {
       return
     }
     if (newest === null || st.mtimeMs > newest) newest = st.mtimeMs
     if (!st.isDirectory()) return
-    let names: string[]
+    let children
     try {
-      names = await readdir(abs)
+      children = await readdir(abs, { withFileTypes: true })
     } catch {
       return
     }
-    for (const name of names) await walk(join(abs, name))
+    for (const child of children) {
+      if (isArtifactBasename(child.name, artifacts, { isDirectory: child.isDirectory() })) continue
+      await walk(join(abs, child.name))
+    }
   }
   for (const entry of entries) await walk(resolve(worktreePath, entry.replace(/\/+$/, "")))
   return newest

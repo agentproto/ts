@@ -394,6 +394,8 @@ describe("worktree_gc — MCP tool", () => {
         // The harness's registry has no live sessions — see the
         // "protectedPaths" describe block below for the non-empty case.
         protectedPaths: [],
+        // The MCP tool always runs as a background job that shows progress.
+        onProgress: expect.any(Function),
       })
     } finally {
       await h.close()
@@ -415,6 +417,8 @@ describe("worktree_gc — MCP tool", () => {
         salvageDirty: true,
         includeDetached: false,
         protectedPaths: [],
+        // The MCP tool always runs as a background job that shows progress.
+        onProgress: expect.any(Function),
       })
     } finally {
       await h.close()
@@ -436,6 +440,8 @@ describe("worktree_gc — MCP tool", () => {
         salvageDirty: false,
         includeDetached: true,
         protectedPaths: [],
+        // The MCP tool always runs as a background job that shows progress.
+        onProgress: expect.any(Function),
       })
     } finally {
       await h.close()
@@ -539,6 +545,43 @@ describe("worktree_gc — MCP tool", () => {
         expect(done.result).toEqual(PLAN_RESULT)
         expect(existsSync(done.resultPath)).toBe(true)
         expect(JSON.parse(await readFile(done.resultPath, "utf8"))).toEqual(PLAN_RESULT)
+      } finally {
+        release(PLAN_RESULT)
+        await h.close()
+        await rm(jobsDir, { recursive: true, force: true })
+      }
+    })
+
+    it("worktree_gc_status shows the runner's done/total progress while the job runs", async () => {
+      const jobsDir = await mkdtemp(join(tmpdir(), "wgc-jobs-"))
+      let release!: (r: WorktreeGcResult) => void
+      const gate = new Promise<WorktreeGcResult>(res => {
+        release = res
+      })
+      let reported!: () => void
+      const progressed = new Promise<void>(res => {
+        reported = res
+      })
+      const runner: WorktreeGcRunner = input => {
+        input.onProgress?.(1, 3, "/repo/wt-a")
+        input.onProgress?.(2, 3, "/repo/wt-b")
+        reported()
+        return gate
+      }
+      const h = await harness(runner, jobsDir)
+      try {
+        const started = JSON.parse(
+          text(await h.client.callTool({ name: "worktree_gc", arguments: { repoRoot: "/repo", wait: false } })),
+        ) as { jobId: string }
+        await progressed
+        const running = JSON.parse(
+          text(await h.client.callTool({ name: "worktree_gc_status", arguments: { jobId: started.jobId } })),
+        ) as { status: string; progress?: { done: number; total: number; current?: string } }
+        expect(running.status).toBe("running")
+        expect(running.progress).toEqual({ done: 2, total: 3, current: "/repo/wt-b" })
+
+        release(PLAN_RESULT)
+        expect((await pollDone(h, started.jobId)).result).toEqual(PLAN_RESULT)
       } finally {
         release(PLAN_RESULT)
         await h.close()

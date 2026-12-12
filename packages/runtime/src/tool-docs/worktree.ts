@@ -109,7 +109,7 @@ export const worktreeToolDoc = defineToolFamilyDoc({
           label: "Poll a background worktree gc",
           args: { jobId: "wgc_0196a1b2c3d4" },
           outcome:
-            "While running: status, elapsed time and `followUp.pollAfterMs`. When done: the result `worktree_gc` returns inline, also saved at `resultPath`.",
+            "While running: status, elapsed time, `progress` (`done`/`total` worktrees planned, `current` the last one) and `followUp.pollAfterMs`. When done: the result `worktree_gc` returns inline, also saved at `resultPath`.",
         },
       ],
       returns: "`status`, then the plan or outcomes and `resultPath` once done; the error when failed.",

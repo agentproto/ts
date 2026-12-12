@@ -25,6 +25,14 @@ import { join } from "node:path"
 const JOB_RETENTION_MS = 3_600_000
 export const JOB_POLL_AFTER_MS = 30_000
 
+/** How far a running job got, as last reported by its run (`start`'s `report`). */
+export interface BackgroundJobProgress {
+  done: number
+  total: number
+  /** The item the run finished last (e.g. a worktree path). */
+  current?: string
+}
+
 export interface BackgroundJob<T> {
   id: string
   status: "running" | "done" | "failed"
@@ -37,6 +45,8 @@ export interface BackgroundJob<T> {
    *  while a job runs — or when the write failed — no such file exists. */
   resultPath?: string
   error?: string
+  /** Latest progress the run reported; absent until it reports any. */
+  progress?: BackgroundJobProgress
 }
 
 export interface BackgroundJobRegistry<T> {
@@ -45,8 +55,12 @@ export interface BackgroundJobRegistry<T> {
   dir(): string
   resultPathFor(id: string): string
   get(id: string): BackgroundJob<T> | undefined
-  /** Register + start `run`; the returned promise is the run itself. */
-  start(run: () => Promise<T>): { job: BackgroundJob<T>; promise: Promise<T> }
+  /** Register + start `run`; the returned promise is the run itself. `run`
+   *  may call `report` as it goes; the latest value shows in `progressView`. */
+  start(run: (report: (progress: BackgroundJobProgress) => void) => Promise<T>): {
+    job: BackgroundJob<T>
+    promise: Promise<T>
+  }
   /** Read a finished job's result file. Only a well-formed id may touch the
    *  filesystem, so a crafted id like `../x` can never escape the jobs dir.
    *  `undefined` when the id is malformed or the file is missing. */
@@ -111,7 +125,9 @@ export function createBackgroundJobRegistry<T>(opts: { idPrefix: string; default
         startedMs,
       }
       jobs.set(job.id, job)
-      const promise = run()
+      const promise = run(progress => {
+        if (job.status === "running") job.progress = { ...progress }
+      })
       void promise.then(
         async result => {
           // Held in memory at once (a caller paging the result it was just
@@ -161,6 +177,7 @@ export function createBackgroundJobRegistry<T>(opts: { idPrefix: string; default
             status: job.status,
             startedAt: job.startedAt,
             elapsedMs: Date.now() - job.startedMs,
+            ...(job.progress ? { progress: job.progress } : {}),
             followUp: { pollAfterMs: JOB_POLL_AFTER_MS },
           },
   }

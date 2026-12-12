@@ -94,6 +94,7 @@ import {
   sortNewestActivityFirst,
 } from "./session-list-filters.js"
 import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "./worktree-gc-jobs.js"
+import type { BackgroundJobProgress } from "./background-jobs.js"
 import { resolveCodexThreadClaim } from "./codex-caller-claim.js"
 import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "./sessions.js"
 import {
@@ -3856,7 +3857,7 @@ export async function startHttpServer(
             return
           }
           try {
-            const runGc = () => opts.runWorktreeGc!({
+            const runGc = (report?: (progress: BackgroundJobProgress) => void) => opts.runWorktreeGc!({
               repoRoot: resolved.repoRoot,
               apply,
               salvageDirty,
@@ -3877,6 +3878,7 @@ export async function startHttpServer(
               ...("reviewedPaths" in obj && Array.isArray(obj.reviewedPaths)
                 ? { reviewedPaths: obj.reviewedPaths.filter((p): p is string => typeof p === "string") }
                 : {}),
+              ...(report ? { onProgress: (done: number, total: number, path: string) => report({ done, total, current: path }) } : {}),
             })
             // `wait: false` ⇒ return a jobId at once (202) and let the caller
             // poll GET /worktrees/gc/jobs/:id — a caller with a hard request

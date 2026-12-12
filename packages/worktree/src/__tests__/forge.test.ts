@@ -12,7 +12,7 @@ import { tmpdir } from "node:os"
 import { execArgv } from "../exec.js"
 import type { ExecResult } from "../exec.js"
 
-vi.mock("../exec.js", () => ({ execArgv: vi.fn() }))
+vi.mock("../exec.js", () => ({ execArgv: vi.fn(), currentExecDeadline: () => undefined }))
 
 const execArgvMock = vi.mocked(execArgv)
 

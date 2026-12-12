@@ -1,4 +1,4 @@
-import { execArgv, type ExecOptions, type ExecResult } from "./exec.js"
+import { currentExecDeadline, execArgv, type ExecOptions, type ExecResult } from "./exec.js"
 
 /**
  * The one place this package spawns `gh`. The daemon replaces the executor
@@ -14,4 +14,13 @@ export function setGhExecutor(fn: GhExecutor | undefined): void {
   current = fn ?? plain
 }
 
-export const execGh: GhExecutor = (args, cwd, opts) => current(args, cwd, opts)
+/**
+ * Spawn `gh` through the current executor. A call made inside
+ * `withExecDeadline` gets that deadline as its signal when it carries none of
+ * its own, so a swapped-in executor (which never reads the ambient store)
+ * still cancels with the rest of the classification.
+ */
+export const execGh: GhExecutor = (args, cwd, opts) => {
+  const ambient = opts?.signal ? undefined : currentExecDeadline()
+  return current(args, cwd, ambient ? { ...opts, signal: ambient } : opts)
+}
