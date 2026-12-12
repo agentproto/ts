@@ -1,17 +1,7 @@
 {
   "$comment": "Value import cycles of packages/runtime/src, measured by scripts/check-runtime-cycles.mjs. Regenerate with `node scripts/check-runtime-cycles.mjs --update` only when the cycles shrink. Paths are relative to packages/runtime/src.",
-  "largestValueComponent": 8,
+  "largestValueComponent": 2,
   "valueComponents": [
-    [
-      "agents-md.ts",
-      "config-schema.ts",
-      "config.ts",
-      "session-presence.ts",
-      "session-titler.ts",
-      "spawn-attach.ts",
-      "spawn-dedupe.ts",
-      "worktree-isolation.ts"
-    ],
     [
       "app-data.ts",
       "app-state.ts"
@@ -22,22 +12,9 @@
     ]
   ],
   "valueCycleEdges": [
-    "agents-md.ts -> config.ts",
     "app-data.ts -> app-state.ts",
     "app-state.ts -> app-data.ts",
-    "config-schema.ts -> agents-md.ts",
-    "config-schema.ts -> session-presence.ts",
-    "config-schema.ts -> session-titler.ts",
-    "config-schema.ts -> spawn-attach.ts",
-    "config-schema.ts -> spawn-dedupe.ts",
-    "config-schema.ts -> worktree-isolation.ts",
-    "config.ts -> config-schema.ts",
     "orchestration-tools.ts -> task-tools.ts",
-    "session-presence.ts -> config.ts",
-    "session-titler.ts -> config.ts",
-    "spawn-attach.ts -> config.ts",
-    "spawn-dedupe.ts -> config.ts",
-    "task-tools.ts -> orchestration-tools.ts",
-    "worktree-isolation.ts -> config.ts"
+    "task-tools.ts -> orchestration-tools.ts"
   ]
 }

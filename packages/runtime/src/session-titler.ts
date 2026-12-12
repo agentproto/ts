@@ -27,9 +27,9 @@ import { createReadStream } from "node:fs"
 import { createInterface } from "node:readline"
 import { loadConfig } from "./config.js"
 import { sessionEventsPath } from "./transcript-writer.js"
+import { DEFAULT_TITLER_MODEL } from "./config-constants/session-titler.js"
 
-/** Default OpenRouter model used to generate titles. */
-export const DEFAULT_TITLER_MODEL = "z-ai/glm-5.2@openrouter"
+export { DEFAULT_TITLER_MODEL } from "./config-constants/session-titler.js"
 
 /** Labels `spawnAgent`/chat-starters mint by default — safe to overwrite.
  *  Anything else (a user's `session_rename`, a caller-chosen label) is kept. */

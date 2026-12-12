@@ -79,10 +79,10 @@ import {
   WORKTREE_PROVISION_CONCURRENCY_ENV,
   WORKTREE_PROVISION_MAX_ENV,
   WORKTREE_PROVISION_STALL_TIMEOUT_ENV,
-} from "./worktree-isolation.js"
-import { DEFAULT_SPAWN_ATTACH, SPAWN_ATTACH_ENV } from "./spawn-attach.js"
-import { DEFAULT_SPAWN_DEDUPE, SPAWN_DEDUPE_ENV } from "./spawn-dedupe.js"
-import { DEFAULT_ATTENTION_DELAY_SEC, ATTENTION_DELAY_ENV } from "./session-presence.js"
+} from "./config-constants/worktree-isolation.js"
+import { DEFAULT_SPAWN_ATTACH, SPAWN_ATTACH_ENV } from "./config-constants/spawn-attach.js"
+import { DEFAULT_SPAWN_DEDUPE, SPAWN_DEDUPE_ENV } from "./config-constants/spawn-dedupe.js"
+import { DEFAULT_ATTENTION_DELAY_SEC, ATTENTION_DELAY_ENV } from "./session-status.js"
 import { DEFAULT_PERMISSION_GRANTS, PERMISSION_RULE_PATTERN } from "./permission-grants.js"
 import {
   TERMINAL_CELL_SIZE_ENV,
@@ -92,9 +92,9 @@ import {
   TERMINAL_NAME_PATTERN,
   TERMINAL_QUERIES_ENV,
 } from "./terminal-query-responder.js"
-import { DEFAULT_WRAP_GH, PROVENANCE_WRAP_GH_ENV } from "./gh-provenance-shim.js"
-import { DEFAULT_AGENTS_MD_INLINE_MAX_KB } from "./agents-md.js"
-import { DEFAULT_TITLER_MODEL } from "./session-titler.js"
+import { DEFAULT_WRAP_GH, PROVENANCE_WRAP_GH_ENV } from "./config-constants/gh-provenance.js"
+import { DEFAULT_AGENTS_MD_INLINE_MAX_KB } from "./config-constants/agents-md.js"
+import { DEFAULT_TITLER_MODEL } from "./config-constants/session-titler.js"
 import { DEFAULT_MODEL_ROLES, MODEL_ROLE_PRESETS, MODEL_ROLE_PRESET_NAMES } from "./model-roles.js"
 import { DEFAULT_BG_TASK_WAKE_GRACE_MS } from "./background-task-wake.js"
 import { DEFAULT_NESTED_AGENT, DEFAULT_ROLE_DEPTH_CUTOFF, DEFAULT_ROOT_AGENT } from "./role.js"
