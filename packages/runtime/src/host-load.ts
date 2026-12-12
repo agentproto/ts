@@ -30,6 +30,7 @@ import { execFile } from "node:child_process"
 import { readFile, readlink, stat } from "node:fs/promises"
 import { basename } from "node:path"
 import { cpus, freemem, homedir, loadavg, totalmem } from "node:os"
+import { hostMemoryParsers } from "./host-memory-probe.js"
 import {
   attributeProcesses,
   createProcessTableSource,
@@ -169,15 +170,12 @@ export interface HostLoadReport {
 
 // ── parsers (pure, fixture-tested) ──────────────────────────────────
 
-const UNIT: Record<string, number> = { B: 1, K: 1024, M: 1024 ** 2, G: 1024 ** 3, T: 1024 ** 4 }
+const MEMORY_PARSERS = hostMemoryParsers()
 const round1 = (n: number): number => Math.round(n * 10) / 10
 
 /** `5674M`, `12G`, `160K`, `1.5G+` (top appends +/- for movement) to bytes. */
 export function sizeToBytes(raw: string): number | undefined {
-  const m = /^([\d.]+)\s*([BKMGT])?/i.exec(raw.trim())
-  if (!m) return undefined
-  const n = Number(m[1])
-  return Number.isFinite(n) ? Math.round(n * UNIT[(m[2] ?? "B").toUpperCase()]!) : undefined
+  return MEMORY_PARSERS.sizeToBytes(raw)
 }
 
 function mkSwap(totalBytes: number, usedBytes: number): HostLoadSwap {
@@ -191,13 +189,8 @@ function mkSwap(totalBytes: number, usedBytes: number): HostLoadSwap {
 
 /** `sysctl vm.swapusage`: `total = 16384.00M  used = 15035.38M  free = ...`. */
 export function parseSwapUsage(text: string): HostLoadSwap | undefined {
-  const field = (k: string): number | undefined => {
-    const m = new RegExp(`${k}\\s*=\\s*([\\d.]+\\s*[BKMGT]?)`, "i").exec(text)
-    return m ? sizeToBytes(m[1]!) : undefined
-  }
-  const total = field("total")
-  const used = field("used")
-  return total === undefined || used === undefined ? undefined : mkSwap(total, used)
+  const r = MEMORY_PARSERS.swapUsage(text)
+  return r ? mkSwap(r.totalBytes, r.usedBytes) : undefined
 }
 
 /** macOS `vm_stat` to the RAM split. `used` follows Activity Monitor:
