@@ -37,17 +37,17 @@ import {
   findConversationRecord,
   locateConversationBySessionId,
   readConversationIndex,
-} from "./conversation-index.js"
-import { CONVERSATION_STORES } from "./conversation-store.js"
+} from "../conversation-index.js"
+import { CONVERSATION_STORES } from "../conversation-store.js"
 import { resolveBrainIngestLimits, type BrainIngestLimits } from "./brain-ingest-limits.js"
-import { exportDaemonEventsSession, TranscriptTooLargeError } from "./transcript-export.js"
-import { measureMessageTextBytes } from "./transcript-text-budget.js"
+import { exportDaemonEventsSession, TranscriptTooLargeError } from "../transcript-export.js"
+import { measureMessageTextBytes } from "../transcript-text-budget.js"
 import {
   BUCKETS_ROOT,
   listBuckets,
   DEFAULT_BUCKET,
   readRegisteredSlugs,
-} from "./workspace-buckets.js"
+} from "../workspace-buckets.js"
 
 /** The shared registry handed to both the subscriber and the MCP tools. */
 export interface WorkspaceBrains {

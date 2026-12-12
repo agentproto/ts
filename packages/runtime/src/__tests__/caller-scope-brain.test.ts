@@ -11,7 +11,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 
 import { HOST_CALLER, type CallerScope } from "../caller-scope.js"
-import { registerBrainTools } from "../brain-tools.js"
+import { registerBrainTools } from "../memory/brain-tools.js"
 import { SESSION, buildCallerFixture, type CallerFixture } from "./caller-scope-fixture.js"
 
 interface Hit {

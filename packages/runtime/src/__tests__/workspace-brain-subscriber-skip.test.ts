@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createSessionEventBus } from "../session-event-bus.js"
-import { createWorkspaceBrainSubscriber } from "../workspace-brain-subscriber.js"
+import { createWorkspaceBrainSubscriber } from "../memory/workspace-brain-subscriber.js"
 
 function fakes() {
   const ingestSession = vi.fn(async () => ({ sessionId: "sess-1", ok: true, sourceId: "sess-1" }))

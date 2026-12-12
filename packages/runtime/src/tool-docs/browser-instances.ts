@@ -1,7 +1,7 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `browser-tools.ts` (list_browsers), `browser-proxy.ts` (relay and
+ * Sources: `browser/tools.ts` (list_browsers), `browser/proxy.ts` (relay and
  * deprecation prefix).
  */
 export const browserInstancesToolDoc = defineToolFamilyDoc({

@@ -44,7 +44,7 @@ import { execFile, execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { descendantsOf } from "@agentproto/harness"
-import { parsePsTable, psArgs, type ProcRow } from "../process-stats.js"
+import { parsePsTable, psArgs, type ProcRow } from "../host/process-stats.js"
 import { SESSION_ID_ENV } from "../session-env.js"
 
 /** One session to sweep. */

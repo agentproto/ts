@@ -22,9 +22,9 @@ import {
   type HostProbes,
   type HostProcess,
   type HostProcessOwner,
-} from "../host-load.js"
-import type { CwdInfo, Footprint } from "../host-load.js"
-import type { ProcRow, StatsSessionDescriptor } from "../process-stats.js"
+} from "../host/load.js"
+import type { CwdInfo, Footprint } from "../host/load.js"
+import type { ProcRow, StatsSessionDescriptor } from "../host/process-stats.js"
 
 // Captured from a Mac at loadavg ~600 (trimmed).
 const VM_STAT = `Mach Virtual Memory Statistics: (page size of 16384 bytes)

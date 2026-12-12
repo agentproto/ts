@@ -28,7 +28,7 @@ import {
   resolveHeadlessBrowser,
   sweepSessionBrowser,
   trackBrowserSession,
-} from "../browser-mount.js"
+} from "../browser/mount.js"
 
 describe("resolveBrowserMode / parseBrowserMode", () => {
   it("explicit > role > preset > defaults > off", () => {

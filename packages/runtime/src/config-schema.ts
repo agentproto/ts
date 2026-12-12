@@ -59,7 +59,7 @@ import type {
 } from "./spawn-defaults.js"
 import type { ContextContinuityPolicy } from "./context-continuity.js"
 import type { DeferredToolsConfig } from "./deferred-tools.js"
-import type { SpawnBrowserMode } from "./browser-mount.js"
+import type { SpawnBrowserMode } from "./browser/mount.js"
 import { DEFAULT_CHECKPOINT_DEADLINE_MS, DEFAULT_CHECKPOINT_INTERVAL_MS, type SandboxCheckpointConfig } from "./sandbox/delivery.js"
 import { CHECKPOINT_BRANCH_PREFIX } from "./sandbox/workspace-remote.js"
 import {
@@ -105,7 +105,7 @@ import {
   DEFAULT_BRAIN_MAX_TRANSCRIPT_BYTES,
   DEFAULT_BRAIN_MAX_TRANSCRIPT_TEXT_BYTES,
   DEFAULT_BRAIN_MAX_INDEX_DOCS,
-} from "./brain-ingest-limits.js"
+} from "./memory/brain-ingest-limits.js"
 
 // ── nested zod schemas, one per `config.ts` / `spawn-defaults.ts` interface ──
 

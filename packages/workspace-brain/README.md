@@ -14,7 +14,7 @@ The bridge between a session's exported transcript and the corpus
 `ConversationSourcePort` is injected via `BrainConfig.readSession`, so the same
 engine runs over any source of transcripts (the daemon wires it to
 `CONVERSATION_STORES` + the `events.jsonl` fallback in
-`packages/runtime/src/workspace-brains.ts`).
+`packages/runtime/src/memory/workspace-brains.ts`).
 
 ## Layout
 

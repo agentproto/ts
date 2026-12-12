@@ -20,7 +20,7 @@ import { withCommandGuardEnv } from "./command-guard-shim.js"
 import { createLivenessTickGuard } from "./liveness-tick-guard.js"
 import { heapLogIntervalFromEnv, startHeapMonitor, writeHeapSnapshotGuarded } from "./heap-diagnostics.js"
 import { eventsIndexCacheSize } from "./events-jsonl-reader.js"
-import { sweepSessionBrowser } from "./browser-mount.js"
+import { sweepSessionBrowser } from "./browser/mount.js"
 import {
   installSecretSessionProvider,
   releaseSecretSession,
@@ -53,16 +53,16 @@ import { registerCreateAgentTool } from "./create-agent-tool.js"
 import { registerDesktopConversationListTool, registerDesktopConversationReadTool, registerDesktopConversationCreateTool } from "./desktop-conversations.js"
 import { registerCreateToolTools } from "./create-tool-tool.js"
 import { collectSubtree } from "./agent-tools.js"
-import { registerBrainTools } from "./brain-tools.js"
-import { createWorkspaceBrains } from "./workspace-brains.js"
-import { resolveBrainIngestLimits } from "./brain-ingest-limits.js"
-import { createWorkspaceBrainSubscriber } from "./workspace-brain-subscriber.js"
+import { registerBrainTools } from "./memory/brain-tools.js"
+import { createWorkspaceBrains } from "./memory/workspace-brains.js"
+import { resolveBrainIngestLimits } from "./memory/brain-ingest-limits.js"
+import { createWorkspaceBrainSubscriber } from "./memory/workspace-brain-subscriber.js"
 import {
   registerBrowserTools,
   type BrowserAdapterResolver,
   type BrowserAdapterLister,
-} from "./browser-tools.js"
-import { resolveBrowserBuiltin } from "./browser-proxy.js"
+} from "./browser/tools.js"
+import { resolveBrowserBuiltin } from "./browser/proxy.js"
 import { registerAuthProfileTools } from "./auth-profile-tools.js"
 import { registerConfigTools, type ConfigToolsDeps } from "./config-tools.js"
 import { modelRoles, registerModelRolesTools } from "./model-roles-tools.js"
@@ -382,7 +382,7 @@ export {
   type ToolProfileName,
 } from "./tool-profiles.js"
 import { withToolExclusion, withToolSubset } from "./tool-subset.js"
-import { createSessionScreencastReader } from "./session-screencast.js"
+import { createSessionScreencastReader } from "./browser/session-screencast.js"
 import { withToolDenyGate } from "./tool-deny-gate.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./app-boundary.js"
 import { createAppReadGrantResolver } from "./app-read-grants.js"
@@ -441,7 +441,7 @@ import { AnthropicRemainingQuotaReader } from "./remaining-quota.js"
 import { toQuotaReadableProfile } from "./usage-rollup-service.js"
 import { createRoutineRegistrar } from "./routine-registrar.js"
 import { createClerkTurnEndController } from "@agentproto/clerk"
-import { createNativeMemoryCapture } from "./memory-capture.js"
+import { createNativeMemoryCapture } from "./memory/capture.js"
 import { createClerkPassRunner } from "@agentproto/clerk"
 import type { ClerkSessionLike } from "@agentproto/clerk"
 import {
@@ -621,7 +621,7 @@ export type {
 // one) can serve an app UI through the exact same path the daemon does
 // instead of re-deriving it.
 export { injectMcpAppBridge, injectPublicBaseUrl, MCP_APP_BRIDGE_SCRIPT } from "./app-ui-apps.js"
-export { registerBrainTools } from "./brain-tools.js"
+export { registerBrainTools } from "./memory/brain-tools.js"
 export {
   registerWebSearchTools,
   defineBraveSearchHttpDriver,
@@ -634,22 +634,22 @@ export type {
   WebSearchOutput,
   WebSearchResult,
 } from "./web-search-tools.js"
-export type { RegisterBrainToolsOptions } from "./brain-tools.js"
+export type { RegisterBrainToolsOptions } from "./memory/brain-tools.js"
 export { HOST_CALLER, CallerScopes, callerScopes, CallerRefusedError } from "./caller-scope.js"
 export type { CallerScope } from "./caller-scope.js"
-export { createWorkspaceBrains, readSessionForBrain } from "./workspace-brains.js"
-export type { WorkspaceBrains } from "./workspace-brains.js"
+export { createWorkspaceBrains, readSessionForBrain } from "./memory/workspace-brains.js"
+export type { WorkspaceBrains } from "./memory/workspace-brains.js"
 export {
   DEFAULT_BRAIN_MAX_TRANSCRIPT_BYTES,
   DEFAULT_BRAIN_MAX_TRANSCRIPT_TEXT_BYTES,
   resolveBrainIngestLimits,
   type BrainIngestLimits,
-} from "./brain-ingest-limits.js"
+} from "./memory/brain-ingest-limits.js"
 export {
   createWorkspaceBrainSubscriber,
   type WorkspaceBrainSubscriber,
   type WorkspaceBrainSubscriberOptions,
-} from "./workspace-brain-subscriber.js"
+} from "./memory/workspace-brain-subscriber.js"
 export {
   policyToActivities,
   turnToActivities,
@@ -837,7 +837,7 @@ export {
   type CatalogProviderModel,
   type CatalogProviderPricing,
 } from "./catalog-provider-models.js"
-export type { BrowserAdapterResolver, BrowserAdapterLister, BrowserAdapterInfo } from "./browser-tools.js"
+export type { BrowserAdapterResolver, BrowserAdapterLister, BrowserAdapterInfo } from "./browser/tools.js"
 export {
   registerBrowserObserver,
   unregisterBrowserObserver,
@@ -851,13 +851,13 @@ export {
   type BrowserCallResultEvent,
   type BrowserScreenshotImage,
   type BrowserObserverModuleApi,
-} from "./browser-observers.js"
+} from "./browser/observers.js"
 export {
   makeBrowserAdapterLister,
   defaultBrowserAdapterResolution,
   defaultBrowserAdapterIds,
-} from "./browser-adapters.js"
-export type { BrowserAdapterHandle } from "./browser-adapters.js"
+} from "./browser/adapters.js"
+export type { BrowserAdapterHandle } from "./browser/adapters.js"
 export type {
   SandboxProviderResolver,
   SandboxProviderLister,
@@ -1095,7 +1095,7 @@ export {
   getProcessStatsService,
   normalizeCommand,
   trackWorktreeProvision,
-} from "./process-stats.js"
+} from "./host/process-stats.js"
 export type {
   CommandGroupStats,
   HostInfo,
@@ -1109,7 +1109,7 @@ export type {
   ResourceStats,
   SessionResourceStats,
   StatsDetail,
-} from "./process-stats.js"
+} from "./host/process-stats.js"
 export {
   DEFAULT_HOST_LOAD_BUDGET_MS,
   DEFAULT_HOST_LOAD_THRESHOLDS,
@@ -1120,7 +1120,7 @@ export {
   createHostLoadService,
   describeOwner,
   getHostLoadService,
-} from "./host-load.js"
+} from "./host/load.js"
 export type {
   DiskLoad,
   HostLoadCpu,
@@ -1136,7 +1136,7 @@ export type {
   HostSessionRollup,
   HostWarning,
   HostWarningKind,
-} from "./host-load.js"
+} from "./host/load.js"
 export {
   continueInterruptedSessions,
   continueSkipReason,
@@ -1325,8 +1325,8 @@ import { syncDeviceMirror } from "./device-mirror.js"
 import { registerDaemonHealthTools } from "./daemon-health-tools.js"
 import { registerCatalogDiffTool } from "./catalog-diff-tool.js"
 import { registerQuotaStatusTool } from "./quota-status-tool.js"
-import { registerMemoryTools, resolveMemoryCaller } from "./memory-tools.js"
-import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory-stores.js"
+import { registerMemoryTools, resolveMemoryCaller } from "./memory/tools.js"
+import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory/stores.js"
 import { setAppDataPlan, configuredAppStateRoot } from "./app-data-plan.js"
 import { auditAppDataLocations } from "./app-data-location.js"
 import {
@@ -1335,7 +1335,7 @@ import {
   startAppBackupScheduler,
   stopAppBackupScheduler,
 } from "./app-backup.js"
-import { respawnMemoryProjection } from "./memory-digest.js"
+import { respawnMemoryProjection } from "./memory/digest.js"
 import { buildRouteAwareLaunchConfig } from "./launch-config.js"
 import { registerToolHelpTool } from "./tool-help-mcp.js"
 import { TunnelRegistry } from "./tunnel-registry.js"
@@ -7282,4 +7282,4 @@ export {
   type WriteDaemonProcessRecordOptions,
   type ProcessGroupRow,
   type ReapOptions,
-} from "./process-guard.js"
+} from "./host/process-guard.js"

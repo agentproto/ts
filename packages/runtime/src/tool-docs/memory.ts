@@ -1,7 +1,7 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `memory-tools.ts` (every tool claim, write policy), the
+ * Sources: `memory/tools.ts` (every tool claim, write policy), the
  * `@agentproto/memory` package (`files-store.ts` for the store behaviour,
  * `validate.ts` for item validation, `lifecycle.ts` for "in force"),
  * `tool-profiles.ts` (profiles).

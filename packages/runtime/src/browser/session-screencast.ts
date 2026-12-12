@@ -25,8 +25,8 @@
  */
 
 import type { ServerResponse } from "node:http"
-import { loadConfig } from "./config.js"
-import { resolveBrowserProxyImport } from "./browser-proxy.js"
+import { loadConfig } from "../config.js"
+import { resolveBrowserProxyImport } from "./proxy.js"
 
 export const SESSION_SCREENCAST_NO_FRAME_MESSAGE = "No open browser tab for this session."
 

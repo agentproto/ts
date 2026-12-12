@@ -54,7 +54,7 @@ import {
 import { effectiveCallerSessionId } from "./session-owner.js"
 import { SELF_COMMAND_MAX_ARGS, planSelfCommand } from "./session-self-command.js"
 import { HANDOFF_CONTEXT_MODES, HandoffError, performSessionHandoff } from "./session-handoff.js"
-import { SESSION_SCREENCAST_NO_FRAME_MESSAGE, type SessionScreencastReader } from "./session-screencast.js"
+import { SESSION_SCREENCAST_NO_FRAME_MESSAGE, type SessionScreencastReader } from "./browser/session-screencast.js"
 import { checkDrive } from "./drive-gate.js"
 import { registerLineageTools } from "./lineage-tools.js"
 import type { RegisterAgentToolsOptions } from "./agent-tools.js"
@@ -151,7 +151,7 @@ import {
   type SessionOutcomeCompact,
 } from "./session-outcome.js"
 import { outcomeDetailShape } from "./outcome-detail-schema.js"
-import { processTreeRss } from "./process-memory.js"
+import { processTreeRss } from "./host/process-memory.js"
 import {
   applySessionListFilters,
   collapseLineageChains,
@@ -186,8 +186,8 @@ import {
   statsParamSchema,
   withSessionStats,
   type ProcessStatsService,
-} from "./process-stats.js"
-import { getHostLoadService, type HostLoadReport, type HostLoadService } from "./host-load.js"
+} from "./host/process-stats.js"
+import { getHostLoadService, type HostLoadReport, type HostLoadService } from "./host/load.js"
 import {
   planSessionWrapup,
   type SessionWrapupClass,

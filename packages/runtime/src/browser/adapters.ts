@@ -28,7 +28,7 @@ import type {
   BrowserAdapterInfo,
   BrowserAdapterLister,
   BrowserAdapterResolver,
-} from "./browser-tools.js"
+} from "./tools.js"
 
 // ── Handle ────────────────────────────────────────────────────────────────────
 

@@ -13,7 +13,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import type { ProcRow } from "../process-stats.js"
+import type { ProcRow } from "../host/process-stats.js"
 import {
   hiddenRootDescendants,
   selectSessionProcesses,

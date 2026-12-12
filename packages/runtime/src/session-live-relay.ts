@@ -32,7 +32,7 @@ import {
   parseTabs,
   setBounded,
   type OwnedTab,
-} from "./session-screencast.js"
+} from "./browser/session-screencast.js"
 
 export const LIVE_RELAY_NO_STREAM_MESSAGE = "No live browser stream for this session."
 

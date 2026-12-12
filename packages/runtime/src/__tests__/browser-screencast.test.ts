@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest"
-import { buildScreencastConcatList, type ScreencastFrameLike } from "../browser-screencast.js"
+import { buildScreencastConcatList, type ScreencastFrameLike } from "../browser/screencast.js"
 
 const frame = (timestampMs: number, format: "jpeg" | "png" = "jpeg"): ScreencastFrameLike => ({
   data: "AA==",

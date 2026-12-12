@@ -22,7 +22,7 @@
  *     store — never read from the ambient shell env.
  */
 
-import type { SpawnBrowserMode } from "./browser-mount.js"
+import type { SpawnBrowserMode } from "./browser/mount.js"
 import type { Grant } from "@agentproto/policy"
 import type { DelegationGateMode } from "./delegation-gate.js"
 import type { ProfileGateMode } from "./profile-gate.js"

@@ -13,7 +13,7 @@ import { join } from "node:path"
 
 import { commandGuardClassifier } from "../command-guard/classify.js"
 import { HOST_MEM_PRESSURE_LIMITS, hostMemoryParsers } from "../command-guard/memory-probe.js"
-import { parseSwapUsage } from "../host-load.js"
+import { parseSwapUsage } from "../host/load.js"
 
 const c = commandGuardClassifier(fs, path)
 const NO_REPO = tmpdir()

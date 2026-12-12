@@ -16,7 +16,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { startHttpServer } from "../http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
-import { forgetLiveBrowserInstance, setLiveBrowserInstance } from "../browser-tools.js"
+import { forgetLiveBrowserInstance, setLiveBrowserInstance } from "../browser/tools.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 

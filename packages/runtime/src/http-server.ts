@@ -26,17 +26,17 @@ import { agentprotoHome } from "./agentproto-home.js"
 import { execFile } from "node:child_process"
 import "./sentinel-platform.js"
 
-import { buildLabeledStatsReport, createProcessTableSource } from "./process-stats.js"
+import { buildLabeledStatsReport, createProcessTableSource } from "./host/process-stats.js"
 import {
   defaultStopProcessLogPath,
   jsonlLogger,
   MAX_STOP_GRACE_MS,
   stopSessionProcess,
-} from "./host-stop-process.js"
+} from "./host/stop-process.js"
 import { loadConfig } from "./config.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./exposed-tools-policy.js"
-import { getHostLoadService } from "./host-load.js"
-import { defaultBrowserAdapterIds } from "./browser-adapters.js"
+import { getHostLoadService } from "./host/load.js"
+import { defaultBrowserAdapterIds } from "./browser/adapters.js"
 import { randomUUID, randomBytes, timingSafeEqual, createHash } from "node:crypto"
 import {
   GATEWAY_ADVERTISED_VERSIONS,
@@ -102,7 +102,7 @@ import {
   createSessionScreencastReader,
   serveSessionScreencast,
   type SessionScreencastReader,
-} from "./session-screencast.js"
+} from "./browser/session-screencast.js"
 import { createSessionLiveRelay, type SessionLiveRelay } from "./session-live-relay.js"
 import { classifyAttestation, createAttestationLogGate } from "./claude-session-attest-log.js"
 import { retireSession } from "./session-retirement.js"
@@ -144,7 +144,7 @@ import {
   type Principal,
 } from "./permissions.js"
 import { createWorkspaceOfCwd, warnPeerUnverified } from "./workspace-binding.js"
-import type { WorkspaceBrains } from "./workspace-brains.js"
+import type { WorkspaceBrains } from "./memory/workspace-brains.js"
 import type { TunnelRegistry } from "./tunnel-registry.js"
 import { setupTunnelProvider, tunnelLogin, tunnelLoginState } from "./tunnel-adapters.js"
 import { mintSentinelId, type SentinelStore } from "@agentproto/sentinel"
@@ -299,7 +299,7 @@ import {
   forgetLiveBrowserInstance,
   type BrowserAdapterResolver,
   type BrowserAdapterLister,
-} from "./browser-tools.js"
+} from "./browser/tools.js"
 import type {
   OrchestratorScope,
   OrchestratorMcpServerFactory,

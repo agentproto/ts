@@ -14,7 +14,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { createSessionScreencastReader } from "../session-screencast.js"
+import { createSessionScreencastReader } from "../browser/session-screencast.js"
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"

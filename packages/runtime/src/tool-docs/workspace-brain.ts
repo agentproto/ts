@@ -1,7 +1,7 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `brain-tools.ts` (every tool, scope rule, limits),
+ * Sources: `memory/brain-tools.ts` (every tool, scope rule, limits),
  * `docs/cli/verbs/brain.md` (CLI).
  */
 export const workspaceBrainToolDoc = defineToolFamilyDoc({

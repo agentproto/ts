@@ -25,7 +25,7 @@
  * ({@link stopSessionProcess}) takes every effect as an injectable dep.
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { appendFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type { ProcRow } from "./process-stats.js"

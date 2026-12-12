@@ -35,7 +35,7 @@ import {
   type MemoryStore,
 } from "@agentproto/memory"
 
-import { sessionMemoryScope } from "./caller-scope.js"
+import { sessionMemoryScope } from "../caller-scope.js"
 
 /** The host-chosen digest bound, in characters (section 9: "a few thousand"). */
 export const DEFAULT_MEMORY_DIGEST_MAX_CHARS = 4000

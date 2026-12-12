@@ -17,7 +17,7 @@ import {
   type HostInfo,
   type ProcRow,
   type StatsSessionDescriptor,
-} from "../process-stats.js"
+} from "../host/process-stats.js"
 
 const MACOS_PS = `
   1     0     0   9000  0.0 12-03:04:05 /sbin/launchd

@@ -10,8 +10,8 @@
  * names a files root.
  */
 
-import { agentprotoHome, expandHomePath } from "./agentproto-home.js"
-import { loadConfig } from "./config.js"
+import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
+import { loadConfig } from "../config.js"
 import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 import type { MemoryConfig } from "@agentproto/agent"

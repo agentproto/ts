@@ -16,7 +16,7 @@ import {
   parseAgentMemoryBinding,
   resolveMemoryStoreRoot,
   setDefaultMemoryRoot,
-} from "../memory-stores.js"
+} from "../memory/stores.js"
 
 afterEach(() => setDefaultMemoryRoot(undefined))
 

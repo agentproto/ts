@@ -44,7 +44,7 @@ import { adapterDeprecation, conflictingHarnessAlias, patchListResult, resolveHa
 import { CLOUD_ADAPTER_PLACEHOLDER } from "@agentproto/cloud-agent"
 import { stopOutcomeSchema } from "./outcome-detail-schema.js"
 import { parseStopOutcome } from "./session-outcome.js"
-import { statsDetailOf, statsParamSchema, withSessionStats } from "./process-stats.js"
+import { statsDetailOf, statsParamSchema, withSessionStats } from "./host/process-stats.js"
 import {
   checkOperatorLabelStamp,
   checkPromptPolicyEditor,
