@@ -335,6 +335,13 @@ jobs:
           node --test scripts/check-spec-drift.test.mjs
           node scripts/check-spec-drift.mjs
 
+      # Ratchet on packages/runtime/src: flat .ts file count and files over
+      # 1500 lines can only go down (scripts/runtime-freeze-baseline.json).
+      - name: Check runtime freeze
+        run: |
+          node --test scripts/check-runtime-freeze.test.mjs
+          node scripts/check-runtime-freeze.mjs
+
       # This repository is public: no private product or repository name may
       # appear in a tracked file or path outside the temporary file exemptions
       # listed in scripts/private-names.json.
@@ -349,6 +356,15 @@ jobs:
         run: |
           node --test scripts/lib/bundle-owners.test.mjs
           node scripts/check-public-deps.mjs
+
+      # Import-cycle ratchet of packages/runtime/src (TypeScript parser, value
+      # imports only): fails on a new value cycle or a bigger largest cycle
+      # than scripts/runtime-cycles-baseline.json. Also tests the file-move
+      # codemod (scripts/runtime-move.mjs) that keeps that baseline in step.
+      - name: Check runtime import cycles
+        run: |
+          node --test scripts/check-runtime-cycles.test.mjs scripts/runtime-move.test.mjs
+          node scripts/check-runtime-cycles.mjs
 
       # Guard the vendored copy of the AIP JSON Schemas (specs/resources/)
       # against drift from canonical. agentproto/agentproto is public, so CI
@@ -454,7 +470,7 @@ jobs:
       # writes changesets by guessing the package name; --fix corrects an
       # unambiguous scope↔dash near-miss before it lands).
       - name: Run changeset-check tests
-        run: node --test scripts/check-changesets.test.mjs scripts/check-changeset-coverage.test.mjs scripts/list-changed-packages.test.mjs scripts/list-published-changes.test.mjs
+        run: node --test scripts/check-changesets.test.mjs scripts/check-changeset-coverage.test.mjs scripts/list-changed-packages.test.mjs scripts/list-published-changes.test.mjs scripts/changeset-present.test.mjs
 
       # Guards the weekly adapter pin freshness report, including the
       # indeterminate decision when a registry lookup fails.
@@ -794,6 +810,15 @@ jobs:
           node-version: 22
           package-manager-cache: false
 
+      # Type-bypass ratchet (scripts/check-type-bypass.mjs): counts `as unknown
+      # as`, explicit `any` and ts-ignore/expect-error/nocheck in production
+      # source against scripts/type-bypass-baseline.json. Node built-ins only.
+      - name: Check type bypass baseline
+        if: ${{ !cancelled() }}
+        run: |
+          node --test scripts/check-type-bypass.test.mjs
+          node scripts/check-type-bypass.mjs
+
       - name: Check for changeset
         if: ${{ !cancelled() }}
         # Pass the PR title via env, NOT inline `${{ … }}` interpolation into the
@@ -802,46 +827,13 @@ jobs:
         # `agentproto models` failed this step with "command not found", 127).
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          TITLE="$PR_TITLE"
-          if [[ "$TITLE" == chore\(release\):* ]]; then
-            echo "Version Packages PR — no changeset required."
-            exit 0
-          fi
-          # A changeset is only required when a publishable package changed.
-          # PRs that touch only scripts/, .github/, root configs, etc. ship no
-          # npm version bump — mirror the reviewer's rule and skip the gate so
-          # these don't show a (non-blocking but ugly) red check.
-          PKG_CHANGES=$(git diff --name-only origin/main...HEAD -- 'packages/**' 'adapters/**' || true)
-          if [ -z "$PKG_CHANGES" ]; then
-            echo "No @agentproto/* package changes — no changeset required."
-            exit 0
-          fi
-          # A changed path only requires a changeset if it reaches the
-          # published npm surface: private packages (agentproto-vscode,
-          # agentproto-desktop, …) ship via the VS Code Marketplace / platform
-          # installers on their own cadence, not npm, and even within a public
-          # package only paths inside its package.json `files[]` (plus npm's
-          # implicit package.json/README/LICENSE/CHANGELOG, and `src/**` for
-          # any package with a `src/` dir — see the script) land in the
-          # tarball. A docs-only change under a public package's `files[]`
-          # exclusions (e.g. `packages/inference-endpoint/docs/*.md`, PR #690) does
-          # NOT require one; a change to a package-root README/LICENSE (the npm
-          # page only updates on publish) or to shipped source does. The rule is
-          # shared with the reviewer (isPublishAffecting in
-          # scripts/check-changeset-coverage.mjs); see list-published-changes.mjs.
-          PUBLISHABLE_CHANGES=$(echo "$PKG_CHANGES" | node scripts/list-published-changes.mjs)
-          if [ -z "$PUBLISHABLE_CHANGES" ]; then
-            echo "Package changes present ($PKG_CHANGES) but none reach the published npm surface — no changeset required."
-            exit 0
-          fi
-          ADDED=$(git diff --diff-filter=A --name-only origin/main...HEAD -- '.changeset/*.md' \
-            | grep -v '^\.changeset/README\.md$' || true)
-          if [ -z "$ADDED" ]; then
-            echo "Package changes present but no changeset. Run 'pnpm changeset' / 'pnpm changeset:ai', or wait for pr-review to generate one."
-            exit 1
-          fi
-          echo "✓ Changeset present: $ADDED"
+        # The rule lives in scripts/changeset-present.mjs, shared with the
+        # "Changeset present?" status the review job mirrors, so the two can
+        # never disagree on the same commit. A changeset is only required when
+        # a changed path reaches the published npm surface (private packages,
+        # docs outside `files[]` and test-only edits do not; see
+        # list-published-changes.mjs), and it must be ADDED by the branch.
+        run: node scripts/changeset-present.mjs
 
       - name: Every changed package is bumped (coverage)
         if: ${{ !cancelled() }}
@@ -3019,9 +3011,33 @@ jobs:
           }
           rc=0
           post_status "Agentic review" "$STATUS" "$DESCRIPTION" || rc=1
-          # Mirror "Changeset present?" so the merge gate stays green after a
-          # [skip ci] changeset commit (which suppresses the changeset-check job).
-          post_status "Changeset present?" "success" "written by agentic reviewer" || rc=1
+          # Mirror "Changeset present?" on the stamped commit, from the same
+          # rule the pr-checks gate runs (scripts/changeset-present.mjs). It
+          # used to post success unconditionally and read green on a head that
+          # owed a changeset and had none: the changeset is withheld on a red
+          # build, and a bot that rebuilds its branch drops the reviewer's
+          # commit. Only a real answer is posted: red means "owed and missing"
+          # (exit 1), nothing else. When the rule cannot be evaluated here
+          # (the stamped commit is not in this checkout because the head moved
+          # elsewhere, the checked-out head predates the script, or the diff
+          # against origin/main fails: exit 2 or a crash), nothing is posted
+          # for this context and the pr-checks gate stays the only word on it.
+          if ! git cat-file -e "${SHA}^{commit}" 2>/dev/null; then
+            echo "::warning::$SHA is not in this checkout; not mirroring 'Changeset present?'."
+          elif [ ! -f scripts/changeset-present.mjs ]; then
+            echo "::warning::this head predates scripts/changeset-present.mjs; not mirroring 'Changeset present?'."
+          else
+            cs_rc=0
+            CHANGESET_REASON=$(node scripts/changeset-present.mjs --rev "$SHA") || cs_rc=$?
+            echo "Changeset present? (exit $cs_rc) $CHANGESET_REASON"
+            # A commit-status description is capped at 140 characters.
+            CHANGESET_DESC=$(printf '%s' "$CHANGESET_REASON" | tr '\n' ' ' | cut -c1-140)
+            case "$cs_rc" in
+              0) post_status "Changeset present?" "success" "$CHANGESET_DESC" || rc=1 ;;
+              1) post_status "Changeset present?" "failure" "$CHANGESET_DESC" || rc=1 ;;
+              *) echo "::warning::could not evaluate the changeset rule on $SHA (exit $cs_rc); not mirroring 'Changeset present?'." ;;
+            esac
+          fi
           exit $rc
         env:
           # Commit statuses are checks, not authored content — no bot identity
@@ -3034,6 +3050,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           FINAL_HEAD: ${{ steps.finalhead.outputs.sha }}
           REVIEWED_SHA: ${{ needs.pr-review.outputs.headsha__sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
           STATUS: ${{ steps.gate.outputs.status }}
           STATUS_NOTE: ${{ steps.gate.outputs.status_note }}
           DECISION: ${{ steps.gate.outputs.decision }}

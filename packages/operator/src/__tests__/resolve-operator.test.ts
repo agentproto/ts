@@ -418,6 +418,22 @@ describe("chains and unresolvable references", () => {
     expect((await refusal(resolveOperator({ operator }, sources))).code).toBe("autonomy_participation_conflict")
   })
 
+  it("merges behaviors by key, the operator's block winning over a base agent's", async () => {
+    const operator = operatorOf({
+      extends: "parent",
+      behaviors: { "follow-up/v1": { after: "1d" } },
+    })
+    const sources = base({
+      agent: async () =>
+        agentEntry("parent", { behaviors: { "follow-up/v1": { after: "7d" }, "digest/v1": { every: "week" } } }),
+    })
+    const out = await resolveOperator({ operator }, sources)
+    expect((out.agent as { behaviors?: unknown }).behaviors).toEqual({
+      "follow-up/v1": { after: "1d" },
+      "digest/v1": { every: "week" },
+    })
+  })
+
   it("refuses when no model resolves and the host supplies no default", async () => {
     const operator = operatorOf({ model: undefined })
     expect((await refusal(resolveOperator({ operator }, base()))).code).toBe("model_missing")

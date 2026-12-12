@@ -1,5 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import {
   checkJobEnvironment,
@@ -8,6 +11,10 @@ import {
   compareVersions,
   escapePackageName,
   exchangeStatus,
+  excludeWithDependents,
+  filterPackageList,
+  formatExclusionSummary,
+  markPrivate,
   findStoredTokens,
   normalizeRepositoryUrl,
   parsePackageList,
@@ -135,4 +142,116 @@ test('runChecks: an unclear exchange answer is only a warning', async () => {
   assert.deepEqual(res.fatal, [])
   assert.deepEqual(res.perPackage, [])
   assert.equal(res.warnings.length, 1)
+})
+
+/** fakeFetch plus the registry's package document: `doc(name)` is its HTTP status. */
+function registryFetch(doc, exchange, calls = []) {
+  const inner = fakeFetch(exchange, calls)
+  return async (url, init = {}) => {
+    if (url.startsWith('https://registry.npmjs.org/') && !url.includes('/-/npm/v1/oidc/')) {
+      calls.push({ url, init })
+      const status = doc(decodeURIComponent(url.slice('https://registry.npmjs.org/'.length)))
+      return { ok: status < 300, status, json: async () => ({}) }
+    }
+    return inner(url, init)
+  }
+}
+
+test('runChecks --exclude-new-names: a never-published name alone in the batch is left out, not fatal', async () => {
+  // Release runs 48919374252 and 48923994349: @agentproto/accounts was the
+  // only pending package, its exchange answered 404, the run went red.
+  const calls = []
+  const res = await runChecks({
+    env: GOOD_ENV,
+    npmVersion: '11.15.0',
+    npmrcFiles: [],
+    packages: [pkg('@agentproto/accounts')],
+    excludeNewNames: true,
+    fetchImpl: registryFetch(() => 404, () => 404, calls),
+  })
+  assert.deepEqual(res.fatal, [])
+  assert.deepEqual(res.perPackage, [])
+  assert.deepEqual(res.excluded, [{ name: '@agentproto/accounts', version: '1.0.0', blockedBy: null }])
+  assert.ok(!calls.some((c) => c.url.includes('/oidc/token/exchange/')), 'no exchange for an excluded package')
+})
+
+test('runChecks --exclude-new-names: dependents of a new name are left out too, the rest is exchanged and publishes', async () => {
+  const calls = []
+  const packages = [
+    pkg('@agentproto/accounts'),
+    pkg('@agentproto/runtime', { dependencies: { '@agentproto/accounts': 'workspace:*' } }),
+    pkg('@agentproto/cli', { peerDependencies: { '@agentproto/runtime': 'workspace:*' } }),
+    pkg('@agentproto/tools', { devDependencies: { '@agentproto/accounts': 'workspace:*' } }),
+  ]
+  const res = await runChecks({
+    env: GOOD_ENV,
+    npmVersion: '11.15.0',
+    npmrcFiles: [],
+    packages,
+    excludeNewNames: true,
+    fetchImpl: registryFetch((n) => (n === '@agentproto/accounts' ? 404 : 200), (n) => (n === '@agentproto/accounts' ? 404 : 201), calls),
+  })
+  assert.deepEqual(res.fatal, [])
+  assert.deepEqual(res.perPackage, [])
+  assert.deepEqual(res.excluded, [
+    { name: '@agentproto/accounts', version: '1.0.0', blockedBy: null },
+    { name: '@agentproto/cli', version: '1.0.0', blockedBy: '@agentproto/runtime' },
+    { name: '@agentproto/runtime', version: '1.0.0', blockedBy: '@agentproto/accounts' },
+  ])
+  const exchanged = calls.filter((c) => c.url.includes('/oidc/token/exchange/')).map((c) => decodeURIComponent(c.url.split('/package/')[1]))
+  assert.deepEqual(exchanged, ['@agentproto/tools'])
+})
+
+test('runChecks --exclude-new-names: an unclear registry answer keeps the package, a known name refused by npm stays fatal', async () => {
+  const unclear = await runChecks({
+    env: GOOD_ENV, npmVersion: '11.15.0', npmrcFiles: [], packages: [pkg('a')], excludeNewNames: true,
+    fetchImpl: registryFetch(() => 503, () => 201),
+  })
+  assert.deepEqual(unclear, { fatal: [], perPackage: [], warnings: [], excluded: [] })
+  const known = await runChecks({
+    env: GOOD_ENV, npmVersion: '11.15.0', npmrcFiles: [], packages: [pkg('a')], excludeNewNames: true,
+    fetchImpl: registryFetch(() => 200, () => 404),
+  })
+  assert.deepEqual(known.excluded, [])
+  assert.match(known.fatal.join(), /refused the OIDC token for all 1 package/)
+})
+
+test('excludeWithDependents: transitive through dependencies, optional and peer, never devDependencies', () => {
+  const packages = [
+    pkg('n'),
+    pkg('a', { optionalDependencies: { n: '1' } }),
+    pkg('b', { dependencies: { a: '1' } }),
+    pkg('d', { devDependencies: { n: '1' } }),
+  ]
+  assert.deepEqual(excludeWithDependents(packages, new Set(['n'])).map((e) => [e.name, e.blockedBy]), [['a', 'n'], ['b', 'a'], ['n', null]])
+  assert.deepEqual(excludeWithDependents(packages, new Set()), [])
+})
+
+test('filterPackageList drops the excluded name@version lines and keeps the rest', () => {
+  const text = '@agentproto/accounts@0.1.0\n@agentproto/cli@2.0.0\nplain@1.0.0\n'
+  assert.equal(filterPackageList(text, ['@agentproto/accounts', 'plain']), '@agentproto/cli@2.0.0\n')
+})
+
+test('formatExclusionSummary names each package, why, and the commands that unblock it', () => {
+  assert.equal(formatExclusionSummary([]), '')
+  const md = formatExclusionSummary([
+    { name: '@agentproto/accounts', version: '0.1.0', blockedBy: null },
+    { name: '@agentproto/runtime', version: '6.16.0', blockedBy: '@agentproto/accounts' },
+  ])
+  assert.match(md, /`@agentproto\/accounts@0\.1\.0` \| never published on npm/)
+  assert.match(md, /`@agentproto\/runtime@6\.16\.0` \| depends on `@agentproto\/accounts`/)
+  assert.match(md, /npm-trust-setup\.mjs --apply --only @agentproto\/accounts`/)
+  assert.doesNotMatch(md, /--only @agentproto\/runtime/)
+})
+
+test('markPrivate sets private: true on the named packages only', () => {
+  const root = mkdtempSync(join(tmpdir(), 'oidc-mark-'))
+  for (const d of ['a', 'b']) {
+    mkdirSync(join(root, 'packages', d), { recursive: true })
+    writeFileSync(join(root, 'packages', d, 'package.json'), JSON.stringify({ name: d, version: '1.0.0' }))
+  }
+  markPrivate({ root, dirs: new Map([['a', 'packages/a'], ['b', 'packages/b']]), names: ['a'] })
+  assert.equal(JSON.parse(readFileSync(join(root, 'packages/a/package.json'), 'utf8')).private, true)
+  assert.equal(JSON.parse(readFileSync(join(root, 'packages/b/package.json'), 'utf8')).private, undefined)
+  assert.throws(() => markPrivate({ root, dirs: new Map(), names: ['zzz'] }), /not a public workspace package/)
 })

@@ -215,6 +215,15 @@ export interface AgentDefinition {
     registry?: string
   }
   tags?: string[]
+  /**
+   * Per-agent behaviours, keyed by the spec id of the AIP that defines each
+   * one (for example `follow-up/v1`). Each block is validated by that AIP.
+   */
+  behaviors?: {
+    [k: string]: {
+      [k: string]: unknown
+    }
+  }
   metadata?: {
     [k: string]: unknown
   }

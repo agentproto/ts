@@ -44,6 +44,7 @@ type InheritedAgentFields = Partial<
     | "on"
     | "publish"
     | "tags"
+    | "behaviors"
     | "metadata"
   >
 >
@@ -226,6 +227,7 @@ export interface OperatorHandle {
   readonly autonomy?: number
   readonly on?: AgentDefinition["on"]
   readonly publish?: AgentDefinition["publish"]
+  readonly behaviors?: AgentDefinition["behaviors"]
   readonly skills: readonly SkillRef[]
   readonly tools: readonly ToolRef[]
   /** AGENT memory config (legacy `memory.kind` already mapped onto it). */
