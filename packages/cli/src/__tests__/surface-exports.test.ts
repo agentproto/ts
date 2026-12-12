@@ -4,13 +4,19 @@
  * be declared in package.json `exports` and listed in the tsup.surface.config.ts entries,
  * or a consumer importing `@agentproto/cli/<name>` gets nothing.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
 import { describe, expect, it } from "vitest"
 
-import { emitSurfaceTypes } from "../../scripts/emit-surface-types.mjs"
+import {
+  allowedTypeImports,
+  declarationSpecifiers,
+  emitSurfaceTypes,
+  packageName,
+  relativeDeclaration,
+} from "../../scripts/emit-surface-types.mjs"
 import { SURFACE_ENTRIES } from "../surface/entries.js"
 
 const pkg = JSON.parse(
@@ -18,6 +24,7 @@ const pkg = JSON.parse(
 ) as {
   exports: Record<string, unknown>
   dependencies: Record<string, string>
+  peerDependencies?: Record<string, string>
 }
 
 type Mod = Record<string, unknown>
@@ -86,29 +93,48 @@ describe("cli surface subpaths", () => {
     },
   )
 
+  it("declarationSpecifiers reads statements, not comments", () => {
+    const text = [
+      "/**",
+      ' * import nope from "comment-only"',
+      " */",
+      'import { a } from "./a.js"',
+      "export {",
+      "  b,",
+      "  type C,",
+      '} from "@scope/pkg/sub"',
+      'import "side-effect"',
+      'export * from "./star.mjs"',
+      'declare const s: "not-a-specifier"',
+    ].join("\n")
+    expect(declarationSpecifiers(text)).toEqual([
+      "./a.js",
+      "@scope/pkg/sub",
+      "side-effect",
+      "./star.mjs",
+    ])
+  })
+
   it("emitted declarations import nothing a consumer can't resolve", async () => {
     const outDir = mkdtempSync(path.join(tmpdir(), "cli-surface-types-"))
     try {
       const { files } = await emitSurfaceTypes({ outDir })
+      const allowed = allowedTypeImports(pkg)
       for (const name of Object.keys(SURFACE_ENTRIES)) {
         expect(files).toContain(`${name}.d.ts`)
       }
       for (const file of files) {
-        const text = readFileSync(path.join(outDir, file), "utf8")
-        for (const [, spec] of text.matchAll(/(?:from|import)\s+['"]([^'"]+)['"]/g)) {
-          if (spec!.startsWith(".")) {
-            const target = path
-              .resolve(path.dirname(path.join(outDir, file)), spec!)
-              .replace(/\.js$/, ".d.ts")
-            expect(existsSync(target), `${file} -> ${spec}`).toBe(true)
+        const from = path.join(outDir, file)
+        for (const spec of declarationSpecifiers(readFileSync(from, "utf8"))) {
+          if (spec.startsWith(".")) {
+            // Throws when no declaration file exists for the import.
+            const target = relativeDeclaration(from, spec)
+            expect(target.startsWith(outDir), `${file} -> ${spec}`).toBe(true)
           } else {
-            const pkgName = spec!.startsWith("@")
-              ? spec!.split("/").slice(0, 2).join("/")
-              : spec!.split("/")[0]!
             expect(
-              Object.keys(pkg.dependencies),
+              [...allowed],
               `${file} imports ${spec}`,
-            ).toContain(pkgName)
+            ).toContain(packageName(spec))
           }
         }
       }

@@ -12,6 +12,8 @@ import mainConfig from "./tsup.config"
 //   - `dts: false`: tsup's declaration bundler can't inline the runtime and
 //     decision types (its resolver ignores package `exports`), so
 //     scripts/emit-surface-types.mjs writes self-contained declarations next.
+// `dev` (`tsup --watch`) runs only the main pass: after a clean, run `build`
+// once to (re)generate these subpaths and dist/types.
 
 // Same banner, externals and bundling rules as the main pass.
 const main = mainConfig as Options

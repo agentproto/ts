@@ -24,10 +24,32 @@ import { fileURLToPath } from "node:url"
 
 const CLI_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 
-const SPECIFIER_RE = /(?:from|import)\s+['"]([^'"]+)['"]/g
+// Module specifiers of `import`/`export ... from "x"` and side-effect
+// `import "x"` statements. Anchored at line start (multiline), so prose in a
+// comment line (` * import x from "y"`) or a string literal elsewhere doesn't
+// match. Inputs are tsup/tsc declaration output and the re-export-only
+// src/surface modules, which keep each statement keyword at line start.
+const SPECIFIER_RE =
+  /^\s*(?:import|export)\b(?:[^'";]*?\bfrom)?\s*['"]([^'"]+)['"]/gm
+
+/** Module specifiers a declaration or re-export module imports from. */
+export function declarationSpecifiers(text) {
+  return [...text.matchAll(SPECIFIER_RE)].map((m) => m[1])
+}
+
+/**
+ * Packages a published declaration may import: the cli's `dependencies` and
+ * `peerDependencies`. Not `optionalDependencies`, which may be absent.
+ */
+export function allowedTypeImports(cliManifest) {
+  return new Set([
+    ...Object.keys(cliManifest.dependencies ?? {}),
+    ...Object.keys(cliManifest.peerDependencies ?? {}),
+  ])
+}
 
 /** Bare package name of a specifier: `@a/b/c` -> `@a/b`, `zod/v4` -> `zod`. */
-function packageName(specifier) {
+export function packageName(specifier) {
   const parts = specifier.split("/")
   return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]
 }
@@ -45,8 +67,8 @@ async function resolveTypes(specifier) {
   return { pkg, pkgDir, file: path.join(pkgDir, types) }
 }
 
-/** Relative `.js` specifier -> the declaration file next to the importer. */
-function relativeDeclaration(fromFile, specifier) {
+/** Relative `.js`/`.mjs` specifier -> the declaration file next to the importer. */
+export function relativeDeclaration(fromFile, specifier) {
   const base = path.resolve(path.dirname(fromFile), specifier)
   for (const candidate of [
     base.replace(/\.(m?js)$/, (_, ext) => (ext === "mjs" ? ".d.mts" : ".d.ts")),
@@ -65,11 +87,7 @@ function relativeDeclaration(fromFile, specifier) {
 export async function emitSurfaceTypes({ outDir = path.join(CLI_DIR, "dist") } = {}) {
   const SURFACE_ENTRIES = await readEntries()
   const cliManifest = JSON.parse(await readFile(path.join(CLI_DIR, "package.json"), "utf8"))
-  const allowed = new Set([
-    ...Object.keys(cliManifest.dependencies ?? {}),
-    ...Object.keys(cliManifest.peerDependencies ?? {}),
-    ...Object.keys(cliManifest.optionalDependencies ?? {}),
-  ])
+  const allowed = allowedTypeImports(cliManifest)
   const written = new Set()
 
   const copyClosure = async (file, pkgDir, pkg) => {
@@ -81,7 +99,7 @@ export async function emitSurfaceTypes({ outDir = path.join(CLI_DIR, "dist") } =
     await mkdir(path.dirname(target), { recursive: true })
     await copyFile(file, target)
     const source = await readFile(file, "utf8")
-    for (const [, spec] of source.matchAll(SPECIFIER_RE)) {
+    for (const spec of declarationSpecifiers(source)) {
       if (spec.startsWith(".")) {
         await copyClosure(relativeDeclaration(file, spec), pkgDir, pkg)
       } else if (
@@ -99,7 +117,7 @@ export async function emitSurfaceTypes({ outDir = path.join(CLI_DIR, "dist") } =
 
   for (const [name, src] of Object.entries(SURFACE_ENTRIES)) {
     let surface = await readFile(path.join(CLI_DIR, src), "utf8")
-    const specs = [...surface.matchAll(SPECIFIER_RE)].map((m) => m[1])
+    const specs = declarationSpecifiers(surface)
     if (specs.length === 0) throw new Error(`emit-surface-types: ${src} re-exports nothing`)
     for (const spec of specs) {
       const { pkg, pkgDir, file } = await resolveTypes(spec)
@@ -114,11 +132,16 @@ export async function emitSurfaceTypes({ outDir = path.join(CLI_DIR, "dist") } =
   return { files: [...written].sort() }
 }
 
-/** Read the `name -> source` map from src/surface/entries.ts (plain node, no TS loader). */
+/**
+ * Read the `name -> source` map from src/surface/entries.ts (plain node, no TS
+ * loader). Only lines of the form `  name: "src/surface/<file>.ts",` count,
+ * so a comment can't add an entry.
+ */
 async function readEntries() {
   const text = await readFile(path.join(CLI_DIR, "src/surface/entries.ts"), "utf8")
   const SURFACE_ENTRIES = {}
-  for (const [, key, value] of text.matchAll(/"?([\w-]+)"?:\s*"([^"]+)"/g)) {
+  const ENTRY_RE = /^\s+"?([\w-]+)"?:\s*"(src\/surface\/[\w-]+\.ts)",?\s*$/gm
+  for (const [, key, value] of text.matchAll(ENTRY_RE)) {
     SURFACE_ENTRIES[key] = value
   }
   if (Object.keys(SURFACE_ENTRIES).length === 0) {
