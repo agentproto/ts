@@ -7,6 +7,7 @@
 
 import { readFileSync, existsSync } from "node:fs"
 import { builtinModules } from "node:module"
+import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, it, expect } from "vitest"
@@ -341,8 +342,30 @@ describe("purity of the built bundle", () => {
   const isNode = (spec: string): boolean =>
     spec.startsWith("node:") || builtinModules.includes(spec.replace(/\/.*$/, "")) || builtinModules.includes(spec)
 
-  // Needs `pnpm --filter @agentproto/runtime build` first (skipped on an
-  // unbuilt tree; the source-level check below still runs there).
+  it("a fresh bundle of the entry imports no Node builtin and no other package", async () => {
+    // Bundle the entry exactly as the package build would (esbuild, which
+    // tsup depends on), so the guarantee is enforced on an unbuilt tree too.
+    const requireFromHere = createRequire(import.meta.url)
+    const requireFromTsup = createRequire(dirname(requireFromHere.resolve("tsup/package.json")) + "/")
+    // esbuild is not a direct dependency (it ships with tsup), so type just
+    // the slice used here.
+    const esbuild = requireFromTsup("esbuild") as {
+      build(options: Record<string, unknown>): Promise<{ outputFiles: Array<{ text: string }> }>
+    }
+    const result = await esbuild.build({
+      entryPoints: [source],
+      bundle: true,
+      write: false,
+      format: "esm",
+      platform: "node",
+      logLevel: "silent",
+    })
+    expect(result.outputFiles).toHaveLength(1)
+    expect(specifiers(result.outputFiles[0]!.text)).toEqual([])
+  })
+
+  // The shipped artifact too, when the tree is built
+  // (`pnpm --filter @agentproto/runtime build`).
   it.skipIf(!existsSync(built))("the built dist/session-status.mjs imports no Node builtin and no other package", () => {
     const specs = specifiers(readFileSync(built, "utf8"))
     expect(specs.filter(isNode)).toEqual([])

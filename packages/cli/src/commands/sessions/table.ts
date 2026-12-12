@@ -6,6 +6,7 @@
  */
 import { basename } from "node:path"
 import { presenceFor } from "@agentproto/runtime/session-presence"
+import type { SessionStatusInput } from "@agentproto/runtime/session-status"
 import type { SessionDescriptor } from "@agentproto/runtime"
 import { launchedByOf, launchedByText } from "@agentproto/runtime"
 import { humaniseDelta } from "../_daemon-helpers.js"
@@ -202,18 +203,7 @@ export function isStaleRunning(
  *  Empty string for a terminal (non-running) session — the STATUS column shows
  *  the raw `status` word for those instead.
  */
-export type PresenceRenderSession = {
-  status?: string
-  processAlive?: boolean
-  busy?: boolean
-  awaitingInput?: boolean
-  awaitingPermission?: boolean
-  childrenBusy?: number
-  pendingBgTasks?: number
-  lastActivityAt?: string
-  lastOutputAt?: string
-  lastTurnErroredAt?: string
-  exitCode?: number
+export type PresenceRenderSession = SessionStatusInput & {
   /** Worktree-provisioning progress of a `starting` row (daemon-wide
    *  provisioning queue) — see `SessionDescriptor.provisioning`. */
   provisioning?: {
