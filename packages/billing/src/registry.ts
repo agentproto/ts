@@ -20,8 +20,8 @@ import { defaultRailEnv, type SettlementCapabilities, type SettlementProvider } 
 
 export const BILLING_CATALOG: AdapterCatalog = [
   { slug: "stripe", name: "Stripe", description: "Cards and invoices; the reference rail", packageName: "@agentproto/billing-stripe", hint: "payments · subscriptions · refunds" },
-  { slug: "autumn", name: "Autumn", description: "Plans, credits and usage billing on top of Stripe", packageName: "@agentproto/billing-autumn", hint: "plans · credits" },
-  { slug: "lemonsqueezy", name: "Lemon Squeezy", description: "Merchant of record that handles VAT", packageName: "@agentproto/billing-lemonsqueezy", hint: "payments · tax" },
+  { slug: "autumn", name: "Autumn", description: "Plans, credits and usage billing on top of Stripe. Catalog placeholder, no package published yet.", packageName: "@agentproto/billing-autumn", hint: "plans · credits (not yet published)" },
+  { slug: "lemonsqueezy", name: "Lemon Squeezy", description: "Merchant of record that handles VAT. Catalog placeholder, no package published yet.", packageName: "@agentproto/billing-lemonsqueezy", hint: "payments · tax (not yet published)" },
 ]
 
 /** Safe descriptor of a provider. Never carries a credential value. */

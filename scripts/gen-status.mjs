@@ -34,15 +34,13 @@
 import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 
-// Workspace globs from pnpm-workspace.yaml (examples/* currently matches
-// nothing but is part of the contract, so it is honored here as well).
+// Workspace globs from pnpm-workspace.yaml.
 const GLOBS = [
   "packages/*",
   "packages/driver/*",
   "packages/governance/*",
   "packages/agencies/*",
   "adapters/*",
-  "examples/*",
 ];
 
 // Packages with no workspace dependents in this repo -> archived. Verified

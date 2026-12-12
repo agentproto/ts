@@ -4,4 +4,3 @@ packages:
   - "packages/governance/*"
   - "packages/agencies/*"
   - "adapters/*"
-  - "examples/*"
