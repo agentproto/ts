@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, symlinkSync } from "node:fs"
+import { mkdtempSync, readFileSync, mkdirSync, writeFileSync, rmSync, utimesSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -603,5 +603,17 @@ describe("checkWorkspaceTree — broken trees", () => {
       ),
     ).toBe(true)
     rmSync(outside, { recursive: true, force: true })
+  })
+})
+
+describe("checkWorkspaceTree — .sessions is not part of the tree", () => {
+  it("ignores a WORKSPACE.md copy living in a session worktree under .sessions", () => {
+    buildValidTree(root)
+    const copy = join(root, ".sessions", "pm", "wt")
+    mkdirSync(copy, { recursive: true })
+    writeFileSync(join(copy, "WORKSPACE.md"), readFileSync(join(root, "WORKSPACE.md"), "utf8"))
+    const report = checkWorkspaceTree(root)
+    expect(report.nodeCount).toBe(4)
+    expect(report.findings.filter((f) => f.level === "error")).toHaveLength(0)
   })
 })
