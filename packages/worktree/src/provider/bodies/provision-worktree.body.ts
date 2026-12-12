@@ -210,7 +210,7 @@ export const provisionWorktreeBuiltin = implementTool(
         // purging a stale modules dir (2026-10-21 incident); see
         // `nonInteractiveEnv`.
         const result = await execShell(depsCmd, cwd, {
-          env: nonInteractiveEnv(process.env),
+          env: { ...nonInteractiveEnv(process.env, ctx?.env), ...(ctx?.env ?? {}) },
           onOutput,
           ...(runSignal ? { signal: runSignal } : {}),
         })
@@ -257,6 +257,7 @@ export const provisionWorktreeBuiltin = implementTool(
             {
               ...(input.setupLogPath ? { logPath: input.setupLogPath } : {}),
               ...(input.retrySetupOnFailure ? { retryOnFailure: true } : {}),
+              ...(ctx?.env ? { env: ctx.env } : {}),
               onOutput,
               ...(runSignal ? { signal: runSignal } : {}),
             },

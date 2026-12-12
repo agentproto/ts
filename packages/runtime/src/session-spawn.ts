@@ -442,7 +442,7 @@ import {
   resolveGhCount,
   defaultGhCountLogPath,
 } from "./gh-provenance-shim.js"
-import { withCommandGuardEnv } from "./command-guard-shim.js"
+import { commandGuardHookEnv, withCommandGuardEnv } from "./command-guard-shim.js"
 import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "./pr-provenance-skip.js"
 import { prefixPrompt } from "./agent-projection.js"
 import { stripOwner } from "@agentproto/app"
@@ -6810,6 +6810,10 @@ async function spawnAgentSessionOnce(
         ...(spawnWarnings.length ? { warnings: spawnWarnings } : {}),
       })
       const baseCwd = cwd
+      // Setup hooks run with the same command guard PATH as the session.
+      // Resolved before the background task so the provisioner call itself
+      // still starts synchronously with the spawn.
+      const hookEnv = await commandGuardHookEnv(mintedSessionId)
       void (async () => {
         let outcome: Awaited<ReturnType<WorktreeProvisioner>>
         try {
@@ -6831,6 +6835,7 @@ async function spawnAgentSessionOnce(
                 onProgress: progress => registry.reportProvisioning(pendingDesc.id, progress),
                 onOutput: (text, stream) => registry.appendProvisioningOutput(pendingDesc.id, text, stream),
                 ...provisionBoundsOf(worktreeRequest),
+                env: hookEnv,
               }),
           )
         } catch (err) {
@@ -6950,6 +6955,8 @@ async function spawnAgentSessionOnce(
       let outcome: Awaited<ReturnType<WorktreeProvisioner>>
       const provisionCwd = cwd
       try {
+        // Setup hooks run with the same command guard PATH as the session.
+        const hookEnv = await commandGuardHookEnv(mintedSessionId)
         outcome = await trackWorktreeProvision(
           { sessionId: mintedSessionId, cwd: provisionCwd, ...(input.label ? { label: input.label } : {}) },
           () =>
@@ -6968,6 +6975,7 @@ async function spawnAgentSessionOnce(
               ...(parentSessionId ? { callerId: parentSessionId } : {}),
               onProgress: progress => registry.reportProvisioning(mintedSessionId, progress),
               ...provisionBoundsOf(worktreeRequest),
+              env: hookEnv,
             }),
         )
       } catch (err) {

@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest"
-import { mkdtemp, rm, writeFile, readFile, access } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, rm, writeFile, readFile, access } from "node:fs/promises"
+import { delimiter } from "node:path"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { runTool } from "@agentproto/driver"
@@ -210,6 +211,25 @@ describe("worktree.provision through the daemon-wide scheduler (real git, real c
     await expect(provision("broken", `node -e "process.exit(3)"`)).rejects.toThrow(/depsCmd .* failed \(exit 3\)/)
     expect(provisionScheduler.snapshot().running).toBe(0)
     expect(await exists(join(scratch, "broken"))).toBe(true)
+  })
+
+  it("runs depsCmd and the setup hooks with the context env (command guard shims first on PATH)", async () => {
+    // A fake `pnpm` in a "shim" dir records each call and the session id it saw.
+    const shims = join(scratch, "shims")
+    const log = join(scratch, "pnpm.log")
+    await mkdir(shims, { recursive: true })
+    await writeFile(join(shims, "pnpm"), `#!/bin/sh\necho "$* session=$AGENTPROTO_SESSION_ID" >> "${log}"\n`)
+    await chmod(join(shims, "pnpm"), 0o755)
+    await writeFile(join(repoRoot, "agentproto.json"), JSON.stringify({ worktree: { setup: ["pnpm build"] } }))
+    await execGit(repoRoot, ["add", "agentproto.json"])
+    await execGit(repoRoot, ["commit", "-m", "setup hook"])
+    await provision("guarded", "pnpm install", {
+      env: { PATH: [shims, process.env.PATH ?? ""].join(delimiter), AGENTPROTO_SESSION_ID: "sess_hook" },
+    })
+    expect((await readFile(log, "utf8")).trim().split("\n")).toEqual([
+      "install session=sess_hook",
+      "build session=sess_hook",
+    ])
   })
 
   it("an already-aborted signal never starts the install", async () => {

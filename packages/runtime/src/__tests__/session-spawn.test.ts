@@ -4171,6 +4171,23 @@ describe("spawnAgentSession — worktree isolation", () => {
     expect(registry.list()[0]?.worktreeAutoProvisioned).toBeUndefined()
   })
 
+  it("hands the setup hooks the guard hook env (session id; shim PATH when the guard is on), sync and async", async () => {
+    for (const async of [false, true]) {
+      const { registry, deps } = baseDeps()
+      const { provisionWorktree, calls } = spyProvisioner(isolated)
+      const result = await spawnAgentSession(
+        { ...deps, provisionWorktree, resolveWorktreeIsolation: pinMode("on-request") },
+        { adapter: "mock", cwd: ORIGINAL, worktree: { async } },
+      )
+      expect(result.ok).toBe(true)
+      await vi.waitFor(() => expect(calls).toHaveLength(1))
+      const id = registry.list()[0]?.id
+      // vitest.setup.ts turns the guard off, so only the session id rides along;
+      // commandGuardHookEnv's own tests cover the shim PATH.
+      expect(calls[0]?.env).toEqual({ AGENTPROTO_SESSION_ID: id })
+    }
+  })
+
   it("on-request + no field → never touches the provisioner, spawns in place", async () => {
     const { registry, deps } = baseDeps()
     const { provisionWorktree, calls } = spyProvisioner(isolated)
