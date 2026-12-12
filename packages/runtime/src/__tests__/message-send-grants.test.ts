@@ -71,13 +71,60 @@ function isError(result: unknown): boolean {
   return (result as { isError?: boolean }).isError === true
 }
 
-const grantTo = (sessionId: string): Grant => ({
+const grantTo = (scope: string): Grant => ({
   principal: "*",
   effect: "allow",
-  actions: [{ action: "session:message", scope: sessionId }],
+  actions: [{ action: "session:message", scope }],
 })
 
 describe("message_send / message_reply - explicit grants", () => {
+  it.each([false, true])("limits cron alerts to the named sibling (grant enabled: %s)", async enabled => {
+    const registry = createSessionsRegistry({ persist: false })
+    const root = spawnNode(registry, "control")
+    const sibling = (origin: string) => registry.spawnAgent({
+      parentSessionId: root.id,
+      workspaceSlug: "operations",
+      cwd: process.cwd(),
+      agentSession: fakeAgentSession(),
+      adapterSlug: "mock",
+      depth: 1,
+      origin,
+    })
+    const monitor = sibling("cron:health")
+    const orchestrator = sibling("operator")
+    const other = sibling("operator")
+    registry.setOperatorLabel(orchestrator.id, "orchestrator")
+    registry.setOperatorLabel(other.id, "other")
+    vi.spyOn(registry, "enqueuePrompt").mockResolvedValue({ queued: false })
+    const send = vi.spyOn(registry, "sendMessage")
+    const h = await harness({
+      registry,
+      callerSessionId: monitor.id,
+      messagingGrants: enabled ? [grantTo("label:orchestrator")] : [],
+    })
+    try {
+      const alert = (to: string) => h.client.callTool({
+        name: "message_send",
+        arguments: { to, text: "health check failed" },
+      })
+      const refused = await alert("label:other")
+      expect(textOf(refused)).toContain("forbidden_recipient")
+      expect(send).not.toHaveBeenCalled()
+      const delivered = await alert("label:orchestrator")
+      if (!enabled) {
+        expect(textOf(delivered)).toContain("forbidden_recipient")
+        expect(send).not.toHaveBeenCalled()
+        return
+      }
+      expect(JSON.parse(textOf(delivered))).toMatchObject({
+        ok: true, relation: "granted", to: orchestrator.id,
+      })
+      expect(send).toHaveBeenCalledTimes(1)
+    } finally {
+      await h.close()
+    }
+  })
+
   it("admits a refused cross-workspace pair and delivers relation granted", async () => {
     const registry = createSessionsRegistry({ persist: false })
     const brain = spawnNode(registry, "app-orchestrator", "orchestrator-brain-persistent")
