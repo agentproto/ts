@@ -149,10 +149,11 @@ const ACTIVITY_RANK: Record<SessionActivity, number> = {
   stalled: 1,
   "parked-bg": 2,
   working: 3,
-  idle: 4,
-  failed: 5,
-  stopped: 6,
-  done: 7,
+  waiting: 4,
+  idle: 5,
+  failed: 6,
+  stopped: 7,
+  done: 8,
 }
 
 /** Shape a host's raw forwarded sessions into rows, busiest activity first —

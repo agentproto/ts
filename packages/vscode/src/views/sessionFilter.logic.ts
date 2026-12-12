@@ -54,7 +54,7 @@ const STATUS_TO_ACTIVITIES: Record<
   SessionFilterState["status"][number],
   readonly SessionActivity[]
 > = {
-  live: ["working", "idle", "stalled", "parked-bg"],
+  live: ["working", "waiting", "idle", "stalled", "parked-bg"],
   awaiting: ["needs-you"],
   done: ["done"],
   stopped: ["stopped"],
@@ -63,7 +63,7 @@ const STATUS_TO_ACTIVITIES: Record<
 
 function matchesStatus(session: SessionDescriptor, status: readonly SessionFilterState["status"][number][]): boolean {
   if (status.length === 0) return true
-  const activity = activityFor(session) // no `now`: stalled folds into working, which is under "live" anyway
+  const activity = activityFor(session)
   return status.some(s => STATUS_TO_ACTIVITIES[s].includes(activity))
 }
 

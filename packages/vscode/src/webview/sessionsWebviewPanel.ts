@@ -51,6 +51,7 @@ import {
   isValidColorIndex,
   movePinnedId,
   PINNED_GROUP_KEY,
+  safeHttpUrl,
   subtreeRollup,
   summaryTextFor,
   UNASSIGNED_COLOR_CSS,
@@ -64,6 +65,7 @@ import {
   type SessionsWebviewModel,
   type WebviewGroup,
   type WebviewRow,
+  type WebviewWaiting,
   type WebviewWorkspace,
   type WorkspaceColorOverrides,
 } from "./sessionsWebview.logic.js"
@@ -120,6 +122,11 @@ interface RenderRow {
   id: string
   open: boolean
   status: WebviewRow["status"]
+  /** Label for {@link status} — the dot's tooltip, and the chip that tells a
+   *  failed last turn apart from a stall. */
+  statusLabel: string
+  /** "Waiting on …" / "Watched by …" line with its link, when there is one. */
+  waiting: WebviewWaiting | undefined
   name: string
   idMono: string | undefined
   message: string | undefined
@@ -215,6 +222,8 @@ type WebviewToHostMessage =
   | { type: "openDocs" }
   | { type: "copyClaudePrompt" }
   | { type: "open"; id: string }
+  /** A "waiting on" line whose target is an external url. */
+  | { type: "openUrl"; url: string }
   | { type: "filter"; search: string }
   | { type: "lane"; lane: SessionLane }
   | { type: "project"; slug: string | null }
@@ -261,6 +270,8 @@ function toRenderRow(
     id: row.id,
     open: row.id === activeSessionId,
     status: row.status,
+    statusLabel: row.statusLabel,
+    waiting: row.waiting,
     name: row.name,
     idMono: row.idMono,
     message: row.message,
@@ -476,6 +487,12 @@ class SessionsWebviewProvider implements vscode.WebviewViewProvider {
       case "open":
         void this.openSession(msg.id)
         return
+      case "openUrl": {
+        // Re-validate on the host: the webview is not trusted to pick a scheme.
+        const url = safeHttpUrl(msg.url)
+        if (url) void vscode.env.openExternal(vscode.Uri.parse(url))
+        return
+      }
       case "stop":
         void this.runSessionAction(msg.id, "stop")
         return
@@ -1031,8 +1048,13 @@ export function buildHtml(nonce: string, cspSource: string): string {
     /* Awaiting bg — same filled-dot shape as .dot.awaiting, amber instead of
        ochre: distinguishable at a glance from "needs a human" even though the
        row itself sits in the same Quiet section as any other idle session. */
-    .dot.awaiting-bg { background: var(--bg-task); }
+    .dot.bg-unwatched { background: var(--bg-task); }
     .dot.stalled, .dot.failed { background: var(--stalled); }
+    /* A failed last turn: the stalled red, as a ring, so it reads as a sibling
+       of "stalled" (same Attention section) but not the same thing. */
+    .dot.errored-turn { background: transparent; border: 2px solid var(--stalled); }
+    /* Idle but a wake-up is pending: the delegating ring, half-faded. */
+    .dot.waiting-passive { background: transparent; border: 2px solid var(--ws, var(--working)); opacity: 0.6; }
     .dot.parked { background: var(--ws, var(--faint)); opacity: 0.5; }
     .dot.idle, .dot.idle-awaiting, .dot.stopped { background: transparent; border: 1px solid var(--ws, var(--faint)); opacity: 0.7; }
     .dot.done { background: var(--ws, var(--faint)); opacity: 0.55; }
@@ -1079,6 +1101,12 @@ export function buildHtml(nonce: string, cspSource: string): string {
     .msg { color: var(--dim); font-size: 12px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .msg.muted { font-style: italic; opacity: 0.75; }
     .msg.error { color: var(--vscode-errorForeground, var(--stalled)); }
+    /* "Waiting on …" / "Watched by …": one dim line under the message. The
+       link variant is the only part that reacts to the pointer. */
+    .waiting { color: var(--dim); font-size: 11.5px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .waiting .wait-link { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+    .waiting .wait-link:hover, .waiting .wait-link:focus-visible { color: var(--fg); }
+    .waiting .wait-more { opacity: 0.7; margin-left: 4px; }
     .meta-loc { margin-top: 3px; font-size: 11px; color: var(--faint); }
     .meta { display: flex; gap: 8px; margin-top: 1px; align-items: center; font-size: 11px; color: var(--faint); flex-wrap: wrap; }
     .meta .harness { display: inline-flex; align-items: center; gap: 4px; }
@@ -1101,6 +1129,7 @@ export function buildHtml(nonce: string, cspSource: string): string {
     /* Starting chip — a quiet in-line tell on the row itself that the session
        has no agent behind it yet; the pulsing-outline dot alone didn't say it
        in words. Styled like the origin chip but in the working color. */
+    .name .chip-failed-turn { color: var(--stalled); font-weight: 400; font-size: 10.5px; letter-spacing: .04em; border: 1px solid color-mix(in srgb, var(--stalled) 55%, transparent); border-radius: 4px; padding: 0 4px; opacity: 0.9; }
     .name .chip-starting { color: var(--ws, var(--working)); font-weight: 400; font-size: 10.5px; letter-spacing: .04em; border: 1px solid color-mix(in srgb, var(--ws, var(--working)) 55%, transparent); border-radius: 4px; padding: 0 4px; opacity: 0.85; }
     .ctxbar { display: inline-flex; align-items: center; gap: 5px; }
     .ctxbar .track { width: 22px; height: 2px; background: var(--border); position: relative; }
@@ -1306,6 +1335,23 @@ export function buildHtml(nonce: string, cspSource: string): string {
           .catch(function () {});
       }
 
+      // "Waiting on <label> +N" / "Watched by <label>". A session target opens
+      // that session; an http(s) url opens externally; every other target type
+      // stays a plain line whose tooltip lists all the entries.
+      function waitingHTML(r) {
+        var w = r.waiting;
+        if (!w) return '';
+        var text = escapeHtml(w.text);
+        var inner = text;
+        if (w.link && w.link.kind === 'session') {
+          inner = '<span class="wait-link" role="link" tabindex="0" data-wait-session="' + escapeHtml(w.link.sessionId) + '">' + text + '</span>';
+        } else if (w.link && w.link.kind === 'url') {
+          inner = '<span class="wait-link" role="link" tabindex="0" data-wait-url="' + escapeHtml(w.link.url) + '">' + text + '</span>';
+        }
+        var more = w.more > 0 ? '<span class="wait-more">+' + w.more + '</span>' : '';
+        return '<div class="waiting" title="' + escapeHtml(w.tooltip) + '">' + inner + more + '</div>';
+      }
+
       function metaLocHTML(r) {
         if (!r.tag) return '';
         return '<span class="loc"' + (r.tagTitle ? ' title="' + escapeHtml(r.tagTitle) + '"' : '') + '>' + escapeHtml(r.tag) + '</span>';
@@ -1374,8 +1420,8 @@ export function buildHtml(nonce: string, cspSource: string): string {
         var effectiveStatus = isCollapsedRow ? r.subtreeStatus : r.status;
         // Background tasks pending/running color the dot amber — except while
         // the row is already actively working, needs you, or is itself the
-        // dedicated awaiting-bg status (already amber via its own dot class).
-        var hasBgWork = (r.childrenBusy > 0 || r.pendingBgTasks > 0) && effectiveStatus !== 'working' && effectiveStatus !== 'awaiting' && effectiveStatus !== 'awaiting-bg';
+        // dedicated bg-unwatched status (already amber via its own dot class).
+        var hasBgWork = (r.childrenBusy > 0 || r.pendingBgTasks > 0) && effectiveStatus !== 'working' && effectiveStatus !== 'awaiting' && effectiveStatus !== 'bg-unwatched';
         var dotClasses = 'dot ' + effectiveStatus + (effectiveStatus === 'done' && r.unread ? ' unread' : '') + (hasBgWork ? ' bg' : '');
         // Disclosure triangle — only on a row with nested children (a leaf
         // row's rendering is otherwise unchanged). Open or closed by
@@ -1393,6 +1439,7 @@ export function buildHtml(nonce: string, cspSource: string): string {
           (r.status === 'delegating' ? '<span class="deleg" title="Delegating — waiting on ' + r.childrenBusy + ' child' + (r.childrenBusy === 1 ? '' : 'ren') + '">⟳' + r.childrenBusy + '</span>' : '') +
           (r.watcherCount > 0 ? '<span class="eye" title="' + r.watcherCount + ' waiter' + (r.watcherCount === 1 ? '' : 's') + ' attached via the daemon">👁' + r.watcherCount + '</span>' : '') +
           (r.stallTooltip ? '<span class="stall" title="' + escapeHtml(r.stallTooltip) + '">⚠</span>' : '') +
+          (r.status === 'errored-turn' ? '<span class="chip-failed-turn" title="The adapter reported the last turn as failed — the session is idle, not silent">' + escapeHtml(r.statusLabel) + '</span>' : '') +
           (r.status === 'starting' ? '<span class="chip-starting" title="Starting — the process is up but no agent is attached yet">starting</span>' : '') +
           (r.approved ? '<span class="ok">✓</span>' : '') +
           (r.runs ? '<span class="runs">×' + r.runs + '</span>' : '');
@@ -1401,10 +1448,11 @@ export function buildHtml(nonce: string, cspSource: string): string {
         var indent = depth > 0 ? ' style="padding-left:' + (12 + depth * 16) + 'px"' : '';
         var wsStyle = r.workspace ? ' style="--ws:' + escapeHtml(r.workspace.css) + '"' : '';
         return '<div class="' + classes + '"' + indent + (hiddenRow ? ' hidden' : '') + ' data-id="' + escapeHtml(r.id) + '" data-status="' + r.status + '" role="listitem" tabindex="0">' +
-          '<span class="' + dotClasses + '"' + wsStyle + '></span>' +
+          '<span class="' + dotClasses + '"' + wsStyle + ' title="' + escapeHtml(r.statusLabel) + '"></span>' +
           '<div class="mid">' +
             '<div class="name">' + nameLine + '</div>' +
             (r.message ? '<div class="msg' + (r.messageMuted ? ' muted' : '') + (r.messageError ? ' error' : '') + '"' + (r.messageTitle ? ' title="' + escapeHtml(r.messageTitle) + '"' : '') + '>' + escapeHtml(r.message) + '</div>' : '') +
+            waitingHTML(r) +
             (metaLocHTML(r) ? '<div class="meta-loc">' + metaLocHTML(r) + '</div>' : '') +
             '<div class="meta">' + metaHTML(r, depth) + '</div>' +
           '</div>' +
@@ -1717,6 +1765,16 @@ export function buildHtml(nonce: string, cspSource: string): string {
           renderList();
           return;
         }
+        var waitLink = e.target.closest('[data-wait-session],[data-wait-url]');
+        if (waitLink) {
+          e.stopPropagation();
+          if (waitLink.hasAttribute('data-wait-session')) {
+            vscode.postMessage({ type: 'open', id: waitLink.getAttribute('data-wait-session') });
+          } else {
+            vscode.postMessage({ type: 'openUrl', url: waitLink.getAttribute('data-wait-url') });
+          }
+          return;
+        }
         var action = e.target.closest('[data-action]');
         var row = e.target.closest('.row');
         if (action && row) {
@@ -1755,6 +1813,8 @@ export function buildHtml(nonce: string, cspSource: string): string {
         if (head) { e.preventDefault(); head.click(); return; }
         var rowToggle = e.target.closest('[data-row-toggle]');
         if (rowToggle) { e.preventDefault(); rowToggle.click(); return; }
+        var waitLink = e.target.closest('[data-wait-session],[data-wait-url]');
+        if (waitLink) { e.preventDefault(); waitLink.click(); return; }
         var action = e.target.closest('[data-action]');
         if (action) { e.preventDefault(); action.click(); return; }
         var row = e.target.closest('.row');

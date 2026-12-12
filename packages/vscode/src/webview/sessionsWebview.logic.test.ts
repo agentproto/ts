@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 
+import { countSessions } from "@agentproto/runtime/session-status"
+
 import type { SessionSummary, WorkspacesConfig } from "../client/types.js"
 import {
   autoGroupOf,
@@ -203,13 +205,13 @@ describe("subtreeRollup (row disclosure triangle + collapsed-dot rollup)", () =>
 
 describe("defaultExpandedFor (a live subtree is never folded out of sight)", () => {
   it("opens a subtree that holds live work", () => {
-    for (const status of ["working", "starting", "delegating", "awaiting", "stalled"] as const) {
+    for (const status of ["working", "starting", "delegating", "awaiting", "stalled", "errored-turn"] as const) {
       expect(defaultExpandedFor(status)).toBe(true)
     }
   })
 
   it("keeps a quiet or finished subtree folded", () => {
-    for (const status of ["idle", "parked", "awaiting-bg", "failed", "stopped", "done"] as const) {
+    for (const status of ["idle", "parked", "bg-unwatched", "waiting-passive", "idle-awaiting", "failed", "stopped", "done"] as const) {
       expect(defaultExpandedFor(status)).toBe(false)
     }
   })
@@ -277,8 +279,8 @@ describe("webviewRowStatus", () => {
     expect(
       webviewRowStatus(session({ awaitingInput: true, awaitingQuestion: { text: "q?", source: "heuristic" }, childrenBusy: 2 })),
     ).toBe("awaiting")
-    // Parked-without-question outranks the childrenBusy refine too.
-    expect(webviewRowStatus(session({ awaitingInput: true, childrenBusy: 2 }))).toBe("idle-awaiting")
+    // Busy sub-agents outrank a bare awaitingInput: the parent is delegating.
+    expect(webviewRowStatus(session({ awaitingInput: true, childrenBusy: 2 }))).toBe("delegating")
   })
 
   it("refines an idle, supervised session into 'parked'; delegating outranks parked", () => {
@@ -287,11 +289,11 @@ describe("webviewRowStatus", () => {
     expect(webviewRowStatus(session({ busy: false, childrenBusy: 1, watchers: 1 }))).toBe("delegating")
   })
 
-  it("renders a session parked with background tasks pending as its own 'awaiting-bg' status", () => {
+  it("renders a session parked with background tasks pending as its own 'bg-unwatched' status", () => {
     // parked-bg gets its own dedicated row status (drives the dot color and
     // the pulsing bg-tasks dot) even though it shares the Quiet section with
     // plain idle/parked rows.
-    expect(webviewRowStatus(session({ busy: false, pendingBgTasks: 2 }))).toBe("awaiting-bg")
+    expect(webviewRowStatus(session({ busy: false, pendingBgTasks: 2 }))).toBe("bg-unwatched")
     // A busy session with leftover bg tasks is still working.
     expect(webviewRowStatus(session({ busy: true, pendingBgTasks: 2 }))).toBe("working")
     // Absent/zero tolerate the older daemon.
@@ -299,13 +301,12 @@ describe("webviewRowStatus", () => {
     expect(webviewRowStatus(session({ busy: false, pendingBgTasks: 0 }))).toBe("idle")
   })
 
-  it("keeps 'parked' (watcher-idle) and 'awaiting-bg' (bg-task-idle) as distinct statuses", () => {
+  it("keeps 'parked' (watcher-idle) and 'bg-unwatched' (bg-task-idle) as distinct statuses", () => {
     // A supervisor watching an idle session with NO bg tasks is still "parked".
     expect(webviewRowStatus(session({ busy: false, watchers: 1, pendingBgTasks: 0 }))).toBe("parked")
-    // A session with pending bg tasks reads "awaiting-bg" even if also watched —
-    // the bg-task tell outranks the plain watcher tell (ACTIVITY_TO_ROW_STATUS
-    // resolves parked-bg before the idle-only watcher refinement ever runs).
-    expect(webviewRowStatus(session({ busy: false, watchers: 1, pendingBgTasks: 2 }))).toBe("awaiting-bg")
+    // A session with pending bg tasks reads "bg-unwatched" even if also watched —
+    // the bg-task tell outranks the plain watcher tell in the classifier's precedence.
+    expect(webviewRowStatus(session({ busy: false, watchers: 1, pendingBgTasks: 2 }))).toBe("bg-unwatched")
   })
 })
 
@@ -609,9 +610,9 @@ describe("buildSessionsWebviewModel — attention sections", () => {
     const a = rows.find(r => r.id === "a")!
     const b = rows.find(r => r.id === "b")!
     expect(a.pendingBgTasks).toBe(3)
-    // The row status still reflects awaiting-bg (dot color) even though both
+    // The row status still reflects bg-unwatched (dot color) even though both
     // rows now share the same Quiet section.
-    expect(a.status).toBe("awaiting-bg")
+    expect(a.status).toBe("bg-unwatched")
     // Absent field → 0 (older daemon tolerated), so no dot renders.
     expect(b.pendingBgTasks).toBe(0)
   })
@@ -875,7 +876,7 @@ describe("buildSessionsWebviewModel — project rail", () => {
 
   it("lights the ochre awaiting dot only on projects holding an awaiting session", () => {
     const sessions = [
-      session({ id: "a", cwd: "/Code/studio", awaitingInput: true }),
+      session({ id: "a", cwd: "/Code/studio", awaitingInput: true, awaitingQuestion: { text: "q?", source: "heuristic" } }),
       session({ id: "b", cwd: "/Code/other", busy: true }),
     ]
     const model = buildSessionsWebviewModel(sessions, multiConfig, opts())
@@ -1075,7 +1076,9 @@ describe("missionSummaryFor / missionCountsText", () => {
         delegating: 0,
         awaiting: 0,
         "idle-awaiting": 0,
-        "awaiting-bg": 0,
+        "bg-unwatched": 0,
+        "waiting-passive": 0,
+        "errored-turn": 0,
         parked: 0,
         idle: 1,
         stalled: 0,
@@ -1089,7 +1092,7 @@ describe("missionSummaryFor / missionCountsText", () => {
 
   it("is undefined for an empty tree and handles the singular", () => {
     expect(missionSummaryFor([])).toBeUndefined()
-    expect(missionCountsText({ rootId: "r", rootLabel: "x", total: 1, byStatus: { working: 1, starting: 0, delegating: 0, awaiting: 0, "idle-awaiting": 0, "awaiting-bg": 0, parked: 0, idle: 0, stalled: 0, failed: 0, stopped: 0, done: 0 } })).toBe(
+    expect(missionCountsText({ rootId: "r", rootLabel: "x", total: 1, byStatus: { working: 1, starting: 0, delegating: 0, "waiting-passive": 0, awaiting: 0, "idle-awaiting": 0, "bg-unwatched": 0, parked: 0, idle: 0, stalled: 0, "errored-turn": 0, failed: 0, stopped: 0, done: 0 } })).toBe(
       "1 session · 1 running",
     )
   })
@@ -1107,7 +1110,9 @@ describe("buildFocusViewModel / focusable", () => {
     expect(focus.rows.map(r => r.id)).toEqual(["sup", "exec-live", "exec-done"])
     expect(focus.rows.map(r => r.depth)).toEqual([0, 1, 1])
     expect(focus.summary.rootId).toBe("sup")
-    expect(focus.countsText).toBe("3 sessions · 1 running · 1 idle · 1 done")
+    // An older daemon omits childrenBusy: it is derived from the loaded lineage, so
+    // the supervisor reads as delegating to its one busy child.
+    expect(focus.countsText).toBe("3 sessions · 1 running · 1 delegating · 1 done")
     // An unknown root yields undefined, not a throw.
     expect(buildFocusViewModel(sessions, studioConfig, opts(), "nope")).toBeUndefined()
   })
@@ -1129,7 +1134,7 @@ describe("buildFocusViewModel / focusable", () => {
 })
 
 describe("summaryTextFor", () => {
-  const base = { lane: "agents" as const, rail: [], laneCounts: { agents: 0, auto: 0 }, groups: [] }
+  const base = { lane: "agents" as const, rail: [], laneCounts: { agents: 0, auto: 0 }, groups: [], counts: countSessions([]) }
   it("reports loaded-of-server-total when unfiltered", () => {
     expect(summaryTextFor({ ...base, shownCount: 0, loadedCount: 50, serverTotal: 283 }, false)).toBe("50 of 283 loaded")
   })

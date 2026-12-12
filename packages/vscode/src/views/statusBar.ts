@@ -20,6 +20,7 @@
 import * as vscode from "vscode"
 
 import type { SessionStore } from "../services/sessionStore.js"
+import { resolveAttentionDelaySec, DEFAULT_ATTENTION_DELAY_SEC } from "@agentproto/runtime/session-presence"
 import { TREE_REPAINT_INTERVAL_MS } from "./sessionsTree.logic.js"
 import {
   buildStatusText,
@@ -55,13 +56,23 @@ export function registerStatusBar(ctx: vscode.ExtensionContext, store: SessionSt
   )
   item.command = "agentproto.showHealth"
 
+  // Same grace window as the tree and the panel (config
+  // `sessions.attentionDelaySec`), resolved once.
+  let attentionDelaySec = DEFAULT_ATTENTION_DELAY_SEC
+  void resolveAttentionDelaySec().then(v => {
+    if (v !== attentionDelaySec) {
+      attentionDelaySec = v
+      update()
+    }
+  })
+
   const update = (): void => {
     const sessions = store.sessions
     if (sessions.length === 0 && !store.healthy) {
       item.hide()
       return
     }
-    const summary = summarizeLive(sessions, Date.now())
+    const summary = summarizeLive(sessions, Date.now(), attentionDelaySec)
     item.text = `$(${statusBarIcon(summary)}) ${buildStatusText(summary)}`
     item.tooltip = buildTooltip(summary)
     item.show()

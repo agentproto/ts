@@ -37,6 +37,14 @@ import {
   type TreeNode,
 } from "./sessionsTree.logic.js"
 
+/** Blocked on the human with something to answer: only a flagged turn that
+ *  carries a question reads as needs-you; a bare `awaitingInput` is a calm,
+ *  parked session (the shared classifier's `idle-awaiting`). */
+const ASKING = {
+  awaitingInput: true,
+  awaitingQuestion: { text: "proceed?", source: "heuristic" as const },
+} satisfies Partial<SessionDescriptor>
+
 function session(over: Partial<SessionDescriptor> = {}): SessionDescriptor {
   return {
     id: "s1",
@@ -383,11 +391,48 @@ describe("subagents nest under their spawner", () => {
   })
 })
 
+const NOW_WAIT = Date.parse("2026-01-02T00:00:00Z")
+
+describe("tooltipFieldsFor — passive waits", () => {
+  it("lists what the session waits on, and who watches a parked one", () => {
+    const waits = tooltipFieldsFor(
+      session({ waitingOn: [{ kind: "watch", label: "PR #9" }, { kind: "inbox" }] }),
+    )
+    expect(waits).toContainEqual({ label: "waiting on", value: "PR #9; inbox" })
+    const watched = tooltipFieldsFor(
+      session({ watchers: 1, watcherDetails: [{ watcherLabel: "supervisor", event: "turn-end", since: "2026-01-01T00:00:00Z" }] }),
+    )
+    expect(watched).toContainEqual({ label: "watched by", value: "supervisor" })
+  })
+})
+
+describe("fine status projections", () => {
+  it("projects waiting rows onto the waiting activity, with the dashed icon", () => {
+    expect(activityFor(session({ childrenBusy: 1 }), NOW_WAIT)).toBe("waiting")
+    expect(activityFor(session({ watchers: 1 }), NOW_WAIT)).toBe("waiting")
+    expect(iconForSession(session({ watchers: 1 }), NOW_WAIT)).toEqual({ id: "circle-dashed" })
+  })
+
+  it("rolls a collapsed subtree up by the shared rank: working below beats waiting above", () => {
+    const parent: SessionNode = {
+      session: session({ id: "p", childrenBusy: 1 }),
+      children: [{ session: session({ id: "c", busy: true, lastActivityAt: new Date(NOW_WAIT - 1000).toISOString() }), children: [] }],
+    }
+    expect(subtreeBusiestActivity(parent, NOW_WAIT)).toBe("working")
+  })
+
+  it("keeps a last-turn failure on the stalled activity (the webview row labels it apart)", () => {
+    expect(activityFor(session({ lastTurnErroredAt: "2026-01-01T00:05:00Z" }), NOW_WAIT)).toBe("stalled")
+  })
+})
+
 describe("activityFor", () => {
   it("names what a session is doing, not whether its process is up", () => {
     expect(activityFor(session())).toBe("idle")
     expect(activityFor(session({ busy: true }))).toBe("working")
-    expect(activityFor(session({ awaitingInput: true }))).toBe("needs-you")
+    expect(activityFor(session(ASKING))).toBe("needs-you")
+    // A bare awaitingInput has nothing to answer: it reads as parked, not blocked.
+    expect(activityFor(session({ awaitingInput: true }))).toBe("idle")
     expect(activityFor(session({ awaitingPermission: true }))).toBe("needs-you")
     expect(activityFor(session({ status: "exited", exitCode: 0 }))).toBe("done")
     expect(activityFor(session({ status: "error" }))).toBe("failed")
@@ -442,7 +487,7 @@ describe("activityFor", () => {
   })
 
   it("ranks what needs a human above everything else", () => {
-    expect(activityFor(session({ busy: true, awaitingInput: true }))).toBe("needs-you")
+    expect(activityFor(session({ busy: true, ...ASKING }))).toBe("needs-you")
   })
 
   it("an alive, idle session with background tasks pending reads as parked-bg", () => {
@@ -459,7 +504,7 @@ describe("activityFor", () => {
     // A starting session hasn't finished a turn yet either.
     expect(activityFor(session({ status: "starting", pendingBgTasks: 1 }))).toBe("working")
     // needs-you outranks parked-bg too.
-    expect(activityFor(session({ awaitingInput: true, pendingBgTasks: 1 }))).toBe("needs-you")
+    expect(activityFor(session({ ...ASKING, pendingBgTasks: 1 }))).toBe("needs-you")
   })
 
   it("parked-bg tolerates the field's absence (older daemon) and zero", () => {
@@ -488,7 +533,7 @@ describe("activityFor", () => {
 
   it("needs-you and mid-turn stall both outrank a stale turn-error marker", () => {
     expect(
-      activityFor(session({ awaitingInput: true, lastTurnErroredAt: "2026-01-01T00:05:00Z" })),
+      activityFor(session({ ...ASKING, lastTurnErroredAt: "2026-01-01T00:05:00Z" })),
     ).toBe("needs-you")
   })
 
@@ -576,7 +621,7 @@ describe("iconFor", () => {
     expect(iconFor(session({ busy: true }), undefined, true)).toEqual({ id: "loading~spin" })
     expect(iconFor(session({ status: "error" }), undefined, true)).toEqual({ id: "error", color: "error" })
     expect(iconFor(session({ status: "exited", exitCode: 0 }), undefined, false)).toEqual({ id: "check" })
-    expect(iconFor(session({ awaitingInput: true }), undefined, false)).toEqual({
+    expect(iconFor(session(ASKING), undefined, false)).toEqual({
       id: "question",
       color: "warning",
     })
@@ -601,9 +646,9 @@ describe("iconFor", () => {
   it("keeps failure and attention loud", () => {
     expect(iconFor(session({ status: "error" }))).toEqual({ id: "error", color: "error" })
     expect(iconFor(session({ status: "exited", exitCode: 1 }))).toEqual({ id: "error", color: "error" })
-    expect(iconFor(session({ awaitingInput: true }))).toEqual({ id: "question", color: "warning" })
+    expect(iconFor(session(ASKING))).toEqual({ id: "question", color: "warning" })
     expect(iconFor(session({ awaitingPermission: true }))).toEqual({ id: "question", color: "warning" })
-    expect(iconFor(session({ busy: true, awaitingInput: true }))).toEqual({
+    expect(iconFor(session({ busy: true, ...ASKING }))).toEqual({
       id: "question",
       color: "warning",
     })
@@ -663,9 +708,10 @@ describe("iconForSession — the shared classifier drives the tree row icon", ()
     ).toEqual({ id: "circle-dashed" })
   })
 
-  it("keeps the resting icon for pendingBgTasks alone (no wake-up path, so not tending)", () => {
+  it("shows the amber clock for pendingBgTasks alone: quiet, but with its own tell (no wake-up path, so not tending)", () => {
     expect(iconForSession(session({ busy: false, pendingBgTasks: 1 }), NOW)).toEqual({
-      id: "circle-outline",
+      id: "clock",
+      color: "warning",
     })
   })
 
@@ -1220,8 +1266,8 @@ describe("stall detection", () => {
 
   it("swaps the spinner for a warning — the spinner claiming a wedged session works IS the bug", () => {
     expect(iconFor(stuck(), now)).toEqual({ id: "warning", color: "warning" })
-    // Without `now`, behavior is unchanged for existing call sites.
-    expect(iconFor(stuck())).toEqual({ id: "loading~spin" })
+    // Without `now` the wall clock applies: the fixture went quiet long ago.
+    expect(iconFor(stuck())).toEqual({ id: "warning", color: "warning" })
     // A healthy busy session still spins.
     expect(iconFor(stuck({ lastActivityAt: new Date(now - 1_000).toISOString() }), now)).toEqual({
       id: "loading~spin",
@@ -1229,7 +1275,7 @@ describe("stall detection", () => {
   })
 
   it("awaiting-input still outranks a stall — it needs the user, not a diagnosis", () => {
-    expect(iconFor(stuck({ awaitingInput: true }), now)).toEqual({ id: "question", color: "warning" })
+    expect(iconFor(stuck(ASKING), now)).toEqual({ id: "question", color: "warning" })
   })
 })
 

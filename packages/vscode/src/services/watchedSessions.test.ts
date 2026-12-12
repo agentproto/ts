@@ -76,7 +76,7 @@ describe("WatchedSessions — store wiring", () => {
   it("toasts an unwatched session entering needs-you on the first poll", () => {
     warningSpy.mockClear()
     const svc = new WatchedSessions(mementoHarness())
-    const store = fakeStore([session("s1", { awaitingInput: true })])
+    const store = fakeStore([session("s1", { awaitingInput: true, awaitingQuestion: { text: "proceed?", source: "heuristic" } })])
     svc.attach(store.fake)
 
     store.fire()
@@ -113,7 +113,7 @@ describe("WatchedSessions — store wiring", () => {
     svc.attach(store.fake)
 
     store.fire() // establish { s1: working }
-    store.setSessions(session("s1", { awaitingInput: true }))
+    store.setSessions(session("s1", { awaitingInput: true, awaitingQuestion: { text: "proceed?", source: "heuristic" } }))
     store.fire() // working → needs-you
 
     expect(activityWrites(memento.writes).length).toBe(2)

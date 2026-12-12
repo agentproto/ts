@@ -7,14 +7,18 @@
  * DESIGN B — "Attention-first sections" (validated 2026-08-07). The seven
  * status tabs are gone: status is no longer a control the operator drives, it
  * is the SORT ORDER the list organizes itself into. Every session falls into
- * exactly one of five fixed-priority sections —
- *   Needs you → Running → Attention → Quiet → Earlier
- * — keyed off the tree's canonical `activityFor` classifier, so the webview
- * never disagrees with the tree about what a session IS. A session that ended
- * its turn with background tasks still outstanding ("awaiting-bg") folds into
- * Quiet with the rest of the idle sessions — one list, no section of its own
- * — told apart only by its own amber dot (`.dot.awaiting-bg`) and a small
- * pulsing dot after its cost tag.
+ * exactly one of seven fixed-priority sections —
+ *   Needs you → Running → Waiting → Attention → Failed → Quiet → Earlier
+ * — keyed off the shared classifier (`fineStatusFor` in
+ * `@agentproto/runtime/session-status`), the same source the tree icon, the
+ * status bar and the status filter read, so the webview never disagrees with
+ * them about what a session IS. A parent delegating to busy sub-agents, a
+ * session with a pending wake-up and a session a supervisor is watching sit in
+ * Waiting. A session that ended its turn with background tasks still
+ * outstanding and no wake-up path ("bg-unwatched") folds into Quiet with the
+ * rest of the idle sessions, told apart only by its own amber dot
+ * (`.dot.bg-unwatched`) and a small pulsing dot after its cost tag. The
+ * section counts come from the shared `countSessions`.
  *
  * Navigation collapses to two axes only, both reusing logic that already
  * exists (NO daemon changes):
@@ -59,20 +63,27 @@ import {
 } from "../views/sessionFilter.logic.js"
 import {
   ACTIVITY_ROW_MAX,
-  activityFor,
   collapseResumeChains,
   compareSessions,
   contextPercent,
+  fineStatusOf,
   formatDuration,
   isolationLabelFor,
   labelFor,
   relativeTime,
-  type SessionActivity,
 } from "../views/sessionsTree.logic.js"
 import {
-  inAttentionGrace,
   DEFAULT_ATTENTION_DELAY_SEC,
-} from "@agentproto/runtime/session-presence"
+  FINE_STATUS_RANK,
+  SESSION_SECTION_ORDER,
+  busierFineStatus,
+  countSessions,
+  deriveChildrenBusy,
+  sectionOf,
+  type SessionCounts,
+  type SessionFineStatus,
+  type SessionSection,
+} from "@agentproto/runtime/session-status"
 
 /**
  * Cost as the row's trailing money tag, e.g. "$1.24" — undefined (renders
@@ -145,69 +156,55 @@ export function previewTextFor(session: Pick<SessionSummary, "activitySummary">)
 }
 
 /**
- * The row's status dot — driven directly by the tree's `activityFor`
- * classifier. Each activity gets its own CSS class; only `working` rows pulse
- * (moss), `awaiting` rows take the ochre accent, and `awaiting-bg` rows take
- * the amber bg-task accent — the two signals allowed to catch the eye, kept
- * visually distinct from each other (same dot shape, different color) so
- * "needs a human" and "needs a re-prompt because its own bg work parked it"
- * never read as the same thing.
+ * The row's status: the shared classifier's fine status, unchanged. Each
+ * status gets its own CSS class on the dot; only `working` rows pulse (moss),
+ * `awaiting` rows take the ochre accent, and `bg-unwatched` rows take the amber
+ * bg-task accent — the two signals allowed to catch the eye, kept visually
+ * distinct from each other (same dot shape, different color) so "needs a
+ * human" and "needs a re-prompt because its own bg work parked it" never read
+ * as the same thing.
  */
-export type WebviewRowStatus =
-  | "working"
-  | "starting" // status "starting" — process is up but no agent behind it yet; in motion, not busy
-  | "delegating" // idle itself, but its subtree is mid-turn (#session-visibility)
-  | "awaiting"
-  | "idle-awaiting" // awaitingInput flagged but NO question derived — parked, nothing to answer
-  | "awaiting-bg" // ended its turn with background tasks still pending — a silent dead end unless re-prompted
-  | "parked" // idle + a supervisor is waiting on it — will be re-prompted
-  | "idle"
-  | "stalled"
-  | "failed"
-  | "stopped"
-  | "done"
+export type WebviewRowStatus = SessionFineStatus
 
-const ACTIVITY_TO_ROW_STATUS: Readonly<Record<SessionActivity, WebviewRowStatus>> = {
-  "needs-you": "awaiting",
-  working: "working",
-  idle: "idle",
+/** Every fine status, in the classifier's own rank table (one list, no copy). */
+const ALL_ROW_STATUSES = Object.keys(FINE_STATUS_RANK) as readonly WebviewRowStatus[]
+
+/**
+ * Busiest-first rank, used to roll a collapsed parent up to the busiest state
+ * in its subtree and to sort within a section. The shared table, not a copy.
+ */
+export const ROW_STATUS_RANK: Readonly<Record<WebviewRowStatus, number>> = FINE_STATUS_RANK
+
+/** The busier of two row states (ties keep the first) — the subtree-rollup op. */
+export const busierRowStatus: (a: WebviewRowStatus, b: WebviewRowStatus) => WebviewRowStatus = busierFineStatus
+
+/**
+ * Short human label per status — the mission header's count words and the
+ * row's own status tooltip. `errored-turn` reads "last turn failed", apart from
+ * `stalled`: both sit in Attention, but one is a silent turn and the other a
+ * failed one, and the fix differs.
+ */
+export const ROW_STATUS_LABELS: Readonly<Record<WebviewRowStatus, string>> = {
+  working: "running",
+  starting: "starting",
+  delegating: "delegating",
+  "waiting-passive": "waiting",
+  awaiting: "needs you",
+  "idle-awaiting": "waiting for next prompt",
   stalled: "stalled",
-  "parked-bg": "awaiting-bg",
+  "errored-turn": "last turn failed",
+  "bg-unwatched": "bg pending",
+  parked: "watched",
+  idle: "idle",
   failed: "failed",
   stopped: "stopped",
   done: "done",
 }
 
 /**
- * Busiest-first rank for the visibility states (#session-visibility), used to
- * roll a collapsed parent up to the busiest state in its subtree and to sort
- * within a section. Precedence: working > starting > delegating > awaiting >
- * stalled > awaiting-bg > parked > idle > terminal.
- */
-export const ROW_STATUS_RANK: Readonly<Record<WebviewRowStatus, number>> = {
-  working: 10,
-  starting: 9,
-  delegating: 8,
-  awaiting: 7,
-  "idle-awaiting": 7,
-  stalled: 6,
-  "awaiting-bg": 5,
-  parked: 4,
-  idle: 3,
-  failed: 2,
-  stopped: 1,
-  done: 0,
-}
-
-/** The busier of two row states (ties keep the first) — the subtree-rollup op. */
-export function busierRowStatus(a: WebviewRowStatus, b: WebviewRowStatus): WebviewRowStatus {
-  return ROW_STATUS_RANK[b] > ROW_STATUS_RANK[a] ? b : a
-}
-
-/**
  * Subtree states that mean "something is happening down there" — a parent
  * holding one of these must NOT hide it behind a collapsed triangle on first
- * paint. `parked`/`awaiting-bg`/`idle` and the terminal states stay folded:
+ * paint. `parked`/`bg-unwatched`/`idle` and the terminal states stay folded:
  * they're the bulk, and nothing in them is moving.
  */
 const LIVE_SUBTREE_STATUSES: readonly WebviewRowStatus[] = [
@@ -216,6 +213,7 @@ const LIVE_SUBTREE_STATUSES: readonly WebviewRowStatus[] = [
   "delegating",
   "awaiting",
   "stalled",
+  "errored-turn",
 ]
 
 /**
@@ -233,48 +231,129 @@ export function defaultExpandedFor(subtreeStatus: WebviewRowStatus): boolean {
 }
 
 /**
- * The row's presented status. Starts from the shared `activityFor` (which
- * already resolves "ended its turn with bg tasks still pending" to its own
- * `awaiting-bg` row status — see {@link ACTIVITY_TO_ROW_STATUS}), then refines
- * a genuinely-idle (alive, quiet, not-awaiting, no bg tasks) session into
- * "delegating" (its subtree is mid-turn) or "parked" (a supervisor is waiting
- * on it). A `status === "starting"` session the classifier folds into
- * `working` refines to "starting" — in motion, but no agent behind it yet, so
- * it must not read as a busy session. These refine ONLY `idle`/`working` —
- * never override awaiting/awaiting-bg/terminal — so the precedence busy >
- * starting > delegating > awaiting > stalled > awaiting-bg > parked > quiet
- * holds.
+ * The row's presented status: the shared classifier's fine status
+ * (`fineStatusFor`), with this panel's clock and grace window threaded in. The
+ * same call feeds the tree icon, the status bar, the filter and the watched-
+ * session toasts, so the dot a row paints and the glyph the tree paints for the
+ * same session cannot disagree.
  */
 export function webviewRowStatus(
   session: SessionSummary,
   now?: number,
   attentionDelaySec?: number,
 ): WebviewRowStatus {
-  const base = ACTIVITY_TO_ROW_STATUS[activityFor(session, now)]
-  // `awaitingInput` with NO question: nothing to answer — split out of the
-  // alarming `awaiting` status into its own calm one (`idle-awaiting`, the
-  // idle dot + "waiting for next prompt" label), mirroring the tree's
-  // isIdleAwaiting handling. A real question (or a parked permission) keeps
-  // `awaiting`.
-  if (base === "awaiting" && session.awaitingInput === true && !session.awaitingQuestion) {
-    return "idle-awaiting"
+  return fineStatusOf(session, now, attentionDelaySec)
+}
+
+// ─── Waiting-on display ─────────────────────────────────────────────────────
+
+/** Where a "waiting on" / "watched by" line leads when clicked. Only a session
+ *  (open it) or an http(s) url (open externally) is navigable here; every other
+ *  target type is tooltip-only for now. */
+export type WaitLink = { kind: "session"; sessionId: string } | { kind: "url"; url: string }
+
+/** What a row shows when it waits on something, or is watched by someone. */
+export interface WebviewWaiting {
+  /** "Waiting on <first entry label>" or "Watched by <watcher>". */
+  text: string
+  /** How many further entries the line elides ("+N"); 0 when there are none. */
+  more: number
+  /** Every entry, one per line, for the hover tooltip. */
+  tooltip: string
+  /** Link for the FIRST entry, when its target is navigable. */
+  link: WaitLink | undefined
+}
+
+const WAIT_KIND_FALLBACK_LABEL: Readonly<Record<NonNullable<SessionSummary["waitingOn"]>[number]["kind"], string>> = {
+  subagent: "a sub-agent",
+  "background-task": "a background task",
+  follow: "a followed session",
+  watch: "a watch",
+  schedule: "a scheduled prompt",
+  approval: "an approval",
+  inbox: "inbox",
+  restart: "a restart",
+  supervisor: "a supervisor",
+}
+
+const WAIT_LABEL_MAX = 60
+
+function clampLabel(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim()
+  return flat.length > WAIT_LABEL_MAX ? `${flat.slice(0, WAIT_LABEL_MAX - 1)}…` : flat
+}
+
+/** An http(s) url, or undefined: a `javascript:` or `file:` target must never
+ *  become a link. */
+export function safeHttpUrl(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  try {
+    const u = new URL(raw)
+    return u.protocol === "http:" || u.protocol === "https:" ? u.toString() : undefined
+  } catch {
+    return undefined
   }
-  if (base === "idle") {
-    // A session that JUST finished a turn is still "running" — it must not
-    // sink into the Quiet section the instant it answers. The shared presence
-    // classifier's grace window (default 60s, config `sessions.attentionDelaySec`)
-    // anchors this; any new event resets it by moving lastActivityAt forward.
-    if (inAttentionGrace(session, { now, attentionDelaySec: attentionDelaySec ?? DEFAULT_ATTENTION_DELAY_SEC })) {
-      return "working"
+}
+
+function linkForTarget(
+  target: { type: string; id: string; url?: string } | undefined,
+): WaitLink | undefined {
+  if (!target) return undefined
+  if (target.type === "session" && target.id) return { kind: "session", sessionId: target.id }
+  if (target.type === "url") {
+    const url = safeHttpUrl(target.url ?? target.id)
+    return url ? { kind: "url", url } : undefined
+  }
+  return undefined
+}
+
+const TERMINAL_ROW_STATUSES: ReadonlySet<WebviewRowStatus> = new Set(["failed", "stopped", "done"])
+
+/**
+ * The "Waiting on …" / "Watched by …" line for a row, or undefined when there
+ * is nothing to say. `waitingOn` (filled by newer daemons; treated as optional)
+ * wins: its first entry's label, "+N" for the rest, and a link when the first
+ * entry's `target.type` is `session` (open it) or `url` (open externally). A
+ * `parked` row with no `waitingOn` reads "Watched by <watcherLabel>" from
+ * `watcherDetails`, linked to the watching session when it has an id. Ended
+ * rows show neither.
+ */
+export function waitingDisplayFor(
+  session: Pick<SessionSummary, "waitingOn" | "watcherDetails" | "watchers">,
+  status?: WebviewRowStatus,
+): WebviewWaiting | undefined {
+  if (status !== undefined && TERMINAL_ROW_STATUSES.has(status)) return undefined
+  const entries = session.waitingOn ?? []
+  if (entries.length > 0) {
+    const first = entries[0]!
+    const label = (e: (typeof entries)[number]): string =>
+      clampLabel(e.label ?? "") || WAIT_KIND_FALLBACK_LABEL[e.kind] || e.kind
+    const tooltip = entries
+      .map(e => `${label(e)} (${e.kind}${e.until ? `, until ${e.until}` : ""})`)
+      .join("\n")
+    return {
+      text: `Waiting on ${label(first)}`,
+      more: entries.length - 1,
+      tooltip,
+      link: linkForTarget(first.target),
     }
-    if ((session.childrenBusy ?? 0) > 0) return "delegating"
-    if ((session.watchers ?? 0) > 0) return "parked"
   }
-  // A session whose daemon status is still "starting" folds into `working`
-  // upstream (coming up IS in motion), but it has no agent behind it yet —
-  // present it as its own state rather than a busy one.
-  if (base === "working" && session.status === "starting") return "starting"
-  return base
+  if (status === undefined || status === "parked") {
+    const details = session.watcherDetails ?? []
+    const total = Math.max(details.length, session.watchers ?? 0)
+    if (total === 0) return undefined
+    const first = details[0]
+    const name = first?.watcherLabel ? clampLabel(first.watcherLabel) : ""
+    return {
+      text: name ? `Watched by ${name}` : "Watched",
+      more: total - 1,
+      tooltip: details.length
+        ? details.map(d => `${d.watcherLabel ? clampLabel(d.watcherLabel) : "a supervisor"} (waiting for ${d.event})`).join("\n")
+        : `${total} supervisor${total === 1 ? "" : "s"} waiting on this session`,
+      link: first?.watcherSessionId ? { kind: "session", sessionId: first.watcherSessionId } : undefined,
+    }
+  }
+  return undefined
 }
 
 /** Per-row lifecycle action exposed by the webview. */
@@ -526,6 +605,14 @@ export interface WebviewRow {
   id: string
   session: SessionSummary
   status: WebviewRowStatus
+  /** Human label for {@link status} ({@link ROW_STATUS_LABELS}); the dot's
+   *  tooltip and, for `errored-turn`, the chip that tells it apart from a
+   *  stall. */
+  statusLabel: string
+  /** The "Waiting on …" / "Watched by …" line, when there is something to say
+   *  ({@link waitingDisplayFor}). Undefined on an older daemon that does not
+   *  report `waitingOn`, for an unwatched idle row, and for an ended row. */
+  waiting: WebviewWaiting | undefined
   lane: SessionLane
   name: string
   /** The `· <id>` mono segment, for machine rows that split name from id. */
@@ -622,14 +709,18 @@ export interface WebviewRow {
   orphaned: boolean
 }
 
-/** The six attention sections, in fixed priority order. */
-export type SectionKey = "needs-you" | "running" | "attention" | "failed" | "quiet" | "earlier"
+/** The seven attention sections — the classifier's own list, so a section
+ *  added there cannot be missed here. */
+export type SectionKey = SessionSection
 
-export const SECTION_ORDER: readonly SectionKey[] = ["needs-you", "running", "attention", "failed", "quiet", "earlier"]
+/** Fixed display priority: Needs you, Running, Waiting, Attention, Failed,
+ *  Quiet, Earlier. */
+export const SECTION_ORDER: readonly SectionKey[] = SESSION_SECTION_ORDER
 
 const SECTION_LABELS: Readonly<Record<SectionKey, string>> = {
   "needs-you": "Needs you",
   running: "Running",
+  waiting: "Waiting",
   attention: "Attention",
   failed: "Failed",
   quiet: "Quiet",
@@ -641,41 +732,15 @@ const SECTION_HINTS: Readonly<Partial<Record<SectionKey, string>>> = {
   earlier: "last 24 h",
 }
 
-/** Fold a row's status into its attention section — the dot and the section
- *  it lands in are then guaranteed to agree (both derive from the same
- *  `now`-aware `activityFor`). */
-const SECTION_BY_STATUS: Readonly<Record<WebviewRowStatus, SectionKey>> = {
-  awaiting: "needs-you",
-  // Nothing to answer — parked. The quiet list keeps its row within view
-  // without branding it as blocked on the user (needs-you).
-  "idle-awaiting": "quiet",
-  working: "running",
-  // A starting session is coming up, not busy — but it is still live, so it
-  // stays in Running rather than sinking into Quiet.
-  starting: "running",
-  // A delegating parent is actively working (through its subtree), so it sorts
-  // with the live sessions rather than sinking into Quiet.
-  delegating: "running",
-  stalled: "attention",
-  failed: "failed",
-  // Parked = quiet but supervised (a watcher, not a bg task); awaiting-bg =
-  // quiet but with its own background tasks still pending. Both stay in the
-  // same single Quiet list as everything else — distinguished by their tell
-  // (dot color / pulsing bg dot), not by a section of their own.
-  parked: "quiet",
-  "awaiting-bg": "quiet",
-  idle: "quiet",
-  stopped: "earlier",
-  done: "earlier",
-}
-
-/** Fold a session's fine-grained activity into its attention section. */
+/** Fold a session's status into its attention section — the dot and the
+ *  section it lands in are then guaranteed to agree (both derive from the
+ *  same `now`-aware `fineStatusFor`, folded by the classifier's `sectionOf`). */
 export function sectionFor(
   session: SessionSummary,
   now?: number,
   attentionDelaySec?: number,
 ): SectionKey {
-  return SECTION_BY_STATUS[webviewRowStatus(session, now, attentionDelaySec)]
+  return sectionOf(webviewRowStatus(session, now, attentionDelaySec))
 }
 
 /** Stable key + label for the dedicated "Pinned" pseudo-group — see
@@ -713,6 +778,12 @@ export interface SessionsWebviewModel {
   laneCounts: Record<SessionLane, number>
   /** Non-empty sections (Agents lane) or Auto subgroups, in fixed order. */
   groups: WebviewGroup[]
+  /** The shared classifier's counts (`countSessions`) over the selected lane's
+   *  rows: every session counts once, in its own state, children included and
+   *  never in their parent's. `counts.bySection` is the number a section's
+   *  header stands for, pinned rows included (a pinned row sits in the Pinned
+   *  group but still counts in its own section here). */
+  counts: SessionCounts
   /** Rows actually rendered across all groups (after cron collapsing). */
   shownCount: number
   /** Summaries currently loaded into the webview (the available result set). */
@@ -833,6 +904,8 @@ function toRow(
     id: session.id,
     session,
     status: rowStatus,
+    statusLabel: ROW_STATUS_LABELS[rowStatus],
+    waiting: waitingDisplayFor(session, rowStatus),
     lane: laneOf(session, byId),
     orphaned:
       autoGroupOf(session, byId) === "task" &&
@@ -929,7 +1002,15 @@ function buildRowPool(
     ? sessions.filter(s => s.archived === true)
     : sessions.filter(s => s.archived !== true)
   ).filter(s => s.kind !== "command" && (s.kind !== "terminal" || isConversationTerminal(s)))
-  const visible = collapseResumeChains(pool)
+  // A daemon that predates `childrenBusy` leaves it unset: derive it from the
+  // loaded lineage (the same rule the registry applies) so a delegating parent
+  // still reads as one, and so every row and every count sees the same value.
+  const derivedBusy = deriveChildrenBusy(pool.map(s => ({ ...s })))
+  const visible = collapseResumeChains(pool).map(s =>
+    s.childrenBusy === undefined && (derivedBusy.get(s.id) ?? 0) > 0
+      ? { ...s, childrenBusy: derivedBusy.get(s.id) }
+      : s,
+  )
 
   // Lane identity is intrinsic, so lineage is resolved over EVERY loaded
   // session (not just the visible survivors) PLUS the full-store snapshot
@@ -1052,7 +1133,7 @@ export function buildSessionsWebviewModel(
   //    lights its ochre dot when it holds a session awaiting the human.
   const byId = lineageMap(sessions, opts.lineageById)
   const railScope = searchRows.filter(r => laneOf(r.session, byId) === opts.lane)
-  const rail = buildRail(railScope.map(r => r.session), workspaces, opts.now, opts.colorOverrides)
+  const rail = buildRail(railScope.map(r => r.session), workspaces, opts.now, opts.colorOverrides, opts.attentionDelaySec)
 
   // 3. Segmented-control counts — within the selected project.
   const projectRows =
@@ -1088,11 +1169,17 @@ export function buildSessionsWebviewModel(
       : baseGroups
   const shownCount = groups.reduce((n, g) => n + g.rows.length, 0)
 
+  const counts = countSessions(
+    rows.map(r => r.session),
+    { now: opts.now, attentionDelaySec: opts.attentionDelaySec ?? DEFAULT_ATTENTION_DELAY_SEC },
+  )
+
   return {
     lane: opts.lane,
     rail,
     laneCounts,
     groups,
+    counts,
     shownCount,
     loadedCount: opts.loadedCount ?? sessions.length,
     serverTotal: opts.serverTotal ?? sessions.length,
@@ -1104,6 +1191,7 @@ function buildRail(
   workspaces: WorkspacesConfig,
   now: number,
   colorOverrides: WorkspaceColorOverrides | undefined,
+  attentionDelaySec: number | undefined,
 ): RailEntry[] {
   const counts = new Map<string, { count: number; awaiting: boolean; label: string }>()
   let allAwaiting = false
@@ -1111,7 +1199,7 @@ function buildRail(
     const slug = projectSlugOf(workspaces, session)
     const label =
       slug === UNASSIGNED_SLUG ? "Unassigned" : (workspaceFor(workspaces, session)?.label ?? slug)
-    const awaiting = activityFor(session, now) === "needs-you"
+    const awaiting = webviewRowStatus(session, now, attentionDelaySec) === "awaiting"
     allAwaiting = allAwaiting || awaiting
     const entry = counts.get(slug)
     if (entry) {
@@ -1278,37 +1366,9 @@ export interface MissionSummary {
 export function missionSummaryFor(tree: readonly WebviewRow[]): MissionSummary | undefined {
   const root = tree[0]
   if (!root) return undefined
-  const byStatus: Record<WebviewRowStatus, number> = {
-    working: 0,
-    starting: 0,
-    delegating: 0,
-    awaiting: 0,
-    "idle-awaiting": 0,
-    "awaiting-bg": 0,
-    parked: 0,
-    idle: 0,
-    stalled: 0,
-    failed: 0,
-    stopped: 0,
-    done: 0,
-  }
+  const byStatus = Object.fromEntries(ALL_ROW_STATUSES.map(st => [st, 0])) as Record<WebviewRowStatus, number>
   for (const row of tree) byStatus[row.status] += 1
   return { rootId: root.id, rootLabel: root.name, total: tree.length, byStatus }
-}
-
-const MISSION_STATUS_LABELS: Readonly<Record<WebviewRowStatus, string>> = {
-  working: "running",
-  starting: "starting",
-  delegating: "delegating",
-  awaiting: "needs you",
-  "idle-awaiting": "waiting for next prompt",
-  stalled: "stalled",
-  "awaiting-bg": "bg pending",
-  parked: "parked",
-  idle: "idle",
-  failed: "failed",
-  stopped: "stopped",
-  done: "done",
 }
 
 /**
@@ -1321,10 +1381,13 @@ export function missionCountsText(summary: MissionSummary): string {
     "working",
     "starting",
     "delegating",
+    "waiting-passive",
     "awaiting",
     "stalled",
-    "awaiting-bg",
+    "errored-turn",
+    "bg-unwatched",
     "parked",
+    "idle-awaiting",
     "idle",
     "done",
     "stopped",
@@ -1333,7 +1396,7 @@ export function missionCountsText(summary: MissionSummary): string {
   const parts = [`${summary.total} session${summary.total === 1 ? "" : "s"}`]
   for (const status of order) {
     const n = summary.byStatus[status]
-    if (n > 0) parts.push(`${n} ${MISSION_STATUS_LABELS[status]}`)
+    if (n > 0) parts.push(`${n} ${ROW_STATUS_LABELS[status]}`)
   }
   return parts.join(" · ")
 }
@@ -1371,7 +1434,7 @@ export function buildFocusViewModel(
 function buildSections(rows: readonly WebviewRow[]): WebviewGroup[] {
   const byKey = new Map<SectionKey, WebviewRow[]>()
   for (const row of rows) {
-    const key = SECTION_BY_STATUS[row.status]
+    const key = sectionOf(row.status)
     const bucket = byKey.get(key)
     if (bucket) bucket.push(row)
     else byKey.set(key, [row])

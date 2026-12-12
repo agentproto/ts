@@ -13,10 +13,14 @@ import {
 import { sessionDisplayName } from "../client/sessionName.js"
 import type { SessionDescriptor } from "../client/types.js"
 import {
-  presenceFor,
   DEFAULT_ATTENTION_DELAY_SEC,
+  busierFineStatus,
+  fineStatusFor,
+  presenceOf,
+  type SessionFineStatus,
   type SessionPresence,
-} from "@agentproto/runtime/session-presence"
+  type SessionStatusInput,
+} from "@agentproto/runtime/session-status"
 
 export type SessionContextValue =
   | "session-pending"
@@ -291,13 +295,12 @@ export function descriptionFor(session: SessionDescriptor, ctx?: DescriptionCont
 }
 
 /**
- * How long a busy session may go silent before the tree stops calling it
- * healthy. Generous on purpose: `lastActivityAt` tracks ACP traffic, so a
- * single long tool call (a slow build, a big test run) legitimately goes quiet
- * for minutes and must not be branded stuck. What this catches is the other
- * shape — an agent that stopped emitting entirely and never sent `turn-end`,
- * leaving the daemon awaiting a turn that will never finish. That session sits
- * at `busy: true` forever, and a spinner claims it is working.
+ * Fallback stall threshold, used ONLY when the daemon did not stamp
+ * `stalledSinceMs` (an older daemon without the turn-liveness watchdog). A
+ * busy session silent past it, with nothing legitimately pending (`blockedOn`
+ * unset), is then treated as stalled. A daemon that flags stalls itself is
+ * trusted instead: the watchdog already excludes turns that are legitimately
+ * blocked on a sub-agent, a command or the inbox.
  */
 export const STALL_AFTER_MS = 10 * 60_000
 
@@ -305,7 +308,8 @@ export const STALL_AFTER_MS = 10 * 60_000
  * How often the tree must repaint itself with no input from the daemon.
  *
  * Everything time-derived here — the relative timestamp in `descriptionFor`,
- * the recent/older split in `buildSessionRows`, and above all `isStalled` —
+ * the recent/older split in `buildSessionRows`, the grace window and the
+ * fallback stall rule of the shared classifier —
  * is a function of `now`, not of any event. The store only fires onDidChange
  * when a session actually CHANGED, so without a tick, a session that goes
  * quiet is exactly the session the tree never re-renders: stall detection,
@@ -330,10 +334,30 @@ export function silentForMs(session: SessionDescriptor, now: number): number | u
   return Math.max(0, now - last)
 }
 
-/** A busy session that has emitted nothing for STALL_AFTER_MS — busy in name only. */
-export function isStalled(session: SessionDescriptor, now: number): boolean {
-  const silent = silentForMs(session, now)
-  return silent !== undefined && silent > STALL_AFTER_MS
+/**
+ * The shared classifier's verdict for a session, with the client's `now`,
+ * the configured grace window and the stall fallback threaded in. Every
+ * surface (tree icon, activity, status bar, filter, rollup, webview row,
+ * watched-session toasts) goes through this one call, so none can disagree.
+ * `now` defaults to the wall clock.
+ */
+export function fineStatusOf(
+  session: SessionStatusInput,
+  now?: number,
+  attentionDelaySec?: number,
+): SessionFineStatus {
+  return fineStatusFor(session, {
+    now: now ?? Date.now(),
+    attentionDelaySec: attentionDelaySec ?? DEFAULT_ATTENTION_DELAY_SEC,
+    stallAfterMs: STALL_AFTER_MS,
+  })
+}
+
+/** Whether the shared classifier calls this session stalled: the daemon flagged
+ *  a silent turn (`stalledSinceMs`) or, for an older daemon, it is busy, silent
+ *  past {@link STALL_AFTER_MS} and not legitimately blocked (`blockedOn`). */
+export function isStalled(session: SessionStatusInput, now: number): boolean {
+  return fineStatusOf(session, now) === "stalled"
 }
 
 /**
@@ -350,102 +374,61 @@ export function isStalled(session: SessionDescriptor, now: number): boolean {
  *
  * Ordered by urgency, because every consumer resolves the same way — the most
  * demanding true state wins:
- *   needs-you > stalled > parked-bg > working > idle > failed > stopped > done
+ *   needs-you > stalled > parked-bg > working > waiting > idle > failed > stopped > done
+ *
+ * This is a PROJECTION of the shared classifier's fine status
+ * (`fineStatusFor`, see {@link activityOfFine}): the vocabulary is coarser, the
+ * decision is not made here. The webview rows read the fine status directly.
  */
 export type SessionActivity =
-  | "needs-you" // awaiting input or a permission decision — blocked ON THE HUMAN
-  | "stalled" // mid-turn but silent past STALL_AFTER_MS — busy in name only — OR idle after the adapter's own last turn reported failure (lastTurnErroredAt)
-  | "parked-bg" // ended its turn with background tasks still pending — a silent dead end unless someone re-prompts
-  | "working" // a turn is in flight (model generating, or a tool running)
-  | "idle" // alive, no turn — parked, ready for a prompt
-  | "failed" // ended badly: status "error", or a non-zero exit it wasn't asked for (unless a recorded outcome resolves it as completed)
+  | "needs-you" // blocked ON THE HUMAN: a held permission, or awaitingInput carrying a question
+  | "stalled" // mid-turn but flagged silent (the daemon's `stalledSinceMs`, or silence past STALL_AFTER_MS on an older daemon) OR idle after the adapter's own last turn reported failure (lastTurnErroredAt)
+  | "parked-bg" // ended its turn with background tool starts still pending and no wake-up path: a silent dead end unless someone re-prompts
+  | "working" // a turn is in flight, the process is coming up, or it just finished one (grace window)
+  | "waiting" // idle itself but a wake-up is coming: sub-agents mid-turn, a live background task / precise passive wait, or a supervisor attached
+  | "idle" // alive, no turn — parked, ready for a prompt (a bare awaitingInput with no question reads here too)
+  | "failed" // ended badly: status "error", a non-zero exit it wasn't asked for, or a "running" row whose process is gone (unless a recorded outcome resolves it as completed)
   | "stopped" // killed while a turn was in flight, or before it ever finished one
   | "done" // ended cleanly on its own, OR killed only after its last turn finished
 
-/**
- * `killed` alone doesn't say whether the session was cut off mid-work or
- * had already finished it — a supervisor reaping a child that reported back
- * looks identical to a human pressing Stop mid-turn: same `status: "killed"`,
- * same `exitCode: null`. Reading `busy` off a dead descriptor doesn't answer
- * it either — `runAgentTurn`'s `finally` is what clears `busy`, and it never
- * runs for a generator that's never resumed, so a killed-mid-tool-call
- * session can carry a stale `busy: true` forever. `turnsCompleted` alone is
- * too weak too: a session killed mid-SECOND-turn also has
- * `turnsCompleted: 1`.
- *
- * `killedMidTurn` is the daemon's answer to the one question that actually
- * matters — was a turn in flight the INSTANT it called `kill()` — captured
- * before anything could go stale (see SessionDescriptor.killedMidTurn).
- * Combined with `turnsCompleted`, that's enough to tell the three endings
- * apart: interrupted mid-turn is `stopped` regardless of how many turns
- * came before it; idle with nothing ever finished is also `stopped` (there
- * is no completed work to call `done`); only idle-after-finishing-something
- * reads as `done` — whether it was a supervisor reaping a child that
- * reported back or a human stopping an already-idle session, the work was
- * genuinely done either way.
- */
-function killedActivityFor(session: SessionDescriptor): SessionActivity {
-  const finishedBeforeKill =
-    session.killedMidTurn !== true &&
-    typeof session.turnsCompleted === "number" &&
-    session.turnsCompleted > 0
-  return finishedBeforeKill ? "done" : "stopped"
+const ACTIVITY_BY_FINE: Readonly<Record<SessionFineStatus, SessionActivity>> = {
+  failed: "failed",
+  stopped: "stopped",
+  done: "done",
+  awaiting: "needs-you",
+  stalled: "stalled",
+  // A last-turn failure keeps the tree's long-standing "needs a look" read; the
+  // webview row (which sees the fine status) labels it apart from a stall.
+  "errored-turn": "stalled",
+  // Coming up IS in motion — a booting adapter must not paint the resting dot.
+  starting: "working",
+  working: "working",
+  delegating: "waiting",
+  "waiting-passive": "waiting",
+  parked: "waiting",
+  "bg-unwatched": "parked-bg",
+  // Flagged awaitingInput with no question: nothing to answer, so it reads as
+  // the calm parked session it is.
+  "idle-awaiting": "idle",
+  idle: "idle",
+}
+
+/** Project a fine status onto the tree's activity vocabulary. */
+export function activityOfFine(fine: SessionFineStatus): SessionActivity {
+  return ACTIVITY_BY_FINE[fine]
 }
 
 /**
- * Classify a session onto the activity axis.
- *
- * `now` is optional so existing call sites keep their behavior; without it a
- * stalled session is simply indistinguishable from a working one, as before.
- *
- * Intentionally kept on its own policy for now: the webview row, status bar,
- * filter and subtree rollup still read it, while the tree icon reads the shared
- * `presenceFor`. Until these consumers move onto `fineStatusFor` / `sectionOf`
- * (`@agentproto/runtime/session-status`) in a follow-up, the two can disagree
- * for a session with only `pendingBgTasks` or a bare `awaitingInput`.
+ * Classify a session onto the activity axis: the shared classifier's fine
+ * status, projected. `now` defaults to the wall clock (and the grace window to
+ * the shared 60 s); pass the caller's own so a repaint and a test control them.
  */
-export function activityFor(session: SessionDescriptor, now?: number): SessionActivity {
-  if (TERMINAL_STATUSES.has(session.status)) {
-    // An operator/judge resolution declaring the work COMPLETE wins over
-    // everything below: a sandbox box that died AFTER its work was fully
-    // pushed is not a failure, however it ended (status "error", a non-zero
-    // exit, a crash). The resolution is recorded by `session_mark_completed`
-    // (or the "Mark as completed" relabel) — see `isOutcomeCompleted`.
-    if (isOutcomeCompleted(session)) return "done"
-    // "killed" wins over the exit code, and must: SIGTERM is HOW stopping
-    // works, so a stopped session carries exitCode 143 and `isErrored` calls
-    // it a failure. Two sessions on a real daemon were painted red purely
-    // because the user pressed Stop. Being stopped is not failing.
-    if (session.status === "killed") return killedActivityFor(session)
-    return isErrored(session) ? "failed" : "done"
-  }
-  if (isAwaiting(session)) return "needs-you"
-  if (typeof now === "number" && isStalled(session, now)) return "stalled"
-  // Coming up IS in motion. A starting session isn't busy yet — there's no turn
-  // in flight, because there's no agent yet to run one — so it fell through to
-  // `idle` and a booting adapter painted the same resting dot as a session
-  // parked for an hour. It also outranks `stalled`'s silence check by sitting
-  // below it: a session that hasn't started can't have gone quiet.
-  if (session.status === "starting") return "working"
-  // `blockedOn` splits this into working/waiting in the transcript header,
-  // where there's room to say so. Here both mean the same thing to the reader
-  // — in flight, leave it alone — and a 16px glyph is the wrong place to
-  // spend a distinction nobody acts on.
-  if (session.busy) return "working"
-  // The adapter's OWN last turn reported failure in-band (see
-  // SessionDescriptor.lastTurnErroredAt's docblock) — process is alive, no
-  // turn in flight, but the last thing this session did needs a look, not a
-  // re-prompt on faith. Folded into the same "stalled" treatment a mid-turn
-  // stall gets rather than a new state. Checked AFTER busy so a session that
-  // has already started retrying reads as working, not stalled — the marker
-  // clears itself once that retry completes cleanly.
-  if (session.lastTurnErroredAt) return "stalled"
-  // Alive, no turn in flight, but background tasks from the last turn are
-  // still outstanding — parked with work pending, a silent dead end unless
-  // someone re-prompts. Checked AFTER busy so a session that IS still working
-  // never reads as parked.
-  if ((session.pendingBgTasks ?? 0) > 0) return "parked-bg"
-  return "idle"
+export function activityFor(
+  session: SessionDescriptor,
+  now?: number,
+  attentionDelaySec?: number,
+): SessionActivity {
+  return activityOfFine(fineStatusOf(session, now, attentionDelaySec))
 }
 
 /** Coarse status buckets for the "group by status" view — the same taxonomy
@@ -480,6 +463,7 @@ export function statusCategoryFor(session: SessionDescriptor, now?: number): Sta
     case "needs-you":
       return "awaiting"
     case "working":
+    case "waiting":
     case "idle":
     case "stalled":
     case "parked-bg":
@@ -515,6 +499,9 @@ const ACTIVITY_ICONS: Record<SessionActivity, SessionIcon> = {
   // The outline spinner, not `sync~spin`'s two chasing arrows: this is one
   // agent thinking, not two things being reconciled.
   working: { id: "loading~spin" },
+  // Idle itself but a wake-up is coming (sub-agents, a pending wait, a
+  // supervisor): the dashed circle, "present but not fully turned".
+  waiting: { id: "circle-dashed" },
   // The at-rest default. Weight is the read-receipt — see IDLE_UNREAD_ICON and
   // iconFor: hollow is "parked, nothing new".
   idle: { id: "circle-outline" },
@@ -583,16 +570,40 @@ export function presenceIconFor(presence: SessionPresence): SessionIcon {
 }
 
 /**
- * Icon for a session row, from the SHARED dashboard presence classifier
- * (`presenceFor` in @agentproto/runtime/session-presence — the same source the
- * CLI table and the webview render from). A live session is painted with its
- * four-state presence glyph; the client-side terminal states that the
- * classifier deliberately does NOT cover (`stalled` — a busy-but-silent
- * session — and the terminal done/stopped/failed states) keep their existing
- * richer `ACTIVITY_ICONS`, so nothing is lost by folding the list onto the
- * coarser axis. `attentionDelaySec` is resolved by the caller and threaded in
- * (defaulting to the shared 60s); `now` defaults so existing call sites and
- * tests keep working, and grace re-derives from `lastActivityAt` each call.
+ * Icon for a fine status, the one mapping the tree rows and the subtree
+ * rollup share with the webview's dot (both read `fineStatusFor`):
+ *
+ *   running / tending / quiet → the four-state presence glyphs, so a live row
+ *     reads as a dashboard dot;
+ *   terminal, awaiting, stalled and errored-turn → their richer activity icon
+ *     (the presence axis folds those into one amber "?");
+ *   bg-unwatched → the amber clock (D3: quiet, but with its own tell);
+ *   idle-awaiting → the calm idle dot, weight carrying the read-receipt.
+ */
+export function iconForFine(fine: SessionFineStatus, unread?: boolean): SessionIcon {
+  switch (fine) {
+    case "failed":
+    case "stopped":
+    case "done":
+    case "awaiting":
+    case "stalled":
+    case "errored-turn":
+    case "bg-unwatched":
+      return iconForActivity(activityOfFine(fine), unread)
+    case "idle-awaiting":
+      return iconForActivity("idle", unread)
+    default:
+      return presenceIconFor(presenceOf(fine))
+  }
+}
+
+/**
+ * Icon for a session row, from the SHARED classifier
+ * (`fineStatusFor` in @agentproto/runtime/session-status — the same source the
+ * CLI table, the status bar, the filter and the webview row render from).
+ * `attentionDelaySec` is resolved by the caller and threaded in (defaulting to
+ * the shared 60s); `now` defaults to the wall clock, and grace re-derives from
+ * `lastActivityAt` each call.
  */
 export function iconForSession(
   session: SessionDescriptor,
@@ -600,49 +611,35 @@ export function iconForSession(
   unread?: boolean,
   attentionDelaySec?: number,
 ): SessionIcon {
-  // `awaitingInput` with NO question: the shared presence classifier sees a
-  // live flag and paints attention — the loud amber "?" — but there is no
-  // question to answer and nothing to act on, so that glyph is pure alarm
-  // for what is a parked session. Render the calm quiet dot (the idle glyph,
-  // unchanged weight/unread logic) rather than the question mark; the row's
-  // description carries "idle, waiting for next prompt" instead.
-  if (isIdleAwaiting(session)) return iconForActivity("idle", unread)
-  const activity = activityFor(session, now)
-  if (TERMINAL_STATUSES.has(session.status) || activity === "stalled") {
-    return iconForActivity(activity, unread)
-  }
-  return presenceIconFor(
-    presenceFor(session, { now, attentionDelaySec: attentionDelaySec ?? DEFAULT_ATTENTION_DELAY_SEC }),
-  )
+  return iconForFine(fineStatusOf(session, now, attentionDelaySec), unread)
 }
 
 /**
- * Busiest-first rank over activities (#session-visibility, subtree rollup),
- * honoring the approved precedence busy > awaiting > … : a collapsed parent
- * inherits the most-active state in its subtree. `working` (a turn in flight,
- * anywhere below) outranks `needs-you`; terminal states rank lowest.
+ * The busiest fine status across a node and its whole subtree, by the shared
+ * `FINE_STATUS_RANK` (a turn in flight anywhere below outranks everything;
+ * terminal states rank lowest). Gives a parent the state of its most-active
+ * descendant, so a collapsed orchestrator doesn't read "idle" while its
+ * children are mid-turn.
  */
-const ACTIVITY_RANK: Readonly<Record<SessionActivity, number>> = {
-  working: 7,
-  "needs-you": 6,
-  stalled: 5,
-  "parked-bg": 4,
-  idle: 3,
-  failed: 2,
-  stopped: 1,
-  done: 0,
-}
-
-/** The busiest activity across a node and its whole subtree. Used to give a
- *  parent node the state of its most-active descendant, so a collapsed
- *  orchestrator doesn't read "idle" while its children are mid-turn. */
-export function subtreeBusiestActivity(node: SessionNode, now?: number): SessionActivity {
-  let busiest = activityFor(node.session, now)
+export function subtreeBusiestFineStatus(
+  node: SessionNode,
+  now?: number,
+  attentionDelaySec?: number,
+): SessionFineStatus {
+  let busiest = fineStatusOf(node.session, now, attentionDelaySec)
   for (const child of node.children) {
-    const childBusiest = subtreeBusiestActivity(child, now)
-    if (ACTIVITY_RANK[childBusiest] > ACTIVITY_RANK[busiest]) busiest = childBusiest
+    busiest = busierFineStatus(busiest, subtreeBusiestFineStatus(child, now, attentionDelaySec))
   }
   return busiest
+}
+
+/** {@link subtreeBusiestFineStatus}, projected onto the activity vocabulary. */
+export function subtreeBusiestActivity(
+  node: SessionNode,
+  now?: number,
+  attentionDelaySec?: number,
+): SessionActivity {
+  return activityOfFine(subtreeBusiestFineStatus(node, now, attentionDelaySec))
 }
 
 /**
@@ -755,6 +752,23 @@ export function tooltipFieldsFor(session: SessionDescriptor): TooltipField[] {
   // do. Without a question, the calm parked phrase replaces the loud read.
   const awaitingTooltip = questionTooltipFor(session)
   if (awaitingTooltip) fields.push({ label: "waiting on", value: awaitingTooltip })
+  // What the session is passively waiting on (newer daemons; absent otherwise).
+  // Tooltip only here: the tree row stays one line, the webview row carries the
+  // "Waiting on <first> +N" line and its links.
+  const waits = session.waitingOn ?? []
+  if (waits.length > 0) {
+    fields.push({
+      label: "waiting on",
+      value: waits.map(w => w.label?.trim() || w.kind).join("; "),
+    })
+  }
+  const watcher = session.watcherDetails?.find(d => d.watcherLabel)
+  if (waits.length === 0 && (session.watchers ?? 0) > 0) {
+    fields.push({
+      label: "watched by",
+      value: watcher?.watcherLabel ?? `${session.watchers} supervisor${session.watchers === 1 ? "" : "s"}`,
+    })
+  }
   if (session.cwd) fields.push({ label: "cwd", value: session.cwd })
   // The row shows only the worktree's leaf name (or "in-place"); the tooltip
   // carries the full worktree path and its generation id — the pair that pins
@@ -795,7 +809,7 @@ export function tooltipFieldsFor(session: SessionDescriptor): TooltipField[] {
   const queued = session.queuedPrompts ?? 0
   if (queued > 0) fields.push({ label: "queued", value: `${queued} prompt${queued === 1 ? "" : "s"}` })
   // The adapter's own last turn reported failure in-band — the marker behind
-  // the "stalled" read the row now shows for an otherwise-idle session.
+  // the "last turn failed" read an otherwise-idle session shows.
   if (session.lastTurnErroredAt) {
     fields.push({ label: "last turn errored", value: session.lastTurnErroredAt })
   }
