@@ -15,58 +15,58 @@ import type { AppCatalogEntry } from "./app-catalog.js"
 export const FIRST_PARTY_CATALOG_ENTRIES: readonly AppCatalogEntry[] = [
   {
     "appId": "@agentik/session-chat",
-    "name": "Session Chat",
-    "description": "View and continue any agentproto daemon session's conversation in the Agentik chat UI (assistant-ui based). Pick a session from the live/recent list or deep-link with ?session=<id>; the page replays the session's full transcript, then follows it live over SSE, and lets you send follow-up prompts into the same session. Built on @agstudio/react-agentproto (SSE transcript projection, permission approval, thread list) and @agstudio/chat-starter's assistant-ui shell, reused almost as-is.",
+    "name": "Control Center",
+    "description": "A control center for your agentproto daemon's sessions. List every running and recent session across harnesses, start a new one with the harness, model, account and location you choose, follow its conversation live, send follow-up prompts or queue them behind the current turn, approve or refuse permission requests, and restart an ended session. It also shows usage, context and worktree status, subagents, notifications and scheduled jobs, and works from a phone over the daemon's remote tunnel.",
     "source": {
       "kind": "agentapp",
-      "url": "https://github.com/agentproto/apps/releases/download/session-chat%400.1.8/session-chat-0.1.8.agentapp",
-      "sha256": "68f477ac4de5489b65283cdd0efe3aa698880f86a0eb4a268b069b65ae0b0ab3",
-      "version": "0.1.8",
-      "size": 1160195
+      "url": "https://github.com/agentproto/apps/releases/download/session-chat%400.1.9/session-chat-0.1.9.agentapp",
+      "sha256": "ae242bdf3fb497d47b354a80836d9f36d3190b09eca61ca997bea625495dfe2b",
+      "version": "0.1.9",
+      "size": 1187716
     },
-    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/icon.svg",
-    "version": "0.1.8",
+    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.9/icon.svg",
+    "version": "0.1.9",
     "tier": "bundle",
-    "publisher": "Agentik",
-    "publisherUrl": "https://agentik.net",
+    "publisher": "agentproto",
+    "publisherUrl": "https://agentproto.sh",
     "license": {
       "kind": "free"
     },
     "tagline": "One chat window for every agent session, on your phone too.",
-    "longDescription": "Your agents run in many harnesses, terminals and machines, and it is easy to\nlose track of them. Session Chat puts every session on your daemon in one chat\nwindow.\n\n## From your phone\n\nSession Chat installs as a web app on your phone. Open it over the daemon's\nremote tunnel to read a session, answer the agent or send a new prompt from\nanywhere.\n\n![](screenshots/mobile.png)\n\n## Any harness, one place\n\nStart a session with the harness, model, account and location you pick: this\nmachine or a sandbox. The sidebar follows sessions from every harness, such as\nClaude Code, Codex and OpenCode, so you read them all the same way.\n\n![](screenshots/new-session.png)\n\n## What each session costs\n\nOpen the Stats tab on a session to see its model, cost, turns, tool calls and\nhow much of the context window is used. Token counts show up when the harness\nreports them.\n\n![](screenshots/stats.png)\n\n## Know when work finishes\n\nThe bell lists what happened on your daemon: sessions that finished or failed,\npull requests opened and merged, and push checks that passed or failed. You get\nnotified without keeping a terminal open.\n\n![](screenshots/notifications.png)\n\n## Pick who pays\n\nChoose the account for each session when you start it, so a job runs on the\nsubscription or API key you want it to use.\n\n## And more\n\n- Change posture and effort in the middle of a session.\n- Schedule sessions to run on their own.\n- Queue prompts while the agent is still working.\n- Approve or deny permission requests right in the thread.\n\n## Requirements\n\nSession Chat talks to your local agentproto daemon. It works with any harness\ninstalled on it, such as Claude Code, Codex or OpenCode.",
+    "longDescription": "Your agents run in many harnesses, terminals and machines, and it is easy to\nlose track of them. Control Center puts every session on your daemon in one chat\nwindow.\n\n## From your phone\n\nControl Center installs as a web app on your phone. Open it over the daemon's\nremote tunnel to read a session, answer the agent or send a new prompt from\nanywhere.\n\n![](screenshots/mobile.png)\n\n## Any harness, one place\n\nStart a session with the harness, model, account and location you pick: this\nmachine or a sandbox. The sidebar follows sessions from every harness, such as\nClaude Code, Codex and OpenCode, so you read them all the same way.\n\n![](screenshots/new-session.png)\n\n## What each session costs\n\nOpen the Stats tab on a session to see its model, cost, turns, tool calls and\nhow much of the context window is used. Token counts show up when the harness\nreports them.\n\n![](screenshots/stats.png)\n\n## Know when work finishes\n\nThe bell lists what happened on your daemon: sessions that finished or failed,\npull requests opened and merged, and push checks that passed or failed. You get\nnotified without keeping a terminal open.\n\n![](screenshots/notifications.png)\n\n## Pick who pays\n\nChoose the account for each session when you start it, so a job runs on the\nsubscription or API key you want it to use.\n\n## And more\n\n- Change posture and effort in the middle of a session.\n- Schedule sessions to run on their own.\n- Queue prompts while the agent is still working.\n- Approve or deny permission requests right in the thread.\n\n## Requirements\n\nControl Center talks to your local agentproto daemon. It works with any harness\ninstalled on it, such as Claude Code, Codex or OpenCode.",
     "screenshots": [
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/conversation.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.9/conversation.png",
         "alt": "A finished session as a chat thread, with a reply that has bullet points, inline code and a markdown table, then a Done card and the composer below",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/mobile.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.9/mobile.png",
         "alt": "The same thread on a phone screen, with a compact header, the reply table, the Done card and the composer at the bottom",
         "width": 780,
         "height": 1688
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/new-session.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.9/new-session.png",
         "alt": "The new session dialog with the harness list open, showing Claude Code, OpenCode and other harnesses, above fields for model and account",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/sessions.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.9/sessions.png",
         "alt": "The sidebar filtered to two finished sessions, one from Claude Code and one from Codex, with recently used harness and model shortcuts above",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/stats.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.9/stats.png",
         "alt": "The Stats tab beside the thread, listing the session's model, cost, turns, tool calls, duration and context used",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.8/notifications.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/session-chat/0.1.9/notifications.png",
         "alt": "The notifications bell open over the sidebar, with two entries named after their sessions, \"Export invoices to CSV\" and \"Add VAT and discounts to invoice-cli\", each marked Done with how long ago",
         "width": 1440,
         "height": 900
