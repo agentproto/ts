@@ -40,88 +40,38 @@
  */
 
 import { getAuthProfile as defaultGetAuthProfile, type AuthProfile } from "@agentproto/auth"
+import {
+  ACCOUNT_SLOT_NAME_RE,
+  AccountSlotError,
+  AccountSlotExhaustedError,
+  SLOT_REF_PREFIX,
+  isSlotRef,
+  resolveSlot,
+  slotMembers,
+  slotNameOf,
+  slotRef,
+  type AccountHealthView,
+  type AccountSlotErrorCode,
+  type AccountSlotTarget,
+  type AccountSlots,
+} from "@agentproto/accounts"
 import { loadConfig, saveConfig, type AgentprotoConfig } from "./config.js"
 import { profileAllowsModelId } from "./auth-profile-model-allowlist.js"
-import { createAccountHealthStore, type AccountHealthStore, type AccountHealthView } from "./account-health.js"
+import { createAccountHealthStore, type AccountHealthStore } from "./account-health.js"
 
-import { ACCOUNT_SLOT_NAME_RE, SLOT_REF_PREFIX } from "./account-slot-ref.js"
-
-export { ACCOUNT_SLOT_NAME_RE, SLOT_REF_PREFIX }
-
-/** What a slot points at: one real auth-profile id (a slot with one account), or an
- *  ORDERED list of them (a multi-account slot: first healthy, eligible account wins). */
-export type AccountSlotTarget = string | string[]
-
-/** The `accountSlots` map: slot name -> real auth-profile id, or an ordered
- *  slot of them. */
-export type AccountSlots = Record<string, AccountSlotTarget>
-
-/** The accounts of a slot target, in order. */
-export function slotMembers(target: AccountSlotTarget): string[] {
-  return typeof target === "string" ? [target] : [...target]
+// The slot rules (resolution, errors, naming) live in `@agentproto/accounts`; this module keeps the
+// daemon's side: the `accountSlots` map in config.json, the auth-profile store, the swap and prefer plans.
+export {
+  ACCOUNT_SLOT_NAME_RE,
+  AccountSlotError,
+  AccountSlotExhaustedError,
+  SLOT_REF_PREFIX,
+  isSlotRef,
+  slotMembers,
+  slotNameOf,
+  slotRef,
 }
-
-export type AccountSlotErrorCode =
-  | "account_slot_invalid"
-  | "account_slot_unknown"
-  | "account_slot_profile_missing"
-  | "account_slot_profile_disabled"
-  | "account_slot_profile_ineligible"
-  | "account_slot_exhausted"
-
-/** A slot reference that cannot be resolved. Always surfaced to the caller,
- *  never swallowed into a fallback. */
-export class AccountSlotError extends Error {
-  readonly code: AccountSlotErrorCode
-  readonly slot: string
-  constructor(code: AccountSlotErrorCode, slot: string, message: string) {
-    super(message)
-    this.name = "AccountSlotError"
-    this.code = code
-    this.slot = slot
-  }
-}
-
-/** Every account of a multi-account slot is `exhausted`: nothing may be started on it until
- *  the nearest `until`. Carries the data a caller needs to say "back at ...". */
-export class AccountSlotExhaustedError extends AccountSlotError {
-  /** ISO time the first account of the slot returns. */
-  readonly retryAfter: string
-  readonly accounts: Array<{ profileRef: string; until: string; untilBasis: string; reason: string }>
-  constructor(slot: string, accounts: AccountHealthView[]) {
-    const nearest = [...accounts].sort((a, b) => Date.parse(a.until) - Date.parse(b.until))[0]!
-    super(
-      "account_slot_exhausted",
-      slot,
-      `account slot "${slot}": ${accounts.length === 1 ? "its account is" : "every account of the slot is"} ` +
-        `exhausted (${accounts.map(a => `${a.profileRef} until ${a.until}`).join(", ")}). ` +
-        `Nearest return: ${nearest.until}. Clear one with: agentproto accounts health --clear <profile>`,
-    )
-    this.name = "AccountSlotExhaustedError"
-    this.retryAfter = nearest.until
-    this.accounts = accounts.map(a => ({
-      profileRef: a.profileRef,
-      until: a.until,
-      untilBasis: a.untilBasis,
-      reason: a.reason,
-    }))
-  }
-}
-
-/** True when `ref` is a `slot:<name>` reference. */
-export function isSlotRef(ref: string | undefined | null): ref is string {
-  return typeof ref === "string" && ref.startsWith(SLOT_REF_PREFIX)
-}
-
-/** The slot name of a `slot:<name>` ref, or undefined for a plain id. */
-export function slotNameOf(ref: string | undefined | null): string | undefined {
-  return isSlotRef(ref) ? ref.slice(SLOT_REF_PREFIX.length) : undefined
-}
-
-/** `slot:<name>` for a slot name. */
-export function slotRef(name: string): string {
-  return `${SLOT_REF_PREFIX}${name}`
-}
+export type { AccountSlotErrorCode, AccountSlotTarget, AccountSlots }
 
 /** Read the `accountSlots` map from config.json (empty when absent). */
 export async function loadAccountSlots(path?: string): Promise<AccountSlots> {
@@ -182,104 +132,14 @@ export async function resolveProfileRef(
   ref: string,
   deps: ResolveProfileRefDeps = {},
 ): Promise<ResolvedProfileRef> {
-  const name = slotNameOf(ref)
-  if (name === undefined) return { profileRef: ref }
-  if (!ACCOUNT_SLOT_NAME_RE.test(name)) {
-    throw new AccountSlotError(
-      "account_slot_invalid",
-      name,
-      `account slot "${name}" is not a valid slot name (letters, digits, "_" and "-", no dot).`,
-    )
-  }
-  const slots = await (deps.loadAccountSlots ?? (() => loadAccountSlots()))()
-  const target = slots[name]
-  if (target === undefined) {
-    const known = Object.keys(slots).sort()
-    throw new AccountSlotError(
-      "account_slot_unknown",
-      name,
-      `account slot "${name}" is not defined in config.json accountSlots` +
-        (known.length > 0 ? ` (defined: ${known.join(", ")})` : " (no slot is defined)") +
-        `. Set it with: agentproto config set accountSlots.${name} <profile-id>`,
-    )
-  }
-  const members = slotMembers(target)
-  for (const member of members) {
-    if (isSlotRef(member)) {
-      throw new AccountSlotError(
-        "account_slot_invalid",
-        name,
-        `account slot "${name}" points at "${member}": a slot must name a real auth profile, not another slot.`,
-      )
-    }
-  }
   const getProfile = deps.getAuthProfile ?? defaultGetAuthProfile
-  const health = deps.accountHealth ?? createAccountHealthStore()
-  const single = members.length === 1
-  const closed: AccountHealthView[] = []
-  const problems: string[] = []
-  const refusedForModel: string[] = []
-  let firstMissing: AccountSlotError | undefined
-  let firstDisabled: AccountSlotError | undefined
-  let firstEnabled: string | undefined
-  for (const member of members) {
-    const profile = await getProfile(member)
-    if (!profile) {
-      problems.push(`${member}: missing`)
-      firstMissing ??= new AccountSlotError(
-        "account_slot_profile_missing",
-        name,
-        `account slot "${name}" points at auth profile "${member}", which does not exist (see auth_profile_list).`,
-      )
-      continue
-    }
-    if (profile.disabled === true) {
-      problems.push(`${member}: disabled`)
-      firstDisabled ??= new AccountSlotError(
-        "account_slot_profile_disabled",
-        name,
-        `account slot "${name}" points at auth profile "${member}", which is disabled. ` +
-          "Re-enable it, or point the slot at another profile.",
-      )
-      continue
-    }
-    firstEnabled ??= member
-    if (deps.model !== undefined && !profileAllowsModelId(profile, deps.model)) {
-      refusedForModel.push(member)
-      continue
-    }
-    const view = await health.get(member).catch(() => undefined)
-    if (view !== undefined && view.state === "exhausted") {
-      closed.push(view)
-      continue
-    }
-    return { profileRef: member, slot: name }
-  }
-  // Nothing usable. A multi-account slot whose reachable accounts are all spent says so, with
-  // the nearest return time; it never falls through to a spent account.
-  if (closed.length > 0) throw new AccountSlotExhaustedError(name, closed)
-  if (single) {
-    if (firstMissing) throw firstMissing
-    if (firstDisabled) throw firstDisabled
-    // The one account exists but its allow-list refuses the model: hand it back
-    // so the spawn reports its own precise `access_profile_ineligible`.
-    return { profileRef: members[0]!, slot: name }
-  }
-  if (firstEnabled !== undefined && refusedForModel.length > 0) {
-    throw new AccountSlotError(
-      "account_slot_profile_ineligible",
-      name,
-      `account slot "${name}": no account of the slot [${members.join(", ")}] may run ` +
-        `"${deps.model}" (${[...refusedForModel.map(m => `${m}: model not allowed`), ...problems].join("; ")}).`,
-    )
-  }
-  if (firstDisabled && !firstMissing) throw firstDisabled
-  if (firstMissing && !firstDisabled) throw firstMissing
-  throw new AccountSlotError(
-    "account_slot_profile_missing",
-    name,
-    `account slot "${name}": no account of the slot is usable (${problems.join("; ")}).`,
-  )
+  return resolveSlot(ref, {
+    slots: { load: deps.loadAccountSlots ?? (() => loadAccountSlots()) },
+    profiles: { get: id => getProfile(id) },
+    allowlist: { allows: (profile, model) => profileAllowsModelId(profile as Pick<AuthProfile, "models">, model) },
+    health: deps.accountHealth ?? createAccountHealthStore(),
+    model: deps.model,
+  })
 }
 
 /** The access shape the spawn path carries. */
