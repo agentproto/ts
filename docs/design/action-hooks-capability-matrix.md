@@ -1,5 +1,7 @@
 # Native hook capability matrix
 
+Status: research inventory, proposal only.
+
 Pinned commit: d6641f7eaba69c6274eff55c502b5602e93a89fc
 Date: 2026-10-23
 

@@ -4,7 +4,7 @@
  * A per-session readable timeline: a one-sentence mission + a plan strip of
  * inferred sub-task "chapters", a feed of steps segmented by chapter, and an
  * anchored side panel with plain-language + technical detail. Ported 1:1
- * from the validated mockup at docs/session-story-mockup.html.
+ * from the validated mockup at docs/reference/session-story-mockup.html.
  *
  * Uses the AgnoMcpApp contract (a local McpApp-compatible shape that does
  * NOT depend on @agstudio/mcp-apps). The host (@agentproto/runtime) wires

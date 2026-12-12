@@ -4,7 +4,7 @@ import { defineToolFamilyDoc } from "./types.js"
  * Sources: `approvals/tools.ts` (schemas and descriptions), `approvals/engine.ts`
  * (consume, cancel, wait, expiry), `approvals/canonical.ts` (the digest),
  * `approvals/types.ts` (statuses, error codes), `tool-profiles.ts` (profile),
- * `docs/approvals-aip7.md` (who may decide).
+ * `docs/reference/approvals-aip7.md` (who may decide).
  */
 export const approvalsToolDoc = defineToolFamilyDoc({
   family: "approvals",

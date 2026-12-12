@@ -1,5 +1,7 @@
 # `@agentproto/session-presets` — design
 
+Date: 2026-06-26
+
 > Status: **shipped and implemented** as `@agentproto/session-presets`; the
 > current implementation docs live at `packages/session-presets/README.md`.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Generate `docs/mcp-conformance-matrix.md` from the `_conformance` blocks of the MCP conformance fixtures
+ * Generate `docs/mcp/mcp-conformance-matrix.md` from the `_conformance` blocks of the MCP conformance fixtures
  * (`packages/runtime/src/__tests__/fixtures/mcp-2026-07-28/` and `.../mcp-skills-ext-beta/`), the same blocks
  * `mcp-conformance-blackbox.test.ts` replays against a live `/mcp`. A fixture without a block is not in the matrix.
  *
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url"
 const ROOT = fileURLToPath(new URL("..", import.meta.url))
 const FIXTURES = join(ROOT, "packages/runtime/src/__tests__/fixtures")
 const DIRS = ["mcp-2026-07-28", "mcp-skills-ext-beta"]
-const OUT = join(ROOT, "docs/mcp-conformance-matrix.md")
+const OUT = join(ROOT, "docs/mcp/mcp-conformance-matrix.md")
 const SURFACES = ["gateway", "elicitation", "tasks", "skills"]
 
 /** Every `_conformance` case, in replay order, with the file it comes from. */

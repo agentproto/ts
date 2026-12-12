@@ -1,5 +1,7 @@
 # Data directory of an app's bundled CLI tools
 
+Date: 2026-11-08
+
 Status: contract for the change that makes `app_tool_call` honour the
 registered data directory. Written before the code; the tests cite it.
 
@@ -55,7 +57,7 @@ worktree's tracked `data/`, not the real data.
    `metadata.cli.sandbox.env.pass` receives it. It is the env twin of the
    `x-agentproto-caller-session` header an app's loopback MCP server already
    receives per call, so an app can copy it into `POST /approvals`'s
-   `originSessionId` (`docs/approvals-aip7.md`). No caller session, nothing
+   `originSessionId` (`docs/reference/approvals-aip7.md`). No caller session, nothing
    is injected.
 
 ## Out of scope and guard rails

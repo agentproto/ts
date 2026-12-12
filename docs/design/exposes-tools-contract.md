@@ -1,5 +1,7 @@
 # Contrat de conception: `exposes.tools` (APP.md), 2026-11-08
 
+Status: design contract, no code.
+
 Document seul, aucun code. `ts/` = `projects/agentproto/ts` (repo à part, `ts/AGENTS.md` s'applique: `pnpm gate`, changeset par PR, jamais `gh pr merge`). Lignes = état du checkout `1524e2a14`, relues pour ce document. « Je pense » = non vérifié.
 
 ## 1. Déclaration et validation

@@ -1,6 +1,6 @@
 # Distribute an app
 
-Once an app runs on your daemon ([scaffold it](guides/create-agentproto-app.md),
+Once an app runs on your daemon ([scaffold it](create-agentproto-app.md),
 [serve it](../verbs/app.md)), the next question is how it reaches other
 machines and other people. agentproto ships three distribution primitives,
 and none of them need a server beyond static file hosting:

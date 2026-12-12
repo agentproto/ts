@@ -23,6 +23,7 @@
     "clean": "pnpm -r --filter \"./packages/**\" --filter \"./adapters/**\" clean",
     "scaffold-aip": "node scripts/scaffold-aip.mjs",
     "check:spec-drift": "node scripts/check-spec-drift.mjs",
+    "check:docs-paths": "node scripts/check-docs-paths.mjs",
     "check:runtime-freeze": "node scripts/check-runtime-freeze.mjs",
     "check:private-names": "node scripts/check-private-names.mjs",
     "check:agents-refs": "node scripts/check-agents-refs.mjs",
