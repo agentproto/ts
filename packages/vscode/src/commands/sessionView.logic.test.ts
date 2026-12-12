@@ -33,6 +33,7 @@ describe("session chat installed under its old id", () => {
     expect(installedSessionChatApp([OLD])).toBe(true)
     expect(installedSessionChatAppId([OLD])).toBe("@agentik/session-chat")
     expect(installedSessionChatAppId([CHAT_APP])).toBe(SESSION_CHAT_APP_ID)
+    expect(installedSessionChatAppId([OLD, CHAT_APP])).toBe(SESSION_CHAT_APP_ID)
     expect(installedSessionChatAppId([app("@agentik/session-chat")])).toBeUndefined()
     expect(
       resolveSessionOpen([OLD], "chat", "http://127.0.0.1:18790", "sess_1"),

@@ -62,7 +62,8 @@ export function installedSessionChatApp(apps: InstalledAppInfo[]): boolean {
  *  built with it work against a daemon with or without the alias. */
 export function installedSessionChatAppId(apps: InstalledAppInfo[]): string | undefined {
   const ids = appIdAliases(SESSION_CHAT_APP_ID)
-  return apps.find(app => ids.includes(app.appId) && !!app.ui)?.appId
+  // Canonical id first: with both installed, the new one wins.
+  return ids.find(id => apps.some(app => app.appId === id && !!app.ui))
 }
 
 /**
