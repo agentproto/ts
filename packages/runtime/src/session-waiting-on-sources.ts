@@ -11,12 +11,17 @@ import { parseSessionSubject, type Sentinel } from "@agentproto/sentinel"
 import { CRON_AGENT_TARGET_PREFIX, type CronJob } from "./cron-scheduler.js"
 import type { WaitingOnScheduleSource, WaitingOnWatchSource } from "./session-waiting-on.js"
 
+/** A `*`-suffixed subject matches by prefix: it names no single target. */
+export function isWildcardSubject(subject: string): boolean {
+  return subject.endsWith("*")
+}
+
 /** A navigable target for one watch subject, or undefined for a wildcard
  *  (`*`-suffixed) subject, which stays a broad entry. */
 export function watchSubjectTarget(
   subject: string,
 ): { type: "url" | "session"; id: string; url?: string; label?: string } | undefined {
-  if (subject.endsWith("*")) return undefined
+  if (isWildcardSubject(subject)) return undefined
   const sessionId = parseSessionSubject(subject)
   if (sessionId) return { type: "session", id: sessionId }
   const gh = /^github:([^/#\s]+)(?:\/([^#\s]+)(?:#(\d+))?)?$/.exec(subject)
@@ -36,9 +41,12 @@ export function sentinelWatchSources(sentinels: Iterable<Sentinel>): WaitingOnWa
     if (s.status !== "active") continue
     const target = s.spec.target
     if (target.kind !== "session") continue
-    const mapped = s.spec.match.map(c => watchSubjectTarget(c.subject))
-    const targets = mapped.filter((t): t is NonNullable<typeof t> => t !== undefined)
-    const broad = targets.length > 0 && targets.length < mapped.length
+    const targets = s.spec.match
+      .map(c => watchSubjectTarget(c.subject))
+      .filter((t): t is NonNullable<typeof t> => t !== undefined)
+    // Said outright rather than inferred from unmapped subjects, so a subject
+    // dropped for another reason never adds a spurious broad entry.
+    const broad = targets.length > 0 && s.spec.match.some(c => isWildcardSubject(c.subject))
     out.push({
       id: s.id,
       sessionId: target.sessionId,
