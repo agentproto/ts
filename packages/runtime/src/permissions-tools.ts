@@ -14,7 +14,7 @@ import type { Grant } from "@agentproto/policy"
 import { buildMessagingPermissionContext } from "./messaging-context.js"
 import { DRIVE_TOOL_ACTIONS } from "./drive-gate.js"
 import type { OrchestratorScope } from "./orchestrator-gateway.js"
-import type { SessionsRegistry } from "./sessions.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 import { loadConfig } from "./config.js"
 import { callerProfileSet } from "./profile-gate.js"
 import {

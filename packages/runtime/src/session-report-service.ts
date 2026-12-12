@@ -9,7 +9,7 @@
  * `--since 24h` report on a busy host doesn't silently undercount. A live
  * row always wins over a same-id cold one.
  */
-import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 import { coldSessionRows } from "./session-cold-list.js"
 import { buildSessionReport, type SessionReport, type SessionReportInput } from "./session-report.js"
 

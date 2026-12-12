@@ -14,7 +14,7 @@
  * Compared case-insensitively and trimmed, like every other follow-up owner.
  */
 
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 
 export function agentIdentityOf(
   desc: Pick<SessionDescriptor, "operatorLabel" | "parentSessionId"> | undefined,

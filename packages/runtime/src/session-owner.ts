@@ -22,7 +22,7 @@
  */
 
 import { DECLARED_CC_ADDRESS, SHARED_CLAUDE_DESKTOP_ID } from "./session-message.js"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 
 /** The caller of a drive-tool call: an operator (no caller session), or a
  *  named agent session (the trusted `callerSessionId`). */

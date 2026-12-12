@@ -25,7 +25,7 @@ import type { ReachAnswer } from "@agentproto/reach"
 
 import type { ApprovalDecideEvidence, ApprovalsEngine } from "../approvals/engine.js"
 import { ApprovalNotPendingError } from "../approvals/types.js"
-import type { PendingPermission } from "../sessions.js"
+import type { PendingPermission } from "../sessions/types.js"
 import { APPROVAL_ASK_OPTIONS, permissionDedupeKey } from "./message.js"
 
 export { permissionDedupeKey }

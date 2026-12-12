@@ -13,7 +13,7 @@
  */
 
 import type { z } from "zod"
-import type { SessionsRegistry } from "./sessions.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 import { shortSessionId } from "./session-title.js"
 
 /** An addressing request. All three keys are optional; exactly one is

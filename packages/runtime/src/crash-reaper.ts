@@ -37,11 +37,7 @@
  * observability.
  */
 
-import type {
-  SessionCrashReason,
-  SessionDescriptor,
-  SessionsRegistry,
-} from "./sessions.js"
+import type { SessionCrashReason, SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 
 /** Tally of one crash-detect sweep, for the periodic log line + tests. */
 export interface CrashDetectSummary {

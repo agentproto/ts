@@ -13,7 +13,7 @@
  */
 
 import type { HookCapabilityView } from "@agentproto/provider-kit"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import { CANONICAL_POSTURES, postureEnforcement, type PostureEnforcement } from "./canonical-posture.js"
 import type { CanonicalPosture } from "./session-config.js"
 import { deriveInterception, type DerivedInterception } from "./action-hooks/interception.js"

@@ -50,7 +50,7 @@ import { ApprovalError, type ApprovalRequester } from "./approvals/types.js"
 import { callerHeaders, callerScopes, type CallerScopes } from "./caller-scope.js"
 import { decideRule, loadHooksConfig, type HookRule } from "./hooks-config.js"
 import type { ProxyCallGuard } from "./mcp-proxy.js"
-import type { SessionsRegistry } from "./sessions.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 import type { createSubsessionMinter } from "./subsession-minter.js"
 import { toolDenyRefusal } from "./tool-deny-gate.js"
 

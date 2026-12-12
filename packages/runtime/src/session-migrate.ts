@@ -49,7 +49,7 @@ import {
   withReinstatedOrchestratorScopes,
 } from "./session-restart-core.js"
 import type { SpawnAgentSessionDeps } from "./session-spawn.js"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import { sessionTranscriptDir } from "./transcript-writer.js"
 import { findWorkspace, loadWorkspacesConfig, type WorkspaceRemote, type WorkspacesConfig } from "./workspaces-config.js"
 

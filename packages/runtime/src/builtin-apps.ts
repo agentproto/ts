@@ -61,7 +61,7 @@ import {
 } from "@agentproto/apps"
 import type { AppHandle } from "@agentproto/app"
 import { stableAppEmbedToken } from "./embed-tokens.js"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import type { TaskRecord } from "./task-ledger.js"
 import { STORE_UI_TOOLS } from "./store-panel-allowlist.js"
 

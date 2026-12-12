@@ -6,8 +6,8 @@
 import type { IncomingMessage } from "node:http"
 import type { Duplex } from "node:stream"
 import type { WebSocket } from "ws"
-import { applyBracketedPasteWrap } from "./sessions.js"
-import type { SessionsRegistry } from "./sessions.js"
+import { applyBracketedPasteWrap } from "./session-terminal-output.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 
 /**
  * Reject an HTTP upgrade attempt with a structured plaintext body.

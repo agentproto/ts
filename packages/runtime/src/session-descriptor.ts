@@ -27,21 +27,7 @@ import type { SessionMessage } from "./session-message.js"
 import type { OutcomeDetail, SessionOutcome } from "./session-outcome.js"
 import type { ResolvedSessionSkill } from "./skill-imports.js"
 import type { TurnRetryPolicy } from "./turn-retry-policy.js"
-import type {
-  OpenedPullRequest,
-  PendingPromptView,
-  QueuedPrompt,
-  RestartPolicy,
-  SandboxReattachRecord,
-  SessionAccessProfileEcho,
-  SessionAuthEcho,
-  SessionCurrentPhase,
-  SessionHandoff,
-  SessionKind,
-  SessionProvisioning,
-  SessionStatus,
-  SessionWatcherInfo,
-} from "./sessions.js"
+import type { OpenedPullRequest, PendingPromptView, QueuedPrompt, RestartPolicy, SandboxReattachRecord, SessionAccessProfileEcho, SessionAuthEcho, SessionCurrentPhase, SessionHandoff, SessionKind, SessionProvisioning, SessionStatus, SessionWatcherInfo } from "./sessions/types.js"
 
 export interface SessionDescriptor {
   id: string

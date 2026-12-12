@@ -8,7 +8,7 @@
  */
 
 import type { AgentPromptAnswers, AgentPromptField, AgentPromptQuestion } from "@agentproto/acp"
-import type { PendingPermission, SessionsRegistry } from "../sessions.js"
+import type { PendingPermission, SessionsRegistry } from "../sessions/types.js"
 import { BridgeError } from "./bridge.js"
 import { ERR_INVALID_PARAMS } from "./constants.js"
 import { canonicalArgsHash, type MrtrEntityKind, type MrtrStateStore } from "./mrtr-state.js"

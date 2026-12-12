@@ -8,7 +8,7 @@
  */
 
 import { getAuthProfile, type AuthProfile } from "@agentproto/auth"
-import type { SessionsRegistry } from "./sessions.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 import type { SpawnAgentSessionInput } from "./session-spawn.js"
 import { getHarnessPreset, type HarnessPreset } from "./harness-preset-store.js"
 import { getUserPreset, type UserPreset } from "./user-presets.js"
