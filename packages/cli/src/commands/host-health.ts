@@ -8,7 +8,7 @@
  * and the rendering are unit-testable. The I/O (daemon, sessions, disk) lives
  * in host.ts.
  */
-import { DEFAULT_HOST_LOAD_THRESHOLDS } from "@agentproto/runtime"
+import { DEFAULT_HOST_LOAD_THRESHOLDS, HOST_MEM_PRESSURE_LIMITS } from "@agentproto/runtime"
 import type { HostLoadReport } from "@agentproto/runtime"
 import { formatBytes, formatElapsed } from "./sessions-stats.js"
 
@@ -63,9 +63,9 @@ export const DEFAULT_HEALTH_THRESHOLDS: HostHealthThresholds = {
   // deliberately decoupled from DEFAULT_HOST_LOAD_THRESHOLDS.swapCriticalPercent
   // (85), which the runtime's own `host_load` swap warning still uses.
   warnSwapPercent: DEFAULT_HOST_LOAD_THRESHOLDS.swapWarnPercent,
-  critSwapPercent: 95,
+  critSwapPercent: HOST_MEM_PRESSURE_LIMITS.swapPercent,
   warnMemAvailablePercent: 15,
-  critMemAvailablePercent: 5,
+  critMemAvailablePercent: HOST_MEM_PRESSURE_LIMITS.memAvailablePercent,
   warnDaemonUptimeSec: 60,
   warnSessions: 30,
   critSessions: 60,
