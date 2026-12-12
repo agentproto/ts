@@ -143,6 +143,12 @@ export const agentStartInputShape = {
     .enum(["open", "tree", "operator"])
     .optional()
     .describe(help("labelAddressing")),
+  exclusiveLabel: z
+    .boolean()
+    .optional()
+    .describe(
+      "Opt-in: refuse (error `label_in_use`, with the holder id) when another LIVE session already carries `label` as its operatorLabel, unless `succeeds` names that holder (a declared hand-over; the holder then gives up the label).",
+    ),
   mode: z
     .string()
     .optional()

@@ -1084,3 +1084,55 @@ describe("createSupervisorTaskGateRunner (ownerless inline shell gate)", () => {
     expect(calls).toEqual([{ command: "check my.sh", args: [] }])
   })
 })
+
+describe("declared successor rights over a predecessor's tasks", () => {
+  const setup = (predStatus: string) =>
+    harness({
+      sessions: {
+        pred: { status: predStatus, workspaceSlug: "w", succeededBy: "succ" },
+        succ: { status: "running", workspaceSlug: "w" },
+        stranger: { status: "running", workspaceSlug: "w" },
+      },
+    })
+
+  it("the successor of a DEAD creator can update and link an approval", () => {
+    const { ledger, sessions } = setup("running")
+    const t = mustOk(ledger.create({ title: "t", boardId: "ws:w" }, session("pred")))
+    sessions.pred!.status = "killed"
+    const upd = ledger.update({ taskId: t.taskId, rev: t.rev, status: "cancelled" }, session("succ"))
+    expect(upd.ok).toBe(true)
+    const t2 = mustOk(ledger.create({ title: "u", boardId: "ws:w" }, session("pred")))
+    const started = mustOk(ledger.update({ taskId: t2.taskId, rev: t2.rev, status: "in_progress", owner: "stranger" }, session("succ")))
+    const link = ledger.linkApproval(started.taskId, "appr_1", session("succ"))
+    // The owner is a live third party, so this passes only via isManager
+    // (successor of the dead creator).
+    expect(started.owner).toBe("stranger")
+    expect(link.ok).toBe(true)
+  })
+
+  it("the successor of a LIVE creator cannot", () => {
+    const { ledger } = setup("running")
+    const t = mustOk(ledger.create({ title: "t", boardId: "ws:w" }, session("pred")))
+    expect(
+      mustError(ledger.update({ taskId: t.taskId, rev: t.rev, status: "cancelled" }, session("succ"))),
+    ).toContain("may update it")
+  })
+
+  it("an unrelated session cannot, even when the creator is dead", () => {
+    const { ledger, sessions } = setup("running")
+    const t = mustOk(ledger.create({ title: "t", boardId: "ws:w" }, session("pred")))
+    sessions.pred!.status = "killed"
+    expect(
+      mustError(ledger.update({ taskId: t.taskId, rev: t.rev, status: "cancelled" }, session("stranger"))),
+    ).toContain("may update it")
+  })
+
+  it("the successor of a dead OWNER gets owner rights", () => {
+    const { ledger, sessions } = setup("running")
+    const t = mustOk(ledger.create({ title: "t", boardId: "ws:w", owner: "pred" }, OPERATOR))
+    sessions.pred!.status = "killed"
+    expect(
+      ledger.update({ taskId: t.taskId, rev: t.rev, status: "in_progress" }, session("succ")).ok,
+    ).toBe(true)
+  })
+})

@@ -79,6 +79,24 @@ export function matchesSessionGrant(
   return false
 }
 
+/** Is `candidate` on the declared `succeededBy` chain of `replacedId`
+ *  (cycle-guarded)? The declaration is only ever written by an authorized
+ *  path (operator retire, `succeeds`, adopt, restart, continue-fresh). */
+export function isDeclaredSuccessor(
+  candidate: string,
+  replacedId: string,
+  succeededByOf: (id: string) => string | undefined,
+): boolean {
+  const seen = new Set<string>([replacedId])
+  let cursor = succeededByOf(replacedId)
+  while (cursor && !seen.has(cursor)) {
+    if (cursor === candidate) return true
+    seen.add(cursor)
+    cursor = succeededByOf(cursor)
+  }
+  return false
+}
+
 /** Why the owner gate refused (or passed) a call. */
 export type OwnerGateResult =
   | { ok: true }
@@ -98,6 +116,10 @@ export type OwnerGateResult =
  *     descendants was already the scoped-orchestrator behavioral contract
  *     (subtree gates on `agent_kill`/`session_restart`), so the owner gate
  *     must not revoke it. Pass `parentOf` to enable the walk.
+ *     The DECLARED successor (`succeededBy` chain) of the target's parent or
+ *     of any such ancestor also counts as owner, but only once that replaced
+ *     ancestor is no longer live — a live session and its successor never
+ *     both own. Pass `succeededByOf` + `isLiveOf` to enable it.
  *  5. The session's `allowPromptFrom` list (session ids, `"any"`, or
  *     `label:<operatorLabel>` / `label:<prefix>*` grants): allowed — an
  *     explicitly granted secondary caller. A `label:` entry matches ONLY a
@@ -127,8 +149,13 @@ export function checkSessionOwnerGate(input: {
    *  Optional; tests may pass none. */
   parentOf?: (id: string) => string | undefined
   operatorLabelOf?: (id: string) => string | undefined
+  /** Resolves a session's declared successor (`succeededBy`) and whether a
+   *  session is still live — enables the declared-successor rule above. Both
+   *  are needed; either missing disables the rule. */
+  succeededByOf?: (id: string) => string | undefined
+  isLiveOf?: (id: string) => boolean
 }): OwnerGateResult {
-  const { callerSessionId, target, tool, parentOf, operatorLabelOf } = input
+  const { callerSessionId, target, tool, parentOf, operatorLabelOf, succeededByOf, isLiveOf } = input
   if (callerSessionId === undefined) return { ok: true }
   if (callerSessionId === target.id) return { ok: true }
   if (target.parentSessionId && callerSessionId === target.parentSessionId) {
@@ -138,6 +165,15 @@ export function checkSessionOwnerGate(input: {
     let ancestor: string | undefined = target.parentSessionId
     for (let i = 0; i < 256 && ancestor; i++) {
       if (ancestor === callerSessionId) return { ok: true }
+      ancestor = parentOf(ancestor)
+    }
+  }
+  if (parentOf && succeededByOf && isLiveOf && target.parentSessionId) {
+    let ancestor: string | undefined = target.parentSessionId
+    for (let i = 0; i < 256 && ancestor; i++) {
+      if (!isLiveOf(ancestor) && isDeclaredSuccessor(callerSessionId, ancestor, succeededByOf)) {
+        return { ok: true }
+      }
       ancestor = parentOf(ancestor)
     }
   }
@@ -220,8 +256,10 @@ export function checkOperatorLabelStamp(input: {
   callerSessionId: string | undefined
   target: Pick<SessionDescriptor, "id" | "parentSessionId" | "allowPromptFrom">
   parentOf?: (id: string) => string | undefined
+  succeededByOf?: (id: string) => string | undefined
+  isLiveOf?: (id: string) => boolean
 }): OwnerGateResult {
-  const { callerSessionId, target, parentOf } = input
+  const { callerSessionId, target, parentOf, succeededByOf, isLiveOf } = input
   if (callerSessionId === undefined) return { ok: true }
   const refuse = (why: string): OwnerGateResult => ({
     ok: false,
@@ -241,6 +279,8 @@ export function checkOperatorLabelStamp(input: {
     },
     tool: "agent_set_operator_label",
     ...(parentOf ? { parentOf } : {}),
+    ...(succeededByOf ? { succeededByOf } : {}),
+    ...(isLiveOf ? { isLiveOf } : {}),
   })
   if (owned.ok) return { ok: true }
   if (

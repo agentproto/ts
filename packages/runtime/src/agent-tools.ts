@@ -56,6 +56,7 @@ import { checkDrive } from "./drive-gate.js"
 import { isRetired } from "./session-retirement.js"
 import {
   checkSuccessorDeclaration,
+  findLiveLabelHolder,
   handoverLineage,
   isLiveSession,
   resolveLiveParent,
@@ -837,7 +838,7 @@ export function registerAgentTools(
           isError: true,
         }
       }
-      const { presetId: _presetId, posture: rawPosture, succeeds: rawSucceeds, full: _full, fields: _fields, parent: declaredParent, labelAddressing: spawnLabelAddressing, ...spawnInput } = input
+      const { presetId: _presetId, posture: rawPosture, succeeds: rawSucceeds, full: _full, fields: _fields, parent: declaredParent, labelAddressing: spawnLabelAddressing, exclusiveLabel, ...spawnInput } = input
       // Declared parent (`agent_start.parent`): for a caller the daemon cannot
       // identify. A call that already carries an identity attaches under it
       // automatically, so a declaration there is refused rather than allowed to
@@ -936,6 +937,34 @@ export function registerAgentTools(
           }
         }
         succeedsFrom = from
+      }
+      // Opt-in `exclusiveLabel`: one LIVE holder per operatorLabel. A declared
+      // succession (`succeeds` naming the holder) is the legit hand-over.
+      const exclusiveLabelValue = input.label?.trim()
+      // Same conditions as the operator-label stamp (operator spawn, no parent):
+      // an operator spawn is the only shape where the label is the operator's
+      // own, hence the only shape this opt-in guards.
+      if (
+        exclusiveLabel &&
+        exclusiveLabelValue &&
+        effectiveCaller() === undefined &&
+        !spawnInput.parentSessionId &&
+        !declaredParent
+      ) {
+        const holder = findLiveLabelHolder(registry, exclusiveLabelValue, succeedsFrom?.id)
+        if (holder) {
+          return {
+            content: [
+              {
+                type: "text",
+                text:
+                  `agent_start: label_in_use - live session "${holder.id}" already carries the ` +
+                  `operatorLabel "${exclusiveLabelValue}". Pass \`succeeds: "${holder.id}"\` to take it over, or pick another label.`,
+              },
+            ],
+            isError: true,
+          }
+        }
       }
       // MCP task projection: the host reserved the session id and the first turn's ticket before this call ran.
       // Record the task durably, then spawn under exactly those ids; the ledger entry exists before the session.
@@ -1154,6 +1183,14 @@ export function registerAgentTools(
             attachWarnings.push(
               `lineage handover failed: ${err instanceof Error ? err.message : String(err)}`,
             )
+          }
+        }
+        // The predecessor hands the exclusive label over with the position.
+        if (exclusiveLabel && succeedsFrom && spawnLabel && succeedsFrom.operatorLabel === spawnLabel) {
+          try {
+            registry.setOperatorLabel(succeedsFrom.id, undefined)
+          } catch {
+            // best-effort
           }
         }
         // Built AFTER the handover so its failure warning rides back too.
@@ -2080,6 +2117,11 @@ export function registerAgentTools(
           callerSessionId: caller,
           target,
           parentOf: id => registry.get(id)?.parentSessionId,
+          succeededByOf: id => registry.get(id)?.succeededBy,
+          isLiveOf: id => {
+            const d = registry.get(id)
+            return d !== undefined && isLiveSession(d)
+          },
         })
         if (!stamp.ok) return ownerGateError("agent_set_operator_label", stamp.message)
         if (operatorLabel !== undefined) {

@@ -86,6 +86,8 @@
  */
 
 import { agentprotoHome } from "./agentproto-home.js"
+import { isLiveSession } from "./lineage-handover.js"
+import { isDeclaredSuccessor } from "./session-owner.js"
 import { randomUUID } from "node:crypto"
 import { basename, dirname, join } from "node:path"
 import {
@@ -237,6 +239,9 @@ export interface TaskLedgerSessionSlice {
   parentSessionId?: string
   workspaceSlug?: string
   status?: string
+  /** Declared successor (`SessionDescriptor.succeededBy`): rights over a
+   *  predecessor's tasks pass to it once the predecessor is no longer live. */
+  succeededBy?: string
   cwd?: string
   /** Spawn-time hint map (`SessionDescriptor.meta`). The ledger reads one
    *  key: `boardId`, an explicitly-stamped board (`agent_start.boardId`)
@@ -680,6 +685,11 @@ export function createTaskLedger(opts: {
 
   // ── board resolution + access ────────────────────────────────────
 
+  const isLiveId = (id: string): boolean => {
+    const d = registry.get(id)
+    return d !== undefined && isLiveSession({ status: d.status as never })
+  }
+
   /** Walk `parentSessionId` to the depth-0 root (cycle-guarded). A session
    *  the registry doesn't know is its own root. */
   const rootOf = (sessionId: string): string => {
@@ -722,7 +732,15 @@ export function createTaskLedger(opts: {
     if (caller.kind === "operator" || caller.actsAsOperator === true) return true
     if (!boardId.startsWith("tree:")) return true
     const target = boardId.slice("tree:".length)
-    return rootOf(target) === rootOf(caller.sessionId)
+    const targetRoot = rootOf(target)
+    const callerRoot = rootOf(caller.sessionId)
+    if (targetRoot === callerRoot) return true
+    // A replaced (no longer live) root's board stays reachable to the root
+    // that DECLARED itself its successor.
+    return (
+      !isLiveId(targetRoot) &&
+      isDeclaredSuccessor(callerRoot, targetRoot, id => registry.get(id)?.succeededBy)
+    )
   }
 
   // ── shared internals ─────────────────────────────────────────────
@@ -730,11 +748,25 @@ export function createTaskLedger(opts: {
   const callerId = (caller: TaskCaller): string =>
     caller.kind === "session" ? caller.sessionId : "operator"
 
+  /** Is `caller` the DECLARED successor (`succeededBy` chain, cycle-guarded)
+   *  of `predecessorId`, which is no longer live? Same rule as the drive gate:
+   *  a live session and its successor never both hold the rights. Never by
+   *  label. */
+  const isSuccessorOfDead = (caller: TaskCaller, predecessorId: string | undefined): boolean => {
+    if (caller.kind !== "session" || predecessorId === undefined) return false
+    if (NON_SESSION_OWNERS.includes(predecessorId)) return false
+    return (
+      !isLiveId(predecessorId) &&
+      isDeclaredSuccessor(caller.sessionId, predecessorId, id => registry.get(id)?.succeededBy)
+    )
+  }
+
   const isManager = (caller: TaskCaller, task: TaskRecord): boolean =>
     caller.kind === "operator" ||
     caller.actsAsOperator === true ||
     (caller.delegateDescendant === true && task.boardId === operatorBoardId) ||
-    (caller.kind === "session" && caller.sessionId === task.createdBy)
+    (caller.kind === "session" &&
+      (caller.sessionId === task.createdBy || isSuccessorOfDead(caller, task.createdBy)))
 
   const isOwner = (caller: TaskCaller, task: TaskRecord): boolean => {
     if (task.owner === undefined) return false
@@ -742,6 +774,7 @@ export function createTaskLedger(opts: {
       return task.owner === "operator" || task.owner === "human"
     }
     if (caller.sessionId === task.owner) return true
+    if (isSuccessorOfDead(caller, task.owner)) return true
     return (
       caller.actsAsOperator === true &&
       (task.owner === "operator" || task.owner === "human")

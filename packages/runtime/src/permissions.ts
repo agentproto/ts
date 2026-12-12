@@ -314,6 +314,9 @@ export interface PermissionContext {
   /** Registry lookups for the drive gate's ancestor and `label:` rules. */
   parentOf?: (id: string) => string | undefined
   operatorLabelOf?: (id: string) => string | undefined
+  /** Declared-successor lookups for the drive gate's successor rule. */
+  succeededByOf?: (id: string) => string | undefined
+  isLiveOf?: (id: string) => boolean
   /** AIP-38 grants for `session.message` denies and `tool.invoke`. Absent: no grant is consulted. */
   policy?: PermissionPolicy
   /** `auth.profile.use`: the profiles the caller may pass on (its own plus `defaults.spawn.sharedProfiles`). */
@@ -937,6 +940,8 @@ function decideDrive(principal: Principal, resource: SessionResource, ctx: Permi
     tool,
     ...(ctx.parentOf ? { parentOf: ctx.parentOf } : {}),
     ...(ctx.operatorLabelOf ? { operatorLabelOf: ctx.operatorLabelOf } : {}),
+    ...(ctx.succeededByOf ? { succeededByOf: ctx.succeededByOf } : {}),
+    ...(ctx.isLiveOf ? { isLiveOf: ctx.isLiveOf } : {}),
   })
   if (r.ok) {
     return mint({

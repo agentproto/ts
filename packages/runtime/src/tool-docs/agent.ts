@@ -114,7 +114,7 @@ export const agentToolDoc = defineToolFamilyDoc({
       returns:
         "`id` (pass it as `sessionId` or `id` to the other tools), `status`, `cwd`, `parentSessionId`, counters such as `mcpServerCount`, and `warnings`. With `wait: true` also `output`. `full: true` returns the whole descriptor, `fields` picks fields.",
       pitfalls: [
-        "Spawning with a `label` and the same `prompt` as a live session deduplicates onto that session (`deduped: true`, `dedupeSource: \"implicit\"`); pass `dedupe: false` for a deliberate second one.",
+        "Spawning with a `label` and the same `prompt` as a live session deduplicates onto that session (`deduped: true`, `dedupeSource: \"implicit\"`); pass `dedupe: false` for a deliberate second one. `exclusiveLabel: true` (opt-in, operator spawn without a parent, like the operatorLabel stamp itself) refuses the spawn with `label_in_use` (HTTP 409 on `POST /sessions/agent`, with `holderSessionId`) when another LIVE session already carries that `label`. Pass `succeeds: <holder id>` to take the label over: the holder is the predecessor and gives up the label.",
         "`wait: true` blocks for the child's whole first turn (about 40 to 90 seconds or more), and several of them in one turn run one after another; spawn with `wait: false` and wait separately.",
         "`worktree` is honoured for a root spawn only, is ignored with `sandbox`, and the worktree is not removed when the session ends (`agentproto worktree rm|archive|gc`).",
         "`sandbox` is a separate machine; `commandSandbox` confines this host's own process. They are independent.",
