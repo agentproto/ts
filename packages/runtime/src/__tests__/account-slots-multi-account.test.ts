@@ -25,8 +25,8 @@ import {
   resolveProfileRef,
   sessionsToMoveOnPrefer,
   type AccountSlots,
-} from "../account-slots.js"
-import { createAccountHealthStore, type AccountHealthStore } from "../account-health.js"
+} from "../accounts/slots.js"
+import { createAccountHealthStore, type AccountHealthStore } from "../accounts/health.js"
 import { validateConfig, validateConfigKeyValue } from "../config-schema.js"
 import type { AgentprotoConfig } from "../config.js"
 

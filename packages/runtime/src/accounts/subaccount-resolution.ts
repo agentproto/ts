@@ -12,7 +12,7 @@ import {
   type SubaccountPin,
   type SubaccountResolution,
 } from "@agentproto/auth"
-import { SubscriptionSourceError, type CredentialSource } from "./spawn-defaults.js"
+import { SubscriptionSourceError, type CredentialSource } from "../spawn-defaults.js"
 
 export interface ResolvedProfileSubaccount {
   pin: SubaccountPin

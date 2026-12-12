@@ -19,7 +19,7 @@ import {
   buildLoginCopy,
   createBoxLoginRefresher,
   type BoxLoginDecl,
-} from "../box-login-bridge.js"
+} from "../accounts/box-login-bridge.js"
 import type { AgentStreamEvent } from "../sessions.js"
 
 type FakeHost = Parameters<typeof createSandboxAgentSessionProxy>[0]["host"]

@@ -855,7 +855,7 @@ Explicit and opt-in; refuses a mode:"all" profile (nothing to refresh).
 `
 
 /** Local, filesystem/keychain-only provisioning deps — mirrors
- *  `defaultProfileProvisionDeps()` in `packages/runtime/src/auth-profile-tools.ts`,
+ *  `defaultProfileProvisionDeps()` in `packages/runtime/src/accounts/profile-tools.ts`,
  *  duplicated here (rather than importing `@agentproto/runtime`, a devDependency
  *  not meant to ship in the published CLI) so this command works standalone,
  *  with no daemon required — same as `auth provider`/`auth cred` above. */

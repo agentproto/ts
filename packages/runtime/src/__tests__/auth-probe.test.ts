@@ -14,8 +14,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 const providerKeys = vi.hoisted(() => ({ value: {} as Record<string, string | undefined> }))
 const config = vi.hoisted(() => ({ value: {} as { defaults?: unknown } }))
 
-vi.mock("../providers-store.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../providers-store.js")>()
+vi.mock("../accounts/providers-store.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../accounts/providers-store.js")>()
   return { ...actual, getProviderKey: vi.fn(async (p: string) => providerKeys.value[p]) }
 })
 vi.mock("../config.js", async (importOriginal) => {
@@ -23,7 +23,7 @@ vi.mock("../config.js", async (importOriginal) => {
   return { ...actual, loadConfig: vi.fn(async () => config.value) }
 })
 
-import { isAgentCliAuthConfigured } from "../auth-probe.js"
+import { isAgentCliAuthConfigured } from "../accounts/auth-probe.js"
 import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
 
 // The claude-code auth descriptor the runtime projects from the manifest —

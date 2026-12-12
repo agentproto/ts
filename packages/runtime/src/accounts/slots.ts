@@ -55,9 +55,9 @@ import {
   type AccountSlotTarget,
   type AccountSlots,
 } from "@agentproto/accounts"
-import { loadConfig, saveConfig, type AgentprotoConfig } from "./config.js"
-import { profileAllowsModelId } from "./auth-profile-model-allowlist.js"
-import { createAccountHealthStore, type AccountHealthStore } from "./account-health.js"
+import { loadConfig, saveConfig, type AgentprotoConfig } from "../config.js"
+import { profileAllowsModelId } from "./profile-model-allowlist.js"
+import { createAccountHealthStore, type AccountHealthStore } from "./health.js"
 
 // The slot rules (resolution, errors, naming) live in `@agentproto/accounts`; this module keeps the
 // daemon's side: the `accountSlots` map in config.json, the auth-profile store, the swap and prefer plans.

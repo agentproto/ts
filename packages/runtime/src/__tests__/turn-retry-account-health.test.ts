@@ -17,7 +17,7 @@ import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createTurnRetryController, decideTurnRetry, isCreditExhaustedMessage } from "../turn-retry.js"
 import { resolveTurnRetryPolicy } from "../turn-retry-policy.js"
-import { createAccountHealthStore } from "../account-health.js"
+import { createAccountHealthStore } from "../accounts/health.js"
 
 const T0 = Date.parse("2026-11-15T10:00:00Z")
 const H = 3_600_000

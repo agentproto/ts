@@ -26,7 +26,7 @@ vi.mock("node:fs/promises", async importOriginal => {
 
 describe("readUsageSnapshots on a mid-stream read error", () => {
   it("returns the records parsed before the error", async () => {
-    const { readUsageSnapshots } = await import("../usage-snapshot-log.js")
+    const { readUsageSnapshots } = await import("../accounts/usage-snapshot-log.js")
     const records = await readUsageSnapshots("sess_eio", "/nonexistent-base")
     expect(records.map(r => r.ts)).toEqual(["2026-11-02T01:00:00.000Z", "2026-11-02T02:00:00.000Z"])
   })

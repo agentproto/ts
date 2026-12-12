@@ -23,8 +23,8 @@ import {
   createAccountHealthStore,
   type AccountHealthStore,
   type AccountHealthView,
-} from "./account-health.js"
-import { loadAccountSlots, slotMembers, type AccountSlots } from "./account-slots.js"
+} from "./health.js"
+import { loadAccountSlots, slotMembers, type AccountSlots } from "./slots.js"
 import { readProfileQuota, type StoredProfileQuota } from "./remaining-quota-store.js"
 
 export interface AccountHealthToolsDeps {

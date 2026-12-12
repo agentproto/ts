@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { DEFAULT_PRICING } from "@agentproto/model-catalog"
 import { listRouterLlmRoutes } from "@agentproto/model-catalog/route-identity"
 import { effectiveAdapterProvider } from "../model-wire.js"
-import { deriveSessionUsage, pricingResolverFor } from "../usage.js"
+import { deriveSessionUsage, pricingResolverFor } from "../accounts/usage.js"
 
 describe("hermes on the huggingface gateway", () => {
   it("names the gateway, not the manifest provider, as adapterProvider", () => {

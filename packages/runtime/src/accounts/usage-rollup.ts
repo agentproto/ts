@@ -35,7 +35,7 @@
 // compile). `remaining`/`credits` on a `byProfile` entry are set exclusively by
 // the impure enrichment surface layer, never by `rollupUsage` here.
 import type { RemainingQuota } from "./remaining-quota.js"
-import type { AccountCredits } from "./account-credits.js"
+import type { AccountCredits } from "./credits.js"
 
 /** A single durable `usage_snapshot` record, projected to the fields the
  *  rollup needs. `source` decides priced vs unpriced (see pin 2). Cost/token

@@ -14,7 +14,7 @@
  * a temp directory instead of the real home path.
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { z } from "zod"

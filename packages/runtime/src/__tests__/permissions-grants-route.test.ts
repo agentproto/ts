@@ -12,7 +12,7 @@ import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import { DEFAULT_MESSAGING_DEFAULTS } from "../messaging-defaults.js"
 import { recordDelegation, resetDelegationObservations } from "../delegation-gate.js"
-import { recordProfileUse, resetProfileObservations } from "../profile-gate.js"
+import { recordProfileUse, resetProfileObservations } from "../accounts/profile-gate.js"
 import { recordStdioMount, resetStdioMountObservations } from "../stdio-mount-gate.js"
 
 function freePort(): Promise<number> {

@@ -14,7 +14,7 @@ import { join } from "node:path"
 
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { sessionEventsPath } from "../transcript-writer.js"
-import { rollupUsage, type UsageSnapshotRecord } from "../usage-rollup.js"
+import { rollupUsage, type UsageSnapshotRecord } from "../accounts/usage-rollup.js"
 
 const MODEL = "gemini-4-neon"
 

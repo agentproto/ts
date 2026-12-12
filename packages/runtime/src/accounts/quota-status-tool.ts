@@ -28,7 +28,7 @@ import {
   type AuthProfile,
   type CodexLoginInfo,
 } from "@agentproto/auth"
-import { createAccountHealthStore, reconcileHealthFromQuota, type AccountHealthStore } from "./account-health.js"
+import { createAccountHealthStore, reconcileHealthFromQuota, type AccountHealthStore } from "./health.js"
 import {
   AntigravityUsageError,
   QuotaReaderRegistry,

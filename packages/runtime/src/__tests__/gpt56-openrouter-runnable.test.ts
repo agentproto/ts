@@ -33,8 +33,8 @@ import { buildCatalogProviderModels } from "../catalog-provider-models.js"
 // mirroring spawn-model-eligibility.test.ts — never touch the real
 // ~/.agentproto file.
 const storeKeys = vi.hoisted(() => ({ value: {} as Record<string, string | undefined> }))
-vi.mock("../providers-store.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../providers-store.js")>()
+vi.mock("../accounts/providers-store.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../accounts/providers-store.js")>()
   return { ...actual, getProviderKey: vi.fn(async (p: string) => storeKeys.value[p]) }
 })
 

@@ -15,8 +15,8 @@ import {
   AnthropicRemainingQuotaReader,
   parseAnthropicRateLimitHeaders,
   type QuotaReadableProfile,
-} from "../remaining-quota.js"
-import { readProfileQuota, recordProfileQuota } from "../remaining-quota-store.js"
+} from "../accounts/remaining-quota.js"
+import { readProfileQuota, recordProfileQuota } from "../accounts/remaining-quota-store.js"
 
 const OAUTH_PROFILE: QuotaReadableProfile = {
   profileRef: "max",

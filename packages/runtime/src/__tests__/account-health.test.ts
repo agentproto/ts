@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { AnthropicRemainingQuotaReader } from "../remaining-quota.js"
+import { AnthropicRemainingQuotaReader } from "../accounts/remaining-quota.js"
 import {
   accountHealthOf,
   accountHealthPath,
@@ -17,7 +17,7 @@ import {
   parseExhaustionUntil,
   createAccountHealthStore,
   reconcileHealthFromQuota,
-} from "../account-health.js"
+} from "../accounts/health.js"
 
 const T0 = Date.parse("2026-11-15T10:00:00Z")
 const H = 3_600_000

@@ -14,7 +14,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { addAuthProfile } from "@agentproto/auth"
-import { registerAuthProfileTools } from "../auth-profile-tools.js"
+import { registerAuthProfileTools } from "../accounts/profile-tools.js"
 import { buildCatalogProviderModels } from "../catalog-provider-models.js"
 
 // authProfilesPath() resolves under os.homedir() → $HOME on POSIX (same

@@ -18,8 +18,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 
 const storeKeys = vi.hoisted(() => ({ value: {} as Record<string, string | undefined> }))
-vi.mock("../providers-store.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../providers-store.js")>()
+vi.mock("../accounts/providers-store.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../accounts/providers-store.js")>()
   return { ...actual, getProviderKey: vi.fn(async (p: string) => storeKeys.value[p]) }
 })
 

@@ -16,8 +16,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 // Deterministic providers.json api-key lookup (the resolver's store source) —
 // never touch the real ~/.agentproto file, same style as session-spawn.test.ts.
 const storeKeys = vi.hoisted(() => ({ value: {} as Record<string, string | undefined> }))
-vi.mock("../providers-store.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../providers-store.js")>()
+vi.mock("../accounts/providers-store.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../accounts/providers-store.js")>()
   return { ...actual, getProviderKey: vi.fn(async (p: string) => storeKeys.value[p]) }
 })
 

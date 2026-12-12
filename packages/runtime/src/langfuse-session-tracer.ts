@@ -38,7 +38,7 @@ import {
 
 import type { SessionObserver } from "./session-observer.js"
 import type { AgentStreamEvent } from "./sessions/types.js"
-import type { SessionUsage } from "./usage.js"
+import type { SessionUsage } from "./accounts/usage.js"
 
 /** Configuration for {@link langfuseSessionTracer}. */
 export interface LangfuseSessionTracerConfig {

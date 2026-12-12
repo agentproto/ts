@@ -33,7 +33,7 @@ import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
 import type { SessionDescriptor } from "../session-descriptor.js"
 import type { SessionKind, SessionStatus } from "../session-errors.js"
 import type { TurnRetryPolicy } from "../turn-retry-policy.js"
-import type { UsageReadResult } from "../usage.js"
+import type { UsageReadResult } from "../accounts/usage.js"
 import type { WorktreeProvisionPhase } from "../worktree-isolation.js"
 
 // The registry interface and the session types declared next to their logic,
@@ -929,7 +929,7 @@ export interface SpawnAgentInput {
    *  cost/token fields on the descriptor. Adapter-specific (e.g. hermes
    *  reads its state.db keyed by the adapter session id). Omit for adapters
    *  with no usage source. */
-  readUsage?: () => Promise<import("../usage.js").UsageReadResult | null>
+  readUsage?: () => Promise<import("../accounts/usage.js").UsageReadResult | null>
   /** Opt this session into Langfuse tracing (prompt/completion + tool spans +
    *  tokens/cost). Effective opt-in is `trace ?? opts.langfuseTracingDefault ?? false`. */
   trace?: boolean
@@ -1038,7 +1038,7 @@ export type PendingAgentOutcome =
        *  {@link SessionDescriptor.nativeHooks}. Not the AIP-68 clerk `hooks`
        *  option. */
       nativeHooks?: readonly HookCapabilityView[]
-      readUsage?: () => Promise<import("../usage.js").UsageReadResult | null>
+      readUsage?: () => Promise<import("../accounts/usage.js").UsageReadResult | null>
       /** Dispatched now that the tree + driver session both exist — never
        *  passed to `spawnAgentPending`, which would race the tree. A plain
        *  string, or a content-block prompt (attachment-bearing first

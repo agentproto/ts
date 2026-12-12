@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { AuthProfile } from "@agentproto/auth"
-import { resolveCodexProfileLogin } from "../codex-profile-login.js"
+import { resolveCodexProfileLogin } from "../accounts/codex-profile-login.js"
 import { SubscriptionSourceError } from "../spawn-defaults.js"
 
 let root: string

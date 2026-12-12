@@ -36,15 +36,15 @@ import type {
   AccessProfileAuthError,
   AccessProfileAuthResult,
   resolveAccessProfileAuth,
-} from "./session-spawn.js"
-import type { RouteSpec } from "./session-config.js"
-import type { AdapterAuthDescriptor } from "./spawn-defaults.js"
+} from "../session-spawn.js"
+import type { RouteSpec } from "../session-config.js"
+import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
 import {
   PARENT_RELAY_TOKEN_HEADER,
   resolveParentRelayGrant,
   slideParentRelayGrant,
   type CredentialRelay,
-} from "./parent-relay.js"
+} from "../parent-relay.js"
 
 /** The host's credential-relay route. */
 export const CREDENTIAL_RELAY_PATH = "/relay/credentials"

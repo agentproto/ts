@@ -18,7 +18,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { addAuthProfile } from "@agentproto/auth"
 
-import { registerAuthProfileTools } from "../auth-profile-tools.js"
+import { registerAuthProfileTools } from "../accounts/profile-tools.js"
 
 function parse(result: Awaited<ReturnType<Client["callTool"]>>): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content

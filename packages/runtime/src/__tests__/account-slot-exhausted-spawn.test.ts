@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { addAuthProfile } from "@agentproto/auth"
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
-import { createAccountHealthStore } from "../account-health.js"
+import { createAccountHealthStore } from "../accounts/health.js"
 import { cdContractLine } from "../agents-md.js"
 
 const T0 = Date.parse("2026-11-15T10:00:00Z")

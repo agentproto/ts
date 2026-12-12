@@ -24,7 +24,7 @@
 
 import { open } from "node:fs/promises"
 import { createInterface } from "node:readline"
-import { sessionEventsPath } from "./transcript-writer.js"
+import { sessionEventsPath } from "../transcript-writer.js"
 import type { UsageSnapshotRecord } from "./usage-rollup.js"
 
 /** Read back every `usage_snapshot` line from one session's events.jsonl, in

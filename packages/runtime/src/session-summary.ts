@@ -121,8 +121,8 @@ export interface SessionSummary {
   contextSize?: number
   contextUsed?: number
   contextSizeSource?: ContextSizeSource
-  usageSource?: import("./usage.js").UsageSource
-  billing?: import("./usage.js").UsageBilling
+  usageSource?: import("./accounts/usage.js").UsageSource
+  billing?: import("./accounts/usage.js").UsageBilling
   paidCostUsd?: number
   awaitingInput?: boolean
   awaitingQuestion?: SessionAwaitingQuestion

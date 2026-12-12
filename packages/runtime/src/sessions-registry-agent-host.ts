@@ -32,7 +32,7 @@ import { resolveTurnRetryPolicy, turnRetryInputSchema, type TurnRetryInput } fro
 import type { RoutinePolicy } from "@agentproto/run"
 import { AuthResolutionError, normalizeSkillsOption, resolveAuthSpec, resolveSpawnDefaults } from "./spawn-defaults.js"
 import { loadConfig } from "./config.js"
-import { getProviderKey } from "./providers-store.js"
+import { getProviderKey } from "./accounts/providers-store.js"
 import { loadImportedSkills, resolveSessionSkills, type ImportedSkillsConfig, type ResolvedSessionSkill } from "./skill-imports.js"
 import type { EffortLevel } from "./session-config.js"
 import {

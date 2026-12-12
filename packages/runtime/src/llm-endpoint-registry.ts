@@ -32,7 +32,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:f
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { homedir } from "node:os"
-import { injectProviderKeysIntoEnv } from "./providers-store.js"
+import { injectProviderKeysIntoEnv } from "./accounts/providers-store.js"
 import { injectLlmEndpointLinksIntoEnv } from "./llm-endpoint-links-store.js"
 
 export type LlmEndpointStatus = "starting" | "running" | "stopped" | "error"

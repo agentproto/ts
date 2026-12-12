@@ -10,7 +10,7 @@
  */
 
 import type { AgentStreamEvent } from "./sessions/types.js"
-import type { SessionUsage } from "./usage.js"
+import type { SessionUsage } from "./accounts/usage.js"
 import type { MessageKind, MessageUrgency, SessionMessage } from "./session-message.js"
 
 /** The sender-side trace of a typed message (`session-message-sent`). */

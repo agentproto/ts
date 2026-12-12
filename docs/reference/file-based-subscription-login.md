@@ -73,7 +73,7 @@ there. For codex and opencode, an adapter's `authSubscription.boxLogin`
 declaration (`recipe`, optional `methodId`, a `keep` allowlist of dotted JSON
 paths, optional `expiresPath`) tells the host to copy a **redacted** login
 file into the box before the agent starts
-(`packages/runtime/src/box-login-bridge.ts`):
+(`packages/runtime/src/accounts/box-login-bridge.ts`):
 
 - only the `keep` paths survive, and refresh-like keys never carry material
   into the box (a kept refresh key such as codex's `tokens.refresh_token`

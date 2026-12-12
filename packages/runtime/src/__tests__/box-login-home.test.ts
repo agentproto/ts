@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { uploadBoxLoginCopy } from "../session-spawn.js"
-import type { BoxLoginDecl } from "../box-login-bridge.js"
+import type { BoxLoginDecl } from "../accounts/box-login-bridge.js"
 
 const DECL: BoxLoginDecl = {
   recipe: "codex",

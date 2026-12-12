@@ -17,8 +17,8 @@ import type { AcpMcpServer } from "@agentproto/acp"
 // Control the providers.json api-key lookup deterministically (the resolver's
 // api-key store source), so these tests never read the real ~/.agentproto file.
 const storeKeys = vi.hoisted(() => ({ value: {} as Record<string, string | undefined> }))
-vi.mock("../providers-store.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../providers-store.js")>()
+vi.mock("../accounts/providers-store.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../accounts/providers-store.js")>()
   return { ...actual, getProviderKey: vi.fn(async (p: string) => storeKeys.value[p]) }
 })
 
@@ -49,7 +49,7 @@ const oauthState = vi.hoisted(() => ({
     methodId?: string,
   ) => Promise<void>,
 }))
-vi.mock("../claude-code-oauth-source.js", () => ({
+vi.mock("../accounts/claude-code-oauth-source.js", () => ({
   resolveClaudeCodeOauthToken: (id: string) => oauthState.impl(id),
   verifyLocalLoginPresent: (recipeId: string, slug: string, methodId?: string) =>
     oauthState.verifyImpl(recipeId, slug, methodId),
@@ -131,7 +131,7 @@ import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
 import { SubscriptionSourceError } from "../spawn-defaults.js"
 import { EXECUTOR_ROLE, SUPERVISOR_ROLE } from "../role.js"
 import { delegationReport, resetDelegationObservations } from "../delegation-gate.js"
-import { profileReport, resetProfileObservations } from "../profile-gate.js"
+import { profileReport, resetProfileObservations } from "../accounts/profile-gate.js"
 import { resetStdioMountObservations, stdioMountReport } from "../stdio-mount-gate.js"
 import {
   recordSpawnProof,

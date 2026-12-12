@@ -19,7 +19,7 @@ import {
   type AuthProfile,
   type CodexLoginInfo,
 } from "@agentproto/auth"
-import { SubscriptionSourceError } from "./spawn-defaults.js"
+import { SubscriptionSourceError } from "../spawn-defaults.js"
 
 export type CodexProfileLogin =
   /** The profile declares nothing: the caller keeps its default login check. */

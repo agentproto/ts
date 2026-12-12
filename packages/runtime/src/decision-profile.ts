@@ -34,7 +34,7 @@ import {
   type DaemonReviewerHostDeps,
 } from "./review-reviewer-host.js"
 import { getDefaultHarnessPreset } from "./harness-preset-store.js"
-import { AccountSlotError, isSlotRef, resolveProfileRef, type AccountSlots } from "./account-slots.js"
+import { AccountSlotError, isSlotRef, resolveProfileRef, type AccountSlots } from "./accounts/slots.js"
 import type { UserPreset } from "./user-presets.js"
 import type { SpawnAgentSessionInput } from "./session-spawn.js"
 import type { AuthProfile } from "@agentproto/auth"

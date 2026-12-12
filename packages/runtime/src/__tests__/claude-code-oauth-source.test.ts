@@ -19,7 +19,7 @@ vi.mock("@agentproto/secrets/provision/recipe", () => ({
 import {
   resolveClaudeCodeOauthToken,
   verifyLocalLoginPresent,
-} from "../claude-code-oauth-source.js"
+} from "../accounts/claude-code-oauth-source.js"
 import { SubscriptionSourceError } from "../spawn-defaults.js"
 
 describe("resolveClaudeCodeOauthToken", () => {

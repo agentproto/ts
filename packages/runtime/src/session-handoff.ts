@@ -21,7 +21,7 @@
  */
 
 import { getAuthProfile } from "@agentproto/auth"
-import { profileAllowsModelId, profileModelAllowlistMessage } from "./auth-profile-model-allowlist.js"
+import { profileAllowsModelId, profileModelAllowlistMessage } from "./accounts/profile-model-allowlist.js"
 import { checkModelPolicy } from "./model-policy.js"
 import { getModelListSource } from "./model-list-store.js"
 import { continueAgentSessionFresh, ContinueFreshSpawnError } from "./session-continue-fresh.js"

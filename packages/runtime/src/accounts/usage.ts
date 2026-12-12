@@ -32,7 +32,7 @@ import {
   resolveLlmModelRoute,
   tryParseModelRef,
 } from "@agentproto/model-catalog/route-identity"
-import { WIDENING_ROUTES, normalizeRouterPrefixedId } from "./router-routes.js"
+import { WIDENING_ROUTES, normalizeRouterPrefixedId } from "../router-routes.js"
 
 /** How a session's usage is billed: flat-rate `subscription`, pay-per-token
  *  `api-key`, a `free` model, or `unknown` (not determined). */

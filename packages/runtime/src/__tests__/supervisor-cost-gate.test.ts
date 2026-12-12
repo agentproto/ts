@@ -6,7 +6,7 @@ import { createCompletionPolicySupervisor } from "../supervisor.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { SessionEventBus, PolicyFailedEvent, PolicyPassedEvent } from "../session-event-bus.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
-import type { UsageSnapshotRecord } from "../usage-rollup.js"
+import type { UsageSnapshotRecord } from "../accounts/usage-rollup.js"
 
 // A registry seeded with per-session usage snapshots so the cost gate can roll
 // up a windowed spend without touching disk. Only the members the cost gate +

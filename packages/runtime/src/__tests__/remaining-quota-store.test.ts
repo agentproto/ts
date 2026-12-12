@@ -7,13 +7,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import type { RemainingQuota } from "../remaining-quota.js"
+import type { RemainingQuota } from "../accounts/remaining-quota.js"
 import {
   loadQuotaStore,
   readProfileQuota,
   recordProfileQuota,
   type StoredProfileQuota,
-} from "../remaining-quota-store.js"
+} from "../accounts/remaining-quota-store.js"
 
 function quota(window: string, remaining: number): RemainingQuota {
   return { window, remaining, resetsAt: "2026-07-24T05:00:00.000Z", basis: "provider" }

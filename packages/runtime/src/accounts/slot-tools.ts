@@ -34,9 +34,9 @@ import {
   type AccountSlots,
   type AccountSlotSwapPlan,
   type ResolveProfileRefDeps,
-} from "./account-slots.js"
-import type { AccountHealthStore } from "./account-health.js"
-import type { SessionDescriptor } from "./sessions/types.js"
+} from "./slots.js"
+import type { AccountHealthStore } from "./health.js"
+import type { SessionDescriptor } from "../sessions/types.js"
 
 export interface AccountSlotToolsDeps {
   registry: { list(opts?: { includeArchived?: boolean }): SessionDescriptor[] }

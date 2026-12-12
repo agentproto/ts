@@ -110,7 +110,7 @@ import { mintRemoteParentForBox, revokeParentRelayGrant } from "./parent-relay.j
 import { getSandboxSpawnAuth, moveSandboxSpawnAuth } from "./sandbox/spawn-auth.js"
 import { sandboxConfigForReattach } from "./sandbox/session-holder.js"
 import { recordSandboxBoot, recordSessionDetach } from "./sandbox/ledger.js"
-import { createBoxLoginRefresher, type BoxLoginRefreshOutcome } from "./box-login-bridge.js"
+import { createBoxLoginRefresher, type BoxLoginRefreshOutcome } from "./accounts/box-login-bridge.js"
 import { findWorkspace, loadWorkspacesConfig, workspaceRemotePort } from "./workspaces-config.js"
 import { SANDBOX_BRANCH_PREFIX, resolveSharedBoxWorktreeTeardown } from "./sandbox/workspace-remote.js"
 import { stripOwnCallerStamp } from "./session-continue-fresh.js"
@@ -126,9 +126,9 @@ import {
   type RestartHandoff,
 } from "./restart-handoff.js"
 import { eligibleProfilesForRoute, spawnEligibilityManifest } from "./eligibility-manifest.js"
-import { readHostLoginJson, resolveCodexProfileLogin, type CodexProfileLogin } from "./codex-profile-login.js"
-import { resolveProfileSubaccount, type ResolvedProfileSubaccount } from "./subaccount-resolution.js"
-import { getProviderKey } from "./providers-store.js"
+import { readHostLoginJson, resolveCodexProfileLogin, type CodexProfileLogin } from "./accounts/codex-profile-login.js"
+import { resolveProfileSubaccount, type ResolvedProfileSubaccount } from "./accounts/subaccount-resolution.js"
+import { getProviderKey } from "./accounts/providers-store.js"
 import { getModelProvider } from "@agentproto/model-catalog/llm"
 import { checkModelPolicy } from "./model-policy.js"
 import { modelApplyMismatch, modelApplyWarning } from "./model-apply-mismatch.js"
@@ -148,7 +148,7 @@ import {
   isSlotRef,
   resolveProfileRef,
   type AccountSlots,
-} from "./account-slots.js"
+} from "./accounts/slots.js"
 import type { SessionConfig, RouteSpec } from "./session-config.js"
 import type { SessionConfigChangedEvent, SessionConfigAxis } from "./session-event-bus.js"
 import {

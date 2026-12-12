@@ -14,7 +14,7 @@ import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus, type SessionFallbackEvent } from "../session-event-bus.js"
 import { createTurnRetryController } from "../turn-retry.js"
 import { resolveTurnRetryPolicy } from "../turn-retry-policy.js"
-import { resolveProfileRef } from "../account-slots.js"
+import { resolveProfileRef } from "../accounts/slots.js"
 
 const FAST = { baseDelayMs: 5, factor: 1, maxDelayMs: 5 }
 const WEEKLY = "Internal error: You've hit your weekly limit · resets 12pm (Europe/Paris)"

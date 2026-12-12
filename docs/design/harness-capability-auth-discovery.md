@@ -22,7 +22,7 @@
 | Application contract `{ modelApply, postureApply, coupled }` (§3.1, OQ-6 option A, descriptor half) | shipped | `ApplicationContract` in `packages/provider-kit/src/capability.ts` |
 | Strategies: hermes (A), gemini (D), mastracode / mastracode-inprocess (E) (§6 Phase 1) | shipped (WP2) | `hermesCapabilities` (already parses `~/.hermes/auth.json` `credential_pool`), `geminiCapabilities`, `mastracodeCapabilities`, `mastracodeInprocessCapabilities` in each adapter's `src/index.ts` |
 | `harness_capabilities` MCP tool (§4.5) | shipped (WP3) | `packages/runtime/src/agent-tools.ts`, lister `listHarnessCapabilities` in `packages/cli/src/registry/resolve.ts` |
-| Adapter-delegated `auth_discover_credentials` (§4.4.1) | **open** | `CredentialOrigin` in `packages/runtime/src/credential-discovery.ts` is still the fixed `claude-code \| hermes-config \| env \| codex \| gemini` set, so the pool entries `harness_capabilities` sees are not importable yet |
+| Adapter-delegated `auth_discover_credentials` (§4.4.1) | **open** | `CredentialOrigin` in `packages/runtime/src/accounts/credential-discovery.ts` is still the fixed `claude-code \| hermes-config \| env \| codex \| gemini` set, so the pool entries `harness_capabilities` sees are not importable yet |
 | Adapter-scoped `auth_profile_import` origins (`hermes-pool`, `opencode-authjson`) (§4.4.2) | **open** | none on main |
 | Guard A/B rejection enrichment (§4.4.3 i) | **open** | |
 | Declared hermes moonshot route (§4.4.3 ii, §8) | **open** | |
@@ -231,7 +231,7 @@ probeKeychain(service)                 // archetype C (claude-code), GATED, opt-
 ### 4.4 Where it plugs in
 
 1. **`auth_discover_credentials` becomes adapter-delegating.** Today it scans
-   a fixed file/env list (`packages/runtime/src/credential-discovery.ts`). New
+   a fixed file/env list (`packages/runtime/src/accounts/credential-discovery.ts`). New
    behaviour: for each resolved adapter, run its capability strategy and union
    the results. Hermes's `credential_pool` and opencode's `auth.json` become
    visible without touching the tool's caller contract.
@@ -243,7 +243,7 @@ probeKeychain(service)                 // archetype C (claude-code), GATED, opt-
    profile. `AuthProfile.origin` is a free string in
    `packages/auth/src/profile-store.ts`, so no profile-schema change is needed;
    the touch points are the `CredentialOrigin` union, the tool's zod enum in
-   `packages/runtime/src/auth-profile-tools.ts`, a probe entry, a
+   `packages/runtime/src/accounts/profile-tools.ts`, a probe entry, a
    `planCredentialImport` branch, and tests.
 3. **Billing guard / route resolver.** There are **two** guards, neither
    reading `models.env`:

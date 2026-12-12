@@ -1,7 +1,7 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `account-health-tools.ts` (both tools), `account-health.ts` (states,
+ * Sources: `accounts/health-tools.ts` (both tools), `accounts/health.ts` (states,
  * backoff), `docs/cli/verbs/accounts.md` (CLI).
  */
 export const accountHealthToolDoc = defineToolFamilyDoc({

@@ -16,7 +16,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { addAuthProfile, updateAuthProfile } from "@agentproto/auth"
-import { registerAuthProfileTools, defaultProfileProvisionDeps } from "../auth-profile-tools.js"
+import { registerAuthProfileTools, defaultProfileProvisionDeps } from "../accounts/profile-tools.js"
 
 // authProfilesPath() resolves under os.homedir() → $HOME on POSIX (same
 // isolation profile-store.test.ts uses) — a temp HOME keeps this off the

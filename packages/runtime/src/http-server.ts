@@ -107,7 +107,7 @@ import { createSessionLiveRelay, type SessionLiveRelay } from "./session-live-re
 import { classifyAttestation, createAttestationLogGate } from "./claude-session-attest-log.js"
 import { retireSession } from "./session-retirement.js"
 import { continueInterruptedSessions } from "./continue-interrupted.js"
-import { injectProviderKeysIntoEnv } from "./providers-store.js"
+import { injectProviderKeysIntoEnv } from "./accounts/providers-store.js"
 import {
   CLAUDE_SESSION_HEADER,
   SHARED_CLAUDE_DESKTOP_ID,
@@ -127,7 +127,7 @@ import { resolveMessagingDefaults, type ResolvedMessagingDefaults } from "./mess
 import { buildMessagingPermissionContext } from "./messaging-context.js"
 import { deriveEffectiveGrants, resolveOperatorDelegates } from "./effective-grants.js"
 import { delegationReport, type DelegationGateMode, DEFAULT_DELEGATION_GATE_MODE } from "./delegation-gate.js"
-import { profileReport, type ProfileGateMode, DEFAULT_PROFILE_GATE_MODE } from "./profile-gate.js"
+import { profileReport, type ProfileGateMode, DEFAULT_PROFILE_GATE_MODE } from "./accounts/profile-gate.js"
 import {
   stdioMountReport,
   type StdioMountGateMode,
@@ -318,17 +318,17 @@ import {
 } from "./mcp-imports.js"
 import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
 import { exportAgentSession } from "./transcript-export.js"
-import { parseWindow, rollupUsage } from "./usage-rollup.js"
+import { parseWindow, rollupUsage } from "./accounts/usage-rollup.js"
 import { buildSessionReportFromRegistry } from "./session-report-service.js"
-import { projectSessionUsage } from "./usage.js"
-import { rollupSessionSubtree } from "./usage-subtree.js"
+import { projectSessionUsage } from "./accounts/usage.js"
+import { rollupSessionSubtree } from "./accounts/usage-subtree.js"
 import { buildSessionCapabilities } from "./session-capabilities.js"
 import type { McpObservationStore } from "./mcp-session-observer.js"
 import {
   collectSessionSnapshots,
   enrichRollupWithAccountCredits,
   enrichRollupWithProviderQuota,
-} from "./usage-rollup-service.js"
+} from "./accounts/usage-rollup-service.js"
 import { readConversation, resolveRestartTarget } from "./conversation-read.js"
 import { mimeTypeForExtension, sessionAttachmentsDir, sessionEventsPath } from "./transcript-writer.js"
 import { listSessionArtifacts, resolveArtifactPath, resolveSiteFile } from "./session-artifacts.js"
@@ -387,7 +387,7 @@ import { SessionMigrateError, migrateSandboxSession, summarizeMigration } from "
 import { resolveTerminalAccess } from "./terminal-access.js"
 import { spawnAgentSession, resolveAccessProfileAuth, cleanAgentLines, type BuildOrchestratorMcp, type SpawnAgentSessionDeps } from "./session-spawn.js"
 import { deliverParentRelayMessage, resolveParentRelayGrant, PARENT_RELAY_PATH, PARENT_RELAY_TOKEN_HEADER } from "./parent-relay.js"
-import { CREDENTIAL_RELAY_PATH, grantRelayedCredential, parseCredentialRelayRequest } from "./credential-relay.js"
+import { CREDENTIAL_RELAY_PATH, grantRelayedCredential, parseCredentialRelayRequest } from "./accounts/credential-relay.js"
 import { CLOUD_ADAPTER_PLACEHOLDER } from "@agentproto/cloud-agent"
 import { stripAnsi } from "./agent-tools.js"
 import {
@@ -448,7 +448,7 @@ import type {
   CatalogModelsQuery,
   CatalogModelsResponse,
 } from "./catalog-models.js"
-import { defaultProfileProvisionDeps } from "./auth-profile-tools.js"
+import { defaultProfileProvisionDeps } from "./accounts/profile-tools.js"
 import { readRegisteredSlugs, DEFAULT_BUCKET } from "./workspace-buckets.js"
 import { writeSseHead } from "./sse-headers.js"
 import { parseStopOutcome } from "./session-outcome.js"

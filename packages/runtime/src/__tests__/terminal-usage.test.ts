@@ -13,7 +13,7 @@ import {
   parseCodexRolloutUsage,
   readCodexRolloutUsage,
   resetCodexUsageCache,
-} from "../terminal-usage.js"
+} from "../accounts/terminal-usage.js"
 
 const line = (o: unknown): string => JSON.stringify(o)
 

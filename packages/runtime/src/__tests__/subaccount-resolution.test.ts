@@ -7,7 +7,7 @@ import {
   type AuthProfile,
   type SubaccountProvider,
 } from "@agentproto/auth"
-import { resolveProfileSubaccount } from "../subaccount-resolution.js"
+import { resolveProfileSubaccount } from "../accounts/subaccount-resolution.js"
 import { resolveAuthSpec, SubscriptionSourceError, type AdapterAuthDescriptor } from "../spawn-defaults.js"
 
 /** A second, entirely fictional provider — nothing in the runtime knows it. */

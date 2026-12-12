@@ -4,7 +4,7 @@ import {
   rollupUsage,
   type SessionSnapshots,
   type UsageSnapshotRecord,
-} from "../usage-rollup.js"
+} from "../accounts/usage-rollup.js"
 
 // A fixed injected clock — no Date.now anywhere. All snapshot timestamps are
 // expressed relative to this instant.

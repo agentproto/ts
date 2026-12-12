@@ -112,9 +112,9 @@ import {
 } from "./bundles.js"
 import type { McpProxyRegistry, ProxyToolDescriptor } from "./mcp-proxy.js"
 import { computeCapabilitiesInventory } from "./capabilities-inventory.js"
-import { projectSessionUsage } from "./usage.js"
-import { rollupSessionSubtree } from "./usage-subtree.js"
-import { parseWindow, rollupUsage } from "./usage-rollup.js"
+import { projectSessionUsage } from "./accounts/usage.js"
+import { rollupSessionSubtree } from "./accounts/usage-subtree.js"
+import { parseWindow, rollupUsage } from "./accounts/usage-rollup.js"
 import { sharedEgressMeter } from "./egress-meter.js"
 import { buildSessionReportFromRegistry } from "./session-report-service.js"
 import {
@@ -207,7 +207,7 @@ import {
   collectSessionSnapshots,
   enrichRollupWithAccountCredits,
   enrichRollupWithProviderQuota,
-} from "./usage-rollup-service.js"
+} from "./accounts/usage-rollup-service.js"
 import { withToolSubset } from "./tool-subset.js"
 import { pageParamsShape } from "./tool-envelope.js"
 import { catchErrors, paginated } from "@agentproto/tool"

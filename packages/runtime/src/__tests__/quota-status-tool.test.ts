@@ -13,7 +13,7 @@ import {
   type QuotaReadContext,
 } from "@agentproto/quota"
 import type { AuthProfile } from "@agentproto/auth"
-import { createQuotaReaderRegistry, readQuotaStatus } from "../quota-status-tool.js"
+import { createQuotaReaderRegistry, readQuotaStatus } from "../accounts/quota-status-tool.js"
 
 function profile(overrides: Partial<AuthProfile> = {}): AuthProfile {
   return {
