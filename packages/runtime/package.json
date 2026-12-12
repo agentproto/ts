@@ -273,6 +273,7 @@
   },
   "dependencies": {
     "@agentproto/a2a": "workspace:*",
+    "@agentproto/accounts": "workspace:*",
     "@agentproto/acp": "workspace:*",
     "@agentproto/adapter-browser": "workspace:*",
     "@agentproto/agent": "workspace:*",
