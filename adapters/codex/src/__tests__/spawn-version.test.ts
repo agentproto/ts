@@ -41,6 +41,7 @@ describe("codex model menu", () => {
     "gpt-6.2-sol-pro",
     "gpt-6.2-astra",
     "gpt-6.2-astra-pro",
+    "gpt-6.3-astra",
   ])("lists %s", (id) => {
     expect(codex.models?.allowed).toContain(id)
   })

@@ -205,6 +205,7 @@ export const codex: AgentCliHandle = defineHarness({
       "gpt-6.2-sol-pro",
       "gpt-6.2-astra",
       "gpt-6.2-astra-pro",
+      "gpt-6.3-astra",
       // GPT-4.1 / 4o generation.
       "gpt-4.1",
       "gpt-4.1-mini",
