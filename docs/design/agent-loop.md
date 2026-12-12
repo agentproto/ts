@@ -51,7 +51,7 @@ is a loop.
 | AIP-15 loop step | `workflow/src/types.ts:276` `StepLoop { kind:"loop", while, max_iterations, steps }` | The declarative loop body. |
 | Runtime loop step | `workflow-runtime/src/types.ts:225` `LoopStep { while: Selector<boolean>, maxIterations, body }` | The executable form; the selector is evaluated over the current bindings. |
 | Loop execution | `workflow-runtime/src/run-workflow.ts:1614` | A real `while (iterations < maxIterations && while(...))` with a hard ceiling. |
-| Agent step | `workflow-runtime/src/types.ts:433` `AgentStep` (spawn `adapter`, or reuse `sessionRef`) | The loop body can spawn or re-prompt one agent session. |
+| Agent step | `workflow-runtime/src/types.ts:433` `AgentStep` (spawn `adapter`, or reuse `sessionRef`) | The loop body spawns a session per iteration, or re-prompts within one iteration. |
 | Run ledger | `run/src/run-record.ts`, `run/src/run-event-log.ts` (AIP-58) | Every loop iteration is already `step.started` / `step.succeeded`; the run is resumable and cancellable. |
 | Cancel / retry | `runtime/src/workflow-tool-registry.ts` (`workflow_cancel`, `workflow_retry`) | Cancel mid-run; retry from the first non-succeeded step. |
 | Budget | `workflow-runtime/src/types.ts:1032`, `:856` (`maxTotalCostUsd`, `spentUsd`, `budget_exceeded`) | Per-run spend ceiling that the next spawn checks. |
@@ -115,12 +115,12 @@ needs a documented convention.
 
 ```
 loop_run {
-  agent?: string            // adapter for a fresh session
-  sessionRef?: string       // or reuse an existing agent step's session
+  adapter: string           // the agent to run
   prompt: string            // sent each iteration
   until: string             // selector over the last iteration's output
   maxIterations: number     // required, clamped by a daemon max
   maxCostUsd?: number       // threaded to the run's budget
+  continuity?: "fresh" | "same-session"  // default "same-session"
   cwd?, workspaceSlug?, profileRef?, model?, ...
 }
 ```
@@ -132,12 +132,23 @@ RuntimeWorkflow {
   steps: [{
     kind: "loop", id: "loop", while: NOT(until), maxIterations,
     body: [
-      { kind: "agent", id: "work", sessionRef|adapter, prompt },
+      { kind: "agent", id: "work", adapter, prompt },
       { kind: "tool", id: "evaluate", ... }   // optional, or `until` reads work's output
     ]
   }]
 }
 ```
+
+**One runtime addition, not a second engine.** Today an `AgentStep` with
+`adapter` spawns a **new** session every time the step executes
+(`run-workflow.ts:780-806`); `sessionRef` only re-prompts a session produced
+by a step **earlier in the same iteration** (`:814`). For `continuity:
+"same-session"` the compiler must make the loop body reuse the session it
+spawned on iteration 1, passing the iteration's output back as the next
+prompt. That is a property of the loop, not of the agent step, and it can be
+expressed in the compiler/runtime with a single "reuse the loop's session"
+flag; it does not need a new runner. `continuity: "fresh"` keeps today's
+per-iteration spawn and is the right choice for an independent retry.
 
 and dispatches through the same runner `workflow_run_file` uses
 (`workflow-tool-registry.ts`). It returns a `runId` immediately; poll with
