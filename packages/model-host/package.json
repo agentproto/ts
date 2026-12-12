@@ -35,6 +35,11 @@
       "import": "./dist/testing.mjs",
       "default": "./dist/testing.mjs"
     },
+    "./installer": {
+      "types": "./dist/installer.d.ts",
+      "import": "./dist/installer.mjs",
+      "default": "./dist/installer.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [

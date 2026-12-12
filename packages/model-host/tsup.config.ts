@@ -5,7 +5,7 @@ export default createTsupConfig({
  * @agentproto/model-host v0 (experimental)
  * Provider-neutral contract for hosting and serving models on rented compute.
  */`,
-  entry: { index: "src/index.ts", testing: "src/testing.ts" },
+  entry: { index: "src/index.ts", testing: "src/testing.ts", installer: "src/installer.ts" },
   format: ["esm"],
   splitting: true,
   dts: true,
