@@ -201,6 +201,13 @@ export class OriginPinnedTransport implements Transport {
  * transport is tied to one document: every `load` of the iframe past the
  * first one is a navigation, which bumps the epoch and revokes the transport
  * for good (inbound messages dropped, sends refused, host closed).
+ *
+ * Known limit: the first `load` seen is assumed to be the mounted document's.
+ * A nonce injected into the `srcdoc` would not close that gap: the view's own
+ * scripts can read anything the host injects, so it cannot tell the mounted
+ * document from a page the view itself opened. The residual risk is bounded by
+ * the sandbox (no popups, CSP on the mounted document); for views that must be
+ * fully isolated, use the sandbox-origin mode, whose transport is origin-pinned.
  */
 export class EpochTransport implements Transport {
   onclose?: () => void
