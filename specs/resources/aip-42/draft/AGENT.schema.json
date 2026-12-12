@@ -159,6 +159,12 @@
       "items": { "type": "string" },
       "default": []
     },
+    "behaviors": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9-]*/v[0-9]+$" },
+      "additionalProperties": { "type": "object" },
+      "description": "OPTIONAL (2026-12-11 behaviors amendment, draft). Map from the spec id of an AIP that defines a per-agent behaviour (for example follow-up/v1) to that behaviour's block. Each block is validated by the AIP that owns its key; a host refuses a manifest whose behaviors carry a key it does not implement."
+    },
     "metadata": {
       "type": "object",
       "additionalProperties": true,

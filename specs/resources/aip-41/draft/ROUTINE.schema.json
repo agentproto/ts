@@ -33,6 +33,20 @@
       "$ref": "#/$defs/schedule",
       "description": "When the routine fires."
     },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "OPTIONAL (2026-12-11 dated-schedule amendment, draft). No fire after this instant; the host then disables the routine and keeps its history."
+    },
+    "max_runs": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "OPTIONAL (2026-12-11 dated-schedule amendment, draft). No fire after this many fires; the host then disables the routine and keeps its history."
+    },
+    "purpose": {
+      "$ref": "#/$defs/anyRef",
+      "description": "OPTIONAL (2026-12-11 dated-schedule amendment, draft). AIP-54 ref to the record this routine exists for; a host MAY retire the routine when that record closes."
+    },
     "target": {
       "$ref": "#/$defs/target",
       "description": "What the routine invokes when it fires."
@@ -83,7 +97,8 @@
         { "$ref": "#/$defs/scheduleInterval" },
         { "$ref": "#/$defs/scheduleCalendar" },
         { "$ref": "#/$defs/scheduleManual" },
-        { "$ref": "#/$defs/scheduleEvent" }
+        { "$ref": "#/$defs/scheduleEvent" },
+        { "$ref": "#/$defs/scheduleAt" }
       ]
     },
     "scheduleCron": {
@@ -179,6 +194,24 @@
           "type": "object",
           "additionalProperties": true,
           "description": "OPTIONAL — only fire if event payload matches filter."
+        }
+      }
+    },
+    "scheduleAt": {
+      "type": "object",
+      "required": ["kind", "at"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "at" },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The one instant the routine fires (RFC 3339, with an offset). 2026-12-11 dated-schedule amendment (draft)."
+        },
+        "catchup": {
+          "enum": ["skip", "one"],
+          "default": "skip",
+          "description": "A fire missed while the host was down: dropped (skip) or fired once after startup (one)."
         }
       }
     },

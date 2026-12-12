@@ -43,7 +43,7 @@ describe("ci.yml discovers script tests by glob", () => {
   it("no discovered file needs another runner (vitest cannot run under node --test)", () => {
     const files = [...walk("scripts"), ...walk(".github")]
     const wrong = files.filter(
-      (f) => f !== "scripts/ci-test-discovery.test.mjs" && /from ["']vitest["']/.test(fs.readFileSync(path.join(root, f), "utf8")),
+      (f) => f !== "scripts/ci-test-discovery.test.mjs" && /^\s*import[^\n]*from ["']vitest["']/m.test(fs.readFileSync(path.join(root, f), "utf8")),
     )
     assert.deepEqual(wrong, [])
   })

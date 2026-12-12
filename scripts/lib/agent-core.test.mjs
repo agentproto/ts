@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
 
-import { runAgentLoop } from './agent-core.mjs'
+import { CONFIG_DEFAULTS, resolveCommandConfig, runAgentLoop } from './agent-core.mjs'
 
 /**
  * Queue canned Messages API responses and capture the request bodies.
@@ -171,4 +171,19 @@ test('requests carry the subscription bearer and the Claude Code system prefix',
   assert.equal(stub.headers[0]['x-api-key'], undefined)
   assert.equal(stub.requests[0].system[0].text, "You are Claude Code, Anthropic's official CLI for Claude.")
   assert.equal(stub.requests[0].system[1].text, 's')
+})
+
+test('resolveCommandConfig never hands a non-Anthropic model id to the Messages API', () => {
+  const config = { ...CONFIG_DEFAULTS, model: 'opencode/deepseek-v4.1-flash-free', commands: {} }
+  assert.equal(resolveCommandConfig(config, 'triage').model, CONFIG_DEFAULTS.model)
+  assert.equal(resolveCommandConfig(config, 'freeform').model, CONFIG_DEFAULTS.model)
+})
+
+test('resolveCommandConfig keeps an explicit Claude model from a command override', () => {
+  const config = {
+    ...CONFIG_DEFAULTS,
+    model: 'opencode/deepseek-v4.1-flash-free',
+    commands: { triage: { model: 'claude-haiku-5-5' } },
+  }
+  assert.equal(resolveCommandConfig(config, 'triage').model, 'claude-haiku-5-5')
 })
