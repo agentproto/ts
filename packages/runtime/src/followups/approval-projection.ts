@@ -27,6 +27,7 @@ import type { SessionEventBus } from "../session-event-bus.js"
 import type { FollowupLedger } from "./ledger.js"
 import type { FollowUp } from "./types.js"
 import { normalizeAgentId } from "./ledger.js"
+import { DEFAULT_TEST_ACT_ON_YES_MS, isTestApproval, testCardOwner } from "./test-channel.js"
 
 export interface ApprovalProjectionOptions {
   ledger: FollowupLedger
@@ -40,6 +41,9 @@ export interface ApprovalProjectionOptions {
   /** A yes opens, at once, a commitment for the owning agent: "act on this
    *  yes" within this many ms. `0` turns it off. Default 24 h. */
   actOnYesMs?: number
+  /** The same delay for a card of the test channel (default 2 min: a test
+   *  cannot wait a day). Only a test card ever uses it. */
+  testActOnYesMs?: number
 }
 
 export const DEFAULT_ACT_ON_YES_MS = 24 * 60 * 60 * 1000
@@ -56,8 +60,12 @@ export interface ApprovalProjection {
 export function wireApprovalProjection(opts: ApprovalProjectionOptions): ApprovalProjection {
   const { ledger, approvals, sessionEvents } = opts
 
-  const ownerOf = (record: ApprovalRecord): string | undefined =>
-    "sessionId" in record.requestedBy ? normalizeAgentId(opts.agentIdOfSession(record.requestedBy.sessionId)) : undefined
+  const ownerOf = (record: ApprovalRecord): string | undefined => {
+    const own = "sessionId" in record.requestedBy ? normalizeAgentId(opts.agentIdOfSession(record.requestedBy.sessionId)) : undefined
+    // A test card may name its owner, only when its opener carries no identity.
+    if (!own && isTestApproval(record)) return normalizeAgentId(testCardOwner(record))
+    return own
+  }
 
   const ensureWait = (record: ApprovalRecord): void => {
     const owner = ownerOf(record)
@@ -76,6 +84,7 @@ export function wireApprovalProjection(opts: ApprovalProjectionOptions): Approva
   const actOnYesMs = opts.actOnYesMs ?? DEFAULT_ACT_ON_YES_MS
 
   const openActOnYes = (wait: FollowUp, record: ApprovalRecord): void => {
+    const delayMs = isTestApproval(record) ? (opts.testActOnYesMs ?? DEFAULT_TEST_ACT_ON_YES_MS) : actOnYesMs
     try {
       ledger.open(
         {
@@ -85,7 +94,7 @@ export function wireApprovalProjection(opts: ApprovalProjectionOptions): Approva
           detail: `Approval ${record.id} (${record.kind}) was approved. Act on it, or close this saying why you did not.`,
           dedupeKey: `act-on-yes:${record.id}`,
           links: [{ rel: "approval", ref: record.id }],
-          due: { in: `PT${Math.max(1, Math.round(actOnYesMs / 1000))}S` },
+          due: { in: `PT${Math.max(1, Math.round(delayMs / 1000))}S` },
         },
         { kind: "host" },
       )

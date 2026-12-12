@@ -15,7 +15,7 @@
  * Waking the agent is the host's job (`host.ts`, inert by default).
  */
 
-import { inertFollowupHost, type DueNotice, type DueNoticeItem, type DueReason, type FollowupHost } from "./host.js"
+import { inertFollowupHost, isPermanentDeliveryError, type DueNotice, type DueNoticeItem, type DueReason, type FollowupHost } from "./host.js"
 import type { FollowupLedger, TimerEvent } from "./ledger.js"
 import type { FollowUp } from "./types.js"
 
@@ -124,9 +124,11 @@ export function createFollowupScheduler(opts: FollowupSchedulerOptions): Followu
       for (const id of ids) retryAfter.delete(id)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
+      const permanent = isPermanentDeliveryError(err)
       for (const id of ids) {
         const attempts = ledger.recordDeliveryFailure(id, message)
-        if (attempts >= maxAttempts) {
+        if (permanent) ledger.addFlag(id, "orphaned")
+        if (permanent || attempts >= maxAttempts) {
           ledger.markFired([id], { delivered: false, late, undelivered: true })
         } else {
           retryAfter.set(id, now() + retryDelayMs * attempts)

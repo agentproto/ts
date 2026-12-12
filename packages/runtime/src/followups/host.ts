@@ -91,3 +91,18 @@ export function renderDueNoticeText(notice: DueNotice): string {
   }
   return lines.join("\n")
 }
+
+/** A delivery that can never succeed by waiting (the launcher itself refuses
+ *  this identity): the scheduler records it once, with the launcher's own
+ *  reason, flags the follow-up `orphaned` and stops retrying. */
+export class PermanentDeliveryError extends Error {
+  readonly permanent = true as const
+  constructor(message: string) {
+    super(message)
+    this.name = "PermanentDeliveryError"
+  }
+}
+
+export function isPermanentDeliveryError(err: unknown): err is PermanentDeliveryError {
+  return err instanceof Error && (err as { permanent?: unknown }).permanent === true
+}

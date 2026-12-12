@@ -404,7 +404,6 @@ import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
 import {
   createReachRouter,
   applyReachAnswer,
-  approvalDedupeKey,
   permissionDedupeKey,
   createReachTeller,
   resolveReachTellDir,
@@ -430,7 +429,10 @@ import {
   wireApprovalProjection,
   type FollowupLedger,
   type Representation,
+  type TestChannel,
+  TEST_CHANNEL,
 } from "./followups/index.js"
+import { createHostTestChannel, createWaitChannelAnswerer, waitAnswerJudges } from "./followups/host-wiring.js"
 import { normalizeTrustedSenders } from "./desktop-trusted-senders.js"
 import { createInboundWatcher } from "./inbound-watcher.js"
 import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS } from "./cron-scheduler.js"
@@ -4329,9 +4331,13 @@ export async function createGateway(
   const { telegramCardsOn: telegramApprovalCardsOn, humanTelegramIds: approvalsHumanTelegramIds } =
     telegramApprovalFacts(approvalWiring.facts)
   let reachTeller: ReachTeller | undefined
+  // The follow-up test channel (followups.testChannel): a decision channel
+  // that only a request naming it ever gets, never part of "every channel".
+  const followupTestChannelOn = daemonConfig.followups?.testChannel?.enabled === true
   const approvalsEngine: ApprovalsEngine = createApprovalsEngine({
     sessionEvents,
-    channels: approvalWiring.channels,
+    channels: followupTestChannelOn ? [...approvalWiring.channels, TEST_CHANNEL] : approvalWiring.channels,
+    ...(followupTestChannelOn ? { explicitOnlyChannels: [TEST_CHANNEL] } : {}),
     ...(approvalWiring.ticketChannel ? { ticketChannel: approvalWiring.ticketChannel } : {}),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
@@ -4359,6 +4365,7 @@ export async function createGateway(
   // Re-presentation of unanswered approvals (`followups.represent`): built
   // once the channels exist, below; the Telegram buttons read it lazily.
   let representation: Representation | undefined
+  let followupTestChannel: TestChannel | undefined
   // The imported-tool proxy is built further down; the launcher reaches it
   // through this slot, filled as soon as it exists (a call before then fails
   // and is retried by the scheduler, never lost).
@@ -4374,6 +4381,7 @@ export async function createGateway(
       sessionEvents,
       agentIdOfSession: id => agentIdentityOf(sessions.get(id)),
       ...(typeof daemonConfig.followups?.actOnYesMs === "number" ? { actOnYesMs: daemonConfig.followups.actOnYesMs } : {}),
+      ...(typeof daemonConfig.followups?.testChannel?.actOnYesMs === "number" ? { testActOnYesMs: daemonConfig.followups.testChannel.actOnYesMs } : {}),
     })
     projection.reconcile()
     const scheduler = createFollowupScheduler({
@@ -5243,6 +5251,7 @@ export async function createGateway(
       ...(followupLedger ? { ledger: followupLedger } : {}),
       ...(callerSessionId ? { callerSessionId } : {}),
       resolveAgentId: id => agentIdentityOf(sessionsRef?.get(id)),
+      testChannel: () => followupTestChannel,
     })
     // reach_send: tell the owner something through the REACH route.
     registerReachTools(server, {
@@ -6083,38 +6092,14 @@ export async function createGateway(
   const followupRepresentCfg = followupRepresent?.config
   for (const warning of followupRepresent?.warnings ?? []) console.warn(warning)
   // A tap on "later" / "drop it": applied like any adapter answer, to the
-  // judge of the subject, and acknowledged to the human in a line.
-  const answerWaitFromChannel = async (waitId: string, optionId: string, fromId: string): Promise<{ ok: boolean; message?: string }> => {
-    const wait = followupLedger?.get(waitId)
-    if (!wait || wait.subject?.kind !== "approval" || !representation) return { ok: false, message: "Already handled or expired." }
-    const rep = representation
-    const approvalOf = (approvalId: string) => followupLedger?.findApprovalWait(approvalId)
-    const result = await applyReachAnswer(
-      {
-        approvals: { engine: approvalsEngine },
-        waits: {
-          snooze: (approvalId, snoozeId) => {
-            const w = approvalOf(approvalId)
-            return w ? rep.snooze(w.id, snoozeId) : ({ ok: false, reason: "not_found" } as const)
-          },
-          drop: async approvalId => {
-            const w = approvalOf(approvalId)
-            return w ? rep.drop(w.id) : ({ ok: false, reason: "not_found" } as const)
-          },
-        },
-      },
-      { channel: "telegram" },
-      { dedupeKey: approvalDedupeKey(wait.subject.ref), option: optionId, actor: { kind: "telegram", id: fromId, verifiedBy: "telegram-allow-list" } },
-    )
-    if (result.ok && result.applied === "snooze") {
-      const tz = followupRepresentCfg?.quietHours?.timezone ?? "UTC"
-      const when = new Date(result.until).toLocaleString("en-GB", { timeZone: tz, dateStyle: "medium", timeStyle: "short" })
-      return { ok: true, message: `Reminder set for ${when}.${result.expiresBeforeSnooze ? " The request expires before that." : ""}` }
-    }
-    if (result.ok && result.applied === "drop") return { ok: true, message: "Dropped: the approval is cancelled." }
-    if (!result.ok && result.reason === "snooze_limit") return { ok: false, message: "No more delays for this one: it is listed in the review." }
-    return { ok: false, message: "Could not apply (already resolved?)" }
-  }
+  // judge of the subject (followups/host-wiring.ts).
+  const waitJudges = waitAnswerJudges({ approvals: approvalsEngine, ledger: () => followupLedger, representation: () => representation })
+  const answerWaitFromChannel = createWaitChannelAnswerer({
+    judges: waitJudges,
+    ledger: () => followupLedger,
+    representation: () => representation,
+    timezone: () => followupRepresentCfg?.quietHours?.timezone ?? "UTC",
+  })
   const permissionTelegramOn =
     !!permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
   const permissionTelegramTools = permissionTelegramCfg?.permissionTelegramTools ?? DEFAULT_BRIDGED_TOOLS
@@ -6215,7 +6200,19 @@ export async function createGateway(
       })
     : undefined
   reachRouter?.start()
-  if (followupRepresentCfg && followupLedger && (reachRouter || approvalTelegram)) {
+  // The follow-up test channel: cards go to the opening session, never out.
+  if (followupTestChannelOn && followupLedger) {
+    followupTestChannel = createHostTestChannel({
+      approvals: approvalsEngine,
+      ledger: followupLedger,
+      judges: waitJudges,
+      representation: () => representation,
+      sessions,
+      agentIdOfSession: id => agentIdentityOf(sessions.get(id)),
+      ...(typeof daemonConfig.followups?.testChannel?.cardTtlMs === "number" ? { cardTtlMs: daemonConfig.followups.testChannel.cardTtlMs } : {}),
+    })
+  }
+  if (followupRepresentCfg && followupLedger && (reachRouter || approvalTelegram || followupTestChannel)) {
     const ledger = followupLedger
     representation = createRepresentation({
       ledger,
@@ -6228,6 +6225,9 @@ export async function createGateway(
         async present(req) {
           const record = approvalsEngine.get(req.approvalId)
           if (!record || record.status !== "pending") return "skipped"
+          // A test card is presented to its own session, never out.
+          if (followupTestChannel?.handles(record)) return followupTestChannel.present(req)
+          if (!reachRouter && !approvalTelegram) return "skipped"
           if (reachRouter) {
             const sent = await reachRouter.represent(req.approvalId, { ordinal: req.ordinal, reminder: req.reminder })
             return sent === "sent" ? "sent" : sent === "skipped" ? "skipped" : "failed"

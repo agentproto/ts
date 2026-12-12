@@ -31,7 +31,7 @@ import type { SessionDescriptor } from "../sessions/types.js"
 import { createSessionMessage, type SessionMessage } from "../session-message.js"
 import { agentIdentityOf } from "../agent-identity.js"
 import { isRetired } from "../session-retirement.js"
-import { renderDueNoticeText, type DueNotice, type FollowupHost, type FollowupSessionTarget } from "./host.js"
+import { PermanentDeliveryError, renderDueNoticeText, type DueNotice, type FollowupHost, type FollowupSessionTarget } from "./host.js"
 
 export type FollowupLauncher =
   | { type: "mcp_imported_call"; alias: string; toolName: string; args?: Record<string, unknown> }
@@ -72,6 +72,19 @@ function execCommand(command: string, args: string[], input: string, env: Record
     child.stdin?.on("error", () => {})
     child.stdin?.end(input)
   })
+}
+
+/** The refusal text of an MCP tool result flagged `isError`, else `undefined`. */
+function launcherRefusal(out: unknown): string | undefined {
+  if (!out || typeof out !== "object" || (out as { isError?: unknown }).isError !== true) return undefined
+  const content = (out as { content?: unknown }).content
+  const text = Array.isArray(content)
+    ? content
+        .map(c => (c && typeof c === "object" && typeof (c as { text?: unknown }).text === "string" ? (c as { text: string }).text : ""))
+        .filter(Boolean)
+        .join(" ")
+    : ""
+  return (text || "the launcher answered an error").replace(/\s+/g, " ").trim().slice(0, 300)
 }
 
 const isLive = (d: SessionDescriptor): boolean => !isRetired(d) && (d.status === "running" || d.status === "starting")
@@ -138,7 +151,15 @@ export function createAgentWakeHost(opts: AgentWakeHostOptions): FollowupHost {
         lastLaunch.set(owner, Date.now())
         if (launcher.type === "mcp_imported_call") {
           if (!opts.callImportedTool) throw new Error("followups.launcher is mcp_imported_call but this daemon has no imported-tool proxy")
-          await opts.callImportedTool(launcher.alias, launcher.toolName, { ...(launcher.args ?? {}), label: owner, prompt: wakeUp })
+          const out = await opts.callImportedTool(launcher.alias, launcher.toolName, { ...(launcher.args ?? {}), label: owner, prompt: wakeUp })
+          // An MCP tool reports its refusal in the result, not by throwing:
+          // keep the launcher's own words, and do not wait for a session that
+          // will never come.
+          const refusal = launcherRefusal(out)
+          if (refusal) {
+            lastLaunch.delete(owner)
+            throw new PermanentDeliveryError(`the launcher refused the identity "${owner}": ${refusal}`)
+          }
         } else {
           await runCommand(
             launcher.command,

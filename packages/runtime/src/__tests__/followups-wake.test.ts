@@ -78,7 +78,7 @@ const launcher: FollowupLauncher = { type: "mcp_imported_call", alias: "runner",
 /** What the simulated launcher stamps on the session it starts. */
 type LaunchedAs = "operator-label" | "label-only"
 
-function boot(opts: { launcher?: FollowupLauncher; retries?: number; launchedAs?: LaunchedAs } = {}) {
+function boot(opts: { launcher?: FollowupLauncher; retries?: number; launchedAs?: LaunchedAs; launcherAnswers?: unknown } = {}) {
   ledger = createFollowupLedger({
     homeDir: followupsHome,
     verifyEvidence: e => e.kind === "pr" && e.ref === "https://example.test/pr/1",
@@ -98,6 +98,7 @@ function boot(opts: { launcher?: FollowupLauncher; retries?: number; launchedAs?
       launchSettleMs: 0,
       callImportedTool: async (alias, toolName, args) => {
         launches.push({ alias, toolName, args })
+        if (opts.launcherAnswers !== undefined) return opts.launcherAnswers
         const label = String(args.label)
         const id = `sess_launched_${launches.length}`
         sessions.set(id, opts.launchedAs === "label-only" ? descriptor(id, { label }) : descriptor(id, { label, operatorLabel: label }))
@@ -265,6 +266,27 @@ describe("wake by identity", () => {
     expect(after.flags).toContain("undelivered")
     expect(after.history.at(-1)?.note).toContain("NOT delivered")
     expect(launches).toHaveLength(0)
+  })
+})
+
+describe("a launcher that refuses the identity", () => {
+  it("keeps the launcher's own words, flags the follow-up orphaned and does not retry", async () => {
+    boot({
+      launcher,
+      retries: 5,
+      launcherAnswers: { isError: true, content: [{ type: "text", text: "wake_agent: no standing agent carries the label 'ad-hoc-1'" }] },
+    })
+    const f = ledger.open({ kind: "commitment", title: "ad hoc owner", due: { in: "PT1M" } }, { kind: "agent", id: "ad-hoc-1" })
+    await scheduler.start()
+    await vi.advanceTimersByTimeAsync(30 * 60_000)
+    // one call to the launcher, not five
+    expect(launches).toHaveLength(1)
+    const after = ledger.get(f.id)!
+    expect(after.flags).toEqual(expect.arrayContaining(["undelivered", "orphaned"]))
+    const failures = after.history.filter(h => h.event === "delivery-failed")
+    expect(failures).toHaveLength(1)
+    expect(failures[0]!.note).toContain('the launcher refused the identity "ad-hoc-1"')
+    expect(failures[0]!.note).toContain("no standing agent carries the label")
   })
 })
 

@@ -161,6 +161,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "followup_list",
   "followup_open",
   "followup_redate",
+  "followup_test_channel",
   "harness_capabilities",
   "harness_install",
   "harness_list",

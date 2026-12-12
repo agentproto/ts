@@ -110,6 +110,28 @@ export const followupsToolDoc = defineToolFamilyDoc({
         "A wait that stands for an approval closes by itself when the approval resolves (`subject_bound`): cancel the approval instead.",
       ],
     },
+    followup_test_channel: {
+      effect: "write",
+      examples: [
+        {
+          label: "Prove that \"yes\" opens an act-on-yes commitment",
+          args: { action: "open", title: "act-on-yes proof" },
+          outcome: "A test card arrives as a message in your session; answer it with `{ action: \"answer\", approvalId, option: \"approve\" }`, then read `commitments` in `{ action: \"status\" }`.",
+        },
+        {
+          label: "Prove a snooze",
+          args: { action: "answer", approvalId: "apr_0123456789abcdef0123", option: "snooze:tomorrow" },
+          outcome: "`result.applied: \"snooze\"` with the new date; `status` shows `snoozedUntil`.",
+        },
+      ],
+      returns: "`open`: the card (`approvalId`, `waitId`, `delivered`). `answer`: `result` (`applied`, or `ok: false` with a reason) and the card. `status`: the card, its wait, its snooze date and its act-on-yes commitments.",
+      pitfalls: [
+        "It exists to test the mechanics: nothing real depends on a test card and it is never shown to a human.",
+        "Only the session that opened a card may answer it; a real approval is refused `not_test_card`.",
+        "Off unless the operator set `followups.testChannel.enabled`: the tool then answers `test_channel_disabled`.",
+        "The act-on-yes commitment of a test card is due after `followups.testChannel.actOnYesMs` (2 min by default), not 24 h; it needs an owning agent identity, yours or the `owner` you named when you carry none.",
+      ],
+    },
     followup_redate: {
       effect: "write",
       examples: [
