@@ -4299,14 +4299,9 @@ export async function createGateway(
   void conversationRunner.recoverInterrupted().catch(() => undefined)
 
   // Task ledger — the multi-party write-model over declared intent
-  // (task-ledger.ts). Declared after `sessions` (board resolution walks
-  // lineage) and `supervisor` (Tier-1 done runs its gate through the real
-  // completion-policy machinery — the default gate-runner). The operator's
-  // default board is `ws:<active workspace slug>`; falls back to "default"
-  // when no workspace registry exists. Same persistence switch as every
-  // other store this gateway owns; disposed (+ sync-flushed) in stop().
-  // Declared BEFORE the Activity projector so the projector can join task
-  // links (`Activity.taskId`) against the ledger's edges.
+  // (task-ledger.ts). Declared after `sessions` and `supervisor`, before the
+  // Activity projector (which joins `Activity.taskId` against its edges).
+  // Opted-out `persist` is a no-op; disposed (+ sync-flushed) in stop().
   const operatorWorkspaceSlug = await loadWorkspacesConfig()
     .then(cfg => getActiveWorkspace(cfg)?.slug)
     .catch(() => undefined)

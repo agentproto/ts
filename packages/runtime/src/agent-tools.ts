@@ -945,15 +945,9 @@ export function registerAgentTools(
       // Same conditions as the operator-label stamp (operator spawn, no parent):
       // an operator spawn is the only shape where the label is the operator's
       // own, hence the only shape this opt-in guards.
-      const exclusiveRoot = (
-        exclusiveLabel &&
-        exclusiveLabelValue &&
-        effectiveCaller() === undefined &&
-        !spawnInput.parentSessionId &&
-        !declaredParent
-      )
+      const exclusiveRoot = Boolean(exclusiveLabel && exclusiveLabelValue && effectiveCaller() === undefined && !spawnInput.parentSessionId && !declaredParent)
       if (exclusiveRoot) {
-        const holder = findLiveLabelHolder(registry, exclusiveLabelValue, succeedsFrom?.id)
+        const holder = findLiveLabelHolder(registry, exclusiveLabelValue!, succeedsFrom?.id)
         if (holder) {
           return {
             content: [
@@ -971,7 +965,7 @@ export function registerAgentTools(
       // MCP task projection: the host reserved the session id and the first turn's ticket before this call ran.
       // Record the task durably, then spawn under exactly those ids; the ledger entry exists before the session.
       const taskReservation = currentTurnTaskReservation()
-      const releaseLabel = exclusiveRoot ? reserveOperatorLabel(registry, exclusiveLabelValue) : undefined
+      const releaseLabel = exclusiveRoot ? reserveOperatorLabel(registry, exclusiveLabelValue!) : undefined
       if (exclusiveRoot && !releaseLabel) {
         return { isError: true, content: [{ type: "text", text: "agent_start: label_in_use - an exclusive spawn with this label is already starting." }] }
       }
@@ -982,9 +976,7 @@ export function registerAgentTools(
             taskReservation.commit(taskReservation.sessionId)
           } catch (err) {
             return {
-              content: [
-                { type: "text", text: `agent_start: could not record the task: ${err instanceof Error ? err.message : String(err)}` },
-              ],
+              content: [{ type: "text", text: `agent_start: could not record the task: ${err instanceof Error ? err.message : String(err)}` }],
               isError: true,
             }
           }
@@ -1024,11 +1016,8 @@ export function registerAgentTools(
             // Both keys carry the ONE resolved slug, so the spawn core's
             // `harness ?? adapter` reads and its `adapter` reads agree.
             ...(adapter ? { harness: adapter } : {}),
-            // Auto-stamp the source channel (#session-visibility): when the
-            // caller didn't pass an explicit `origin`, fall back to the connecting
-            // client's `?origin=` label so a bridge-client spawn (cowork/vscode/
-            // codex) is attributed instead of landing as a bare root. An explicit
-            // `input.origin` (already in `spawnInput`) always wins.
+            // Auto-stamp the source channel: fall back to the connecting
+            // client's `?origin=` label unless an explicit `input.origin` wins.
             ...(!spawnInput.origin && mcpBridgeOrigin ? { origin: mcpBridgeOrigin } : {}),
             // The trusted caller id (from `?callerSessionId=`) becomes the
             // implicit auto-parent — attach-by-default without the caller

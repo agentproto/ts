@@ -403,8 +403,6 @@ export interface SessionDescriptor {
    *  rows persisted before it existed). PERSISTED; absent until the first
    *  turn-end. */
   lastTurnEndedAt?: string
-  /** Bounded idle exemption requested by the last assistant turn. */
-  humanValidationUntil?: number
   /** Device-spawn only: true when this session's FIRST turn ended errored or
    *  EMPTY — the field-observed shape where a `device:<fp>` spawn lands on a
    *  host whose adapter rejects the model id and the turn completes with no

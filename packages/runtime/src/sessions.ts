@@ -258,7 +258,7 @@ import {
   tagLimitErrorWithWallet,
   type SessionEndReason,
 } from "./session-end-reason.js"
-import { hasSessionWait } from "./idle-reaper.js"
+import { noteTurnEnd, noteTurnStart, sessionMustNotReap } from "./sessions/session-waits.js"
 import { isAutomatedPromptSource, isExternalInboxOpen, isRetired } from "./session-retirement.js"
 import type { TurnRetryPolicy } from "./turn-retry-policy.js"
 import { emptyTurnWarningLine } from "./turn-retry.js"
@@ -1524,9 +1524,7 @@ export function createSessionsRegistry(opts?: {
    *  the usage reading to drop under `hardStopAtPct` before falling back to
    *  continue-fresh / stop. Default 30s. */
   contextRescueSettleMs?: number
-  /** Direct guard reaps must honor outstanding decisions and task reminders. */
-  holdsTask?: (desc: SessionDescriptor) => boolean
-  holdsApproval?: (id: string) => boolean
+  holdsTask?: (desc: SessionDescriptor) => boolean; holdsApproval?: (id: string) => boolean
   /** Builds the cross-session `waitingOn` index (follows, watches, scheduled
    *  prompts, held approvals; see `buildWaitingOnIndex`). Called ONCE per
    *  `list()` / `listSummaries()` / `get()` call, never per row; `ctx`
@@ -6461,7 +6459,7 @@ export function createSessionsRegistry(opts?: {
     rt.compactionTurn = compactionTurn
     rt.turnHadOutput = false
     rt.turnAssistantText = undefined
-    if (!messageTurn && !isAutomatedPromptSource(turnOpts?.promptSource)) delete rt.desc.humanValidationUntil
+    noteTurnStart(rt.desc, messageTurn, turnOpts?.promptSource)
     // Clear a stale parked-with-background-tasks flag from the prior turn —
     // the session was re-prompted, so it is by definition no longer parked:
     // this turn will see whatever its background tasks produced. Counter
@@ -6815,9 +6813,7 @@ export function createSessionsRegistry(opts?: {
         const turnNumber = (rt.desc.turnsCompleted ?? 0) + 1
         rt.desc.turnsCompleted = turnNumber
         rt.desc.lastTurnEndedAt = new Date().toISOString()
-        if (requestsHumanValidation(rt) && (rt.desc.humanValidationUntil ?? 0) <= Date.now()) {
-          rt.desc.humanValidationUntil = Date.now() + 2 * 60 * 60_000
-        }
+        noteTurnEnd(rt.desc, rt.turnAssistantText)
 
         // ── Interrupted-turn contract (§4): a SUCCESSFUL turn-end clears the
         // daemon-restart interruption markers, so the derived `interrupted`
@@ -10468,13 +10464,8 @@ export function createSessionsRegistry(opts?: {
       // `killedMidTurn` mirror below would remain honest if this were ever
       // relaxed.
       const midTurn = rt.desc.busy === true
-      if (opts?.holdsTask?.(rt.desc) ||
-          hasSessionWait(rt.desc, Date.now(), opts?.holdsApproval, busyDescendants().get(id)?.length ?? 0)) {
-        return false
-      }
-      // Read `busy` before the flip (see killedMidTurn's docblock) — a reap
-      // only targets an idle session, so this is false in practice, but capture
-      // the honest value rather than assume it.
+      if (sessionMustNotReap(rt.desc, opts, busyDescendants().get(id)?.length ?? 0)) return false
+      // Read `busy` before the flip so `killedMidTurn` stays honest.
       rt.desc.killedMidTurn = midTurn
       rt.desc.status = "killed"
       rt.desc.endedAt = new Date().toISOString()
@@ -12272,8 +12263,4 @@ function quoteArg(arg: string): string {
   if (arg === "") return '""'
   if (/^[a-zA-Z0-9._/=:@,+-]+$/.test(arg)) return arg
   return `"${arg.replace(/(["\\$`])/g, "\\$1")}"`
-}
-
-function requestsHumanValidation(rt: SessionRuntime): boolean {
-  return rt.turnAssistantText?.trimEnd().endsWith("[awaiting-human-validation]") === true
 }

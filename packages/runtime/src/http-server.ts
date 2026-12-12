@@ -6700,13 +6700,7 @@ async function handleSessions(
     // Opt-in `exclusiveLabel` (HTTP twin of `agent_start.exclusiveLabel`).
     const exclusiveLabelBody = b.exclusiveLabel === true || b.exclusiveLabel === "true"
     const exclusiveLabelValue = typeof b.label === "string" ? b.label.trim() : ""
-    // Same conditions as the operator-label stamp below (no caller, no parent).
-    const exclusiveRoot = (
-      exclusiveLabelBody &&
-      exclusiveLabelValue &&
-      !resolveCallerSessionIdFor?.(req) &&
-      !(typeof b.parentSessionId === "string" && b.parentSessionId.length > 0)
-    )
+    const exclusiveRoot = Boolean(exclusiveLabelBody && exclusiveLabelValue && !resolveCallerSessionIdFor?.(req) && !(typeof b.parentSessionId === "string" && b.parentSessionId.length > 0))
     if (exclusiveRoot) {
       const holder = findLiveLabelHolder(registry, exclusiveLabelValue, succeedsFrom?.id)
       if (holder) {
@@ -6728,9 +6722,7 @@ async function handleSessions(
       json(409, { error: "label_in_use", message: "An exclusive spawn with this label is already starting." })
       return true
     }
-    let result
-    try {
-      result = await spawnAgentSession(
+    const result = await spawnAgentSession(
         {
           registry,
           resolveAgentAdapter,
@@ -6746,10 +6738,7 @@ async function handleSessions(
           ...(callerCredentialSessionId ? { callerCredentialSessionId } : {}),
         },
         withHttpCaller(spawnArgs, resolveCallerSessionIdFor?.(req)),
-      )
-    } finally {
-      releaseLabel?.()
-    }
+      ).finally(() => releaseLabel?.())
     if (!result.ok) {
       const status = spawnFailureStatus(result.code)
       json(status, {
