@@ -459,7 +459,7 @@ function releaseBlockedOn(desc: SessionDescriptor): void {
   desc.pendingToolCallId = undefined
 }
 
-import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./session-env.js"
+import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./session-env.js"; import { createEndedSessionSweeper } from "./sessions/process-sweep.js"
 export {
   ADDITIONAL_READ_PATHS_ENV,
   APP_AGENT_META_KEY,
@@ -1797,7 +1797,7 @@ export function createSessionsRegistry(opts?: {
   // Guards `shutdown()` from running twice — double-stop happens in
   // serve --interactive's Ctrl-C race; without this, the second
   // call writes an empty snapshot over the real one.
-  let shutdownDone = false
+  let shutdownDone = false; const sweeper = createEndedSessionSweeper<SessionRuntime>({ isBoxSession: rt => isProviderBoxSession(rt.desc), killChild: (rt, sig) => killChildIfSpawned(rt.child, sig), log: (rt, line) => appendLine(rt, line, "stderr") })
   // In-flight best-effort per-session writes fired fire-and-forget
   // (`recordCommand`'s CommandLogEntry → ToolCallRecord chain, and the
   // transcript-stream closes `forget()`/`shutdown()` start). Tracked only
@@ -4676,7 +4676,7 @@ export function createSessionsRegistry(opts?: {
       delete rt.desc.backgroundTasks
       // Durable usage recap on exit — before close() flushes the stream.
       recordExitUsageSnapshot(rt)
-      void rt.agentSession.close().catch(() => undefined)
+      void sweeper.closing(rt, rt.agentSession.close().catch(() => undefined))
       void transcriptWriter.close(rt.desc.id)
       tracedSessions.delete(rt.desc.id)
       // THE difference from a plain kill(): drop the binding so the row is
@@ -10312,7 +10312,7 @@ export function createSessionsRegistry(opts?: {
         delete rt.desc.backgroundTasks
         // Durable usage recap on exit — before close() flushes the stream.
         recordExitUsageSnapshot(rt)
-        void rt.agentSession.close(killCloseOpts).catch(() => undefined)
+        void sweeper.closing(rt, rt.agentSession.close(killCloseOpts).catch(() => undefined))
         void transcriptWriter.close(rt.desc.id)
         tracedSessions.delete(rt.desc.id)
       }
@@ -10324,7 +10324,7 @@ export function createSessionsRegistry(opts?: {
         }
         void terminalTranscriptWriter.close(rt.desc.id)
       }
-      killChildIfSpawned(rt.child, signal)
+      sweeper.killChild(rt, signal)
       if (rt.browserStop) {
         void rt.browserStop().catch(() => undefined)
       }
@@ -10386,14 +10386,14 @@ export function createSessionsRegistry(opts?: {
       if (rt.agentSession) {
         releaseOutOfTurnEvents(rt)
         recordExitUsageSnapshot(rt)
-        void rt.agentSession.close().catch(() => undefined)
+        void sweeper.closing(rt, rt.agentSession.close().catch(() => undefined))
         void transcriptWriter.close(rt.desc.id)
         tracedSessions.delete(rt.desc.id)
         // THE difference from a plain kill(): clear the binding so the row is
         // lazy-resumable in this same daemon lifetime — same as reapIdle.
         rt.agentSession = undefined
       }
-      killChildIfSpawned(rt.child, "SIGTERM")
+      sweeper.killChild(rt, "SIGTERM")
       schedulePersist()
       // Derives + records the Level 1 outcome first (source:"derived") —
       // same one exit funnel every terminal path goes through.
@@ -10486,7 +10486,7 @@ export function createSessionsRegistry(opts?: {
         // stamps the ledger. Failure is surfaced, not swallowed: a box that
         // survives its reaped session is exactly the leak this exists to stop.
         const sandboxedBox = isProviderBoxSession(rt.desc)
-        const teardown = rt.agentSession
+        const teardown = sweeper.closing(rt, rt.agentSession
           .close(sandboxedBox ? { idleReap: { idleMs, sessionId: rt.desc.id } } : undefined)
           .catch(err => {
             if (!sandboxedBox) return
@@ -10496,7 +10496,7 @@ export function createSessionsRegistry(opts?: {
                 `(sandbox ${rt.desc.sandboxId}) failed: ${detail} — it may still be running`,
             )
             appendLine(rt, `[warn] box teardown after idle reap failed: ${detail}`, "stderr")
-          })
+          }))
         if (sandboxedBox) rt.reapTeardown = teardown
         void transcriptWriter.close(rt.desc.id)
         tracedSessions.delete(rt.desc.id)
@@ -10511,7 +10511,7 @@ export function createSessionsRegistry(opts?: {
       // No PTY/child for an agent-cli row spawned via spawnAgent (the driver
       // owns the process, torn down by close() above), but a registered/adopted
       // one may carry a child — SIGTERM it best-effort, same as kill().
-      killChildIfSpawned(rt.child, "SIGTERM")
+      sweeper.killChild(rt, "SIGTERM")
       schedulePersist()
       const banner = isProviderBoxSession(rt.desc)
         ? "── reaped after being idle past the sandbox threshold; its box was torn " +
@@ -11897,7 +11897,7 @@ export function createSessionsRegistry(opts?: {
             // already exited
           }
         }
-        killChildIfSpawned(rt.child, "SIGTERM")
+        sweeper.killChildAndCollect(rt, "SIGTERM")
         emitExited(rt)
       }
     }
@@ -11942,7 +11942,7 @@ export function createSessionsRegistry(opts?: {
     } catch {
       // best-effort, never block exiting on a teardown failure
     }
-    sessions.clear()
+    sweeper.flushSync(); sessions.clear()
   }
 }
 
