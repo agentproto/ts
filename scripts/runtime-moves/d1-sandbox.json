@@ -1,0 +1,10 @@
+{
+  "$comment": "Lot D1: the sandbox cluster of packages/runtime/src moves into sandbox/. Regenerate from a fresh main with: node scripts/runtime-move.mjs --spec scripts/runtime-moves/d1-sandbox.json --from origin/main --branch <name> --commit \"<message>\"",
+  "package": "packages/runtime",
+  "moves": [
+    { "glob": "sandbox-*.ts", "to": "sandbox/", "stripPrefix": "sandbox-" },
+    { "from": "sandbox-providers/", "to": "sandbox/providers/" },
+    { "from": "device-sandbox-bridge.ts", "to": "sandbox/device-bridge.ts" },
+    { "from": "mcp-app-sandbox.ts", "to": "sandbox/mcp-app.ts" }
+  ]
+}
