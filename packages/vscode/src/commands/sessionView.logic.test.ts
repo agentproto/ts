@@ -7,6 +7,7 @@ import {
   chatReuseUrlFilter,
   chatUrl,
   installedSessionChatApp,
+  installedSessionChatAppId,
   resolveSessionOpen,
 } from "./sessionView.logic.js"
 
@@ -25,10 +26,28 @@ describe("installedSessionChatApp", () => {
   })
 })
 
+describe("session chat installed under its old id", () => {
+  const OLD: InstalledAppInfo = { appId: "@agentik/session-chat", ui: { path: "ui" } }
+
+  it("is recognised, and the id it is installed under is the one linked", () => {
+    expect(installedSessionChatApp([OLD])).toBe(true)
+    expect(installedSessionChatAppId([OLD])).toBe("@agentik/session-chat")
+    expect(installedSessionChatAppId([CHAT_APP])).toBe(SESSION_CHAT_APP_ID)
+    expect(installedSessionChatAppId([OLD, CHAT_APP])).toBe(SESSION_CHAT_APP_ID)
+    expect(installedSessionChatAppId([app("@agentik/session-chat")])).toBeUndefined()
+    expect(
+      resolveSessionOpen([OLD], "chat", "http://127.0.0.1:18790", "sess_1"),
+    ).toEqual({ kind: "chat", url: "http://127.0.0.1:18790/apps/@agentik/session-chat/ui#session=sess_1" })
+    expect(chatReuseUrlFilter("http://127.0.0.1:18790", OLD.appId)).toBe(
+      "http://127.0.0.1:18790/apps/@agentik/session-chat/ui/**",
+    )
+  })
+})
+
 describe("chatReuseUrlFilter", () => {
   it("globs every session-chat tab on the daemon, with or without the router's trailing slash", () => {
     expect(chatReuseUrlFilter("http://127.0.0.1:18790/")).toBe(
-      "http://127.0.0.1:18790/apps/@agentik/session-chat/ui/**",
+      "http://127.0.0.1:18790/apps/@agentproto/session-chat/ui/**",
     )
   })
 })
@@ -36,13 +55,13 @@ describe("chatReuseUrlFilter", () => {
 describe("chatUrl", () => {
   it("builds the standalone app-host deep link", () => {
     expect(chatUrl("http://127.0.0.1:18790", "sess_abc")).toBe(
-      "http://127.0.0.1:18790/apps/@agentik/session-chat/ui#session=sess_abc",
+      "http://127.0.0.1:18790/apps/@agentproto/session-chat/ui#session=sess_abc",
     )
   })
 
   it("encodes the session id and tolerates a trailing slash on daemonUrl", () => {
     expect(chatUrl("http://127.0.0.1:18790/", "sess_a b")).toBe(
-      "http://127.0.0.1:18790/apps/@agentik/session-chat/ui#session=sess_a%20b",
+      "http://127.0.0.1:18790/apps/@agentproto/session-chat/ui#session=sess_a%20b",
     )
   })
 })
@@ -50,7 +69,7 @@ describe("chatUrl", () => {
 describe("chatPanelUrl", () => {
   it("puts embed=1 in the query and the session in the fragment", () => {
     expect(chatPanelUrl("http://127.0.0.1:18790", "sess_abc")).toBe(
-      "http://127.0.0.1:18790/apps/@agentik/session-chat/ui?embed=1#session=sess_abc",
+      "http://127.0.0.1:18790/apps/@agentproto/session-chat/ui?embed=1#session=sess_abc",
     )
   })
 })

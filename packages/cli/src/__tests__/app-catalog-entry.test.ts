@@ -48,6 +48,16 @@ describe("buildCatalogEntry", () => {
     size: 12345,
   }
 
+  it("carries `replaces` through, and the schema keeps it for a string or a list", () => {
+    const entry = buildCatalogEntry({ ...base, replaces: "@agentik/session-chat" })
+    expect(entry.replaces).toBe("@agentik/session-chat")
+    expect(AppCatalogEntrySchema.parse(entry).replaces).toBe("@agentik/session-chat")
+    const list = buildCatalogEntry({ ...base, replaces: ["@a/x", "@b/y"] })
+    expect(AppCatalogEntrySchema.parse(list).replaces).toEqual(["@a/x", "@b/y"])
+    expect(buildCatalogEntry(base)).not.toHaveProperty("replaces")
+    expect(AppCatalogEntrySchema.safeParse({ ...entry, replaces: "" }).success).toBe(false)
+  })
+
   it("builds a schema-valid bundle entry with a free license", () => {
     const entry = buildCatalogEntry(base)
     expect(AppCatalogEntrySchema.parse(entry)).toEqual(entry)

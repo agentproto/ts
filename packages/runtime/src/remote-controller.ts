@@ -116,10 +116,10 @@ export interface EnableResult {
    * The opt-in tunnel phone link (`EnableInput.phoneLink: true`): the token
    * rides in a URL *fragment* (`#token=`), never a `?` query string, since
    * fragments never reach a server (no Referer, no access/proxy log, no CDN
-   * cache key): `<publicUrl>/apps/@agentik/session-chat/ui#token=<t>`.
+   * cache key): `<publicUrl>/apps/@agentproto/session-chat/ui#token=<t>`.
    *
    * Omitted unless the caller opted in AND this daemon exposes the gateway
-   * AND the `@agentik/session-chat` app is installed with a UI. Phones pair
+   * AND the `@agentproto/session-chat` app is installed with a UI. Phones pair
    * through rendezvous by default (`agentproto pair offer`); this link is a
    * fallback for a browser without service workers, and it exposes the
    * whole gateway through Cloudflare, which can read the traffic.
@@ -156,7 +156,7 @@ export interface RemoteControllerOptions {
   /** Hook for surfacing provider logs through RuntimeEvents. */
   onLog?: (line: string) => void
   /**
-   * Whether the `@agentik/session-chat` app is installed with a `ui` block
+   * Whether the `@agentproto/session-chat` app is installed with a `ui` block
    * on THIS daemon, deciding whether an opted-in `enable({ phoneLink: true
    * })` emits `EnableResult.phoneUrl`. Resolved at call time (matches
    * `index.ts`'s own `isSessionChatInstalled`), so installing the app after

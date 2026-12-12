@@ -44,6 +44,7 @@
 
 import type { IncomingMessage } from "node:http"
 import { verifyAppLinkSessionToken, extractAppLinkBearer } from "./app-link-token.js"
+import { isSameApp } from "@agentproto/apps"
 import { resolvePublicBase } from "./public-origins.js"
 
 export interface AppLinkSessionAuth {
@@ -89,7 +90,9 @@ export function appLinkToolCallAuth(
   keyPath?: string,
 ): AppLinkSessionAuth | undefined {
   const auth = resolveSessionAuth(req, keyPath)
-  return auth && auth.appId === appId ? auth : undefined
+  // `isSameApp`: a token minted for a renamed app's old id opens the new id
+  // and vice versa (RENAMED_APPS), nothing wider.
+  return auth && isSameApp(auth.appId, appId) ? auth : undefined
 }
 
 /** `/sessions/:id`, `/sessions/:id/events`, `/sessions/:id/events/stream`,

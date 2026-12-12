@@ -4,7 +4,7 @@
  * Claude Desktop and Codex apply their own CSP to an MCP-Apps widget frame:
  * `frame-src 'self' blob: data:`. Neither merges the resource's declared
  * `_meta.ui.csp.frameDomains` into it (measured 2026-09-18), so a direct
- * `<iframe src="http://127.0.0.1:18790/apps/@agentik/session-chat/ui?…">` is
+ * `<iframe src="http://127.0.0.1:18790/apps/@agentproto/session-chat/ui?…">` is
  * refused host-side before the request ever reaches the daemon. `blob:` IS
  * on that list — so the panel fetches the chat html itself (a fetch, not a
  * frame navigation; the per-boot `?et=` embed token gets it through the

@@ -5,6 +5,7 @@
  * re-offered on every `setup`.
  */
 
+import { appIdAliases } from "@agentproto/apps"
 import { DEFAULT_PORT } from "../../commands/install-mcp.js"
 import { onboardingLedgerPath, parseOnboardingLedger } from "../ledger.js"
 import type { OnboardingStep, StepCheck } from "../types.js"
@@ -12,8 +13,16 @@ import { agentsStep } from "./agents.js"
 import { readText } from "./_util.js"
 
 export const FIRST_RUN_PROMPT = "Say hello and list the agentproto tools you can see, in 3 lines."
-export const CONTROL_CENTER_APP = "@agentik/session-chat"
+/** Canonical id; the old `@agentik/session-chat` stays accepted through the
+ *  `RENAMED_APPS` table (a daemon that has not migrated still has it). */
+export const CONTROL_CENTER_APP = "@agentproto/session-chat"
 const PANEL_APP = "@agentproto/sessions-panel"
+
+/** The id to link for the Control Center: the one it is installed under
+ *  (new id or its old alias), else the builtin panel. */
+export function controlCenterAppId(appInstalled: (appId: string) => boolean): string {
+  return appIdAliases(CONTROL_CENTER_APP).find(id => appInstalled(id)) ?? PANEL_APP
+}
 
 /** Most-capable-first; the first usable one is the test harness. */
 const PREFERRED_HARNESSES = ["claude-code", "codex", "opencode", "antigravity", "gemini", "claude-sdk", "grok-cli", "hermes", "pi"]
@@ -73,7 +82,7 @@ export const firstRunStep: OnboardingStep = {
         async apply(io) {
           io.log.step(`${harness} › ${FIRST_RUN_PROMPT}`)
           const result = await io.verbs.firstRun(harness, FIRST_RUN_PROMPT, (line) => io.log.message(line))
-          const app = io.verbs.appInstalled(CONTROL_CENTER_APP) ? CONTROL_CENTER_APP : PANEL_APP
+          const app = controlCenterAppId(id => io.verbs.appInstalled(id))
           const url = `http://127.0.0.1:${port}/apps/${app}/ui`
           return result.ok
             ? { ok: true, detail: `session ran and closed — watch sessions at ${url}`, notes: [`Control Center: ${url}`] }

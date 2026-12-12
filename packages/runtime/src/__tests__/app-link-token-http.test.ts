@@ -15,7 +15,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
@@ -85,14 +85,18 @@ function fakeTelegramCreds(token: string): TelegramBotCredsStore {
 }
 
 const APP_ID = "@agentik/session-chat"
+const NEW_APP_ID = "@agentproto/session-chat"
 const FORWARDED = { "x-forwarded-for": "203.0.113.7" }
 
 describe("AIP-53 link-token scoping — HTTP surface", () => {
   let dir: string
   let appRegistry: AppRegistry
   let keyPath: string
+  /** The id the app is installed under for the next `withServer`. */
+  let installedAs = APP_ID
 
   afterEach(async () => {
+    installedAs = APP_ID
     if (dir) await rm(dir, { recursive: true, force: true })
     resetAppLinkSigningKeyCacheForTests()
   })
@@ -104,8 +108,9 @@ describe("AIP-53 link-token scoping — HTTP surface", () => {
     dir = await mkdtemp(join(tmpdir(), "agentproto-link-token-http-"))
     keyPath = join(dir, "app_link_hmac")
     appRegistry = createAppRegistry()
+    await writeFile(join(dir, "ui.html"), "<!doctype html><html><body>chat</body></html>")
     appRegistry.upsertApp({
-      appId: APP_ID,
+      appId: installedAs,
       dir,
       agents: [],
       workflows: [],
@@ -182,6 +187,54 @@ describe("AIP-53 link-token scoping — HTTP surface", () => {
       const inner = JSON.parse(body.content[0]!.text) as { ok: boolean; args: Record<string, unknown> }
       expect(inner.ok).toBe(true)
       expect(inner.args).toEqual({ sessionId: target.id })
+    })
+  })
+
+  describe("renamed app: @agentik/session-chat <-> @agentproto/session-chat", () => {
+    const toolCall = (base: string, urlId: string, token: string) =>
+      fetch(`${base}/apps/${encodeURIComponent(urlId)}/tool-call`, {
+        method: "POST",
+        headers: { ...FORWARDED, authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ tool: "conversation_read", args: {} }),
+      })
+
+    for (const [installed, other] of [
+      [APP_ID, NEW_APP_ID],
+      [NEW_APP_ID, APP_ID],
+    ] as const) {
+      it(`installed as ${installed}: /apps/<either id>/ui serves the app; a token for either id opens either tool-call route`, async () => {
+        installedAs = installed
+        await withServer(async (base, registry) => {
+          const target = spawnSession(registry)
+          for (const urlId of [installed, other]) {
+            // The ui route is the static shell: no fragment ever reaches the server,
+            // and the route answers in place (no redirect that could drop `#token=`).
+            const ui = await fetch(`${base}/apps/${urlId}/ui`, { redirect: "manual" })
+            expect(ui.status, urlId).toBe(200)
+            expect(await ui.text()).toContain("chat")
+            for (const tokenId of [installed, other]) {
+              const res = await toolCall(base, urlId, mintSessionToken(tokenId, target.id))
+              expect(res.status, `${tokenId} token on ${urlId}`).toBe(200)
+              const body = (await res.json()) as { content: { text: string }[] }
+              expect(JSON.parse(body.content[0]!.text)).toMatchObject({ ok: true, args: { sessionId: target.id } })
+            }
+          }
+        })
+      })
+    }
+
+    it("a token for another app's id is still refused on both ids' routes", async () => {
+      await withServer(async base => {
+        const token = mintSessionToken("@agentik/other-app", "sess_x")
+        expect((await toolCall(base, APP_ID, token)).status).toBe(401)
+        expect((await toolCall(base, NEW_APP_ID, token)).status).toBe(401)
+      })
+    })
+
+    it("a nothing-installed id is not aliased: /apps/@agentik/other-app/ui is a 404", async () => {
+      await withServer(async base => {
+        expect((await fetch(`${base}/apps/@agentik/other-app/ui`)).status).toBe(404)
+      })
     })
   })
 

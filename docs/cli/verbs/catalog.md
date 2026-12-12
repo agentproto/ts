@@ -83,3 +83,11 @@ characters, `longDescription` 20 000 max, at most 8 screenshots each with
 `homepage`, `repository` and screenshot URLs, and each icon/screenshot's
 format (png/jpeg/webp, svg for the icon) and size (1 MB per screenshot,
 256 KB for the icon).
+
+An entry may declare `replaces` (one app id or a list): the id(s) of the app
+it supersedes, for a renamed app. A daemon's `app_updates` offers the entry
+to an app installed under one of those ids (the update carries `replacedBy`).
+verify checks that `replaces` does not name the entry's own id and lists no id
+twice. A CLI that predates the field accepts the entry (the schema ignores
+unknown keys) but drops `replaces` when it rebuilds the catalog, so build
+with a CLI that knows it.

@@ -11,13 +11,13 @@ import {
 describe("sessionChatAppUrl", () => {
   it("builds the standalone app-host deep link with session + embed params", () => {
     expect(sessionChatAppUrl("http://127.0.0.1:18790", "sess_abc")).toBe(
-      "http://127.0.0.1:18790/apps/@agentik/session-chat/ui?session=sess_abc&embed=1",
+      "http://127.0.0.1:18790/apps/@agentproto/session-chat/ui?session=sess_abc&embed=1",
     )
   })
 
   it("omits the session param when no sessionId is given (picker view)", () => {
     expect(sessionChatAppUrl("http://127.0.0.1:18790")).toBe(
-      "http://127.0.0.1:18790/apps/@agentik/session-chat/ui?embed=1",
+      "http://127.0.0.1:18790/apps/@agentproto/session-chat/ui?embed=1",
     )
   })
 
@@ -29,7 +29,7 @@ describe("sessionChatAppUrl", () => {
 
   it("strips trailing slashes from the base url", () => {
     expect(sessionChatAppUrl("http://127.0.0.1:18790/", "s1")).toBe(
-      "http://127.0.0.1:18790/apps/@agentik/session-chat/ui?session=s1&embed=1",
+      "http://127.0.0.1:18790/apps/@agentproto/session-chat/ui?session=s1&embed=1",
     )
   })
 })
@@ -59,7 +59,7 @@ describe("makeSessionChatApp", () => {
     const out = await app.execute!({ sessionId: "sess_abc" })
     expect(out).toEqual({
       installed: true,
-      url: "http://127.0.0.1:18790/apps/@agentik/session-chat/ui?session=sess_abc&embed=1",
+      url: "http://127.0.0.1:18790/apps/@agentproto/session-chat/ui?session=sess_abc&embed=1",
     })
   })
 
@@ -69,12 +69,12 @@ describe("makeSessionChatApp", () => {
       isSessionChatInstalled: () => false,
     })
     const out = await app.execute!({})
-    expect(out).toEqual({ installed: false, url: null, storeUrl: expect.stringContaining("/store?install=%40agentik%2Fsession-chat") })
+    expect(out).toEqual({ installed: false, url: null, storeUrl: expect.stringContaining("/store?install=%40agentproto%2Fsession-chat") })
   })
 
   it("treats a missing installed-check as not installed", async () => {
     const app = makeSessionChatApp({ httpBaseUrl: "http://127.0.0.1:18790" })
-    expect(await app.execute!({})).toEqual({ installed: false, url: null, storeUrl: expect.stringContaining("/store?install=%40agentik%2Fsession-chat") })
+    expect(await app.execute!({})).toEqual({ installed: false, url: null, storeUrl: expect.stringContaining("/store?install=%40agentproto%2Fsession-chat") })
   })
 
   // A host-cached widget (Claude Desktop keeps a conversation's srcdoc)
@@ -88,7 +88,7 @@ describe("makeSessionChatApp", () => {
     })
     expect(await app.execute!({ sessionId: "sess_abc" })).toEqual({
       installed: true,
-      url: "http://127.0.0.1:18790/apps/@agentik/session-chat/ui?session=sess_abc&embed=1",
+      url: "http://127.0.0.1:18790/apps/@agentproto/session-chat/ui?session=sess_abc&embed=1",
       embedToken: "tok_live",
     })
   })
@@ -100,7 +100,7 @@ describe("makeSessionChatApp", () => {
       isSessionChatInstalled: () => false,
       mintEmbedToken,
     })
-    expect(await app.execute!({})).toEqual({ installed: false, url: null, storeUrl: expect.stringContaining("/store?install=%40agentik%2Fsession-chat") })
+    expect(await app.execute!({})).toEqual({ installed: false, url: null, storeUrl: expect.stringContaining("/store?install=%40agentproto%2Fsession-chat") })
     expect(mintEmbedToken).not.toHaveBeenCalled()
   })
 
@@ -119,7 +119,7 @@ describe("makeSessionChatApp", () => {
     })
     const html = (app.html as (init: { installed: boolean; url: string | null }) => string)({
       installed: true,
-      url: "http://127.0.0.1:18790/apps/@agentik/session-chat/ui?session=s1&embed=1",
+      url: "http://127.0.0.1:18790/apps/@agentproto/session-chat/ui?session=s1&embed=1",
     })
     expect(html).toContain('<iframe id="chat" title="Session Chat"></iframe>')
     // The baked url goes through the same blob-first mount() as a pushed
@@ -137,9 +137,9 @@ describe("makeSessionChatApp", () => {
       isSessionChatInstalled: () => false,
     })
     const out = (await app.execute!({})) as { storeUrl?: string }
-    expect(out.storeUrl).toBe("http://127.0.0.1:18790/store?install=%40agentik%2Fsession-chat")
+    expect(out.storeUrl).toBe("http://127.0.0.1:18790/store?install=%40agentproto%2Fsession-chat")
     const html = sessionChatEmbedHtml({ installed: false, url: null, storeUrl: out.storeUrl })
-    expect(html).toContain('href="http://127.0.0.1:18790/store?install=%40agentik%2Fsession-chat" target="_blank"')
+    expect(html).toContain('href="http://127.0.0.1:18790/store?install=%40agentproto%2Fsession-chat" target="_blank"')
   })
 
   it("renders no iframe when not installed", () => {
@@ -156,16 +156,16 @@ describe("makeSessionChatApp", () => {
   })
 
   it("the fallback notice points at the install command (valid since catalog-resolved install) and the store deep link, not a reimplemented UI", () => {
-    expect(SESSION_CHAT_FALLBACK_HTML).toContain("agentproto app install @agentik/session-chat")
+    expect(SESSION_CHAT_FALLBACK_HTML).toContain("agentproto app install @agentproto/session-chat")
     // Same deep-link spelling the store panel itself consumes (?install=<appId>).
-    expect(SESSION_CHAT_FALLBACK_HTML).toContain('href="/store?install=%40agentik%2Fsession-chat"')
+    expect(SESSION_CHAT_FALLBACK_HTML).toContain('href="/store?install=%40agentproto%2Fsession-chat"')
     expect(SESSION_CHAT_FALLBACK_HTML).not.toContain("<iframe")
   })
 
   it("the embed page escapes the sessionId in the payload and the href attribute", () => {
     const html = sessionChatEmbedHtml({
       installed: true,
-      url: 'http://127.0.0.1:18790/apps/@agentik/session-chat/ui?session=x"&embed=1',
+      url: 'http://127.0.0.1:18790/apps/@agentproto/session-chat/ui?session=x"&embed=1',
     })
     // The url travels as JSON in __APP_INIT__ (raw quote escaped) and in the
     // escaped href attribute — never as an unescaped attribute value.
@@ -277,8 +277,8 @@ describe("makeSessionChatApp", () => {
   it("the not-installed render shows the notice inline and still carries the bridge", () => {
     const html = sessionChatEmbedHtml({ installed: false, url: null })
     expect(html).toContain('id="notice" class="show"')
-    expect(html).toContain("agentproto app install @agentik/session-chat")
-    expect(html).toContain('href="/store?install=%40agentik%2Fsession-chat"')
+    expect(html).toContain("agentproto app install @agentproto/session-chat")
+    expect(html).toContain('href="/store?install=%40agentproto%2Fsession-chat"')
     expect(html).toContain("ui/notifications/tool-result")
   })
 })
@@ -347,7 +347,7 @@ describe("sessionChatApp (AppHandle / catalog path)", () => {
   })
 
   it("keeps SESSION_CHAT_APP_ID pointed at the installed studio app", () => {
-    expect(SESSION_CHAT_APP_ID).toBe("@agentik/session-chat")
+    expect(SESSION_CHAT_APP_ID).toBe("@agentproto/session-chat")
   })
 
   it("allowlists session_restart, so an ended session is restartable from the chat", () => {

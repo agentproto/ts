@@ -1055,7 +1055,7 @@
             "chat-panel"
           ],
           "enumDescriptions": [
-            "Open sessions in the Session Chat app UI (@agentik/session-chat) in a browser tab — requires the app to be installed on the daemon; otherwise the builtin panel is used.",
+            "Open sessions in the Session Chat app UI (@agentproto/session-chat) in a browser tab — requires the app to be installed on the daemon; otherwise the builtin panel is used.",
             "Open sessions in the builtin transcript webview panel.",
             "Open sessions in a webview panel embedding the Session Chat UI in an iframe (daemon origin from agentproto.daemonUrl) — requires the app to be installed on the daemon; otherwise the builtin panel is used."
           ],

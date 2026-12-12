@@ -245,6 +245,24 @@ describe("catalog verify", () => {
     expect(res.stderr).toContain("https://")
   })
 
+  it("accepts an entry with `replaces` (string or list); one that replaces itself or repeats an id fails", async () => {
+    const root = await mktmp()
+    const { entry, bundle } = await packFixture(root)
+    const verify = async (name: string, replaces: unknown) =>
+      runVerify([await writeEntry(root, name, { ...entry, replaces }), "--offline-file", `verify-app=${bundle}`])
+
+    const single = await verify("single.json", "@old/verify-app")
+    expect(single.code).toBe(0)
+    expect(single.stdout).toContain("[ok] replaces")
+    expect((await verify("list.json", ["@old/a", "@old/b"])).code).toBe(0)
+
+    const self = await verify("self.json", "verify-app")
+    expect(self.code).toBe(1)
+    expect(self.stderr).toContain("replaces its own id")
+    expect((await verify("dup.json", ["@old/a", "@old/a"])).code).toBe(1)
+    expect((await verify("empty.json", [])).code).toBe(1)
+  })
+
   it("an invalid entry file fails schema with the path named", async () => {
     const root = await mktmp()
     const p = await writeEntry(root, "bad.json", { appId: "oops" })

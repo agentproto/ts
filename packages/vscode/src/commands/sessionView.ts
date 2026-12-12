@@ -13,6 +13,7 @@ import {
   chatReuseUrlFilter,
   chatUrl,
   installedSessionChatApp,
+  installedSessionChatAppId,
   resolveSessionOpen,
 } from "./sessionView.logic.js"
 
@@ -31,13 +32,17 @@ const INTEGRATED_BROWSER_OPEN = "workbench.action.browser.open"
 /** Integrated Browser (reusing the open session-chat tab: navigated to the
  *  clicked session, then focused) → Simple Browser (older VS Code; a single
  *  view that navigates in place) → OS browser. */
-export async function openChatUrl(url: string, sessionId: string): Promise<void> {
+export async function openChatUrl(
+  url: string,
+  sessionId: string,
+  appId?: string,
+): Promise<void> {
   try {
     const commands = await vscode.commands.getCommands(true)
     if (commands.includes(INTEGRATED_BROWSER_OPEN)) {
       await vscode.commands.executeCommand(INTEGRATED_BROWSER_OPEN, {
         url,
-        reuseUrlFilter: chatReuseUrlFilter(getConfig().daemonUrl),
+        reuseUrlFilter: chatReuseUrlFilter(getConfig().daemonUrl, appId),
       })
       return
     }
@@ -75,7 +80,7 @@ export async function openSessionViaChat(
   }
   const route = resolveSessionOpen(apps, getSessionView(), getConfig().daemonUrl, session.id)
   if (route.kind === "chat") {
-    await openChatUrl(route.url, session.id)
+    await openChatUrl(route.url, session.id, installedSessionChatAppId(apps))
     return "chat"
   }
   if (route.kind === "chat-panel") {
@@ -113,7 +118,8 @@ export async function openSessionInChat(
     openBuiltin()
     return
   }
-  await openChatUrl(chatUrl(getConfig().daemonUrl, session.id), session.id)
+  const appId = installedSessionChatAppId(apps)
+  await openChatUrl(chatUrl(getConfig().daemonUrl, session.id, appId), session.id, appId)
 }
 
 /**

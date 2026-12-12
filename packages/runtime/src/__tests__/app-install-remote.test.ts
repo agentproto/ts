@@ -506,6 +506,44 @@ describe("app_install remote sources + app_resync", { timeout: 60_000 }, () => {
     })
   })
 
+  it("an app installed under an id a catalog entry `replaces` is offered that entry (tracked or not), unless it is already installed", async () => {
+    const files = new Map<string, Buffer | string>()
+    const base = await serveFiles(files)
+    const catalogUrl = `${base}/catalog.json`
+    catalogConfig = { defaultSource: false, sources: [{ url: catalogUrl }] }
+    const v2 = await publishBundle(files, base, "0.2.0")
+    const doc = JSON.stringify({
+      schema: "app-catalog/v1",
+      entries: [{ appId: "@test/renamed-app", version: "0.2.0", source: v2, replaces: ["@test/remote-app", "@test/other"] }],
+    })
+    files.set("/catalog.json", doc)
+
+    // Untracked install of the old id.
+    expect(isError(await call("app_install", { url: v2.url }))).toBe(false)
+    const untracked = parse(await call("app_updates", { refresh: true }))
+    expect(untracked.untracked).toEqual([])
+    expect(untracked.updates).toHaveLength(1)
+    expect(untracked.updates[0]).toMatchObject({
+      appId: "@test/remote-app",
+      replacedBy: "@test/renamed-app",
+      to: { version: "0.2.0", sha256: v2.sha256 },
+      catalogUrl,
+    })
+
+    // Tracked install whose old entry is gone from the catalog: same offer.
+    expect(isError(await call("app_install", { url: v2.url, catalogUrl: `${base}/catalog.json` }))).toBe(false)
+    const tracked = parse(await call("app_updates", { refresh: true }))
+    expect(tracked.notListed).toEqual([])
+    expect(tracked.updates).toHaveLength(1)
+    expect(tracked.updates[0]).toMatchObject({ appId: "@test/remote-app", replacedBy: "@test/renamed-app" })
+
+    // `replaces` also rides in app_catalog.
+    const listing = parse(await call("app_catalog", { refresh: true }))
+    expect(listing.find((e: any) => e.appId === "@test/renamed-app")).toMatchObject({
+      replaces: ["@test/remote-app", "@test/other"],
+    })
+  })
+
   it("a lower catalog version is not an update; another catalog's entry is ignored; untracked installs are listed", async () => {
     const files = new Map<string, Buffer | string>()
     const base = await serveFiles(files)

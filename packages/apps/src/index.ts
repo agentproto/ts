@@ -72,6 +72,13 @@ export type {
   SessionChatInput,
   SessionChatOutput,
 } from "./session-chat/index.js"
+export {
+  RENAMED_APPS,
+  canonicalAppId,
+  appIdAliases,
+  isSameApp,
+  resolveInstalledAppId,
+} from "./renamed-apps.js"
 export { makeWorkBoardApp, workBoardApp } from "./work-board/index.js"
 export type { WorkBoardOps, WorkBoardInput, WorkBoardOutput } from "./work-board/index.js"
 export { makeStoreApp, storeApp } from "./store/index.js"

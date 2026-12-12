@@ -58,7 +58,7 @@ agentproto remote enable: pairing is the recommended phone path (`agentproto pai
 tunnel up  https://ensure-opera-satisfactory-embassy.trycloudflare.com
   bearer   bE2C9kyQ2fgcodKsG9nY2mPRF24razhjAZSlm4RPM38  (shown once; only its hash is persisted)
   mcp      https://ensure-opera-satisfactory-embassy.trycloudflare.com/mcp
-  phone    https://ensure-opera-satisfactory-embassy.trycloudflare.com/apps/@agentik/session-chat/ui#token=bE2C9kyQ2fgcodKsG9nY2mPRF24razhjAZSlm4RPM38
+  phone    https://ensure-opera-satisfactory-embassy.trycloudflare.com/apps/@agentproto/session-chat/ui#token=bE2C9kyQ2fgcodKsG9nY2mPRF24razhjAZSlm4RPM38
 [QR code of the phone URL]
 ```
 
@@ -90,8 +90,8 @@ and does not expose the gateway to Cloudflare.
 `phoneUrl` is the fallback for a browser that cannot run the pair page's
 service worker. It is only emitted when the caller opts in
 (`phoneLink: true`, or `agentproto remote enable --qr`) and the
-`@agentik/session-chat` app is installed with a UI. It points at
-`<tunnelUrl>/apps/@agentik/session-chat/ui#token=<t>`, giving the phone the
+`@agentproto/session-chat` app is installed with a UI. It points at
+`<tunnelUrl>/apps/@agentproto/session-chat/ui#token=<t>`, giving the phone the
 whole gateway behind the same bearer as a remote MCP client. The tunnel
 terminates at Cloudflare, which can read that traffic.
 

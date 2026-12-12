@@ -34,6 +34,7 @@ export default createTsupConfig({
     "session-story/panel": "src/session-story/panel.ts",
     "live-session/panel": "src/live-session/panel.ts",
     "session-chat/panel": "src/session-chat/panel.ts",
+    "renamed-apps": "src/renamed-apps.ts",
     "work-board/panel": "src/work-board/panel.ts",
     "review-panel/panel": "src/review-panel/panel.ts",
     "store/panel": "src/store/panel.ts",

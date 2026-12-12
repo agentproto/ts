@@ -11,7 +11,7 @@
 import { DEFAULT_PORT } from "../commands/install-mcp.js"
 import { onboardingLedgerPath, parseOnboardingLedger, type OnboardingLedger, type OnboardingLedgerAction } from "./ledger.js"
 import { hasRequiredFailure, runChecks, selectSteps, summarize, type ReportSummary } from "./run.js"
-import { CONTROL_CENTER_APP } from "./steps/first-run.js"
+import { controlCenterAppId } from "./steps/first-run.js"
 import type { ApplyResult, OnboardingStep, SetupAction, SetupIO, StepCheck, StepContext, StepReport, StepStatus } from "./types.js"
 
 export interface WizardOptions {
@@ -230,7 +230,7 @@ export async function runSetupWizard(opts: WizardOptions, deps: WizardDeps): Pro
 
   if (notes.length > 0) ui.note(notes.join("\n\n"), "Finish by hand")
   const port = (await ctx.sources.loadConfig()).daemon?.port ?? DEFAULT_PORT
-  const app = io.verbs.appInstalled(CONTROL_CENTER_APP) ? CONTROL_CENTER_APP : "@agentproto/sessions-panel"
+  const app = controlCenterAppId(id => io.verbs.appInstalled(id))
   ui.note(
     [
       `Control Center  http://127.0.0.1:${port}/apps/${app}/ui`,
