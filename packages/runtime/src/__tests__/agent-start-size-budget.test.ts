@@ -2,19 +2,21 @@
  * SIZE BUDGET for `agent_start`'s answer.
  *
  * The reference session is the realistic worst case: a harness that
- * advertises 60 slash-commands AND a spawn that carried the repo's
- * AGENTS.md body. On the pre-projection code that answer weighed 29 217
+ * advertises 60 slash-commands AND a spawn that carried an AGENTS.md-sized
+ * system-prompt body. On the pre-projection code that answer weighed 29 217
  * bytes (measured, see night-deliverables/descriptor-compact/PLAN.md §2.2);
  * the compact projection must keep it under 1 500.
+ *
+ * The body is synthetic and of fixed size. It used to be the repo's own
+ * AGENTS.md, so trimming that doc (#3371, 18 321 to 12 330 bytes) dropped the
+ * raw answer under the reference floor and turned this test red with no
+ * runtime change.
  *
  * The budget is the point of the projection: it is the guard that fails if
  * a bulky field creeps back into the default answer.
  */
 
 import { describe, it, expect, vi } from "vitest"
-import { readFileSync } from "node:fs"
-import { dirname, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -23,11 +25,19 @@ import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 
-/** The repo's own AGENTS.md, the spawn's system-prompt body. */
-const AGENTS_MD = readFileSync(
-  resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "AGENTS.md"),
-  "utf8",
-)
+/** Size of the spawn's system-prompt body: the repo's AGENTS.md when it was
+ *  read from disk here, before #3371 trimmed it. */
+const SYSTEM_PROMPT_BYTES = 18_321
+
+/** A fixed, AGENTS.md-shaped system-prompt body (markdown lines, quotes and
+ *  backticks that JSON has to escape), exactly {@link SYSTEM_PROMPT_BYTES}. */
+const AGENTS_MD = (() => {
+  const line = (i: number): string =>
+    `- Rule ${i}: run \`pnpm --filter=<pkg> test\` before pushing; never "skip" a red check.\n`
+  let body = "# AGENTS.md\n\n"
+  for (let i = 0; Buffer.byteLength(body + line(i), "utf8") <= SYSTEM_PROMPT_BYTES; i++) body += line(i)
+  return body.padEnd(SYSTEM_PROMPT_BYTES, ".")
+})()
 
 /** 60 slash-commands, a skill-heavy harness. */
 const COMMANDS = Array.from({ length: 60 }, (_, i) => ({
