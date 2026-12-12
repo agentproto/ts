@@ -16,6 +16,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
+import { TestChannelFailure, type TestChannel } from "./test-channel.js"
 import { normalizeAgentId, type DateInput, type DueInput, type FollowupLedger } from "./ledger.js"
 import { FollowupError, FOLLOWUP_KINDS, FOLLOWUP_STATES, type FollowUp, type FollowupActor } from "./types.js"
 
@@ -27,6 +28,10 @@ export interface RegisterFollowupToolsOptions {
   callerSessionId?: string
   /** The agent identity of a session: its operator-assigned label only, never the mutable label. */
   resolveAgentId?: (sessionId: string) => string | undefined
+  /** The test channel, or a function returning it (built after the tools).
+   *  Absent or returning `undefined`: `followup_test_channel` answers that it
+   *  is not enabled (`followups.testChannel.enabled`). */
+  testChannel?: TestChannel | (() => TestChannel | undefined)
 }
 
 type McpTextResult = { content: Array<{ type: "text"; text: string }> }
@@ -287,4 +292,42 @@ export function registerFollowupTools(server: McpServer, opts: RegisterFollowupT
             return view(ledger.redate(input.id, { to, reason: input.reason }, actor()))
           }),
   )
+  server.tool(
+    "followup_test_channel",
+    "Prove the follow-up mechanics WITHOUT a human, on a TEST card delivered to your own session (never to a phone, " +
+      "never to Telegram). action \"open\": raise a test card (title, optional detail; `owner` only if your session " +
+      "carries no agent identity); its card arrives as a message in this session. action \"answer\": give the card's " +
+      "answer yourself with `option`: approve, deny, snooze:<id> (the \"later\" buttons) or drop; the card lists what " +
+      "is offered. action \"status\": read the card, its wait, its snooze date and the act-on-yes commitment a yes " +
+      "opened (due after `followups.testChannel.actOnYesMs`, 2 min by default). Only a test card can be answered " +
+      "here, only by the session that opened it; a real approval is never reachable. Off unless the operator " +
+      "enabled `followups.testChannel`.",
+    {
+      action: z.enum(["open", "answer", "status"]),
+      title: z.string().min(1).max(160).optional().describe("open: one line."),
+      detail: z.string().max(1000).optional().describe("open: what is being tested."),
+      owner: z.string().max(100).optional().describe("open: agent identity the test is for, only when your session carries none."),
+      approvalId: z.string().optional().describe("answer / status: the card's approval id."),
+      option: z.string().max(64).optional().describe("answer: approve | deny | snooze:<id> | drop."),
+    },
+    async input => {
+      const channel = typeof opts.testChannel === "function" ? opts.testChannel() : opts.testChannel
+      if (!channel) return json({ error: "test_channel_disabled", message: "the follow-up test channel is not enabled on this daemon (followups.testChannel.enabled)" })
+      const caller = callerSessionId ? { sessionId: callerSessionId } : {}
+      try {
+        if (input.action === "open") {
+          if (!input.title) return json({ error: "invalid", message: "open needs a title" })
+          return json(await channel.open(caller, { title: input.title, ...(input.detail ? { detail: input.detail } : {}), ...(input.owner ? { owner: input.owner } : {}) }))
+        }
+        if (!input.approvalId) return json({ error: "invalid", message: `${input.action} needs approvalId` })
+        if (input.action === "status") return json(channel.status(caller, input.approvalId))
+        if (!input.option) return json({ error: "invalid", message: "answer needs option" })
+        return json(await channel.answer(caller, input.approvalId, input.option))
+      } catch (err) {
+        if (err instanceof TestChannelFailure) return json({ error: err.code, message: err.message })
+        return json({ error: err instanceof Error ? err.message : String(err) })
+      }
+    },
+  )
+
 }

@@ -26,7 +26,9 @@ export {
   type TimerEvent,
 } from "./ledger.js"
 export {
+  PermanentDeliveryError,
   inertFollowupHost,
+  isPermanentDeliveryError,
   renderDueNoticeText,
   type DueNotice,
   type DueNoticeItem,
@@ -58,3 +60,15 @@ export {
   type SnoozeChoice,
   type SnoozeResult,
 } from "./represent.js"
+export {
+  DEFAULT_TEST_ACT_ON_YES_MS,
+  DEFAULT_TEST_CARD_TTL_MS,
+  TEST_APPROVAL_KIND,
+  TEST_CHANNEL,
+  TestChannelFailure,
+  createTestChannel,
+  isTestApproval,
+  type TestCardView,
+  type TestChannel,
+  type TestChannelOptions,
+} from "./test-channel.js"

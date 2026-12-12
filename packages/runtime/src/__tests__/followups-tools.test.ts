@@ -58,10 +58,10 @@ async function call(c: Client, name: string, args: Record<string, unknown>): Pro
 }
 
 describe("followup tools", () => {
-  it("exposes open, list, get, close and redate and nothing that answers, snoozes or drops", async () => {
+  it("exposes open, list, get, close and redate; the only answering tool is the test channel's, which refuses any real approval (followups-test-channel.test.ts)", async () => {
     const c = await connect(createFollowupLedger({ homeDir: home }), "sess_1")
     const names = (await c.listTools()).tools.map(t => t.name).sort()
-    expect(names).toEqual(["followup_close", "followup_get", "followup_list", "followup_open", "followup_redate"])
+    expect(names).toEqual(["followup_close", "followup_get", "followup_list", "followup_open", "followup_redate", "followup_test_channel"])
   })
 
   it("owns by agent identity, not by session id", async () => {

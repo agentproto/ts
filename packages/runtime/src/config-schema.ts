@@ -598,6 +598,13 @@ const followupsConfigSchema: z.ZodType<FollowupsConfig> = z
   .object({
     launcher: followupsLauncherSchema.optional(),
     actOnYesMs: z.number().int().min(0).optional(),
+    testChannel: z
+      .object({
+        enabled: z.boolean().optional(),
+        actOnYesMs: z.number().int().min(1000).optional(),
+        cardTtlMs: z.number().int().min(60_000).optional(),
+      })
+      .optional(),
   })
   .passthrough()
 
@@ -1483,6 +1490,19 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Act-on-yes commitment (ms)",
     help: "When a human approves a request, the daemon opens a commitment for the requesting agent to act on that yes within this many ms. 0 turns it off. Default 86400000 (24 h).",
     default: 86_400_000,
+  },
+  {
+    path: "followups.testChannel",
+    schema: z.object({
+      enabled: z.boolean().optional(),
+      actOnYesMs: z.number().int().min(1000).optional(),
+      cardTtlMs: z.number().int().min(60_000).optional(),
+    }),
+    apply: "restart",
+    writable: false,
+    section: "daemon",
+    label: "Follow-up test channel",
+    help: "{ enabled, actOnYesMs?, cardTtlMs? }. With enabled: true an agent may open a TEST card (tool followup_test_channel), delivered to its own session as a message, and answer it itself: yes, later, drop it. It proves the re-presentation, snooze, drop and act-on-yes mechanics without a human. A test card is never announced on Telegram or any REACH route, is decidable only through the test channel by the session that opened it, and never touches a real approval. actOnYesMs: the act-on-yes delay of a test card (default 120000, a real one is 24 h). cardTtlMs: how long it stays pending (default 3600000). Off by default. Owner-only.",
   },
   {
     path: "approvals.defaultTtlMs",

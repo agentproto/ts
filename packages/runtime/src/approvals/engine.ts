@@ -124,6 +124,10 @@ export interface ApprovalsEngineOptions {
    *  channel: every new request's `channels` is empty and every decide is
    *  refused. A request narrows this set, it never widens it. */
   channels?: readonly string[]
+  /** Enabled channels a request gets ONLY when it names them: they are left
+   *  out of "every enabled channel", so a request that names no channel never
+   *  becomes decidable through them (the follow-up test channel). */
+  explicitOnlyChannels?: readonly string[]
   /** The channel whose decisions require an engine-issued one-time ticket. */
   ticketChannel?: string
   /** Resolve the origin chain of the session a request is asked for (the
@@ -349,7 +353,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     const requestedChannels =
       input.channels && input.channels.length > 0
         ? input.channels.filter(c => enabledChannels.includes(c))
-        : enabledChannels
+        : enabledChannels.filter(c => !(opts.explicitOnlyChannels ?? []).includes(c))
     const canonicalJson = canonicalPayloadFor(input.payload)
     const payloadHash = sha256Hex(canonicalJson)
     const nowMs = Date.now()

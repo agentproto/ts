@@ -425,11 +425,14 @@ import {
   createFollowupLedger,
   createFollowupScheduler,
   createRepresentation,
+  createTestChannel,
   resolveRepresentConfig,
   registerFollowupTools,
   wireApprovalProjection,
   type FollowupLedger,
   type Representation,
+  type TestChannel,
+  TEST_CHANNEL,
 } from "./followups/index.js"
 import { normalizeTrustedSenders } from "./desktop-trusted-senders.js"
 import { createInboundWatcher } from "./inbound-watcher.js"
@@ -4329,9 +4332,13 @@ export async function createGateway(
   const { telegramCardsOn: telegramApprovalCardsOn, humanTelegramIds: approvalsHumanTelegramIds } =
     telegramApprovalFacts(approvalWiring.facts)
   let reachTeller: ReachTeller | undefined
+  // The follow-up test channel (followups.testChannel): a decision channel
+  // that only a request naming it ever gets, never part of "every channel".
+  const followupTestChannelOn = daemonConfig.followups?.testChannel?.enabled === true
   const approvalsEngine: ApprovalsEngine = createApprovalsEngine({
     sessionEvents,
-    channels: approvalWiring.channels,
+    channels: followupTestChannelOn ? [...approvalWiring.channels, TEST_CHANNEL] : approvalWiring.channels,
+    ...(followupTestChannelOn ? { explicitOnlyChannels: [TEST_CHANNEL] } : {}),
     ...(approvalWiring.ticketChannel ? { ticketChannel: approvalWiring.ticketChannel } : {}),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
@@ -4359,6 +4366,8 @@ export async function createGateway(
   // Re-presentation of unanswered approvals (`followups.represent`): built
   // once the channels exist, below; the Telegram buttons read it lazily.
   let representation: Representation | undefined
+  // The follow-up test channel, built next to the representation it drives.
+  let followupTestChannel: TestChannel | undefined
   // The imported-tool proxy is built further down; the launcher reaches it
   // through this slot, filled as soon as it exists (a call before then fails
   // and is retried by the scheduler, never lost).
@@ -4374,6 +4383,7 @@ export async function createGateway(
       sessionEvents,
       agentIdOfSession: id => agentIdentityOf(sessions.get(id)),
       ...(typeof daemonConfig.followups?.actOnYesMs === "number" ? { actOnYesMs: daemonConfig.followups.actOnYesMs } : {}),
+      ...(typeof daemonConfig.followups?.testChannel?.actOnYesMs === "number" ? { testActOnYesMs: daemonConfig.followups.testChannel.actOnYesMs } : {}),
     })
     projection.reconcile()
     const scheduler = createFollowupScheduler({
@@ -5243,6 +5253,7 @@ export async function createGateway(
       ...(followupLedger ? { ledger: followupLedger } : {}),
       ...(callerSessionId ? { callerSessionId } : {}),
       resolveAgentId: id => agentIdentityOf(sessionsRef?.get(id)),
+      testChannel: () => followupTestChannel,
     })
     // reach_send: tell the owner something through the REACH route.
     registerReachTools(server, {
@@ -6215,7 +6226,41 @@ export async function createGateway(
       })
     : undefined
   reachRouter?.start()
-  if (followupRepresentCfg && followupLedger && (reachRouter || approvalTelegram)) {
+  // The follow-up test channel: cards go to the opening session, never out.
+  if (followupTestChannelOn && followupLedger) {
+    const ledger = followupLedger
+    const testCfg = daemonConfig.followups?.testChannel
+    followupTestChannel = createTestChannel({
+      approvals: approvalsEngine,
+      ledger,
+      ...(typeof testCfg?.cardTtlMs === "number" ? { cardTtlMs: testCfg.cardTtlMs } : {}),
+      agentIdOfSession: id => agentIdentityOf(sessions.get(id)),
+      optionsFor: waitId => representation?.optionsFor(waitId) ?? [],
+      sendToSession: async (sessionId, text, provenance) => {
+        const target = sessions.get(sessionId)
+        if (!target) return false
+        await sessions.sendMessage(
+          createSessionMessage({ to: sessionId, from: { relation: "system" }, text, kind: "notice", urgency: "next-turn" }),
+          { source: provenance, origin: provenance },
+        )
+        return true
+      },
+      judges: () => ({
+        approvals: { engine: approvalsEngine },
+        waits: {
+          snooze: (approvalId, snoozeId) => {
+            const w = ledger.findApprovalWait(approvalId)
+            return w && representation ? representation.snooze(w.id, snoozeId) : ({ ok: false, reason: "not_found" } as const)
+          },
+          drop: async approvalId => {
+            const w = ledger.findApprovalWait(approvalId)
+            return w && representation ? representation.drop(w.id) : ({ ok: false, reason: "not_found" } as const)
+          },
+        },
+      }),
+    })
+  }
+  if (followupRepresentCfg && followupLedger && (reachRouter || approvalTelegram || followupTestChannel)) {
     const ledger = followupLedger
     representation = createRepresentation({
       ledger,
@@ -6228,6 +6273,9 @@ export async function createGateway(
         async present(req) {
           const record = approvalsEngine.get(req.approvalId)
           if (!record || record.status !== "pending") return "skipped"
+          // A test card is presented to its own session, never out.
+          if (followupTestChannel?.handles(record)) return followupTestChannel.present(req)
+          if (!reachRouter && !approvalTelegram) return "skipped"
           if (reachRouter) {
             const sent = await reachRouter.represent(req.approvalId, { ordinal: req.ordinal, reminder: req.reminder })
             return sent === "sent" ? "sent" : sent === "skipped" ? "skipped" : "failed"

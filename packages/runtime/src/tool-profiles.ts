@@ -454,6 +454,7 @@ export const FULL_ONLY_TOOLS: readonly string[] = [
   "followup_list",
   "followup_open",
   "followup_redate",
+  "followup_test_channel",
   "role_list",
   "routine_list",
   "routine_reconcile",

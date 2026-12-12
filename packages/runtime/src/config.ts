@@ -763,6 +763,13 @@ export interface FollowupsConfig {
   /** A yes opens a commitment "act on it" for the owning agent, due after
    *  this many ms. 0 turns it off. Default 86400000 (24 h). */
   actOnYesMs?: number
+  /** The test channel (`followups/test-channel.ts`): an agent opens a TEST
+   *  card delivered to its own session and answers it itself (yes, later,
+   *  drop it) to prove the follow-up mechanics without a human. Off by
+   *  default; never reaches a phone or any REACH route. `actOnYesMs`: the
+   *  act-on-yes delay of a test card (default 120000). `cardTtlMs`: how long a
+   *  test card stays pending (default 3600000). */
+  testChannel?: { enabled?: boolean; actOnYesMs?: number; cardTtlMs?: number }
   represent?: {
     steps?: string[]
     maxPerDay?: number
