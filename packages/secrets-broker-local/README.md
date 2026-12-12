@@ -19,6 +19,11 @@ only as `seal v1` envelopes (`@agentproto/secrets/seal`) into `importSealed`.
 ```ts
 import { LocalBroker } from "@agentproto/secrets-broker-local"
 const broker = new LocalBroker({ stateDir: "/path/to/state" })
-const s = await broker.openSession({ label: "agent-run", ttlSec: 3600 })
+const s = await broker.openSession({ label: "agent-run", ttlSec: 3600, secrets: ["OPENAI_API_KEY"] })
 // s.env: VAR -> fake token (the only token an agent ever holds)
 ```
+
+`openSession` takes an optional `secrets` name list: only those secrets get
+fakes (omitted = every stored secret, an empty list = none), and an unknown name
+is refused before any session opens. `allowHosts` sets the session's egress
+allow list.

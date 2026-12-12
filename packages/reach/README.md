@@ -4,7 +4,9 @@ The REACH contract (`reach/v1`): one way for a host to reach its human, with rec
 Zero runtime dependency.
 
 - `ReachMessage`: content `{ summary, sections?, links?, attachments? }` plus the envelope
-  `{ intent: "tell" | "ask", to, urgency: "now" | "normal" | "digest", dedupeKey, expiresAt?, source, ask? }`.
+  `{ intent: "tell" | "ask", to, urgency: "now" | "normal" | "digest", dedupeKey, ordinal?, expiresAt?, source, ask? }`.
+  `ordinal` (absent = 1) names which presentation of the same subject this is; the dedupe
+  identity is `(dedupeKey, ordinal)` while the subject's key, and so answer routing, never changes.
 - `ReachReceipt`: `delivered | deferred(until) | deduped | undelivered(reason) | failed(reason)`, with
   `adapterId` and `at`. `delivered`, `deferred` and `deduped` acknowledge (`isAcknowledged`).
 - `ReachAdapter` (`id`, `kind`, `capabilities`, `send`, `close?`) and `ReachCapabilities`
@@ -26,7 +28,7 @@ Zero runtime dependency.
 ## The webhook wire
 
 The host `POST`s `{ "type": "message", "message": <ReachMessage> }` and later
-`{ "type": "close", "dedupeKey", "outcome" }`, signed the Standard Webhooks way (`webhook-id`,
+`{ "type": "close", "dedupeKey", "outcome", "ordinal?" }`, signed the Standard Webhooks way (`webhook-id`,
 `webhook-timestamp`, `webhook-signature: v1,<base64 HMAC-SHA256 of id.timestamp.body>`, keyed by the
 base64 payload of a `whsec_` secret). The receiver answers a 2xx whose JSON body is a receipt body,
 for example `{ "status": "deferred", "until": "2026-11-13T08:00:00Z" }`. Extra fields are
