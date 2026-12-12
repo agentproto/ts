@@ -218,6 +218,25 @@ describe("context compaction has one owner", () => {
     })
   })
 
+  it.each([false, true])("reserves the manual checkpoint and releases its queue (failure=%s)", async failure => {
+    const hold = holdableObserver()
+    makeRegistry({ langfuseTracer: hold.observer })
+    const h = harness({ used: 1000, size: 200_000 })
+    const id = spawn(h, { mode: "manual" }, { trace: true })
+    await reg.sendPrompt(id, "work")
+    if (failure) writeFileSync(join(sessionTranscriptDir(id, tmp), "checkpoints"), "not a directory")
+    hold.arm()
+    const compact = reg.sendPrompt(id, "/compact")
+    await hold.drainEntered
+    const queued = await reg.enqueuePrompt(id, "relay")
+    hold.release()
+    if (failure) await expect(compact).rejects.toThrow(/no checkpoint/)
+    else await compact
+    expect(queued.pending).toBe(true)
+    const expected = failure ? ["work", "relay"] : ["work", "/compact", "relay"]
+    await vi.waitFor(() => expect(h.prompts).toEqual(expected))
+  })
+
   describe("S4: a prompt arriving during the auto-compaction waits for it", () => {
     it("holds direct and queued prompts until the compaction turn has ended", async () => {
       const hold = holdableObserver()
@@ -226,32 +245,26 @@ describe("context compaction has one owner", () => {
       // drain is the auto-compaction's checkpoint.
       const h = harness({ used: 200_000, size: 1_000_000, onPrompt: t => t === "work" && hold.arm() })
       const id = spawn(h, { mode: "auto", autoCompactAtTokens: 150_000 }, { trace: true })
+      let direct: Promise<void>
       try {
         await reg.sendPrompt(id, "work")
         // The auto-compaction is now writing its checkpoint, and holds there.
         await hold.drainEntered
-        let direct: unknown
-        try {
-          await reg.sendPrompt(id, "direct while compacting")
-          direct = "delivered"
-        } catch (err) {
-          direct = err
-        }
-        expect(direct).toBeInstanceOf(Error)
-        expect((direct as Error).message).toMatch(/retry shortly/)
+        direct = reg.sendPrompt(id, "direct while compacting")
         const queued = await reg.enqueuePrompt(id, "queued while compacting", { queue: true })
         expect(queued.queued).toBe(true)
         expect(h.prompts).toEqual(["work"])
       } finally {
         hold.release()
       }
-      // The queued prompt also carries the auto-compact transcript note.
+      await direct
       const isQueued = (p: string) => p.endsWith("queued while compacting")
       await vi.waitFor(() => expect(h.prompts.some(isQueued)).toBe(true), { timeout: 3_000 })
-      expect(h.prompts).toHaveLength(3)
+      expect(h.prompts).toHaveLength(4)
       expect(h.prompts[0]).toBe("work")
       expect(isCompact(h.prompts[1]!)).toBe(true)
-      expect(isQueued(h.prompts[2]!)).toBe(true)
+      expect(h.prompts[2]).toMatch(/direct while compacting$/)
+      expect(isQueued(h.prompts[3]!)).toBe(true)
       expect(outputOf(id).join("\n")).not.toMatch(/\[auto-compact\] failed/)
     })
   })

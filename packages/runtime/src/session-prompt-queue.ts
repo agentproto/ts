@@ -61,6 +61,8 @@ export interface QueuedPrompt {
   /** Same as `enqueuePrompt`'s `opts.source` — carried through to the
    *  turn this item eventually becomes (transcript provenance). */
   source?: string
+  /** System slice carried by a blocking sendPrompt. */
+  system?: string
   /** Who/what queued this, for the AFTER-THE-FACT queue UI — DISTINCT
    *  from `source` (transcript provenance). Set from `enqueuePrompt`'s
    *  `opts.origin` at the enqueue site so a human session-operator, an
@@ -110,7 +112,7 @@ export interface QueuedPrompt {
 /** What `enqueuePrompt` resolved to — lets a caller (e.g. MCP `agent_prompt`)
  *  tell the user whether the prompt was delivered/started now or PARKED behind
  *  an in-flight turn. `queued: true` fires ONLY on the mid-turn queue arm
- *  (`opts.queue` true, session busy, no `interrupt`): the prompt sits in
+ *  (including mandatory deferral during compaction): the prompt sits in
  *  `promptQueue` and won't run until the current turn ends. Every other path —
  *  idle dispatch, an interrupt that redirected the live turn, a structured-
  *  question answer — resolves `queued: false`. */
@@ -419,4 +421,73 @@ export function pendingPromptViews(
       ...(p.deliverBy ? { deliverBy: p.deliverBy } : {}),
     }
   })
+}
+
+export function isControllerPrompt(desc: SessionDescriptor, item: QueuedPrompt): boolean {
+  if (item.envelope) {
+    const relation = item.envelope.from.relation
+    return relation === "parent" || relation === "human"
+  }
+  if (!item.source) return !item.origin || item.origin === "user"
+  return !!desc.parentSessionId && item.source === `agent:${desc.parentSessionId}`
+}
+
+/** Preserve FIFO until a controller has waited past the stale threshold.
+ * Move those instructions together, in order, just ahead of child wakes.
+ * Keep the prefix ahead of the first wake intact. */
+export function prioritizeStaleInstructions(desc: SessionDescriptor, now: number, staleMs: number): boolean {
+  const queue = desc.promptQueue
+  if (!queue?.length) return false
+  const firstWake = queue.findIndex(p => p.envelope?.from.relation === "child" || isChildPromptSource(p.source))
+  if (firstWake < 0) return false
+  const priority: QueuedPrompt[] = []
+  const rest: QueuedPrompt[] = []
+  for (const p of queue.slice(firstWake)) {
+    if (isControllerPrompt(desc, p) && now - Date.parse(p.queuedAt) >= staleMs) priority.push(p)
+    else rest.push(p)
+  }
+  if (!priority.length) return false
+  desc.promptQueue = [...queue.slice(0, firstWake), ...priority, ...rest]
+  return true
+}
+
+/** A blocking caller waits for its own ticket, even when compaction makes
+ * the prompt take the persisted queue path. Only the waiters are transient. */
+export class BlockingPrompts {
+  private readonly waiting = new Map<string, {
+    sessionId: string
+    resolve: () => void
+    reject: (error: Error) => void
+  }>()
+
+  park(desc: SessionDescriptor, message: unknown, opts?: { source?: string; system?: string }): Promise<void> {
+    const id = `q_${randomUUID()}`
+    const item: QueuedPrompt = {
+      id, message, queuedAt: new Date().toISOString(),
+      ...(opts?.source ? { source: opts.source } : {}),
+      ...(opts?.system ? { system: opts.system } : {}),
+    }
+    desc.promptQueue = [...(desc.promptQueue ?? []), item]
+    return new Promise<void>((resolve, reject) => {
+      this.waiting.set(id, { sessionId: desc.id, resolve, reject })
+    })
+  }
+
+  onTicket(event: PromptTicketEvent): void {
+    if (event.type !== "ended" && event.type !== "dropped") return
+    const waiter = this.waiting.get(event.promptId)
+    if (!waiter || waiter.sessionId !== event.sessionId) return
+    this.waiting.delete(event.promptId)
+    if (event.type === "dropped" && event.cause !== "answered-question") {
+      waiter.reject(new Error(`sendPrompt: queued prompt dropped (${event.cause})`))
+    } else waiter.resolve()
+  }
+
+  onExit(sessionId: string): void {
+    for (const [id, waiter] of this.waiting) {
+      if (waiter.sessionId !== sessionId) continue
+      this.waiting.delete(id)
+      waiter.reject(new Error(`sendPrompt: session "${sessionId}" exited before delivery completed`))
+    }
+  }
 }

@@ -7419,7 +7419,7 @@ code { color: #9ad; }
         // A duplicate resolves to the item still waiting under that key (the
         // registry echoes its id): report where it sits, so a client whose
         // reply was lost learns it, instead of the id minted for this POST.
-        const echoedQueueId = enq.duplicate && enq.queueId ? enq.queueId : queueId
+        const echoedQueueId = enq.queueId ?? queueId
         const promptQueue = echoedQueueId ? registry.get(id)?.promptQueue : undefined
         const queuePosition = promptQueue?.findIndex(p => p.id === echoedQueueId) ?? -1
         json(202, {
@@ -7432,7 +7432,7 @@ code { color: #9ad; }
           delivery: enq.delivery ?? (enq.queued ? "queued-mid-turn" : "delivered"),
           ...(enq.deliveredAt ? { deliveredAt: enq.deliveredAt } : {}),
           // Present only when this prompt actually landed in the FIFO
-          // (busy + `queue: true`) rather than dispatching immediately —
+          // (busy + `queue: true`, or held for compaction) —
           // an idle session's `queueId` never appears in `promptQueue`,
           // so `queuePosition` stays -1 and this is omitted.
           ...(queuePosition >= 0

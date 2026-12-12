@@ -71,7 +71,7 @@ export const sessionControlToolDoc = defineToolFamilyDoc({
           outcome: "The current turn is interrupted and the item becomes the new turn; the rest of the queue drains in order afterwards.",
         },
       ],
-      returns: "Delivery result; an error when the item is not in the queue.",
+      returns: "Delivery result. During compaction or a reserved dispatch, delivery returns an error and the item stays queued.",
       pitfalls: ["The agent is told by a one-line notice that its turn was cut short to deliver this prompt: it loses the in-flight work of that turn."],
     },
     session_queue_drop: {
