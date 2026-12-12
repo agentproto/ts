@@ -1051,7 +1051,10 @@ describe("branch_gc + branch_gc_verdict — MCP tools", () => {
       const started = await client.callTool({ name: "branch_gc", arguments: { repoRoot: "/repo", wait: false } })
       const { jobId } = JSON.parse(text(started)) as { jobId: string }
       runnerRelease(result)
-      for (let i = 0; i < 100; i++) {
+      // A deadline, not an iteration count: on a loaded runner each call
+      // takes far longer than the sleep, so ~1s of polling was not enough.
+      const deadline = Date.now() + 15_000
+      while (Date.now() < deadline) {
         const r = JSON.parse(text(await client.callTool({ name: "branch_gc_status", arguments: { jobId } }))) as { status: string }
         if (r.status === "done") return jobId
         await new Promise(res => setTimeout(res, 10))

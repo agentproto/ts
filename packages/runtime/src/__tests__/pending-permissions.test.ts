@@ -139,7 +139,7 @@ describe("pending-permissions inbox — registry", () => {
     transcriptDir = join(tmp, "sessions")
   })
   afterEach(() => {
-    rmSync(tmp, { recursive: true, force: true })
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   })
 
   it("registers a held permission and lists it with the offered options", async () => {
@@ -430,7 +430,7 @@ describe('pending-permissions inbox — action:"gate" auto-resolve', () => {
     mkdirSync(workspace, { recursive: true })
   })
   afterEach(() => {
-    rmSync(tmp, { recursive: true, force: true })
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   })
 
   it("a passing gate (exit 0) auto-approves the git push", async () => {
@@ -509,7 +509,7 @@ describe("pending-permissions inbox — MCP tools", () => {
     tmp = mkdtempSync(join(tmpdir(), "pending-perms-mcp-"))
     transcriptDir = join(tmp, "sessions")
   })
-  afterEach(() => rmSync(tmp, { recursive: true, force: true }))
+  afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
 
   function parse(result: unknown): any {
     const content = (result as { content?: Array<{ type: string; text?: string }> }).content
@@ -703,7 +703,7 @@ describe("pending-permissions inbox — REST routes", () => {
     tmp = mkdtempSync(join(tmpdir(), "pending-perms-http-"))
     transcriptDir = join(tmp, "sessions")
   })
-  afterEach(() => rmSync(tmp, { recursive: true, force: true }))
+  afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
 
   async function withServer(
     registry: SessionsRegistry,
@@ -921,7 +921,7 @@ describe("pending-permissions inbox: multi-field questions", () => {
     tmp = mkdtempSync(join(tmpdir(), "pending-questions-"))
     transcriptDir = join(tmp, "sessions")
   })
-  afterEach(() => rmSync(tmp, { recursive: true, force: true }))
+  afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
 
   it("exposes the question on awaitingQuestion and submits answers to the driver", async () => {
     const bus = createSessionEventBus()
