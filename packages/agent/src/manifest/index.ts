@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { agentFrontmatterSchema, type AgentFrontmatter } from "../schema.js"
 import { defineAgent } from "../define-agent.js"
-import type { AgentDefinition, AgentHandle } from "../types.js"
+import type { AgentHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/agent/manifest" or directly from "@@agentproto/agent/schema".
@@ -45,9 +46,5 @@ export function parseAgentManifest(source: string): AgentManifest {
 }
 
 export function agentFromManifest(manifest: AgentManifest): AgentHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // AgentDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineAgent(manifest.frontmatter as unknown as AgentDefinition)
+  return fromFrontmatter(agentFrontmatterSchema, defineAgent)(manifest)
 }

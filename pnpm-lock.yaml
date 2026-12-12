@@ -977,6 +977,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -1135,6 +1138,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -1410,6 +1416,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -1488,6 +1497,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       '@agentproto/product':
         specifier: workspace:*
         version: link:../product
@@ -1664,6 +1676,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -1987,6 +2002,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -2464,6 +2482,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -2962,6 +2983,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       '@agentproto/memory':
         specifier: workspace:*
         version: link:../memory
@@ -2993,6 +3017,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -3055,6 +3082,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -3083,6 +3113,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -3136,6 +3169,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -3223,6 +3259,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -3535,6 +3574,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -3612,6 +3654,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       '@agentproto/persona':
         specifier: workspace:*
         version: link:../persona
@@ -3745,6 +3790,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -3773,6 +3821,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -3845,6 +3896,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -4373,6 +4427,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -4673,6 +4730,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       '@agentproto/secrets':
         specifier: workspace:*
         version: link:../secrets
@@ -4925,6 +4985,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -5097,6 +5160,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       '@agentproto/policy':
         specifier: workspace:*
         version: link:../policy
@@ -5601,6 +5667,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -5629,6 +5698,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -5790,6 +5862,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       '@agentproto/work':
         specifier: workspace:*
         version: link:../work

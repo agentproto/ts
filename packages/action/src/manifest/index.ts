@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { actionFrontmatterSchema, type ActionFrontmatter } from "../schema.js"
 import { defineAction } from "../define-action.js"
-import type { ActionDefinition, ActionHandle } from "../types.js"
+import type { ActionHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/action/manifest" or directly from "@@agentproto/action/schema".
@@ -45,9 +46,5 @@ export function parseActionManifest(source: string): ActionManifest {
 }
 
 export function actionFromManifest(manifest: ActionManifest): ActionHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // ActionDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineAction(manifest.frontmatter as unknown as ActionDefinition)
+  return fromFrontmatter(actionFrontmatterSchema, defineAction)(manifest)
 }

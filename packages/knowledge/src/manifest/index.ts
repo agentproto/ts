@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { knowledgeFrontmatterSchema, type KnowledgeFrontmatter } from "../schema.js"
 import { defineKnowledge } from "../define-knowledge.js"
-import type { KnowledgeDefinition, KnowledgeHandle } from "../types.js"
+import type { KnowledgeHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/knowledge/manifest" or directly from "@@agentproto/knowledge/schema".
@@ -45,9 +46,5 @@ export function parseKnowledgeManifest(source: string): KnowledgeManifest {
 }
 
 export function knowledgeFromManifest(manifest: KnowledgeManifest): KnowledgeHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // KnowledgeDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineKnowledge(manifest.frontmatter as unknown as KnowledgeDefinition)
+  return fromFrontmatter(knowledgeFrontmatterSchema, defineKnowledge)(manifest)
 }

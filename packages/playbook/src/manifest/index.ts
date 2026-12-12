@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { playbookFrontmatterSchema, type PlaybookFrontmatter } from "../schema.js"
 import { definePlaybook } from "../define-playbook.js"
-import type { PlaybookDefinition, PlaybookHandle } from "../types.js"
+import type { PlaybookHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/playbook/manifest" or directly from "@@agentproto/playbook/schema".
@@ -45,9 +46,5 @@ export function parsePlaybookManifest(source: string): PlaybookManifest {
 }
 
 export function playbookFromManifest(manifest: PlaybookManifest): PlaybookHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // PlaybookDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return definePlaybook(manifest.frontmatter as unknown as PlaybookDefinition)
+  return fromFrontmatter(playbookFrontmatterSchema, definePlaybook)(manifest)
 }

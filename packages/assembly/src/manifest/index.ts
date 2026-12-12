@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { assemblyFrontmatterSchema, type AssemblyFrontmatter } from "../schema.js"
 import { defineAssembly } from "../define-assembly.js"
-import type { AssemblyDefinition, AssemblyHandle } from "../types.js"
+import type { AssemblyHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/assembly/manifest" or directly from "@@agentproto/assembly/schema".
@@ -45,9 +46,5 @@ export function parseAssemblyManifest(source: string): AssemblyManifest {
 }
 
 export function assemblyFromManifest(manifest: AssemblyManifest): AssemblyHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // AssemblyDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineAssembly(manifest.frontmatter as unknown as AssemblyDefinition)
+  return fromFrontmatter(assemblyFrontmatterSchema, defineAssembly)(manifest)
 }

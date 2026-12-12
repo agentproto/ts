@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { extensionFrontmatterSchema, type ExtensionFrontmatter } from "../schema.js"
 import { defineExtension } from "../define-extension.js"
-import type { ExtensionDefinition, ExtensionHandle } from "../types.js"
+import type { ExtensionHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/extension/manifest" or directly from "@@agentproto/extension/schema".
@@ -45,9 +46,5 @@ export function parseExtensionManifest(source: string): ExtensionManifest {
 }
 
 export function extensionFromManifest(manifest: ExtensionManifest): ExtensionHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // ExtensionDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineExtension(manifest.frontmatter as unknown as ExtensionDefinition)
+  return fromFrontmatter(extensionFrontmatterSchema, defineExtension)(manifest)
 }

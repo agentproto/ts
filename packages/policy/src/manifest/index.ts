@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { policyFrontmatterSchema, type PolicyFrontmatter } from "../schema.js"
 import { definePolicy } from "../define-policy.js"
-import type { PolicyDefinition, PolicyHandle } from "../types.js"
+import type { PolicyHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/policy/manifest" or directly from "@@agentproto/policy/schema".
@@ -45,9 +46,5 @@ export function parsePolicyManifest(source: string): PolicyManifest {
 }
 
 export function policyFromManifest(manifest: PolicyManifest): PolicyHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // PolicyDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return definePolicy(manifest.frontmatter as unknown as PolicyDefinition)
+  return fromFrontmatter(policyFrontmatterSchema, definePolicy)(manifest)
 }

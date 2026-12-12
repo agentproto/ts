@@ -15,10 +15,11 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { sandboxFrontmatterSchema, type SandboxFrontmatter } from "../schema.js"
 import { renamedSandboxKeyError } from "../renamed-keys.js"
 import { defineSandbox } from "../define-sandbox.js"
-import type { SandboxDefinition, SandboxHandle } from "../types.js"
+import type { SandboxHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/sandbox/manifest" or directly from "@@agentproto/sandbox/schema".
@@ -48,9 +49,5 @@ export function parseSandboxManifest(source: string): SandboxManifest {
 }
 
 export function sandboxFromManifest(manifest: SandboxManifest): SandboxHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // SandboxDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineSandbox(manifest.frontmatter as unknown as SandboxDefinition)
+  return fromFrontmatter(sandboxFrontmatterSchema, defineSandbox)(manifest)
 }

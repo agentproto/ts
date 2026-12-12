@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { roleFrontmatterSchema, type RoleFrontmatter } from "../frontmatter.js"
 import { defineRole } from "../define-role.js"
-import type { RoleDefinition, RoleHandle } from "../types.js"
+import type { RoleHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/role/manifest" or directly from "@@agentproto/role/schema".
@@ -45,9 +46,5 @@ export function parseRoleManifest(source: string): RoleManifest {
 }
 
 export function roleFromManifest(manifest: RoleManifest): RoleHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // RoleDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineRole(manifest.frontmatter as unknown as RoleDefinition)
+  return fromFrontmatter(roleFrontmatterSchema, defineRole)(manifest)
 }

@@ -9,9 +9,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { packFrontmatterSchema, type PackFrontmatter } from "../schema.js"
 import { definePack } from "../define-pack.js"
-import type { PackDefinition, PackHandle } from "../types.js"
+import type { PackHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@agentproto/pack/manifest" or directly from "@agentproto/pack/schema".
@@ -39,9 +40,5 @@ export function parsePackManifest(source: string): PackManifest {
 }
 
 export function packFromManifest(manifest: PackManifest): PackHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // PackDefinition; the cast pins the typing once the manifest schema
-  // and the TS interface diverge (e.g. handle has a derived status a
-  // literal config doesn't carry yet).
-  return definePack(manifest.frontmatter as unknown as PackDefinition)
+  return fromFrontmatter(packFrontmatterSchema, definePack)(manifest)
 }

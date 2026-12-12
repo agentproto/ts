@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { identityFrontmatterSchema, type IdentityFrontmatter } from "../schema.js"
 import { defineIdentity } from "../define-identity.js"
-import type { IdentityDefinition, IdentityHandle } from "../types.js"
+import type { IdentityHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/identity/manifest" or directly from "@@agentproto/identity/schema".
@@ -45,9 +46,5 @@ export function parseIdentityManifest(source: string): IdentityManifest {
 }
 
 export function identityFromManifest(manifest: IdentityManifest): IdentityHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // IdentityDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineIdentity(manifest.frontmatter as unknown as IdentityDefinition)
+  return fromFrontmatter(identityFrontmatterSchema, defineIdentity)(manifest)
 }

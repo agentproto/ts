@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { workflowFrontmatterSchema, type WorkflowFrontmatter } from "../schema.js"
 import { defineWorkflow } from "../define-workflow.js"
-import type { WorkflowDefinition, WorkflowHandle } from "../types.js"
+import type { WorkflowHandle } from "../types.js"
 
 // Re-export so consumers can import the schema + inferred type either
 // from "@@agentproto/workflow/manifest" or directly from "@@agentproto/workflow/schema".
@@ -45,9 +46,5 @@ export function parseWorkflowManifest(source: string): WorkflowManifest {
 }
 
 export function workflowFromManifest(manifest: WorkflowManifest): WorkflowHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // WorkflowDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineWorkflow(manifest.frontmatter as unknown as WorkflowDefinition)
+  return fromFrontmatter(workflowFrontmatterSchema, defineWorkflow)(manifest)
 }

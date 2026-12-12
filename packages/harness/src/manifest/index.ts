@@ -8,12 +8,13 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import {
   agentCliFrontmatterSchema,
   type AgentCliFrontmatter,
 } from "../schema.js"
 import { defineHarness } from "../define-agent-cli.js"
-import type { AgentCliDefinition, AgentCliHandle } from "../types.js"
+import type { AgentCliHandle } from "../types.js"
 
 export { agentCliFrontmatterSchema, type AgentCliFrontmatter }
 
@@ -41,5 +42,5 @@ export function parseAgentCliManifest(source: string): AgentCliManifest {
 export function agentCliFromManifest(
   manifest: AgentCliManifest,
 ): AgentCliHandle {
-  return defineHarness(manifest.frontmatter as unknown as AgentCliDefinition)
+  return fromFrontmatter(agentCliFrontmatterSchema, defineHarness)(manifest)
 }

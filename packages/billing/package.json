@@ -71,6 +71,7 @@
   },
   "dependencies": {
     "@agentproto/doctype": "workspace:*",
+    "@agentproto/manifest": "workspace:*",
     "@agentproto/product": "workspace:*",
     "@agentproto/provider-kit": "workspace:*",
     "@agentproto/wallet": "workspace:*",

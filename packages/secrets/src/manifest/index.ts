@@ -15,9 +15,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { secretsFrontmatterSchema, type SecretsFrontmatter } from "../schema.js"
 import { defineSecrets } from "../define-secrets.js"
-import type { SecretsDefinition, SecretsHandle } from "../types.js"
+import type { SecretsHandle } from "../types.js"
 import { isSecretsV2, validateSecretsV2, v1SmuggledV2Issues } from "../v2/schema.js"
 
 // Re-export so consumers can import the schema + inferred type either
@@ -54,9 +55,5 @@ export function parseSecretsManifest(source: string): SecretsManifest {
 }
 
 export function secretsFromManifest(manifest: SecretsManifest): SecretsHandle {
-  // The zod-validated frontmatter is structurally compatible with
-  // SecretsDefinition; the cast pins the typing once the manifest
-  // schema and the TS interface diverge (e.g. handle has frozen fields
-  // a literal config doesn't carry yet).
-  return defineSecrets(manifest.frontmatter as unknown as SecretsDefinition)
+  return fromFrontmatter(secretsFrontmatterSchema, defineSecrets)(manifest)
 }

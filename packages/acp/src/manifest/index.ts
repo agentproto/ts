@@ -8,9 +8,10 @@
  */
 
 import matter from "gray-matter"
+import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { acpFrontmatterSchema, type AcpFrontmatter } from "../schema.js"
 import { defineAcp } from "../define-acp.js"
-import type { AcpDefinition, AcpHandle } from "../types.js"
+import type { AcpHandle } from "../types.js"
 
 export { acpFrontmatterSchema, type AcpFrontmatter }
 
@@ -36,5 +37,5 @@ export function parseAcpManifest(source: string): AcpManifest {
 }
 
 export function acpFromManifest(manifest: AcpManifest): AcpHandle {
-  return defineAcp(manifest.frontmatter as unknown as AcpDefinition)
+  return fromFrontmatter(acpFrontmatterSchema, defineAcp)(manifest)
 }
