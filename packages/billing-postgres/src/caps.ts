@@ -1,18 +1,19 @@
-import { assertAdmissionHash, capDecimal, capRequestHash, type BillingCapStore, type CapAdmission, type CapAdmitResult, type CapEntry, type CapQuery, type CapRecordedEntry } from "@agentproto/billing/spend"
+import { assertAdmissionHash, capDecimal, capRequestHash, type CapAdmission, type CapAdmitResult, type CapEntry, type CapEntryState, type CapQuery, type CapRecordedEntry, type CapReleaseResult, type CapSettleResult, type CapSettlement, type SettleableCapStore } from "@agentproto/billing/spend"
 import type { Pool, PoolClient } from "pg"
 import { namespace, type PostgresNamespace } from "./migrations.js"
 import type { Queryable } from "./queryable.js"
 
-interface Row { action_key: string; request_hash: string; acting_account_id: string; category_id: string; at: string; credits: string; provider_cost: string }
+interface Row { action_key: string; request_hash: string; acting_account_id: string; category_id: string; at: string; credits: string; provider_cost: string; state: CapEntryState }
 
 /** The timestamp of an epoch-millisecond parameter, exact (no float): the admission clock, never now(). */
 const at = (n: number) => `('epoch'::timestamptz + $${n}::bigint * interval '1 millisecond')`
 const SELECT = (table: string) => `SELECT action_key, request_hash, acting_account_id, category_id,
-  floor(extract(epoch from admitted_at)::numeric * 1000)::text AS at, credits::text, provider_cost::text FROM ${table}`
+  floor(extract(epoch from admitted_at)::numeric * 1000)::text AS at, credits::text, provider_cost::text, state FROM ${table}`
 
 const entryOf = (r: Row): CapRecordedEntry => ({
   key: r.action_key, requestHash: r.request_hash, accountId: r.acting_account_id, categoryId: r.category_id,
   at: Number(r.at), credits: Number(r.credits), providerCost: Number(r.provider_cost),
+  ...(r.state === "settled" ? {} : { state: r.state }),
 })
 
 /**
@@ -21,7 +22,7 @@ const entryOf = (r: Row): CapRecordedEntry => ({
  * thresholds and inserts the row before the locks are released, so two admissions on a shared scope
  * serialize across connections and processes. Time is the admission clock given by the caller, never now().
  */
-export class PostgresCapStore implements BillingCapStore {
+export class PostgresCapStore implements SettleableCapStore {
   private readonly names: ReturnType<typeof namespace>
   constructor(private readonly pool: Pool, options: PostgresNamespace = {}) {
     this.names = namespace(options)
@@ -91,16 +92,16 @@ export class PostgresCapStore implements BillingCapStore {
 
   private async insert(db: Queryable, e: CapRecordedEntry): Promise<boolean> {
     const { rowCount } = await db.query(
-      `INSERT INTO ${this.usage} (action_key, request_hash, acting_account_id, category_id, admitted_at, credits, provider_cost)
-       VALUES ($1, $2, $3, $4, ${at(5)}, $6::numeric, $7::numeric) ON CONFLICT (action_key) DO NOTHING`,
-      [e.key, e.requestHash, e.accountId, e.categoryId, e.at, capDecimal(e.credits), capDecimal(e.providerCost)],
+      `INSERT INTO ${this.usage} (action_key, request_hash, acting_account_id, category_id, admitted_at, credits, provider_cost, state)
+       VALUES ($1, $2, $3, $4, ${at(5)}, $6::numeric, $7::numeric, $8) ON CONFLICT (action_key) DO NOTHING`,
+      [e.key, e.requestHash, e.accountId, e.categoryId, e.at, capDecimal(e.credits), capDecimal(e.providerCost), e.state ?? "settled"],
     )
     return (rowCount ?? 0) > 0
   }
 
   async admit(a: CapAdmission): Promise<CapAdmitResult> {
     await assertAdmissionHash(a)
-    const candidate: CapRecordedEntry = { key: a.key, accountId: a.accountId, categoryId: a.categoryId, at: a.at, credits: a.credits, providerCost: a.providerCost, requestHash: a.requestHash }
+    const candidate: CapRecordedEntry = { key: a.key, accountId: a.accountId, categoryId: a.categoryId, at: a.at, credits: a.credits, providerCost: a.providerCost, requestHash: a.requestHash, ...(a.reserve ? { state: "reserved" as const } : {}) }
     const creditsText = capDecimal(a.credits)
     const costText = capDecimal(a.providerCost)
     const scopes = a.caps.map(c => (c.scope === "platform" ? "platform" : `account:${a.accountId}`))
@@ -128,6 +129,50 @@ export class PostgresCapStore implements BillingCapStore {
         return decided(again.rows[0]!)
       }
       return { status: "admitted", replayed: false, entry: candidate }
+    })
+  }
+  /**
+   * Replace a reservation's estimate with the real cost. Locks the guard rows of the row's account and of the
+   * platform (the same fixed order as `admit`), so the correction serializes with every admission reading the
+   * totals. Never refused. A row admitted outright, or settled at other amounts, or released, is a conflict.
+   */
+  async settle(s: CapSettlement): Promise<CapSettleResult> {
+    const creditsText = capDecimal(s.credits)
+    const costText = capDecimal(s.providerCost)
+    const head = await this.get(s.key)
+    if (!head) return { status: "not_found" }
+    return this.inTransaction([`account:${head.accountId}`, "platform"], async (client): Promise<CapSettleResult> => {
+      const found = await client.query<Row>(`${SELECT(this.usage)} WHERE action_key = $1 FOR UPDATE`, [s.key])
+      const row = found.rows[0]
+      if (!row) return { status: "not_found" }
+      const previous = { credits: Number(row.credits), providerCost: Number(row.provider_cost) }
+      if (row.state === "reserved") {
+        await client.query(`UPDATE ${this.usage} SET credits = $2::numeric, provider_cost = $3::numeric, state = 'settled' WHERE action_key = $1`, [s.key, creditsText, costText])
+        const after = await client.query<Row>(`${SELECT(this.usage)} WHERE action_key = $1`, [s.key])
+        return { status: "settled", replayed: false, previous, entry: entryOf(after.rows[0]!) }
+      }
+      if (row.state === "settled" && Number(row.credits) === s.credits && Number(row.provider_cost) === s.providerCost) {
+        return { status: "settled", replayed: true, previous, entry: entryOf(row) }
+      }
+      return { status: "conflict", state: row.state }
+    })
+  }
+
+  /** Drop a reservation to 0 (the call never happened), under the same locks as `settle`. */
+  async release(key: string): Promise<CapReleaseResult> {
+    const head = await this.get(key)
+    if (!head) return { status: "not_found" }
+    return this.inTransaction([`account:${head.accountId}`, "platform"], async (client): Promise<CapReleaseResult> => {
+      const found = await client.query<Row>(`${SELECT(this.usage)} WHERE action_key = $1 FOR UPDATE`, [key])
+      const row = found.rows[0]
+      if (!row) return { status: "not_found" }
+      const previous = { credits: Number(row.credits), providerCost: Number(row.provider_cost) }
+      if (row.state === "reserved") {
+        await client.query(`UPDATE ${this.usage} SET credits = 0, provider_cost = 0, state = 'released' WHERE action_key = $1`, [key])
+        return { status: "released", replayed: false, previous }
+      }
+      if (row.state === "released") return { status: "released", replayed: true, previous }
+      return { status: "conflict", state: row.state }
     })
   }
 }

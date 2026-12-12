@@ -36,7 +36,7 @@ import type { ClockPort } from "@agentproto/wallet/ports"
 import type { BillingHandle } from "../define-billing-manifest.js"
 import { entryRatio } from "../rate.js"
 import { normalizeCurrency } from "../model.js"
-import type { BillingCapStore, CapAdmissionCap } from "./cap-store.js"
+import type { BillingCapStore, CapAdmissionCap, CapEntryState, SettleableCapStore } from "./cap-store.js"
 import { capRequestHash, exceeds } from "./cap-store.js"
 import type { PriceResult, UsageCap, UsageConfig, UsageEvent } from "./types.js"
 
@@ -138,6 +138,18 @@ export type CapAdmitVerdict =
   /** The key was admitted under another request hash. Nothing changed. */
   | { ok: false; conflict: { storedHash: string }; hits: CapHit[] }
 
+/** The outcome of `settle`. */
+export type CapSettleVerdict =
+  /** The row counts the real cost now. `delta`: real minus reserved. `overruns`: the refusing and alert account or platform caps whose window total is above its limit after the correction (the spend happened, nothing is refused here). */
+  | { ok: true; replayed: boolean; delta: { credits: number; providerCost: number }; overruns: CapHit[] }
+  | { ok: false; reason: "not_found" }
+  | { ok: false; reason: "conflict"; state: CapEntryState }
+
+export type CapReleaseVerdict =
+  | { ok: true; replayed: boolean; freed: { credits: number; providerCost: number } }
+  | { ok: false; reason: "not_found" }
+  | { ok: false; reason: "conflict"; state: CapEntryState }
+
 export interface CapsEngine {
   check(event: UsageEvent, price: PriceResult): Promise<CapVerdict>
   /** Count an allowed action. Call it once the call is going ahead; a replay of the same key counts once. */
@@ -150,6 +162,19 @@ export interface CapsEngine {
    * recorded too (counted once by its key). A refused attempt stores nothing, so retrying it evaluates the caps again.
    */
   admit(event: UsageEvent, price: PriceResult): Promise<CapAdmitVerdict>
+  /**
+   * `admit`, counted as a RESERVATION: `price` is an estimate made before the call. Settle it with the real
+   * cost (`settle`) when the call ends, or free it (`release`) when it did not happen. Needs a `SettleableCapStore`.
+   */
+  reserve(event: UsageEvent, price: PriceResult): Promise<CapAdmitVerdict>
+  /**
+   * Replace the reserved estimate of `event.key` with the real cost in `price` (a stream cut short settles the
+   * cost of the tokens emitted). Never refused: it reports the caps now crossed in `overruns`, so the host can
+   * alert and refuse the NEXT admissions, which will see the real total. Idempotent: the same amounts again is a replay.
+   */
+  settle(event: UsageEvent, price: PriceResult): Promise<CapSettleVerdict>
+  /** Drop the reservation of `key` to 0 (the call never happened). Idempotent; a settled key is a conflict. */
+  release(key: string): Promise<CapReleaseVerdict>
 }
 
 const DURATION = /^P(?=\d|T\d)(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/
@@ -217,6 +242,58 @@ export function createCaps(deps: CapsDeps): CapsEngine {
     providerCost: price.costMinor / (scale * anchorRatio),
   })
 
+  async function admitWith(event: UsageEvent, price: PriceResult, reserve: boolean): Promise<CapAdmitVerdict> {
+      const store = deps.meter as Partial<BillingCapStore>
+      if (typeof store.admit !== "function" || typeof store.get !== "function") throw new Error("admit needs a BillingCapStore as the meter")
+      const now = deps.clock.nowMs()
+      const own = entryOf(event, price, now)
+      const requestHash = await capRequestHash(own)
+      const stored = await store.get(event.key)
+      if (stored) return stored.requestHash === requestHash ? { ok: true, replayed: true, hits: [] } : { ok: false, conflict: { storedHash: stored.requestHash }, hits: [] }
+      const applicable = deps.caps.filter(c => !c.applies || c.applies.includes(price.categoryId))
+      const hitOf = (cap: UsageCap, value: number): CapHit => ({
+        capId: cap.id, scope: cap.scope, measure: cap.measure, action: cap.action, limit: (cap.max ?? cap.above) as number, value,
+        ...(cap.window ? { window: cap.window } : {}), categoryId: price.categoryId, accountId: event.accountId,
+      })
+      const mineOf = (cap: UsageCap) => (cap.measure === "credits" ? own.credits : own.providerCost)
+      const hits: CapHit[] = []
+      // 1. action caps: the candidate alone, no history, no store lock, a refusal writes nothing
+      for (const cap of applicable.filter(c => c.scope === "action")) {
+        const hit = hitOf(cap, mineOf(cap))
+        if (exceeds([hit.value], hit.limit)) {
+          hits.push(hit)
+          if (cap.action === "refuse") return { ok: false, refusedBy: hit, hits }
+        }
+      }
+      // 2. refusing account and platform caps: check and count in one atomic operation
+      const refusing = applicable.filter(c => c.scope !== "action" && c.action === "refuse")
+      const caps: CapAdmissionCap[] = refusing.map(c => ({
+        id: c.id, scope: c.scope as "account" | "platform", measure: c.measure, limit: (c.max ?? c.above) as number,
+        since: c.window ? windowStart(c.window, now) : 0, ...(c.applies ? { categories: c.applies } : {}),
+      }))
+      const result = await store.admit({ key: event.key, accountId: event.accountId, categoryId: price.categoryId, at: now, credits: own.credits, providerCost: own.providerCost, requestHash, caps, ...(reserve ? { reserve: true } : {}) })
+      if (result.status === "conflict") return { ok: false, conflict: { storedHash: result.storedHash }, hits }
+      if (result.status === "refused") {
+        const cap = refusing.find(c => c.id === result.capId)!
+        return { ok: false, refusedBy: hitOf(cap, result.value), hits: [...hits, hitOf(cap, result.value)] }
+      }
+      if (result.replayed) return { ok: true, replayed: true, hits: [] }
+      // 3. alert caps: a snapshot read, after the count (the row is left out of its own sum)
+      for (const cap of applicable.filter(c => c.scope !== "action" && c.action === "alert")) {
+        const past = await deps.meter.sum({
+          measure: cap.measure, ...(cap.scope === "account" ? { accountId: event.accountId } : {}),
+          since: cap.window ? windowStart(cap.window, now) : 0, ...(cap.applies ? { categories: cap.applies } : {}), excludeKey: event.key,
+        })
+        const hit = hitOf(cap, past + mineOf(cap))
+        if (exceeds([past, mineOf(cap)], hit.limit)) hits.push(hit)
+      }
+      const alertErrors: { capId: string; message: string }[] = []
+      for (const h of hits) {
+        try { await deps.onAlert?.(h) } catch (e) { alertErrors.push({ capId: h.capId, message: e instanceof Error ? e.message : String(e) }) }
+      }
+      return { ok: true, replayed: false, hits, ...(alertErrors.length > 0 ? { alertErrors } : {}) }
+  }
+
   return {
     async check(event, price) {
       const now = deps.clock.nowMs()
@@ -256,56 +333,39 @@ export function createCaps(deps: CapsDeps): CapsEngine {
       const extra = alertErrors.length > 0 ? { alertErrors } : {}
       return refusedBy ? { ok: false, refusedBy, hits, ...extra } : { ok: true, hits, ...extra }
     },
-    async admit(event, price) {
-      const store = deps.meter as Partial<BillingCapStore>
-      if (typeof store.admit !== "function" || typeof store.get !== "function") throw new Error("admit needs a BillingCapStore as the meter")
+    admit: (event, price) => admitWith(event, price, false),
+    reserve: (event, price) => admitWith(event, price, true),
+    async settle(event, price) {
+      const store = deps.meter as Partial<SettleableCapStore>
+      if (typeof store.settle !== "function" || typeof store.get !== "function") throw new Error("settle needs a SettleableCapStore as the meter")
+      const own = entryOf(event, price, deps.clock.nowMs())
+      const r = await store.settle({ key: event.key, credits: own.credits, providerCost: own.providerCost })
+      if (r.status === "not_found") return { ok: false, reason: "not_found" }
+      if (r.status === "conflict") return { ok: false, reason: "conflict", state: r.state }
+      const row = r.entry
       const now = deps.clock.nowMs()
-      const own = entryOf(event, price, now)
-      const requestHash = await capRequestHash(own)
-      const stored = await store.get(event.key)
-      if (stored) return stored.requestHash === requestHash ? { ok: true, replayed: true, hits: [] } : { ok: false, conflict: { storedHash: stored.requestHash }, hits: [] }
-      const applicable = deps.caps.filter(c => !c.applies || c.applies.includes(price.categoryId))
-      const hitOf = (cap: UsageCap, value: number): CapHit => ({
-        capId: cap.id, scope: cap.scope, measure: cap.measure, action: cap.action, limit: (cap.max ?? cap.above) as number, value,
-        ...(cap.window ? { window: cap.window } : {}), categoryId: price.categoryId, accountId: event.accountId,
-      })
-      const mineOf = (cap: UsageCap) => (cap.measure === "credits" ? own.credits : own.providerCost)
-      const hits: CapHit[] = []
-      // 1. action caps: the candidate alone, no history, no store lock, a refusal writes nothing
-      for (const cap of applicable.filter(c => c.scope === "action")) {
-        const hit = hitOf(cap, mineOf(cap))
-        if (exceeds([hit.value], hit.limit)) {
-          hits.push(hit)
-          if (cap.action === "refuse") return { ok: false, refusedBy: hit, hits }
+      const overruns: CapHit[] = []
+      for (const cap of deps.caps) {
+        if (cap.scope === "action") continue
+        if (cap.applies && !cap.applies.includes(row.categoryId)) continue
+        const total = await deps.meter.sum({
+          measure: cap.measure, ...(cap.scope === "account" ? { accountId: row.accountId } : {}),
+          since: cap.window ? windowStart(cap.window, now) : 0, ...(cap.applies ? { categories: cap.applies } : {}),
+        })
+        const limit = (cap.max ?? cap.above) as number
+        if (exceeds([total], limit)) {
+          overruns.push({ capId: cap.id, scope: cap.scope, measure: cap.measure, action: cap.action, limit, value: total, ...(cap.window ? { window: cap.window } : {}), categoryId: row.categoryId, accountId: row.accountId })
         }
       }
-      // 2. refusing account and platform caps: check and count in one atomic operation
-      const refusing = applicable.filter(c => c.scope !== "action" && c.action === "refuse")
-      const caps: CapAdmissionCap[] = refusing.map(c => ({
-        id: c.id, scope: c.scope as "account" | "platform", measure: c.measure, limit: (c.max ?? c.above) as number,
-        since: c.window ? windowStart(c.window, now) : 0, ...(c.applies ? { categories: c.applies } : {}),
-      }))
-      const result = await store.admit({ key: event.key, accountId: event.accountId, categoryId: price.categoryId, at: now, credits: own.credits, providerCost: own.providerCost, requestHash, caps })
-      if (result.status === "conflict") return { ok: false, conflict: { storedHash: result.storedHash }, hits }
-      if (result.status === "refused") {
-        const cap = refusing.find(c => c.id === result.capId)!
-        return { ok: false, refusedBy: hitOf(cap, result.value), hits: [...hits, hitOf(cap, result.value)] }
-      }
-      if (result.replayed) return { ok: true, replayed: true, hits: [] }
-      // 3. alert caps: a snapshot read, after the count (the row is left out of its own sum)
-      for (const cap of applicable.filter(c => c.scope !== "action" && c.action === "alert")) {
-        const past = await deps.meter.sum({
-          measure: cap.measure, ...(cap.scope === "account" ? { accountId: event.accountId } : {}),
-          since: cap.window ? windowStart(cap.window, now) : 0, ...(cap.applies ? { categories: cap.applies } : {}), excludeKey: event.key,
-        })
-        const hit = hitOf(cap, past + mineOf(cap))
-        if (exceeds([past, mineOf(cap)], hit.limit)) hits.push(hit)
-      }
-      const alertErrors: { capId: string; message: string }[] = []
-      for (const h of hits) {
-        try { await deps.onAlert?.(h) } catch (e) { alertErrors.push({ capId: h.capId, message: e instanceof Error ? e.message : String(e) }) }
-      }
-      return { ok: true, replayed: false, hits, ...(alertErrors.length > 0 ? { alertErrors } : {}) }
+      return { ok: true, replayed: r.replayed, delta: { credits: row.credits - r.previous.credits, providerCost: row.providerCost - r.previous.providerCost }, overruns }
+    },
+    async release(key) {
+      const store = deps.meter as Partial<SettleableCapStore>
+      if (typeof store.release !== "function") throw new Error("release needs a SettleableCapStore as the meter")
+      const r = await store.release(key)
+      if (r.status === "not_found") return { ok: false, reason: "not_found" }
+      if (r.status === "conflict") return { ok: false, reason: "conflict", state: r.state }
+      return { ok: true, replayed: r.replayed, freed: r.previous }
     },
     async record(event, price) {
       await deps.meter.add(entryOf(event, price, deps.clock.nowMs()))

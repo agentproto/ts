@@ -8,7 +8,7 @@
  * check and the count are one operation.
  */
 import type { CapEntry } from "../spend/caps.js"
-import type { BillingCapStore, CapAdmission, CapAdmissionCap } from "../spend/cap-store.js"
+import type { BillingCapStore, CapAdmission, CapAdmissionCap, SettleableCapStore } from "../spend/cap-store.js"
 import { capRequestHash } from "../spend/cap-store.js"
 import type { ConformanceCase } from "../testing/conformance.js"
 
@@ -194,6 +194,104 @@ export function capAdmissionContractCases(ctx: CapAdmissionContractContext): Con
         check((await a.has?.("k1")) === true && (await b.has?.("w2")) === true, "a recorded key is not visible to the other connection")
         check((await a.has?.("never")) === false, "an unrecorded key is known")
         check((await b.get("w1")) !== null, "a recorded row is not readable from the other connection")
+      },
+    },
+  ]
+}
+
+export interface CapSettlementContractContext {
+  /** A fresh, empty store for one case, as two connections to the same backing. */
+  caps: () => { a: SettleableCapStore; b: SettleableCapStore }
+}
+
+/**
+ * Contract cases for correcting a reservation after the fact (BILL-CAP-SETTLE-*): reserve an estimate,
+ * then settle the real cost (a stream cut short settles the tokens emitted) or release it. Same two-connection
+ * shape as the admission cases.
+ */
+export function capSettlementContractCases(ctx: CapSettlementContractContext): ConformanceCase[] {
+  const total = (s: SettleableCapStore) => s.sum({ measure: "providerCost", since: 0 })
+  const reserve = async (s: SettleableCapStore, key: string, providerCost: number, caps: CapAdmissionCap[] = []) =>
+    s.admit(await admission({ key, credits: providerCost * 2, providerCost, caps, reserve: true }))
+  const costCap = (limit: number): CapAdmissionCap => ({ id: "acct-cost", scope: "account", measure: "providerCost", limit, since: 0 })
+  return [
+    {
+      name: "BILL-CAP-SETTLE-CUT a reservation counts its estimate; settling a lower real cost (a cut stream) frees the difference on both connections, and a replay of the same amounts changes nothing",
+      run: async () => {
+        const { a, b } = ctx.caps()
+        check((await reserve(a, "s1", 10)).status === "admitted", "the reservation was not admitted")
+        check((await total(b)) === 10, "the reservation is not counted at its estimate")
+        const r = await b.settle({ key: "s1", credits: 3, providerCost: 1.5 })
+        check(r.status === "settled" && !r.replayed && r.previous.providerCost === 10, "the settlement did not report the estimate it replaced")
+        check((await total(a)) === 1.5 && (await a.sum({ measure: "credits", since: 0 })) === 3, "the real cost is not what is counted")
+        const again = await a.settle({ key: "s1", credits: 3, providerCost: 1.5 })
+        check(again.status === "settled" && again.replayed, "the same settlement again was not a replay")
+        check((await total(b)) === 1.5, "the replay changed the total")
+        const other = await a.settle({ key: "s1", credits: 4, providerCost: 2 })
+        check(other.status === "conflict" && other.state === "settled", "a settlement at other amounts was not a conflict")
+        check((await a.get("s1"))?.state === undefined, "a settled row still carries a reservation state")
+      },
+    },
+    {
+      name: "BILL-CAP-SETTLE-HOLD a reservation holds its room: another admission that would cross the cap is refused until the reservation is settled lower",
+      run: async () => {
+        const { a, b } = ctx.caps()
+        const cap = costCap(10)
+        check((await reserve(a, "h1", 8, [cap])).status === "admitted", "the reservation was refused")
+        check((await b.admit(await admission({ key: "h2", credits: 10, providerCost: 5, caps: [cap] }))).status === "refused", "the room held by the reservation was given away")
+        await a.settle({ key: "h1", credits: 6, providerCost: 3 })
+        check((await b.admit(await admission({ key: "h2", credits: 10, providerCost: 5, caps: [cap] }))).status === "admitted", "the room freed by the settlement was not given back")
+      },
+    },
+    {
+      name: "BILL-CAP-SETTLE-OVER a settlement above the estimate is never refused: the real cost is counted, and the next admission sees the crossed cap",
+      run: async () => {
+        const { a, b } = ctx.caps()
+        const cap = costCap(10)
+        check((await reserve(a, "o1", 6, [cap])).status === "admitted", "the reservation was refused")
+        const r = await b.settle({ key: "o1", credits: 24, providerCost: 12 })
+        check(r.status === "settled" && r.entry.providerCost === 12, "an overrun settlement was refused or not stored")
+        check((await total(a)) === 12, "the overrun is not counted")
+        check((await a.admit(await admission({ key: "o2", credits: 2, providerCost: 1, caps: [cap] }))).status === "refused", "the next admission did not see the crossed cap")
+      },
+    },
+    {
+      name: "BILL-CAP-SETTLE-RELEASE releasing a reservation counts it at 0 (the call never happened); a replay is a replay; a settled key cannot be released and a released key cannot be settled",
+      run: async () => {
+        const { a, b } = ctx.caps()
+        await reserve(a, "r1", 10)
+        const r = await b.release("r1")
+        check(r.status === "released" && !r.replayed && r.previous.providerCost === 10, "the release did not report what it freed")
+        check((await total(a)) === 0, "a released reservation is still counted")
+        const again = await a.release("r1")
+        check(again.status === "released" && again.replayed, "a second release was not a replay")
+        const s = await a.settle({ key: "r1", credits: 1, providerCost: 1 })
+        check(s.status === "conflict" && s.state === "released", "a released key was settled")
+        check((await a.get("r1"))?.state === "released", "the released state is not stored")
+        await reserve(a, "r2", 4)
+        await a.settle({ key: "r2", credits: 8, providerCost: 4 })
+        const c = await b.release("r2")
+        check(c.status === "conflict" && c.state === "settled", "a settled key was released")
+      },
+    },
+    {
+      name: "BILL-CAP-SETTLE-UNKNOWN settling or releasing a key that was never reserved is not_found and writes nothing",
+      run: async () => {
+        const { a } = ctx.caps()
+        check((await a.settle({ key: "nope", credits: 1, providerCost: 1 })).status === "not_found", "an unknown key was settled")
+        check((await a.release("nope")).status === "not_found", "an unknown key was released")
+        check((await total(a)) === 0, "a settlement of an unknown key wrote a row")
+      },
+    },
+    {
+      name: "BILL-CAP-SETTLE-CONC the same settlement from two connections at once is counted once",
+      run: async () => {
+        const { a, b } = ctx.caps()
+        await reserve(a, "c1", 10)
+        const [x, y] = await Promise.all([a.settle({ key: "c1", credits: 4, providerCost: 2 }), b.settle({ key: "c1", credits: 4, providerCost: 2 })])
+        check(x.status === "settled" && y.status === "settled", "a concurrent settlement failed")
+        check([x, y].filter(r => r.status === "settled" && !r.replayed).length === 1, "both settlements claimed to be the first")
+        check((await total(a)) === 2, "the settlement was counted twice")
       },
     },
   ]

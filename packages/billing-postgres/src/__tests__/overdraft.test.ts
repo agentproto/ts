@@ -488,18 +488,18 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
       await pool.query(`ALTER TABLE ${dev}.account_limit DISABLE TRIGGER account_limit_no_rewrite`)
       await pool.query(`UPDATE ${dev}.account_limit SET asset = upper(asset)`)
       await pool.query(`ALTER TABLE ${dev}.account_limit ENABLE TRIGGER account_limit_no_rewrite`)
-      expect(await applyMigrations(pool, { schema: dev })).toEqual([6])
+      expect(await applyMigrations(pool, { schema: dev })).toEqual([6, 7])
     } finally {
       await pool.query(`DROP SCHEMA IF EXISTS ${dev} CASCADE`)
     }
   })
 
-  it("the whole chain 0000 to 0006 applies in table prefix mode and the pattern CHECK is there", async () => {
+  it("the whole chain 0000 to 0007 applies in table prefix mode and the pattern CHECK is there", async () => {
     const pre = `${schema}_p6`
     await pool.query(`DROP SCHEMA IF EXISTS ${pre} CASCADE`)
     await pool.query(`CREATE SCHEMA ${pre}`)
     try {
-      expect(await applyMigrations(pool, { schema: pre, tablePrefix: "p_" })).toEqual([1, 2, 3, 4, 5, 6])
+      expect(await applyMigrations(pool, { schema: pre, tablePrefix: "p_" })).toEqual([1, 2, 3, 4, 5, 6, 7])
       const { rows } = await pool.query(`SELECT conname FROM pg_constraint WHERE conrelid = '${pre}.p_account_limit'::regclass AND contype = 'c' ORDER BY conname`)
       expect(rows.map(r => r.conname)).toContain("account_limit_asset_form")
       await pool.query(`INSERT INTO ${pre}.p_account_row (account_id) VALUES ('x')`)
@@ -518,7 +518,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     await pool.query(`DROP SCHEMA IF EXISTS ${conc} CASCADE`)
     try {
       const [ra, rb] = await Promise.all([applyMigrations(strictA, { schema: conc }), applyMigrations(strictB, { schema: conc })])
-      expect([...ra, ...rb].sort()).toEqual([1, 2, 3, 4, 5, 6])
+      expect([...ra, ...rb].sort()).toEqual([1, 2, 3, 4, 5, 6, 7])
       expect(await applyMigrations(strictA, { schema: conc })).toEqual([])
     } finally {
       await pool.query(`DROP SCHEMA IF EXISTS ${conc} CASCADE`)
@@ -526,7 +526,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     }
   })
 
-  it("migrations replay without effect and 2 -> 3 -> 4 -> 5 -> 6 apply in steps", async () => {
+  it("migrations replay without effect and 2 -> 3 -> 4 -> 5 -> 7 apply in steps", async () => {
     expect(await applyMigrations(pool, { schema })).toEqual([])
     const other = `${schema}_n`
     await pool.query(`DROP SCHEMA IF EXISTS ${other} CASCADE`)
@@ -534,7 +534,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
       expect(await applyMigrations(pool, { schema: other, throughVersion: 2 })).toEqual([1, 2])
       expect(await applyMigrations(pool, { schema: other, throughVersion: 3 })).toEqual([3])
       expect(await applyMigrations(pool, { schema: other, throughVersion: 5 })).toEqual([4, 5])
-      expect(await applyMigrations(pool, { schema: other })).toEqual([6])
+      expect(await applyMigrations(pool, { schema: other })).toEqual([6, 7])
     } finally {
       await pool.query(`DROP SCHEMA IF EXISTS ${other} CASCADE`)
     }
