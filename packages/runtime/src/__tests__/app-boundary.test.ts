@@ -19,12 +19,13 @@ import { basename, join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { resolveCommandSandbox } from "@agentproto/command-sandbox"
+import { buildBwrapArgs, resolveCommandSandbox } from "@agentproto/command-sandbox"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   boundaryFromMeta,
   boundaryMeta,
   boundaryRestartOptions,
+  boundaryToSandboxZones,
   buildAppBoundary,
   FsZoneError,
   resolveBoundaryPath,
@@ -34,7 +35,7 @@ import { registerFsTools } from "../fs-tools.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import { SessionsRegistryAgentHost } from "../sessions-registry-agent-host.js"
+import { SessionsRegistryAgentHost, withReviewWorktreeZones } from "../sessions-registry-agent-host.js"
 import { addReviewWorktree, removeReviewWorktrees, reviewWorktreeRoot } from "../review-worktree.js"
 
 let base: string
@@ -426,21 +427,55 @@ describe("app-workflow step session (SessionsRegistryAgentHost + boundary)", () 
         writeFileSync(join(claudeDir, "worktrees", "other", "src", "wip.ts"), "a human's checkout")
       })
 
-      it("re-opens only the main checkout's settings files, read-only, and records them as host config", async () => {
+      it("re-opens only the main checkout's settings.local.json, read-only, and records it as host config", async () => {
         const { host, registry, startSession } = hostFixture({ supportsFsZones: true }, makeBoundary())
         const id = await host.spawn("mock", { stepId: "reviewOne", cwd: worktree })
         const real = realpathSync(daemonWorkspace)
-        const settings = [join(real, ".claude", "settings.json"), join(real, ".claude", "settings.local.json")]
+        const local = join(real, ".claude", "settings.local.json")
         const recovered = boundaryFromMeta(registry.get(id)?.meta)!
-        expect(recovered.readOnly).toEqual([appDir, worktree, join(real, ".git"), ...settings])
-        expect(recovered.hostConfig).toEqual(settings)
+        expect(recovered.readOnly).toEqual([appDir, worktree, join(real, ".git"), local])
+        expect(recovered.hostConfig).toEqual([local])
         expect(recovered.writable).toEqual([dataDir, runWorkspace])
+        // Claude Code does not load the main checkout's settings.json for a worktree.
+        expect(() => resolveBoundaryPath(recovered, join(real, ".claude", "settings.json"), "read")).toThrow(FsZoneError)
         expect(() => resolveBoundaryPath(recovered, join(real, ".claude", "worktrees", "other", "src", "wip.ts"), "read")).toThrow(FsZoneError)
-        expect(() => resolveBoundaryPath(recovered, settings[1]!, "write")).toThrow(FsZoneError)
+        expect(() => resolveBoundaryPath(recovered, local, "write")).toThrow(FsZoneError)
         if (resolveCommandSandbox() !== null) {
           const args = startSession.mock.calls[0]![0] as { fsZones?: { readOnly: string[] } }
-          expect(args.fsZones?.readOnly).toEqual([appDir, worktree, join(real, ".git"), ...settings])
+          expect(args.fsZones?.readOnly).toEqual([appDir, worktree, join(real, ".git"), local])
         }
+      })
+
+      // bubblewrap is an allowlist (anything not bound is invisible), so on
+      // Linux the zone shows up as a bind of the file alone. Checked on the
+      // generated argv, which needs no bwrap binary, so it runs everywhere.
+      it("bubblewrap binds the settings file alone, read-only, and nothing else of the main checkout", async () => {
+        const { host, registry } = hostFixture({ supportsFsZones: true }, makeBoundary())
+        const id = await host.spawn("mock", { stepId: "reviewOne", cwd: worktree })
+        const real = realpathSync(daemonWorkspace)
+        const local = join(real, ".claude", "settings.local.json")
+        const zones = boundaryToSandboxZones(boundaryFromMeta(registry.get(id)?.meta)!)
+        const args = buildBwrapArgs(["true"], { workspace: worktree, extraReadPaths: [], zones, network: "allow" })
+        const binds: string[][] = []
+        for (let i = 0; i < args.length; i++) {
+          if (/^--(ro-)?bind(-try)?$/.test(args[i]!)) binds.push([args[i]!, args[i + 1]!, args[i + 2]!])
+        }
+        expect(binds).toContainEqual(["--ro-bind-try", local, local])
+        const fromMain = binds.filter(([, src]) => src === real || src!.startsWith(`${real}/`))
+        expect(fromMain).toEqual([
+          ["--ro-bind-try", join(real, ".git"), join(real, ".git")],
+          ["--ro-bind-try", local, local],
+        ])
+      })
+
+      it("a zone already present under another spelling is not added twice and is still recorded as host config", () => {
+        const real = realpathSync(daemonWorkspace)
+        const local = join(real, ".claude", "settings.local.json")
+        const b = makeBoundary()
+        const spelled = join(daemonWorkspace, ".claude", "..", ".claude", "settings.local.json")
+        const out = withReviewWorktreeZones({ ...b, readOnly: [...b.readOnly, worktree, join(real, ".git"), spelled] }, worktree)
+        expect(out.readOnly).toEqual([...b.readOnly, worktree, join(real, ".git"), spelled])
+        expect(out.hostConfig).toEqual([local])
       })
 
       it("a settings file that is a symlink out of the main checkout is not re-opened", async () => {
@@ -450,13 +485,12 @@ describe("app-workflow step session (SessionsRegistryAgentHost + boundary)", () 
         symlinkSync(outside, join(claudeDir, "settings.local.json"))
         const { host, registry } = hostFixture({ supportsFsZones: true }, makeBoundary())
         const id = await host.spawn("mock", { stepId: "reviewOne", cwd: worktree })
-        const real = realpathSync(daemonWorkspace)
         const recovered = boundaryFromMeta(registry.get(id)?.meta)!
-        expect(recovered.hostConfig).toEqual([join(real, ".claude", "settings.json")])
+        expect(recovered.hostConfig).toBeUndefined()
         expect(() => resolveBoundaryPath(recovered, outside, "read")).toThrow(FsZoneError)
       })
 
-      it.skipIf(!canRunSandbox)("under the OS sandbox the settings file reads; the rest of the main checkout stays hidden", async () => {
+      it.skipIf(!canRunSandbox)("under Seatbelt the settings file reads; the rest of the main checkout stays hidden", async () => {
         const { host, startSession } = hostFixture({ supportsFsZones: true }, makeBoundary())
         await host.spawn("mock", { stepId: "reviewOne", cwd: worktree })
         const zones = (startSession.mock.calls[0]![0] as { fsZones: { readOnly: string[]; writable: string[]; hidden: string[] } }).fsZones
@@ -471,7 +505,7 @@ describe("app-workflow step session (SessionsRegistryAgentHost + boundary)", () 
           }
         }
         expect(run("cat", join(claudeDir, "settings.local.json"))).toBe(true)
-        expect(run("cat", join(claudeDir, "settings.json"))).toBe(true)
+        expect(run("cat", join(claudeDir, "settings.json"))).toBe(false)
         expect(run("cat", join(claudeDir, "worktrees", "other", "src", "wip.ts"))).toBe(false)
         expect(run("cat", join(daemonWorkspace, "CLAUDE.md"))).toBe(false)
         expect(run("sh", "-c", `echo x > '${join(claudeDir, "settings.local.json")}'`)).toBe(false)

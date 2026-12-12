@@ -148,16 +148,24 @@ function readGitdirPointer(file: string, base: string): string | undefined {
 /**
  * Claude Code settings files of a repo's MAIN checkout, relative to it. Claude
  * Code started in a linked worktree loads `.claude/settings.local.json` from
- * the main checkout as well as from its cwd, and that file is untracked, so
- * the worktree has no copy of its own. When the read fails (EPERM: the main
+ * the main checkout (and from its cwd); that file is untracked, so the
+ * worktree has no copy of its own. When the read fails (EPERM: the main
  * checkout is a hidden zone, e.g. the daemon workspace), the ACP bridge
  * refuses to start the session ("Claude Code skipped the invalid settings
- * file …"). `settings.json` rides along: same loader, same failure.
+ * file …"). The main checkout's `settings.json` is NOT loaded there (only the
+ * cwd's is, and the worktree has its own tracked copy), so it stays hidden.
+ * Checked on Claude Code via the Agent SDK's `getSettings()` with invalid
+ * JSON in both main-checkout files: only `settings.local.json` was reported.
+ *
+ * Exposure: the file becomes readable by the whole session (its native tools
+ * and daemon file tools), not only by the settings loader; an OS sandbox
+ * cannot tell the two apart. It is the operator's own file, and whatever it
+ * carries that matters at run time (`env`, `apiKeyHelper` output) the loader
+ * hands to the session anyway (`env` lands in the environment its tools
+ * inherit). Same exposure as the host repo's `.claude/` re-opened by
+ * `buildAppBoundary` (`HOST_REPO_CONFIG_ENTRIES`).
  */
-export const MAIN_CHECKOUT_CLAUDE_SETTINGS: readonly string[] = [
-  join(".claude", "settings.json"),
-  join(".claude", "settings.local.json"),
-]
+export const MAIN_CHECKOUT_CLAUDE_SETTINGS: readonly string[] = [join(".claude", "settings.local.json")]
 
 /** The {@link MAIN_CHECKOUT_CLAUDE_SETTINGS} files that exist in `mainCheckout`
  *  as regular files reached without a symlink (a symlink could point the
@@ -178,9 +186,9 @@ function mainCheckoutSettingsFiles(mainCheckout: string): string[] {
 /**
  * The read-only fs zones a session working in review worktree `path` needs:
  * the worktree itself, its repo's git common dir (object store, refs:
- * every `git log/show/diff` reads them), and the Claude settings files of
- * the repo's main checkout ({@link MAIN_CHECKOUT_CLAUDE_SETTINGS}; files, not
- * `.claude/` itself, which can hold whole checkouts under
+ * every `git log/show/diff` reads them), and the Claude local settings file
+ * of the repo's main checkout ({@link MAIN_CHECKOUT_CLAUDE_SETTINGS}; a file,
+ * not `.claude/` itself, which can hold whole checkouts under
  * `.claude/worktrees/`). Undefined unless `path` is a real
  * review worktree, proven both ways: its `.git` file points at
  * `<common>/worktrees/<name>`, AND that admin dir's `gitdir` file points
