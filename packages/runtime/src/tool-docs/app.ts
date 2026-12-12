@@ -355,7 +355,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
   workflow: [
     "The panel itself is mounted as a per-app tool `app_ui_<slug>` (one for each installed app that ships a `ui` block); it is generated, not listed here.",
     "From a panel or a script, `app_tool_call {appId, tool, args}` runs one allowlisted tool.",
-    "To share a panel: `app_tunnel` for a URL, or `app_link_mint` for a Telegram-gated link to a session.",
+    "To share a panel: a paired device's permanent `/d/<route>/apps/<app>/ui/…` route is the link a person gets (`app_link_mint` returns it as `url`); a tunnel is only the fallback when no device is paired.",
   ],
   cliCommands: [
     {
@@ -387,12 +387,14 @@ export const appUiToolDoc = defineToolFamilyDoc({
         { label: "Link to one session", args: { appId: APP_ID, sessionId: "sess_example", telegramUserId: "123456789" }, outcome: "Returns `{linkToken, exp, appId, sessionId, telegramUserId}`; openable for 1 hour by default." },
         { label: "Link scoped by a claim", args: { appId: APP_ID, claims: { approvalId: "a1" }, telegramUserId: "123456789", ttlMs: 600000, sessionTtlMs: 900000 }, outcome: "Pins `$link.approvalId` for the app's tool scope; the link lasts 10 minutes and the session after it 15." },
       ],
-      returns: "`linkToken` to embed in the link the bot sends, and `exp`.",
+      returns:
+        "`linkToken` to embed in the link the bot sends, and `exp`. When a device is paired and a public base is known, also `linkKind: \"device\"` and the permanent `url` (`/d/<route>/apps/<appId>/ui/<path>`); otherwise `linkKind: \"token\"` and a `fallbackReason`.",
       pitfalls: [
         "Give a `sessionId`, a non-empty `claims` map, or both.",
         "The app must declare a non-empty `ui.toolScope`.",
         "Defaults: link valid 1 hour before auth, resulting session 30 minutes, bot alias `default`.",
         "The token alone grants nothing; see the human gate.",
+        "One rule for share links: the permanent device route wins; the tunnel/token is only the fallback. Pass `deviceId` + `publicBase` (or have the host wire them) to get the permanent `url`.",
       ],
       humanGate: {
         when: "Always: the link is useless until its opener authenticates.",
@@ -402,12 +404,14 @@ export const appUiToolDoc = defineToolFamilyDoc({
     app_tunnel: {
       effect: "external",
       examples: [
-        { label: "Quick tunnel for an app's UI", args: { dir: "/path/to/app" }, outcome: "Creates a tunnel to the app's `ui.port`; returns `{tunnelId, url, provider, targetPort}`. The `url` is a signed, private link with a TTL." },
+        { label: "Stable hostname for an app's UI", args: { dir: "/path/to/app", hostname: "app.example.com" }, outcome: "Creates a `cloudflare-named` tunnel to the app's `ui.port`; returns `{tunnelId, url, provider, targetPort, stable: true}`." },
         { label: "Stable hostname and a session deep link", args: { targetPort: 4310, hostname: "app.example.com", session: "sess_example" }, outcome: "Uses the registered named-tunnel credentials; the result adds `sessionLink` (`<url>/s/<sessionId>`)." },
       ],
-      returns: "`tunnelId` (for `tunnel_list` and `tunnel_delete`), `url`, and `sessionLink` when `session` was given.",
+      returns: "`tunnelId` (for `tunnel_list` and `tunnel_delete`), `url`, `stable`, and `sessionLink` when `session` was given.",
       pitfalls: [
         "Give `dir` (read its `ui.port`) or `targetPort`; `targetPort` wins.",
+        "A stable `hostname` is the default; with neither `hostname` nor `provider` the call is refused so a live view never gets an ephemeral URL.",
+        "`provider: \"cloudflare-quick\"` still works but only explicitly; the result is `stable: false` with a warning.",
         "Private by default; `public: true` removes the access guard, so use it only for content that is public.",
         "`ttl` (`1h`, `24h`, `7d`) is ignored when `public: true`.",
       ],

@@ -69,13 +69,26 @@ async function makeClient(
 }
 
 describe("app_tunnel", () => {
-  it("loads ui.port from dir, creates a private quick tunnel, and mints the session link", async () => {
+  it("refuses to silently mint an ephemeral trycloudflare URL (live view must be stable)", async () => {
+    const client = await makeClient({ port: 4173 })
+    const res = await client.callTool({ name: "app_tunnel", arguments: { dir: home, session: "sess_9" } })
+    expect((res as { isError?: boolean }).isError).toBe(true)
+    expect((res as { content: { text: string }[] }).content[0]!.text).toMatch(/must not use an ephemeral tunnel/)
+    await client.close()
+  })
+
+  it("mints an ephemeral quick tunnel only when explicitly asked, and flags it unstable", async () => {
     const client = await makeClient({ port: 4173 })
     const result = parse(
-      await client.callTool({ name: "app_tunnel", arguments: { dir: home, session: "sess_9" } }),
+      await client.callTool({
+        name: "app_tunnel",
+        arguments: { dir: home, session: "sess_9", provider: "cloudflare-quick" },
+      }),
     )
     expect(result.targetPort).toBe(4173)
-    expect(result.provider).toBe("quick")
+    expect(result.provider).toBe("cloudflare-quick")
+    expect(result.stable).toBe(false)
+    expect(result.warning).toMatch(/ephemeral/)
     expect(result.url).toMatch(/\?t=.+/)
     const u = new URL(result.url)
     expect(result.sessionLink).toBe(`${u.origin}/s/sess_9?t=${u.searchParams.get("t")}`)
@@ -102,6 +115,7 @@ describe("app_tunnel", () => {
     )
     expect(result.provider).toBe("cloudflare-named")
     expect(result.hostname).toBe("app.example.com")
+    expect(result.stable).toBe(true)
     expect(result.sessionLink).toBeUndefined()
     await client.close()
   })
