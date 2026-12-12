@@ -176,8 +176,8 @@
     "tsExpectError": 1
   },
   "packages/workflow-runtime": {
-    "asUnknownAs": 2,
-    "explicitAny": 17
+    "asUnknownAs": 1,
+    "explicitAny": 3
   },
   "packages/workspace": {
     "asUnknownAs": 1
