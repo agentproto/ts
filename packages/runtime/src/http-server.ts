@@ -6448,13 +6448,16 @@ async function handleSessions(
       }
       // Delta view (deliverable 5): only rows that changed at/after `since`
       // (by `lastActivityAt`, falling back to `startedAt` for a row that
-      // never bumped it) — the client keeps everything else from its held
-      // list. `removed` covers the one way a row leaves the default
+      // never bumped it, or by `waitStateChangedAt` for a row whose
+      // `waitingOn` / `childrenBusy` / `watchers` moved while it sat idle)
+      // — the client keeps everything else from its held list. `removed` covers the one way a row leaves the default
       // (`includeArchived=false`) view post-creation: `session_archive`.
       // Rows carry archivedAt (set by archiveSession); only those archived at/after since are reported. Rows archived before the field existed have no timestamp and are always reported.
       const changed = rows.filter(s => {
         const ts = Date.parse(s.lastActivityAt ?? s.startedAt)
-        return Number.isNaN(ts) || ts >= sinceMs
+        if (Number.isNaN(ts) || ts >= sinceMs) return true
+        const waitTs = s.waitStateChangedAt ? Date.parse(s.waitStateChangedAt) : Number.NaN
+        return !Number.isNaN(waitTs) && waitTs >= sinceMs
       })
       const removed = includeArchived
         ? []

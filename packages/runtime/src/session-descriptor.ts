@@ -22,6 +22,7 @@ import type { SessionActivitySummary } from "./session-activity.js"
 import type { ContextProfile, EffortLevel, Posture, RouteSpec } from "./session-config.js"
 import type { SessionEndReason } from "./session-end-reason.js"
 import type { SessionAwaitingQuestion } from "./session-event-bus.js"
+import type { SessionWaitRef } from "./session-status.js"
 import type { SessionMessage } from "./session-message.js"
 import type { OutcomeDetail, SessionOutcome } from "./session-outcome.js"
 import type { ResolvedSessionSkill } from "./skill-imports.js"
@@ -253,6 +254,26 @@ export interface SessionDescriptor {
    *  busy descendants. NOTE: in-process subagents a harness runs itself are
    *  invisible to the daemon between turns, so they don't count here. */
   childrenBusy?: number
+  /** What this session is passively waiting on: a followed session, a
+   *  watched pull request, a scheduled prompt, an approval it requested, a
+   *  live background task, a busy sub-agent, a scheduled restart, and (in the
+   *  reverse direction, kind `supervisor`) who is waiting on it. Ephemeral,
+   *  stamped at read time (list()/listSummaries()/get()), never persisted:
+   *  same contract as {@link watchers}. Absent when empty. Ordered
+   *  deterministically and capped (see `WAITING_ON_CAP`); the overflow count
+   *  is {@link waitingOnMore}. Only stored instants and ids, never a value
+   *  relative to "now", so the list does not move a strong ETag by itself.
+   *  An entry with a `target` or an `until` makes an idle session read
+   *  "waiting"; a broad entry (a follow on every session) is display only. */
+  waitingOn?: SessionWaitRef[]
+  /** Entries dropped from {@link waitingOn} by the cap. Absent when none. */
+  waitingOnMore?: number
+  /** ISO 8601, the read at which {@link waitingOn}, {@link childrenBusy} or
+   *  {@link watchers} was last seen to change. These move without touching
+   *  `lastActivityAt`, so `GET /sessions?since=` also re-includes a row whose
+   *  value here is at or after `since`. Ephemeral, never persisted; absent
+   *  until a change is observed. */
+  waitStateChangedAt?: string
   /** Count of prompts currently sitting in this session's
    *  {@link promptQueue} — a cheap, always-present badge signal for
    *  list/table/panel rendering ("N queued"), derived at read time from

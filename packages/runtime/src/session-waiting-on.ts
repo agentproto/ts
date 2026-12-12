@@ -1,0 +1,361 @@
+/**
+ * `waitingOn`: what an idle session is passively waiting on.
+ *
+ * A session that ended its turn is not necessarily done: something the daemon
+ * knows about will wake it (a follow on another session, a watch on a pull
+ * request, a scheduled prompt, an approval a human has to decide, a restart
+ * the daemon will run on its own). This module turns those facts into a short,
+ * stable list of {@link SessionWaitRef} entries stamped on the descriptor at
+ * read time.
+ *
+ * Two halves:
+ *
+ *  - {@link buildWaitingOnIndex} groups the cross-session sources (follows,
+ *    watches, schedules, approvals) by session id. Each source is an injected,
+ *    optional provider, read exactly once per build, so a `list()` over N
+ *    sessions costs O(sources), never O(sessions x sources). The module
+ *    imports no store: whoever owns the stores (the daemon bootstrap) adapts
+ *    them to the structural shapes below.
+ *  - {@link rowWaitRefs} derives the entries already present on one row
+ *    (live background tasks, busy sub-agents, waiting supervisors, inbox
+ *    wait, scheduled restart or turn retry), and {@link finalizeWaitingOn}
+ *    merges both, sorts and caps them.
+ *
+ * Stability contract (the list feeds a strong ETag): every value is either an
+ * id, a label, or an instant stored by the source. Nothing relative to "now"
+ * (no durations, no countdowns) is ever written, and the order is fully
+ * deterministic, so two reads with no change in between produce the same
+ * bytes.
+ *
+ * Classification contract: an entry with a precise `target` or an `until`
+ * deadline is enough for the status classifier to call an idle session
+ * "waiting"; a broad entry (a follow on every session, a cwd prefix, a task
+ * board) carries neither, so it stays listed for display without changing
+ * the state. A follow's or watch's expiry is a backstop TTL, not a wake-up,
+ * so it is only reported as `until` on entries that already name a target.
+ */
+
+import type { SessionWaitRef } from "./session-status.js"
+
+export type { SessionWaitRef }
+
+/** Maximum entries stamped on a descriptor; the rest are counted in
+ *  `waitingOnMore`. */
+export const WAITING_ON_CAP = 8
+
+// ── Source shapes (structural, so a store record fits without a cast) ──
+
+/** A session follow: `follower` is woken by events on the selected sessions. */
+export interface WaitingOnFollowSource {
+  id: string
+  follower: string
+  createdAt?: string
+  expiresAt?: string
+  selector: {
+    sessionIds?: readonly string[]
+    all?: boolean
+    cwdPrefix?: string
+    boardId?: string
+  }
+}
+
+/** A watch routed to a session: an external event source (a pull request, a
+ *  CI run, another session) that wakes `sessionId` when it fires. */
+export interface WaitingOnWatchSource {
+  id: string
+  /** The session the watch delivers to. */
+  sessionId: string
+  createdAt?: string
+  expiresAt?: string
+  /** What is watched. A `url` target links outside; a `session` target names
+   *  another session. An empty list (a wildcard subject) makes a broad entry. */
+  targets: ReadonlyArray<{ type: "url" | "session"; id: string; url?: string; label?: string }>
+}
+
+/** An active scheduled job whose action prompts a session. */
+export interface WaitingOnScheduleSource {
+  id: string
+  label?: string
+  /** The session prompted, when the job names one. */
+  sessionId?: string
+  /** An agent label resolved against the live sessions at read time, best
+   *  effort (the job itself resolves it at fire time). */
+  agent?: string
+  createdAt?: string
+  nextRunAt?: string
+}
+
+/** An approval record (only `pending`, unexpired, session-requested ones
+ *  count). */
+export interface WaitingOnApprovalSource {
+  id: string
+  title?: string
+  status: string
+  requestedBy: { sessionId: string } | { operator: true }
+  requestedAt?: string
+  expiresAt?: string
+}
+
+/** Injected providers, all optional. Each is called at most once per
+ *  {@link buildWaitingOnIndex} call. */
+export interface WaitingOnSources {
+  listFollows?: () => Iterable<WaitingOnFollowSource>
+  listWatches?: () => Iterable<WaitingOnWatchSource>
+  listScheduledPrompts?: () => Iterable<WaitingOnScheduleSource>
+  listHeldApprovals?: () => Iterable<WaitingOnApprovalSource>
+}
+
+/** The slice of a session row the index reads to name sessions and resolve
+ *  agent labels. A descriptor satisfies it. */
+export interface WaitingOnSessionInfo {
+  id: string
+  label?: string
+  operatorLabel?: string
+  status?: string
+  startedAt?: string
+  archived?: boolean
+}
+
+export interface WaitingOnContext {
+  /** Every known session, for names and agent-label resolution. */
+  sessions?: Iterable<WaitingOnSessionInfo>
+  /** Epoch ms, for approval expiry. Defaults to `Date.now()`. */
+  now?: number
+}
+
+export type WaitingOnIndex = ReadonlyMap<string, readonly SessionWaitRef[]>
+
+// ── Index over cross-session sources ──────────────────────────────────
+
+const iso = (v: string | undefined): string | undefined =>
+  v !== undefined && Number.isFinite(Date.parse(v)) ? v : undefined
+
+/** Group every cross-session source by the session it would wake. */
+export function buildWaitingOnIndex(sources: WaitingOnSources, ctx: WaitingOnContext = {}): Map<string, SessionWaitRef[]> {
+  const out = new Map<string, SessionWaitRef[]>()
+  const push = (sessionId: string, ref: SessionWaitRef): void => {
+    const list = out.get(sessionId)
+    if (list) list.push(ref)
+    else out.set(sessionId, [ref])
+  }
+
+  const infoById = new Map<string, WaitingOnSessionInfo>()
+  for (const s of ctx.sessions ?? []) infoById.set(s.id, s)
+  const sessionLabel = (id: string): string => {
+    const info = infoById.get(id)
+    return info?.label?.trim() || info?.operatorLabel?.trim() || id
+  }
+
+  if (sources.listFollows) {
+    for (const f of sources.listFollows()) {
+      const since = iso(f.createdAt)
+      const until = iso(f.expiresAt)
+      const ids = f.selector.sessionIds ?? []
+      for (const id of ids) {
+        push(f.follower, {
+          kind: "follow",
+          target: { type: "session", id },
+          label: `Session ${sessionLabel(id)}`,
+          ...(since ? { since } : {}),
+          ...(until ? { until } : {}),
+        })
+      }
+      const broad = f.selector.all
+        ? "All sessions"
+        : f.selector.cwdPrefix
+          ? `Sessions under ${f.selector.cwdPrefix}`
+          : f.selector.boardId
+            ? `Task board ${f.selector.boardId}`
+            : undefined
+      if (broad) push(f.follower, { kind: "follow", label: broad, ...(since ? { since } : {}) })
+    }
+  }
+
+  if (sources.listWatches) {
+    for (const w of sources.listWatches()) {
+      const since = iso(w.createdAt)
+      const until = iso(w.expiresAt)
+      if (w.targets.length === 0) {
+        push(w.sessionId, { kind: "watch", label: "External events", ...(since ? { since } : {}) })
+        continue
+      }
+      for (const t of w.targets) {
+        const label =
+          t.label ?? (t.type === "session" ? `Session ${sessionLabel(t.id)}` : t.id)
+        push(w.sessionId, {
+          kind: "watch",
+          target: { type: t.type, id: t.id, ...(t.url ? { url: t.url } : {}) },
+          label,
+          ...(since ? { since } : {}),
+          ...(until ? { until } : {}),
+        })
+      }
+    }
+  }
+
+  if (sources.listScheduledPrompts) {
+    let byAgent: Map<string, string> | undefined
+    const resolveAgent = (agent: string): string | undefined => {
+      if (!byAgent) byAgent = agentLabelIndex(infoById.values())
+      return byAgent.get(agent.trim().toLowerCase())
+    }
+    for (const j of sources.listScheduledPrompts()) {
+      const sessionId = j.sessionId ?? (j.agent ? resolveAgent(j.agent) : undefined)
+      if (!sessionId) continue
+      const since = iso(j.createdAt)
+      const until = iso(j.nextRunAt)
+      push(sessionId, {
+        kind: "schedule",
+        target: { type: "job", id: j.id },
+        label: j.label?.trim() || `Scheduled prompt ${j.id}`,
+        ...(since ? { since } : {}),
+        ...(until ? { until } : {}),
+      })
+    }
+  }
+
+  if (sources.listHeldApprovals) {
+    const nowMs = ctx.now ?? Date.now()
+    for (const a of sources.listHeldApprovals()) {
+      if (a.status !== "pending") continue
+      if (!("sessionId" in a.requestedBy)) continue
+      const exp = a.expiresAt === undefined ? undefined : Date.parse(a.expiresAt)
+      if (exp !== undefined && Number.isFinite(exp) && exp <= nowMs) continue
+      const since = iso(a.requestedAt)
+      const until = iso(a.expiresAt)
+      push(a.requestedBy.sessionId, {
+        kind: "approval",
+        target: { type: "approval", id: a.id },
+        label: a.title?.trim() || `Approval ${a.id}`,
+        ...(since ? { since } : {}),
+        ...(until ? { until } : {}),
+      })
+    }
+  }
+
+  return out
+}
+
+/** Agent label (lowercased) to the session a prompt would most likely reach:
+ *  the newest live one carrying it, else the newest unarchived one. Mirrors
+ *  the scheduler's fire-time rule closely enough for display. */
+function agentLabelIndex(sessions: Iterable<WaitingOnSessionInfo>): Map<string, string> {
+  const live = new Map<string, WaitingOnSessionInfo>()
+  const any = new Map<string, WaitingOnSessionInfo>()
+  const newer = (a: WaitingOnSessionInfo, b: WaitingOnSessionInfo | undefined): boolean =>
+    !b || (a.startedAt ?? "") > (b.startedAt ?? "") || ((a.startedAt ?? "") === (b.startedAt ?? "") && a.id > b.id)
+  for (const s of sessions) {
+    const isLive = s.status === "running" || s.status === "starting"
+    for (const raw of [s.label, s.operatorLabel]) {
+      const key = raw?.trim().toLowerCase()
+      if (!key) continue
+      if (isLive && newer(s, live.get(key))) live.set(key, s)
+      if (!s.archived && newer(s, any.get(key))) any.set(key, s)
+    }
+  }
+  const out = new Map<string, string>()
+  for (const [k, v] of any) out.set(k, v.id)
+  for (const [k, v] of live) out.set(k, v.id)
+  return out
+}
+
+// ── Per-row sources ───────────────────────────────────────────────────
+
+/** The fields of one row {@link rowWaitRefs} reads. A descriptor satisfies it. */
+export interface WaitingOnRowInput {
+  status?: string
+  backgroundTasks?: ReadonlyArray<{
+    taskId: string
+    status?: string
+    description?: string
+    taskKind?: string
+    startedAt?: string
+  }>
+  watcherDetails?: ReadonlyArray<{ watcherSessionId?: string; watcherLabel?: string; since?: string }>
+  blockedOn?: string
+  nextRestartAt?: string
+  nextTurnRetryAt?: string
+}
+
+/** Entries derivable from the row itself, plus the busy descendants the
+ *  registry already computed for `childrenBusy` (`busyDescendants`, with the
+ *  label to show for each). */
+export function rowWaitRefs(
+  row: WaitingOnRowInput,
+  busyDescendants: ReadonlyArray<{ id: string; label?: string }> = [],
+): SessionWaitRef[] {
+  const out: SessionWaitRef[] = []
+  for (const d of busyDescendants) {
+    out.push({ kind: "subagent", target: { type: "session", id: d.id }, label: `Sub-agent ${d.label?.trim() || d.id}` })
+  }
+  for (const t of row.backgroundTasks ?? []) {
+    if (t.status !== undefined && t.status !== "running" && t.status !== "paused") continue
+    const since = iso(t.startedAt)
+    out.push({
+      kind: "background-task",
+      target: { type: "task", id: t.taskId },
+      label: t.description?.trim() || t.taskKind?.trim() || `Background task ${t.taskId}`,
+      ...(since ? { since } : {}),
+    })
+  }
+  if (row.blockedOn === "inbox") out.push({ kind: "inbox", label: "Incoming messages" })
+  const restartAt = iso(row.nextRestartAt)
+  if (restartAt) out.push({ kind: "restart", label: "Scheduled restart", until: restartAt })
+  const retryAt = iso(row.nextTurnRetryAt)
+  if (retryAt) out.push({ kind: "restart", label: "Scheduled turn retry", until: retryAt })
+  for (const w of row.watcherDetails ?? []) {
+    const since = iso(w.since)
+    out.push({
+      kind: "supervisor",
+      ...(w.watcherSessionId ? { target: { type: "session" as const, id: w.watcherSessionId } } : {}),
+      label: `Watched by ${w.watcherLabel?.trim() || w.watcherSessionId || "a supervisor"}`,
+      ...(since ? { since } : {}),
+    })
+  }
+  return out
+}
+
+// ── Merge, order, cap ─────────────────────────────────────────────────
+
+/** Display order: what a reader most likely acts on first. */
+const KIND_ORDER: Readonly<Record<SessionWaitRef["kind"], number>> = {
+  approval: 0,
+  subagent: 1,
+  "background-task": 2,
+  watch: 3,
+  schedule: 4,
+  restart: 5,
+  follow: 6,
+  inbox: 7,
+  supervisor: 8,
+}
+
+const precise = (r: SessionWaitRef): boolean => r.target !== undefined || r.until !== undefined
+
+/** Total, deterministic order: kind, precise before broad, `since`, then the
+ *  target and label as tie-breakers. */
+export function compareWaitRefs(a: SessionWaitRef, b: SessionWaitRef): number {
+  return (
+    KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
+    Number(precise(b)) - Number(precise(a)) ||
+    (a.since ?? "").localeCompare(b.since ?? "") ||
+    (a.until ?? "").localeCompare(b.until ?? "") ||
+    (a.target?.type ?? "").localeCompare(b.target?.type ?? "") ||
+    (a.target?.id ?? "").localeCompare(b.target?.id ?? "") ||
+    (a.label ?? "").localeCompare(b.label ?? "")
+  )
+}
+
+/** Merge the index entries and the row entries for one session, sort them
+ *  and cap the list. `waitingOn` is undefined when there is nothing;
+ *  `more` counts what the cap dropped. */
+export function finalizeWaitingOn(
+  indexed: readonly SessionWaitRef[] | undefined,
+  row: readonly SessionWaitRef[],
+  cap: number = WAITING_ON_CAP,
+): { waitingOn?: SessionWaitRef[]; more: number } {
+  const all = [...(indexed ?? []), ...row]
+  if (all.length === 0) return { more: 0 }
+  all.sort(compareWaitRefs)
+  return { waitingOn: all.slice(0, cap), more: Math.max(0, all.length - cap) }
+}
