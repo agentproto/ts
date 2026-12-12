@@ -453,7 +453,7 @@ sub-batch resumes only the items still missing a result.
 The `claude` CLI loads its full MCP config (`~/.claude` + `.mcp.json` + skills), which
 often exceeds a provider's tool limit (e.g. **Groq: 128 max** →
 `400 'tools': maximum number of items is 128`). The proxy truncates `payload.tools` to
-the provider cap (`PROVIDER_MAX_TOOLS` in [`src/index.ts`](src/index.ts), currently
+the provider cap (`PROVIDER_MAX_TOOLS` in [`src/tools.ts`](src/tools.ts), currently
 `groq: 128`) **before** reshaping tools for the provider. Providers without a cap
 (moonshot, openrouter, zai, openai) are untouched. Use `?tools=` / `?notools=1` for finer control.
 

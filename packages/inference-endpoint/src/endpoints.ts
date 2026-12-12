@@ -26,7 +26,7 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | { [key:
 const FORBIDDEN_DEFAULT_REQUEST_FIELD_KEYS = new Set(['model', 'messages', 'stream', 'tools', 'input']);
 
 /** Arbitrary top-level OpenAI-compatible request fields, merged UNDER the
- *  client's own request (see index.ts's applyDefaultRequestFields) —
+ *  client's own request (see providers.ts's applyDefaultRequestFields) —
  *  everything from vLLM's `chat_template_kwargs` extension to a plain field
  *  like LM Studio's `reasoning_effort`. See README's "Adding an
  *  OpenAI-compatible upstream provider" section. */
@@ -61,7 +61,7 @@ export interface EndpointConfig {
 }
 
 /** `forge` is always the implicit `FORGE_BASE_URL`/`FORGE_API_KEY` endpoint
- *  (see index.ts) — a file entry may not reuse its id. */
+ *  (see providers.ts) — a file entry may not reuse its id. */
 const RESERVED_ENDPOINT_IDS = new Set(['forge']);
 
 export interface ParsedEndpointsResult {
@@ -237,7 +237,7 @@ let _endpointsCache: EndpointConfig[] | null = null;
 /** Cached, validated endpoint list — re-read from disk on first call after
  *  boot or after {@link resetConfiguredEndpointsCache}. A file-load error is
  *  logged once and treated as "no endpoints configured" (fail-soft), mirroring
- *  index.ts's getLocalPacks(). */
+ *  routing.ts's getLocalPacks(). */
 export function getConfiguredEndpoints(): EndpointConfig[] {
   if (_endpointsCache !== null) return _endpointsCache;
   const { endpoints, errors, path } = readEndpointsFromDisk();
@@ -255,7 +255,7 @@ export function resetConfiguredEndpointsCache(): void {
 
 /** A resolved OpenAI-compatible upstream — host/port/protocol/path-prefix
  *  parsed from a base URL. Shared shape for forge, nebius, and every
- *  file-configured endpoint (see index.ts's ConfigurableProviderSpec). */
+ *  file-configured endpoint (see providers.ts's ConfigurableProviderSpec). */
 export interface ConfigurableUpstream {
   hostname: string;
   port: number;
