@@ -403,6 +403,13 @@ jobs:
           node --test scripts/check-aip-refs.test.mjs
           node scripts/check-aip-refs.mjs --source .canonical-specs
 
+      # Code references cited in AGENTS.md and the agent recipes must resolve
+      # (path exists, `#Symbol` present, no line numbers).
+      - name: Check AGENTS.md references
+        run: |
+          node --test scripts/check-agents-refs.test.mjs
+          node scripts/check-agents-refs.mjs
+
       # Guard the e2b workstation template's derived artifacts: the generated
       # TS module, e2b.template.toml build args, marked doc blocks, and the
       # sandbox-e2b package.json description must all match

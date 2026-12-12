@@ -24,6 +24,7 @@
     "scaffold-aip": "node scripts/scaffold-aip.mjs",
     "check:spec-drift": "node scripts/check-spec-drift.mjs",
     "check:private-names": "node scripts/check-private-names.mjs",
+    "check:agents-refs": "node scripts/check-agents-refs.mjs",
     "status": "node scripts/gen-status.mjs",
     "docs:spec-packages": "node scripts/gen-spec-packages-doc.mjs",
     "catalog:sync-native": "node scripts/catalog-sync/run-all.mjs",
