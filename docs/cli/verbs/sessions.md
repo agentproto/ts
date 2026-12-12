@@ -140,6 +140,13 @@ PIN ID         KIND       WORKSPACE  STATUS    AGE       COMMAND
     ses_ghi56  agent-cli  my-proj    exited    1h        claude --print …
 ```
 
+For a live session the `STATUS` column adds a presence badge and, where it
+applies, a word: `◐` with a `waits: <label> +N` suffix for a session with
+passive waits, `?` and `idle-awaiting` for an idle session flagged as awaiting
+input, `◌` and `bg-unwatched` for pending background tasks with no wake-up
+path, and `stalled` for a silent turn. The table ends with a totals line
+(for example `3 sessions · 2 working · 1 idle`).
+
 ### Narrowing a long list
 
 On a busy daemon most rows are noise (review lanes, workflow stages, finished
