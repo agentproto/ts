@@ -536,6 +536,9 @@ export interface MaintainConfig {
   reviewPreset?: string
   /** Default report target when the caller gives none. */
   notify?: MaintainNotifyConfig
+  /** Most maintain runs (one per repo) executing at once; the rest wait
+   *  `queued`. Default `DEFAULT_MAINTAIN_CONCURRENCY` (config-schema.ts). */
+  concurrency?: number
 }
 
 /**

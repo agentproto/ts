@@ -13363,6 +13363,10 @@ export function createSessionsRegistry(opts?: {
         if (opts.onlyIds && !opts.onlyIds.has(id)) continue
         const st = rt.desc.status
         if (st === "running" || st === "starting") continue // never GC a live session
+        // Already archived: re-archiving is a no-op that still ran every
+        // retire listener, once per row, on every pass (thousands of rows on
+        // a long-lived daemon), so the pass grew with the archive itself.
+        if (!opts.forget && rt.desc.archived === true) continue
         if (cutoff !== undefined) {
           const tsStr = rt.desc.endedAt ?? rt.desc.startedAt
           const ts = tsStr ? Date.parse(tsStr) : Number.NaN

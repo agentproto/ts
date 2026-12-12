@@ -1026,3 +1026,140 @@ describe("AIP-58 §6 Journal — retry carries the original run's workspace", ()
     expect(retried.status).toBe("failed")
   })
 })
+
+describe("resumeOnRestart: a run interrupted by a daemon restart is retried at boot", () => {
+  const runners = makeRunnerTracker()
+  const createWorkflowRunner = runners.create
+  let tmpDir: string
+  let persistPath: string
+  let runsRoot: string
+
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "workflow-resume-"))
+    persistPath = join(tmpDir, "workflow-runs.json")
+    runsRoot = join(tmpDir, "runs")
+  })
+
+  afterEach(async () => {
+    await runners.drain()
+    rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  })
+
+  /** fetch -> parse -> draft -> polish -> save where `draft`'s FIRST call
+   *  never settles: the daemon dies while the run sits on it. */
+  function makeInterruptedWorkflow() {
+    const wf = makeFiveStepWorkflow()
+    let draftCalls = 0
+    const draftTool = defineTool({
+      id: "demo.draft",
+      description: "n -> n+1, hangs once",
+      inputSchema: z.object({ n: z.number() }),
+      outputSchema: z.object({ n: z.number() }),
+    })
+    const draftDriver = defineDriver({
+      id: "demo.draft-hang-driver",
+      name: "demo.draft",
+      description: "n -> n+1, hangs once",
+      kind: "builtin",
+      implements: [{ tool: "demo.draft", version: "0.1.0" }],
+      implementations: [
+        implementTool(draftTool, async ({ input }) => {
+          draftCalls++
+          if (draftCalls === 1) await new Promise(() => {})
+          return { n: input.n + 1 }
+        }),
+      ],
+    })
+    const candidates = wf.candidates.map(d => (d.id === "demo.draft-driver" ? draftDriver : d))
+    return { wf, tools: { ...wf.tools, "demo.draft": draftTool }, candidates, draftCalls: () => draftCalls }
+  }
+
+  async function interruptedRun(resumeOnRestart: boolean) {
+    const fx = makeInterruptedWorkflow()
+    const path = join(tmpDir, "WORKFLOW.md")
+    writeFileSync(path, fx.wf.manifest, "utf8")
+    const compile = (handle: Parameters<typeof compileWorkflow>[0]) => ({
+      ...compileWorkflow(handle, { tools: fx.tools, candidates: fx.candidates }),
+      ...(resumeOnRestart ? { resumeOnRestart: true } : {}),
+    })
+    const runnerA = createWorkflowRunner({
+      registry: makeMockRegistry(),
+      sessionEvents: createSessionEventBus(),
+      resolveAgentAdapter: makeMockAdapter(),
+      persist: true,
+      persistPath,
+      runsRoot,
+      compileWorkflow: compile,
+    })
+    const original = await runnerA.startFromFile({ path, input: { n: 1 } })
+    expect(original.resumeOnRestart).toBe(resumeOnRestart ? true : undefined)
+    for (let i = 0; i < 200 && fx.draftCalls() === 0; i++) await new Promise(res => setTimeout(res, 5))
+    expect(fx.draftCalls()).toBe(1)
+    // The daemon dies here: what is on disk says `running`, parked on draft.
+    await runnerA.flush()
+    await runnerA.dispose()
+    return { fx, compile, originalRunId: original.runId }
+  }
+
+  function restart(compile: (handle: Parameters<typeof compileWorkflow>[0]) => ReturnType<typeof compileWorkflow>, extra: Partial<Parameters<typeof createUntrackedRunner>[0]> = {}) {
+    return createWorkflowRunner({
+      registry: makeMockRegistry(),
+      sessionEvents: createSessionEventBus(),
+      resolveAgentAdapter: makeMockAdapter(),
+      persist: true,
+      persistPath,
+      runsRoot,
+      compileWorkflow: compile,
+      resumeInterruptedDelayMs: 0,
+      ...extra,
+    })
+  }
+
+  async function waitForRetryOf(runner: TestRunner, runId: string): Promise<WorkflowRun | undefined> {
+    for (let i = 0; i < 200; i++) {
+      const r = runner.list().find(x => x.retryOf === runId)
+      if (r) return r
+      await new Promise(res => setTimeout(res, 10))
+    }
+    return undefined
+  }
+
+  it("retries the interrupted run: completed steps replay from the journal, the interrupted one onward runs again", async () => {
+    const { fx, compile, originalRunId } = await interruptedRun(true)
+    const runnerB = restart(compile)
+    expect(runnerB.status(originalRunId)).toMatchObject({ status: "failed", errorCode: "host-interrupted", error: "interrupted by daemon restart" })
+
+    const resumed = await waitForRetryOf(runnerB, originalRunId)
+    expect(resumed).toBeDefined()
+    expect(resumed!.resumeOnRestart).toBe(true)
+    const done = await waitTerminal(runnerB, resumed!.runId)
+    expect(done?.status).toBe("done")
+    expect(done?.output).toEqual({ n: 6 })
+    // fetch/parse ran once, before the restart; draft runs again for real.
+    expect(fx.wf.steps.fetch.calls()).toBe(1)
+    expect(fx.wf.steps.parse.calls()).toBe(1)
+    expect(fx.draftCalls()).toBe(2)
+    const byLabel = new Map(done!.stages[0]!.steps.map(s => [s.label, s]))
+    expect(byLabel.get("fetch")).toMatchObject({ status: "done", cached: true })
+    expect(byLabel.get("draft")?.cached).toBeUndefined()
+  })
+
+  it("leaves a run of a workflow without resumeOnRestart failed", async () => {
+    const { compile, originalRunId } = await interruptedRun(false)
+    const runnerB = restart(compile)
+    expect(runnerB.status(originalRunId)?.errorCode).toBe("host-interrupted")
+    expect(await waitForRetryOf(runnerB, originalRunId)).toBeUndefined()
+  })
+
+  it("stops after maxAutoResumes interrupted runs in a row", async () => {
+    const { compile, originalRunId } = await interruptedRun(true)
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const runnerB = restart(compile, { maxAutoResumes: 0 })
+      expect(await waitForRetryOf(runnerB, originalRunId)).toBeUndefined()
+      expect(warn.mock.calls.some(c => String(c[0]).includes(`not resuming ${originalRunId}`))).toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})

@@ -292,6 +292,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "session_follow",
   "session_follows",
   "session_gc",
+  "session_gc_status",
   "session_handoff",
   "session_judge_jev",
   "session_labels",

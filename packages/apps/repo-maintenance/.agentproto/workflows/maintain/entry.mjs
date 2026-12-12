@@ -183,6 +183,33 @@ function runHealthSummary(h) {
 const describeModel = x =>
   `model ${x.model ?? "(agent default)"}, adapter ${x.adapter ?? "(agent default)"}, profile ${x.profile ?? "(ambient credential)"}`
 
+const SHADOW_SOURCE_LABEL = {
+  workspace: "the repo's agentproto.json `models`",
+  daemon: "the daemon config `models`",
+}
+
+/** Report lines for a requested `reviewPreset` that a repo or daemon pin
+ *  masked (the `modelRoles` step's `presetShadowed`): role, the model kept,
+ *  where it came from, and what the preset would have used. No lines when
+ *  the preset applied everywhere (or none was asked for). */
+export function presetShadowedLines(modelRoles) {
+  const shadowed = Array.isArray(modelRoles?.presetShadowed) ? modelRoles.presetShadowed : []
+  if (shadowed.length === 0) return []
+  const lines = [
+    `**Reviewer preset \`${shadowed[0].preset}\` masked for ${shadowed.length} role(s)** by a pinned model ` +
+      "(a pin wins over a preset; override per run with `reviewModelSmall`/`reviewModelLarge`, `maintain_run` `models`, " +
+      "or `agentproto maintain --review-model-small/--review-model-large`):",
+  ]
+  for (const x of shadowed) {
+    lines.push(
+      `- \`${x.role}\`: kept \`${x.model}\`${x.profile ? ` (profile \`${x.profile}\`)` : ""} from ` +
+        `${SHADOW_SOURCE_LABEL[x.source] ?? x.source} (source \`${x.source}\`), not the preset's \`${x.presetModel}\``,
+    )
+  }
+  lines.push("")
+  return lines
+}
+
 /** The loud report header of a failed run (no lines for a healthy one). */
 export function runHealthLines(health) {
   if (!health?.failed) return []
@@ -1188,6 +1215,83 @@ export function collectCandidateVerdicts(reviewCandidates, branchGcVerifyResult)
   return out
 }
 
+/**
+ * A step that must not stop the whole run (a refused `ls-remote origin`, a
+ * repo with no resolvable base): the tool call runs as the only item of a
+ * map with `onError: "collect"`, and this transform turns its outcome back
+ * into the tool's own value. A throw becomes `{ failed: true, error }`; no
+ * item at all (the step was skipped because the plan it needs failed)
+ * becomes `{ skipped: true, reason }`. Either way the report lists it.
+ */
+export function tolerantOutcome(fan, skippedReason) {
+  const first = Array.isArray(fan?.results) ? fan.results[0] : undefined
+  if (!first) return { skipped: true, reason: skippedReason }
+  if (first.status === "fulfilled") return first.value
+  const raw = first.status === "rejected" ? first.error : first.reason
+  return { failed: true, error: String(raw ?? "unknown error").slice(0, 800) }
+}
+
+/** One tolerant call: the tool as the only item of a collecting map over `over`. */
+function tolerantToolStep(id, tool, inputs, over) {
+  return {
+    id: `${id}Try`,
+    kind: "map",
+    over,
+    parallelism: 1,
+    onError: "collect",
+    steps: [{ id: `${id}Call`, kind: "tool", tool, inputs }],
+  }
+}
+
+/** Plan outcome every later step reads: the repo root (the branch plan's,
+ *  else the checkpoint plan's, else the input) and which follow-up calls
+ *  run. A failed plan skips its own verify/apply, never the other parts. */
+export function gcPlanStatus(b) {
+  const bg = b.steps.branchGcPlan
+  const ck = b.steps.checkpointGcPlan
+  const branchOk = !!bg && !bg.failed && !bg.skipped
+  const checkpointOk = !!ck && !ck.failed && !ck.skipped
+  return {
+    repoRoot: bg?.plan?.repoRoot ?? ck?.plan?.repoRoot ?? b.input?.repoRoot,
+    branchTargets: branchOk ? [true] : [],
+    checkpointTargets: checkpointOk ? [true] : [],
+  }
+}
+
+const TOLERANT_PARTS = [
+  { step: "branchGcPlan", label: "branch gc plan", tool: "branch_gc", consequence: "no branch review, verify or apply this run" },
+  { step: "checkpointGcPlan", label: "sandbox checkpoint plan", tool: "sandbox_checkpoint_gc", consequence: "no checkpoint apply this run" },
+  { step: "branchGcVerify", label: "branch gc verify", tool: "branch_gc", consequence: "review gaps unknown" },
+  { step: "branchGcApply", label: "branch gc apply", tool: "branch_gc", consequence: "no branch deleted" },
+  { step: "checkpointGcApply", label: "sandbox checkpoint apply", tool: "sandbox_checkpoint_gc", consequence: "no checkpoint ref deleted" },
+]
+
+/** Every part of the run that failed (with the tool's error) or was skipped
+ *  because a plan it needs failed. Empty on a clean run. */
+export function partFailures(b) {
+  const out = []
+  for (const part of TOLERANT_PARTS) {
+    const v = b.steps?.[part.step]
+    if (v?.failed) out.push({ step: part.step, label: part.label, tool: part.tool, status: "failed", error: v.error, consequence: part.consequence })
+    else if (v?.skipped) out.push({ step: part.step, label: part.label, tool: part.tool, status: "skipped", error: v.reason })
+  }
+  return out
+}
+
+function partFailureLines(failures) {
+  if (failures.length === 0) return []
+  const lines = ["## Partial failures", ""]
+  for (const f of failures) {
+    lines.push(
+      f.status === "failed"
+        ? `- **${f.label}** (\`${f.tool}\`) failed: ${f.error} - ${f.consequence}`
+        : `- ${f.label} skipped: ${f.error}`,
+    )
+  }
+  lines.push("", "The other parts ran; the sections below cover what they did.", "")
+  return lines
+}
+
 export function buildReport(b) {
   const wtPlan = b.steps.worktreeGcPlan
   const bgPlan = b.steps.branchGcPlan
@@ -1224,8 +1328,12 @@ export function buildReport(b) {
   lines.push(`# Repo maintenance — ${plan?.repoName ?? plan?.repoRoot ?? "unknown repo"}`)
   lines.push("")
   lines.push(...runHealthLines(b.steps.runHealth))
-  lines.push(`Base \`${plan?.base ?? "?"}\` @ \`${(plan?.baseSha ?? "").slice(0, 10)}\`${plan?.anchor ? ` (anchor \`${plan.anchor.slice(0, 10)}\`)` : ""}`)
-  lines.push("")
+  lines.push(...partFailureLines(partFailures(b)))
+  lines.push(...presetShadowedLines(b.steps.modelRoles))
+  if (plan) {
+    lines.push(`Base \`${plan.base ?? "?"}\` @ \`${(plan.baseSha ?? "").slice(0, 10)}\`${plan.anchor ? ` (anchor \`${plan.anchor.slice(0, 10)}\`)` : ""}`)
+    lines.push("")
+  }
   lines.push("## Worktrees")
   const wt = summarizeWorktreePlan(wtPlan)
   // The plan step is always a dry run; the header names the apply when one ran.
@@ -1242,6 +1350,10 @@ export function buildReport(b) {
   lines.push(`- reclaim=${wt.byClass.reclaim} salvage=${wt.byClass.salvage} hold=${wt.byClass.hold}`)
   lines.push("")
   lines.push("## Branches")
+  if (bgPlan?.failed) lines.push(`- skipped: \`branch_gc\` failed (${bgPlan.error})`)
+  if (plan?.remoteFreshness && plan.remoteFreshness.fresh === false) {
+    lines.push(`- every remote ref held (\`stale-remote-refs\`): ${plan.remoteFreshness.reason ?? "remote-tracking refs are stale"}`)
+  }
   // A local branch and its remote twin are ONE branch with two refs: headline
   // distinct names, then the per-kind ref counts.
   const distinct = distinctBranchCounts(bgPlan)
@@ -1262,8 +1374,12 @@ export function buildReport(b) {
   lines.push("## Sandbox checkpoints")
   const ckPlan = b.steps.checkpointGcPlan
   const ckSummary = ckPlan?.summary
-  lines.push(`- ${ckSummary?.total ?? 0} \`agentproto-checkpoint/*\` ref(s) classified`)
-  lines.push(`- safe=${ckSummary?.safe ?? 0} keep=${ckSummary?.keep ?? 0} unknown=${ckSummary?.unknown ?? 0}`)
+  if (ckPlan?.failed) {
+    lines.push(`- skipped: \`sandbox_checkpoint_gc\` failed (${ckPlan.error})`)
+  } else {
+    lines.push(`- ${ckSummary?.total ?? 0} \`agentproto-checkpoint/*\` ref(s) classified`)
+    lines.push(`- safe=${ckSummary?.safe ?? 0} keep=${ckSummary?.keep ?? 0} unknown=${ckSummary?.unknown ?? 0}`)
+  }
   if (ckPlan?.plan?.prCheckAvailable === false) {
     lines.push(`- PR check unavailable (${ckPlan.plan.prCheckReason ?? "unknown"}) — content tiers still applied`)
   }
@@ -1518,6 +1634,10 @@ export default {
     "(reclaim-only) worktree/branch gc, and report — plus an operator " +
     "notification when `notify` is set.",
   version: "0.1.0",
+  // A run a daemon restart interrupts is retried at the next boot: every plan
+  // step is a dry run, reviews only record verdicts, and every apply step
+  // re-classifies each entry right before touching it.
+  resumeOnRestart: true,
   inputs: {
     repoRoot: { type: "string", description: "Absolute path to the git repo. Wins over `workspaceSlug`." },
     workspaceSlug: { type: "string", description: "Workspace slug. The active workspace when both are omitted." },
@@ -1527,6 +1647,8 @@ export default {
     reviewModelSmall: { type: "string", description: `Model for a review candidate with residualFileCount <= 3. Default: the \`${ROLE_REVIEW_SMALL}\` model role (repo agentproto.json \`models\` > daemon config \`models\` > built-in).` },
     reviewPreset: { type: "string", description: "Model role preset for this run (opus, sonnet, haiku, go-free, free-sonnet — see `model_roles`). Default: the daemon's `modelRolePreset`, else the built-in roles. `reviewModelSmall`/`reviewModelLarge` still win." },
     reviewModelLarge: { type: "string", description: `Model for a review candidate with residualFileCount > 3, and the retry reviewer. Default: the \`${ROLE_REVIEW_LARGE}\` model role (repo agentproto.json \`models\` > daemon config \`models\` > built-in).` },
+    reviewProfileSmall: { type: "string", description: "Named auth profile for the `reviewModelSmall` reviewer (its spawn's `access.profileRef`). Ignored without `reviewModelSmall`." },
+    reviewProfileLarge: { type: "string", description: "Named auth profile for the `reviewModelLarge` reviewer and the retry reviewer. Ignored without `reviewModelLarge`." },
     maxReviews: { type: "number", description: `Most review candidates to review this run — newest tip first, then the larger residual. The rest are reported as not reviewed this run; tips with a stored verdict are not reviewed again (except the one-time \`rereviewUncited\` re-reviews, which count against this cap and come after every unreviewed tip), so daily runs walk the backlog. Default ${DEFAULT_MAX_REVIEWS}.`, default: DEFAULT_MAX_REVIEWS },
     rereviewUncited: { type: "boolean", description: "Re-review, once per tip, a tip whose stored verdict says superseded (triage and gate), agreed, cites no PR (no `landedIn`, no `#N` in gate.reason/evidence) and sits under branch_gc's line-coverage guard: the verified-pr pass cannot reclaim it without a cited PR. The reviewer is asked to find and cite the merged PR that landed the work, or change the verdict. Re-reviews count against `maxReviews` and are queued after every unreviewed tip (newest first). A tip whose stored verdict already replaced an earlier one (`revision` in the store) is never picked, so a re-review that again cites no PR is not repeated. Off when `requireOperatorBelowGuard` is true. Default true.", default: true },
     maxEmptyTurnShare: { type: "number", description: `Mark the run \`failed\` (not \`done\`) when more than this share (0..1) of the reviewer turns it started end with an empty turn, commonly an auth failure or an invalid model id. The report then names the model role, model, adapter and profile. Default ${DEFAULT_MAX_EMPTY_TURN_SHARE}.`, default: DEFAULT_MAX_EMPTY_TURN_SHARE },
@@ -1556,9 +1678,11 @@ export default {
         workspaceSlug: "$input.workspaceSlug",
         roles: [ROLE_REVIEW_SMALL, ROLE_REVIEW_LARGE],
         preset: "$input.reviewPreset",
+        // `{ model, profile }`: model_roles drops an entry with no model, so
+        // a profile alone never overrides anything.
         inputs: {
-          [ROLE_REVIEW_SMALL]: "$input.reviewModelSmall",
-          [ROLE_REVIEW_LARGE]: "$input.reviewModelLarge",
+          [ROLE_REVIEW_SMALL]: { model: "$input.reviewModelSmall", profile: "$input.reviewProfileSmall" },
+          [ROLE_REVIEW_LARGE]: { model: "$input.reviewModelLarge", profile: "$input.reviewProfileLarge" },
         },
       },
     },
@@ -1573,21 +1697,45 @@ export default {
       inputs: { repoRoot: "$input.repoRoot", workspaceSlug: "$input.workspaceSlug", apply: false, wait: true },
     },
     {
-      id: "branchGcPlan",
-      kind: "tool",
-      tool: "branch_gc",
-      // `full: true`: the review queue reads every entry with its reviewer
-      // fields (coverage, residualFiles, lineCoverage, cherry), which the
-      // tool's compact, paged default leaves out.
-      inputs: { repoRoot: "$input.repoRoot", workspaceSlug: "$input.workspaceSlug", apply: false, includeReviewed: false, full: true },
+      // The one item of each tolerant plan map below: a failed branch or
+      // checkpoint plan must not stop the worktree gc or the report.
+      id: "planTargets",
+      kind: "transform",
+      compute: () => [true],
     },
+    // `full: true`: the review queue reads every entry with its reviewer
+    // fields (coverage, residualFiles, lineCoverage, cherry), which the
+    // tool's compact, paged default leaves out. No `base`: branch_gc takes
+    // the remote's default branch (`origin/HEAD`) and fails with a clear
+    // `no base` reason, reported, when a repo has none.
+    tolerantToolStep(
+      "branchGcPlan",
+      "branch_gc",
+      { repoRoot: "$input.repoRoot", workspaceSlug: "$input.workspaceSlug", apply: false, includeReviewed: false, full: true },
+      "$steps.planTargets",
+    ),
+    {
+      id: "branchGcPlan",
+      kind: "transform",
+      compute: b => tolerantOutcome(b.steps.branchGcPlanTry),
+    },
+    // Always a dry run: the plan classifies the stale
+    // `agentproto-checkpoint/*` refs; only checkpointGcApply deletes.
+    tolerantToolStep(
+      "checkpointGcPlan",
+      "sandbox_checkpoint_gc",
+      { repoRoot: "$input.repoRoot", workspaceSlug: "$input.workspaceSlug", apply: false, wait: true },
+      "$steps.planTargets",
+    ),
     {
       id: "checkpointGcPlan",
-      kind: "tool",
-      tool: "sandbox_checkpoint_gc",
-      // Always a dry run: the plan classifies the stale
-      // `agentproto-checkpoint/*` refs; only checkpointGcApply deletes.
-      inputs: { repoRoot: "$input.repoRoot", workspaceSlug: "$input.workspaceSlug", apply: false, wait: true },
+      kind: "transform",
+      compute: b => tolerantOutcome(b.steps.checkpointGcPlanTry),
+    },
+    {
+      id: "gcPlanStatus",
+      kind: "transform",
+      compute: b => gcPlanStatus(b),
     },
     {
       id: "reviewQueue",
@@ -1730,16 +1878,19 @@ export default {
       id: "reviewCleanup",
       kind: "tool",
       tool: "branch_gc_review_worktree",
-      inputs: { repoRoot: "$steps.branchGcPlan.plan.repoRoot", action: "remove", paths: "$steps.reviewWorktreePaths" },
+      inputs: { repoRoot: "$steps.gcPlanStatus.repoRoot", workspaceSlug: "$input.workspaceSlug", action: "remove", paths: "$steps.reviewWorktreePaths" },
     },
+    // `full: true`: same reason as branchGcPlan. Skipped when that plan failed.
+    tolerantToolStep(
+      "branchGcVerify",
+      "branch_gc",
+      { repoRoot: "$input.repoRoot", workspaceSlug: "$input.workspaceSlug", apply: false, includeReviewed: false, full: true },
+      "$steps.gcPlanStatus.branchTargets",
+    ),
     {
       id: "branchGcVerify",
-      kind: "tool",
-      tool: "branch_gc",
-      // `full: true`: the review queue reads every entry with its reviewer
-      // fields (coverage, residualFiles, lineCoverage, cherry), which the
-      // tool's compact, paged default leaves out.
-      inputs: { repoRoot: "$input.repoRoot", workspaceSlug: "$input.workspaceSlug", apply: false, includeReviewed: false, full: true },
+      kind: "transform",
+      compute: b => tolerantOutcome(b.steps.branchGcVerifyTry, "the branch gc plan failed"),
     },
     {
       // Report-only next action for every salvage verdict (after review, so
@@ -1807,11 +1958,13 @@ export default {
         wait: true,
       },
     },
-    {
-      id: "branchGcApply",
-      kind: "tool",
-      tool: "branch_gc",
-      inputs: {
+    // Skipped when the branch plan failed. branch_gc re-plans on apply and
+    // re-classifies every entry right before deleting it, so a plan replayed
+    // by a resumed run (resumeOnRestart) never deletes from stale state.
+    tolerantToolStep(
+      "branchGcApply",
+      "branch_gc",
+      {
         repoRoot: "$input.repoRoot",
         workspaceSlug: "$input.workspaceSlug",
         apply: "$input.applyMerged",
@@ -1821,26 +1974,44 @@ export default {
         // The whole result: it is the run output's `branchGcApply`.
         full: true,
       },
-    },
+      "$steps.gcPlanStatus.branchTargets",
+    ),
     {
-      id: "checkpointGcApply",
-      kind: "tool",
-      tool: "sandbox_checkpoint_gc",
-      // Gated exactly like the other apply steps: false ⇒ the tool plans
-      // again (a dry run), true ⇒ the engine re-plans and deletes only the
-      // refs it re-classifies `safe` immediately before each delete.
-      inputs: {
+      id: "branchGcApply",
+      kind: "transform",
+      compute: b => tolerantOutcome(b.steps.branchGcApplyTry, "the branch gc plan failed"),
+    },
+    // Gated exactly like the other apply steps: false ⇒ the tool plans
+    // again (a dry run), true ⇒ the engine re-plans and deletes only the
+    // refs it re-classifies `safe` immediately before each delete. Skipped
+    // when the checkpoint plan failed.
+    tolerantToolStep(
+      "checkpointGcApply",
+      "sandbox_checkpoint_gc",
+      {
         repoRoot: "$input.repoRoot",
         workspaceSlug: "$input.workspaceSlug",
         apply: "$input.applyMerged",
         wait: true,
       },
+      "$steps.gcPlanStatus.checkpointTargets",
+    ),
+    {
+      id: "checkpointGcApply",
+      kind: "transform",
+      compute: b => tolerantOutcome(b.steps.checkpointGcApplyTry, "the sandbox checkpoint plan failed"),
     },
     {
       // Probe + share of empty reviewer turns: decides whether the run is `failed`.
       id: "runHealth",
       kind: "transform",
       compute: b => computeRunHealth(b),
+    },
+    {
+      // Parts that failed or were skipped, for the report and the run output.
+      id: "partFailures",
+      kind: "transform",
+      compute: b => partFailures(b),
     },
     {
       id: "report",
@@ -1905,8 +2076,9 @@ export default {
         const byClass = b.steps.branchGcPlan?.summary?.byClass ?? {}
         const hasReclaimable = Object.values(byClass).some(c => (c?.reclaim ?? 0) > 0)
         const hasReviewCandidates = (b.steps.reviewCandidates ?? []).length > 0
-        // A failed run is always worth an alert (its report says FAILED).
-        return hasReclaimable || hasReviewCandidates || b.steps.runHealth?.failed === true
+        // A failed run is always worth an alert (its report says FAILED), and
+        // so is a part that failed or was skipped (the report lists it).
+        return hasReclaimable || hasReviewCandidates || b.steps.runHealth?.failed === true || partFailures(b).length > 0
       },
     },
     {
@@ -2006,7 +2178,7 @@ export default {
       id: "reviewWorktreesFinally",
       kind: "tool",
       tool: "branch_gc_review_worktree",
-      inputs: { repoRoot: "$steps.branchGcPlan.plan.repoRoot", action: "remove", paths: "$steps.reviewWorktreePaths" },
+      inputs: { repoRoot: "$steps.gcPlanStatus.repoRoot", workspaceSlug: "$input.workspaceSlug", action: "remove", paths: "$steps.reviewWorktreePaths" },
     },
   ],
   result: {
@@ -2022,5 +2194,6 @@ export default {
     branchGcApply: "$steps.branchGcApply",
     worktreeGcApply: "$steps.worktreeGcApply",
     checkpointGcApply: "$steps.checkpointGcApply",
+    failures: "$steps.partFailures",
   },
 }

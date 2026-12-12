@@ -18,8 +18,8 @@
  *    trigger execution without an explicit `decision: "update"` (dedicated
  *    test below).
  *  - The plan differs by build.source: `tarball` → `npm i -g` + a clean
- *    daemon restart; `workspace` → open a terminal with pre-filled git/rebuild
- *    commands and a risk note (never run silently).
+ *    daemon restart; `workspace` → a terminal running an absolute-path,
+ *    `&&`-chained pull/rebuild/restart line (only after Update now).
  */
 
 import { compareVersions, type ReleaseBuildSource } from "@agentproto/runtime/release-check"
@@ -114,8 +114,13 @@ export type UpdatePlan =
     }
   | {
       kind: "workspace"
-      /** Pre-filled commands for a user-run terminal (git pull + rebuild +
-       *  restart). NOT executed by us — the user presses Enter. */
+      /** Repo root derived from the daemon's own entry file (`/health.entry`),
+       *  or null when it can't be derived (then `commands` is empty). */
+      root: string | null
+      /** ONE shell line: absolute `cd`, pull, rebuild, restart, chained with
+       *  `&&` so a failed step stops the chain (never a restart after a failed
+       *  pull). Empty when `root` is null. Run in a visible terminal after the
+       *  explicit Update-now click. */
       commands: string[]
       /** Why the user must review this: it touches the working tree and
        *  restarts the daemon for every client. */
@@ -124,12 +129,34 @@ export type UpdatePlan =
       label: string
     }
 
+/** Repo root of a workspace build from the daemon's entry file
+ *  (`<root>/packages/cli/dist/<file>`), or null when the entry is absent or
+ *  doesn't look like a workspace build. Handles `\` separators. */
+export function workspaceRootFromEntry(entry: string | null | undefined): string | null {
+  if (!entry) return null
+  const m = /^(.+?)[\\/]packages[\\/]cli[\\/]dist[\\/][^\\/]+$/.exec(entry)
+  return m?.[1] ?? null
+}
+
+/** Quote a path for a shell line: bare when safe, double quotes for Windows
+ *  paths, POSIX single quotes otherwise. */
+export function quotePath(p: string): string {
+  if (/^[\w@%+=:,./-]+$/.test(p)) return p
+  if (/^[A-Za-z]:|\\/.test(p)) return `"${p.replace(/"/g, '""')}"`
+  return `'${p.replace(/'/g, `'\\''`)}'`
+}
+
 /**
  * The Update-now plan for a build source + version. Pure data: callers are
- * responsible for never executing a `tarball` plan without the explicit
- * decision gate (see decideUpdateFlow below).
+ * responsible for never executing a plan without the explicit decision gate
+ * (see decideUpdateFlow below). `entry` is the daemon's `/health.entry`, used
+ * to derive absolute workspace paths (never relative to the terminal cwd).
  */
-export function buildUpdatePlan(target: UpdateTarget, latest: string): UpdatePlan {
+export function buildUpdatePlan(
+  target: UpdateTarget,
+  latest: string,
+  entry?: string | null,
+): UpdatePlan {
   if (target === "tarball") {
     return {
       kind: "tarball",
@@ -137,18 +164,25 @@ export function buildUpdatePlan(target: UpdateTarget, latest: string): UpdatePla
       restartCommand: "agentproto daemon restart",
     }
   }
+  const root = workspaceRootFromEntry(entry)
+  const riskNote =
+    "This touches the local agentproto working tree and restarts the daemon " +
+    "for every connected client. Each step runs only if the previous one succeeded."
+  const label = "agentproto: update (workspace rebuild)"
+  if (!root || !entry) return { kind: "workspace", root: null, commands: [], riskNote, label }
   return {
     kind: "workspace",
-    label: "agentproto: update (workspace rebuild)",
+    root,
+    label,
     commands: [
-      "git -C projects/agentproto/ts pull",
-      "pnpm --filter @agentproto/cli build",
-      "agentproto daemon restart",
+      [
+        `cd ${quotePath(root)}`,
+        "git pull --ff-only",
+        "pnpm --filter @agentproto/cli build",
+        `node ${quotePath(entry)} daemon restart`,
+      ].join(" && "),
     ],
-    riskNote:
-      "This touches the local agentproto working tree and restarts the daemon " +
-      "for every connected client. Review the commands; press Enter to run " +
-      "them yourself.",
+    riskNote,
   }
 }
 
@@ -171,10 +205,11 @@ export function decideUpdateFlow(
   nowMs: number,
   ttlMs: number,
   target: UpdateTarget,
+  entry?: string | null,
 ): UpdateFlow {
   switch (decision) {
     case "update":
-      return { snooze: null, plan: buildUpdatePlan(target, latest) }
+      return { snooze: null, plan: buildUpdatePlan(target, latest, entry) }
     case "later":
       return { snooze: { kind: "later", untilMs: nowMs + ttlMs }, plan: null }
     case "not-now":

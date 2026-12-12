@@ -480,6 +480,7 @@ export function compileWorkflow(
     ...(output ? { output } : {}),
     ...(outputsFiles ? { outputsFiles } : {}),
     ...(usesSessionRef([...steps, ...(finallySteps ?? [])]) ? {} : { reusesSessions: false }),
+    ...((handle as { resumeOnRestart?: unknown }).resumeOnRestart === true ? { resumeOnRestart: true } : {}),
   }
 }
 

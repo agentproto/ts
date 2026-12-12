@@ -80,7 +80,9 @@ function fakeDeps(
 			if (repo === opts.throwRepo) throw new Error("boom")
 			if (repo === opts.failRepo) return err("workflow load failed")
 			n += 1
-			return ok({ runId: `run_${n}`, status: "running" })
+			// Mirrors the runner's admission: over `concurrencyLimit` a run is queued.
+			const limit = typeof inputs["concurrencyLimit"] === "number" ? inputs["concurrencyLimit"] : Infinity
+			return ok({ runId: `run_${n}`, status: n > limit ? "queued" : "running" })
 		},
 	}
 	return { deps, calls }
@@ -214,5 +216,88 @@ describe("maintain_run", () => {
 		const refused = await tool!.handler({}, {})
 		expect(refused.isError).toBe(true)
 		expect(JSON.parse(refused.content[0]!.text).error).toMatch(/pass `all: true`/)
+	})
+
+	it("models: a role override reaches the workflow as its input-layer model + profile", { timeout: 30_000 }, async () => {
+		const a = await makeRepo("a")
+		const { deps, calls } = fakeDeps({ maintain: { discover: false, repos: [a] } })
+
+		await runMaintainRun(
+			{ all: true, models: { "review.small": { model: "claude-sonnet-5-5", profile: "team" }, "review.large": "claude-opus-5-5" } },
+			deps,
+		)
+
+		expect(runInputs(calls)).toEqual([
+			{
+				repoRoot: a,
+				applyMerged: false,
+				applyReviewed: false,
+				reviewModelSmall: "claude-sonnet-5-5",
+				reviewProfileSmall: "team",
+				reviewModelLarge: "claude-opus-5-5",
+			},
+		])
+	})
+
+	it("starts every run in the `maintain` concurrency group: default limit 2, the rest come back queued", { timeout: 30_000 }, async () => {
+		const repos = [await makeRepo("a"), await makeRepo("b"), await makeRepo("c")]
+		const { deps, calls } = fakeDeps({ maintain: { discover: false, repos } })
+
+		const res = await runMaintainRun({ all: true }, deps)
+
+		const starts = calls.filter(c => c.name === "workflow_run_file")
+		expect(starts.map(c => [c.inputs["concurrencyGroup"], c.inputs["concurrencyLimit"]])).toEqual([
+			["maintain", 2],
+			["maintain", 2],
+			["maintain", 2],
+		])
+		expect(res.concurrency).toBe(2)
+		expect(res.runs.map(r => [r.runId, r.status])).toEqual([
+			["run_1", "running"],
+			["run_2", "running"],
+			["run_3", "queued"],
+		])
+	})
+
+	it("maintain.concurrency sets the limit", { timeout: 30_000 }, async () => {
+		const a = await makeRepo("a")
+		const { deps, calls } = fakeDeps({ maintain: { discover: false, repos: [a], concurrency: 5 } })
+		const res = await runMaintainRun({ all: true }, deps)
+		expect(calls.find(c => c.name === "workflow_run_file")?.inputs["concurrencyLimit"]).toBe(5)
+		expect(res.concurrency).toBe(5)
+	})
+
+	it("says per repo when the repo's agentproto.json pin masks the requested reviewPreset", { timeout: 30_000 }, async () => {
+		const pinned = await makeRepo("pinned")
+		const plain = await makeRepo("plain")
+		const pin = "opencode-go/deepseek-v4.1-flash"
+		await writeFile(join(pinned, "agentproto.json"), JSON.stringify({ models: { "review.small": pin, "review.large": pin } }))
+		const { deps } = fakeDeps({ maintain: { discover: false, repos: [pinned, plain] } })
+
+		const res = await runMaintainRun({ all: true, reviewPreset: "sonnet" }, deps)
+
+		const byRepo = new Map(res.runs.map(r => [r.repo, r]))
+		expect(byRepo.get(pinned)?.presetShadowed).toEqual([
+			{ role: "review.small", preset: "sonnet", presetModel: "claude-sonnet-5-5", model: pin, source: "workspace" },
+			{ role: "review.large", preset: "sonnet", presetModel: "claude-sonnet-5-5", model: pin, source: "workspace" },
+		])
+		expect(byRepo.get(plain)?.presetShadowed).toBeUndefined()
+
+		// An explicit `models` override wins over the pin: nothing is masked silently any more.
+		const { deps: deps2, calls } = fakeDeps({ maintain: { discover: false, repos: [pinned] } })
+		const res2 = await runMaintainRun({ all: true, reviewPreset: "sonnet", models: { "review.small": "claude-sonnet-5-5" } }, deps2)
+		expect(res2.runs[0]?.presetShadowed?.map(x => x.role)).toEqual(["review.large"])
+		expect(runInputs(calls)[0]?.["reviewModelSmall"]).toBe("claude-sonnet-5-5")
+	})
+
+	it("rejects a `models` role the workflow does not resolve", async () => {
+		const server = new McpServer({ name: "t", version: "0" })
+		const { deps } = fakeDeps({})
+		registerMaintainRunTools(server, deps)
+		const tool = (server as unknown as {
+			_registeredTools: Record<string, { inputSchema?: { safeParse: (v: unknown) => { success: boolean } } }>
+		})._registeredTools["maintain_run"]
+		const parsed = tool?.inputSchema?.safeParse({ all: true, models: { "judge.session": "x" } })
+		expect(parsed?.success).toBe(false)
 	})
 })

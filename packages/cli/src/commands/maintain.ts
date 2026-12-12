@@ -1,5 +1,5 @@
 /**
- * `agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--require-operator-below-guard] [--review-preset <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]`
+ * `agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--require-operator-below-guard] [--review-preset <name>] [--review-model-small <id>] [--review-model-large <id>] [--review-profile <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]`
  *
  * Convenience shortcut over `agentproto workflow run-file` for the built-in
  * `repo-maintenance` app's `maintain` workflow (`@agentproto/apps`'s
@@ -38,12 +38,21 @@ import {
 	type MaintainRunOptions,
 } from "@agentproto/runtime/maintain-repos"
 import { httpGetJson } from "./_daemon-helpers.js"
-import { APP_INSTALL_WORKTREE_REPOINT_REFUSED, MODEL_ROLE_PRESET_NAMES } from "@agentproto/runtime"
+import {
+	APP_INSTALL_WORKTREE_REPOINT_REFUSED,
+	DEFAULT_MAINTAIN_CONCURRENCY,
+	MAINTAIN_CONCURRENCY_GROUP,
+	MODEL_ROLE_PRESET_NAMES,
+	loadWorkspaceModelRoles,
+	previewPresetShadowed,
+	reviewModelWorkflowInputs,
+	type MaintainReviewModels,
+} from "@agentproto/runtime"
 
 const USAGE = `agentproto maintain — plan/review (and optionally apply) branch + worktree gc for a repo
 
 Usage:
-  agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--require-operator-below-guard] [--review-preset <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]
+  agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--require-operator-below-guard] [--review-preset <name>] [--review-model-small <id>] [--review-model-large <id>] [--review-profile <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]
   agentproto maintain --help
 
   --repo <dir>     Any dir inside the repo. Repeatable. Default: cwd's git
@@ -77,6 +86,18 @@ Usage:
                    Default: the daemon's modelRolePreset (switch it with
                    \`agentproto config set modelRolePreset <name>\`), else
                    Sonnet/Opus. \`model_roles\` lists what each one uses.
+                   A repo's agentproto.json \`models\` (or the daemon
+                   config \`models\`) pinning a role wins over a preset: the
+                   command prints each masked role, and so does the report.
+  --review-model-small <id>
+  --review-model-large <id>
+                   Reviewer model for the small-residual / large-residual
+                   (and retry) reviewer this run. Highest precedence: wins
+                   over a repo's agentproto.json \`models\` pin, the daemon
+                   config \`models\` and --review-preset.
+  --review-profile <name>
+                   Named auth profile the reviewers given by
+                   --review-model-small/--review-model-large bill.
   --max-reviews <n> Most unmerged branches to send to a reviewer this run
                    (newest tip first). Default: the workflow's own (40).
                    Branches with a stored verdict are never re-reviewed, so
@@ -86,6 +107,9 @@ Usage:
                    addition to the configured worktrees root. A dir may hold
                    worktrees directly (\`<dir>/<slug>\`) or in buckets
                    (\`<dir>/<repo>/<slug>\`).
+  Concurrency: at most config \`maintain.concurrency\` (default ${DEFAULT_MAINTAIN_CONCURRENCY})
+  maintain runs execute at once across every caller (this command,
+  \`maintain_run\`); the others are created \`queued\` and start as those end.
   --wait           Block until each run ends, then print its markdown report
                    (exit 0 when all done, 1 when any failed/was cancelled).
   --json           Print the raw workflow_run_file reply (with --wait: the
@@ -95,7 +119,8 @@ To have a repo maintained: \`agentproto workspace add <path>\`; to take it
 out: config \`maintain.exclude\`.
 Config (~/.agentproto/config.json, section \`maintain\`): \`workspaces\`,
 \`discover\`, \`repos\`, \`exclude\` shape the --all list; \`maxReviews\`, \`reviewPreset\`
-and \`notify\` are the run defaults when the flags are absent (flags win).
+and \`notify\` are the run defaults when the flags are absent (flags win);
+\`concurrency\` caps the runs executing at once.
 
 Runs the built-in repo-maintenance app's \`maintain\` workflow via the
 daemon's workflow_run_file — needs a running daemon (\`agentproto serve\`),
@@ -109,6 +134,7 @@ Examples:
   agentproto maintain --repo ~/code/my-app --apply-merged --apply-reviewed
   agentproto maintain --all --apply-merged
   agentproto maintain --review-preset go-free --wait
+  agentproto maintain --all --review-model-small claude-sonnet-5-5 --review-model-large claude-sonnet-5-5
   agentproto maintain --max-reviews 10 --wait
   agentproto maintain --wait
 `
@@ -138,6 +164,27 @@ export function parseMaxReviews(raw: string | undefined): number | undefined | n
 	return Number(raw.trim())
 }
 
+/** `--review-model-small/large` + `--review-profile` as the `models` override
+ *  (role -> {model, profile?}); undefined when no model flag is given, an
+ *  error message when `--review-profile` comes without a model flag. */
+export function parseReviewModels(values: {
+	"review-model-small"?: string
+	"review-model-large"?: string
+	"review-profile"?: string
+}): MaintainReviewModels | undefined | string {
+	const small = values["review-model-small"]?.trim()
+	const large = values["review-model-large"]?.trim()
+	const profile = values["review-profile"]?.trim()
+	if (!small && !large) {
+		return profile ? "--review-profile needs --review-model-small and/or --review-model-large" : undefined
+	}
+	const entry = (model: string) => (profile ? { model, profile } : { model })
+	return {
+		...(small ? { "review.small": entry(small) } : {}),
+		...(large ? { "review.large": entry(large) } : {}),
+	}
+}
+
 /** The `--repo` values actually given (possibly none, possibly repeated). */
 function repoValues(values: { repo?: string | string[] }): string[] {
 	if (values.repo === undefined) return []
@@ -160,6 +207,9 @@ export async function runMaintain(args: readonly string[]): Promise<number> {
 			"apply-reviewed": { type: "boolean" },
 			"require-operator-below-guard": { type: "boolean" },
 			"review-preset": { type: "string" },
+			"review-model-small": { type: "string" },
+			"review-model-large": { type: "string" },
+			"review-profile": { type: "string" },
 			"max-reviews": { type: "string" },
 			"worktrees-root": { type: "string", multiple: true },
 			wait: { type: "boolean", default: false },
@@ -172,6 +222,12 @@ export async function runMaintain(args: readonly string[]): Promise<number> {
 		process.stderr.write(
 			`agentproto maintain: unknown --review-preset "${flagPreset}" (known: ${MODEL_ROLE_PRESET_NAMES.join(", ")})\n`,
 		)
+		return 2
+	}
+
+	const reviewModels = parseReviewModels(values)
+	if (typeof reviewModels === "string") {
+		process.stderr.write(`agentproto maintain: ${reviewModels}\n`)
 		return 2
 	}
 
@@ -239,6 +295,11 @@ export async function runMaintain(args: readonly string[]): Promise<number> {
 		if (resolved.excluded.length > 0) {
 			process.stdout.write(`agentproto maintain: excluded by config maintain.exclude:\n`)
 			for (const repo of resolved.excluded) process.stdout.write(`  ${repo}\n`)
+		}
+		const clones = resolved.skipped.filter(s => s.source === "clone")
+		if (clones.length > 0) {
+			process.stdout.write(`agentproto maintain: skipped, another clone of a remote already listed:\n`)
+			for (const clone of clones) process.stdout.write(`  ${clone.path} (${clone.reason})\n`)
 		}
 	} else {
 		const explicit = repoValues(values)
@@ -309,12 +370,31 @@ export async function runMaintain(args: readonly string[]): Promise<number> {
 	// the rest of the fleet).
 	let anyFailed = false
 	const runIds: Array<{ repo: string; result: Record<string, unknown> | null }> = []
+	const requestedPreset = flagPreset ?? maintainCfg.reviewPreset
+	const modelInputs = reviewModelWorkflowInputs(reviewModels)
 	for (const repo of repos) {
+		if (requestedPreset !== undefined) {
+			const shadowed = previewPresetShadowed({
+				preset: requestedPreset,
+				models: reviewModels,
+				repoModels: await loadWorkspaceModelRoles(repo),
+				daemonModels: cfg?.models as Record<string, unknown> | undefined,
+			})
+			for (const x of shadowed) {
+				process.stderr.write(
+					`agentproto maintain: ${basename(repo)}: preset "${x.preset}" masked for ${x.role}: keeps ${x.model} ` +
+						`(source ${x.source}${x.source === "workspace" ? ": the repo's agentproto.json models" : ": the daemon config models"}), ` +
+						`not ${x.presetModel}. Override with --review-model-${x.role === "review.small" ? "small" : "large"}.\n`,
+				)
+			}
+		}
 		let result: Record<string, unknown>
 		try {
 			result = (await mcpToolCall(daemon.endpoint, "workflow_run_file", {
 				path: workflowPath,
-				input: maintainWorkflowInput(repo, runOpts, maintainCfg),
+				input: { ...maintainWorkflowInput(repo, runOpts, maintainCfg), ...modelInputs },
+				concurrencyGroup: MAINTAIN_CONCURRENCY_GROUP,
+				concurrencyLimit: maintainCfg.concurrency ?? DEFAULT_MAINTAIN_CONCURRENCY,
 			})) as Record<string, unknown>
 		} catch (err) {
 			process.stderr.write(`agentproto maintain: ${err instanceof Error ? err.message : String(err)}\n`)

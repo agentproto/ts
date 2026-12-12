@@ -891,6 +891,9 @@ export interface RegisterSessionToolsOptions {
   /** Same, for `session_wrapup_plan`'s background jobs
    *  (`session_wrapup_status`). Defaults to `~/.agentproto/session-wrapup/jobs`. */
   sessionWrapupJobsDir?: string
+  /** Same, for `session_gc`'s background jobs (`session_gc_status`).
+   *  Defaults to `~/.agentproto/session-gc/jobs`. */
+  sessionGcJobsDir?: string
   /** Same, for `session_wrapup_apply`'s background jobs (polled through
    *  `session_wrapup_status`, ids `swa_…`). Defaults to
    *  `~/.agentproto/session-wrapup/apply-jobs`. */
@@ -1341,6 +1344,22 @@ const sessionWrapupJobs = createBackgroundJobRegistry<SessionWrapupPlanResult>({
   defaultDir: join(agentprotoHome(), "session-wrapup", "jobs"),
 })
 
+/** A `session_gc` run's result, whichever mode ran (archive/forget,
+ *  `retention`, `adapterCaches`): the registry method's own reply. */
+type SessionGcResult = unknown
+const sessionGcJobs = createBackgroundJobRegistry<SessionGcResult>({
+  idPrefix: "sgc_",
+  defaultDir: join(agentprotoHome(), "session-gc", "jobs"),
+})
+const sessionGcBackgroundView = (job: BackgroundJob<SessionGcResult>): object =>
+  sessionGcJobs.backgroundView(job, {
+    tool: "session_gc_status",
+    hint:
+      "Running in the background (it keeps going even if you never poll). " +
+      "Call session_gc_status with this jobId about every 30 s; when done it " +
+      "returns the same result session_gc returns inline.",
+  })
+
 interface SessionWrapupApplyResult {
   results: Array<{ sessionId: string; ok: boolean; class?: SessionWrapupClass; action?: "closed" | "flagged"; error?: string }>
 }
@@ -1558,6 +1577,7 @@ export function registerSessionTools(
   if (opts.sandboxCheckpointGcJobsDir) sandboxCheckpointGcJobs.setDir(opts.sandboxCheckpointGcJobsDir)
   if (opts.worktreeGcJobsDir) worktreeGcJobs.setDir(opts.worktreeGcJobsDir)
   if (opts.sessionWrapupJobsDir) sessionWrapupJobs.setDir(opts.sessionWrapupJobsDir)
+  if (opts.sessionGcJobsDir) sessionGcJobs.setDir(opts.sessionGcJobsDir)
   if (opts.sessionWrapupApplyJobsDir) sessionWrapupApplyJobs.setDir(opts.sessionWrapupApplyJobsDir)
 
   // Shared registration helper for the list tools migrated onto the AIP
@@ -5335,7 +5355,10 @@ export function registerSessionTools(
         .string()
         .optional()
         .describe("Workspace slug from `agentproto workspace list`. The active workspace when omitted."),
-      base: z.string().optional().describe("Base ref the work must be in. Default `origin/main`."),
+      base: z
+        .string()
+        .optional()
+        .describe("Base ref the work must be in. Default: the remote's default branch (`origin/HEAD`, else `origin/main` or `origin/master` when they exist); a repo with none fails with `no base`."),
       scopes: z
         .array(branchGcKind)
         .optional()
@@ -5355,6 +5378,12 @@ export function registerSessionTools(
         .optional()
         .describe("Percent (0-100) of a tip's added lines that must already be in base for `includeReviewed` to honour an agreeing verdict. Default 95."),
       anchor: z.string().optional().describe("Explicit anchor commit for a re-rooted base. Auto-detected when omitted."),
+      fetch: mcpBool
+        .optional()
+        .describe("`false` skips `git fetch --prune` of the base remote (plan and apply), e.g. offline: every `remote` ref is then held (`stale-remote-refs`) unless FETCH_HEAD shows that remote was fetched within `maxFetchAgeHours`. A failed fetch always holds them. Default true."),
+      maxFetchAgeHours: mcpNumber
+        .optional()
+        .describe("With `fetch: false`: every `remote` ref is held (`stale-remote-refs`) when the base remote's last fetch (FETCH_HEAD) is older than this many hours. Default 24."),
       apply: mcpBool.optional().describe("When true, EXECUTE the plan for `scopes`. Default false — a dry run."),
       wait: mcpBool
         .optional()
@@ -5450,6 +5479,8 @@ export function registerSessionTools(
           ...(input.minLineCoverage !== undefined ? { minLineCoverage: input.minLineCoverage } : {}),
           ...(input.requireOperatorBelowGuard === true ? { requireOperatorBelowGuard: true } : {}),
           ...(input.anchor ? { anchor: input.anchor } : {}),
+          ...(input.maxFetchAgeHours !== undefined ? { maxFetchAgeHours: input.maxFetchAgeHours } : {}),
+          ...(input.fetch === false ? { fetch: false } : {}),
         }
         const { job, promise } = branchGcJobs.start(async () => withBranchGcApplySummary(await runBranchGc(runInput)))
         if (input.wait === false) {
@@ -6816,7 +6847,9 @@ export function registerSessionTools(
       "(~/.agentproto/adapter-config/<id>: pnpm store, opencode snapshot/" +
       "tool-output/log) once the lineage is quiet for `maxAgeDays` (default: " +
       "daemon.adapterCacheRetentionDays, 1); what a resume reads is kept. " +
-      "Pair with `dryRun:true` to preview; returns counts + ids.",
+      "Pair with `dryRun:true` to preview; returns counts + ids. On a large " +
+      "registry pass `wait:false` (or `waitMs`) to get a `jobId` back at once " +
+      "and poll `session_gc_status` instead of holding the MCP call open.",
     {
       olderThanDays: z
         .number()
@@ -6868,35 +6901,79 @@ export function registerSessionTools(
             "With `adapterCaches:true`: quiet days before a dead lineage's caches " +
             "go. Default: daemon.adapterCacheRetentionDays (1)."
         ),
+      wait: mcpBool
+        .optional()
+        .describe(
+          "Block until the gc finishes (default true). false => return " +
+            "`{ jobId, status: \"running\", followUp }` at once; poll `session_gc_status`."
+        ),
+      waitMs: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe(
+          "Block at most this many milliseconds, then fall back to the background " +
+            "(`{ jobId, status: \"running\" }`, poll `session_gc_status`). Only with the default `wait: true`."
+        ),
     },
     async input => {
-      const onlyIds = callerScope
-        ? collectSubtree(callerScope.ownerSessionId, registry.list({ includeArchived: true }))
-        : undefined
-      if (input.adapterCaches) {
-        const res = await registry.pruneAdapterConfigCaches({
-          ...(input.dryRun ? { dryRun: true } : {}),
-          ...(input.maxAgeDays !== undefined ? { maxAgeDays: input.maxAgeDays } : {}),
+      const runGc = async (): Promise<SessionGcResult> => {
+        // Yield first: `gcSessions` is synchronous, so without this a
+        // `wait:false` caller would only get its jobId after the whole pass.
+        await new Promise<void>(resolve => setImmediate(resolve))
+        const onlyIds = callerScope
+          ? collectSubtree(callerScope.ownerSessionId, registry.list({ includeArchived: true }))
+          : undefined
+        if (input.adapterCaches) {
+          return registry.pruneAdapterConfigCaches({
+            ...(input.dryRun ? { dryRun: true } : {}),
+            ...(input.maxAgeDays !== undefined ? { maxAgeDays: input.maxAgeDays } : {}),
+            ...(onlyIds ? { onlyIds } : {}),
+          })
+        }
+        if (input.retention) {
+          return registry.pruneSessionDirs({
+            ...(input.dryRun ? { dryRun: true } : {}),
+            ...(input.reviewMaxAgeDays !== undefined ? { reviewMaxAgeDays: input.reviewMaxAgeDays } : {}),
+            ...(input.maxAgeDays !== undefined ? { maxAgeDays: input.maxAgeDays } : {}),
+            ...(onlyIds ? { onlyIds } : {}),
+          })
+        }
+        return registry.gcSessions({
+          ...(input.olderThanDays !== undefined ? { olderThanDays: input.olderThanDays } : {}),
+          ...(input.forget ? { forget: true } : {}),
           ...(onlyIds ? { onlyIds } : {}),
         })
-        return { content: [{ type: "text", text: JSON.stringify(res) }] }
       }
-      if (input.retention) {
-        const res = await registry.pruneSessionDirs({
-          ...(input.dryRun ? { dryRun: true } : {}),
-          ...(input.reviewMaxAgeDays !== undefined ? { reviewMaxAgeDays: input.reviewMaxAgeDays } : {}),
-          ...(input.maxAgeDays !== undefined ? { maxAgeDays: input.maxAgeDays } : {}),
-          ...(onlyIds ? { onlyIds } : {}),
-        })
-        return { content: [{ type: "text", text: JSON.stringify(res) }] }
+      try {
+        const { job, promise } = sessionGcJobs.start(runGc)
+        if (input.wait === false) {
+          return { content: [{ type: "text", text: JSON.stringify(sessionGcBackgroundView(job)) }] }
+        }
+        if (input.waitMs !== undefined && (await timedOutWaiting(promise, input.waitMs))) {
+          return { content: [{ type: "text", text: JSON.stringify(sessionGcBackgroundView(job)) }] }
+        }
+        return { content: [{ type: "text", text: JSON.stringify(await promise) }] }
+      } catch (err) {
+        return {
+          content: [{ type: "text", text: `session_gc failed: ${err instanceof Error ? err.message : String(err)}` }],
+          isError: true,
+        }
       }
-      const res = registry.gcSessions({
-        ...(input.olderThanDays !== undefined ? { olderThanDays: input.olderThanDays } : {}),
-        ...(input.forget ? { forget: true } : {}),
-        ...(onlyIds ? { onlyIds } : {}),
-      })
-      return { content: [{ type: "text", text: JSON.stringify(res) }] }
     }
+  )
+
+  server.tool(
+    "session_gc_status",
+    "Poll a session_gc run that went to the background (`wait: false`, or it " +
+      "outlasted `waitMs`). While running: status, elapsed time and " +
+      "`followUp.pollAfterMs`. When done: the same result `session_gc` returns " +
+      "inline, also saved at `resultPath`. When failed: the error.",
+    {
+      jobId: z.string().describe("Job id returned by `session_gc` (`sgc_…`)."),
+    },
+    async input => backgroundStatusResult("session_gc", sessionGcJobs, input.jobId),
   )
 
   // ── session_wrapup_plan / session_wrapup_apply — session steward ─────

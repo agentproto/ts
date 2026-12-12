@@ -211,6 +211,36 @@ describe("agentproto maintain --all — argument handling", () => {
 		expect(out).toContain(`excluded by config maintain.exclude:\n  ${repoB}`)
 	})
 
+	it("--all lists one checkout per origin and prints the other clones as skipped", { timeout: 60_000 }, async () => {
+		const fresh = await makeRepo("fresh")
+		const stale = await makeRepo("stale")
+		git(fresh, "remote", "add", "origin", "https://github.com/o/r.git")
+		git(stale, "remote", "add", "origin", "https://github.com/O/r")
+		// Only `fresh` ever fetched: it is the clone kept.
+		await writeFile(join(fresh, ".git", "FETCH_HEAD"), "")
+		const root = await makeWorktreesRoot([
+			{ repoRoot: fresh, bucket: "fresh", slugs: ["one"] },
+			{ repoRoot: stale, bucket: "stale", slugs: ["two"] },
+		])
+		process.env["AGENTPROTO_WORKTREES_ROOT"] = root
+		process.env["AGENTPROTO_DAEMON_URL"] = "http://127.0.0.1:9"
+
+		const cap = captureOut()
+		let code: number
+		try {
+			code = await runMaintain(["--all"])
+		} finally {
+			cap.stdout.restore()
+			cap.stderr.restore()
+		}
+		expect(code === 0 || code === 1 || code === 3).toBe(true)
+		const out = cap.stdout.chunks.join("")
+		const list = out.split("skipped, another clone")[0] ?? ""
+		expect(list).toContain(`1 repo(s):\n  ${fresh}\n`)
+		expect(list).not.toContain(stale)
+		expect(out).toContain(`skipped, another clone of a remote already listed:\n  ${stale} (clone-of:${fresh})`)
+	})
+
 	it("an invalid config maintain section exits 2 before any daemon contact", { timeout: 30_000 }, async () => {
 		await mkdir(join(home, ".agentproto"), { recursive: true })
 		await writeFile(join(home, ".agentproto", "config.json"), JSON.stringify({ maintain: { exclude: "nope" } }))

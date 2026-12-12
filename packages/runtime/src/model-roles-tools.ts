@@ -23,7 +23,9 @@ import {
   MODEL_ROLE_PRESETS,
   listModelRoles,
   normalizeModelRoleValue,
+  presetShadowedRoles,
   type ModelRoleValue,
+  type PresetShadowedRole,
   type ResolvedModelRole,
 } from "./model-roles.js"
 import { resolveWorktreeQueryRoot } from "./worktree-status.js"
@@ -60,6 +62,11 @@ export interface ModelRolesOutput {
   routes: Record<string, string>
   /** The preset in effect (per-call `preset` > daemon `modelRolePreset`), when one is set. */
   preset?: string
+  /** Roles where the per-call `preset` names a model but a pin in the repo's
+   *  `agentproto.json` `models` (`workspace`) or the daemon config `models`
+   *  wins with another one. Only set when a `preset` was passed and something
+   *  masks it, so a caller can say so instead of ignoring the preset silently. */
+  presetShadowed?: PresetShadowedRole[]
   /** Every built-in preset: name → { description, roles }. */
   presets: typeof MODEL_ROLE_PRESETS
   /** Directory whose `agentproto.json` supplied the workspace layer, when one was found. */
@@ -109,6 +116,10 @@ export async function modelRoles(input: ModelRolesInput, deps: ModelRolesDeps = 
     throw new Error(`unknown model role preset "${preset}" — known: ${Object.keys(MODEL_ROLE_PRESETS).join(", ")}`)
   }
   const roles = listModelRoles({ input: explicit, workspace, daemon: cfg.models, preset }, input.roles)
+  // Only a preset asked for on this call is "masked": the daemon's own
+  // `modelRolePreset` losing to a repo pin is the documented precedence.
+  const requested = input.preset?.trim() || undefined
+  const presetShadowed = presetShadowedRoles(roles, requested)
   return {
     roles,
     models: Object.fromEntries(roles.map(r => [r.role, r.model])),
@@ -116,6 +127,7 @@ export async function modelRoles(input: ModelRolesInput, deps: ModelRolesDeps = 
     profiles: Object.fromEntries(roles.flatMap(r => (r.profile !== undefined ? [[r.role, r.profile]] : []))),
     routes: Object.fromEntries(roles.flatMap(r => (r.route !== undefined ? [[r.role, r.route]] : []))),
     ...(preset !== undefined ? { preset } : {}),
+    ...(presetShadowed.length > 0 ? { presetShadowed } : {}),
     presets: MODEL_ROLE_PRESETS,
     ...(workspace && workspaceRoot ? { workspaceRoot } : {}),
     precedence: PRECEDENCE,
@@ -134,7 +146,8 @@ export function registerModelRolesTools(server: McpServer, deps: ModelRolesDeps 
       `Built-in roles: ${Object.keys(DEFAULT_MODEL_ROLES).join(", ")}. Presets: ` +
       `${Object.keys(MODEL_ROLE_PRESETS).join(", ")}. Returns \`roles\` (role, model, source, route?, profile?, ` +
       "adapter?), flat `models`, `adapters`, `profiles` and `routes` maps for use as a workflow step output, " +
-      "the `preset` in effect and every preset's definition.",
+      "the `preset` in effect and every preset's definition. When the `preset` you pass is masked for a role by " +
+      "a repo or daemon pin, `presetShadowed` lists it (role, preset, presetModel, model, source).",
     {
       roles: z.array(z.string()).optional().describe("Only these roles. Omit for every built-in + configured role."),
       inputs: z

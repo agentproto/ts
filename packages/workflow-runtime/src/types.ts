@@ -791,6 +791,14 @@ export interface RuntimeWorkflow {
    * Omitted/`true` ⇒ the conservative default: release at run end.
    */
   reusesSessions?: boolean
+  /**
+   * `true` ⇒ a run of this workflow that a host restart interrupted is
+   * retried automatically when the host comes back (the host's `retry`:
+   * completed steps are replayed, the interrupted step onward runs again).
+   * Only for workflows whose steps are safe to run again: dry-run plans, and
+   * apply steps that re-check every entry right before touching it.
+   */
+  resumeOnRestart?: boolean
 }
 
 /** A human/host decision on one approval request. `who` records WHO decided

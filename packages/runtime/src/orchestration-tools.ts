@@ -1223,10 +1223,32 @@ export function registerOrchestrationTools(
               "(`parentSessionId`) - the parent of the reviewer/fixer children. " +
               "Descriptor-only lineage; omit for anonymous root step sessions.",
           ),
+        concurrencyGroup: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Cap how many runs of this group execute at once (with `concurrencyLimit`). A run over the cap " +
+              "is created at once with status `queued` (its runId is returned) and starts, oldest first, when " +
+              "a running run of the group ends. `workflow_cancel` drops a queued run; a daemon restart fails it.",
+          ),
+        concurrencyLimit: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("Most runs of `concurrencyGroup` executing at once. Default 1. Ignored without `concurrencyGroup`."),
       },
       async input => {
         try {
-          const run = await workflowRunner.startFromFile({ ...input, ...(callerSessionId ? { callerSessionId } : {}) })
+          const { concurrencyGroup, concurrencyLimit, ...startInput } = input
+          const run = await workflowRunner.startFromFile({
+            ...startInput,
+            ...(concurrencyGroup !== undefined
+              ? { concurrency: { group: concurrencyGroup, limit: concurrencyLimit ?? 1 } }
+              : {}),
+            ...(callerSessionId ? { callerSessionId } : {}),
+          })
           return {
             content: [
               {

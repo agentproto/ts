@@ -17,8 +17,9 @@ on:
 # kills the running review → review never posts → changeset commit was
 # pointless. Instead, each job declares its own policy:
 #   - fast deterministic jobs (hygiene/changeset) may cancel
-#   - build-and-test does NOT cancel (see its concurrency comment — the
-#     parallel reviewer's changeset push must not kill the running build)
+#   - typecheck / tests / storage-pg / build run on their own runners and
+#     protect no shared resource, so they do not queue: on a PR a newer push
+#     cancels the stale run's jobs, on main every run has its own group
 #   - pr-review NEVER cancels — wait for it to finish; neither does
 #     review-gate, its second half ("Agentic review"), which waits for
 #     build-and-test through `needs` instead of polling it from a runner
@@ -151,9 +152,8 @@ jobs:
   # a `push` event (increment-guard is `skipped` there, not `success`) doesn't
   # fall through GitHub's default needs-propagation and skip them too.
   #
-  # Concurrency stays per job with cancel-in-progress: false (see the header
-  # comment): pr-review pushes its changeset commit mid-run, which would
-  # otherwise cancel a running build. Each piece needs its OWN group — sharing
+  # Concurrency stays per job (see the header comment): a workflow-level group
+  # would cancel pr-review mid-run. Each piece needs its OWN group — sharing
   # one would serialize the pieces behind each other and undo the split.
   typecheck:
     name: Type-check + repo gates
@@ -164,10 +164,15 @@ jobs:
       always() &&
       needs.increment-guard.outputs.skip_build != 'true'
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-typecheck
-      # Release PR: no reviewer pushes to protect, and only the latest
-      # version bump matters — let a newer push cancel the stale run.
-      cancel-in-progress: ${{ startsWith(github.head_ref, 'changeset-release/') }}
+      group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-typecheck
+      # Pure compute on its own runner: nothing to serialize. A newer push to
+      # the same PR cancels this stale run; each push to main has its own
+      # group (run id), so it neither waits nor cancels.
+      # Invariant: these jobs need `increment-guard`, so a reviewer's
+      # chore-only changeset push resolves to skip_build=true and its skipped
+      # jobs never enter this group to cancel the build the guard waits on.
+      # Keep that `needs`, or this cancel would kill that build.
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -527,8 +532,15 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5]
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-test-${{ matrix.shard }}
-      cancel-in-progress: ${{ startsWith(github.head_ref, 'changeset-release/') }}
+      group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-test-${{ matrix.shard }}
+      # Pure compute on its own runner: nothing to serialize. A newer push to
+      # the same PR cancels this stale run; each push to main has its own
+      # group (run id), so it neither waits nor cancels.
+      # Invariant: these jobs need `increment-guard`, so a reviewer's
+      # chore-only changeset push resolves to skip_build=true and its skipped
+      # jobs never enter this group to cancel the build the guard waits on.
+      # Keep that `needs`, or this cancel would kill that build.
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -630,8 +642,15 @@ jobs:
       always() &&
       needs.increment-guard.outputs.skip_build != 'true'
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-storage-pg
-      cancel-in-progress: ${{ startsWith(github.head_ref, 'changeset-release/') }}
+      group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-storage-pg
+      # Pure compute on its own runner: nothing to serialize. A newer push to
+      # the same PR cancels this stale run; each push to main has its own
+      # group (run id), so it neither waits nor cancels.
+      # Invariant: these jobs need `increment-guard`, so a reviewer's
+      # chore-only changeset push resolves to skip_build=true and its skipped
+      # jobs never enter this group to cancel the build the guard waits on.
+      # Keep that `needs`, or this cancel would kill that build.
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     services:
       postgres:
         image: postgres:17
@@ -715,8 +734,15 @@ jobs:
       always() &&
       needs.increment-guard.outputs.skip_build != 'true'
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-build
-      cancel-in-progress: ${{ startsWith(github.head_ref, 'changeset-release/') }}
+      group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-build
+      # Pure compute on its own runner: nothing to serialize. A newer push to
+      # the same PR cancels this stale run; each push to main has its own
+      # group (run id), so it neither waits nor cancels.
+      # Invariant: these jobs need `increment-guard`, so a reviewer's
+      # chore-only changeset push resolves to skip_build=true and its skipped
+      # jobs never enter this group to cancel the build the guard waits on.
+      # Keep that `needs`, or this cancel would kill that build.
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Require every build/test piece to have passed
         env:

@@ -492,6 +492,71 @@ describe("HTTP POST /sessions/:id/prompt?wait=false — queue/force wiring", () 
     registry.shutdown()
   })
 
+  it("dedupeKey: a repeated POST is answered `duplicate` and queues nothing; a bad key is a 400", async () => {
+    const registry = createSessionsRegistry({ persist: false })
+    const { agent, release } = hangingAgentSession()
+    const desc = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: agent,
+      adapterSlug: "fake",
+    })
+    const resolveAgentAdapter: AgentAdapterResolver = async () => ({
+      startSession: vi.fn(),
+      commandPreview: "mock-adapter",
+    })
+    const port = await freePort()
+    const http = await startHttpServer({
+      port,
+      auth: { mode: "none" },
+      mcpServerFactory,
+      conversations: noopConversations(),
+      events: createRuntimeEvents(),
+      heartbeat: noopHeartbeat(),
+      sessions: registry,
+      resolveAgentAdapter,
+      meta: { workspace: process.cwd(), registered: [] },
+    })
+    const post = (body: unknown) =>
+      fetch(`http://127.0.0.1:${port}/sessions/${desc.id}/prompt?wait=false`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    try {
+      expect((await post({ prompt: "first" })).status).toBe(202)
+      expect(registry.get(desc.id)?.busy).toBe(true)
+
+      const queuedRes = await post({ prompt: "second", queue: true, dedupeKey: "k-1" })
+      expect(queuedRes.status).toBe(202)
+      const queuedBody = (await queuedRes.json()) as { queueId?: string }
+      expect(queuedBody.queueId).toBeTruthy()
+
+      // The reply was lost: the client resends the same key.
+      const again = await post({ prompt: "second", queue: true, dedupeKey: "k-1" })
+      expect(again.status).toBe(202)
+      // Nothing was queued by the resend; the answer points at the item that
+      // is still waiting under the key.
+      expect(await again.json()).toMatchObject({
+        delivery: "duplicate",
+        pending: false,
+        queued: false,
+        queueId: queuedBody.queueId,
+        queuePosition: 1,
+      })
+      expect(registry.get(desc.id)?.promptQueue?.map(p => p.message)).toEqual(["second"])
+
+      expect((await post({ prompt: "x", dedupeKey: "" })).status).toBe(400)
+      expect((await post({ prompt: "x", dedupeKey: 7 })).status).toBe(400)
+
+      release()
+      await new Promise(res => setTimeout(res, 10))
+    } finally {
+      await http.stop()
+    }
+    registry.shutdown()
+  })
+
   it("idle + queue:true dispatches immediately — 202 {queued:true} with no pending/queueId", async () => {
     const registry = createSessionsRegistry({ persist: false })
     const desc = registry.spawnAgent({

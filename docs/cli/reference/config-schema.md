@@ -139,7 +139,8 @@ agentproto config set daemon.port 18791
     "exclude": ["~/code/scratch"],
     "maxReviews": 10,
     "reviewPreset": "sonnet",
-    "notify": { "provider": "telegram", "address": "<chat id>" }
+    "notify": { "provider": "telegram", "address": "<chat id>" },
+    "concurrency": 2
   },
 
   // The default AIP-72 memory store. See "memory" below.
@@ -411,7 +412,10 @@ the daemon tool `maintain_run` (`all: true`), which the shipped
 `repo-maintenance-daily`/`-weekly` routines call. Everything personal to one
 operator lives here, so the shipped routines carry no path and no chat id.
 Hot-applied: read on every run. An invalid section fails the run (exit `2`
-for the CLI) instead of maintaining the wrong set.
+for the CLI) instead of maintaining the wrong set. Several clones of one `origin` count
+once (named > workspace > latest fetch, the others listed in `skipped`, see
+[Clones of one remote](../verbs/maintain.md#clones-of-one-remote)), so a stale
+clone needs no `exclude` entry.
 
 | Field | Type | Meaning |
 | ----- | ---- | ------- |
@@ -422,6 +426,7 @@ for the CLI) instead of maintaining the wrong set.
 | `maxReviews` | integer >= 1 | Run default for `maxReviews` when `--max-reviews` / the input is absent. Unset: the workflow's own (`40`). |
 | `reviewPreset` | string | Run default for the reviewer model preset when `--review-preset` / the input is absent (same names as [`modelRolePreset`](#modelrolepreset-string)). |
 | `notify` | object | Run default report target when the caller passes none: the maintain workflow's `notify` input, `{ provider?: "telegram" \| "agentpush", alias?, address?, source? }`. Unset: no notification. |
+| `concurrency` | integer >= 1 | Most maintain runs (one per repo) executing at once, across `agentproto maintain` and `maintain_run`. The others are created with status `queued` and start, oldest first, as running ones end. Default `2`. |
 
 ### `spawn: object`
 
