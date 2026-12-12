@@ -6,7 +6,7 @@ import { locationAllows, type DataClass, type DataLocation } from "./core"
 import { ModelHostError } from "./errors"
 import { adapterPortability, type AdapterServing } from "./adapter"
 import type { AdapterSpec, ModelRegistryEntry } from "./registry"
-import { hourlyEur, isQualified, pairKey, type QualificationKey, type Target } from "./target"
+import { hourlyEur, isQualified, pairKey, tokenCostEur, type QualificationKey, type Target } from "./target"
 
 // ── Credit factor ──────────────────────────────────────────────────────────
 
@@ -215,4 +215,149 @@ export function planOrThrow(rule: PlacementRule, targets: readonly Target[], ctx
   const plan = planPlacement(rule, targets, ctx)
   if (plan.ladder.length === 0) throw emptyLadderError(plan)
   return plan
+}
+
+// ── Placement v2: hot replica, token lane, wake ────────────────────────────
+
+/** Typical request, used to price a token lane against an hourly one. */
+export interface RequestProfile {
+  inputTokens: number
+  /** Part of the input served from cache. */
+  cachedTokens?: number
+  outputTokens: number
+}
+
+export const DEFAULT_REQUEST_PROFILE: RequestProfile = { inputTokens: 3000, cachedTokens: 0, outputTokens: 400 }
+
+const profileUsage = (p: RequestProfile) => ({ input: p.inputTokens, cached: p.cachedTokens, output: p.outputTokens })
+
+/** Catalog cost of one request on a per-token target; undefined if the target has no token price. */
+export function requestCostEur(t: Target, profile: RequestProfile = DEFAULT_REQUEST_PROFILE): number | undefined {
+  return tokenCostEur(t, profileUsage(profile))
+}
+
+/**
+ * Throughput (requests / hour) above which an hourly target is cheaper than a
+ * token target: hourly cost / cost of one request on the token lane.
+ * Infinity when the token lane costs nothing per request (the hourly lane never wins);
+ * throws if `tokenLane` has no token price.
+ */
+export function breakEvenRequestsPerHour(hourlyEurPerHour: number, tokenLane: Pick<Target, "tokenPricing">, profile: RequestProfile = DEFAULT_REQUEST_PROFILE): number {
+  const perRequest = tokenCostEur(tokenLane, profileUsage(profile))
+  if (perRequest === undefined) throw new RangeError("token lane has no tokenPricing")
+  if (perRequest <= 0) return Infinity
+  return hourlyEurPerHour / perRequest
+}
+
+/** A running replica, as the controller sees it. */
+export interface ReplicaState {
+  id: string
+  targetId: string
+  /** Concurrent slots left; the replica "has room" when > 0. */
+  freeSlots: number
+  /** Conversations (affinity keys) whose prefix is cached on this replica. */
+  affinityKeys?: ReadonlySet<string>
+}
+
+export interface RequestShape {
+  /** Same key = same conversation: prefers the replica holding its prefix cache. */
+  affinityKey?: string
+  profile?: RequestProfile
+  /** Expected throughput on this route, requests / hour; undefined = unknown (no wake from a token placement). */
+  expectedRequestsPerHour?: number
+  /** Route rule when nothing is ready: wait for a wake, or fail. Default "wait". */
+  onNoCapacity?: "wait" | "fail"
+}
+
+export type PlacementDecision =
+  | { action: "use_replica"; replica: ReplicaState; rung: Rung; affinityHit: boolean }
+  | {
+      action: "use_token_lane"
+      rung: Rung
+      costPerRequestEur: number
+      /** Wake a replica now so the next requests land there. */
+      wakeReplica: boolean
+      /** Hourly rungs to wake on, fallback order; empty when no wake. */
+      wake: PlacementPlan
+      breakEvenRequestsPerHour?: number
+    }
+  | { action: "wake"; wake: PlacementPlan; onNoCapacity: "wait" | "fail" }
+  | { action: "refuse"; error: ModelHostError }
+
+export interface PlacementDecisionResult {
+  decision: PlacementDecision
+  /** The v1 plan the decision was drawn from (hard refusals included). */
+  plan: PlacementPlan
+}
+
+const isTokenRung = (r: Rung) => !!r.target.tokenPricing
+
+/**
+ * Placement v2. Hard refusals (planPlacement) first; then 1) a hot replica with
+ * room (ties: the one holding the conversation's prefix cache), 2) a qualified
+ * token lane, which also says whether to wake a replica (expected throughput above
+ * break-even), 3) wake on the fallback ladder. Credit only reorders: it is applied
+ * to scores, never to the catalog cap checks done by planPlacement.
+ */
+export function decidePlacement(
+  rule: PlacementRule,
+  targets: readonly Target[],
+  ctx: PlacementContext,
+  replicas: readonly ReplicaState[] = [],
+  req: RequestShape = {},
+): PlacementDecisionResult {
+  const plan = planPlacement(rule, targets, ctx)
+  if (plan.ladder.length === 0) return { plan, decision: { action: "refuse", error: emptyLadderError(plan) } }
+
+  const profile = req.profile ?? DEFAULT_REQUEST_PROFILE
+  const factor = (t: Target) => (t.creditEligible ? creditFactor(ctx.nowMs, ctx.creditEur, ctx.credit) : 1)
+  const hourlyRungs = plan.ladder.filter(r => !isTokenRung(r))
+  const wakePlan: PlacementPlan = { ladder: hourlyRungs, refusals: plan.refusals }
+  const rungOf = new Map(plan.ladder.map(r => [r.target.id, r]))
+
+  // 1. hot replica with room: marginal cost is nil
+  const hot = replicas
+    .filter(rep => rep.freeSlots > 0 && rungOf.has(rep.targetId) && !isTokenRung(rungOf.get(rep.targetId)!))
+    .map(rep => ({ rep, hit: req.affinityKey !== undefined && !!rep.affinityKeys?.has(req.affinityKey) }))
+    .sort((a, b) => Number(b.hit) - Number(a.hit) || b.rep.freeSlots - a.rep.freeSlots || a.rep.id.localeCompare(b.rep.id))[0]
+  if (hot) {
+    return { plan, decision: { action: "use_replica", replica: hot.rep, rung: rungOf.get(hot.rep.targetId)!, affinityHit: hot.hit } }
+  }
+
+  // 2. qualified token lane with quota left, cheapest request first (credit reorders)
+  const lanes = plan.ladder
+    .filter(isTokenRung)
+    .filter(r => (r.target.limits?.quotaRemaining ?? 1) > 0)
+    .map(r => ({ rung: r, cost: requestCostEur(r.target, profile) ?? 0 }))
+    .sort((a, b) => a.cost * factor(a.rung.target) - b.cost * factor(b.rung.target) || a.rung.target.id.localeCompare(b.rung.target.id))
+  const lane = lanes[0]
+  if (lane) {
+    const cheapestHourly = hourlyRungs[0]
+    let breakEven: number | undefined
+    let wake = false
+    if (cheapestHourly) {
+      // both sides at the score the credit gives them, so the ordering matches the ladder
+      const hourly = hourlyEur(cheapestHourly.target) * cheapestHourly.creditFactor
+      const perRequest = lane.cost * factor(lane.rung.target)
+      breakEven = perRequest > 0 ? hourly / perRequest : Infinity
+      wake = req.expectedRequestsPerHour !== undefined && req.expectedRequestsPerHour > breakEven
+    }
+    return {
+      plan,
+      decision: {
+        action: "use_token_lane",
+        rung: lane.rung,
+        costPerRequestEur: lane.cost,
+        wakeReplica: wake,
+        wake: wake ? wakePlan : { ladder: [], refusals: [] },
+        breakEvenRequestsPerHour: breakEven,
+      },
+    }
+  }
+
+  // 3. wake on the fallback ladder
+  if (hourlyRungs.length === 0) {
+    return { plan, decision: { action: "refuse", error: new ModelHostError("capacity_unavailable", { detail: "no hourly rung and no token lane with quota" }) } }
+  }
+  return { plan, decision: { action: "wake", wake: wakePlan, onNoCapacity: req.onNoCapacity ?? "wait" } }
 }
