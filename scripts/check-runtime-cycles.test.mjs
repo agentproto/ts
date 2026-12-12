@@ -4,6 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
 import { buildGraph, compare, measure, toBaseline } from "./check-runtime-cycles.mjs"
 import { moduleRefs } from "./lib/ts-module-refs.mjs"
 
@@ -122,7 +123,7 @@ test("a shrinking graph passes with a note asking to lower the baseline", () => 
   assert.match(r.notes.join("\n"), /--update/)
 })
 
-const CLI = path.join(path.dirname(new URL(import.meta.url).pathname), "check-runtime-cycles.mjs")
+const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "check-runtime-cycles.mjs")
 const runCli = args => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" })
 
 test("--update refuses a weaker baseline unless --force", () => {
