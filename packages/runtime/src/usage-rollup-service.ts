@@ -10,7 +10,7 @@
  * `SessionSnapshots[]` and hand that straight to `rollupUsage`.
  */
 import { KeychainStore, listAuthProfiles, type AuthProfile } from "@agentproto/auth"
-import type { SessionsRegistry } from "./sessions.js"
+import type { SessionsRegistry } from "./sessions/types.js"
 import type { SessionSnapshots, UsageRollup } from "./usage-rollup.js"
 import {
   AnthropicRemainingQuotaReader,

@@ -8,7 +8,7 @@
  * delegate to the workflow-runtime's step-walker.
  */
 
-import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, SessionNotAliveError, WORKSPACE_SLUG_ENV, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, type SessionsRegistry } from "./sessions.js"
+import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, SessionNotAliveError, WORKSPACE_SLUG_ENV, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, type SessionsRegistry } from "./sessions/contract.js"
 import { withCommandGuardEnv } from "./command-guard-shim.js"
 import type { SessionEventBus } from "./session-event-bus.js"
 import type { AgentAdapterResolver } from "./http-server.js"

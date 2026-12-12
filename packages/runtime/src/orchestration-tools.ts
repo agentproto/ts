@@ -11,7 +11,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { isCompilableJsonSchema } from "@agentproto/workflow-runtime"
-import type { SessionsRegistry, SessionWatcherInfo } from "./sessions.js"
+import type { SessionsRegistry, SessionWatcherInfo } from "./sessions/types.js"
 import { sessionRefSchema } from "./session-ref.js"
 import type {
   SessionEventBus,

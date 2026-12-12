@@ -24,7 +24,7 @@ import {
   writeSync,
 } from "node:fs"
 import { join } from "node:path"
-import { mintSessionId, type SessionDescriptor, type SessionsRegistry } from "../sessions.js"
+import { mintSessionId, type SessionDescriptor, type SessionsRegistry } from "../sessions/contract.js"
 import type { TurnTaskReservation } from "../turn-task-context.js"
 import { BridgeError } from "./bridge.js"
 import { ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_MISSING_CLIENT_CAPABILITY } from "./constants.js"

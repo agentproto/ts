@@ -13,14 +13,7 @@ import type { SessionActivitySummary } from "./session-activity.js"
 import type { SessionAwaitingQuestion } from "./session-event-bus.js"
 import type { SessionWaitRef } from "./session-status.js"
 import { compactOutcome, type OutcomeDetail, type SessionOutcomeCompact } from "./session-outcome.js"
-import type {
-  SessionCurrentPhase,
-  SessionDescriptor,
-  SessionKind,
-  SessionProvisioning,
-  SessionStatus,
-  SessionWatcherInfo,
-} from "./sessions.js"
+import type { SessionCurrentPhase, SessionDescriptor, SessionKind, SessionProvisioning, SessionStatus, SessionWatcherInfo } from "./sessions/types.js"
 
 /**
  * Lightweight panel projection of SessionDescriptor for the VS Code Sessions

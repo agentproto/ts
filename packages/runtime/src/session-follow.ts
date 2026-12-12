@@ -57,13 +57,7 @@ import { readTranscriptTail } from "./session-index.js"
 import { createSessionMessage, type SessionMessage } from "./session-message.js"
 import type { SessionEvent, SessionEventBus } from "./session-event-bus.js"
 import type { FollowEvent, FollowUrgency, SessionFollow, SessionFollowStore } from "./session-follow-store.js"
-import {
-  SessionNotAliveError,
-  type DigestEntry,
-  type QueuedDigest,
-  type QueuedPrompt,
-  type SessionDescriptor,
-} from "./sessions.js"
+import { SessionNotAliveError, type DigestEntry, type QueuedDigest, type QueuedPrompt, type SessionDescriptor } from "./sessions/contract.js"
 import { isExternalInboxOpen, isRetired, resolveSuccessor } from "./session-retirement.js"
 import { DELIBERATE_END_REASONS } from "./session-end-reason.js"
 import {

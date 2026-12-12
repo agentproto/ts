@@ -14,7 +14,7 @@
 
 import { z } from "zod"
 import { readLastAssistantTextSync } from "./session-outcome.js"
-import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 import type { CompletionPolicySupervisor } from "./supervisor.js"
 import { policyWatchesSession } from "./supervisor.js"
 import type { TaskLedger, TaskRecord } from "./task-ledger.js"

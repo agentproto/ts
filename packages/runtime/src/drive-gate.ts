@@ -13,7 +13,7 @@ import type { Grant } from "@agentproto/policy"
 
 import { buildSessionGrantContext } from "./messaging-context.js"
 import { decide, type SessionResource } from "./permissions.js"
-import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 import { createWorkspaceOfCwd } from "./workspace-binding.js"
 
 /** Which AIP-38 action each drive tool is decided under. */

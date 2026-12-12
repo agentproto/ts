@@ -5,7 +5,7 @@
  * resume / retirement outcome types.
  * Moved verbatim out of `sessions.ts`, which re-exports the public names.
  */
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 
 /**
  * Eligibility predicate for in-place resume of a dead row (§5 of the

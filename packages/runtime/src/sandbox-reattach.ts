@@ -62,11 +62,7 @@ import {
 } from "./sandbox-app-serve.js"
 import type { SandboxProviderHandle, SandboxProviderResolver } from "./sandbox-adapters.js"
 import { projectRemoteUsage, type RemoteUsageSnapshot } from "./sandbox-usage.js"
-import type {
-  SandboxReattachResult,
-  SessionDescriptor,
-  SessionsRegistry,
-} from "./sessions.js"
+import type { SandboxReattachResult, SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 
 /** Tally of one reattach pass, for the boot banner. */
 export interface SandboxReattachSummary {

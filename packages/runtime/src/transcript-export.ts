@@ -28,7 +28,7 @@ import { createReadStream, existsSync, promises as fs, type Dirent } from "node:
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
-import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 import { HANDOFF_PROMPT_OPENER, HANDOFF_PROMPT_SOURCE } from "./handoff-markers.js"
 import { formatToolCall } from "./tool-presenter.js"
 import { sessionEventsPath } from "./transcript-writer.js"

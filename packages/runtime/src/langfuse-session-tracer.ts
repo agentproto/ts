@@ -37,7 +37,7 @@ import {
 } from "@agentproto/processor"
 
 import type { SessionObserver } from "./session-observer.js"
-import type { AgentStreamEvent } from "./sessions.js"
+import type { AgentStreamEvent } from "./sessions/types.js"
 import type { SessionUsage } from "./usage.js"
 
 /** Configuration for {@link langfuseSessionTracer}. */

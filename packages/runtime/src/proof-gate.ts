@@ -22,7 +22,7 @@
  */
 
 import type { ClaimOnlyClass } from "./identity-observations.js"
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import { hasSessionCredential } from "./session-credentials.js"
 import { sessionTokenDeliverySafe } from "./identity-defaults.js"
 

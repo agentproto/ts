@@ -37,7 +37,7 @@
  *     top of it.
  */
 
-import type { SessionDescriptor } from "./sessions.js"
+import type { SessionDescriptor } from "./sessions/types.js"
 import { createSessionMessage, type SessionMessage } from "./session-message.js"
 import type { SessionEventBus, SessionExitedEvent } from "./session-event-bus.js"
 

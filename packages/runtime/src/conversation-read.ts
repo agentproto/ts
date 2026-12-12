@@ -12,7 +12,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 import { sessionRefSchema } from "./session-ref.js"
 import { CONVERSATION_STORES, type ConversationCandidate } from "./conversation-store.js"
 import { coldRestartMissing, coldSessionDescriptor, coldSessionIndexEntry } from "./session-cold-list.js"

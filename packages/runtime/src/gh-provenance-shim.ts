@@ -48,7 +48,7 @@ import { delimiter, join, resolve } from "node:path"
 
 import { MARKER } from "./pr-provenance.js"
 import { GH_BUCKET_TABLE } from "./gh-buckets.js"
-import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./sessions.js"
+import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./sessions/contract.js"
 
 /** Env override for the opt-in policy — highest precedence, ahead of the
  *  `provenance.wrapGh` config field. See {@link loadProvenanceWrapGh}. */

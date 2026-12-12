@@ -10,7 +10,7 @@ import type { AgentCliHandle } from "@agentproto/harness"
 import type { HarnessCapabilities, HookCapabilityView } from "@agentproto/provider-kit"
 import type { CatalogModelsQuery, CatalogModelsResponse } from "./catalog-models.js"
 import type { ContextProfile, Posture } from "./session-config.js"
-import type { AgentSessionLike } from "./sessions.js"
+import type { AgentSessionLike } from "./sessions/types.js"
 import type { ResolvedSessionSkill } from "./skill-imports.js"
 import type { AdapterAuthDescriptor, DeclaredAdapterOption, ResolvedAuthSpec } from "./spawn-defaults.js"
 

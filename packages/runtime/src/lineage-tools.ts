@@ -15,7 +15,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
-import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 import { effectiveCallerSessionId, promptCallerLabel } from "./session-owner.js"
 import { checkAdoptAuthority, handoverLineage, isLiveSession } from "./lineage-handover.js"
 

@@ -37,7 +37,7 @@
  * survives a daemon restart - which is what authorizes `session_adopt`.
  */
 
-import type { SessionDescriptor, SessionsRegistry } from "./sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 
 /** Why a handover ran - recorded on the `session:lineage-handover` event. */
 export type LineageHandoverReason =

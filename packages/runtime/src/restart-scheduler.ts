@@ -45,7 +45,7 @@
  * `session_restart` takes), with the same backoff and crash-loop cap.
  */
 
-import type { RestartPolicy, SessionDescriptor } from "./sessions.js"
+import type { RestartPolicy, SessionDescriptor } from "./sessions/types.js"
 import type { SessionEventBus } from "./session-event-bus.js"
 import { hasSandboxGoneEvidence, isBoxSession } from "./sandbox-gone.js"
 
