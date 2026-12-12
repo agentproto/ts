@@ -335,6 +335,13 @@ jobs:
           node --test scripts/check-spec-drift.test.mjs
           node scripts/check-spec-drift.mjs
 
+      # Ratchet on packages/runtime/src: flat .ts file count and files over
+      # 1500 lines can only go down (scripts/runtime-freeze-baseline.json).
+      - name: Check runtime freeze
+        run: |
+          node --test scripts/check-runtime-freeze.test.mjs
+          node scripts/check-runtime-freeze.mjs
+
       # This repository is public: no private product or repository name may
       # appear in a tracked file or path outside the temporary file exemptions
       # listed in scripts/private-names.json.
