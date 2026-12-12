@@ -88,7 +88,7 @@ export const THINKINGCAP: ModelRegistryEntry = {
 }
 
 export const ADAPTER_35: AdapterSpec = {
-  id: "werber-35",
+  id: "style-adapter-35",
   baseId: "qwen3.5-27b",
   rank: 16,
   touchesEmbeddings: false,
@@ -96,4 +96,4 @@ export const ADAPTER_35: AdapterSpec = {
   dataClass: "restricted",
 }
 
-export const ADAPTER_14: AdapterSpec = { ...ADAPTER_35, id: "werber-14", baseId: "qwen3-14b", dataClass: "internal" }
+export const ADAPTER_14: AdapterSpec = { ...ADAPTER_35, id: "style-adapter-14", baseId: "qwen3-14b", dataClass: "internal" }
