@@ -32,12 +32,12 @@
  * a `loop` step for retry-style control flow instead.
  */
 
-import type { WorkflowHandle } from "@agentproto/workflow"
+import type { Step, WorkflowHandle } from "@agentproto/workflow"
 import { assertKnownStepRefs } from "@agentproto/workflow"
 import type { DriverHandle } from "@agentproto/driver"
 import type { ToolHandle } from "@agentproto/tool"
-import type { AgentHarness, AgentRefResolution, AgentStep, AgentStepRetry, Bindings, GateStep, OutputSchemaLike, RunStep, RuntimeWorkflow, Selector } from "./types.js"
-import { buildAgentStep } from "./build-agent-step.js"
+import type { AgentHarness, AgentRefResolution, AgentStep, AgentStepRetry, ArtifactStep, Bindings, GateStep, OutputSchemaLike, RunStep, RuntimeWorkflow, Selector, TransformStep } from "./types.js"
+import { buildAgentStep, type AgentStepFields } from "./build-agent-step.js"
 import { resolveRefString } from "./ref-string.js"
 import { isCompilableJsonSchema, validateAgainstJsonSchema } from "./validate-input.js"
 
@@ -371,6 +371,41 @@ function normalizeToolId(ref: string): string {
   return slash === -1 ? s : s.slice(slash + 1)
 }
 
+/** The manifest step of kind `K`, from the AIP-15 discriminated union. */
+type StepOf<K extends Step["kind"]> = Extract<Step, { kind: K }>
+
+/** A declarative `kind:"artifact"` step. The AIP-15 union does not list it,
+ *  but a manifest-shaped one with plain-string `key` / `path` compiles here. */
+interface DeclarativeArtifactStep {
+  kind: "artifact"
+  id: string
+  key?: unknown
+  path?: unknown
+  contentType?: string
+}
+
+/** Steps an ENTRY-based handle hands over already built as runtime steps
+ *  (function-valued `prompt` / `key` / `path`, or a `transform`). They pass
+ *  through the compiler unchanged. */
+type BuiltRuntimeStep = TransformStep | AgentStep | ArtifactStep
+
+/** What the compiler accepts as a step: the manifest union, a declarative
+ *  artifact, or an already-built runtime step. */
+type SourceStep = Step | DeclarativeArtifactStep | BuiltRuntimeStep
+
+function isBuiltRuntimeStep(s: SourceStep): s is BuiltRuntimeStep {
+  switch (s.kind) {
+    case "transform":
+      return true
+    case "agent":
+      return typeof s.prompt === "function"
+    case "artifact":
+      return typeof s.key === "function" || typeof s.path === "function"
+    default:
+      return false
+  }
+}
+
 // AIP step frontmatter leaves IO fields as opaque `{}`; read them dynamically.
 const f = <T>(step: object, key: string): T =>
   (step as Record<string, unknown>)[key] as T
@@ -390,9 +425,9 @@ function assertStepTimeoutMs(id: string, kind: string, value: unknown): number |
   return value
 }
 
-function assertLinear(steps: readonly { id: string; kind: string; next?: string }[]): void {
+function assertLinear(steps: readonly SourceStep[]): void {
   steps.forEach((s, i) => {
-    const next = (s as { next?: string }).next
+    const next = "next" in s ? s.next : undefined
     const followingId = steps[i + 1]?.id
     if (next && next !== followingId) {
       throw new WorkflowCompileError(
@@ -404,14 +439,13 @@ function assertLinear(steps: readonly { id: string; kind: string; next?: string 
   })
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function collectStepIds(steps: any[], ids: Set<string> = new Set()): Set<string> {
+function collectStepIds(steps: readonly SourceStep[], ids: Set<string> = new Set()): Set<string> {
   for (const s of steps) {
     if (typeof s?.id === "string") ids.add(s.id)
-    if (Array.isArray(s?.steps)) collectStepIds(s.steps, ids)
-    if (Array.isArray(s?.branches)) {
+    if ("steps" in s && Array.isArray(s.steps)) collectStepIds(s.steps, ids)
+    if ("branches" in s && Array.isArray(s.branches)) {
       for (const br of s.branches) {
-        if (Array.isArray(br?.steps)) collectStepIds(br.steps, ids)
+        if ("steps" in br && Array.isArray(br.steps)) collectStepIds(br.steps, ids)
       }
     }
   }
@@ -421,13 +455,12 @@ function collectStepIds(steps: any[], ids: Set<string> = new Set()): Set<string>
 /** Whether any step (at any nesting depth) reuses a session via `sessionRef`.
  *  A subworkflow's steps live in its own child, which reuses the parent's
  *  release scope — so a `subworkflow` step counts as reuse (conservative). */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function usesSessionRef(steps: any[]): boolean {
+function usesSessionRef(steps: readonly SourceStep[]): boolean {
   for (const s of steps) {
-    if (s?.sessionRef !== undefined || s?.kind === "subworkflow") return true
-    if (Array.isArray(s?.steps) && usesSessionRef(s.steps)) return true
-    if (Array.isArray(s?.branches)) {
-      for (const br of s.branches) if (Array.isArray(br?.steps) && usesSessionRef(br.steps)) return true
+    if (("sessionRef" in s && s.sessionRef !== undefined) || s?.kind === "subworkflow") return true
+    if ("steps" in s && Array.isArray(s.steps) && usesSessionRef(s.steps)) return true
+    if ("branches" in s && Array.isArray(s.branches)) {
+      for (const br of s.branches) if ("steps" in br && Array.isArray(br.steps) && usesSessionRef(br.steps)) return true
     }
   }
   return false
@@ -445,8 +478,7 @@ export function compileWorkflow(
   handle: WorkflowHandle,
   opts: CompileWorkflowOptions,
 ): RuntimeWorkflow {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const steps = handle.steps as unknown as any[]
+  const steps: readonly SourceStep[] = handle.steps
   if (handle.start && handle.start !== steps[0]?.id) {
     throw new WorkflowCompileError(
       `start='${handle.start}' is not the first step — structured-subset runs in order`,
@@ -461,8 +493,7 @@ export function compileWorkflow(
     result !== undefined ? (b: Bindings) => resolveValue(result, b) : undefined
   // `finally`: entry-authored cleanup steps that always run (see
   // `RuntimeWorkflow.finally`). They may read any main step's output.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const finallySteps = (handle as { finally?: any[] }).finally
+  const finallySteps = (handle as { finally?: readonly SourceStep[] }).finally
   const finallyCtx: Ctx = finallySteps?.length
     ? { opts, knownStepIds: new Set([...ctx.knownStepIds, ...collectStepIds(finallySteps)]) }
     : ctx
@@ -492,18 +523,17 @@ export function compileWorkflow(
  * branch swallows every sibling after it (see {@link compileBranchChain}),
  * so the walk stops there.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function compileSiblingsToSteps(steps: any[], ctx: Ctx): RunStep[] {
+function compileSiblingsToSteps(steps: readonly SourceStep[], ctx: Ctx): RunStep[] {
   assertLinear(steps)
   const out: RunStep[] = []
   for (let i = 0; i < steps.length; i++) {
-    const s = steps[i]
+    const s = steps[i]!
     if (s.kind === "branch") {
       if (s.fallthrough === true) {
-        out.push(compileBranchChain(steps, i, ctx))
+        out.push(compileBranchChain(steps, i, s, ctx))
         return out
       }
-      const { node, joinIdx } = compileExclusiveBranch(steps, i, ctx)
+      const { node, joinIdx } = compileExclusiveBranch(steps, i, s, ctx)
       out.push(node)
       i = joinIdx - 1
       continue
@@ -514,8 +544,7 @@ function compileSiblingsToSteps(steps: any[], ctx: Ctx): RunStep[] {
 }
 
 function compileStepList(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  steps: any[],
+  steps: readonly SourceStep[],
   id: string,
   ctx: Ctx,
 ): RunStep {
@@ -526,12 +555,11 @@ function compileStepList(
 
 /** Resolve a branch `next`/`default`/`join` id to its index in `steps`,
  *  which MUST be a later sibling of the branch at index `i`. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function resolveBranchTarget(steps: any[], i: number, targetId: string, label: string): number {
+function resolveBranchTarget(steps: readonly SourceStep[], i: number, targetId: string, label: string): number {
   const idx = steps.findIndex((s) => s.id === targetId)
   if (idx === -1 || idx <= i) {
     throw new WorkflowCompileError(
-      `branch '${steps[i].id}' ${label} targets '${targetId}', which is not a sibling later in this ` +
+      `branch '${steps[i]!.id}' ${label} targets '${targetId}', which is not a sibling later in this ` +
         `step list — the forward-only branch compiler only supports jumping to a later sibling in the ` +
         `SAME list (not backward, and not into a nested map/loop/parallel body). Hand-author a 'loop' ` +
         `step for retry-style control flow instead.`,
@@ -560,12 +588,15 @@ function resolveBranchTarget(steps: any[], i: number, targetId: string, label: s
  * the caller resumes the walk at the join, so every sibling from the join on
  * runs once, whichever arm was taken. Arms sharing a target share a body.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function compileExclusiveBranch(steps: any[], i: number, ctx: Ctx): { node: RunStep; joinIdx: number } {
-  const branchStep = steps[i]
-  const branches = f<{ when: string; next: string }[]>(branchStep, "branches")
-  const defaultTarget = f<string | undefined>(branchStep, "default")
-  const joinTarget = f<string | undefined>(branchStep, "join")
+function compileExclusiveBranch(
+  steps: readonly SourceStep[],
+  i: number,
+  branchStep: StepOf<"branch">,
+  ctx: Ctx,
+): { node: RunStep; joinIdx: number } {
+  const branches = branchStep.branches
+  const defaultTarget = branchStep.default
+  const joinTarget = branchStep.join
 
   const armIdx = branches.map((br, k) => resolveBranchTarget(steps, i, br.next, `branches[${k}].next`))
   const defaultIdx =
@@ -579,12 +610,12 @@ function compileExclusiveBranch(steps: any[], i: number, ctx: Ctx): { node: RunS
   if (joinIdx <= lastStart) {
     throw new WorkflowCompileError(
       `branch '${branchStep.id}' join '${joinTarget}' must come after every arm target — ` +
-        `'${steps[lastStart].id}' is an arm target at or after it`,
+        `'${steps[lastStart]!.id}' is an arm target at or after it`,
     )
   }
   if (defaultIdx !== undefined && starts[0]! > i + 1) {
     throw new WorkflowCompileError(
-      `branch '${branchStep.id}': step '${steps[i + 1].id}' sits between the branch and its first arm ` +
+      `branch '${branchStep.id}': step '${steps[i + 1]!.id}' sits between the branch and its first arm ` +
         `target and belongs to no arm — with an explicit 'default' it can never run. Move it after the ` +
         `join, or make it an arm target.`,
     )
@@ -632,12 +663,10 @@ function compileExclusiveBranch(steps: any[], i: number, ctx: Ctx): { node: RunS
  * steps too); no match jumps to `default` (or falls through to `i + 1`).
  * Every target MUST be a later sibling in this SAME list.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function compileBranchChain(steps: any[], i: number, ctx: Ctx): RunStep {
-  const branchStep = steps[i]
-  const branches = f<{ when: string; next: string }[]>(branchStep, "branches")
-  const defaultTarget = f<string | undefined>(branchStep, "default")
-  if (f<string | undefined>(branchStep, "join") !== undefined) {
+function compileBranchChain(steps: readonly SourceStep[], i: number, branchStep: StepOf<"branch">, ctx: Ctx): RunStep {
+  const branches = branchStep.branches
+  const defaultTarget = branchStep.default
+  if (branchStep.join !== undefined) {
     throw new WorkflowCompileError(
       `branch '${branchStep.id}' declares both 'fallthrough: true' and 'join' — a fall-through ` +
         `branch runs every later sibling, so it has no join point`,
@@ -719,27 +748,30 @@ function compileOutputSchema(schema: unknown, stepId: string): OutputSchemaLike 
  * the map doesn't have) fails HERE, at compile time, never at the runtime
  * spawn.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function compileAgentStep(step: any, id: string, ctx: Ctx): AgentStep {
+function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentStep {
   const opts = ctx.opts
-  const prompt = f<string>(step, "prompt")
+  const prompt = step.prompt
   if (typeof prompt !== "string" || prompt.length === 0) {
     throw new WorkflowCompileError(`agent step '${id}' needs a non-empty 'prompt'`)
   }
 
   // `adapter`: a literal slug, or (entry handles only, like `model`/`cwd`) a
   // run-time selector — e.g. the adapter a per-item model requires.
+  // The manifest type only lists the string forms; an entry handle may carry
+  // a selector, so `adapter` / `model` / `cwd` / `access` / `route` / `harness`
+  // / `sandbox` / `policy` are read as the runtime step's field types.
+  const rawAdapter = f<AgentStepFields["adapter"]>(step, "adapter")
   let adapter: Selector<string> | string | undefined =
-    typeof step.adapter === "string" || typeof step.adapter === "function" ? step.adapter : undefined
+    typeof rawAdapter === "string" || typeof rawAdapter === "function" ? rawAdapter : undefined
   let options: Record<string, boolean | number | string> | undefined =
     step.options !== undefined ? step.options : undefined
-  let model: unknown = step.model
+  let model: unknown = f<unknown>(step, "model")
   let agentTools: readonly string[] | undefined
   let agentWarnings: readonly string[] | undefined
   let instructions: string | undefined
-  let harness: AgentHarness | undefined = step.harness
+  let harness: AgentHarness | undefined = f<AgentHarness | undefined>(step, "harness")
 
-  const agentRef: unknown = step.agent?.ref
+  const agentRef: unknown = f<{ ref?: unknown } | undefined>(step, "agent")?.ref
   if (agentRef !== undefined) {
     if (typeof agentRef !== "string" || agentRef.trim().length === 0) {
       throw new WorkflowCompileError(`agent step '${id}' has an empty 'agent.ref'`)
@@ -823,25 +855,26 @@ function compileAgentStep(step: any, id: string, ctx: Ctx): AgentStep {
   // time (never at runtime, and never a thrown error — existing manifests
   // that never declared one keep working exactly as before).
   let outputSchema: OutputSchemaLike | undefined
-  if (step.outputSchema === undefined) {
+  const declaredOutputSchema = step.outputSchema
+  if (declaredOutputSchema === undefined) {
     console.warn(
       `[workflow-runtime] agent step '${id}' declares no output contract; AIP-58 cannot detect a missing output`,
     )
-  } else if (hasSafeParse(step.outputSchema)) {
+  } else if (hasSafeParse(declaredOutputSchema)) {
     // A TS-authored step (or an `entry.mjs` handle) passed a zod schema (or
     // anything else already `safeParse`-shaped) directly — use it as-is.
-    outputSchema = step.outputSchema
+    outputSchema = declaredOutputSchema
   } else {
     // WORKFLOW.md YAML frontmatter can only express plain JSON Schema —
     // adapt it so `execAgentStep`'s `.safeParse` call works the same way
     // it does for a TS-authored zod schema.
-    outputSchema = compileOutputSchema(step.outputSchema, id)
+    outputSchema = compileOutputSchema(declaredOutputSchema, id)
   }
 
   // `cwd`: a selector function (entry handles) passes through; a string
   // resolves through the same `$input`/`$steps.<id>` ref grammar as a gate
   // step's cwd (a literal path passes through unchanged).
-  const rawCwd: unknown = step.cwd
+  const rawCwd: unknown = f<unknown>(step, "cwd")
   const cwd: Selector<string> | undefined =
     typeof rawCwd === "function"
       ? (rawCwd as Selector<string>)
@@ -849,6 +882,9 @@ function compileAgentStep(step: any, id: string, ctx: Ctx): AgentStep {
         ? (b: Bindings) => resolveRefString(id, "cwd", rawCwd, b, "error")
         : undefined
 
+  const access = f<AgentStepFields["access"]>(step, "access")
+  const route = f<AgentStepFields["route"]>(step, "route")
+  const sandbox = f<AgentStepFields["sandbox"]>(step, "sandbox")
   const retry = compileAgentRetry(step.retry, id)
   return buildAgentStep(id, {
     prompt:
@@ -859,12 +895,12 @@ function compileAgentStep(step: any, id: string, ctx: Ctx): AgentStep {
     ...(cwd !== undefined ? { cwd } : {}),
     ...(step.sessionRef !== undefined ? { sessionRef: step.sessionRef } : {}),
     ...(model !== undefined ? { model: model as Selector<string> | string } : {}),
-    ...(step.access !== undefined ? { access: step.access } : {}),
-    ...(step.route !== undefined ? { route: step.route } : {}),
-    ...(step.sandbox !== undefined ? { sandbox: step.sandbox } : {}),
+    ...(access !== undefined ? { access } : {}),
+    ...(route !== undefined ? { route } : {}),
+    ...(sandbox !== undefined ? { sandbox } : {}),
     ...(step.cacheable ? { cacheable: true } : {}),
     ...(options !== undefined ? { options } : {}),
-    policy: step.policy,
+    policy: f<AgentStepFields["policy"]>(step, "policy"),
     ...(outputSchema !== undefined ? { outputSchema } : {}),
     ...(step.maxRetries !== undefined ? { maxRetries: step.maxRetries } : {}),
     ...(retry !== undefined ? { retry } : {}),
@@ -911,23 +947,17 @@ function compileAgentRetry(raw: unknown, id: string): AgentStepRetry | undefined
  * empty one at LOAD time — an ENTRY-based handle that hand-builds a gate
  * step in TS bypasses that manifest-only check.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function compileGateStep(step: any, id: string): GateStep {
-  const command = f<string>(step, "command")
+function compileGateStep(step: StepOf<"gate">, id: string): GateStep {
+  const command = step.command
   if (typeof command !== "string" || command.trim().length === 0) {
     throw new WorkflowCompileError(`gate step '${id}' needs a non-empty 'command'`)
   }
-  const args = f<string[] | undefined>(step, "args")
-  const cwd = f<string | undefined>(step, "cwd")
-  const reportPath = f<string | undefined>(step, "report")
+  const args = step.args
+  const cwd = step.cwd
+  const reportPath = step.report
   const timeoutMs = assertStepTimeoutMs(id, "gate", step.timeout_ms)
-  const retry = f<
-    { max_attempts: number; backoff: "fixed" | "exponential"; initial_ms?: number } | undefined
-  >(step, "retry")
-  const onFail = f<{ reprompt: string; with?: Record<string, unknown> } | undefined>(
-    step,
-    "on_fail",
-  )
+  const retry = step.retry
+  const onFail = step.on_fail
   return {
     kind: "gate",
     id,
@@ -951,10 +981,14 @@ function compileGateStep(step: any, id: string): GateStep {
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function compileStep(step: any, ctx: Ctx): RunStep {
+function compileStep(source: SourceStep, ctx: Ctx): RunStep {
   const opts = ctx.opts
-  const id: string = step.id
+  // Entry-authored, already-built runtime steps pass through unchanged (an
+  // entry.mjs step can e.g. `JSON.stringify` a prior `$steps.<id>` value in a
+  // `transform`, which the `$steps.*` ref grammar alone can't do).
+  if (isBuiltRuntimeStep(source)) return source
+  const step = source
+  const id = step.id
   switch (step.kind) {
     case "tool": {
       const ref = typeof step.tool === "string" ? step.tool : step.tool.entry
@@ -962,7 +996,7 @@ function compileStep(step: any, ctx: Ctx): RunStep {
       const tool = get(opts.tools, toolId)
       if (!tool)
         throw new WorkflowCompileError(`no tool registered for '${toolId}'`)
-      const inputs = f<unknown>(step, "inputs") ?? {}
+      const inputs: unknown = step.inputs ?? {}
       assertKnownStepRefs(inputs, ctx.knownStepIds, `tool step '${id}' inputs`, {
         makeError: (message) => new WorkflowCompileError(message),
       })
@@ -983,14 +1017,14 @@ function compileStep(step: any, ctx: Ctx): RunStep {
     }
 
     case "map": {
-      const over = f<string>(step, "over")
-      const inner = compileStepList(f(step, "steps"), `${id}__body`, ctx)
-      const onError = f<"throw" | "collect" | undefined>(step, "onError")
+      const over = step.over
+      const inner = compileStepList(step.steps, `${id}__body`, ctx)
+      const onError = step.onError
       const maxConsecutiveSpawnFailures = f<number | undefined>(step, "maxConsecutiveSpawnFailures")
       return {
         kind: "map",
         id,
-        parallelism: f<number | undefined>(step, "parallelism"),
+        parallelism: step.parallelism,
         over: (b) => resolveRef(over, b) as readonly unknown[],
         body: () => inner,
         ...(onError !== undefined ? { onError } : {}),
@@ -999,19 +1033,18 @@ function compileStep(step: any, ctx: Ctx): RunStep {
     }
 
     case "loop": {
-      const whileExpr = f<string>(step, "while")
+      const whileExpr = step.while
       return {
         kind: "loop",
         id,
-        maxIterations: f<number>(step, "max_iterations"),
+        maxIterations: step.max_iterations,
         while: (b) => evalPredicate(whileExpr, b),
-        body: [compileStepList(f(step, "steps"), `${id}__body`, ctx)],
+        body: [compileStepList(step.steps, `${id}__body`, ctx)],
       }
     }
 
     case "parallel": {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const branches = f<any[]>(step, "branches")
+      const branches = step.branches
       return {
         kind: "parallel",
         id,
@@ -1023,13 +1056,12 @@ function compileStep(step: any, ctx: Ctx): RunStep {
     }
 
     case "approval": {
-      const prompt = f<string>(step, "prompt")
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const approvers = (f<any[]>(step, "approvers") ?? []).map(
-        (a) => a.role ?? a.userId ?? String(a),
+      const prompt = step.prompt
+      const approvers = (step.approvers ?? []).map(
+        (a: { role?: string; userId?: string }) => a.role ?? a.userId ?? String(a),
       )
-      const artifacts = f<string[]>(step, "artifacts")
-      const timeoutMs = f<number>(step, "timeout_ms")
+      const artifacts = step.artifacts
+      const timeoutMs = step.timeout_ms
       return {
         kind: "approval",
         id,
@@ -1041,7 +1073,7 @@ function compileStep(step: any, ctx: Ctx): RunStep {
     }
 
     case "suspend": {
-      const resume = f<{ on: string[]; timeout_ms?: number; on_timeout?: string }>(step, "resume")
+      const resume = step.resume
       if (resume.on_timeout !== undefined && resume.on_timeout !== "fail" && resume.on_timeout !== "continue") {
         throw new WorkflowCompileError(
           `suspend step '${id}': unknown on_timeout '${resume.on_timeout}' (expected 'fail' or 'continue')`,
@@ -1057,7 +1089,7 @@ function compileStep(step: any, ctx: Ctx): RunStep {
     }
 
     case "subworkflow": {
-      const wfId = f<string>(step, "workflow")
+      const wfId = step.workflow
       const child = opts.workflows ? get(opts.workflows, wfId) : undefined
       if (!child)
         throw new WorkflowCompileError(
@@ -1068,7 +1100,7 @@ function compileStep(step: any, ctx: Ctx): RunStep {
       // same ref grammar as a `tool` step's `inputs` (refs resolved against
       // THIS (parent) workflow's bindings). Absent ⇒ today's behavior: the
       // child runs with the parent's own workflow input, unchanged.
-      const inputs = f<unknown>(step, "inputs")
+      const inputs: unknown = step.inputs
       if (inputs === undefined) {
         return { kind: "subworkflow", id, workflow: compiledChild }
       }
@@ -1097,11 +1129,8 @@ function compileStep(step: any, ctx: Ctx): RunStep {
       // selector — nothing declarative left to resolve, pass through
       // unchanged), or a purely-declarative manifest step (`prompt` is a
       // plain string) that this compiler must turn into a real AgentStep,
-      // the same way `translateStages` does for `workflow_start`.
-      if (typeof step.prompt === "function") {
-        const passthrough: RunStep = step
-        return passthrough
-      }
+      // the same way `translateStages` does for `workflow_start`. (The
+      // already-built shape returned above, via `isBuiltRuntimeStep`.)
       return compileAgentStep(step, id, ctx)
     }
 
@@ -1114,19 +1143,16 @@ function compileStep(step: any, ctx: Ctx): RunStep {
       // gives plain strings — `path` resolves through the same `$…`
       // ref-string grammar a gate step's `cwd` uses (a literal path passes
       // through unchanged).
-      if (typeof step.key === "function" || typeof step.path === "function") {
-        const passthrough: RunStep = step
-        return passthrough
-      }
-      const key = f<string>(step, "key")
-      const rawPath = f<string>(step, "path")
+      // (A function-valued one returned above, via `isBuiltRuntimeStep`.)
+      const key = step.key
+      const rawPath = step.path
       if (typeof key !== "string" || key.trim().length === 0) {
         throw new WorkflowCompileError(`artifact step '${id}' needs a non-empty 'key'`)
       }
       if (typeof rawPath !== "string" || rawPath.trim().length === 0) {
         throw new WorkflowCompileError(`artifact step '${id}' needs a non-empty 'path'`)
       }
-      const contentType = f<string | undefined>(step, "contentType")
+      const contentType = step.contentType
       return {
         kind: "artifact",
         id,
@@ -1134,19 +1160,6 @@ function compileStep(step: any, ctx: Ctx): RunStep {
         path: (b: Bindings) => resolveRefString(id, "path", rawPath, b, "error"),
         ...(contentType !== undefined ? { contentType } : {}),
       }
-    }
-
-    case "transform": {
-      // Not a declarative manifest kind — no string expression language for
-      // `compute` — so it only reaches the compiler from an ENTRY-based
-      // handle, already built as a runtime TransformStep (function-valued
-      // `compute`). Passes through unchanged: this is what lets an entry.mjs
-      // step shape/serialize an earlier tool step's output (e.g.
-      // `JSON.stringify` a prior `$steps.<id>` value) for a later tool step
-      // to consume as a plain string input, something the `$steps.*` ref
-      // grammar alone can't do. `step` is `any`, so no cast is needed.
-      const passthrough: RunStep = step
-      return passthrough
     }
 
     case "branch":
@@ -1162,7 +1175,7 @@ function compileStep(step: any, ctx: Ctx): RunStep {
 
     default:
       throw new WorkflowCompileError(
-        `unsupported step kind '${step.kind}' (step '${id}')`,
+        `unsupported step kind '${String((step as { kind?: unknown }).kind)}' (step '${id}')`,
       )
   }
 }
