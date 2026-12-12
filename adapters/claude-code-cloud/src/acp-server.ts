@@ -70,6 +70,7 @@ import {
 } from "./sessions-api.js"
 import { CLOUD_VENDOR_SLUG, writeCloudSessionMeta } from "./meta-file.js"
 import { validateRepoSource } from "./repo-source.js"
+import { parseSdkMessage } from "./sdk-message.js"
 import {
   cloudRepoSourceFromEnv,
   materializeRepoCheckout,
@@ -84,7 +85,6 @@ import {
  * dep of `adapter-claude-sdk` and could break under strict pnpm or leak
  * into the emitted d.ts).
  */
-type SDKMessage = Parameters<typeof sdkMessageToUpdates>[0]
 
 /** Poll cadence: 2s, backing off to 10s while the turn is still running. */
 export const POLL_INITIAL_MS = 2_000
@@ -239,15 +239,22 @@ export function resultEventUpdates(payload: unknown): SessionUpdate[] {
   }
   const hasUsage = p.usage != null || typeof p.total_cost_usd === "number"
   if (!hasUsage) return []
-  const normalized = {
+  const normalized: Record<string, unknown> = {
     ...p,
     type: "result",
     modelUsage: p.modelUsage ?? {},
     usage: p.usage ?? { input_tokens: 0, output_tokens: 0 },
   }
-  return sdkMessageToUpdates(normalized as unknown as SDKMessage).filter(
+  const message = parseSdkMessage(normalized)
+  if (!message) return []
+  return sdkMessageToUpdates(message).filter(
     u => u.sessionUpdate === "usage_update",
   )
+}
+
+function payloadUpdates(payload: unknown): SessionUpdate[] {
+  const message = parseSdkMessage(payload)
+  return message ? sdkMessageToUpdates(message) : []
 }
 
 /** Stop reason from the `result` payload: an error (or any non-success
@@ -601,9 +608,7 @@ export class ClaudeCloudAcpAgent implements Agent {
           // a `user` event — the host already rendered that prompt, so it is
           // NEVER replayed as a chunk. Only `tool_result` blocks project
           // (tool_call_update); every other user payload is dropped here.
-          for (const update of sdkMessageToUpdates(
-            event.payload as unknown as SDKMessage,
-          )) {
+          for (const update of payloadUpdates(event.payload)) {
             if (update.sessionUpdate === "agent_message_chunk") continue
             await this.#send(session.id, update)
           }
@@ -611,9 +616,7 @@ export class ClaudeCloudAcpAgent implements Agent {
           // Payloads ARE stream-json SDK messages — reuse the claude-sdk
           // adapter's mappers (assistant text → agent_message_chunk,
           // tool_use → tool_call).
-          for (const update of sdkMessageToUpdates(
-            event.payload as unknown as SDKMessage,
-          )) {
+          for (const update of payloadUpdates(event.payload)) {
             await this.#send(session.id, update)
           }
         }
