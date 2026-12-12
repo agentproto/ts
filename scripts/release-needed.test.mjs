@@ -64,9 +64,10 @@ test('only a run with something to publish builds, and no build uses the turbo r
   const wf = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8')
   // The gate exports its pending-changeset answer to the version job.
   assert.match(wf, /\n      changesets: \$\{\{ steps\.changesets\.outputs\.pending \}\}\n/)
-  // The publish job installs and builds only when main carries a version npm lacks.
-  assert.match(wf, /- name: Install dependencies\n        if: \$\{\{ steps\.unpublished\.outputs\.pending == 'true' \}\}\n/)
-  assert.match(wf, /- name: Build all packages\n        if: \$\{\{ steps\.unpublished\.outputs\.pending == 'true' \}\}\n/)
+  // The publish job installs and builds only when main carries a version npm
+  // lacks and the oidc check left something of it to publish.
+  assert.match(wf, /- name: Install dependencies\n        if: \$\{\{ steps\.unpublished\.outputs\.pending == 'true' && steps\.oidc\.outputs\.pending != 'false' \}\}\n/)
+  assert.match(wf, /- name: Build all packages\n        if: \$\{\{ steps\.unpublished\.outputs\.pending == 'true' && steps\.oidc\.outputs\.pending != 'false' \}\}\n/)
   // The post-release job builds before packaging the VS Code extension.
   assert.match(wf, /\n  post-release:\n[\s\S]*?- name: Build all packages\n[\s\S]*?- name: Package \+ publish VS Code extension\n/)
   // What ships is built cold: no `pnpm build` step may carry the turbo

@@ -109,7 +109,17 @@ export function loadConfig() {
 export function resolveCommandConfig(config, command, overrides = {}) {
   const base = { ...config }
   delete base.commands
-  return { ...base, ...(config.commands?.[command] ?? {}), ...overrides }
+  const merged = { ...base, ...(config.commands?.[command] ?? {}), ...overrides }
+  // Every flow built on runAgentLoop talks to the Anthropic Messages API. The
+  // top-level `model` is the reviewer preset's id (an OpenCode id such as
+  // `opencode/...`), which that API rejects with a 404. Fall back to the
+  // Anthropic default unless a command or override names a real Claude id.
+  if (!isAnthropicModelId(merged.model)) merged.model = CONFIG_DEFAULTS.model
+  return merged
+}
+
+export function isAnthropicModelId(id) {
+  return typeof id === 'string' && /^claude-/.test(id)
 }
 
 // ── skills ──────────────────────────────────────────────────────────────────

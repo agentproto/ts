@@ -109,6 +109,8 @@ An agent may merge a PR only when all of these hold:
 
 The request covers that one PR once; it does not carry over to later PRs.
 
+**Freeze on `packages/runtime/src`.** No new flat `.ts` file there (put it in a subfolder) and no source file over 1 500 lines outside the frozen list; `scripts/runtime-freeze-baseline.json` can only go down (`pnpm check:runtime-freeze`).
+
 **Write the changeset locally, before your first push.** When a PR changes a
 publishable package's `src/**` or `package.json` (`packages/**`,
 `adapters/**`), or a private package that a public one bundles (the changeset
