@@ -245,9 +245,13 @@ function hasLiveBackgroundTasks(s: SessionStatusInput): boolean {
 
 /** A wait entry that justifies calling an idle session "waiting": it names a
  *  precise target or carries a deadline. Broad selectors (neither) stay
- *  listed for display without changing the state. */
+ *  listed for display without changing the state. A `supervisor` entry runs
+ *  the other way (someone waits on THIS session), which is `parked`, not
+ *  waiting. */
 function hasPassiveWait(s: SessionStatusInput): boolean {
-  return (s.waitingOn ?? []).some(w => w.target !== undefined || w.until !== undefined)
+  return (s.waitingOn ?? []).some(
+    w => w.kind !== "supervisor" && (w.target !== undefined || w.until !== undefined),
+  )
 }
 
 /** A killed row reads `done` only when it had finished a turn and was not cut

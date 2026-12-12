@@ -114,6 +114,12 @@ import {
   type SessionBackgroundTask,
 } from "./background-task-wake.js"
 import {
+  finalizeWaitingOn,
+  rowWaitRefs,
+  type WaitingOnContext,
+  type WaitingOnIndex,
+} from "./session-waiting-on.js"
+import {
   wakeClaudeSocket,
   type ClaudeSocketWakeConfig,
   type ClaudeSocketWakeOutcome,
@@ -4062,6 +4068,14 @@ export function createSessionsRegistry(opts?: {
    *  the usage reading to drop under `hardStopAtPct` before falling back to
    *  continue-fresh / stop. Default 30s. */
   contextRescueSettleMs?: number
+  /** Builds the cross-session `waitingOn` index (follows, watches, scheduled
+   *  prompts, held approvals; see `buildWaitingOnIndex`). Called ONCE per
+   *  `list()` / `listSummaries()` / `get()` call, never per row; `ctx`
+   *  carries every known session for naming and agent-label resolution.
+   *  Must not read back through this registry. Omitted: only the per-row
+   *  sources (background tasks, busy sub-agents, supervisors, restarts)
+   *  fill `waitingOn`. */
+  waitingOnIndex?: (ctx: WaitingOnContext) => WaitingOnIndex
 }): SessionsRegistry {
   // `persistPath` names one exact file, so passing it means "don't
   // partition" (see its docblock). Absent it, state partitions per
@@ -4243,10 +4257,10 @@ export function createSessionsRegistry(opts?: {
    *  ancestor — O(n · depth), with a per-walk cycle guard. A descendant counts
    *  only while genuinely mid-turn (busy AND alive), so a stale busy flag on a
    *  killed child doesn't make a parent look like it's still delegating. */
-  const childrenBusyCounts = (): Map<string, number> => {
+  const busyDescendants = (): Map<string, string[]> => {
     const all = Array.from(sessions.values())
     const parentOf = new Map<string, string | undefined>(all.map(s => [s.desc.id, s.desc.parentSessionId]))
-    const counts = new Map<string, number>()
+    const busy = new Map<string, string[]>()
     for (const s of all) {
       const d = s.desc
       const midTurn = d.busy === true && (d.status === "running" || d.status === "starting")
@@ -4255,11 +4269,58 @@ export function createSessionsRegistry(opts?: {
       let pid = d.parentSessionId
       while (pid && !seen.has(pid)) {
         seen.add(pid)
-        counts.set(pid, (counts.get(pid) ?? 0) + 1)
+        const list = busy.get(pid)
+        if (list) list.push(d.id)
+        else busy.set(pid, [d.id])
         pid = parentOf.get(pid)
       }
     }
-    return counts
+    return busy
+  }
+  /** One `waitingOn` index per read call (see the `waitingOnIndex` option).
+   *  A throwing provider degrades to the per-row sources only. */
+  const readWaitingOnIndex = (): WaitingOnIndex | undefined => {
+    if (!opts?.waitingOnIndex) return undefined
+    try {
+      return opts.waitingOnIndex({ sessions: Array.from(sessions.values(), rt => rt.desc) })
+    } catch (err) {
+      console.warn(`[sessions] waitingOn index failed: ${(err as Error).message}`)
+      return undefined
+    }
+  }
+  /** Last seen wait-state signature per session, and the read that saw it
+   *  change (`waitStateChangedAt`). In memory only. */
+  const waitStateById = new Map<string, { sig: string; at?: string }>()
+  const EMPTY_WAIT_SIG = JSON.stringify([[], 0, 0, 0])
+  /** Stamp `childrenBusy`, `waitingOn`, `waitingOnMore` and
+   *  `waitStateChangedAt` (after `stampWatchers`). The signature covers the
+   *  three fields a delta reader cannot see move through `lastActivityAt`. */
+  const stampWaitState = (
+    desc: SessionDescriptor,
+    index: WaitingOnIndex | undefined,
+    busy: ReadonlyMap<string, readonly string[]>,
+  ): void => {
+    const busyIds = busy.get(desc.id) ?? []
+    desc.childrenBusy = busyIds.length
+    const named = busyIds.map(id => ({ id, label: sessions.get(id)?.desc.label }))
+    const { waitingOn, more } = finalizeWaitingOn(index?.get(desc.id), rowWaitRefs(desc, named))
+    if (waitingOn) desc.waitingOn = waitingOn
+    else delete desc.waitingOn
+    if (more > 0) desc.waitingOnMore = more
+    else delete desc.waitingOnMore
+    const sig = JSON.stringify([waitingOn ?? [], more, desc.childrenBusy, desc.watchers ?? 0])
+    const prev = waitStateById.get(desc.id)
+    if (prev === undefined) {
+      // First sight: an empty state is the baseline; a non-empty one is news.
+      const at = sig === EMPTY_WAIT_SIG ? undefined : new Date().toISOString()
+      waitStateById.set(desc.id, at ? { sig, at } : { sig })
+    } else if (prev.sig !== sig) {
+      prev.sig = sig
+      prev.at = new Date().toISOString()
+    }
+    const at = waitStateById.get(desc.id)?.at
+    if (at) desc.waitStateChangedAt = at
+    else delete desc.waitStateChangedAt
   }
   // Cross-session pending-permissions inbox: every request parked by a
   // permission-hold session, keyed by the driver's stable request id.
@@ -5596,6 +5657,9 @@ export function createSessionsRegistry(opts?: {
         spawnEnforcedPostures: _spawnEnforcedPostures,
         configOptions: _configOptions,
         availableCommands: _availableCommands,
+        waitingOn: _waitingOn,
+        waitingOnMore: _waitingOnMore,
+        waitStateChangedAt: _waitStateChangedAt,
         ...rest
       } = s.desc
       if (rest.remoteParent) {
@@ -12403,7 +12467,8 @@ export function createSessionsRegistry(opts?: {
     },
     list(opts) {
       const includeArchived = opts?.includeArchived ?? false
-      const childrenBusy = childrenBusyCounts()
+      const busy = busyDescendants()
+      const waitIndex = readWaitingOnIndex()
       return Array.from(sessions.values())
         .filter(rt => includeArchived || !rt.desc.archived)
         .sort((a, b) => b.desc.startedAt.localeCompare(a.desc.startedAt))
@@ -12418,7 +12483,7 @@ export function createSessionsRegistry(opts?: {
           stampLiveModes(desc, rt)
           stampLiveConfigOptions(desc, rt)
           stampAdapterConnected(desc, rt)
-          desc.childrenBusy = childrenBusy.get(desc.id) ?? 0
+          stampWaitState(desc, waitIndex, busy)
           desc.queuedPrompts = desc.promptQueue?.length ?? 0
           stampPendingPrompts(desc)
           return desc
@@ -12429,7 +12494,8 @@ export function createSessionsRegistry(opts?: {
       const lane = opts?.lane
       const limit = Math.max(1, Math.min(200, opts?.limit ?? 50))
       const offset = Math.max(0, opts?.offset ?? 0)
-      const childrenBusy = childrenBusyCounts()
+      const busy = busyDescendants()
+      const waitIndex = readWaitingOnIndex()
       const hasMachineLineage = (rt: SessionRuntime): boolean => {
         const ownMachine = (desc: SessionDescriptor): boolean =>
           desc.origin === "cron" || desc.origin === "gate"
@@ -12472,7 +12538,7 @@ export function createSessionsRegistry(opts?: {
         stampInterrupted(desc)
         stampCurrentStatus(rt)
         stampWatchers(desc)
-        desc.childrenBusy = childrenBusy.get(desc.id) ?? 0
+        stampWaitState(desc, waitIndex, busy)
         desc.queuedPrompts = desc.promptQueue?.length ?? 0
         const summary = toSessionSummary(desc)
         // Stamp the lane verdict on EVERY summary row (not only when a lane
@@ -12501,7 +12567,7 @@ export function createSessionsRegistry(opts?: {
         stampLiveModes(desc, rt)
         stampLiveConfigOptions(desc, rt)
         stampAdapterConnected(desc, rt)
-        desc.childrenBusy = childrenBusyCounts().get(desc.id) ?? 0
+        stampWaitState(desc, readWaitingOnIndex(), busyDescendants())
         desc.queuedPrompts = desc.promptQueue?.length ?? 0
         stampPendingPrompts(desc)
       }
@@ -13375,6 +13441,7 @@ export function createSessionsRegistry(opts?: {
         if (opts.forget) {
           retireRow(rt, "forgotten")
           sessions.delete(id)
+          waitStateById.delete(id)
         } else {
           rt.desc.archived = true
           retireRow(rt, "archived")
@@ -13391,6 +13458,7 @@ export function createSessionsRegistry(opts?: {
       if (st === "running" || st === "starting") return "alive"
       retireRow(rt, "forgotten")
       sessions.delete(id)
+      waitStateById.delete(id)
       schedulePersist()
       return "forgotten"
     },
@@ -13988,6 +14056,7 @@ export function createSessionsRegistry(opts?: {
       // notify BEFORE it leaves the map.
       retireRow(rt, "forgotten")
       sessions.delete(id)
+      waitStateById.delete(id)
       schedulePersist()
       return true
     },

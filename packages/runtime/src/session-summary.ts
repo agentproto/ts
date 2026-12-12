@@ -11,6 +11,7 @@ import { isConversationTerminal } from "./conversation-store.js"
 import type { SessionAppServeInfo } from "./sandbox-app-serve.js"
 import type { SessionActivitySummary } from "./session-activity.js"
 import type { SessionAwaitingQuestion } from "./session-event-bus.js"
+import type { SessionWaitRef } from "./session-status.js"
 import { compactOutcome, type OutcomeDetail, type SessionOutcomeCompact } from "./session-outcome.js"
 import type {
   SessionCurrentPhase,
@@ -70,6 +71,13 @@ export interface SessionSummary {
   /** Busy-descendant count (#session-visibility, subtree rollup) — see
    *  `SessionDescriptor.childrenBusy`. Drives the "delegating" row state. */
   childrenBusy?: number
+  /** Passive waits — see `SessionDescriptor.waitingOn`. Ephemeral, stamped
+   *  at read time. */
+  waitingOn?: SessionWaitRef[]
+  /** Overflow count — see `SessionDescriptor.waitingOnMore`. */
+  waitingOnMore?: number
+  /** See `SessionDescriptor.waitStateChangedAt`. */
+  waitStateChangedAt?: string
   /** Prompt-queue badge count — see `SessionDescriptor.queuedPrompts`. */
   queuedPrompts?: number
   label?: string
@@ -231,6 +239,9 @@ export function toSessionSummary(desc: SessionDescriptor): SessionSummary {
     processAlive: desc.processAlive,
     watchers: desc.watchers,
     childrenBusy: desc.childrenBusy,
+    ...(desc.waitingOn ? { waitingOn: desc.waitingOn } : {}),
+    ...(desc.waitingOnMore ? { waitingOnMore: desc.waitingOnMore } : {}),
+    ...(desc.waitStateChangedAt ? { waitStateChangedAt: desc.waitStateChangedAt } : {}),
     queuedPrompts: desc.queuedPrompts,
     label: desc.label,
     title: desc.title,

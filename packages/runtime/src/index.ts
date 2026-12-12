@@ -358,6 +358,8 @@ import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
 import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps, withImportsLock } from "./mcp-imports.js"
 import { resolveImportConnection } from "./mcp-import-resolve.js"
 import { sessionHoldsApproval } from "./approvals/session-hold.js"
+import { buildWaitingOnIndex, type WaitingOnSources } from "./session-waiting-on.js"
+import { cronScheduleSources, sentinelWatchSources } from "./session-waiting-on-sources.js"
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
 import { createPermissionTelegramBridge, DEFAULT_BRIDGED_TOOLS } from "@agentproto/reach-telegram"
 import { createWorkflowRunner } from "./workflow-runner.js"
@@ -3297,9 +3299,18 @@ export async function createGateway(
   // Filled once the scope-token registry exists (further down); a revival
   // that runs before that (boot) finds no hooks and leaves scopes as loaded.
   let orchestratorScopeHooks: ReturnType<typeof createOrchestratorScopeHooks> | undefined
+  // `waitingOn` sources, read once per registry list/get call. The follow
+  // and sentinel stores exist already; the cron scheduler and the approvals
+  // engine join once they are built (below). The sentinel store stays out of
+  // the registry: it is only reached through this provider.
+  const waitingOnSources: WaitingOnSources = {
+    listFollows: () => sessionFollowStore.list(),
+    listWatches: () => sentinelWatchSources(sentinelStore.list()),
+  }
   const sessions = createSessionsRegistry({
     sessionEvents,
     persist,
+    waitingOnIndex: ctx => buildWaitingOnIndex(waitingOnSources, ctx),
     orchestratorScopes: {
       reinstate: id => orchestratorScopeHooks?.reinstate(id) ?? (() => {}),
       transfer: (from, to) => orchestratorScopeHooks?.transfer(from, to),
@@ -3864,6 +3875,7 @@ export async function createGateway(
     observeTurn: observeCronTurn,
     observeTimeoutMs: DEFAULT_OBSERVE_TIMEOUT_MS,
   })
+  waitingOnSources.listScheduledPrompts = () => cronScheduleSources(cronScheduler.list())
 
   // AIP-41 routine registrar — reads `.routines/*/ROUTINE.md`, validates,
   // and reconciles live CronScheduler jobs for every enabled cron-scheduled
@@ -4335,6 +4347,9 @@ export async function createGateway(
     agentIdOfSession: id => agentIdentityOf(sessions.get(id)),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
   })
+  // An approval a session requested and a human has not decided yet:
+  // `waitingOn` kind `approval` (only unexpired `pending` ones are kept).
+  waitingOnSources.listHeldApprovals = () => approvalsEngine.list({ status: "pending" })
 
   // Supervisor crash-notification (crash-detect PR-4). Opt-in per child
   // (`notifyParentOnCrash`) — delivers a `[child-crashed] …` notice into a
