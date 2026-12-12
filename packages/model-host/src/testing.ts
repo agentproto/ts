@@ -5,7 +5,8 @@
  */
 import { ModelHostError } from "./errors"
 import type { Clock } from "./ensure-ready"
-import type { CallRequest, CallResponse, DeploymentState, ServeDriver } from "./service"
+import type { ResourceRef } from "./core"
+import type { CallRequest, CallResponse, DeploymentState, PublishVariant, ServeDriver, VerifyResult } from "./service"
 import type { DeploymentPhase } from "./lease"
 import type { Target } from "./target"
 
@@ -67,6 +68,8 @@ export class FakeDriver implements ServeDriver {
   readonly provider: string
   private readonly recs = new Map<string, Rec>()
   readonly log: string[] = []
+  readonly scaleCalls: { targetId: string; n: number }[] = []
+  private readonly published = new Map<string, Set<string>>()
 
   constructor(
     private readonly clock: Clock,
@@ -203,11 +206,43 @@ export class FakeDriver implements ServeDriver {
     }
   }
 
-  async setMinReplicas(t: Target, n: number): Promise<void> {
+  async scale(t: Target, n: number): Promise<void> {
+    if (!Number.isInteger(n) || n < 0) throw new RangeError("replica count must be a non-negative integer")
+    const max = t.limits?.maxReplicas
+    if (max !== undefined && n > max) throw new ModelHostError("quota_exceeded", { targetId: t.id, detail: `scale ${n} exceeds maxReplicas ${max}` })
     const r = this.tick(t)
     r.minReplicas = n
-    if (n >= 1) r.lastActivity = this.clock.nowMs()
-    else r.lastActivity = this.clock.nowMs()
+    r.lastActivity = this.clock.nowMs()
+    this.scaleCalls.push({ targetId: t.id, n })
+  }
+
+  async setMinReplicas(t: Target, n: number): Promise<void> {
+    await this.scale(t, n)
+  }
+
+  async publish(t: Target, v: PublishVariant): Promise<ResourceRef> {
+    if (this.behavior(t).kind === "network_down") throw new ModelHostError("network_error", { targetId: t.id })
+    if (t.acceptedFormats && !t.acceptedFormats.includes(v.format)) {
+      throw new ModelHostError("unqualified_target", { targetId: t.id, detail: `format ${v.format} not accepted` })
+    }
+    const id = v.name ?? `${v.model.fingerprint}:${v.format}`
+    const ref: ResourceRef = { provider: this.provider, kind: v.format === "adapter" ? "adapter" : "model", id, reserve: t.reserve }
+    const set = this.published.get(t.id) ?? new Set<string>()
+    set.add(id)
+    this.published.set(t.id, set)
+    this.log.push(`${t.id}: published ${id}`)
+    return ref
+  }
+
+  async unpublish(t: Target, ref: ResourceRef): Promise<void> {
+    this.published.get(t.id)?.delete(ref.id)
+    this.log.push(`${t.id}: unpublished ${ref.id}`)
+  }
+
+  async verify(t: Target, v: PublishVariant): Promise<VerifyResult> {
+    const id = v.name ?? `${v.model.fingerprint}:${v.format}`
+    const ok = this.published.get(t.id)?.has(id) ?? false
+    return ok ? { ok } : { ok, detail: `${id} not published` }
   }
 
   async setLeaseMetric(t: Target, alive: boolean): Promise<void> {

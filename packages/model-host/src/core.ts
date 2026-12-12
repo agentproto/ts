@@ -86,11 +86,19 @@ export function locationAllows(required: DataLocation, actual: Jurisdiction): bo
 
 export type Quantization = "bf16" | "fp16" | "fp8" | "int8" | "int4" | "gguf"
 
-/** A model is designated by { address, fingerprint, quantization } and nothing more. */
+/** On-disk weight format, distinct from the quantization (a gguf file also has a quantization level). */
+export type ModelFormat = "safetensors" | "gguf" | "mlx"
+
+/** What a target accepts to serve: a runtime adapter, a merged model, or a gguf / mlx artifact. */
+export type ArtifactFormat = "adapter" | "merged" | "gguf" | "mlx"
+
+/** A model is designated by { address, fingerprint, quantization } and nothing more (format is optional). */
 export interface ModelRef {
   /** Where the weights are (provider-neutral address string). */
   address: string
   /** Content fingerprint (hash of the weight files or of their index). */
   fingerprint: string
   quantization: Quantization
+  /** Weight file format; absent = unspecified (treated as safetensors by callers that care). */
+  format?: ModelFormat
 }

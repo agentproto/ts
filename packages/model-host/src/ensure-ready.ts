@@ -6,7 +6,7 @@
  */
 import { ModelHostError } from "./errors"
 import { DEFAULT_LEASE_STRATEGY, planHold, type LeaseBook, type LeaseStrategy } from "./lease"
-import type { ServeDriver } from "./service"
+import { scaleTo, type ServeDriver } from "./service"
 import type { Target } from "./target"
 
 export interface Clock {
@@ -97,7 +97,7 @@ export async function ensureReady(o: EnsureReadyOptions): Promise<EnsureReadyRes
         lastPing = now
         pings++
       } else if (a.kind === "set_min_replicas") {
-        await o.driver.setMinReplicas(o.target, a.value)
+        await scaleTo(o.driver, o.target, a.value)
       } else if (a.kind === "set_lease_metric") {
         await o.driver.setLeaseMetric?.(o.target, a.alive)
         metricAlive = a.alive
