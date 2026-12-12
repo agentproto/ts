@@ -318,3 +318,4 @@ function noopConversations(): ConversationStore {
 function noopHeartbeat(): HeartbeatRunner {
   return { start() {}, stop() {}, async fireNow() {} }
 }
+// temporary CI measurement line, reverted before merge
