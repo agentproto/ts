@@ -16,7 +16,7 @@ import { mkdtemp, mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { readUsageSnapshots } from "../usage-snapshot-log.js"
+import { readUsageSnapshots } from "../accounts/usage-snapshot-log.js"
 import { sessionEventsPath } from "../transcript-writer.js"
 
 const dirs: string[] = []

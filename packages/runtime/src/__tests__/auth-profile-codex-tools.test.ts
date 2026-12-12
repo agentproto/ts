@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { registerAuthProfileTools } from "../auth-profile-tools.js"
+import { registerAuthProfileTools } from "../accounts/profile-tools.js"
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url")
 const ID_TOKEN = `${b64({ alg: "none" })}.${b64({

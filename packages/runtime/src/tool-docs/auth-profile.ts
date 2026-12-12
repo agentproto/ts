@@ -1,8 +1,8 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `auth-profile-tools.ts` (list, create, delete, set_enabled,
- * set_models, update, refresh_models, import), `credential-discovery.ts`
+ * Sources: `accounts/profile-tools.ts` (list, create, delete, set_enabled,
+ * set_models, update, refresh_models, import), `accounts/credential-discovery.ts`
  * (discover), `docs/cli/verbs/auth.md` (CLI).
  */
 export const authProfileToolDoc = defineToolFamilyDoc({

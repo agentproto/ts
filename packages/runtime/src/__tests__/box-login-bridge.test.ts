@@ -15,7 +15,7 @@ import {
   buildLoginCopy,
   createBoxLoginRefresher,
   type BoxLoginDecl,
-} from "../box-login-bridge.js"
+} from "../accounts/box-login-bridge.js"
 
 const CODEX_DECL: BoxLoginDecl = {
   recipe: "codex",

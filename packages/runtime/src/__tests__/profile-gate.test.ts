@@ -8,7 +8,7 @@ import {
   profileReport,
   recordProfileUse,
   resetProfileObservations,
-} from "../profile-gate.js"
+} from "../accounts/profile-gate.js"
 
 const callerWith = (profileRef?: string) =>
   ({

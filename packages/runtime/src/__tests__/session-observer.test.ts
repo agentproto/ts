@@ -5,7 +5,7 @@ import {
   type SessionObserver,
 } from "../session-observer.js"
 import type { AgentStreamEvent } from "../sessions.js"
-import type { SessionUsage } from "../usage.js"
+import type { SessionUsage } from "../accounts/usage.js"
 
 /** A recording fake observer that logs every call in order. */
 function makeRecorder(log: string[], label: string): SessionObserver {

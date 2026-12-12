@@ -19,7 +19,7 @@
 import type { AuthProfile } from "@agentproto/auth"
 import { tryParseModelRef } from "@agentproto/model-catalog/route-identity"
 import { getModelProvider } from "@agentproto/model-catalog/llm"
-import { normalizeRouterPrefixedId } from "./router-routes.js"
+import { normalizeRouterPrefixedId } from "../router-routes.js"
 
 const MODEL_CONTEXT_HINT_RE = /\[\d+(?:\.\d+)?[kKmM]\]$/
 

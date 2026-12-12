@@ -4,7 +4,7 @@ import {
   profileAllowsModelId,
   profileModelAllowlistMessage,
   stripModelContextHint,
-} from "../auth-profile-model-allowlist.js"
+} from "../accounts/profile-model-allowlist.js"
 
 const profile = (ids: string[]): Pick<AuthProfile, "models"> => ({
   models: { mode: "allow", ids },

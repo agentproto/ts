@@ -5,7 +5,7 @@
  *
  * Thin CLI wrapper over the daemon's `account_slots_list` /
  * `account_slots_swap` / `account_slots_prefer`
- * (`packages/runtime/src/account-slot-tools.ts`) and `account_health_list` /
+ * (`packages/runtime/src/accounts/slot-tools.ts`) and `account_health_list` /
  * `account_health_clear` (`account-health-tools.ts`) MCP tools, so the CLI and
  * an agent share one implementation.
  */

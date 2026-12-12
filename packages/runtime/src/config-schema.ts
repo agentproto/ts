@@ -21,7 +21,7 @@ import type { Grant } from "@agentproto/policy"
 import { CatalogProviderSchema } from "@agentproto/model-catalog"
 import { sentinelRoutesSchema, sentinelRoutingModeSchema } from "@agentproto/sentinel"
 import { adapterDeprecation } from "./harness-alias.js"
-import { ACCOUNT_SLOT_NAME_RE, SLOT_REF_PREFIX } from "./account-slot-ref.js"
+import { ACCOUNT_SLOT_NAME_RE, SLOT_REF_PREFIX } from "./accounts/slot-ref.js"
 // The browser entry: the same pure URL helpers, without pulling node:crypto in.
 import { resolvePairPageUrl, DEFAULT_PAIR_PAGE } from "@agentproto/secrets/pairing/browser"
 import type {
@@ -99,7 +99,7 @@ import { DEFAULT_MODEL_ROLES, MODEL_ROLE_PRESETS, MODEL_ROLE_PRESET_NAMES } from
 import { DEFAULT_BG_TASK_WAKE_GRACE_MS } from "./background-task-wake.js"
 import { DEFAULT_NESTED_AGENT, DEFAULT_ROLE_DEPTH_CUTOFF, DEFAULT_ROOT_AGENT } from "./role.js"
 import { DEFAULT_DELEGATION_GATE_MODE, type DelegationGateMode } from "./delegation-gate.js"
-import { DEFAULT_PROFILE_GATE_MODE, type ProfileGateMode } from "./profile-gate.js"
+import { DEFAULT_PROFILE_GATE_MODE, type ProfileGateMode } from "./accounts/profile-gate.js"
 import { DEFAULT_STDIO_MOUNT_GATE_MODE, type StdioMountGateMode } from "./stdio-mount-gate.js"
 import {
   DEFAULT_BRAIN_MAX_TRANSCRIPT_BYTES,

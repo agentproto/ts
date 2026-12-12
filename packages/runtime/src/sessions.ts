@@ -48,8 +48,8 @@ import {
 import { readCommandLogEntry, writeCommandLogEntry } from "./command-log.js"
 import { readSandboxLedger } from "./sandbox/ledger.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "./tool-call-log.js"
-import { readUsageSnapshots as readUsageSnapshotLines } from "./usage-snapshot-log.js"
-import { paidCostFor } from "./terminal-usage.js"
+import { readUsageSnapshots as readUsageSnapshotLines } from "./accounts/usage-snapshot-log.js"
+import { paidCostFor } from "./accounts/terminal-usage.js"
 import { stripTerminalQueries } from "./terminal-query-filter.js"
 import {
   answerTerminalQuery,
@@ -76,13 +76,13 @@ import type {
   RouteSpec,
 } from "./session-config.js"
 import { getAuthProfile, type CostBudget } from "@agentproto/auth"
-import { profileAllowsModelId, profileModelAllowlistMessage } from "./auth-profile-model-allowlist.js"
+import { profileAllowsModelId, profileModelAllowlistMessage } from "./accounts/profile-model-allowlist.js"
 import type { Grant } from "@agentproto/policy"
 import type { HookCapabilityView } from "@agentproto/provider-kit"
 import type { SandboxProviderChoice } from "@agentproto/sandbox"
 import type { ResolvedSessionSkill } from "./skill-imports.js"
 import type { AdapterCapabilitiesLister, AgentAdapterResolver } from "./http-adapter-types.js"
-import type { QuotaReadableProfile, RemainingQuotaReader } from "./remaining-quota.js"
+import type { QuotaReadableProfile, RemainingQuotaReader } from "./accounts/remaining-quota.js"
 import {
   HANDOFF_OPTION_PREFIX,
   buildHandoffSuggestions,
@@ -183,7 +183,7 @@ import {
   plausibleContextUsed,
   type SessionUsage,
   type UsageReadResult,
-} from "./usage.js"
+} from "./accounts/usage.js"
 import { foldUsageFrameWindow, resetContextWindowForModel, type ContextSizeSource } from "./context-window.js"
 import {
   detectNativeCompaction,
@@ -836,7 +836,7 @@ interface SessionRuntime {
   costBudget?: CostBudget
   /** Best-effort usage reader called after each turn. The adapter returns
    *  accumulated cost/token counts which are mirrored onto the descriptor. */
-  readUsage?: () => Promise<import("./usage.js").UsageReadResult | null>
+  readUsage?: () => Promise<import("./accounts/usage.js").UsageReadResult | null>
   /** Live-usage poll handle while the session runs — see `armUsageRefresh`.
    *  An unref'd interval that self-clears once the descriptor's status stops
    *  being "running". */
@@ -1518,7 +1518,7 @@ export function createSessionsRegistry(opts?: {
    *  so a real `claude` / `codex` / `opencode` TUI gets model, tokens and
    *  cost like an agent-cli session. Omitted → terminals carry no usage
    *  (previous behaviour). */
-  terminalUsageReaders?: Record<string, import("./terminal-usage.js").TerminalUsageReader>
+  terminalUsageReaders?: Record<string, import("./accounts/terminal-usage.js").TerminalUsageReader>
   /** How long the context rescue waits, after its auto-compaction turn, for
    *  the usage reading to drop under `hardStopAtPct` before falling back to
    *  continue-fresh / stop. Default 30s. */

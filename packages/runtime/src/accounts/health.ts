@@ -29,7 +29,7 @@
  * 0600, atomic replace, a read that never throws. `dir` is injectable so tests
  * round-trip against a temp directory.
  */
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {

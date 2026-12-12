@@ -18,7 +18,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { turnRetryInputSchema } from "./turn-retry-policy.js"
 import { getAuthProfile } from "@agentproto/auth"
-import { AccountSlotError, isSlotRef, resolveProfileRef } from "./account-slots.js"
+import { AccountSlotError, isSlotRef, resolveProfileRef } from "./accounts/slots.js"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
 import { catchErrors, paginated } from "@agentproto/tool"
 import {

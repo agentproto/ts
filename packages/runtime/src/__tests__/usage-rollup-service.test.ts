@@ -9,13 +9,13 @@
  */
 import { describe, expect, it } from "vitest"
 import type { SessionsRegistry } from "../sessions.js"
-import type { UsageRollup, UsageSnapshotRecord } from "../usage-rollup.js"
-import { collectSessionSnapshots, enrichWithRemainingQuota } from "../usage-rollup-service.js"
+import type { UsageRollup, UsageSnapshotRecord } from "../accounts/usage-rollup.js"
+import { collectSessionSnapshots, enrichWithRemainingQuota } from "../accounts/usage-rollup-service.js"
 import type {
   QuotaReadableProfile,
   RemainingQuota,
   RemainingQuotaReader,
-} from "../remaining-quota.js"
+} from "../accounts/remaining-quota.js"
 
 /** One cumulative snapshot — the fields the collector forwards verbatim. */
 function snap(costUsd: number): UsageSnapshotRecord {

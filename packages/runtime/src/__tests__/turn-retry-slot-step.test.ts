@@ -16,8 +16,8 @@ import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus, type SessionFallbackEvent } from "../session-event-bus.js"
 import { createTurnRetryController } from "../turn-retry.js"
 import { resolveTurnRetryPolicy } from "../turn-retry-policy.js"
-import { createAccountHealthStore } from "../account-health.js"
-import type { AccountSlots } from "../account-slots.js"
+import { createAccountHealthStore } from "../accounts/health.js"
+import type { AccountSlots } from "../accounts/slots.js"
 
 const T0 = Date.parse("2026-11-15T10:00:00Z")
 const GO_EMPTY = "AI_APICallError: Insufficient balance. Top up at https://opencode.ai/console/org_X/billing?credits=1."

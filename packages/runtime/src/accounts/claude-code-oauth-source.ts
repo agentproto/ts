@@ -18,7 +18,7 @@ import {
   resolveSourceSpec,
 } from "@agentproto/secrets/provision/recipe"
 import { reauthCommand, type ReauthHint } from "@agentproto/auth"
-import { FILE_BASED_AUTH_SOURCES, SubscriptionSourceError } from "./spawn-defaults.js"
+import { FILE_BASED_AUTH_SOURCES, SubscriptionSourceError } from "../spawn-defaults.js"
 
 /**
  * Resolve a provision recipe's default method to a plaintext credential. `id`

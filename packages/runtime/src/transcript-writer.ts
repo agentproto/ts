@@ -35,7 +35,7 @@ import type { SessionMessage } from "./session-message.js"
 import type { AgentStreamEvent } from "./sessions/types.js"
 import { extractCommandArgs } from "./tool-call-record.js"
 import { detectShellPrCreate, detectShellWorkflowDispatch } from "./pr-provenance.js"
-import { pickUsageDetail, type SessionUsage } from "./usage.js"
+import { pickUsageDetail, type SessionUsage } from "./accounts/usage.js"
 import type { McpAppToolCallRecord } from "./mcp-apps-host.js"
 
 /** Debounce window for flushing a buffered text-delta/thought fragment

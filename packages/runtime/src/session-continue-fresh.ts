@@ -21,7 +21,7 @@
  * checkpoint moved from/to.
  */
 
-import { carriedAccessSlot, slotRef } from "./account-slots.js"
+import { carriedAccessSlot, slotRef } from "./accounts/slots.js"
 import { boundaryFromMeta } from "./app-boundary.js"
 import { buildContextCheckpoint, persistCheckpoint, renderCheckpointPrompt } from "./context-checkpoint.js"
 import type { ContextCheckpoint } from "./context-checkpoint.js"

@@ -28,7 +28,7 @@
  */
 
 import { agentprotoHome } from "./agentproto-home.js"
-import { AccountSlotError, isSlotRef, resolveProfileRef, type AccountSlots } from "./account-slots.js"
+import { AccountSlotError, isSlotRef, resolveProfileRef, type AccountSlots } from "./accounts/slots.js"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { z } from "zod"

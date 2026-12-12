@@ -22,7 +22,7 @@ import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionDescriptor, type SessionsRegistry } from "../sessions.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
 import { createTurnRetryController, type TurnRetryController } from "../turn-retry.js"
-import { createAccountHealthStore, type AccountHealthStore } from "../account-health.js"
+import { createAccountHealthStore, type AccountHealthStore } from "../accounts/health.js"
 import { createModelCooldowns } from "../model-cooldowns.js"
 import { cdContractLine } from "../agents-md.js"
 import type { AdapterAuthDescriptor } from "../spawn-defaults.js"

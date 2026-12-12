@@ -1066,14 +1066,14 @@ export interface SessionDescriptor {
    *  `"no-pricing"` (tokens present but the model isn't in the catalog — cost
    *  deliberately left undefined), or `"none"`. Stamped live on each
    *  cost-bearing usage_update / reader read, and re-derived at turn-end. */
-  usageSource?: import("./usage.js").UsageSource
+  usageSource?: import("./accounts/usage.js").UsageSource
   /** How the session's usage is billed (flat-rate subscription, pay-per-
    *  token API key, free model, unknown). Set for native-TUI terminals from
    *  the harness's own login/provider; see terminal-usage.ts. `costUsd`
    *  stays the VALUE at API price, `paidCostUsd` is what is actually paid
    *  (0 on a subscription or free model, = costUsd on an API key, absent
    *  when billing is unknown). */
-  billing?: import("./usage.js").UsageBilling
+  billing?: import("./accounts/usage.js").UsageBilling
   paidCostUsd?: number
   /** Latest known `available_commands_update` payload (see @agentproto/acp's
    *  `StreamEvent`'s `available-commands` kind) — the slash-commands/skills

@@ -1,7 +1,7 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `quota-status-tool.ts` (the tool and its error codes),
+ * Sources: `accounts/quota-status-tool.ts` (the tool and its error codes),
  * `docs/cli/verbs/quota.md` (CLI).
  */
 export const quotaToolDoc = defineToolFamilyDoc({

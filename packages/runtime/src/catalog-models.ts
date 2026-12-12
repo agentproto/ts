@@ -52,7 +52,7 @@ import { subscriptionSurfaceFor, type AdapterAuthDescriptor } from "./spawn-defa
 import { eligibleProfilesForRoute, spawnEligibilityManifest } from "./eligibility-manifest.js"
 import type { RouteSpec } from "./session-config.js"
 import { WIDENING_ROUTES, normalizeRouterPrefixedId } from "./router-routes.js"
-import { profileAllowsModelId } from "./auth-profile-model-allowlist.js"
+import { profileAllowsModelId } from "./accounts/profile-model-allowlist.js"
 
 export type { RouteSpec } from "./session-config.js"
 export { WIDENING_ROUTES } from "./router-routes.js"

@@ -49,7 +49,7 @@ import {
   importDiscoveredCredential,
   CredentialImportError,
 } from "./credential-discovery.js"
-import { buildCatalogProviderModels } from "./catalog-provider-models.js"
+import { buildCatalogProviderModels } from "../catalog-provider-models.js"
 
 /** Wire `@agentproto/auth`'s provisioning helpers to the real keychain +
  *  on-disk profile store. Shared by the MCP tools here and the HTTP routes in

@@ -25,7 +25,7 @@ import {
   jsonFieldPresent,
   yamlKeyPresent,
   type CredentialDiscoveryDeps,
-} from "../credential-discovery.js"
+} from "../accounts/credential-discovery.js"
 
 const HOME = "/home/tester"
 

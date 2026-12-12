@@ -1,7 +1,7 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `account-slot-tools.ts` (every tool), `account-slots.ts` (plans, row
+ * Sources: `accounts/slot-tools.ts` (every tool), `accounts/slots.ts` (plans, row
  * shape, move rules), `tool-profiles.ts` (profile), `docs/cli/verbs/accounts.md` (CLI).
  */
 export const accountSlotsToolDoc = defineToolFamilyDoc({

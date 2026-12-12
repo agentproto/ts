@@ -124,9 +124,9 @@ import { withCommandGuardEnv } from "./command-guard-shim.js"
 import type { SessionEventBus, JudgeVerdict, VerdictSeverity } from "./session-event-bus.js"
 import type { AgentAdapterResolver } from "./http-adapter-types.js"
 import type { CostBudget } from "@agentproto/auth"
-import { collectSessionSnapshots } from "./usage-rollup-service.js"
-import { rollupUsage } from "./usage-rollup.js"
-import { evaluateCostBudget, type CostBudgetDecision } from "./cost-budget.js"
+import { collectSessionSnapshots } from "./accounts/usage-rollup-service.js"
+import { rollupUsage } from "./accounts/usage-rollup.js"
+import { evaluateCostBudget, type CostBudgetDecision } from "./accounts/cost-budget.js"
 import {
   runCommand as defaultRunCommand,
   loadAllowlist,

@@ -12,7 +12,7 @@
  * Designed parallel to tunnel-tools.ts — same error-shape, same style.
  */
 
-import { isSlotRef } from "./account-slots.js"
+import { isSlotRef } from "./accounts/slots.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { listAuthProfiles, type AuthProfile } from "@agentproto/auth"

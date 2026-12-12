@@ -1,0 +1,22 @@
+{
+  "$comment": "Lot D4: the accounts cluster of packages/runtime/src (provider account slots and health, auth profiles, credential discovery and login files, quota, credits and usage accounting) moves into accounts/. Regenerate from a fresh main with the script in the PR body.",
+  "package": "packages/runtime",
+  "moves": [
+    { "glob": "account-*.ts", "to": "accounts/", "stripPrefix": "account-" },
+    { "glob": "auth-profile-*.ts", "to": "accounts/", "stripPrefix": "auth-" },
+    { "from": "auth-probe.ts", "to": "accounts/auth-probe.ts" },
+    { "from": "profile-gate.ts", "to": "accounts/profile-gate.ts" },
+    { "from": "spawn-auth-intent.ts", "to": "accounts/spawn-auth-intent.ts" },
+    { "from": "subaccount-resolution.ts", "to": "accounts/subaccount-resolution.ts" },
+    { "glob": "credential-*.ts", "to": "accounts/" },
+    { "from": "claude-code-oauth-source.ts", "to": "accounts/claude-code-oauth-source.ts" },
+    { "from": "codex-profile-login.ts", "to": "accounts/codex-profile-login.ts" },
+    { "from": "box-login-bridge.ts", "to": "accounts/box-login-bridge.ts" },
+    { "from": "providers-store.ts", "to": "accounts/providers-store.ts" },
+    { "glob": "remaining-quota*.ts", "to": "accounts/" },
+    { "from": "quota-status-tool.ts", "to": "accounts/quota-status-tool.ts" },
+    { "from": "cost-budget.ts", "to": "accounts/cost-budget.ts" },
+    { "glob": "usage*.ts", "to": "accounts/" },
+    { "from": "terminal-usage.ts", "to": "accounts/terminal-usage.ts" }
+  ]
+}

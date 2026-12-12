@@ -24,8 +24,8 @@ import {
   resolveAccessSlots,
   resolveProfileRef,
   sessionsToMoveOnSwap,
-} from "../account-slots.js"
-import { runAccountSlotSwap } from "../account-slot-tools.js"
+} from "../accounts/slots.js"
+import { runAccountSlotSwap } from "../accounts/slot-tools.js"
 import { findConfigKey, findUnclassifiedConfigPaths, validateConfig, validateConfigKeyValue } from "../config-schema.js"
 import { resolveEnvProfiles } from "../sandbox/exec-env-profiles.js"
 import { addHarnessPreset, getHarnessPreset, HarnessPresetValidationError } from "../harness-preset-store.js"

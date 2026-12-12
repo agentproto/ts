@@ -16,10 +16,10 @@ import {
   ProviderAccountCreditsReader,
   type CreditReadableProfile,
   type CreditReadCtx,
-} from "../account-credits.js"
-import { enrichRollupWithAccountCredits } from "../usage-rollup-service.js"
+} from "../accounts/credits.js"
+import { enrichRollupWithAccountCredits } from "../accounts/usage-rollup-service.js"
 import type { AuthProfile } from "@agentproto/auth"
-import type { UsageRollup } from "../usage-rollup.js"
+import type { UsageRollup } from "../accounts/usage-rollup.js"
 
 const FIXED_NOW = new Date("2026-07-24T00:00:00.000Z")
 

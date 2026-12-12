@@ -14,7 +14,7 @@
  * `console.warn` line for a would-deny pair is the durable record.
  */
 
-import type { SessionDescriptor } from "./sessions/types.js"
+import type { SessionDescriptor } from "../sessions/types.js"
 
 export type ProfileGateMode = "off" | "observe" | "enforce"
 

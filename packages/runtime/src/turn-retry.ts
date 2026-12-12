@@ -94,7 +94,7 @@ import {
   isPerAddressCapMessage,
   parseExhaustionUntil,
   type AccountHealthStore,
-} from "./account-health.js"
+} from "./accounts/health.js"
 import { egressHealthLedger, isEgressHealthErrorClass, type EgressHealthLedger } from "./egress-health.js"
 import { getModelListSource } from "./model-list-store.js"
 import { isReadOnlyToolName } from "./read-only-tool-call.js"
@@ -107,7 +107,7 @@ import {
   slotRef,
   type AccountSlots,
   type ResolvedProfileRef,
-} from "./account-slots.js"
+} from "./accounts/slots.js"
 import {
   TURN_ROTATE_DEFAULTS,
   type TurnRetryClass,

@@ -10,7 +10,7 @@
  * `SessionSnapshots[]` and hand that straight to `rollupUsage`.
  */
 import { KeychainStore, listAuthProfiles, type AuthProfile } from "@agentproto/auth"
-import type { SessionsRegistry } from "./sessions/types.js"
+import type { SessionsRegistry } from "../sessions/types.js"
 import type { SessionSnapshots, UsageRollup } from "./usage-rollup.js"
 import {
   AnthropicRemainingQuotaReader,
@@ -24,7 +24,7 @@ import {
   type AccountCreditsReader,
   type CreditReadableProfile,
   type CreditReadCtx,
-} from "./account-credits.js"
+} from "./credits.js"
 
 /**
  * Read every `agent-cli` session's durable usage snapshots and join them with

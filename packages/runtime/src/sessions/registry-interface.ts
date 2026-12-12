@@ -196,7 +196,7 @@ export interface SessionsRegistry {
    *  throwing when the session has none. */
   readUsageSnapshots(
     sessionId: string,
-  ): Promise<import("../usage-rollup.js").UsageSnapshotRecord[]>
+  ): Promise<import("../accounts/usage-rollup.js").UsageSnapshotRecord[]>
   /** Register an already-running browser service adapter as a tracked
    *  session (kind="browser"). Idempotent by identity — each call
    *  mints a fresh session id. The `stop` callback is invoked by

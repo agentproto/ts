@@ -63,7 +63,7 @@ import {
   type BrowserAdapterLister,
 } from "./browser/tools.js"
 import { resolveBrowserBuiltin } from "./browser/proxy.js"
-import { registerAuthProfileTools } from "./auth-profile-tools.js"
+import { registerAuthProfileTools } from "./accounts/profile-tools.js"
 import { registerConfigTools, type ConfigToolsDeps } from "./config-tools.js"
 import { modelRoles, registerModelRolesTools } from "./model-roles-tools.js"
 import { registerMaintainRunTools } from "./maintain-run-tool.js"
@@ -106,12 +106,12 @@ export { loadWorkspaceModelRoles, type ModelRolesInput, type ModelRolesOutput } 
 export { registerMaintainRunTools, runMaintainRun, resolveRepoMaintenanceApp, reviewModelWorkflowInputs, previewPresetShadowed, MAINTAIN_CONCURRENCY_GROUP, MAINTAIN_REVIEW_ROLES, type MaintainRunDeps, type MaintainRunInput, type MaintainRunResult, type MaintainReviewModels } from "./maintain-run-tool.js"
 export { DEFAULT_MAINTAIN_CONCURRENCY } from "./config-schema.js"
 import { registerHarnessPresetTools } from "./harness-preset-tools.js"
-import { registerAccountSlotTools } from "./account-slot-tools.js"
-import { registerAccountHealthTools, summarizeAccountHealth } from "./account-health-tools.js"
+import { registerAccountSlotTools } from "./accounts/slot-tools.js"
+import { registerAccountHealthTools, summarizeAccountHealth } from "./accounts/health-tools.js"
 import { registerUserPresetTools } from "./user-preset-tools.js"
 import { registerModelListTools } from "./model-list-tools.js"
 import { loadModelListSource } from "./model-list-store.js"
-import { registerCredentialDiscoveryTools } from "./credential-discovery.js"
+import { registerCredentialDiscoveryTools } from "./accounts/credential-discovery.js"
 import { registerWebSearchTools } from "./web-search-tools.js"
 import { registerMcpApps } from "./mcp-apps-adapter.js"
 import { DEFAULT_BUCKET, resolveBucketSlug } from "./workspace-buckets.js"
@@ -437,8 +437,8 @@ import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS } from "./cron-schedule
 import { cronJobIdFromLabel, resolveCronRunOk } from "./cron-run-triage.js"
 import { createSessionTurnObserver } from "./cron-turn-observer.js"
 import { getAuthProfile } from "@agentproto/auth"
-import { AnthropicRemainingQuotaReader } from "./remaining-quota.js"
-import { toQuotaReadableProfile } from "./usage-rollup-service.js"
+import { AnthropicRemainingQuotaReader } from "./accounts/remaining-quota.js"
+import { toQuotaReadableProfile } from "./accounts/usage-rollup-service.js"
 import { createRoutineRegistrar } from "./routine-registrar.js"
 import { createClerkTurnEndController } from "@agentproto/clerk"
 import { createNativeMemoryCapture } from "./memory/capture.js"
@@ -1204,8 +1204,8 @@ export {
 } from "./tool-schema-measure.js"
 export { extractHelpSection, getToolHelp, listToolHelpTopics } from "./tool-help.js"
 export { getToolFamilyHelp, isKnownDaemonTool, suggestToolNames, unknownToolHelpMessage } from "./tool-help-family.js"
-export { deriveSessionUsage, pickUsageDetail, projectSessionUsage } from "./usage.js"
-export type { UsageBilling } from "./usage.js"
+export { deriveSessionUsage, pickUsageDetail, projectSessionUsage } from "./accounts/usage.js"
+export type { UsageBilling } from "./accounts/usage.js"
 export {
   createTerminalUsageReaders,
   parseCodexRolloutUsage,
@@ -1214,14 +1214,14 @@ export {
   detectCodexBilling,
   opencodeBilling,
   paidCostFor,
-} from "./terminal-usage.js"
-export type { TerminalUsageReader, TerminalUsageSources } from "./terminal-usage.js"
-export { rollupSessionSubtree } from "./usage-subtree.js"
+} from "./accounts/terminal-usage.js"
+export type { TerminalUsageReader, TerminalUsageSources } from "./accounts/terminal-usage.js"
+export { rollupSessionSubtree } from "./accounts/usage-subtree.js"
 export type {
   SessionUsageWithSubtree,
   SubtreeChildUsage,
   SubtreeUsageTotals,
-} from "./usage-subtree.js"
+} from "./accounts/usage-subtree.js"
 export {
   composeSessionObservers,
   type SessionObserver,
@@ -1235,7 +1235,7 @@ export {
   type DefaultAgentConfig,
 } from "./role.js"
 export type { DelegationGateMode, DelegationVerdict, DelegationReport } from "./delegation-gate.js"
-export type { ProfileGateMode, ProfileVerdict, ProfileReport } from "./profile-gate.js"
+export type { ProfileGateMode, ProfileVerdict, ProfileReport } from "./accounts/profile-gate.js"
 export {
   decide as decidePermission,
   collectMessageRelations,
@@ -1265,38 +1265,38 @@ export type {
   UsageDetail,
   UsageReadContext,
   UsageReadResult,
-} from "./usage.js"
-export { parseWindow, rollupUsage } from "./usage-rollup.js"
+} from "./accounts/usage.js"
+export { parseWindow, rollupUsage } from "./accounts/usage-rollup.js"
 export type {
   UsageSnapshotRecord,
   SessionSnapshots,
   UsageBucket,
   UsageRollup,
-} from "./usage-rollup.js"
+} from "./accounts/usage-rollup.js"
 export { projectRemoteUsage } from "./sandbox/usage.js"
 export type { RemoteUsageSnapshot } from "./sandbox/usage.js"
 // Phase-2: best-effort per-provider live remaining-quota enrichment.
 export {
   AnthropicRemainingQuotaReader,
   parseAnthropicRateLimitHeaders,
-} from "./remaining-quota.js"
+} from "./accounts/remaining-quota.js"
 export type {
   RemainingQuota,
   QuotaReadableProfile,
   RemainingQuotaReader,
   AnthropicReaderConfig,
-} from "./remaining-quota.js"
+} from "./accounts/remaining-quota.js"
 export {
   loadQuotaStore,
   readProfileQuota,
   recordProfileQuota,
-} from "./remaining-quota-store.js"
-export type { StoredProfileQuota, QuotaStoreFile, QuotaStoreOptions } from "./remaining-quota-store.js"
+} from "./accounts/remaining-quota-store.js"
+export type { StoredProfileQuota, QuotaStoreFile, QuotaStoreOptions } from "./accounts/remaining-quota-store.js"
 export {
   enrichWithRemainingQuota,
   enrichRollupWithProviderQuota,
-} from "./usage-rollup-service.js"
-export { readUsageSnapshots } from "./usage-snapshot-log.js"
+} from "./accounts/usage-rollup-service.js"
+export { readUsageSnapshots } from "./accounts/usage-snapshot-log.js"
 export { buildSessionReport } from "./session-report.js"
 export type {
   SessionReport,
@@ -1324,7 +1324,7 @@ import { registerDeviceTools } from "./devices/tools.js"
 import { syncDeviceMirror } from "./devices/mirror.js"
 import { registerDaemonHealthTools } from "./daemon-health-tools.js"
 import { registerCatalogDiffTool } from "./catalog-diff-tool.js"
-import { registerQuotaStatusTool } from "./quota-status-tool.js"
+import { registerQuotaStatusTool } from "./accounts/quota-status-tool.js"
 import { registerMemoryTools, resolveMemoryCaller } from "./memory/tools.js"
 import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory/stores.js"
 import { setAppDataPlan, configuredAppStateRoot } from "./app-data-plan.js"
@@ -1720,8 +1720,8 @@ export {
   PROVIDER_ENV_VARS,
   type ProviderEntry,
   type ProvidersFile,
-} from "./providers-store.js"
-export { isAgentCliAuthConfigured } from "./auth-probe.js"
+} from "./accounts/providers-store.js"
+export { isAgentCliAuthConfigured } from "./accounts/auth-probe.js"
 export {
   resolveSpawnDefaults,
   harnessDefaultsFor,
@@ -2247,7 +2247,7 @@ export interface CreateGatewayOptions {
   /** Native-TUI usage readers by harness slug, forwarded to the sessions
    *  registry (`createTerminalUsageReaders`). Omitted → terminals carry no
    *  usage. */
-  terminalUsageReaders?: Record<string, import("./terminal-usage.js").TerminalUsageReader>
+  terminalUsageReaders?: Record<string, import("./accounts/terminal-usage.js").TerminalUsageReader>
   /**
    * Optional best-effort exit-time deletion of one sandboxed session's
    * `agentproto-checkpoint/<branch>` remote ref once its work is provably
@@ -7218,8 +7218,8 @@ async function runBoot(
 // consumer needn't reach into the auth package for the type. Placed at the end
 // of the file (not beside the usage-rollup exports) to avoid colliding with a
 // parallel edit in that region.
-export { evaluateCostBudget } from "./cost-budget.js"
-export type { CostBudgetDecision } from "./cost-budget.js"
+export { evaluateCostBudget } from "./accounts/cost-budget.js"
+export type { CostBudgetDecision } from "./accounts/cost-budget.js"
 export {
   ACCOUNT_SLOT_NAME_RE,
   AccountSlotExhaustedError,
@@ -7242,13 +7242,13 @@ export {
   type AccountSlotTarget,
   type AccountSlots,
   type ResolvedProfileRef,
-} from "./account-slots.js"
+} from "./accounts/slots.js"
 export {
   runAccountSlotPrefer,
   runAccountSlotSwap,
   type AccountSlotPreferResult,
   type AccountSlotSwapResult,
-} from "./account-slot-tools.js"
+} from "./accounts/slot-tools.js"
 export {
   ACCOUNT_BACKOFF_MS,
   accountHealthOf,
@@ -7260,8 +7260,8 @@ export {
   type AccountHealthStore,
   type AccountHealthView,
   type AccountUntilBasis,
-} from "./account-health.js"
-export { listAccountHealthRows, summarizeAccountHealth, type AccountHealthRow } from "./account-health-tools.js"
+} from "./accounts/health.js"
+export { listAccountHealthRows, summarizeAccountHealth, type AccountHealthRow } from "./accounts/health-tools.js"
 // ── Daemon process survival net ──────────────────────────────────────────────
 // The uncaught-exception guard, the synchronous child teardown it invokes, and
 // the startup reap of a previous instance's orphans. See `process-guard.ts`.

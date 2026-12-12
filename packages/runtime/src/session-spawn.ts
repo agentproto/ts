@@ -34,7 +34,7 @@ import {
   revokeParentRelayGrant,
   type CredentialRelay,
 } from "./parent-relay.js"
-import { requestRelayedCredential, withBoxProfileHint } from "./credential-relay.js"
+import { requestRelayedCredential, withBoxProfileHint } from "./accounts/credential-relay.js"
 import {
   discoverRestoredAdapterConversation,
   restoreAdapterStore,
@@ -60,7 +60,7 @@ import {
 } from "./workspaces-config.js"
 import { loadConfig } from "./config.js"
 import { recordSandboxSpawnAuth } from "./sandbox/spawn-auth.js"
-import { resolveSpawnAuthIntent } from "./spawn-auth-intent.js"
+import { resolveSpawnAuthIntent } from "./accounts/spawn-auth-intent.js"
 import { resolveWorktreeIdentity } from "./worktree-identity.js"
 import type { OrchestratorScope } from "./orchestrator-gateway.js"
 import type { WebhookNotifier } from "./webhook-notifier.js"
@@ -97,21 +97,21 @@ import {
   type RouteAwareLaunchConfig,
 } from "./launch-config.js"
 import { eligibleProfilesForRoute, spawnEligibilityManifest } from "./eligibility-manifest.js"
-import { profileAllowsModelId, profileModelAllowlistMessage } from "./auth-profile-model-allowlist.js"
+import { profileAllowsModelId, profileModelAllowlistMessage } from "./accounts/profile-model-allowlist.js"
 import { modelApplyMismatch, modelApplyWarning } from "./model-apply-mismatch.js"
 import {
   resolveClaudeCodeOauthToken,
   verifyLocalLoginPresent,
-} from "./claude-code-oauth-source.js"
-import { readHostLoginJson, resolveCodexProfileLogin } from "./codex-profile-login.js"
-import { resolveProfileSubaccount, type ResolvedProfileSubaccount } from "./subaccount-resolution.js"
-import { getProviderKey } from "./providers-store.js"
+} from "./accounts/claude-code-oauth-source.js"
+import { readHostLoginJson, resolveCodexProfileLogin } from "./accounts/codex-profile-login.js"
+import { resolveProfileSubaccount, type ResolvedProfileSubaccount } from "./accounts/subaccount-resolution.js"
+import { getProviderKey } from "./accounts/providers-store.js"
 import {
   buildLoginCopy,
   createBoxLoginRefresher,
   type BoxLoginDecl,
   type BoxLoginRefreshOutcome,
-} from "./box-login-bridge.js"
+} from "./accounts/box-login-bridge.js"
 import { getModelProvider } from "@agentproto/model-catalog/llm"
 import {
   checkModelAdapterEligibility,
@@ -192,7 +192,7 @@ import {
   type SessionConfigAxes,
 } from "./session-preset-resolver.js"
 import { getDefaultHarnessPreset } from "./harness-preset-store.js"
-import type { AccountHealthStore } from "./account-health.js"
+import type { AccountHealthStore } from "./accounts/health.js"
 import {
   AccountSlotError,
   accessNamesSlot,
@@ -201,7 +201,7 @@ import {
   resolveAccessSlots,
   resolveProfileRef,
   type AccountSlots,
-} from "./account-slots.js"
+} from "./accounts/slots.js"
 import {
   HEADLESS_BROWSER_PROMPT_HINT,
   resolveBrowserMode,
@@ -234,7 +234,7 @@ import {
   decideProfileUse,
   recordProfileUse,
   type ProfileVerdict,
-} from "./profile-gate.js"
+} from "./accounts/profile-gate.js"
 import {
   DEFAULT_STDIO_MOUNT_GATE_MODE,
   decideStdioMount,
@@ -7016,7 +7016,7 @@ async function spawnAgentSessionOnce(
 
     let agentSession: AgentSessionLike
     let commandPreview: string | undefined
-    let readUsage: (() => Promise<import("./usage.js").UsageReadResult | null>) | undefined
+    let readUsage: (() => Promise<import("./accounts/usage.js").UsageReadResult | null>) | undefined
     let sandboxId: string | undefined
     let sandboxProvider: string | undefined
     let sandboxEgressIp: { slot: string; publicIp: string } | undefined

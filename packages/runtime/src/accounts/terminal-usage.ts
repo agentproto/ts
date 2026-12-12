@@ -30,7 +30,7 @@ import { open, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
-import { findCodexRolloutFile } from "./transcript-export.js"
+import { findCodexRolloutFile } from "../transcript-export.js"
 import type { UsageBilling, UsageReadContext, UsageReadResult } from "./usage.js"
 
 /** A harness usage reader for one native conversation id. */

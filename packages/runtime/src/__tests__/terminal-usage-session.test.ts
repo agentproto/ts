@@ -12,7 +12,7 @@ import { join } from "node:path"
 
 import { createSessionsRegistry } from "../sessions.js"
 import type { PtyFactory, SessionsRegistry } from "../sessions.js"
-import type { TerminalUsageReader } from "../terminal-usage.js"
+import type { TerminalUsageReader } from "../accounts/terminal-usage.js"
 
 function ptyHarness(): { factory: PtyFactory; exit: () => void } {
   let onExit: ((e: { exitCode: number; signal?: number }) => void) | undefined

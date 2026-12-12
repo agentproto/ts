@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { evaluateCostBudget } from "../cost-budget.js"
+import { evaluateCostBudget } from "../accounts/cost-budget.js"
 import type { CostBudget } from "@agentproto/auth"
 
 const budget = (maxCostUsd: number): CostBudget => ({

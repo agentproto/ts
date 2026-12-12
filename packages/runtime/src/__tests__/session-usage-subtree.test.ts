@@ -26,7 +26,7 @@ import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
-import type { UsageReadResult } from "../usage.js"
+import type { UsageReadResult } from "../accounts/usage.js"
 
 /** One turn: `toolCalls` tool calls, then a cost-bearing usage_update. */
 function agentSession(sessionId: string, opts: { cost?: number; toolCalls?: number }): AgentSessionLike {
