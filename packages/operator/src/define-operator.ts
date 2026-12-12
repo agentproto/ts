@@ -310,6 +310,7 @@ function buildHandle(
     autonomy,
     on: def.on,
     publish: def.publish,
+    behaviors: def.behaviors,
     skills: def.skills ?? [],
     tools: def.tools ?? [],
     memory,
