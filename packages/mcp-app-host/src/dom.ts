@@ -336,6 +336,14 @@ export interface MountMcpAppOptions extends McpAppHostOptions {
    * when the page is http(s). `false` ⇒ always restricted mode.
    */
   sandbox?: McpAppSandboxResolver | false
+  /**
+   * Opt in to restricted mode (opaque-origin `srcdoc`) when no sandbox origin
+   * is available. Default `false`: the mount is refused instead, because
+   * restricted mode is not an isolation boundary against a hostile view (a
+   * view can navigate its own frame, see {@link EpochTransport}). Set it only
+   * for views the embedder already trusts.
+   */
+  allowRestricted?: boolean
 }
 
 export interface MountedMcpApp {
@@ -349,7 +357,7 @@ export interface MountedMcpApp {
 }
 
 export async function mountMcpApp(opts: MountMcpAppOptions): Promise<MountedMcpApp> {
-  const { container, ui, sandbox, ...hostOptions } = opts
+  const { container, ui, sandbox, allowRestricted, ...hostOptions } = opts
   const doc = container.ownerDocument
   const resolver = sandbox === false ? undefined : (sandbox ?? autoResolver(doc))
   let view: McpAppSandboxView | null = null
@@ -375,6 +383,13 @@ export async function mountMcpApp(opts: MountMcpAppOptions): Promise<MountedMcpA
       sharedOriginsInUse.add(view.origin)
       claimedSharedOrigin = view.origin
     }
+  }
+  if (!view && allowRestricted !== true) {
+    throw new Error(
+      "mountMcpApp: no dedicated sandbox origin is available and restricted mode is not allowed " +
+        "(it is not an isolation boundary against an untrusted view). Provide a sandbox resolver, " +
+        "or pass `allowRestricted: true` for a view you trust.",
+    )
   }
   if (!view) {
     console.warn(

@@ -51,10 +51,11 @@ iframe's window *and* origin and addresses every message to that origin.
 Views that need IndexedDB, a real origin or OAuth callbacks (emulators, for
 instance) run in this mode.
 
-**Restricted** (fallback when no sandbox origin is available, or
-`sandbox: false`): an opaque-origin `srcdoc` iframe, `sandbox` without
+**Restricted** (opt-in only: `allowRestricted: true`, for views you trust;
+without it `mountMcpApp` rejects when no sandbox origin is available, and
+`sandbox: false` alone is refused): an opaque-origin `srcdoc` iframe, `sandbox` without
 `allow-same-origin`, with a CSP `<meta>` injected ahead of any author content (only the
-document prologue is read: doctype, comments, `<html>`, a leading `<head>`). Safe, but such views cannot run. `mountMcpApp` logs
+document prologue is read: doctype, comments, `<html>`, a leading `<head>`). Views that need a real origin cannot run. It is not an isolation boundary against a hostile view (a view can navigate its own frame; the transport is only revoked once that navigation is seen, and no popups are granted). `mountMcpApp` logs
 "view in restricted mode" and reports `mode: "restricted"`.
 
 In both modes the `allow` attribute comes from `permissions` (the spec keys, plus `bluetooth`, `hid`, `gamepad` and `fullscreen` when the view declares them as empty objects), and the CSP

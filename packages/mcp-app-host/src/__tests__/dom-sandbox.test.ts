@@ -35,7 +35,10 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function mount(sandbox: McpAppSandboxResolver | false | undefined): Promise<MountedMcpApp> {
+async function mount(
+  sandbox: McpAppSandboxResolver | false | undefined,
+  allowRestricted = true,
+): Promise<MountedMcpApp> {
   const container = document.createElement("div")
   document.body.appendChild(container)
   const m = await mountMcpApp({
@@ -45,6 +48,7 @@ async function mount(sandbox: McpAppSandboxResolver | false | undefined): Promis
     hostContext: { displayMode: "inline" },
     handlers: { callTool: async () => ({ content: [] }) },
     ...(sandbox === undefined ? {} : { sandbox }),
+    allowRestricted,
   })
   mounted.push(m)
   return m
@@ -151,6 +155,30 @@ describe("mountMcpApp — restricted transport is revoked by a navigation", () =
     await new Promise((r) => setTimeout(r, 30))
     window.dispatchEvent(new MessageEvent("message", { data: INITIALIZE, source: win, origin: "null" }))
     await vi.waitFor(() => expect(post).toHaveBeenCalled(), { timeout: 2000 })
+  })
+})
+
+describe("mountMcpApp — restricted mode is opt-in", () => {
+  it("refuses to mount without a sandbox origin by default, with a clear error", async () => {
+    await expect(mount(async () => null, false)).rejects.toThrow(/restricted mode is not allowed/)
+    await expect(mount(false, false)).rejects.toThrow(/allowRestricted/)
+    await expect(
+      mount(async () => {
+        throw new Error("boom")
+      }, false),
+    ).rejects.toThrow(/restricted mode is not allowed/)
+    expect(document.querySelector("iframe")).toBeNull()
+  })
+
+  it("a shared sandbox origin already in use is refused too, not downgraded", async () => {
+    const SHARED = { url: "http://shared2.example.com:18791/v/abc", origin: "http://shared2.example.com:18791", shared: true }
+    await mount(async () => SHARED, false)
+    await expect(mount(async () => SHARED, false)).rejects.toThrow(/restricted mode is not allowed/)
+  })
+
+  it("a sandbox origin still mounts without the option", async () => {
+    const m = await mount(async () => VIEW, false)
+    expect(m.mode).toBe("sandbox-origin")
   })
 })
 
