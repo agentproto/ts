@@ -356,7 +356,7 @@ describe("queue", () => {
     expect(b.status).toBe(0)
     expect(b.stderr).toContain("en attente")
     const byCmd = Object.fromEntries(journal().map(e => [e.command, e.decision]))
-    expect(byCmd).toEqual({ "pnpm build": "allow", "tsup tsup": "queued" })
+    expect(byCmd).toEqual({ "pnpm build": "allow", tsup: "queued" })
   })
 
   it("reads the slot count and max wait from files next to the mode file", () => {
