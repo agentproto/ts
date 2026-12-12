@@ -46,6 +46,8 @@
  */
 
 import { agentprotoHome } from "./agentproto-home.js"
+import { planMissedFire } from "./cron/missed-fire.js"
+export { DEFAULT_CATCH_UP_WINDOW_MS, shouldCatchUpMissedFire, planMissedFire, type MissedFirePlan } from "./cron/missed-fire.js"
 import { randomUUID } from "node:crypto"
 import { join, dirname, basename } from "node:path"
 import {
@@ -556,19 +558,6 @@ const DEFAULT_PERSIST_PATH = (): string =>
 
 const TICK_INTERVAL_MS = 20_000
 
-/** A missed recurring slot older than this is not caught up (14 days — the
- *  23/11 → 04/12 outage was ~11.7 days). */
-export const DEFAULT_CATCH_UP_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
-
-/** Should a recurring job whose stored `nextRunAt` already passed (daemon
- *  down) fire once at load instead of skipping to its next slot? */
-export function shouldCatchUpMissedFire(job: CronJob, storedNext: Date, now: Date): boolean {
-  if (!job.recurring || job.catchUp === false) return false
-  const defaultOn = job.action.kind === "command" || job.action.kind === "tool"
-  if (!(job.catchUp === true || defaultOn)) return false
-  const lateness = now.getTime() - storedNext.getTime()
-  return lateness >= 0 && lateness <= (job.catchUpWindowMs ?? DEFAULT_CATCH_UP_WINDOW_MS)
-}
 const MAX_RUNS_PER_JOB = 50
 
 function ledgerPath(persistPath: string): string {
@@ -779,12 +768,23 @@ export function createCronScheduler(opts: {
       // downtime are intentionally not backfilled (documented behaviour).
       const storedNext = state.job.nextRunAt ? new Date(state.job.nextRunAt) : null
       const loadedAt = new Date()
-      if (storedNext && storedNext <= loadedAt && shouldCatchUpMissedFire(state.job, storedNext, loadedAt)) {
-        // Keep the overdue slot: the first tick fires it once, `fireJob`
-        // then advances `nextRunAt` to the next scheduled occurrence.
-      } else if (!storedNext || storedNext <= loadedAt) {
-        const next = nextFireDate(inst)
-        state.job.nextRunAt = next?.toISOString()
+      if (storedNext && storedNext <= loadedAt) {
+        const plan = planMissedFire(state.job, storedNext, loadedAt)
+        if (plan.action === "fire") {
+          // Keep the overdue slot: the first tick fires it once, `fireJob`
+          // then advances `nextRunAt` (recurring) or retires it (one-shot).
+        } else if (plan.action === "advance") {
+          state.job.nextRunAt = nextFireDate(inst)?.toISOString()
+        } else {
+          state.job.active = false
+          state.job.finished = true
+          state.job.pausedReason = plan.reason
+          state.job.nextRunAt = undefined
+          state.cronInstance?.stop()
+          state.cronInstance = undefined
+        }
+      } else if (!storedNext) {
+        state.job.nextRunAt = nextFireDate(inst)?.toISOString()
       }
     } catch {
       // Bad stored schedule — deactivate the job so it doesn't block boot.

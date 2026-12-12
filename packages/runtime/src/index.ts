@@ -442,6 +442,7 @@ import { getAuthProfile } from "@agentproto/auth"
 import { AnthropicRemainingQuotaReader } from "./accounts/remaining-quota.js"
 import { toQuotaReadableProfile } from "./accounts/usage-rollup-service.js"
 import { createRoutineRegistrar } from "./routine-registrar.js"
+import { alertRoutineReconcileMissing, createDaemonRoutineRegistrar } from "./routines/reconcile-supervisor.js"
 import { createClerkTurnEndController } from "@agentproto/clerk"
 import { createNativeMemoryCapture } from "./memory/capture.js"
 import { createClerkPassRunner } from "@agentproto/clerk"
@@ -3869,43 +3870,25 @@ export async function createGateway(
   })
   waitingOnSources.listScheduledPrompts = () => cronScheduleSources(cronScheduler.list())
 
-  // AIP-41 routine registrar — reads `.routines/*/ROUTINE.md`, validates,
-  // and reconciles live CronScheduler jobs for every enabled cron-scheduled
-  // routine. `reconcile()` runs once at boot, below (after `dispatchTool`
-  // is wired to a real server). See packages/routine/README.md "Runtime
-  // bridge" section for the design.
-  const routineRegistrar = createRoutineRegistrar({
+  // AIP-41 routine registrar — reads `.routines/*/ROUTINE.md`, validates, and
+  // reconciles live CronScheduler jobs for every enabled cron-scheduled
+  // routine. It also supervises missing jobs (periodic heal + alert); see
+  // routines/reconcile-supervisor.ts.
+  const {
+    registrar: routineRegistrar,
+    stop: stopRoutineReconcile,
+  } = createDaemonRoutineRegistrar({
     workspace,
     hostEvents: () => hostEventRegistrations(installedApps()),
     cronScheduler,
     dispatchTool,
-    appRoutines: () =>
-      appRegistry.listApps().flatMap(app =>
-        (app.routines ?? []).map(r => ({
-          appId: app.appId,
-          id: r.id,
-          file: r.path,
-          appDir: app.dir,
-          workflows: app.workflows,
-        })),
-      ),
-    appRoutineEnabled: hostId => {
-      const at = hostId.lastIndexOf("/")
-      return appRegistry.getApp(hostId.slice(0, at))?.routineState?.[hostId.slice(at + 1)]?.enabled === true
-    },
-    persistAppRoutineEnabled: (hostId, enabled) => {
-      const at = hostId.lastIndexOf("/")
-      const app = appRegistry.getApp(hostId.slice(0, at))
-      const id = hostId.slice(at + 1)
-      if (!app?.routines?.some(r => r.id === id)) return false
-      appRegistry.upsertApp({ ...app, routineState: { ...(app.routineState ?? {}), [id]: { enabled } } })
-      return true
-    },
+    appRegistry: () => appRegistry,
     onReconciled: async () => {
       invalidateInternalToolServer()
       await agentOnScanner.rescan()
       return reactionWiring.refresh()
     },
+    onMissing: ids => alertRoutineReconcileMissing(events.emit.bind(events), opts.defaultBootAgent, ids),
   })
   routineRegistrarBox.registrar = routineRegistrar
 
@@ -7120,6 +7103,7 @@ export async function createGateway(
       // persisting the store exists to prevent.
       inboundEndpointStore.flushSync()
       // Stop the cron scheduler tick loop before sessions shut down.
+      stopRoutineReconcile()
       cronScheduler.shutdown()
       // Stop the app-backup interval tick before shutdown.
       stopAppBackupScheduler()

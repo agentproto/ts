@@ -47,10 +47,10 @@ export const routinesToolDoc = defineToolFamilyDoc({
           label: "Apply the routine files now",
           args: {},
           outcome:
-            "Returns `{ registered, skipped, removed, errors }`: routine ids now scheduled, ids parsed but not scheduled with a reason (disabled, or a non-cron schedule), cron jobs removed, and files that failed.",
+            "Returns `{ registered, reRegistered?, skipped, removed, errors }`: routine ids now scheduled, any whose job had vanished and was re-registered, ids parsed but not scheduled with a reason (disabled, or a non-cron schedule), cron jobs removed, and files that failed.",
         },
       ],
-      returns: "`registered`, `skipped[]` (`id`, `reason`), `removed`, `errors[]` (`file`, `error`); for event-schedule routines also `eventBindings` and `reactions` (`active`, `refused`) when the reaction runner is installed.",
+      returns: "`registered`, `reRegistered?` (declared last pass, job was gone, re-registered now), `skipped[]` (`id`, `reason`), `removed`, `errors[]` (`file`, `error`); for event-schedule routines also `eventBindings` and `reactions` (`active`, `refused`) when the reaction runner is installed.",
       pitfalls: [
         "Safe to repeat: nothing changes when the files did not.",
         "A routine whose job the scheduler refuses (for example an unresolvable harness) lands in `errors` without stopping the rest of the pass.",

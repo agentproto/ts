@@ -41,6 +41,7 @@ export const HOST_USAGE = `Usage:
                          [--no-color] [--warn-load <x>] [--crit-load <x>] [...]
   agentproto host guard  [--dry-run] [--json] [--agent <slug>] [--notify-session <id>] [...]
   agentproto host stop-process <pid> --reason <text> [--grace <ms>] [--json]
+  agentproto host reap-orphans [--apply --pid <pid>... --reason <text>] [--json]
 
 host load: one-screen host load report: load average vs core count, CPU
 user/sys/idle, RAM (used/wired/compressor/free) and swap, per-disk transfers/s +
@@ -477,6 +478,10 @@ export async function runHost(args: readonly string[]): Promise<number> {
   if (sub === "stop-process") {
     const { runHostStopProcess } = await import("./host-stop-process.js")
     return runHostStopProcess(args.slice(1))
+  }
+  if (sub === "reap-orphans") {
+    const { runHostReapOrphans } = await import("./host-reap-orphans.js")
+    return runHostReapOrphans(args.slice(1))
   }
   if (sub !== "load") {
     process.stderr.write(`agentproto host: unknown subcommand "${sub}"\n\n${HOST_USAGE}`)
