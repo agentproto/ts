@@ -200,8 +200,8 @@ jobs:
           fi
 
       # Sanity only — full test suite is the PR CI's job. Real exit codes,
-      # redirected, never `tail`'s status (AGENTS.md). OR-guard prevents errexit
-      # abort before the assignment under GitHub Actions' `bash -e`.
+      # redirected, never `tail`'s status (docs/contributing/local-gate.md).
+      # OR-guard prevents errexit abort before the assignment under GitHub Actions' `bash -e`.
       - name: Sanity build & type-check
         if: steps.apply.outputs.changed == 'true'
         run: |

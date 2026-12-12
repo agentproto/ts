@@ -596,7 +596,7 @@ jobs:
       # through `pnpm -r`, exactly like the old unscoped `pnpm test` did — no
       # turbo test cache, so a green main is a real full run.
       # VITEST_MAX_WORKERS is set to cap per-package worker count and prevent
-      # CPU saturation (see AGENTS.md `tests` section).
+      # CPU saturation (see docs/contributing/local-gate.md, "Concurrency caps").
       - name: Run tests
         run: |
           FILTERS=$(node scripts/ci-test-shards.mjs --shard ${{ matrix.shard }} --of 5)
