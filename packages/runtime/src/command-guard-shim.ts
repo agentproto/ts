@@ -53,8 +53,10 @@
  * those run inside an admitted package-manager command anyway.
  */
 
+import { realpathSync } from "node:fs"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { tmpdir } from "node:os"
+import { join, resolve, sep } from "node:path"
 
 import { agentprotoHome } from "./agentproto-home.js"
 import { commandGuardClassifier } from "./command-guard/classify.js"
@@ -174,6 +176,9 @@ function findReal() {
     const candidate = path.join(d, NAME)
     try { if (!statSync(candidate).isFile()) continue } catch { continue }
     if (realOf(d) === selfReal) continue
+    // heavy-gate's shim dir hands back to this guard when it has not run yet:
+    // picking it as the real binary makes the two exec each other forever.
+    if (/[\\/]\.agentproto[\\/]heavy-gate[\\/]bin$/.test(d)) continue
     return candidate
   }
   return null
@@ -430,6 +435,12 @@ run(real, childEnv)
 `
 }
 
+function underTempDir(dir: string): boolean {
+  const real = (p: string): string => { try { return realpathSync(p) } catch { return resolve(p) } }
+  const target = resolve(dir)
+  return [tmpdir(), real(tmpdir())].some(t => target === t || target.startsWith(t + sep))
+}
+
 // Memoize per (dir, node, home) so repeated spawns don't rewrite the files.
 const shimsCache = new Map<string, Promise<string>>()
 
@@ -443,6 +454,11 @@ export function ensureCommandGuardShims(opts: {
   home?: string
 } = {}): Promise<string> {
   const baseDir = opts.baseDir ?? defaultGhShimBaseDir()
+  // A test run must never install shims outside a temp dir: they would land in
+  // the developer's real ~/.agentproto/shims and shadow their real tools.
+  if (process.env.VITEST && !underTempDir(baseDir)) {
+    return Promise.reject(new Error(`command guard: refusing to write shims to ${baseDir} from a test run`))
+  }
   const nodePath = opts.nodePath ?? process.execPath
   const home = opts.home ?? agentprotoHome()
   const key = `${baseDir} ${nodePath} ${home}`

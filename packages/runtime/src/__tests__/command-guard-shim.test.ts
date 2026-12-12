@@ -451,6 +451,55 @@ describe("build tools and exec forms", () => {
   })
 })
 
+describe("test isolation", () => {
+  it("refuses to install shims outside a temp dir from a test run", async () => {
+    const prev = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = "/nonexistent-real-home/.agentproto"
+    try {
+      await expect(ensureCommandGuardShims()).rejects.toThrow(/refusing to write shims/)
+      expect(existsSync("/nonexistent-real-home")).toBe(false)
+      // withCommandGuardEnv degrades to the untouched env instead of throwing.
+      const env = { PATH: "/x" }
+      expect(await withCommandGuardEnv(env, { processEnv: {} })).toBe(env)
+    } finally {
+      if (prev === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prev
+    }
+  })
+})
+
+describe("heavy-gate coexistence", () => {
+  // heavy-gate's shim dir sits BEFORE the guard's on PATH and, when the guard
+  // has not run yet, hands over to it. The guard must not pick that shim as its
+  // "real" binary, or the two exec each other forever (each guard stays alive
+  // in spawnSync): a fork storm from a .husky pre-commit `npx lint-staged`.
+  it("skips */.agentproto/heavy-gate/bin when looking for the real binary", () => {
+    const gateBin = join(root, ".agentproto", "heavy-gate", "bin")
+    mkdirSync(gateBin, { recursive: true })
+    const loops = join(root, "loops.log")
+    const fake = [
+      "#!/bin/sh",
+      `echo x >> "${loops}"`,
+      `[ "$(wc -l < "${loops}")" -gt 12 ] && { echo "loop detected" >&2; exit 99; }`,
+      `[ "$AGENTPROTO_COMMAND_GUARD_ADMITTED" = 1 ] && exec "${join(realDir, "npx")}" "$@"`,
+      `exec "${join(shimDir, "npx")}" "$@"`,
+      "",
+    ].join("\n")
+    writeFileSync(join(gateBin, "npx"), fake)
+    chmodSync(join(gateBin, "npx"), 0o755)
+    const calls = join(root, "calls.log")
+    const r = spawnSync(join(gateBin, "npx"), ["lint-staged"], {
+      encoding: "utf8",
+      env: { ...baseEnv({}), PATH: [gateBin, shimDir, realDir, "/usr/bin", "/bin"].join(delimiter) },
+      timeout: 20_000,
+    })
+    expect(r.stderr).not.toContain("loop detected")
+    expect(r.status).toBe(0)
+    expect(readFileSync(calls, "utf8")).toContain("lint-staged")
+    expect(readFileSync(loops, "utf8").trim().split("\n").length).toBeLessThanOrEqual(2)
+  })
+})
+
 describe("commandGuardHookEnv (worktree setup hooks)", () => {
   it("puts the shim dir first on PATH and carries the session id", async () => {
     const env = await commandGuardHookEnv("sess_1", { shimDir: "/shims", processEnv: { PATH: "/p" } })
