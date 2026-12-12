@@ -649,9 +649,23 @@ describe("iconForSession — the shared classifier drives the tree row icon", ()
     })
   })
 
-  it("shows the half (dashed) icon for a session parked with background tasks pending", () => {
+  it("shows the half (dashed) icon for a session waiting on live background tasks", () => {
+    expect(
+      iconForSession(
+        // The client descriptor type predates `backgroundTasks`; the runtime
+        // classifier reads it structurally, so widen the literal.
+        session({
+          busy: false,
+          backgroundTasks: [{ taskId: "t1", status: "running", startedAt: "2026-01-01T00:00:00Z" }],
+        } as Partial<SessionDescriptor>),
+        NOW,
+      ),
+    ).toEqual({ id: "circle-dashed" })
+  })
+
+  it("keeps the resting icon for pendingBgTasks alone (no wake-up path, so not tending)", () => {
     expect(iconForSession(session({ busy: false, pendingBgTasks: 1 }), NOW)).toEqual({
-      id: "circle-dashed",
+      id: "circle-outline",
     })
   })
 

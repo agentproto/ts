@@ -19,6 +19,10 @@ import {
 } from "../commands/sessions.js"
 
 /** Bare live descriptor — turn idle, nothing pending, out of grace. */
+/** A question derived from the session's last output — what makes an
+ *  `awaitingInput` flag something a human can actually answer. */
+const QUESTION = { text: "Proceed?", source: "heuristic" }
+
 const live = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   status: "running",
   busy: false,
@@ -61,8 +65,12 @@ describe("statusBadge — shared presence classifier", () => {
     ).toBe("●")
   })
 
-  it("shows a question mark when awaiting input", () => {
-    expect(statusBadge(live({ awaitingInput: true }))).toBe("?")
+  it("shows a question mark when awaiting input with a question to answer", () => {
+    expect(statusBadge(live({ awaitingInput: true, awaitingQuestion: QUESTION }))).toBe("?")
+  })
+
+  it("shows the hollow dot when awaitingInput carries no question (nothing to answer)", () => {
+    expect(statusBadge(live({ awaitingInput: true }))).toBe("○")
   })
 
   it("shows '!' for a held permission and prioritises it over busy/awaitingInput", () => {
@@ -75,8 +83,12 @@ describe("statusBadge — shared presence classifier", () => {
     expect(statusBadge(live({ childrenBusy: 2 }))).toBe("◐")
   })
 
-  it("shows the half dot (◐) for a session parked with background tasks pending", () => {
-    expect(statusBadge(live({ pendingBgTasks: 1 }))).toBe("◐")
+  it("shows the half dot (◐) for a session waiting on live background tasks", () => {
+    expect(statusBadge(live({ backgroundTasks: [{ status: "running" }] }))).toBe("◐")
+  })
+
+  it("shows the hollow dot for pendingBgTasks alone (a heuristic with no wake-up path)", () => {
+    expect(statusBadge(live({ pendingBgTasks: 1 }))).toBe("○")
   })
 
   it("shows ✗ for the adapter's own last-turn in-band failure", () => {
@@ -99,7 +111,7 @@ describe("statusBadge — shared presence classifier", () => {
 describe("statusLabel", () => {
   it("appends the badge to the bare status for a live session", () => {
     expect(statusLabel(live({ busy: true }))).toBe("running ●")
-    expect(statusLabel(live({ awaitingInput: true }))).toBe("running ?")
+    expect(statusLabel(live({ awaitingInput: true, awaitingQuestion: QUESTION }))).toBe("running ?")
     expect(statusLabel(live({ childrenBusy: 1 }))).toBe("running ◐")
   })
 
@@ -121,7 +133,7 @@ describe("statusColour", () => {
   it("greens running and tending, ambers attention, dims quiet", () => {
     expect(statusColour(live({ busy: true }))).toBe("\x1b[32m")
     expect(statusColour(live({ childrenBusy: 1 }))).toBe("\x1b[32m")
-    expect(statusColour(live({ awaitingInput: true }))).toBe("\x1b[33m")
+    expect(statusColour(live({ awaitingInput: true, awaitingQuestion: QUESTION }))).toBe("\x1b[33m")
     expect(statusColour(live({}))).toBe("\x1b[2m")
   })
 

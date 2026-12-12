@@ -38,6 +38,7 @@ export default createTsupConfig({
     "skill-imports": "src/skill-imports.ts",
     "resume-strategies": "src/resume-strategies.ts",
     "session-presence": "src/session-presence.ts",
+    "session-status": "src/session-status.ts",
     "providers-store": "src/providers-store.ts",
     "credential-discovery": "src/credential-discovery.ts",
     "release-check": "src/release-check.ts",

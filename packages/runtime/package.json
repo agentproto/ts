@@ -160,6 +160,11 @@
       "import": "./dist/session-presence.mjs",
       "default": "./dist/session-presence.mjs"
     },
+    "./session-status": {
+      "types": "./dist/session-status.d.ts",
+      "import": "./dist/session-status.mjs",
+      "default": "./dist/session-status.mjs"
+    },
     "./session-story": {
       "types": "./dist/session-story.d.ts",
       "import": "./dist/session-story.mjs",
