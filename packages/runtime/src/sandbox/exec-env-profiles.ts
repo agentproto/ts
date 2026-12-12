@@ -20,9 +20,9 @@ import {
   type AuthProfile,
   type CredentialStore,
 } from "@agentproto/auth"
-import { autoCredentialRefOf, buildSandboxSecretResolver } from "./sandbox-secret-resolver.js"
-import { AccountSlotError, isSlotRef, resolveProfileRef, type AccountSlots } from "./account-slots.js"
-import { resolveProfileSubaccount, type ResolvedProfileSubaccount } from "./subaccount-resolution.js"
+import { autoCredentialRefOf, buildSandboxSecretResolver } from "./secret-resolver.js"
+import { AccountSlotError, isSlotRef, resolveProfileRef, type AccountSlots } from "../account-slots.js"
+import { resolveProfileSubaccount, type ResolvedProfileSubaccount } from "../subaccount-resolution.js"
 
 export const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/
 

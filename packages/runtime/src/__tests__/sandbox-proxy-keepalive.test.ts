@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from "vitest"
-import { createSandboxAgentSessionProxy, BOX_ACTIVE_RENEW_INTERVAL_MS } from "../sandbox-agent-session-proxy.js"
+import { createSandboxAgentSessionProxy, BOX_ACTIVE_RENEW_INTERVAL_MS } from "../sandbox/agent-session-proxy.js"
 
 type FakeHost = Parameters<typeof createSandboxAgentSessionProxy>[0]["host"]
 

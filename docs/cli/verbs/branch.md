@@ -51,7 +51,7 @@ Refs of *other* configured remotes are never classified or touched.
 
 A sandbox session snapshots uncommitted work onto a force-pushed remote
 branch `agentproto-checkpoint/<work-branch>` (see
-`packages/runtime/src/sandbox-delivery.ts`). That snapshot commit never
+`packages/runtime/src/sandbox/delivery.ts`). That snapshot commit never
 merges, so the ladder on its own tip proves nothing: a remote ref under
 `agentproto-checkpoint/` is classified against its **work branch**, pinned
 to the snapshot's parent commit (`<checkpoint>^`, the work-branch HEAD the

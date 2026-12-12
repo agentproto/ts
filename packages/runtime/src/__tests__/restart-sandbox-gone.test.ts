@@ -31,7 +31,7 @@ import {
 } from "../sessions.js"
 import { createRestartScheduler, runRestartSweepPass } from "../restart-scheduler.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
-import { hasSandboxGoneEvidence, isBoxGoneMessage, isSandboxBoxGone } from "../sandbox-gone.js"
+import { hasSandboxGoneEvidence, isBoxGoneMessage, isSandboxBoxGone } from "../sandbox/gone.js"
 import { sessionTranscriptDir } from "../transcript-writer.js"
 
 const SANDBOX_POLICY: RestartPolicy = {

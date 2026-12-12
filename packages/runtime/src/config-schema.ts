@@ -60,13 +60,13 @@ import type {
 import type { ContextContinuityPolicy } from "./context-continuity.js"
 import type { DeferredToolsConfig } from "./deferred-tools.js"
 import type { SpawnBrowserMode } from "./browser-mount.js"
-import { DEFAULT_CHECKPOINT_DEADLINE_MS, DEFAULT_CHECKPOINT_INTERVAL_MS, type SandboxCheckpointConfig } from "./sandbox-delivery.js"
-import { CHECKPOINT_BRANCH_PREFIX } from "./sandbox-workspace-remote.js"
+import { DEFAULT_CHECKPOINT_DEADLINE_MS, DEFAULT_CHECKPOINT_INTERVAL_MS, type SandboxCheckpointConfig } from "./sandbox/delivery.js"
+import { CHECKPOINT_BRANCH_PREFIX } from "./sandbox/workspace-remote.js"
 import {
   checkpointRefPrefixSchema,
   sandboxCheckpointConfigShape,
   sandboxCheckpointOnSchema,
-} from "./sandbox-checkpoint-schema.js"
+} from "./sandbox/checkpoint-schema.js"
 
 import {
   DEFAULT_WORKTREE_ISOLATION,

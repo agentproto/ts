@@ -22,7 +22,7 @@ import {
   type BoxToolClient,
   type SandboxServeHost,
   type ToolTextResult,
-} from "../sandbox-app-serve.js"
+} from "../sandbox/app-serve.js"
 import { buildSpawnSessionHttpArgs } from "../http-server.js"
 
 /** The `sh -c` script of a recorded command_execute call ("" for anything else). */

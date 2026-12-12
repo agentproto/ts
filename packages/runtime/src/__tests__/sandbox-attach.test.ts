@@ -1,13 +1,13 @@
 import { describe, it, expect, vi } from "vitest"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { BootedSandbox, SandboxBootOpts, SandboxSpec } from "@agentproto/sandbox"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
-import type { SandboxProviderResolver } from "../sandbox-adapters.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
+import type { SandboxProviderResolver } from "../sandbox/adapters.js"
 import {
   attachSandbox,
   buildMcpConfigSnippet,
   registerSandboxAttachTool,
-} from "../sandbox-attach.js"
+} from "../sandbox/attach.js"
 
 // ── fake McpServer that captures registered tools ──────────────────────────
 

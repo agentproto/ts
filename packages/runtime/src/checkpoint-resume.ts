@@ -30,7 +30,7 @@
  * snapshot that only exists as a host-side bundle is never faked.
  */
 
-import type { SandboxDeliveryRecord } from "./sandbox-delivery.js"
+import type { SandboxDeliveryRecord } from "./sandbox/delivery.js"
 
 /** POSIX single-quote a value for safe interpolation into a shell command.
  *  Same shape as `sandbox-workspace-remote.ts`'s helper, kept local so this

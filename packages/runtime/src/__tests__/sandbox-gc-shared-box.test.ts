@@ -8,8 +8,8 @@
  */
 
 import { describe, it, expect } from "vitest"
-import { collectGcCandidates, type SandboxGcSessionLineage } from "../sandbox-gc.js"
-import type { SandboxLedgerEntry } from "../sandbox-ledger.js"
+import { collectGcCandidates, type SandboxGcSessionLineage } from "../sandbox/gc.js"
+import type { SandboxLedgerEntry } from "../sandbox/ledger.js"
 
 const entryOf = (overrides: Partial<SandboxLedgerEntry>): SandboxLedgerEntry => ({
   sandboxId: "bx_shared",

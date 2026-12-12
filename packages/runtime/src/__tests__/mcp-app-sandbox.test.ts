@@ -7,7 +7,7 @@ import { EventEmitter } from "node:events"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { describe, expect, it } from "vitest"
 
-import { createMcpAppSandbox, parseRegistration, type McpAppSandbox } from "../mcp-app-sandbox.js"
+import { createMcpAppSandbox, parseRegistration, type McpAppSandbox } from "../sandbox/mcp-app.js"
 
 /** `register` is null only for a remote host without a public origin. */
 function reg(sb: McpAppSandbox, input: Parameters<McpAppSandbox["register"]>[0]) {

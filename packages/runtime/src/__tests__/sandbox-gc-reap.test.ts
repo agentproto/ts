@@ -25,8 +25,8 @@ import {
   runSandboxGcPass,
   startSandboxGcTimer,
   type SandboxGcProviderHandle,
-} from "../sandbox-gc.js"
-import type { SandboxLedgerEntry } from "../sandbox-ledger.js"
+} from "../sandbox/gc.js"
+import type { SandboxLedgerEntry } from "../sandbox/ledger.js"
 
 const entryOf = (overrides: Partial<SandboxLedgerEntry> = {}): SandboxLedgerEntry => ({
   sandboxId: "bx_1",
@@ -286,7 +286,7 @@ describe("runSandboxGcPass — the automatic dead-session pass", () => {
   })
 
   it("shouldPause honours a SUCCESSOR's sandboxTeardown, not only the origin's", async () => {
-    const { sandboxGcShouldPause } = await import("../sandbox-gc.js")
+    const { sandboxGcShouldPause } = await import("../sandbox/gc.js")
     const entry = entryOf({ state: "connected", originSessionId: "sess_origin" })
     const lineage = new Map([
       ["sess_origin", { sandboxTeardown: "kill" as const }],
@@ -296,7 +296,7 @@ describe("runSandboxGcPass — the automatic dead-session pass", () => {
   })
 
   it("shouldPause honours an ATTACHED session's sandboxTeardown", async () => {
-    const { sandboxGcShouldPause } = await import("../sandbox-gc.js")
+    const { sandboxGcShouldPause } = await import("../sandbox/gc.js")
     const entry = entryOf({
       state: "connected",
       originSessionId: "sess_origin",

@@ -15,7 +15,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createSessionsRegistry } from "../sessions.js"
-import { SandboxBoxExpiredError } from "../sandbox-agent-session-proxy.js"
+import { SandboxBoxExpiredError } from "../sandbox/agent-session-proxy.js"
 import type { AgentSessionLike } from "../sessions.js"
 
 /** A live parked session whose transport-death hook the test controls. */

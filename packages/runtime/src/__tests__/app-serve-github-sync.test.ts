@@ -13,7 +13,7 @@ import { existsSync, realpathSync } from "node:fs"
 import { spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { SandboxExec } from "../sandbox-workspace-remote.js"
+import type { SandboxExec } from "../sandbox/workspace-remote.js"
 import type { BranchPolicy as BranchHint, PrPolicy as PrHint } from "@agentproto/storage-github"
 import {
   composeTeardownHooks,
@@ -21,7 +21,7 @@ import {
   pullAppGithubWorkspace,
   readAppGithubWorkspaceSync,
   type AppGithubWorkspaceSync,
-} from "../sandbox-app-serve.js"
+} from "../sandbox/app-serve.js"
 
 const REPO_URL = "https://github.com/acme/orchestrator-home"
 

@@ -25,8 +25,8 @@ import {
   parseAdapterStoreArchive,
   restoreAdapterStore,
   savedAdapterStoreArchive,
-} from "../sandbox-adapter-store.js"
-import { CHECKPOINT_RECORD_FILE, runSandboxDelivery } from "../sandbox-delivery.js"
+} from "../sandbox/adapter-store.js"
+import { CHECKPOINT_RECORD_FILE, runSandboxDelivery } from "../sandbox/delivery.js"
 
 const target = {
   checkoutDir: "/home/user/agentproto",

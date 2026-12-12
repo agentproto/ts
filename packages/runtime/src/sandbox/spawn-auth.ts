@@ -21,7 +21,7 @@
  * (`retireRow(..., "forgotten")` in sessions.ts). It is kept while the session
  * is merely exited, killed or archived, because restart needs it then.
  */
-import type { DefaultsAdapterAuthConfig } from "./spawn-defaults.js"
+import type { DefaultsAdapterAuthConfig } from "../spawn-defaults.js"
 
 export interface SandboxSpawnAuthRecord {
   /** The `auth` the spawn forwarded to the box, absent when it forwarded none. */

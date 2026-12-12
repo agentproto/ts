@@ -17,9 +17,9 @@
  * Dry run by default.
  */
 import type { SandboxProviderBox } from "@agentproto/sandbox"
-import type { SandboxProviderHandle } from "./sandbox-providers/types.js"
-import type { SandboxLedgerEntry, SandboxLedgerState } from "./sandbox-ledger.js"
-import { readSandboxLedger, recordSandboxState, recordSessionDetach } from "./sandbox-ledger.js"
+import type { SandboxProviderHandle } from "./providers/types.js"
+import type { SandboxLedgerEntry, SandboxLedgerState } from "./ledger.js"
+import { readSandboxLedger, recordSandboxState, recordSessionDetach } from "./ledger.js"
 
 /** Host session statuses after which a session can never use its box again. */
 export const DEAD_SESSION_STATUSES: ReadonlySet<string> = new Set(["error", "killed", "exited"])

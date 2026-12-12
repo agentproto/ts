@@ -29,8 +29,8 @@ vi.mock("@agentproto/sandbox", async importOriginal => {
     createSandboxAgentSessionHost: vi.fn(async () => fakeHost),
   }
 })
-vi.mock("../sandbox-agent-session-proxy.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../sandbox-agent-session-proxy.js")>()
+vi.mock("../sandbox/agent-session-proxy.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../sandbox/agent-session-proxy.js")>()
   return {
     ...actual,
     createSandboxAgentSessionProxy:

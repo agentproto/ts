@@ -42,7 +42,7 @@
 import { homedir } from "node:os"
 import type { SessionEventBus } from "./session-event-bus.js"
 import { stampFooterOnPr, type GhRunner, type PrFooterState } from "./pr-provenance-stamp.js"
-import { checkpointRefPrefixForSession } from "./sandbox-delivery.js"
+import { checkpointRefPrefixForSession } from "./sandbox/delivery.js"
 import { isFooterSkipped, resolveFooterSkipRepos } from "./pr-provenance-skip.js"
 import type { FooterSession } from "./pr-provenance.js"
 import { readToolCallRecords } from "./tool-call-log.js"

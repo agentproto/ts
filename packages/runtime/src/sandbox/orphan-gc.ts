@@ -30,8 +30,8 @@
  * never stops the gc of the others.
  */
 import type { SandboxProviderBox } from "@agentproto/sandbox"
-import { GONE_RE, isGoneError } from "./sandbox-gc.js"
-import type { SandboxGcProviderHandle } from "./sandbox-gc.js"
+import { GONE_RE, isGoneError } from "./gc.js"
+import type { SandboxGcProviderHandle } from "./gc.js"
 
 /** Host session statuses after which a session can never hold a box again. */
 const DEAD_SESSION_STATUSES: ReadonlySet<string> = new Set(["error", "killed", "exited"])

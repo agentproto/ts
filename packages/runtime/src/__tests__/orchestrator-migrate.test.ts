@@ -23,7 +23,7 @@ import {
 import { collectSubtree } from "../agent-tools.js"
 import { migrateSandboxSession, type SessionMigrateDeps } from "../session-migrate.js"
 import { resetContinueFreshMemoForTests } from "../session-continue-fresh.js"
-import type { SandboxDeliveryRecord } from "../sandbox-delivery.js"
+import type { SandboxDeliveryRecord } from "../sandbox/delivery.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,

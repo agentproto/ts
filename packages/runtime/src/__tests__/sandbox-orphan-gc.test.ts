@@ -17,8 +17,8 @@ import {
   reapSandboxOrphan,
   runSandboxOrphanGcPass,
   scanSandboxProviderOrphans,
-} from "../sandbox-orphan-gc.js"
-import type { SandboxGcProviderHandle } from "../sandbox-gc.js"
+} from "../sandbox/orphan-gc.js"
+import type { SandboxGcProviderHandle } from "../sandbox/gc.js"
 
 /** A box created long enough ago to be past the grace window. */
 const OLD = "2026-10-21T09:00:00Z"

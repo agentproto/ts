@@ -24,8 +24,8 @@ import type {
   SandboxCheckpointGcResult,
   SandboxCheckpointGcRunInput,
   SandboxCheckpointGcRunner,
-} from "../sandbox-checkpoint-gc.js"
-import { withSandboxCheckpointGcApplySummary } from "../sandbox-checkpoint-gc.js"
+} from "../sandbox/checkpoint-gc.js"
+import { withSandboxCheckpointGcApplySummary } from "../sandbox/checkpoint-gc.js"
 
 const PLAN: SandboxCheckpointGcPlanView = {
   repoRoot: "/repo",

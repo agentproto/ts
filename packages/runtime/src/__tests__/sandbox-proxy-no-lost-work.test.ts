@@ -19,11 +19,11 @@ import {
   createSandboxAgentSessionProxy,
   type SandboxAgentSessionProxyOpts,
   BOX_DEADLINE_GUARD_LEAD_MS,
-} from "../sandbox-agent-session-proxy.js"
+} from "../sandbox/agent-session-proxy.js"
 import {
   DEFAULT_CHECKPOINT_DEADLINE_MS,
   type SandboxCheckpointerRunOpts,
-} from "../sandbox-delivery.js"
+} from "../sandbox/delivery.js"
 
 type FakeHost = Parameters<typeof createSandboxAgentSessionProxy>[0]["host"]
 

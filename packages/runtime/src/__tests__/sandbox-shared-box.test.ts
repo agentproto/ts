@@ -12,14 +12,14 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createSandboxAgentSessionProxy } from "../sandbox-agent-session-proxy.js"
+import { createSandboxAgentSessionProxy } from "../sandbox/agent-session-proxy.js"
 import {
   recordSandboxBoot,
   recordSessionDetach,
   readSandboxLedger,
   sandboxLedgerPath,
-} from "../sandbox-ledger.js"
-import type { SandboxLedgerEntry } from "../sandbox-ledger.js"
+} from "../sandbox/ledger.js"
+import type { SandboxLedgerEntry } from "../sandbox/ledger.js"
 
 type FakeHost = Parameters<typeof createSandboxAgentSessionProxy>[0]["host"]
 

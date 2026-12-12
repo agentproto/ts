@@ -6,12 +6,12 @@ import {
   SANDBOX_FAMILY,
   makeSandboxCredsStore,
   makeSandboxResolver,
-} from "../sandbox-adapters.js"
+} from "../sandbox/adapters.js"
 import {
   readSandboxLedger,
   recordSandboxBoot,
   sandboxLedgerPath,
-} from "../sandbox-ledger.js"
+} from "../sandbox/ledger.js"
 
 const INSTABOX_KEY = "ib_test_SECRET123"
 

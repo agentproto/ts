@@ -25,7 +25,7 @@
  * and for in-daemon callers (turnRetry's "migrate" action).
  */
 
-import { execSandboxCommand } from "./sandbox-exec.js"
+import { execSandboxCommand } from "./sandbox/exec.js"
 import {
   checkpointBranchOf,
   formatDeliveryNotice,
@@ -33,12 +33,12 @@ import {
   runSandboxDelivery,
   type ResolvedSandboxCheckpointConfig,
   type SandboxDeliveryRecord,
-} from "./sandbox-delivery.js"
+} from "./sandbox/delivery.js"
 import {
   SANDBOX_BRANCH_PREFIX,
   type CheckpointRestoreSnapshot,
   type SandboxExec,
-} from "./sandbox-workspace-remote.js"
+} from "./sandbox/workspace-remote.js"
 import type { ContextCheckpoint } from "./context-checkpoint.js"
 import type { CheckpointSources } from "./checkpoint-extract.js"
 import { loadConfig } from "./config.js"

@@ -25,7 +25,7 @@
 import { createHash } from "node:crypto"
 import { hostname } from "node:os"
 import { runGh } from "./gh-runner.js"
-import { checkpointBranchOf, checkpointRefPrefixForSession } from "./sandbox-delivery.js"
+import { checkpointBranchOf, checkpointRefPrefixForSession } from "./sandbox/delivery.js"
 import { isFooterSkipped, resolveFooterSkipRepos } from "./pr-provenance-skip.js"
 import {
   appendFooterOnce,

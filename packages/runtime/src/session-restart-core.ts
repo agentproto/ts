@@ -107,12 +107,12 @@ import { preCompactCommandFor } from "./native-hooks-defaults.js"
 import { permissionAllowFor } from "./permission-grants.js"
 import { revokeSessionTokens } from "./session-credentials.js"
 import { mintRemoteParentForBox, revokeParentRelayGrant } from "./parent-relay.js"
-import { getSandboxSpawnAuth, moveSandboxSpawnAuth } from "./sandbox-spawn-auth.js"
-import { sandboxConfigForReattach } from "./sandbox-session-holder.js"
-import { recordSandboxBoot, recordSessionDetach } from "./sandbox-ledger.js"
+import { getSandboxSpawnAuth, moveSandboxSpawnAuth } from "./sandbox/spawn-auth.js"
+import { sandboxConfigForReattach } from "./sandbox/session-holder.js"
+import { recordSandboxBoot, recordSessionDetach } from "./sandbox/ledger.js"
 import { createBoxLoginRefresher, type BoxLoginRefreshOutcome } from "./box-login-bridge.js"
 import { findWorkspace, loadWorkspacesConfig, workspaceRemotePort } from "./workspaces-config.js"
-import { SANDBOX_BRANCH_PREFIX, resolveSharedBoxWorktreeTeardown } from "./sandbox-workspace-remote.js"
+import { SANDBOX_BRANCH_PREFIX, resolveSharedBoxWorktreeTeardown } from "./sandbox/workspace-remote.js"
 import { stripOwnCallerStamp } from "./session-continue-fresh.js"
 import {
   buildRouteAwareLaunchConfig,
@@ -165,31 +165,31 @@ import {
   type SandboxAgentSessionHost,
   type SandboxSpec,
 } from "@agentproto/sandbox"
-import { boxSpawnEnforcedPosturesOf, createSandboxAgentSessionProxy } from "./sandbox-agent-session-proxy.js"
+import { boxSpawnEnforcedPosturesOf, createSandboxAgentSessionProxy } from "./sandbox/agent-session-proxy.js"
 import { restartPosture } from "./canonical-posture.js"
 import {
   formatDeliveryNotice,
   trackedSandboxDeliveryOpts,
   resolveSandboxCheckpointConfig,
   type SandboxDeliveryTarget,
-} from "./sandbox-delivery.js"
-import { savedAdapterStoreArchive } from "./sandbox-adapter-store.js"
+} from "./sandbox/delivery.js"
+import { savedAdapterStoreArchive } from "./sandbox/adapter-store.js"
 import { latestCheckpointRef } from "./checkpoint-resume.js"
 import { sessionTranscriptDir } from "./transcript-writer.js"
-import { resolveSandboxWorkspaceSource } from "./sandbox-workspace-derive-remote.js"
+import { resolveSandboxWorkspaceSource } from "./sandbox/workspace-derive-remote.js"
 import {
   adoptTarCheckpoint,
   readTarTarget,
   savedTarArchive,
   tarCheckpointProxyOpts,
-} from "./sandbox-tar-checkpoint.js"
+} from "./sandbox/tar-checkpoint.js"
 import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
 import {
   composeTeardownHooks,
   createGithubWorkspacePushAtClose,
   readAppGithubWorkspaceSync,
-} from "./sandbox-app-serve.js"
-import type { SandboxProviderResolver } from "./sandbox-adapters.js"
+} from "./sandbox/app-serve.js"
+import type { SandboxProviderResolver } from "./sandbox/adapters.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { handoverLineage, isLiveSession } from "./lineage-handover.js"
 import { withCommandGuardEnv } from "./command-guard-shim.js"

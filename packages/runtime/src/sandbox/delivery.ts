@@ -48,13 +48,13 @@ import {
   learnWorkBranch,
   shellQuote,
   type SandboxExec,
-} from "./sandbox-workspace-remote.js"
-import { commitMessageWithSessionTrailer } from "./pr-provenance.js"
+} from "./workspace-remote.js"
+import { commitMessageWithSessionTrailer } from "../pr-provenance.js"
 import {
   ADAPTER_STORE_TIMEOUT_MS,
   archiveAdapterStore,
   type AdapterStoreRecord,
-} from "./sandbox-adapter-store.js"
+} from "./adapter-store.js"
 
 export { CHECKPOINT_BRANCH_PREFIX }
 

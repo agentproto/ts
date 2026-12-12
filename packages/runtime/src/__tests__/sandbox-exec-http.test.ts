@@ -16,7 +16,7 @@ import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 
 function fakeHandle(provider: SandboxProvider): SandboxProviderHandle {
   return {

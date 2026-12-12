@@ -19,9 +19,9 @@
 
 import { posix } from "node:path"
 import type { SandboxExecOpts, SandboxExecResult, SandboxSpec } from "@agentproto/sandbox"
-import { DEFAULT_REMOTE_BRANCH, validateRemoteBranch, type WorkspaceRemote } from "./workspaces-config.js"
+import { DEFAULT_REMOTE_BRANCH, validateRemoteBranch, type WorkspaceRemote } from "../workspaces-config.js"
 import { GIT_TOKEN_ENV } from "@agentproto/cloud-agent"
-import { planCheckpointResumeRestore } from "./checkpoint-resume.js"
+import { planCheckpointResumeRestore } from "../checkpoint-resume.js"
 
 
 /** Env var `gh` reads its token from. In the box it carries the same

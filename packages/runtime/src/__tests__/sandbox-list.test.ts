@@ -25,7 +25,7 @@ import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { collectSandboxInventory } from "../sandbox-inventory.js"
+import { collectSandboxInventory } from "../sandbox/inventory.js"
 
 const FROM = "2026-10-26T00:00:00.000Z"
 const TO = "2026-10-27T00:00:00.000Z"

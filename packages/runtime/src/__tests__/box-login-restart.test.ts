@@ -29,7 +29,7 @@ import {
 } from "../sessions.js"
 import { restartAgentSession } from "../session-restart-core.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
 
 const wsConfigState = vi.hoisted(() => ({

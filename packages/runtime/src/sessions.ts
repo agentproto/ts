@@ -46,7 +46,7 @@ import {
   isConversationTerminal,
 } from "./conversation-store.js"
 import { readCommandLogEntry, writeCommandLogEntry } from "./command-log.js"
-import { readSandboxLedger } from "./sandbox-ledger.js"
+import { readSandboxLedger } from "./sandbox/ledger.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "./tool-call-log.js"
 import { readUsageSnapshots as readUsageSnapshotLines } from "./usage-snapshot-log.js"
 import { paidCostFor } from "./terminal-usage.js"
@@ -106,7 +106,7 @@ import {
   samePosture,
   type PostureEnforcement,
 } from "./canonical-posture.js"
-import { isSandboxBoxExpiredError } from "./sandbox-agent-session-proxy.js"
+import { isSandboxBoxExpiredError } from "./sandbox/agent-session-proxy.js"
 import {
   buildBackgroundTaskWakePrompt,
   DEFAULT_BG_TASK_WAKE_GRACE_MS,
@@ -199,7 +199,7 @@ import {
   rememberRelayToken,
   revokeParentRelayGrantsForSession,
 } from "./parent-relay.js"
-import type { SessionAppServeInfo } from "./sandbox-app-serve.js"
+import type { SessionAppServeInfo } from "./sandbox/app-serve.js"
 import type {
   WorktreeAutoReclaimer,
   WorktreeProvisionPhase,
@@ -276,8 +276,8 @@ import {
 import { basename, dirname, join, resolve } from "node:path"
 
 import { randomUUID } from "node:crypto"
-import { formatUncommittedRescueNotice } from "./sandbox-delivery.js"
-import type { SandboxCheckpointConfig, SandboxDeliveryRecord, SandboxDeliveryTarget } from "./sandbox-delivery.js"
+import { formatUncommittedRescueNotice } from "./sandbox/delivery.js"
+import type { SandboxCheckpointConfig, SandboxDeliveryRecord, SandboxDeliveryTarget } from "./sandbox/delivery.js"
 import type { SessionPlacement } from "./placement-ladder.js"
 import { checkpointRefFromRecord, type SessionCheckpointRef } from "./checkpoint-resume.js"
 import {
@@ -298,7 +298,7 @@ import {
   type SessionMessage,
 } from "./session-message.js"
 import { assertDecisionAllows, type Decision } from "./permissions.js"
-import { forgetSandboxSpawnAuth } from "./sandbox-spawn-auth.js"
+import { forgetSandboxSpawnAuth } from "./sandbox/spawn-auth.js"
 // Reused, not reimplemented — same parser `applyModelCommand`'s dedicated
 // control turn uses, branched onto the ORDINARY prompt flow below so a
 // `/model <id>` typed as a plain turn (never routed through

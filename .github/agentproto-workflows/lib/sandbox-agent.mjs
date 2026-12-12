@@ -103,7 +103,7 @@ const logAutoLeg = line => {
 
 /**
  * `reviewerSandbox.provider === "auto"`: computer fleet first, opt-in capped
- * overflow to e2b (`packages/runtime/src/sandbox-providers/auto.ts`).
+ * overflow to e2b (`packages/runtime/src/sandbox/providers/auto.ts`).
  *
  *   · The computer leg needs `COMPUTER_CONTROLLER_URL` on THIS process (the
  *     runner exports it from the `computer-controller-url` action input). Without

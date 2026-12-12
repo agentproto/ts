@@ -29,10 +29,10 @@ import { SandboxBoxGoneError } from "@agentproto/sandbox"
 import {
   createSandboxAgentSessionProxy,
   DETACHED_BOX_LIFETIME_MS,
-} from "../sandbox-agent-session-proxy.js"
-import { readSandboxLedger, upsertSandboxLedger } from "../sandbox-ledger.js"
-import type { SandboxProviderResolver } from "../sandbox-adapters.js"
-import { runSandboxReattachPass } from "../sandbox-reattach.js"
+} from "../sandbox/agent-session-proxy.js"
+import { readSandboxLedger, upsertSandboxLedger } from "../sandbox/ledger.js"
+import type { SandboxProviderResolver } from "../sandbox/adapters.js"
+import { runSandboxReattachPass } from "../sandbox/reattach.js"
 import {
   createSessionsRegistry,
   isResumable,

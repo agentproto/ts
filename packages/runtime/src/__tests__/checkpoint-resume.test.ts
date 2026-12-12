@@ -29,13 +29,13 @@ import {
   resolveResumeSource,
   type SessionCheckpointRef,
 } from "../checkpoint-resume.js"
-import { planSandboxWorkspace } from "../sandbox-workspace-remote.js"
+import { planSandboxWorkspace } from "../sandbox/workspace-remote.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike } from "../sessions.js"
 import {
   buildSnapshotCommand,
   type SandboxDeliveryRecord,
-} from "../sandbox-delivery.js"
+} from "../sandbox/delivery.js"
 
 /** The commands the FAKE box received. */
 const box = vi.hoisted(() => ({ commands: [] as string[] }))
@@ -59,8 +59,8 @@ vi.mock("@agentproto/sandbox", async importOriginal => {
   }
 })
 
-vi.mock("../sandbox-agent-session-proxy.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../sandbox-agent-session-proxy.js")>()
+vi.mock("../sandbox/agent-session-proxy.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../sandbox/agent-session-proxy.js")>()
   return {
     ...actual,
     createSandboxAgentSessionProxy: (() => ({

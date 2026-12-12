@@ -1,5 +1,5 @@
 {
-  "maxFlatFiles": 488,
+  "maxFlatFiles": 460,
   "lineLimit": 1500,
   "frozenFiles": {
     "packages/runtime/src/agent-tools.ts": 3128,
@@ -11,7 +11,7 @@
     "packages/runtime/src/http-server.ts": 12523,
     "packages/runtime/src/index.ts": 7285,
     "packages/runtime/src/orchestration-tools.ts": 3327,
-    "packages/runtime/src/sandbox-agent-session-proxy.ts": 1686,
+    "packages/runtime/src/sandbox/agent-session-proxy.ts": 1686,
     "packages/runtime/src/session-descriptor.ts": 1653,
     "packages/runtime/src/session-event-bus.ts": 1503,
     "packages/runtime/src/session-follow.ts": 1552,

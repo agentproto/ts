@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from "vitest"
-import { createSandboxAgentSessionProxy } from "../sandbox-agent-session-proxy.js"
+import { createSandboxAgentSessionProxy } from "../sandbox/agent-session-proxy.js"
 import type { AgentStreamEvent } from "../sessions.js"
 
 type FakeHost = Parameters<typeof createSandboxAgentSessionProxy>[0]["host"]

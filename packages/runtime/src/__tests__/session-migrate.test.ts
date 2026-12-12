@@ -12,7 +12,7 @@ import {
   summarizeMigration,
   type SessionMigrateDeps,
 } from "../session-migrate.js"
-import type { SandboxDeliveryRecord } from "../sandbox-delivery.js"
+import type { SandboxDeliveryRecord } from "../sandbox/delivery.js"
 import type { SessionDescriptor } from "../sessions.js"
 import { resolveTurnRetryPolicy } from "../turn-retry-policy.js"
 import type { WorkspacesConfig } from "../workspaces-config.js"

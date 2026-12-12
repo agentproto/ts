@@ -14,8 +14,8 @@ import {
   DEFAULT_SANDBOX_PROVIDER_SLUGS,
   makeSandboxCredsStore,
   makeSandboxResolver,
-} from "./sandbox-adapters.js"
-import type { SandboxProviderHandle } from "./sandbox-providers/types.js"
+} from "./adapters.js"
+import type { SandboxProviderHandle } from "./providers/types.js"
 
 /** The slice of a provider the inventory reads. Kept structural so callers
  *  (and tests) can pass a provider that only implements the optional list or

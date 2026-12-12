@@ -54,7 +54,7 @@ import {
   runRescuePush,
   type SandboxDeliveryRecord,
   type SandboxDeliveryTarget,
-} from "../sandbox-delivery.js"
+} from "../sandbox/delivery.js"
 
 const FAKE_TOKEN = "ghp_fake_delivery_token_0004"
 const target: SandboxDeliveryTarget = {

@@ -14,7 +14,7 @@ import {
   createDeviceSandboxProvider,
   DeviceOfflineError,
   isDeviceOfflineError,
-} from "../sandbox-providers/device.js"
+} from "../sandbox/providers/device.js"
 
 function fakeHostRegistry(
   hosts: Partial<HostRecord>[],

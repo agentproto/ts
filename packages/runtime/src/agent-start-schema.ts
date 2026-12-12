@@ -17,8 +17,8 @@ import { jsonTolerant } from "./json-tolerant.js"
 import { turnRetryInputSchema } from "./turn-retry-policy.js"
 import { modelPolicyInputSchema } from "./model-policy.js"
 import { clerkHooksInputSchema } from "@agentproto/clerk"
-import { sandboxSpecWithReuseSchema } from "./sandbox-spec-schema.js"
-import { sandboxCheckpointOverrideSchema } from "./sandbox-checkpoint-schema.js"
+import { sandboxSpecWithReuseSchema } from "./sandbox/spec-schema.js"
+import { sandboxCheckpointOverrideSchema } from "./sandbox/checkpoint-schema.js"
 import { placementInputSchema } from "./placement-ladder.js"
 import {
   attachFieldSchema,

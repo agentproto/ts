@@ -27,7 +27,7 @@ import type { Grant } from "@agentproto/policy"
 import type { DelegationGateMode } from "./delegation-gate.js"
 import type { ProfileGateMode } from "./profile-gate.js"
 import type { StdioMountGateMode } from "./stdio-mount-gate.js"
-import type { CommandProbeSpec } from "./sandbox-preflight.js"
+import type { CommandProbeSpec } from "./sandbox/preflight.js"
 import { getModelProvider } from "@agentproto/model-catalog/llm"
 import type { CatalogProvider } from "@agentproto/model-catalog"
 import { resolveCustomRoute } from "@agentproto/model-catalog/route-identity"
@@ -40,7 +40,7 @@ import {
   type ContextSettings,
 } from "./context-continuity.js"
 import type { DeferredToolsConfig } from "./deferred-tools.js"
-import type { SandboxCheckpointConfig } from "./sandbox-delivery.js"
+import type { SandboxCheckpointConfig } from "./sandbox/delivery.js"
 import type { BoxLoginDecl } from "./box-login-bridge.js"
 
 /**

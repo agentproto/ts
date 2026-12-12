@@ -22,7 +22,7 @@ import { DEFAULT_ROTATION_LIST_ID, SEED_MODEL_LISTS, saveModelList, seedModelLis
 import { createGateway, type GatewayHandle } from "../index.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry, type AgentStreamEvent } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { SandboxProviderHandle } from "../sandbox-providers/types.js"
+import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 
 // The shipped default rotation, read from the seed, never copied: its members
 // change when a model is retired. ROTATION_MEMBER is one member of it (the

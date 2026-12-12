@@ -14,7 +14,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import {
   BOX_LOGIN_REFRESH_THROTTLE_MS,
   createSandboxAgentSessionProxy,
-} from "../sandbox-agent-session-proxy.js"
+} from "../sandbox/agent-session-proxy.js"
 import {
   buildLoginCopy,
   createBoxLoginRefresher,

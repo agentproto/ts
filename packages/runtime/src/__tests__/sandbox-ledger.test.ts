@@ -16,8 +16,8 @@ import { join } from "node:path"
 import {
   createSandboxAgentSessionProxy,
   IDLE_REAP_CHECKPOINT_TIMEOUT_MS,
-} from "../sandbox-agent-session-proxy.js"
-import { DEFAULT_CHECKPOINT_DEADLINE_MS } from "../sandbox-delivery.js"
+} from "../sandbox/agent-session-proxy.js"
+import { DEFAULT_CHECKPOINT_DEADLINE_MS } from "../sandbox/delivery.js"
 import {
   readSandboxLedger,
   recordSandboxBoot,
@@ -29,7 +29,7 @@ import {
   sandboxLedgerPath,
   recordSandboxLiveness,
   type SandboxLedgerEntry,
-} from "../sandbox-ledger.js"
+} from "../sandbox/ledger.js"
 
 const tmps: string[] = []
 

@@ -10,8 +10,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { reconcileSandboxLedger, type SandboxReconcileProviderHandle } from "../sandbox-reconcile.js"
-import { readSandboxLedger, recordSandboxBoot, type SandboxLedgerEntry } from "../sandbox-ledger.js"
+import { reconcileSandboxLedger, type SandboxReconcileProviderHandle } from "../sandbox/reconcile.js"
+import { readSandboxLedger, recordSandboxBoot, type SandboxLedgerEntry } from "../sandbox/ledger.js"
 
 const tmps: string[] = []
 afterEach(() => {

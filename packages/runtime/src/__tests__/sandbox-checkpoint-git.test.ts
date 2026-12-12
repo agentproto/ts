@@ -20,12 +20,12 @@ import {
   runSandboxDelivery,
   trackedSandboxDeliveryOpts,
   type SandboxDeliveryTarget,
-} from "../sandbox-delivery.js"
+} from "../sandbox/delivery.js"
 import {
   planSandboxWorkspace,
   runSandboxWorkspaceSetup,
   type CheckpointRestoreSnapshot,
-} from "../sandbox-workspace-remote.js"
+} from "../sandbox/workspace-remote.js"
 
 const run = promisify(execFile)
 

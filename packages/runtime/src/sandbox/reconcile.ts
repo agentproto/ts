@@ -20,7 +20,7 @@ import {
   recordSandboxLiveness,
   type SandboxLedgerEntry,
   type SandboxLedgerState,
-} from "./sandbox-ledger.js"
+} from "./ledger.js"
 
 /** The slice of `SandboxProviderHandle` reconcile needs — just the liveness
  *  probe, so tests (and the `local` provider, which has none) can hand back
