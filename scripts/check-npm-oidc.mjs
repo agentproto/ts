@@ -24,6 +24,22 @@
  *     lib/utils/oidc.js), which mints a short-lived token and publishes
  *     nothing.
  *
+ * With --exclude-new-names, a package whose NAME npm has never seen is taken
+ * out of the batch instead: trusted publishing cannot create a package, so
+ * its exchange answers 404 and, alone in the batch, used to fail the whole
+ * run (every Release from 2026-12-12 02:28 UTC on, for one new name). The
+ * excluded set also takes every pending package that needs an excluded one
+ * installed next to it (dependencies, optionalDependencies,
+ * peerDependencies, transitively): publishing those would ship a package npm
+ * cannot install. Each excluded package is dropped from the packages file so
+ * the post-publish checks do not wait for it, written to --excluded-file, and
+ * listed in the job summary with what a maintainer must do (first publish by hand, then
+ * scripts/npm-trust-setup.mjs). `pending=true|false` goes to $GITHUB_OUTPUT:
+ * false when nothing is left to publish. An unknown registry answer keeps the
+ * package in the batch (fail open: its exchange then decides). Right before
+ * `changeset publish`, `--mark-private <excluded-file>` marks the listed
+ * packages `"private": true` in the job's checkout so the publish skips them.
+ *
  * Exit 1 (before anything is published) when the setup is wrong for the whole
  * run: runner, permission, npm version, a stored token, or npm refusing every
  * package. When npm refuses only some packages, each gets an ::error::
@@ -35,17 +51,19 @@
  *
  * Usage:
  *   node scripts/check-npm-oidc.mjs [--packages-file <file>] [--skip-exchange]
+ *     [--exclude-new-names --excluded-file <file>]
+ *   node scripts/check-npm-oidc.mjs --mark-private <excluded-file>
  *
  * --packages-file: `name@version` per line (the output of
  * list-unpublished-packages.mjs). Without it, every public workspace package.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { ROOT, workspacePackageDirs } from './list-unpublished-packages.mjs'
+import { ROOT, nameExists, workspacePackageDirs } from './list-unpublished-packages.mjs'
 
 export const MIN_NPM_VERSION = '11.15.0'
 export const EXPECTED_REPOSITORY = 'github.com/agentproto/ts'
@@ -177,6 +195,89 @@ export async function exchangeStatus(name, idToken, fetchImpl = fetch, registry 
   }
 }
 
+/** Fields whose packages npm installs next to a published package. */
+const INSTALLED_DEP_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependencies']
+
+/**
+ * The packages of `packages` ([{ name, pkg }]) that must not be published because a name in `missing` is not on npm. A missing name is
+ * excluded itself; a package depending on an excluded one (transitively,
+ * within `packages`) is excluded with `blockedBy` naming that dependency.
+ * Returns [{ name, version, blockedBy }], `blockedBy` null for a missing name.
+ */
+export function excludeWithDependents(packages, missing) {
+  const excluded = new Map()
+  for (const { pkg } of packages) if (missing.has(pkg.name)) excluded.set(pkg.name, { name: pkg.name, version: pkg.version, blockedBy: null })
+  let grew = excluded.size > 0
+  while (grew) {
+    grew = false
+    for (const { pkg } of packages) {
+      if (excluded.has(pkg.name)) continue
+      const deps = INSTALLED_DEP_FIELDS.flatMap((field) => Object.keys(pkg[field] ?? {}))
+      const blockedBy = deps.find((dep) => excluded.has(dep))
+      if (blockedBy) {
+        excluded.set(pkg.name, { name: pkg.name, version: pkg.version, blockedBy })
+        grew = true
+      }
+    }
+  }
+  return [...excluded.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** `name@version` lines of `text` without the ones naming a package in `names`. */
+export function filterPackageList(text, names) {
+  const drop = new Set(names)
+  return String(text)
+    .split('\n')
+    .filter((raw) => {
+      const line = raw.trim()
+      if (!line || line.startsWith('#')) return true
+      const at = line.lastIndexOf('@')
+      return !drop.has(at > 0 ? line.slice(0, at) : line)
+    })
+    .join('\n')
+}
+
+/** Markdown for $GITHUB_STEP_SUMMARY listing what this run leaves out. */
+export function formatExclusionSummary(excluded) {
+  if (excluded.length === 0) return ''
+  const rows = excluded.map(({ name, version, blockedBy }) =>
+    `| \`${name}@${version}\` | ${blockedBy ? `depends on \`${blockedBy}\`, which is not published` : 'never published on npm'} |`,
+  )
+  const firsts = excluded.filter((e) => !e.blockedBy).map((e) => e.name)
+  return [
+    '### npm: packages left out of this release',
+    '',
+    'Trusted publishing (OIDC) cannot create a package on npm, so this run does not publish these. The other pending packages go on to the publish.',
+    '',
+    '| Package | Why |',
+    '| --- | --- |',
+    ...rows,
+    '',
+    'To release them: a maintainer publishes the first version of each never-published name by hand ' +
+      '(`npm publish --access public` from its package directory, approved with the security key), then runs ' +
+      firsts.map((n) => `\`node scripts/npm-trust-setup.mjs --apply --only ${n}\``).join(', ') +
+      ' and re-runs Release. The packages that depend on them go out with that run.',
+    '',
+  ].join('\n')
+}
+
+/**
+ * Marks each of `names` `"private": true` in its package.json under `root`, so
+ * `changeset publish` skips it. `dirs` maps a package name to its workspace
+ * dir. Runs right before the publish, after the bundle check (which reads
+ * `private` as "must be bundled"). The checkout is never committed.
+ */
+export function markPrivate({ root = ROOT, dirs, names }) {
+  for (const name of names) {
+    const dir = dirs.get(name)
+    if (!dir) throw new Error(`${name} is not a public workspace package`)
+    const file = join(root, dir, 'package.json')
+    const json = JSON.parse(readFileSync(file, 'utf8'))
+    json.private = true
+    writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`)
+  }
+}
+
 async function mapLimit(items, limit, fn) {
   const out = new Array(items.length)
   let next = 0
@@ -193,9 +294,10 @@ async function mapLimit(items, limit, fn) {
 
 /**
  * Runs every check. `packages` is [{ name, dir, pkg }]. Returns
- * { fatal: string[], perPackage: string[], warnings: string[] }.
+ * { fatal: string[], perPackage: string[], warnings: string[] }, plus
+ * `excluded` (see {@link excludeWithDependents}) when `excludeNewNames`.
  */
-export async function runChecks({ env, npmVersion, npmrcFiles, packages, fetchImpl = fetch, skipExchange = false }) {
+export async function runChecks({ env, npmVersion, npmrcFiles, packages, fetchImpl = fetch, skipExchange = false, excludeNewNames = false }) {
   const fatal = [...checkJobEnvironment(env), ...checkNpmVersion(npmVersion)]
   for (const source of findStoredTokens(env, npmrcFiles)) {
     fatal.push(`a stored npm token is configured (${source}): in oidc mode a missing trusted publisher would fall back to it instead of failing`)
@@ -206,14 +308,24 @@ export async function runChecks({ env, npmVersion, npmrcFiles, packages, fetchIm
     if (problem) perPackage.push(problem)
   }
   const warnings = []
-  if (skipExchange || packages.length === 0 || fatal.length > 0) return { fatal, perPackage, warnings }
+  const done = (extra = {}) => (excludeNewNames ? { fatal, perPackage, warnings, excluded: [], ...extra } : { fatal, perPackage, warnings })
+  if (packages.length === 0 || fatal.length > 0) return done()
+
+  let excluded = []
+  if (excludeNewNames) {
+    const exists = await mapLimit(packages, CONCURRENCY, async ({ pkg }) => ({ name: pkg.name, exists: await nameExists(pkg, fetchImpl) }))
+    excluded = excludeWithDependents(packages, new Set(exists.filter((e) => e.exists === false).map((e) => e.name)))
+    const out = new Set(excluded.map((e) => e.name))
+    packages = packages.filter(({ pkg }) => !out.has(pkg.name))
+  }
+  if (skipExchange || packages.length === 0) return done({ excluded })
 
   let idToken
   try {
     idToken = await requestIdToken(env, fetchImpl)
   } catch (err) {
     fatal.push(String(err?.message ?? err))
-    return { fatal, perPackage, warnings }
+    return done({ excluded })
   }
   const results = await mapLimit(packages, CONCURRENCY, async ({ pkg }) => ({ name: pkg.name, ...(await exchangeStatus(pkg.name, idToken, fetchImpl)) }))
   const refused = results.filter((r) => r.result === 'refused')
@@ -229,7 +341,7 @@ export async function runChecks({ env, npmVersion, npmrcFiles, packages, fetchIm
   if (refused.length > 0 && refused.length === results.length) {
     fatal.push(`npm refused the OIDC token for all ${results.length} package(s) to publish: trusted publishing is not set up for this workflow (scripts/npm-trust-setup.mjs)`)
   }
-  return { fatal, perPackage, warnings }
+  return done({ excluded })
 }
 
 function loadPackages(names) {
@@ -257,23 +369,56 @@ function npmVersion() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const args = process.argv.slice(2)
-  const fileIdx = args.indexOf('--packages-file')
-  const names = fileIdx >= 0 ? parsePackageList(readFileSync(args[fileIdx + 1], 'utf8')) : null
+function argValue(args, flag) {
+  const i = args.indexOf(flag)
+  return i >= 0 ? args[i + 1] : null
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href
+const cliArgs = process.argv.slice(2)
+
+if (isMain && cliArgs.includes('--mark-private')) {
+  const file = argValue(cliArgs, '--mark-private')
+  const names = file && existsSync(file) ? parsePackageList(readFileSync(file, 'utf8')) : []
+  markPrivate({ dirs: new Map(loadPackages(null).map((p) => [p.name, p.dir])), names })
+  console.error(`[check-npm-oidc] ${names.length} package(s) marked private for this publish: ${names.join(', ') || 'none'}`)
+} else if (isMain) {
+  const args = cliArgs
+  const packagesFile = argValue(args, '--packages-file')
+  const excludedFile = argValue(args, '--excluded-file')
+  const excludeNewNames = args.includes('--exclude-new-names')
+  const names = packagesFile ? parsePackageList(readFileSync(packagesFile, 'utf8')) : null
   const packages = loadPackages(names)
-  const { fatal, perPackage, warnings } = await runChecks({
+  const { fatal, perPackage, warnings, excluded = [] } = await runChecks({
     env: process.env,
     npmVersion: npmVersion(),
     npmrcFiles: readNpmrcFiles(process.env),
     packages,
     skipExchange: args.includes('--skip-exchange'),
+    excludeNewNames,
   })
+  if (excludeNewNames && excludedFile) {
+    writeFileSync(excludedFile, excluded.map(({ name, version }) => `${name}@${version}\n`).join(''))
+  }
+  if (excluded.length > 0 && fatal.length === 0) {
+    if (packagesFile) writeFileSync(packagesFile, filterPackageList(readFileSync(packagesFile, 'utf8'), excluded.map((e) => e.name)))
+    for (const { name, version, blockedBy } of excluded) {
+      console.log(
+        blockedBy
+          ? `::warning::${name}@${version} left out of this release: it depends on ${blockedBy}, which is not on npm yet`
+          : `::warning::${name}@${version} left out of this release: the name has never been published and trusted publishing cannot create it. Publish its first version by hand, then run node scripts/npm-trust-setup.mjs --apply --only ${name}`,
+      )
+    }
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, formatExclusionSummary(excluded))
+  }
+  if (excludeNewNames && process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, `pending=${packages.length - excluded.length > 0}\n`)
+  }
   for (const w of warnings) console.log(`::warning::${w}`)
   for (const p of perPackage) console.log(`::error::${p}`)
   for (const f of fatal) console.log(`::error::${f}`)
   console.error(
-    `[check-npm-oidc] ${packages.length} package(s) checked: ${fatal.length} blocking, ${perPackage.length} per-package, ${warnings.length} warning(s)`,
+    `[check-npm-oidc] ${packages.length} package(s) checked: ${fatal.length} blocking, ${perPackage.length} per-package, ${warnings.length} warning(s), ${excluded.length} left out`,
   )
   process.exit(fatal.length > 0 ? 1 : 0)
 }

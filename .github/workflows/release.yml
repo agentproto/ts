@@ -226,6 +226,7 @@ jobs:
     env:
       NPM_PUBLISH_MODE: ${{ vars.NPM_PUBLISH_MODE || 'token' }}
       PENDING_FILE: ${{ github.workspace }}/../npm-pending.txt
+      EXCLUDED_FILE: ${{ github.workspace }}/../npm-excluded.txt
     steps:
       - name: Check NPM_PUBLISH_MODE
         run: |
@@ -282,14 +283,18 @@ jobs:
       # Fails before any publish when the setup is wrong for every package;
       # a refusal for some packages is reported on each and the post-publish
       # check below turns the job red.
+      #
+      # A name npm has never seen cannot be created by trusted publishing. It
+      # is left out of this run (with every pending package that depends on
+      # it), listed in the job summary, and the rest still publishes; this
+      # step's `pending` is false when nothing is left.
       - name: Check npm trusted publishing (oidc)
+        id: oidc
         if: ${{ steps.unpublished.outputs.pending == 'true' && env.NPM_PUBLISH_MODE == 'oidc' }}
-        run: |
-          node scripts/check-npm-oidc.mjs --packages-file "$PENDING_FILE"
-          node scripts/list-unpublished-packages.mjs --new-names
+        run: node scripts/check-npm-oidc.mjs --packages-file "$PENDING_FILE" --exclude-new-names --excluded-file "$EXCLUDED_FILE"
 
       - name: Install dependencies
-        if: ${{ steps.unpublished.outputs.pending == 'true' }}
+        if: ${{ steps.unpublished.outputs.pending == 'true' && steps.oidc.outputs.pending != 'false' }}
         run: pnpm install --frozen-lockfile
 
       # No turbo remote cache here, on purpose: what this job builds goes to
@@ -298,20 +303,20 @@ jobs:
       # about 6 to 8 min (371 to 466 s measured) and only runs when this push
       # publishes something.
       - name: Build all packages
-        if: ${{ steps.unpublished.outputs.pending == 'true' }}
+        if: ${{ steps.unpublished.outputs.pending == 'true' && steps.oidc.outputs.pending != 'false' }}
         run: pnpm build
 
       # Last gate before `changeset publish`: no published file (source map
       # contents included) may carry an absolute local path or a user name.
       - name: Check published files for local absolute paths
-        if: ${{ steps.unpublished.outputs.pending == 'true' }}
+        if: ${{ steps.unpublished.outputs.pending == 'true' && steps.oidc.outputs.pending != 'false' }}
         run: node scripts/check-published-paths.mjs
 
       # Also last before publish: a published package may only import (in
       # its JS or its .d.ts) @agentproto/* packages npm installs next to it.
       # A private one must be bundled; an undeclared one is missing at runtime.
       - name: Check bundle externals
-        if: ${{ steps.unpublished.outputs.pending == 'true' }}
+        if: ${{ steps.unpublished.outputs.pending == 'true' && steps.oidc.outputs.pending != 'false' }}
         run: node scripts/check-bundle-externals.mjs
 
       # Token mode. Name the two npm-side failures before `changeset publish`
@@ -346,10 +351,13 @@ jobs:
       # per-package GitHub releases. Non-transient failures exit immediately.
       - name: Publish
         id: publish
-        if: ${{ steps.unpublished.outputs.pending == 'true' }}
+        if: ${{ steps.unpublished.outputs.pending == 'true' && steps.oidc.outputs.pending != 'false' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Left out by the oidc check: private in this checkout, so
+          # `changeset publish` skips them. Never committed.
+          if [ -s "$EXCLUDED_FILE" ]; then node scripts/check-npm-oidc.mjs --mark-private "$EXCLUDED_FILE"; fi
           node scripts/publish-with-retry.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
