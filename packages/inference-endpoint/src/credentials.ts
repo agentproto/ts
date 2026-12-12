@@ -27,8 +27,8 @@ export function getApiKey(provider: string): string {
 // Anthropic OAuth wire constants — re-declared locally as string literals
 // (mirrors remaining-quota.ts:179-181) so this package never imports
 // @agentproto/runtime.
-export const ANTHROPIC_VERSION = '2023-06-01';
-export const ANTHROPIC_OAUTH_BETA = 'oauth-2025-04-20';
+const ANTHROPIC_VERSION = '2023-06-01';
+const ANTHROPIC_OAUTH_BETA = 'oauth-2025-04-20';
 
 export type UpstreamAuthMethod = 'api-key' | 'oauth-bearer';
 
@@ -48,7 +48,7 @@ export function upstreamProfileEnvVar(provider: string): string {
 // SDK use; re-declared locally (not imported) for the same reason as the
 // ANTHROPIC_VERSION/ANTHROPIC_OAUTH_BETA constants above — this package
 // never imports @agentproto/runtime.
-export function isAnthropicOAuthToken(provider: string, value: string): boolean {
+function isAnthropicOAuthToken(provider: string, value: string): boolean {
   return provider === 'anthropic' && value.startsWith('sk-ant-oat');
 }
 

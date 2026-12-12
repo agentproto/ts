@@ -17,7 +17,7 @@ import { DEVICE_PROVIDER_RE, KNOWN_PROVIDERS } from './providers.js';
 
 // Helper: merged pack IDs (official + local). Cached after first call — the
 // list is effectively static once getLocalPacks() has populated its cache.
-export let _mergedPackIdsCache: string[] | null = null;
+let _mergedPackIdsCache: string[] | null = null;
 export function getMergedPackIds(): string[] {
   if (_mergedPackIdsCache !== null) return _mergedPackIdsCache;
   _mergedPackIdsCache = [...new Set([...listPackIds(), ...Object.keys(getLocalPacks())])];
@@ -32,7 +32,7 @@ export function resolvePackMerged(packId: string | null | undefined): ModelPack 
   return resolvePack(packId);
 }
 
-export let _localPacksCache: Record<string, ModelPack> | null = null;
+let _localPacksCache: Record<string, ModelPack> | null = null;
 
 /** Outcome of reading packs.local.json from disk: the validated local packs,
  *  any field-scoped validation errors, and which candidate file was used. */
@@ -99,7 +99,7 @@ export function readLocalPacksFromDisk(): LocalPacksLoad {
  * endpoints file. Returns one `<packId>.models.<code>.provider`-scoped
  * message per unresolvable provider — see the caller in readLocalPacksFromDisk.
  */
-export function validateLocalPackProviders(packs: Record<string, ModelPack>): string[] {
+function validateLocalPackProviders(packs: Record<string, ModelPack>): string[] {
   const errors: string[] = [];
   for (const [packId, pack] of Object.entries(packs)) {
     for (const [code, route] of Object.entries(pack.models)) {
@@ -161,7 +161,7 @@ export interface ModelRouteContext {
 /** KNOWN_PROVIDERS plus every id from the endpoints file — the file's ids are
  *  runtime-configured (unlike KNOWN_TRANSPARENT_PROVIDERS' static set), so
  *  they're checked separately rather than folded into that Set at import time. */
-export function isKnownProvider(provider: string): boolean {
+function isKnownProvider(provider: string): boolean {
   return (
     KNOWN_PROVIDERS.has(provider) ||
     getConfiguredEndpoints().some((e) => e.id === provider) ||
@@ -169,7 +169,7 @@ export function isKnownProvider(provider: string): boolean {
   );
 }
 
-export function applyProviderOverride(
+function applyProviderOverride(
   target: { provider: string; model: string; equivalentClaudeName?: string },
   providerOverride: string | null
 ): { provider: string; model: string } {
@@ -189,7 +189,7 @@ export function applyProviderOverride(
  * always has. packs.ts stays dependency-free (no fs); this extension lives
  * here, where the endpoints file is already read.
  */
-export function parseAnyTransparentModel(model: string): { provider: string; model: string } | null {
+function parseAnyTransparentModel(model: string): { provider: string; model: string } | null {
   const known = parseTransparentModel(model);
   if (known) return known;
   const slashIdx = model.indexOf('/');
@@ -217,7 +217,7 @@ export function parseAnyTransparentModel(model: string): { provider: string; mod
  * Throws a plain Error for unknown explicit codes/providers.
  */
 export function resolveModelRoute(
-  payload: { model?: string },
+  payload: { model?: unknown },
   ctx: ModelRouteContext,
   localPacks: Record<string, ModelPack> = getLocalPacks()
 ): { provider: string; model: string } {
@@ -247,7 +247,8 @@ export function resolveModelRoute(
     return applyProviderOverride(target, ctx.queryProvider);
   }
 
-  const incomingModel = (payload.model || '').trim();
+  // A non-string `model` reads as missing (one 400 message for every bad shape).
+  const incomingModel = typeof payload.model === 'string' ? payload.model.trim() : '';
   if (!incomingModel) {
     throw new Error('Missing "model" field in request body');
   }

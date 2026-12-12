@@ -18,6 +18,7 @@ import {
 import { resolveModelRoute } from './routing.js';
 import { trimTools } from './tools.js';
 import { isCredentialAllowedOnOpenAiSurface, resolveUpstreamCredential } from './credentials.js';
+import { errorMessage, parseJsonObjectBody } from './wire.js';
 
 /**
  * Handles POST /v1/responses (and /v1/{pack}/responses).
@@ -49,7 +50,7 @@ export function handleResponsesRequest(
 
   req.on('end', async () => {
     try {
-      const payload = JSON.parse(body);
+      const payload: unknown = JSON.parse(body);
       const validated = validateResponsesRequest(payload);
 
       let resolvedTarget: { provider: string; model: string };
@@ -61,10 +62,11 @@ export function handleResponsesRequest(
           forcedAliasCode: null,
           allowAliases: false,
         });
-      } catch (e: any) {
-        console.warn(`[Proxy][responses] ${e.message}`);
+      } catch (e) {
+        const message = errorMessage(e);
+        console.warn(`[Proxy][responses] ${message}`);
         res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: e.message } }));
+        res.end(JSON.stringify({ error: { type: 'invalid_request_error', message } }));
         return;
       }
 
@@ -89,11 +91,10 @@ export function handleResponsesRequest(
         res.end(JSON.stringify({ error: { type: 'invalid_request_error', message } }));
         return;
       }
-      // chatPayload is the strongly-typed ChatCompletionsRequestBody (no index
-      // signature); defaultRequestFields may carry arbitrary vendor fields
-      // (e.g. LM Studio's reasoning_effort) that aren't part of that type but
-      // still belong on the outbound wire payload.
-      if (responsesConfigurableSpec) applyDefaultRequestFields(chatPayload as unknown as Record<string, unknown>, responsesConfigurableSpec.defaultRequestFields);
+      // defaultRequestFields may carry arbitrary vendor fields (e.g. LM
+      // Studio's reasoning_effort); ChatCompletionsRequestBody's index
+      // signature lets them ride on the outbound wire payload.
+      if (responsesConfigurableSpec) applyDefaultRequestFields(chatPayload, responsesConfigurableSpec.defaultRequestFields);
       const { hostname, path, port = 443, protocol = 'https' } = endpoint;
       const cred = await resolveUpstreamCredential(resolvedTarget.provider);
       const targetApiKey = cred?.value ?? '';
@@ -177,10 +178,10 @@ export function handleResponsesRequest(
       proxyReq.write(JSON.stringify(chatPayload));
       proxyReq.end();
 
-    } catch (e: any) {
+    } catch (e) {
       console.error('[Payload Error]', e);
       res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: e.message } }));
+      res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: errorMessage(e) } }));
     }
   });
 }
@@ -212,7 +213,7 @@ export function handleChatCompletionsRequest(
 
   req.on('end', async () => {
     try {
-      const payload = JSON.parse(body);
+      const payload = parseJsonObjectBody(body);
 
       let resolvedTarget: { provider: string; model: string };
       try {
@@ -223,10 +224,11 @@ export function handleChatCompletionsRequest(
           forcedAliasCode: null,
           allowAliases: false,
         });
-      } catch (e: any) {
-        console.warn(`[Proxy][chat/completions] ${e.message}`);
+      } catch (e) {
+        const message = errorMessage(e);
+        console.warn(`[Proxy][chat/completions] ${message}`);
         res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: e.message } }));
+        res.end(JSON.stringify({ error: { type: 'invalid_request_error', message } }));
         return;
       }
 
@@ -316,10 +318,10 @@ export function handleChatCompletionsRequest(
       proxyReq.write(JSON.stringify(payload));
       proxyReq.end();
 
-    } catch (e: any) {
+    } catch (e) {
       console.error('[Payload Error]', e);
       res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: e.message } }));
+      res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: errorMessage(e) } }));
     }
   });
 }

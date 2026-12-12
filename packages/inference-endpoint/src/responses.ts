@@ -7,6 +7,8 @@
  * upstream response back into the Responses API contract.
  */
 
+import { andGet, asJsonObject, type JsonObject } from './wire.js';
+
 // ── Request types ──────────────────────────────────────────────────────────
 
 export interface ResponsesInputText {
@@ -118,6 +120,8 @@ export interface ChatCompletionsRequestBody {
   reasoning_effort?: string;
   /** vLLM's OpenAI-compatible extension — see endpoints.ts's defaultRequestFields. */
   chat_template_kwargs?: Record<string, unknown>;
+  /** Vendor fields merged in from an endpoint's defaultRequestFields (e.g. LM Studio's reasoning_effort) ride on the wire payload too. */
+  [field: string]: unknown;
 }
 
 // ── Validation ─────────────────────────────────────────────────────────────
@@ -318,19 +322,19 @@ export function validateResponsesRequest(body: unknown): ResponsesRequestBody {
     stream_options: body.stream_options,
     reasoning: body.reasoning !== undefined && body.reasoning !== null
       ? {
-          effort: ['low', 'medium', 'high'].includes(String((body.reasoning as any).effort))
-            ? (String((body.reasoning as any).effort) as 'low' | 'medium' | 'high')
+          effort: ['low', 'medium', 'high'].includes(String(andGet(body.reasoning, 'effort')))
+            ? (String(andGet(body.reasoning, 'effort')) as 'low' | 'medium' | 'high')
             : undefined,
           summary: ['auto', 'detailed', 'concise', 'auto_verbose'].includes(
-            String((body.reasoning as any).summary)
+            String(andGet(body.reasoning, 'summary'))
           )
-            ? (String((body.reasoning as any).summary) as 'auto' | 'detailed' | 'concise' | 'auto_verbose')
+            ? (String(andGet(body.reasoning, 'summary')) as 'auto' | 'detailed' | 'concise' | 'auto_verbose')
             : undefined,
         }
       : undefined,
     text: body.text !== undefined && body.text !== null
-      ? { verbosity: ['low', 'medium', 'high'].includes(String((body.text as any).verbosity))
-          ? (String((body.text as any).verbosity) as 'low' | 'medium' | 'high')
+      ? { verbosity: ['low', 'medium', 'high'].includes(String(andGet(body.text, 'verbosity')))
+          ? (String(andGet(body.text, 'verbosity')) as 'low' | 'medium' | 'high')
           : undefined }
       : undefined,
   };
@@ -448,9 +452,9 @@ function generateOutputItemId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function chatChoiceToOutputItems(choice: any): any[] {
-  const output: any[] = [];
-  const msg = choice && choice.message;
+function chatChoiceToOutputItems(choice: unknown): JsonObject[] {
+  const output: JsonObject[] = [];
+  const msg = asJsonObject(andGet(choice, 'message'));
   if (!msg) return output;
 
   const text = typeof msg.content === 'string' ? msg.content : '';
@@ -466,8 +470,10 @@ function chatChoiceToOutputItems(choice: any): any[] {
   }
 
   if (Array.isArray(msg.tool_calls)) {
-    for (const tc of msg.tool_calls) {
-      const fn = tc.function || {};
+    const toolCalls: unknown[] = msg.tool_calls;
+    for (const call of toolCalls) {
+      const tc = asJsonObject(call) ?? {};
+      const fn = asJsonObject(tc.function) ?? {};
       output.push({
         type: 'function_call',
         id: tc.id || generateOutputItemId('fc'),
@@ -481,17 +487,18 @@ function chatChoiceToOutputItems(choice: any): any[] {
   return output;
 }
 
-function chatUsageToResponsesUsage(usage: any): any {
-  const prompt = usage?.prompt_tokens ?? 0;
-  const completion = usage?.completion_tokens ?? 0;
-  const cached = usage?.prompt_tokens_details?.cached_tokens ?? 0;
-  const reasoning = usage?.completion_tokens_details?.reasoning_tokens ?? 0;
+function chatUsageToResponsesUsage(usage: unknown) {
+  const u = asJsonObject(usage);
+  const prompt = u?.prompt_tokens ?? 0;
+  const completion = u?.completion_tokens ?? 0;
+  const cached = andGet(u?.prompt_tokens_details, 'cached_tokens') ?? 0;
+  const reasoning = andGet(u?.completion_tokens_details, 'reasoning_tokens') ?? 0;
   return {
     input_tokens: prompt,
     input_tokens_details: { cached_tokens: cached },
     output_tokens: completion,
     output_tokens_details: { reasoning_tokens: reasoning },
-    total_tokens: usage?.total_tokens ?? prompt + completion,
+    total_tokens: u?.total_tokens ?? Number(prompt) + Number(completion),
   };
 }
 
@@ -504,14 +511,16 @@ export function chatCompletionsJsonToResponses(
   opts: { requestedModel: string; responseId?: string }
 ): string {
   try {
-    const upstream = JSON.parse(jsonStr);
-    if (upstream && typeof upstream === 'object' && upstream.error) {
+    const parsed: unknown = JSON.parse(jsonStr);
+    if (parsed === null) return jsonStr;
+    const upstream = asJsonObject(parsed) ?? {};
+    if (upstream.error) {
       return JSON.stringify({
         error: upstream.error,
       });
     }
 
-    const choice = upstream.choices && upstream.choices[0];
+    const choice = andGet(upstream.choices, '0');
     const responseId = opts.responseId || upstream.id || generateResponseId();
     const now = Math.floor(Date.now() / 1000);
 
@@ -545,17 +554,17 @@ interface StreamState {
   requestedModel: string;
   textItemId: string | null;
   textStarted: boolean;
-  toolItems: Map<number, { id: string; callId: string; name: string; index: number }>;
-  accUsage: { prompt_tokens?: number; completion_tokens?: number };
+  toolItems: Map<number, { id: unknown; callId: unknown; name: unknown; index: number }>;
+  accUsage: { prompt_tokens?: unknown; completion_tokens?: unknown };
   finished: boolean;
   sentCreated: boolean;
 }
 
-function sse(event: string, data: any): string {
+function sse(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-function createInitialResponse(responseId: string, model: string): any {
+function createInitialResponse(responseId: string, model: string) {
   return {
     id: responseId,
     object: 'response',
@@ -648,13 +657,15 @@ export class OpenAIChatToResponsesStreamConverter {
         continue;
       }
 
-      let data: any;
-      try { data = JSON.parse(dl); } catch { continue; }
+      let parsed: unknown;
+      try { parsed = JSON.parse(dl); } catch { continue; }
+      const data = asJsonObject(parsed);
+      if (!data) continue;
 
-      const choice = data.choices && data.choices[0];
-      const delta = choice && choice.delta;
-      const content = delta && delta.content;
-      const toolCalls = delta && delta.tool_calls;
+      const choice = andGet(data.choices, '0');
+      const delta = andGet(choice, 'delta');
+      const content = andGet(delta, 'content');
+      const toolCalls = andGet(delta, 'tool_calls');
 
       out.push(...this.ensureCreated());
 
@@ -696,14 +707,19 @@ export class OpenAIChatToResponsesStreamConverter {
 
       // Tool call streaming.
       if (Array.isArray(toolCalls)) {
-        for (const tc of toolCalls) {
+        const calls: unknown[] = toolCalls;
+        for (const call of calls) {
+          const tc = asJsonObject(call);
+          if (!tc) continue;
+          const name = andGet(tc.function, 'name');
+          const args = andGet(tc.function, 'arguments');
           const idx = typeof tc.index === 'number' ? tc.index : 0;
           let tool = this.state.toolItems.get(idx);
-          if (tc.function && tc.function.name && !tool) {
+          if (name && !tool) {
             tool = {
               id: tc.id || generateOutputItemId('fc'),
               callId: tc.id || generateOutputItemId('call'),
-              name: tc.function.name,
+              name,
               index: idx,
             };
             this.state.toolItems.set(idx, tool);
@@ -719,26 +735,27 @@ export class OpenAIChatToResponsesStreamConverter {
               output_index: this.state.textItemId ? 1 : 0,
             }));
           }
-          if (tool && tc.function && tc.function.arguments) {
+          if (tool && args) {
             out.push(sse('response.custom_tool_call_input.delta', {
               type: 'response.custom_tool_call_input.delta',
               item_id: tool.id,
               call_id: tool.callId,
-              delta: tc.function.arguments,
+              delta: args,
             }));
           }
         }
       }
 
       // Usage accumulation.
-      const u = data.x_groq && data.x_groq.usage ? data.x_groq.usage : data.usage;
+      const groqUsage = andGet(data.x_groq, 'usage');
+      const u = asJsonObject(groqUsage ? groqUsage : data.usage);
       if (u) {
         if (u.prompt_tokens != null) this.state.accUsage.prompt_tokens = u.prompt_tokens;
         if (u.completion_tokens != null) this.state.accUsage.completion_tokens = u.completion_tokens;
       }
 
       // Finish reason handling.
-      const fr = choice && choice.finish_reason;
+      const fr = andGet(choice, 'finish_reason');
       if (fr && !this.state.finished) {
         out.push(...this.finalize());
         this.state.finished = true;
@@ -787,12 +804,14 @@ export class OpenAIChatToResponsesStreamConverter {
       }));
     });
 
+    const prompt = this.state.accUsage.prompt_tokens || 0;
+    const completion = this.state.accUsage.completion_tokens || 0;
     const usage = {
-      input_tokens: this.state.accUsage.prompt_tokens || 0,
+      input_tokens: prompt,
       input_tokens_details: { cached_tokens: 0 },
-      output_tokens: this.state.accUsage.completion_tokens || 0,
+      output_tokens: completion,
       output_tokens_details: { reasoning_tokens: 0 },
-      total_tokens: (this.state.accUsage.prompt_tokens || 0) + (this.state.accUsage.completion_tokens || 0),
+      total_tokens: Number(prompt) + Number(completion),
     };
 
     out.push(sse('response.completed', {

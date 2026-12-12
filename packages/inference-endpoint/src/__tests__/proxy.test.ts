@@ -226,6 +226,16 @@ describe('trimTools', () => {
     expect(payload.tools).toBeUndefined();
     expect(payload.tool_choice).toBeUndefined();
   });
+
+  it('pack filters empty the list on a provider with a tool cap → dropped, no throw', () => {
+    const payload: { tools?: unknown[]; tool_choice?: unknown } = {
+      tools: [{ name: 'mcp__x' }],
+      tool_choice: 'auto',
+    };
+    expect(() => trimTools(payload, { ...baseOpts, provider: 'groq', packToolsExclude: ['mcp__*'] })).not.toThrow();
+    expect(payload.tools).toBeUndefined();
+    expect(payload.tool_choice).toBeUndefined();
+  });
 });
 
 // ── adaptAnthropicToOpenAI: system/developer normalization ────────────────

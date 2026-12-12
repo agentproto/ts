@@ -29,7 +29,7 @@ export interface ProviderKeys {
 // Résolution des clés API d'hôtes depuis les variables d'environnement.
 // Place un fichier .env à la racine du workspace ou exporte les variables
 // d'environnement avant de démarrer le serveur.
-export function resolveSecretKeys(): ProviderKeys {
+function resolveSecretKeys(): ProviderKeys {
   return {
     anthropic: process.env.ANTHROPIC_API_KEY || '',
     moonshot: process.env.MOONSHOT_API_KEY || '',
@@ -77,7 +77,7 @@ export interface ConfigurableProviderSpec {
   keyRequired: boolean;
 }
 
-export const CONFIGURABLE_PROVIDERS: Record<string, ConfigurableProviderSpec> = {
+const CONFIGURABLE_PROVIDERS: Record<string, ConfigurableProviderSpec> = {
   forge: { baseUrlEnv: 'FORGE_BASE_URL', apiKeyEnv: 'FORGE_API_KEY', keyRequired: false },
   nebius: {
     baseUrlEnv: 'NEBIUS_BASE_URL',
@@ -98,7 +98,7 @@ export function isUpstreamKeyOptional(provider: string): boolean {
  * routed: unset (forge — no default host) or malformed (either provider,
  * including a bad override on one that does have a default).
  */
-export function configurableProviderUnavailableMessage(provider: string): string {
+function configurableProviderUnavailableMessage(provider: string): string {
   const spec = CONFIGURABLE_PROVIDERS[provider];
   if (!spec) return `Provider "${provider}" is not configured.`;
   if (spec.defaultBaseUrl) {
@@ -114,7 +114,7 @@ export function configurableProviderUnavailableMessage(provider: string): string
  * configured endpoint doesn't need this wrapper since its baseUrl is already
  * validated at load time (see endpoints.ts's parseEndpointsConfig).
  */
-export function parseConfigurableUpstreamUrl(value: string, provider: string): ConfigurableUpstream | null {
+function parseConfigurableUpstreamUrl(value: string, provider: string): ConfigurableUpstream | null {
   let parsed: URL;
   try {
     parsed = new URL(value);
@@ -218,7 +218,7 @@ export function parseDeviceProvider(provider: string): { endpointId: string; dev
  * `/devices/:id/exec-stream` bearer gate has no loopback bypass, unlike most
  * of its other routes (see `HOST_SCOPE_HEADER`'s doc comment for why).
  */
-export function resolveDeviceProviderSpec(device: string): ResolvedConfigurableProvider {
+function resolveDeviceProviderSpec(device: string): ResolvedConfigurableProvider {
   const unavailableMessage = () =>
     `"@${device}" device-inference routing requires this llm-endpoint sidecar to be started by an ` +
     'agentproto daemon (LLM_ENDPOINT_DAEMON_URL is unset) — run it via `agentproto serve` with ' +
@@ -351,7 +351,7 @@ export function getChatCompletionsEndpoint(provider: string): { hostname: string
 
 // Log-once dedupe so a persistent misconfig (e.g. non-darwin keychain) doesn't
 // spam a warning on every single request.
-export const _warnedUpstream = new Set<string>();
+const _warnedUpstream = new Set<string>();
 export function warnUpstreamOnce(key: string, message: string): void {
   if (_warnedUpstream.has(key)) return;
   _warnedUpstream.add(key);

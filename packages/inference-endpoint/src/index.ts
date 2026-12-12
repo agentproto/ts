@@ -32,7 +32,8 @@ import {
   resolveModelRoute,
   resolvePackMerged,
 } from './routing.js';
-import { trimTools } from './tools.js';
+import { anthropicToolsToOpenAI, trimTools } from './tools.js';
+import { errorMessage, parseJsonObjectBody } from './wire.js';
 import { type UpstreamCredential, buildUpstreamAuthHeaders, resolveUpstreamCredential } from './credentials.js';
 import { handleEndpointsStatus, handleUpstreamTest, handleUpstreamsStatus } from './upstream-status.js';
 import { handleChatCompletionsRequest, handleResponsesRequest } from './openai-surfaces.js';
@@ -430,7 +431,7 @@ const server = createServer((req, res) => {
 
   req.on('end', async () => {
     try {
-      const payload = JSON.parse(body);
+      const payload = parseJsonObjectBody(body);
 
       // Trouver la destination (Provider & Model)
       let resolvedTarget: { provider: string; model: string };
@@ -443,10 +444,11 @@ const server = createServer((req, res) => {
           allowAliases: true,
           anthropicFormat,
         });
-      } catch (e: any) {
-        console.warn(`[Proxy] ${e.message}`);
+      } catch (e) {
+        const message = errorMessage(e);
+        console.warn(`[Proxy] ${message}`);
         res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: e.message } }));
+        res.end(JSON.stringify({ error: { type: 'invalid_request_error', message } }));
         return;
       }
 
@@ -568,21 +570,7 @@ const server = createServer((req, res) => {
 
         // Transformation des tools Anthropic (format OpenAI function) — même forme pour
         // tout upstream OpenAI-compatible configurable (forge/vLLM, nebius, endpoints file).
-        if (payload.tools && Array.isArray(payload.tools)) {
-          payload.tools = payload.tools.map((t: any) => {
-            if (t.input_schema) {
-              return {
-                type: 'function',
-                function: {
-                  name: t.name,
-                  description: t.description,
-                  parameters: t.input_schema
-                }
-              };
-            }
-            return t;
-          });
-        }
+        anthropicToolsToOpenAI(payload);
       } else {
       switch (resolvedTarget.provider) {
         case 'anthropic':
@@ -630,21 +618,7 @@ const server = createServer((req, res) => {
           adaptAnthropicToOpenAI(payload);
 
           // Transformation des tools Anthropic pour ZAI
-          if (payload.tools && Array.isArray(payload.tools)) {
-            payload.tools = payload.tools.map((t: any) => {
-              if (t.input_schema) {
-                return {
-                  type: 'function',
-                  function: {
-                    name: t.name,
-                    description: t.description,
-                    parameters: t.input_schema
-                  }
-                };
-              }
-              return t;
-            });
-          }
+          anthropicToolsToOpenAI(payload);
           break;
 
         case 'groq':
@@ -670,21 +644,7 @@ const server = createServer((req, res) => {
           }
 
           // Transformation des tools Anthropic pour Groq
-          if (payload.tools && Array.isArray(payload.tools)) {
-            payload.tools = payload.tools.map((t: any) => {
-              if (t.input_schema) {
-                return {
-                  type: 'function',
-                  function: {
-                    name: t.name,
-                    description: t.description,
-                    parameters: t.input_schema
-                  }
-                };
-              }
-              return t;
-            });
-          }
+          anthropicToolsToOpenAI(payload);
           break;
 
         case 'xai':
@@ -696,21 +656,7 @@ const server = createServer((req, res) => {
           adaptAnthropicToOpenAI(payload);
 
           // Transformation des tools Anthropic pour xAI (format OpenAI)
-          if (payload.tools && Array.isArray(payload.tools)) {
-            payload.tools = payload.tools.map((t: any) => {
-              if (t.input_schema) {
-                return {
-                  type: 'function',
-                  function: {
-                    name: t.name,
-                    description: t.description,
-                    parameters: t.input_schema
-                  }
-                };
-              }
-              return t;
-            });
-          }
+          anthropicToolsToOpenAI(payload);
           break;
 
         case 'openai':
@@ -722,21 +668,7 @@ const server = createServer((req, res) => {
           adaptAnthropicToOpenAI(payload);
 
           // Transformation des tools Anthropic pour OpenAI (format function)
-          if (payload.tools && Array.isArray(payload.tools)) {
-            payload.tools = payload.tools.map((t: any) => {
-              if (t.input_schema) {
-                return {
-                  type: 'function',
-                  function: {
-                    name: t.name,
-                    description: t.description,
-                    parameters: t.input_schema
-                  }
-                };
-              }
-              return t;
-            });
-          }
+          anthropicToolsToOpenAI(payload);
           break;
 
         case 'moonshot':
@@ -961,10 +893,10 @@ const server = createServer((req, res) => {
 
       sendUpstream();
 
-    } catch (e: any) {
+    } catch (e) {
       console.error('[Payload Error]', e);
       res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: e.message } }));
+      res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: errorMessage(e) } }));
     }
   });
 });

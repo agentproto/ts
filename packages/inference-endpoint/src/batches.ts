@@ -3,9 +3,8 @@
  * `@agentproto/batch`. Batch is a delivery mode, not a model: each item's
  * `params` is the same Messages body the sync `/v1/messages` route already
  * understands, so per-item routing/tool-trimming is reused verbatim from
- * `index.ts` (hence the circular import — both sides only touch the other's
- * exports from inside a function body, never at module top level, so ESM's
- * circular-resolution rules leave it safe).
+ * the proxy's own modules (`routing.ts`, `tools.ts`, `credentials.ts`,
+ * `anthropic-translate.ts`), which never import this file.
  *
  * Per resolved provider:
  *   - anthropic  → native Anthropic Message Batches (50%, 24h window).

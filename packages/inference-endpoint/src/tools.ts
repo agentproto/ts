@@ -1,9 +1,10 @@
 import { matchesPattern } from './packs.js';
+import { asJsonObject, toolName, type JsonObject } from './wire.js';
 
 // Limite max d'outils par provider (au-delà, Groq renvoie 400 "maximum number of items is 128").
 // Les providers non listés sont illimités. Le CLI `claude` charge sa config MCP globale
 // (~/.claude + .mcp.json + skills) → dépasse souvent 128 outils → on tronque côté proxy.
-export const PROVIDER_MAX_TOOLS: Record<string, number> = {
+const PROVIDER_MAX_TOOLS: Record<string, number> = {
   groq: 128,
   xai: 200
 };
@@ -30,15 +31,16 @@ export interface ToolTrimOptions {
 // `toolName` extrait le nom d'un outil quelle que soit sa forme (Anthropic: .name ;
 // OpenAI function: .function.name). Doit tourner AVANT la transformation de forme
 // propre à chaque provider (ZAI/Groq mappent input_schema → function.parameters).
-export function trimTools(payload: any, opts: ToolTrimOptions): void {
+export function trimTools(payload: JsonObject | null | undefined, opts: ToolTrimOptions): void {
   const { provider, queryTools, queryNoTools, headerTools, headerNoTools, headerExcludeTools, packToolsExclude, packToolsAllow } = opts;
   if (!payload || !Array.isArray(payload.tools) || payload.tools.length === 0) return;
+  let tools: unknown[] = payload.tools;
+  const dropTools = (): void => { delete payload.tools; delete payload.tool_choice; };
 
   // 1. Strip total demandé explicite (?notools=1 ou ?tools=none ou header X-Proxy-No-Tools: 1)
   if (queryNoTools === '1' || queryTools === 'none' || headerNoTools === '1') {
-    console.log(`[Proxy][tools] strip total (${payload.tools.length} outils supprimés)`);
-    delete payload.tools;
-    delete payload.tool_choice;
+    console.log(`[Proxy][tools] strip total (${tools.length} outils supprimés)`);
+    dropTools();
     return;
   }
 
@@ -47,26 +49,20 @@ export function trimTools(payload: any, opts: ToolTrimOptions): void {
   const allowList = headerTools || queryTools;
   if (allowList) {
     const patterns = allowList.split(',').map(s => s.trim()).filter(Boolean);
-    const before = payload.tools.length;
-    payload.tools = payload.tools.filter((t: any) => {
-      const name = (t && (t.name || (t.function && t.function.name))) || '';
-      return patterns.some(p => matchesPattern(name, p));
-    });
-    console.log(`[Proxy][tools] allow-list {${patterns.join(',')}} → ${before}→${payload.tools.length}`);
-    if (payload.tools.length === 0) { delete payload.tools; delete payload.tool_choice; }
+    const before = tools.length;
+    tools = payload.tools = tools.filter((t) => patterns.some(p => matchesPattern(toolNameString(t), p)));
+    console.log(`[Proxy][tools] allow-list {${patterns.join(',')}} → ${before}→${tools.length}`);
+    if (tools.length === 0) dropTools();
     return;
   }
 
   // 2b. Exclude-list via header X-Proxy-Exclude-Tools (strip certains outils, garde le reste)
   if (headerExcludeTools) {
     const patterns = headerExcludeTools.split(',').map((s: string) => s.trim()).filter(Boolean);
-    const before = payload.tools.length;
-    payload.tools = payload.tools.filter((t: any) => {
-      const name = (t && (t.name || (t.function && t.function.name))) || '';
-      return !patterns.some((p: string) => matchesPattern(name, p));
-    });
-    console.log(`[Proxy][tools] exclude-list {${patterns.join(',')}} → ${before}→${payload.tools.length}`);
-    if (payload.tools.length === 0) { delete payload.tools; delete payload.tool_choice; }
+    const before = tools.length;
+    tools = payload.tools = tools.filter((t) => !patterns.some((p: string) => matchesPattern(toolNameString(t), p)));
+    console.log(`[Proxy][tools] exclude-list {${patterns.join(',')}} → ${before}→${tools.length}`);
+    if (tools.length === 0) dropTools();
     return;
   }
 
@@ -77,28 +73,53 @@ export function trimTools(payload: any, opts: ToolTrimOptions): void {
   // définitions d'outils que le prefill upstream paie à chaque tour ; le pack
   // rogne sans que le client ait à changer.
   if (packToolsExclude && packToolsExclude.length > 0) {
-    const before = payload.tools.length;
-    payload.tools = payload.tools.filter((t: any) => {
-      const name = (t && (t.name || (t.function && t.function.name))) || '';
-      return !packToolsExclude!.some((p) => matchesPattern(name, p));
-    });
-    console.log(`[Proxy][tools] pack exclude-list {${packToolsExclude.join(',')}} → ${before}→${payload.tools.length}`);
+    const before = tools.length;
+    tools = payload.tools = tools.filter((t) => !packToolsExclude.some((p) => matchesPattern(toolNameString(t), p)));
+    console.log(`[Proxy][tools] pack exclude-list {${packToolsExclude.join(',')}} → ${before}→${tools.length}`);
   } else if (packToolsAllow && packToolsAllow.length > 0) {
-    const before = payload.tools.length;
-    payload.tools = payload.tools.filter((t: any) => {
-      const name = (t && (t.name || (t.function && t.function.name))) || '';
-      return packToolsAllow.some((p) => matchesPattern(name, p));
-    });
-    console.log(`[Proxy][tools] pack allow-list {${packToolsAllow.join(',')}} → ${before}→${payload.tools.length}`);
+    const before = tools.length;
+    tools = payload.tools = tools.filter((t) => packToolsAllow.some((p) => matchesPattern(toolNameString(t), p)));
+    console.log(`[Proxy][tools] pack allow-list {${packToolsAllow.join(',')}} → ${before}→${tools.length}`);
   }
-  if (payload.tools.length === 0) { delete payload.tools; delete payload.tool_choice; }
+  if (tools.length === 0) {
+    dropTools();
+    return;
+  }
 
   // 3. Troncation au cap du provider (?tools absent)
   const cap = PROVIDER_MAX_TOOLS[provider];
-  if (cap && payload.tools.length > cap) {
-    const before = payload.tools.length;
-    payload.tools = payload.tools.slice(0, cap);
-    console.log(`[Proxy][tools] troncation cap ${cap} pour ${provider} → ${before}→${payload.tools.length}`);
+  if (cap && tools.length > cap) {
+    const before = tools.length;
+    tools = payload.tools = tools.slice(0, cap);
+    console.log(`[Proxy][tools] troncation cap ${cap} pour ${provider} → ${before}→${tools.length}`);
   }
 }
 
+/** A tool's name for pattern matching; a missing or non-string name matches as ''. */
+function toolNameString(tool: unknown): string {
+  const name = toolName(tool);
+  return typeof name === 'string' ? name : '';
+}
+
+/**
+ * Rewrite Anthropic tool definitions (`{name, description, input_schema}`) to
+ * the OpenAI function shape, in place, for an OpenAI-compatible upstream.
+ * Entries without an `input_schema` (already OpenAI-shaped) pass through.
+ */
+export function anthropicToolsToOpenAI(payload: JsonObject): void {
+  if (!payload.tools || !Array.isArray(payload.tools)) return;
+  payload.tools = payload.tools.map((t: unknown) => {
+    const tool = asJsonObject(t);
+    if (tool?.input_schema) {
+      return {
+        type: 'function',
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.input_schema
+        }
+      };
+    }
+    return t;
+  });
+}

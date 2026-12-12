@@ -83,10 +83,6 @@
   "packages/harness": {
     "asUnknownAs": 2
   },
-  "packages/inference-endpoint": {
-    "asUnknownAs": 1,
-    "explicitAny": 47
-  },
   "packages/knowledge": {
     "asUnknownAs": 1
   },

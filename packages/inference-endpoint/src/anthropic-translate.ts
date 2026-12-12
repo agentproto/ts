@@ -1,11 +1,12 @@
 import { passthroughThinking } from './access.js';
+import { andGet, asJsonObject, contentPartText, tryParseJsonObject, type JsonObject } from './wire.js';
 
 // Adapte un payload Anthropic Messages vers le schéma OpenAI Chat Completions
 // (Groq / OpenRouter / ZAI / xAI / OpenAI). Moonshot expose un endpoint /anthropic
 // natif et n'a PAS besoin de cette adaptation. Renvoie les champs problématiques
 // supprimés et les champs sémantiquement équivalents convertis (system,
 // tool_choice, stop).
-export function adaptAnthropicToOpenAI(payload: any) {
+export function adaptAnthropicToOpenAI(payload: JsonObject) {
   // 1. Fusionne le `system` top-level ET toute entrée messages[] de role
   //    system/developer — où qu'elle soit dans le tableau — en UN seul
   //    message role:system, en tête. Un system non-tête casse les templates
@@ -20,8 +21,9 @@ export function adaptAnthropicToOpenAI(payload: any) {
     if (typeof payload.system === 'string') {
       if (payload.system) sysParts.push(payload.system);
     } else if (Array.isArray(payload.system)) {
-      const text = payload.system
-        .map((b: any) => (typeof b === 'string' ? b : b?.text ?? ''))
+      const system: unknown[] = payload.system;
+      const text = system
+        .map(contentPartText)
         .filter(Boolean)
         .join('\n\n');
       if (text) sysParts.push(text);
@@ -29,27 +31,36 @@ export function adaptAnthropicToOpenAI(payload: any) {
     delete payload.system;
   }
   if (Array.isArray(payload.messages)) {
-    payload.messages = payload.messages.filter((m: any) => {
+    const messages: unknown[] = payload.messages;
+    payload.messages = messages.filter((entry) => {
+      const m = asJsonObject(entry);
       if (m?.role !== 'system' && m?.role !== 'developer') return true;
-      const text = typeof m.content === 'string'
-        ? m.content
-        : Array.isArray(m.content)
-          ? m.content.map((b: any) => (typeof b === 'string' ? b : b?.text ?? '')).filter(Boolean).join('\n\n')
+      const content = m.content;
+      const text = typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content.map(contentPartText).filter(Boolean).join('\n\n')
           : '';
       if (text) sysParts.push(text);
       return false;
     });
   }
   if (sysParts.length) {
-    if (!Array.isArray(payload.messages)) payload.messages = [];
-    payload.messages.unshift({ role: 'system', content: sysParts.join('\n\n') });
+    let messages: unknown[];
+    if (Array.isArray(payload.messages)) {
+      messages = payload.messages;
+    } else {
+      messages = [];
+      payload.messages = messages;
+    }
+    messages.unshift({ role: 'system', content: sysParts.join('\n\n') });
   }
 
   // 2. tool_choice : {type:auto|any|tool|none, name?} -> schéma OpenAI.
   //    Groq n'accepte QUE "auto"/"none"/function — pas "required" — donc on
   //    mappe any -> "auto" (perte sémantique mineure, mais accepté partout).
-  if (payload.tool_choice && typeof payload.tool_choice === 'object') {
-    const tc = payload.tool_choice;
+  const tc = asJsonObject(payload.tool_choice);
+  if (tc) {
     if (tc.type === 'any') {
       payload.tool_choice = 'auto';
     } else if (tc.type === 'tool' && tc.name) {
@@ -78,37 +89,42 @@ export function adaptAnthropicToOpenAI(payload: any) {
   //     rejette (« attempted to call tool 'X' which was not in request.tools »).
   //     -> on convertit ces tool_use orphelins (et leur tool_result) en texte.
   if (Array.isArray(payload.messages)) {
-    const declaredTools = new Set<string>(
-      Array.isArray(payload.tools) ? payload.tools.map((t: any) => t?.name).filter(Boolean) : []
+    const tools: unknown[] = Array.isArray(payload.tools) ? payload.tools : [];
+    const declaredTools = new Set<unknown>(
+      tools.map((t) => asJsonObject(t)?.name).filter(Boolean)
     );
-    const orphanedToolUseIds = new Set<string>();
+    const orphanedToolUseIds = new Set<unknown>();
     if (process.env.PROXY_DEBUG) {
       console.error(`[adapt] declaredTools=${declaredTools.size} names=${JSON.stringify([...declaredTools].slice(0, 20))}`);
     }
 
-    const newMessages: any[] = [];
-    for (const msg of payload.messages) {
-      if (msg.content == null || typeof msg.content === 'string') {
-        newMessages.push(msg);
+    const messages: unknown[] = payload.messages;
+    const newMessages: unknown[] = [];
+    for (const entry of messages) {
+      const msg = asJsonObject(entry);
+      if (!msg || msg.content == null || typeof msg.content === 'string') {
+        newMessages.push(entry);
         continue;
       }
       if (!Array.isArray(msg.content)) {
-        newMessages.push(msg);
+        newMessages.push(entry);
         continue;
       }
-      const blocks = msg.content;
+      const blocks: unknown[] = msg.content;
 
       // Cas 1 : message user contenant des tool_result -> messages role:"tool" OpenAI
       //         (ou texte si le tool_use correspondant est orphelin)
-      if (msg.role === 'user' && blocks.some((b: any) => b && b.type === 'tool_result')) {
-        const userTextParts: string[] = [];
-        for (const b of blocks) {
+      if (msg.role === 'user' && blocks.some((b) => asJsonObject(b)?.type === 'tool_result')) {
+        const userTextParts: unknown[] = [];
+        for (const block of blocks) {
+          const b = asJsonObject(block);
           if (!b) continue;
           if (b.type === 'tool_result') {
             let trContent = '';
             if (typeof b.content === 'string') trContent = b.content;
             else if (Array.isArray(b.content)) {
-              trContent = b.content.map((c: any) => typeof c === 'string' ? c : (c?.text ?? '')).join('\n');
+              const parts: unknown[] = b.content;
+              trContent = parts.map(contentPartText).join('\n');
             }
             if (orphanedToolUseIds.has(b.tool_use_id)) {
               // tool_use orphelin : on garde le résultat comme contexte texte user
@@ -127,9 +143,10 @@ export function adaptAnthropicToOpenAI(payload: any) {
       }
 
       // Cas 2 : assistant/user avec blocs text + tool_use (thinking ignoré)
-      const textParts: string[] = [];
-      const toolCalls: any[] = [];
-      for (const b of blocks) {
+      const textParts: unknown[] = [];
+      const toolCalls: JsonObject[] = [];
+      for (const block of blocks) {
+        const b = asJsonObject(block);
         if (!b) continue;
         if (b.type === 'text' && b.text) {
           textParts.push(b.text);
@@ -140,12 +157,12 @@ export function adaptAnthropicToOpenAI(payload: any) {
           // car les tool_use passent en tool_calls OpenAI contre un tools array vide.
           const isOrphan = !declaredTools.has(b.name);
           if (process.env.PROXY_DEBUG) {
-            console.error(`[adapt] tool_use name=${b.name} isOrphan=${isOrphan} declaredHas=${declaredTools.has(b.name)} declaredSize=${declaredTools.size}`);
+            console.error(`[adapt] tool_use name=${String(b.name)} isOrphan=${isOrphan} declaredHas=${declaredTools.has(b.name)} declaredSize=${declaredTools.size}`);
           }
           if (isOrphan) {
             // Outil non déclaré (tools tronqué) : convertir en note texte
             const argStr = typeof b.input === 'string' ? b.input : JSON.stringify(b.input ?? {});
-            textParts.push(`[Used tool ${b.name} with args ${argStr}]`);
+            textParts.push(`[Used tool ${String(b.name)} with args ${argStr}]`);
             if (b.id) orphanedToolUseIds.add(b.id);
           } else {
             toolCalls.push({
@@ -160,7 +177,7 @@ export function adaptAnthropicToOpenAI(payload: any) {
         }
         // thinking / redacted_thinking : ignorés (raisonnement interne, pas envoyé à OpenAI)
       }
-      const newMsg: any = { role: msg.role };
+      const newMsg: JsonObject = { role: msg.role };
       newMsg.content = textParts.length ? textParts.join('\n') : (toolCalls.length ? null : '');
       if (toolCalls.length) newMsg.tool_calls = toolCalls;
       if (msg.name) newMsg.name = msg.name;
@@ -192,13 +209,22 @@ export function adaptAnthropicToOpenAI(payload: any) {
 // contenu et n'affiche rien. On retire donc thinking/redacted_thinking côté proxy
 // pour ne garder que les blocs text/tool_use que le CLI sait afficher.
 
+/** A content block that is not thinking / redacted_thinking (any truthy non-object counts as visible). */
+function isVisibleBlock(block: unknown): boolean {
+  if (!block) return false;
+  const type = asJsonObject(block)?.type;
+  return type !== 'thinking' && type !== 'redacted_thinking';
+}
+
 export function stripThinkingFromAnthropicJson(jsonStr: string): string {
   try {
-    const obj = JSON.parse(jsonStr);
+    const parsed: unknown = JSON.parse(jsonStr);
+    if (parsed === null) return jsonStr;
+    const obj = asJsonObject(parsed);
+    if (!obj) return JSON.stringify(parsed);
     if (Array.isArray(obj.content)) {
-      obj.content = obj.content.filter(
-        (b: any) => b && b.type !== 'thinking' && b.type !== 'redacted_thinking'
-      );
+      const content: unknown[] = obj.content;
+      obj.content = content.filter(isVisibleBlock);
     }
     return JSON.stringify(obj);
   } catch {
@@ -226,7 +252,7 @@ export function stripThinkingFromAnthropicJson(jsonStr: string): string {
 //   - 1 essai par défaut (`LLM_ENDPOINT_EMPTY_TURN_RETRY=0` désactive).
 // Chaque rejeu est loggé : un retry silencieux masquerait un vrai tour vide,
 // que @agentproto/runtime remonte justement comme `empty: true`.
-export const DEFAULT_EMPTY_TURN_RETRIES = 1;
+const DEFAULT_EMPTY_TURN_RETRIES = 1;
 
 export function resolveEmptyTurnRetries(): number {
   const raw = process.env.LLM_ENDPOINT_EMPTY_TURN_RETRY;
@@ -241,12 +267,11 @@ export function resolveEmptyTurnRetries(): number {
  */
 export function isEmptyAnthropicTurn(jsonStr: string): boolean {
   try {
-    const obj = JSON.parse(jsonStr);
+    const obj = tryParseJsonObject(jsonStr);
     if (!obj || obj.type === 'error' || !Array.isArray(obj.content)) return false;
     if (obj.stop_reason !== 'end_turn') return false;
-    return !obj.content.some(
-      (b: any) => b && b.type !== 'thinking' && b.type !== 'redacted_thinking'
-    );
+    const content: unknown[] = obj.content;
+    return !content.some(isVisibleBlock);
   } catch {
     return false;
   }
@@ -256,8 +281,8 @@ export function isEmptyAnthropicTurn(jsonStr: string): boolean {
 // thinking/redacted_thinking et réindexe les blocs conservés (0,1,2…) pour que le
 // CLI voie des indices contigus. Garde message_start/message_delta/message_stop/ping.
 export class AnthropicThinkingStripper {
-  private skipIndices = new Set<number>();
-  private indexMap = new Map<number, number>();
+  private skipIndices = new Set<unknown>();
+  private indexMap = new Map<unknown, number>();
   private nextOut = 0;
   private buffer = '';
   /**
@@ -302,16 +327,19 @@ export class AnthropicThinkingStripper {
     }
     if (!dataLines.length) return rawEvent ? rawEvent + '\n\n' : null;
 
-    let data: any;
+    let parsed: unknown;
     try {
-      data = JSON.parse(dataLines.join('\n'));
+      parsed = JSON.parse(dataLines.join('\n'));
     } catch {
       return rawEvent + '\n\n';
     }
+    const ev = eventLine ? `event: ${eventLine}\n` : '';
+    const data = asJsonObject(parsed);
+    if (!data) return ev + `data: ${JSON.stringify(parsed)}\n\n`;
 
     const type = data.type;
     if (type === 'content_block_start') {
-      const ct = data.content_block && data.content_block.type;
+      const ct = andGet(data.content_block, 'type');
       if (ct === 'thinking' || ct === 'redacted_thinking') {
         this.skipIndices.add(data.index);
         return null;
@@ -321,11 +349,11 @@ export class AnthropicThinkingStripper {
       data.index = outIdx;
       this.hasMeaningfulContent = true;
     } else if (type === 'message_delta') {
-      const sr = data.delta && data.delta.stop_reason;
+      const sr = andGet(data.delta, 'stop_reason');
       if (typeof sr === 'string') this.stopReason = sr;
     } else if (type === 'content_block_delta') {
       if (this.skipIndices.has(data.index)) return null;
-      const dt = data.delta && data.delta.type;
+      const dt = andGet(data.delta, 'type');
       if (dt === 'thinking_delta' || dt === 'signature_delta' || dt === 'redacted_thinking_delta') return null;
       data.index = this.indexMap.get(data.index) ?? data.index;
     } else if (type === 'content_block_stop') {
@@ -333,7 +361,6 @@ export class AnthropicThinkingStripper {
       data.index = this.indexMap.get(data.index) ?? data.index;
     }
 
-    const ev = eventLine ? `event: ${eventLine}\n` : '';
     return ev + `data: ${JSON.stringify(data)}\n\n`;
   }
 }
@@ -343,7 +370,7 @@ export class AnthropicThinkingStripper {
 // ne parse QUE le format Anthropic. On convertit donc la réponse OpenAI (JSON
 // ou SSE) en Anthropic côté proxy.
 
-export function openaiFinishToAnthropicStop(fr: string | null | undefined): string {
+function openaiFinishToAnthropicStop(fr: unknown): string {
   switch (fr) {
     case 'stop': return 'end_turn';
     case 'length': return 'max_tokens';
@@ -355,33 +382,39 @@ export function openaiFinishToAnthropicStop(fr: string | null | undefined): stri
 
 export function openaiJsonToAnthropic(jsonStr: string): string {
   try {
-    const o = JSON.parse(jsonStr);
+    const parsed: unknown = JSON.parse(jsonStr);
+    if (parsed === null) return jsonStr;
+    const o = asJsonObject(parsed) ?? {};
     // Pass-through des erreurs upstream (OpenAI/ZAI renvoient {"error":{...}})
     // sous forme d'erreur Anthropic, au lieu d'un message vide trompeur.
-    if (o && typeof o === 'object' && o.error) {
+    if (o.error) {
       const e = o.error;
+      const err = asJsonObject(e);
       return JSON.stringify({
         type: 'error',
         error: {
-          type: e.type || 'api_error',
-          message: e.message || (typeof e === 'string' ? e : 'Upstream error')
+          type: err?.type || 'api_error',
+          message: err?.message || (typeof e === 'string' ? e : 'Upstream error')
         }
       });
     }
-    const choice = o.choices && o.choices[0];
-    const msg = choice && choice.message;
-    const content: any[] = [];
+    const choice = andGet(o.choices, '0');
+    const msg = asJsonObject(andGet(choice, 'message'));
+    const content: JsonObject[] = [];
     if (msg && typeof msg.content === 'string' && msg.content) {
       content.push({ type: 'text', text: msg.content });
     }
     if (msg && Array.isArray(msg.tool_calls)) {
-      for (const tc of msg.tool_calls) {
-        let input: any = {};
-        try { input = tc.function && tc.function.arguments ? JSON.parse(tc.function.arguments) : {}; } catch { input = {}; }
+      const toolCalls: unknown[] = msg.tool_calls;
+      for (const call of toolCalls) {
+        const tc = asJsonObject(call) ?? {};
+        const args = andGet(tc.function, 'arguments');
+        let input: unknown = {};
+        try { input = args ? JSON.parse(String(args)) : {}; } catch { input = {}; }
         content.push({
           type: 'tool_use',
           id: tc.id || `toolu_${Date.now()}`,
-          name: tc.function && tc.function.name,
+          name: andGet(tc.function, 'name'),
           input
         });
       }
@@ -395,14 +428,14 @@ export function openaiJsonToAnthropic(jsonStr: string): string {
     if (content.length === 0 && msg && typeof msg.reasoning_content === 'string' && msg.reasoning_content && passthroughThinking()) {
       content.push({ type: 'thinking', thinking: msg.reasoning_content, signature: '' });
     }
-    const usage = o.usage || {};
+    const usage = asJsonObject(o.usage) ?? {};
     const out = {
       id: o.id || `msg_${Date.now()}`,
       type: 'message',
       role: 'assistant',
       model: o.model || 'groq',
       content,
-      stop_reason: openaiFinishToAnthropicStop(choice && choice.finish_reason),
+      stop_reason: openaiFinishToAnthropicStop(andGet(choice, 'finish_reason')),
       stop_sequence: null,
       usage: {
         input_tokens: usage.prompt_tokens || 0,
@@ -425,7 +458,7 @@ export class OpenAIToAnthropicStreamConverter {
   private textBlockOpen = false;
   private toolBlockIdx = -1;
   private buffer = '';
-  private accUsage: { prompt_tokens?: number; completion_tokens?: number } = {};
+  private accUsage: { prompt_tokens?: unknown; completion_tokens?: unknown } = {};
   private finished = false;
 
   push(chunk: string): string[] {
@@ -449,7 +482,7 @@ export class OpenAIToAnthropicStreamConverter {
     return [];
   }
 
-  private sse(event: string, data: any): string {
+  private sse(event: string, data: unknown): string {
     return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   }
 
@@ -471,15 +504,18 @@ export class OpenAIToAnthropicStreamConverter {
         this.finished = true;
         continue;
       }
-      let data: any;
-      try { data = JSON.parse(dl); } catch { continue; }
+      let parsed: unknown;
+      try { parsed = JSON.parse(dl); } catch { continue; }
+      const data = asJsonObject(parsed);
+      if (!data) continue;
 
-      const choice = data.choices && data.choices[0];
-      const delta = choice && choice.delta;
-      const content = delta && delta.content;
+      const choice = andGet(data.choices, '0');
+      const delta = andGet(choice, 'delta');
+      const content = andGet(delta, 'content');
+      const deltaObj = asJsonObject(delta);
 
       // message_start au premier chunk utile
-      if (!this.sentStart && (content !== undefined || (delta && delta.role))) {
+      if (!this.sentStart && (content !== undefined || deltaObj?.role)) {
         out.push(this.sse('message_start', {
           type: 'message_start',
           message: {
@@ -502,31 +538,37 @@ export class OpenAIToAnthropicStreamConverter {
       }
 
       // tool_calls (streaming) — ouverture d'un bloc tool_use par appel
-      if (delta && Array.isArray(delta.tool_calls)) {
+      if (deltaObj && Array.isArray(deltaObj.tool_calls)) {
         if (this.textBlockOpen) { out.push(this.sse('content_block_stop', { type: 'content_block_stop', index: 0 })); this.textBlockOpen = false; }
-        for (const tc of delta.tool_calls) {
-          if (tc.function && tc.function.name && tc.index !== undefined) {
-            this.toolBlockIdx = tc.index + 1;
+        const toolCalls: unknown[] = deltaObj.tool_calls;
+        for (const call of toolCalls) {
+          const tc = asJsonObject(call);
+          if (!tc) continue;
+          const name = andGet(tc.function, 'name');
+          const args = andGet(tc.function, 'arguments');
+          if (name && tc.index !== undefined) {
+            this.toolBlockIdx = Number(tc.index) + 1;
             out.push(this.sse('content_block_start', {
               type: 'content_block_start', index: this.toolBlockIdx,
-              content_block: { type: 'tool_use', id: tc.id || `toolu_${Date.now()}`, name: tc.function.name, input: {} }
+              content_block: { type: 'tool_use', id: tc.id || `toolu_${Date.now()}`, name, input: {} }
             }));
           }
-          if (tc.function && tc.function.arguments) {
+          if (args) {
             out.push(this.sse('content_block_delta', {
               type: 'content_block_delta', index: this.toolBlockIdx,
-              delta: { type: 'input_json_delta', partial_json: tc.function.arguments }
+              delta: { type: 'input_json_delta', partial_json: args }
             }));
           }
         }
       }
 
       // usage (x_groq ou usage direct)
-      const u = data.x_groq && data.x_groq.usage ? data.x_groq.usage : data.usage;
+      const groqUsage = andGet(data.x_groq, 'usage');
+      const u = asJsonObject(groqUsage ? groqUsage : data.usage);
       if (u) { if (u.prompt_tokens != null) this.accUsage.prompt_tokens = u.prompt_tokens; if (u.completion_tokens != null) this.accUsage.completion_tokens = u.completion_tokens; }
 
       // finish_reason → fermeture
-      const fr = choice && choice.finish_reason;
+      const fr = andGet(choice, 'finish_reason');
       if (fr && !this.finished) {
         if (this.textBlockOpen) { out.push(this.sse('content_block_stop', { type: 'content_block_stop', index: 0 })); this.textBlockOpen = false; }
         if (this.toolBlockIdx >= 0) { out.push(this.sse('content_block_stop', { type: 'content_block_stop', index: this.toolBlockIdx })); this.toolBlockIdx = -1; }

@@ -21,7 +21,7 @@ import {
 // The 8 canonical upstreams. Built from a `Record<keyof ProviderKeys, …>` so
 // the compiler forces this list to stay exactly in sync with ProviderKeys
 // (every key required, no extras) — no drift, no runtime cost.
-export const CANONICAL_UPSTREAM_ORDER: Record<keyof ProviderKeys, true> = {
+const CANONICAL_UPSTREAM_ORDER: Record<keyof ProviderKeys, true> = {
   anthropic: true,
   moonshot: true,
   openrouter: true,
@@ -68,7 +68,7 @@ export interface UpstreamStatus {
  * env fallback) and NEVER exposes the value. For a profile source this reads
  * the keychain, so it is only called on the `?probe=1` path.
  */
-export async function upstreamCredentialPresent(provider: string): Promise<boolean> {
+async function upstreamCredentialPresent(provider: string): Promise<boolean> {
   const cred = await resolveUpstreamCredential(provider);
   return Boolean(cred?.value);
 }
@@ -113,9 +113,9 @@ export async function collectUpstreamStatuses(opts: { probe: boolean }): Promise
 // upstream body. Upstreams with no cheap safe probe return {ok:null,
 // reason:"no-probe"} rather than inventing a costly call.
 
-export const UPSTREAM_TEST_TIMEOUT_MS = 4000;
+const UPSTREAM_TEST_TIMEOUT_MS = 4000;
 
-export interface UpstreamProbe {
+interface UpstreamProbe {
   hostname: string;
   path: string;
 }
@@ -131,7 +131,7 @@ export interface UpstreamProbe {
  * — a wrong path surfaces honestly as a non-2xx `status` with a "not found"
  * detail, distinct from the 401/403 "credential rejected" verdict.
  */
-export function getUpstreamProbe(provider: string): UpstreamProbe | null {
+function getUpstreamProbe(provider: string): UpstreamProbe | null {
   switch (provider) {
     case 'anthropic':
       return { hostname: 'api.anthropic.com', path: '/v1/models?limit=1' };
@@ -160,7 +160,7 @@ export type UpstreamTestResult =
   | { ok: null; reason: 'no-probe' };
 
 /** Human-readable interpretation of a probe's HTTP status (no secret). */
-export function describeProbeStatus(status: number): string {
+function describeProbeStatus(status: number): string {
   if (status >= 200 && status < 300) return 'authenticated ok';
   if (status === 401 || status === 403) return 'credential rejected';
   if (status === 404) return 'probe endpoint not found (best-effort path)';
@@ -174,7 +174,7 @@ export function describeProbeStatus(status: number): string {
  * verdict, so no account identifiers or secrets can leak through. Network
  * errors / timeouts resolve (never reject) with ok:false and status 0.
  */
-export function probeUpstreamHttp(
+function probeUpstreamHttp(
   probe: UpstreamProbe,
   headers: Record<string, string>,
   timeoutMs: number,
@@ -262,7 +262,7 @@ export async function handleUpstreamTest(res: ServerResponse, provider: string):
 }
 
 /** One GET /v1/endpoints entry — never a credential, only whether one resolved. */
-export interface EndpointHealth {
+interface EndpointHealth {
   id: string;
   baseUrl: string;
   reachable: boolean;
@@ -270,7 +270,7 @@ export interface EndpointHealth {
   latencyMs: number;
 }
 
-export async function describeEndpointHealth(id: string, upstream: ConfigurableUpstream): Promise<EndpointHealth> {
+async function describeEndpointHealth(id: string, upstream: ConfigurableUpstream): Promise<EndpointHealth> {
   const baseUrl = `${upstream.protocol}://${upstream.hostname}:${upstream.port}${upstream.pathPrefix}`;
   const cred = await resolveUpstreamCredential(id);
   const start = Date.now();

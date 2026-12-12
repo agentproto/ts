@@ -12,7 +12,7 @@ export function parseAccessTokens(raw: string | undefined): Set<string> {
   return new Set((raw ?? '').split(',').map((t) => t.trim()).filter(Boolean));
 }
 
-export let _accessTokens: Set<string> | null = null;
+let _accessTokens: Set<string> | null = null;
 /** Cached allow-list from LLM_ENDPOINT_ACCESS_TOKENS (empty Set = gate off). */
 export function accessTokens(): Set<string> {
   if (_accessTokens === null) _accessTokens = parseAccessTokens(process.env.LLM_ENDPOINT_ACCESS_TOKENS);
@@ -56,7 +56,7 @@ export function isAuthorized(headers: IncomingMessage['headers'], tokens: Set<st
 // (e.g. a WAF-only token in front of a publicly reachable deployment, plus an
 // app-level token for direct callers). Unset/empty leaves this layer off.
 
-export let _edgeTokens: Set<string> | null = null;
+let _edgeTokens: Set<string> | null = null;
 /** Cached allow-list from LLM_ENDPOINT_EDGE_TOKENS (empty Set = layer off). */
 export function edgeTokens(): Set<string> {
   if (_edgeTokens === null) _edgeTokens = parseAccessTokens(process.env.LLM_ENDPOINT_EDGE_TOKENS);
@@ -133,7 +133,7 @@ export function normalizeProxyPath(pathname: string): string {
     .replace(/^(\/v1\/[^/]+)\/v1(\/|$)/, '$1$2');
 }
 
-export let _publicModels: boolean | null = null;
+let _publicModels: boolean | null = null;
 /** Whether the default model-list path may be read unauthenticated (LLM_ENDPOINT_PUBLIC_MODELS truthy). */
 export function publicModels(): boolean {
   if (_publicModels === null) {
@@ -143,7 +143,7 @@ export function publicModels(): boolean {
   return _publicModels;
 }
 
-export let _passthroughThinking: boolean | null = null;
+let _passthroughThinking: boolean | null = null;
 /**
  * Whether a reasoning-only OpenAI response (`message.reasoning_content` set,
  * `message.content` empty) is surfaced to the client as an Anthropic

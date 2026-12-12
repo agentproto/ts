@@ -76,8 +76,8 @@ export async function fetchForgeModelIds(): Promise<string[]> {
 }
 
 export const ENDPOINT_MODEL_PROBE_TIMEOUT_MS = 4000;
-export const ENDPOINT_MODEL_CACHE_TTL_MS = 30_000;
-export const _endpointProbeCache = new Map<string, { expiresAt: number; result: ModelProbeResult }>();
+const ENDPOINT_MODEL_CACHE_TTL_MS = 30_000;
+const _endpointProbeCache = new Map<string, { expiresAt: number; result: ModelProbeResult }>();
 
 /**
  * Live GET `<baseUrl>/models` for one file-configured endpoint, for merging
