@@ -24,6 +24,7 @@ import {
   type AgentCliRuntime,
 } from "@agentproto/harness"
 import { listModels } from "@agentproto/model-catalog"
+import { openSqlite } from "@agentproto/provider-kit"
 import type {
   AuthStore,
   CapabilityStrategy,
@@ -456,23 +457,12 @@ export async function readHermesUsage(
   sessionId: string,
 ): Promise<HermesUsage | null> {
   try {
-    // node:sqlite is a Node 22+ builtin. Build the specifier at runtime so the
-    // bundler (esbuild/tsup) can't statically rewrite it — it strips the
-    // `node:` prefix off this not-yet-recognised builtin, turning the import
-    // into a missing `sqlite` package that throws and silently yields null.
-    const sqliteSpecifier = ["node", "sqlite"].join(":")
-    const { DatabaseSync } = (await import(sqliteSpecifier)) as unknown as {
-      DatabaseSync: new (p: string, o?: { readOnly?: boolean }) => {
-        prepare(sql: string): { get(...a: unknown[]): unknown }
-        close(): void
-      }
-    }
     const dbPath = join(homedir(), ".hermes", "state.db")
     const ATTEMPTS = 6
     const DELAY_MS = 130
     let last: HermesUsage | null = null
     for (let i = 0; i < ATTEMPTS; i++) {
-      const db = new DatabaseSync(dbPath, { readOnly: true })
+      const db = await openSqlite(dbPath, { readOnly: true })
       // `select *` so an older state.db without the cache/reasoning columns
       // still reads (the missing ones just stay absent).
       const row = db.prepare("select * from sessions where id = ?").get(sessionId) as

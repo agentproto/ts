@@ -22,6 +22,7 @@
 import { mkdir, rm, stat } from "node:fs/promises"
 import path from "node:path"
 import { Worker } from "node:worker_threads"
+import { loadModule } from "@agentproto/provider-kit"
 import { MAX_TOKEN_LEN, MIN_TOKEN_LEN, STOPWORD_LIST } from "./bm25.js"
 import {
   FTS_SCHEMA_VERSION,
@@ -63,6 +64,10 @@ export interface OpenFtsIndexOptions {
 // `node:sqlite` has no unprefixed name. A computed specifier keeps the prefix
 // (same trick as runtime's transcript-export.ts).
 const NODE_SQLITE = "node:" + "sqlite"
+
+function isSqliteModule(mod: unknown): mod is SqliteModule {
+  return typeof mod === "object" && mod !== null && typeof (mod as { DatabaseSync?: unknown }).DatabaseSync === "function"
+}
 
 interface Shared {
   refs: number
@@ -176,7 +181,7 @@ function unavailableReason(message: string): string | null {
 async function openInline(config: FtsStoreConfig): Promise<Transport> {
   let sqlite: SqliteModule
   try {
-    sqlite = (await import(/* @vite-ignore */ NODE_SQLITE)) as SqliteModule
+    sqlite = await loadModule(NODE_SQLITE, isSqliteModule)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     throw new FtsUnavailableError(unavailableReason(message) ?? message)

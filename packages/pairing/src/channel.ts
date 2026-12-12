@@ -19,7 +19,6 @@ import {
   type FrameSink,
   type HelloFrame,
   type TunnelFrame,
-  type WebSocketLike,
 } from "@agentproto/acp/tunnel/browser"
 import {
   decodePairingReply,
@@ -90,7 +89,7 @@ export function dialRendezvous(
         // tick as the upgrade; a socket that is already closing is a failed
         // dial, not a sink that would silently eat the handshake.
         if (ws.readyState !== 1) reject(new Error("rendezvous closed the connection on arrival"))
-        else resolve(wrapWebSocket(ws as unknown as WebSocketLike))
+        else resolve(wrapWebSocket(ws))
       })
     const onFail = (): void => finish(() => reject(new Error("rendezvous dial failed")))
     const timer = setTimeout(
