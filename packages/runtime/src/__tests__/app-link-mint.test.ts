@@ -24,7 +24,7 @@ const telegramCreds: TelegramBotCredsStore = {
   exists: async alias => alias === "default",
 }
 
-async function setup() {
+async function setup(share: { sharePublicBase?: string; shareRouteId?: string } = {}) {
   const appRegistry = createAppRegistry()
   appRegistry.upsertApp({
     appId: APP_ID,
@@ -47,6 +47,7 @@ async function setup() {
       throw new Error("not used")
     }) as never,
     waitForSessionTerminal: async () => {},
+    ...(Object.keys(share).length > 0 ? { share } : {}),
   })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   await server.connect(serverTransport)
@@ -150,5 +151,40 @@ describe("app_link_mint: optional sessionId and generic claims", () => {
     const claims = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`c${i}`, "v"]))
     Object.assign(claims, { [`a${"b".repeat(31)}`]: "x".repeat(200) })
     expect(isError(await mint({ claims }))).toBe(false)
+  })
+})
+
+describe("app_link_mint: the one share-link rule", () => {
+  it("returns the permanent device url when a device route and a public base are known", async () => {
+    const { mint } = await setup({ sharePublicBase: "https://abc.agentproto.cloud", shareRouteId: "abc" })
+    const body = JSON.parse(text(await mint({ claims: { approvalId: "a1" }, path: "i/default/pad?x=y" }))) as {
+      linkKind: string
+      url?: string
+    }
+    expect(body.linkKind).toBe("device")
+    expect(body.url).toBe(
+      `https://abc.agentproto.cloud/d/abc/apps/${APP_ID}/ui/i/default/pad?x=y`,
+    )
+  })
+
+  it("falls back to the token when no device is paired", async () => {
+    const { mint } = await setup()
+    const body = JSON.parse(text(await mint({ claims: { approvalId: "a1" } }))) as {
+      linkKind: string
+      url?: string
+      fallbackReason?: string
+    }
+    expect(body.linkKind).toBe("token")
+    expect(body.url).toBeUndefined()
+    expect(typeof body.fallbackReason).toBe("string")
+  })
+
+  it("a per-call deviceId + publicBase overrides the host defaults", async () => {
+    const { mint } = await setup()
+    const body = JSON.parse(
+      text(await mint({ claims: { approvalId: "a1" }, deviceId: "xyz", publicBase: "https://xyz.agentproto.cloud" })),
+    ) as { linkKind: string; url?: string }
+    expect(body.linkKind).toBe("device")
+    expect(body.url).toContain("https://xyz.agentproto.cloud/d/xyz/apps/")
   })
 })

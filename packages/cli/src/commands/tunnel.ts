@@ -18,7 +18,9 @@
  * skipped).
  */
 import { parseArgs } from "node:util"
+import { spawnSync } from "node:child_process"
 import type { TunnelDescriptor } from "@agentproto/runtime"
+import { classifyAccessProbe, shouldRelogin, sshProbeArgs, type AccessProbeResult, type AccessProbeVerdict } from "./_access-health.js"
 import {
   discoverDaemon,
   printNoDaemonError,
@@ -45,6 +47,11 @@ Usage:
   agentproto tunnel remove-hostname <id-or-name> <fqdn> [--json]
   agentproto tunnel revoke <id-or-name> [--json]
   agentproto tunnel status <id-or-name> [--json]
+  agentproto tunnel access-health --host <ssh-alias> [--relogin "<cmd>"] [--timeout <sec>]
+                                  [--json]
+                           probe \`ssh <alias> true\`; on an expired Cloudflare
+                           Access login, run the relogin command (if given) and
+                           re-probe. Exit 0 ok, 1 still failing, 2 usage.
 
 Private by default: unless --public is passed, an access guard sits in
 front of the target — share the printed \`url\` (a signed link, default TTL
@@ -113,6 +120,7 @@ export async function runTunnel(args: readonly string[]): Promise<number> {
   if (sub === "remove-hostname") return runHostname("remove", args.slice(1))
   if (sub === "revoke") return runRevoke(args.slice(1))
   if (sub === "status") return runStatus(args.slice(1))
+  if (sub === "access-health") return runAccessHealth(args.slice(1))
 
   if (!sub) {
     process.stdout.write(USAGE)
@@ -120,7 +128,7 @@ export async function runTunnel(args: readonly string[]): Promise<number> {
   }
   process.stderr.write(
     `agentproto tunnel: unknown subcommand "${sub}"\n` +
-      `  Known: create | list | stop | purge | login | add-hostname | remove-hostname | revoke | status\n`,
+      `  Known: create | list | stop | purge | login | add-hostname | remove-hostname | revoke | status | access-health\n`,
   )
   return 2
 }
@@ -673,3 +681,91 @@ async function runStatus(args: readonly string[]): Promise<number> {
 }
 
 
+// ── access-health ─────────────────────────────────────────────────────
+
+function runProbe(host: string, timeoutSec: number): AccessProbeResult {
+  const timeoutMs = Math.max(1, Math.floor(timeoutSec)) * 1000
+  const r = spawnSync("ssh", sshProbeArgs(host, timeoutSec), {
+    encoding: "utf8",
+    timeout: timeoutMs + 2_000,
+    maxBuffer: 256 * 1024,
+  })
+  const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT" || r.signal === "SIGTERM"
+  return {
+    status: r.status,
+    timedOut,
+    ...(typeof r.stderr === "string" && r.stderr !== "" ? { stderr: r.stderr } : {}),
+    ...(typeof r.stdout === "string" && r.stdout !== "" ? { stdout: r.stdout } : {}),
+  }
+}
+
+function runRelogin(command: string): { ok: boolean; detail: string } {
+  const r = spawnSync(command, { shell: true, encoding: "utf8", timeout: 180_000, maxBuffer: 256 * 1024 })
+  const detail = (r.stderr || r.stdout || "").trim().split("\n").slice(-3).join("\n")
+  return { ok: r.status === 0, detail }
+}
+
+async function runAccessHealth(args: readonly string[]): Promise<number> {
+  let parsed: { values: Record<string, unknown> }
+  try {
+    parsed = parseArgs({
+      args: [...args],
+      allowPositionals: false,
+      strict: true,
+      options: {
+        host: { type: "string" },
+        relogin: { type: "string" },
+        timeout: { type: "string" },
+        json: { type: "boolean" },
+      },
+    })
+  } catch (err) {
+    process.stderr.write(`agentproto tunnel access-health: ${err instanceof Error ? err.message : String(err)}\n`)
+    return 2
+  }
+  const { values } = parsed
+  const host = typeof values.host === "string" ? values.host : undefined
+  if (!host) {
+    process.stderr.write("agentproto tunnel access-health: missing --host <ssh-alias>\n")
+    return 2
+  }
+  const timeoutSec = values.timeout !== undefined ? Number(values.timeout) : 15
+  if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) {
+    process.stderr.write("agentproto tunnel access-health: --timeout must be a positive number of seconds\n")
+    return 2
+  }
+  const reloginCmd = typeof values.relogin === "string" ? values.relogin : undefined
+
+  const before = runProbe(host, timeoutSec)
+  let verdict: AccessProbeVerdict = classifyAccessProbe(before)
+  let relogin: { attempted: boolean; ok?: boolean; detail?: string } = { attempted: false }
+  if (shouldRelogin(verdict) && reloginCmd) {
+    const r = runRelogin(reloginCmd)
+    relogin = { attempted: true, ok: r.ok, ...(r.detail ? { detail: r.detail } : {}) }
+    if (r.ok) {
+      const after = runProbe(host, timeoutSec)
+      verdict = classifyAccessProbe(after)
+    }
+  }
+
+  const result = {
+    host,
+    verdict,
+    ok: verdict === "ok",
+    ...(shouldRelogin(verdict) ? { reloginRecommended: !!reloginCmd, relogin } : {}),
+    ...(before.stderr ? { stderr: before.stderr.trim().split("\n").slice(-3).join("\n") } : {}),
+  }
+  if (values.json) {
+    process.stdout.write(JSON.stringify(result, null, 2) + "\n")
+  } else if (verdict === "ok") {
+    process.stdout.write(`access-health: ${host} ok\n`)
+  } else {
+    process.stdout.write(
+      `access-health: ${host} ${verdict}` +
+        (relogin.attempted ? ` (relogin ${relogin.ok ? "ran" : "failed"})` : "") +
+        "\n" +
+        (result.stderr ? `  ${result.stderr.replace(/\n/g, "\n  ")}\n` : ""),
+    )
+  }
+  return verdict === "ok" ? 0 : 1
+}

@@ -11,12 +11,13 @@
  */
 
 import { daemonOrigin } from "../lib/host"
-import { controlCenterUrl, isPairWorkerStatus, isPairingId, pairingScope, type PairState } from "../lib/pair"
+import { controlCenterUrl, isPairWorkerStatus, isPairingId, pairingScope, shouldAttemptRecovery, type PairState } from "../lib/pair"
 import {
   currentMode,
   forgetPairing,
   pairStore,
   postToWorker,
+  recoveryStore,
   registerPairingWorker,
   serviceWorkersSupported,
 } from "../lib/worker-client"
@@ -222,6 +223,14 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
     if (stopped || !isPairWorkerStatus(status) || status.id !== id) return
     if (status.daemonName) name = status.daemonName
     draw(status.error ? { state: status.state, error: status.error } : { state: status.state })
+    if (status.state === "not_paired" && storageNote === null) {
+      // Recovery was attempted (see the open path) and there is nothing left to
+      // reattach: keep the diagnostic the "not paired" screen shows.
+      void describePersistence(navigator.storage).then(note => {
+        storageNote = note
+        if (!stopped) draw({ state: "not_paired" })
+      })
+    }
     if (status.state === "open") {
       stopped = true
       // A browser that may erase the pairing: show the warning once per tab
@@ -247,11 +256,21 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
     if (stopped) return
     if (!credential) {
       storageNote = await describePersistence(navigator.storage)
-      draw({ state: "not_paired" })
-      return
+      // A missing credential is not decisive: the browser may have lost its
+      // IndexedDB entry while keeping the recovery secret, and the worker can
+      // reattach QR-lessly. Only "neither" means the phone must pair again.
+      const hasRecovery = (await recoveryStore().get(id).catch(() => undefined)) !== undefined
+      if (!shouldAttemptRecovery(false, hasRecovery)) {
+        draw({ state: "not_paired" })
+        return
+      }
+      // Let the worker try the recovery path; it reports not_paired if the
+      // daemon has no live pairing to reattach (revoked/expired).
+      draw({ state: "connecting" })
+    } else {
+      name = credential.name
+      fp = credential.fingerprint
     }
-    name = credential.name
-    fp = credential.fingerprint
     reg = await registerPairingWorker(id)
     if (stopped) return
     const poll = (): void => {

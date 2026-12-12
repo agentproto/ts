@@ -45,6 +45,15 @@ export function controlCenterUrl(id: string): string {
  *  `not_paired` when no credential is stored for the scope. */
 export type PairState = "connecting" | "open" | "offline" | "revoked" | "closed" | "not_paired" | "outdated"
 
+/** Is a credential missing fatal? Not by itself: the browser may have lost its
+ *  IndexedDB credential while still holding the recovery secret (a cookie, or
+ *  the redundant IndexedDB copy), in which case the worker can reattach the
+ *  device QR-lessly. Only "no credential AND no recovery record" means the
+ *  phone really must pair again. */
+export function shouldAttemptRecovery(hasCredential: boolean, hasRecovery: boolean): boolean {
+  return hasCredential || hasRecovery
+}
+
 /** The offer or the stored credential predates the current pairing protocol
  *  (pairing's `protocol_outdated`, the daemon's `pairing_protocol_outdated`
  *  underneath): it can never work again, only a fresh pairing can. */

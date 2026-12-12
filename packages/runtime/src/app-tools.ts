@@ -22,6 +22,8 @@
 import { resolveInstalledAppId } from "@agentproto/apps"
 import { agentprotoHome, expandHomePath } from "./agentproto-home.js"
 import { getDeviceAccessStore } from "./devices/access.js"
+import { registerAppLinkMintTool } from "./tunnels/app-link-mint-tool.js"
+import type { AppShareDefaults } from "./tunnels/app-links.js"
 import { existsSync } from "node:fs"
 import { cp, mkdir, readFile, readdir, stat } from "node:fs/promises"
 
@@ -88,7 +90,6 @@ import type { WorkflowRunner } from "./workflow-runner.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./app-registry.js"
 import { appDataPlanDir, configuredAppDataDir } from "./app-data-plan.js"
 import { checkDataLocation } from "./app-data-location.js"
-import { mintAppLinkToken, validateGenericLinkClaims } from "./app-link-token.js"
 import { DAEMON_TOOL_NAMES } from "./daemon-tool-names.generated.js"
 import {
   appVersionProblem,
@@ -1710,6 +1711,9 @@ export interface RegisterAppToolsOptions {
   /** Offline fallback for the default catalog source. Defaults to the
    *  embedded `FIRST_PARTY_CATALOG_ENTRIES`; tests inject their own. */
   fallbackCatalogEntries?: readonly AppCatalogEntry[]
+  /** Defaults for `app_link_mint`'s permanent device route (its public base
+   *  and, when a device is paired, the route id). Absent → token fallback. */
+  share?: AppShareDefaults | undefined
 }
 
 /** Expand a leading `~` (bare or `~/…`) against `os.homedir()`. Any other
@@ -4255,78 +4259,10 @@ export function registerAppTools(
     ],
   })
 
-  const DEFAULT_APP_LINK_TTL_MS = 60 * 60_000
-  const DEFAULT_APP_LINK_SESSION_TTL_MS = 30 * 60_000
-
-  server.tool(
-    "app_link_mint",
-    "PRIVILEGED — mint a Telegram-identity-gated AIP-53 link token for an installed app's UI (e.g. the " +
-      "link a Telegram bot sends for `@agentproto/session-chat`). The token ALONE never grants access: " +
-      "whoever opens it must first pass `POST /apps/:appId/link-auth` with their Telegram Mini App " +
-      "`initData`, which the daemon verifies against the stored bot token (telegram_bot_token_set) and " +
-      "the exact telegramUserId claimed here — only a matching account exchanges it for a short-lived " +
-      "session token that can actually call tools (scoped by the app's `ui.toolScope`) or read that one " +
-      "session. The link is about a session (`sessionId`), about anything else the app scopes on " +
-      "(`claims`, e.g. `{ approvalId }`), or both: at least one of the two is required. Never put \"app_link_mint\" in an app's `ui.tools` — it is refused there and unreachable " +
-      "from any UI's own tool-call surface regardless.",
-    {
-      appId: z.string().describe("Installed app id — must declare a non-empty `ui.toolScope`."),
-      sessionId: z.string().min(1).optional().describe("The session this link is scoped to. Optional when `claims` is given."),
-      claims: z
-        .record(z.string(), z.string())
-        .optional()
-        .describe(
-          "Extra claims the app's `ui.toolScope` can pin as `$link.<name>` (e.g. `{ approvalId: \"a1\" }`). " +
-            "Names: letters, digits, underscores, starting with a letter, 32 characters at most; values 1 to 200 " +
-            "characters; 8 claims at most. Reserved names (telegramUserId, botAlias, sessionTtlMs, exp, kind, appId) " +
-            "and `sessionId` are refused here.",
-        ),
-      telegramUserId: z.string().min(1).describe("The Telegram numeric user id (as a string) allowed to open this link."),
-      ttlMs: z.number().int().positive().optional().describe("How long the link stays openable before Telegram auth. Default 1 hour."),
-      sessionTtlMs: z.number().int().positive().optional().describe("How long the resulting session token lasts once authorized. Default 30 minutes."),
-      botAlias: z.string().optional().describe('Telegram bot alias to verify against at link-auth time; default "default".'),
-    },
-    async ({ appId, sessionId, claims, telegramUserId, ttlMs, sessionTtlMs, botAlias }) => {
-      const extraClaims = claims ?? {}
-      if (sessionId === undefined && Object.keys(extraClaims).length === 0) {
-        return errorResult("app_link_mint: give a `sessionId`, a non-empty `claims` map, or both.")
-      }
-      const claimsError = validateGenericLinkClaims(extraClaims)
-      if (claimsError) return errorResult(`app_link_mint: ${claimsError}`)
-      // A renamed app (`RENAMED_APPS`) installed under its other id still
-      // mints; the token carries the id the caller named.
-      const installedId = resolveInstalledAppId(appRegistry, appId)
-      const installed = installedId !== undefined ? appRegistry.getApp(installedId) : undefined
-      if (!installed || !installed.ui) {
-        return errorResult(`app_link_mint: app "${appId}" is not installed or has no UI.`)
-      }
-      if (!installed.ui.toolScope || Object.keys(installed.ui.toolScope).length === 0) {
-        return errorResult(
-          `app_link_mint: app "${appId}" declares no \`ui.toolScope\` — a link token would have no scoped tools to call.`,
-        )
-      }
-      const { token, exp } = mintAppLinkToken({
-        appId,
-        claims: {
-          ...extraClaims,
-          ...(sessionId !== undefined ? { sessionId } : {}),
-          telegramUserId,
-          sessionTtlMs: String(sessionTtlMs ?? DEFAULT_APP_LINK_SESSION_TTL_MS),
-          ...(botAlias ? { botAlias } : {}),
-        },
-        ttlMs: ttlMs ?? DEFAULT_APP_LINK_TTL_MS,
-        pendingTelegramAuth: true,
-      })
-      return textResult({
-        linkToken: token,
-        exp,
-        appId,
-        ...(sessionId !== undefined ? { sessionId } : {}),
-        ...(Object.keys(extraClaims).length > 0 ? { claims: extraClaims } : {}),
-        telegramUserId,
-      })
-    },
-  )
+  registerAppLinkMintTool(server, {
+    appRegistry,
+    ...(opts.share ? { share: opts.share } : {}),
+  })
 
   server.tool(
     "app_tool_call",

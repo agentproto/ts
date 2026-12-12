@@ -118,6 +118,11 @@ export interface AppTunnelResult {
   name?: string
   hostname?: string
   sessionLink?: string
+  /** False for an ephemeral provider (`cloudflare-quick`): the URL does not
+   *  survive a restart. A live view must never ship one to a person. */
+  stable: boolean
+  /** Present when an ephemeral provider was explicitly chosen. */
+  warning?: string
 }
 
 export function registerAppTunnelTools(
@@ -134,15 +139,26 @@ export function registerAppTunnelTools(
       "optionally, return the Telegram miniapp deep link for a session. " +
       "Loads the app manifest from `dir` (or takes an explicit `targetPort`), " +
       "creates the tunnel through the daemon's tunnel registry, and returns " +
-      "`{ tunnelId, url, provider, targetPort, name?, hostname?, sessionLink? }`. " +
-      "Private by default (the returned `url` is a signed link with a TTL). " +
-      "With `hostname`, uses the `cloudflare-named` provider and the daemon's " +
-      "already-registered named-tunnel creds — no secret is passed by the caller.",
+      "`{ tunnelId, url, provider, targetPort, name?, hostname?, sessionLink?, stable, warning? }`. " +
+      "A STABLE hostname is the default: pass `hostname` and the tunnel is created " +
+      "with `cloudflare-named` using the daemon's already-registered named-tunnel " +
+      "creds (no secret is passed by the caller). With no `hostname` and no explicit " +
+      "`provider`, the call is REFUSED rather than silently minting an ephemeral " +
+      "`*.trycloudflare.com` URL — a live view or a link handed to a person must " +
+      "survive a restart. `provider: \"cloudflare-quick\"` still works, but only as " +
+      "an explicit choice, and the result carries `stable: false` + a warning.",
     appTunnelSchema.shape,
     async (input: AppTunnelInput) => {
       try {
         const targetPort = await resolveTargetPort(input, loadHandle)
-        const provider = input.provider ?? (input.hostname ? CLOUDFLARE_NAMED_SLUG : "quick")
+        const provider = input.provider ?? (input.hostname ? CLOUDFLARE_NAMED_SLUG : undefined)
+        if (!provider) {
+          throw new Error(
+            "a live/app link must not use an ephemeral tunnel: pass `hostname` (a stable " +
+              "public hostname served by `cloudflare-named`, the default) or, only when an " +
+              "expiring URL is genuinely acceptable, `provider: \"cloudflare-quick\"` explicitly.",
+          )
+        }
 
         const { tunnelId, credentialsFile } = await resolveRegisteredTunnelConfig(provider, readCreds)
 
@@ -157,7 +173,7 @@ export function registerAppTunnelTools(
           ...(input.ttl ? { ttl: input.ttl } : {}),
           ...(input.public ? { public: true } : {}),
         })
-        return text(toResult(desc, input.session))
+        return text(toResult(desc, input.session, provider))
       } catch (err) {
         return errText("app_tunnel", err)
       }
@@ -210,8 +226,9 @@ async function resolveTargetPort(
   return port
 }
 
-function toResult(desc: TunnelDescriptor, session?: string): AppTunnelResult {
+function toResult(desc: TunnelDescriptor, session: string | undefined, provider: string): AppTunnelResult {
   const url = desc.url ?? desc.publicUrl
+  const ephemeral = normalizeProviderSlug(provider) === "cloudflare-quick"
   return {
     tunnelId: desc.id,
     url,
@@ -220,5 +237,13 @@ function toResult(desc: TunnelDescriptor, session?: string): AppTunnelResult {
     ...(desc.name ? { name: desc.name } : {}),
     ...(desc.hostname ? { hostname: desc.hostname } : {}),
     ...(session ? { sessionLink: buildSessionLink(url, session) } : {}),
+    stable: !ephemeral,
+    ...(ephemeral
+      ? {
+          warning:
+            "ephemeral tunnel: this URL changes on restart and expires. Do not hand it to a person " +
+            "as a live/app link — pass a stable `hostname` instead.",
+        }
+      : {}),
   }
 }
