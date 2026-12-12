@@ -29,10 +29,11 @@ import { spawnSync } from 'node:child_process'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { workspacePackageDirs } from './check-changeset-coverage.mjs'
+import { parseCliArgs } from './lib/cli-args.mjs'
+import { packageUrl } from './lib/npm-registry.mjs'
+import { workspacePackageDirs } from './lib/workspace.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const REGISTRY = process.env.NPM_CONFIG_REGISTRY?.replace(/\/$/, '') || 'https://registry.npmjs.org'
 
 export const internalMessage = (name) =>
   `${name} is now internal to agentproto and no longer published. Install @agentproto/cli. ` +
@@ -44,7 +45,7 @@ export const renamedMessage = (from, to) =>
 /** `{ exists, latest, deprecated }` for a package name; `null` when the registry could not answer. */
 export async function registryState(name, fetchImpl = fetch) {
   try {
-    const res = await fetchImpl(`${REGISTRY}/${name.replace('/', '%2f')}/latest`)
+    const res = await fetchImpl(packageUrl(name, 'latest'))
     if (res.status === 404) return { exists: false, latest: null, deprecated: false }
     if (res.status !== 200) return null
     const doc = await res.json()
@@ -97,22 +98,22 @@ export function deprecateArgs({ name, message }, otp) {
   return ['deprecate', `${name}@*`, message, ...(otp ? ['--otp', otp] : [])]
 }
 
-function listArg(argv, flag) {
-  const i = argv.indexOf(flag)
-  return i === -1 ? null : new Set(argv[i + 1].split(',').map((s) => s.trim()).filter(Boolean))
-}
-
 async function main(argv) {
-  const apply = argv.includes('--apply')
-  const otpIdx = argv.indexOf('--otp')
-  const otp = otpIdx === -1 ? null : argv[otpIdx + 1]
+  const args = parseCliArgs(argv, {
+    apply: { type: 'boolean' },
+    otp: { type: 'string' },
+    only: { type: 'list' },
+    skip: { type: 'list' },
+    json: { type: 'boolean' },
+  })
+  const { apply, otp } = args
   const pkgs = workspacePackageDirs(ROOT).map(({ pkg }) => pkg)
   const { todo, skipped } = await planDeprecations(pkgs, (n) => registryState(n), {
-    only: listArg(argv, '--only'),
-    skip: listArg(argv, '--skip') ?? new Set(),
+    only: args.only ? new Set(args.only) : null,
+    skip: new Set(args.skip ?? []),
   })
 
-  if (argv.includes('--json')) {
+  if (args.json) {
     console.log(JSON.stringify({ todo, skipped }, null, 2))
     if (!apply) return 0
   } else {

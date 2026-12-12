@@ -42,7 +42,8 @@ import { existsSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { workspacePackageDirs } from './check-changeset-coverage.mjs'
+import { parseCliArgs } from './lib/cli-args.mjs'
+import { workspacePackageDirs } from './lib/workspace.mjs'
 import { nameExists } from './list-unpublished-packages.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -123,19 +124,17 @@ export function hasMatchingTrust(jsonText, { repo = 'agentproto/ts', file = 'rel
   })
 }
 
-function arg(argv, flag) {
-  const i = argv.indexOf(flag)
-  return i === -1 ? null : argv[i + 1]
-}
-
 async function main(argv) {
-  const apply = argv.includes('--apply')
-  const repo = arg(argv, '--repo') ?? 'agentproto/ts'
-  const file = arg(argv, '--file') ?? 'release.yml'
-  const env = arg(argv, '--env') ?? 'npm-publish'
-  const otp = arg(argv, '--otp')
-  const onlyArg = arg(argv, '--only')
-  const only = onlyArg ? new Set(onlyArg.split(',').map((s) => s.trim()).filter(Boolean)) : null
+  const args = parseCliArgs(argv, {
+    apply: { type: 'boolean' },
+    repo: { type: 'string', default: 'agentproto/ts' },
+    file: { type: 'string', default: 'release.yml' },
+    env: { type: 'string', default: 'npm-publish' },
+    otp: { type: 'string' },
+    only: { type: 'list' },
+  })
+  const { apply, repo, file, env, otp } = args
+  const only = args.only ? new Set(args.only) : null
 
   const released = ({ dir }) => existsSync(resolve(ROOT, dir, 'CHANGELOG.md'))
   const { todo, skipped, warnings } = await planTrust(workspacePackageDirs(ROOT), (p) => nameExists(p), { repo, only, released })
