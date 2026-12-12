@@ -89,5 +89,5 @@ export async function dialRendezvous(
     signal.addEventListener("abort", onAbort)
   })
   startKeepalive(ws, opts.keepaliveMs ?? KEEPALIVE_MS)
-  return wrapWebSocket(ws as unknown as Parameters<typeof wrapWebSocket>[0])
+  return wrapWebSocket(ws)
 }

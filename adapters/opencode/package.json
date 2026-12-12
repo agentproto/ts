@@ -51,7 +51,8 @@
   "dependencies": {
     "@agentproto/auth": "workspace:*",
     "@agentproto/harness": "workspace:*",
-    "@agentproto/model-catalog": "workspace:*"
+    "@agentproto/model-catalog": "workspace:*",
+    "@agentproto/provider-kit": "workspace:*"
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",

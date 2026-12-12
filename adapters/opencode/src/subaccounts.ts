@@ -22,6 +22,7 @@
  */
 
 import { createHash } from "node:crypto"
+import { openSqlite, type SqliteDb } from "@agentproto/provider-kit"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import {
@@ -71,24 +72,11 @@ export interface OpencodeConsoleDeps {
   now?: () => number
 }
 
-interface SqliteHandle {
-  prepare(sql: string): {
-    get(...a: unknown[]): unknown
-    all(...a: unknown[]): unknown[]
-    run(...a: unknown[]): unknown
-  }
-  close(): void
+async function openDatabase(dbPath: string, readOnly: boolean): Promise<SqliteDb> {
+  return openSqlite(dbPath, { readOnly })
 }
 
-async function openDatabase(dbPath: string, readOnly: boolean): Promise<SqliteHandle> {
-  const specifier = ["node", "sqlite"].join(":")
-  const { DatabaseSync } = (await import(/* @vite-ignore */ specifier)) as unknown as {
-    DatabaseSync: new (p: string, o?: { readOnly?: boolean }) => SqliteHandle
-  }
-  return new DatabaseSync(dbPath, { readOnly })
-}
-
-async function openReadonly(dbPath: string): Promise<SqliteHandle> {
+async function openReadonly(dbPath: string): Promise<SqliteDb> {
   return openDatabase(dbPath, true)
 }
 
@@ -217,7 +205,7 @@ export async function readAllOpencodeConsoleAccounts(
   profileId?: string,
 ): Promise<OpencodeActiveSelection> {
   const dbPath = deps.dbPath ?? opencodeDbPath()
-  let db: SqliteHandle | undefined
+  let db: SqliteDb | undefined
   try {
     db = await openReadonly(dbPath)
     const active = db.prepare("SELECT active_account_id, active_org_id FROM account_state LIMIT 1").get() as
@@ -255,7 +243,7 @@ export async function readOpencodeConsoleAccount(
   const dbPath = deps.dbPath ?? opencodeDbPath()
   const now = deps.now ?? Date.now
   let row: AccountRow | undefined
-  let db: SqliteHandle | undefined
+  let db: SqliteDb | undefined
   try {
     db = await openReadonly(dbPath)
     const active = db.prepare("SELECT active_account_id FROM account_state LIMIT 1").get() as

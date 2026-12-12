@@ -14,16 +14,10 @@
   "adapters/claude-sdk": {
     "asUnknownAs": 1
   },
-  "adapters/hermes": {
-    "asUnknownAs": 1
-  },
   "adapters/mastra-agent": {
     "asUnknownAs": 6
   },
   "adapters/mastracode-inprocess": {
-    "asUnknownAs": 2
-  },
-  "adapters/opencode": {
     "asUnknownAs": 2
   },
   "adapters/pi": {
@@ -52,7 +46,7 @@
     "asUnknownAs": 2
   },
   "packages/cli": {
-    "asUnknownAs": 15,
+    "asUnknownAs": 13,
     "explicitAny": 4
   },
   "packages/collect-cli": {
@@ -108,12 +102,6 @@
   },
   "packages/pair-page": {
     "asUnknownAs": 2
-  },
-  "packages/pairing": {
-    "asUnknownAs": 1
-  },
-  "packages/pairing-host": {
-    "asUnknownAs": 1
   },
   "packages/pr-outcome": {
     "explicitAny": 1

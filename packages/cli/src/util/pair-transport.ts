@@ -72,7 +72,7 @@ export function dialRendezvous(url: string, timeoutMs = DIAL_TIMEOUT_MS): Promis
     }, timeoutMs)
     ws.once("open", () => {
       clearTimeout(timer)
-      resolve(wrapWebSocket(ws as unknown as Parameters<typeof wrapWebSocket>[0]))
+      resolve(wrapWebSocket(ws))
     })
     ws.once("error", err => {
       clearTimeout(timer)

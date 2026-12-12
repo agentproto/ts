@@ -94,3 +94,8 @@ export {
   makeMemorySetupLedger,
 } from "./memory-stores.js"
 export type { MakeEnvCredsStoreOpts } from "./memory-stores.js"
+
+// dynamic import + node:sqlite helpers
+export { loadModule } from "./load-module.js"
+export { openSqlite } from "./sqlite.js"
+export type { SqliteDb, SqliteStatement, OpenSqliteOptions } from "./sqlite.js"

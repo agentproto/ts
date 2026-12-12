@@ -25,7 +25,6 @@ export interface WebSocketLike {
   ): void
   addEventListener(event: "close", handler: () => void): void
   addEventListener(event: "error", handler: (ev: { message?: string }) => void): void
-  removeEventListener(event: string, handler: (...args: never[]) => void): void
 }
 
 const READY_OPEN = 1
