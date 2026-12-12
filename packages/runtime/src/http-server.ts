@@ -11340,6 +11340,7 @@ function enrichPermission(
  *   DELETE /pairings/:fingerprint  → revoke by fingerprint (or name);
  *                                    `?force=1` keeps no tombstone
  *   POST   /pairings/purge-revoked → { target? } drop tombstones now (one, or all)
+ *   POST   /pairings/reconnect     → re-dial the standing loops of offline pairings
  *
  * Mirrors the MCP `pair_offer` / `pair_list` / `pair_revoke` tools over the same
  * registry. Imitates the /permissions surface from #308.
@@ -11451,6 +11452,15 @@ async function handlePairings(
     return true
   }
 
+  if (path === "/pairings/reconnect" && req.method === "POST") {
+    if (!registry.reconnect) {
+      json(501, { error: "not_supported", message: "this pairing registry cannot reconnect" })
+      return true
+    }
+    json(200, { ok: true, ...(await registry.reconnect()) })
+    return true
+  }
+
   const fpMatch = path.match(/^\/pairings\/([^/]+)$/)
   if (fpMatch && req.method === "DELETE") {
     const target = decodeURIComponent(fpMatch[1] ?? "")
@@ -11477,7 +11487,7 @@ async function handlePairings(
       error: "method_not_allowed",
       message:
         "POST /pairings/offer · GET /pairings · GET /pairings/pending · " +
-        "POST /pairings/confirm · POST /pairings/decline · DELETE /pairings/:fingerprint[?force=1] · POST /pairings/purge-revoked",
+        "POST /pairings/confirm · POST /pairings/decline · DELETE /pairings/:fingerprint[?force=1] · POST /pairings/purge-revoked · POST /pairings/reconnect",
     })
     return true
   }

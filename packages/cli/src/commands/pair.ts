@@ -58,6 +58,7 @@ Usage:
   agentproto pair pending [--json]
   agentproto pair confirm <code|fingerprint>
   agentproto pair decline <code|fingerprint>
+  agentproto pair reconnect [--json]    re-dial the standing connections of offline pairings (no daemon restart)
   agentproto pair revoke <fingerprint|name> [--force]
   agentproto pair purge  --revoked [<fingerprint|name>]
   agentproto pair exec   <fingerprint|name> -- <verb> [args…]
@@ -119,6 +120,8 @@ export async function runPair(args: readonly string[]): Promise<number> {
       return runRevoke(args.slice(1))
     case "purge":
       return runPurge(args.slice(1))
+    case "reconnect":
+      return runReconnect(args.slice(1))
     case "exec":
       return runExec(args.slice(1))
     case undefined:
@@ -126,7 +129,7 @@ export async function runPair(args: readonly string[]): Promise<number> {
       return 0
     default:
       process.stderr.write(
-        `agentproto pair: unknown subcommand "${sub}"\n  Known: offer | accept | ls | pending | confirm | decline | revoke | purge | exec\n`,
+        `agentproto pair: unknown subcommand "${sub}"\n  Known: offer | accept | ls | pending | confirm | decline | revoke | purge | reconnect | exec\n`,
       )
       return 2
   }
@@ -626,6 +629,40 @@ async function runPurge(args: readonly string[]): Promise<number> {
       : `Purged ${purged.length} revoked pairing(s):\n${purged.map(fp => `  ${fp}\n`).join("")}`,
   )
   return 0
+}
+
+// ── reconnect ────────────────────────────────────────────────────
+
+async function runReconnect(args: readonly string[]): Promise<number> {
+  const { values } = parseArgs({
+    args: [...args],
+    allowPositionals: false,
+    strict: true,
+    options: { json: { type: "boolean" } },
+  })
+  const report = await discoverDaemon()
+  if (!report.found) {
+    printNoDaemonError(report, "agentproto pair reconnect")
+    return 2
+  }
+  try {
+    const r = await httpPostJson<{ ok: boolean; restarted?: number; skippedOnline?: number }>(
+      `${report.found.url}/pairings/reconnect`,
+      {},
+      report.found.token,
+    )
+    if (values.json) {
+      process.stdout.write(`${JSON.stringify(r)}\n`)
+    } else {
+      process.stdout.write(
+        `Re-dialed ${r.restarted ?? 0} pairing(s); ${r.skippedOnline ?? 0} already online.\n`,
+      )
+    }
+    return 0
+  } catch (err) {
+    process.stderr.write(`agentproto pair reconnect: ${err instanceof Error ? err.message : String(err)}\n`)
+    return 1
+  }
 }
 
 // ── exec (client routing) ────────────────────────────────────────
