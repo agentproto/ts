@@ -56,6 +56,8 @@ export interface RetirementCleanupDeps {
    *  The sweep runs this BEFORE removing or re-pointing any wiring, so a
    *  digest that was only waiting on a respawn is never cancelled with it. */
   replayFollowParked?: () => Promise<number>
+  /** Remove `untilExit` follows whose followed sessions have all ended. */
+  closeEndedFollows?: () => number
   log?: (line: string) => void
 }
 
@@ -106,6 +108,14 @@ export async function sweepWiringLifecycle(
       if (replayed > 0) log(`[retirement-cleanup] replayed ${replayed} parked follow digest(s)`)
     } catch (err) {
       log(`[retirement-cleanup] follow parked replay failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  if (deps.closeEndedFollows) {
+    try {
+      result.followsRemoved += deps.closeEndedFollows()
+    } catch (err) {
+      log(`[retirement-cleanup] closing ended follows failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 

@@ -99,4 +99,18 @@ describe("session-follow urgency partitioning and untilExit", () => {
     await handle!.flush()
     expect(store.list()).toHaveLength(2)
   })
+
+  it("closeEnded removes follows whose sessions were already dead, without any exit event", () => {
+    const { store } = setup([
+      { id: "chief", status: "running", cwd: "/w" },
+      { id: "dead", status: "killed", cwd: "/w" },
+      { id: "live", status: "running", cwd: "/w" },
+    ])
+    store.upsert({ follower: "chief", selector: { sessionIds: ["dead"] } })
+    store.upsert({ follower: "chief", selector: { sessionIds: ["gone"] } })
+    store.upsert({ follower: "chief", selector: { sessionIds: ["dead", "live"] } })
+    store.upsert({ follower: "chief", selector: { sessionIds: ["dead", "x"] }, untilExit: false })
+    expect(handle!.closeEnded()).toBe(2)
+    expect(store.list().map(f => f.selector.sessionIds)).toEqual([["dead", "live"], ["dead", "x"]])
+  })
 })
