@@ -97,7 +97,8 @@ function requiredSecretNames(fm: DriverManifest["frontmatter"]): readonly string
  * install (secrets are resolved lazily, only when the tool actually
  * dispatches). Caller-provided `driverCtx.secrets` take precedence, with
  * `process.env` as the fallback for any declared secret not supplied by
- * the caller, letting `${secrets.X}` templating in
+ * the caller (unless `AGENTPROTO_APP_SECRETS_ENV_FALLBACK=0`; a daemon resolves
+ * and audits those reads before this wrapper runs), letting `${secrets.X}` templating in
  * `defineCliDriver`/`defineHttpDriver` resolve as authors expect.
  */
 function wrapExecuteWithSecretCheck(
@@ -112,7 +113,8 @@ function wrapExecuteWithSecretCheck(
       const priorSecrets = (args.driverCtx as { secrets?: Record<string, string> }).secrets ?? {}
       const resolved: Record<string, string> = {}
       for (const name of secretNames) {
-        const value = priorSecrets[name] ?? process.env[name]
+        const value =
+          priorSecrets[name] ?? (process.env.AGENTPROTO_APP_SECRETS_ENV_FALLBACK === "0" ? undefined : process.env[name])
         if (!value) {
           throw new Error(
             `driver '${driverId}': missing required secret '${name}' (declared in DRIVER.md 'auth.state.env').`,

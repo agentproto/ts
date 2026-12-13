@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest"
 import {
+  driverDefinitionFromManifest,
   driverFromManifest,
   parseDriverManifest,
 } from "../manifest/index.js"
@@ -143,5 +144,17 @@ describe("driverFromManifest", () => {
     })
     expect(handle.execute["list-prs"]).toBeTypeOf("function")
     expect(handle.execute["view-pr"]).toBeTypeOf("function")
+  })
+})
+
+describe("driverDefinitionFromManifest auth", () => {
+  it("carries the manifest's auth block onto the definition", () => {
+    const md = SAMPLE_MD.replace("network:", "auth:\n  state:\n    env: [EXAMPLE_API_KEY]\nnetwork:")
+    const def = driverDefinitionFromManifest(parseDriverManifest(md))
+    expect(def.auth?.state?.env).toEqual(["EXAMPLE_API_KEY"])
+  })
+
+  it("leaves auth absent when the manifest has none", () => {
+    expect(driverDefinitionFromManifest(parseDriverManifest(SAMPLE_MD)).auth).toBeUndefined()
   })
 })
