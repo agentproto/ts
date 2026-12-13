@@ -9,6 +9,7 @@ import {
   type WorktreeEnvContext,
 } from "./env.js"
 import { execShell, type ExecResult } from "./exec.js"
+import { runSetupCommand } from "./setup-command.js"
 import { ProvisionCancelledError } from "./provision-scheduler.js"
 import { worktreesPnpmStoreEnv } from "./pnpm-store.js"
 
@@ -204,14 +205,14 @@ export async function runSetup(
   }
   for (const command of commands) {
     if (opts.signal?.aborted) throw new ProvisionCancelledError()
-    let result = await execShell(command, ctx.worktreePath, execOpts)
+    let result = await runSetupCommand(command, ctx.worktreePath, execOpts)
     let run = { command, result }
     runs.push(run)
     await appendHookLog(opts.logPath, command, result)
     // A killed hook is a cancellation, not a hook failure, and is never retried.
     if (opts.signal?.aborted) throw new ProvisionCancelledError()
-    if (result.exitCode !== 0 && opts.retryOnFailure) {
-      result = await execShell(command, ctx.worktreePath, execOpts)
+    if (result.exitCode !== 0 && !result.admissionDenied && opts.retryOnFailure) {
+      result = await runSetupCommand(command, ctx.worktreePath, execOpts)
       run = { command, result }
       runs.push(run)
       await appendHookLog(opts.logPath, `${command} (retry 1/1)`, result)

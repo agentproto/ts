@@ -47,6 +47,16 @@ export function machineSlotKit(fs, path) {
     }
   }
 
+  function groupAlive(group) {
+    if (!Number.isInteger(group) || group <= 0) return false
+    try {
+      process.kill(-group, 0)
+      return true
+    } catch (err) {
+      return Boolean(err && err.code === "EPERM")
+    }
+  }
+
   /** Slot 0 is `<base>`, slot i is `<base>.<i>`. */
   function slotPaths(base, slots) {
     const n = Math.max(1, Math.floor(Number(slots)) || 1)
@@ -66,7 +76,7 @@ export function machineSlotKit(fs, path) {
 
   /** True when the slot at `dir` has no live holder. */
   function isStale(dir, info, now) {
-    if (info) return !pidAlive(info.pid)
+    if (info) return !pidAlive(info.pid) && !groupAlive(info.processGroup)
     try {
       return now - fs.statSync(dir).mtimeMs > INFO_GRACE_MS
     } catch {
@@ -96,6 +106,24 @@ export function machineSlotKit(fs, path) {
     return true
   }
 
+  function reclaimInstall(dir, now) {
+    // Serialize stale checks and renames so a delayed reaper cannot move a
+    // newly acquired lease. A stopped reaper leaves the quota unavailable.
+    const reaper = dir + ".reaper"
+    try {
+      fs.mkdirSync(reaper)
+    } catch (err) {
+      if (err && err.code === "EEXIST") return false
+      throw err
+    }
+    try {
+      const current = readInfo(dir)
+      return isStale(dir, current, now) && reclaim(dir, current ? current.pid : undefined)
+    } finally {
+      fs.rmdirSync(reaper)
+    }
+  }
+
   /** Try to take the slot at `dir`. `extra` fields ride along in its info. */
   function tryAcquireSlot(dir, token, now, extra) {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -105,7 +133,7 @@ export function machineSlotKit(fs, path) {
         if (!err || err.code !== "EEXIST") throw err
         const info = readInfo(dir)
         if (!isStale(dir, info, now)) return { held: true, info: info }
-        if (!reclaim(dir, info ? info.pid : undefined)) return { held: true, info: readInfo(dir) }
+        if (!(extra && extra.installQuota ? reclaimInstall(dir, now) : reclaim(dir, info ? info.pid : undefined))) return { held: true, info: readInfo(dir) }
         continue
       }
       const info = Object.assign({}, extra || {}, {

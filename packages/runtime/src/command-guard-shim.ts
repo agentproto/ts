@@ -199,8 +199,17 @@ function findReal() {
 }
 
 let releaseSlot = function () {}
+let execution = null
+const elapsedMs = () => Number(process.hrtime.bigint() / 1000000n)
+function deny(reason) {
+  const file = process.env.AGENTPROTO_WORKTREE_ADMISSION_RESULT
+  if (file) appendFileSync(file, JSON.stringify({ outcome: "denied", reason: reason }) + "\n")
+  process.exit(1)
+}
 function run(real, env) {
+  const started = elapsedMs()
   const r = spawnSync(real, args, { stdio: "inherit", env: env })
+  if (execution) journal({ ...execution, phase: "finished", runMs: elapsedMs() - started, exitCode: r.status, signal: r.signal })
   try { releaseSlot() } catch { /* the slot is reclaimed once this pid is gone */ }
   if (r.error) {
     process.stderr.write("agentproto command guard: cannot run " + NAME + ": " + r.error.message + "\n")
@@ -359,12 +368,18 @@ const admittedEnv = Object.assign({}, baseEnv)
 admittedEnv[ADMITTED_ENV] = "1"
 let childEnv = baseEnv
 
+let enforcingInstall = false
 try {
   const start = Date.now()
+  const queuedAt = elapsedMs()
   const c = classifier.classify(NAME, args, process.cwd(), {
     watchDefault: Boolean(process.stdout.isTTY && process.stdin.isTTY) && !process.env.CI,
   })
   if (classifier.isHeavy(c)) {
+    const install = c.kind === "install"
+    enforcingInstall = install && mode === "active"
+    const resultFile = process.env.AGENTPROTO_WORKTREE_ADMISSION_RESULT
+    if (resultFile && statSync(resultFile).size > 0) process.exit(1)
     childEnv = admittedEnv
     const command = c.verb.split(" ")[0] === NAME ? c.verb : NAME + " " + c.verb
     const session = process.env[SESSION_ID_ENV] || null
@@ -372,6 +387,10 @@ try {
     const maxWaitMs = intSetting(MAX_WAIT_ENV, "max-wait", DEFAULT_MAX_WAIT_SEC, 0) * 1000
     const pollMs = intSetting(POLL_MS_ENV, "", DEFAULT_POLL_MS, 10)
     const paths = slotKit.slotPaths(path.join(guardDir, "slot-locks", "slot"), slots)
+    const installPaths = [path.join(os.homedir(), ".agentproto-install-admission", "slot")]
+    const processGroup = install && resultFile && process.platform !== "win32"
+      ? Number(spawnSync("ps", ["-o", "pgid=", "-p", String(process.pid)], { encoding: "utf8", timeout: 2000 }).stdout)
+      : 0
     const token = process.pid + "-" + start + "-" + Math.random().toString(36).slice(2)
     const reason = process.env[ALLOW_ENV]
     let decision = null
@@ -379,14 +398,15 @@ try {
     let h = null
     let holders = []
     let waitReason = ""
+    let reasonCode = null
 
     const marker = process.env[ADMITTED_ENV]
-    if (marker && marker !== "0") decision = "nested"
+    if (!install && marker && marker !== "0") decision = "nested"
     else {
       holders = slotKit.liveHolders(paths, Date.now())
       if (holders.length > 0) {
         const up = ancestorPids()
-        if (holders.some(function (x) { return up.has(x.pid) })) decision = "nested"
+        if (!install && holders.some(function (x) { return up.has(x.pid) })) decision = "nested"
       }
     }
 
@@ -400,22 +420,37 @@ try {
         decision = h.saturated ? "would-deny" : holders.length >= slots ? "would-queue" : "allow"
         break
       }
-      if (!h.saturated) {
+      if (!h.saturated || (install && reason)) {
         const got = slotKit.acquireFirstFree(paths, token, now, { command: command, session: session })
         if (got.index >= 0) {
-          slot = got.index
           releaseSlot = function () { slotKit.releaseSlot(got.path, token) }
-          decision = slept ? "queued" : "allow"
-          break
+          // The class lease and the heavy lease are held together only while running.
+          const quota = install ? slotKit.acquireFirstFree(installPaths, token, now, { command, session, installQuota: true, processGroup }) : null
+          if (!quota || quota.index >= 0) {
+            slot = got.index
+            if (quota) releaseSlot = function () {
+              try { slotKit.releaseSlot(quota.path, token) }
+              finally { slotKit.releaseSlot(got.path, token) }
+            }
+            decision = h.saturated ? "bypass" : slept ? "queued" : "allow"
+            break
+          }
+          releaseSlot()
+          releaseSlot = function () {}
+          reasonCode = "install_quota"
+          waitReason = "une installation est déjà en cours"
+        } else {
+          holders = got.holders
+          reasonCode = "heavy_slots"
+          waitReason = holders.length + " commande(s) lourde(s) déjà en cours sur " + slots + " place(s)"
         }
-        holders = got.holders
-        waitReason = holders.length + " commande(s) lourde(s) déjà en cours sur " + slots + " place(s)"
       } else {
         holders = slotKit.liveHolders(paths, now)
+        reasonCode = "host_pressure"
         waitReason = "machine saturée (" + h.reasons.join(", ") + ")"
       }
-      if (reason) { decision = "bypass"; break }
-      const waited = now - start
+      if (reason && !install) { decision = "bypass"; break }
+      const waited = elapsedMs() - queuedAt
       if (waited >= maxWaitMs) { decision = "deny"; break }
       const tick = Math.floor(waited / 30000)
       if (tick !== lastNotice) {
@@ -443,7 +478,10 @@ try {
       slot: slot,
       slots: slots,
       holders: holders.length,
-      waitSec: Math.round((Date.now() - start) / 100) / 10,
+      waitSec: Math.round((elapsedMs() - queuedAt) / 100) / 10,
+      waitMs: elapsedMs() - queuedAt,
+      attempt: token,
+      reasonCode: reasonCode,
       decision: decision,
     }
     if (reason && decision === "bypass") rec.reason = String(reason).slice(0, 200)
@@ -454,10 +492,19 @@ try {
         (h && h.saturated ? "Machine saturée : pousse ta branche et lis la CI. " : "Réessaie plus tard ou pousse ta branche et lis la CI. ") +
         "Les tests ciblés (--filter <paquet> test, un fichier de test) restent permis.\n"
       )
-      process.exit(1)
+      deny(reasonCode)
+    }
+    if (install && mode === "active") execution = rec
+  }
+} catch (error) {
+  if (enforcingInstall || process.env.AGENTPROTO_WORKTREE_ADMISSION_RESULT) {
+    try { releaseSlot() } finally {
+      process.stderr.write("agentproto command guard: admission failed: " + error.message + "\n")
+      try { deny("admission_error") } finally { process.exit(1) }
     }
   }
-} catch { /* fail-open: any shim error runs the real binary */ }
+  // Other commands retain the guard's fail-open behavior.
+}
 
 run(real, childEnv)
 `

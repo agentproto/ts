@@ -92,6 +92,13 @@ describe("runSetup / HookError", () => {
     return { command: `node ${JSON.stringify(path)}`, counterPath }
   }
 
+  it("treats a recorded refusal as terminal even if the hook exits successfully", async () => {
+    const ctx = await makeCtx()
+    const command = 'printf "%s" denied >> "$AGENTPROTO_WORKTREE_ADMISSION_RESULT"'
+    await expect(runSetup({ worktree: { setup: [command] } }, ctx, { retryOnFailure: true }))
+      .rejects.toThrow("Command admission refused: denied")
+  })
+
   it("retryOnFailure: a hook that fails once then succeeds resolves, and the log shows both attempts", async () => {
     const ctx = await makeCtx()
     const logDir = await mkdtemp(join(tmpdir(), "wt-lifecycle-retry-log-"))

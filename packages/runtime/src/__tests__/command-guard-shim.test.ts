@@ -49,6 +49,7 @@ afterEach(() => {
 function baseEnv(env: Record<string, string>): Record<string, string> {
   return {
     PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
+    HOME: home,
     AGENTPROTO_COMMAND_GUARD_HOME: home,
     AGENTPROTO_SESSION_ID: "sess_test",
     // Deterministic memory: healthy unless a test says otherwise.
@@ -344,6 +345,24 @@ describe("queue", () => {
     expect(journal()[0]).toMatchObject({ decision: "allow", slot: 0 })
     // Released on exit.
     expect(existsSync(SLOT_BASE())).toBe(false)
+  })
+
+  it("serializes installs across guard homes with distinct heavy slot pools", async () => {
+    const env = { ...QUEUE, AGENTPROTO_COMMAND_GUARD_SLOTS: "2" }
+    const installs = Array.from({ length: 4 }, (_, index) =>
+      runAsync("pnpm", ["install"], {
+        ...env,
+        AGENTPROTO_COMMAND_GUARD_HOME: join(root, "guard-" + index),
+        FAKE_SLEEP: "0.2",
+      }),
+    )
+    expect((await Promise.all(installs)).map(result => result.status)).toEqual([0, 0, 0, 0])
+    const records = installs.flatMap((_, index) =>
+      readFileSync(join(root, "guard-" + index, "command-guard", "journal.jsonl"), "utf8")
+        .trim().split("\n").map(line => JSON.parse(line)),
+    )
+    expect(records.filter(record => record.decision === "queued" && record.phase !== "finished")).toHaveLength(3)
+    expect(records.filter(record => record.phase === "finished")).toHaveLength(4)
   })
 
   it("runs N heavy commands at once and queues the next", async () => {
