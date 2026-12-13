@@ -8,7 +8,7 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { validateConfigKeyValue } from "../config-schema.js"
+import { validateConfigKeyValue } from "../config/config-schema.js"
 import {
   defaultMemoryRoot,
   memoryProjectionEnabled,

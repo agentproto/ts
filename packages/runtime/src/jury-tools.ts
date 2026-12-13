@@ -13,7 +13,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { JuryRequestError, type JuryRequest } from "@agentproto/jury"
-import { JuryConfigError } from "./jury-config.js"
+import { JuryConfigError } from "./config/jury-config.js"
 import type { JuryRun, JuryRunner } from "./jury-runner.js"
 
 const jsonContent = (payload: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(payload) }] })

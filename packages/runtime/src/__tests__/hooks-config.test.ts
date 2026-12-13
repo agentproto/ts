@@ -19,7 +19,7 @@ import {
   loadHooksConfig,
   parseHooksConfig,
   type HookRule,
-} from "../hooks-config.js"
+} from "../config/hooks-config.js"
 
 function writeHooksConfig(workspace: string, body: unknown): void {
   mkdirSync(join(workspace, ".agentproto"), { recursive: true })

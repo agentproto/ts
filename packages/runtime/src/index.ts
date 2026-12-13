@@ -64,7 +64,7 @@ import {
 } from "./browser/tools.js"
 import { resolveBrowserBuiltin } from "./browser/proxy.js"
 import { registerAuthProfileTools } from "./accounts/profile-tools.js"
-import { registerConfigTools, type ConfigToolsDeps } from "./config-tools.js"
+import { registerConfigTools, type ConfigToolsDeps } from "./config/config-tools.js"
 import { modelRoles, registerModelRolesTools } from "./model-roles-tools.js"
 import { registerMaintainRunTools } from "./maintain-run-tool.js"
 import { resolveModelRole as resolveModelRoleEntry } from "./model-roles.js"
@@ -104,7 +104,7 @@ export {
 } from "./first-party-modules.js"
 export { loadWorkspaceModelRoles, type ModelRolesInput, type ModelRolesOutput } from "./model-roles-tools.js"
 export { registerMaintainRunTools, runMaintainRun, resolveRepoMaintenanceApp, reviewModelWorkflowInputs, previewPresetShadowed, MAINTAIN_CONCURRENCY_GROUP, MAINTAIN_REVIEW_ROLES, type MaintainRunDeps, type MaintainRunInput, type MaintainRunResult, type MaintainReviewModels } from "./maintain-run-tool.js"
-export { DEFAULT_MAINTAIN_CONCURRENCY } from "./config-schema.js"
+export { DEFAULT_MAINTAIN_CONCURRENCY } from "./config/config-schema.js"
 import { registerHarnessPresetTools } from "./harness-preset-tools.js"
 import { registerAccountSlotTools } from "./accounts/slot-tools.js"
 import { registerAccountHealthTools, summarizeAccountHealth } from "./accounts/health-tools.js"
@@ -127,7 +127,7 @@ import {
   findWorkspace,
   findWorkspaceByPath,
   getActiveWorkspace,
-} from "./workspaces-config.js"
+} from "./config/workspaces-config.js"
 import {
   type WorktreeStatusLister,
 } from "./worktree-status.js"
@@ -160,9 +160,9 @@ import {
   revokeSessionTokens,
   sessionCredentialsFile,
 } from "./session-credentials.js"
-import { createIdentityModeReader, resolveIdentityDefaults } from "./identity-defaults.js"
+import { createIdentityModeReader, resolveIdentityDefaults } from "./config/identity-defaults.js"
 import { identityObservationsFile } from "./identity-observations.js"
-import { preCompactCommandFor } from "./native-hooks-defaults.js"
+import { preCompactCommandFor } from "./config/native-hooks-defaults.js"
 import { permissionAllowFor } from "./permission-grants.js"
 import { withSessionToken } from "./session-spawn.js"
 import {
@@ -207,10 +207,10 @@ import { migrateSandboxSession } from "./session-migrate.js"
 import { createCheckpointSources } from "./checkpoint-extract.js"
 import { sweepAppRuns } from "./app-run-liveness.js"
 import { deliverToFeedWatchers, wireDeliverySupervision } from "./delivery-supervision-wiring.js"
-import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config.js"
+import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config/config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
 import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./session-message.js"
-import { resolveMessagingDefaults } from "./messaging-defaults.js"
+import { resolveMessagingDefaults } from "./config/messaging-defaults.js"
 import { valueScanRedactor } from "@agentproto/processor"
 import { resolveHumanGate, resolveModernEra, resolveNoCallerIdentity, resolveSkillsExtension, resolveEventsExtension, resolveEventsStream, resolveHumanGateSurfaces, resolveTaskSettings } from "./mcp/config.js"
 import {
@@ -227,7 +227,7 @@ import { registerExposedAppTools } from "./app-exposed-tools.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./exposed-tools-policy.js"
 import { spawningCallerContext } from "./spawning-caller-context.js"
 import type { AnonymousMessageApprovalDetail } from "./message-tools.js"
-import { resolveTaskDefaults } from "./task-defaults.js"
+import { resolveTaskDefaults } from "./config/task-defaults.js"
 import { appToolTimeoutResolver } from "./app-tool-timeout.js"
 import { createAppEventRouter } from "./app-events.js"
 import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcript-writer.js"
@@ -360,7 +360,7 @@ import { createDaemonReviewerHost } from "./review-reviewer-host.js"
 import { registerReviewTools, reviewLedgerView } from "./review-tools.js"
 import { createJurorHost } from "./jury-juror-host.js"
 import { createJuryRunner, defaultJuryStateDir } from "./jury-runner.js"
-import { loadJuriesFile, DEFAULT_MAX_CONCURRENT_PER_PROFILE } from "./jury-config.js"
+import { loadJuriesFile, DEFAULT_MAX_CONCURRENT_PER_PROFILE } from "./config/jury-config.js"
 import { registerJuryTools } from "./jury-tools.js"
 import { createSeatHost } from "./conversation-seat-host.js"
 import { createConversationRunner, defaultConversationStateDir } from "./conversation-runner.js"
@@ -746,8 +746,8 @@ export type {
 } from "./conversation-runner.js"
 export { registerConversationTools, conversationRunView } from "./conversation-tools.js"
 export type { JurorHost, JurorHostDeps, RunJurorPort } from "./jury-juror-host.js"
-export { defaultJuriesPath, loadJuriesFile, parseJuriesFile, resolveJuryRequest, JuryConfigError } from "./jury-config.js"
-export type { JuriesFile } from "./jury-config.js"
+export { defaultJuriesPath, loadJuriesFile, parseJuriesFile, resolveJuryRequest, JuryConfigError } from "./config/jury-config.js"
+export type { JuriesFile } from "./config/jury-config.js"
 export type { RegisterReviewToolsOptions } from "./review-tools.js"
 export {
   createTaskLedger,
@@ -1340,7 +1340,7 @@ import {
   stopAppBackupScheduler,
 } from "./app-backup.js"
 import { respawnMemoryProjection } from "./memory/digest.js"
-import { buildRouteAwareLaunchConfig } from "./launch-config.js"
+import { buildRouteAwareLaunchConfig } from "./config/launch-config.js"
 import { registerToolHelpTool } from "./tool-help-mcp.js"
 import { TunnelRegistry } from "./tunnels/registry.js"
 import { registerTunnelTools } from "./tunnels/tools.js"
@@ -1535,7 +1535,7 @@ export type {
   LlmEndpointDescriptor,
   LlmEndpointStatus,
 } from "./llm-endpoint-registry.js"
-export { resolveEffectiveLlmEndpointFlag } from "./llm-endpoint-feature-flag.js"
+export { resolveEffectiveLlmEndpointFlag } from "./config/llm-endpoint-feature-flag.js"
 /** Registers the llm-endpoint MCP tools on a server; read by `tool-surface.ts`. */
 export { registerLlmEndpointTools } from "./llm-endpoint-tools.js"
 export type { EnableInput, EnableResult, RemoteStatus } from "./remote-controller.js"
@@ -1638,7 +1638,7 @@ export {
 } from "./reconnect-log-gate.js"
 export { listPresets, declaredPresetToProviderPreset } from "./preset-tools.js"
 export type { PresetInfo, DeclaredAdapterPreset } from "./preset-tools.js"
-export { decomposeMode, composeMode } from "./session-config.js"
+export { decomposeMode, composeMode } from "./config/session-config.js"
 export {
   ADAPTER_FIELD_DEPRECATION,
   HARNESS_ALIAS_REMOVAL,
@@ -1654,7 +1654,7 @@ export type {
   ContextProfile,
   AuthMethod,
   DeclaredAdapterMode,
-} from "./session-config.js"
+} from "./config/session-config.js"
 export {
   resolvePosture,
   postureEnforcement,
@@ -1666,7 +1666,7 @@ export {
 } from "./canonical-posture.js"
 export type { PostureEnforcement, PostureResolution, SessionMode } from "./canonical-posture.js"
 export { parseDuration } from "./heartbeat.js"
-export { servingCliCommand, setServingCli } from "./native-hooks-defaults.js"
+export { servingCliCommand, setServingCli } from "./config/native-hooks-defaults.js"
 export { createWorkspaceFs } from "./workspace-fs.js"
 export {
   BUCKETS_ROOT,
@@ -1749,12 +1749,12 @@ export {
   type ResolveSubscriptionCredentialInput,
   type SubscriptionCredentialResolution,
   type DeclaredAdapterOption,
-} from "./spawn-defaults.js"
+} from "./config/spawn-defaults.js"
 export {
   buildRouteAwareLaunchConfig,
   type RouteAwareLaunchConfig,
   type RouteAwareLaunchConfigInput,
-} from "./launch-config.js"
+} from "./config/launch-config.js"
 export {
   DEFAULT_ORCHESTRATOR_TOOLS,
   narrowOrchestratorTools,

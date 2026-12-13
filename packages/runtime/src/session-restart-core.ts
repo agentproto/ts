@@ -88,7 +88,7 @@ import {
   type ResolvedAuthSpec,
   type AuthEcho,
   type AdapterAuthDescriptor,
-} from "./spawn-defaults.js"
+} from "./config/spawn-defaults.js"
 import {
   bootSandboxAgentSession,
   stampDaemonCallerSessionId,
@@ -103,8 +103,8 @@ import {
   type PlacementRung,
 } from "./placement-ladder.js"
 import { resolveTurnRetryPolicy, type TurnRetryInput } from "./turn-retry-policy.js"
-import { sessionTokenModeOf } from "./identity-defaults.js"
-import { preCompactCommandFor } from "./native-hooks-defaults.js"
+import { sessionTokenModeOf } from "./config/identity-defaults.js"
+import { preCompactCommandFor } from "./config/native-hooks-defaults.js"
 import { permissionAllowFor } from "./permission-grants.js"
 import { revokeSessionTokens } from "./session-credentials.js"
 import { mintRemoteParentForBox, revokeParentRelayGrant } from "./parent-relay.js"
@@ -112,13 +112,13 @@ import { getSandboxSpawnAuth, moveSandboxSpawnAuth } from "./sandbox/spawn-auth.
 import { sandboxConfigForReattach } from "./sandbox/session-holder.js"
 import { recordSandboxBoot, recordSessionDetach } from "./sandbox/ledger.js"
 import { createBoxLoginRefresher, type BoxLoginRefreshOutcome } from "./accounts/box-login-bridge.js"
-import { findWorkspace, loadWorkspacesConfig, workspaceRemotePort } from "./workspaces-config.js"
+import { findWorkspace, loadWorkspacesConfig, workspaceRemotePort } from "./config/workspaces-config.js"
 import { SANDBOX_BRANCH_PREFIX, resolveSharedBoxWorktreeTeardown } from "./sandbox/workspace-remote.js"
 import { stripOwnCallerStamp } from "./session-continue-fresh.js"
 import {
   buildRouteAwareLaunchConfig,
   type RouteAwareLaunchConfig,
-} from "./launch-config.js"
+} from "./config/launch-config.js"
 import { buildResumeContextDigest } from "./resume-context-digest.js"
 import {
   buildBoxRestartHandoff,
@@ -142,7 +142,7 @@ import {
   reconcileModelRoute,
 } from "./catalog-models.js"
 import type { CatalogProvider } from "@agentproto/model-catalog"
-import { loadConfig } from "./config.js"
+import { loadConfig } from "./config/config.js"
 import {
   AccountSlotError,
   carriedAccessSlot,
@@ -150,7 +150,7 @@ import {
   resolveProfileRef,
   type AccountSlots,
 } from "./accounts/slots.js"
-import type { SessionConfig, RouteSpec } from "./session-config.js"
+import type { SessionConfig, RouteSpec } from "./config/session-config.js"
 import type { SessionConfigChangedEvent, SessionConfigAxis } from "./session-event-bus.js"
 import {
   getAuthProfile,

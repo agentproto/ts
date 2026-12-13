@@ -24,7 +24,7 @@
 
 import { registerCustomRoute } from "@agentproto/model-catalog/route-identity"
 import { getAnthropicGatewayPreset } from "@agentproto/provider-presets"
-import { loadOperatorRoutes } from "./routes-config.js"
+import { loadOperatorRoutes } from "./config/routes-config.js"
 
 /**
  * Register every built-in custom route. Additive — direct and the generated

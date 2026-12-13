@@ -33,7 +33,7 @@ import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { dataDictionaryPath, dataDirEnvWarning, exposedToolName, loadAppHandle, loadAppBundledTools, parseDataDictionary, parseExposedTools, peekAppUi, scanDataDirEnvUsage, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
-import { isAppConfigPending, seedAppConfigExample } from "./app-config.js"
+import { isAppConfigPending, seedAppConfigExample } from "./config/app-config.js"
 import { ensureAppUiBuilt } from "./app-ui-build.js"
 import { gatewayToolRefusal } from "./tool-deny-gate.js"
 import type { ToolLists } from "./tool-subset.js"
@@ -65,7 +65,7 @@ import { buildAppBoundary } from "./app-boundary.js"
 import type { AppReadGrantResolver } from "./app-read-grants.js"
 import { ensureAppWorkspace, registerAppWorkspace, unregisterAppWorkspace } from "./app-workspace.js"
 import { resolveMainRepoPath, resolveWorktreeIdentity } from "./worktree-identity.js"
-import { loadWorkspacesConfig } from "./workspaces-config.js"
+import { loadWorkspacesConfig } from "./config/workspaces-config.js"
 import {
   createAppServiceStore,
   ensureAppServiceOwners,
@@ -128,7 +128,7 @@ import {
   type RemoteCatalogClient,
 } from "./app-catalog.js"
 import { FIRST_PARTY_CATALOG_ENTRIES } from "./first-party-catalog.js"
-import { loadConfig, type CatalogConfig } from "./config.js"
+import { loadConfig, type CatalogConfig } from "./config/config.js"
 import { builtinPanelCatalogEntries } from "./builtin-apps.js"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"

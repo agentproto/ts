@@ -33,7 +33,7 @@ import { restartAgentSession, RestartOverrideError } from "../session-restart-co
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 
 let acpCounter = 0
 function fakeAgentSession(): AgentSessionLike {

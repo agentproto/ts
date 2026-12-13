@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { loadConfig } from "../config.js"
+import { loadConfig } from "../config/config.js"
 
 let tmpDir: string
 let warnSpy: ReturnType<typeof vi.spyOn>

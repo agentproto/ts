@@ -25,7 +25,7 @@ import {
   isSecretFileName,
   validateAppReadGrants,
 } from "../app-read-grants.js"
-import { agentprotoConfigSchema, findConfigKey, validateConfigKeyType, validateConfigKeyValue } from "../config-schema.js"
+import { agentprotoConfigSchema, findConfigKey, validateConfigKeyType, validateConfigKeyValue } from "../config/config-schema.js"
 
 let base: string
 let home: string

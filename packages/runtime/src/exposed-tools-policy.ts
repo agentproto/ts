@@ -28,10 +28,10 @@ import {
 } from "@agentproto/app"
 import type { Grant } from "@agentproto/policy"
 import type { AppRegistry, InstalledApp } from "./app-registry.js"
-import { loadConfig } from "./config.js"
+import { loadConfig } from "./config/config.js"
 import { DAEMON_TOOL_NAMES } from "./daemon-tool-names.generated.js"
 import { APP_AGENT_META_KEY } from "./sessions/contract.js"
-import type { SpawnDefaultsConfig } from "./spawn-defaults.js"
+import type { SpawnDefaultsConfig } from "./config/spawn-defaults.js"
 
 export type ExposedToolsMode = "off" | "read" | "all"
 

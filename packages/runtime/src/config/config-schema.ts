@@ -13,17 +13,17 @@
  * narrows, it never drops.
  */
 
-import { CODEX_DESKTOP_THREAD_ID } from "./codex-desktop-wake.js"
-import { trustedSendersSchema } from "./desktop-trusted-senders.js"
+import { CODEX_DESKTOP_THREAD_ID } from "../codex-desktop-wake.js"
+import { trustedSendersSchema } from "../desktop-trusted-senders.js"
 import { z } from "zod"
-import { DEFAULT_APPROVAL_TTL_MS } from "./approvals/types.js"
+import { DEFAULT_APPROVAL_TTL_MS } from "../approvals/types.js"
 import type { Grant } from "@agentproto/policy"
 import { CatalogProviderSchema } from "@agentproto/model-catalog"
 import { sentinelRoutesSchema, sentinelRoutingModeSchema } from "@agentproto/sentinel"
-import { adapterDeprecation } from "./harness-alias.js"
-import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "./followups/config-schema.js"
+import { adapterDeprecation } from "../harness-alias.js"
+import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
-import { ACCOUNT_SLOT_NAME_RE, SLOT_REF_PREFIX } from "./accounts/slot-ref.js"
+import { ACCOUNT_SLOT_NAME_RE, SLOT_REF_PREFIX } from "../accounts/slot-ref.js"
 // The browser entry: the same pure URL helpers, without pulling node:crypto in.
 import { resolvePairPageUrl, DEFAULT_PAIR_PAGE } from "@agentproto/secrets/pairing/browser"
 import type {
@@ -58,16 +58,16 @@ import type {
   McpDefaultsConfig,
   SpawnDefaultsConfig,
 } from "./spawn-defaults.js"
-import type { ContextContinuityPolicy } from "./context-continuity.js"
-import type { DeferredToolsConfig } from "./deferred-tools.js"
-import type { SpawnBrowserMode } from "./browser/mount.js"
-import { DEFAULT_CHECKPOINT_DEADLINE_MS, DEFAULT_CHECKPOINT_INTERVAL_MS, type SandboxCheckpointConfig } from "./sandbox/delivery.js"
-import { CHECKPOINT_BRANCH_PREFIX } from "./sandbox/workspace-remote.js"
+import type { ContextContinuityPolicy } from "../context-continuity.js"
+import type { DeferredToolsConfig } from "../deferred-tools.js"
+import type { SpawnBrowserMode } from "../browser/mount.js"
+import { DEFAULT_CHECKPOINT_DEADLINE_MS, DEFAULT_CHECKPOINT_INTERVAL_MS, type SandboxCheckpointConfig } from "../sandbox/delivery.js"
+import { CHECKPOINT_BRANCH_PREFIX } from "../sandbox/workspace-remote.js"
 import {
   checkpointRefPrefixSchema,
   sandboxCheckpointConfigShape,
   sandboxCheckpointOnSchema,
-} from "./sandbox/checkpoint-schema.js"
+} from "../sandbox/checkpoint-schema.js"
 
 import {
   DEFAULT_WORKTREE_ISOLATION,
@@ -80,11 +80,11 @@ import {
   WORKTREE_PROVISION_CONCURRENCY_ENV,
   WORKTREE_PROVISION_MAX_ENV,
   WORKTREE_PROVISION_STALL_TIMEOUT_ENV,
-} from "./config-constants/worktree-isolation.js"
-import { DEFAULT_SPAWN_ATTACH, SPAWN_ATTACH_ENV } from "./config-constants/spawn-attach.js"
-import { DEFAULT_SPAWN_DEDUPE, SPAWN_DEDUPE_ENV } from "./config-constants/spawn-dedupe.js"
-import { DEFAULT_ATTENTION_DELAY_SEC, ATTENTION_DELAY_ENV } from "./session-status.js"
-import { DEFAULT_PERMISSION_GRANTS, PERMISSION_RULE_PATTERN } from "./permission-grants.js"
+} from "../config-constants/worktree-isolation.js"
+import { DEFAULT_SPAWN_ATTACH, SPAWN_ATTACH_ENV } from "../config-constants/spawn-attach.js"
+import { DEFAULT_SPAWN_DEDUPE, SPAWN_DEDUPE_ENV } from "../config-constants/spawn-dedupe.js"
+import { DEFAULT_ATTENTION_DELAY_SEC, ATTENTION_DELAY_ENV } from "../session-status.js"
+import { DEFAULT_PERMISSION_GRANTS, PERMISSION_RULE_PATTERN } from "../permission-grants.js"
 import {
   TERMINAL_CELL_SIZE_ENV,
   TERMINAL_CELL_SIZE_PATTERN,
@@ -92,21 +92,21 @@ import {
   TERMINAL_NAME_ENV,
   TERMINAL_NAME_PATTERN,
   TERMINAL_QUERIES_ENV,
-} from "./terminal-query-responder.js"
-import { DEFAULT_WRAP_GH, PROVENANCE_WRAP_GH_ENV } from "./config-constants/gh-provenance.js"
-import { DEFAULT_AGENTS_MD_INLINE_MAX_KB } from "./config-constants/agents-md.js"
-import { DEFAULT_TITLER_MODEL } from "./config-constants/session-titler.js"
-import { DEFAULT_MODEL_ROLES, MODEL_ROLE_PRESETS, MODEL_ROLE_PRESET_NAMES } from "./model-roles.js"
-import { DEFAULT_BG_TASK_WAKE_GRACE_MS } from "./background-task-wake.js"
-import { DEFAULT_NESTED_AGENT, DEFAULT_ROLE_DEPTH_CUTOFF, DEFAULT_ROOT_AGENT } from "./role.js"
-import { DEFAULT_DELEGATION_GATE_MODE, type DelegationGateMode } from "./delegation-gate.js"
-import { DEFAULT_PROFILE_GATE_MODE, type ProfileGateMode } from "./accounts/profile-gate.js"
-import { DEFAULT_STDIO_MOUNT_GATE_MODE, type StdioMountGateMode } from "./stdio-mount-gate.js"
+} from "../terminal-query-responder.js"
+import { DEFAULT_WRAP_GH, PROVENANCE_WRAP_GH_ENV } from "../config-constants/gh-provenance.js"
+import { DEFAULT_AGENTS_MD_INLINE_MAX_KB } from "../config-constants/agents-md.js"
+import { DEFAULT_TITLER_MODEL } from "../config-constants/session-titler.js"
+import { DEFAULT_MODEL_ROLES, MODEL_ROLE_PRESETS, MODEL_ROLE_PRESET_NAMES } from "../model-roles.js"
+import { DEFAULT_BG_TASK_WAKE_GRACE_MS } from "../background-task-wake.js"
+import { DEFAULT_NESTED_AGENT, DEFAULT_ROLE_DEPTH_CUTOFF, DEFAULT_ROOT_AGENT } from "../role.js"
+import { DEFAULT_DELEGATION_GATE_MODE, type DelegationGateMode } from "../delegation-gate.js"
+import { DEFAULT_PROFILE_GATE_MODE, type ProfileGateMode } from "../accounts/profile-gate.js"
+import { DEFAULT_STDIO_MOUNT_GATE_MODE, type StdioMountGateMode } from "../stdio-mount-gate.js"
 import {
   DEFAULT_BRAIN_MAX_TRANSCRIPT_BYTES,
   DEFAULT_BRAIN_MAX_TRANSCRIPT_TEXT_BYTES,
   DEFAULT_BRAIN_MAX_INDEX_DOCS,
-} from "./memory/brain-ingest-limits.js"
+} from "../memory/brain-ingest-limits.js"
 
 // ── nested zod schemas, one per `config.ts` / `spawn-defaults.ts` interface ──
 

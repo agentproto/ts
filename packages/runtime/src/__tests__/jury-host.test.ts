@@ -20,7 +20,7 @@ import { createEventRing } from "../event-ring.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { createJurorHost, KeyedSemaphore } from "../jury-juror-host.js"
 import { createJuryRunner, type JuryRun, type JuryRunner } from "../jury-runner.js"
-import { JuryConfigError, loadJuriesFile, parseJuriesFile, resolveJuryRequest, type JuriesFile } from "../jury-config.js"
+import { JuryConfigError, loadJuriesFile, parseJuriesFile, resolveJuryRequest, type JuriesFile } from "../config/jury-config.js"
 
 vi.setConfig({ testTimeout: 30_000 })
 

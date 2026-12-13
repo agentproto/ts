@@ -20,9 +20,9 @@ import { restartAgentSession } from "../session-restart-core.js"
 import { cdContractLine } from "../agents-md.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import type { WorktreeProvisionOutcome } from "../worktree-isolation.js"
-import { findConfigKey, validateConfig, validateConfigKeyValue } from "../config-schema.js"
-import { registerConfigTools } from "../config-tools.js"
-import { loadConfig, saveConfig } from "../config.js"
+import { findConfigKey, validateConfig, validateConfigKeyValue } from "../config/config-schema.js"
+import { registerConfigTools } from "../config/config-tools.js"
+import { loadConfig, saveConfig } from "../config/config.js"
 import { createRuntimeEvents } from "../events.js"
 
 type NativeHooksModule = {
@@ -41,7 +41,7 @@ type NativeHooksModule = {
 /** A variable specifier keeps the type checker out of the module's absence
  *  (red run on main): each test then fails on its own assertion. */
 async function nativeHooks(): Promise<NativeHooksModule | undefined> {
-  const spec = "../native-hooks-defaults.js"
+  const spec = "../config/native-hooks-defaults.js"
   try {
     return (await import(/* @vite-ignore */ spec)) as NativeHooksModule
   } catch {

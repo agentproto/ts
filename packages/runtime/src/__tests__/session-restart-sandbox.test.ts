@@ -40,10 +40,10 @@ import { defaultPreflightRegistry } from "../sandbox/preflight.js"
 import { forgetSandboxSpawnAuth, getSandboxSpawnAuth, recordSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
 
 const wsConfigState = vi.hoisted(() => ({
-  value: { version: 1, workspaces: [] } as import("../workspaces-config.js").WorkspacesConfig,
+  value: { version: 1, workspaces: [] } as import("../config/workspaces-config.js").WorkspacesConfig,
 }))
-vi.mock("../workspaces-config.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../workspaces-config.js")>()
+vi.mock("../config/workspaces-config.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../config/workspaces-config.js")>()
   return { ...actual, loadWorkspacesConfig: vi.fn(async () => wsConfigState.value) }
 })
 
@@ -1515,7 +1515,7 @@ describe("restartAgentSession keeps the spawn's auth on a sandboxed session (#30
   /** A host adapter that declares billing auth (as opencode/claude-code do), so
    *  the pre-fix restart re-derived an api-key mode from the echo. */
   async function setupAuth(
-    spawnAuth: { auth?: import("../spawn-defaults.js").DefaultsAdapterAuthConfig } | "none-recorded",
+    spawnAuth: { auth?: import("../config/spawn-defaults.js").DefaultsAdapterAuthConfig } | "none-recorded",
     withEcho = true,
   ) {
     receivedStarts.length = 0

@@ -14,7 +14,7 @@
  * in a JSON config.
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { z } from "zod"

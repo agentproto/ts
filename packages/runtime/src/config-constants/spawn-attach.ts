@@ -5,7 +5,7 @@
  * (which itself loads config). `spawn-attach.ts` re-exports them unchanged.
  */
 
-import type { SpawnAttachMode } from "../config.js"
+import type { SpawnAttachMode } from "../config/config.js"
 
 /** Env override for the attach policy. Highest-priority source, ahead of the
  *  `spawn.attach` config field: see `loadSpawnAttach`. */

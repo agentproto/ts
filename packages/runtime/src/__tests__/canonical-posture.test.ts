@@ -12,7 +12,7 @@ import {
   postureEnforcement,
   resolvePosture,
 } from "../canonical-posture.js"
-import type { CanonicalPosture, Posture } from "../session-config.js"
+import type { CanonicalPosture, Posture } from "../config/session-config.js"
 
 const mode = (id: string, name = id): SessionMode => ({ id, name })
 

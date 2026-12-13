@@ -27,7 +27,7 @@ import {
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
 import { restartAgentSession, tryRestartInPlace } from "../session-restart-core.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { Posture } from "../session-config.js"
+import type { Posture } from "../config/session-config.js"
 
 const mode = (id: string): SessionMode => ({ id, name: id })
 

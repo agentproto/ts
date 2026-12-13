@@ -33,9 +33,9 @@ import {
 } from "../proof-gate.js"
 import { createRuntimeEvents } from "../events.js"
 import { cdContractLine } from "../agents-md.js"
-import { configSet, registerConfigTools, type ConfigToolsDeps, type ConfigWriteCaller } from "../config-tools.js"
-import { loadConfig, saveConfig, type AgentprotoConfig } from "../config.js"
-import { validateConfig } from "../config-schema.js"
+import { configSet, registerConfigTools, type ConfigToolsDeps, type ConfigWriteCaller } from "../config/config-tools.js"
+import { loadConfig, saveConfig, type AgentprotoConfig } from "../config/config.js"
+import { validateConfig } from "../config/config-schema.js"
 import {
   attachSessionCredentialStore,
   clearSessionCredentials,
@@ -362,7 +362,7 @@ describe("identity enforce mode", () => {
   })
 
   it("T8 GET /identity reports claimOnlyByClass and what it enforces", async () => {
-    const { SESSION_TOKEN_ADAPTERS } = (await import("../identity-defaults.js")) as unknown as {
+    const { SESSION_TOKEN_ADAPTERS } = (await import("../config/identity-defaults.js")) as unknown as {
       SESSION_TOKEN_ADAPTERS?: ReadonlySet<string>
     }
     const f = await fixture()

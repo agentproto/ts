@@ -60,7 +60,7 @@ import {
   type TerminalQueryOptions,
 } from "./terminal-query-responder.js"
 import { extractCommandArgs, type ToolCallRecord } from "./tool-call-record.js"
-import { decideRule, loadHooksConfig } from "./hooks-config.js"
+import { decideRule, loadHooksConfig } from "./config/hooks-config.js"
 import { runShellGate } from "./supervisor.js"
 import { deriveSessionTitle, MAX_LENGTH as TITLE_MAX_LENGTH } from "./session-title.js"
 import { mintSlug, resolveSessionRef } from "./session-ref.js"
@@ -74,7 +74,7 @@ import type {
   EffortLevel,
   Posture,
   RouteSpec,
-} from "./session-config.js"
+} from "./config/session-config.js"
 import { getAuthProfile, type CostBudget } from "@agentproto/auth"
 import { profileAllowsModelId, profileModelAllowlistMessage } from "./accounts/profile-model-allowlist.js"
 import type { Grant } from "@agentproto/policy"

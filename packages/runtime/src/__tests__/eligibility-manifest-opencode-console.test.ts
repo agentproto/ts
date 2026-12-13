@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { AuthProfile } from "@agentproto/auth"
 import { eligibleProfilesForRoute, spawnEligibilityManifest } from "../eligibility-manifest.js"
 import { buildCatalogModels, type CatalogAdapterInput } from "../catalog-models.js"
-import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 
 const OPENCODE_LIKE: AdapterAuthDescriptor = { modelDerivedApiKey: true }
 const ZEN_MODEL = "opencode/nemotron-3-ultra-free"

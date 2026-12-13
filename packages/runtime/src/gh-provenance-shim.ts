@@ -132,7 +132,7 @@ export async function loadProvenanceWrapGh(
 // Lazy import to avoid a config.ts <-> here import cycle at module load, and to
 // keep this module importable by the tests without pulling the config reader.
 async function defaultLoadConfig(): Promise<{ provenance?: { wrapGh?: boolean } }> {
-  const { loadConfig } = await import("./config.js")
+  const { loadConfig } = await import("./config/config.js")
   return loadConfig()
 }
 

@@ -17,14 +17,14 @@
  */
 
 import { getModelProvider } from "@agentproto/model-catalog/llm"
-import { loadConfig } from "../config.js"
+import { loadConfig } from "../config/config.js"
 import { getProviderKey } from "./providers-store.js"
 import {
   resolveSpawnDefaults,
   resolveAuthSpec,
   AuthResolutionError,
   type AdapterAuthDescriptor,
-} from "../spawn-defaults.js"
+} from "../config/spawn-defaults.js"
 
 export async function isAgentCliAuthConfigured(
   slug: string,

@@ -22,7 +22,7 @@ import { createAppRegistry } from "../app-registry.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { resetAppDataPlan, setAppDataPlan } from "../app-data-plan.js"
 import { initDataRoot } from "../app-data-markers.js"
-import { isAppConfigPending, seedAppConfigExample } from "../app-config.js"
+import { isAppConfigPending, seedAppConfigExample } from "../config/app-config.js"
 
 let root: string
 beforeEach(async () => {

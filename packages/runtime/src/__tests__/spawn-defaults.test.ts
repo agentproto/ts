@@ -22,7 +22,7 @@ import {
   type AdapterAuthDescriptor,
   resolveDefaultContextProfile,
   forwardedSubaccountAuthInputs,
-} from "../spawn-defaults.js"
+} from "../config/spawn-defaults.js"
 
 // resolveSpawnDefaults now surfaces RAW auth material; with nothing
 // configured that's just `{ explicit: false }`.

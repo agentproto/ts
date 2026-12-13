@@ -48,13 +48,13 @@ import {
   MODEL_ALIASES,
 } from "@agentproto/model-catalog/llm"
 import { getAnthropicGatewayPreset } from "@agentproto/provider-presets"
-import { subscriptionSurfaceFor, type AdapterAuthDescriptor } from "./spawn-defaults.js"
+import { subscriptionSurfaceFor, type AdapterAuthDescriptor } from "./config/spawn-defaults.js"
 import { eligibleProfilesForRoute, spawnEligibilityManifest } from "./eligibility-manifest.js"
-import type { RouteSpec } from "./session-config.js"
+import type { RouteSpec } from "./config/session-config.js"
 import { WIDENING_ROUTES, normalizeRouterPrefixedId } from "./router-routes.js"
 import { profileAllowsModelId } from "./accounts/profile-model-allowlist.js"
 
-export type { RouteSpec } from "./session-config.js"
+export type { RouteSpec } from "./config/session-config.js"
 export { WIDENING_ROUTES } from "./router-routes.js"
 
 /**

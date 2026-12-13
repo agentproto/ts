@@ -5,7 +5,7 @@
  * (which itself loads config). `worktree-isolation.ts` re-exports them unchanged.
  */
 
-import type { SharedCheckoutPolicy, WorktreeIsolationMode } from "../config.js"
+import type { SharedCheckoutPolicy, WorktreeIsolationMode } from "../config/config.js"
 
 /** Env override for the isolation policy. Highest-priority source, ahead of
  *  the `worktrees.isolation` config field: see `loadWorktreeIsolation`. */

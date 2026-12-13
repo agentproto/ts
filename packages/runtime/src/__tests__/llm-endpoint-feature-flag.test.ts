@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { resolveEffectiveLlmEndpointFlag } from "../llm-endpoint-feature-flag.js"
+import { resolveEffectiveLlmEndpointFlag } from "../config/llm-endpoint-feature-flag.js"
 import { setLlmEndpointLink } from "../llm-endpoint-links-store.js"
 
 // Both `~/.agentproto/llm-endpoints.json` and `~/.agentproto/llm-endpoint-

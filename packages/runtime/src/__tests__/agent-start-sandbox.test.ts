@@ -23,7 +23,7 @@ import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, t
 import type { AgentAdapterResolver } from "../http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import type { OrchestratorScope } from "../orchestrator-gateway.js"
-import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 import { restartAgentSession } from "../session-restart-core.js"
 
 async function freePort(): Promise<number> {

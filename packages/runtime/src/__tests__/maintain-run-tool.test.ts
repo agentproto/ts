@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import type { AgentprotoConfig } from "../config.js"
+import type { AgentprotoConfig } from "../config/config.js"
 import { registerMaintainRunTools, runMaintainRun, type MaintainRunDeps } from "../maintain-run-tool.js"
 import { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "../app-tools.js"
 

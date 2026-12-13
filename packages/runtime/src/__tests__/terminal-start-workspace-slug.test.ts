@@ -19,7 +19,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import type { WorkspacesConfig } from "../workspaces-config.js"
+import type { WorkspacesConfig } from "../config/workspaces-config.js"
 
 /** Stubbed registry contents + failure toggle, controlled per test. */
 const wsState = vi.hoisted(() => ({
@@ -27,8 +27,8 @@ const wsState = vi.hoisted(() => ({
   throws: false,
 }))
 
-vi.mock("../workspaces-config.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../workspaces-config.js")>()
+vi.mock("../config/workspaces-config.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../config/workspaces-config.js")>()
   return {
     ...actual,
     // findWorkspaceByPath stays REAL — the longest-prefix rule under test.

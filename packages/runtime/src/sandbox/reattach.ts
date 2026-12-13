@@ -48,8 +48,8 @@ import {
   sandboxCheckpointOpts,
 } from "./delivery.js"
 import { resolveSharedBoxWorktreeTeardown } from "./workspace-remote.js"
-import { loadConfig } from "../config.js"
-import type { SpawnDefaultsConfig } from "../spawn-defaults.js"
+import { loadConfig } from "../config/config.js"
+import type { SpawnDefaultsConfig } from "../config/spawn-defaults.js"
 import { recordSandboxState } from "./ledger.js"
 import { resolveSandboxSecretFromBroker } from "../session-restart-core.js"
 import { sandboxConfigForReattach } from "./session-holder.js"

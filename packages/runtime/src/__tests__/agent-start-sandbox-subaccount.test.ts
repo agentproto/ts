@@ -34,7 +34,7 @@ import {
 } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
-import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 
 const profiles = vi.hoisted(() => ({ byId: {} as Record<string, import("@agentproto/auth").AuthProfile> }))
 vi.mock("@agentproto/auth", async importOriginal => {

@@ -17,7 +17,7 @@ import {
   validateRemoteBranch,
   validateRemoteUrl,
   type WorkspacesConfig,
-} from "../workspaces-config.js"
+} from "../config/workspaces-config.js"
 
 let dir: string
 let path: string

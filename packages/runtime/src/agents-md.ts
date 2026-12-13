@@ -29,7 +29,7 @@
 import { execFile } from "node:child_process"
 import { promises as fs } from "node:fs"
 import { dirname, join, resolve } from "node:path"
-import { loadConfig } from "./config.js"
+import { loadConfig } from "./config/config.js"
 import { DEFAULT_AGENTS_MD_INLINE_MAX_KB } from "./config-constants/agents-md.js"
 
 export type AgentsMdMode = "inline" | "pointer" | "absent"

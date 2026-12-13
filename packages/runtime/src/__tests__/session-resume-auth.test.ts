@@ -29,7 +29,7 @@ vi.mock("../accounts/providers-store.js", async importOriginal => {
 })
 
 import { resolveResumeAuth, RestartOverrideError } from "../session-restart-core.js"
-import { buildRouteAwareLaunchConfig } from "../launch-config.js"
+import { buildRouteAwareLaunchConfig } from "../config/launch-config.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type {
   AgentSessionLike,
@@ -37,8 +37,8 @@ import type {
   AgentSessionResumer,
   SessionDescriptor,
 } from "../sessions.js"
-import type { AdapterAuthDescriptor, DeclaredAdapterOption } from "../spawn-defaults.js"
-import { SubscriptionSourceError } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor, DeclaredAdapterOption } from "../config/spawn-defaults.js"
+import { SubscriptionSourceError } from "../config/spawn-defaults.js"
 import type { AuthProfile } from "@agentproto/auth"
 
 let acpCounter = 0
@@ -301,7 +301,7 @@ type CapturedStart = {
 function makeLazyResumeHook(
   authDescriptor: AdapterAuthDescriptor | undefined,
   deps: {
-    loadDefaultsConfig?: () => Promise<import("../spawn-defaults.js").SpawnDefaultsConfig | undefined>
+    loadDefaultsConfig?: () => Promise<import("../config/spawn-defaults.js").SpawnDefaultsConfig | undefined>
     defaultModel?: string
     declaredOptions?: readonly DeclaredAdapterOption[]
     routeSelection?: "free" | "derived-from-model"

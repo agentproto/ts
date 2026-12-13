@@ -1,4 +1,4 @@
-import { findWorkspaceByPath, loadWorkspacesConfigSync } from "./workspaces-config.js"
+import { findWorkspaceByPath, loadWorkspacesConfigSync } from "./config/workspaces-config.js"
 
 /** Reads the workspaces config once and returns a cwd to registered-workspace-slug lookup. Never throws. */
 export function createWorkspaceOfCwd(configPath?: string): (cwd: string) => string | undefined {

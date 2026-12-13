@@ -61,7 +61,7 @@ import { createGateway, type GatewayHandle } from "../index.js"
 import { bootSandboxAgentSession, spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 import { clearCredentialRelays, clearParentRelayGrants, revokeParentRelayGrantsForSession } from "../parent-relay.js"
 import { requestRelayedCredential } from "../accounts/credential-relay.js"
 

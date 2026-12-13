@@ -27,7 +27,7 @@ import {
   cloudRepoSpawnEnv,
   encodeCloudSessionMeta,
 } from "@agentproto/cloud-agent"
-import { workspaceRemotePort, type WorkspacesConfig } from "../workspaces-config.js"
+import { workspaceRemotePort, type WorkspacesConfig } from "../config/workspaces-config.js"
 
 const FAKE_TOKEN = "ghp_fake_cloud_token_0001"
 const REMOTE_URL = "https://github.com/acme/repo"
@@ -47,8 +47,8 @@ vi.mock("@agentproto/auth", async importOriginal => {
 const wsConfigState = vi.hoisted(() => ({
   value: { version: 1, workspaces: [] } as WorkspacesConfig,
 }))
-vi.mock("../workspaces-config.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../workspaces-config.js")>()
+vi.mock("../config/workspaces-config.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../config/workspaces-config.js")>()
   return { ...actual, loadWorkspacesConfig: vi.fn(async () => wsConfigState.value) }
 })
 

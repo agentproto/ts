@@ -21,8 +21,8 @@
  * than silently spawning unisolated.
  */
 
-import { loadConfig } from "./config.js"
-import type { SharedCheckoutPolicy, WorktreeIsolationMode } from "./config.js"
+import { loadConfig } from "./config/config.js"
+import type { SharedCheckoutPolicy, WorktreeIsolationMode } from "./config/config.js"
 import {
   DEFAULT_SHARED_CHECKOUT_POLICY,
   DEFAULT_WORKTREE_ISOLATION,

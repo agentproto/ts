@@ -5,7 +5,7 @@
  * (which itself loads config). `spawn-dedupe.ts` re-exports them unchanged.
  */
 
-import type { SpawnDedupeMode } from "../config.js"
+import type { SpawnDedupeMode } from "../config/config.js"
 
 /** Env override for the dedupe policy. Highest-priority source, ahead of
  *  the `spawn.dedupe` config field: see `loadSpawnDedupe`. */

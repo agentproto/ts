@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { validateConfig, validateConfigKeyValue } from "../config-schema.js"
+import { validateConfig, validateConfigKeyValue } from "../config/config-schema.js"
 import {
   isTrustedSender, normalizeTrustedSenders, resolveTrustedSenders, type TrustedSenderSession,
 } from "../desktop-trusted-senders.js"

@@ -22,7 +22,7 @@ vi.mock("node:os", async () => {
 })
 
 describe("loadOperatorRoutes", async () => {
-  const { loadOperatorRoutes } = await import("../routes-config.js")
+  const { loadOperatorRoutes } = await import("../config/routes-config.js")
 
   beforeEach(() => {
     tmpDir = mkdtempSync(join(tmpdir(), "agentproto-routes-"))

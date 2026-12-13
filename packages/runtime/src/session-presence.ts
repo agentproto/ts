@@ -9,7 +9,7 @@
  * unchanged. See `session-status.ts` for the state definitions.
  */
 
-import { loadConfig } from "./config.js"
+import { loadConfig } from "./config/config.js"
 import { ATTENTION_DELAY_ENV, DEFAULT_ATTENTION_DELAY_SEC } from "./session-status.js"
 
 export * from "./session-status.js"

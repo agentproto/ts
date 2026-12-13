@@ -4,14 +4,14 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { loadConfig } from "../config.js"
+import { loadConfig } from "../config/config.js"
 import {
   findConfigKey,
   validateConfig,
   validateConfigKeyType,
-} from "../config-schema.js"
+} from "../config/config-schema.js"
 
-vi.mock("../config.js", () => ({ loadConfig: vi.fn() }))
+vi.mock("../config/config.js", () => ({ loadConfig: vi.fn() }))
 
 import { readClerkReactionOwnedWorkspaces } from "../action-hooks/clerk-reaction.js"
 

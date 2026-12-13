@@ -15,7 +15,7 @@ import {
   validateConfigKeyValue,
   CONFIG_KEYS,
   CONFIG_KEYS_NOT_EXPOSED,
-} from "../config-schema.js"
+} from "../config/config-schema.js"
 
 describe("agentprotoConfigSchema", () => {
   it("accepts a realistic full config", () => {

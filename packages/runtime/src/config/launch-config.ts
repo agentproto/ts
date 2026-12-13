@@ -14,7 +14,7 @@
  * endpoint URL.
  */
 
-import { normalizeModelForWire } from "./model-wire.js"
+import { normalizeModelForWire } from "../model-wire.js"
 import type { RouteSpec } from "./session-config.js"
 import {
   normalizeSkillsOption,

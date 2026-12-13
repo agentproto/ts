@@ -23,8 +23,8 @@ import {
   modelIdPrefixProvider,
   subscriptionSurfaceFor,
   type AdapterAuthDescriptor,
-} from "./spawn-defaults.js"
-import type { RouteSpec } from "./session-config.js"
+} from "./config/spawn-defaults.js"
+import type { RouteSpec } from "./config/session-config.js"
 
 function directAuthMethods(
   descriptor: AdapterAuthDescriptor | undefined,

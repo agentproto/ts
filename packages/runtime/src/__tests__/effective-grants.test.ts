@@ -5,7 +5,7 @@ import {
   resolveOperatorDelegates,
   type EffectiveGrantsInput,
 } from "../effective-grants.js"
-import { DEFAULT_MESSAGING_DEFAULTS } from "../messaging-defaults.js"
+import { DEFAULT_MESSAGING_DEFAULTS } from "../config/messaging-defaults.js"
 
 const DEFAULTS: EffectiveGrantsInput["messaging"] = {
   allowSiblings: DEFAULT_MESSAGING_DEFAULTS.allowSiblings,

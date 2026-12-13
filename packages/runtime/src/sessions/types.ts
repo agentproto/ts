@@ -13,7 +13,7 @@ import type {
 } from "@agentproto/acp"
 import type { AgentManifestRefError } from "../spawn-agent-manifest.js"
 import type { AgentStreamEvent } from "../session-stream-event.js"
-import type { AuthMethod, ContextProfile, EffortLevel, Posture, RouteSpec } from "../session-config.js"
+import type { AuthMethod, ContextProfile, EffortLevel, Posture, RouteSpec } from "../config/session-config.js"
 import type { ChildProcess } from "node:child_process"
 import type { ClerkHookConfig } from "@agentproto/clerk"
 import type { CostBudget } from "@agentproto/auth"

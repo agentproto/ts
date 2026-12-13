@@ -23,9 +23,9 @@ import {
   unknownModelRoleIds,
 } from "../model-roles.js"
 import { modelRoles, registerModelRolesTools } from "../model-roles-tools.js"
-import { configGet, configSet, type ConfigToolsDeps } from "../config-tools.js"
-import { getConfigKey, loadConfig, saveConfig, setConfigKey, type AgentprotoConfig } from "../config.js"
-import { findConfigKey, validateConfig } from "../config-schema.js"
+import { configGet, configSet, type ConfigToolsDeps } from "../config/config-tools.js"
+import { getConfigKey, loadConfig, saveConfig, setConfigKey, type AgentprotoConfig } from "../config/config.js"
+import { findConfigKey, validateConfig } from "../config/config-schema.js"
 import { createRuntimeEvents } from "../events.js"
 
 describe("resolveModelRole precedence", () => {

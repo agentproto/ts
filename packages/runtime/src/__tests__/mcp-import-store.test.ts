@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { parseMcpServerEntry } from "../mcp/discovery.js"
 import { resolveImportConnection } from "../mcp/import-resolve.js"
-import * as workspacesConfig from "../workspaces-config.js"
+import * as workspacesConfig from "../config/workspaces-config.js"
 import { loadImportedMcps, saveImportedMcps, sessionsUsingMcpImport, type ImportedMcpEntry } from "../mcp/imports.js"
 
 const entry: ImportedMcpEntry = {

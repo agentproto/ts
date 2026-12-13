@@ -21,7 +21,7 @@ import { registerMessageTools } from "../message-tools.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 import { renderSessionMessages, type SessionMessage } from "../session-message.js"
 import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"
-import { agentprotoConfigSchema } from "../config-schema.js"
+import { agentprotoConfigSchema } from "../config/config-schema.js"
 
 function fakeAgentSession(): AgentSessionLike {
   return {

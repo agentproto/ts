@@ -10,7 +10,7 @@ import { join } from "node:path"
 import { createAppRegistry, type InstalledApp } from "./app-registry.js"
 import { performInstall } from "./app-tools.js"
 import { setAppDataPlan, configuredAppStateRoot } from "./app-data-plan.js"
-import { loadConfig } from "./config.js"
+import { loadConfig } from "./config/config.js"
 
 export const defaultAppsJsonPath = (): string => join(agentprotoHome(), "apps.json")
 

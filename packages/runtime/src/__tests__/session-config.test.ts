@@ -10,7 +10,7 @@ import {
   type DeclaredAdapterMode,
   type Posture,
   type SessionConfig,
-} from "../session-config.js"
+} from "../config/session-config.js"
 
 // A LEGACY (pre-migration) claude-code `modes[]`, still carrying the old
 // posture/route kind tags. As of the SPEC §3.4a route/posture extraction the

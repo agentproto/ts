@@ -515,7 +515,7 @@ function inferValueType(row) {
 // (config-schema.ts) - deriveValueType's enum-from-union heuristic requires
 // EVERY literal to be a string, and false isn't one, so this one specific
 // key comes back "unknown" rather than "enum" (verified against
-// packages/runtime/src/config-tools.ts's deriveValueType). A checkbox whose
+// packages/runtime/src/config/config-tools.ts's deriveValueType). A checkbox whose
 // two states are not plain true/false is still the right control for it, so
 // it keeps its own tiny special case rather than a general boolean-like-enum
 // mechanism nothing else needs.

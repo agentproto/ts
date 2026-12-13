@@ -25,18 +25,18 @@
  * here; credentials stay in credentials.json (mode 0600).
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { promises as fs } from "node:fs"
 import { createHash } from "node:crypto"
 import { dirname, join } from "node:path"
 import type { SpawnDefaultsConfig } from "./spawn-defaults.js"
-import { adapterDeprecation } from "./harness-alias.js"
-import type { ModelRolesConfig } from "./model-roles.js"
-import type { FollowTriageInput } from "./follow-triage.js"
+import { adapterDeprecation } from "../harness-alias.js"
+import type { ModelRolesConfig } from "../model-roles.js"
+import type { FollowTriageInput } from "../follow-triage.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
 import type { ReachRouteEntry } from "@agentproto/reach"
-import type { FollowupsConfig } from "./followups/config.js"
-export type { FollowupsConfig, FollowupsLauncherConfig } from "./followups/config.js"
+import type { FollowupsConfig } from "../followups/config.js"
+export type { FollowupsConfig, FollowupsLauncherConfig } from "../followups/config.js"
 import type { SentinelRoute, SentinelRoutingMode } from "@agentproto/sentinel"
 import { validateConfig } from "./config-schema.js"
 

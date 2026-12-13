@@ -7,7 +7,7 @@
 
 import { APPROVAL_CHANNEL as TELEGRAM_CHANNEL } from "@agentproto/reach-telegram"
 
-import type { ApprovalsConfig } from "../config.js"
+import type { ApprovalsConfig } from "../config/config.js"
 import { NATIVE_ACTIONS_FORM, WEBVIEW_FORM, type ApprovalSurfaceRegistration } from "../approvals/registry.js"
 import type { ApprovalSurfaceContribution, ApprovalSurfaceContributor } from "../approvals/surfaces.js"
 

@@ -57,8 +57,8 @@ import {
   getActiveWorkspace,
   type WorkspaceRemote,
   workspaceRemotePort,
-} from "./workspaces-config.js"
-import { loadConfig } from "./config.js"
+} from "./config/workspaces-config.js"
+import { loadConfig } from "./config/config.js"
 import { recordSandboxSpawnAuth } from "./sandbox/spawn-auth.js"
 import { resolveSpawnAuthIntent } from "./accounts/spawn-auth-intent.js"
 import { resolveWorktreeIdentity } from "./worktree-identity.js"
@@ -83,7 +83,7 @@ import {
   type AdapterAuthDescriptor,
   type CredentialSource,
   forwardedSubaccountAuthInputs,
-} from "./spawn-defaults.js"
+} from "./config/spawn-defaults.js"
 import { effectiveBundles, loadBundles, type BundlesFile } from "./bundles.js"
 import { loadImportedMcps, type ImportedMcpsConfig } from "./mcp/imports.js"
 import {
@@ -95,7 +95,7 @@ import {
 import {
   buildRouteAwareLaunchConfig,
   type RouteAwareLaunchConfig,
-} from "./launch-config.js"
+} from "./config/launch-config.js"
 import { eligibleProfilesForRoute, spawnEligibilityManifest } from "./eligibility-manifest.js"
 import { profileAllowsModelId, profileModelAllowlistMessage } from "./accounts/profile-model-allowlist.js"
 import { modelApplyMismatch, modelApplyWarning } from "./model-apply-mismatch.js"
@@ -172,8 +172,8 @@ import {
   type CostBudget,
   type SubaccountPin,
 } from "@agentproto/auth"
-import type { Posture, RouteSpec, ContextProfile, EffortLevel } from "./session-config.js"
-import { legacyModePosture } from "./session-config.js"
+import type { Posture, RouteSpec, ContextProfile, EffortLevel } from "./config/session-config.js"
+import { legacyModePosture } from "./config/session-config.js"
 import {
   describeBandLayers,
   layerContextSettings,
@@ -465,8 +465,8 @@ import {
   sessionTokenModeOf,
   sessionTokensMinted,
   type SessionTokenMode,
-} from "./identity-defaults.js"
-import { preCompactCommandFor } from "./native-hooks-defaults.js"
+} from "./config/identity-defaults.js"
+import { preCompactCommandFor } from "./config/native-hooks-defaults.js"
 import { permissionAllowFor } from "./permission-grants.js"
 import type { MemoryScope, MemoryStore } from "@agentproto/memory"
 import type { Grant } from "@agentproto/policy"

@@ -140,8 +140,8 @@ import {
   resolveShellGateExec,
 } from "./command-allowlist.js"
 import { resolveAccessProfileAuth } from "./session-spawn.js"
-import type { RouteSpec } from "./session-config.js"
-import type { ResolvedAuthSpec } from "./spawn-defaults.js"
+import type { RouteSpec } from "./config/session-config.js"
+import type { ResolvedAuthSpec } from "./config/spawn-defaults.js"
 import { stripAnsi } from "./agent-tools.js"
 
 // ── Public types ─────────────────────────────────────────────────────

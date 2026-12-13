@@ -62,7 +62,7 @@ import type {
 import type { Grant } from "@agentproto/policy"
 import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
 import type { MessageFilter, SessionMessage } from "../session-message.js"
-import type { Posture } from "../session-config.js"
+import type { Posture } from "../config/session-config.js"
 import type { PrFooterState } from "../pr-provenance-stamp.js"
 import type { SandboxDeliveryRecord, SandboxDeliveryTarget } from "../sandbox/delivery.js"
 import type { SessionBackgroundTask } from "../background-task-wake.js"

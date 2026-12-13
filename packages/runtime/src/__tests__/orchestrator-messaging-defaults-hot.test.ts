@@ -22,8 +22,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 
 const config = vi.hoisted(() => ({ value: {} as { defaults?: unknown } }))
-vi.mock("../config.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../config.js")>()
+vi.mock("../config/config.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../config/config.js")>()
   return { ...actual, loadConfig: vi.fn(async () => config.value) }
 })
 

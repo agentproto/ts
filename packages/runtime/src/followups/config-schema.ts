@@ -6,7 +6,7 @@
 
 import { z } from "zod"
 
-import type { ConfigKeyEntry } from "../config-schema.js"
+import type { ConfigKeyEntry } from "../config/config-schema.js"
 import type { FollowupsConfig } from "./config.js"
 
 export const followupsLauncherSchema = z.discriminatedUnion("type", [

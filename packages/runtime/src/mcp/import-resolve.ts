@@ -29,7 +29,7 @@ import {
   type ImportedMcpEntry,
   type ImportedMcpOrigin,
 } from "./imports.js"
-import { loadWorkspacesConfig } from "../workspaces-config.js"
+import { loadWorkspacesConfig } from "../config/workspaces-config.js"
 
 export interface ResolvedImportConnection {
   config: McpConnectionConfig

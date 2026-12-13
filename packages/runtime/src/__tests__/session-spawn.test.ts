@@ -29,10 +29,10 @@ vi.mock("../accounts/providers-store.js", async (importOriginal) => {
 // `findWorkspaceByPath` / `getActiveWorkspace` stay real (pure lookups over
 // whatever `wsConfigState.value` holds).
 const wsConfigState = vi.hoisted(() => ({
-  value: { version: 1, workspaces: [] } as import("../workspaces-config.js").WorkspacesConfig,
+  value: { version: 1, workspaces: [] } as import("../config/workspaces-config.js").WorkspacesConfig,
 }))
-vi.mock("../workspaces-config.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../workspaces-config.js")>()
+vi.mock("../config/workspaces-config.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../config/workspaces-config.js")>()
   return { ...actual, loadWorkspacesConfig: vi.fn(async () => wsConfigState.value) }
 })
 
@@ -127,8 +127,8 @@ import {
   unregisterSubaccountProvider,
   type AuthProfile,
 } from "@agentproto/auth"
-import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
-import { SubscriptionSourceError } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
+import { SubscriptionSourceError } from "../config/spawn-defaults.js"
 import { EXECUTOR_ROLE, SUPERVISOR_ROLE } from "../role.js"
 import { delegationReport, resetDelegationObservations } from "../delegation-gate.js"
 import { profileReport, resetProfileObservations } from "../accounts/profile-gate.js"
