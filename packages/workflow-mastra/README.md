@@ -117,6 +117,30 @@ can import and reuse. Re-implementing that resolution grammar here, separate
 from the canonical implementation, would silently drift from it rather than
 run the identical gate a daemon run would.
 
+### What is refused (named error)
+
+Every case below fails eagerly, before any Mastra primitive is built, with a
+`WorkflowProjectionError` (exported from this package; its `name` is the stable
+`"WorkflowProjectionError"`). The message names the exact step id, its kind and
+the reason. Nothing is silently dropped.
+
+| Case | Why |
+|---|---|
+| `gate`, anywhere (top level or nested) | the runtime's gate executor and its `$…` ref resolution are private, so re-implementing them here would drift from the canonical gate; see [Gate](#gate) |
+| `pipeline`, anywhere | a `workflow-runtime`-only fan-out kind with no clean Mastra target; never downgraded to `map` semantics it does not have |
+| `suspend` or `approval` nested inside `branch` / `parallel` / `loop` / `map` / `group` | no per-step Mastra suspend boundary exists inside an enclosing opaque step |
+
+A top-level `suspend` or `approval` (a direct child of the workflow) is NOT in
+this list: it projects to native Mastra suspend/resume, see
+[Suspend and approval](#suspend-and-approval).
+
+The package's integration test
+(`src/__tests__/integration.reference-workflow.test.ts`) drives one shared
+reference workflow from `@agentproto/workflow-runtime`'s test fixtures through
+both halves of this contract: it runs the tool, agent, approval and suspend
+steps with deterministic fakes, and asserts the named error for `gate`,
+`pipeline` and a nested `suspend`/`approval`.
+
 ## Known limitations
 
 - Composite step bodies (`branch`/`map`/`loop`/`group`) run through a small
