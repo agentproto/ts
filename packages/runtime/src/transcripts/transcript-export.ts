@@ -23,17 +23,17 @@
  * model so every source produces identical rendering logic.
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { createReadStream, existsSync, promises as fs, type Dirent } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
-import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
-import { HANDOFF_PROMPT_OPENER, HANDOFF_PROMPT_SOURCE } from "./handoff-markers.js"
-import { formatToolCall } from "./tool-presenter.js"
+import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
+import { HANDOFF_PROMPT_OPENER, HANDOFF_PROMPT_SOURCE } from "../handoff-markers.js"
+import { formatToolCall } from "../tool-presenter.js"
 import { sessionEventsPath } from "./transcript-writer.js"
-import { claudeCodeProjectDir } from "./conversation-store.js"
-import type { ConversationCandidate } from "./conversation-store.js"
+import { claudeCodeProjectDir } from "../conversations/conversation-store.js"
+import type { ConversationCandidate } from "../conversations/conversation-store.js"
 import {
   TranscriptTextBudget,
   TranscriptTooLargeError,

@@ -15,7 +15,7 @@ import * as vscode from "vscode"
 
 import type { AdapterInfo, AuthProfileSummary, HarnessCapabilities } from "../client/types.js"
 import type { DaemonClient } from "../client/daemonClient.js"
-import { NATIVE_LAUNCH_ARGV } from "../../../runtime/src/conversation-store.js"
+import { NATIVE_LAUNCH_ARGV } from "../../../runtime/src/conversations/conversation-store.js"
 import type { HarnessNode } from "../views/harnessesTree.logic.js"
 import type { HarnessesTreeProvider } from "../views/harnessesTree.js"
 import { makeAdaptersErrorWarner } from "../views/adaptersError.js"

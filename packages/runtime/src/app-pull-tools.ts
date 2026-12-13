@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs"
 import type { SessionsRegistry } from "./sessions/types.js"
 import { archivedInclusiveRegistry, sessionRefSchema, resolveSessionRef } from "./session-ref.js"
 import { buildSessionTree, groupNoiseRoots } from "./session-tools.js"
-import { sessionEventsPath } from "./transcript-writer.js"
+import { sessionEventsPath } from "./transcripts/transcript-writer.js"
 
 export interface RegisterAppPullToolsOptions {
   registry: SessionsRegistry

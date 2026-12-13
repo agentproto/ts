@@ -12,7 +12,7 @@ import {
 } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { buildSessionTree } from "../session-tools.js"
-import { sessionTranscriptDir } from "../transcript-writer.js"
+import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 import {
   CONTEXT_CONTINUITY_DEFAULTS,
   type ResolvedContextContinuityPolicy,

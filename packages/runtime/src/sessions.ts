@@ -44,7 +44,7 @@ import {
   CONVERSATION_STORES,
   conversationTerminalSlugFor,
   isConversationTerminal,
-} from "./conversation-store.js"
+} from "./conversations/conversation-store.js"
 import { readCommandLogEntry, writeCommandLogEntry } from "./command-log.js"
 import { readSandboxLedger } from "./sandbox/ledger.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "./tool-call-log.js"
@@ -132,7 +132,7 @@ import {
   type SessionObserver,
 } from "./session-observer.js"
 import { artifactMarkerLines, formatToolCall, formatToolResult } from "./tool-presenter.js"
-import { createTranscriptWriter, sessionEventsPath } from "./transcript-writer.js"
+import { createTranscriptWriter, sessionEventsPath } from "./transcripts/transcript-writer.js"
 import { isReviewOrWorkflowSession } from "./session-list-filters.js"
 import {
   runSessionRetentionPass,
@@ -159,7 +159,7 @@ import {
   appendConversationRecord,
   resolveNativeLink,
   type ConversationIndexRecord,
-} from "./conversation-index.js"
+} from "./conversations/conversation-index.js"
 import {
   BUCKETS_ROOT,
   bucketSessionsFile,
@@ -175,7 +175,7 @@ import {
 import {
   createTerminalTranscriptWriter,
   readTerminalLogTail,
-} from "./terminal-transcript-writer.js"
+} from "./transcripts/terminal-transcript-writer.js"
 import {
   deriveSessionUsage,
   pricingResolverFor,

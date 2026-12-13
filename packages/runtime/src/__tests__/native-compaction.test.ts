@@ -32,7 +32,7 @@ import {
   CONTEXT_CONTINUITY_DEFAULTS,
   type ResolvedContextContinuityPolicy,
 } from "../context-continuity.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import { createRuntimeEvents } from "../events.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
@@ -49,7 +49,7 @@ import {
   type SessionsRegistry,
 } from "../sessions.js"
 import { registerSessionTools } from "../session-tools.js"
-import { setDefaultSessionsBaseDir } from "../transcript-writer.js"
+import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 
 const EVENT = "agentproto:context-compacted"
 

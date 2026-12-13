@@ -11,7 +11,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { registerDesktopConversationCreateTool } from "../desktop-conversations.js"
+import { registerDesktopConversationCreateTool } from "../conversations/desktop-conversations.js"
 import { registerMessageTools } from "../message-tools.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 

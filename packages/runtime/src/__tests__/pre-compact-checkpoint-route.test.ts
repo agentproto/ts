@@ -15,7 +15,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import { createRuntimeEvents } from "../events.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
@@ -29,7 +29,7 @@ import {
   type AgentStreamEvent,
   type SessionDescriptor,
 } from "../sessions.js"
-import { setDefaultSessionsBaseDir } from "../transcript-writer.js"
+import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

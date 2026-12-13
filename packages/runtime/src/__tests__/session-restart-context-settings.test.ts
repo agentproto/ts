@@ -15,7 +15,7 @@ import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createRuntimeEvents } from "../events.js"
 import { resolveContextContinuityPolicy } from "../context-continuity.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 const TOKEN = "restart-context-settings-token"

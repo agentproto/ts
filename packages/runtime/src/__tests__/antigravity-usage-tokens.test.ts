@@ -13,7 +13,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { sessionEventsPath } from "../transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { rollupUsage, type UsageSnapshotRecord } from "../accounts/usage-rollup.js"
 
 const MODEL = "gemini-4-neon"

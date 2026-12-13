@@ -7,7 +7,7 @@
 import type { AgentsMdMode } from "./agents-md.js"
 import type { SessionBackgroundTask } from "./background-task-wake.js"
 import type { ContextSizeSource } from "./context-window.js"
-import { isConversationTerminal } from "./conversation-store.js"
+import { isConversationTerminal } from "./conversations/conversation-store.js"
 import type { SessionAppServeInfo } from "./sandbox/app-serve.js"
 import type { SessionActivitySummary } from "./session-activity.js"
 import type { SessionAwaitingQuestion } from "./session-event-bus.js"

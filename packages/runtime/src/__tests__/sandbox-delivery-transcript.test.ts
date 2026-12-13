@@ -24,7 +24,7 @@ vi.mock("node:fs", async importOriginal => {
 })
 
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import { sessionEventsPath } from "../transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import type { SandboxDeliveryRecord } from "../sandbox/delivery.js"
 
 const record: SandboxDeliveryRecord = {

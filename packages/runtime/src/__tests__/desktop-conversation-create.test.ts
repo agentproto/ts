@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createCodexConversation, registerDesktopConversationCreateTool } from "../desktop-conversations.js"
+import { createCodexConversation, registerDesktopConversationCreateTool } from "../conversations/desktop-conversations.js"
 
 let root: string
 beforeEach(async () => {

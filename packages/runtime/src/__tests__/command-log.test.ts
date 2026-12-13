@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { sessionEventsPath } from "../transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { readCommandLogEntry, writeCommandLogEntry, type CommandLogEntry } from "../command-log.js"
 
 function fakeEntry(overrides: Partial<CommandLogEntry> = {}): CommandLogEntry {

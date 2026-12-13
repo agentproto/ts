@@ -12,18 +12,18 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
-import { sessionRefSchema } from "./session-ref.js"
+import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
+import { sessionRefSchema } from "../session-ref.js"
 import { CONVERSATION_STORES, type ConversationCandidate } from "./conversation-store.js"
-import { coldRestartMissing, coldSessionDescriptor, coldSessionIndexEntry } from "./session-cold-list.js"
+import { coldRestartMissing, coldSessionDescriptor, coldSessionIndexEntry } from "../session-cold-list.js"
 import { locateConversationBySessionId } from "./conversation-index.js"
-import { BUCKETS_ROOT, listBuckets } from "./workspace-buckets.js"
+import { BUCKETS_ROOT, listBuckets } from "../workspace-buckets.js"
 import {
   exportDaemonEventsSession,
   renderMarkdown,
   renderJson,
   type ExportedSession,
-} from "./transcript-export.js"
+} from "../transcripts/transcript-export.js"
 
 /** Binary (argv[0] basename) → `CONVERSATION_STORES` key. Only needed for
  *  PTY sessions with no `adapterSlug` recorded — an agent-cli session's

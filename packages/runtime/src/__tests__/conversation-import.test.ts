@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { listImportCandidates } from "../conversation-import.js"
-import type { ConversationStore } from "../conversation-store.js"
+import { listImportCandidates } from "../conversations/conversation-import.js"
+import type { ConversationStore } from "../conversations/conversation-store.js"
 
 /** A store whose discover returns a fixed set for any cwd, with a native argv. */
 function reattachable(slug: string, byCwd: Record<string, { conversationId: string; startedAt?: string; lastActivityAt?: string; preview?: string }[]>): ConversationStore {

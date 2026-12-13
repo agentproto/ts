@@ -110,8 +110,8 @@ export type { ExportSessionOps } from "./agent-tools.js"
  * (e.g. index.ts, which registers `agent_export` from this module too)
  * have one import site for both. The canonical definition lives there.
  */
-export { registerConversationReadTool, readConversation } from "./conversation-read.js"
-export type { ConversationReadOps, ConversationReadInput, ConversationReadResult } from "./conversation-read.js"
+export { registerConversationReadTool, readConversation } from "./conversations/conversation-read.js"
+export type { ConversationReadOps, ConversationReadInput, ConversationReadResult } from "./conversations/conversation-read.js"
 /**
  * Re-exported from conversation-locate-tool.ts so index.ts has one import
  * site with the other conversation tools. Canonical definition lives there.
@@ -119,11 +119,11 @@ export type { ConversationReadOps, ConversationReadInput, ConversationReadResult
 export {
   registerConversationLocateTool,
   locateConversation,
-} from "./conversation-locate-tool.js"
+} from "./conversations/conversation-locate-tool.js"
 export type {
   ConversationLocateInput,
   ConversationLocateResult,
-} from "./conversation-locate-tool.js"
+} from "./conversations/conversation-locate-tool.js"
 
 /**
  * Re-exported from conversation-export.ts so callers of session-tools.ts
@@ -134,10 +134,10 @@ export {
   registerConversationExportTool,
   exportConversation,
   writeToNativeStore,
-} from "./conversation-export.js"
+} from "./conversations/conversation-export.js"
 export type {
   ConversationExportOps,
   ConversationExportInput,
   ConversationExportResult,
   ConversationExportTarget,
-} from "./conversation-export.js"
+} from "./conversations/conversation-export.js"

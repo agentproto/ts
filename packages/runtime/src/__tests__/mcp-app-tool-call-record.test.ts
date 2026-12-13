@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { mkdtemp, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createTranscriptWriter, sessionEventsPath } from "../transcript-writer.js"
+import { createTranscriptWriter, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { createSessionsRegistry } from "../sessions.js"
 
 async function readRecords(path: string): Promise<Array<Record<string, unknown>>> {

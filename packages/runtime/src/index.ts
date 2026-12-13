@@ -19,7 +19,7 @@ import { agentprotoHome } from "./agentproto-home.js"
 import { withCommandGuardEnv } from "./command-guard-shim.js"
 import { createLivenessTickGuard } from "./liveness-tick-guard.js"
 import { heapLogIntervalFromEnv, startHeapMonitor, writeHeapSnapshotGuarded } from "./heap-diagnostics.js"
-import { eventsIndexCacheSize } from "./events-jsonl-reader.js"
+import { eventsIndexCacheSize } from "./transcripts/events-jsonl-reader.js"
 import { sweepSessionBrowser } from "./browser/mount.js"
 import {
   installSecretSessionProvider,
@@ -38,7 +38,7 @@ import type { DoctypeSpec } from "@agentproto/manifest"
 import { writeRuntimeMeta } from "./agentproto-dir.js"
 import { makeCwdAnchor, registerCommandTools } from "./command-tools.js"
 import { isCommandAllowed, loadAllowlistEntries } from "./command-allowlist.js"
-import { fileConversationStore } from "./conversations.js"
+import { fileConversationStore } from "./conversations/conversations.js"
 import { createRuntimeEvents } from "./events.js"
 import { callerScopes } from "./caller-scope.js"
 import { registerFsTools } from "./fs-tools.js"
@@ -50,7 +50,7 @@ import {
   registerConversationExportTool,
 } from "./session-tools.js"
 import { registerCreateAgentTool } from "./create-agent-tool.js"
-import { registerDesktopConversationListTool, registerDesktopConversationReadTool, registerDesktopConversationCreateTool } from "./desktop-conversations.js"
+import { registerDesktopConversationListTool, registerDesktopConversationReadTool, registerDesktopConversationCreateTool } from "./conversations/desktop-conversations.js"
 import { registerCreateToolTools } from "./create-tool-tool.js"
 import { collectSubtree } from "./agent-tools.js"
 import { registerBrainTools } from "./memory/brain-tools.js"
@@ -230,7 +230,7 @@ import type { AnonymousMessageApprovalDetail } from "./message-tools.js"
 import { resolveTaskDefaults } from "./config/task-defaults.js"
 import { appToolTimeoutResolver } from "./app-tool-timeout.js"
 import { createAppEventRouter } from "./app-events.js"
-import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcript-writer.js"
+import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
 import { readLastAssistantTextSync } from "./session-outcome.js"
 import { backfillSessionIndexesAsync } from "./session-index.js"
 import {
@@ -362,9 +362,9 @@ import { createJurorHost } from "./jury-juror-host.js"
 import { createJuryRunner, defaultJuryStateDir } from "./jury-runner.js"
 import { loadJuriesFile, DEFAULT_MAX_CONCURRENT_PER_PROFILE } from "./config/jury-config.js"
 import { registerJuryTools } from "./jury-tools.js"
-import { createSeatHost } from "./conversation-seat-host.js"
-import { createConversationRunner, defaultConversationStateDir } from "./conversation-runner.js"
-import { registerConversationTools } from "./conversation-tools.js"
+import { createSeatHost } from "./conversations/conversation-seat-host.js"
+import { createConversationRunner, defaultConversationStateDir } from "./conversations/conversation-runner.js"
+import { registerConversationTools } from "./conversations/conversation-tools.js"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { withDeferredTools } from "./deferred-tools.js"
 export { resolveDeferredToolsGatewayOption, type DeferredToolsConfig } from "./deferred-tools.js"
@@ -732,9 +732,9 @@ export { registerJuryTools, juryRunView } from "./jury-tools.js"
 export { createJuryRunner, createFileJournal, defaultJuryStateDir } from "./jury-runner.js"
 export type { JuryRun, JuryRunner, JuryRunnerDeps, JuryRunStatus, StartJuryInput } from "./jury-runner.js"
 export { createJurorHost, jurorOpenRouterViolation, KeyedSemaphore } from "./jury-juror-host.js"
-export { createSeatHost, seatOpenRouterViolation, isClaudeSeat, writeSeatPackage } from "./conversation-seat-host.js"
-export type { SeatHost, SeatHostDeps, RunSeatPort, SeatCall, SeatReply, SeatSpec, SeatPackage, SeatRunOptions } from "./conversation-seat-host.js"
-export { createConversationRunner, createFloorRule, defaultConversationStateDir } from "./conversation-runner.js"
+export { createSeatHost, seatOpenRouterViolation, isClaudeSeat, writeSeatPackage } from "./conversations/conversation-seat-host.js"
+export type { SeatHost, SeatHostDeps, RunSeatPort, SeatCall, SeatReply, SeatSpec, SeatPackage, SeatRunOptions } from "./conversations/conversation-seat-host.js"
+export { createConversationRunner, createFloorRule, defaultConversationStateDir } from "./conversations/conversation-runner.js"
 export type {
   ConversationRun,
   ConversationRunner,
@@ -743,8 +743,8 @@ export type {
   ConversationTurnInput,
   NamedFloorRule,
   StartConversationInput,
-} from "./conversation-runner.js"
-export { registerConversationTools, conversationRunView } from "./conversation-tools.js"
+} from "./conversations/conversation-runner.js"
+export { registerConversationTools, conversationRunView } from "./conversations/conversation-tools.js"
 export type { JurorHost, JurorHostDeps, RunJurorPort } from "./jury-juror-host.js"
 export { defaultJuriesPath, loadJuriesFile, parseJuriesFile, resolveJuryRequest, JuryConfigError } from "./config/jury-config.js"
 export type { JuriesFile } from "./config/jury-config.js"
@@ -1012,7 +1012,7 @@ export {
   type SessionListFilterInput,
 } from "./session-list-filters.js"
 export { createAppEventRouter, APP_EVENT_NOTIFICATION_METHOD } from "./app-events.js"
-export { defaultTranscriptBaseDir, sessionEventsPath, sessionTranscriptDir, setDefaultSessionsBaseDir } from "./transcript-writer.js"
+export { defaultTranscriptBaseDir, sessionEventsPath, sessionTranscriptDir, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
 export {
   INDEX_DEFAULT_LIMIT,
   INDEX_MAX_OUTPUT,
@@ -1378,7 +1378,7 @@ import { DELEGATION_TOOL_NAMES } from "./role.js"
 import { runGh, startGhReconciler } from "./gh-runner.js"
 import "./sentinel-platform.js"
 
-export type { ConversationStore, ConversationMeta, ConversationTurn } from "./conversations.js"
+export type { ConversationStore, ConversationMeta, ConversationTurn } from "./conversations/conversations.js"
 export type { HeartbeatRunner, BuildHeartbeatAgent, HeartbeatAgent } from "./heartbeat.js"
 export type { RuntimeEvent, RuntimeEvents } from "./events.js"
 export type { WorkspaceFs } from "./workspace-fs.js"
@@ -1698,7 +1698,7 @@ export {
   type LocatedConversation,
   type LocatedConversationByPath,
   type ResolveNativeLinkInput,
-} from "./conversation-index.js"
+} from "./conversations/conversation-index.js"
 export {
   sweepStaleRuntimeMetas,
   unlinkRuntimeMeta,
@@ -1711,8 +1711,8 @@ export {
   unlinkDaemonRegistryEntry,
   type RuntimeMeta,
 } from "./agentproto-dir.js"
-export { fileConversationStore } from "./conversations.js"
-export { claudeProjectSlug } from "./conversation-store.js"
+export { fileConversationStore } from "./conversations/conversations.js"
+export { claudeProjectSlug } from "./conversations/conversation-store.js"
 export {
   loadProviders,
   setProviderKey,
@@ -7164,7 +7164,7 @@ const noopBuildAgent: BuildHeartbeatAgent = async () => null
 async function runBoot(
   workspace: string,
   opts: CreateGatewayOptions,
-  conversations: import("./conversations.js").ConversationStore,
+  conversations: import("./conversations/conversations.js").ConversationStore,
   events: import("./events.js").RuntimeEvents,
 ): Promise<void> {
   const path = join(workspace, "BOOT.md")

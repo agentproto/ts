@@ -12,7 +12,7 @@ import {
 } from "../checkpoint-schema.js"
 import type { SessionDescriptor } from "../sessions.js"
 
-vi.mock("../transcript-export.js", () => ({
+vi.mock("../transcripts/transcript-export.js", () => ({
   exportDaemonEventsSession: vi.fn(async () => ({
     meta: {},
     messages: [

@@ -10,7 +10,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import { createRuntimeEvents } from "../events.js"
 

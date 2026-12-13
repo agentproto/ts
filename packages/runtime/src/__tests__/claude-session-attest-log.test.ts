@@ -13,7 +13,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { classifyAttestation, createAttestationLogGate } from "../claude-session-attest-log.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 const HEADER = "x-agentproto-claude-session"

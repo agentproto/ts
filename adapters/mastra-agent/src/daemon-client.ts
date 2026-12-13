@@ -361,7 +361,7 @@ export class DaemonClient {
    * plain-HTTP equivalent — it's only reachable over the MCP JSON-RPC
    * transport, which this zero-dependency client doesn't speak. This route
    * is the per-SESSION structured `events.jsonl` transcript instead
-   * (`packages/runtime/src/transcript-writer.ts`): cursor-based via
+   * (`packages/runtime/src/transcripts/transcript-writer.ts`): cursor-based via
    * `since`/`nextSeq` same as the MCP tool, and its records DO carry many of
    * the same `kind`s (`turn-end`, `error`, `permission-resolved`, ...) — but
    * it has no `exited` / `session:spawned` records (those are registry

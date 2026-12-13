@@ -17,7 +17,7 @@ import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { createSessionMessage } from "../session-message.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 function freePort(): Promise<number> {

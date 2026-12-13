@@ -19,7 +19,7 @@ import type { SandboxExecOpts, SandboxExecResult, SandboxProvider } from "@agent
 import { createGateway, type GatewayHandle } from "../index.js"
 import { spawnAgentSession, type SandboxSpecInput, type SpawnAgentSessionDeps } from "../session-spawn.js"
 import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import { sessionTranscriptDir, setDefaultSessionsBaseDir } from "../transcript-writer.js"
+import { sessionTranscriptDir, setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 import { readTarTarget, tarArchivePath } from "../sandbox/tar-checkpoint.js"
 import { setMcpCredentialDeps } from "../mcp/credential-deps.js"
 import type { AgentAdapterResolver } from "../http-server.js"

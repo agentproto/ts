@@ -13,8 +13,8 @@ import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { readConversation, registerConversationReadTool } from "../conversation-read.js"
-import { CONVERSATION_STORES } from "../conversation-store.js"
+import { readConversation, registerConversationReadTool } from "../conversations/conversation-read.js"
+import { CONVERSATION_STORES } from "../conversations/conversation-store.js"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions.js"
 
 // ── fixtures ──────────────────────────────────────────────────────────

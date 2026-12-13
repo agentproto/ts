@@ -14,7 +14,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { CONVERSATION_STORES } from "../conversation-store.js"
+import { CONVERSATION_STORES } from "../conversations/conversation-store.js"
 
 // ── env sandbox helper ────────────────────────────────────────────────
 

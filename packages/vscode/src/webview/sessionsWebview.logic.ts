@@ -46,7 +46,7 @@
 import type { SessionSummary, WorkspacesConfig } from "../client/types.js"
 // Runtime-owned classifier (one table, not a client copy) — same source
 // import precedent as nativeConversation.ts / harnessesWebviewPanel.ts.
-import { isConversationTerminal } from "../../../runtime/src/conversation-store.js"
+import { isConversationTerminal } from "../../../runtime/src/conversations/conversation-store.js"
 import { isLiveSession } from "../commands/sessionActions.logic.js"
 import { adapterLogoFor, type AdapterLogo } from "./adapterIcon.logic.js"
 import { outcomeHintFor } from "./sessionOutcome.logic.js"

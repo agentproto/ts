@@ -37,11 +37,11 @@ import {
   findConversationRecord,
   locateConversationBySessionId,
   readConversationIndex,
-} from "../conversation-index.js"
-import { CONVERSATION_STORES } from "../conversation-store.js"
+} from "../conversations/conversation-index.js"
+import { CONVERSATION_STORES } from "../conversations/conversation-store.js"
 import { resolveBrainIngestLimits, type BrainIngestLimits } from "./brain-ingest-limits.js"
-import { exportDaemonEventsSession, TranscriptTooLargeError } from "../transcript-export.js"
-import { measureMessageTextBytes } from "../transcript-text-budget.js"
+import { exportDaemonEventsSession, TranscriptTooLargeError } from "../transcripts/transcript-export.js"
+import { measureMessageTextBytes } from "../transcripts/transcript-text-budget.js"
 import {
   BUCKETS_ROOT,
   listBuckets,

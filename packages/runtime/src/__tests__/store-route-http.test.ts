@@ -26,7 +26,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "../builtin-apps.js"
 import { createRuntimeEvents } from "../events.js"
 import { createAppRegistry } from "../app-registry.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 function freePort(): Promise<number> {

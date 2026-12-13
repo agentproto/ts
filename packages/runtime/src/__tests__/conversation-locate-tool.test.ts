@@ -14,7 +14,7 @@ import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { registerConversationLocateTool } from "../conversation-locate-tool.js"
+import { registerConversationLocateTool } from "../conversations/conversation-locate-tool.js"
 
 // ── fixtures ──────────────────────────────────────────────────────────
 

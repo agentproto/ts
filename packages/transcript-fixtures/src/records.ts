@@ -3,7 +3,7 @@
  *
  * These mirror the exact object shapes the daemon's transcript writer emits
  * to disk (`~/.agentproto/sessions/<sessionId>/events.jsonl`) as verified in
- * `packages/runtime/src/transcript-writer.ts`. Every record carries
+ * `packages/runtime/src/transcripts/transcript-writer.ts`. Every record carries
  * `{seq: number, ts: string (ISO)}` plus kind-specific fields.
  *
  * This is the RAW format produced by the daemon — NOT the normalized
@@ -307,7 +307,7 @@ export const CANONICAL_SESSION_RECORDS: AgentprotoRawTranscriptRecord[] = [
     sessionId: CANONICAL_SESSION_ID,
     toolCallId: "call_fixture_01",
     result: {
-      stdout: " M packages/runtime/src/transcript-writer.ts\n",
+      stdout: " M packages/runtime/src/transcripts/transcript-writer.ts\n",
       stderr: "",
       exitCode: 0,
     },

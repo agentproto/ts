@@ -11,7 +11,7 @@
  */
 
 import type { AgentAdapterResolver } from "./http-adapter-types.js"
-import { conversationTerminalSlugFor } from "./conversation-store.js"
+import { conversationTerminalSlugFor } from "./conversations/conversation-store.js"
 import type { resolveAccessProfileAuth } from "./session-spawn.js"
 import type { SessionAccessProfileEcho } from "./sessions/types.js"
 

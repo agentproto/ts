@@ -14,7 +14,7 @@ import {
   claudeProjectSlug,
   type ConversationStore,
   type ResumeMetadataKey,
-} from "../conversation-store.js"
+} from "../conversations/conversation-store.js"
 
 // ── claudeProjectSlug ────────────────────────────────────────────────
 //

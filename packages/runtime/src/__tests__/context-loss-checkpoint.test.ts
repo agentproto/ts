@@ -26,7 +26,7 @@ import {
 import { registerSessionTools } from "../session-tools.js"
 import { CONTEXT_CONTINUITY_DEFAULTS, type ResolvedContextContinuityPolicy } from "../context-continuity.js"
 import { HANDOFF_PROMPT_OPENER } from "../handoff-markers.js"
-import { sessionTranscriptDir } from "../transcript-writer.js"
+import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 import type { ContextCheckpoint } from "../context-checkpoint.js"
 
 /** Every transcript stream this file's registries open, in order. A

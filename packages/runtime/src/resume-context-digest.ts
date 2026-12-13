@@ -16,7 +16,7 @@
  * so a session that resumed for real is never double-fed its own context.
  */
 
-import { exportDaemonEventsSession, renderMarkdown, type ExportedMessage } from "./transcript-export.js"
+import { exportDaemonEventsSession, renderMarkdown, type ExportedMessage } from "./transcripts/transcript-export.js"
 
 /** Hard cap on the rendered digest, in characters — keeps a long-lived
  *  prior session's transcript from blowing the fresh spawn's very first

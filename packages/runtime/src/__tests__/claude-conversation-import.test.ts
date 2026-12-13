@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { listClaudeConversationCandidates } from "../claude-conversation-import.js"
+import { listClaudeConversationCandidates } from "../conversations/claude-conversation-import.js"
 
 let fakeHome: string
 let originalHome: string | undefined

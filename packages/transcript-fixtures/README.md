@@ -8,7 +8,7 @@ tests against exactly the same bytes.
 
 ## What this is for — the anti-drift contract
 
-The transcript record format lives in `packages/runtime/src/transcript-writer.ts`
+The transcript record format lives in `packages/runtime/src/transcripts/transcript-writer.ts`
 (this repo). Any change there — renaming a field, adding a kind, changing an
 optionality — that breaks this file breaks the conformity suites of **both**
 consumers below. That is the point.

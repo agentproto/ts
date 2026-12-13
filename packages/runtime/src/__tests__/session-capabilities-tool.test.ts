@@ -28,7 +28,7 @@ import type { OrchestratorScope } from "../orchestrator-gateway.js"
 import { buildSessionCapabilities } from "../session-capabilities.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 let n = 0

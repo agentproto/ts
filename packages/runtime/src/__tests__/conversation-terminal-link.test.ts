@@ -24,8 +24,8 @@ import {
   claudeCodeProjectDir,
   conversationTerminalSlugFor,
   isConversationTerminal,
-} from "../conversation-store.js"
-import { conversationIndexPath } from "../conversation-index.js"
+} from "../conversations/conversation-store.js"
+import { conversationIndexPath } from "../conversations/conversation-index.js"
 
 describe("isConversationTerminal / conversationTerminalSlugFor", () => {
   it("classifies provider TUIs as conversation terminals", () => {

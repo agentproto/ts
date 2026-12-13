@@ -19,8 +19,8 @@ import type { CompletionPolicySupervisor } from "./supervisor.js"
 import { policyWatchesSession } from "./supervisor.js"
 import type { TaskLedger, TaskRecord } from "./task-ledger.js"
 import { HANDOFF_PROMPT_OPENER, HANDOFF_PROMPT_SOURCE } from "./handoff-markers.js"
-import type { ExportedMessage } from "./transcript-export.js"
-import { sessionEventsPath } from "./transcript-writer.js"
+import type { ExportedMessage } from "./transcripts/transcript-export.js"
+import { sessionEventsPath } from "./transcripts/transcript-writer.js"
 
 // ── Sources the daemon already holds ──────────────────────────────────
 

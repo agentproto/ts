@@ -48,7 +48,7 @@ import {
 } from "./turn-retry-policy.js"
 import { checkModelPolicy, type ModelPolicy } from "./model-policy.js"
 import { getModelListSource } from "./model-list-store.js"
-import { sessionTranscriptDir } from "./transcript-writer.js"
+import { sessionTranscriptDir } from "./transcripts/transcript-writer.js"
 import type { AgentAdapterLister, AgentAdapterResolver, CatalogModelsLister } from "./http-adapter-types.js"
 import {
   loadWorkspacesConfig,

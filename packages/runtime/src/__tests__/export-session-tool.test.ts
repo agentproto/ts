@@ -12,7 +12,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { registerExportSessionTool } from "../session-tools.js"
 import type { SessionsRegistry } from "../sessions.js"
-import type { ExportAgentSessionResult } from "../transcript-export.js"
+import type { ExportAgentSessionResult } from "../transcripts/transcript-export.js"
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 

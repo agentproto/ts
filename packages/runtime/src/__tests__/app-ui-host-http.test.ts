@@ -22,7 +22,7 @@ import { mintAppEmbedToken } from "../embed-tokens.js"
 import { PUBLIC_BASE_HEADER, signPublicBase } from "../public-origins.js"
 import { createRuntimeEvents } from "../events.js"
 import { createAppRegistry, type AppRegistry } from "../app-registry.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 const APP_ID = "@agentproto/media-viewer"

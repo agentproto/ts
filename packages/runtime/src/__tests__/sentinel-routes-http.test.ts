@@ -21,7 +21,7 @@ import {
 
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 function provider(slug: string, subjects: string[], ready: boolean | string = true): SentinelProviderHandle {

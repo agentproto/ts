@@ -40,7 +40,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path"
-import { sessionTranscriptDir } from "./transcript-writer.js"
+import { sessionTranscriptDir } from "./transcripts/transcript-writer.js"
 
 export type ArtifactKind = "image" | "document" | "pdf" | "html" | "presentation" | "site" | "file"
 

@@ -22,7 +22,7 @@ import {
   type AgentSessionLike,
   type AgentStreamEvent,
 } from "../sessions.js"
-import { sessionEventsPath } from "../transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { readFileSync } from "node:fs"
 
 /** Deferred the test controls to pause the fake agent mid-turn. */

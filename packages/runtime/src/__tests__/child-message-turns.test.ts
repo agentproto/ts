@@ -27,7 +27,7 @@ import {
 } from "../sessions.js"
 import { MESSAGE_PREAMBLE } from "../session-message.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
-import { sessionEventsPath } from "../transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 /** `send()` blocks until `finishTurn()`; every message it was handed is
  *  recorded (as the ACP text it carried) for assertion. */
