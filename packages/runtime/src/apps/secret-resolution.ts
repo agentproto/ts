@@ -137,14 +137,14 @@ export function driverRequestedSecrets(
  * driver asks for none. Reads APP.md only when the driver asks for something.
  */
 export async function resolveDeclaredSecretsForDriver(input: {
-  source?: AppSecretSource
-  appId: string
+  source?: AppSecretSource | undefined
+  appId?: string | undefined
   appDir: string
   toolId: string
   requested: readonly string[]
-  supplied?: Readonly<Record<string, string>>
+  supplied?: Readonly<Record<string, string>> | undefined
 }): Promise<Record<string, string>> {
-  if (input.requested.length === 0) return {}
+  if (input.appId === undefined || input.requested.length === 0) return {}
   const declared = await readDeclaredAppSecrets(input.appDir)
   if (declared.length === 0) return {}
   return resolveAppToolSecrets({
@@ -155,6 +155,26 @@ export async function resolveDeclaredSecretsForDriver(input: {
     requested: input.requested,
     ...(input.supplied ? { supplied: input.supplied } : {}),
   })
+}
+
+/** Runs a driver's `execute` with the declared secrets added to its `driverCtx.secrets`. */
+export async function executeWithSecrets<A extends { driverCtx: object }, R>(
+  execute: (args: A) => R,
+  args: A,
+  input: Omit<Parameters<typeof resolveDeclaredSecretsForDriver>[0], "supplied">,
+): Promise<Awaited<R>> {
+  const prior = (args.driverCtx as { secrets?: Record<string, string> }).secrets
+  const secrets = await mergeDeclaredSecrets({ ...input, supplied: prior })
+  return execute(secrets === prior ? args : ({ ...args, driverCtx: { ...args.driverCtx, secrets } } as A)) as Awaited<R>
+}
+
+/** `supplied` with the stored (or audited env) values for the names the app
+ *  declares and the driver asks for added underneath it. */
+export async function mergeDeclaredSecrets(
+  input: Parameters<typeof resolveDeclaredSecretsForDriver>[0],
+): Promise<Record<string, string> | undefined> {
+  const stored = await resolveDeclaredSecretsForDriver(input)
+  return Object.keys(stored).length > 0 ? { ...stored, ...(input.supplied ?? {}) } : input.supplied
 }
 
 /**

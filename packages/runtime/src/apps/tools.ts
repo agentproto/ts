@@ -21,11 +21,7 @@
 
 import { resolveInstalledAppId } from "@agentproto/apps"
 import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
-import {
-  driverRequestedSecrets,
-  resolveDeclaredSecretsForDriver,
-  type AppSecretSource,
-} from "./secret-resolution.js"
+import { driverRequestedSecrets, executeWithSecrets, mergeDeclaredSecrets, type AppSecretSource } from "./secret-resolution.js"
 import { getDeviceAccessStore } from "../devices/access.js"
 import { registerAppLinkMintTool } from "../tunnels/app-link-mint-tool.js"
 import type { AppShareDefaults } from "../tunnels/app-links.js"
@@ -525,17 +521,7 @@ export async function resolveAppToolsForWorkflow(
           timeoutMs: approvalDeps.approvalTimeoutMs,
         })
         if (args.signal.aborted) throw new Error("workflow cancelled; tool was not executed")
-        const priorSecrets = (args.driverCtx as { secrets?: Record<string, string> }).secrets
-        const stored = await resolveDeclaredSecretsForDriver({
-          ...(approvalDeps.appSecrets ? { source: approvalDeps.appSecrets } : {}),
-          appId,
-          appDir: dir,
-          toolId: tool.id,
-          requested: driver.auth?.state?.env ?? [],
-          ...(priorSecrets ? { supplied: priorSecrets } : {}),
-        })
-        if (Object.keys(stored).length === 0) return execute(args)
-        return execute({ ...args, driverCtx: { ...args.driverCtx, secrets: { ...stored, ...priorSecrets } } })
+        return executeWithSecrets(execute, args, { source: approvalDeps.appSecrets, appId, appDir: dir, toolId: tool.id, requested: driver.auth?.state?.env ?? [] })
       }]
     })),
   }))
@@ -672,10 +658,7 @@ export interface AppToolCallDeps {
     toolId: string,
     appId: string,
   ) => Promise<Record<string, string> | undefined> | Record<string, string> | undefined
-  /** Where a bundled tool's declared secrets (`requires.secrets` AND the driver's
-   *  `auth.state.env`) are read from, with its audit sink. Absent = the keychain
-   *  source with a JSONL audit under the daemon home. */
-  appSecrets?: AppSecretSource
+  appSecrets?: AppSecretSource // declared-secret source + audit sink; absent = keychain + JSONL audit
 }
 
 /**
@@ -942,18 +925,7 @@ async function runBundledAppTool(
   const bundledTool = bundled.tools.find(t => t.id === toolId)
   if (!bundledTool) return { found: false }
   await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, { approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId, signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs })
-  const requested = driverRequestedSecrets(bundled.drivers, toolId)
-  const stored = approvalContext?.appId
-    ? await resolveDeclaredSecretsForDriver({
-        ...(approvalContext.appSecrets ? { source: approvalContext.appSecrets } : {}),
-        appId: approvalContext.appId,
-        appDir,
-        toolId,
-        requested,
-        ...(secrets ? { supplied: secrets } : {}),
-      })
-    : {}
-  const mergedSecrets = Object.keys(stored).length > 0 ? { ...stored, ...(secrets ?? {}) } : secrets
+  const mergedSecrets = await mergeDeclaredSecrets({ source: approvalContext?.appSecrets, appId: approvalContext?.appId, appDir, toolId, requested: driverRequestedSecrets(bundled.drivers, toolId), supplied: secrets })
   const hostEnv: Record<string, string> = {
     ...(appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: appDataDir } : {}),
     ...(callerSessionId !== undefined ? { [APP_CALLER_SESSION_ENV]: callerSessionId } : {}),
@@ -1089,9 +1061,7 @@ async function dispatchAllowlistedAppTool(
     // Re-read from disk per call, like the workflow path: the compiled
     // handles are not persisted on the InstalledApp record.
     if (appDir !== undefined) {
-      const resolvedSecrets = deps.resolveSecrets
-        ? await deps.resolveSecrets(input.tool, input.appId)
-        : deps.secrets
+      const resolvedSecrets = deps.resolveSecrets ? await deps.resolveSecrets(input.tool, input.appId) : deps.secrets
       const bundled = await runBundledAppTool(
         appDir,
         input.tool,
@@ -1275,9 +1245,7 @@ async function dispatchExposedEntry(
       )
       return { imported }
     }
-    const resolvedSecrets = deps.resolveSecrets
-      ? await deps.resolveSecrets(entry.id, input.appId)
-      : deps.secrets
+    const resolvedSecrets = deps.resolveSecrets ? await deps.resolveSecrets(entry.id, input.appId) : deps.secrets
     const bundled = await runBundledAppTool(
       installed.dir,
       entry.id,
