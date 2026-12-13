@@ -28,7 +28,7 @@ export interface WorktreePreparation {
 /** Preparations still running, by worktree path; each entry settles when its background phases end. */
 const unsettled = new Map<string, Promise<void>>()
 
-/** Longest wait for a cancelled preparation to stop, covering one that was never started. */
+/** Longest wait for a cancelled preparation to stop. */
 const SETTLE_TIMEOUT_MS = 60_000
 
 /** Resolves once no background preparation is running in `cwd` (at once when none is). */
@@ -39,7 +39,7 @@ export async function settledWorktreePreparation(cwd: string): Promise<void> {
   let timer: NodeJS.Timeout | undefined
   const expired = new Promise<void>(done => {
     timer = setTimeout(() => {
-      unsettled.delete(key)
+      console.warn(`[worktree] preparation in ${cwd} still running ${SETTLE_TIMEOUT_MS} ms after cancellation`)
       done()
     }, SETTLE_TIMEOUT_MS)
     timer.unref()
@@ -150,8 +150,6 @@ export async function prepareSourcesFirst(
 
   const state: WorktreePreparationState = { sources: "ready", deps: "queued", typescript: "queued" }
   const key = resolve(input.cwd)
-  let settle = (): void => {}
-  unsettled.set(key, new Promise<void>(done => { settle = done }))
   async function persist(): Promise<void> {
     await writeFile(path + ".tmp", JSON.stringify({ state, pid: process.pid }), { mode: 0o600 })
     await rename(path + ".tmp", path)
@@ -164,6 +162,10 @@ export async function prepareSourcesFirst(
     start(signal, report) {
       if (started) return
       started = true
+      // Registered only once the phases really run, so a preparation that is
+      // never started leaves nothing for an exit to wait on.
+      let settle = (): void => {}
+      unsettled.set(key, new Promise<void>(done => { settle = done }))
       const publish = async (): Promise<void> => {
         await persist()
         report({ ...state })

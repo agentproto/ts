@@ -158,11 +158,12 @@ export const provisionWorktreeBuiltin = implementTool(
       ctx?.onSourcesReady && ctx.adapter && localConfig?.sourcesFirst?.adapters.includes(ctx.adapter)
         ? localConfig.sourcesFirst
         : undefined
+    const sourcesFirstCtx = sourcesFirst ? ctx : undefined
     const sourcesFirstBlocker =
       depsCmd || cloneGlobs.length > 0
-        ? "the local config sets depsCmd or cloneGlobs"
+        ? "dependency or clone settings are configured"
         : hasSetup && !sourcesFirst?.replaceSetup
-          ? "the repo commits worktree.setup hooks (set sourcesFirst.replaceSetup to replace them)"
+          ? "the repo commits worktree.setup hooks and sourcesFirst.replaceSetup is not set"
           : undefined
     if (sourcesFirst && sourcesFirstBlocker) {
       const notice = `[worktree] sourcesFirst ignored: ${sourcesFirstBlocker}; using the regular provisioning path.`
@@ -173,16 +174,16 @@ export const provisionWorktreeBuiltin = implementTool(
         // An observer must never break provisioning.
       }
     }
-    if (sourcesFirst && !sourcesFirstBlocker) {
+    if (sourcesFirst && sourcesFirstCtx && !sourcesFirstBlocker) {
       try {
         await copyEntries(signal)
         const preparation = await prepareSourcesFirst(sourcesFirst, {
           cwd,
           repoRoot: input.repoRoot,
           ...(input.setupLogPath ? { logPath: input.setupLogPath } : {}),
-        }, ctx)
+        }, sourcesFirstCtx)
         signal?.throwIfAborted()
-        ctx?.onSourcesReady?.(preparation)
+        sourcesFirstCtx.onSourcesReady?.(preparation)
         report({ kind: "done", outcome: "ok" })
         return { cwd, branch }
       } catch (error) {
