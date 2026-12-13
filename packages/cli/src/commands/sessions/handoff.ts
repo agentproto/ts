@@ -28,12 +28,18 @@ Options:
 
 export const HANDOFF_USAGE = `Usage:
   agentproto sessions handoff <id-or-name> --to <harness> [--model <id>]
-                              [--profile <ref>] [--note "<text>"] [--dry-run] [--json]
+                              [--profile <ref>] [--note "<text>"] [--keep-source] [--dry-run] [--json]
 
 Hand a session's work to another harness without losing state: write a
 checkpoint of the source session, then start a NEW session on <harness> whose
-first prompt is that checkpoint. The source session is left as-is, linked to
-the new one via continuedTo (and the new one carries continuedFrom + handoff).
+first prompt is that checkpoint. The new session gets the source's rights
+(skills, secrets, model policy, tool filters, budgets, restart policy,
+orchestrator scope, MCP mounts). The source session is stopped once the new
+one is running, its crons are re-pointed to the new one, and the two are
+linked via continuedTo / continuedFrom. MCP servers the source harness reads
+from its own config are carried when the target harness takes them, else
+listed as warnings. Sandbox, browser and cloud sessions are refused: use
+\`sessions migrate\`.
 
 Options:
   --to <harness>    target harness slug, e.g. codex, opencode, claude-code (required)
@@ -41,6 +47,7 @@ Options:
   --profile <ref>   auth profile (billing wallet) for the new session
                     (alias: --access-profile, the flag sessions start uses)
   --note "<text>"   operator notes appended to the checkpoint
+  --keep-source     leave the source session running (default: stop it)
   --dry-run         print the checkpoint that would be handed over; nothing is
                     written, nothing is spawned. FIRST validates the same
                     eligibility chain the real handoff enforces — the target
@@ -126,6 +133,7 @@ function parseHandoffArgs(args: readonly string[]) {
       profile: { type: "string" },
       "access-profile": { type: "string" },
       note: { type: "string" },
+      "keep-source": { type: "boolean" },
       "dry-run": { type: "boolean" },
       json: { type: "boolean" },
     },
@@ -231,6 +239,7 @@ export async function runHandoff(args: readonly string[]): Promise<number> {
     ...(values.model ? { model: values.model } : {}),
     ...(profileRef ? { access: { profileRef } } : {}),
     ...(values.note !== undefined ? { notes: values.note } : {}),
+    ...(values["keep-source"] ? { keepSource: true } : {}),
     ...(values["dry-run"] ? { dryRun: true } : {}),
   }
   try {
@@ -257,7 +266,9 @@ export async function runHandoff(args: readonly string[]): Promise<number> {
     process.stdout.write(
       `agentproto sessions handoff: ${String(r.continuedFrom)} (${handoff?.fromHarness ?? "?"}) → ` +
         `${String(r.continuedTo)} (${handoff?.toHarness ?? values.to})\n` +
-        `  checkpoint: ${String(r.path)}\n`,
+        `  checkpoint: ${String(r.path)}\n` +
+        `  source ${r.sourceClosed === true ? "stopped" : "left running"}\n` +
+        (Array.isArray(r.warnings) ? r.warnings.map(w => `  warning: ${String(w)}\n`).join("") : ""),
     )
     return 0
   } catch (err) {

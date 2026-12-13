@@ -6,6 +6,7 @@
  * re-drifting from) the same behaviour.
  */
 
+import { recordSpawnRequest } from "./handoff/spawn-request.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { randomBytes } from "node:crypto"
 import { existsSync } from "node:fs"
@@ -2977,12 +2978,9 @@ function spawnAdmissionOutcome(admission: SpawnAdmission): "allow" | "reuse" | "
   }
 }
 
-export async function spawnAgentSession(
-  deps: SpawnAgentSessionDeps,
-  input: SpawnAgentSessionInput,
-): Promise<SpawnAgentSessionResult> {
-  if (input.placement === undefined) return spawnAgentSessionOnce(deps, input)
-  return spawnWithPlacementLadder(deps, input, input.placement)
+export async function spawnAgentSession(deps: SpawnAgentSessionDeps, input: SpawnAgentSessionInput): Promise<SpawnAgentSessionResult> {
+  const spawned = input.placement === undefined ? await spawnAgentSessionOnce(deps, input) : await spawnWithPlacementLadder(deps, input, input.placement)
+  return recordSpawnRequest(deps.registry, input, spawned)
 }
 
 /** Try each rung of `placement.ladder` as an ordinary single-box spawn. The

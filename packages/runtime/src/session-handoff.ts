@@ -26,6 +26,7 @@ import { checkModelPolicy } from "./model-policy.js"
 import { getModelListSource } from "./model-list-store.js"
 import { continueAgentSessionFresh, ContinueFreshSpawnError } from "./session-continue-fresh.js"
 import type { ContinueAgentSessionFreshOptions } from "./session-continue-fresh.js"
+import { handoffUnsupportedReason } from "./handoff/spawn-request.js"
 import { handOverOrchestratorScopes } from "./session-restart-core.js"
 import { compactCommandNameFor } from "./session-self-command.js"
 import type { SpawnAgentSessionDeps } from "./session-spawn.js"
@@ -45,6 +46,7 @@ export type HandoffErrorCode =
   | "compact_failed"
   | "successor_not_started"
   | "spawn_refused"
+  | "session_needs_migrate"
 
 export class HandoffError extends Error {
   constructor(
@@ -72,6 +74,9 @@ export interface SessionHandoffInput {
   /** Close the source once the successor is confirmed started. Default true.
    *  Ignored for in-place modes (nothing to close). */
   closeSource?: boolean
+  /** Allow a handoff that changes neither harness, model nor profile (a plain
+   *  fresh continuation, as `POST /sessions/:id/handoff` has always allowed). */
+  allowNoChange?: boolean
   /** Ask the live source to summarise itself (handoff-summary). Default true
    *  — except when the source is the caller, which is mid-turn and cannot
    *  answer: then `notes` is the summary. */
@@ -95,6 +100,8 @@ export interface SessionHandoffDeps {
   pollMs?: number
   // Test seams — default to the real primitives.
   continueFresh?: typeof continueAgentSessionFresh
+  /** Test seam: reader for the source harness's own MCP config. */
+  readNativeMcp?: ContinueAgentSessionFreshOptions["readNativeMcp"]
   sleep?: (ms: number) => Promise<void>
   precheckModel?: (desc: SessionDescriptor, model: string) => Promise<string | undefined>
 }
@@ -116,6 +123,7 @@ export interface SessionHandoffResult {
   /** The source is the caller: it is closed right after this result returns. */
   selfHandoff: boolean
   checkpointId?: string
+  checkpointPath?: string
   /** Compaction requested before the switch (harness-compact). */
   compacted?: boolean
   /** The mode that actually ran when it differs from the one asked. */
@@ -158,12 +166,17 @@ export async function performSessionHandoff(
   const modelChanges = input.model !== undefined && input.model !== prev.model
   const profileChanges =
     input.access !== undefined && input.access.profileRef !== prev.accessProfile?.profileRef
-  if (!harnessChanges && !modelChanges && !profileChanges) {
+  if (!harnessChanges && !modelChanges && !profileChanges && !input.allowNoChange) {
     throw new HandoffError(
       "nothing_to_change",
       `session_handoff: ${prev.id} already runs ${prev.model ?? "its model"} on ${currentHarness ?? "its harness"}` +
         ` with this profile — pass a different \`model\`, \`harness\` or \`access\`.`,
     )
+  }
+
+  const unsupported = handoffUnsupportedReason(prev)
+  if (unsupported && context !== "none") {
+    throw new HandoffError("session_needs_migrate", `session_handoff: ${unsupported}`)
   }
 
   const precheck = deps.precheckModel ?? defaultPrecheckModel
@@ -242,13 +255,16 @@ export async function performSessionHandoff(
       // A self-caller is mid-turn: asking it for a summary would only time out.
       askSource: selfHandoff ? false : (askSourceDefault ?? true),
       ...(deps.sources ? { sources: deps.sources } : {}),
+      ...(deps.readNativeMcp ? { readNativeMcp: deps.readNativeMcp } : {}),
     })
   } catch (err) {
     throw asHandoffError(err)
   }
+  if (fresh.warnings) warnings.push(...fresh.warnings)
   const to = fresh.descriptor.id
   result.to = to
   result.checkpointId = fresh.checkpoint.checkpointId
+  result.checkpointPath = fresh.checkpoint.checkpointPath
 
   // Confirm the successor started BEFORE the source goes away.
   const confirmed = await waitUntil(

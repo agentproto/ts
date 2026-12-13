@@ -109,7 +109,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
       ],
       returns: "`mode` (`new-session` or `in-place`), `from`, `to`, `sourceClosed`, `selfHandoff`, `checkpointId`, `warnings`, and `rearmedCrons` when cron jobs targeting the old id were re-pointed.",
       pitfalls: [
-        "On a refusal, `code` is one of `nothing_to_change`, `harness_change_needs_new_session`, `model_refused`, `in_place_not_supported`, `compact_from_self`, `compact_failed`, `successor_not_started` or `spawn_refused`; nothing is switched.",
+        "On a refusal, `code` is one of `nothing_to_change`, `harness_change_needs_new_session`, `model_refused`, `in_place_not_supported`, `compact_from_self`, `compact_failed`, `successor_not_started`, `session_needs_migrate` (a sandbox, browser or cloud session: use `session_migrate`) or `spawn_refused`; nothing is switched.",
         "`context: \"none\"` cannot change the harness.",
         "On a self-handoff `notes` is the only summary the successor gets (the caller cannot be asked mid-turn), and `askSource` is always false.",
         "`closeSource` defaults to true and is ignored for in-place modes; `fellBackTo` shows the mode that really ran when it differs.",
