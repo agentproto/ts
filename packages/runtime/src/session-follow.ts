@@ -168,9 +168,6 @@ export interface SessionFollowHandle {
    *  Without: every entry whose follower currently accepts delivery. Resolves
    *  to the number redelivered. */
   replayParked(followerId?: string): Promise<number>
-  /** Remove the `untilExit` follows whose followed sessions have all ended.
-   *  Returns how many were removed. */
-  closeEnded(): number
   /** Unsubscribe and drop pending batches (shutdown). */
   dispose(): void
 }
@@ -1156,14 +1153,12 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
   /** Ids of followed sessions seen ending (exited/crashed events). */
   const endedSessions = new Set<string>()
 
-  function hasEnded(id: string, rowGoneCounts = false): boolean {
+  function hasEnded(id: string): boolean {
     // A superseded session (restart / continue-fresh) lives on in its
     // successor: the follow is retargeted, not finished.
     if (registry.get(id)?.continuedTo) return false
     if (endedSessions.has(id)) return true
-    const desc = registry.get(id)
-    if (!desc) return rowGoneCounts
-    const status = desc.status
+    const status = registry.get(id)?.status
     return status === "exited" || status === "killed" || status === "error"
   }
 
@@ -1174,24 +1169,13 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
 
   /** Remove a follow on explicit session ids (`untilExit`) once every one of
    *  them has ended and no digest for it is still waiting to be delivered. */
-  function closeIfEnded(followId: string, rowGoneCounts = false): boolean {
+  function closeIfEnded(followId: string): void {
     const follow = store.get(followId)
     const ids = follow?.selector.sessionIds
-    if (!follow || follow.untilExit === false || !ids || ids.length === 0) return false
-    if (hasPending(followId) || !ids.every(id => hasEnded(id, rowGoneCounts))) return false
+    if (!follow || follow.untilExit === false || !ids || ids.length === 0) return
+    if (hasPending(followId) || !ids.every(hasEnded)) return
     store.remove(followId)
     log(`[session-follow] follow ${followId} closed: all followed sessions have ended`)
-    return true
-  }
-
-  /** Close every `untilExit` follow whose sessions are all already ended.
-   *  Exit events only close a follow while it is listening; a follow created
-   *  on a session that was already dead, or one that outlived a restart, would
-   *  otherwise never see an event and stay forever. */
-  function closeEnded(): number {
-    let closed = 0
-    for (const follow of store.list()) if (closeIfEnded(follow.id, true)) closed++
-    return closed
   }
 
   async function flushFollower(followerId: string): Promise<void> {
@@ -1552,7 +1536,6 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
 
   return {
     replayParked,
-    closeEnded,
     async flush(followerId) {
       if (followerId) await flushFollower(followerId)
       else await Promise.all([...batches.keys()].map(flushBatch))

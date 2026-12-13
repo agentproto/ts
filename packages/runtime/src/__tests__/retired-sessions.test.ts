@@ -824,6 +824,18 @@ describe("sweepWiringLifecycle", () => {
       },
     } as never)
 
+  it("closes untilExit follows whose followed sessions are all over, without any exit event", async () => {
+    const { reg, followStore, sentinelStore, cancelSentinel, ids } = setup(["chief", "live"])
+    const [chief, live] = ids as [string, string]
+    const gone = followStore.upsert({ follower: chief, selector: { sessionIds: ["sess_gone"] } }).follow
+    const mixed = followStore.upsert({ follower: chief, selector: { sessionIds: ["sess_gone", live] } }).follow
+    const open = followStore.upsert({ follower: chief, selector: { sessionIds: ["sess_x"] }, untilExit: false }).follow
+    await sweepWiringLifecycle({ registry: reg, followStore, sentinelStore, cancelSentinel, log: () => {} })
+    expect(followStore.get(gone.id)).toBeUndefined()
+    expect(followStore.get(mixed.id)).toBeDefined()
+    expect(followStore.get(open.id)).toBeDefined()
+  })
+
   it("removes expired and orphaned follows/sentinels, keeps the rest", async () => {
     const { reg, followStore, sentinelStore, cancelSentinel, ids } = setup(["old"])
     const [oldId] = ids as [string]
@@ -831,7 +843,7 @@ describe("sweepWiringLifecycle", () => {
     const keepFollow = followStore.upsert({ follower: oldId, selector: { all: true } }).follow
     const expiredFollow = followStore.upsert({
       follower: oldId,
-      selector: { all: true },
+      selector: { cwdPrefix: "/tmp" },
       expiresAt: "2000-01-01T00:00:00.000Z",
     }).follow
     const orphanFollow = followStore.upsert({ follower: "sess_missing", selector: { all: true } }).follow

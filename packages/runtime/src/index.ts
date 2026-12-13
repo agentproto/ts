@@ -4809,7 +4809,6 @@ export async function createGateway(
         id,
       ),
     replayFollowParked: () => sessionFollow.replayParked(),
-    closeEndedFollows: () => sessionFollow.closeEnded(),
   }
   wireRetirementCleanup(wiringCleanupDeps)
 

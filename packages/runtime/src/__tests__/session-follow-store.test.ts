@@ -212,10 +212,13 @@ describe("session-follow-store", () => {
     expect(again.created).toBe(false)
     expect(again.follow.id).toBe(first.follow.id)
     expect(again.follow.key).toBe("child-a")
+    expect(store.upsert({ follower: "chief", key: "x", selector: { sessionIds: ["a", "b"] } }).follow.key).toBe("child-a")
     expect(again.follow.batchMs).toBe(5_000)
     expect(store.list()).toHaveLength(1)
     // another follower, or another selector, is a distinct follow
     expect(store.upsert({ follower: "other", selector: { sessionIds: ["a", "b"] } }).created).toBe(true)
     expect(store.upsert({ follower: "chief", selector: { sessionIds: ["a"] } }).created).toBe(true)
+    expect(store.upsert({ follower: "z", selector: { all: true, cwdPrefix: "/w" } }).created).toBe(true)
+    expect(store.upsert({ follower: "z", selector: { cwdPrefix: "/w", all: true } }).created).toBe(false)
   })
 })

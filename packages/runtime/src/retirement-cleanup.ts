@@ -56,8 +56,6 @@ export interface RetirementCleanupDeps {
    *  The sweep runs this BEFORE removing or re-pointing any wiring, so a
    *  digest that was only waiting on a respawn is never cancelled with it. */
   replayFollowParked?: () => Promise<number>
-  /** Remove `untilExit` follows whose followed sessions have all ended. */
-  closeEndedFollows?: () => number
   log?: (line: string) => void
 }
 
@@ -111,14 +109,6 @@ export async function sweepWiringLifecycle(
     }
   }
 
-  if (deps.closeEndedFollows) {
-    try {
-      result.followsRemoved += deps.closeEndedFollows()
-    } catch (err) {
-      log(`[retirement-cleanup] closing ended follows failed: ${err instanceof Error ? err.message : String(err)}`)
-    }
-  }
-
   const liveSuccessor = (id: string): string | undefined => {
     const successor = resolveSuccessor(sid => deps.registry.get(sid), id)
     if (!successor) return undefined
@@ -166,6 +156,23 @@ export async function sweepWiringLifecycle(
     log(
       `[retirement-cleanup] removed follow ${follow.id} (${expired ? `expired at ${follow.expiresAt}` : `follower ${follow.follower} is gone/retired`})`,
     )
+  }
+
+  // An `untilExit` follow closes on a live exit event, but a follow made on a
+  // session that was already dead, or one that outlived a restart, never sees
+  // one: close it here once every followed session is over (superseded ones
+  // were relinked above; a row that no longer exists counts as over).
+  const isOver = (id: string): boolean => {
+    const desc = deps.registry.get(id)
+    if (!desc) return true
+    return !desc.continuedTo && (desc.status === "exited" || desc.status === "killed" || desc.status === "error")
+  }
+  for (const follow of deps.followStore.list()) {
+    const ids = follow.selector.sessionIds
+    if (follow.untilExit === false || !ids || ids.length === 0 || !ids.every(isOver)) continue
+    deps.followStore.remove(follow.id)
+    result.followsRemoved++
+    log(`[retirement-cleanup] closed follow ${follow.id}: all followed sessions have ended`)
   }
 
   for (const sentinel of deps.sentinelStore.list()) {

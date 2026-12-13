@@ -133,7 +133,9 @@ export interface SessionFollowStore {
   find(idOrKey: string, follower?: string): SessionFollow | undefined
   list(filter?: { follower?: string }): SessionFollow[]
   /** UPSERT by (`follower`, `key`) when a key is given (keeps `id` +
-   *  `createdAt`), else create. Two followers may use the same key. */
+   *  `createdAt`), else create. Two followers may use the same key. A follow of
+   *  the same follower with an identical selector and exclusions is updated
+   *  rather than duplicated (a second one would deliver every event twice). */
   upsert(input: SessionFollowInput): { follow: SessionFollow; created: boolean }
   /** Re-point a follow at another follower session (a revived follower). */
   setFollower(id: string, follower: string): SessionFollow | undefined
@@ -200,8 +202,10 @@ export function resolveFollowDefaults(input: SessionFollowInput): Omit<SessionFo
 /** Order-independent identity of what a follow watches. */
 function canonicalTarget(selector: FollowSelector, exclude: FollowExclude | undefined): string {
   const sorted = (xs: readonly string[] | undefined): string[] | undefined => (xs ? [...xs].sort() : undefined)
+  const { sessionIds, ...rest } = selector
   return JSON.stringify([
-    { ...selector, sessionIds: sorted(selector.sessionIds) },
+    sessionIds ? { sessionIds: sorted(sessionIds) } : null,
+    Object.fromEntries(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1))),
     exclude ? { sessionIds: sorted(exclude.sessionIds), labels: sorted(exclude.labels) } : null,
   ])
 }
@@ -350,9 +354,9 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
         const next: SessionFollow = {
           id: existing.id,
           createdAt: existing.createdAt,
-          // A keyless duplicate keeps the key the first follow was created with.
-          ...(!resolved.key && existing.key ? { key: existing.key } : {}),
+          // The first follow keeps the key it was created with.
           ...resolved,
+          ...(existing.key ? { key: existing.key } : {}),
           // An upsert-by-key that omits `expiresAt` keeps the existing cap.
           ...(resolved.expiresAt ? {} : existing.expiresAt ? { expiresAt: existing.expiresAt } : {}),
         }
