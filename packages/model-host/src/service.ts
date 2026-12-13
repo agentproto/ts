@@ -8,6 +8,7 @@ import type { ArtifactFormat, ModelRef, ResourceRef } from "./core"
 import type { DeploymentPhase } from "./lease"
 import type { WakeTraceEntry as WakeTraceLike } from "./fallback"
 import type { Availability } from "./placement"
+import type { Jurisdiction } from "./core"
 import type { Target } from "./target"
 
 // ── Service ────────────────────────────────────────────────────────────────
@@ -67,6 +68,34 @@ export interface ModelHostService {
   release(leaseId: string): Promise<ReleaseResult>
 }
 
+// ── Machine offers ─────────────────────────────────────────────────────────
+
+/** One machine a provider can rent, with its price and what is known of its availability. */
+export interface MachineOffer {
+  /** Provider that sells the machine (the driver's `provider`). */
+  provider: string
+  /** Underlying cloud vendor, when the provider resells another one. */
+  cloudVendor?: string
+  region?: string
+  geo?: string
+  jurisdiction: Jurisdiction
+  /** Provider flavor / instance name. */
+  flavor: string
+  accelerator: string
+  acceleratorCount: number
+  gpuMemoryGb?: number
+  vcpus?: number
+  memoryGb?: number
+  /** Price per hour, excl. tax, in the currency stated (no implicit currency). */
+  price: { amount: number; currency: string }
+  availability: Availability
+  /** Accelerator quota; ABSENT when unknown (never 0/0 as a placeholder). */
+  quota?: { max: number; used: number }
+  /** Where the offer comes from. */
+  source: "read" | "declared"
+  fetchedAt: string
+}
+
 // ── Driver ─────────────────────────────────────────────────────────────────
 
 export interface DeploymentState {
@@ -118,6 +147,14 @@ export interface ServeDriver {
   availability?(target: Target): Promise<Availability>
   /** Hard stop. The only action that reliably ends spend. */
   stop(target: Target): Promise<void>
+  /** Optional: lists the machines the provider can rent, with prices and availability. */
+  listOffers?(): Promise<MachineOffer[]>
+  /**
+   * Optional: destroys what the driver created for this target. Distinct from
+   * `stop` (which keeps it, state `stopped`): after `remove` the state is `absent`.
+   * Only an administrative gesture calls it; never a wake, a fallback or a watchdog.
+   */
+  remove?(target: Target): Promise<void>
   /** Cancels a queued / pending wake so it does not queue and bill in parallel. */
   cancelPending(target: Target): Promise<void>
   invoke(target: Target, req: CallRequest): Promise<CallResponse>

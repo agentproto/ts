@@ -2,6 +2,7 @@
  * A target is the pair (offer, flavor) a model can be woken on, with everything
  * placement needs to know. Provider names appear only as opaque ids.
  */
+import type { DeploymentPhase } from "./lease"
 import type { ArtifactFormat, Jurisdiction, Quantization } from "./core"
 
 export type AutoStopKind = "scale_to_zero" | "max_duration" | "none"
@@ -54,6 +55,12 @@ export interface HourlyPricing {
   billingStepSeconds?: number
   /** Minimum billed duration per start, seconds. */
   minBilledSeconds?: number
+  /**
+   * Phases the provider bills. Absent = only `ready`. A provider that also bills
+   * the time spent initializing or starting lists those phases here; read it
+   * through `billedSeconds` / `hourlyCostByPhaseEur`.
+   */
+  billedPhases?: readonly DeploymentPhase[]
 }
 
 export interface TargetLimits {
@@ -190,4 +197,27 @@ export function hourlyCostEur(t: Pick<Target, "catalogEurPerHour" | "tokenPricin
   let billed = Math.max(seconds, h?.minBilledSeconds ?? 0)
   if (h?.billingStepSeconds && h.billingStepSeconds > 1) billed = Math.ceil(billed / h.billingStepSeconds) * h.billingStepSeconds
   return Math.round(((hourlyEur(t) * billed) / 3600) * 1e6) / 1e6
+}
+
+/** Seconds spent in each phase, as observed by the caller. */
+export type PhaseDurations = Partial<Record<DeploymentPhase, number>>
+
+/**
+ * Pure: the seconds that are billed, i.e. the time spent in the phases the
+ * pricing lists in `billedPhases` (absent = `ready` only). Negative or
+ * non-finite durations count as 0.
+ */
+export function billedSeconds(phaseDurations: PhaseDurations, pricing?: Pick<HourlyPricing, "billedPhases">): number {
+  const phases = pricing?.billedPhases ?? ["ready"]
+  let total = 0
+  for (const p of new Set(phases)) {
+    const d = phaseDurations[p]
+    if (d !== undefined && Number.isFinite(d) && d > 0) total += d
+  }
+  return total
+}
+
+/** Catalog cost in EUR of a stay described by its per-phase durations: only the billed phases count, then the step and minimum apply. */
+export function hourlyCostByPhaseEur(t: Pick<Target, "catalogEurPerHour" | "tokenPricing" | "hourlyPricing">, phaseDurations: PhaseDurations): number {
+  return hourlyCostEur(t, billedSeconds(phaseDurations, t.hourlyPricing))
 }

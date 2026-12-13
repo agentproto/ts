@@ -6,7 +6,7 @@
 import { ModelHostError } from "./errors"
 import type { Clock } from "./ensure-ready"
 import type { ResourceRef } from "./core"
-import type { CallRequest, CallResponse, DeploymentState, PublishVariant, ServeDriver, VerifyResult } from "./service"
+import type { CallRequest, CallResponse, DeploymentState, MachineOffer, PublishVariant, ServeDriver, VerifyResult } from "./service"
 import type { DeploymentPhase } from "./lease"
 import type { Target } from "./target"
 
@@ -258,6 +258,22 @@ export class FakeDriver implements ServeDriver {
     r.minReplicas = 0
     r.stops++
     this.log.push(`${t.id}: stopped`)
+  }
+
+  /** Offers returned by `listOffers`; tests set it. */
+  offers: MachineOffer[] = []
+
+  async listOffers(): Promise<MachineOffer[]> {
+    return this.offers.map(o => ({ ...o, price: { ...o.price }, ...(o.quota ? { quota: { ...o.quota } } : {}) }))
+  }
+
+  async remove(t: Target): Promise<void> {
+    const r = this.tick(t)
+    r.phase = "absent"
+    r.phaseEnd = undefined
+    r.minReplicas = 0
+    this.published.delete(t.id)
+    this.log.push(`${t.id}: removed`)
   }
 
   async cancelPending(t: Target): Promise<void> {
