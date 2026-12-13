@@ -102,6 +102,16 @@ function makeConcurrencyResumer(): {
   return { resumer, maxConcurrent: () => peak }
 }
 
+/** Poll a fire-and-forget effect (a dispatched turn is not awaited by its
+ *  caller) until it lands or the timeout expires. */
+async function waitFor(cond: () => boolean, what: string, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise(res => setTimeout(res, 10))
+  }
+}
+
 describe("registry.resumeOnBoot (per-row eager resume)", () => {
   let tmp: string
   let persistPath: string
@@ -328,6 +338,63 @@ describe("registry.resumeOnBoot (per-row eager resume)", () => {
       status: "skipped",
       reason: "unknown",
     })
+    reg.shutdown()
+  })
+
+  it("drains the prompts parked behind the turn that was running at the restart, oldest first, one turn each", async () => {
+    // A row killed mid-turn with two prompts waiting behind it: the queue is
+    // persisted with the descriptor, and nothing drains it on its own (the
+    // drain happens at turn end, and a resumed row is idle).
+    writeSessions(persistPath, [
+      {
+        id: "parked",
+        busy: true,
+        promptQueue: [
+          { id: "q1", message: "first", queuedAt: "2026-07-23T00:00:01Z" },
+          { id: "q2", message: "second", queuedAt: "2026-07-23T00:00:02Z" },
+        ],
+      },
+    ])
+    const sent: unknown[] = []
+    const resumer: AgentSessionResumer = vi.fn(async (input: { descriptor: SessionDescriptor }) => {
+      const fresh: AgentSessionLike = {
+        sessionId: input.descriptor.adapterSessionId ?? "acp-fresh",
+        async *send(message: unknown) {
+          sent.push(message)
+          yield { kind: "turn-end", reason: "completed" }
+        },
+        async cancel() {},
+        async close() {},
+      }
+      return fresh
+    })
+    const reg = createSessionsRegistry({ persistPath, resumeAgent: resumer })
+
+    expect(await reg.resumeOnBoot("parked")).toEqual({ status: "resumed" })
+    await waitFor(() => sent.length >= 2, "the parked prompts to be dispatched")
+
+    expect(sent).toEqual([
+      { type: "text", text: "first" },
+      { type: "text", text: "second" },
+    ])
+    expect(reg.get("parked")?.promptQueue ?? []).toEqual([])
+    reg.shutdown()
+  })
+
+  it("leaves the queued prompts alone when the resume fails (no adapter, no drain)", async () => {
+    writeSessions(persistPath, [
+      {
+        id: "norestart",
+        busy: true,
+        promptQueue: [{ id: "q1", message: "first", queuedAt: "2026-07-23T00:00:01Z" }],
+      },
+    ])
+    const resumer = vi.fn(async () => null) // adapter: "session not found"
+    const reg = createSessionsRegistry({ persistPath, resumeAgent: resumer })
+
+    expect(await reg.resumeOnBoot("norestart")).toEqual({ status: "failed", reason: "resume-failed" })
+    await new Promise(res => setTimeout(res, 20))
+    expect(reg.get("norestart")?.promptQueue?.map(p => p.id)).toEqual(["q1"])
     reg.shutdown()
   })
 })
