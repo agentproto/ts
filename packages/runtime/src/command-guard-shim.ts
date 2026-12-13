@@ -40,10 +40,9 @@
  *     (rotated): command, session, class, verdict, load, memory, slot, wait
  *     seconds, decision.
  *   - active installs acquire one additional quota shared by guard homes under
- *     the same OS account. A nested install is refused immediately because its
- *     ancestor cannot finish while the nested command waits.
- *   - internal shim errors fail open except while enforcing install admission
- *     or when the worktree refusal record is required.
+ *     the same OS account. An install started by an install that already holds
+ *     the quota reuses it instead of waiting, so its ancestor can finish.
+ *   - internal shim errors fail open except while enforcing install admission.
  *
  * Settings, first hit wins (env, then a one-line file in
  * `<home>/command-guard/`, then the default); files apply to running sessions:
