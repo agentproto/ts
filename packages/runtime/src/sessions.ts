@@ -9635,12 +9635,12 @@ export function createSessionsRegistry(opts?: {
       // Same code path as the lazy trigger — auth re-resolution, event/banner,
       // and the attempt counter all live inside it. `canResume` was already
       // true above so it won't throw ResumeDisabledError; on adapter refusal it
-      // records a failed attempt and returns WITHOUT fresh-spawning, exactly the
-      // no-fresh-spawn rule the eager pass needs.
+      // records a failed attempt and returns WITHOUT fresh-spawning (the eager pass must never fresh-spawn).
       await maybeResumeAgent(rt, "daemon-restart", { source: "boot" })
-      return rt.agentSession
-        ? { status: "resumed" }
-        : { status: "failed", reason: "resume-failed" }
+      // A queued prompt leaves `promptQueue` only at a turn end, and a resumed
+      // row is idle: start its head now, its turn end drains the next.
+      if (rt.agentSession) dispatchQueuedPrompt(rt)
+      return rt.agentSession ? { status: "resumed" } : { status: "failed", reason: "resume-failed" }
     },
     async interruptSession(id) {
       const rt = sessions.get(id)
