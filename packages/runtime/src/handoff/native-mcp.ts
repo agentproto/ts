@@ -1,6 +1,7 @@
 /**
- * MCP servers a harness reads from its OWN config (not mounted by the
- * daemon), so a handoff can mount them on the successor's harness.
+ * MCP servers a harness reads from its OWN user-level config (not mounted by
+ * the daemon), so a handoff can mount them on the successor's harness. This
+ * is the harness's global config, not a session's isolated config dir.
  *
  * - codex: `[mcp_servers.<name>]` tables of `$CODEX_HOME/config.toml`
  * - claude-code: `mcpServers` of `~/.claude.json` (user level and the
@@ -22,6 +23,8 @@ export type NativeMcpReader = (harness: string, cwd: string | undefined) => Prom
 
 const stripQuotes = (s: string): string => s.trim().replace(/^["']|["']$/g, "")
 
+// Bounded guarantee: scalars and single-line arrays of double-quoted strings.
+// Single-quoted literals containing `"` and multi-line arrays are not handled.
 function parseTomlValue(raw: string): unknown {
   const v = raw.trim()
   if (v.startsWith("[")) {

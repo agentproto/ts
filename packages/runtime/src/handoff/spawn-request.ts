@@ -46,7 +46,8 @@ export function recordSpawnRequest<R extends { ok: boolean }>(
   result: R,
 ): R {
   const descriptor = (result as { descriptor?: { id?: string } }).descriptor
-  if (!result.ok || !descriptor?.id || typeof registry.mergeMeta !== "function") return result
+  // A deduped spawn returns the ORIGINAL session: its snapshot stays.
+  if (!result.ok || (result as { deduped?: boolean }).deduped || !descriptor?.id || typeof registry.mergeMeta !== "function") return result
   const snapshot = snapshotSpawnRequest(input)
   if (snapshot === undefined) return result
   try {

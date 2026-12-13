@@ -175,7 +175,7 @@ export async function performSessionHandoff(
   }
 
   const unsupported = handoffUnsupportedReason(prev)
-  if (unsupported && input.context !== "none") {
+  if (unsupported && context !== "none") {
     throw new HandoffError("session_needs_migrate", `session_handoff: ${unsupported}`)
   }
 

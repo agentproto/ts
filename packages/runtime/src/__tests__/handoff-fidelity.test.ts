@@ -196,3 +196,15 @@ enabled = false
     expect(transferOrchestratorScopes).toHaveBeenCalledWith(prev.id, "sess_new")
   })
 })
+
+describe("recordSpawnRequest dedupe", () => {
+  it("leaves the original snapshot intact when the spawn was deduped", () => {
+    const mergeMeta = vi.fn()
+    recordSpawnRequest({ mergeMeta }, { adapter: "codex", skills: ["x"] } as SpawnAgentSessionInput, {
+      ok: true,
+      deduped: true,
+      descriptor: { id: "sess_orig" },
+    } as never)
+    expect(mergeMeta).not.toHaveBeenCalled()
+  })
+})

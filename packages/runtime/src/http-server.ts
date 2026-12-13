@@ -379,6 +379,7 @@ import { buildOccurrenceKey } from "./action-hooks/occurrence-key.js"
 import { computeContextPct, layerContextSettings, withContextPolicy } from "./context-continuity.js"
 import { ContinueFreshSpawnError, validateHandoffSpawnEligibility } from "./session-continue-fresh.js"
 import { HandoffError, performSessionHandoff } from "./session-handoff.js"
+import { handoffUnsupportedReason } from "./handoff/spawn-request.js"
 import { SessionMigrateError, migrateSandboxSession, summarizeMigration } from "./session-migrate.js"
 import { resolveTerminalAccess } from "./terminal-access.js"
 import { spawnAgentSession, resolveAccessProfileAuth, cleanAgentLines, type BuildOrchestratorMcp, type SpawnAgentSessionDeps } from "./session-spawn.js"
@@ -7938,9 +7939,8 @@ code { color: #9ad; }
     const to = b.to
     const notes = b.notes as string | undefined
     if (b.dryRun === true) {
-      // Fail early with the refusal the real handoff would give: the target
-      // harness resolves and the successor's access passes the eligibility
-      // ladder. Read-only.
+      // Fail early with the refusals the real handoff gives (read-only).
+      const unsupported = handoffUnsupportedReason(prev); if (unsupported) { json(409, { error: "session_needs_migrate", message: `session_handoff: ${unsupported}` }); return true }
       if (resolveAgentAdapter) {
         const refusal = await validateHandoffSpawnEligibility(
           {
