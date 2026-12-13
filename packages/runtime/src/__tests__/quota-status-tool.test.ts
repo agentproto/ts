@@ -128,6 +128,50 @@ describe("readQuotaStatus", () => {
     expect(result).toEqual({ ok: true, status: fakeStatus("p-1") })
   })
 
+  it("serves a mistral api-key profile through the default registry", async () => {
+    const result = await readQuotaStatus(
+      { profileRef: "mistral-a" },
+      {
+        getProfile: async () =>
+          profile({
+            id: "mistral-a",
+            endpoint: "mistral",
+            method: "api-key",
+            credentialRef: "agentproto.auth.mistral.a",
+          } as Partial<AuthProfile>),
+        resolveCredential: async () => "key-value",
+        now: () => FIXED_NOW,
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({
+              vibe_budget: { usage_percentage: 25, initial_budget: 100, currency: "USD", reset_at: "2027-01-01T00:00:00Z" },
+            }),
+            { status: 200 },
+          )) as unknown as typeof fetch,
+      },
+    )
+    expect(result).toEqual({
+      ok: true,
+      status: {
+        profileRef: "mistral-a",
+        asOf: FIXED_NOW.toISOString(),
+        basis: "provider",
+        source: "mistral:/v1/billing/budget",
+        windows: [
+          {
+            id: "vibe-month",
+            remainingPct: 75,
+            used: 25,
+            limit: 100,
+            remaining: 75,
+            unit: "USD",
+            resetsAt: "2027-01-01T00:00:00Z",
+          },
+        ],
+      },
+    })
+  })
+
   describe("anthropic oauth-bearer subscription profile", () => {
     const sub = () =>
       profile({

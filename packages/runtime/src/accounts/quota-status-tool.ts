@@ -35,6 +35,7 @@ import {
   createAnthropicOAuthQuotaReader,
   createAntigravityQuotaReader,
   createCodexQuotaReader,
+  createMistralQuotaReader,
   createMoonshotQuotaReader,
   createOpenRouterQuotaReader,
   type QuotaProfile,
@@ -52,7 +53,8 @@ import {
  * the login in the profile's Codex home (`readCodexLogin` is injectable; the
  * default reads `<home>/auth.json`). Google profiles are read through the
  * Antigravity CLI's own `usage` command, which uses its own OS login (the
- * profile's OAuth credential is never touched).
+ * profile's OAuth credential is never touched). Mistral API-key profiles are
+ * read from the billing budget endpoint (monthly coding-agent and API budgets).
  */
 export function createQuotaReaderRegistry(
   opts: {
@@ -67,6 +69,7 @@ export function createQuotaReaderRegistry(
   return new QuotaReaderRegistry()
     .register(createOpenRouterQuotaReader())
     .register(createMoonshotQuotaReader())
+    .register(createMistralQuotaReader())
     .register(createAnthropicOAuthQuotaReader())
     .register(createAntigravityQuotaReader({ readUsageJson: readAntigravityUsageJson }))
     .register(

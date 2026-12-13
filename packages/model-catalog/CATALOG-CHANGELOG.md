@@ -831,3 +831,9 @@ for that.
 ### llm:openai
 - Added: gpt-6.3-astra, gpt-6.3-astra:batch
 - Removed: gpt-5-image, gpt-5-mini:batch, gpt-5-nano:batch, gpt-5-pro, gpt-5-pro:batch, gpt-5:batch, o3, o3-pro, o3:batch
+
+## 2026-12-13
+
+### llm:context-windows
+- Added: deepseek-v4-1-flash-1017, glm-5-latest, glm-5-latest-short, mistral-large-4, mistral-large-4-0, voxtral-mini-transcribe-3, voxtral-mini-transcribe-3-0, voxtral-mini-transcribe-realtime-3, voxtral-mini-transcribe-realtime-3-0, voxtral-mini-tts-3, voxtral-mini-tts-3-0, voxtral-small-transcribe-3, voxtral-small-transcribe-3-0, zai-glm-5-3-flash, zai-glm-5-4
+- Removed: glm-5-2, labs-leanstral-1-5, labs-leanstral-1-5-1, mistral-ocr-4-0, zai-glm-5-2
