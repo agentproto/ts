@@ -17,7 +17,7 @@ import { join } from "node:path"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
-import { createImportedCallGuard } from "../imported-call-gate.js"
+import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import { createPermissionTelegramBridge } from "@agentproto/reach-telegram"
 
 const CHAT = "4242"

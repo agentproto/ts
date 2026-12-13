@@ -4,7 +4,7 @@ import {
   artifactMarkerLines,
   formatToolCall,
   formatToolResult,
-} from "../tool-presenter.js"
+} from "../tools/tool-presenter.js"
 
 describe("formatToolCall", () => {
   it("summarizes ScheduleWakeup with delay + reason", () => {

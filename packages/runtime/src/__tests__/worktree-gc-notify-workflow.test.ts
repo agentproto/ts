@@ -13,7 +13,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { compileWorkflow, runWorkflow } from "@agentproto/workflow-runtime"
-import { createDaemonToolRegistry, type DispatchTool } from "../workflow-tool-registry.js"
+import { createDaemonToolRegistry, type DispatchTool } from "../tools/workflow-tool-registry.js"
 
 // The agentproto/ts checkout (4 levels above this file); entry.mjs resolves the same root.
 const expectedRepoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..")

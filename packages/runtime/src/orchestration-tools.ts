@@ -24,10 +24,10 @@ import type { EventRing } from "./event-ring.js"
 import type { WorkflowRunner } from "./workflow-runner.js"
 import { MAX_READ_ARTIFACT_BYTES } from "./workflow-runner.js"
 import type { CompletionPolicySupervisor, AttachPolicyInput } from "./supervisor.js"
-import { withToolSubset } from "./tool-subset.js"
+import { withToolSubset } from "./tools/tool-subset.js"
 import { jsonTolerant } from "./json-tolerant.js"
-import { opaqueSchema as opaque } from "./tool-schema-opaque.js"
-import { paginate, pageParamsShape, toolText } from "./tool-envelope.js"
+import { opaqueSchema as opaque } from "./tools/tool-schema-opaque.js"
+import { paginate, pageParamsShape, toolText } from "./tools/tool-envelope.js"
 import {
   catchErrors,
   paginated,

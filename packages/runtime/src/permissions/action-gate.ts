@@ -33,7 +33,7 @@
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { READ_ONLY_NATIVE_TOOLS } from "./default-action-declarations.js"
 
 export type ActionEffect = "none" | "effect" | "always-ask"

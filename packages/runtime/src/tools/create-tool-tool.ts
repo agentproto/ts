@@ -64,8 +64,8 @@ import { loadBundledTool, stripOwner, type LoadedBundledTool } from "@agentproto
 import { createTool, type ToolContext, type ToolDefinition } from "@agentproto/tool"
 import { runTool } from "@agentproto/driver"
 import { opaqueSchema as opaque } from "./tool-schema-opaque.js"
-import type { ApprovalsEngine } from "./approvals/engine.js"
-import type { ApprovalRequester } from "./approvals/types.js"
+import type { ApprovalsEngine } from "../approvals/engine.js"
+import type { ApprovalRequester } from "../approvals/types.js"
 
 /** AIP-14 id regex — the same one `parseToolManifest` enforces. */
 export const TOOL_ID_PATTERN = /^[a-z][a-z0-9._-]{1,63}$/

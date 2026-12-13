@@ -52,7 +52,7 @@ import {
   ownerGateError,
   promptCallerLabel,
 } from "./session-owner.js"
-import { checkDrive } from "./drive-gate.js"
+import { checkDrive } from "./permissions/drive-gate.js"
 import { isRetired } from "./session-retirement.js"
 import {
   checkSuccessorDeclaration,
@@ -64,7 +64,7 @@ import {
   type LineageHandoverOutcome,
 } from "./lineage-handover.js"
 import { promptInputSchema } from "./spawn-field-schemas.js"
-import { opaqueSchema } from "./tool-schema-opaque.js"
+import { opaqueSchema } from "./tools/tool-schema-opaque.js"
 import type { OrchestratorScope } from "./orchestrator-gateway.js"
 import type { AllowlistEntry } from "./command-allowlist.js"
 import type { WebhookNotifier } from "./webhook-notifier.js"
@@ -109,8 +109,8 @@ import {
   type ToolResult,
   type RegisterMessageToolsOptions,
 } from "./message-tools.js"
-import { registerPermissionsTools } from "./permissions-tools.js"
-import { decide } from "./permissions.js"
+import { registerPermissionsTools } from "./permissions/permissions-tools.js"
+import { decide } from "./permissions/permissions.js"
 import { createWorkspaceOfCwd } from "./workspace-binding.js"
 import { postParentRelayMessage, relayTokenForSession } from "./parent-relay.js"
 import { SESSION_CHAT_APP_ID } from "@agentproto/apps"

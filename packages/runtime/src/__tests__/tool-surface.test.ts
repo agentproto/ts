@@ -5,8 +5,8 @@
  * MCP SDK) so a caller can detect rejected values and silently stripped keys.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
-import { bootToolSurface, diffToolNames, renderToolSurface, type ToolSurfaceHandle } from "../tool-surface.js"
+import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
+import { bootToolSurface, diffToolNames, renderToolSurface, type ToolSurfaceHandle } from "../tools/tool-surface.js"
 
 let surface: ToolSurfaceHandle
 

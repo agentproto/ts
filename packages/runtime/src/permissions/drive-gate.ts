@@ -11,10 +11,10 @@
 
 import type { Grant } from "@agentproto/policy"
 
-import { buildSessionGrantContext } from "./messaging-context.js"
+import { buildSessionGrantContext } from "../messaging-context.js"
 import { decide, type SessionResource } from "./permissions.js"
-import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
-import { createWorkspaceOfCwd } from "./workspace-binding.js"
+import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
+import { createWorkspaceOfCwd } from "../workspace-binding.js"
 
 /** Which AIP-38 action each drive tool is decided under. */
 export const DRIVE_TOOL_ACTIONS: Readonly<Record<string, "session:prompt" | "session:control">> = {

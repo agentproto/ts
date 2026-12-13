@@ -230,7 +230,7 @@ import {
   recordDelegation,
   type DelegationVerdict,
   type ManifestDelegates,
-} from "./delegation-gate.js"
+} from "./permissions/delegation-gate.js"
 import {
   DEFAULT_PROFILE_GATE_MODE,
   callerProfileSet,
@@ -244,16 +244,16 @@ import {
   recordStdioMount,
   stdioMountRequests,
   type StdioMountVerdict,
-} from "./stdio-mount-gate.js"
+} from "./permissions/stdio-mount-gate.js"
 import type { AllowlistEntry } from "./command-allowlist.js"
 import {
   claimClassOf,
   decideSpawnProof,
   recordSpawnProof,
   spawnGateCallerId,
-} from "./proof-gate.js"
-import { decide as decidePermission } from "./permissions.js"
-import { resolveDeferredToolsGatewayOption, resolveSpawnDeferredTools } from "./deferred-tools.js"
+} from "./permissions/proof-gate.js"
+import { decide as decidePermission } from "./permissions/permissions.js"
+import { resolveDeferredToolsGatewayOption, resolveSpawnDeferredTools } from "./tools/deferred-tools.js"
 import { loadDefaultRoleRegistry } from "./role-registry.js"
 import {
   resolveAgentsMd as realResolveAgentsMd,
@@ -449,7 +449,7 @@ import { commandGuardHookEnv, withCommandGuardEnv } from "./command-guard-shim.j
 import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "./git/provenance-skip.js"
 import { prefixPrompt } from "./agent-projection.js"
 import { stripOwner } from "@agentproto/app"
-import { matchesAnyToolPattern } from "./tool-name-pattern.js"
+import { matchesAnyToolPattern } from "./tools/tool-name-pattern.js"
 import { antigravitySurfaceProfile } from "./antigravity-surface.js"
 import { loadAgentManifestDefaults, resolveAgentManifestPath } from "./spawn-agent-manifest.js"
 import { resolveAgentRef } from "./agent-ref.js"
@@ -470,7 +470,7 @@ import {
   type SessionTokenMode,
 } from "./config/identity-defaults.js"
 import { preCompactCommandFor } from "./config/native-hooks-defaults.js"
-import { permissionAllowFor } from "./permission-grants.js"
+import { permissionAllowFor } from "./permissions/permission-grants.js"
 import type { MemoryScope, MemoryStore } from "@agentproto/memory"
 import type { Grant } from "@agentproto/policy"
 import {
@@ -488,7 +488,7 @@ import {
   sessionAnchorTags,
   type NativeMemoryProjection,
 } from "./memory/digest.js"
-import { sessionMemoryScope } from "./caller-scope.js"
+import { sessionMemoryScope } from "./permissions/caller-scope.js"
 import { stageSpawningCaller } from "./spawning-caller-context.js"
 
 /** `agent_start.sandbox`'s inline-spec form, plus the PR3 reuse field. See

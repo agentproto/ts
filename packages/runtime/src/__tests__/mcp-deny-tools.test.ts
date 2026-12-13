@@ -16,7 +16,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer } from "../http-server.js"
-import { withToolExclusion } from "../tool-subset.js"
+import { withToolExclusion } from "../tools/tool-subset.js"
 import { DELEGATION_TOOL_NAMES } from "../role.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"

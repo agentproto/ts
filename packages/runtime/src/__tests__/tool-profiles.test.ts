@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from "vitest"
-import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
+import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 import {
   ADMIN_PROFILE_TOOLS,
   ALWAYS_ON_TOOLS,
@@ -27,7 +27,7 @@ import {
   resolveToolProfileSelection,
   antigravitySurfaceProfile,
   type ToolProfileName,
-} from "../tool-profiles.js"
+} from "../tools/tool-profiles.js"
 
 const generated: ReadonlySet<string> = new Set(DAEMON_TOOL_NAMES)
 

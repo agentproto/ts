@@ -11,9 +11,9 @@ import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import { DEFAULT_MESSAGING_DEFAULTS } from "../config/messaging-defaults.js"
-import { recordDelegation, resetDelegationObservations } from "../delegation-gate.js"
+import { recordDelegation, resetDelegationObservations } from "../permissions/delegation-gate.js"
 import { recordProfileUse, resetProfileObservations } from "../accounts/profile-gate.js"
-import { recordStdioMount, resetStdioMountObservations } from "../stdio-mount-gate.js"
+import { recordStdioMount, resetStdioMountObservations } from "../permissions/stdio-mount-gate.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

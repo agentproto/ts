@@ -15,7 +15,7 @@
  * candidate chapter boundary.
  */
 
-import { formatToolCall, formatToolResult } from "./tool-presenter.js"
+import { formatToolCall, formatToolResult } from "./tools/tool-presenter.js"
 import type { ExportedMessage } from "./transcripts/transcript-export.js"
 
 // Re-exported so consumers of buildStory (e.g. the CLI's `sessions story`

@@ -105,7 +105,7 @@ import {
 import { resolveTurnRetryPolicy, type TurnRetryInput } from "./turn-retry-policy.js"
 import { sessionTokenModeOf } from "./config/identity-defaults.js"
 import { preCompactCommandFor } from "./config/native-hooks-defaults.js"
-import { permissionAllowFor } from "./permission-grants.js"
+import { permissionAllowFor } from "./permissions/permission-grants.js"
 import { revokeSessionTokens } from "./session-credentials.js"
 import { mintRemoteParentForBox, revokeParentRelayGrant } from "./parent-relay.js"
 import { getSandboxSpawnAuth, moveSandboxSpawnAuth } from "./sandbox/spawn-auth.js"

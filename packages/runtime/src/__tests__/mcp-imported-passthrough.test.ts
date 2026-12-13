@@ -20,7 +20,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { createImportedCallGuard } from "../imported-call-gate.js"
+import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"

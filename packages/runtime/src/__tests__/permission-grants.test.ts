@@ -10,7 +10,7 @@ import {
   DEFAULT_PERMISSION_GRANTS,
   HOST_STOP_PROCESS_RULE,
   permissionAllowFor,
-} from "../permission-grants.js"
+} from "../permissions/permission-grants.js"
 import { agentprotoConfigSchema } from "../config/config-schema.js"
 
 describe("permissionAllowFor", () => {

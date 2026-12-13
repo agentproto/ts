@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { compileWorkflow, runWorkflow } from "@agentproto/workflow-runtime"
 import type { AgentSessionHost } from "@agentproto/workflow-runtime"
-import { createDaemonToolRegistry, type DispatchTool } from "../workflow-tool-registry.js"
+import { createDaemonToolRegistry, type DispatchTool } from "../tools/workflow-tool-registry.js"
 import { modelRoles } from "../model-roles-tools.js"
 import { emulateSessionList } from "./fixtures/session-list-fake.js"
 

@@ -18,10 +18,10 @@ import { readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
-import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
-import { bootToolSurface } from "../tool-surface.js"
+import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
+import { bootToolSurface } from "../tools/tool-surface.js"
 
-const GENERATED = join(dirname(fileURLToPath(import.meta.url)), "..", "daemon-tool-names.generated.ts")
+const GENERATED = join(dirname(fileURLToPath(import.meta.url)), "..", "tools", "daemon-tool-names.generated.ts")
 const UPDATE = process.env.UPDATE_DAEMON_TOOL_NAMES === "1"
 
 async function registeredToolNames(): Promise<string[]> {

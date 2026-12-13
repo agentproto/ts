@@ -22,7 +22,7 @@ const x = defineWorkflow({
 ## Design specs (follow-up — NOT implemented here)
 
 Two design-only proposals, written while wiring the daemon's WORKFLOW.md
-`tool`-step registry (`packages/runtime/src/workflow-tool-registry.ts`) and
+`tool`-step registry (`packages/runtime/src/tools/workflow-tool-registry.ts`) and
 dogfooding it (`packages/worktree/routines/worktree-gc-notify/`). Grounded in
 what exists today; nothing below is implemented by that change.
 

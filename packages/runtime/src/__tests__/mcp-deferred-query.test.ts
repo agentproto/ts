@@ -15,8 +15,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer } from "../http-server.js"
-import { withToolExclusion } from "../tool-subset.js"
-import { withDeferredTools } from "../deferred-tools.js"
+import { withToolExclusion } from "../tools/tool-subset.js"
+import { withDeferredTools } from "../tools/deferred-tools.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"

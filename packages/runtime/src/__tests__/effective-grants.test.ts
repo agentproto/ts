@@ -4,7 +4,7 @@ import {
   deriveEffectiveGrants,
   resolveOperatorDelegates,
   type EffectiveGrantsInput,
-} from "../effective-grants.js"
+} from "../permissions/effective-grants.js"
 import { DEFAULT_MESSAGING_DEFAULTS } from "../config/messaging-defaults.js"
 
 const DEFAULTS: EffectiveGrantsInput["messaging"] = {

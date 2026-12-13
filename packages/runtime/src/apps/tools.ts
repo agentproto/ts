@@ -36,8 +36,8 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { dataDictionaryPath, dataDirEnvWarning, exposedToolName, loadAppHandle, loadAppBundledTools, parseDataDictionary, parseExposedTools, peekAppUi, scanDataDirEnvUsage, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
 import { isAppConfigPending, seedAppConfigExample } from "../config/app-config.js"
 import { ensureAppUiBuilt } from "./ui-build.js"
-import { gatewayToolRefusal } from "../tool-deny-gate.js"
-import type { ToolLists } from "../tool-subset.js"
+import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"
+import type { ToolLists } from "../tools/tool-subset.js"
 import { parseModelRoleRef } from "../model-roles.js"
 import { loadAgent } from "@agentproto/agent"
 import type { AgentHandle, ToolRef } from "@agentproto/agent"
@@ -47,7 +47,7 @@ import { APP_UI_DISCOVERY_TOOLS } from "@agentproto/app-client/runner-select"
 import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
-import { createDaemonToolRegistry, type AppToolRegistry } from "../workflow-tool-registry.js"
+import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"
 import { spawnAgentSession } from "../session-spawn.js"
 import {
   killServiceProcess,
@@ -91,7 +91,7 @@ import type { WorkflowRunner } from "../workflow-runner.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./registry.js"
 import { appDataPlanDir, configuredAppDataDir } from "./data-plan.js"
 import { checkDataLocation } from "./data-location.js"
-import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
+import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 import {
   appVersionProblem,
   exposedToolVisible,
@@ -101,7 +101,7 @@ import {
   type ExposedToolCaller,
   type ExposedToolsMode,
   type UnmetRequirement,
-} from "../exposed-tools-policy.js"
+} from "../tools/exposed-tools-policy.js"
 import {
   APP_INSTALL_EXCLUSIVE_ERROR,
   pickAppInstallSourceFields,

@@ -22,7 +22,7 @@ import {
   createToolManifest,
   deleteToolManifest,
   registerCreateToolTools,
-} from "../create-tool-tool.js"
+} from "../tools/create-tool-tool.js"
 
 let workspace: string
 

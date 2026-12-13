@@ -17,7 +17,7 @@ import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { compileWorkflow, runWorkflow } from "@agentproto/workflow-runtime"
 import type { AgentSessionHost } from "@agentproto/workflow-runtime"
 import { routineFrontmatterSchema } from "@agentproto/routine"
-import { createDaemonToolRegistry, type DispatchTool } from "../workflow-tool-registry.js"
+import { createDaemonToolRegistry, type DispatchTool } from "../tools/workflow-tool-registry.js"
 
 const APP_DIR = join(
   dirname(fileURLToPath(import.meta.url)),

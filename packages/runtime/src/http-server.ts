@@ -21,7 +21,7 @@
  */
 
 import { resolveInstalledAppId } from "@agentproto/apps"
-import { readActionReport, resolveActionGateMode } from "./action-gate.js"
+import { readActionReport, resolveActionGateMode } from "./permissions/action-gate.js"
 import { agentprotoHome } from "./agentproto-home.js"
 import "./sentinel-platform.js"
 
@@ -29,7 +29,7 @@ import { buildLabeledStatsReport } from "./host/process-stats.js"
 import { handleReapOrphansRequest } from "./host/orphan-reap-http.js"
 import { handleStopProcessRequest } from "./host/stop-process-http.js"
 import { loadConfig } from "./config/config.js"
-import { exposedToolGrantsFor } from "./exposed-tools-policy.js"
+import { exposedToolGrantsFor } from "./tools/exposed-tools-policy.js"
 import { getHostLoadService } from "./host/load.js"
 import { defaultBrowserAdapterIds } from "./browser/adapters.js"
 import { randomUUID, timingSafeEqual } from "node:crypto"
@@ -99,7 +99,7 @@ import { type LedgerLine, type LedgerOutcome, type Level, shadowDeliveryGrant } 
 import { sendMessageWithDeadRecipientRoute } from "./message-dead-route.js"
 import { resolveMessagingDefaults, type ResolvedMessagingDefaults } from "./config/messaging-defaults.js"
 import { buildMessagingPermissionContext } from "./messaging-context.js"
-import { resolveOperatorDelegates } from "./effective-grants.js"
+import { resolveOperatorDelegates } from "./permissions/effective-grants.js"
 
 import type { AllowlistEntry } from "./command-allowlist.js"
 import { spawnAdmissionReport } from "./action-hooks/spawn-admission-counters.js"
@@ -110,7 +110,7 @@ import {
   decide,
   type PermissionContext,
   type Principal,
-} from "./permissions.js"
+} from "./permissions/permissions.js"
 import { createWorkspaceOfCwd, warnPeerUnverified } from "./workspace-binding.js"
 
 import { handleSentinelInbound } from "@agentproto/sentinel"
@@ -261,7 +261,7 @@ import {
   BundleValidationError,
   type Bundle,
 } from "./bundles.js"
-import { matchesAnyToolPattern } from "./tool-name-pattern.js"
+import { matchesAnyToolPattern } from "./tools/tool-name-pattern.js"
 import type { WorktreeProvisioner } from "./git/isolation.js"
 
 import { contextContinuityInputSchema } from "./spawn-field-schemas.js"
@@ -292,7 +292,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "./identity-observations.js"
-import { claimClassOf, spawnProofReport } from "./proof-gate.js"
+import { claimClassOf, spawnProofReport } from "./permissions/proof-gate.js"
 import {
   createAuthProfile,
   deleteAuthProfile,

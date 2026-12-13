@@ -8,7 +8,7 @@
  * expose a tool (`profilesExposingTool`), and the dedicated skill name (a skill
  * claims a family with a marker).
  */
-import type { DaemonToolName } from "../daemon-tool-names.generated.js"
+import type { DaemonToolName } from "../tools/daemon-tool-names.generated.js"
 
 export type ToolEffect = "read" | "write" | "external"
 

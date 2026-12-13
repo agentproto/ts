@@ -11,7 +11,7 @@
  *   - a real OS-sandbox write attempt against the zones the host handed over.
  */
 
-import { HOST_CALLER } from "../caller-scope.js"
+import { HOST_CALLER } from "../permissions/caller-scope.js"
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"

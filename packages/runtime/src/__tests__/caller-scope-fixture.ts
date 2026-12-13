@@ -26,7 +26,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { writeTypesManifest } from "@agentproto/workspace"
 import { writeWorkspaceManifest } from "@agentproto/workspace/manifest"
-import { CallerScopes, type CallerScope } from "../caller-scope.js"
+import { CallerScopes, type CallerScope } from "../permissions/caller-scope.js"
 
 export const PERSO_ID = "@me/perso"
 export const NOTES_ID = "@me/notes"

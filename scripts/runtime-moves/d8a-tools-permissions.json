@@ -1,0 +1,25 @@
+{
+  "$comment": "Lot D8a, part 1 of 3: the tool framework of packages/runtime/src (tool envelope, help, profiles, schema, subsetting, call log/record, deny gate, deferred and exposed lists, read-only classification, the daemon tool registry) and the tool-domain registrars that have no other folder (create_tool, web_search) move into tools/; the authorization model (the decide() predicate, grants, effective grants, the action vocabulary and its gate, caller scopes, and the per-subsystem decision gates) moves into permissions/. Domain tool registrars stay with their domain (message/orchestration/task/... in later lots, the rest in their own clusters). Regenerate from a fresh main with: node scripts/runtime-move.mjs --spec scripts/runtime-moves/d8a-tools-permissions.json --from origin/main --branch <name> --commit \"<message>\", then lower maxFlatFiles in scripts/runtime-freeze-baseline.json.",
+  "package": "packages/runtime",
+  "moves": [
+    { "glob": "tool-*.ts", "to": "tools/" },
+    { "from": "deferred-tools.ts", "to": "tools/deferred-tools.ts" },
+    { "from": "exposed-tools-policy.ts", "to": "tools/exposed-tools-policy.ts" },
+    { "from": "read-only-tool-call.ts", "to": "tools/read-only-tool-call.ts" },
+    { "from": "workflow-tool-registry.ts", "to": "tools/workflow-tool-registry.ts" },
+    { "from": "daemon-tool-names.generated.ts", "to": "tools/daemon-tool-names.generated.ts" },
+    { "from": "create-tool-tool.ts", "to": "tools/create-tool-tool.ts" },
+    { "from": "web-search-tools.ts", "to": "tools/web-search-tools.ts" },
+    { "glob": "permission-*.ts", "to": "permissions/" },
+    { "glob": "permissions*.ts", "to": "permissions/" },
+    { "from": "effective-grants.ts", "to": "permissions/effective-grants.ts" },
+    { "from": "action-gate.ts", "to": "permissions/action-gate.ts" },
+    { "from": "default-action-declarations.ts", "to": "permissions/default-action-declarations.ts" },
+    { "from": "caller-scope.ts", "to": "permissions/caller-scope.ts" },
+    { "from": "drive-gate.ts", "to": "permissions/drive-gate.ts" },
+    { "from": "proof-gate.ts", "to": "permissions/proof-gate.ts" },
+    { "from": "stdio-mount-gate.ts", "to": "permissions/stdio-mount-gate.ts" },
+    { "from": "imported-call-gate.ts", "to": "permissions/imported-call-gate.ts" },
+    { "from": "delegation-gate.ts", "to": "permissions/delegation-gate.ts" }
+  ]
+}

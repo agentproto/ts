@@ -93,7 +93,7 @@ import {
   unavailableRootIdError,
   writeAppDataMarker,
 } from "./data-markers.js"
-import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "../caller-scope.js"
+import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "../permissions/caller-scope.js"
 import { isAppRelocating } from "./data-relocating.js"
 import {
   APP_STATE_APPEND_TOOL_NAME,

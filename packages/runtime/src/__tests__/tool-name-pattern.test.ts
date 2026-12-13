@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { matchesAnyToolPattern, toolNameMatches } from "../tool-name-pattern.js"
+import { matchesAnyToolPattern, toolNameMatches } from "../tools/tool-name-pattern.js"
 
 describe("tool-name-pattern", () => {
   it("exact names match only themselves", () => {

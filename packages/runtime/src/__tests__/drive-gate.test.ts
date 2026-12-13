@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest"
 import type { Grant } from "@agentproto/policy"
 
-import { checkDrive, DRIVE_TOOL_ACTIONS } from "../drive-gate.js"
+import { checkDrive, DRIVE_TOOL_ACTIONS } from "../permissions/drive-gate.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
 
 const SESSIONS: Record<

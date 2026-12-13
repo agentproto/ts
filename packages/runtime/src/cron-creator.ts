@@ -1,5 +1,5 @@
 import type { SessionsRegistry } from "./sessions/types.js"
-import { decideSpawnProof } from "./proof-gate.js"
+import { decideSpawnProof } from "./permissions/proof-gate.js"
 
 export type CronCreator =
   | { kind: "operator" }

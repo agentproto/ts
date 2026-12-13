@@ -9,7 +9,7 @@ import {
   resetSpawnProofObservations,
   spawnGateCallerId,
   spawnProofReport,
-} from "../proof-gate.js"
+} from "../permissions/proof-gate.js"
 
 const descriptor = (entry: Partial<SessionDescriptor>): SessionDescriptor =>
   ({ kind: "command", ...entry }) as SessionDescriptor

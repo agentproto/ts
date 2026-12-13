@@ -22,7 +22,7 @@ import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL, resetApprovalsRegistryForTests } fr
 import { registerOrchestrationTools } from "../orchestration-tools.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
-import { ANTIGRAVITY_PROFILE_TOOLS, PROFILE_TOOLS } from "../tool-profiles.js"
+import { ANTIGRAVITY_PROFILE_TOOLS, PROFILE_TOOLS } from "../tools/tool-profiles.js"
 import type { SessionsRegistry } from "../sessions.js"
 import type { WorkflowRunner } from "../workflow-runner.js"
 

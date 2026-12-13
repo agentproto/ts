@@ -4,7 +4,7 @@
  * InMemoryTransport pattern — no heavy mocking.
  */
 
-import { HOST_CALLER } from "../caller-scope.js"
+import { HOST_CALLER } from "../permissions/caller-scope.js"
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import { mkdtemp, rm, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -24,7 +24,7 @@ import {
   ulid,
 } from "../apps/state.js"
 import { registerAppDataTools } from "../apps/data.js"
-import { withToolExclusion } from "../tool-subset.js"
+import { withToolExclusion } from "../tools/tool-subset.js"
 import { createAppRegistry } from "../apps/registry.js"
 import type { AppStateEvent, AppStateEventInput } from "../apps/state.js"
 

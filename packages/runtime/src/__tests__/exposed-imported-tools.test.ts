@@ -17,7 +17,7 @@ import type { ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
 import { createAppRegistry, type AppRegistry, type InstalledApp } from "../apps/registry.js"
 import { registerExposedAppTools, type RegisterExposedAppToolsOptions } from "../apps/exposed-tools.js"
 import { performExposedToolCall } from "../apps/tools.js"
-import { exposedToolGrantKey } from "../exposed-tools-policy.js"
+import { exposedToolGrantKey } from "../tools/exposed-tools-policy.js"
 
 const SCREENSHOT_URI = "ui://bureau/screenshot"
 const RECORDING_URI = "ui://bureau/recording"

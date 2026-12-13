@@ -48,7 +48,7 @@ import { createAppRegistry, type AppRegistry, type InstalledApp } from "../apps/
 import { createAppServiceStore, type SpawnServiceOwner } from "../apps/services.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { HOST_CALLER } from "../caller-scope.js"
+import { HOST_CALLER } from "../permissions/caller-scope.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 
 const APP_ID = "@t/marked-app"

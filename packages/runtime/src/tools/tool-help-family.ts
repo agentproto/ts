@@ -6,7 +6,7 @@
  */
 
 import { DAEMON_TOOL_NAMES } from "./daemon-tool-names.generated.js"
-import { TOOL_FAMILY_DOCS } from "./tool-docs/index.js"
+import { TOOL_FAMILY_DOCS } from "../tool-docs/index.js"
 import { listToolHelpTopics } from "./tool-help.js"
 import { profilesExposingTool } from "./tool-profiles.js"
 

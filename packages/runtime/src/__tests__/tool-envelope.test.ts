@@ -7,7 +7,7 @@ import {
   toolText,
   type CursorPayload,
   type Page,
-} from "../tool-envelope.js"
+} from "../tools/tool-envelope.js"
 
 describe("encodeCursor / decodeCursor", () => {
   it("roundtrips a payload", () => {

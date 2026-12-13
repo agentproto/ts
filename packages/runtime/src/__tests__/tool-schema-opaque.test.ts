@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
-import { opaqueSchema } from "../tool-schema-opaque.js"
+import { opaqueSchema } from "../tools/tool-schema-opaque.js"
 import { agentStartInputSchema } from "../agent-start-schema.js"
 
 describe("opaqueSchema", () => {

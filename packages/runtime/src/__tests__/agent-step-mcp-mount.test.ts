@@ -24,7 +24,7 @@ import type { WorkflowHandle } from "@agentproto/workflow"
 import type { AcpMcpServer } from "@agentproto/acp"
 
 import { startHttpServer } from "../http-server.js"
-import { withToolSubset } from "../tool-subset.js"
+import { withToolSubset } from "../tools/tool-subset.js"
 import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"

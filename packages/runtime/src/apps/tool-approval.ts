@@ -1,7 +1,7 @@
 /** Approval gate for an app-bundled tool. Unknown policy references fail closed. */
 import type { ToolHandle } from "@agentproto/tool"
 import type { ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
-import { installedActionGate, type ActionGate } from "../action-gate.js"
+import { installedActionGate, type ActionGate } from "../permissions/action-gate.js"
 import { payloadSha256 } from "../approvals/canonical.js"
 
 export type ToolPolicyDecision = "allow" | "deny" | "approve"

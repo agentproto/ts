@@ -13,8 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 
-import { CALLER_NODE_HEADER, CALLER_SESSION_HEADER } from "../caller-scope.js"
-import { createImportedCallGuard } from "../imported-call-gate.js"
+import { CALLER_NODE_HEADER, CALLER_SESSION_HEADER } from "../permissions/caller-scope.js"
+import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import {
   callerForwardingFetch,
   currentCallHeaders,

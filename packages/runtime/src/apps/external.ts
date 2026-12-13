@@ -36,7 +36,7 @@ import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AppRegistry, InstalledApp } from "./registry.js"
 import { appDataDir } from "./data.js"
-import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "../caller-scope.js"
+import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "../permissions/caller-scope.js"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
 

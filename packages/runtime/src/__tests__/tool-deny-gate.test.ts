@@ -22,7 +22,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { toolDenyGrants } from "@agentproto/operator"
 
 import type { GatewayHandle } from "../index.js"
-import { createImportedCallGuard } from "../imported-call-gate.js"
+import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
 import type { AgentSessionLike, SessionDescriptor } from "../sessions.js"
 

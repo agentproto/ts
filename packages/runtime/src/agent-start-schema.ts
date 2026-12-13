@@ -27,7 +27,7 @@ import {
   promptInputSchema,
 } from "./spawn-field-schemas.js"
 import { decodeWhsecSecret } from "./webhook-egress/signing.js"
-import { opaqueSchema } from "./tool-schema-opaque.js"
+import { opaqueSchema } from "./tools/tool-schema-opaque.js"
 import { secretsInputSchema } from "./secret-session.js"
 
 /** MCP clients commonly stringify scalar arguments ("true"/"false"/"42").

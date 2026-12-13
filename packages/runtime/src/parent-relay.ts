@@ -59,7 +59,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { DELIVERY_LEDGER_FILE, appendLedgerLine } from "@agentproto/delivery/ledger-writer"
 import { type LedgerLine, type LedgerOutcome, type Level, shadowDeliveryGrant } from "@agentproto/delivery"
-import { decide, type Decision } from "./permissions.js"
+import { decide, type Decision } from "./permissions/permissions.js"
 import {
   createSessionMessage,
   messageFrom,

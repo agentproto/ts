@@ -30,7 +30,7 @@ import { createSessionsRegistry, type AgentSessionLike, type SessionDescriptor, 
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import { DEFAULT_MESSAGING_DEFAULTS, type ResolvedMessagingDefaults } from "../config/messaging-defaults.js"
-import { decide } from "../permissions.js"
+import { decide } from "../permissions/permissions.js"
 import {
   clearParentRelayGrants,
   mintParentRelayGrant,

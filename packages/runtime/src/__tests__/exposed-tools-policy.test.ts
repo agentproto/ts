@@ -8,7 +8,7 @@ import {
   exposedOptInMatches,
   planExposedTools,
   resolveExposedToolsMode,
-} from "../exposed-tools-policy.js"
+} from "../tools/exposed-tools-policy.js"
 
 const tool = (id: string, access: "read" | "write" | "approve" = "read", over: Record<string, unknown> = {}) => ({
   id,

@@ -29,7 +29,7 @@ import type { AcpMcpServer } from "@agentproto/acp"
 import {
   isCommandAllowed,
   type AllowlistEntry,
-} from "./command-allowlist.js"
+} from "../command-allowlist.js"
 
 export type StdioMountGateMode = "off" | "observe" | "enforce"
 

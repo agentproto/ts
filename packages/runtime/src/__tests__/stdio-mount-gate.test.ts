@@ -10,7 +10,7 @@ import {
   resetStdioMountObservations,
   stdioMountReport,
   stdioMountRequests,
-} from "../stdio-mount-gate.js"
+} from "../permissions/stdio-mount-gate.js"
 
 const server = (entry: Partial<AcpMcpServer> & Pick<AcpMcpServer, "name" | "transport">): AcpMcpServer =>
   entry as AcpMcpServer

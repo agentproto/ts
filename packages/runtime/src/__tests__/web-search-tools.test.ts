@@ -10,7 +10,7 @@
 
 import { describe, it, expect } from "vitest"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { registerWebSearchTools } from "../web-search-tools.js"
+import { registerWebSearchTools } from "../tools/web-search-tools.js"
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 

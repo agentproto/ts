@@ -13,7 +13,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerAppExternalTools } from "../apps/external.js"
 import { createAppRegistry } from "../apps/registry.js"
-import { HOST_CALLER, type CallerScope } from "../caller-scope.js"
+import { HOST_CALLER, type CallerScope } from "../permissions/caller-scope.js"
 import { SESSION, buildCallerFixture, type CallerFixture } from "./caller-scope-fixture.js"
 
 const DIARY = "@me/diary"

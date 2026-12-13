@@ -137,7 +137,7 @@ export async function bootToolSurface(): Promise<ToolSurfaceHandle> {
   try {
     // One import of the package entry: the build keeps it external so the
     // tool-surface bundle does not carry a second copy of the runtime.
-    const { createGateway, registerLlmEndpointTools, profilesExposingTool } = await import("./index.js")
+    const { createGateway, registerLlmEndpointTools, profilesExposingTool } = await import("../index.js")
     const { createMcpServer } = await import("@agentproto/mcp-server")
 
     const workspace = await mkdtemp(join(home, "ws-"))

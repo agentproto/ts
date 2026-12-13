@@ -11,7 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerDaemonHealthTools } from "../daemon-health-tools.js"
-import { withDeferredTools } from "../deferred-tools.js"
+import { withDeferredTools } from "../tools/deferred-tools.js"
 
 async function buildHarness(
   workspace: string,

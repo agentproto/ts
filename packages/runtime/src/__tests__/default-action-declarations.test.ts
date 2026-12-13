@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
-import { READ_ONLY_NATIVE_TOOLS } from "../default-action-declarations.js"
+import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
+import { READ_ONLY_NATIVE_TOOLS } from "../permissions/default-action-declarations.js"
 
 describe("default read-only declarations", () => {
   it("names only real daemon tools, once each", () => {
