@@ -55,8 +55,10 @@ behind the daemon token. The MCP tools `permissions_respond` and
 `workflow_escalation_resolve` (approval form) are refused with `not_delegated`
 to an agent session that holds no delegation. An orchestrator answers only
 inside its own subtree, as a delegated answer: the harness request is
-resolved, any engine approval linked to it is cancelled with reason
-`delegated`, and the `approval:cancelled` audit event names the delegate. A human can still decide through an approval channel.
+resolved and no signature is written. Once an engine approval is linked to the
+request (not yet the case), it is cancelled with reason `delegated` and the
+`approval:cancelled` audit event names the delegate. A workflow approval
+answered by a delegate is ledgered `by: "delegated"`, never `human`. A human can still decide through an approval channel.
 
 ## Subverbs
 

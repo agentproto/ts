@@ -15,7 +15,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { SessionsRegistry } from "../sessions/types.js"
 import type { WorkflowRunner } from "../workflow-runner.js"
-import { answerAuthority, NOT_DELEGATED_RESULT, noteDelegatedAnswer, type AnswerCaller, type DelegatedAnswerDeps } from "./delegated.js"
+import { answerAuthority, answerWho, NOT_DELEGATED_RESULT, noteDelegatedAnswer, type AnswerCaller, type DelegatedAnswerDeps } from "./delegated.js"
 
 export interface AnswerToolsContext extends AnswerCaller {
   registry: SessionsRegistry
@@ -113,7 +113,7 @@ export function registerPermissionsRespondTool(server: McpServer, ctx: AnswerToo
           isError: true,
         }
       }
-      await noteDelegatedAnswer(
+      const audit = await noteDelegatedAnswer(
         delegatedAnswers,
         authority,
         { kind: "harness-permission", id: input.id, sessionId: result.permission.sessionId },
@@ -130,6 +130,7 @@ export function registerPermissionsRespondTool(server: McpServer, ctx: AnswerToo
                 sessionId: result.permission.sessionId,
                 decision: result.decision,
                 ...(result.optionId ? { optionId: result.optionId } : {}),
+                ...audit,
               },
               null,
               2,
@@ -187,7 +188,7 @@ export function registerWorkflowEscalationResolveTool(
       who: z
         .string()
         .optional()
-        .describe("Approval form: who decided (recorded on the run + app ledger). Defaults to \"human\"."),
+        .describe("Approval form: who decided (recorded on the run + app ledger). Defaults to \"human\". An orchestrator answer is always recorded as `delegated:<sessionId>`."),
       note: z.string().optional().describe("Approval form: optional free-text note recorded with the decision."),
       // Optional: the approval and escalate forms carry no payload. A
       // required `z.any()` made the SDK reject them with "-32602 ...
@@ -248,7 +249,7 @@ export function registerWorkflowEscalationResolveTool(
         const result = workflowRunner.resolveApproval(input.runId, {
           ...(input.approvalId !== undefined ? { approvalId: input.approvalId } : {}),
           approved: input.approved,
-          who: input.who ?? "human",
+          who: answerWho(authority, input.who),
           ...(input.note !== undefined ? { note: input.note } : {}),
         })
         if (!result.ok) {
@@ -257,7 +258,7 @@ export function registerWorkflowEscalationResolveTool(
             isError: true,
           }
         }
-        await noteDelegatedAnswer(
+        const audit = await noteDelegatedAnswer(
           delegatedAnswers,
           authority,
           { kind: "workflow-approval", id: input.approvalId ?? input.runId, ...(owner ? { sessionId: owner } : {}) },
@@ -266,7 +267,7 @@ export function registerWorkflowEscalationResolveTool(
         const run = workflowRunner.status(input.runId)
         return {
           content: [
-            { type: "text", text: JSON.stringify({ ok: true, runId: input.runId, status: run?.status }) },
+            { type: "text", text: JSON.stringify({ ok: true, runId: input.runId, status: run?.status, ...audit }) },
           ],
         }
       }

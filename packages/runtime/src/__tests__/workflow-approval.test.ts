@@ -310,6 +310,33 @@ describe("WorkflowRunner human approvals (WP-S)", () => {
     })
   })
 
+  it("a delegated answer is ledgered by=delegated, never by=human", async () => {
+    tmpDir = mkdtempSync(join(inRootTmpBase, ".workflow-approval-delegated-test-"))
+    bus = createSessionEventBus()
+    const appRegistry = setupApp()
+    const branches: string[] = []
+    const path = writeApprovalWorkflowFile({})
+    const runner = createWorkflowRunner({
+      registry: makeMockRegistry(),
+      sessionEvents: bus,
+      resolveAgentAdapter: makeMockAdapter(),
+      compileWorkflow: (handle) => compileApprovalWorkflow(handle, branches),
+      appRegistry,
+    })
+    const started = await runner.startFromFile({ path })
+    await awaitStatus(runner, started.runId, "awaiting-approval")
+    expect(runner.resolveApproval(started.runId, { approved: true, who: "delegated:orch" })).toEqual({ ok: true })
+    await awaitStatus(runner, started.runId, "done")
+    let ledger = (await readAppStateEvents({ appId: "@test/approval-app", dir: tmpDir, dataDir: join(tmpDir, "data") })).events
+    for (let i = 0; i < 100 && ledger.filter(e => e.kind === "approval").length === 0; i++) {
+      await new Promise(res => setTimeout(res, 20))
+      ledger = (await readAppStateEvents({ appId: "@test/approval-app", dir: tmpDir, dataDir: join(tmpDir, "data") })).events
+    }
+    const approvals = ledger.filter(e => e.kind === "approval")
+    expect(approvals).toHaveLength(1)
+    expect(approvals[0]).toMatchObject({ by: "delegated", payload: { approved: true, who: "delegated:orch" } })
+  })
+
   it("timeout resolves as REJECTED with who=timeout (by=system on the ledger)", async () => {
     tmpDir = mkdtempSync(join(inRootTmpBase, ".workflow-approval-timeout-test-"))
     bus = createSessionEventBus()

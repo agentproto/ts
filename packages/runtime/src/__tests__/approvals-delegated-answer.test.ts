@@ -16,7 +16,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { verifyChain } from "@agentproto/governance/hash-chain"
 
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
-import { answerAuthority } from "../approvals/delegated.js"
+import { answerAuthority, answerWho, ledgerActorOf } from "../approvals/delegated.js"
 import { resolveApprovalsGovernanceConfig } from "../approvals/governance.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL, resetApprovalsRegistryForTests } from "../approvals/registry.js"
 import { registerOrchestrationTools } from "../orchestration-tools.js"
@@ -251,6 +251,56 @@ describe("a delegated answer never signs an approval", () => {
     await call("workflow_escalation_resolve", { runId: "wf_1", approvalId: "a1", approved: true })
     expect(spy).not.toHaveBeenCalled()
     expect(engine.get(approval.id)?.decision).toBeUndefined()
+  })
+})
+
+describe("who is recorded for a workflow approval answer", () => {
+  it("a delegate is always delegated:<session>, the operator keeps its own who", () => {
+    expect(answerWho({ kind: "delegate", sessionId: "orch" }, "human")).toBe("delegated:orch")
+    expect(answerWho({ kind: "delegate", sessionId: "orch" }, undefined)).toBe("delegated:orch")
+    expect(answerWho({ kind: "operator" }, undefined)).toBe("human")
+    expect(answerWho({ kind: "operator" }, "jeremy")).toBe("jeremy")
+  })
+
+  it("maps who to the app-ledger actor", () => {
+    expect(ledgerActorOf("delegated:orch")).toBe("delegated")
+    expect(ledgerActorOf("human")).toBe("human")
+    expect(ledgerActorOf("jeremy")).toBe("human")
+    expect(ledgerActorOf("timeout")).toBe("system")
+    expect(ledgerActorOf("cancelled")).toBe("system")
+  })
+
+  it("the tool passes delegated:<session> to the runner even when the delegate claims human", async () => {
+    linked = []
+    const { call, resolveApproval } = await setup({ callerScope: { ownerSessionId: "orch" }, callerSessionId: "orch" })
+    await call("workflow_escalation_resolve", { runId: "wf_1", approvalId: "a1", approved: true, who: "human" })
+    expect(resolveApproval).toHaveBeenCalledWith("wf_1", { approvalId: "a1", approved: true, who: "delegated:orch" })
+  })
+
+  it("the operator's own call stays human", async () => {
+    linked = []
+    const { call, resolveApproval } = await setup({})
+    await call("workflow_escalation_resolve", { runId: "wf_1", approvalId: "a1", approved: true })
+    expect(resolveApproval).toHaveBeenCalledWith("wf_1", { approvalId: "a1", approved: true, who: "human" })
+  })
+})
+
+describe("an audit write that fails after the answer took effect", () => {
+  it("still reports success, flags auditFailed and logs", async () => {
+    linked = []
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.spyOn(engine, "recordDelegatedAnswer").mockRejectedValue(new Error("disk full"))
+    const caller = { callerScope: { ownerSessionId: "orch" }, callerSessionId: "orch" }
+    const { call, respondPermission } = await setup(caller)
+    const perm = await call("permissions_respond", { id: "perm_kid", decision: "approve" })
+    expect(perm.isError).toBe(false)
+    expect(perm.body).toMatchObject({ ok: true, auditFailed: true })
+    expect(respondPermission).toHaveBeenCalledTimes(1)
+    const wf = await call("workflow_escalation_resolve", { runId: "wf_1", approvalId: "a1", approved: true })
+    expect(wf.isError).toBe(false)
+    expect(wf.body).toMatchObject({ ok: true, auditFailed: true })
+    expect(warn).toHaveBeenCalledTimes(2)
+    warn.mockRestore()
   })
 })
 

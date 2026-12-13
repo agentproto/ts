@@ -63,18 +63,45 @@ export interface DelegatedAnswerDeps {
   linkedApprovalIds?: (subject: DelegatedAnswerInput["subject"]) => readonly string[]
 }
 
-/** Record that an orchestrator or the operator answered `subject`. Never signs. */
+/** Prefix of the `who` a delegated answer carries (`delegated:<sessionId>`). */
+export const DELEGATED_WHO_PREFIX = "delegated:"
+
+/** The `who` recorded for a workflow approval answer: a delegate's answer is
+ *  always `delegated:<sessionId>` (whatever `who` it passed), the operator's
+ *  keeps its own `who`, defaulting to `human`. */
+export function answerWho(authority: AnswerAuthority, requested: string | undefined): string {
+  return authority.kind === "delegate" ? `${DELEGATED_WHO_PREFIX}${authority.sessionId}` : (requested ?? "human")
+}
+
+/** App-ledger `by` for a workflow approval decision: daemon verdicts are
+ *  `system`, a delegated answer is `delegated`, anything else is `human`. */
+export function ledgerActorOf(who: string): "system" | "delegated" | "human" {
+  if (who === "timeout" || who === "cancelled") return "system"
+  return who.startsWith(DELEGATED_WHO_PREFIX) ? "delegated" : "human"
+}
+
+/** Record that an orchestrator or the operator answered `subject`. Never signs.
+ *  The answer has already taken effect, so a failing audit write is logged and
+ *  reported (`auditFailed`), never thrown. */
 export async function noteDelegatedAnswer(
   deps: DelegatedAnswerDeps,
   authority: AnswerAuthority,
   subject: DelegatedAnswerInput["subject"],
   outcome: string,
-): Promise<void> {
-  if (!deps.approvals || authority.kind === "refused") return
-  await deps.approvals.recordDelegatedAnswer({
-    ...(authority.kind === "delegate" ? { delegateSessionId: authority.sessionId } : {}),
-    subject,
-    outcome,
-    approvalIds: deps.linkedApprovalIds?.(subject) ?? [],
-  })
+): Promise<{ auditFailed?: true }> {
+  if (!deps.approvals || authority.kind === "refused") return {}
+  try {
+    await deps.approvals.recordDelegatedAnswer({
+      ...(authority.kind === "delegate" ? { delegateSessionId: authority.sessionId } : {}),
+      subject,
+      outcome,
+      approvalIds: deps.linkedApprovalIds?.(subject) ?? [],
+    })
+    return {}
+  } catch (err) {
+    console.warn(
+      `delegated answer for ${subject.kind} ${subject.id} took effect but its audit write failed: ${err instanceof Error ? err.message : String(err)}`,
+    )
+    return { auditFailed: true }
+  }
 }
