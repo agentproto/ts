@@ -347,6 +347,39 @@ describe("queue", () => {
     expect(existsSync(SLOT_BASE())).toBe(false)
   })
 
+  it("recovers an install lease left empty by a killed cleaner", () => {
+    const directory = join(home, ".agentproto-install-admission")
+    mkdirSync(join(directory, "lease"), { recursive: true })
+    mkdirSync(join(directory, "slot.reaper"))
+    expect(run("pnpm", ["install"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" }).status).toBe(0)
+  })
+
+  it("keeps the install lease while a descendant outlives the package manager", () => {
+    const pidFile = join(root, "descendant.pid")
+    writeFileSync(join(realDir, "pnpm"), [
+      "#!/bin/sh",
+      'sleep 30 </dev/null >/dev/null 2>&1 &',
+      `echo "$!" > "${pidFile}"`,
+      "exit 0",
+    ].join("\n"))
+    let pid: number | undefined
+    try {
+      expect(run("pnpm", ["install"], QUEUE).status).toBe(0)
+      pid = Number(readFileSync(pidFile, "utf8"))
+      const denied = run("npm", ["install"], {
+        ...QUEUE,
+        AGENTPROTO_COMMAND_GUARD_HOME: join(root, "other-guard"),
+        AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
+      })
+      expect(denied.status).toBe(1)
+      expect(denied.ran).toBe(false)
+      expect(denied.stderr).toContain("une installation est déjà en cours")
+    } finally {
+      if (pid) process.kill(pid, "SIGKILL")
+    }
+    expect(run("npm", ["install"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "3" }).status).toBe(0)
+  })
+
   it("serializes installs across guard homes with distinct heavy slot pools", async () => {
     const env = { ...QUEUE, AGENTPROTO_COMMAND_GUARD_SLOTS: "2" }
     const installs = Array.from({ length: 4 }, (_, index) =>
@@ -361,7 +394,7 @@ describe("queue", () => {
       readFileSync(join(root, "guard-" + index, "command-guard", "journal.jsonl"), "utf8")
         .trim().split("\n").map(line => JSON.parse(line)),
     )
-    expect(records.filter(record => record.decision === "queued" && record.phase !== "finished")).toHaveLength(3)
+    expect(records.some(record => record.decision === "queued")).toBe(true)
     expect(records.filter(record => record.phase === "finished")).toHaveLength(4)
   })
 

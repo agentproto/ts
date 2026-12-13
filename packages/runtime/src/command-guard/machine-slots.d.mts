@@ -39,4 +39,5 @@ export interface MachineSlotKit {
 export declare function machineSlotKit(
   fs: typeof import("node:fs"),
   path: typeof import("node:path"),
+  groupHasLiveMembers?: (group: number) => boolean,
 ): MachineSlotKit
