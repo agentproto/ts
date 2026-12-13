@@ -64,6 +64,10 @@ export async function handleAppUiToolCall(
       )
       return
     }
+    if (inner.tool === "app_tool_call") {
+      badRequest('an "app_tool_call" meta-call cannot wrap another "app_tool_call".')
+      return
+    }
     tool = inner.tool
     args =
       inner.args && typeof inner.args === "object" && !Array.isArray(inner.args)

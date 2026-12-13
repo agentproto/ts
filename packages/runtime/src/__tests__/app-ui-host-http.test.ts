@@ -418,6 +418,36 @@ describe("standalone app UI host — REST routes", () => {
     })
   })
 
+  it("POST refuses a meta-call nested inside a meta-call", async () => {
+    appRegistry.upsertApp({
+      appId: APP_ID,
+      dir,
+      agents: [],
+      workflows: [],
+      unvalidatedAgentTools: [],
+      ui: {
+        path: uiPath,
+        title: "Media Viewer",
+        tools: ["directory_list", "file_info", "app_tool_call"],
+      },
+    })
+    await withServer(async base => {
+      const res = await fetch(`${base}/apps/${APP_ID}/tool-call`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          tool: "app_tool_call",
+          args: {
+            tool: "app_tool_call",
+            args: { appId: "@other/app", tool: "file_info", args: {} },
+          },
+        }),
+      })
+      expect(res.status).toBe(400)
+      expect(dispatched).toEqual([])
+    })
+  })
+
   it("POST refuses a meta-call naming a different app", async () => {
     await withServer(async base => {
       const res = await fetch(`${base}/apps/${APP_ID}/tool-call`, {
