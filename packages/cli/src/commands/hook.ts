@@ -69,8 +69,11 @@ exits 0, so a missed checkpoint never blocks the compaction.
 \`pr-stamp\` is a Claude Code PostToolUse hook (matcher Bash) for sessions the
 daemon did not spawn. After a successful \`gh pr create\` it appends the
 @agentproto-bot provenance footer (harness session id, host, cwd) to the
-created PR's body. It skips daemon-spawned sessions (AGENTPROTO_SESSION_ID
-starting with sess_), never stamps twice, and always exits 0.
+created PR's body, and records the PR on the daemon so the session gets the
+PR sentinel auto-link (governed by \`sentinel.autoWatchPrs\`, default on).
+It skips daemon-spawned sessions (AGENTPROTO_SESSION_ID starting with sess_),
+never stamps twice, records the PR even when the footer is already there, and
+always exits 0.
 
 \`install --host claude-desktop\` merges the five \`hook inbox\` hooks
 (UserPromptSubmit, PostToolUse, SessionStart, Stop, Notification) and the

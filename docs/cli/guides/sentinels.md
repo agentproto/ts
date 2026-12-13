@@ -38,6 +38,10 @@ To add a provider for another system, see
      agentproto config set sentinel.autoWatchPrs true
      ```
      Takes effect on the next PR a session opens - no daemon restart.
+     A session the daemon did NOT spawn (a Claude Desktop chat or a plain
+     `claude` CLI running the `agentproto hook pr-stamp` hook) is covered
+     too: the hook records the PR it opened on the daemon, which arms the
+     same auto-watch for its `cc:<id>` row.
    - **`config.sentinel.autoWatchUrgency`.** The urgency the auto-created
      sentinel delivers at: `fyi`, `next-turn` (default), `steer` or
      `interrupt`.
