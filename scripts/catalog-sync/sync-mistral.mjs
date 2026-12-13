@@ -7,9 +7,13 @@
  *
  * Price per model id, first match wins: the public price list (matched on the
  * id, its billing model name, then each alias), then OpenRouter for an id the
- * list does not carry. Every row says which one it came from. A model is
- * marked `subscriptionIncluded: ["mistral-vibe"]` when it is served under the
- * Vibe budget (VIBE_SEED_IDS, widened to every id billed as the same model).
+ * list does not carry. Every row says which one it came from.
+ *
+ * The models the Vibe subscription serves are read from Vibe's own catalog
+ * (`GET /v1/model-catalog?surface=vibe-code`). A priced model is marked
+ * `subscriptionIncluded: ["mistral-vibe"]` when it is one of them (or bills as
+ * one), and `mistral-vibe-models.generated.ts` lists them with their list price
+ * and their cost relative to VIBE_COST_REFERENCE_ID.
  *
  * Needs MISTRAL_API_KEY. Exits 2 (skip, not a hard failure) when the key
  * isn't set.
@@ -18,28 +22,20 @@
 import { writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 
-const OUTPUT_PATH = resolve(
-  import.meta.dirname,
-  "../../packages/model-catalog/src/llm/mistral-pricing.generated.ts"
-)
+const LLM_DIR = resolve(import.meta.dirname, "../../packages/model-catalog/src/llm")
+const OUTPUT_PATH = resolve(LLM_DIR, "mistral-pricing.generated.ts")
+const VIBE_MODELS_PATH = resolve(LLM_DIR, "mistral-vibe-models.generated.ts")
 
 const PRICING_PAGE_URL = "https://docs.mistral.ai/inference/pricing"
 
 // Regex to exclude non-chat models
 const EXCLUDE_REGEX = /-(embed|moderation|ocr|transcribe|tts|realtime)-/i
 
-/** Ids served under the Vibe budget; every id billed as the same model is included too. */
-const VIBE_SEED_IDS = [
-  "mistral-large-4-0",
-  "mistral-medium-latest",
-  "mistral-medium-3.5",
-  "mistral-vibe-cli-latest",
-  "mistral-vibe-cli-fast",
-  "mistral-vibe-cli-with-tools",
-  "zai-glm-5-3",
-  "zai-glm-5-3-flash",
-  "deepseek-v4-1-flash-1017",
-]
+/** Relative cost is expressed against this model's blended list price (1.0). */
+const VIBE_COST_REFERENCE_ID = "mistral-large-4-0"
+
+/** Blended list price per 1M tokens: input and output weighted 3 to 1. */
+const blendedPrice = (p) => (3 * p.inputPer1M + p.outputPer1M) / 4
 
 /** Round to 4 decimal places to avoid floating point artifacts */
 function round4(num) {
@@ -57,6 +53,23 @@ async function fetchMistralModels(apiKey) {
   }
   const json = await res.json()
   return json.data || []
+}
+
+/** Models Vibe offers, from its own catalog (entries with `requires` need a higher plan). */
+async function fetchVibeCatalog(apiKey) {
+  const res = await fetch("https://api.mistral.ai/v1/model-catalog?surface=vibe-code", {
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+  })
+  if (!res.ok) {
+    throw new Error(`Mistral Vibe model catalog returned ${res.status} ${res.statusText}`)
+  }
+  const json = await res.json()
+  return (json.models ?? []).map((m) => ({
+    id: m.id,
+    label: m.label ?? m.id,
+    aliases: m.aliases ?? [],
+    requires: m.requires?.kind,
+  }))
 }
 
 async function fetchOpenRouterModels() {
@@ -144,11 +157,11 @@ function priceCandidates(model) {
   return [model.id, model.billing_model_name, ...(model.aliases ?? [])].filter(Boolean)
 }
 
-/** Billing model names of the models whose id is a Vibe seed. */
-function vibeBillingNames(models) {
-  const seeds = new Set(VIBE_SEED_IDS)
+/** Billing model names of the /v1/models rows that a Vibe catalog entry names (by id or alias). */
+function vibeBillingNames(models, vibeModels) {
+  const named = new Set(vibeModels.flatMap((v) => [v.id, ...v.aliases]))
   return new Set(
-    models.filter((m) => seeds.has(m.id)).map((m) => m.billing_model_name ?? m.id)
+    models.filter((m) => named.has(m.id)).map((m) => m.billing_model_name ?? m.id)
   )
 }
 
@@ -208,7 +221,10 @@ async function main() {
   }
   console.log(`  ${Object.keys(openRouterMap).length} Mistral models with pricing found`)
 
-  const vibeNames = vibeBillingNames(mistralModels)
+  console.log("→ Fetching the Vibe model catalog…")
+  const vibeModels = await fetchVibeCatalog(apiKey)
+  console.log(`  ${vibeModels.length} Vibe models`)
+  const vibeNames = vibeBillingNames(mistralModels, vibeModels)
 
   // Price every chat model: public price list first, OpenRouter as the fallback
   const entries = []
@@ -256,6 +272,47 @@ async function main() {
 
   writeFileSync(OUTPUT_PATH, file, "utf-8")
   console.log(`✓ Wrote ${OUTPUT_PATH}`)
+
+  const priceById = new Map(entries.map((e) => [e.id, e]))
+  const referencePrice = priceById.get(VIBE_COST_REFERENCE_ID)
+  const referenceBlend = referencePrice ? blendedPrice(referencePrice) : undefined
+  const vibeRows = vibeModels.map((v) => {
+    const priced = [v.id, ...v.aliases].map((c) => priceById.get(c)).find(Boolean)
+    const fields = [`id: ${JSON.stringify(v.id)}`, `label: ${JSON.stringify(v.label)}`, `aliases: ${JSON.stringify(v.aliases)}`]
+    if (v.requires) fields.push(`requires: ${JSON.stringify(v.requires)}`)
+    if (priced) {
+      fields.push(`listPrice: { inputPer1M: ${priced.inputPer1M}, outputPer1M: ${priced.outputPer1M} }`)
+      if (referenceBlend) {
+        const relative = round4(blendedPrice(priced) / referenceBlend)
+        const tier = relative <= 0.5 ? "low" : relative <= 1.5 ? "medium" : "high"
+        fields.push(`relativeCost: ${relative}`, `costTier: ${JSON.stringify(tier)}`)
+      }
+    }
+    return `  { ${fields.join(", ")} },`
+  })
+  const vibeFile = `// GENERATED FILE — do not edit; regenerate with scripts/catalog-sync/sync-mistral.mjs (data: Mistral GET /v1/model-catalog?surface=vibe-code + the prices of mistral-pricing.generated.ts, synced ${date})
+
+export interface MistralVibeModel {
+  id: string
+  label: string
+  /** Other ids the model answers to. */
+  aliases: readonly string[]
+  /** Set when the model needs a higher subscription plan than the key's. */
+  requires?: string
+  /** USD per 1M tokens; absent when the model has no per-token list price. */
+  listPrice?: { inputPer1M: number; outputPer1M: number }
+  /** Blended list price (input 3 : output 1) over that of ${VIBE_COST_REFERENCE_ID} (1.0). */
+  relativeCost?: number
+  /** low: at most 0.5, medium: at most 1.5, high: above. */
+  costTier?: "low" | "medium" | "high"
+}
+
+export const MISTRAL_VIBE_MODELS: readonly MistralVibeModel[] = [
+${vibeRows.join("\n")}
+]
+`
+  writeFileSync(VIBE_MODELS_PATH, vibeFile, "utf-8")
+  console.log(`✓ Wrote ${VIBE_MODELS_PATH}`)
   console.log(`  ${entries.length} models with pricing written`)
 }
 

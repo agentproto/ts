@@ -1,4 +1,4 @@
-// GENERATED FILE — do not edit; regenerate with scripts/catalog-sync/sync-mistral.mjs (data: Mistral /v1/models + https://docs.mistral.ai/inference/pricing, OpenRouter for ids the price list lacks, synced 2026-12-13T17:05:06.583Z)
+// GENERATED FILE — do not edit; regenerate with scripts/catalog-sync/sync-mistral.mjs (data: Mistral /v1/models + https://docs.mistral.ai/inference/pricing, OpenRouter for ids the price list lacks, synced 2026-12-13T17:09:34.188Z)
 // Prices are USD per 1M tokens. subscriptionIncluded: the model is served under that subscription's budget, so it adds no per-token cost while the budget lasts.
 
 export const MISTRAL_GENERATED_PRICING = {
@@ -8,7 +8,7 @@ export const MISTRAL_GENERATED_PRICING = {
   "glm-5-latest": { inputPer1M: 1.4, outputPer1M: 4.4, cacheReadMultiplier: 0.1, vendor: "mistral", provider: "mistral", subscriptionIncluded: ["mistral-vibe"] }, // mistral price list
   "glm-5-latest-short": { inputPer1M: 1.4, outputPer1M: 4.4, cacheReadMultiplier: 0.1, vendor: "mistral", provider: "mistral", subscriptionIncluded: ["mistral-vibe"] }, // mistral price list
   "magistral-medium-latest": { inputPer1M: 1.5, outputPer1M: 7.5, vendor: "mistral", provider: "mistral", subscriptionIncluded: ["mistral-vibe"] }, // mistral price list
-  "magistral-small-latest": { inputPer1M: 0.15, outputPer1M: 0.6, vendor: "mistral", provider: "mistral", subscriptionIncluded: ["mistral-vibe"] }, // mistral price list
+  "magistral-small-latest": { inputPer1M: 0.15, outputPer1M: 0.6, vendor: "mistral", provider: "mistral" }, // mistral price list
   "ministral-14b-2512": { inputPer1M: 0.2, outputPer1M: 0.2, vendor: "mistral", provider: "mistral" }, // mistral price list
   "ministral-14b-latest": { inputPer1M: 0.2, outputPer1M: 0.2, vendor: "mistral", provider: "mistral" }, // mistral price list
   "ministral-3b-2512": { inputPer1M: 0.1, outputPer1M: 0.1, vendor: "mistral", provider: "mistral" }, // mistral price list
@@ -27,9 +27,9 @@ export const MISTRAL_GENERATED_PRICING = {
   "mistral-medium-3-5": { inputPer1M: 1.5, outputPer1M: 7.5, vendor: "mistral", provider: "mistral", subscriptionIncluded: ["mistral-vibe"] }, // mistral price list
   "mistral-medium-3.5": { inputPer1M: 1.5, outputPer1M: 7.5, vendor: "mistral", provider: "mistral", subscriptionIncluded: ["mistral-vibe"] }, // mistral price list
   "mistral-medium-latest": { inputPer1M: 1.5, outputPer1M: 7.5, vendor: "mistral", provider: "mistral", subscriptionIncluded: ["mistral-vibe"] }, // mistral price list
-  "mistral-small-2603": { inputPer1M: 0.15, outputPer1M: 0.6, vendor: "mistral", provider: "mistral", subscriptionIncluded: ["mistral-vibe"] }, // mistral price list
-  "mistral-small-latest": { inputPer1M: 0.15, outputPer1M: 0.6, vendor: "mistral", provider: "mistral", subscriptionIncluded: ["mistral-vibe"] }, // mistral price list
-  "mistral-vibe-cli-fast": { inputPer1M: 0.15, outputPer1M: 0.6, vendor: "mistral", provider: "mistral", subscriptionIncluded: ["mistral-vibe"] }, // mistral price list
+  "mistral-small-2603": { inputPer1M: 0.15, outputPer1M: 0.6, vendor: "mistral", provider: "mistral" }, // mistral price list
+  "mistral-small-latest": { inputPer1M: 0.15, outputPer1M: 0.6, vendor: "mistral", provider: "mistral" }, // mistral price list
+  "mistral-vibe-cli-fast": { inputPer1M: 0.15, outputPer1M: 0.6, vendor: "mistral", provider: "mistral" }, // mistral price list
   "mistral-vibe-cli-latest": { inputPer1M: 1.5, outputPer1M: 7.5, vendor: "mistral", provider: "mistral", subscriptionIncluded: ["mistral-vibe"] }, // mistral price list
   "mistral-vibe-cli-with-tools": { inputPer1M: 1.5, outputPer1M: 7.5, vendor: "mistral", provider: "mistral", subscriptionIncluded: ["mistral-vibe"] }, // mistral price list
   "voxtral-small-2507": { inputPer1M: 0.1, outputPer1M: 0.3, vendor: "mistral", provider: "mistral" }, // mistral price list

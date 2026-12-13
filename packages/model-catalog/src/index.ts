@@ -26,8 +26,10 @@ export {
   resolvePricing,
   calculateLLMCreditCost,
   selectPricingTier,
+  MISTRAL_VIBE_MODELS,
 } from "./llm/index.js"
 export type {
+  MistralVibeModel,
   LLMPricing,
   LLMPricingTier,
   LLMUsageBreakdown,

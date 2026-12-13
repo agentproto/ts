@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { LLM_PRICING_CATALOG, type LLMPricing } from "../llm/catalog.js"
+import { MISTRAL_VIBE_MODELS } from "../llm/mistral-vibe-models.generated.js"
 
 const row = (id: string): LLMPricing | undefined =>
   (LLM_PRICING_CATALOG as Record<string, LLMPricing>)[id]
@@ -33,5 +34,29 @@ describe("Mistral pricing rows", () => {
   it("keeps no row for the retired Devstral ids", () => {
     expect(row("devstral-latest")).toBeUndefined()
     expect(row("devstral-medium-latest")).toBeUndefined()
+  })
+})
+
+describe("Mistral Vibe models", () => {
+  const byId = (id: string) => MISTRAL_VIBE_MODELS.find((m) => m.id === id)
+
+  it("lists what Vibe's catalog offers, not every served model", () => {
+    expect(byId("zai-glm-5-3")).toBeDefined()
+    expect(byId("zai-glm-5-3-flash")).toBeDefined()
+    expect(byId("zai-glm-5-4")).toBeUndefined()
+  })
+
+  it("states each model's cost against Mistral Large 4", () => {
+    expect(byId("mistral-large-4-0")?.relativeCost).toBe(1)
+    expect(byId("zai-glm-5-3")?.costTier).toBe("high")
+    expect(byId("zai-glm-5-3-flash")?.costTier).toBe("low")
+    expect(byId("zai-glm-5-3")!.relativeCost!).toBeGreaterThan(byId("zai-glm-5-3-flash")!.relativeCost! * 5)
+  })
+
+  it("marks every listed model as included in the subscription", () => {
+    for (const m of MISTRAL_VIBE_MODELS) {
+      const priced = row(m.id) ?? m.aliases.map(row).find(Boolean)
+      if (priced) expect(priced.subscriptionIncluded).toEqual(["mistral-vibe"])
+    }
   })
 })

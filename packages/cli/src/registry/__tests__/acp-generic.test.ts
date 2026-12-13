@@ -314,3 +314,16 @@ describe("listAcpGenericAdapters", () => {
     expect(specForType.slug).toBe("type-check")
   })
 })
+
+describe("ACP_CATALOG — mistral-vibe models", () => {
+  it("declares the models Vibe's own catalog offers and not the ones it rejects", () => {
+    const vibe = ACP_CATALOG.find((e) => e.slug === "mistral-vibe")!
+    const allowed = vibe.models?.allowed ?? []
+    expect(vibe.models?.default).toBe("mistral-large-4-0")
+    for (const id of ["mistral-large-4-0", "mistral-medium-latest", "zai-glm-5-3", "zai-glm-5-3-flash", "zai-glm-5-3-flash-vibe-free", "deepseek-v4-1-flash-1017"]) {
+      expect(allowed).toContain(id)
+    }
+    expect(allowed).not.toContain("zai-glm-5-4")
+    expect(new Set(allowed).size).toBe(allowed.length)
+  })
+})

@@ -36,6 +36,8 @@ export type {
   ModelRoute,
 } from "./catalog.js"
 export type { ContextWindowEntry } from "./context-windows.generated.js"
+export { MISTRAL_VIBE_MODELS } from "./mistral-vibe-models.generated.js"
+export type { MistralVibeModel } from "./mistral-vibe-models.generated.js"
 export {
   listOpencodeModelRefs,
   listOpencodeAnthropicModelRefs,
