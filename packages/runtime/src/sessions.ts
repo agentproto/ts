@@ -3903,7 +3903,7 @@ export function createSessionsRegistry(opts?: {
             rt.desc.contextUsed = used
           }
           rt.contextUsedInconsistent = used === undefined
-          if (used !== undefined && clearStaleContextQuestion(rt.desc, contextPctNow(rt))) schedulePersist()
+          if (used !== undefined && clearStaleContextQuestion(rt.desc, contextPctNow(rt), "usage-update")) schedulePersist()
         }
         if (evt.cost) {
           rt.desc.costUsd = evt.cost.amount
@@ -5779,7 +5779,7 @@ export function createSessionsRegistry(opts?: {
     if (!evalOpts?.skipAutoCompact) scheduleAutoCompact(rt)
     const policy = rt.desc.contextContinuity
     const pct = contextPctNow(rt)
-    if (clearStaleContextQuestion(rt.desc, pct)) schedulePersist()
+    if (clearStaleContextQuestion(rt.desc, pct, "turn-boundary")) schedulePersist()
     if (pct === null || !Number.isFinite(pct)) return
     if (!policy) {
       // No policy, no percent ladder (no warning, no question, no

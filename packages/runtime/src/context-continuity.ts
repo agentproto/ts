@@ -488,6 +488,7 @@ export function isContextContinuityHardStopped(
   return pct !== null && pct >= policy.hardStopAtPct
 }
 
+/** A context decision is needed when the ask band exceeds the last acknowledgement. */
 export function shouldAskContextQuestion(desc: SessionDescriptor, pct: number): boolean {
   const policy = desc.contextContinuity
   const ackedAtPct = desc.contextContinuityAckedAtPct
@@ -496,18 +497,27 @@ export function shouldAskContextQuestion(desc: SessionDescriptor, pct: number): 
     (ackedAtPct === undefined || pct > ackedAtPct)
 }
 
+/** Give permission requests and other input waits priority over a context question. */
 export function hasOtherContextInteraction(desc: SessionDescriptor): boolean {
   return desc.awaitingPermission === true ||
     (desc.awaitingQuestion?.kind !== "context" &&
       (desc.awaitingInput === true || desc.awaitingQuestion !== undefined))
 }
 
-export function clearStaleContextQuestion(desc: SessionDescriptor, pct: number | null): boolean {
+/** Retire a context wait when the current usage allows it. Telemetry leaves floor rescue to the turn boundary. */
+export function clearStaleContextQuestion(
+  desc: SessionDescriptor,
+  pct: number | null,
+  source: "turn-boundary" | "usage-update",
+): boolean {
   if (
     pct === null || !Number.isFinite(pct) ||
     desc.awaitingQuestion?.kind !== "context" ||
     shouldAskContextQuestion(desc, pct)
   ) return false
+  if (source === "usage-update" && pct >= (desc.contextContinuity ?? CONTEXT_CONTINUITY_DEFAULTS).hardStopAtPct) {
+    return false
+  }
   desc.awaitingQuestion = undefined
   desc.awaitingInput = false
   return true

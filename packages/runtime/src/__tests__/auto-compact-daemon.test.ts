@@ -19,11 +19,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { CONTEXT_CONTINUITY_DEFAULTS } from "../context-continuity.js"
+import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
@@ -143,6 +144,23 @@ describe("autocompact at the turn boundary", () => {
     })
   })
 
+  it("reevaluates the context question after a refused auto-compaction", async () => {
+    const listHarnessCapabilities = vi.fn(async () => [])
+    reg.shutdown()
+    reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, listHarnessCapabilities })
+    const h = harness(173_752, 258_400)
+    const id = spawn(h, 150_000, "fake", "ask")
+    const dir = sessionTranscriptDir(id, tmp)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, "checkpoints"), "not a directory")
+
+    await reg.sendPrompt(id, "do the thing")
+    await vi.waitFor(() => expect(listHarnessCapabilities).toHaveBeenCalledTimes(2))
+    expect(reg.get(id)?.awaitingQuestion).toMatchObject({ kind: "context", text: expect.stringContaining("67%") })
+    expect(reg.get(id)?.awaitingInput).toBe(true)
+    expect(h.prompts).toEqual(["do the thing"])
+  })
+
   it.each([false, true])("reconciles late usage while preserving other input waits (%s)", async otherInput => {
     let emitUsage!: (event: AgentStreamEvent) => void
     const h = harness(173_752, 258_400)
@@ -159,6 +177,8 @@ describe("autocompact at the turn boundary", () => {
     }
 
     emitUsage({ kind: "usage_update", size: 0, used: 0 })
+    expect(reg.get(id)?.awaitingInput).toBe(true)
+    emitUsage({ kind: "usage_update", size: 258_400, used: 245_000 })
     expect(reg.get(id)?.awaitingInput).toBe(true)
     emitUsage({ kind: "usage_update", size: 258_400, used: 22_275 })
     expect(reg.get(id)?.contextUsed).toBe(22_275)
