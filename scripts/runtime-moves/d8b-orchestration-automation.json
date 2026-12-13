@@ -1,0 +1,118 @@
+{
+  "$comment": "Lot D8b: the orchestration and automation clusters of packages/runtime/src move into orchestration/ and automation/. Orchestration is the multi-agent side (orchestrator gateway, supervisors, roles, task ledger, jury, lineage and handoff, workflow runner, session-follow and its triage; the delegation gate and workflow tool registry are already in tools/ from part 1); automation is the daemon's scheduled and background lifecycle (cron and routines, background jobs and task wake, context/idle/crash sweeps, retention and retirement). The tools/ and permissions/ clusters are part 1 of D8 (separate PR); messaging is a later part. Regenerate from a fresh main with the script in the PR body.",
+  "package": "packages/runtime",
+  "moves": [
+    {
+      "glob": "orchestrat*.ts",
+      "to": "orchestration/"
+    },
+    {
+      "from": "supervisor.ts",
+      "to": "orchestration/supervisor.ts"
+    },
+    {
+      "from": "supervisor-notify.ts",
+      "to": "orchestration/supervisor-notify.ts"
+    },
+    {
+      "from": "parent-relay.ts",
+      "to": "orchestration/parent-relay.ts"
+    },
+    {
+      "from": "role.ts",
+      "to": "orchestration/role.ts"
+    },
+    {
+      "glob": "role-*.ts",
+      "to": "orchestration/"
+    },
+    {
+      "from": "agent-role-refresh.ts",
+      "to": "orchestration/agent-role-refresh.ts"
+    },
+    {
+      "glob": "task-*.ts",
+      "to": "orchestration/"
+    },
+    {
+      "glob": "jury-*.ts",
+      "to": "orchestration/"
+    },
+    {
+      "glob": "lineage-*.ts",
+      "to": "orchestration/"
+    },
+    {
+      "from": "session-handoff.ts",
+      "to": "orchestration/session-handoff.ts"
+    },
+    {
+      "glob": "handoff-*.ts",
+      "to": "orchestration/"
+    },
+    {
+      "from": "workflow-runner.ts",
+      "to": "orchestration/workflow-runner.ts"
+    },
+    {
+      "from": "follow-triage.ts",
+      "to": "orchestration/follow-triage.ts"
+    },
+    {
+      "glob": "session-follow*.ts",
+      "to": "orchestration/"
+    },
+    {
+      "glob": "activit*.ts",
+      "to": "orchestration/"
+    },
+    {
+      "glob": "cron-*.ts",
+      "to": "automation/"
+    },
+    {
+      "from": "routine-registrar.ts",
+      "to": "automation/routine-registrar.ts"
+    },
+    {
+      "glob": "background-*.ts",
+      "to": "automation/"
+    },
+    {
+      "from": "auto-compact.ts",
+      "to": "automation/auto-compact.ts"
+    },
+    {
+      "from": "stall-watchdog.ts",
+      "to": "automation/stall-watchdog.ts"
+    },
+    {
+      "glob": "*-reaper.ts",
+      "to": "automation/"
+    },
+    {
+      "from": "restart-scheduler.ts",
+      "to": "automation/restart-scheduler.ts"
+    },
+    {
+      "from": "heartbeat.ts",
+      "to": "automation/heartbeat.ts"
+    },
+    {
+      "from": "liveness-tick-guard.ts",
+      "to": "automation/liveness-tick-guard.ts"
+    },
+    {
+      "glob": "*-retention.ts",
+      "to": "automation/"
+    },
+    {
+      "from": "session-retirement.ts",
+      "to": "automation/session-retirement.ts"
+    },
+    {
+      "from": "retirement-cleanup.ts",
+      "to": "automation/retirement-cleanup.ts"
+    }
+  ]
+}

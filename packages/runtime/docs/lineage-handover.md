@@ -62,9 +62,9 @@ explicitly through `session_adopt`.
 
 ## Files
 
-- `packages/runtime/src/lineage-handover.ts` - the mechanism (pure
+- `packages/runtime/src/orchestration/lineage-handover.ts` - the mechanism (pure
   helpers + `handoverLineage` + the two authority checks).
-- `packages/runtime/src/lineage-tools.ts` - the `session_adopt` MCP verb.
+- `packages/runtime/src/orchestration/lineage-tools.ts` - the `session_adopt` MCP verb.
 - `packages/runtime/src/sessions.ts` - `SessionDescriptor.succeeds` /
   `succeededBy`, `registry.reassignParent`, `registry.setLineageSuccessor`,
   `registry.emitLineageHandover`.
@@ -126,7 +126,7 @@ session the box registry does not have, so delivery would still fail at
 
 ## What landed: the PUSH channel
 
-The push channel of (1)–(3) is implemented (`packages/runtime/src/parent-relay.ts`):
+The push channel of (1)–(3) is implemented (`packages/runtime/src/orchestration/parent-relay.ts`):
 
 - **Host → box.** At a sandbox spawn the host mints a SHORT-LIVED,
   SINGLE-SESSION-SCOPED relay token bound to (parent session id, host-side

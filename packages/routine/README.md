@@ -30,7 +30,7 @@ from source before writing any code:
 - `routineFrontmatterSchema.target` and `.schedule` were `z.any()`
   (`packages/routine/src/schema.ts:16`) — no validation at all.
 - The daemon's only live scheduling primitive is `CronScheduler`
-  (`packages/runtime/src/cron-scheduler.ts`): a single 20s tick loop over
+  (`packages/runtime/src/automation/cron-scheduler.ts`): a single 20s tick loop over
   jobs persisted at `~/.agentproto/cron-jobs.json`, with action kinds
   `command | agent | prompt-session` (`cron-scheduler.ts:50-72`) and a proven
   `agent`-kind path (mirrors `worktree-investigator-weekly` in `cron_list`).
@@ -105,7 +105,7 @@ from source before writing any code:
    to *both* `CronScheduler` (new `kind:"tool"` action, for real scheduled
    fires) and `RoutineRegistrar.trigger()` (for on-demand fires) — one
    dispatch implementation, two callers.
-5. **Registrar** (`packages/runtime/src/routine-registrar.ts`) —
+5. **Registrar** (`packages/runtime/src/automation/routine-registrar.ts`) —
    `reconcile()` scans `<workspace>/.routines/*/ROUTINE.md`, validates each
    via `parseRoutineManifest`, and for every `enabled:true` +
    `schedule.kind:"cron"` routine creates a `CronScheduler` job tagged
