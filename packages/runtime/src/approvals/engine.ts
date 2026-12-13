@@ -259,10 +259,10 @@ export interface ApprovalsEngine {
    *  orchestrator answered the harness-side request on its own authority, so
    *  the daemon withdraws every still-pending engine approval linked to that
    *  request (`pending -> cancelled`, reason `delegated`, never a signature)
-   *  and appends one `approval.delegated-answer` audit event naming the
-   *  delegate, the subject and the outcome. An approval that is no longer
-   *  pending is left untouched (a human decided first). Resolves with the
-   *  ids it cancelled; the audit line is written even when there are none. */
+   *  and appends one `approval.cancelled` audit event each, whose payload names
+   *  the delegating session, the subject and the outcome. An approval that is
+   *  no longer pending is left untouched (a human decided first). Resolves
+   *  with the ids it cancelled; nothing is written when none is linked. */
   recordDelegatedAnswer(input: DelegatedAnswerInput): Promise<{ cancelled: string[] }>
   dispose(): void
 }
@@ -705,21 +705,23 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       emit("approval:cancelled", record)
       notifyWaiters(record)
       cancelled.push(approvalId)
+      // AIP-7 (delegated answers): the `approval:cancelled` audit event names the delegating session.
+      await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
+        ...(input.delegateSessionId
+          ? { actorKind: "agent" as const, actorId: input.delegateSessionId }
+          : { actorKind: "operator" as const, actorId: "local" }),
+        entityType: "approval",
+        entityId: payloadRelativePath(record.id),
+        action: "approval.cancelled",
+        payload: {
+          approvalId: record.id,
+          reason: APPROVAL_DELEGATED_CANCEL_REASON,
+          delegatedBy: input.delegateSessionId ?? "operator",
+          subject: input.subject,
+          outcome: input.outcome,
+        },
+      })
     }
-    await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
-      ...(input.delegateSessionId
-        ? { actorKind: "agent" as const, actorId: input.delegateSessionId }
-        : { actorKind: "operator" as const, actorId: "local" }),
-      entityType: "approval",
-      entityId: `delegated/${input.subject.kind}/${input.subject.id}`,
-      action: "approval.delegated-answer",
-      payload: {
-        subject: input.subject,
-        outcome: input.outcome,
-        cancelledApprovalIds: cancelled,
-        reason: APPROVAL_DELEGATED_CANCEL_REASON,
-      },
-    })
     return { cancelled }
   }
 

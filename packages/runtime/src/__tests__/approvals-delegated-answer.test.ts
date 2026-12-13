@@ -182,7 +182,7 @@ describe("who may answer through a model-callable tool", () => {
 })
 
 describe("a delegated answer never signs an approval", () => {
-  it("cancels the linked pending approval with reason delegated and writes an unsigned audit line", async () => {
+  it("cancels the linked pending approval with reason delegated and names the delegate in the cancel audit event", async () => {
     const approval = openApproval()
     linked = [approval.id]
     const { call } = await setup({ callerScope: { ownerSessionId: "orch" }, callerSessionId: "orch" })
@@ -196,15 +196,16 @@ describe("a delegated answer never signs an approval", () => {
     // No signature file was written for this approval.
     expect(readdirSync(join(home, approval.id)).some(f => f.includes("signature"))).toBe(false)
 
-    const line = auditLines().find(l => l["action"] === "approval.delegated-answer")
+    const line = auditLines().find(l => l["action"] === "approval.cancelled" && l["payload"]?.["reason"] === "delegated")
     expect(line).toBeDefined()
     expect(line?.["actorKind"]).toBe("agent")
     expect(line?.["actorId"]).toBe("orch")
     expect(line?.["payload"]).toMatchObject({
+      approvalId: approval.id,
+      reason: "delegated",
+      delegatedBy: "orch",
       subject: { kind: "harness-permission", id: "perm_kid", sessionId: "kid" },
       outcome: "approve",
-      cancelledApprovalIds: [approval.id],
-      reason: "delegated",
     })
     expect(auditLines().some(l => l["action"] === "approval.approved")).toBe(false)
 
@@ -213,13 +214,14 @@ describe("a delegated answer never signs an approval", () => {
     expect(verifyChain(log, { secret: config.hmacSecret, genesisSeed: config.genesisSeed }).ok).toBe(true)
   })
 
-  it("a workflow approval answered by a delegate leaves the same audit line", async () => {
-    linked = []
+  it("a workflow approval answered by a delegate leaves the same audit event", async () => {
+    linked = [openApproval().id]
     const { call } = await setup({ callerScope: { ownerSessionId: "orch" }, callerSessionId: "orch" })
     const answered = await call("workflow_escalation_resolve", { runId: "wf_1", approvalId: "a1", approved: false })
     expect(answered.isError).toBe(false)
-    const line = auditLines().find(l => l["action"] === "approval.delegated-answer")
+    const line = auditLines().find(l => l["action"] === "approval.cancelled" && l["payload"]?.["reason"] === "delegated")
     expect(line?.["payload"]).toMatchObject({
+      delegatedBy: "orch",
       subject: { kind: "workflow-approval", id: "a1", sessionId: "kid" },
       outcome: "deny",
     })
